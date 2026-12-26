@@ -8,6 +8,7 @@ import numpy as np
 from rfx.boundaries.pec import realized_pec_edge_masks, wall_edge_masks, _shift
 from rfx.core.yee import MU_0
 from rfx.errors import RfxRefusal
+from rfx.geometry.composite import drawn_entry
 from rfx.model.graded_grid import e_node_dual_spacings
 
 
@@ -95,8 +96,6 @@ def admit_wall_loss(sim, lane, *, smoothing=False, conformal=False):
     if not getattr(sim, "_wall_losses", ()):
         return
     from rfx.core.jax_utils import is_tracer
-    if sim._boundary == "upml":
-        refuse_wall_loss(sim, lane, "UPML replaces the E update")
     if smoothing or conformal or sim._boundary_spec.conformal_faces():
         refuse_wall_loss(sim, lane, "Kottke / conformal_pec realized solids are unsupported")
     if any(is_tracer(getattr(sim, key, None)) for key in ("_dx", "_dx_profile", "_dy_profile", "_dz_profile")):
@@ -189,7 +188,7 @@ def build_wall_operator(sim, root, film, *, lane):
             for face in entry.faces:
                 candidates.append(("xyz".index(face[0]), wall_edge_masks(shape, (face,)), body, [1.0] * 3))
         else:
-            keys = [id(e) for e in sim._geometry if e.shape is entry.shape]
+            keys = [id(e) for e in sim._geometry if drawn_entry(e).shape is entry.shape]
             own = np.zeros(shape, dtype=bool)
             for key in keys:
                 cells, sheet, wire = records[key]

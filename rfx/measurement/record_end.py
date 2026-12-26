@@ -54,15 +54,9 @@ def _echo_bound_unavailable_reason(exc):
 
 
 def echo_group_factor(configs):
-    """Only each guide's propagating read bins carry its delayed echo."""
-    g = 1.0
-    for cfg in configs:
-        read = np.asarray(cfg.freqs, dtype=np.float64)
-        cutoff = float(cfg.f_cutoff)
-        propagating = read[read > cutoff]
-        if propagating.size:
-            g = min(g, float(np.sqrt(1 - (cutoff / np.min(propagating))**2)))
-    return g
+    """Only each guide's travelling read bins carry its delayed echo, at their group velocity on the mesh."""
+    from rfx.model.waveguide_modes import slowest_group_factor
+    return min([1.0, *map(slowest_group_factor, configs)])
 
 
 def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_ports=(),
@@ -71,22 +65,18 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
 
     Production runners attach their own bound. A raw ADE coefficient tuple
     carries no physical susceptibility spec and is explicitly refused here.
-    With ``sim`` the bound reads volume cells only. A scene with a PEC sheet or
-    wire gets a bound at or above every run of the declaration on this grid,
-    smoothing shape term included, when it has no port, lumped element or
-    dispersive medium; with any of those the run builds inputs the declaration
-    does not hold, so it is refused and the run's ``settling_echo_bound`` is
-    the bound; a smoothing shape (one subpixel smoothing averages; a PEC
-    conductor is not one) whose eps_r is not a positive number (zero, negative
-    or NaN) is refused the same way, since a smoothed run's permittivity then
-    has no bound from the declaration. Only a traced
-    material value keeps a run inside the declaration. A forward() material
-    override, a design box, a traced cell width, or any traced value a shape
-    reads (a dimension, position, exponent or other parameter) is a run input
-    outside it: with x64 off a compiled run can decide such a shape's cells in
-    float32 and realize cells the declaration does not, so that run's
-    ``settling_echo_bound`` is its bound. With ``sim`` the helper reads a
-    concrete declaration on the host and is refused inside ``jax.jit``.
+    With ``sim`` the bound reads volume cells only. It is at or above the bound
+    every run of the declaration on this grid judges with, smoothing included.
+    What only a run builds is refused by name, and a run of a few steps attaches
+    its bound as ``settling_echo_bound``: a waveguide, coaxial, microstrip or
+    Floquet port, a lumped element, a dispersive medium, or an impedance port
+    beside a PEC sheet or wire. So is a smoothing shape (PEC is not one) whose
+    eps_r is not a positive number. A forward() material override, a design box,
+    a traced cell width or a traced value that a shape reads (dimension,
+    position, exponent) is a run input outside the declaration: a compiled run
+    can then realize other cells, and its own bound holds. Only a traced
+    material value stays inside. The helper reads a concrete declaration on the
+    host and is refused inside ``jax.jit``.
     """
     from rfx.measurement.echo_bound import (declared_echo_inputs, realized_echo_bound,
                                             refuse_echo_bound_under_trace, runner_echo_bound)
@@ -94,10 +84,10 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
         refuse_echo_bound_under_trace()
     try:
         if sim is not None:
-            materials, debye, lorentz, conductors = declared_echo_inputs(sim, grid)
+            materials, debye, lorentz = declared_echo_inputs(sim, grid)
             from rfx.measurement.read_bins import declared_read_bins
             return runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
-                debye=debye, lorentz=lorentz, smoothing=conductors, waveguide_ports=waveguide_ports)
+                debye=debye, lorentz=lorentz, smoothing=True, waveguide_ports=waveguide_ports)
         if materials is None:
             raise ValueError('realized volume arrays are unavailable')
         if debye is not None or lorentz is not None:
@@ -108,18 +98,15 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
                     reason=_echo_bound_unavailable_reason(exc))
 
 
-def echo_delay_bound_on_grid(grid, bound):
-    """Compatibility regridding of a supplied realized bound, without transport."""
-    from rfx.measurement.echo_bound import bound_on_grid
-    if bound.get('reason'):
-        return bound
-    return bound_on_grid(grid, bound['n_max'], group=bound['g'])
-
-
 def echo_bound_reason(bound):
     """Explain a refused identification window using the shared bound."""
     if bound.get('reason'):
         return bound['reason']
+    if np.isposinf(float(bound['tau_max'])):
+        if (np.isfinite(bound.get('n_max', np.inf)) and np.isfinite(bound.get('D', np.inf)) and bound.get('g', 0.) > 0):
+            return ("cannot judge: no finite echo delay bound for Drude propagation. "
+                    "Compare complex responses over longer records including late reflections")
+        return "cannot judge: no finite echo delay bound"
     return (f"cannot judge: the record ends less than {ECHO_BOUND_FACTOR:g} longest round trips "
             f"({ECHO_BOUND_FACTOR:g}·τ_max = {ECHO_BOUND_FACTOR * bound['tau_max'] * 1e9:.6g} ns) "
             "after the identification window starts; a reflection still on its way, "
@@ -415,7 +402,7 @@ def injection_end(n_steps, dt, *, records=None, grid=None, sim=None,
 
 
 def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
-              waveguide_ports=()):
+              waveguide_ports=(), dt=None):
     """The until_decay reader: incident TF/SF transit, zero for other drives.
 
     Point, port and Floquet drives (``sources``, ``mag_sources``) and a
@@ -427,7 +414,7 @@ def drive_end(grid, max_steps, *, sources=(), mag_sources=(), tfsf=None,
     ValueError naming a drive whose end cannot be computed before the loop.
     """
     _, _, rows = injection_end(
-        max_steps, grid.dt, grid=grid, sources=sources, mag_sources=mag_sources,
+        max_steps, grid.dt if dt is None else dt, grid=grid, sources=sources, mag_sources=mag_sources,
         tfsf=None if tfsf is None else tfsf[0], waveguide_ports=waveguide_ports,
         return_detail=True)
     end = 0
@@ -456,6 +443,8 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
 
     from rfx._declarations import drive_groups
     groups = dict(drive_groups(sim))
+    from rfx.stepping.step_count import uniform_drive_grid
+    grid = grid if grid is None else uniform_drive_grid(grid, sim._stencil_order)
     if groups["_waveguide_ports"] and not have_configs:
         refuse("waveguide port", "unavailable",
                "cannot judge: the waveguide port's built configuration is not available")
@@ -481,9 +470,9 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
         import jax
         from rfx.floquet import floquet_port_source
         with jax.ensure_compile_time_eval():
-            center, spec = floquet_port_source(grid, pe, sim._freq_max, sim._domain, n_steps, dtype=resolve_coefficient_dtype(sim._precision))
+            _, spec = floquet_port_source(grid, pe, sim._freq_max, sim._domain, n_steps, dtype=resolve_coefficient_dtype(sim._precision))
             table = np.asarray(spec.waveform)
-        drives.append((name, table, _points_reach([np.asarray(center)])))
+        drives.append((name, table, _node_reach(grid, spec)))
     tf = next(iter(groups["_tfsf"]), None)
     if tf is not None:
         if is_tracer(tfsf_angle_deg):
@@ -492,11 +481,9 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
             refuse("TF/SF source", "unavailable", "cannot judge: TF/SF needs the grid it is built on")
         else:
             from rfx.measurement.settling import tfsf_source_drive
-            from rfx.sources.tfsf import tfsf_from_declaration
-            cfg, _ = tfsf_from_declaration(tf, grid, sim._freq_max, line_steps=n_steps, dtype=resolve_coefficient_dtype(sim._precision))
-            if tfsf_angle_deg is not None:
-                from rfx.sources.tfsf_2d import with_angle
-                cfg = with_angle(cfg, tfsf_angle_deg)
+            from rfx.sources.tfsf import _realize_tfsf
+            cfg, _ = _realize_tfsf(tf, grid, sim._freq_max, line_steps=n_steps,
+                                   angle_override=tfsf_angle_deg, dtype=resolve_coefficient_dtype(sim._precision))
             drives.append(("TF/SF source", *tfsf_source_drive(cfg, grid)))
     for index, port in enumerate(groups["_coaxial_ports"]):
         from .coax_port import declared_drive
@@ -538,6 +525,10 @@ def _node(grid, entry):
 
 
 def _node_reach(grid, src):
+    from rfx.model.floquet_source import FloquetSheet
+    if isinstance(src, FloquetSheet):
+        return _plane_reach(src.plane_axis, grid.node_of(src.plane_axis, src.normal_index))
+
     def reach(points):
         start = (_node(grid, src) if hasattr(src, "i")
                  else np.array([grid.node_of(axis, src[n]) for n, axis in enumerate("xyz")]))
@@ -556,8 +547,8 @@ def _plane_reach(axis, coordinate):
 
 from dataclasses import dataclass
 from typing import Callable, NamedTuple
-from rfx.measurement.ringdown_resolution import (_group_undamped_poles, in_window_shares, pole_classes,
-                                                  undamped_rows)
+from rfx.measurement.ringdown_resolution import (_group_growing_poles, _group_undamped_poles, entries_with_ended_columns,
+                                                  in_window_shares, pole_classes, undamped_rows)
 
 _ROUNDING_ONLY_EPS_MULTIPLE = 2e4
 _ROUNDING_TAIL_EPS_MULTIPLE = 2.4e3
@@ -702,48 +693,6 @@ def _pole_contributions(model, series, bins, denominator, record_s, *, identific
     return values
 
 
-def _group_growing_poles(poles):
-    """Group physical poles across windows, channels and conjugate members.
-
-    Absolute frequencies must agree within 1e-4 of their larger value and
-    growth per step within 1e-2 of its larger value. The largest-share
-    member supplies the nonnegative frequency; the largest growth supplies
-    growth and reciprocal e-folding time. Any discarded member makes the
-    group's rule discarded growing. Groups are ordered by descending growth.
-    """
-    groups: list[list[dict]] = []
-    for pole in poles:
-        matches = []
-        for index, group in enumerate(groups):
-            for member in group:
-                f1, f2 = abs(pole['frequency_hz']), abs(member['frequency_hz'])
-                g1, g2 = pole['growth_per_step'], member['growth_per_step']
-                if (abs(f1 - f2) <= 1e-4 * max(f1, f2)
-                        and abs(g1 - g2) <= 1e-2 * max(g1, g2)):
-                    matches.append(index)
-                    break
-        members = [pole]
-        for index in reversed(matches):
-            members.extend(groups.pop(index))
-        groups.append(members)
-    grouped = []
-    for members in groups:
-        largest_share = max(members, key=lambda row: row['max_share'])
-        growth = max(row['growth_per_step'] for row in members)
-        grouped.append(dict(
-            frequency_hz=abs(largest_share['frequency_hz']),
-            growth_per_step=growth, e_folding_steps=1 / growth,
-            max_share=largest_share['max_share'],
-            rule=('discarded growing' if any(row['rule'] == 'discarded growing' for row in members)
-                  else 'kept non-static growing')))
-    return tuple(sorted(grouped, key=lambda row: row['growth_per_step'], reverse=True))
-
-
-def merge_growing_poles(*groups):
-    """Merge the growing-pole records of several runs by the grouping one run uses."""
-    return _group_growing_poles(tuple(pole for group in groups for pole in group))
-
-
 class TailShareWitness(NamedTuple):
     db: float
     share_per_bin: np.ndarray
@@ -770,10 +719,10 @@ class TailShareWitness(NamedTuple):
     undamped_poles: tuple = ()
 
 
-def _channel_tail_witness(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
+def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
                        scale_groups=None, _channel_labels=None, _tails=None,
-                       _window_starts=None):
+                       _window_starts=None, _screen, _identity):
     """Judge per-bin pole tails by agreement between two source-free windows.
 
     ``rounding_groups`` names co-located same-kind records whose peaks share
@@ -900,6 +849,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 filtered.append((name, array[:, active]))
                 keys.extend(key for key, keep in zip(column_keys, active) if keep)
                 channel_names.extend(value for value, keep in zip(names, active) if keep)
+                _screen.owners.update((channel, name) for channel in names)
             del array
             group = filtered
             y = np.concatenate([array for _, array in group], axis=1)
@@ -934,6 +884,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                                  freq_max=max(freq_max, float(np.max(bins))))
                 from rfx.measurement.ringdown_joint import expand_model_channels
                 model = expand_model_channels(model, active, y.shape[1])
+                _screen.observe(model, centered[lo:hi], bins, channel_names, scale, identification._fit_residues)
                 unmasked = np.where(active, denom, np.inf)
                 return model, centered, np.where(dropped, np.inf, unmasked), unmasked
 
@@ -983,6 +934,9 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
             if not np.isfinite(per_channel).all() or not np.isfinite(err_channel).all() or not np.isfinite(other_channel).all():
                 reasons.append(f"{label}: non-finite tail or zero in-record DFT")
                 continue
+            if _identity:
+                _screen.check_channels(channel_names, dropped, drive_share, raw_dft,
+                                       tail, alt, scale, _MINUS_40_DB_AMPLITUDE)
             share = np.maximum(share, per_channel.max(axis=1))
             error = np.maximum(error, err_channel.max(axis=1))
             uncertain = (per_channel > 1e-2) != (other_channel > 1e-2)
@@ -1001,7 +955,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                 for k in np.flatnonzero(np.any(uncertain, axis=1)):
                     reasons.append(f"{label}: identification windows disagree at {bins[k]:.12g} Hz")
         except (ValueError, np.linalg.LinAlgError, FloatingPointError) as exc:
-            reasons.append(f"{label}: {exc}")
+            reasons.append(_screen.refuse(f"{label}: {exc}"))
     for k in np.flatnonzero(kept_count == 0):
         if dropped_names[k]:
             reasons.append(f"every channel dropped at read bin {bins[k]:.12g} Hz")
@@ -1054,11 +1008,35 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     operand maps column names to weights. Identification and its channel
     diagnostics retain the original denominators, independently of the reader.
     Returned tails use the whole-record plain DFT origin, including exp(-iwNdt).
+    ``reader['sources']`` are known columns that ended inside the record: they
+    enter the operands without a tail or a rounding floor. ``entries`` may be a
+    function of (freqs, dt).
     A reader aligns each tail with the shared host physical-clock stamp,
     preserving the host record's double precision without another E/H phase
     formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
     """
+    from rfx.measurement.ringdown_residual import check_residual
+
+    records = tuple(records)
+    drives = known_drives if known_drives is None or isinstance(known_drives, ValueError) else tuple(known_drives)
+
+    def attempt(limit, screen):
+        return _record_end_attempt(
+            records, dt, source_end, freqs, identification=identification, freq_max=limit,
+            rounding_groups=rounding_groups, _record_results=_record_results,
+            known_drives=drives, n_record=n_record, scale_groups=scale_groups,
+            _channel_labels=_channel_labels, reader=reader, screen=screen)
+
+    return check_residual(attempt, freq_max, _record_results)
+
+
+_channel_tail_witness = record_end_error
+
+
+def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_max,
+                        rounding_groups, _record_results, known_drives, n_record,
+                        scale_groups, _channel_labels, reader, screen):
     from rfx.core.jax_utils import is_tracer
     from rfx.sparams._settling_groups import column_metadata
     from rfx.measurement.dft import host_stamp
@@ -1067,12 +1045,12 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     records = tuple(records)
     tails: dict[str, tuple] = {}
     windows: dict[int, tuple] = {}
-    result = _channel_tail_witness(
+    result = _channel_tail_attempt(
         records, dt, source_end, freqs, identification=identification, freq_max=freq_max,
         rounding_groups=rounding_groups if reader is None else None,
         _record_results=_record_results, known_drives=known_drives,
         n_record=n_record, scale_groups=scale_groups, _channel_labels=_channel_labels,
-        _tails=tails, _window_starts=windows)
+        _tails=tails, _window_starts=windows, _screen=screen, _identity=reader is None)
     result = result._replace(tails_per_channel={k: v[0] for k, v in tails.items()},
                              second_tails_per_channel={k: v[1] for k, v in tails.items()},
                              window_starts=windows)
@@ -1081,7 +1059,7 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     if reader.get('reason'):
         return result._replace(status='undetermined', db=float('nan'), reason=reader['reason'])
     if (is_tracer(freqs) or is_tracer(dt) or dt is None
-            or any(is_tracer(raw) for _, raw in records)):
+            or any(is_tracer(raw) for _, raw in (*records, *reader.get('sources', {}).items()))):
         return result
     bins = np.asarray(freqs, dtype=float).reshape(-1)
     if not bins.size or not windows:
@@ -1102,23 +1080,25 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
              for name, y in columns.items()}
     largest = {key: max(peaks[name] for name in columns if groups[name] == key)
                for key in groups.values()}
-    spectra, aligned_tails, sigma = {}, {}, {}
+    spectra, aligned_tails, sigma, residual = {}, {}, {}, {}
     for name, y in columns.items():
         kind, factor = reader['sampling'].get(name, ('E', 1.))
         stamp = factor * host_stamp(bins, dt, (kind,))[:, 0]
         spectra[name] = stamp * plain_dft(y, dt, bins)
-        pair = tails.get(name, (np.zeros(bins.size, complex),) * 2)
-        aligned_tails[name] = tuple(stamp * t for t in pair)
+        residual[name] = abs(stamp) * screen.amount.get(name, 0.)
+        aligned_tails[name] = tuple(stamp * t for t in tails.get(name, (np.zeros(bins.size, complex),) * 2))
         eps = np.finfo(y.real.dtype).eps
         nw = len(y) - windows[len(y)][0]
         sigma[name] = factor * _ROUNDING_TAIL_EPS_MULTIPLE * eps * largest[groups[name]] * dt * np.sqrt(nw)
+    known = reader.get('sources', {})
     errors, second_errors, kappas, floors, statuses = {}, {}, {}, {}, {}
     drive = np.asarray(result.drive_share_per_bin)
     if not drive.size:
         drive = np.zeros(bins.size)
     reasons = []
-    for entry, operands in reader['entries'].items():
+    for entry, operands in entries_with_ended_columns(reader, bins, dt, spectra, aligned_tails, sigma).items():
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
+        extra: dict[str, np.ndarray] = {}
         for weights in operands:
             q = sum(w * spectra[name] for name, w in weights.items())
             numerator = sum(abs(w) * abs(aligned_tails[name][0])
@@ -1126,6 +1106,10 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
             alternate = sum(abs(w) * abs(aligned_tails[name][1])
                             for name, w in weights.items() if name not in skip)
             with np.errstate(divide='ignore', invalid='ignore'):
+                for name, w in weights.items():
+                    if name in screen.amount and name not in skip:
+                        term = np.where(np.asarray(w) != 0, abs(w) * residual[name] / abs(q), 0.)
+                        extra[name] = extra.get(name, 0.) + term
                 error += numerator / abs(q)
                 other += alternate / abs(q)
                 kappa += sum(abs(w) * abs(spectra[name]) for name, w in weights.items()) / abs(q)
@@ -1146,11 +1130,13 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
         else:
             status = 'fail' if np.any(error > 1e-2) else 'pass'
         if all(np.all(columns[name] == 0) for name, weight in operands[0].items()
-               if np.any(np.asarray(weight) != 0)):
+               if name not in known and np.any(np.asarray(weight) != 0)):
             entry_reason = ('no field recorded at the receiving port over the whole record; '
                             'the record cannot tell an isolated port from a wave that has not arrived')
         if entry_reason:
             reasons.append(f'{entry}: {entry_reason}')
+        if status == 'pass':
+            screen.check_entry(entry, extra, np.maximum(error, other), _MINUS_40_DB_AMPLITUDE)
         statuses[entry] = status
     if not statuses:
         return result._replace(status='undetermined', db=float('nan'), reason='no S reader entries')
@@ -1166,5 +1152,5 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
         record_end_floor_per_bin=np.maximum.reduce(list(floors.values())),
         record_end_error_per_entry=errors, status_per_entry=statuses,
         record_end_error_second_per_entry=second_errors,
-        tails_per_channel={k: v[0] for k, v in aligned_tails.items()},
-        second_tails_per_channel={k: v[1] for k, v in aligned_tails.items()})
+        tails_per_channel={k: v[0] for k, v in aligned_tails.items() if k not in known},
+        second_tails_per_channel={k: v[1] for k, v in aligned_tails.items() if k not in known})

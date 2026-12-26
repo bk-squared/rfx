@@ -9,7 +9,7 @@ from rfx._internal._precision import HIGHEST
 from rfx.core.jax_utils import complex_inv
 import numpy as np
 from rfx.grid import Grid
-from rfx.model.coax_stamp import SMA_PIN_RADIUS, SMA_OUTER_RADIUS, PTFE_EPS_R, _require_coaxial_aperture, _coaxial_port_geometry
+from rfx.model.coax_stamp import SMA_PIN_RADIUS, SMA_OUTER_RADIUS, PTFE_EPS_R, _require_coaxial_aperture, _coaxial_port_geometry, coax_conductor_cells
 
 if TYPE_CHECKING:
     from rfx.sources.coaxial_port import CoaxialPort
@@ -183,8 +183,10 @@ def coaxial_tem_reference_plane_vi_from_cartesian_plane(
     radial_positions_m:
         Optional radial integration points.  By default, all available
         positive-``u`` grid coordinates that lie inside ``[inner, outer]`` are
-        used.  The caller may pass a denser grid for synthetic or interpolated
-        data.
+        used, the nodes on the two conductors included, and the part of the
+        gap between a conductor and the node nearest to it is added with the
+        ``1/r`` law of the TEM field.  The caller may pass a denser grid for
+        synthetic or interpolated data.
     h_sample_radius_m:
         Optional radius for the azimuthal H-loop.  Defaults to the geometric
         mean of the inner and outer conductor radii.
@@ -218,13 +220,29 @@ def coaxial_tem_reference_plane_vi_from_cartesian_plane(
             f"{e_u.shape}, {e_v.shape}, {h_u.shape}, {h_v.shape}"
         )
 
+    return _coaxial_plane_vi(
+        (e_u, u_coords, v_coords), (h_u, u_coords, v_coords), (h_v, u_coords, v_coords),
+        center_u=center_u, center_v=center_v, inner_radius=inner_radius, outer_radius=outer_radius,
+        eps_r=eps_r, radial_positions_m=radial_positions_m, h_sample_radius_m=h_sample_radius_m,
+        azimuthal_angles_rad=azimuthal_angles_rad, voltage_sign=voltage_sign, current_sign=current_sign)
+
+
+def _coaxial_plane_vi(e_u, h_u, h_v, *, center_u, center_v, inner_radius, outer_radius, eps_r,
+                      radial_positions_m=None, h_sample_radius_m=None, azimuthal_angles_rad=None,
+                      voltage_sign=1.0, current_sign=1.0) -> CoaxialTEMCartesianPlaneVI:
+    """V/I of field planes given as (samples, u coordinates, v coordinates), each at its own places."""
+    u_coords = e_u[1]
     if radial_positions_m is None:
+        cell = float(np.min(np.diff(u_coords)))
+        rounding = 1e-6 * cell + min(4 * np.finfo(np.float32).eps * float(np.max(np.abs(u_coords))), 1e-2 * cell)
         radial_positions = u_coords - center_u
-        radial_positions = radial_positions[
-            (radial_positions >= inner_radius) & (radial_positions <= outer_radius)
-        ]
-        if radial_positions.size < 2:
-            radial_positions = np.linspace(inner_radius, outer_radius, 33)
+        radial_positions = np.clip(radial_positions[
+            (radial_positions >= inner_radius - rounding) & (radial_positions <= outer_radius + rounding)
+        ], inner_radius, outer_radius)
+        if not radial_positions.size:
+            raise ValueError(
+                f"no sample of the plane lies in the coax gap from {inner_radius:g} m to {outer_radius:g} m along +u; "
+                f"sample it on cells finer than {cell:g} m, or give radial_positions_m")
     else:
         radial_positions = np.asarray(radial_positions_m, dtype=np.float64)
 
@@ -242,22 +260,21 @@ def coaxial_tem_reference_plane_vi_from_cartesian_plane(
             raise ValueError("azimuthal_angles_rad must be finite")
 
     e_radial = _interp_bilinear_plane(
-        e_u,
-        u_coords,
-        v_coords,
+        *e_u,
         center_u + radial_positions,
         np.full_like(radial_positions, center_v),
     )
 
     loop_u = center_u + h_radius * np.cos(angles)
     loop_v = center_v + h_radius * np.sin(angles)
-    h_u_loop = _interp_bilinear_plane(h_u, u_coords, v_coords, loop_u, loop_v)
-    h_v_loop = _interp_bilinear_plane(h_v, u_coords, v_coords, loop_u, loop_v)
+    h_u_loop = _interp_bilinear_plane(*h_u, loop_u, loop_v)
+    h_v_loop = _interp_bilinear_plane(*h_v, loop_u, loop_v)
     h_phi = -h_u_loop * np.sin(angles) + h_v_loop * np.cos(angles)
 
+    single = radial_positions.size == 1 and radial_positions_m is None
     vi = coaxial_tem_reference_plane_vi(
-        radial_positions,
-        e_radial,
+        np.array([inner_radius, outer_radius]) if single else radial_positions,
+        np.zeros((*e_radial.shape[:-1], 2)) if single else e_radial,
         h_phi,
         h_sample_radius_m=h_radius,
         inner_radius=inner_radius,
@@ -266,6 +283,11 @@ def coaxial_tem_reference_plane_vi_from_cartesian_plane(
         voltage_sign=voltage_sign,
         current_sign=current_sign,
     )
+    if radial_positions_m is None:
+        first, last = radial_positions[0], radial_positions[-1]
+        vi = vi._replace(voltage=vi.voltage + float(voltage_sign) * (
+            e_radial[..., 0] * first * np.log(first / inner_radius)
+            + e_radial[..., -1] * last * np.log(outer_radius / last)))
     return CoaxialTEMCartesianPlaneVI(
         vi=vi,
         radial_positions_m=radial_positions,
@@ -405,11 +427,15 @@ def extract_coaxial_plane_vi_from_dft(
 ) -> CoaxialTEMCartesianPlaneVI:
     """Pull V/I phasors from DFT plane probes at the coaxial reference plane.
 
-    A convenience wrapper: it takes the DFT-plane outputs (one per
-    Ex/Ey/Hx/Hy component) and delegates to
-    :func:`coaxial_tem_reference_plane_vi_from_cartesian_plane`, which
-    already implements the radial line-integral / azimuthal loop-integral
-    extraction with bilinear interpolation.
+    It takes the DFT-plane outputs as the solver stores them (one per
+    Ex/Ey/Hx/Hy component), reads each component at its own place in the
+    cell (Ex and Hy half a cell up in x, Ey and Hx half a cell up in y) and
+    forms the azimuthal loop integral of
+    :func:`coaxial_tem_reference_plane_vi_from_cartesian_plane`. The voltage
+    is the sum of Ex over the whole edges between the pin and the shell as
+    the mesh fills them, not up to the drawn radii. The two H
+    planes stand half a cell above the E planes of the same index, so the
+    current belongs to that height.
 
     The plane probes must be on the same cross-section that
     :func:`build_coaxial_tem_plane_source_specs` injected on, i.e.
@@ -428,27 +454,44 @@ def extract_coaxial_plane_vi_from_dft(
     biased away from 1 by numerical asymmetries.
     """
 
-    _, direction, _, _, _, _ = _coaxial_port_geometry(grid, port)
+    from rfx.model.coax_mesh import feed_mesh, transverse_coordinates
+    from .coax_voltage import coax_voltage_weights
+    mesh = feed_mesh(grid, port)
+    _, direction, _, _, _, _ = _coaxial_port_geometry(mesh, port)
     current_sign = float(direction)
 
-    u_coords = (np.arange(grid.nx, dtype=np.float64) - grid.pad_x_lo) * grid.dx
-    v_coords = (np.arange(grid.ny, dtype=np.float64) - grid.pad_y_lo) * grid.dx
-    return coaxial_tem_reference_plane_vi_from_cartesian_plane(
-        u_coords,
-        v_coords,
-        np.asarray(ex_dft, dtype=np.complex128),
-        np.asarray(ey_dft, dtype=np.complex128),
-        np.asarray(hx_dft, dtype=np.complex128),
-        np.asarray(hy_dft, dtype=np.complex128),
-        center_u_m=float(port.position[0]),
-        center_v_m=float(port.position[1]),
+    _validate_coaxial_tem_geometry(port.pin_radius, port.outer_radius, eps_r=eps_r)
+    shapes = [np.shape(plane) for plane in (ex_dft, ey_dft, hx_dft, hy_dft)]
+    if len(set(shapes)) != 1:
+        raise ValueError(f"ex_dft/ey_dft/hx_dft/hy_dft must have identical shapes, got {shapes}")
+    u_nodes, v_nodes = (transverse_coordinates(mesh, axis, centres=False) for axis in (0, 1))
+    u_centres, v_centres = (transverse_coordinates(mesh, axis, centres=True) for axis in (0, 1))
+
+    def plane(samples, u, v, name):
+        return _validate_plane_field(samples, u, v, name=name), u, v
+
+    ex = plane(ex_dft, u_centres, v_nodes, "ex_dft")
+    read = _coaxial_plane_vi(
+        ex,
+        plane(hx_dft, u_nodes, v_centres, "hx_dft"),
+        plane(hy_dft, u_centres, v_nodes, "hy_dft"),
+        center_u=float(port.position[0]),
+        center_v=float(port.position[1]),
         inner_radius=float(port.pin_radius),
         outer_radius=float(port.outer_radius),
         eps_r=float(eps_r),
+        radial_positions_m=(float(port.pin_radius), float(port.outer_radius)),
         current_sign=current_sign,
     )
-
-
+    cells = coax_conductor_cells(mesh, port, float(port.outer_radius))[:, :, None]
+    ladder = coax_voltage_weights(
+        mesh, center_xy=port.position[:2], pec_cell_mask=np.broadcast_to(cells, mesh.shape),
+        plane_index=plane_axial_index)
+    i, j, length = map(np.asarray, zip(*ladder))
+    radii = u_centres[i] - float(port.position[0])
+    return read._replace(
+        radial_positions_m=radii,
+        vi=read.vi._replace(voltage=np.sum(ex[0][..., i, j] * length, axis=-1), radial_positions_m=radii))
 
 
 STATUS_OK = 0
@@ -513,41 +556,96 @@ def coaxial_line_plane_voltage_jnp(
     return jnp.sum(ex[..., i, j] * jnp.asarray(length, dtype=ex.real.dtype), axis=-1)
 
 
+@jax.custom_jvp
+def _coax_acosh(h):
+    """Use the same complex branch for the coax fit and its derivative."""
+    return jnp.arccosh(h)
+
+
+@_coax_acosh.defjvp
+def _coax_acosh_jvp(primals, tangents):
+    """Differentiate cosh(a) = h on the branch selected by the primal."""
+    (h,), (dh,) = primals, tangents
+    a = _coax_acosh(h)
+    return a, dh / jnp.sinh(a)
+
+
+def two_waves_differ(h, eps):
+    """Whether e^{+γΔ} and e^{-γΔ} differ by more than the rounding ``eps`` of the samples, for h = cosh(γΔ).
+
+    They are equal where the planes lie a whole number of half wavelengths apart and at zero frequency.
+    The samples then hold no split into two directions, and h² - 1 = sinh²(γΔ) is zero.
+    """
+    return abs(h * h - 1.0) > 8 * eps
+
+
+@jax.jit
+def _coax_endpoint(v, negative, lossy):
+    """Measure d = ±cosh(γΔ) − 1 from differences before rounding the recurrence.
+
+    Near either endpoint the two large sums in the recurrence agree to
+    a few ulps. Subtract the repeated or alternating sample first, so
+    the rank test on d(d+2) keeps those digits in the sample precision.
+    Within 8 eps of ±1, recover the phase from d = 2 sinh²(z/2)
+    without adding the endpoint back.
+    """
+    centre = v[1:-1]
+    den = jnp.sum(jnp.abs(centre) ** 2)
+    reference = jnp.where(negative, -centre, centre)
+    difference = (v[:-2] - reference) + (v[2:] - reference)
+    d = jnp.sum(difference * jnp.conj(reference)) / jnp.where(den > 0, 2 * den, 1.)
+    propagating = (den > 0) & (lossy | (d.real <= 0))
+    return d, propagating & (jnp.abs(d * (d + 2)) > 8 * jnp.finfo(v.dtype).eps)
+
+
 def _coaxial_line_reflection_jnp(
     z, plane_voltages, *, reference_plane_m, D, z0, load_below, lossy=False, _bin_ok=True
 ) -> CoaxialLineReflection:
     """``jax.numpy`` core of :func:`coaxial_line_reflection_from_plane_voltages`.
 
-    Reached ONLY for *traced* voltages (``jax.grad`` / ``jax.jit``); the concrete
-    path stays in NumPy (float64) so the validated-precision residual gates are
-    byte-identical. ``z`` / ``D`` / ``z0`` / ``load_below`` are static geometry
+    Used for traced voltages and explicit JAX fits. The NumPy fit shares
+    the rank decision at the sample precision.
+    ``z`` / ``D`` / ``z0`` / ``load_below`` are static geometry
     (plain Python / NumPy) — only ``plane_voltages`` carries the tape. Singular
     points (all-zero field, zero incident wave) use double-``where`` so the
     gradient stays finite at a perfect match / null.
     """
+    from .two_wave_fit import column_rounding, power_of_two_scale, two_wave_amplitudes
     V = jnp.asarray(plane_voltages)
+    scale = power_of_two_scale(V)
+    V = V / scale
     Vm, Vc, Vp = V[:-2], V[1:-1], V[2:]
     den = jnp.sum(jnp.abs(Vc) ** 2)
     safe_den = jnp.where(den > 0.0, den, 1.0)
     p = jnp.sum((Vm + Vp) * jnp.conj(Vc)) / safe_den
     h = p / 2.0 + 0j
-    prop_ok = (jnp.asarray(True) if lossy else (den > 0.0) & (jnp.abs(jnp.real(h)) <= 1.0)) & _bin_ok
-    safe_h = jnp.where(prop_ok, h, 0.0 + 0j)
-    gamma = jnp.arccosh(safe_h) / D
+    negative = h.real < 0
+    d, prop_ok = _coax_endpoint(V, negative, lossy)
+    prop_ok = prop_ok & _bin_ok
+    near = prop_ok & (jnp.abs(d) <= 8 * jnp.finfo(V.dtype).eps)
+    safe_h = jnp.where(prop_ok & ~near, h, 0.0 + 0j)
+
+    def endpoint_phase(_):
+        small = 2 * jnp.arcsinh(jnp.sqrt(jnp.where(near, d, 1.) * .5 + 0j))
+        return jnp.where(negative, small.real + 1j * (jnp.pi - jnp.abs(small.imag)), small)
+
+    gamma = jax.lax.cond(near, endpoint_phase, _coax_acosh, safe_h) / D
     gamma = jnp.where(jnp.imag(gamma) < 0.0, jnp.conj(gamma), gamma)
-    rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / (jnp.abs(p) ** 2 * den + 1e-300)
+    rec_den = jnp.abs(p) ** 2 * den
+    rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / jnp.where(rec_den > 0, rec_den, 1.)
     rec_ok = rec_arg > 0.0
     rec_resid = jnp.where(rec_ok, jnp.sqrt(jnp.where(rec_ok, rec_arg, 1.0)), 0.0)
 
     zc = jnp.asarray(z) - z0
     Phi = jnp.stack([jnp.exp(+gamma * zc), jnp.exp(-gamma * zc)], axis=1)
-    AB, *_ = jnp.linalg.lstsq(Phi, V, rcond=None)
+    AB = two_wave_amplitudes(Phi, V, column_rounding(jnp.abs(gamma) * jnp.abs(jnp.asarray(zc))))
     A, B = AB[0], AB[1]
     resid = jnp.matmul(Phi, AB, precision=HIGHEST) - V
     fit_sq = jnp.sum(jnp.abs(resid) ** 2)
     fit_ok = fit_sq > 0.0
     fit_num = jnp.where(fit_ok, jnp.sqrt(jnp.where(fit_ok, fit_sq, 1.0)), 0.0)
-    fit_resid = fit_num / (jnp.sqrt(jnp.sum(jnp.abs(V) ** 2)) + 1e-300)
+    power = jnp.sum(jnp.abs(V) ** 2)
+    fit_resid = fit_num / jnp.sqrt(jnp.where(power > 0, power, 1.))
 
     zr = reference_plane_m - z0
     a_wave = A * jnp.exp(+gamma * zr)
@@ -563,10 +661,10 @@ def _coaxial_line_reflection_jnp(
     return CoaxialLineReflection(
         gamma=jnp.where(prop_ok, gamma, jnp.nan + 1j * jnp.nan),
         reflection=reflection,
-        recurrence_residual=rec_resid,
+        recurrence_residual=jnp.where(rec_den > 0, rec_resid, jnp.nan),
         fit_residual=jnp.where(prop_ok, fit_resid, jnp.nan),
-        forward_amp=jnp.where(prop_ok, v_inc, jnp.nan + 1j * jnp.nan),
-        backward_amp=jnp.where(prop_ok, v_ref, jnp.nan + 1j * jnp.nan),
+        forward_amp=jnp.where(prop_ok, v_inc * scale, jnp.nan + 1j * jnp.nan),
+        backward_amp=jnp.where(prop_ok, v_ref * scale, jnp.nan + 1j * jnp.nan),
         propagating_ok=prop_ok,
         status_code=jnp.asarray(STATUS_NOT_APPLICABLE_LOSSY) if lossy else jnp.where(prop_ok, STATUS_OK, STATUS_NOT_PROPAGATING),
     )
@@ -605,8 +703,8 @@ def coaxial_line_reflection_from_plane_voltages(
     ``Γ`` is differentiable w.r.t. the modal ``plane_voltages``: *traced* inputs
     (``jax.grad`` / ``jax.jit``) run a ``jax.numpy`` core
     (:func:`_coaxial_line_reflection_jnp`), while *concrete* inputs keep the
-    NumPy (float64) path so the validated-precision residual gates stay
-    byte-identical. Plane *positions* are static geometry. This is an
+    NumPy (float64) fit. Both decide rank at the precision of the samples.
+    Plane *positions* are static geometry. This is an
     ``extractor``-level AD property. The enclosing
     ``Simulation.compute_coaxial_line_reflection(..., eps_scale=...)`` method
     uses ``coaxial_line_plane_voltage_jnp`` and is checked end to end by
@@ -640,25 +738,33 @@ def coaxial_line_reflection_from_plane_voltages(
             D=D, z0=z0, load_below=load_below, lossy=lossy, _bin_ok=_bin_ok,
         )
 
-    V = np.asarray(plane_voltages, dtype=np.complex128)
+    samples = np.asarray(plane_voltages)
+    sample_type = np.result_type(samples.dtype, np.complex64)
+    V = samples.astype(np.complex128)
 
     Vm, Vc, Vp = V[:-2], V[1:-1], V[2:]
     den = float(np.sum(np.abs(Vc) ** 2))
     p = np.sum((Vm + Vp) * np.conj(Vc)) / np.where(den > 0.0, den, 1.0)
     h = p / 2.0 + 0j
-    prop_ok = (True if lossy else bool((den > 0.0) & (abs(np.real(h)) <= 1.0))) and bool(_bin_ok)
+    if sample_type == np.complex64 or jax.config.x64_enabled:
+        from .two_wave_fit import power_of_two_scale
+        with jax.ensure_compile_time_eval():
+            v = jnp.asarray(samples, dtype=sample_type)
+            prop_ok = bool(_coax_endpoint(v / power_of_two_scale(v), h.real < 0, lossy)[1])
+    else:
+        prop_ok = den > 0 and (lossy or abs(h.real) <= 1) and bool(two_waves_differ(h, np.finfo(sample_type).eps))
+    prop_ok = bool(prop_ok and _bin_ok)
     safe_h = np.where(prop_ok, h, 0.0 + 0j)
     gamma = np.arccosh(safe_h) / D
     if np.imag(gamma) < 0.0:
         gamma = np.conj(gamma)
-    rec_resid = float(
-        np.sqrt(np.sum(np.abs((Vm + Vp) - p * Vc) ** 2) / (np.abs(p) ** 2 * den + 1e-300))
-    )
+    rec_den = np.abs(p) ** 2 * den
+    rec_resid = float(np.sqrt(np.sum(np.abs((Vm + Vp) - p * Vc) ** 2) / rec_den)) if rec_den > 0 else np.nan
 
     Phi = np.stack([np.exp(+gamma * (z - z0)), np.exp(-gamma * (z - z0))], axis=1)
     AB, *_ = np.linalg.lstsq(Phi, V, rcond=None)
     A, B = complex(AB[0]), complex(AB[1])
-    fit_resid = float(np.linalg.norm(Phi @ AB - V) / (np.linalg.norm(V) + 1e-300))
+    fit_resid = float(np.linalg.norm(Phi @ AB - V) / np.linalg.norm(V)) if prop_ok else np.nan
 
     zr = float(reference_plane_m) - z0
     a_wave = A * np.exp(+gamma * zr)
@@ -700,8 +806,17 @@ class TwoPortWaveSolve(NamedTuple):
     cond_a: np.ndarray
 
 
+def _independent_drives(a, xp):
+    """For two unit columns the Frobenius condition is 2/|det|. Require it below 1/(2 eps)."""
+    from rfx.core.scale import over_power_of_two
+    (a,), _ = over_power_of_two(a, axis=-2, xp=xp)
+    norms = xp.sqrt(xp.sum(xp.abs(a) ** 2, axis=-2))
+    det = a[..., 0, 0] * a[..., 1, 1] - a[..., 0, 1] * a[..., 1, 0]
+    return xp.abs(det) > 4 * xp.finfo(a.dtype).eps * norms[..., 0] * norms[..., 1]
+
+
 def _solve_two_port_from_wave_amplitudes_jnp(a_inc, b_out) -> TwoPortWaveSolve:
-    """Solve each finite slice, replacing refused A/B before inversion and conditioning.
+    """Solve each full-rank slice, replacing refused A/B before inversion and conditioning.
 
     Refused slices expose complex NaN S and NaN condition numbers. Their
     surrogate identity and zero matrices prevent invalid derivatives.
@@ -720,7 +835,10 @@ def _solve_two_port_from_wave_amplitudes_jnp(a_inc, b_out) -> TwoPortWaveSolve:
     A = jnp.moveaxis(a, -1, 0)
     B = jnp.moveaxis(b, -1, 0)
     bin_ok = jnp.all(jnp.isfinite(A) & jnp.isfinite(B), axis=(-2, -1))
-    safe_a = jnp.where(bin_ok[:, None, None], A, jnp.eye(2, dtype=A.dtype))
+    one = jnp.eye(2, dtype=A.dtype)
+    fixed = jax.lax.stop_gradient(jnp.where(bin_ok[:, None, None], A, one))
+    bin_ok &= _independent_drives(fixed, jnp)
+    safe_a = jnp.where(bin_ok[:, None, None], A, one)
     safe_b = jnp.where(bin_ok[:, None, None], B, 0.0)
     s = jnp.matmul(safe_b, complex_inv(safe_a), precision=HIGHEST)
     s = jnp.where(bin_ok[:, None, None], s, jnp.nan + 1j * jnp.nan)
@@ -745,8 +863,8 @@ def solve_two_port_from_wave_amplitudes(
         both referred to port ``j``'s own reference plane.
     cond_warn : float
         Emit a warning when the incident matrix's condition number exceeds this
-        at any frequency. The solve is still returned — ``cond_a`` carries the
-        per-frequency number so a caller can mask bins itself.
+        at any frequency. The solve is returned unless the drive columns
+        are dependent to sample precision, in which case S is NaN.
 
         **This threshold flags DEGENERACY, not accuracy, and a value below it
         is not a reliability certificate.** The recovered ``S`` inherits the
@@ -827,10 +945,8 @@ def solve_two_port_from_wave_amplitudes(
     ``S`` is differentiable w.r.t. traced wave amplitudes (``jax.grad`` /
     ``jax.jit``): a ``jax.numpy`` core computes ``S = B @ inv(A)`` per
     frequency, batched (:func:`_solve_two_port_from_wave_amplitudes_jnp`),
-    while concrete inputs keep this NumPy path UNCHANGED, byte-for-byte
-    (including the ill-conditioning warning and per-bin NaN handling, which
-    are Python control flow on concrete values with no jnp equivalent under
-    trace). Reached by ``Simulation.compute_coaxial_two_port(...,
+    while concrete inputs use NumPy and warn for ill-conditioned drives.
+    Reached by ``Simulation.compute_coaxial_two_port(...,
     eps_scale=...)`` via :func:`rfx.api._sparams._assemble_coaxial_two_port_from_voltages`.
 
     ``_prefer_jnp`` forces the jnp core even for CONCRETE inputs — used by
@@ -870,7 +986,7 @@ def solve_two_port_from_wave_amplitudes(
             cond[k] = np.nan
             continue
         cond[k] = float(np.linalg.cond(A))
-        if not np.isfinite(cond[k]):
+        if not np.isfinite(cond[k]) or not _independent_drives(np.asarray(a_inc)[:, :, k], np):
             continue
         try:
             s[:, :, k] = B @ np.linalg.inv(A)

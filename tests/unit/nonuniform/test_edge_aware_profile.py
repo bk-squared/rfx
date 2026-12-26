@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from rfx.mesh_edges import (EDGE_OFFSET, SheetEdge, edge_aware_profile,
-                            edge_aware_profiles)
+                            edge_aware_profiles, edge_offset_rule)
 
 
 def _straddling_cell(nodes, x):
@@ -247,7 +247,7 @@ def test_the_advisory_keeps_a_free_edge_under_a_sheet_on_another_plane():
     upper = Box((20e-3, 10e-3, 4e-3), (30e-3, 20e-3, 4e-3))
     rows = _sheet_size_rows([lower, upper])
     assert len(rows) == 1
-    assert rows[0].count(f"(+{200 * EDGE_OFFSET * 1e-3 / 10e-3:.2f}%)") == 4
+    assert rows[0].count(f"(+{200 * edge_offset_rule(1.0, 1.0) * 1e-3 / 10e-3:.2f}%)") == 4
 
 
 def test_coincident_opposite_edges_are_refused_not_divided_by():
@@ -285,8 +285,8 @@ def test_the_advisory_does_not_count_a_seam_as_a_free_edge():
     rel = {ax: [float(v) for v in re.findall(
         rf"{ax}: drawn 10mm, nodes cover 10mm, solved as [0-9.]+mm "
         r"\(\+([0-9.]+)%\)", rows[0])] for ax in "xy"}
-    assert rel["x"] == [pytest.approx(100 * EDGE_OFFSET * 1e-3 / 10e-3)] * 2
-    assert rel["y"] == [pytest.approx(200 * EDGE_OFFSET * 1e-3 / 10e-3)] * 2
+    assert rel["x"] == [pytest.approx(100 * edge_offset_rule(1.0, 1.0) * 1e-3 / 10e-3, abs=0.005)] * 2
+    assert rel["y"] == [pytest.approx(200 * edge_offset_rule(1.0, 1.0) * 1e-3 / 10e-3, abs=0.005)] * 2
 
 
 

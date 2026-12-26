@@ -28,6 +28,7 @@ Reference:
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -35,6 +36,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.grid import C0
+from rfx.core.scale import wave_ratio
 from rfx.core.yee import FDTDState, EPS_0, MU_0
 
 
@@ -108,6 +110,21 @@ def init_floquet_dft(
     )
 
 
+def _specular_te_waves(acc, theta_deg):
+    e1_avg = jnp.mean(acc.e_tang1_dft, axis=(1, 2))
+    h2_avg = jnp.mean(acc.h_tang2_dft, axis=(1, 2))
+
+    theta = math.radians(theta_deg)
+    eta0 = jnp.sqrt(MU_0 / EPS_0)
+
+    cos_theta = max(math.cos(theta), 1e-10)
+    eta_te = eta0 / cos_theta
+
+    a_te = (e1_avg + eta_te * h2_avg) / 2.0
+    b_te = (e1_avg - eta_te * h2_avg) / 2.0
+    return a_te, b_te
+
+
 def extract_floquet_modes(
     acc: FloquetDFTAccumulator,
     dx: float,
@@ -147,6 +164,7 @@ def extract_floquet_modes(
         'S' : (n_modes, n_freqs) complex array of Floquet S-parameters
         'modes' : list of (m, n) mode index tuples
         'freqs' : frequency array
+    A zero forward amplitude or a nonfinite operand gives NaN in that S bin.
     For the specular TE mode traveling in +z, Hy has the sign of Ex and satisfies ``Hy = Ex / eta_te``."""
     if int(n_modes) != 1:
         raise NotImplementedError(
@@ -156,20 +174,9 @@ def extract_floquet_modes(
             f"returning only the (0,0) mode."
         )
 
-    e1_avg = jnp.mean(acc.e_tang1_dft, axis=(1, 2))
-    h2_avg = jnp.mean(acc.h_tang2_dft, axis=(1, 2))
-
-    theta = math.radians(theta_deg)
-    eta0 = jnp.sqrt(MU_0 / EPS_0)
-
-    cos_theta = max(math.cos(theta), 1e-10)
-    eta_te = eta0 / cos_theta
-
-    a_te = (e1_avg + eta_te * h2_avg) / 2.0
-    b_te = (e1_avg - eta_te * h2_avg) / 2.0
-
+    a_te, b_te = _specular_te_waves(acc, theta_deg)
     modes_list = [(0, 0)]
-    S_00 = b_te / jnp.where(jnp.abs(a_te) > 1e-30, a_te, 1e-30)
+    S_00 = wave_ratio(b_te, a_te, missing=np.nan)
 
     result = {
         'S': S_00[None, :],
@@ -229,30 +236,51 @@ class FloquetPort:
     amplitude: float = 1.0
 
 
-def floquet_port_source(grid, entry, freq_max, domain, n_steps, *, dtype):
-    """The soft source a Floquet port declaration drives: ``(center, SourceSpec)``.
+def floquet_drive_component(entry):
+    """Electric field selected by the port orientation and polarization."""
+    if entry.polarization == "te":
+        return {"z": "ex", "x": "ey", "y": "ex"}[entry.axis]
+    return {"z": "ey", "x": "ez", "y": "ez"}[entry.axis]
 
-    A GaussianPulse at the centre of the port plane, on the first (TE) or
+
+def floquet_port_source(grid, entry, freq_max, domain, n_steps, *, dtype):
+    """The field source a Floquet port declaration drives: ``(center, FloquetSheet)``.
+
+    A GaussianPulse on every edge of the port plane, on the first (TE) or
     second (TM) tangential E component. The uniform run() and forward()
     runners inject it; the source-end collector reads its table.
     """
     from rfx.model.source_coefficients import uniform_source_table
     from rfx._internal._grid_metric import field_index
-    from rfx._internal._uniform_specs import SourceSpec
+    from rfx.model.floquet_source import FloquetSheet
     from rfx.sources.sources import GaussianPulse
 
     f0 = entry.f0 if entry.f0 is not None else freq_max / 2
     waveform = GaussianPulse(f0=f0, bandwidth=entry.bandwidth, amplitude=entry.amplitude)
     center = [domain[i] / 2.0 for i in range(3)]
     center["xyz".index(entry.axis)] = entry.position
-    if entry.polarization == "te":
-        component = {"z": "ex", "x": "ey", "y": "ex"}[entry.axis]
-    else:
-        component = {"z": "ey", "x": "ez", "y": "ez"}[entry.axis]
+    component = floquet_drive_component(entry)
     cell = field_index(grid, tuple(center), component)
     table = uniform_source_table(grid, cell, component, waveform, n_steps, None, dtype=dtype)
-    return tuple(center), SourceSpec(i=cell[0], j=cell[1], k=cell[2],
-                                     component=component, waveform=table)
+    return tuple(center), FloquetSheet(cell[0], cell[1], cell[2], component, table, "xyz".index(entry.axis))
+
+
+def warn_unread_analysis(*, freqs, n_freqs, scan_phi):
+    """Name the analysis settings of ``add_floquet_port`` that no run reads."""
+    from rfx.errors import ConfigurationWarning
+    from rfx._warning_origin import user_stacklevel
+    from rfx.runners._admission import _differs
+
+    given = [f"{name}={value}" for name, value, default in (
+        ("freqs", freqs, None), ("n_freqs", n_freqs, 50), ("scan_phi", scan_phi, 0.0))
+        if _differs(value, default)]
+    if given:
+        warnings.warn(
+            f"add_floquet_port({', '.join(given)}): not read. run() and forward() return the fields under "
+            "a Floquet port at normal incidence and form no Floquet S-parameters. For S-parameters accumulate "
+            "the planes with init_floquet_dft() and update_floquet_dft() at your own frequencies and pass them "
+            "to compute_floquet_s_params(), which also takes phi_deg.",
+            ConfigurationWarning, stacklevel=user_stacklevel())
 
 
 FLOQUET_TAIL_REASON = (
@@ -294,6 +322,10 @@ def compute_floquet_s_params(
 
     Uses incident, reflected, and (optionally) transmitted plane
     DFT data to compute S11 (reflection) and S21 (transmission).
+    S11 uses the forward amplitude on acc_ref and S21 uses the one on
+    acc_inc. A zero denominator or nonfinite operand gives NaN only
+    for the affected ratio. A transmitted null with finite nonzero
+    incidence gives zero.
 
     Parameters
     ----------
@@ -323,8 +355,6 @@ def compute_floquet_s_params(
     The two entries are Python strings: a function transformed by ``jax.jit``
     or ``jax.vmap`` returns only the numeric entries of this dict.
     """
-    inc_modes = extract_floquet_modes(
-        acc_inc, dx, Lx, Ly, freqs, theta_deg, phi_deg)
     ref_modes = extract_floquet_modes(
         acc_ref, dx, Lx, Ly, freqs, theta_deg, phi_deg)
 
@@ -334,13 +364,9 @@ def compute_floquet_s_params(
     }
 
     if acc_trans is not None:
-        trans_modes = extract_floquet_modes(
-            acc_trans, dx, Lx, Ly, freqs, theta_deg, phi_deg)
-        result['S21'] = trans_modes['forward_amplitude'] / jnp.where(
-            jnp.abs(inc_modes['forward_amplitude']) > 1e-30,
-            inc_modes['forward_amplitude'],
-            1e-30,
-        )
+        incident, _ = _specular_te_waves(acc_inc, theta_deg)
+        transmitted, _ = _specular_te_waves(acc_trans, theta_deg)
+        result['S21'] = wave_ratio(transmitted, incident, missing=np.nan)
 
     result['tail_status'] = 'cannot judge'
     result['tail_reason'] = FLOQUET_TAIL_REASON

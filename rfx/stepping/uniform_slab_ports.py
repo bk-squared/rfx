@@ -22,8 +22,11 @@ _STATE_SPEC = FDTDState(*(P('x'),) * 6, step=P())
 class UniformPortPlan:
     """Canonical port tables and result metadata shared by both slab loops."""
 
-    def __init__(self, grid, entries, specs, boundary, dtype, freqs):
-        """The attached plan's owners and table arrive by use_plan_tables."""
+    def __init__(self, grid, entries, specs, boundary, dtype, freqs, sources=None):
+        """The attached plan's owners and table arrive by use_plan_tables.
+
+        ``sources`` are the ports' source voltages, None for an undriven port.
+        """
         from rfx._internal._uniform_specs import WirePortSParamSpec, LumpedPortSParamSpec
         self.specs = tuple(specs)
         self.dt = grid.dt
@@ -31,12 +34,12 @@ class UniformPortPlan:
         self.metadata = []
         if freqs is not None:
             bins = jnp.asarray(freqs, dtype=jnp.float32)
-            for pe, spec in zip(entries, specs, strict=True):
+            for pe, spec, source in zip(entries, specs, sources or (None,) * len(specs), strict=True):
                 _, cells, kind, mid, _ = spec
                 self.metadata.append(
-                    WirePortSParamSpec(*mid, pe.component, bins, pe.impedance, cells, pe.excite)
+                    WirePortSParamSpec(*mid, pe.component, bins, pe.impedance, cells, pe.excite, source)
                     if kind == 'wire' else
-                    LumpedPortSParamSpec(*mid, pe.component, bins, pe.impedance, pe.excite))
+                    LumpedPortSParamSpec(*mid, pe.component, bins, pe.impedance, pe.excite, source))
 
     def use_plan_tables(self, owners, table):
         """Take the attached plan's port owners and completed-field table."""
@@ -105,7 +108,7 @@ class UniformSlabPorts(UniformPortPlan):
             physical = project(st, self.local_table(data))
             recorded_refs = references if self.record_vref else tuple(jnp.zeros_like(a) for a in references)
             samples = stack_samples(physical, self.specs, recorded_refs)
-            result = {'sparam_time_records': tuple(record.at[index].set(jax.lax.stop_gradient(sample))
+            result = {'sparam_time_records': tuple(record.at[index].set(sample)
                       for record, sample in zip(values['sparam_time_records'], samples, strict=True))}
             offsets = dict(wire=0, lumped=0)
             channel = 0

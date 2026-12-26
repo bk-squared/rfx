@@ -229,8 +229,8 @@ class TimePlaneRecords:
                  in_specs=(P("x"), _field_specs(state), P()), out_specs=P("x"), check_rep=False)
         def apply(local, fields, n, *, rank):
             frames = lax.switch(rank, branches, fields)
-            return tuple(lax.stop_gradient(lax.dynamic_update_slice(
-                history, value[None, None], (0, n, 0, 0)))
+            return tuple(lax.dynamic_update_slice(
+                history, value[None, None], (0, n, 0, 0))
                 for history, value in zip(local, frames))
         return apply(ranks, buffer, state, step)
 
@@ -259,7 +259,6 @@ class TimePlaneRecords:
                 value = join_owned(history, owners, shape, self.dtype, mesh=self.mesh,
                                    kind="time_planes", record_size=record_size,
                                    x_axis=None if self.templates[number].axis == 0 else 1)
-                value = lax.stop_gradient(value)
             result.append(value)
         return tuple(result)
 

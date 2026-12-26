@@ -4,8 +4,11 @@ and the patch edge it shorts. Build only.
 
 All expectations below are drawing/node literals in mm. U has 1 mm cells,
 planes 3 and 5; G has 0.2 mm cells from 3 to 3.8 and 1 mm outside.
-Free ends extend by 0.35 times their outside cell; joined ends stay on nodes.
-Case 3 bottom is one cell above ground (4 U / 3.2 G), giving offsets .35 / .07.
+Free ends extend by R = sqrt(2)/4 mm where the cells beside them are 1 mm in both
+directions; joined ends stay on nodes. The patch on G has cells of 0.2 and 1 mm
+below and above it, so its ends extend by the fixed 0.35 mm, except in case 6,
+where both are 1 mm. Case 3 bottom is one cell above ground (4 U / 3.2 G): on G
+the rule would close that gap of 0.2 mm, so the wall extends by 0.35 of it.
 """
 import contextlib
 import io
@@ -19,15 +22,16 @@ from rfx import Box, Simulation
 from rfx.mesh_edges import EDGE_OFFSET, edge_aware_profiles
 
 MM = 1e-3
+R = 2**0.5 / 4
 EXPECTED = {
-    1: ((3, 5, False, False), (3, 3.8, False, False), (5.65, 14.35, True, True)),
-    2: ((3, 5, False, False), (3, 3.8, False, False), (8, 14.35, False, True)),
-    3: ((3.65, 5, True, False), (3.13, 3.8, True, False), (8, 14.35, False, True)),
-    4: ((2.65, 5.35, True, True), (2.65, 4.15, True, True), None),
-    5: ((2.65, 5, True, False), (2.65, 3.8, True, False), None),
-    6: ((3, 5.35, False, True), (3, 4.15, False, True), (7.65, 14.35, True, True)),
-    7: ((3, 5.35, False, True), (3, 4.15, False, True), (8, 14.35, False, True)),
-    8: ((3, 5, False, False), (3, 3.8, False, False), (7.65, 14.35, True, True)),
+    1: ((3, 5, False, False), (3, 3.8, False, False), (6, 14, True, True)),
+    2: ((3, 5, False, False), (3, 3.8, False, False), (8, 14, False, True)),
+    3: ((4 - R, 5, True, False), (3.13, 3.8, True, False), (8, 14, False, True)),
+    4: ((3 - R, 5 + R, True, True), (3 - R, 3.8 + R, True, True), None),
+    5: ((3 - R, 5, True, False), (3 - R, 3.8, True, False), None),
+    6: ((3, 5 + R, False, True), (3, 3.8 + R, False, True), (8, 14, True, True)),
+    7: ((3, 5 + R, False, True), (3, 3.8 + R, False, True), (8, 14, False, True)),
+    8: ((3, 5, False, False), (3, 3.8, False, False), (8, 14, True, True)),
 }
 
 
@@ -132,7 +136,10 @@ def test_case(case, mesh):
     wall_u, wall_g, patch = EXPECTED[case]
     _assert_span(issues, fidelity, entities[labels['wall']], 'z', wall_g if graded else wall_u)
     if patch is not None:
-        _assert_span(issues, fidelity, entities[labels['patch']], 'x', patch)
+        lo, hi, free_lo, free_hi = patch
+        past = .35 if graded and case != 6 else R
+        _assert_span(issues, fidelity, entities[labels['patch']], 'x',
+                     (lo - past * free_lo, hi + past * free_hi, free_lo, free_hi))
     _census_matches(issues, fidelity, record)
 
 
@@ -194,7 +201,7 @@ def test_pinned_patch_metric_wall():
     _assert_span(issues, fidelity, entities[labels['wall']], 'z', (3, 5, False, False))
     patch = entities['pinned_sheet[0]'].sheet.solved_spans[0]
     assert (patch.free_lo, patch.free_hi) == (False, True)
-    assert (patch.lo, patch.hi) == pytest.approx((.008, .01435), abs=1e-12)
+    assert (patch.lo, patch.hi) == pytest.approx((.008, .014 + R * MM), abs=1e-12)
     _census_matches(issues, fidelity, record)
 
 

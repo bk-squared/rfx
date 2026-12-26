@@ -259,8 +259,10 @@ def test_edge_aware_profile_terminal_nodes(offset):
         assert nodes[first] - 4 * MM == pytest.approx(offset * (nodes[first] - nodes[first - 1]))
         end = last + 1
         assert 12 * MM - nodes[end] == pytest.approx(offset * (nodes[end + 1] - nodes[end]))
-        if offset == 0.35:
-            assert record.entities[0].axes[a].extent_m == pytest.approx(8 * MM, abs=1e-9)
+        past = sum(0.25 * np.hypot(cell, MM) for cell in (
+            nodes[first] - nodes[first - 1], nodes[end + 1] - nodes[end]))
+        assert record.entities[0].axes[a].extent_m == pytest.approx(
+            nodes[end] - nodes[first] + past, abs=1e-9)
 
 
 def test_box_half_cell_ties_and_narrow_ribbon():

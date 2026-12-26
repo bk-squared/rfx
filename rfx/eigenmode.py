@@ -1,10 +1,10 @@
 """Numerical eigenmode solver for rectangular waveguide cross-sections.
 
 Without material arrays the solver uses analytical vacuum modes. With
-uniform material arrays it solves the TE and TM scalar eigenproblems on
-the cross-section using SciPy. Both paths assume PEC walls.
+uniform material arrays it lists the exact TE and TM modes of the
+five-point scalar operator on the cross-section grid. Both paths assume PEC walls.
 
-This is a one-time precomputation (SciPy/NumPy, not JAX).
+This is a one-time precomputation (NumPy, not JAX).
 """
 
 from __future__ import annotations
@@ -12,13 +12,9 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import numpy as np
-from scipy import sparse
-from scipy.sparse.linalg import ArpackError, eigsh
 
 from rfx.model.waveguide_modes import _te_mode_profiles, _tm_mode_profiles
 from rfx.sources.waveguide_port import cutoff_frequency, C0_LOCAL
-
-_ZERO_MODE_MAX_EIGENVALUE = 1e-6
 
 
 class WaveguideMode(NamedTuple):
@@ -119,268 +115,27 @@ def _analytical_modes(a: float, b: float, dx: float,
     return modes
 
 
-def _build_laplacian_2d_neumann(ny: int, nz: int, dy: float, dz: float,
-                                 eps: np.ndarray | None = None,
-                                 ) -> sparse.csr_matrix:
-    """2D negative Laplacian with Neumann BC (for TE / Hx scalar problem).
+def _grid_mode_profiles(mode_type: str, m: int, n: int, ny: int, nz: int, dy: float, dz: float,
+                        ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Transverse (Ey, Ez, Hy, Hz) of one mode at the cell centres, with unit integral of Ey^2 + Ez^2.
 
-    Solves: -div(1/eps * grad(Hx)) = lambda * Hx  (TE modes)
-
-    When eps is uniform this reduces to the standard 5-point Laplacian.
-    For inhomogeneous eps, the finite-difference stencil incorporates
-    the spatially varying permittivity.
-
-    Parameters
-    ----------
-    ny, nz : int
-        Grid dimensions.
-    dy, dz : float
-        Cell sizes.
-    eps : ndarray (ny, nz) or None
-        Relative permittivity. None means uniform eps_r=1.
-
-    Returns
-    -------
-    L : sparse matrix (ny*nz, ny*nz)
-        The operator matrix.
+    The scalar field (Hx = cos cos for TE, Ex = sin sin for TM) sampled at the cell centres is an exact eigenvector
+    of the five-point operator between PEC walls half a cell outside. Its centred differences are the products below:
+    the wavenumber m pi / a of the continuum becomes sin(m pi / ny) / dy, which is zero across a single cell.
     """
-    N = ny * nz
-
-    def idx(i, j):
-        return i * nz + j
-
-    rows, cols, vals = [], [], []
-
-    for i in range(ny):
-        for j in range(nz):
-            k = idx(i, j)
-            diag_val = 0.0
-
-            if i > 0:
-                if eps is not None:
-                    eps_face = 2.0 / (eps[i, j] + eps[i - 1, j])
-                else:
-                    eps_face = 1.0
-                w = eps_face / (dy * dy)
-                rows.append(k)
-                cols.append(idx(i - 1, j))
-                vals.append(-w)
-                diag_val += w
-
-            if i < ny - 1:
-                if eps is not None:
-                    eps_face = 2.0 / (eps[i, j] + eps[i + 1, j])
-                else:
-                    eps_face = 1.0
-                w = eps_face / (dy * dy)
-                rows.append(k)
-                cols.append(idx(i + 1, j))
-                vals.append(-w)
-                diag_val += w
-
-            if j > 0:
-                if eps is not None:
-                    eps_face = 2.0 / (eps[i, j] + eps[i, j - 1])
-                else:
-                    eps_face = 1.0
-                w = eps_face / (dz * dz)
-                rows.append(k)
-                cols.append(idx(i, j - 1))
-                vals.append(-w)
-                diag_val += w
-
-            if j < nz - 1:
-                if eps is not None:
-                    eps_face = 2.0 / (eps[i, j] + eps[i, j + 1])
-                else:
-                    eps_face = 1.0
-                w = eps_face / (dz * dz)
-                rows.append(k)
-                cols.append(idx(i, j + 1))
-                vals.append(-w)
-                diag_val += w
-
-            rows.append(k)
-            cols.append(k)
-            vals.append(diag_val)
-
-    return sparse.csr_matrix((vals, (rows, cols)), shape=(N, N))
-
-
-def _build_laplacian_2d_dirichlet(ny: int, nz: int, dy: float, dz: float,
-                                   eps: np.ndarray | None = None,
-                                   ) -> sparse.csr_matrix:
-    """2D negative Laplacian with Dirichlet BC (for TM / Ex scalar problem).
-
-    Solves: -div(1/eps * grad(Ex)) = lambda * Ex  with Ex=0 on boundary.
-
-    Samples lie at cell centres, with the PEC wall halfway to the ghost
-    centre. An odd ghost reflection enforces zero field at that wall:
-    each missing face contributes 2/(eps_cell*d_axis**2) to the diagonal.
-    Interior faces retain the harmonic inverse-permittivity coefficient.
-    """
-    N = ny * nz
-
-    def idx(i, j):
-        return i * nz + j
-
-    rows, cols, vals = [], [], []
-
-    for i in range(ny):
-        for j in range(nz):
-            k = idx(i, j)
-            diag_val = 0.0
-
-            if i > 0:
-                if eps is not None:
-                    eps_face = 2.0 / (eps[i, j] + eps[i - 1, j])
-                else:
-                    eps_face = 1.0
-                w = eps_face / (dy * dy)
-                rows.append(k)
-                cols.append(idx(i - 1, j))
-                vals.append(-w)
-                diag_val += w
-            else:
-                if eps is not None:
-                    eps_face = 1.0 / eps[i, j]
-                else:
-                    eps_face = 1.0
-                diag_val += 2.0 * eps_face / (dy * dy)
-
-            if i < ny - 1:
-                if eps is not None:
-                    eps_face = 2.0 / (eps[i, j] + eps[i + 1, j])
-                else:
-                    eps_face = 1.0
-                w = eps_face / (dy * dy)
-                rows.append(k)
-                cols.append(idx(i + 1, j))
-                vals.append(-w)
-                diag_val += w
-            else:
-                if eps is not None:
-                    eps_face = 1.0 / eps[i, j]
-                else:
-                    eps_face = 1.0
-                diag_val += 2.0 * eps_face / (dy * dy)
-
-            if j > 0:
-                if eps is not None:
-                    eps_face = 2.0 / (eps[i, j] + eps[i, j - 1])
-                else:
-                    eps_face = 1.0
-                w = eps_face / (dz * dz)
-                rows.append(k)
-                cols.append(idx(i, j - 1))
-                vals.append(-w)
-                diag_val += w
-            else:
-                if eps is not None:
-                    eps_face = 1.0 / eps[i, j]
-                else:
-                    eps_face = 1.0
-                diag_val += 2.0 * eps_face / (dz * dz)
-
-            if j < nz - 1:
-                if eps is not None:
-                    eps_face = 2.0 / (eps[i, j] + eps[i, j + 1])
-                else:
-                    eps_face = 1.0
-                w = eps_face / (dz * dz)
-                rows.append(k)
-                cols.append(idx(i, j + 1))
-                vals.append(-w)
-                diag_val += w
-            else:
-                if eps is not None:
-                    eps_face = 1.0 / eps[i, j]
-                else:
-                    eps_face = 1.0
-                diag_val += 2.0 * eps_face / (dz * dz)
-
-            rows.append(k)
-            cols.append(k)
-            vals.append(diag_val)
-
-    return sparse.csr_matrix((vals, (rows, cols)), shape=(N, N))
-
-
-def _scalar_eigenmodes_to_vector(
-    eigenvalues: np.ndarray,
-    eigenvectors: np.ndarray,
-    ny: int, nz: int,
-    dy: float, dz: float,
-    mode_type: str,
-    a: float, b: float,
-) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]:
-    """Convert scalar eigenmodes to transverse (Ey, Ez, Hy, Hz) profiles.
-
-    For propagation along x, use the rotated transverse gradient of Hx
-    for TE modes and the transverse gradient of Ex for TM modes.
-
-    Boundary gradients use centred differences with odd TM and even TE ghost
-    reflections at the physical wall. Singleton-axis derivatives are zero.
-
-    Then H_t for forward propagation: hy = -ez, hz = ey (same as analytical).
-
-    Returns list of (ey, ez, hy, hz, eigenvalue) tuples.
-    """
-    results = []
-    n_modes = len(eigenvalues)
-
-    for idx in range(n_modes):
-        eigenvalue = eigenvalues[idx]
-        psi = eigenvectors[:, idx].reshape(ny, nz)
-
-        if mode_type == "TE":
-            dpsi_dy = np.zeros_like(psi)
-            dpsi_dz = np.zeros_like(psi)
-
-            dpsi_dy[1:-1, :] = (psi[2:, :] - psi[:-2, :]) / (2 * dy)
-            if ny > 1:
-                dpsi_dy[0, :] = (psi[1, :] - psi[0, :]) / (2 * dy)
-                dpsi_dy[-1, :] = (psi[-1, :] - psi[-2, :]) / (2 * dy)
-
-            dpsi_dz[:, 1:-1] = (psi[:, 2:] - psi[:, :-2]) / (2 * dz)
-            if nz > 1:
-                dpsi_dz[:, 0] = (psi[:, 1] - psi[:, 0]) / (2 * dz)
-                dpsi_dz[:, -1] = (psi[:, -1] - psi[:, -2]) / (2 * dz)
-
-            ey = -dpsi_dz
-            ez = dpsi_dy
-
-        else:
-            dpsi_dy = np.zeros_like(psi)
-            dpsi_dz = np.zeros_like(psi)
-
-            dpsi_dy[1:-1, :] = (psi[2:, :] - psi[:-2, :]) / (2 * dy)
-            if ny > 1:
-                dpsi_dy[0, :] = (psi[1, :] + psi[0, :]) / (2 * dy)
-                dpsi_dy[-1, :] = -(psi[-2, :] + psi[-1, :]) / (2 * dy)
-
-            dpsi_dz[:, 1:-1] = (psi[:, 2:] - psi[:, :-2]) / (2 * dz)
-            if nz > 1:
-                dpsi_dz[:, 0] = (psi[:, 1] + psi[:, 0]) / (2 * dz)
-                dpsi_dz[:, -1] = -(psi[:, -2] + psi[:, -1]) / (2 * dz)
-
-            ey = dpsi_dy
-            ez = dpsi_dz
-
-        hy = -ez.copy()
-        hz = ey.copy()
-
-        power = np.sum(ey**2 + ez**2) * dy * dz
-        if power > 1e-30:
-            norm = np.sqrt(power)
-            ey = ey / norm
-            ez = ez / norm
-            hy = hy / norm
-            hz = hz / norm
-
-        results.append((ey, ez, hy, hz, eigenvalue))
-
-    return results
+    phase_y = (np.arange(ny)[:, None] + 0.5) * np.pi * m / ny
+    phase_z = (np.arange(nz)[None, :] + 0.5) * np.pi * n / nz
+    ky = np.sin(m * np.pi / ny) / dy if m < ny else 0.0
+    kz = np.sin(n * np.pi / nz) / dz if n < nz else 0.0
+    if mode_type == "TE":
+        ey = -kz * np.cos(phase_y) * np.sin(phase_z)
+        ez = ky * np.sin(phase_y) * np.cos(phase_z)
+    else:
+        ey = ky * np.cos(phase_y) * np.sin(phase_z)
+        ez = kz * np.sin(phase_y) * np.cos(phase_z)
+    norm = np.sqrt(np.sum(ey**2 + ez**2) * dy * dz)
+    ey, ez = ey / norm, ez / norm
+    return ey, ez, -ez, ey.copy()
 
 
 def _uniform_material(name: str, values: np.ndarray | None, shape: tuple[int, int]) -> float:
@@ -408,40 +163,33 @@ def _numerical_modes(a: float, b: float, dx: float,
                      eps_cross: np.ndarray | None,
                      mu_cross: np.ndarray | None,
                      ) -> list[WaveguideMode]:
-    """Both scalar operators give lambda = kc²/eps_r for a uniform fill."""
+    """The lowest modes of the five-point operator in a uniform fill, each named by its own indices.
+
+    Mode (m, n) has kc^2 = (2 sin(m pi / 2 ny) / dy)^2 + (2 sin(n pi / 2 nz) / dz)^2. TM needs m, n >= 1 and TE
+    allows one zero index. Only modes with a transverse field on the grid are listed.
+    """
     ny = max(1, int(round(a / dx)))
     nz = max(1, int(round(b / dx)))
-    dy = a / ny
-    dz = b / nz
+    dy, dz = a / ny, b / nz
     eps_r = _uniform_material("eps_cross", eps_cross, (ny, nz))
     mu_r = _uniform_material("mu_cross", mu_cross, (ny, nz))
-    eps = np.full((ny, nz), eps_r) if eps_cross is not None else None
 
-    n_request = max(1, min(n_modes + 4, ny * nz - 1))
-    all_modes: list[WaveguideMode] = []
-    for family, builder, extra in (
-        ("TE", _build_laplacian_2d_neumann, 1),
-        ("TM", _build_laplacian_2d_dirichlet, 0),
-    ):
-        count = min(n_request + extra, ny * nz - 1)
-        if count < 1:
-            continue
-        operator = builder(ny, nz, dy, dz, eps)
-        try:
-            values, vectors = eigsh(operator, k=count, which="SM")
-        except ArpackError as exc:
-            raise RuntimeError(
-                f"{family} eigenmode solve failed for cross-section {ny} x {nz}, "
-                f"k={count}: {exc}"
-            ) from exc
+    m, n = np.arange(ny + 1), np.arange(nz + 1)
+    kc_sq = (2 * np.sin(m * np.pi / (2 * ny)) / dy)[:, None]**2 + (2 * np.sin(n * np.pi / (2 * nz)) / dz)[None, :]**2
+    varies = (m % ny != 0)[:, None] | (n % nz != 0)[None, :]
+    held = {"TE": varies & (m < ny)[:, None] & (n < nz)[None, :],
+            "TM": varies & (m > 0)[:, None] & (n > 0)[None, :]}
+    cutoffs = np.sort(np.concatenate([kc_sq[held["TE"]], kc_sq[held["TM"]]]))
+    if not cutoffs.size:
+        return []
+    highest = cutoffs[min(max(n_modes, 1), cutoffs.size) - 1] * (1 + 1e-8)
 
-        valid = values > _ZERO_MODE_MAX_EIGENVALUE
-        profiles = _scalar_eigenmodes_to_vector(
-            values[valid], vectors[:, valid], ny, nz, dy, dz, family, a, b
-        )
-        for ey, ez, hy, hz, eigenvalue in profiles:
-            fc = C0_LOCAL * np.sqrt(eigenvalue / mu_r) / (2 * np.pi)
-            all_modes.append(WaveguideMode(
+    modes = []
+    for family, mask in held.items():
+        for row, column in np.argwhere(mask & (kc_sq <= highest)):
+            ey, ez, hy, hz = _grid_mode_profiles(family, row, column, ny, nz, dy, dz)
+            fc = C0_LOCAL * np.sqrt(kc_sq[row, column] / (eps_r * mu_r)) / (2 * np.pi)
+            modes.append(WaveguideMode(
                 ey_profile=ey,
                 ez_profile=ez,
                 hy_profile=hy,
@@ -449,14 +197,13 @@ def _numerical_modes(a: float, b: float, dx: float,
                 beta=_compute_beta_numpy(freqs, fc, eps_r, mu_r),
                 f_cutoff=fc,
                 mode_type=family,
-                mode_indices=_identify_mode_indices(eps_r * eigenvalue, a, b),
+                mode_indices=(int(row), int(column)),
             ))
-
-    return _order_numerical_modes(all_modes)[:n_modes]
+    return _order_numerical_modes(modes)[:n_modes]
 
 
 def _order_numerical_modes(modes: list[WaveguideMode]) -> list[WaveguideMode]:
-    """Order cutoff ties by family and identified indices before truncation.
+    """Order cutoff ties by family and mode indices before truncation.
 
     Each group is anchored at its smallest kc^2; members differ from that
     anchor by at most 1e-9 of it. TE precedes TM, then indices ascend.
@@ -478,29 +225,6 @@ def _order_numerical_modes(modes: list[WaveguideMode]) -> list[WaveguideMode]:
         ))
         start = end
     return ordered
-
-
-def _identify_mode_indices(kc_sq: float, a: float, b: float,
-                           ) -> tuple[int, int]:
-    """Best-effort identification of (m, n) from numerical kc^2.
-
-    Compares against analytical kc^2 = (m*pi/a)^2 + (n*pi/b)^2 for
-    small mode indices. Returns (0, 0) if no good match is found.
-    """
-    best_err = float('inf')
-    best_mn = (0, 0)
-    for m in range(0, 8):
-        for n in range(0, 8):
-            if m == 0 and n == 0:
-                continue
-            kc_sq_analytical = (m * np.pi / a) ** 2 + (n * np.pi / b) ** 2
-            err = abs(kc_sq - kc_sq_analytical) / max(kc_sq_analytical, 1e-30)
-            if err < best_err:
-                best_err = err
-                best_mn = (m, n)
-    if best_err < 0.1:
-        return best_mn
-    return (0, 0)
 
 
 def solve_waveguide_modes(
@@ -544,8 +268,8 @@ def solve_waveguide_modes(
         The ``n_modes`` lowest-cutoff eigenmodes, sorted by cutoff frequency.
         On the numerical path, kc^2 values within relative 1e-9 of the
         smallest value in each tie group are ordered TE before TM, then
-        by identified mode indices, before selecting ``n_modes``.
-        The eigensolver's basis within a degenerate family remains arbitrary.
+        by mode indices, before selecting ``n_modes``. Each mode is one
+        (m, n) field, also where several share a cutoff.
     """
     freqs = np.asarray(freqs, dtype=np.float64)
 

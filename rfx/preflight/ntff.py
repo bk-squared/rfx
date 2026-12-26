@@ -1,7 +1,8 @@
 """Near-to-far-field preflight.
 
 The NTFF checks cover declared PEC overlap, the lambda/4 near-field gap,
-an electrically small ground plane, and an NTFF box crossing into an absorber.
+an electrically small ground plane, a body that reaches beyond the box, and an
+NTFF box crossing into an absorber.
 ``tests/locks/test_preflight_split_snapshot.py`` pins the advisory text,
 including the ``ntff_absorber_overlap`` fixture.
 
@@ -102,6 +103,43 @@ def _warn_cell_cut(self, corner_lo, corner_hi, bboxes, points) -> None:
         )
 
 
+def _fills_space(spec) -> bool:
+    """True when a body of this material differs from vacuum."""
+    if spec.debye_poles or spec.lorentz_poles or is_tracer(spec.chi3) or spec.chi3 != 0:
+        return True
+    return any(is_tracer(value) or value != vacuum for value, vacuum in (
+        (spec.eps_r, 1.0), (spec.mu_r, 1.0), (spec.sigma, 0.0)))
+
+
+def _warn_ntff_body_outside(self, bodies, corner_lo, corner_hi) -> None:
+    """CHECK 5: the transform reads everything outside the box as vacuum; :func:`_warn_cell_cut` judges periodic axes."""
+    import warnings as _w
+
+    margin = 0.5 * float(self._dx if self._dx is not None else C0 / self._freq_max / 20.0)
+    for name, c1, c2, entry in bodies:
+        try:
+            if not _fills_space(self._resolve_material(name)):
+                continue
+        except KeyError:
+            continue
+        passed = [f"{'xyz'[a]}_{side}" for a in range(3) if "xyz"[a] not in (self._periodic_axes or "") for side, out in (
+            ("lo", c1[a] < corner_lo[a] - margin), ("hi", c2[a] > corner_hi[a] + margin)) if out]
+        if not passed:
+            continue
+        _w.warn(
+            PreflightWarning(
+                f"'{name}' reaches beyond the far-field box at {', '.join(passed)}. The "
+                f"transform reads everything outside the box as vacuum, so the pattern, the "
+                f"directivity and the gain depend on where the box stands. End the body "
+                f"inside the box, or widen the box until it holds the whole body.",
+                **finding_subjects(self, objects=("ntff", entry), region=(corner_lo, corner_hi)),
+                code="ntff_body_outside",
+                source="_validate_ntff_inverse_design",
+            ),
+            stacklevel=4,
+        )
+
+
 def _validate_ntff_inverse_design(
     self, *, include_pec_overlap_error: bool = True,
 ) -> None:
@@ -119,6 +157,7 @@ def _validate_ntff_inverse_design(
     pattern will be shaped by ground-plane edge diffraction. Expected
     physics, not a solver defect; the advisory exists so a resonance
     fixture is not mistaken for a pattern fixture.
+    CHECK 5: a body of any material reaches beyond the box (warning; both tiers).
     """
     import warnings as _w
 
@@ -219,6 +258,7 @@ def _validate_ntff_inverse_design(
             if is_tracer_error(_traced_exc):
                 not_judged(None, "_validate_ntff_inverse_design")
             continue
+    _warn_ntff_body_outside(self, bboxes, corner_lo, corner_hi)
     from rfx.materials.thin_conductor import sheet_bounds as _sheet_bounds
     for _ti, tc in enumerate(getattr(self, "_thin_conductors", ())):
         if not getattr(tc, "is_pec", False):
@@ -434,7 +474,6 @@ def _validate_cfg_ntff_absorber_overlap(
     cpml_thickness: float,
     cpml_thick_lo: list[float],
     cpml_thick_hi: list[float],
-    absorber_label: str,
 ) -> None:
     """P1.4: NTFF box overlap with absorber.
 
@@ -456,7 +495,7 @@ def _validate_cfg_ntff_absorber_overlap(
             ):
                 _w.warn(
                     PreflightWarning(
-                        f"NTFF box extends into {absorber_label} region along "
+                        f"NTFF box extends into CPML region along "
                         f"{'xyz'[ax]}-axis. Far-field results will be "
                         f"corrupted. Shrink NTFF box to interior.",
                         **finding_subjects(self, objects=("ntff",), region=(corner_lo, corner_hi)),

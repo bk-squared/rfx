@@ -66,9 +66,9 @@ def _section(delta, axis):
     return sim
 
 
-def _read(sim, entry):
+def _read(sim, entry, n_steps=2):
     if entry == "s_matrix":
-        r = sim.compute_waveguide_s_matrix(n_steps=2, normalize="flux", skip_preflight=True)
+        r = sim.compute_waveguide_s_matrix(n_steps=n_steps, normalize="flux", skip_preflight=True)
         return jnp.abs(jnp.asarray(r.s_params)[1, 0, 0])
     if entry == "forward":
         return jnp.sum(jnp.abs(sim.forward(n_steps=2, checkpoint=False, skip_preflight=True).time_series))
@@ -91,9 +91,9 @@ def test_traced_cell_widths_refused_by_port_name(monkeypatch, entry, axis):
 
 
 def test_concrete_primal_still_runs():
-    """The refusal reads tracers only: the same section with concrete widths solves."""
-    value = float(_read(_section(0.25 * DX, "x"), "s_matrix"))
-    assert np.isfinite(value)
+    """The refusal reads tracers only: the same section with concrete widths solves, and the slab passes a part."""
+    value = float(_read(_section(0.25 * DX, "x"), "s_matrix", n_steps=1500))
+    assert 0.1 < value < 1.0
 
 
 def _uniform_guide(dx):

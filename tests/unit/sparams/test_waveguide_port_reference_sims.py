@@ -8,24 +8,14 @@ Coverage
   ``'flux'``; one reference Simulation per waveguide port; each reference grid
   must match the device grid (shape + dx); multimode and eps/sigma-override
   combinations are unsupported.
-* Advisory warning: a compact T-junction whose probe planes sit on top of the
+* Advisory warning: a compact T-junction whose measured sections lie near the
   junction must fire the clearance advisory (band kept below the TE20 cutoff so
   the advisory is not skipped).
-* Behavioral witness: on the compact T-junction the matched reference lowers
-  ``|S11|`` (vacuum-reference blow-up 11.0 -> 3.15 here; |S11| band-mean well
-  below 1) yet the overall matrix stays NON-physical (max|S| > 1.05), locking
-  the necessary-but-not-sufficient finding. Those two numbers were 9.8 -> 3.1
-  before the port aperture was corrected to the guide's N cells: this port
-  declares ``y_range=(0.04, 0.08)`` inside a 0.12 m domain with interior PEC-box
-  walls, so its transverse span is a SUB-APERTURE and the +face DROP weight
-  never fired on ``u``. The pre-correction template therefore carried a
-  full-weight cell one past the wall (21 x 11 cells, ``aperture_dA.sum()``
-  8.4000e-04, ``f_cutoff`` 3.565631 GHz); corrected it is 20 x 10, 8.0000e-04
-  and 3.743554 GHz. The assertions here are inequalities and hold either way;
-  the two figures above are prose and are refreshed with the correction. Companion committed evidence lives
-  at ``tests/fixtures/waveguide_tjunction_e4/`` /
+* Power balance: below the second mode of its arms, the compact T-junction
+  returns all the power with matched references and not with the vacuum
+  reference. Companion committed evidence lives at
+  ``tests/fixtures/waveguide_tjunction_e4/`` /
   ``tests/crossval/test_waveguide_tjunction_e4e5_gates.py``.
-The quoted aperture areas, cutoffs and |S11| blow-up figures are earlier measurements on the 42 mm guide to be re-read on the 40 mm guide rather than translated.
 """
 
 import warnings
@@ -224,7 +214,7 @@ def _tj_refs(freqs, f0):
 
 
 def test_port_reference_sims_clearance_advisory_fires(monkeypatch):
-    """Probe planes sitting on top of the junction must fire the clearance
+    """Measured reference planes near the junction must fire the clearance
     advisory. The band is kept below the TE20 cutoff (fc2 = C0/a = 7.5 GHz for
     a = 0.04 m) so the advisory is not skipped for an in-band higher mode.
     Patch ``rfx.sparams.waveguide.extract_waveguide_s_matrix_flux`` because the waveguide function resolves its own module global rather than the ``rfx.api._sparams`` re-export.
@@ -303,6 +293,7 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
     locations is unchanged (different conductor orientations).
     """
     from rfx.api._sparams import _warn_junction_probe_clearance
+    from rfx.model.waveguide_modes import PortMedium
 
     shape = (8, 2, 2)
     dev_sigma = np.zeros(shape)
@@ -325,7 +316,7 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
     if difference == "reference_only":
         ref_edges[1][3] = True
         dev_edges = None
-    cfg = SimpleNamespace(a=0.04, normal_axis="x", probe_x=3)
+    cfg = SimpleNamespace(a=0.04, normal_axis="x", ref_x=3, probe_x=7, medium=PortMedium())
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         _warn_junction_probe_clearance(
@@ -341,39 +332,20 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
     )
 
 
-def test_port_reference_sims_compact_junction_necessary_not_sufficient():
-    """A/B witness on the compact T-junction: the matched reference lowers
-    |S11| (vacuum blow-up -> physical diagonal) but the overall matrix stays
-    non-physical (max|S| > 1.05) and the passivity self-check still fires —
-    locking the necessary-but-not-sufficient finding in BOTH directions.
+def test_compact_junction_balances_power_with_matched_references():
+    """A lossless T-junction returns all the power below the second mode of its
+    arms (7.49 GHz for 40 x 20 mm). The matched reference gives that balance;
+    the vacuum reference, which lacks the guide walls, does not. 8 GHz is left
+    out: three modes propagate there. After 30 periods 5.2 GHz is still 2.5 % off."""
+    freqs = jnp.linspace(5.2e9, 6.6e9, 3)
 
-    Full band (includes the TE20-propagating region) so the vacuum reference
-    blows up the way the 2026-07-06 verification documented (max|S| ~ 9.8)."""
-    freqs = jnp.linspace(4.5e9, 8.0e9, 6)
-    f0 = 6e9
-    num_periods = 30
+    def imbalance(**kwargs):
+        s = np.asarray(_tj_device(freqs, 6e9).compute_waveguide_s_matrix(
+            num_periods=60, normalize="flux", **kwargs).s_params)
+        return float(np.max(np.abs(np.sum(np.abs(s) ** 2, axis=0) - 1)))
 
-    s_vac = np.asarray(
-        _tj_device(freqs, f0)
-        .compute_waveguide_s_matrix(num_periods=num_periods, normalize="flux")
-        .s_params
-    )
-    with pytest.warns(UserWarning, match="passiv"):
-        result = _tj_device(freqs, f0).compute_waveguide_s_matrix(
-            num_periods=num_periods, normalize="flux",
-            port_reference_sims=_tj_refs(freqs, f0),
-        )
-    s_ref = np.asarray(result.s_params)
-
-    s11_vac = float(np.mean(np.abs(s_vac[0, 0, :])))
-    s11_ref = float(np.mean(np.abs(s_ref[0, 0, :])))
-    max_vac = float(np.max(np.abs(s_vac)))
-    max_ref = float(np.max(np.abs(s_ref)))
-
-    assert s11_ref < s11_vac
-    assert s11_ref < 1.0
-    assert max_ref > 1.05
-    assert max_ref < max_vac
+    assert imbalance(port_reference_sims=_tj_refs(freqs, 6e9)) < 0.02
+    assert imbalance() > 0.1
 
 
 def _stub_the_solve(monkeypatch):

@@ -12,6 +12,8 @@ Supports:
   [Number of Frequencies], [Reference], [Matrix Format] Full,
   [Two-Port Data Order], [Begin Information]/[End Information],
   [Network Data], [End]
+- The S-parameters of a Touchstone 1.0 two-port file that ends in a noise
+  block; the noise parameters are not returned
 
 Legacy rfx multi-port layout:
 - 1-port and 2-port: all S-parameter data on one line per frequency
@@ -45,6 +47,7 @@ from pathlib import Path
 
 import numpy as np
 
+from rfx.core.scale import working
 from rfx.measurement.phasors import exp_j
 
 _MAX_PAIRS_PER_LINE = 4
@@ -266,8 +269,9 @@ def write_touchstone(
     """Write S-parameters to a Touchstone file.
 
     Argument validation finishes before the destination is opened. A refused
-    argument leaves an existing file unchanged and does not create a new one.
-    I/O failures during a valid write do not have an atomic-write guarantee.
+    argument leaves an existing file unchanged and does not create a new one,
+    and so does a write that fails partway: the new file replaces the old one
+    only when it is complete.
 
     Parameters
     ----------
@@ -373,7 +377,7 @@ def write_touchstone(
     )
     _marked_layout(emitted_comments, expected=_TOUCHSTONE_LAYOUTS[layout])
 
-    with open(filepath, "w") as f:
+    with _staged_output(filepath) as staged, staged.open("w") as f:
         f.write("! rfx Touchstone export\n")
         f.write(f"! rfx layout: {layout}\n")
         f.write(f"! {n_ports}-port, {n_freqs} frequencies\n")
@@ -399,7 +403,10 @@ def write_touchstone(
             f.write("[Network Data]\n")
 
         for fi in range(n_freqs):
-            freq_scaled = freqs[fi] / scale
+            freq_scaled = float(freqs[fi]) / scale
+            freq_token = f"{freq_scaled:.9e}"
+            if float(freq_token) != freq_scaled:
+                freq_token = f"{freq_scaled:.16e}"
 
             pairs = _format_frequency_block(
                 s_params,
@@ -410,7 +417,7 @@ def write_touchstone(
             )
 
             if n_ports <= 2:
-                tokens = [f"{freq_scaled:.9e}"]
+                tokens = [freq_token]
                 for p1, p2 in pairs:
                     tokens.extend([p1, p2])
                 f.write(" ".join(tokens) + "\n")
@@ -418,7 +425,7 @@ def write_touchstone(
                 for row_start in range(0, len(pairs), n_ports):
                     for start in range(row_start, row_start + n_ports, _MAX_PAIRS_PER_LINE):
                         chunk = pairs[start:min(start + _MAX_PAIRS_PER_LINE, row_start + n_ports)]
-                        tokens = [f"{freq_scaled:.9e}"] if start == 0 else []
+                        tokens = [freq_token] if start == 0 else []
                         for p1, p2 in chunk:
                             tokens.extend([p1, p2])
                         f.write(("" if start == 0 else "  ") + " ".join(tokens) + "\n")
@@ -458,6 +465,33 @@ def read_touchstone(filepath: str | Path, *, layout: str = "auto") -> tuple[np.n
     return data.s_params, data.freqs, scalar_z0
 
 
+def _rows_before_noise(rows: list[list[float]]) -> list[list[float]]:
+    """The rows of a version 1.0 two-port file that hold S-parameters.
+
+    Version 1.0 has no keyword for noise. Its block follows the network data,
+    five numbers to a line, and starts at or below the highest network
+    frequency. A matrix wrapped after its fifth number needs four more, so a
+    second line of five numbers also tells the two apart.
+    """
+    filled = 0
+    highest = -np.inf
+    for k, row in enumerate(rows):
+        if filled == 0:
+            following = len(rows[k + 1]) if k + 1 < len(rows) else 0
+            if len(row) == 5 and (following == 5 or (following == 0 and row[0] <= highest)):
+                noise = rows[k:]
+                if k == 0:
+                    raise ValueError("Touchstone file holds noise data but no S-parameters")
+                if any(len(n) != 5 for n in noise) or any(
+                        n[0] <= m[0] for m, n in zip(noise, noise[1:])):
+                    raise ValueError(
+                        "Touchstone noise data must be lines of five numbers with rising frequency")
+                return rows[:k]
+            highest = max(highest, row[0])
+        filled = (filled + len(row)) % 9
+    return rows
+
+
 def read_touchstone_full(filepath: str | Path, *,
                          layout: str = "auto") -> TouchstoneData:
     """Read S-parameters and Touchstone metadata.
@@ -477,7 +511,9 @@ def read_touchstone_full(filepath: str | Path, *,
     Two-port order remains controlled by its metadata.
 
     A file without an option line is read as RI data, while an option line
-    without a format token means MA.
+    without a format token means MA. Only the first option line counts.
+
+    The noise block of a version 1.0 two-port file is left out of the result.
     """
     filepath = Path(filepath)
 
@@ -502,6 +538,7 @@ def read_touchstone_full(filepath: str | Path, *,
     in_network_data = False
     in_reference = False
     in_information = False
+    has_option_line = False
 
     with open(filepath) as f:
         for line in f:
@@ -560,7 +597,7 @@ def read_touchstone_full(filepath: str | Path, *,
                         )
                     vals = [_parse_touchstone_float(x) for x in rest.split()] if rest else []
                     reference_values = vals
-                    in_reference = rest == ""
+                    in_reference = len(vals) < n_ports
                 elif key == "matrix format":
                     matrix_format = (rest.split()[0] if rest else "Full").capitalize()
                     if matrix_format != "Full":
@@ -604,6 +641,9 @@ def read_touchstone_full(filepath: str | Path, *,
                 continue
 
             if line.startswith("#"):
+                if has_option_line:
+                    continue
+                has_option_line = True
                 freq_unit = "GHz"
                 freq_scale = 1e9
                 parameter = "S"
@@ -643,10 +683,10 @@ def read_touchstone_full(filepath: str | Path, *,
     n_pairs = n_ports * n_ports
     n_values_expected = 1 + 2 * n_pairs
 
-    all_values: list[float] = []
-    for line in raw_data_lines:
-        vals = [_parse_touchstone_float(x) for x in line.split()]
-        all_values.extend(vals)
+    rows = [[_parse_touchstone_float(x) for x in line.split()] for line in raw_data_lines]
+    if n_ports == 2 and not has_v2_keywords:
+        rows = _rows_before_noise(rows)
+    all_values = [value for row in rows for value in row]
 
     if len(all_values) % n_values_expected != 0:
         raise ValueError(
@@ -745,7 +785,7 @@ def network_quality_metrics(
     host-side diagnostics for reports and interop gates; they do not alter any
     solver path.
     """
-    s = np.asarray(s_params)
+    s, = working(s_params, xp=np)
     if s.ndim != 3 or s.shape[0] != s.shape[1]:
         raise ValueError("s_params must have shape (n_ports, n_ports, n_freqs)")
 
@@ -896,9 +936,12 @@ def save_optimization_result(path: str | Path, result: OptimizeResult | Topology
     metadata : dict or None
         Extra metadata (grid shape, freq_max, etc.) stored as HDF5 attrs.
     include_latent : bool
-        Save latent/density arrays (default True).
+        Save the optimizer's latent array or the raw topology density
+        (default True).
     include_density : bool
-        Save projected density and PEC occupancy (default True).
+        Save projected density and PEC occupancy (default True). For
+        compatibility this also saves raw topology density. Disable both
+        options to omit raw density.
     include_history : bool
         Save loss/beta history (default True).
     """
@@ -913,17 +956,17 @@ def save_optimization_result(path: str | Path, result: OptimizeResult | Topology
             if beta is not _MISSING:
                 f.create_dataset("beta_history", data=np.array(beta))
 
-        if include_latent:
-            latent = _result_field(result, "latent")
-            if latent is not None:
-                f.create_dataset("latent", data=np.asarray(latent))
-
-        if include_density:
-            for name, key in (("density", "density"), ("density_projected", "density_projected"),
-                              ("pec_occupancy_design", "pec_occupancy")):
-                value = _result_field(result, name)
-                if value is not None:
-                    f.create_dataset(key, data=np.asarray(value))
+        for enabled, name, key in (
+            (include_latent, "latent", "latent"),
+            (include_latent or include_density, "density", "density"),
+            (include_density, "density_projected", "density_projected"),
+            (include_density, "pec_occupancy_design", "pec_occupancy"),
+        ):
+            if not enabled:
+                continue
+            value = _result_field(result, name)
+            if value is not None:
+                f.create_dataset(key, data=np.asarray(value))
 
         if metadata:
             for k, v in metadata.items():
@@ -1041,11 +1084,13 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
     Bounds are read once per entry. A missing method gives a null box.
     Errors reading or calling a declared method propagate before writing.
 
-    This output therefore **cannot round-trip** and is not a design description:
-    do not drive an external solver from it. For a round-trip-complete design
+    These entries **cannot round-trip** and are not a design description:
+    do not drive an external solver from them. For a round-trip-complete design
     document use :func:`rfx.interop.design_to_dict` /
     :func:`rfx.interop.design_to_json`, which record constructor parameters and
-    refuse rather than degrade what they cannot represent.
+    refuse rather than degrade what they cannot represent. The ``design`` entry
+    of this file holds that document, or null with the reason in
+    ``design_missing``.
 
     Parameters
     ----------
@@ -1054,10 +1099,14 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
     """
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "export_geometry_json")
+    from rfx.boundaries.serialization import face_label
+    from rfx.geometry.composite import drawn_entries
+    boundary, faces = face_label(sim)
     geo = {
         "freq_max": sim._freq_max,
         "domain": list(sim._domain),
-        "boundary": sim._boundary,
+        "boundary": boundary,
+        "boundary_faces": faces,
         "dx": sim._dx,
         "mode": sim._mode,
         "cpml_layers": sim._cpml_layers,
@@ -1071,7 +1120,7 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
                 "type": type(e.shape).__name__,
                 "bbox": _geometry_json_bounds(e.shape),
             }
-            for e in sim._geometry
+            for e in drawn_entries(sim)
         ],
         "sources": [
             {"position": list(p.position), "component": p.component}
@@ -1083,13 +1132,16 @@ def export_geometry_json(path: str | Path, sim: Simulation) -> None:
         ],
     }
 
-    _write_json_output(path, geo)
+    from rfx.interop._design_record import design_record
+    _write_json_output(path, {**geo, **design_record(sim)})
 
 
 def save_experiment_report(path: str | Path, sim: Simulation, result: Result | OptimizeResult | TopologyResult, extra: Mapping[str, object] | None = None) -> None:
     """Save standardized experiment metadata as JSON.
 
     Auto-collects: sim config, grid shape, timing, loss history.
+    An empty time series retains its shape and has a JSON null peak.
+    A nonempty series records the maximum absolute sample.
 
     Parameters
     ----------
@@ -1103,14 +1155,18 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
 
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "save_experiment_report")
+    from rfx.boundaries.serialization import face_label
+    boundary, faces = face_label(sim)
     grid = _result_field(result, "grid")
+    dt = _result_field(result, "dt") if grid else None
 
     report: dict[str, object] = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "simulation": {
             "freq_max": sim._freq_max,
             "domain": list(sim._domain),
-            "boundary": sim._boundary,
+            "boundary": boundary,
+            "boundary_faces": faces,
             "dx": sim._dx,
             "mode": sim._mode,
             "solver": getattr(sim, "_solver", "yee"),
@@ -1118,7 +1174,7 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
         "grid": {
             "shape": list(grid.shape) if grid else None,
             "dx": float(grid.dx) if grid else None,
-            "dt": float(grid.dt) if grid else None,
+            "dt": float(grid.dt if dt is None else dt),
         } if grid else None,
         "result_type": type(result).__name__,
     }
@@ -1132,13 +1188,14 @@ def save_experiment_report(path: str | Path, sim: Simulation, result: Result | O
         ts = np.asarray(time_series)
         report["time_series"] = {
             "shape": list(ts.shape),
-            "peak": float(np.max(np.abs(ts))),
+            "peak": float(np.max(np.abs(ts))) if ts.size else None,
         }
 
     if extra:
         report["extra"] = extra
 
-    _write_json_output(path, report)
+    from rfx.interop._design_record import design_record
+    _write_json_output(path, {**report, **design_record(sim)})
 
 
 def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *,
@@ -1168,16 +1225,22 @@ def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *
         Save simulation config as input metadata (default True).
 
     The ``dt`` attribute of the ``input`` group is the time step the solver took,
-    which ``stencil_order=4`` derates below ``grid.dt``.
+    which ``stencil_order=4`` derates below ``grid.dt``. The ``components`` attribute of
+    ``output/time_series`` names the field of each column; H is sampled half a step before E.
+    ``boundary`` is the kind all faces share, or ``"mixed"``; ``boundary_faces`` is a
+    JSON object with the kind of each face.
     """
     from rfx._declarations import refuse_unexported
     refuse_unexported(sim, "save_simulation_dataset")
+    import json
+    from rfx.boundaries.serialization import face_label
     with _hdf5_output(path) as f:
         if include_config:
             inp = f.create_group("input")
             inp.attrs["freq_max"] = sim._freq_max
             inp.attrs["domain"] = sim._domain
-            inp.attrs["boundary"] = sim._boundary
+            inp.attrs["boundary"], faces = face_label(sim)
+            inp.attrs["boundary_faces"] = json.dumps(faces)
             if sim._dx is not None:
                 inp.attrs["dx"] = sim._dx
             grid = _result_field(result, "grid")
@@ -1186,12 +1249,19 @@ def save_simulation_dataset(path: str | Path, sim: Simulation, result: Result, *
                 dt = _result_field(result, "dt")
                 inp.attrs["dt"] = float(grid.dt if dt is None else dt)
 
+            from rfx.interop._design_record import write_design
+            write_design(inp, sim)
+
         out = f.create_group("output")
 
         if include_time_series:
             time_series = _result_field(result, "time_series")
             if time_series is not None:
-                out.create_dataset("time_series", data=np.asarray(time_series), compression="gzip")
+                ts = np.asarray(time_series)
+                record = out.create_dataset("time_series", data=ts, compression="gzip")
+                components = [probe.component for probe in sim._probes]
+                if ts.ndim == 2 and len(components) == ts.shape[1]:
+                    record.attrs["components"] = components
 
         if include_s_params:
             for name in ("s_params", "freqs"):
@@ -1218,6 +1288,8 @@ def save_optimization_trajectory(path, history_callback_data):
     history_callback_data : list of dict
         Each entry: {"iter": int, "loss": float, "eps_design": ndarray,
                      "s_params": ndarray (optional)}
+        Group names follow storage order. Each group's ``iter`` attribute
+        holds the supplied iteration number when present.
     """
     n = len(history_callback_data)
     if n == 0:
@@ -1230,6 +1302,8 @@ def save_optimization_trajectory(path, history_callback_data):
 
         for i, d in enumerate(history_callback_data):
             g = f.create_group(f"iter_{i:04d}")
+            if "iter" in d:
+                g.attrs["iter"] = d["iter"]
             g.attrs["loss"] = d["loss"]
             g.create_dataset("eps_design", data=np.asarray(d["eps_design"]),
                              compression="gzip")

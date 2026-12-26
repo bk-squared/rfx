@@ -17,10 +17,22 @@ memory report can and cannot tell you.
 |---|---|---|
 | `forward(design_box=..., design_eps_override=..., checkpoint=False)` | keeps only the design box on the tape instead of whole-grid material arrays; same gradient | [Inverse Design](/rfx/design/optimization/) |
 | `checkpoint_segments=K` | uniform mesh: stores state at segment boundaries and replays one segment at a time, about `sqrt(n_steps)` memory for about 2x compute. `K` must divide `n_steps`. | `forward()`, `optimize()` |
-| `checkpoint_every=K` | the same on a non-uniform mesh; `K` is a chunk length in steps. On a graded single-device run, a tuple of decreasing lengths nests checkpoint levels: less memory for more recomputation, same values. `plan_ad_memory` and `estimate_ad_memory` report the levels | `forward()`, `optimize()` (a tuple: `forward()` only) |
+| `checkpoint_every=K` | `K` is a chunk length in steps. On a uniform or graded mesh on one device, `forward()` also accepts a tuple of decreasing lengths to nest checkpoint levels. | `forward()`, `optimize()` (pass a tuple to `forward()` only) |
 | a graded mesh | fewer cells when one thin feature needs fine cells along one axis | [Non-Uniform Mesh](/rfx/model/domain-mesh/) |
 | a shorter record | fewer steps on the tape; check the gradient still converges | [Gradient Behavior](/rfx/guide/gradient-behavior/) |
 | `n_warmup=K` | non-uniform mesh only: no tape for the first `K` steps. This **approximates** the gradient | `forward()` docstring |
+
+For example, `sim.forward(n_steps=200, checkpoint_every=(48, 7))` splits
+the record into four blocks of 48 steps and a final block of eight. Each
+full block contains six groups of seven and a final group of six. The
+solver replays only steps in the record, so no padding enters the probes
+or the spectra. More levels trade extra replay for fewer saved fields on
+long records. They can cost more memory on short records.
+
+Use either a segment count or a chunk length in a call. For a uniform
+mesh, pass the same lengths to `estimate_ad_memory` for a static estimate.
+The automatic search over multiple levels in `plan_ad_memory` and the
+compiled estimate for nested lengths still require a graded mesh.
 
 Don't pick a segment count by hand. Boundary storage shrinks as segments get
 longer while the live segment's replay tape grows, so memory is lowest at an intermediate segment length and rises toward either extreme. Let
@@ -40,7 +52,9 @@ for your combination.
 
 `plan_ad_memory(n_steps, available_memory_gb)` estimates the memory of full
 reverse-mode AD and, if that does not fit, picks a checkpointing option that
-does. It does not run FDTD. The model below is tiny; the budget is set to
+does. It does not run FDTD. A Kerr (`chi3`) material keeps 4 to 6 times more per step
+than a linear one unless each step is recomputed, and the estimate counts that.
+The model below is tiny; the budget is set to
 0.1 GB so the planner has to choose checkpointing:
 
 ```python

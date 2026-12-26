@@ -459,7 +459,7 @@ def waveguide_model(lane='uniform'):
         sim.add_waveguide_port(direction='+x', x_position=.01,
                                y_range=(.004, .026) if partial else (0., 11 * .002),
                                z_range=(.004, .014) if partial else (0., 5 * .002), n_modes=1)
-        sim.add_probe(position=(.03, .01143, .00508), component='ey')
+        sim.add_probe(position=(.03, .01143, .00508), component='ez')
         if partial:
             for lo, hi in (
                 ((0., .002, .002), (.05, .004, .016)),

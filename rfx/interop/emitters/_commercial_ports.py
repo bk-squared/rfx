@@ -18,9 +18,8 @@ The tool's end moves to the declared face of the one conductor in contact
 where the port line reaches it within half a cell; every other conductor near
 the node, and any on the port's own cells, is refused. So is a PEC sheet the
 port line crosses at an interior node (rfx keeps an edge normal to a sheet
-live) or one along the line on the port's edges or inside its span, and any
-via within a cell of the port's cells: rfx samples a via whole, its pads on the
-grid's whole centre line, which the cells sampled here are not. A resistive
+live) or one along the line on the port's edges or inside its span. A metal via
+is read as the boxes rfx solves it as, a barrel and its pad sheets. A resistive
 sheet on an end node moves the end as a PEC sheet does where rfx's in-plane
 rule and the declared sheet both join it to the port, and is refused where
 only one of them does, on an interior node, or along the line (``_films``). A
@@ -69,13 +68,18 @@ _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 _DIRECTION = {"+x": (1, 0), "-x": (-1, 0), "+y": (1, 1), "-y": (-1, 1), "+z": (1, 2), "-z": (-1, 2)}
 
 
-def waveform_band(rd: Reader, payload: Any, what: str) -> tuple[float, float] | None:
+def waveform_band(rd: Reader, payload: Any, what: str, notes: Notes) -> tuple[float, float] | None:
     """Gaussian band f0 -/+ bandwidth*f0 in Hz, the low end at least 0.02*f0; None for a CW source."""
     if payload is None:
         return None
     wf = rd.mapping(payload, what)
     kind = rd.text(wf, "kind", what)
     params = rd.mapping(rd.get(wf, "params", what), f"{what}.params")
+    pulse = ", ".join(f"{key}={params[key]!r}" for key in params if key not in ("f0", "bandwidth"))
+    notes.not_carried.append(
+        f"{what}: {pulse} scale and shape rfx's own {kind}; the tool drives the port with its own signal. "
+        "S does not depend on it, a field or a far field scales with it"
+    )
     if kind == "cw_source":
         return None
     if kind not in ("gaussian_pulse", "modulated_gaussian"):
@@ -186,36 +190,6 @@ def _fate(single: bool) -> str:
     return "rfx runs the port on its live cells (rfx.model.lumped_stamp)"
 
 
-def _vias(rd: Reader, where: str, mesh: Mesh, axis: int, at: Sequence[int], cells: tuple[int, int],
-          items: Sequence[SolidPlan | SheetPlan]) -> None:
-    """Refuse a via that comes within a cell of the cells around the port.
-
-    rfx realizes a via whole on its cell centres (``rfx.geometry.via.Via``):
-    a pad, or a barrel about one cell wide, takes the one cell layer whose
-    centre is nearest it on the grid's whole centre line, a tie to the lower
-    (the thin branch of ``rfx.geometry.csg.Box``). The few cells sampled
-    around a port are not that line, so a via there is not decided.
-    """
-    from rfx.geometry.via import Via
-
-    reach: list[tuple[float, float]] = []
-    for a in range(3):
-        first, last = (cells[0] - 2, cells[1] + 2) if a == axis else (at[a] - 2, at[a] + 2)
-        nodes = _line(mesh, a, first, last)[1]
-        reach.append((mm(nodes[0]), mm(nodes[-1])))
-    for item in items:
-        if not isinstance(item.shape, Via):
-            continue
-        lo, hi = (mm3(corner) for corner in item.shape.bounding_box())
-        if all(lo[a] <= reach[a][1] + TOL_MM and hi[a] >= reach[a][0] - TOL_MM for a in range(3)):
-            raise rd.refuse(where, (
-                f"{item.source} is part of a via that comes within a cell of the cells around the port; "
-                "rfx realizes a via whole on its cell centres, a pad, or a barrel about one cell wide, "
-                "as the one cell layer nearest it on the grid's whole centre line, a tie to the lower "
-                "(rfx.geometry.via.Via, rfx.geometry.csg.Box), which this emitter does not sample, so "
-                "whether the via meets the port or covers a port cell is not determined"))
-
-
 def _sheets(rd: Reader, where: str, mesh: Mesh, axis: int, at: Sequence[int], cells: tuple[int, int],
             ends: tuple[Sequence[float], Sequence[float]], sheets: Sequence[SheetPlan], single: bool) -> None:
     """Refuse a PEC sheet the port line crosses at an interior node, or one along the line.
@@ -239,7 +213,7 @@ def _sheets(rd: Reader, where: str, mesh: Mesh, axis: int, at: Sequence[int], ce
         n = sh.normal
         lo_m = [v / MM_PER_M for v in sh.lo]
         hi_m = [v / MM_PER_M for v in sh.hi]
-        plane = mesh.sheet_plane(n, .5 * (lo_m[n] + hi_m[n]), where)
+        plane = mesh.index(n, .5 * (lo_m[n] + hi_m[n]), where)
         if n == axis:
             if i_lo < plane < i_hi and all(_holds(mesh, a, at[a], lo_m[a], hi_m[a]) for a in range(3) if a != n):
                 raise rd.refuse(where, (
@@ -350,9 +324,9 @@ def _films(rd: Reader, where: str, mesh: Mesh, axis: int, at: Sequence[int], cel
         if sh.resistance_ohm is None:
             continue
         n = sh.normal
-        plane = mesh.sheet_plane(n, .5 * (sh.lo[n] + sh.hi[n]) / MM_PER_M, where)
+        plane = mesh.index(n, .5 * (sh.lo[n] + sh.hi[n]) / MM_PER_M, where)
         single = [s.dc_film and s.normal == n
-                  and mesh.sheet_plane(n, .5 * (s.lo[n] + s.hi[n]) / MM_PER_M, where) == plane
+                  and mesh.index(n, .5 * (s.lo[n] + s.hi[n]) / MM_PER_M, where) == plane
                   for s in sheets].count(True) == 1
         name = f"{'lossy film' if sh.dc_film else 'Leontovich sheet'} {sh.source}"
         u, v = [a for a in range(3) if a != n]
@@ -524,8 +498,11 @@ def _lumped(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces
     direction = rd.get(entry, "direction", what)
     shift = rd.get(entry, "reference_plane_cells", what)
     terminates = rd.get(entry, "terminates", what)
-    rd.flag(entry, "allow_in_absorber", what)
-    band = waveform_band(rd, rd.get(entry, "waveform", what), f"{what}.waveform")
+    if rd.flag(entry, "allow_in_absorber", what):
+        notes.not_carried.append(
+            f"{what}.allow_in_absorber = True: a permission rfx asks for; the tool holds the port where it was declared"
+        )
+    band = waveform_band(rd, rd.get(entry, "waveform", what), f"{what}.waveform", notes)
     if component not in _COMPONENT_AXIS:
         raise rd.refuse(f"{what}.component {component!r}", "expected 'ex', 'ey' or 'ez'")
     if radius is not None:
@@ -555,8 +532,6 @@ def _lumped(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces
     start_mm, stop_mm = mm3(start), mm3(stop)
     if not (inside(start_mm, start_mm, domain) and inside(stop_mm, stop_mm, domain)):
         raise rd.refuse(f"{what} endpoints {start_mm}..{stop_mm} mm", "the port leaves the domain")
-    from rfx.geometry.via import Via
-
     label = f"lumped port {number} ({what})"
     at = [mesh.index(a, position[a], what) for a in range(3)]
     for a in range(3):
@@ -567,10 +542,9 @@ def _lumped(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces
                     "where rfx continues its grid into the absorber pad, whose cells can hold the conductors "
                     "drawn to that face, and ends an axis that is not a whole number of cells with a "
                     "partial cell (rfx.geometry.coverage.box_axis_volume); this emitter samples no cell there"))
-    _vias(rd, label, mesh, axis, at, (i_lo, i_hi), [*solids, *sheets])
     sampled = _rfx_cells(mesh, axis, at, i_lo - 1, i_hi)
     pec = [(s, _line_interval(s, axis, start_mm), _rfx_hits(s, sampled, axis))
-           for s in solids if s.is_pec and s.shape is not None and not isinstance(s.shape, Via)]
+           for s in solids if s.is_pec and s.shape is not None]
     _span(rd, label, mesh, axis, (i_lo, i_hi), (start_mm[axis], stop_mm[axis]), pec, extent is None)
     _sheets(rd, label, mesh, axis, at, (i_lo, i_hi), (start_mm, stop_mm), sheets, extent is None)
     planes = [(sh.lo[axis], f"PEC sheet {sh.source}") for sh in sheets if sh.resistance_ohm is None
@@ -639,7 +613,7 @@ def _msl(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces, s
         rd.integer(entry, key, what)
     eps_sub = rd.get(entry, "eps_r_sub", what)
     terminates = rd.get(entry, "terminates", what)
-    band = waveform_band(rd, rd.get(entry, "waveform", what), f"{what}.waveform")
+    band = waveform_band(rd, rd.get(entry, "waveform", what), f"{what}.waveform", notes)
     if direction not in ("+x", "-x", "+y", "-y"):
         raise rd.refuse(f"{what}.direction {direction!r}", "rfx's microstrip port runs along x or y")
     sign, p = _DIRECTION[direction]
@@ -722,9 +696,10 @@ def _waveguide(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, fa
     waveform = rd.text(entry, "waveform", what)
     notes.not_carried.append(
         f"{what}: amplitude={amplitude!r}, probe_offset={probe_offset!r}, "
-        f"waveform={waveform!r}, f0={f0!r}, bandwidth={bandwidth!r} are rfx's "
-        "source scaling, probe ladder and source pulse; S does not depend on the "
-        "amplitude, and the tool sets its own excitation"
+        f"ref_offset={ref_offset!r}, waveform={waveform!r}, f0={f0!r}, bandwidth={bandwidth!r} are rfx's "
+        "source scaling, measuring planes and source pulse; S does not depend on the "
+        "amplitude, the tool sets its own excitation, and ref_offset moves the "
+        "reported plane only with calibration_preset='measured'"
     )
     if direction not in _DIRECTION:
         raise rd.refuse(f"{what}.direction {direction!r}", "expected one of +x, -x, +y, -y, +z, -z")
@@ -838,6 +813,32 @@ def _waveguide(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, fa
     return port, values
 
 
+def _check_magnetic_walls(rd: Reader, doc: dict) -> None:
+    from rfx.boundaries.pmc import magnetic_image_faces, refuse_waveguide_pmc
+    from rfx.boundaries.wall_ports import _impedance_port_walls, _microstrip_walls, drive_beside_a_port_wall
+    from rfx.interop._design import simulation_from_design
+
+    try:
+        sim = simulation_from_design(doc)
+        refuse_waveguide_pmc(sim)
+        mixed = drive_beside_a_port_wall(sim)
+        grid = sim._build_realized_grid()
+        faces = magnetic_image_faces(sim._boundary_spec.pmc_faces(), grid.shape, sim._periodic_flags())
+        ports = [(f"lumped_ports[{i}]", _impedance_port_walls(grid, faces, entry))
+                 for i, entry in enumerate(sim._ports) if entry.is_port]
+        ports.extend((f"msl_ports[{i}]", _microstrip_walls(grid, entry))
+                     for i, entry in enumerate(sim._msl_ports))
+    except (ValueError, NotImplementedError) as exc:
+        raise rd.refuse("ports with PMC boundaries", str(exc)) from exc
+    if mixed:
+        raise rd.refuse("ports on and off a PMC wall", mixed)
+    for label, walls in ports:
+        if walls:
+            raise rd.refuse(f"excitations.{label} on PMC face {', '.join(sorted(walls))}",
+                            "rfx includes the mirrored current. This exporter cannot represent the "
+                            "partial port and its impedance. Model the full structure")
+
+
 def plan_ports(rd: Reader, doc: dict, mesh: Mesh, domain, faces: dict[str, str],
                solids: Sequence[SolidPlan], sheets: Sequence[SheetPlan],
                walls: dict[int, tuple[float, float]], freq_max: float, notes: Notes,
@@ -873,6 +874,8 @@ def plan_ports(rd: Reader, doc: dict, mesh: Mesh, domain, faces: dict[str, str],
             "each port's nodes and the conductors meeting it on the coarse grid and does not rebuild "
             "the fine grid, so the port rfx realizes is not determined",
         )
+    if families and "pmc" in faces.values():
+        _check_magnetic_walls(rd, doc)
     planned: list[tuple[PortPlan, tuple[float, float] | None]] = []
     for k, raw in enumerate(lumped):
         planned.append(_lumped(rd, raw, k, len(planned) + 1, mesh, domain, faces, solids, sheets,

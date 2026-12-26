@@ -51,8 +51,8 @@ finishes, then assembled). `fixture.json` is read by
 `tests/oracle/test_waveguide_chain_battery_closure.py` and
 `tests/unit/sparams/test_waveguide_reciprocity_advisory.py`; the schema-4
 `fixture_931_…` file (through `tests/_waveguide_chain_battery_enforcement.py`) and
-`fixture_1012_…` by `tests/oracle/test_waveguide_chain_battery_v18_close.py`;
-`fixture_v18_close.json` and `fixture_guide_cell_aperture.json` are records no test
+`fixture_live_cells_20261226.json` by `tests/oracle/test_waveguide_chain_battery_v18_close.py`;
+`fixture_v18_close.json`, `fixture_guide_cell_aperture.json` and `fixture_1012_…` are records no test
 reads. The former schema-1
 and schema-2 replay modules are no longer in this tree. Each run's pre-declaration
 and the builder `tests/_waveguide_chain_battery_fixture.py` were committed first (PR #861 for
@@ -62,7 +62,30 @@ that run's first measured S-parameter. This file fixes the schema the measuremen
 the writer and the replay gate cannot drift. Gate arithmetic shared by the writer and the
 replay: `tests/_waveguide_chain_battery_gates.py`.
 
-## #1012 live cell reference
+## Live cell reference
+
+`fixture_live_cells_20261226.json` is the reference for the CPU and GPU live **cell** comparisons. A
+waveguide port now launches through both planes of its magnetic step and reads each mode on the points where
+the field components lie, so every cell moved and all 18 were measured again. All 18 are closer to the
+closed form than the record they replace. Largest |S − closed form| over the band, previous → new:
+
+| Case, normalization | coarse (9 cells) | mid (18 cells) | fine (36 cells) |
+|---|---|---|---|
+| empty guide, false | 0.0962 → 0.0933 | 0.0237 → 0.0228 | 0.0059 → 0.0057 |
+| empty guide, flux | 0.0960 → 0.0933 | 0.0237 → 0.0228 | 0.0059 → 0.0057 |
+| PEC short, false | 0.1194 → 0.1017 | 0.0310 → 0.0253 | 0.0079 → 0.0063 |
+| PEC short, flux | 0.0985 → 0.0929 | 0.0250 → 0.0230 | 0.0063 → 0.0057 |
+| slab, false | 0.2866 → 0.2812 | 0.0607 → 0.0570 | 0.0149 → 0.0138 |
+| slab, flux | 0.2791 → 0.2771 | 0.0581 → 0.0555 | 0.0141 → 0.0134 |
+
+What remains falls about with the square of the cell. The closed forms use the
+continuous phase constant for every case; `cell_provenance` holds them, with the largest difference between
+the new and the previous cell. Geometry, meshes, time steps, record length and preflight codes are unchanged.
+The cells were measured on a Mac CPU; a Linux CPU run of the same tree differs from the previous record by
+the same amounts on the 12 coarse and mid cells. A null `settling_db` is a record witness that returned NaN
+(cannot judge). SHA-256: `eead27526ca936a8c4bd63bc3e969174fca2b38b909b4db6fe6d952365c67cff`.
+
+## #1012 live cell record (no longer read)
 
 #1012 samples the magnetic CPML profile at the Yee half cell; the empty guide's worst
 reflection at the fine rung falls from −42.8 dB to −55.8 dB, and every thru/short cell moves
@@ -71,8 +94,8 @@ by up to 0.029. The slab cells are re-frozen from VESSL 369367264100 (arm B, com
 mid / coarse (false normalization) is 0.0149 / 0.0607 / 0.287; the record they replace was
 0.101 / 0.232 / 0.581.
 
-`fixture_1012_cpml_half_cell_run369367264100.json` is the reference for the
-CPU and GPU live **cell** comparisons. It uses the distinct schema
+`fixture_1012_cpml_half_cell_run369367264100.json` was the reference for the
+CPU and GPU live **cell** comparisons until 2026-12-26. It uses the distinct schema
 `rfx.waveguide_chain_battery.live_cells`, version 1: `fixture` holds the unchanged
 geometry, `cells` holds all 18 comparisons, and `cell_provenance` records each
 old/new source and max complex A−old-frozen, B−old-frozen and B−reference distance.

@@ -138,23 +138,6 @@ def test_distributed_two_driven_lumped_ports_match():
                                    atol=1e-4 * np.max(np.abs(one.s_params)))
 
 
-@pytest.mark.parametrize('entry', ['forward', 'run'])
-def test_all_lumped_graded_record_takes_the_lumped_decomposition(entry, monkeypatch):
-    """The route is pinned because decompose_lumped_s_matrix delegates to the wire decomposition at one live cell."""
-    import rfx.probes.probes as probes
-    calls = []
-    original = probes.decompose_lumped_s_matrix
-
-    def counted(*args, **kwargs):
-        calls.append(kwargs.get('v_ref') is not None)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(probes, 'decompose_lumped_s_matrix', counted)
-    with enable_x64(False):
-        evaluate(lumped_pair(True), entry)
-    assert calls == [True, True]
-
-
 def test_default_run_forms_lumped_s_as_an_explicit_request():
     """The graded S default uses the float64 host grid, within 2 float32 ULP of uniform's device grid."""
     default = scene('lumped').run(n_steps=32, skip_preflight=True)

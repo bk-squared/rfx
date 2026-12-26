@@ -226,7 +226,7 @@ def _floquet_cell(scan_theta):
                           **({}))
         if on or scan_theta:
             sim.add_floquet_port(4e-3, axis="z", f0=5e9, scan_theta=scan_theta if on else 0.0)
-        sim.add_probe(mm(3, 3, 14), "ez")
+        sim.add_probe(mm(3, 3, 14), "ex")
         if lane == "run_subgridded" and not ref:
             sim.add_refinement(z_range=(0.0, 3e-3), ratio=2, validation="research")
         return sim
@@ -290,13 +290,13 @@ def _mode(lane, on, ref=False):
     return sim
 
 
-def _lid(lane, on, ref=False, *, lid="cpml", validation="research", z_top=10.0, kappa=1.0):
+def _lid(lane, on, ref=False, *, validation="research", z_top=10.0, kappa=1.0):
     """A closed 12 x 12 x 16 mm PEC box with an absorbing lid on z_hi (on) or
     a PEC one (off), the base source and probe at z = 6 mm. On the subgridded
     lane the refined slab covers z = 0 to ``z_top`` mm and touches the PEC
     floor. #1465: opt in to the experimental lane for the boundary checks."""
     spec = BoundarySpec(x=Boundary(lo="pec", hi="pec"), y=Boundary(lo="pec", hi="pec"),
-                        z=Boundary(lo="pec", hi=lid if on else "pec"))
+                        z=Boundary(lo="pec", hi="cpml" if on else "pec"))
     sim = _simulation(lane, (12, 12, 16), ref=ref, boundary=spec, cpml_kappa_max=kappa)
     sim.add_source(mm(4, 6, 6), "ez", waveform=WAVEFORM, amplitude_kind="field")
     sim.add_probe(mm(8, 6, 6), "ez")
@@ -329,7 +329,7 @@ FEATURES: dict[tuple[str, str], Feature] = {
     ("_geometry", "pec_wire"): _plus(lambda s, _: s.add(
         PolylineWire((mm(6, 6, 3), mm(6, 6, 9)), radius=0.0), material="pec")),
     ("_thin_conductors", "lossy_sheet"): _plus(lambda s, _: s.add_thin_conductor(
-        Box(mm(6, 3, 3), mm(6, 9, 9)), sigma_bulk=1e3, thickness=1e-4)),
+        Box(mm(6, 3 - .35, 3 - .35), mm(6, 9 + .35, 9 + .35)), sigma_bulk=1e3, thickness=1e-4)),
     ("_thin_conductors", "pec_sheet"): _plus(lambda s, _: s.add_thin_conductor(
         Box(mm(6, 3 - .35, 3 - .35), mm(6, 9 + .35, 9 + .35)))),
     ("_thin_conductors", "surface_impedance"): _plus(lambda s, _: s.add_thin_conductor(
@@ -357,7 +357,6 @@ FEATURES: dict[tuple[str, str], Feature] = {
     ("_tfsf", "closed_box"): Feature(lambda lane, on, ref=False: _plane_wave(lane, on, ref, closed=True)),
     ("_refinement", "slab"): Feature(_refinement, parity=False),
     ("_boundary", "cpml"): _boundary({"boundary": "cpml"}),
-    ("_boundary", "upml"): _boundary({"boundary": "upml"}),
     ("_pec_faces", "pec_face"): _boundary(
         {"boundary": BoundarySpec(x="cpml", y="cpml", z=Boundary(lo="pec", hi="cpml"))},
         cpml_off=True),
@@ -716,28 +715,26 @@ def test_relaxed_subgrid_validation_refuses_or_carries(mode, name):
 
 
 @pytest.mark.parametrize("mode", ["research", "off"])
-@pytest.mark.parametrize("absorber,words", [("cpml", "a CPML absorber"), ("upml", "a UPML absorber")])
-def test_relaxed_subgrid_validation_refuses_an_absorbing_box(mode, absorber, words):
+def test_relaxed_subgrid_validation_refuses_an_absorbing_box(mode):
     """validation='research' and 'off' ran a subgridded model in an absorbing
     box, unvalidated. What the lane carries there has not been measured, so
     lane admission refuses the absorber in every validation mode, before any
     step, as production validation does."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        sim = _base("run_subgridded", refine=False, boundary=absorber)
+        sim = _base("run_subgridded", refine=False, boundary="cpml")
         sim.add_refinement(z_range=(0.0, 14e-3), ratio=2, validation=mode)
     with _watch_kernel_scans() as started, pytest.raises(NotImplementedError) as exc:
         _run(sim, "run_subgridded", Feature(lambda lane, on, ref=False: None))
     assert not started, started
-    assert f"{words} is not carried by the subgridded run() lane" in str(exc.value)
+    assert "a CPML absorber is not carried by the subgridded run() lane" in str(exc.value)
 
 
 @pytest.mark.parametrize("validation", ["production", "research", "off"])
 def test_the_guarded_lid_requires_experimental_validation(validation):
     """A CPML lid on a closed PEC box, the refined slab on the PEC floor:
     formerly production validation's guarded envelope. Production now refuses
-    (#1465); in research/off the lid moves the record against a PEC lid.
-    A UPML lid, which this lane runs as CPML, remains refused."""
+    (#1465); in research/off the lid moves the record against a PEC lid."""
     if validation == "production":
         with pytest.raises(NotImplementedError, match="unstable and unverified"):
             _lid("run_subgridded", True, validation=validation).run(n_steps=2, skip_preflight=True)
@@ -754,13 +751,6 @@ def test_the_guarded_lid_requires_experimental_validation(validation):
         stretched = _probe(_run(_lid("run_subgridded", True, validation=validation, kappa=5.0),
                                 "run_subgridded", spec))
     assert np.all(np.isfinite(stretched)) and stretched.shape == lid.shape
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        upml = _lid("run_subgridded", True, lid="upml", validation=validation)
-    with _watch_kernel_scans() as started, pytest.raises(NotImplementedError) as exc:
-        _run(upml, "run_subgridded", spec)
-    assert not started, started
-    assert "a UPML absorber is not carried by the subgridded run() lane" in str(exc.value)
 
 
 @pytest.mark.parametrize("validation", ["production", "research", "off"])
@@ -922,26 +912,40 @@ def test_calculator_declaration_admission_cell(attr, feature, calculator, monkey
         assert row not in refused, (calculator, row, refused)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="#1293: vmap's auto-mesh fallback holds the step count while dt changes")
-def test_vmap_auto_mesh_cell_covers_the_requested_time_for_each_value():
-    """The _dx calculator cell remains a carry with a measured duration defect."""
+def _auto_mesh_sweep_model(eps, **mesh):
+    sim = Simulation(freq_max=10e9, domain=mm(12, 12, 12), boundary="pec", **mesh)
+    sim.add_material("diel", eps_r=eps)
+    sim.add(Box(mm(0, 0, 0), mm(12, 12, 4)), material="diel")
+    sim.add_port(mm(4, 6, 6), "ez", impedance=50., waveform=WAVEFORM)
+    sim.add_probe(mm(8, 6, 6), "ez")
+    return sim
+
+
+@pytest.mark.parametrize("declared,values", [(2., (2., 3.)), (2., (10.,))])
+def test_vmap_auto_mesh_refuses_a_duration_its_values_would_not_share(declared, values, monkeypatch):
+    from rfx.errors import RfxUnsupported
     from rfx.vmap_sweep import vmap_material_sweep
 
-    def model(eps):
-        sim = Simulation(freq_max=10e9, domain=mm(12, 12, 12), boundary="pec")
-        sim.add_material("diel", eps_r=eps)
-        sim.add(Box(mm(0, 0, 0), mm(12, 12, 4)), material="diel")
-        sim.add_port(mm(4, 6, 6), "ez", impedance=50., waveform=WAVEFORM)
-        sim.add_probe(mm(8, 6, 6), "ez")
-        return sim
+    monkeypatch.setattr(Simulation, "run", lambda *a, **k: pytest.fail("the sweep ran before it judged the duration"))
+    needed = [_auto_mesh_sweep_model(value)._build_grid().num_timesteps(num_periods=2.) for value in values]
+    with pytest.raises(RfxUnsupported) as caught:
+        vmap_material_sweep(_auto_mesh_sweep_model(declared), "diel.eps_r", values, num_periods=2.)
+    message = str(caught.value)
+    assert "num_periods=2" in message and "dx=" in message and "n_steps=" in message
+    assert "differs from the declared model" in message
+    assert all(f"{value:g}: {steps}" in message for value, steps in zip(values, needed)), (message, needed)
 
-    values = (2., 3.)
-    swept = vmap_material_sweep(model(values[0]), "diel.eps_r", values, num_periods=2.)
-    grids = [model(value)._build_grid() for value in values]
-    covered = np.array([swept.time_series.shape[1] * float(grid.dt) for grid in grids])
-    requested = 2. / 10e9
-    assert np.all(covered >= requested), (covered, requested)
+
+def test_vmap_covers_the_requested_time_when_the_values_share_a_mesh_or_the_caller_counts_steps():
+    from rfx.vmap_sweep import vmap_material_sweep
+
+    shared = vmap_material_sweep(_auto_mesh_sweep_model(2., dx=2e-3), "diel.eps_r", (2., 3.), num_periods=2.)
+    assert np.all(shared.time_series.shape[1] * shared.dt >= 2. / 10e9)
+    counted = vmap_material_sweep(_auto_mesh_sweep_model(2.), "diel.eps_r", (2., 3.), n_steps=4)
+    alone = [_auto_mesh_sweep_model(value).run(n_steps=4) for value in (2., 3.)]
+    for member, run in enumerate(alone):
+        np.testing.assert_array_equal(counted.time_series[member], np.asarray(run.time_series))
+        assert counted.dt[member] == float(run.dt)
 
 
 @pytest.mark.parametrize("mode,name", [(m, n) for m, n in (p.values for p in _relaxed_params())])

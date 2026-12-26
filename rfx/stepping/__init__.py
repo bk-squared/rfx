@@ -38,6 +38,7 @@ from .slab import (
 )
 from .step_count import (
     steps_for_periods,
+    uniform_steps_for_periods,
 )
 from .uniform_loop import (
     run_uniform_loop,
@@ -86,6 +87,7 @@ __all__ = [
     "Slab",
     "STEP_SEQUENCE",
     "steps_for_periods",
+    "uniform_steps_for_periods",
     "update_e",
     "update_e_aniso",
     "update_e_aniso_inv",

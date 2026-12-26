@@ -1,4 +1,6 @@
-"""Lorentz fits on flat-loss tables and resonances near the table's top."""
+"""Lorentz fits on flat-loss tables and on sampled and unsampled resonances."""
+
+import warnings
 
 import numpy as np
 import pytest
@@ -96,3 +98,48 @@ def test_heavy_loss_floor(n_poles):
 def test_no_frequency_span_refused(freqs):
     with pytest.raises(ValueError, match="frequency span"):
         fit_lorentz(freqs, np.full(len(freqs), 4.4 - 0.088j))
+
+
+@pytest.mark.parametrize("f0,width", [(3e9, 0.02), (3.05e9, 0.01)])
+def test_fixed_background_recovers_a_weak_resonance(f0, width):
+    freqs = np.linspace(1e9, 10e9, 91)
+    if f0 == 3.05e9:
+        freqs = freqs[::-1]
+    w0 = 2 * np.pi * f0
+    w = 2 * np.pi * freqs
+    measured = 2.5 + 0.1 * w0**2 / (w0**2 - w**2 + 1j * w * (width * w0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", AccuracyWarning)
+        result = fit_lorentz(freqs, measured, eps_inf=2.5)
+    assert result.eps_inf == 2.5
+    pole, = result.poles
+    assert pole.kappa / pole.omega_0**2 == pytest.approx(0.1, rel=1e-6)
+    assert pole.omega_0 == pytest.approx(w0, rel=1e-6)
+    assert 2 * pole.delta / pole.omega_0 == pytest.approx(width, rel=1e-6)
+    assert result.fit_error < 1e-6
+    check = np.r_[freqs, f0]
+    ratio = check / f0
+    reference = 2.5 + 0.1 / (1 - ratio**2 + 1j * width * ratio)
+    fitted = _lorentz_sum(check, result.eps_inf, result.poles)
+    np.testing.assert_allclose(fitted.imag, reference.imag, rtol=0.01, atol=0)
+
+
+def test_a_pole_at_the_strength_floor_can_still_carry_the_loss():
+    freqs = np.linspace(1e9, 10e9, 91)
+    ratio = freqs / 3e9
+    measured = 2.5 + 1e-4 / (1 - ratio**2 + 0.02j * ratio)
+    with pytest.warns(AccuracyWarning, match="delta_eps=.*floor") as caught:
+        result = fit_lorentz(freqs, measured, eps_inf=2.5)
+    assert len(caught) == 1
+    assert "fewer poles" not in str(caught[0].message)
+    fitted = _lorentz_sum(freqs, result.eps_inf, result.poles)
+    np.testing.assert_allclose(fitted.imag, measured.imag, rtol=0.01, atol=0)
+
+
+def test_exact_pole_beyond_the_band_warns_and_stays_bounded():
+    freqs = np.linspace(1e9, 10e9, 91)
+    ratio = freqs / 15e9
+    measured = 2.5 + 0.3 / (1 - ratio**2 + 0.02j * ratio)
+    with pytest.warns(AccuracyWarning, match="failed.*bounds"):
+        result = fit_lorentz(freqs, measured, eps_inf=2.5)
+    assert result.poles[0].omega_0 <= 2 * np.pi * max(freqs) * (1 + 1e-12)

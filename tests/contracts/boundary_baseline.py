@@ -27,7 +27,7 @@ from tests.contracts.boundary_fields import measure, measured_fields
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / "tests/fixtures/boundary_model/B1"
 B0_COMMIT = "80ce623af3dfbfb23f9363cbf78ba23094d9d754"
-REFUSAL_PREFIXES = ("PMC magnetic face(s)", "subgrid validation: supported=False", "[run] preflight found", "boundary='upml' does not support", "vmap_sweep: a magnetic (pmc) boundary face is not supported", "run(compute_s_params=True) has a single result schema", "periodic axes", "A TF/SF plane wave is not supported together with a lumped or wire port", "Floquet ports do not support non-uniform z mesh", "The graded run() lane would solve this Simulation as if")
+REFUSAL_PREFIXES = ("PMC magnetic face(s)", "subgrid validation: supported=False", "[run] preflight found", "vmap_sweep: a magnetic (pmc) boundary face is not supported", "run(compute_s_params=True) has a single result schema", "periodic axes", "A TF/SF plane wave is not supported together with a lumped or wire port", "Floquet ports do not support non-uniform z mesh", "The graded run() lane would solve this Simulation as if")
 
 
 def refusal_prefix(message):
@@ -127,13 +127,6 @@ def write_baseline(baseline, old_markdown, target):
 GRADED_PMC_HIGH_CLASS_CHANGE = dict(before="impose", after="hold", plane="unchanged",
     cases=("pmc-pec", "pmc-cpml"), entry="nonuniform", face="x_hi",
     precondition="Zero tangential H ghost row, exterior normal E row, and transverse CPML H psi on that row at entry; no in-scan writer may seed them.")
-
-
-UNIFORM_UPML_PMC_HIGH_CLASS_CHANGE = dict(before="impose", after="hold", plane="unchanged",
-    pinned_by=("tests/contracts/test_pmc_hold_entry.py::test_upml_builder_scan_entry",
-               "tests/unit/runners/test_pmc_ghost_coefficient.py::test_pmc_high_ghost_with_transverse_upml"),
-    entry="run, forward (one device)", face="x_hi, y_hi, z_hi",
-    precondition="Zero tangential H ghost row and exterior normal E row at entry; no in-scan writer may seed them.")
 
 
 def validate_class_changes(previous, cells):

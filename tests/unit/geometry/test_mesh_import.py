@@ -559,3 +559,77 @@ def test_scanline_b6_box_x_face_after_nudge():
     mesh.vertices = np.where(np.asarray(mesh.vertices) < 0, lo, hi)
     expected = _box_volume_expectation(axis, axis, axis, lo, hi, tie_break=True)
     np.testing.assert_array_equal(MeshShape(mesh).mask_on_coords(axis, axis, axis), expected)
+
+
+def test_overlapping_solids_in_one_stl_fill_union(tmp_path):
+    def slab(centre):
+        mesh = trimesh.creation.box(extents=(8, 8, 8))
+        mesh.apply_translation((centre, 4, 4))
+        return mesh
+
+    path = tmp_path / "two-solids.stl"
+    trimesh.util.concatenate([slab(8), slab(12)]).export(str(path))
+    shape = MeshShape.from_file(path, scale=1e-3)
+    x = np.array([10, 6, 14, 4, 8, 12, 16, 18, 2]) * 1e-3
+    yz = np.array([0, 4.1, 8]) * 1e-3
+    expected = ((x >= .004) & (x < .016))[:, None, None]
+    expected = expected & (yz < .008)[None, :, None] & (yz < .008)[None, None, :]
+    np.testing.assert_array_equal(shape.mask_on_coords(x, yz, yz), expected)
+
+
+@pytest.mark.parametrize("cavity", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_nested_solid_or_cavity(cavity, reverse):
+    outer = trimesh.creation.box(extents=(.01,) * 3)
+    inner = trimesh.creation.box(extents=(.004,) * 3)
+    if cavity:
+        inner.invert()
+    mesh = trimesh.util.concatenate([outer, inner])
+    if reverse:
+        mesh.invert()
+    axis = np.arange(-5, 6) * 1e-3
+    xyz = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"))
+    expected = np.all((xyz >= -.005) & (xyz < .005), axis=0)
+    if cavity:
+        expected &= ~np.all((xyz >= -.002) & (xyz < .002), axis=0)
+    np.testing.assert_array_equal(MeshShape(mesh).mask_on_coords(axis, axis, axis), expected)
+
+
+def test_crossing_opposite_shells_refused_even_inside_outer_bounds():
+    outer = trimesh.creation.icosphere(subdivisions=2, radius=.01)
+    inner = trimesh.creation.icosphere(subdivisions=1, radius=.003)
+    inner.apply_translation([.006, .006, 0.])
+    inner.invert()
+    shape = MeshShape(trimesh.util.concatenate([outer, inner]))
+    with pytest.raises(ValueError, match="opposite winding"):
+        shape.mask_on_coords([.006], [.006], [0.])
+
+
+def test_inconsistent_multi_shell_winding_refused():
+    outer = trimesh.creation.box(extents=(.01,) * 3)
+    inner = trimesh.creation.box(extents=(.004,) * 3)
+    faces = inner.faces.copy()
+    faces[0] = faces[0, ::-1]
+    inner.faces = faces
+    shape = MeshShape(trimesh.util.concatenate([outer, inner]))
+    with pytest.raises(ValueError, match="consistent winding"):
+        shape.mask_on_coords([0.], [0.], [0.])
+
+
+def test_level_pec_bars_have_no_open_shaft_at_stl_crossing(tmp_path):
+    from rfx import Simulation
+
+    bars = [trimesh.creation.box(extents=size) for size in [(16, 4, 4), (4, 16, 4)]]
+    for bar in bars:
+        bar.apply_translation((12, 12, 4))
+    path = tmp_path / "metal-cross.stl"
+    trimesh.util.concatenate(bars).export(str(path))
+    sim = Simulation(freq_max=9e9, domain=(0.024, 0.024, 0.008), dx=0.001,
+                     boundary="pec", snap="declared")
+    sim.add(MeshShape.from_file(path, scale=1e-3), material="pec")
+    grid = sim.freeze_mesh()
+    mask = np.asarray(sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[3])
+    expected = np.zeros_like(mask, dtype=bool)
+    expected[4:20, 10:14, 2:6] = True
+    expected[10:14, 4:20, 2:6] = True
+    np.testing.assert_array_equal(mask, expected)

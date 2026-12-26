@@ -11778,7 +11778,7 @@
     "tests/contracts/test_record_end_one_judgement.py::test_s4_reader_closed_pole_tail[wire-legacy]": 1.6,
     "tests/contracts/test_record_end_one_judgement.py::test_s4_reader_closed_pole_tail[wire-whole]": 2.1,
     "tests/contracts/test_record_end_one_judgement.py::test_s4_record_end_comparisons_have_one_owner": 0.095,
-    "tests/contracts/test_record_end_one_judgement.py::test_s4_spg_s11_lengthening_reduces_error": 0.0039,
+    "tests/contracts/test_record_end_one_judgement.py::test_s4_spg_s11_is_judged_by_the_longer_record": 0.0039,
     "tests/contracts/test_record_end_one_judgement.py::test_s4_spg_s22_windows_disagree": 0.02,
     "tests/contracts/test_record_end_one_judgement.py::test_s4_tail_delegate_and_reader_sites": 0.028,
     "tests/contracts/test_record_end_one_judgement.py::test_s4_two_port_closed_pole_tail[legacy-per-cell]": 1.5,

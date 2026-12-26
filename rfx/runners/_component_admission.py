@@ -28,7 +28,6 @@ def admit_component_cells(sim, args):
     conflicts = (
         (args.get("distributed"), "distributed=True"),
         (sim._refinement is not None, "subgridding"),
-        (sim._boundary == "upml", "UPML"),
         (args.get("subpixel_smoothing"), "subpixel_smoothing"),
         (sim._boundary_spec.conformal_faces(), "conformal PEC"),
         (any(args.get(key) is not None for key in (

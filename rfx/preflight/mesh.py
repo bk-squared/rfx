@@ -79,6 +79,8 @@ from __future__ import annotations
 from rfx.preflight._not_judged import current_check, is_tracer_error, not_judged
 
 from rfx.preflight._subjects import finding_subjects, runway_region
+from rfx.preflight._mesh_import import warn_lost_mesh_features
+from rfx.preflight._cell_spans import _local_cell, _resolution_cells
 
 import math
 
@@ -88,6 +90,7 @@ from rfx.grid import C0
 from rfx._internal._grid_metric import is_one_cell_size
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, Cylinder, Sphere
+from rfx.geometry.mesh_import import MeshShape
 
 from rfx.preflight._common import (
     _fmt_freq,
@@ -99,29 +102,6 @@ from rfx.preflight._common import (
 
 
 _THIN_SLAB_MAX_CELL_LAYERS = 2
-
-
-def _local_cell(profile, lo, hi, fallback):
-    """Coarsest cell a body spans on one axis.
-
-    ``profile`` is a per-cell size array whose cumulative sum gives node
-    positions from the padded array's origin; ``lo``/``hi`` are the body's
-    physical bounds. Returns ``fallback`` when there is no profile or the
-    span selects no cell, so callers keep their previous behaviour on a
-    uniform axis. A body face within the summed nodes' rounding of a node
-    (1e-9 of the column, at least 1e-12 m) is on that node, so a
-    node-aligned body does not count the cell beyond its face.
-    """
-    if profile is None:
-        return fallback
-    import numpy as _np
-    d = _np.asarray(profile, dtype=float)
-    edges = _np.concatenate([[0.0], _np.cumsum(d)])
-    tol = max(1e-12, 1e-9 * float(edges[-1]))
-    inside = (edges[1:] > min(lo, hi) + tol) & (edges[:-1] < max(lo, hi) - tol)
-    if not inside.any():
-        return fallback
-    return float(d[inside].max())
 
 
 def _realized_cell_samples(self, cache):
@@ -215,6 +195,9 @@ def _validate_mesh_quality(self) -> None:
         shape = entry.shape
         mat_name = entry.material_name
 
+        if isinstance(shape, MeshShape) and not self._periodic_axes and self._mode == "3d":
+            warn_lost_mesh_features(self, entry, _realized_cell_samples(self, realized_cells)[0])
+
         if hasattr(shape, "min_feature_size"):
             try:
                 feat = float(shape.min_feature_size())
@@ -250,11 +233,8 @@ def _validate_mesh_quality(self) -> None:
             _local_cell(self._dz_profile, c1[2], c2[2], min_dz),
         ]
 
-        cells_per_axis = [
-            (dim / cell) if cell > 0 else float("inf")
-            for dim, cell in zip(dims, cell_sizes)
-        ]
-        is_thin_along_some_axis = min(cells_per_axis) < 3.0
+        cells_per_axis = [_resolution_cells(c1[i], c2[i], cell) for i, cell in enumerate(cell_sizes)]
+        is_thin_along_some_axis = min(cells_per_axis) < 3
 
         for axis, (dim, cell) in enumerate(zip(dims, cell_sizes)):
             mat = self._resolve_material(mat_name)
@@ -278,8 +258,8 @@ def _validate_mesh_quality(self) -> None:
                     ),
                     stacklevel=3,
                 )
-            elif dim < cell * (1.0 - 1e-9):
-                cells_count = dim / cell
+            elif cells_per_axis[axis] < 1:
+                cells_count = cells_per_axis[axis]
                 hint = (
                     " A PEC shape passed to sim.add() is a VOLUME "
                     "(realized with both faces and a shorted interior, "
@@ -307,10 +287,9 @@ def _validate_mesh_quality(self) -> None:
                     stacklevel=3,
                 )
             else:
-                cells = dim / cell
+                cells = cells_per_axis[axis]
                 if is_pec:
-                    if (3.0 <= cells < 5.0
-                            and not is_thin_along_some_axis):
+                    if 3 <= cells < 5 and not is_thin_along_some_axis:
                         _w.warn(
                             PreflightWarning(
                                 f"PEC '{mat_name}' {axis_name}-extent "
@@ -365,6 +344,9 @@ def _validate_mesh_quality(self) -> None:
 
         if isinstance(shape, (Sphere, Cylinder)):
             _warn_small_curved_body(self, entry, realized_cells, is_pec)
+            if not is_pec and not is_tracer(shape.radius):
+                from rfx.preflight.negative_permittivity import warn_curved_negative_permittivity
+                warn_curved_negative_permittivity(self, entry, mat, cell_sizes)
 
     from rfx.model.materials import assembled_as_pec
     pec_entries = [e for e in self._geometry if assembled_as_pec(self, e)]
@@ -984,9 +966,8 @@ def _validate_cfg_wire_port_on_graded_node(self, _w) -> None:
                     f"Ampere-loop axes, so the DUAL spacing "
                     f"{_fmt_len(dual)} weights BOTH that leg of the loop "
                     f"that measures I and the termination "
-                    f"conductance that realizes Z0. The "
-                    f"extracted Z_in = -V/I, and every S-parameter built "
-                    f"on it, is most mesh-sensitive here: move the port "
+                    f"conductance that realizes Z0. The S-parameters of "
+                    f"the port are most mesh-sensitive here: move the port "
                     f"onto a locally uniform node (or flatten the "
                     f"grading there) if its S-parameters are "
                     f"claims-bearing.",

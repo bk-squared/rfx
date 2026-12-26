@@ -626,7 +626,7 @@ def test_slab_lorentz_requires_global_judgement_and_view_identity():
             validate_components(ready, periodic=PERIODIC, grid=scene.grid, view=wrong)
 
 
-def test_upml_is_pointwise_with_stamps_without_halo():
+def test_cell_owned_materials_are_pointwise_with_stamps_without_halo():
     scene = SCENES["material_seam"]
     materials = _cells(scene).materials
     stamp = tuple(materials.sigma * f for f in (.1, .2, .3))

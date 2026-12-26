@@ -4,23 +4,27 @@ from __future__ import annotations
 
 from rfx.model.graded_admission import host_cells
 
+from collections import Counter
+from hashlib import sha256
 from typing import NamedTuple
+from rfx.model.host_assembly import commit_like, commit_to_device, single_committed_device
 import warnings
+import jax
 import jax.numpy as jnp
 import numpy as np
+from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import EPS_0, MU_0
 from rfx.errors import RfxRefusal
 from rfx.model.waveguide_waveform import waveguide_waveform_error
 from rfx.model.waveguide_mode_solver import (
-    _aperture_area,
-    _cell_centred_gradient,
-    _galerkin_eigh_separable_laplacian_2d,
+    _area_pair,
+    _axis_mode,
+    _component_areas,
     _galerkin_stiffness_mass_1d,
+    _node_derivative,
+    _node_stiffness_mass_1d,
     _orthonormalize_profile_arrays,
-    _pick_eigenmode_by_overlap,
-    _pick_eigenmode_by_target_then_overlap,
     _scale_h_to_unit_cross,
-    _shift_profile_to_dual,
 )
 
 
@@ -183,7 +187,8 @@ class WaveguidePortConfig(NamedTuple):
     h_inc_table: jnp.ndarray
 
     aperture_dA: jnp.ndarray = jnp.zeros((0, 0), dtype=jnp.float32)
-    h_offset: tuple[float, float] = (0.0, 0.0)
+    e_u_dA: jnp.ndarray = jnp.zeros((0, 0), dtype=jnp.float32)
+    e_v_dA: jnp.ndarray = jnp.zeros((0, 0), dtype=jnp.float32)
     mode_indices: tuple[int, int] = (0, 0)
     mode_profile: str = "discrete"
     segment_planes: tuple[float, ...] = ()
@@ -191,9 +196,47 @@ class WaveguidePortConfig(NamedTuple):
     medium: PortMedium = PortMedium()
     probe_medium_matches: bool = True
     probe_medium_description: str = ""
+    splits_probe_wave: bool = True
+    h_weights: tuple[tuple[float, float], ...] = ()
     multimode: bool = False
     incident_table_tol: float | None = None
     incident_dc: IncidentDC | None = None
+    cut_rows: str = ""
+    normal_pitch: float | None = None
+
+
+def propagation_pitch(cfg):
+    """Older port records used one pitch for the aperture and the guide axis."""
+    pitch = getattr(cfg, "normal_pitch", None)
+    return cfg.dx if pitch is None else pitch
+
+
+def _analytic_profiles(ey, ez, y_coords, z_coords, a, b, u_widths, v_widths, aperture_dA):
+    """Evaluate ``ey(y, z)`` and ``ez(y, z)`` and normalize them to unit power.
+
+    Without cell widths both are evaluated at the given coordinates. With them the coordinates are cell centres, and
+    each component is evaluated on its own Yee points: Ey and Hz at (centre, lower node), Ez and Hy at
+    (lower node, centre). H is the paired E with the sign for propagation along +x.
+    """
+    y, z = np.asarray(y_coords), np.asarray(z_coords)
+    if u_widths is not None and v_widths is not None:
+        areas = _component_areas(u_widths, v_widths, aperture_dA)
+        ey = ey(y[:, None], (z - 0.5 * np.asarray(v_widths))[None, :])
+        ez = ez((y - 0.5 * np.asarray(u_widths))[:, None], z[None, :])
+    else:
+        ey, ez = ey(y[:, None], z[None, :]), ez(y[:, None], z[None, :])
+        dy = y[1] - y[0] if len(y) > 1 else a
+        dz = z[1] - z[0] if len(z) > 1 else b
+        areas = _area_pair(np.full(ey.shape, dy * dz) if aperture_dA is None else np.asarray(aperture_dA, np.float64))
+    return _unit_power(ey, ez, areas)
+
+
+def _unit_power(ey, ez, areas):
+    """Scale E to unit ∫E² dA and pair it with the H that carries unit ∫(e×h)·n dA."""
+    power = float(np.sum(ey**2 * areas[0] + ez**2 * areas[1]))
+    if power > 0:
+        ey, ez = ey / np.sqrt(power), ez / np.sqrt(power)
+    return (ey, ez, *_scale_h_to_unit_cross(ey, ez, -ez, ey.copy(), areas))
 
 
 def _te_mode_profiles(a: float, b: float, m: int, n: int,
@@ -202,7 +245,6 @@ def _te_mode_profiles(a: float, b: float, m: int, n: int,
                       u_widths: np.ndarray | None = None,
                       v_widths: np.ndarray | None = None,
                       aperture_dA: np.ndarray | None = None,
-                      h_offset: tuple[float, float] = (0.0, 0.0),
                       ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Compute TE_mn E and H transverse mode profiles.
 
@@ -216,55 +258,12 @@ def _te_mode_profiles(a: float, b: float, m: int, n: int,
 
     The (mπ/a) and (nπ/b) derivative weights are essential for correct
     relative amplitudes in higher-order modes (e.g., TE11 with a != b).
-    The magnetic template uses the sign for propagation along +x.
+    The positions are those of :func:`_analytic_profiles`.
     """
-    Y, Z = np.meshgrid(y_coords, z_coords, indexing='ij')
-
-    ey = -(n * np.pi / b) * np.cos(m * np.pi * Y / a) * np.sin(n * np.pi * Z / b) if n > 0 else np.zeros_like(Y)
-    ez = (m * np.pi / a) * np.sin(m * np.pi * Y / a) * np.cos(n * np.pi * Z / b) if m > 0 else np.zeros_like(Y)
-
-    if h_offset != (0.0, 0.0):
-        if u_widths is None or v_widths is None:
-            raise ValueError("h_offset requires u_widths and v_widths")
-        u_h = np.asarray(y_coords) + float(h_offset[0]) * np.asarray(u_widths)
-        v_h = np.asarray(z_coords) + float(h_offset[1]) * np.asarray(v_widths)
-        Yh, Zh = np.meshgrid(u_h, v_h, indexing='ij')
-        hy = (
-            -(m * np.pi / a)
-            * np.sin(m * np.pi * Yh / a)
-            * np.cos(n * np.pi * Zh / b)
-            if m > 0 else np.zeros_like(Yh)
-        )
-        hz = (
-            -(n * np.pi / b)
-            * np.cos(m * np.pi * Yh / a)
-            * np.sin(n * np.pi * Zh / b)
-            if n > 0 else np.zeros_like(Yh)
-        )
-    else:
-        hy = -ez.copy()
-        hz = ey.copy()
-
-    if aperture_dA is not None:
-        dA = np.asarray(aperture_dA, dtype=np.float64)
-        power = float(np.sum((ey**2 + ez**2) * dA))
-    elif u_widths is not None and v_widths is not None:
-        dA = np.asarray(u_widths)[:, None] * np.asarray(v_widths)[None, :]
-        power = float(np.sum((ey**2 + ez**2) * dA))
-    else:
-        dy = y_coords[1] - y_coords[0] if len(y_coords) > 1 else a
-        dz = z_coords[1] - z_coords[0] if len(z_coords) > 1 else b
-        dA = np.full_like(ey, dy * dz, dtype=np.float64)
-        power = float(np.sum((ey**2 + ez**2) * dA))
-    if power > 0:
-        norm = np.sqrt(power)
-        ey /= norm
-        ez /= norm
-        hy /= norm
-        hz /= norm
-        hy, hz = _scale_h_to_unit_cross(ey, ez, hy, hz, dA)
-
-    return ey, ez, hy, hz
+    ku, kv = m * np.pi / a, n * np.pi / b
+    return _analytic_profiles(
+        lambda y, z: -kv * np.cos(ku * y) * np.sin(kv * z), lambda y, z: ku * np.sin(ku * y) * np.cos(kv * z),
+        y_coords, z_coords, a, b, u_widths, v_widths, aperture_dA)
 
 
 def _tm_mode_profiles(a: float, b: float, m: int, n: int,
@@ -273,7 +272,6 @@ def _tm_mode_profiles(a: float, b: float, m: int, n: int,
                       u_widths: np.ndarray | None = None,
                       v_widths: np.ndarray | None = None,
                       aperture_dA: np.ndarray | None = None,
-                      h_offset: tuple[float, float] = (0.0, 0.0),
                       ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Compute TM_mn E and H transverse mode profiles.
 
@@ -282,49 +280,14 @@ def _tm_mode_profiles(a: float, b: float, m: int, n: int,
     Transverse E from grad_t:
         Ey = (mπ/a) cos(mπy/a) sin(nπz/b)
         Ez = (nπ/b) sin(mπy/a) cos(nπz/b)
+    The positions are those of :func:`_analytic_profiles`.
     """
     if m < 1 or n < 1:
         raise ValueError(f"TM modes require m >= 1 and n >= 1, got ({m}, {n})")
-
-    Y, Z = np.meshgrid(y_coords, z_coords, indexing='ij')
-
-    ey = (m * np.pi / a) * np.cos(m * np.pi * Y / a) * np.sin(n * np.pi * Z / b)
-    ez = (n * np.pi / b) * np.sin(m * np.pi * Y / a) * np.cos(n * np.pi * Z / b)
-
-    if h_offset != (0.0, 0.0):
-        if u_widths is None or v_widths is None:
-            raise ValueError("h_offset requires u_widths and v_widths")
-        u_h = np.asarray(y_coords) + float(h_offset[0]) * np.asarray(u_widths)
-        v_h = np.asarray(z_coords) + float(h_offset[1]) * np.asarray(v_widths)
-        Yh, Zh = np.meshgrid(u_h, v_h, indexing='ij')
-        ey_h = (m * np.pi / a) * np.cos(m * np.pi * Yh / a) * np.sin(n * np.pi * Zh / b)
-        ez_h = (n * np.pi / b) * np.sin(m * np.pi * Yh / a) * np.cos(n * np.pi * Zh / b)
-        hy = -ez_h
-        hz = ey_h
-    else:
-        hy = -ez.copy()
-        hz = ey.copy()
-
-    if aperture_dA is not None:
-        dA = np.asarray(aperture_dA, dtype=np.float64)
-        power = float(np.sum((ey**2 + ez**2) * dA))
-    elif u_widths is not None and v_widths is not None:
-        dA = np.asarray(u_widths)[:, None] * np.asarray(v_widths)[None, :]
-        power = float(np.sum((ey**2 + ez**2) * dA))
-    else:
-        dy = y_coords[1] - y_coords[0] if len(y_coords) > 1 else a
-        dz = z_coords[1] - z_coords[0] if len(z_coords) > 1 else b
-        dA = np.full_like(ey, dy * dz, dtype=np.float64)
-        power = float(np.sum((ey**2 + ez**2) * dA))
-    if power > 0:
-        norm = np.sqrt(power)
-        ey /= norm
-        ez /= norm
-        hy /= norm
-        hz /= norm
-        hy, hz = _scale_h_to_unit_cross(ey, ez, hy, hz, dA)
-
-    return ey, ez, hy, hz
+    ku, kv = m * np.pi / a, n * np.pi / b
+    return _analytic_profiles(
+        lambda y, z: ku * np.cos(ku * y) * np.sin(kv * z), lambda y, z: kv * np.sin(ku * y) * np.cos(kv * z),
+        y_coords, z_coords, a, b, u_widths, v_widths, aperture_dA)
 
 
 def cutoff_frequency(a: float, b: float, m: int, n: int) -> float:
@@ -333,16 +296,27 @@ def cutoff_frequency(a: float, b: float, m: int, n: int) -> float:
     return kc * C0_LOCAL / (2 * np.pi)
 
 
-def _project_degenerate_mode(evals, evecs, rank, template, mass):
-    """Project the requested scalar shape into its mass-orthonormal eigenspace."""
-    group = np.flatnonzero(np.abs(evals - evals[rank]) <= 1e-9 * abs(evals[rank]))
-    basis = evecs[:, group]
-    projected = basis @ (basis.T @ (mass * template))
-    norm = np.sqrt(np.sum(mass * projected**2))
-    template_norm = np.sqrt(np.sum(mass * template**2))
-    if norm < 0.5 * template_norm:
-        raise RfxRefusal("Degenerate eigenspace contains less than half the requested template norm.")
-    return projected / norm, float(np.min(evals[group]))
+def _refuse_unheld_mode(mode_type, m, n, nu, nv):
+    """Refuse a mode that nu x nv cells between walls cannot hold, for the discrete and the analytic profile alike.
+
+    Order m needs m + 1 cells along u, and n likewise: with fewer, its transverse field is zero on every node inside.
+    """
+    if not (0 <= m < nu and 0 <= n < nv) or m + n == 0:
+        raise RfxRefusal(
+            f"Requested {mode_type}{m}{n} on {nu} x {nv} cells: the grid holds no such mode. A mode has at least one index "
+            "above zero, and index m needs at least m + 1 cells along its side. Refine the mesh across the aperture or "
+            "ask for a lower mode.")
+
+
+def _product_mode(sides, order, shapes):
+    """Unit-mass scalar mode and cutoff wavenumber of a rectangular aperture.
+
+    The transverse operator is a sum of one operator per side, so mode (m, n) is the product of one eigenvector of
+    each, on graded widths too, and needs no search among the modes of the aperture. ``sides`` holds (K, M) per side
+    and ``order`` the eigenvector asked for on each.
+    """
+    (ku2, u), (kv2, v) = (_axis_mode(*side, rank, shape) for side, rank, shape in zip(sides, order, shapes))
+    return np.outer(u, v), float(np.sqrt(ku2 + kv2))
 
 
 def _zero_dropped_profiles(
@@ -362,87 +336,45 @@ def _zero_dropped_profiles(
     )
 
 
-def _discrete_te_mode_profiles(a: float, b: float, m: int, n: int,
+def _discrete_te_mode_profiles(m: int, n: int,
                                 u_widths: np.ndarray,
                                 v_widths: np.ndarray,
                                 *,
+                                free: tuple[np.ndarray, np.ndarray] | None = None,
                                 aperture_dA: np.ndarray | None = None,
-                                h_offset: tuple[float, float] = (0.0, 0.0),
                                 _orthogonalize: bool = True,
                                 ) -> tuple[np.ndarray, np.ndarray,
                                            np.ndarray, np.ndarray, float]:
     """Discrete Yee-grid TE_mn mode profile.
 
     Solves (∇_t² + kc²) Hx = 0 on the cell-centred transverse grid with
-    Neumann BC (PEC walls, ∂Hx/∂n = 0). Transverse E is obtained by
-    cell-centred FD of the discrete Hx, giving profiles that are
-    eigenvectors of the *exact* Yee finite-difference operator — the
-    residual directional leakage from analytic-vs-discrete mode mismatch
-    vanishes by construction.
+    Neumann BC (PEC walls, ∂Hx/∂n = 0). Transverse E is the difference of
+    the discrete Hx across each node, which is where Yee holds that
+    component: Ey at (centre, node), Ez at (node, centre). Hz shares the
+    points of Ey and Hy those of Ez, so each H template is its paired E
+    template with the sign of the mode. The mode is the one of order m along u
+    and n along v (:func:`_product_mode`). Entry ``i`` of a node axis is node
+    ``i``; the upper wall node, where the template is zero, is left out.
 
-    Returns `(ey, ez, hy, hz, kc_num)` matching `_te_mode_profiles`'s
-    shape, amplitude-normalized so that `∫(ey²+ez²) dA = 1`.
+    ``free`` holds the free width of every cell where a conformal wall runs inside it. Faraday's law of a cut cell
+    takes its free area, so the free widths are the mass of Hx; the distance between two Hx points stays whole.
+
+    Returns `(ey, ez, hy, hz, kc_num)`, amplitude-normalized so that
+    `∫(ey²+ez²) dA = 1` with the areas of `_component_areas`.
     The profiles use positive x-directed Poynting flux as the forward convention.
     """
-    nu = len(u_widths)
-    nv = len(v_widths)
-    Ku, mu = _galerkin_stiffness_mass_1d(u_widths, bc="neumann")
-    Kv, mv = _galerkin_stiffness_mass_1d(v_widths, bc="neumann")
+    _refuse_unheld_mode("TE", m, n, len(u_widths), len(v_widths))
+    hx, kc = _product_mode(
+        [(_galerkin_stiffness_mass_1d(widths, bc="neumann")[0], open_widths)
+         for widths, open_widths in zip((u_widths, v_widths), free or (u_widths, v_widths))], (m, n),
+        [np.cos(order * np.pi * (np.cumsum(w) - 0.5 * w) / np.sum(w)) for order, w in ((m, u_widths), (n, v_widths))])
 
-    dA = _aperture_area(u_widths, v_widths, aperture_dA)
-    evals, evecs = _galerkin_eigh_separable_laplacian_2d(Ku, mu, Kv, mv)
-
-    u_c = np.cumsum(u_widths) - 0.5 * np.asarray(u_widths)
-    v_c = np.cumsum(v_widths) - 0.5 * np.asarray(v_widths)
-    hx_ana = (np.cos(m * np.pi * u_c / a)[:, None]
-              * np.cos(n * np.pi * v_c / b)[None, :])
+    ey = _node_derivative(hx, v_widths, axis=1)
+    ez = -_node_derivative(hx, u_widths, axis=0)
+    areas = _component_areas(u_widths, v_widths, aperture_dA)
     if aperture_dA is not None:
-        target_kc2 = (m * np.pi / a) ** 2 + (n * np.pi / b) ** 2
-        rank = _pick_eigenmode_by_target_then_overlap(
-            evecs, evals, hx_ana.ravel(), target_kc2,
-        )
-        kc2 = float(max(evals[rank], 0.0))
-    else:
-        rank = _pick_eigenmode_by_overlap(
-            evecs, evals, hx_ana.ravel(),
-        )
-        kc2 = float(max(evals[rank], 0.0))
-    hx = evecs[:, rank].reshape(nu, nv)
-    group = np.flatnonzero(np.abs(evals - evals[rank]) <= 1e-9 * abs(evals[rank]))
-    if len(group) > 1:
-        try:
-            vector, kc2 = _project_degenerate_mode(
-                evals, evecs, rank, hx_ana.ravel(), np.kron(mu, mv),
-            )
-        except RfxRefusal as exc:
-            raise RfxRefusal(f"Requested TE{m}{n} on {nu} x {nv} cells: {exc}") from exc
-        hx = vector.reshape(nu, nv)
-
-    if float(np.sum(hx * hx_ana * dA)) < 0.0:
-        hx = -hx
-
-    dHxdu = _cell_centred_gradient(hx, u_widths, axis=0, bc="neumann")
-    dHxdv = _cell_centred_gradient(hx, v_widths, axis=1, bc="neumann")
-
-    ey = dHxdv
-    ez = -dHxdu
-    hy = -_shift_profile_to_dual(ez, h_offset)
-    hz = _shift_profile_to_dual(ey, h_offset)
-
-    if aperture_dA is not None:
-        dropped = dA <= 0.0
-        ey = np.where(dropped, 0.0, ey)
-        ez = np.where(dropped, 0.0, ez)
-        hy = np.where(dropped, 0.0, hy)
-        hz = np.where(dropped, 0.0, hz)
-    power = float(np.sum((ey ** 2 + ez ** 2) * dA))
-    if power > 0:
-        norm = np.sqrt(power)
-        ey /= norm
-        ez /= norm
-        hy /= norm
-        hz /= norm
-        hy, hz = _scale_h_to_unit_cross(ey, ez, hy, hz, dA)
+        ey, ez = np.where(areas[0] > 0.0, ey, 0.0), np.where(areas[1] > 0.0, ez, 0.0)
+    ey, ez, hy, hz = _unit_power(ey, ez, areas)
     if aperture_dA is not None and _orthogonalize:
         previous: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
         if n == 0 and m > 1:
@@ -452,110 +384,54 @@ def _discrete_te_mode_profiles(a: float, b: float, m: int, n: int,
         else:
             lower_modes = []
         for lm, ln in lower_modes:
-            try:
-                ley, lez, lhy, lhz, _ = _discrete_te_mode_profiles(
-                    a, b, lm, ln, u_widths, v_widths,
-                    aperture_dA=aperture_dA,
-                    h_offset=h_offset,
-                    _orthogonalize=False,
-                )
-            except RfxRefusal as exc:
-                raise RfxRefusal(
-                    f"Requested TE{m}{n} on {nu} x {nv} cells, "
-                    f"while building lower mode TE{lm}{ln}: {exc}"
-                ) from exc
+            ley, lez, lhy, lhz, _ = _discrete_te_mode_profiles(
+                lm, ln, u_widths, v_widths, aperture_dA=aperture_dA, _orthogonalize=False,
+            )
             if previous:
                 ley, lez, lhy, lhz = _orthonormalize_profile_arrays(
-                    ley, lez, lhy, lhz, dA, previous,
+                    ley, lez, lhy, lhz, areas, previous,
                 )
-                ley, lez, lhy, lhz = _zero_dropped_profiles(
-                    ley, lez, lhy, lhz, dA,
-                )
+                ley, lez, lhy, lhz = _zero_dropped_profiles(ley, lez, lhy, lhz, aperture_dA)
             previous.append((ley, lez, lhy, lhz))
         if previous:
             ey, ez, hy, hz = _orthonormalize_profile_arrays(
-                ey, ez, hy, hz, dA, previous,
+                ey, ez, hy, hz, areas, previous,
             )
-            if aperture_dA is not None:
-                ey, ez, hy, hz = _zero_dropped_profiles(ey, ez, hy, hz, dA)
-    return ey, ez, hy, hz, float(np.sqrt(kc2))
+            ey, ez, hy, hz = _zero_dropped_profiles(ey, ez, hy, hz, aperture_dA)
+    return ey, ez, hy, hz, kc
 
 
-def _discrete_tm_mode_profiles(a: float, b: float, m: int, n: int,
+def _discrete_tm_mode_profiles(m: int, n: int,
                                 u_widths: np.ndarray,
                                 v_widths: np.ndarray,
                                 *,
+                                free: tuple[np.ndarray, np.ndarray] | None = None,
                                 aperture_dA: np.ndarray | None = None,
-                                h_offset: tuple[float, float] = (0.0, 0.0),
                                 ) -> tuple[np.ndarray, np.ndarray,
                                            np.ndarray, np.ndarray, float]:
     """Discrete Yee-grid TM_mn mode profile.
 
-    Solves (∇_t² + kc²) Ex = 0 on the cell-centred transverse grid with
-    Dirichlet BC (PEC walls, Ex = 0). TM requires m,n ≥ 1.
+    Solves (∇_t² + kc²) Ex = 0 on the nodes between the PEC walls, where
+    Yee holds Ex. Transverse E is its difference along each cell edge:
+    Ey at (centre, node), Ez at (node, centre), the points of the TE
+    components too. TM requires m,n ≥ 1. With ``free``, as for TE, Ex falls to the wall over the free width of a cut cell.
     """
     if m < 1 or n < 1:
         raise ValueError(f"TM modes require m >= 1 and n >= 1, got ({m}, {n})")
-    nu = len(u_widths)
-    nv = len(v_widths)
-    Ku, mu = _galerkin_stiffness_mass_1d(u_widths, bc="dirichlet")
-    Kv, mv = _galerkin_stiffness_mass_1d(v_widths, bc="dirichlet")
+    _refuse_unheld_mode("TM", m, n, len(u_widths), len(v_widths))
+    free = free or (u_widths, v_widths)
+    ex, kc = _product_mode(
+        [(_node_stiffness_mass_1d(open_widths)[0], _node_stiffness_mass_1d(widths)[1])
+         for widths, open_widths in zip((u_widths, v_widths), free)], (m - 1, n - 1),
+        [np.sin(order * np.pi * np.cumsum(w)[:-1] / np.sum(w)) for order, w in ((m, u_widths), (n, v_widths))])
 
-    dA = _aperture_area(u_widths, v_widths, aperture_dA)
-    evals, evecs = _galerkin_eigh_separable_laplacian_2d(Ku, mu, Kv, mv)
-
-    u_c = np.cumsum(u_widths) - 0.5 * np.asarray(u_widths)
-    v_c = np.cumsum(v_widths) - 0.5 * np.asarray(v_widths)
-    ex_ana = (np.sin(m * np.pi * u_c / a)[:, None]
-              * np.sin(n * np.pi * v_c / b)[None, :])
+    ex = np.pad(ex, 1)
+    ey = (np.diff(ex, axis=0) / np.asarray(free[0], dtype=np.float64)[:, None])[:, :-1]
+    ez = (np.diff(ex, axis=1) / np.asarray(free[1], dtype=np.float64)[None, :])[:-1, :]
+    areas = _component_areas(u_widths, v_widths, aperture_dA)
     if aperture_dA is not None:
-        target_kc2 = (m * np.pi / a) ** 2 + (n * np.pi / b) ** 2
-        rank = _pick_eigenmode_by_target_then_overlap(
-            evecs, evals, ex_ana.ravel(), target_kc2,
-        )
-        kc2 = float(max(evals[rank], 0.0))
-    else:
-        rank = _pick_eigenmode_by_overlap(
-            evecs, evals, ex_ana.ravel(),
-        )
-        kc2 = float(max(evals[rank], 0.0))
-    ex = evecs[:, rank].reshape(nu, nv)
-    group = np.flatnonzero(np.abs(evals - evals[rank]) <= 1e-9 * abs(evals[rank]))
-    if len(group) > 1:
-        try:
-            vector, kc2 = _project_degenerate_mode(
-                evals, evecs, rank, ex_ana.ravel(), np.kron(mu, mv),
-            )
-        except RfxRefusal as exc:
-            raise RfxRefusal(f"Requested TM{m}{n} on {nu} x {nv} cells: {exc}") from exc
-        ex = vector.reshape(nu, nv)
-
-    if float(np.sum(ex * ex_ana * dA)) < 0.0:
-        ex = -ex
-
-    dExdu = _cell_centred_gradient(ex, u_widths, axis=0, bc="dirichlet")
-    dExdv = _cell_centred_gradient(ex, v_widths, axis=1, bc="dirichlet")
-
-    ey = dExdu
-    ez = dExdv
-    hy = -_shift_profile_to_dual(ez, h_offset)
-    hz = _shift_profile_to_dual(ey, h_offset)
-
-    if aperture_dA is not None:
-        dropped = dA <= 0.0
-        ey = np.where(dropped, 0.0, ey)
-        ez = np.where(dropped, 0.0, ez)
-        hy = np.where(dropped, 0.0, hy)
-        hz = np.where(dropped, 0.0, hz)
-    power = float(np.sum((ey ** 2 + ez ** 2) * dA))
-    if power > 0:
-        norm = np.sqrt(power)
-        ey /= norm
-        ez /= norm
-        hy /= norm
-        hz /= norm
-        hy, hz = _scale_h_to_unit_cross(ey, ez, hy, hz, dA)
-    return ey, ez, hy, hz, float(np.sqrt(kc2))
+        ey, ez = np.where(areas[0] > 0.0, ey, 0.0), np.where(areas[1] > 0.0, ez, 0.0)
+    return (*_unit_power(ey, ez, areas), kc)
 
 
 def _node_span_to_cell_span(span: tuple[int, int]) -> tuple[int, int]:
@@ -601,7 +477,7 @@ def init_waveguide_port(
     waveform: str = "modulated_gaussian",
     mode_profile: str = "discrete",
     grid=None,
-    h_offset: tuple[float, float] = (0.5, 0.5), field_dtype=jnp.float32,
+    field_dtype=jnp.float32,
     medium: PortMedium = PortMedium(),
 ) -> WaveguidePortConfig:
     """Initialize a waveguide port with precomputed mode profiles.
@@ -619,6 +495,9 @@ def init_waveguide_port(
     grid : Grid or None
         Validate the aperture against a uniform Grid's declared electric,
         magnetic and periodic boundaries.
+
+    Each template lies on the Yee points of its component: E_u and H_v between the nodes along u and on them along
+    v, E_v and H_u the other way round. ``e_u_dA`` and ``e_v_dA`` of the config are the areas of the two pairs.
 
     For y-normal ports the transverse order ``(x, z)`` is left-handed about +y, so the magnetic templates are negated to keep the measured power flowing along +y.
     """
@@ -726,34 +605,32 @@ def init_waveguide_port(
             "mode_profile must be 'analytic' or 'discrete', "
             f"got {mode_profile!r}"
         )
+    areas_np = _component_areas(u_widths_np, v_widths_np)
     if mode_profile == "discrete":
         if port.mode_type == "TE":
             ey, ez, hy, hz, kc_num = _discrete_te_mode_profiles(
-                port.a, port.b, m, n, u_widths_np, v_widths_np,
+                m, n, u_widths_np, v_widths_np,
                 aperture_dA=aperture_dA_np,
-                h_offset=h_offset,
             )
         else:
             ey, ez, hy, hz, kc_num = _discrete_tm_mode_profiles(
-                port.a, port.b, m, n, u_widths_np, v_widths_np,
+                m, n, u_widths_np, v_widths_np,
                 aperture_dA=aperture_dA_np,
-                h_offset=h_offset,
             )
         f_c = kc_num * port_light_speed(medium) / (2.0 * np.pi)
     else:
+        _refuse_unheld_mode(port.mode_type, m, n, nu_port, nv_port)
         if port.mode_type == "TE":
             ey, ez, hy, hz = _te_mode_profiles(
                 port.a, port.b, m, n, u_coords, v_coords,
                 u_widths=u_widths_np, v_widths=v_widths_np,
                 aperture_dA=aperture_dA_np,
-                h_offset=h_offset,
             )
         else:
             ey, ez, hy, hz = _tm_mode_profiles(
                 port.a, port.b, m, n, u_coords, v_coords,
                 u_widths=u_widths_np, v_widths=v_widths_np,
                 aperture_dA=aperture_dA_np,
-                h_offset=h_offset,
             )
         f_c = cutoff_frequency(port.a, port.b, m, n) / np.sqrt(medium.eps_r * medium.mu_r)
 
@@ -774,13 +651,11 @@ def init_waveguide_port(
     ref_x = port.x_index + step_sign * ref_offset
     probe_x = port.x_index + step_sign * probe_offset
     source_x_m = float(port.x_position) if port.x_position is not None else float(port.x_index * dx)
+    normal_pitch = float(dx)
     if grid_obj is not None:
-        if normal_axis == "x":
-            d_axis = host_cells(grid_obj, "x", store=True)
-        elif normal_axis == "y":
-            d_axis = host_cells(grid_obj, "y", store=True)
-        else:
-            d_axis = host_cells(grid_obj, "z", store=True)
+        d_axis = host_cells(grid_obj, normal_axis, store=True)
+        widths = host_cells(grid_obj, normal_axis) if hasattr(grid_obj, "cells") else d_axis
+        normal_pitch = float(widths[port.x_index])
 
         def _cum_offset(from_idx: int, to_idx: int) -> float:
             if to_idx == from_idx:
@@ -821,12 +696,12 @@ def init_waveguide_port(
 
     tol = admit_incident_table_tol(port.incident_table_tol)
     e_inc_table, h_inc_table, incident_dc = _incident_source(
-        f_c=f_c, medium=medium, dt=dt, dx=dx, dft_total_steps=dft_total_steps,
+        f_c=f_c, medium=medium, dt=dt, dx=normal_pitch, dft_total_steps=dft_total_steps,
         t0=t0, tau=tau, f0=f0, waveform=waveform, mode_profile=mode_profile,
         mode_type=port.mode_type, field_dtype=field_dtype,
         tol=tol)
 
-    return WaveguidePortConfig(
+    return commit_to_device(WaveguidePortConfig(
         x_index=port.x_index,
         ref_x=ref_x,
         probe_x=probe_x,
@@ -850,6 +725,7 @@ def init_waveguide_port(
         f_cutoff=float(f_c),
         a=port.a, b=port.b,
         dx=float(dx),
+        normal_pitch=normal_pitch,
         dt=float(dt),
         u_widths=jnp.asarray(u_widths_np, dtype=field_dtype),
         v_widths=jnp.asarray(v_widths_np, dtype=field_dtype),
@@ -872,12 +748,13 @@ def init_waveguide_port(
         e_inc_table=e_inc_table,
         h_inc_table=h_inc_table,
         aperture_dA=jnp.asarray(aperture_dA_np, dtype=field_dtype),
-        h_offset=(float(h_offset[0]), float(h_offset[1])),
+        e_u_dA=jnp.asarray(areas_np[0], dtype=field_dtype),
+        e_v_dA=jnp.asarray(areas_np[1], dtype=field_dtype),
         mode_indices=(int(m), int(n)),
         mode_profile=str(mode_profile),
         medium=medium,
         incident_table_tol=tol, incident_dc=incident_dc,
-    )
+    ), single_committed_device(freqs))
 
 
 def _corrected_pulse(dt, t0, tau, f0, *, tol):
@@ -925,8 +802,9 @@ def _incident_table_build(*, length, f_c, medium, dt, dx, t0, tau,
         ratio = np.clip((freqs - f_c) / (0.2 * f_c), 0.0, 1.0)
         e_spec *= 0.5 * (1.0 - np.cos(np.pi * ratio))
     kw = dict(dt=dt if mode_profile == "discrete" else 0.0, dx=dx, _table=True)
-    beta = _compute_beta(freqs, f_c, medium=medium, **kw)
-    impedance = _compute_mode_impedance(freqs, f_c, mode_type, medium=medium, **kw)
+    dispersion = guided_dispersion(freqs, f_c, medium=medium, **kw)
+    beta = dispersion.beta
+    impedance = _compute_mode_impedance(freqs, f_c, mode_type, medium=medium, dispersion=dispersion, **kw)
     if np.any(impedance == 0):
         raise ValueError(
             f"waveguide incident table: a bin of the length-{length} build falls exactly on the "
@@ -985,7 +863,7 @@ def incident_tables_uncut(cfg):
             or getattr(cfg, 'h_inc_table', np.zeros(1)).size <= 1 or not cfg.src_amp):
         return ()
     e, h, _ = _converged_incident_tables(
-        f_c=cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx,
+        f_c=cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=propagation_pitch(cfg),
         t0=cfg.src_t0, tau=cfg.src_tau, f0=cfg.src_fcen,
         waveform=cfg.waveform, mode_profile=cfg.mode_profile, mode_type=cfg.mode_type,
         tol=getattr(cfg, "incident_table_tol", None))
@@ -1053,14 +931,95 @@ def with_port_medium(cfg, medium):
     """Resolve the cutoff and source tables without rebuilding geometric profiles."""
     if cfg.medium == medium:
         return cfg
-    f_c = cfg.f_cutoff * port_light_speed(medium) / port_light_speed(cfg)
+    return _with_cutoff(cfg, cfg.f_cutoff * port_light_speed(medium) / port_light_speed(cfg), medium)
+
+
+def _with_cutoff(cfg, f_c, medium):
     e, h, dc = _incident_source(
-        f_c=f_c, medium=medium, dt=cfg.dt, dx=cfg.dx,
+        f_c=f_c, medium=medium, dt=cfg.dt, dx=propagation_pitch(cfg),
         dft_total_steps=cfg.dft_total_steps, t0=cfg.src_t0, tau=cfg.src_tau,
         f0=cfg.src_fcen, waveform=cfg.waveform, mode_profile=cfg.mode_profile,
         mode_type=cfg.mode_type, field_dtype=cfg.e_inc_table.dtype,
         tol=cfg.incident_table_tol)
-    return cfg._replace(medium=medium, f_cutoff=float(f_c), e_inc_table=e, h_inc_table=h, incident_dc=dc)
+    return commit_to_device(
+        cfg._replace(medium=medium, f_cutoff=float(f_c), e_inc_table=e, h_inc_table=h,
+                     incident_dc=dc),
+        single_committed_device(cfg))
+
+
+_OTHER_WALLS = ("This waveguide port was fitted to the conformal walls of another run (it came back in that run's result). "
+                "Build the port again for these walls.")
+
+
+def on_cut_rows(cfg, conformal_weights):
+    """The profiles of an aperture whose conformal walls run inside its outer cells.
+
+    ``conformal_weights`` is the free share of every E edge. The E array of a cut edge holds the field times its
+    share, so ``E . e_mode`` over whole cells is already the integral over the free part. H is held as it is: its
+    profile takes the share of the edge it drives and is paired with. A discrete mode and its cutoff are solved again
+    with the free widths; an analytic one keeps its shape. Both profiles then carry unit power over the free part.
+    A port that has been through here keeps its profiles, and is refused beside other walls.
+    """
+    if conformal_weights is None:
+        if cfg.cut_rows:
+            raise RfxRefusal(_OTHER_WALLS)
+        return cfg
+    plane = [slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi)]
+    plane.insert("xyz".index(cfg.normal_axis), cfg.x_index)
+    share_u, share_v = (np.asarray(conformal_weights["xyz".index(c[1])])[tuple(plane)].astype(np.float64) + 0.0
+                        for c in (cfg.e_u_component, cfg.e_v_component))
+    walls = sha256(share_u.tobytes() + share_v.tobytes()).hexdigest()
+    if cfg.cut_rows:
+        if cfg.cut_rows != walls:
+            raise RfxRefusal(_OTHER_WALLS)
+        return cfg
+    open_u, open_v = share_u.max(axis=1), share_v.max(axis=0)
+    share_u, share_v, open_u, open_v = (np.where(s > 0, s, 1.0) for s in (share_u, share_v, open_u, open_v))
+    if np.all(share_u == 1) and np.all(share_v == 1):
+        return cfg
+    area_u, area_v = (np.asarray(area, dtype=np.float64) for area in component_areas(cfg))
+    profiles = [np.asarray(p, dtype=np.float64) for p in (cfg.ey_profile, cfg.ez_profile, cfg.hy_profile, cfg.hz_profile)]
+    f_c = cfg.f_cutoff
+    if cfg.mode_profile == "discrete":
+        cells = [np.asarray(widths, dtype=np.float64) for widths in (cfg.u_widths, cfg.v_widths)]
+        build = _discrete_te_mode_profiles if cfg.mode_type == "TE" else _discrete_tm_mode_profiles
+        *profiles, kc = build(*cfg.mode_indices, *cells, free=(cells[0] * open_u, cells[1] * open_v))
+        if cfg.normal_axis == "y":
+            profiles[2:] = -profiles[2], -profiles[3]
+        f_c = kc * port_light_speed(cfg) / (2.0 * np.pi)
+    ey, ez, hy, hz = profiles
+    scale = 1 / np.sqrt(np.sum(ey ** 2 * share_u * area_u + ez ** 2 * share_v * area_v))
+    hy, hz = hy * share_v, hz * share_u
+    h_scale = 1 / (scale * abs(np.sum(ey * hz * area_u - ez * hy * area_v)))
+    placed = lambda profile, like: jnp.asarray(profile, dtype=like.dtype)
+    cfg = cfg._replace(ey_profile=placed(ey * scale, cfg.ey_profile), ez_profile=placed(ez * scale, cfg.ez_profile),
+                       hy_profile=placed(hy * h_scale, cfg.hy_profile), hz_profile=placed(hz * h_scale, cfg.hz_profile),
+                       cut_rows=walls)
+    return cfg if f_c == cfg.f_cutoff else _with_cutoff(cfg, f_c, cfg.medium)
+
+
+def ports_on_cut_rows(ports, conformal_weights):
+    """:func:`on_cut_rows` for every port. The modes of one port, in a list of their own or among the other ports, are
+    made orthogonal over the free part of its aperture again.
+    """
+    if any(isinstance(p, list) for p in ports):
+        return [ports_on_cut_rows(p, conformal_weights) if isinstance(p, list)
+                else ports_on_cut_rows([p], conformal_weights)[0] for p in ports]
+    apertures: dict = {}
+    seen: Counter = Counter()
+    for number, cfg in enumerate(ports):
+        key = (cfg.normal_axis, cfg.x_index, cfg.u_lo, cfg.u_hi, cfg.v_lo, cfg.v_hi, cfg.direction)
+        mode = (*key, cfg.mode_type, tuple(cfg.mode_indices))
+        apertures.setdefault((*key, seen[mode]), []).append(number)
+        seen[mode] += 1
+    out = list(ports)
+    with jax.ensure_compile_time_eval():
+        for numbers in apertures.values():
+            after = [on_cut_rows(ports[n], conformal_weights) for n in numbers]
+            if any(cfg is not ports[n] for cfg, n in zip(after, numbers)) or _modes_cross(after):
+                for n, cfg in zip(numbers, _gram_schmidt_modes(after)):
+                    out[n] = cfg
+    return out
 
 
 def _aperture_dA(cfg: WaveguidePortConfig) -> jnp.ndarray:
@@ -1076,44 +1035,131 @@ def _aperture_dA(cfg: WaveguidePortConfig) -> jnp.ndarray:
     return cfg.u_widths[:, None] * cfg.v_widths[None, :]
 
 
-def _compute_beta(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0, _table=False):
-    """Guided beta from the section medium and geometric transverse eigenvalue.
+def component_areas(cfg: WaveguidePortConfig) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Areas of the pairs ``(E_u, H_v)`` and ``(E_v, H_u)`` on the port aperture.
 
-    Source tables use host float64, preserving their historical arithmetic;
-    measurement uses JAX and retains the evanescent branch for diagnostics.
+    A config built without them reads both pairs with the area of the cell.
+    """
+    if cfg.e_u_dA.size and cfg.e_v_dA.size:
+        return cfg.e_u_dA, cfg.e_v_dA
+    area = _aperture_dA(cfg)
+    return area, area
+
+
+def stepped_frequency(freqs, dt, *, xp=jnp):
+    """The frequency the time step realizes, sin(pi f dt)/(pi dt)."""
+    return xp.sin(xp.pi * freqs * dt) / (xp.pi * dt) if dt > 0.0 else freqs
+
+
+def at_temporal_limit(freqs, dt):
+    return freqs * dt >= .5
+
+
+class _GuidedDispersion(NamedTuple):
+    """Evaluate d omega / d beta only for readers that need a transit time."""
+    travels: jnp.ndarray
+    at_mesh_limit: jnp.ndarray
+    beta: jnp.ndarray
+    omega: jnp.ndarray
+    speed: float
+    dt: float
+    pitch: float
+
+    @property
+    def group_velocity(self):
+        xp = np if isinstance(self.omega, np.ndarray) else jnp
+        if self.dt > 0.0 and self.pitch > 0.0:
+            numerator = self.speed**2 * self.dt / self.pitch * xp.sin(self.beta.real * self.pitch)
+            denominator = xp.sin(self.omega * self.dt)
+        else:
+            numerator = self.speed**2 * self.beta.real
+            denominator = self.omega
+        return xp.where(self.travels, numerator / xp.where(self.travels, denominator, 1.), xp.nan)
+
+
+def guided_dispersion(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0, _table=False):
+    """One propagation band for the port's normal pitch dx, before clipping the phase.
+
+    Host source tables retain their phase convention and float64 arithmetic.
+    Concrete read bins use float64 for both band limits, including with JAX x64 off.
     """
     xp = np if _table else jnp
     omega = 2 * xp.pi * freqs
     speed = port_light_speed(medium)
     kc = 2 * xp.pi * f_cutoff / speed
-    if dt > 0.0 and dx > 0.0:
+    discrete = dt > 0.0 and dx > 0.0
+    if discrete:
         if _table:
             s_t = xp.sin(omega * 0.5 * dt) / (0.5 * dt)
             s_x_sq = (s_t / speed) ** 2 - kc ** 2
-            arg = xp.sqrt(xp.minimum(xp.maximum(s_x_sq, 0.0) * (0.5 * dx) ** 2, 1.0))
         else:
             s_t_over_c = xp.sin(omega * 0.5 * dt) / (speed * 0.5 * dt)
             s_x_sq = s_t_over_c ** 2 - kc ** 2
+    else:
+        s_x_sq = (omega / speed) ** 2 - kc ** 2
+
+    if _table or any(is_tracer(v) for v in (freqs, f_cutoff, dt, dx)):
+        bins = freqs
+        stepped = stepped_frequency(freqs, dt, xp=xp)
+        axial_sq = s_x_sq
+    else:
+        bins = np.asarray(freqs, np.float64)
+        stepped = stepped_frequency(bins, float(dt), xp=np)
+        axial_sq = (2 * np.pi * stepped / speed) ** 2 - kc ** 2
+    at_mesh_limit = axial_sq * (0.5 * dx) ** 2 >= 1. if discrete else xp.zeros_like(s_x_sq, dtype=bool)
+    if dt > 0.:
+        at_mesh_limit = at_mesh_limit | at_temporal_limit(bins, dt)
+    travels = (bins > 0.) & (stepped > f_cutoff) & (s_x_sq > 0.) & ~at_mesh_limit
+    if discrete:
+        if _table:
+            arg = xp.sqrt(xp.minimum(xp.maximum(s_x_sq, 0.0) * (0.5 * dx) ** 2, 1.0))
+        else:
             arg = xp.clip(0.5 * dx * xp.sqrt(xp.maximum(s_x_sq, 0.0)),
                           -1.0 + 1e-12, 1.0 - 1e-12)
         prop = (2.0 / dx) * xp.arcsin(arg)
     else:
-        s_x_sq = (omega / speed) ** 2 - kc ** 2
         prop = xp.sqrt(xp.maximum(s_x_sq, 0.0))
-    if _table:
-        alpha = xp.sqrt(xp.maximum(-s_x_sq, 0.0))
-        if dt > 0.0 and dx > 0.0:
-            alpha = (2.0 / dx) * xp.arcsinh(alpha * dx * 0.5)
-        return xp.where(s_x_sq >= 0, prop, -1j * alpha)
-    return xp.where(s_x_sq >= 0, prop, 1j * xp.sqrt(xp.maximum(-s_x_sq, 0.0)))
+    alpha = xp.sqrt(xp.where(s_x_sq < 0, -s_x_sq, 1.0))
+    if _table and discrete:
+        alpha = (2.0 / dx) * xp.arcsinh(alpha * dx * 0.5)
+    beta = xp.where(s_x_sq >= 0, prop, (-1j if _table else 1j) * alpha)
+    return _GuidedDispersion(travels, at_mesh_limit, beta, omega, speed, dt, dx)
+
+
+def guided_wave_travels(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
+    return guided_dispersion(freqs, f_cutoff, medium=medium, dt=dt, dx=dx).travels
+
+
+def port_dispersion(cfg, freqs=None, *, host=False):
+    """The port's dispersion at its read bins or a specified frequency vector."""
+    freqs = cfg.freqs if freqs is None else freqs
+    dt, pitch = cfg.dt, propagation_pitch(cfg)
+    if host:
+        freqs = np.asarray(freqs, np.float64)
+        if is_tracer(dt) or is_tracer(pitch):
+            dt = pitch = 0.0
+    return guided_dispersion(freqs, cfg.f_cutoff, medium=cfg.medium, dt=dt, dx=pitch, _table=host)
+
+
+def slowest_group_factor(cfg):
+    """Least group speed relative to the section light speed, or 1 without a travelling bin."""
+    dispersion = port_dispersion(cfg, host=True)
+    factors = dispersion.group_velocity / dispersion.speed
+    return min([1.0, *factors[factors > 0].tolist()])
+
+
+def _compute_beta(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0, _table=False):
+    return guided_dispersion(freqs, f_cutoff, medium=medium, dt=dt, dx=dx, _table=_table).beta
 
 
 def _compute_mode_impedance(freqs, f_cutoff, mode_type, *, medium,
-                            dt=0.0, dx=0.0, _table=False):
+                            dt=0.0, dx=0.0, _table=False, dispersion=None):
     """TE/TM impedance using the same discrete beta as injection and extraction."""
     xp = np if _table else jnp
     omega = 2 * xp.pi * freqs
-    beta = _compute_beta(freqs, f_cutoff, medium=medium, dt=dt, dx=dx, _table=_table)
+    if dispersion is None:
+        dispersion = guided_dispersion(freqs, f_cutoff, medium=medium, dt=dt, dx=dx, _table=_table)
+    beta = dispersion.beta
     mu, eps = MU_0 * medium.mu_r, EPS_0 * medium.eps_r
     if _table:
         if dt > 0.0 and dx > 0.0:
@@ -1141,7 +1187,7 @@ def _compute_mode_impedance(freqs, f_cutoff, mode_type, *, medium,
         else:
             raise ValueError(f"mode_type must be 'TE' or 'TM', got {mode_type!r}")
         sentinel = jnp.asarray(1e30, dtype=jnp.float32) if mode_type == "TE" else 0.0
-        return xp.where(freqs > f_cutoff, z, sentinel)
+        return xp.where(dispersion.travels, z, sentinel)
     if mode_type == "TE":
         z = omega * mu / safe_beta
     elif mode_type == "TM":
@@ -1219,7 +1265,7 @@ def init_multimode_waveguide_port(
     waveform: str = "modulated_gaussian",
     mode_profile: str = "discrete",
     grid=None,
-    h_offset: tuple[float, float] = (0.5, 0.5), field_dtype=jnp.float32,
+    field_dtype=jnp.float32,
 ) -> list[WaveguidePortConfig]:
     """Initialize a multi-mode waveguide port.
 
@@ -1262,7 +1308,7 @@ def init_multimode_waveguide_port(
             amplitude=amplitude, probe_offset=probe_offset,
             ref_offset=ref_offset, dft_total_steps=dft_total_steps,
             dt=dt, waveform=waveform, mode_profile=mode_profile,
-            grid=grid, h_offset=h_offset, field_dtype=field_dtype,
+            grid=grid, field_dtype=field_dtype,
         )
         return [cfg]
 
@@ -1299,20 +1345,29 @@ def init_multimode_waveguide_port(
                 amplitude=mode_amplitude, probe_offset=probe_offset,
                 ref_offset=ref_offset, dft_total_steps=dft_total_steps,
                 dt=dt, waveform=waveform, mode_profile=mode_profile,
-                grid=grid, h_offset=h_offset, field_dtype=field_dtype,
+                grid=grid, field_dtype=field_dtype,
             )
         cfgs.append(cfg._replace(multimode=True))
 
-    return _gram_schmidt_modes(cfgs)
+    return commit_like(_gram_schmidt_modes(cfgs), freqs)
+
+
+def _modes_cross(cfgs):
+    """Whether the E profile of a mode carries power with the H profile of another one, beyond single precision."""
+    area_u, area_v = (np.asarray(area, dtype=np.float64) for area in component_areas(cfgs[0]))
+    parts = [[np.asarray(p, dtype=np.float64) for p in (c.ey_profile, c.ez_profile, c.hy_profile, c.hz_profile)]
+             for c in cfgs if c.cut_rows]
+    power = np.array([[np.sum(e[0] * h[3] * area_u - e[1] * h[2] * area_v) for h in parts] for e in parts])
+    return len(parts) > 1 and bool(np.max(np.abs(power - np.diag(np.diag(power)))) > 1e-6)
 
 
 def _gram_schmidt_modes(
     cfgs: list[WaveguidePortConfig],
 ) -> list[WaveguidePortConfig]:
-    """Jointly orthonormalise stored modal profiles under shared dA."""
+    """Jointly orthonormalise stored modal profiles under the areas of their components."""
     if len(cfgs) <= 1:
         return cfgs
-    dA = np.asarray(_aperture_dA(cfgs[0]), dtype=np.float64)
+    area_u, area_v = (np.asarray(area, dtype=np.float64) for area in component_areas(cfgs[0]))
     out: list[WaveguidePortConfig] = []
     for cfg in cfgs:
         ey = np.asarray(cfg.ey_profile, dtype=np.float64).copy()
@@ -1325,25 +1380,26 @@ def _gram_schmidt_modes(
             pez = np.asarray(prev.ez_profile, dtype=np.float64)
             phy = np.asarray(prev.hy_profile, dtype=np.float64)
             phz = np.asarray(prev.hz_profile, dtype=np.float64)
-            c_prev = float(np.sum((pey * phz - pez * phy) * dA))
+            c_prev = float(np.sum(pey * phz * area_u - pez * phy * area_v))
             if abs(c_prev) <= 1e-30:
                 continue
-            proj = float(np.sum((ey * phz - ez * phy) * dA)) / c_prev
-            ey -= proj * pey
-            ez -= proj * pez
-            hy -= proj * phy
-            hz -= proj * phz
+            in_e = float(np.sum(ey * phz * area_u - ez * phy * area_v)) / c_prev
+            in_h = float(np.sum(pey * hz * area_u - pez * hy * area_v)) / c_prev
+            ey -= in_e * pey
+            ez -= in_e * pez
+            hy -= in_h * phy
+            hz -= in_h * phz
 
-        c_self = float(np.sum((ey * hz - ez * hy) * dA))
+        c_self = float(np.sum(ey * hz * area_u - ez * hy * area_v))
         if abs(c_self) <= 1e-30:
             raise ValueError(
                 "Cannot orthonormalize waveguide modes: zero self-overlap"
             )
         scale = np.sqrt(abs(c_self))
-        out.append(cfg._replace(
+        out.append(commit_like(cfg._replace(
             ey_profile=jnp.asarray(ey / scale, dtype=cfg.ey_profile.dtype),
             ez_profile=jnp.asarray(ez / scale, dtype=cfg.ez_profile.dtype),
             hy_profile=jnp.asarray(hy / scale, dtype=cfg.hy_profile.dtype),
             hz_profile=jnp.asarray(hz / scale, dtype=cfg.hz_profile.dtype),
-        ))
+        ), cfg))
     return out

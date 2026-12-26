@@ -82,20 +82,15 @@ def _guide_sim(boundary: str, sx=8.0 * A, sy=8.0 * A, cpml_layers=10):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("boundary", ["cpml", "upml"])
-def test_boundary_touching_dielectric_in_pad_stays_finite(monkeypatch,
-                                                          boundary):
+def test_boundary_touching_dielectric_in_pad_stays_finite(monkeypatch):
     """A dielectric continued into the absorber pad must not blow the run up.
 
-    RED on the pre-#1043 tree under ``cpml`` (measured on the same rig at
+    RED on the pre-#1043 tree (measured on the same rig at
     1200 steps: 848 non-finite probe samples, the field itself first breaking
-    at step 328 at the guide's transverse interface row inside the x pads);
-    ``upml`` passes there and must keep passing, because ``apply_upml_e``
-    builds its own coefficients from ``aniso_eps`` and never had two
-    permittivities to disagree about.
+    at step 328 at the guide's transverse interface row inside the x pads).
     """
     _install_pad_replication(monkeypatch)
-    sim = _guide_sim(boundary)
+    sim = _guide_sim("cpml")
     freqs = np.linspace(0.10 * C0 / A, 0.20 * C0 / A, 40)
     sim.add_dft_plane_probe(axis="y", coordinate=4.0 * A, component="ez",
                             freqs=freqs, name="guide_axis_ez")
@@ -105,13 +100,13 @@ def test_boundary_touching_dielectric_in_pad_stays_finite(monkeypatch,
 
     n_bad = int((~np.isfinite(ts)).sum())
     assert n_bad == 0, (
-        f"{boundary}: {n_bad} non-finite probe samples -- a dielectric carried "
+        f"{n_bad} non-finite probe samples -- a dielectric carried "
         f"into the absorber pad diverged. If the CPML psi coefficient stopped "
         f"reading the E update's own permittivity, this is the witness.")
 
     verdict = settling_verdict(result.settling_db)
     assert verdict == "pass", (
-        f"{boundary}: settling witness {verdict} "
+        f"settling witness {verdict} "
         f"(settling_db={result.settling_db}); the record ends while the guide "
         f"is still ringing, so no DFT-derived number off this run is readable.")
 

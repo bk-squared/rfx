@@ -76,7 +76,7 @@ def _warn_if_ringdown_truncated(
          if unknown[i] else f"{_label(i)}: {values[i]:+.1f} dB")
         for i in np.flatnonzero(hot)
     )
-    from rfx.measurement.record_end import merge_growing_poles
+    from rfx.measurement.ringdown_resolution import merge_growing_poles
 
     poles = merge_growing_poles(*(witnesses[i].get('growing_poles', ())
                                  for i in np.flatnonzero(hot)

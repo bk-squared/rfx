@@ -78,8 +78,8 @@ def test_padded_writeback_cpu_plain_vs_jit(monkeypatch, n_steps, record_property
         port_edges.add((tuple(map(int, cell)), port.component, float(grid.dt)))
         return stamped
 
-    def observe(materials, cell, component, dt, **kwargs):
-        cb = original(materials, cell, component, dt, **kwargs)
+    def observe(materials, cell, component, dt, *args, **kwargs):
+        cb = original(materials, cell, component, dt, *args, **kwargs)
         cell = tuple(map(int, cell))
         if (cell, component, float(kwargs['grid'].dt)) in port_edges:
             assert component == 'ez'

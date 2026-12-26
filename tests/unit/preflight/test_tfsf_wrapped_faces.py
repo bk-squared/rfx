@@ -1,5 +1,6 @@
 """The run's TF/SF topology is also the topology preflight judges."""
 
+import json
 from math import pi
 
 import numpy as np
@@ -9,8 +10,11 @@ from rfx import Box, Simulation
 from rfx._internal._precision import resolve_coefficient_dtype
 from rfx.boundaries import tfsf
 from rfx.boundaries.depths import Kind, simulation_face_depths
+from rfx.boundaries.setup import nonuniform_boundaries
+from rfx.boundaries.spec import BoundarySpec
 from rfx.materials.lorentz import lorentz_pole
 from rfx.measurement.flux_weights import monitor_periodic_flags
+from rfx.nonuniform import make_nonuniform_grid
 from rfx.sources.tfsf import tfsf_from_declaration
 
 
@@ -73,10 +77,10 @@ def test_uniform_lorentz_slab_has_no_pole_at_wrapped_absorber_face():
 
 
 def test_graded_tfsf_keeps_declared_y_absorbers():
-    """Pin 4: green on old code; red if uniform wrapping leaks to graded meshes."""
+    """Pin 4: a side face declared absorbing on a graded mesh keeps its layers."""
     dz = np.array([0.4e-3] * 4 + [0.5e-3] * 5)
     sim = Simulation(freq_max=8e9, domain=(0.08, 0.006, float(np.sum(dz))),
-                     boundary="cpml", cpml_layers=8, dx=1e-3, dz_profile=dz)
+                     boundary=BoundarySpec.uniform("cpml"), cpml_layers=8, dx=1e-3, dz_profile=dz)
     sim.add_material("d", eps_r=4.0)
     sim.add(Box((0.038, -1.0, 0.0012), (0.042, 1.0, 0.0028)), material="d")
     sim.add_tfsf_source(f0=4e9, bandwidth=0.5, amplitude=1.0, margin=3,
@@ -88,6 +92,22 @@ def test_graded_tfsf_keeps_declared_y_absorbers():
     for side in ("lo", "hi"):
         assert (faces[f"y_{side}"].kind, faces[f"y_{side}"].realized) == (Kind.ABSORBER, 8)
     assert tfsf.run_periodic_flags(sim) == sim._periodic_flags()
+
+
+@pytest.mark.parametrize("boundary", ["cpml", BoundarySpec.uniform("cpml")], ids=["undeclared", "declared"])
+def test_a_saved_design_keeps_whether_the_side_faces_were_declared(boundary):
+    from rfx.interop import design_to_dict, simulation_from_design
+
+    dz = np.array([0.4e-3] * 4 + [0.5e-3] * 5)
+    sim = Simulation(freq_max=8e9, domain=(0.03, 0.006, float(np.sum(dz))), boundary=boundary,
+                     cpml_layers=8, dx=1e-3, dz_profile=dz)
+    sim.add_tfsf_source(f0=4e9, bandwidth=0.5, margin=3, polarization="ez", direction="+x")
+    rebuilt = simulation_from_design(json.loads(json.dumps(design_to_dict(sim))))
+    faces, kept = simulation_face_depths(sim), simulation_face_depths(rebuilt)
+    assert [(f.name, f.kind, f.realized) for f in kept] == [(f.name, f.kind, f.realized) for f in faces]
+    sides = {f.kind for f in faces if f.name[0] in "yz"}
+    assert sides == {Kind.PERIODIC if boundary == "cpml" else Kind.ABSORBER}
+    assert design_to_dict(rebuilt)["boundary"] == design_to_dict(sim)["boundary"]
 
 
 def test_wrapped_pec_face_one_cell_from_interior_wall_has_no_wall_gap():
@@ -108,3 +128,42 @@ def test_wrapped_pec_face_one_cell_from_interior_wall_has_no_wall_gap():
     planes = realized_wall_planes(entry.edges(sim._periodic_flags(), tuple(ctx.grid.shape)), 1)
     assert min(planes) - int(ctx.grid.interior[1].start) == 1
     assert sim.preflight().by_code("pec_face_short_of_domain_wall") == []
+
+
+def test_a_current_source_on_the_seam_of_a_wrapped_axis_acts_over_both_its_cells():
+    """The node at the seam of dz = 1, 1.2, 1.4, 1.6 mm lies between the 1.6 and the 1 mm cell."""
+    from rfx.model.source_coefficients import current_source_volume
+
+    grid = make_nonuniform_grid((4e-3, 4e-3), np.array([1.0, 1.2, 1.4, 1.6]) * 1e-3, 1e-3,
+                                cpml_layers=0, wrapped_axes="z")
+    np.testing.assert_allclose(grid.duals("z")[:4], [1.3e-3, 1.1e-3, 1.3e-3, 1.5e-3], rtol=1e-6)
+    np.testing.assert_allclose(1 / np.asarray(grid.inv_dz)[:4], grid.duals("z")[:4], rtol=1e-6)
+    assert current_source_volume(grid, (1, 1, 0), "ex")[0] == pytest.approx(1.3e-9, rel=1e-6)
+    assert current_source_volume(grid, (1, 1, 0), "ez")[0] == pytest.approx(1.0e-9, rel=1e-6)
+
+
+@pytest.mark.parametrize("faces", [{"pec_faces": {"y_lo"}}, {"pmc_faces": {"y_hi"}}])
+def test_a_wall_on_a_wrapped_axis_is_refused(faces):
+    build = dict(cpml_layers=0, wrapped_axes="yz")
+    with pytest.raises(ValueError, match="PEC or PMC face on a"):
+        make_nonuniform_grid((4e-3, 4e-3), np.full(4, 1e-3), 1e-3, **build, **faces)
+    grid = make_nonuniform_grid((4e-3, 4e-3), np.full(4, 1e-3), 1e-3, **build)
+    with pytest.raises(ValueError, match="PEC or PMC face on an axis that wraps"):
+        nonuniform_boundaries(grid, "", faces.get("pec_faces"), faces.get("pmc_faces"))
+
+
+def test_an_axis_is_periodic_or_wrapped_and_its_name_has_either_case():
+    cells = np.array([1.0, 1.2, 1.4, 1.6]) * 1e-3
+    build = lambda **axes: make_nonuniform_grid((4e-3, 4e-3), cells, 1e-3, cpml_layers=0, **axes)
+    grid = build(wrapped_axes="z")
+    assert grid.duals("Z")[0] == grid.duals("z")[0] == grid.duals(2)[0] == pytest.approx(1.3e-3)
+    with pytest.raises(ValueError, match="axis z is given as periodic and as wrapped"):
+        build(periodic_axes="z", wrapped_axes="z")
+
+
+def test_several_devices_refuse_a_wrapped_axis():
+    from rfx.runners.distributed_nu import build_sharded_nu_grid
+
+    grid = make_nonuniform_grid((8e-3, 4e-3), np.full(4, 1e-3), 1e-3, cpml_layers=0, wrapped_axes="z")
+    with pytest.raises(NotImplementedError, match="wrapped_axes='z' on several devices"):
+        build_sharded_nu_grid(grid, 2)

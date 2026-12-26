@@ -71,12 +71,11 @@ the fields have not rung down when the run stops, the spectrum is wrong. See
 
 `add_flux_monitor` accumulates the Poynting flux through a plane, per
 frequency. `flux_spectrum(monitor)` returns the net power through it, positive
-along `+axis`. It forms the `E × H*` products in float32. On fine cells or with a weak
-source they can fall below the smallest number, cell by cell, and the power is then too
-low at some frequencies or exactly zero. rfx warns only when every frequency is zero. Pass
-`exact_f64=True`, as in the example below, to form them in float64. Under `jit` or `grad`,
-where that is not available, increase the source amplitude; without Kerr materials R and
-T do not depend on it.
+along `+axis`. A power below 1.2e-38, the smallest normal float32 number, comes
+back as exactly 0; outside `jit`/`grad` rfx warns when that happens at any
+frequency. It is not a physical null: pass
+`flux_spectrum(monitor, exact_f64=True)` to form the sum in float64, or increase
+the source amplitude; without Kerr materials R and T do not depend on it.
 
 To get reflection and transmission of a slab or scatterer, run twice: once
 without the object (the **reference run**, which measures the incident power)
@@ -252,8 +251,8 @@ resolution; a mesh series decides it
 ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)). A wire port also needs
 its radius (`add_port(..., radius=a)`, at most 0.2 of the transverse cell);
 without it, preflight warns that S changes with every mesh refinement and
-does not converge. A one-cell port reads its
-voltage at its node and its current half a cell toward the line.
+does not converge. S11 is the reflection seen from the port's resistor: the
+capacitance of the port's own cells belongs to the structure.
 
 ### Completing a record that was cut short
 
@@ -310,8 +309,8 @@ from rfx.boundaries.spec import Boundary, BoundarySpec
 
 h_sub, L = 0.75e-3, 0.013
 # The trace's last y nodes are 1.5 mm apart (0.25 mm cells). Preflight
-# takes a free side edge 0.35 cell beyond its last node, so it predicts
-# 1.5 mm + 2 x 0.35 x 0.25 mm = 1.675 mm. The design width is that 1.675 mm.
+# takes a free side edge 0.354 cell beyond its last node on cubic cells, so it
+# predicts 1.5 mm + 2 x 0.354 x 0.25 mm = 1.677 mm. The design width is 1.675 mm.
 w_trace = 1.675e-3
 substrate = Box((0, 0, 0), (L, 0.008, h_sub))
 # The trace runs from port to port. Preflight does not treat an end fed by
@@ -354,19 +353,12 @@ the drawn size and move the mesh lines to it (see
 rounding such a dimension to the grid changes the structure.
 Preflight compares each sheet's drawn size with the size it predicts and stops
 the run when they differ by more than 1 %: a trace drawn 1.5 mm wide on this
-mesh is reported as "solved as 1.675mm (+11.67%)", where "solved" is
+mesh is reported as "solved as 1.677mm (+11.79%)", where "solved" is
 preflight's prediction.
 
-Preflight's 1.675 mm uses the 0.35-cell offset measured on a free sheet in
-vacuum with the cell normal to the sheet as long as the in-plane cell beside
-its edge. This trace's cells are 0.25 mm on every axis, but the trace lies
-three cells above the ground on the substrate's top face. Two nearby cases
-were measured. For a strip three cells above a ground plane in air the offset
-measured on one mesh is 0.37 cell, with which the line would be 1.685 mm wide. For an edge on a
-face between a dielectric of εr 2.2 and air, without a ground, it is 0.33 cell
-with E parallel to the edge (E perpendicular was not judged), with which the
-line would be 1.665 mm wide. With the substrate and the ground together it has
-not been measured.
+Preflight's 1.677 mm follows from the rule for a sheet's free edge, which was
+checked on microstrip lines with equal cells beside the trace, as here
+([the accuracy notes](/rfx/check/model-on-grid/#accuracy)).
 
 This board has only 3 cells through the substrate and 6 across the trace, so
 it runs quickly but prints several warnings. They are the ones you should
@@ -557,6 +549,14 @@ toward +normal as the incident one, so put the structure on the +normal side of
 the source and the reflection plane between them. A plane on the far side of the
 source reads the source's own backward wave as the reflection.
 
+Each frequency uses its own complex forward wave. `S11` divides the backward
+wave on `acc_ref` by the forward wave on that plane. `S21` divides the forward
+wave on `acc_trans` by the forward wave on `acc_inc`. A zero denominator or
+nonfinite operand gives NaN for that coefficient. A zero transmitted wave
+with finite nonzero incidence gives `S21 = 0`. Exclude undefined bins before
+forming a loss or an absorption estimate. Check illumination separately.
+A finite ratio alone cannot establish signal quality or record length.
+
 ## Is the run finished?
 
 Every spectrum on this page is the Fourier transform of a finite record. If
@@ -598,6 +598,7 @@ fixture:
 |---|---|
 | `deembed_port_extension(S, freqs, port_lengths, eps_eff=)` | the phase of a matched feed line at each port (reference plane moves inward) |
 | `deembed_thru(S, S_thru)` | two equal launches measured as a thru; if the right one is mirrored, the launch must read the same from both ends (S11 = S22) |
+| `deembed_thru(S, S_thru, S_launch)` | any two launches that transmit in both directions: the thru and the left launch alone, its port 2 towards the device |
 | `deembed_series_impedance(S, freqs, series_z)` / `deembed_series_inductance(S, freqs, inductances)` | a known series element at each port of a 2-port |
 | `deembed_line_segment(S, freqs, segments)` | a short lossless line segment at each port of a 2-port |
 

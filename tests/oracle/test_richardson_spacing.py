@@ -3,6 +3,7 @@
 import math
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from rfx import RichardsonDiagnostics, convergence_study, richardson_extrapolation
@@ -18,6 +19,67 @@ def test_cubic_order_and_relative_errors_are_independent_of_metric_units(scale):
     assert study.order == pytest.approx(3.0, rel=1e-12)
     assert study.extrapolated / scale == pytest.approx(8.0, rel=1e-12)
     assert study.errors == pytest.approx([8.0, 1.0, 0.125], rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize("scale", [1e-18, 1.0])
+def test_zero_limit_has_only_dimensional_residuals(scale):
+    study = convergence_study(
+        lambda h: SimpleNamespace(run=lambda: h),
+        [2.0, 1.0], lambda h: -scale * h**2,
+    )
+    assert study.extrapolated == 0.0
+    assert study.order == 2.0
+    np.testing.assert_array_equal(study.metrics, [-4 * scale, -scale])
+    np.testing.assert_array_equal(study.absolute_errors, [4 * scale, scale])
+    assert np.isnan(study.errors).all()
+    assert not (study.errors[-1] < 0.01)
+    text = study.summary()
+    assert "Abs. Error" in text and "%" not in text
+
+
+@pytest.mark.parametrize("limit", [0.0, 2.0**-70])
+def test_error_plot_distinguishes_zero_and_small_limits(limit):
+    import matplotlib.pyplot as plt
+
+    scale = 2.0**-70
+    study = convergence_study(
+        lambda h: SimpleNamespace(run=lambda: h),
+        [2.0, 1.0], lambda h: limit + scale * h**2,
+    )
+    assert study.extrapolated == limit
+    np.testing.assert_array_equal(study.absolute_errors, [4 * scale, scale])
+    if limit:
+        np.testing.assert_array_equal(study.errors, [4.0, 1.0])
+    fig = study.plot()
+    try:
+        panel = fig.axes[1]
+        expected = [400., 100.] if limit else [4 * scale, scale]
+        label = "Relative error (%)" if limit else "Absolute error (metric units)"
+        assert panel.get_ylabel() == label
+        measured, slope = panel.lines
+        np.testing.assert_array_equal(measured.get_ydata(), expected)
+        np.testing.assert_array_equal(slope.get_ydata(), expected)
+    finally:
+        plt.close(fig)
+
+
+@pytest.mark.parametrize("coarse", [0., 4.])
+def test_zero_limit_plot_keeps_zero_residuals(coarse):
+    import matplotlib.pyplot as plt
+
+    study = convergence_study(
+        lambda h: SimpleNamespace(run=lambda: h),
+        [4., 2., 1.], lambda h: -coarse if h == 4. else 0.,
+    )
+    assert np.isnan(study.errors).all()
+    np.testing.assert_array_equal(study.absolute_errors, [coarse, 0., 0.])
+    fig = study.plot()
+    try:
+        panel = fig.axes[1]
+        assert panel.get_yscale() == "linear"
+        np.testing.assert_array_equal(panel.lines[0].get_ydata(), [coarse, 0., 0.])
+    finally:
+        plt.close(fig)
 
 
 def test_micrometre_quadratic_refines_initial_order():

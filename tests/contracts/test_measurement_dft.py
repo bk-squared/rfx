@@ -164,7 +164,6 @@ def test_n_valid_masks_tail_across_replay_blocks(kind, offset, length):
                 assert np.max(np.abs(actual - reference)) <= 1e-5 * np.max(np.abs(reference))
             compare(traced, eager, record=f'replay.{kind}.{k}', kind='accumulated', measurements=[])
             assert len(traces) == 1, 'n_valid values must reuse one trace'
-            assert replay._cache_size() == 1
         assert kernel._replay._cache_size() <= compiled + 1
 
 

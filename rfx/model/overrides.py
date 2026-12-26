@@ -13,7 +13,7 @@ from rfx.errors import RfxUnsupported
 
 
 def admit_component_step(materials, *, tensor, design_box, tfsf, waveguide_ports,
-                         current_moments, sheet_impedance, measurement, boundary=None,
+                         current_moments, sheet_impedance, measurement,
                          kerr_chi3=None, subpixel_smoothing=False, design_occupancy=None,
                          gradient="autodiff"):
     if design_box is not None:
@@ -28,7 +28,6 @@ def admit_component_step(materials, *, tensor, design_box, tfsf, waveguide_ports
         (gradient == "adjoint", "gradient='adjoint'"),
         (design_box is not None, "design_box"),
         (design_occupancy is not None, "design_occupancy"),
-        (boundary == "upml", "boundary='upml' (UPML)"),
         (kerr_chi3 is not None, "Kerr (kerr_chi3)"),
         (subpixel_smoothing or (tensor and tensor.node_smoothing is not None), "subpixel_smoothing"),
         (tensor and tensor.eps is not None, "aniso_eps"),

@@ -5,11 +5,32 @@ This module supplies weights and sampling conventions, never verdicts.
 import numpy as np
 
 
+def _power_wave_reader(records, metadata, drive, sampling):
+    """``b_i = 2 c V_i - delta_ij W`` over ``a = W``: W is known, not recorded."""
+    from rfx.measurement.port_waves import mid_step_average
+    source = f'{drive.id}[W]'
+
+    def entries(freqs, dt):
+        weight = 2. * np.asarray(mid_step_average(freqs, dt))
+        found = {}
+        for record in records:
+            voltage = 'V_port' if 'V_port' in record.channels else 'V'
+            b = {f'{record.id}[{voltage}]': weight}
+            if record.id == drive.id:
+                b[source] = -1.
+            found[f'{record.id}/{drive.id}'] = (b, {source: 1.})
+        return found
+    return dict(entries=entries, sampling={**sampling, source: ('H', -1.)},
+                sources={source: metadata[drive.id][3]}, frame='power waves')
+
+
 def port_s_reader(records, metadata, *, drive_id=None, whole_port=None):
     """Build a column of S from metadata keyed by the record's port identity.
 
-    Metadata values are (Z0, live cell count, excited). Graded production S
-    uses whole-port V_port (wire) or V (lumped), even without V_ref.
+    Metadata values are (Z0, live cell count, excited, source voltage per
+    step). A drive without its source voltage (a dump of raw records) is read
+    in the loop-current frames: whole-port V_port (wire) or V (lumped), even
+    without V_ref, or per-cell.
     """
     records = tuple(records)
     sampling = {f'{r.id}[{c}]': ('H' if c == 'I' else 'E', 1.)
@@ -21,6 +42,8 @@ def port_s_reader(records, metadata, *, drive_id=None, whole_port=None):
     if len(drives) != 1:
         return dict(entries={}, sampling=sampling, reason='S record does not have exactly one driven port')
     drive = drives[0]
+    if len(metadata[drive.id]) > 3 and metadata[drive.id][3] is not None:
+        return _power_wave_reader(records, metadata, drive, sampling)
     if whole_port is None:
         whole_port = ('V_port' in drive.channels if drive.kind == 'wire'
                       else 'V_ref' in drive.channels)
@@ -29,10 +52,10 @@ def port_s_reader(records, metadata, *, drive_id=None, whole_port=None):
     def voltage(record):
         return 'V_port' if record.kind == 'wire' and 'V_port' in record.channels else 'V'
     entries = {}
-    zd, nd, _ = metadata[drive.id]
+    zd, nd = metadata[drive.id][:2]
     ref = 'V_ref' if 'V_ref' in drive.channels else 'V'
     for record in records:
-        zr, nr, _ = metadata[record.id]
+        zr, nr = metadata[record.id][:2]
         if whole_port:
             b = wave(record, voltage(record), 1., -zr)
             a = wave(drive, voltage(drive), 1., zd)
@@ -56,10 +79,10 @@ def realized_port_metadata(records, pairs):
         if hasattr(meta, 'impedance'):
             mid = tuple(getattr(meta, a, getattr(meta, 'mid_' + a, None)) for a in 'ijk')
             identity = (meta.component, *mid)
-            value = (meta.impedance, len(getattr(meta, 'live_cells', ())) or 1, meta.excite)
+            value = (meta.impedance, len(getattr(meta, 'live_cells', ())) or 1, meta.excite, meta.source)
         else:
             identity = (meta[3], *meta[:3])
-            value = (meta[4], len(meta[13]), meta[7])
+            value = (meta[4], len(meta[13]), meta[7], meta[15])
         key = (kind, identity)
         if key in by_identity:
             raise ValueError(f'ambiguous realized port identity: {key}')
@@ -77,14 +100,14 @@ def result_port_s_reader(result, records):
 
 def waveguide_s_reader(configs, drive_index):
     """Reference-plane modal ratio; probe channels have zero weight."""
-    from rfx.measurement.waveguide_s import _compute_mode_impedance
+    from rfx.model.waveguide_modes import _compute_mode_impedance, propagation_pitch
     from rfx.core.jax_utils import is_tracer
     if any(is_tracer(cfg.freqs) or is_tracer(getattr(cfg, 'v_ref_t', None)) for cfg in configs):
         return dict(entries={}, sampling={}, reason='record is traced')
     sampling, incoming, outgoing = {}, [], []
     for k, cfg in enumerate(configs):
         z = np.asarray(_compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type,
-                                               medium=cfg.medium, dt=cfg.dt, dx=cfg.dx))
+                                               medium=cfg.medium, dt=cfg.dt, dx=propagation_pitch(cfg)))
         direction = 1 if cfg.direction.startswith('+') else -1
         v, i = f'port{k}/v_ref_t', f'port{k}/i_ref_t'
         incoming.append({v: .5, i: .5 * direction * z})

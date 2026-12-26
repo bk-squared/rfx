@@ -78,13 +78,14 @@ def port_metric(value, host):
 
 
 def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
-                          pec_edge_masks, sizing_n, lane, s_param_freqs, compute_s_params=None, msl=False, msl_drawn_eps=None):
+                          pec_edge_masks, sizing_n, lane, s_param_freqs, compute_s_params=None, msl=False, msl_drawn_eps=None, n_warmup=0):
     """Stamp positive-impedance ports without owning the source queue.
 
     Liveness precedes each port's release. Only lumped releases advance the
     masks read by subsequent ports, preserving the runner's existing order.
-    ``sizing_n`` is retained in the assembly interface; drive sampling stays
-    deferred in the caller until all material stamps have been applied.
+    The injected source tables stay deferred in the caller until all material
+    stamps have been applied; each driven port's spec carries the
+    recipe of its source voltage over ``sizing_n`` steps, from which S is formed.
 
     Port conductance uses primal spacing along the electric edge and dual spacings across its transverse face.
     """
@@ -92,6 +93,17 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
     drives = []
     wire_port_specs = []
     lumped_port_specs = []
+
+    from rfx._internal._precision import resolve_coefficient_dtype, resolve_field_dtype
+    from rfx.sources._sampling import field_time_step
+    from rfx.sources.port_drive import DriveRecipe
+    drive_dt = field_time_step(grid.dt, resolve_field_dtype(sim._precision))
+    reads_terminals = getattr(sim, "_terminal_preparation", None) is not None
+
+    def port_source(pe):
+        return (DriveRecipe(pe.waveform, drive_dt, sizing_n, resolve_coefficient_dtype(sim._precision),
+                            n_warmup)
+                if pe.excite and not reads_terminals else None)
 
     dom_lx = float(sim._domain[0])
     dom_ly = float(sim._domain[1])
@@ -234,6 +246,7 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                 'direction': port_direction,
                 'live_cells': _live_cells,
                 'n_live': int(n_live),
+                'source': port_source(pe),
                 'kind': 'wire', 'port_id': _port_index,
             })
         else:
@@ -281,6 +294,7 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
                 'direction': pe.direction or _auto_direction(pe.position),
                 'live_cells': ((i, j, k),),
                 'n_live': 1,
+                'source': port_source(pe),
                 'kind': 'lumped', 'port_id': _port_index,
                 'record_only': not (s_param_freqs is not None or (lane == 'run_nonuniform' and (
                     compute_s_params is True or passive_record_diagnostic(sim)))),

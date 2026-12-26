@@ -134,7 +134,7 @@ def test_old_positional_results_and_material_imports():
     assert old is MATERIAL_LIBRARY
     assert Result(None, None, None, None).diagnostics == ()
     assert ForwardResult(jnp.ones(1)).diagnostics == ()
-    assert Result._fields[-2:] == ('diagnostics', 'drive_fields')
+    assert Result._fields[-3:] == ('diagnostics', 'drive_fields', 'source_end_index')
     assert ForwardResult._fields[-1] == 'diagnostics'
     for cls in (MSLSMatrixResult, MixedSMatrixResult):
         assert cls.__dataclass_fields__['diagnostics'].default == ()

@@ -262,7 +262,7 @@ def test_settling_keeps_user_probes():
     source += -s if port.face == 'top' else s
     shift = jnp.float32(.5 * dt + .5 * grid.dx * np.sqrt(2.1) / 299792458)
     expected = 0
-    for offset, plane in ((0., source + 1), (shift, source)):
+    for offset, plane in ((0., source), (shift, source)):
         samples = np.abs(np.asarray(jax.vmap(waveform)(times + offset), dtype=np.float64))
         off = int(np.flatnonzero(samples > 1e-6 * samples.max())[-1]) + 1
         start = np.array((.006, .006, (plane - grid.pad_z_lo) * grid.dx))

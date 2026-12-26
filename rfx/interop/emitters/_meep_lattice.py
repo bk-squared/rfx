@@ -140,12 +140,11 @@ def _lattice_differences(emitted: Any, built: Any) -> list[str]:
 
 
 def refuse_what_rfx_refuses(document: dict, grid: Any) -> Any:
-    """Rebuild the default solve, check dispatch, cell Courant, Kerr and poles in UPML, and omit preflight."""
+    """Rebuild the default solve, check dispatch and cell Courant, and omit preflight."""
     from rfx.errors import RfxRefusal
     from rfx.interop import simulation_from_design
     from rfx.model.conductors import solve_conductors
     from rfx.model.pole_stability import refuse_subluminal_cells
-    from rfx.boundaries.setup import refuse_kerr_in_upml
 
     model = None
     try:
@@ -160,10 +159,6 @@ def refuse_what_rfx_refuses(document: dict, grid: Any) -> Any:
             cells = model.assembly[0]
             if np.min(np.asarray(cells.eps_r)) < 1 or np.min(np.asarray(cells.mu_r)) < 1:
                 refuse_subluminal_cells(cells, built, periodic=model.periodic)
-            if sim._boundary == "upml" and model.assembly[6] is not None:
-                refuse_kerr_in_upml(model.assembly[6], built)
-            if sim._boundary == "upml" and any(spec is not None for spec in model.assembly[1:3]):
-                raise ValueError("boundary='upml' does not yet support dispersion")
     except (RfxRefusal, ValueError, NotImplementedError) as exc:
         raise refuse("a design rfx refuses", str(exc)) from exc
     if differences:

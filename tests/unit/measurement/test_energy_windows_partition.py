@@ -13,7 +13,8 @@ from rfx.model.materials import with_components
 def test_label_partition(graded):
     def model(labelled):
         options = {"dx_profile": .001 * np.array([1., 1., 1., 1., .9, 1.1, 1., 1., 1., 1.])} if graded else {}
-        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec", precision="float64", **options)
+        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec", precision="float64",
+                         snap="declared", **options)
         sim.add_material("block", sigma=.75 if labelled else 0.)
         sim.add_material("other", sigma=.25)
         sim.add(Box((.002, .002, .001), (.006, .006, .005)), material="block")

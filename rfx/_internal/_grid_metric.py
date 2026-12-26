@@ -369,3 +369,10 @@ def image_offset(grid, axis, coordinate):
 def image_offsets(grid, position):
     """:func:`image_offset` of a point along x, y and z."""
     return tuple(image_offset(grid, axis, position[axis]) for axis in range(3))
+
+
+def plane_index(grid, axis, coordinate, component):
+    """Index along ``axis`` (0, 1, 2) of the plane of one component, as :func:`field_index` places a point."""
+    position = [0.0, 0.0, 0.0]
+    position[axis] = coordinate
+    return field_index(grid, tuple(position), component)[axis]

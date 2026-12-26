@@ -51,8 +51,7 @@ The scan-side DFT accumulators mirror the coax plane-V/I machinery class
 ``*_sparam_accs`` carry channels in ``rfx.simulation``): static geometry is
 precomputed here into :class:`WireRefPlaneSpec`, and the production
 ``jax.lax.scan`` body accumulates the rect-DFT phasors inline (same
-pre-source-injection sample point and DFT kernel as the port-cell
-accumulators).
+DFT kernel as the port-cell accumulators).
 
 ``_BETA_WRAP_GUARD_FRACTION`` is a chosen safety margin below pi, where the
 two-plane phase ``|beta|*N*dx`` is exactly ambiguous, and is not a measured
@@ -363,11 +362,10 @@ def build_wire_refplane_specs(
 def wire_refplane_step_vi(st, spec: WireRefPlaneSpec, dx):
     """Per-step (V, I_minus, I_plus) at one reference plane.
 
-    Called inside the production scan body at the same pre-source-injection
-    sample point as the port-cell V/I accumulators.  The reference plane
-    sits >= 1 cell away from every source cell, so pre- vs post-injection
-    sampling is identical here (injection only touches the driven port
-    cell within a step) — this is exactly what the plane architecture
+    Called inside the production scan body on the field that the step ends
+    with, after the drives and the lumped elements. The reference plane
+    sits >= 1 cell away from every source cell, so the drive does not
+    enter the sample — this is exactly what the plane architecture
     buys over port-cell sampling.
 
     V = -sum(E over the gap cells) * dx (FDTD sign, potential of the

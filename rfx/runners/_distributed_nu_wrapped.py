@@ -17,7 +17,7 @@ def run_wrapped(sg, materials, pec_mask, n_steps, sources, probes, *,
                 emit_time_series, gather_final_state, material_drive,
                 debye=None, lorentz=None, cpml=False, cpml_state=None, port_plan=None,
                 prepare_only=False, slab_records=None, rlc_metas=(),
-                sheet_impedance=None, sheet_coeffs=None, measurement=None):
+                sheet_impedance=None, measurement=None):
     """Prepare local invariants; optionally defer steps until cell inputs die."""
     devices = jax.devices()[:sg.n_devices] if devices is None else devices
     if len(devices) != sg.n_devices:
@@ -33,7 +33,7 @@ def run_wrapped(sg, materials, pec_mask, n_steps, sources, probes, *,
         pec_mask=pec_mask, occupancy=occupancy, debye=debye, lorentz=lorentz,
         cpml=cpml, cpml_state=cpml_state, emit_time_series=emit_time_series,
         material_drive=material_drive, port_plan=port_plan, rlc_metas=rlc_metas,
-        sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs,
+        sheet_impedance=sheet_impedance,
         measurement=measurement)
     invariants, carry = split(setup.invariants, setup.carry_init, layout, mesh,
                                waveforms=setup.src_waveforms, dt=grid.dt)
@@ -68,9 +68,11 @@ def run_prepared(setup, layout, mesh, invariants, carry, waves, advance, *,
                 operands=invariants["record_operands"])
             return final, samples
 
-    final, records = run_steps(carry, invariants, waves, mesh_ranks(mesh), advance,
-        n_steps=n_steps, n_warmup=n_warmup, checkpoint_every=checkpoint_every,
-        compile_loop=nu.jax.jit, scan_loop=nu.lax.scan)
+    from rfx.model.host_assembly import stepping_scope
+    with stepping_scope():
+        final, records = run_steps(carry, invariants, waves, mesh_ranks(mesh), advance,
+            n_steps=n_steps, n_warmup=n_warmup, checkpoint_every=checkpoint_every,
+            compile_loop=nu.jax.jit, scan_loop=nu.lax.scan)
     ts, state = reduce(records, final['fdtd'], layout, gather=gather_final_state)
     cpml_state = None
     if cpml:
@@ -81,7 +83,8 @@ def run_prepared(setup, layout, mesh, invariants, carry, waves, advance, *,
     from rfx.measurement.port_s import assemble_graded_ports_result
     final = sum_partials(final, mesh, mesh_ranks(mesh))
     port_result = assemble_graded_ports_result(final.get('wire_sparams'),
-        setup.step_fn_inv.context.wp_meta, final.get('sparam_time_records', ()), setup.step_fn_inv)
+        setup.step_fn_inv.context.wp_meta, final.get('sparam_time_records', ()), setup.step_fn_inv,
+        dt=setup.step_fn_inv.context.dt)
     measurements = (slab_records.assemble(final['records'],
         multi_process=any(d.process_index != jax.process_index() for d in mesh.devices.flat))
         if 'records' in final else {})

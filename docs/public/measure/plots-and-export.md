@@ -88,13 +88,15 @@ field evolves, record snapshots (below).
 from rfx import compute_far_field, plot_radiation_pattern
 
 theta = np.linspace(0.0, np.pi, 181)      # radians
-phi = np.array([0.0])
+phi = np.array([0.0, np.pi])               # the cut and its other half
 ff = compute_far_field(result.ntff_data, result.ntff_box, result.grid, theta, phi)
 fig = plot_radiation_pattern(ff, freq_idx=0)
 ```
 
 `plot_rcs(rcs_result, freq_idx=0, polar=True)` plots the `RCSResult` from
-`compute_rcs`. Both are covered on [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
+`compute_rcs`. Both polar plots draw the cut `phi_idx` from 0 to 180 degrees and
+the cut at φ + 180 degrees on the other half; that half stays empty when the
+result does not hold this angle. Both are covered on [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
 
 ## Field snapshots
 
@@ -237,8 +239,8 @@ can rebuild the simulation.
 | `rfx.interop.emit_meep_script(document)` | a Meep script of the same mesh, absorber thickness and time step | no | a cross-check against Meep |
 | `rfx.interop.emit_cst_script(document)` | a Python script for CST Studio Suite 2026.0 that builds the model, runs it and exports Touchstone | no | a cross-check against CST |
 | `rfx.interop.emit_hfss_script(document)` | a PyAEDT 1.4.0 script that builds and runs the model in an open AEDT 2026 R1 session | no | a cross-check against HFSS |
-| `rfx.export_geometry_json(path, sim)` | a geometry index: the shape class and bounding box of each entry, scalar material values | no | indexing a dataset; a quick review |
-| `rfx.export_artifact_bundle(path, sim, result)` | a folder with `report.json`, `report.md`, the scene summary, the geometry index and, on request, a field VTK file | no | a record of one run: setup summary, versions, results |
+| `rfx.export_geometry_json(path, sim)` | a geometry index: the shape class and bounding box of each entry, scalar material values, and the design document | from its `design` entry | indexing a dataset; a quick review |
+| `rfx.export_artifact_bundle(path, sim, result)` | a folder with `report.json`, `report.md`, the scene summary, the geometry index, the design document `design.json` and, on request, a field VTK file | from `design.json` | a record of one run: setup, versions, results |
 | `rfx.export_geometry_sdf(sim, resolution=...)` | a NumPy array: the signed distance to the nearest shape boundary on a regular grid, negative inside | no | input to a geometry-conditioned neural network |
 
 - The design document is provisional. Its shape codec is round-trip tested;
@@ -255,13 +257,27 @@ can rebuild the simulation.
   phase, and on the finest of three HFSS is within 0.0051 and 0.5°. At those
   meshes both agree with rfx within 0.06 dB. Scripts with lumped or microstrip
   ports, metal sheets or open faces have not been run in either tool.
-- `export_geometry_json` keeps bounding boxes only: a cylinder and a box with
-  the same bounds look the same, and dispersive poles are dropped. Do not
-  drive another solver from it.
+- `export_geometry_json`, `save_experiment_report` and
+  `save_simulation_dataset` write the kind of every face as `boundary_faces`
+  (a JSON object), as the run solves it: the side faces of an open plane wave
+  read `periodic`, and the z faces of a 2-D model `invariant`. `boundary`
+  beside it names the kind all faces share, or says `mixed`.
+- `export_artifact_bundle` writes no `design.json` for a model that the design
+  document cannot describe, such as one with a waveform of your own. `limitations`
+  in `report.json` then names the reason.
+- `export_geometry_json`, `save_experiment_report` and `save_simulation_dataset`
+  also hold the design document as `design` (in the data set as JSON text in
+  `input/design`). The bundle holds it under `scene` too, beside `design.json`.
+  If the document cannot hold the model, `design_missing` gives the reason instead.
+- The other entries of `export_geometry_json` keep bounding boxes only: a
+  cylinder and a box with the same bounds look the same, and dispersive poles
+  are dropped. Do not drive another solver from them.
 - The artifact bundle is a review record, not a CAD export.
 - `export_geometry_sdf` approximates the distance from the sampled shapes. A
   shape that covers no sample point raises `ValueError`; use a finer
   `resolution`.
+  A shape that ends at a metal or magnetic wall has a face there. At an
+  absorbing or periodic face it goes on, as in a run, and has none.
 - To write a setup by hand, use YAML: `rfx.config.simulation_from_yaml(path)`
   builds a `Simulation` from a YAML file. rfx reads this format but does not
   write it.

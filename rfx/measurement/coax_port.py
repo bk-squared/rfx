@@ -38,10 +38,15 @@ def init_coax_records(carry, plan, n_steps):
         return
     owner, = owners
     dtype = carry['fdtd'].ex.dtype
-    carry['coax_sparam_accs'] = jnp.zeros((len(owner.channels), len(owner.frequencies)),
-                                        dtype=jnp.result_type(dtype, jnp.complex64))
-    carry['_coax_sparam_comp'] = jnp.zeros_like(carry['coax_sparam_accs'])
-    carry['coax_time_records'] = jnp.zeros((n_steps, len(owner.channels)), dtype=dtype)
+    from rfx.model.host_assembly import commit_to_device, target_device_scope
+    with target_device_scope(carry) as target:
+        carry['coax_sparam_accs'] = commit_to_device(
+            jnp.zeros((len(owner.channels), len(owner.frequencies)),
+                      dtype=jnp.result_type(dtype, jnp.complex64)), target)
+        carry['_coax_sparam_comp'] = commit_to_device(
+            jnp.zeros_like(carry['coax_sparam_accs']), target)
+        carry['coax_time_records'] = commit_to_device(
+            jnp.zeros((n_steps, len(owner.channels)), dtype=dtype), target)
 
 
 def _coax_dft_term(volts, phase):
@@ -58,8 +63,7 @@ def update_coax(carry, state, step, dt, table, freqs):
     total, comp = compensated_add(acc, carry['_coax_sparam_comp'],
                                   _coax_dft_term(volts, phase))
     return dict(coax_sparam_accs=total, _coax_sparam_comp=comp,
-                coax_time_records=jax.lax.stop_gradient(
-                    carry['coax_time_records'].at[step].set(volts)))
+                coax_time_records=carry['coax_time_records'].at[step].set(volts))
 
 
 def coax_records(carry, plan, n_steps=None):
@@ -124,6 +128,7 @@ def port_result(sim, product, result):
 
 
 def declared_drive(sim, grid, port):
+    from rfx._internal._axis_frame import Direction
     from rfx.model.coax_line import coax_port_layout
     from rfx.sources.sources import GaussianPulse
     grid = feed_mesh(grid, port)
@@ -131,16 +136,16 @@ def declared_drive(sim, grid, port):
         for a in 'xyz' for s in ('lo', 'hi')), ntff=sim._ntff, freq_max=sim._freq_max)
     waveform = port.excitation or GaussianPulse(f0=sim._freq_max / 2, bandwidth=0.8)
     delta = .5 * grid.dt + .5 * grid.dx * np.sqrt(2.1) / 299792458
-    e_plane = layout.source_index + (port.face == 'top')
-    h_plane = layout.source_index - (port.face == 'bottom')
+    e_plane, h_plane = Direction.from_coax_face(port.face).launch_planes(layout.source_index)
     return ((waveform, (*port.position[:2], grid.node_of(2, e_plane))),
             (lambda t: waveform(t + jnp.float32(delta)),
              (*port.position[:2], grid.node_of(2, h_plane))))
 
 
 def record_witness(records, dt, source_end, freqs, freq_max):
+    from .port_time import recorded_values
     from .settling import settling_db_from_named_records
-    channels = [(f'{r.id}/{name}', np.asarray(r.samples[:, i]))
+    channels = [(f'{r.id}/{name}', np.asarray(recorded_values(r.samples)[:, i]))
                 for r in records for i, name in enumerate(r.channels)]
     db, detail = settling_db_from_named_records(channels, dt=dt, freqs=freqs,
         source_end_index=source_end, freq_max=freq_max,

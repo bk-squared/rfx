@@ -17,7 +17,7 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx._internal._grid_metric import NODE_TIE_REL, node_tie_tol
 from rfx.core.yee import MaterialArrays
@@ -782,11 +782,16 @@ def _subcell_axes(lo, hi, node_axes, cell_sizes):
     return out
 
 
-def _refuse_subcell(subcell, shape, name):
+def _refuse_subcell(subcell, shape, name, part=None):
     where = "; ".join(
         f"{'xyz'[i]} ({ext:.6g} m against a local cell of {d:.6g} m)"
         for i, ext, d in subcell)
     kind = type(shape).__name__
+    if part == "barrel":
+        raise RfxRefusal(
+            f"The barrel of PEC Via {name!r} is thinner than one cell along {where}. The barrel is a "
+            "volume, so give it at least one cell with a finer local mesh, or draw the via as a "
+            "PolylineWire with radius=0 and its pads as zero-thickness Box sheets.")
     raise RfxRefusal(
         f"PEC {kind} {name!r} is thinner than one cell along {where}: "
         f"a {kind} passed to sim.add() is a VOLUME; declare a sheet (a "
@@ -933,7 +938,7 @@ def _static_wire_min_cell(points, node_axes, cell_sizes):
 
 
 def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
-                       cell_sizes=None, *, name=None, grid=None, domain_faces=None,
+                       cell_sizes=None, *, name=None, part=None, grid=None, domain_faces=None,
                        sub_region=False, nominal_grid=None):
     """Classify one PEC geometry entry (``sim.add(shape, material=pec)``).
 
@@ -946,6 +951,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
       volume; declare a sheet (a zero-thickness Box or add_thin_conductor)
       or resolve the thickness;
     * PolylineWire with ``0 < radius < half the smallest local cell``;
+    * a ``Via``, which ``Simulation.add`` splits into its pieces;
     * any shape whose centre-sampled volume is empty (concrete only).
 
     A traced wire radius or unavailable static local lattice metrics raises
@@ -954,6 +960,12 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     """
     from rfx.boundaries.pec import WireSpec, wire_path_edge_masks
     from rfx._internal._periodic import periodic_shape
+    from rfx.geometry.via import Via
+    if isinstance(shape, Via):
+        raise RfxRefusal(
+            f"PEC Via {name!r} reached the mesh in one piece: its barrel is a volume and its "
+            "pads are sheets. Add it with Simulation.add() after its metal is registered, or "
+            "add the shapes of via.to_shapes() one by one.")
     pts = getattr(shape, "points", None)
     radius = getattr(shape, "radius", None)
     if isinstance(shape, Sphere) and is_tracer(radius):
@@ -988,7 +1000,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
         if not traced:
             subcell = _subcell_axes(lo, hi, node_axes, cell_sizes)
             if subcell:
-                _refuse_subcell(subcell, shape, name)
+                _refuse_subcell(subcell, shape, name, part)
         mask = pec_volume_cell_mask(shape, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
         if (not traced and (not sub_region or _inside_cells(shape, centres, cell_sizes))
                 and _volume_is_empty(shape, centres, mask, cell_sizes, grid=grid, domain_faces=domain_faces)):
@@ -1051,7 +1063,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                     f"volume. Use a concrete {fields} outside jit/vmap.")
             subcell = _subcell_axes(bb_lo, bb_hi, node_axes, cell_sizes)
             if subcell:
-                _refuse_subcell(subcell, shape, name)
+                _refuse_subcell(subcell, shape, name, part)
     mask = pec_volume_cell_mask(shape, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
     if not traced and _volume_is_empty(shape, centres, mask, cell_sizes, grid=grid, domain_faces=domain_faces):
         _refuse_zero_cells(shape, name, "PEC volume")
@@ -1173,8 +1185,8 @@ def rasterize_geometry(
         if mat.sigma >= pec_sigma_threshold:
             cells, sheet, wire = classify_pec_entry(
                 entry.shape, coords, centres, cell_sizes,
-                name=entry.material_name, grid=grid, domain_faces=domain_faces,
-                sub_region=sub_region)
+                name=entry.material_name, part=getattr(entry, "part", None), grid=grid,
+                domain_faces=domain_faces, sub_region=sub_region)
             if assembly_entries is not None:
                 declared_entry = entry if pole_geometry_entries is None else pole_geometry_entries[entry_index]
                 assembly_entries.append((id(declared_entry), cells, sheet, wire, entry.shape))
@@ -1215,7 +1227,7 @@ def rasterize_geometry(
                               else pole_geometry_entries[entry_index])
             geometry_masks.append((id(declared_entry), mask))
 
-        if mat.chi3 != 0.0:
+        if traced_or_nonzero(mat.chi3):
             chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
             has_kerr = True
 
@@ -1459,7 +1471,7 @@ def extend_cpml_pad_materials(
     chi3: jnp.ndarray | None = None,
 ):
     """Extend eps_r/sigma/mu_r into the CPML padding so guided modes see an
-    impedance-matched absorber, equivalent to UPML. Each CPML face copies
+    impedance-matched absorber. Each CPML face copies
     the interior-edge slice outward, as if the geometry continued beyond
     the domain.
 

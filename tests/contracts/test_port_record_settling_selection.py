@@ -78,10 +78,10 @@ def _lumped_then_wire(graded):
 
 
 @pytest.mark.parametrize('graded, freqs, read_kinds', [
-    (False, np.array([2e9, 4e9]), {'lumped'}),
+    (False, np.array([2e9, 4e9]), {'lumped', 'wire'}),
     (True, np.array([2e9, 4e9]), {'lumped', 'wire'}),
     (True, None, set()),
-], ids=['uniform-lumped-S', 'graded-both-S', 'graded-no-S-records-only'])
+], ids=['uniform-both-S', 'graded-both-S', 'graded-no-S-records-only'])
 def test_real_forward_scores_exactly_the_records_behind_its_s(monkeypatch, graded, freqs, read_kinds):
     """Graded S comes from one solve per port, so there the main solve's own records are skipped."""
     import warnings

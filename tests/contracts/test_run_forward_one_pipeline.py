@@ -171,7 +171,6 @@ ASSEMBLY_ROWS = (
     ('B-pmcpair', 'graded'),
     ('B-pmcpair', 'multi-device-graded'),
     ('B-pmcpair', 'uniform'),
-    ('B-upml', 'uniform'),
     ('C-film', 'graded'),
     ('C-film', 'multi-device-graded'),
     ('C-film', 'uniform'),
@@ -291,7 +290,6 @@ FIELD_ROWS = (
     ('B-pmcpair', 'multi-device-graded'),
     ('B-pmcpair', 'multi-device-uniform'),
     ('B-pmcpair', 'uniform'),
-    ('B-upml', 'uniform'),
     ('C-film', 'graded'),
     ('C-film', 'multi-device-graded'),
     ('C-film', 'multi-device-uniform'),
@@ -458,9 +456,6 @@ BOTH_REFUSE_ROWS = tuple((declaration, path)
     ('P-floquet', 'multi-device-graded'),
     ('B-periodic', 'multi-device-graded'),
     ('B-periodic', 'multi-device-uniform'),
-    ('B-upml', 'graded'),
-    ('B-upml', 'multi-device-graded'),
-    ('B-upml', 'multi-device-uniform'),
     ('C-smooth', 'multi-device-graded'),
     ('C-smooth', 'multi-device-uniform'),
     ('P-coax', 'multi-device-graded'),
@@ -729,6 +724,7 @@ def check_fields(declaration, path, direction=None):
             value['arrays'].pop('s_params', None)
         if declaration == 'P-lumped2' and path == 'graded':
             from rfx.measurement.time_records import _without_v_ref
+            from rfx.sources.sources import GaussianPulse
             from tests.contracts.run_forward_census import SOURCE, base_scene
             reverse = base_scene(path, source=False)
             reverse.add_port(SOURCE, 'ez', impedance=50., excite=False)
@@ -746,7 +742,15 @@ def check_fields(declaration, path, direction=None):
                 for k, (expected, actual) in enumerate(zip(
                         _without_v_ref(reference.sparam_time_records), records, strict=True)):
                     assert (expected.id, expected.channels) == (actual.id, actual.channels)
-                    assert metadata[actual.id] == (50., 1, k == column)
+                    *port, source = metadata[actual.id]
+                    assert port == [50., 1, k == column]
+                    if k == column:
+                        pulse = GaussianPulse(f0=reverse._freq_max / 2, bandwidth=0.8)
+                        np.testing.assert_allclose(source, pulse(np.arange(len(source)) * float(reference.dt)),
+                                                   rtol=0, atol=2e-6)
+                        values['run']['arrays'][f'{prefix}/1/{actual.id}/3'] = freeze(source)
+                    else:
+                        assert source is None
                     values['run']['arrays'][f'{prefix}/0/{k}/samples'] = freeze(expected.samples)
                 for key in echo or {}:
                     leaf = f'{prefix}/3/{key}'

@@ -10,6 +10,8 @@ from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.mesh_edges import SolvedSheetSpan, solved_sheet_span
 from rfx.model import conductors as C
 
+EDGE = 2**.5 / 4
+
 
 def guide_board(width=.0015, *, graded=False, behind=False):
     profile = np.full(32, .00025)
@@ -48,7 +50,7 @@ def test_c1_guide_verdict(width):
         row, = rows
         assert str(row).startswith('1 conductor sheet dimension(s)')
         assert ' y: drawn 1.5mm' in str(row)
-        assert 'solved as 1.675mm (+11.67%)' in str(row)
+        assert 'solved as 1.677mm (+11.79%)' in str(row)
     span = sim._campaign_ctx().realized().sheets[0].solved_spans[0]
     assert (span.free_lo, span.free_hi) == (False, False)
     assert span.hi-span.lo == pytest.approx(.006)
@@ -58,7 +60,7 @@ def test_c3_end_behind_feed_is_free():
     root = realize(guide_board(behind=True))
     span = root.sheets[0].solved_spans[0]
     assert (span.free_lo, span.free_hi) == (True, False)
-    assert span.lo == pytest.approx(.0025 - .35*.00025)
+    assert span.lo == pytest.approx(.0025 - EDGE*.00025)
     assert span.hi == pytest.approx(.0095)
 
 
@@ -69,8 +71,8 @@ def test_c4_one_lumped_node_on_six_node_end_row(x):
     sim.add_port((x, .006, .003), 'ez', impedance=50.)
     span = realize(sim).sheets[0].solved_spans[0]
     assert (span.free_lo, span.free_hi) == (True, True)
-    assert span.lo == pytest.approx(.00365)
-    assert span.hi == pytest.approx(.01035)
+    assert span.lo == pytest.approx(.004 - EDGE*.001)
+    assert span.hi == pytest.approx(.010 + EDGE*.001)
 
 
 def test_c4_one_node_wide_end_is_fed():
@@ -82,7 +84,7 @@ def test_c4_one_node_wide_end_is_fed():
     span = root.sheets[0].solved_spans[0]
     assert (span.free_lo, span.free_hi) == (False, True)
     assert span.lo == pytest.approx(.004)
-    assert span.hi == pytest.approx(.01035)
+    assert span.hi == pytest.approx(.010 + EDGE*.001)
 
 
 def test_p1_does_not_preview_or_solve_laplace(monkeypatch):
@@ -109,8 +111,8 @@ def test_c5_graded_fringe_is_not_fed():
     assert not any(fed[edge] for edge in fringe)
     span = root.sheets[1].solved_spans[0]
     assert (span.free_lo, span.free_hi) == (True, True)
-    assert span.lo == pytest.approx(.0035 - .35*.00025)
-    assert span.hi == pytest.approx(.007 + .35*.00025)
+    assert span.lo == pytest.approx(.0035 - EDGE*.00025)
+    assert span.hi == pytest.approx(.007 + EDGE*.00025)
 
 
 @pytest.mark.parametrize('periodic,shape', [(False, (12, 12, 8)),
@@ -136,4 +138,6 @@ def test_c7_pinned_no_port_bit_equal(monkeypatch):
     assert C.port_fed_nodes(sim, realize(sim)) is None
     monkeypatch.setattr(C, 'port_fed_nodes', lambda *args: None)
     assert realize(sim).sheets[0].solved_spans == actual
-    assert actual[0] == SolvedSheetSpan(3, 8, .003-.35*.001, .008+.35*.001, True, True)
+    assert actual[0][:2] == (3, 8) and actual[0][4:6] == (True, True)
+    assert actual[0][2:4] == pytest.approx((.003 - EDGE*.001, .008 + EDGE*.001), rel=1e-12)
+    assert [offset.basis for offset in actual[0][6:]] == ['rule', 'rule']

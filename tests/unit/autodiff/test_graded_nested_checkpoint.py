@@ -253,12 +253,11 @@ def test_graded_distributed_refuses_tuple(box):
                     devices=jax.devices("cpu")[:2], skip_preflight=True)
 
 
-@pytest.mark.parametrize("distributed", [False, True])
-def test_uniform_refuses_tuple(distributed):
+def test_uniform_distributed_refuses_tuple():
     sim = Simulation(freq_max=5e9, domain=(.012, .012, .012), dx=.001, cpml_layers=3)
     sim.add_source((.004, .004, .004), "ez")
     with pytest.raises(NotImplementedError, match="(?s)(checkpoint_every.*uniform|uniform.*checkpoint_every)"):
-        sim.forward(n_steps=97, checkpoint_every=(24, 5), distributed=distributed, skip_preflight=True)
+        sim.forward(n_steps=97, checkpoint_every=(24, 5), distributed=True, skip_preflight=True)
 
 
 @pytest.mark.parametrize("method", ["forward", "estimate_ad_memory"])

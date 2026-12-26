@@ -31,7 +31,7 @@ def _wr90_sim() -> Simulation:
         z_range=(0.0, 0.012),
         n_modes=1,
     )
-    sim.add_probe(position=(0.03, 0.01143, 0.00508), component="ey")
+    sim.add_probe(position=(0.03, 0.01143, 0.00508), component="ez")
     return sim
 
 

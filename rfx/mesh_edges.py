@@ -1,57 +1,80 @@
 """Mesh lines placed for conductor EDGES, not only for faces.
 
-A flat PEC wall (a face) is exact on a node plane. The in-plane EDGE of a
-PEC sheet is not: on the Yee grid the sheet behaves as if it ended about
-0.35 of a cell BEYOND its last PEC node. Measured on a 2-D PEC box with a
-thin fin, against a fine-mesh reference, for both polarizations and at two
-cell sizes (the sheet-edge offset measurement): +0.34 ...
-+0.35 cell. The reference itself -- the fin tip ON a node -- converges at
-FIRST order in the cell size (measured on four grids, order 0.94 ... 1.01),
-which is the same fact read another way: an on-node edge is always a fixed
-fraction of a cell too long. The reference is therefore extrapolated at the
-measured order; a second-order extrapolation of the same runs reads 0.29 ...
-0.32 and drifts with the cell size. openEMS builds its meshes on the same fact -- its
-``mesh_hint_from_box(metal_edge_res=r)`` puts lines at ``edge - r/3`` and
-``edge + 2r/3`` and none on the edge (the "thirds rule").
+A flat PEC wall (a face) is exact on a node plane. The free in-plane EDGE of
+a zero-thickness sheet is not: on the Yee grid the sheet is solved as if it
+ended a fraction of a cell BEYOND its last metal node. Where the cells beside
+the edge are equal, that fraction follows the shape of the cell::
 
-So an edge drawn ON a node line is solved about 0.35 cell too long, an edge
-drawn anywhere else is first moved to a node (up to a cell) and then solved
-0.35 cell too long, and no choice of node removes the scatter: on the fin
-the uniform grid is off by up to 2.4 % in frequency at a 1 mm cell, with a
-sawtooth in the drawn length. Placing a node ``EDGE_OFFSET`` of a cell
-INSIDE the metal removes it: 0.15 % worst with E along the edge (TMz) and
-0.44 % worst with E across it (TEz, mean -0.25 %), against 0.10 % and 0.05 %
-for the empty box's own dispersion.
+    offset = 1/4 * sqrt(h_t**2 + h_n**2)
 
-Where the number holds. It does not depend on the polarization or on the cell
-size. It does depend on the shape of the cells around the edge. For a strip
-above a ground wall -- a printed conductor's situation -- with square cells it
-reads 0.37 on one mesh with three cells between strip and ground, and 0.352
-when the same gap is meshed with 3, 6, 12 and 24 cells and extrapolated. With
-the cell normal to the sheet 1/2 and 1/4 of the in-plane cell it reads 0.31
-at three cells (``pec_strip_over_ground_offset.py``); these two are one-mesh
-values, not re-measured on finer meshes. For a free-standing sheet with
-strongly non-square cells it moves more (0.28 at 1/2, 0.56 to 0.57 at 2, the
-0.57 extrapolated from two meshes); pass ``edge_offset=`` for such a mesh. A
-conductor one or more cells THICK ends in a face between two corners and has a
-smaller offset, not handled here.
+``h_t`` is the cell across the edge in the plane of the sheet and ``h_n`` the
+cell normal to the sheet: 0.258, 0.280, 0.354 and 0.559 of ``h_t`` at
+``h_n / h_t`` = 1/4, 1/2, 1 and 2. :func:`edge_offset_rule` is this formula
+and :func:`judged_edge_offset` decides from the cells beside an edge which of
+three answers holds. Each size report prints the one it used.
 
-:func:`edge_aware_profile` builds such an axis profile. It only computes
-where the lines go; the cells between them come from
+- The rule: the cells above and below the sheet are equal, and so are the two
+  cells on each side of the edge (both within 1 %). It was checked for
+  ``h_n / h_t`` from 0.05 to 4, for either polarization, in vacuum and on a
+  dielectric face, on closed resonators, microstrip and fin lines. Where the
+  cells beyond those two are 1.3 times larger or smaller, the solved edge lies
+  within 0.0072 cell of the rule (``h_n / h_t`` from 1/4 to 4).
+- An estimate: the cells above and below are equal and those along the sheet
+  are not. The rule is used with the cell just outside the edge as ``h_t``.
+  A jump by 2 at the edge moved the solved edge by up to 0.044 cell from it.
+  A strip or a gap one cell wide is an estimate too.
+- ``EDGE_OFFSET`` = 0.35 cell where the rule does not apply. With unequal
+  cells above and below the sheet no single offset holds, because it depends
+  on the substrate, the mode and the frequency: on a microstrip line it fell
+  from 0.35 to 0.29 and 0.12 cell at ratios of 1.3 and 2. Keep the cells above
+  and below a trace equal. A sheet that ends on a dielectric face, and metal
+  one or more cells THICK, whose edge is a face between two corners and has a
+  smaller offset, keep 0.35 as well, and the reports say so.
+
+The rule holds for a sheet that is far from other metal. A ground plane closer
+than about two cells of ``h_t`` moves the edge outward: with cells 0.2 of
+``h_t`` high, where the rule gives 0.255 cell, the capacitance and the
+inductance of a wide microstrip line put it at 0.27 to 0.28 cell on a
+substrate 2 cells of ``h_t`` thick, at 0.28 to 0.30 on 1.2, at 0.30 to 0.32 on
+0.8 and at 0.34 to 0.37 on 0.4. The reports do not see this.
+
+Under a traced permittivity the reports cannot see a dielectric face at the
+edge. They then take the rule or 0.35 cell, whichever brings the solved size
+closer to the drawn one, and say so. A run with that permittivity as a plain
+number decides which of the two holds.
+
+An edge drawn ON a node line is therefore solved a fraction of a cell too
+long, and an edge drawn anywhere else is first moved to a node. No choice of
+node removes the scatter: on a thin fin in a 2-D PEC box the uniform grid is
+off by up to 2.4 % in frequency at a 1 mm cell, with a sawtooth in the drawn
+length. Placing a node the offset INSIDE the metal removes it: 0.15 % worst
+with E along the edge and 0.44 % worst with E across it. openEMS builds its
+meshes on the same fact: its ``mesh_hint_from_box(metal_edge_res=r)`` puts
+lines at ``edge - r/3`` and ``edge + 2r/3`` and none on the edge (the "thirds
+rule").
+
+:func:`edge_aware_profile` builds such an axis profile. By default it places
+the node 0.35 cell inside the metal, which square cells want. Give
+``normal_cell=``, the cell normal to the sheet, and every free edge gets two
+equal cells on each side and the offset of the rule. It only computes where
+the lines go; the cells between them come from
 :func:`rfx.nonuniform.make_band_profile` (ratio cap, pinned boundary cell).
 """
 from __future__ import annotations
 
+from rfx._edge_offset import (
+    CHECKED_CELL_RATIOS as CHECKED_CELL_RATIOS, CHECKED_FILM_CELLS as CHECKED_FILM_CELLS,
+    CHECKED_FILM_OHMS as CHECKED_FILM_OHMS,
+    EDGE_OFFSET as EDGE_OFFSET, EDGE_RULE_TEXT as EDGE_RULE_TEXT, EQUAL_CELLS_TOL as EQUAL_CELLS_TOL,
+    EdgeOffset as EdgeOffset, edge_offset_rule as edge_offset_rule,
+    edge_offsets_text as edge_offsets_text, judged_edge_offset as judged_edge_offset,
+    settled_offsets as settled_offsets)
 from rfx.errors import ConfigurationWarning
 import heapq
 import warnings
 from typing import Any, NamedTuple, Sequence, cast
 
 import numpy as np
-
-from rfx.nonuniform import make_band_profile
-
-EDGE_OFFSET = 0.35
 
 
 class SheetEdge(NamedTuple):
@@ -266,6 +289,8 @@ def _build(lo, hi, dx, fixed, edges, res, edge_offset, max_ratio,
         else:
             sizes.append(dx)
             prot.append(False)
+    from rfx.nonuniform import make_band_profile
+
     cells = make_band_profile(merged, sizes, max_ratio=max_ratio,
                               protected=prot, boundary_cell=boundary_cell)
     return cells, merged, ends, res
@@ -388,6 +413,7 @@ def edge_aware_profile(
     edge_offset: float = EDGE_OFFSET,
     min_cell: float | None = None,
     uniform_blocks: Sequence[tuple[float, float, float]] = (),
+    normal_cell: float | Sequence[float] | None = None,
 ) -> EdgeAwareProfile:
     """Cell sizes for one axis with a node ``edge_offset`` cell inside every
     sheet edge and a node ON every face.
@@ -407,6 +433,16 @@ def edge_aware_profile(
         Passed to :func:`rfx.nonuniform.make_band_profile`.
     edge_offset : float
         Fraction of the edge cell between the last PEC node and the edge.
+    normal_cell : float or sequence of float, optional
+        The cell normal to the sheet in metres, one for all edges or one per
+        entry of ``sheet_edges``. Every edge then gets two equal cells on
+        each side of its last metal node, and that node lies
+        ``1/4*sqrt(cell**2 + normal_cell**2)`` inside the metal
+        (:func:`edge_offset_rule`). The cells above and below the sheet must
+        both be ``normal_cell``. Not with ``edge_offset`` or ``min_cell``. On
+        a resistive film keep ``normal_cell`` below 1.7 times the cell across
+        the edge: above that the drawn film covers the cell past the node.
+        Without this argument every mesh is as before.
     uniform_blocks : sequence of (lo, hi, cell), optional
         Intervals in metres tiled with exactly the requested cell size.
         Interior faces must coincide with block nodes to 1e-12 m. Blocks
@@ -483,6 +519,19 @@ def edge_aware_profile(
             raise ValueError(f"face at {face:g} m is outside ({lo:g}, {hi:g})")
 
     _chain_pairs(edges, fixed, edge_offset)
+    if normal_cell is not None:
+        from rfx._edge_equal_cells import equal_cell_profile, sheet_edge
+
+        if edge_offset != EDGE_OFFSET or min_cell is not None:
+            raise ValueError("normal_cell places the edges by the rule and cannot be "
+                             "combined with edge_offset or min_cell")
+        normals = _normal_cells(normal_cell, sheet_edges)
+        if edges:
+            blocks = (_validate_blocks(uniform_blocks, lo, hi, dx, fixed, edges, None)
+                      if len(uniform_blocks) else [])
+            return equal_cell_profile(
+                lo, hi, dx, fixed, [sheet_edge(e, n) for e, n in zip(edges, normals)],
+                cap, boundary_cell, blocks)
     if len(uniform_blocks):
         blocks = _validate_blocks(uniform_blocks, lo, hi, dx, fixed, edges, min_cell)
         return _block_profile(lo, hi, dx, fixed, edges, cap, boundary_cell,
@@ -502,6 +551,20 @@ def edge_aware_profile(
                         "raise max_ratio to let it look for a profile.",)
             raise
         return _fallback(lo, hi, dx, fixed, edges, cap, boundary_cell, edge_offset)
+
+
+def _normal_cells(normal_cell, sheet_edges):
+    """One cell normal to the sheet per edge, in the order of their positions."""
+    count = len(sheet_edges)
+    values = np.atleast_1d(np.asarray(normal_cell, dtype=float))
+    if values.ndim != 1 or values.size not in (1, count) and count:
+        raise ValueError(f"normal_cell needs one value or one per sheet edge ({count}), "
+                         f"got {values.size}")
+    if not np.all(np.isfinite(values) & (values > 0.0)):
+        raise ValueError(f"normal_cell must be positive, got {normal_cell!r}")
+    values = np.broadcast_to(values, (count,)) if values.size == 1 else values
+    order = sorted(range(count), key=lambda i: float(sheet_edges[i].position))
+    return [float(values[i]) for i in order]
 
 
 def _today_profile(lo, hi, dx, fixed, edges, max_ratio, boundary_cell, edge_offset, *,
@@ -613,6 +676,8 @@ def edge_aware_profiles(
     edge_offset: float = EDGE_OFFSET,
     min_cell: float | dict[str, float] | None = None,
     uniform_blocks: dict[str, Sequence[tuple[float, float, float]]] | None = None,
+    normal_cell: float | None = None,
+    equal_normal_cells: bool = False,
 ) -> dict:
     """Profiles for ``Simulation(dx_profile=..., dy_profile=..., dz_profile=...)``
     straight from the drawing.
@@ -661,6 +726,21 @@ def edge_aware_profiles(
         emits a ConfigurationWarning. Inspect these on the returned arrays
         before slicing or converting them. The usual sheet size preflight
         checks the realized footprint. Use snap="strict" to enforce it.
+    normal_cell : float, optional
+        The cell normal to the sheets in metres. Every free sheet edge gets
+        two equal cells on each side and the offset of the edge rule, as in
+        :func:`edge_aware_profile`. Where a solid that touches the sheet ends
+        within two cells of the edge, such as a board cut to its ground, the
+        rule does not apply and the edge keeps 0.35 cell, as in the size
+        reports. An end that lies inside another sheet of the same plane over
+        its whole width is not free and is skipped. A warning names a sheet
+        whose normal cells in this call differ from it.
+    equal_normal_cells : bool
+        Also make the cell above and the cell below every sheet equal, on the
+        normal axes in ``axes`` (``normal_cell`` where it is given, otherwise
+        the largest that fits up to ``dx``). Without ``normal_cell`` the
+        edges read their normal cell from the profile built here, so the
+        normal axis must be in ``axes``.
 
     Returns
     -------
@@ -718,7 +798,15 @@ def edge_aware_profiles(
             raise ValueError(f"invalid min_cell for axis {axis!r}: {value!r}")
     extra = {k: [float(v) for v in vals] for k, vals in (faces or {}).items()}
     pin = float(dx) if boundary_cell is None else float(boundary_cell)
+    by_rule = normal_cell is not None or equal_normal_cells
+    if by_rule and (edge_offset != EDGE_OFFSET or min_cell is not None):
+        raise ValueError("normal_cell and equal_normal_cells place the edges by the rule and "
+                         "cannot be combined with edge_offset or min_cell")
+    if normal_cell is not None and not (np.isfinite(normal_cell) and normal_cell > 0.0):
+        raise ValueError(f"normal_cell must be positive, got {normal_cell!r}")
     drawings = []
+    edge_planes: dict = {}
+    edge_solids: dict = {}
     for a in axes:
         k = names[a]
         hi_dom = float(domain[k])
@@ -753,13 +841,24 @@ def edge_aware_profiles(
                 for p2, s2, pl2, (u0, u1), _ in ends)
             n = plane[0]
             t = 3 - k - n
+            covered = by_rule and any(
+                hi[n] - lo[n] <= tol and abs(lo[n] - c) <= tol
+                and lo[k] + tol < pos < hi[k] - tol
+                and lo[t] <= t0 + tol and hi[t] >= t1 - tol
+                for lo, hi in map(_box_corners, sheets))
             junction = any(
                 abs(hi[k] - lo[k]) <= tol and abs(lo[k] - pos) <= tol
                 and lo[n] - tol <= c <= hi[n] + tol
                 and lo[t] <= t0 + tol and hi[t] >= t1 - tol
                 for lo, hi in map(_box_corners, sheets))
-            if not seam and not junction:
+            if not seam and not junction and not covered:
                 axis_edges[(round(pos / tol), side)] = SheetEdge(pos, side)
+                where = (a, round(pos / tol), side)
+                edge_planes.setdefault(where, {})[plane] = ("xyz"[n], c)
+                edge_solids.setdefault(where, []).extend(
+                    face for lo, hi in map(_box_corners, solids)
+                    if lo[n] - tol <= c <= hi[n] + tol and min(hi[t], t1) - max(lo[t], t0) > tol
+                    for face in (lo[k], hi[k]))
         edge_pos = {}
         for (key, side), e in axis_edges.items():
             if key in edge_pos:
@@ -788,12 +887,16 @@ def edge_aware_profiles(
                 warnings.warn(
                     f"edge_aware_profiles: the declared {a} face at {f:.6g} m "
                     "coincides with a sheet edge. No mesh line is put ON a "
-                    f"sheet edge, so the nearest node is {edge_offset:.2f} of "
+                    f"sheet edge, so the nearest node is "
+                    f"{'a fraction' if by_rule else format(edge_offset, '.2f')} of "
                     "the edge cell inside the metal. Move the plane off the "
                     "edge if it has to sit on a node.", ConfigurationWarning, stacklevel=2)
         axis_faces = [f for f in axis_faces + declared
                       if tol < f < hi_dom - tol and round(f / tol) not in edge_pos]
         drawings.append((a, 0.0, hi_dom, axis_faces, list(axis_edges.values())))
+    if by_rule:
+        return _rule_profiles(drawings, sheets, edge_planes, edge_solids, float(dx),
+                              float(max_ratio), pin, blocks, normal_cell, equal_normal_cells)
     from rfx._edge_profile_search import _axis_call, _complete_refusal
     from rfx.errors import EdgeAwareProfileRefusal
 
@@ -817,8 +920,90 @@ def edge_aware_profiles(
     return out
 
 
+def _rule_profiles(drawings, sheets, edge_planes, edge_solids, dx, max_ratio, pin, blocks,
+                   normal_cell, equal_normal_cells):
+    """Profiles whose sheet edges follow the rule, each sheet's normal axis first."""
+    from rfx._edge_equal_cells import equal_cell_profile, sheet_edge, sheet_plane
+
+    tol = 1e-9 * dx
+    if not np.isfinite(max_ratio) or max_ratio < 1.0001:
+        raise ValueError(f"max_ratio must be a finite number >= 1.0001 (got {max_ratio})")
+    planes: dict = {}
+    for sheet in sheets:
+        lo, hi = _box_corners(sheet)
+        n = int(np.argmin(np.subtract(hi, lo)))
+        planes.setdefault("xyz"[n], {})[round(lo[n] / tol)] = lo[n]
+    built: dict = {}
+
+    def beside(axis, position):
+        nodes, cells = built[axis].nodes, built[axis].cells
+        i = int(np.argmin(np.abs(nodes - position)))
+        return [float(cells[k]) for k in (i - 1, i) if 0 <= k < len(cells)]
+
+    def needed(axis, edges):
+        """The normal axis and plane of every sheet that ends at each edge."""
+        return [list(edge_planes[(axis, round(e.position / tol), e.metal_side)].values())
+                for e in edges]
+
+    waiting = list(drawings)
+    while waiting:
+        ready = next((d for d in waiting if normal_cell is not None or all(
+            n in built for places in needed(d[0], d[4]) for n, _ in places)), None)
+        if ready is None:
+            missing = sorted({n for d in waiting for places in needed(d[0], d[4])
+                              for n, _ in places if n not in built})
+            raise ValueError(
+                f"the sheet edges on {', '.join(d[0] for d in waiting)} need the cell normal to "
+                f"their sheets along {', '.join(missing)}: put that axis in axes= or give "
+                "normal_cell=")
+        waiting.remove(ready)
+        axis, lo, hi, faces, edges = ready
+        edges = sorted(edges, key=lambda e: e.position)
+        places = []
+        for edge, sheet_planes in zip(edges, needed(axis, edges)):
+            values = ([normal_cell] if normal_cell is not None else
+                      [cell for n, c in sheet_planes for cell in beside(n, c)])
+            if max(values) > min(values) * (1.0 + EQUAL_CELLS_TOL):
+                raise ValueError(
+                    f"the sheets that end at {axis} = {edge.position:.6g} m have different "
+                    f"normal cells ({min(values):.6g} and {max(values):.6g} m), so their solved "
+                    "edges differ and one node cannot serve both: give normal_cell=, or move "
+                    "one of the edges")
+            places.append(sheet_edge(edge, float(np.mean(values)), edge_solids[
+                (axis, round(edge.position / tol), edge.metal_side)]))
+        if equal_normal_cells:
+            places += [sheet_plane(p, normal_cell) for p in planes.get(axis, {}).values()
+                       if tol < p < hi - tol]
+        fixed = sorted({lo, hi, *(float(f) for f in faces)})
+        given = (_validate_blocks(blocks[axis], lo, hi, dx, fixed, edges, None)
+                 if axis in blocks else [])
+        built[axis] = (
+            equal_cell_profile(lo, hi, dx, fixed, places, max_ratio, pin, given) if places else
+            edge_aware_profile(lo, hi, dx, faces=faces, max_ratio=max_ratio, boundary_cell=pin,
+                               uniform_blocks=blocks.get(axis, ())))
+    if normal_cell is not None:
+        for axis, positions in planes.items():
+            for position in positions.values() if axis in built else ():
+                cells = beside(axis, position)
+                if (len(cells) == 2 and max(*cells, normal_cell)
+                        > min(*cells, normal_cell) * (1.0 + EQUAL_CELLS_TOL)):
+                    warnings.warn(
+                        f"edge_aware_profiles: the cells below and above the sheet at {axis} = "
+                        f"{position:.6g} m are {cells[0]:.6g} and {cells[1]:.6g} m, and its edges "
+                        f"were placed for normal_cell = {normal_cell:.6g} m. Pass "
+                        "equal_normal_cells=True, or build that axis with these two cells equal.",
+                        ConfigurationWarning, stacklevel=3)
+    return {f"d{d[0]}_profile": built[d[0]].cells for d in drawings}
+
+
 class SolvedSheetSpan(NamedTuple):
-    """Where a PEC sheet's in-plane ends are SOLVED along one axis. At a free edge, ``lo`` and ``hi`` lie ``edge_offset`` of the adjacent outside cell beyond the terminal sheet node, in metres."""
+    """Where a sheet's in-plane ends are SOLVED along one axis, in metres.
+
+    At a free edge ``lo`` and ``hi`` lie a fraction of the cell just outside
+    the edge beyond the last sheet node. ``offset_lo`` and ``offset_hi`` are
+    the :class:`EdgeOffset` used there, None at an end that is not free or
+    when no surroundings were given.
+    """
 
     i0: int
     i1: int
@@ -826,6 +1011,13 @@ class SolvedSheetSpan(NamedTuple):
     hi: float
     free_lo: bool
     free_hi: bool
+    offset_lo: EdgeOffset | None = None
+    offset_hi: EdgeOffset | None = None
+
+    @property
+    def offsets_text(self) -> str:
+        """Which offset each free end used, "" when none was judged."""
+        return edge_offsets_text(self.offset_lo, self.offset_hi)
 
     def comparison_bounds(self, declared_lo: float, declared_hi: float,
                           domain_hi: float) -> tuple[float, float]:
@@ -862,17 +1054,20 @@ def sheet_continuation_masks(entries, periodic, shape):
 
 def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
                       declared_hi: float, domain_hi: float, *, union=None, volume_edges=None,
-                      edge_offset: float = EDGE_OFFSET, periodic: bool = False,
-                      fed=None, normal_axis: int | None = None):
-    """The solved extent of a PEC sheet along one of its in-plane axes.
+                      edge_offset: float | None = None, periodic: bool = False,
+                      fed=None, normal_axis: int | None = None, surroundings=None):
+    """The solved extent of a sheet along one of its in-plane axes.
 
     The one place the solved-edge model is written. Three reports read it:
     preflight's ``sheet_effective_size`` (solved size against drawn size),
     preflight's ``off_lattice_design_edges`` and
     ``rfx.fidelity.fidelity_report`` (each face as |solved edge - drawn
-    edge|, so the two print the same face residual). A free edge is solved
-    ``edge_offset`` of the OUTSIDE cell beyond its last covered node (see the
-    module docstring). An end that is not a free edge adds nothing: an end drawn at
+    edge|, so the two print the same face residual). A free edge is solved a
+    fraction of the OUTSIDE cell beyond its last covered node (see the module
+    docstring). ``surroundings`` (a
+    ``rfx.model.sheet_surroundings.SheetSurroundings``) judges that fraction
+    per end and the result records it. Without it, or with ``edge_offset``
+    given, one number holds at both ends (default ``EDGE_OFFSET``). An end that is not a free edge adds nothing: an end drawn at
     or past the domain boundary (a wall, or a continuation into the absorber
     pad), and an end whose whole row continues into other sheet metal in
     ``union`` (the realized sheet edge tuple, a seam inside one conductor), or into realized PEC volume
@@ -889,12 +1084,15 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
     ``footprint`` is the sheet's node mask restricted to the domain interior
     (``interior_lattice_mask``), ``nodes`` the axis node coordinates in domain
     metres, indexed like the mask (extra trailing entries are ignored).
-    On a periodic axis, an interval ending at L keeps the endpoint at index
-    N even though the closed footprint stores that node at index 0.
+    On a periodic axis the span follows the drawing: ``i1`` runs on past the
+    stored line where the sheet reaches or crosses the seam, and ``lo`` and
+    ``hi`` lie in the period of the drawing. A drawing of a period or more
+    spans the domain once.
     Legacy callers may still supply a node mask as ``union``; it retains
     index-declared continuation semantics. Report callers supply edge tuples.
     Returns ``None`` when the footprint is empty.
     """
+    from rfx._internal._axis_frame import drawn_run, line_coordinate
     from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
     sparse = isinstance(footprint, (SheetFootprint, SparsePlaneMask))
     if sparse and footprint.normal_axis is None:
@@ -917,11 +1115,13 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
         return None
     nodes = np.asarray(nodes, dtype=float)[:fp.shape[axis]]
     tol = 1e-9 * max(float(domain_hi), 1e-12)
-    if (periodic and abs(float(declared_hi) - float(domain_hi)) <= tol
-            and float(declared_lo) >= -tol and idx[0] == 0):
-        idx = np.append(idx[1:] if float(declared_lo) > tol else idx, fp.shape[axis])
-        nodes = np.append(nodes, float(domain_hi))
-    i0, i1 = int(idx[0]), int(idx[-1])
+    i0, i1, image = int(idx[0]), int(idx[-1]), 0
+    if periodic:
+        i0, i1, image = drawn_run(idx, nodes, float(declared_lo), float(declared_hi), float(domain_hi))
+
+    def position(index):
+        return (line_coordinate(nodes, index + image * nodes.size, nodes.size, float(domain_hi)) if periodic
+                else float(nodes[index]))
 
     if normal_axis is None:
         if sparse:
@@ -935,7 +1135,14 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
                     np.unique(occupied[a]).size > 1 for a in other if a != candidates[0]):
                 normal_axis = candidates[0]
 
-    def _joined(i_end, i_next):
+    def line(mask, index, normal=None):
+        selection: list = [slice(None)] * 3
+        selection[fp_plane_axis] = k if normal is None else normal
+        selection[axis] = index
+        return np.asarray(mask[tuple(selection)], dtype=bool)
+
+    def _contact(i_end, i_next):
+        """The sheet's nodes at one end, and those of them that a conductor joins."""
         edge_index = min(i_end, i_next)
         if periodic:
             i_end, i_next = i_end % fp.shape[axis], i_next % fp.shape[axis]
@@ -943,13 +1150,6 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
         if sparse:
             end = np.take(plane_2d, i_end, axis=plane_axes.index(axis))
             joined = np.zeros_like(end)
-
-            def line(mask, index, normal=k):
-                selection = [slice(None)] * 3
-                selection[fp_plane_axis] = normal
-                selection[axis] = index
-                return np.asarray(mask[tuple(selection)], dtype=bool)
-
             if normal_axis is not None and fp.shape[normal_axis] > 1:
                 for edges in (union if isinstance(union, (tuple, list)) else None, volume_edges):
                     if edges is not None and edges[normal_axis] is not None:
@@ -967,7 +1167,7 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
                 joined |= line(volume_edges[axis], edge_index)
             if fed is not None:
                 joined |= line(fed, i_end)
-            return bool(end.any()) and bool(joined[end].all())
+            return end, joined
         end = np.take(fp, i_end, axis=axis)
         joined = np.zeros_like(end)
         if normal_axis is not None and fp.shape[normal_axis] > 1:
@@ -994,20 +1194,60 @@ def solved_sheet_span(footprint, axis: int, nodes, declared_lo: float,
             joined |= np.take(volume_edges[axis], edge_index, axis=axis)
         if fed is not None:
             joined |= np.take(fed, i_end, axis=axis)
+        return end, joined
+
+    def _joined(i_end, i_next):
+        end, joined = _contact(i_end, i_next)
         return bool(end.any()) and bool(joined[end].all())
+
+    def _offset(i_end, side):
+        if edge_offset is not None or surroundings is None:
+            return None
+        n = fp_plane_axis if sparse else normal_axis
+        if n is None:
+            return EdgeOffset(EDGE_OFFSET, "fixed", "the sheet's normal axis is not known")
+        count = fp.shape[axis]
+        following, beyond = i_end + side, i_end + 1 if side > 0 else i_end - 2
+        if periodic:
+            following, beyond = following % count, beyond % count
+        if sparse:
+            plane = k
+            rows = np.take(plane_2d, i_end % count, axis=plane_axes.index(axis))
+        else:
+            plane = int(np.flatnonzero(fp.any(axis=tuple(i for i in range(fp.ndim) if i != n)))[0])
+            rows = np.take(np.take(fp, i_end % count, axis=axis), plane, axis=n - (axis < n))
+        joined = _contact(i_end, i_end + side)[1]
+        facing = rows & ~(joined if sparse else np.take(joined, plane, axis=n - (axis < n)))
+        gap = False
+        for edges in (union if isinstance(union, (tuple, list)) else None, volume_edges):
+            for component in range(3):
+                index = beyond if component == axis else following
+                if edges is None or edges[component] is None or not 0 <= index < count:
+                    continue
+                if sparse:
+                    metal = line(edges[component], index)
+                else:
+                    metal = np.take(np.take(np.asarray(edges[component], dtype=bool), index, axis=axis),
+                                    plane, axis=n - (axis < n))
+                gap = gap or bool(np.any(metal & facing))
+        return surroundings.edge(axis, i_end, side, n, plane, rows,
+                                 width=i1 - i0, one_cell_gap=gap)
 
     free_lo = bool((periodic or i0 > 0) and (periodic or float(declared_lo) > tol)
                    and not _joined(i0, i0 - 1))
     free_hi = bool((periodic or i1 + 1 < nodes.size)
                    and (periodic or float(declared_hi) < float(domain_hi) - tol)
                    and not _joined(i1, i1 + 1))
-    lo = float(nodes[i0])
-    hi = float(nodes[i1])
+    lo, hi = position(i0), position(i1)
+    default = EDGE_OFFSET if edge_offset is None else edge_offset
+    below = position(i0) - position(i0 - 1) if free_lo else 0.0
+    above = position(i1 + 1) - position(i1) if free_hi else 0.0
+    drawn = (float(declared_hi) if free_hi else hi) - (float(declared_lo) if free_lo else lo)
+    offset_lo, offset_hi = settled_offsets(
+        (_offset(i0, -1) if free_lo else None, _offset(i1, 1) if free_hi else None),
+        (below, above), drawn - (hi - lo))
     if free_lo:
-        previous = nodes[i0 - 1] if i0 > 0 else nodes[fp.shape[axis] - 1] - float(domain_hi)
-        lo -= edge_offset * float(nodes[i0] - previous)
+        lo -= (default if offset_lo is None else offset_lo.cells) * below
     if free_hi:
-        following = (nodes[i1 + 1] if i1 + 1 < nodes.size
-                     else nodes[(i1 + 1) % fp.shape[axis]] + float(domain_hi))
-        hi += edge_offset * float(following - nodes[i1])
-    return SolvedSheetSpan(i0, i1, lo, hi, free_lo, free_hi)
+        hi += (default if offset_hi is None else offset_hi.cells) * above
+    return SolvedSheetSpan(i0, i1, lo, hi, free_lo, free_hi, offset_lo, offset_hi)

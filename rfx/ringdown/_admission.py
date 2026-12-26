@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx.ringdown import RingdownSpec
 
@@ -18,15 +19,16 @@ def refuse_run_request(sim, spec, *, devices, until_decay, compute_s_params,
     if not isinstance(spec, RingdownSpec):
         raise TypeError(
             f"ringdown= takes a rfx.ringdown.RingdownSpec, got {type(spec).__name__}")
+    entry = caller
+    if devices is not None and len(devices) > 1:
+        caller = "run/forward"
     if spec.probe_normalization is not None and spec.probe_freqs is None:
         raise RfxRefusal(
             f"{caller}(ringdown=...): probe_normalization applies to completed probe "
             "channels (probe_freqs=); this request completes port S-parameters.")
     if devices is not None and len(devices) > 1:
-        raise RfxUnsupported(
-            f"{caller}(ringdown=...) is not supported on the distributed lane "
-            "(devices=): the port-channel probes and their check against the "
-            "port accumulators are single-device only.")
+        from rfx.ringdown._distributed import refuse_distributed_request
+        refuse_distributed_request(sim, devices, entry=entry)
     if until_decay is not None:
         raise RfxUnsupported(
             f"{caller}(ringdown=...) completes a record of fixed length; until_decay= "
@@ -50,8 +52,7 @@ def refuse_run_request(sim, spec, *, devices, until_decay, compute_s_params,
             "wire-port S-parameters there.")
     if groups["_tfsf"]:
         _refuse_plane_wave(sim, spec, caller)
-    if any(float(getattr(m, "chi3", 0.0) or 0.0) != 0.0
-           for m in getattr(sim, "_materials", {}).values()):
+    if any(traced_or_nonzero(getattr(m, "chi3", 0.0)) for m in getattr(sim, "_materials", {}).values()):
         raise RfxUnsupported(
             f"{caller}(ringdown=...) is not supported with a Kerr (chi3) material: "
             "after the pulse the update is not linear, so the record is not a "
@@ -205,6 +206,8 @@ def refuse_incident_bins(caller: str, keys, records, bins, dt):
 
 def refuse_run_lane(lane: str, n_wire_ports: int) -> None:
     """Lane-dependent refusals, once ``run()`` has chosen its lane."""
+    if lane in ("run_distributed", "run_distributed_nu"):
+        return
     if lane not in ("run_uniform", "run_nonuniform"):
         raise RfxUnsupported(
             f"run(ringdown=...) supports the uniform and graded-mesh lanes; this "
@@ -218,9 +221,9 @@ def refuse_run_lane(lane: str, n_wire_ports: int) -> None:
 
 
 
-def refuse_forward_request(sim, spec, *, distributed, emit_time_series) -> None:
+def refuse_forward_request(sim, spec, *, distributed, emit_time_series, devices=None) -> None:
     """Raise for every ``forward(ringdown=...)`` not covered: :func:`refuse_run_request`'s checks,
-    ``distributed=True``, ``emit_time_series=False``, and a backend without host callbacks."""
+    ``emit_time_series=False``, and a backend without host callbacks."""
     from rfx._traced_check import backend_class, require_host_callbacks
     if not (backend := backend_class()).host_callbacks:
         raise RfxUnsupported(
@@ -230,11 +233,11 @@ def refuse_forward_request(sim, spec, *, distributed, emit_time_series) -> None:
         raise TypeError(
             f"ringdown= takes a rfx.ringdown.RingdownSpec, got {type(spec).__name__}")
     if distributed:
-        raise RfxUnsupported(
-            "forward(ringdown=...) is not supported with distributed=True: the "
-            "port-channel probes and their check against the port accumulators "
-            "are single-device only.")
-    refuse_run_request(sim, spec, devices=None, until_decay=None,
+        import jax
+        from rfx.ringdown._distributed import refuse_distributed_request
+        devices = jax.devices() if devices is None else devices
+        refuse_distributed_request(sim, devices)
+    refuse_run_request(sim, spec, devices=devices if distributed else None, until_decay=None,
                        compute_s_params=True, caller="forward")
     if not emit_time_series:
         raise RfxRefusal(
@@ -245,6 +248,8 @@ def refuse_forward_request(sim, spec, *, distributed, emit_time_series) -> None:
 
 def refuse_forward_lane(lane: str, n_wire_ports: int, *, port_s11_freqs, spec=None) -> None:
     """Lane-dependent refusals, once ``forward()`` has chosen its lane."""
+    if lane in ("fwd_distributed", "fwd_distributed_nu"):
+        lane = "fwd_nonuniform"
     if lane not in ("fwd_uniform", "fwd_nonuniform"):
         raise RfxUnsupported(
             f"forward(ringdown=...) supports the uniform and graded-mesh lanes; "

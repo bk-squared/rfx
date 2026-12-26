@@ -10,6 +10,10 @@ look right".
 
 This module is that witness for preflight.
 
+SNAPSHOT CHANGE, 2026-12-26 (#1373). ``conformal_fine_dx`` reports a TE10 cutoff of 6.552 GHz, was 6.512 GHz. The
+guide is 22.86 mm wide on 23 cells of 1 mm with conformal walls: the port now takes the cutoff of the free width (6.557
+GHz in closed form) instead of that of 23 whole cells, in the check as in the run. Only that number is regenerated.
+
 SNAPSHOT CHANGE, 2026-10-16 (#1786). Only ad_memory_sane's AD-memory
 numbers are regenerated: whole-grid tape now counts the real per-step scan
 carry (fields, CPML psi and other saved leaves), verified by compiled B1
@@ -52,11 +56,28 @@ SNAPSHOT CHANGE, 2026-12-06. floating_port.json,
 nu_wire_port_on_graded_node.json, and ad_memory_sane.json each gain one
 lumped.terminal_missing_contact warning from _validate_cfg_lumped_terminal_contact.
 
+SNAPSHOT CHANGE, 2026-12-25 (#3788). Written before the regeneration. ntff_pec_overlap gains one
+ntff_body_outside warning: its metal block, 5-35 mm in x and y and 10-40 mm in z, passes all six faces of the
+far-field box, 10-30 mm and 24-35 mm. That scene asks for the advisory tier, which leaves the refusal of metal on
+a face out; ntff_pec_overlap_full stops at that refusal and is unchanged.
+
 SNAPSHOT CHANGE, 2026-12-08. sheet_congruence_off_lattice.json: every sheet
 primitive now has its size judged by the one sheet-size verdict, so the two
 custom patterned sheets, which declare no footprint area, gain one
 sheet_size_unjudged warning each, and their realization items carry only the
 0.25-cell centroid threshold instead of an area-equivalent miss.
+
+SNAPSHOT CHANGE, 2026-12-25, the edge rule. Messages on the solved size of a sheet now name the offset of each
+free edge and how it was found, so their numbers gain that text's tokens. Where the cells above and below the sheet
+are equal the offset is the rule's: 3.7 becomes 3.7071 mm in sheet_congruence_off_lattice, and in
+wire_port_dead_cell_nu 0.35 becomes 0.335 cell (567.3 to 564.7 um). nu_thin_conductor_graded_node gains one
+sheet_effective_size error: its film, 6 cells wide with its edges on nodes, is solved 5.83 % too wide, which only
+metal sheets were refused for before. Codes, counts and severities of the other cases are unchanged.
+
+SNAPSHOT CHANGE, 2026-12-26, joined ends. The ground of coax_msl_instrument is drawn as four pieces around a hole.
+Three of them touch a neighbour on part of a free end, or at its corners. That end was taken for a gap of one cell
+and its offset marked an estimate. It is now the rule's, with the same 0.354 cell, so each of these three texts gains
+the token of the cell ratio, in both messages.
 
 Structured snapshot policy
 --------------------------
@@ -70,6 +91,15 @@ SNAPSHOT CHANGE, 2026-12-11 (#3237). Preflight messages no longer cite internal 
 numbers parsed from their text lose 20260906 (61 issues), 636 and 808 (one each), the digits of those paths,
 and pec_box_subcell loses 1.5, a section number of the removed note.
 No other field moves; regenerated with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1.
+
+SNAPSHOT CHANGE, 2026-12-26 (#3671). "upml" is another name for the CPML, so the two checks that refused it on a
+refined and on a graded mesh are deleted, and with them guards_upml_refinement.json and upml_nonuniform_lane.json.
+nu_grading_reaches_absorber.json still covers the grading codes of the second.
+
+SNAPSHOT CHANGE, 2026-12-26 (#3259). waveguide_setup_thru and waveguide_layout_near_cutoff: the slowest group
+velocity of the port follows the mesh and the time step, as the run does, instead of the continuous guide. At 6.75 GHz
+over a 6.555 GHz cutoff it reads 0.23822 c, was 0.23859 c, so the round trip reads 4.268 ns, was 4.261 ns. No finding
+appears or leaves.
 
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change
 to those structured observables; each updated case skips visibly.
@@ -257,10 +287,8 @@ or 48 of the 48 fixtures called each -- while two of them emitted nothing at
 all. ``_validate_cfg_absorber_budget_vs_grid`` is reachable only through a
 per-face ``BoundarySpec`` (a scalar ``boundary='cpml'`` pads every axis by
 ``2*cpml_layers``, so the budget cannot exceed an axis extent) and no fixture
-had one; ``_validate_cfg_upml_nonuniform_lane`` needs ``upml`` AND a mesh
-profile AND ``cpml_layers > 0``, and every non-uniform fixture in the corpus
-was CPML. ``absorber_budget_over_axis`` and ``upml_nonuniform_lane`` close
-both. So the census is worth running per leg in both directions: leg 3's hole
+had one, which ``absorber_budget_over_axis`` closes; the other body has since
+been deleted. So the census is worth running per leg in both directions: leg 3's hole
 was a body no fixture entered, leg 4's was a body every fixture entered and
 none made speak.
 
@@ -404,6 +432,15 @@ physical plane layout, so the fixture's ground sits 200 cells up (20 mm) instead
 of 25: the MSL port geometry advisory reads ground 20 mm and trace 20.3 mm, the
 mesh-resolution rows report the taller realized solids, and one of them is gone.
 The advisories' sources and the other cases are unchanged.
+
+SNAPSHOT CHANGE, 2026-12-26 (#3575, #3637). A sheet end that is joined to other metal, a port or a wall is no edge of the
+sheet, so its place adds no centroid shift and no off-lattice residual. guards_msl_sheet_probe: the strip's x shift goes
+from +0.13 cell to 0. wire_port_dead_cell_nu: the strip's x shift goes from -0.24 cell to 0 and its off-lattice row for x
+(0.52 %) goes away. Both strips keep their warnings, which come from the free edges in y (+0.31 and +0.28 cell).
+
+SNAPSHOT CHANGE, 2026-12-26. A waveguide port that launches towards the negative axis has its electric sheet on the
+declared node, so waveguide_setup_thru and waveguide_layout_near_cutoff lose the note
+``port_index_mirror_known_e_plane_offset`` and nothing else.
 """
 
 from __future__ import annotations
@@ -430,7 +467,6 @@ LOCK_PROVENANCE = {
         "tests/unit/geometry/test_fidelity_topology_findings.py,"
         "tests/unit/geometry/test_subpixel_pec.py,"
         "tests/unit/materials/test_thin_conductor_honesty.py,"
-        "tests/unit/nonuniform/test_nonuniform_upml_guard.py,"
         "tests/unit/nonuniform/test_nu_port_sigma_dual_spacing.py,"
         "tests/unit/ports/test_msl_realized_port_contract.py,"
         "tests/unit/preflight/test_flux_region_preflight.py,"
@@ -848,34 +884,6 @@ def _absorber_budget_over_axis_sim():
     return mod._cube_sim(16, hi_thickness=2)
 
 
-def _upml_nonuniform_lane_sim():
-    """#680's graded-mesh ez dipole asking for ``boundary='upml'``.
-
-    ``tests/unit/nonuniform/test_nonuniform_upml_guard.py:31``'s ``_sim``
-    driven exactly as ``test_preflight_warns_before_the_lane_guard_raises``
-    (L121) drives it -- ``_sim("upml", dz_profile=DZ)`` with
-    ``strict=False`` -- so the snapshot pins the report that test asserts a
-    single code out of. ``DZ`` is read off that module rather than retyped.
-
-    ``_validate_cfg_upml_nonuniform_lane`` was the second leg-4 body the call
-    census found executed on 47 fixtures and emitting on none: its predicate
-    is ``boundary == 'upml'`` AND a mesh profile AND ``cpml_layers > 0``, and
-    the corpus's two non-uniform fixtures are both CPML while every UPML path
-    in it is uniform.
-
-    It carries one bonus witness. The same sim's absolute-Hz
-    ``bandwidth=5e9`` on a 10 GHz ``GaussianPulse`` fires ``unresolved_pulse``
-    (issue #386), which this module's docstring listed among the 28 codes no
-    fixture reached. That is a side effect of the owning test's geometry, not
-    a reason this fixture is here, and it is left alone rather than tuned
-    away: the point of importing the behavioural builder is that the snapshot
-    shows what that test actually configures.
-    """
-    import tests.unit.nonuniform.test_nonuniform_upml_guard as mod
-
-    return mod._sim("upml", dz_profile=mod.DZ)
-
-
 def _thin_conductor_graded_node_sim():
     """A LOSSY sheet landing exactly on the 0.5 / 1.5 mm grading step.
 
@@ -1019,7 +1027,7 @@ def _nonuniform_tfsf_oblique_sim():
     ``_validate_simulation_config`` before the CPML-thickness advisory below
     it in the same body is reached, so one fixture cannot witness both codes.
     The truncated report that follows is designed behaviour (a config error is
-    blocking), the same shape ``guards_upml_refinement`` has.
+    blocking).
     """
     from rfx import Simulation
 
@@ -1041,10 +1049,8 @@ def _subgrid_unsupported_feature_sim():
     ``_validate_cfg_subgrid_limitations`` refuses.
 
     Nothing in the repo combined the two before: every ``add_refinement``
-    call site in ``tests/`` builds a plain source/probe sim, and the one
-    fixture in this corpus that carries a refinement region
-    (``guards_upml_refinement``) raises in the absorber family long before
-    the subgrid check is reached -- which is exactly why the census counted
+    call site in ``tests/`` builds a plain source/probe sim -- which is
+    exactly why the census counted
     ``_validate_cfg_subgrid_limitations`` at 49 calls and zero emissions.
     """
     from rfx import Simulation
@@ -1369,8 +1375,6 @@ _FIXTURES = (
     ("guards_box_alumina", lambda: _guards("_box_sim", "alumina"), {}, None),
     ("guards_msl_sheet_probe",
      lambda: _guards("_msl_sim_with_probe", "hy"), {}, None),
-    ("guards_upml_refinement",
-     lambda: _guards("_bad_sim_upml_refinement"), {}, None),
     ("guards_under_resolved_dielectric",
      lambda: _guards("_bad_sim_under_resolved_dielectric"), {}, None),
     ("waveguide_setup_thru", _waveguide_thru_sim, {}, "waveguide"),
@@ -1416,8 +1420,6 @@ _FIXTURES = (
      _waveguide_layout_near_cutoff_sim, {}, "waveguide"),
     ("absorber_budget_over_axis",
      _absorber_budget_over_axis_sim, {}, None),
-    ("upml_nonuniform_lane",
-     _upml_nonuniform_lane_sim, {"strict": False}, None),
     ("nu_thin_conductor_graded_node",
      _thin_conductor_graded_node_sim, {}, None),
     ("nu_source_on_graded_node", _source_on_graded_node_sim, {}, None),

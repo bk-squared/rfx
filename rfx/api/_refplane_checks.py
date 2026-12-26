@@ -157,7 +157,7 @@ def _refplane_reject_planes_off_the_uniform_line(
     """Domain / absorber guard: both reference planes must lie INSIDE the
     declared domain and clear of the absorber.
 
-    ``grid.pad_{axis}_{lo,hi}`` is the CPML/UPML stack, which pads OUTSIDE
+    ``grid.pad_{axis}_{lo,hi}`` is the CPML stack, which pads OUTSIDE
     the declared domain, so the declared domain occupies indices
     ``[pad_lo, n-1-pad_hi]`` on this axis. A plane landing outside that
     span, or within a face's own absorber thickness of it, is not on the

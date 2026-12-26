@@ -194,7 +194,7 @@ def test_single_wire_zero_wave():
     options = dict(n_steps=8, s_param_freqs=FREQS, skip_preflight=True)
     expected = sim.run(**options)
     actual = sim.run(devices=jax.devices("cpu")[:2], **options)
-    np.testing.assert_array_equal(expected.s_params, np.zeros((1, 1, len(FREQS))))
+    assert np.isnan(np.asarray(expected.s_params)).all() and np.shape(expected.s_params) == (1, 1, len(FREQS))
     np.testing.assert_array_equal(actual.s_params, expected.s_params)
 
 

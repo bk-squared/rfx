@@ -37,7 +37,7 @@ class RecordingGCMMA(_GCMMA):
 
 
 def conservative(records, width):
-    """The independent approximation uses equations (4.2)-(4.5)."""
+    """Equations (4.2)-(4.5), summed as changes from the values at x."""
     assert records
     for record in records:
         if record.caps:
@@ -45,8 +45,9 @@ def conservative(records, width):
         x, g, low, upp, rho = record.x, record.gradient, record.low, record.upp, record.rho
         p = (upp - x)**2 * (1.001 * np.maximum(g, 0) + .001 * np.maximum(-g, 0) + rho[:, None] / width)
         q = (x - low)**2 * (.001 * np.maximum(g, 0) + 1.001 * np.maximum(-g, 0) + rho[:, None] / width)
-        r = record.values - np.sum(p / (upp - x) + q / (x - low), axis=1)
-        approximation = r + np.sum(p / (upp - record.accepted_x) + q / (record.accepted_x - low), axis=1)
+        y = record.accepted_x
+        change = (y - x) * (p / ((upp - y) * (upp - x)) - q / ((y - low) * (x - low)))
+        approximation = record.values + np.sum(change, axis=1)
         zero = (record.values == 0) & np.all(g == 0, axis=1)
         if record.stalls:
             approximation = record.values.copy()

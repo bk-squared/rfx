@@ -82,7 +82,8 @@ def assemble_graded_result(setup: _NUScanSetup, final: dict, time_series, n_reco
     request = SimpleNamespace(context=setup, port_owners=step.port_owners,
                               port_acc_indices=step.port_acc_indices)
     result.update(assemble_graded_ports_result(final.get('wire_sparams'), wp_meta,
-        tuple(r[:n_record] for r in final.get('sparam_time_records', ())), request))
+        tuple(r[:n_record] for r in final.get('sparam_time_records', ())), request,
+        dt=dt, n_steps=n_record))
     if 'coax_sparam_accs' in final:
         from .coax_port import coax_records
         result['coax_sparam_accs'] = final['coax_sparam_accs']

@@ -221,6 +221,8 @@ from 6 to 14 GHz (`tests/oracle/test_array_lobes.py`).
 records the scattered field on an NTFF box, and returns
 RCS(θ, φ) = 4π r² |E_scat|² / |E_inc|². It is a functional API: you pass a
 `Grid` and `MaterialArrays` holding the target, not a `Simulation`.
+The grid must be uniform: `compute_rcs` refuses a non-uniform (graded) grid
+at every incidence.
 
 ```python
 import jax.numpy as jnp
@@ -323,6 +325,9 @@ run otherwise, naming the faces that don't clear it.
   belongs to a strip of height 2 `dx`; scale by (L_z / (2 dx))² for a strip
   of height L_z.
 
+The wave always comes along +x, tilted by `theta_inc`. `phi_inc` is refused
+unless it is 0: to light the target from another side, turn the target.
+
 If you build an `NTFFBox` yourself around a plane-wave source, it too must
 surround the injected region; rfx refuses a box that doesn't.
 
@@ -351,7 +356,9 @@ plot_rcs(rcs, freq_idx=0, polar=True)                # polar cut, phi_idx = 0
 plot_rcs(rcs, freq_idx=0, polar=False)               # dBsm vs angle
 ```
 
-Both helpers return a matplotlib figure for one frequency and one φ cut. See
+Both helpers return a matplotlib figure for one frequency and one φ cut. A
+polar plot shows the cut at φ + 180 degrees on its other half when the result
+holds that angle; otherwise that half stays empty. See
 [Visualization & Result Analysis](/rfx/measure/plots-and-export/)
 for the other helpers.
 

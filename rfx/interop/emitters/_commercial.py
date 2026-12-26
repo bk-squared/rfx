@@ -207,6 +207,8 @@ class Reader:
 
     def array(self, value: Any, what: str) -> tuple[float, ...]:
         payload = self.mapping(value, what)
+        for storage in ("container", "dtype"):
+            payload.get(storage)
         values = self.listing(self.get(payload, "values", what), f"{what}.values")
         return tuple(self.finite(v, f"{what}.values") for v in values)
 
@@ -390,22 +392,13 @@ class Mesh:
         return self.dx
 
     def index(self, axis: int, value_m: float, what: str) -> int:
-        if self.profiles[axis] is not None:
-            nodes = self._nodes(axis)
-            return min(range(len(nodes)), key=lambda i: abs(nodes[i] - value_m))
+        profile = self.profiles[axis]
+        if profile is not None:
+            import numpy as np
+            from rfx.model.graded_grid import _nearest_on_line
+            return _nearest_on_line(np.asarray(self._nodes(axis)), np.asarray(profile), value_m)
         from rfx._internal._grid_metric import nearest_uniform_index
         return int(nearest_uniform_index(value_m / self._uniform(what)))
-
-    def sheet_plane(self, axis: int, value_m: float, what: str) -> int:
-        """rfx's node plane for a sheet's mid-plane: on a profile axis its tie band sends a half-cell tie lower."""
-        if self.profiles[axis] is None:
-            return self.index(axis, value_m, what)
-        import numpy as np
-        from rfx._internal._grid_metric import nearest_node_index
-        from rfx.geometry.rasterize_grid import _local_cell
-        nodes = np.asarray(self._nodes(axis))
-        local = _local_cell(nodes, np.asarray(self.profiles[axis]), value_m)
-        return int(nearest_node_index(nodes, value_m, local))
 
     def node(self, axis: int, index: int, what: str) -> float:
         if self.profiles[axis] is not None:

@@ -19,7 +19,7 @@ Mapped one to one
     the solver's frequency range.
 
 Approximated, each listed in the script's header
-    CPML/UPML faces as CST's open boundary at the same face; waveguide and
+    CPML faces as CST's open boundary at the same face; waveguide and
     microstrip ports as waveguide ports on the domain face behind them,
     de-embedded to rfx's reference plane; resistive thin conductors as ohmic
     sheets of the same frequency-flat Rs; the NTFF box as CST's broadband
@@ -456,7 +456,7 @@ def emit_cst_script(
         ("port model", _port_model(common)),
         ("absorber", f"CST '{open_boundary}' (PML) on the faces rfx absorbs ("
                      + (", ".join(common.absorbing_faces()) or "none")
-                     + "); rfx uses CPML/UPML layers outside the same faces. Clearance from the "
+                     + "); rfx uses CPML layers outside the same faces. Clearance from the "
                      "structure's bounding box: " + ("; ".join(clearance_lines(common, low)) or "no open face")
                      + ". rfx's absorber pads continue the outermost cells' material, so a structure "
                      "reaching an open face runs on into rfx's absorber; CST's open boundary likewise "

@@ -71,8 +71,10 @@ def test_b1doubleprime_paint(traced):
 
 
 def test_b1g_graded():
+    """A gap between two bodies counts by its part of the edge's own cell, 0.45 or 0.55 mm wide around the edge."""
     result = compute_smoothed_eps_nonuniform(grid_of(True), pair((.00218, .00228)), dtype='float32')
-    np.testing.assert_allclose(samples(result), [2.5, 3.7, 3.7, 3.7, 3.7], rtol=1e-6)
+    low, high = (.38 * 4 + .07) / .45, (.03 + .52 * 4) / .55
+    np.testing.assert_allclose(samples(result), [2.5, low, high, low, high], rtol=1e-6)
 
 
 @pytest.mark.parametrize('graded', [False, True])

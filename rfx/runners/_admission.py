@@ -252,7 +252,7 @@ def _absorbing_lid(sim) -> bool:
     faces = _faces(sim)
     z = {faces["z_lo"], faces["z_hi"]}
     return (_absorber(sim) and all(faces[f] == "pec" for f in ("x_lo", "x_hi", "y_lo", "y_hi"))
-            and "pec" in z and len(z & {"cpml", "upml"}) == 1)
+            and "pec" in z and "cpml" in z)
 
 
 def _guarded_lid(sim, grid) -> bool:
@@ -349,7 +349,6 @@ DETECTORS: dict[Row, Callable] = {
     ("_refinement", "slab"): lambda sim: sim._refinement is not None,
     ("_refinement", "relaxed_validation"): _relaxed_validation,
     ("_boundary", "cpml"): lambda sim: sim._boundary == "cpml" and _absorber(sim),
-    ("_boundary", "upml"): lambda sim: sim._boundary == "upml" and _absorber(sim),
     ("_pec_faces", "pec_face"): lambda sim: bool(sim._pec_faces) and _absorber(sim),
     ("_boundary_spec", "pmc_face"): lambda sim: bool(sim._boundary_spec.pmc_faces()),
     ("_boundary_spec", "conformal"): lambda sim: bool(sim._boundary_spec.conformal_faces()),
@@ -416,7 +415,6 @@ ROW_WORDS: dict[Row, str] = {
     ("_refinement", "relaxed_validation"): (
         "validation='research'/'off' with a dispersive pole, Kerr χ³ or a lumped RLC element"),
     ("_boundary", "cpml"): "a CPML absorber",
-    ("_boundary", "upml"): "a UPML absorber",
     ("_pec_faces", "pec_face"): "PEC faces on an absorbing box",
     ("_boundary_spec", "pmc_face"): "a PMC (magnetic wall) face",
     ("_boundary_spec", "conformal"): "Boundary(conformal=True) or conformal_pec=True",
@@ -492,7 +490,6 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_refinement", "slab"): frozenset(),
     ("_refinement", "relaxed_validation"): frozenset(),
     ("_boundary", "cpml"): _OTHER_RUNNERS - {"run_subgridded"},
-    ("_boundary", "upml"): _UNIFORM_YEE,
     ("_pec_faces", "pec_face"): _OTHER_RUNNERS - {"run_subgridded"},
     ("_boundary_spec", "pmc_face"): _OTHER_RUNNERS - {"run_subgridded"},
     ("_boundary_spec", "conformal"): _UNIFORM_YEE,
@@ -614,7 +611,6 @@ _CALCULATOR_ROWS = {
         ('_tfsf', 'plane_wave'),
         ('_tfsf', 'closed_box'),
         ('_boundary', 'cpml'),
-        ('_boundary', 'upml'),
         ('_pec_faces', 'pec_face'),
         ('_boundary_spec', 'pmc_face'),
         ('_boundary_spec', 'conformal'),
@@ -653,7 +649,6 @@ _CALCULATOR_ROWS = {
         ('_lumped_rlc', 'R'),
         ('_lumped_rlc', 'series_RL'),
         ('_boundary', 'cpml'),
-        ('_boundary', 'upml'),
         ('_pec_faces', 'pec_face'),
         ('_boundary_spec', 'pmc_face'),
         ('_boundary_spec', 'absorbing_lid'),
@@ -699,7 +694,6 @@ _CALCULATOR_ROWS = {
         ('_tfsf', 'plane_wave'),
         ('_tfsf', 'closed_box'),
         ('_boundary', 'cpml'),
-        ('_boundary', 'upml'),
         ('_pec_faces', 'pec_face'),
         ('_boundary_spec', 'pmc_face'),
         ('_boundary_spec', 'absorbing_lid'),
@@ -796,7 +790,6 @@ _CALCULATOR_ROWS = {
         ('_pinned_sheets', 'pec_sheet'),
         ('_ports', 'lumped_port'),
         ('_boundary', 'cpml'),
-        ('_boundary', 'upml'),
         ('_pec_faces', 'pec_face'),
         ('_boundary_spec', 'pmc_face'),
         ('_boundary_spec', 'absorbing_lid'),
@@ -836,7 +829,10 @@ FLOOR_LANES = frozenset({"run_uniform", "waveguide_s_matrix"})
 
 
 def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=None):
-    """Keep a uniform pin and its operand declaration together on every entry."""
+    """Resolve the wall option and keep a uniform pin with its operand declaration."""
+    from rfx.model.smoothing_admission import admit_option_word
+    conformal = admit_option_word("conformal_pec", conformal)
+    admit_option_word("subpixel_smoothing", smoothing)
     floor = conformal == FLOOR_VALUE
     if grid is not None:
         from rfx.model.graded_grid import NonUniformGrid
@@ -866,16 +862,17 @@ def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=No
                 'conformal_pec="cut_cell_floor" requires an explicit uniform pin: '
                 f'dt=0.5 * Grid.courant_dt ({0.5 * ordinary!r} s) or '
                 f'dt=0.25 * Grid.courant_dt ({0.25 * ordinary!r} s)')
+    return bool(sim._boundary_spec.conformal_faces()) if conformal is None else conformal
 
 
 def resolve_run_conformal(sim, conformal_pec, devices, smoothing):
-    if conformal_pec is None:
-        conformal_pec = bool(sim._boundary_spec.conformal_faces())
+    """Admit run geometry options before preflight classifies PEC materials."""
+    from rfx.model.smoothing_admission import admit_full_tensor
+    admit_full_tensor(sim, smoothing, devices=devices)
     lane = ("run_distributed" if devices is not None and len(devices) > 1 else
             "run_subgridded" if sim._refinement is not None else
             "run_nonuniform" if sim._uses_nonuniform_mesh else "run_uniform")
-    admit_conformal_floor(sim, lane, conformal_pec, smoothing=smoothing)
-    return conformal_pec
+    return admit_conformal_floor(sim, lane, conformal_pec, smoothing=smoothing)
 
 
 def _conformal_requested(sim, run_args) -> bool:
@@ -1233,13 +1230,16 @@ def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
     admit_component_cells(sim, args)
     from rfx.snapshots import validate_snapshot_spec
+    from rfx.runners._smoothing_admission import refuse_smoothing_overrides
+    refuse_smoothing_overrides(subpixel_smoothing=args.get("subpixel_smoothing"),
+                               sigma_override=args.get("sigma_override"))
     snapshot = args.get('snapshot')
     if snapshot is not None:
         validate_snapshot_spec(snapshot, args.get('n_steps'))
         if args.get('gradient') == 'adjoint':
             raise NotImplementedError("SnapshotSpec.start_step recording does not support gradient='adjoint'")
-        if args.get('ringdown') is not None:
-            raise NotImplementedError("SnapshotSpec.start_step recording does not support forward(ringdown=...)")
+        if args.get('ringdown') is not None and (sim._uses_nonuniform_mesh or snapshot.start_step):
+            raise NotImplementedError("forward(ringdown=...) with snapshot= requires a uniform mesh and SnapshotSpec.start_step=0")
     _refuse_ntff_traced_lane(sim, distributed=bool(args.get('distributed'))
                             or len(args.get('devices') or ()) > 1)
     refuse_forward_reference_planes(sim)
@@ -1251,21 +1251,18 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
     ``lane`` does not carry every input ``sim`` declares. ``run_args`` are
     the call's static arguments that ``CALL_GATES`` read; ``grid`` is the
     grid the lane built, for its ``LANE_GATES``. A drive whose pulse is not
-    resolved by dt is refused first (``refuse_undriven_drives``)."""
+    resolved by dt is refused after them (``refuse_undriven_drives``); an
+    automatic preflight before this call names it earlier."""
     if lane in {"run_subgridded", "material_fit"}:
         from rfx.materials.pole_map import refuse_maps
         refuse_maps([p for m in _placed(sim) for p in (m.lorentz_poles or ())], lane)
-    if sim._precision == "float64":
-        if sim._boundary == "upml":
-            raise RfxUnsupported(
-                "precision='float64' with UPML would compute a float32 UPML update. "
-                "Declare precision='float32' or use boundary='cpml' for float64.")
+    if sim._precision != "float32":
         from rfx.sources.tfsf import is_oblique
         tfsf = sim._tfsf
         if tfsf is not None and is_oblique(tfsf.angle_deg) and tfsf.method == "bloch":
             raise RfxUnsupported(
-                "precision='float64' with oblique Bloch would compute complex64 fields. "
-                "Declare precision='float32' or use normal incidence for float64.")
+                f"precision={sim._precision!r} with oblique Bloch would compute complex64 fields. "
+                f"Declare precision='float32' or use normal incidence for {sim._precision}.")
     if lane == "run_subgridded":
         from rfx.materials.relative_strength import RelativeStrength
         if any(isinstance(p.kappa, RelativeStrength)
@@ -1282,7 +1279,6 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
         refuse_distributed_sources(sim, lane)
     if lane == "s_matrix_scan":
         _refuse_traced_conformal_shapes(sim, (run_args or {}).get("conformal_pec"))
-    refuse_undriven_drives(sim)
     from rfx.sources.wire_radius import require_radius_support
     require_radius_support(sim, lane)
     if (any(_thin(c) == "surface_impedance" for c in sim._thin_conductors)
@@ -1295,6 +1291,7 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
             from rfx._diagnostic_transport import diagnostic_refusal
             raise diagnostic_refusal(RfxUnsupported(message(lane, rows, sim, run_args, grid)), diagnostics)
         raise NotImplementedError(message(lane, rows, sim, run_args, grid))
+    refuse_undriven_drives(sim)
     from rfx.boundaries.model import refresh_boundary_model
     refresh_boundary_model(sim)
     from rfx.boundaries.features import admit_ntff, admit_waveguide
@@ -1309,20 +1306,9 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
 
 def _warn_implicit_s(message):
     """Attribute implicit S warnings to the first caller outside rfx."""
-    import sys
     import warnings
-    stacklevel = 2
-    frame = sys._getframe(1)
-    try:
-        while frame is not None and (
-            frame.f_globals.get("__name__", "") == "rfx"
-            or frame.f_globals.get("__name__", "").startswith("rfx.")
-        ):
-            stacklevel += 1
-            frame = frame.f_back
-    finally:
-        del frame
-    warnings.warn(message, ConfigurationWarning, stacklevel=stacklevel)
+    from rfx._warning_origin import user_stacklevel
+    warnings.warn(message, ConfigurationWarning, stacklevel=user_stacklevel())
 
 
 def default_run_forms_s(sim, *, devices=None):
@@ -1744,40 +1730,7 @@ def _refuse_conformal_boundary(self, path_name: str, *, entry: str,
     )
 
 
-def _reject_upml_on_nonuniform(self, lane: str) -> None:
-    """Refuse ``boundary='upml'`` on a non-uniform lane.
-
-        ``rfx/nonuniform.py`` has no UPML implementation at all: its
-        absorber dispatch is ``use_cpml = grid.cpml_layers > 0``, which
-        keys on the layer COUNT and never reads ``sim._boundary``. So a
-        non-uniform run asked for UPML silently got CPML instead —
-        measured on a 4x4x3 mm ez-dipole domain, otherwise identical
-        configs: ``apply_upml_e`` called 1x on the uniform lane and 0x on
-        the NU lane, with ``sim._boundary`` still reading ``'upml'``
-        afterwards, so even a post-hoc audit reported the wrong absorber.
-
-        Refuse at lane entry, in the style of the sibling distributed
-        guard, rather than substituting: the two absorbers have different
-        reflection and different material-in-pad semantics, and a silently
-        swapped one is exactly the class that made a "UPML + non-uniform"
-        regression test pass while never touching UPML.
-        """
-    if self._boundary != "upml" or self._cpml_layers <= 0:
-        return
-    raise ValueError(
-        f"boundary='upml' does not support the {lane} lane: the "
-        "non-uniform runner implements CPML only (rfx/nonuniform.py "
-        "dispatches on cpml_layers > 0 and never reads the boundary "
-        "type), so this configuration used to run CPML while "
-        "sim._boundary kept reporting 'upml'. Pass "
-        "boundary='cpml' to run the absorber that is actually "
-        "implemented here, or drop the mesh profile(s) to use the "
-        "uniform lane, which does implement UPML."
-    )
-
-
 _refuse_conformal_boundary.__qualname__ = "_ExecuteMixin._refuse_conformal_boundary"
-_reject_upml_on_nonuniform.__qualname__ = "_ExecuteMixin._reject_upml_on_nonuniform"
 
 
 def admit_sheet_layout_lane(sim, *, distributed):

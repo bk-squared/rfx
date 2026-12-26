@@ -219,14 +219,6 @@ def test_cell_courant_limit_refuses_before_export():
         emit_meep_script(design_to_dict(_painted({"fast": dict(eps_r=.5)})))
 
 
-def test_kerr_in_upml_refuses_before_export():
-    sim = _cavity(boundary="upml", cpml_layers=8)
-    sim.add_material("kerr", eps_r=1., chi3=1.e-12)
-    sim.add(Box((.020, .004, .003), (.030, .008, .007)), material="kerr")
-    with _refuses("UPML absorber"):
-        emit_meep_script(design_to_dict(sim))
-
-
 def test_chi3_maps_to_e_chi3():
     assert "E_chi3=1e-18" in emit_meep_script(design_to_dict(_painted({"kerr": dict(eps_r=2.0, chi3=1.0e-18)})))
 
@@ -235,6 +227,10 @@ def test_chi3_maps_to_e_chi3():
     (dict(eps_r=2.0, debye_poles=[DebyePole(delta_eps=2.0, tau=1.0e-11)]), "Debye"),
     (dict(eps_r=2.0, sigma=0.1, lorentz_poles=[_LORENTZ]), "poles or chi3"),
     (dict(eps_r=2.0, sigma=0.1, chi3=1.0e-18), "poles or chi3"),
+    (dict(sigma=5.8e7, chi3=1e-20), "chi3"),
+    (dict(sigma=5.8e7, debye_poles=[DebyePole(delta_eps=1., tau=1e-11)]), "Debye"),
+    (dict(sigma=5.8e7, lorentz_poles=[_LORENTZ]), "Lorentz"),
+    (dict(sigma=5.8e7, lorentz_poles=[_DRUDE]), "Lorentz|Drude"),
 ])
 def test_inexact_materials_refuse(kwargs, match):
     with _refuses(match):

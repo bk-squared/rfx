@@ -69,12 +69,10 @@ def test_large_loop_files_hold_no_energy_rule():
 
 
 def _cube(mesh):
-    """The design's dielectric cube (eps 6, 6 mm) in a CPML box, 1 mm cells
-    ("uniform-upml": the same cube in a UPML box)."""
+    """The design's dielectric cube (eps 6, 6 mm) in a CPML box, 1 mm cells."""
     graded = {} if mesh.startswith("uniform") else {
         "dz_profile": np.array([1.5e-3] * 8 + [1e-3] * 10 + [1.5e-3] * 8)}
-    boundary = ({"x": "periodic", "y": "cpml", "z": "cpml"} if mesh == "graded-periodic"
-                else "upml" if mesh == "uniform-upml" else "cpml")
+    boundary = ({"x": "periodic", "y": "cpml", "z": "cpml"} if mesh == "graded-periodic" else "cpml")
     sim = Simulation(freq_max=14e9, domain=(24e-3, 22e-3, 34e-3),
                      boundary=boundary,
                      dx=1e-3, **graded)
@@ -223,7 +221,7 @@ def _declared_stop(w, n_end, *, interval, thr, min_steps, dt, consecutive=2):
     return None, rows
 
 
-@pytest.mark.parametrize("mesh", ["uniform", "graded", "uniform-upml", "graded-periodic"])
+@pytest.mark.parametrize("mesh", ["uniform", "graded", "graded-periodic"])
 def test_stop_is_the_declared_rule_on_an_independent_history(mesh, monkeypatch,
                                                               record_property):
     """The absolute bar of 9 float32 ULP of the largest post-drive reference W_ref accompanies rtol=1e-4 because the graded-periodic arm64 error measured earlier was 1.26e-4 relative at W_ref/1.5e4 but 1.1e-5 absolute, below one float32 ULP of W_ref."""

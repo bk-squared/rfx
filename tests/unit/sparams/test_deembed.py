@@ -10,7 +10,7 @@ Validates:
 import numpy as np
 import pytest
 
-from rfx.deembed import deembed_port_extension, deembed_thru, _s_to_t, _t_to_s
+from rfx.deembed import deembed_port_extension, deembed_thru
 
 
 _C0 = 299_792_458.0
@@ -42,15 +42,11 @@ def _make_lossless_line_s(theta: float | np.ndarray) -> np.ndarray:
 
 
 def _cascade_two_port(s_a: np.ndarray, s_b: np.ndarray) -> np.ndarray:
-    """Cascade two 2-port S-matrices via T-matrix multiplication."""
-    n_freqs = s_a.shape[2]
-    s_out = np.empty((2, 2, n_freqs), dtype=np.complex128)
-    for fi in range(n_freqs):
-        t_a = _s_to_t(s_a[:, :, fi])
-        t_b = _s_to_t(s_b[:, :, fi])
-        s_out[:, :, fi] = _t_to_s(t_a @ t_b)
-    return s_out
-
+    """S of ``s_a`` followed by ``s_b``: the waves that run to and fro between them, summed."""
+    between = 1 - s_a[1, 1] * s_b[0, 0]
+    return np.array([
+        [s_a[0, 0] + s_a[0, 1] * s_a[1, 0] * s_b[0, 0] / between, s_a[0, 1] * s_b[0, 1] / between],
+        [s_a[1, 0] * s_b[1, 0] / between, s_b[1, 1] + s_b[0, 1] * s_b[1, 0] * s_a[1, 1] / between]])
 
 
 class TestDeembedPortExtension:
@@ -249,19 +245,6 @@ class TestDeembedThru:
         with pytest.raises(ValueError, match="Frequency count mismatch"):
             deembed_thru(s_a, s_b)
 
-
-
-class TestSTConversion:
-
-    def test_s_to_t_roundtrip(self):
-        """S -> T -> S should be identity."""
-        rng = np.random.default_rng(7)
-        for _ in range(10):
-            s = rng.standard_normal((2, 2)) + 1j * rng.standard_normal((2, 2))
-            s[1, 0] = max(abs(s[1, 0]), 0.1) * np.exp(1j * np.angle(s[1, 0]))
-            t = _s_to_t(s)
-            s_back = _t_to_s(t)
-            np.testing.assert_allclose(s_back, s, atol=1e-12)
 
 
 class TestDeembedSeriesImpedance:
@@ -467,3 +450,68 @@ class TestDeembedLineSegment:
         with pytest.raises(ValueError):
             deembed_line_segment(s, freqs, [(-95.0, 4e-12),
                                             (95.0, 4e-12)])
+
+
+@pytest.mark.parametrize("device", ["series", "line"])
+@pytest.mark.parametrize("right", ["mirrored", "other"])
+def test_thru_with_one_launch_removes_unequal_halves(device, right):
+    """A launch that reads differently from its two ends, against S of the device from its own ABCD matrix."""
+    ten = np.array([2., 6., 10., 14.]) / 10
+
+    def line(z, degrees):
+        p = np.deg2rad(degrees) * ten
+        return np.moveaxis(np.array([[np.cos(p), 1j * z * np.sin(p)], [1j * np.sin(p) / z, np.cos(p)]], complex), 2, 0)
+
+    def scatter(m, z=50.):
+        a, b, c, d = m[:, 0, 0], m[:, 0, 1] / z, m[:, 1, 0] * z, m[:, 1, 1]
+        n = a + b + c + d
+        return np.array([[(a + b - c - d) / n, 2 / n], [2 / n, (b + d - a - c) / n]])
+
+    launch = line(35, 20) @ line(80, 25)
+    end = line(80, 25) @ line(35, 20) if right == "mirrored" else line(60, 40) @ line(30, 10)
+    dut = np.tile(np.array([[1, 100.], [0, 1]], complex), (4, 1, 1)) if device == "series" else line(50, 90)
+    whole, thru = scatter(launch @ dut @ end), scatter(launch @ end)
+    np.testing.assert_allclose(deembed_thru(whole, thru, scatter(launch)), scatter(dut), atol=1e-12)
+    assert np.abs(deembed_thru(whole, thru) - scatter(dut)).max() > .1
+    with pytest.raises(ValueError, match="s_launch"):
+        deembed_thru(whole, thru, scatter(launch)[..., :2])
+
+
+HALVES = np.array([[.5, .5], [.5, .5]], complex)[:, :, None]
+
+
+def two_port(s11, s12, s21, s22):
+    return np.array([[s11, s12], [s21, s22]], complex)[:, :, None]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_launch_that_lets_little_through_costs_no_more_digits_than_it_must(known):
+    launch = two_port(.5, 1e-4, 1e-4, .5)
+    whole = _cascade_two_port(_cascade_two_port(launch, HALVES), launch)
+    thru = _cascade_two_port(launch, launch)
+    np.testing.assert_allclose(deembed_thru(whole, thru, launch if known else None), HALVES, atol=1e-7)
+
+
+@pytest.mark.parametrize("phase, known", [(80, False), (-80, False), (100, True), (180, True)])
+def test_a_launch_that_turns_the_two_directions_differently(phase, known):
+    launch = two_port(.1, np.exp(1j * np.deg2rad(phase)) * .9, .9, .1j)
+    whole = _cascade_two_port(_cascade_two_port(launch, HALVES), launch)
+    thru = _cascade_two_port(launch, launch)
+    np.testing.assert_allclose(deembed_thru(whole, thru, launch if known else None), HALVES, atol=1e-12)
+
+
+def test_a_thru_that_is_a_half_wave_needs_its_launch():
+    launch = two_port(0, -1j, -1j, 0)
+    whole, thru = -HALVES * np.array([[1, 1], [1, 1]])[:, :, None], two_port(0, -1, -1, 0)
+    np.testing.assert_allclose(deembed_thru(whole, thru, launch), HALVES, atol=1e-15)
+    with pytest.raises(ValueError, match=r"half wave.*s_launch.*\[0\]"):
+        deembed_thru(whole, thru)
+
+
+@pytest.mark.parametrize("blocked", [two_port(0, 0, 1, 0), two_port(.3, 0, 0, .3)])
+def test_a_launch_that_blocks_one_direction_is_refused(blocked):
+    through = two_port(0, 1, 1, 0)
+    thru = np.concatenate((through, _cascade_two_port(blocked, through)), 2)
+    for launches in ((np.concatenate((through, blocked), 2),), (np.concatenate((through, through), 2),), ()):
+        with pytest.raises(ValueError, match=r"nothing through.*\[1\]"):
+            deembed_thru(thru, thru, *launches)

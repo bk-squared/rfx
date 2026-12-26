@@ -438,7 +438,7 @@ def _guarded_boundary_production_allowed(
 ) -> bool:
     """Return whether the current one-sided slab has a supported boundary mix.
 
-    Full PEC/no-CPML remains the baseline.  A narrow CPML/UPML-compatible lane
+    Full PEC/no-CPML remains the baseline.  A narrow CPML-compatible lane
     is also allowed when the refined slab touches a PEC z face, the opposite z
     face may be absorbing, and x/y are closed PEC faces.  This avoids claiming
     fine-grid CPML support on faces touched by the refined region.
@@ -464,7 +464,7 @@ def _guarded_boundary_production_allowed(
 
 
 def _slab_overlaps_absorber(sim, region: SubgridRegion, grid) -> bool:
-    """Return whether a refined slab's z interface reaches a CPML/UPML pad.
+    """Return whether a refined slab's z interface reaches a CPML pad.
 
     The fine slab has no absorber of its own, so a slab that reaches the
     padded region would put the coarse absorber under it.  Production
@@ -473,7 +473,7 @@ def _slab_overlaps_absorber(sim, region: SubgridRegion, grid) -> bool:
     """
     pad_z_lo = int(getattr(grid, "pad_z_lo", grid.cpml_layers))
     pad_z_hi = int(getattr(grid, "pad_z_hi", grid.cpml_layers))
-    if sim._boundary not in ("cpml", "upml") or not (pad_z_lo > 0 or pad_z_hi > 0):
+    if sim._boundary != "cpml" or not (pad_z_lo > 0 or pad_z_hi > 0):
         return False
     overlaps_zlo_absorber = pad_z_lo > 0 and region.fk_lo <= pad_z_lo
     overlaps_zhi_absorber = pad_z_hi > 0 and region.fk_hi >= grid.nz - pad_z_hi
@@ -720,7 +720,7 @@ def validate_subgrid_setup(
                 _issue(
                     sev,
                     "subgrid_overlaps_absorber",
-                    "production subgrid z interfaces must stay outside CPML/UPML",
+                    "production subgrid z interfaces must stay outside CPML",
                 )
             )
 
@@ -746,7 +746,7 @@ def validate_subgrid_setup(
                         "one-sided boundary-terminated production subgrid "
                         "support requires the refined slab to touch a PEC z "
                         "face and avoid any fine-grid face that would need "
-                        "CPML/UPML; only the opposite z face may be absorbing",
+                        "CPML; only the opposite z face may be absorbing",
                     )
                 )
 
@@ -1003,7 +1003,7 @@ def validate_subgrid_setup(
                     "ntff_unvalidated",
                     "production subgrid validation supports NTFF/far-field "
                     "only when the NTFF box is entirely inside the guarded "
-                    "one-sided full-x/y fine-grid envelope; CPML/UPML is "
+                    "one-sided full-x/y fine-grid envelope; CPML is "
                     "limited to the already-guarded opposite-z absorber lane",
                 )
             )

@@ -14,6 +14,20 @@ from tests._x64_compat import enable_x64
 FACES = tuple(f"{a}_{s}" for a in "xyz" for s in ("lo", "hi"))
 
 
+def _edge_mean(eps, target, grid):
+    """The mean of the four cells around an edge along ``target``; beyond a high wall lies the last cell's image."""
+    first, second = (t for t in range(3) if t != target)
+
+    def cells(*down):
+        indices = []
+        for axis, n in enumerate(eps.shape):
+            inside = jnp.minimum(jnp.arange(n), n - 2) if grid.face_pads[2 * axis + 1] == 0 else jnp.arange(n)
+            indices.append(inside[jnp.maximum(jnp.arange(n) - (axis in down), 0)])
+        return eps[jnp.ix_(*indices)]
+
+    return ((cells() + cells(first)) + (cells(second) + cells(first, second))) * 0.25
+
+
 def _whole_array(state, params, psi, grid, materials, faces, magnetic, walls=()):
     """Independent full-field zero-extended differences and sequential scatters.
 
@@ -28,7 +42,7 @@ def _whole_array(state, params, psi, grid, materials, faces, magnetic, walls=())
     fields = {c: getattr(state, kind + c) for c in "xyz"}
     coefficients = []
     for target in range(3):
-        material = materials.eps_r
+        material = None if magnetic else _edge_mean(materials.eps_r, target, grid)
         if magnetic:
             mu = materials.mu_r
             for axis, pad in enumerate(grid.face_pads[1::2]):

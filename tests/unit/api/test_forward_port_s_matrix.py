@@ -83,5 +83,7 @@ def test_graded_wire_thru_run_checks_only_the_driven_column():
                 or 'non-finite' in str(w.message)]
 
 
-def test_graded_lumped_requires_a_reference_channel():
-    with pytest.raises(ValueError, match='pre-injection reference'): port_s_from_record([(jnp.ones(3),) * 3], [(None,) * 4 + (50, None, None, True)], wire_mode=False)
+def test_port_s_needs_the_drive_of_the_driven_port():
+    meta = (None,) * 4 + (50, None, None, True) + (None,) * 8
+    with pytest.raises(ValueError, match='source voltage of the driven port'):
+        port_s_from_record([(jnp.ones(3),) * 3], [meta], wire_mode=False, dt=1e-12, freqs=[1e9, 2e9, 3e9])

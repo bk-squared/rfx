@@ -253,6 +253,9 @@ class _MeshMixin:
                     f"R0 cell sizes={np.diff(lines[a]).tolist()} m; "
                     f"R1 cell sizes={np.diff(new_lines[a]).tolist()} m.")
         label, plane = reason
+        if label.startswith("geometry["):
+            from rfx.geometry.composite import entry_labels
+            label = entry_labels(self)[int(label[9:-1])]
         if self.__dict__.get("_refinement") is not None:
             raise RfxRefusal(
                 f"{label}'s plane at z={plane:.12g} m ({plane*1e3:g} mm) needs automatic z "

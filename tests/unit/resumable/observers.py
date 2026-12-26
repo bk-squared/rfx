@@ -130,7 +130,7 @@ def compare_cross_trace_continuation(reference, actual, *, running_peak_sums=Non
         left, right = np.asarray(left), np.asarray(right)
         if left.shape != right.shape or left.dtype != right.dtype:
             raise AssertionError(f"cross-trace continuation: leaf {index} shape or dtype differs")
-    field_keys = {"fdtd", "cpml", "upml", "debye", "lorentz", "tfsf", "rlc_states"}
+    field_keys = {"fdtd", "cpml", "debye", "lorentz", "tfsf", "rlc_states"}
     accumulated_keys = {"dft_planes", "flux_monitors", "ntff", "wire_sparam_accs",
                         "wire_sparams", "lumped_sparam_accs", "wire_refplane_accs", "coax_sparam_accs",
                         "_wire_sparam_comp", "_lumped_sparam_comp", "_graded_sparam_comp"}

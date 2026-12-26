@@ -246,7 +246,7 @@ def run_until_decay_reference(
         snap_interval = validate_snapshot_spec(snapshot)
         _take_snapshot = snapshot_extractor(snapshot)
         snap_frames: list = []
-    use_absorbing = boundary in ("cpml", "upml")
+    use_absorbing = boundary == "cpml"
     _ix0, _ix1 = (grid.pad_x_lo, grid.nx - grid.pad_x_hi)
     _iy0, _iy1 = (grid.pad_y_lo, grid.ny - grid.pad_y_hi)
     if grid.is_2d:
@@ -413,13 +413,14 @@ def run_until_decay_reference(
     final_wire_sparams = None
     if use_wire_sparams:
         final_wire_sparams = tuple(
-            ((wp_meta, accs) for wp_meta, accs in zip(wire_sparam_meta, carry["wire_sparam_accs"]))
+            (wp_meta if wp_meta.source is None else wp_meta._replace(source=wp_meta.source[:actual_steps]), accs)
+            for wp_meta, accs in zip(wire_sparam_meta, carry["wire_sparam_accs"])
         )
     final_lumped_sparams = None
     if use_lumped_sparams:
         final_lumped_sparams = tuple(
             (
-                (lp_meta, accs)
+                (lp_meta if lp_meta.source is None else lp_meta._replace(source=lp_meta.source[:actual_steps]), accs)
                 for lp_meta, accs in zip(lumped_sparam_meta, carry["lumped_sparam_accs"])
             )
         )

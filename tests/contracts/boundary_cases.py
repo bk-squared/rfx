@@ -3,13 +3,13 @@ import numpy as np
 from rfx import Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 
-CASES = ('pec', 'cpml', 'upml', 'pmc-pec', 'pmc-cpml', 'pec-zlo', 'periodic-xy', 'tfsf', 'waveguide-cpml', 'waveguide-pmc', 'waveguide-pec', 'floquet')
+CASES = ('pec', 'cpml', 'pmc-pec', 'pmc-cpml', 'pec-zlo', 'periodic-xy', 'tfsf', 'waveguide-cpml', 'waveguide-pmc', 'waveguide-pec', 'floquet')
 ENTRIES = ('run', 'wire-fast', 'forward', 'sweep', 'nonuniform', 'subgridded', 'distributed',  'gpu-query')
 
 def build(case,entry):
     dx=.001; domain=(.024,.020,.016)
     b=BoundarySpec.uniform('cpml')
-    if case in ('pec','cpml','upml'): b=BoundarySpec.uniform(case)
+    if case in ('pec','cpml'): b=BoundarySpec.uniform(case)
     if case=='pmc-pec': b=BoundarySpec(x='pmc',y='pec',z='pec')
     if case=='pmc-cpml': b=BoundarySpec(x='pmc',y='cpml',z='cpml')
     if case=='pec-zlo': b=BoundarySpec(x='cpml',y='cpml',z=Boundary(lo='pec',hi='cpml'))

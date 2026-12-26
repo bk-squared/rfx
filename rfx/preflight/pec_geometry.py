@@ -88,8 +88,6 @@ _OFF_LATTICE_EDGE_TOL = 5e-3
 _CAMPAIGN_MAX_OFFENDERS = 5
 
 
-
-
 def _validate_cfg_thin_conductor_thickness(self, _w) -> None:
     """Report unmodelled metal thickness relative to the nearest dielectric,
     excluding sheets that cover that dielectric's in-plane footprint."""
@@ -1367,7 +1365,7 @@ _SHEET_EFFECTIVE_SIZE_TOL = 1e-2
 
 def _sheet_solved_spans(ctx, boxes):
     """``(entry, axis, SolvedSheetSpan)`` for each in-plane axis of PEC and
-    PEC-like f0 sheets, from :func:`rfx.mesh_edges.solved_sheet_span` -- the
+    PEC-like f0 sheets, and of films that carry their spans, from :func:`rfx.mesh_edges.solved_sheet_span` -- the
     one solved-edge model the sheet-size and census advisories share with
     ``fidelity_report``. The seam test reads realized sheets and PEC volume edges."""
     from rfx.mesh_edges import solved_sheet_span, sheet_continuation_masks
@@ -1375,8 +1373,11 @@ def _sheet_solved_spans(ctx, boxes):
     domain = tuple(float(v) for v in getattr(ctx.sim, "_domain", (0.0,) * 3))
     sheets = [e for e in boxes if e.kind == "sheet"]
     fps = [interior_lattice_mask(e.sheet.footprint, ctx.grid) for e in sheets]
-    union = volume_edges = None
+    union = volume_edges = around = None
     if any(not hasattr(e.sheet, 'solved_spans') for e in sheets):
+        from rfx.model.sheet_surroundings import SheetSurroundings
+        root = ctx.realized()
+        around = None if root is None else SheetSurroundings.of(root, ctx.nodes, domain)
         union, volume_edges = sheet_continuation_masks(
             ctx.interior_pec_entries() + ctx.impedance_sheet_entries(), ctx.periodic, ctx.grid.shape)
     from rfx.model.conductors import port_fed_nodes, f0_uses_solved_span
@@ -1406,28 +1407,65 @@ def _sheet_solved_spans(ctx, boxes):
                                          float(e.hi[a]), float(domain[a]),
                                          union=union, volume_edges=volume_edges, fed=fed,
                                          normal_axis=e.sheet.normal_axis,
+                                         surroundings=around,
                                          periodic='xyz'[a] in getattr(ctx.grid, 'periodic_axes', ''))
             if span is not None:
                 out.append((e, a, span))
     return out
 
 
+def _warn_sheet_open_at_period(_w, ctx, entry, root) -> None:
+    """A sheet without a drawn area has metal on both sides of a periodic seam and no metal across it.
+
+    A custom mask that reads the image of its first node row as outside leaves such a slot, one cell wide. A drawn Box
+    is judged by its size instead, anywhere in the period.
+    """
+    normal = int(entry.sheet.normal_axis)
+    nodes = np.asarray(entry.sheet.footprint, dtype=bool).any(axis=normal)
+    tangents = [a for a in range(3) if a != normal]
+    for position, a in enumerate(tangents):
+        if not ctx.periodic[a] or ctx.grid.shape[a] < 3:
+            continue
+        ends = np.take(nodes, 0, axis=position) & np.take(nodes, -1, axis=position)
+        metal = root.pec_edges[a] if root is not None and root.pec_edges is not None else None
+        own = np.asarray(entry.edges(ctx.periodic, ctx.grid.shape)[a] if metal is None else metal, dtype=bool)
+        seam = np.take(np.take(own, entry.sheet.plane, axis=normal), -1, axis=position)
+        missing = int(np.count_nonzero(ends & ~seam))
+        if not missing:
+            continue
+        name = "xyz"[a]
+        _w.warn(PreflightWarning(
+            f"{entry.label} '{entry.name}' is open at the end of the period along {name}: the sheet has metal in the first and "
+            f"the last node row, and {missing} E{name} edge(s) between them, across {name} = "
+            f"{_fmt_len(float(ctx.sim._domain[a]))}, are not metal. The solve has a slot one cell wide in every period. "
+            f"To close it, let the shape's mask include its points at {name} = {_fmt_len(float(ctx.sim._domain[a]))}, "
+            "or draw the sheet as a Box over the whole period. Ignore this if the slot is meant.",
+            **finding_subjects(ctx, objects=(entry,)), code="sheet_open_at_period", severity="warning",
+            loc=entry.label, source="_warn_sheet_open_at_period"))
+
+
 def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True) -> None:
-    """A PEC or PEC-like f0 sheet is solved about ``EDGE_OFFSET`` of a cell LONGER at each
-    in-plane end than the nodes it covers (measured:
-    the sheet-edge offset measurement), so the size the solve
-    sees is ``covered node span + EDGE_OFFSET * (cell beyond each end)``.
-    Reported in input units against the drawn size; an end that lies on the
-    domain wall is a wall, not an edge, and adds nothing. At non-free ends,
-    exclude their residual from the comparison (including seams and overlaps). This fires for a
-    sheet drawn exactly ON the lattice too -- that sheet is 0.7 cell long."""
+    """A PEC sheet, a PEC-like f0 sheet or a film of low sheet resistance is
+    solved a fraction of a cell LONGER at each free in-plane end than the nodes
+    it covers, so the size the solve sees is the covered node span plus that
+    fraction of the cell beyond each end. :mod:`rfx.mesh_edges` holds the
+    fraction and each row prints which one it used: the rule, an estimate by
+    the rule, or the fixed 0.35 cell. Reported in input units against the
+    drawn size; an end that lies on the domain wall is a wall, not an edge,
+    and adds nothing. At non-free ends, exclude their residual from the
+    comparison (including seams and overlaps). This fires for a sheet drawn
+    exactly ON the lattice too -- with square cells that sheet is 0.71 cell
+    too long."""
     if legacy_table_ready(ctx):
         replay_legacy_findings(_w, ctx, "sheet_effective_size")
         replay_legacy_findings(_w, ctx, "sheet_size_unjudged")
         replay_legacy_findings(_w, ctx, "volume_sheet_edge_mismatch")
+        replay_legacy_findings(_w, ctx, "sheet_open_at_period")
         return
+    from rfx._internal._axis_frame import line_coordinate
     from rfx.geometry.coverage import realized_sheet_size_metrics, sheet_area_finding
-    from rfx.mesh_edges import EDGE_OFFSET
+    from rfx.model.film_edges import film_size_entries
+    from rfx.model.sheet_surroundings import SheetSurroundings
 
     entries = list(boxes)
     if include_impedance_sheets:
@@ -1435,11 +1473,17 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
     from rfx.preflight.volume_sheet import warn_volume_sheet_edge_mismatch
     warn_volume_sheet_edge_mismatch(_w, ctx, entries)
     source = "_validate_cfg_off_lattice_design_edges"
+    entries += film_size_entries(ctx)
+    root = ctx.realized()
+    around = (None if root is None else
+              SheetSurroundings.of(root, ctx.nodes, ctx.sim._domain))
     for e in entries:
         if e.kind != "sheet" or isinstance(e.shape, Box):
             continue
         metrics = realized_sheet_size_metrics(
-            e.shape, e.sheet, ctx.grid, normal_axis=e.sheet.normal_axis)
+            e.shape, e.sheet, ctx.grid, normal_axis=e.sheet.normal_axis, surroundings=around)
+        if metrics.declared_area is None:
+            _warn_sheet_open_at_period(_w, ctx, e, root)
         verdict = sheet_area_finding(metrics, ctx.sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
         if verdict is not None:
             code, level, detail = verdict
@@ -1456,34 +1500,37 @@ def _warn_sheet_effective_size(_w, ctx, boxes, *, include_impedance_sheets=True)
         if not metrics.axis_misses:
             continue
         _, ext, eff = metrics.axis_misses[0]
-        nodes = np.asarray(ctx.nodes[a], dtype=float)
-        if span.i1 == nodes.size:
-            nodes = np.append(nodes, float(ctx.sim._domain[a]))
-        covered = float(nodes[span.i1] - nodes[span.i0])
+        nodes, count, period = np.asarray(ctx.nodes[a], dtype=float), ctx.grid.shape[a], ctx.sim._domain[a]
+        covered = line_coordinate(nodes, span.i1, count, period) - line_coordinate(nodes, span.i0, count, period)
         eff = span.hi - span.lo
         rel = (eff - ext) / ext
         if legacy_mismatch(rel, _SHEET_EFFECTIVE_SIZE_TOL):
-            rows.append((abs(rel), rel, e, a, ext, covered, eff))
+            rows.append((abs(rel), rel, e, a, ext, covered, eff, span.offsets_text))
     if not rows:
         return
     rows.sort(key=lambda t: -t[0])
     lines = "; ".join(
         f"{e.label} '{e.name}' {'xyz'[a]}: drawn {_fmt_len(ext)}, nodes "
         f"cover {_fmt_len(span)}, solved as {_fmt_len(eff)} ({rel:+.2%})"
-        for _, rel, e, a, ext, span, eff in rows[:_CAMPAIGN_MAX_OFFENDERS])
+        + (f", {text}" if text else "")
+        for _, rel, e, a, ext, span, eff, text in rows[:_CAMPAIGN_MAX_OFFENDERS])
     _w.warn(PreflightWarning(
         f"{len(rows)} conductor sheet dimension(s) are solved more than "
         f"{_SHEET_EFFECTIVE_SIZE_TOL:.0%} off their drawn size (worst "
         f"{min(len(rows), _CAMPAIGN_MAX_OFFENDERS)} listed): {lines}. "
         "OBSERVED: the node span the sheet's realized footprint covers on "
-        f"this run's grid, plus {EDGE_OFFSET:.2f} of the adjacent cell at "
-        "each free in-plane edge -- a PEC sheet's edge is solved that far "
-        "beyond its last node (measured on this solver, both "
-        "polarizations; a flat wall has no such offset). REMEDY: build the "
+        "this run's grid, plus the printed fraction of the cell just outside "
+        "each free in-plane edge -- a sheet's edge is solved that far "
+        "beyond its last node (a flat wall has no such offset; h_t is the "
+        "cell across the edge, h_n the cell normal to the sheet). REMEDY: build the "
         "in-plane profiles with rfx.mesh_edges.edge_aware_profiles(domain, "
-        "dx, sheets=[...], solids=[...], axes=\"xyz\") and pass them as "
+        "dx, sheets=[...], solids=[...], axes=\"xyz\", equal_normal_cells=True) and pass them as "
         "Simulation(dx_profile=..., dy_profile=..., dz_profile=...); a node ON the edge is "
-        'not the fix. Use Simulation(..., snap="declared") to accept the '
+        + ("the fix only for a film judged by the cells it covers. "
+           if any("cells it covers" in row[-1] for row in rows) else "not the fix. ") +
+        "That option makes the cells above and below each sheet equal and "
+        "places its edges by the rule; without it, a mesh whose cells at the edge are not "
+        'square can be refused again. Use Simulation(..., snap="declared") to accept the '
         "declared geometry knowingly without changing the solved geometry. "
         "STALE IF: the footprint's node span on the run's node "
         "coordinates does not reproduce the printed numbers.",
@@ -1508,7 +1555,7 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
     nearest-node residual measures alignment; the realized extent
     depends on both faces and on the conductor's sampling rule.
     Frequency sensitivity requires a model of the affected dimension
-    and mode. A sheet's NORMAL axis has no extent to compare
+    and mode. A sheet's end that joins other metal has no residual. A sheet's NORMAL axis has no extent to compare
     against and is reported by ``sheet_plane_realized`` instead. One
     aggregated advisory above ``_OFF_LATTICE_EDGE_TOL``, worst
     offenders first.
@@ -1538,18 +1585,23 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
             n_axes += 1
             span = solved.get((id(e), a)) if e.kind == "sheet" else None
             if span is not None:
-                d_lo = min(max(float(lo[a]), 0.0), float(domain[a]))
-                d_hi = min(max(float(hi[a]), 0.0), float(domain[a]))
+                d_lo, d_hi = span.comparison_bounds(lo[a], hi[a], domain[a])
                 res = max(abs(span.lo - d_lo), abs(span.hi - d_hi))
             else:
-                nodes = ctx.nodes[a]
+                nodes = np.asarray(ctx.nodes[a], dtype=float)
+                faces = float(lo[a]), float(hi[a])
+                if "xyz"[a] in (getattr(ctx.grid, "periodic_axes", "") or ""):
+                    if ext >= domain[a] * (1 - 1e-9):
+                        continue
+                    nodes = np.append(nodes[:ctx.grid.shape[a]], domain[a])
+                    faces = faces[0] % domain[a], faces[1] % domain[a]
                 res = max(
-                    float(np.min(np.abs(nodes - float(lo[a])))),
-                    float(np.min(np.abs(nodes - float(hi[a])))),
+                    float(np.min(np.abs(nodes - faces[0]))),
+                    float(np.min(np.abs(nodes - faces[1]))),
                 )
             rel = res / ext
             if rel > _OFF_LATTICE_EDGE_TOL:
-                offenders.append((rel, e, a, ext, res))
+                offenders.append((rel, e, a, ext, res, "" if span is None else span.offsets_text))
     _warn_sheet_effective_size(_w, ctx, entries)
     if not offenders:
         return
@@ -1557,8 +1609,8 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
     lines = "; ".join(
         f"{e.label} '{e.name}' ({e.kind}) {'xyz'[a]}: extent "
         f"{_fmt_len(ext)}, worst face residual {_fmt_len(res)} "
-        f"({rel:.2%} of the extent)"
-        for rel, e, a, ext, res
+        f"({rel:.2%} of the extent)" + (f", {text}" if text else "")
+        for rel, e, a, ext, res, text
         in offenders[:_CAMPAIGN_MAX_OFFENDERS])
     _w.warn(PreflightWarning(
         f"{len(offenders)} conductor-Box design edge(s) sit off-lattice "
@@ -1568,7 +1620,9 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
         "to its nearest E-node on this run's own node coordinates; a "
         "PEC volume's face realizes on the nearest node plane and a "
         "sheet footprint on the nodes it covers (lattice ownership "
-        "contract, docs/public/model/conductors.mdx). Reported residuals describe "
+        "contract, docs/public/model/conductors.mdx). A sheet's residual is "
+        "the distance from its declared face to its solved edge, which lies "
+        "the printed fraction of a cell past its last node. Reported residuals describe "
         "declared-face alignment only. A sheet's extent can change "
         "by more than this nearest-node residual, and an extent "
         "change involves both faces. Read the realized bounds from "

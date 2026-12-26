@@ -22,14 +22,12 @@ from rfx.model.thin_conductors import conductivity_envelope
 from rfx.sparams._waveguide_planes import resolve_reported_planes
 from rfx._declarations import declaration_at_dx, declaration_variant, reset_device_declarations
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
-from rfx.measurement.phasors import exp_j
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, finite_wave_ratio, mask_power_wave, warn_power_waves,
+    power_wave_defined, power_wave_pair, flux_scattering, warn_power_waves,
 )
 from rfx.measurement.waveguide_s import (
     assemble_normalized_waveguide_column,
@@ -75,20 +73,6 @@ def _refused_waveguide_positions(cfgs):
     """Entry refusals from modal cutoffs, never from numerical NaNs in S."""
     defined = jnp.stack([power_wave_defined(cfg) for cfg in cfgs])
     return ~(defined[:, None, :] & defined[None, :, :])
-
-
-@jax.custom_jvp
-def _flux_power_ratio(numerator, denominator):
-    """Keep the primal division; avoid squaring tiny reference powers in AD."""
-    return numerator / denominator
-
-
-@_flux_power_ratio.defjvp
-def _flux_power_ratio_jvp(primals, tangents):
-    numerator, denominator = primals
-    d_numerator, d_denominator = tangents
-    ratio = _flux_power_ratio(numerator, denominator)
-    return ratio, (d_numerator - ratio * d_denominator) / denominator
 
 
 @flux_mesh_entry
@@ -157,7 +141,9 @@ def compute_waveguide_s_matrix(
 
         ``"flux"`` — hybrid power-flux extraction.  Magnitude from
         Poynting-vector DFT (|S|² = P_flux / P_inc), phase from
-        modal V/I.  Corrects both the Z_TE impedance-mismatch error
+        modal V/I. Both use the section at ref_offset. The reporting
+        shift changes phase after sampling. The auxiliary probe_offset
+        plane does not set the matrix power. Corrects the Z_TE impedance-mismatch error
         in S11 and the round-trip dispersion error in the
         ``normalize=True`` diagonal formula.  Costs 2 × N_ports
         FDTD runs (same as ``normalize=True``).  On the
@@ -242,18 +228,20 @@ def compute_waveguide_s_matrix(
 
         **Far-port discipline (required for a physical S-matrix).** This
         plumbing is NECESSARY but NOT SUFFICIENT. A physical junction
-        S-matrix additionally requires: (1) each port's probe plane placed
+        S-matrix additionally requires: (1) each port's measured reference plane placed
         >= 5 evanescent decay lengths of the next higher mode away from the
         junction; (2) at least 8 graded
         absorber cells on each port's propagation axis; (3) a converged mesh. On far-port geometry (arms 90/90/70 mm,
-        48 mm CPML, dx 1.0/0.667 mm) the matched-reference flux path reaches
+        48 mm CPML, dx 1.0/0.667 mm) the earlier probe-plane reader gave
         passivity 1.006/1.002, reciprocity 0.001, mesh-convergence 0.0297
         and 0.087 vs MEEP (r2000, cross-device). With compact port-to-junction
-        clearance, matched straight-guide references are not sufficient:
-        the matrix stays non-passive.
-        ``tests/unit/sparams/test_waveguide_port_reference_sims.py::test_port_reference_sims_compact_junction_necessary_not_sufficient``
-        asserts ``max|S| > 1.05`` and requires the passivity warning to fire.
-        The in-method probe-clearance and absorber-depth advisories warn
+        clearance a power balance near 1 does not show that S is accurate.
+        Near and above the cutoff of the next mode of an arm the single-mode
+        matrix of a compact junction does not balance, and a short record
+        makes it worse.
+        ``tests/unit/sparams/test_waveguide_port_reference_sims.py::test_compact_junction_balances_power_with_matched_references``
+        checks the balance below that cutoff.
+        The in-method reference clearance and absorber-depth advisories warn
         when the far-port discipline is not met.
 
         The absorber half of that discipline is checked on every uniform
@@ -318,6 +306,9 @@ def compute_waveguide_s_matrix(
         entry_freqs = _resolve_freqs(entry)
         if entry_freqs.shape != freqs.shape or not np.allclose(np.asarray(entry_freqs), np.asarray(freqs)):
             raise ValueError("waveguide S-matrix requires matching frequency grids on all ports")
+
+    freqs = _waveguide_stages.commit_waveguide_target_freqs(
+        freqs, eps_override, sigma_override, *(e.freqs for e in entries))
 
     if (any(profile is not None for profile in
             (self._dx_profile, self._dy_profile, self._dz_profile))
@@ -425,9 +416,8 @@ def compute_waveguide_s_matrix(
     materials = apply_material_overrides(base_materials, eps_override=eps_override,
                                          sigma_override=sigma_override, keep_lumped=True)
 
-    ref_materials_per_port, ref_pec_edge_masks_per_port, ref_pec_masks = _waveguide_stages._prepare_waveguide_references(
-        grid, port_reference_sims,
-    )
+    ref_materials_per_port, ref_pec_edge_masks_per_port, ref_pec_masks, ref_tensors_per_port = (
+        _waveguide_stages._prepare_waveguide_references(grid, port_reference_sims, subpixel_smoothing))
 
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
@@ -440,11 +430,6 @@ def compute_waveguide_s_matrix(
     has_multimode, raw_cfgs, reference_medium = _waveguide_stages._prepare_waveguide_configs(
         _reference_medium, debye, entries, freqs, grid, lorentz, materials,
         n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
-    )
-
-    _waveguide_stages._admit_waveguide_reference_tensor(
-        RfxUnsupported, ref_materials_per_port, ref_pec_masks,
-        reference_medium, subpixel_smoothing,
     )
 
     def _flatten_cfgs(cfgs):
@@ -470,16 +455,6 @@ def compute_waveguide_s_matrix(
             for cfg in raw_cfgs
         ]
 
-    _warn_thin_absorber_vs_guide_wavelength(
-        grid, raw_cfgs, freqs, self._cpml_layers, self._boundary_spec,
-    )
-
-    from rfx.preflight import _live as _wg_warnings
-    self._preflight_waveguide_setup(
-        _wg_warnings.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
-        grid=grid, cfgs=raw_cfgs, n_steps=int(n_steps),
-    )
-
     if subpixel_smoothing:
         from rfx.geometry.smoothing import refuse_pmc_smoothing
         refuse_pmc_smoothing(self, grid)
@@ -489,7 +464,7 @@ def compute_waveguide_s_matrix(
     aniso_eps, aniso_inv_eps, conformal_weights, _unextendable, conformal_areas = form_tensor_operands(
         self, grid, materials, subpixel_smoothing=subpixel_smoothing,
         conformal=conformal_pec, conformal_min_weight=0.1,
-        pec_shapes=pec_shapes, zero_inverse_on=pec_mask_wg)
+        pec_shapes=pec_shapes, zero_inverse_on=pec_mask_wg, sigma_given=sigma_override is not None)
     if subpixel_smoothing:
         from rfx.geometry.smoothing import warn_unextendable_shapes
         warn_unextendable_shapes(_unextendable)
@@ -497,6 +472,16 @@ def compute_waveguide_s_matrix(
     if conformal_weights is not None:
         from rfx.model.materials import with_components
         materials = with_components(materials, grid, periodic=resolve_periodic(grid, None))
+    from rfx.model.waveguide_modes import ports_on_cut_rows
+    device_cfgs = ports_on_cut_rows(raw_cfgs, conformal_weights)
+    _warn_thin_absorber_vs_guide_wavelength(
+        grid, device_cfgs, freqs, self._cpml_layers, self._boundary_spec,
+    )
+    from rfx.preflight import _live as _wg_warnings
+    self._preflight_waveguide_setup(
+        _wg_warnings.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
+        grid=grid, cfgs=device_cfgs, n_steps=int(n_steps),
+    )
     materials = finish_conformal_mu(materials, conformal_areas)
     aniso_eps = finish_tensor_operands(materials, aniso_eps, conformal_weights)
     _wg_pec_edge_masks, _wg_geometry_pec_edges, _wg_sheet_ctx, aniso_inv_eps = _waveguide_stages._prepare_waveguide_conductors(
@@ -542,7 +527,7 @@ def compute_waveguide_s_matrix(
         )
         completed = _finalize_sparam_result(
             _res_mm,
-            refused_positions=_refused_waveguide_positions(_flatten_cfgs(raw_cfgs)),
+            refused_positions=_refused_waveguide_positions(_flatten_cfgs(device_cfgs)),
             extractor="compute_waveguide_s_matrix",
             strict=strict_passivity,
             check_reciprocity=True,
@@ -559,6 +544,8 @@ def compute_waveguide_s_matrix(
             [conductivity_envelope(m) for m in ref_materials_per_port], freqs,
             device_pec_edges=_wg_geometry_pec_edges,
             ref_pec_edges=ref_pec_edge_masks_per_port,
+            device_media=(materials.eps_r, materials.mu_r),
+            ref_media=[(m.eps_r, m.mu_r) for m in ref_materials_per_port],
         )
 
     def _slices_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
@@ -572,7 +559,7 @@ def compute_waveguide_s_matrix(
 
     from rfx.measurement.echo_bound import runner_echo_bound
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, waveguide_ports=cfgs, include_monitors=False), waveguide_ports=cfgs,
+    echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, waveguide_ports=cfgs, include_monitors=False), waveguide_ports=device_cfgs,
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing)
     settling_details = []
     if normalize == "flux":
@@ -597,7 +584,7 @@ def compute_waveguide_s_matrix(
             conformal_weights=conformal_weights,
             aniso_inv_eps=aniso_inv_eps,
             ref_aniso_inv_eps=ref_aniso_inv_eps,
-            ref_materials_per_port=ref_materials_per_port,
+            ref_materials_per_port=ref_materials_per_port, ref_tensors_per_port=ref_tensors_per_port,
             pec_edge_masks=_wg_pec_edge_masks,
             ref_pec_edge_masks_per_port=ref_pec_edge_masks_per_port,
             checkpoint_segments=checkpoint_segments,
@@ -669,7 +656,7 @@ def compute_waveguide_s_matrix(
         settling_db, _port_names, num_periods=float(num_periods), witnesses=settling_details,
     )
     _ph_rms, _ph_meta = _waveguide_s21_phase_residual(
-        s_params, freqs, reference_planes, cfgs, normalize=normalize,
+        s_params, freqs, reference_planes, device_cfgs, normalize=normalize,
     )
     _res_sm = realization_result(
         realized_geometry=realization_record,
@@ -685,7 +672,7 @@ def compute_waveguide_s_matrix(
     )
     completed = _finalize_sparam_result(
         _res_sm,
-        refused_positions=_refused_waveguide_positions(cfgs),
+        refused_positions=_refused_waveguide_positions(device_cfgs),
         extractor="compute_waveguide_s_matrix",
         strict=strict_passivity,
         check_reciprocity=True,
@@ -763,7 +750,7 @@ def _compute_waveguide_s_matrix_nu(
         denominator carries the band-edge fragility).
 
     Extracts ``a_inc`` / ``b_out`` via the same
-    ``extract_waveguide_port_waves`` helper as the uniform path and
+    port-wave helper as the uniform path and
     assembles one S at the declared planes: transmission divides by the
     driven port's reference incident wave, and reflection first subtracts
     its reference outgoing wave. One-way Yee dispersion remains, as on
@@ -776,11 +763,10 @@ def _compute_waveguide_s_matrix_nu(
                 "(no dx/dy/dz profile)")
     if self._interface_eps == "dual_average":
         raise ValueError("interface_eps='dual_average' is not supported on the S-parameter NU lane")
-    from dataclasses import replace as _dc_replace
     from rfx.runners.nonuniform import run_nonuniform_path
+    from rfx.measurement.settling import S_MATRIX_RECORDS, settling_db_from_port_records
+    from rfx.measurement.waveguide_s import _port_waves
     from rfx.sources.waveguide_port import (
-        extract_waveguide_port_waves,
-        settling_db_from_port_records,
         waveguide_plane_positions,
     )
 
@@ -854,13 +840,8 @@ def _compute_waveguide_s_matrix_nu(
 
     original_entries = list(entries)
     for drive_idx in range(n_ports):
-        run_entries = [
-            _dc_replace(
-                e,
-                amplitude=calculator_drive(idx == drive_idx, amplitude=e.amplitude),
-            )
-            for idx, e in enumerate(original_entries)
-        ]
+        port_freqs, run_entries = _waveguide_stages.prepare_nu_drive_entries(
+            original_entries, drive_idx, port_freqs, calculator_drive, eps_override, sigma_override)
 
         from rfx.simulation import _nearest_divisor
         _ckpt_every = None
@@ -891,10 +872,10 @@ def _compute_waveguide_s_matrix_nu(
 
         _sd_dev, _detail_dev = settling_db_from_port_records(
             [dev_wg[e.name] for e in original_entries],
-            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
+            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, names=S_MATRIX_RECORDS)
         _sd_ref, _detail_ref = settling_db_from_port_records(
             [ref_wg[e.name] for e in original_entries],
-            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
+            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, names=S_MATRIX_RECORDS)
         settling_runs.append(
             float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
             else max(_sd_dev, _sd_ref))
@@ -913,13 +894,8 @@ def _compute_waveguide_s_matrix_nu(
             final_cfgs = [dev_wg[e.name] for e in original_entries]
 
         drive_name = original_entries[drive_idx].name
-        a_inc_ref, _ = extract_waveguide_port_waves(
+        a_inc_ref, _ = _port_waves(
             ref_wg[drive_name], ref_shift=ref_shifts[drive_idx],
-        )
-        safe_a_inc = jnp.where(
-            jnp.abs(a_inc_ref) > 1e-30,
-            a_inc_ref,
-            jnp.ones_like(a_inc_ref),
         )
 
         if _flux_mode:
@@ -931,48 +907,27 @@ def _compute_waveguide_s_matrix_nu(
                     "per-port flux spectra; run_nonuniform_path did "
                     "not return waveguide_port_flux."
                 )
-            P_inc = jnp.abs(F_ref[drive_idx])
-            safe_P_inc = jnp.where(
-                P_inc > 1e-60, P_inc, jnp.ones_like(P_inc)
-            )
+            P_inc = F_ref[drive_idx]
             recv_col = []
             for recv_idx in range(n_ports):
                 recv_name = original_entries[recv_idx].name
-                _, b_recv_dev = extract_waveguide_port_waves(
+                _, b_recv_dev = _port_waves(
                     dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
                 )
                 defined = power_wave_pair(dev_wg[recv_name], ref_wg[drive_name])
-                ratio = finite_wave_ratio(b_recv_dev, safe_a_inc, defined)
-                ratio_ok = jnp.abs(ratio) > 0.0
-                phase = jnp.angle(
-                    jnp.where(ratio_ok, ratio, jnp.ones_like(ratio))
-                )
-                if recv_idx == drive_idx:
-                    P_num = jnp.abs(F_ref[drive_idx] - F_dev[drive_idx])
-                else:
-                    P_num = jnp.abs(F_dev[recv_idx])
-                p_ratio = _flux_power_ratio(
-                    jnp.where(defined, P_num, 0), jnp.where(defined, safe_P_inc, 1),
-                )
-                p_ok = p_ratio > 0.0
-                mag = jnp.where(
-                    p_ok,
-                    jnp.sqrt(
-                        jnp.where(p_ok, p_ratio, jnp.ones_like(p_ratio))
-                    ),
-                    0.0,
-                )
-                recv_col.append(mask_power_wave(mag * exp_j(phase, xp=jnp), defined))
+                P_num = P_inc.minus(F_dev[drive_idx]) if recv_idx == drive_idx else F_dev[recv_idx]
+                mag = P_num.root_over(P_inc)
+                recv_col.append(flux_scattering(mag, b_recv_dev, a_inc_ref, defined))
             s_columns.append(recv_col)
             continue
 
         b_out_ref, b_out_dev = [], []
         for recv_idx in range(n_ports):
             recv_name = original_entries[recv_idx].name
-            _, b_ref = extract_waveguide_port_waves(
+            _, b_ref = _port_waves(
                 ref_wg[recv_name], ref_shift=ref_shifts[recv_idx],
             )
-            _, b_dev = extract_waveguide_port_waves(
+            _, b_dev = _port_waves(
                 dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
             )
             b_out_ref.append(b_ref)
@@ -980,7 +935,7 @@ def _compute_waveguide_s_matrix_nu(
         s_columns.append(assemble_normalized_waveguide_column(
             b_out_dev, b_out_ref, a_inc_ref, drive_idx,
             port_cfgs=[dev_wg[e.name] for e in original_entries],
-            diagonal_floor=1e-30, transmission_floor=1e-60, xp=jnp,
+            xp=jnp,
         ))
 
 

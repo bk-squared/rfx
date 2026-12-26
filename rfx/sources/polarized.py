@@ -34,7 +34,8 @@ def polarized_components(polarization, waveform, default_f0):
     Each waveform is the caller's times its weight, normalized so that the
     squared magnitudes sum to one. The phase of a complex weight is added to the
     carrier's, under the same envelope, so ``Ey / Ex`` is the ratio of the weights
-    with rfx's ``exp(-j 2 pi f t)`` transform. A ``ModulatedGaussian`` of bandwidth B
+    with rfx's ``exp(-j 2 pi f t)`` transform. A weight below 1e-15 of the pair is
+    the rounding of a cosine or sine and gives no source. A ``ModulatedGaussian`` of bandwidth B
     adds about ``exp(-4 f / (f0 B**2))`` to each component, its image at -f0.
     """
     if isinstance(polarization, str):
@@ -52,8 +53,8 @@ def polarized_components(polarization, waveform, default_f0):
     norm = math.hypot(*map(abs, weights.values()))
     if norm < 1e-30:
         raise ValueError("Jones vector magnitude is zero")
-    weights = {c: w / norm for c, w in weights.items() if abs(w / norm) > 1e-10}
-    if all(abs(w.imag) < 1e-10 for w in weights.values()):
+    weights = {c: w / norm for c, w in weights.items() if abs(w / norm) > 1e-15}
+    if all(abs(w.imag) < 1e-10 * abs(w) for w in weights.values()):
         weights = {c: complex(w.real) for c, w in weights.items()}
     if waveform is None:
         waveform = (ModulatedGaussian(f0=default_f0, bandwidth=0.5) if any(w.imag for w in weights.values())

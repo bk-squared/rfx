@@ -221,7 +221,10 @@ def field_sample_coords(grid, component: str) -> dict[str, np.ndarray]:
     at ``(x[i], y[j], z[k])``.
 
     In 2-D mode the z axis holds one sample and its coordinate is nominal.
+    On an axis whose cell widths are traced the coordinates are JAX values
+    that keep their derivative with respect to the widths.
     """
+    from rfx.core.jax_utils import is_tracer
     from rfx.geometry.rasterize_grid import coords_from_uniform_grid, coords_from_nonuniform_grid
     from rfx.nonuniform import NonUniformGrid
 
@@ -231,9 +234,12 @@ def field_sample_coords(grid, component: str) -> dict[str, np.ndarray]:
              else coords_from_uniform_grid(grid))
     out = {}
     for ax, name in enumerate(_AXIS_NAMES):
-        node = np.array((nodes.x, nodes.y, nodes.z)[ax], dtype=np.float64)
-        out[name] = _readonly(node + grid.cells(ax) * 0.5
-                              if _YEE_STAGGER[comp][ax] else node)
+        node, cells = (nodes.x, nodes.y, nodes.z)[ax], grid.cells(ax)
+        if is_tracer(node) or is_tracer(cells):
+            out[name] = node + cells * 0.5 if _YEE_STAGGER[comp][ax] else node
+            continue
+        node = np.array(node, dtype=np.float64)
+        out[name] = _readonly(node + cells * 0.5 if _YEE_STAGGER[comp][ax] else node)
     return out
 
 
@@ -255,6 +261,7 @@ def snapshot_axes(grid, snapshot, n_steps: int, *,
     (``slice_axis is None``).
     """
     interval = validate_snapshot_spec(snapshot, n_steps)
+    from rfx.core.jax_utils import is_tracer
     _check_snapshot_grid(grid)
     n_steps = int(n_steps)
     if n_steps < 0:
@@ -278,7 +285,8 @@ def snapshot_axes(grid, snapshot, n_steps: int, *,
         if sliced:
             name = _AXIS_NAMES[axis]
             kept = tuple(a for a in _AXIS_NAMES if a != name)
-            slice_coord = float(full[name][index])
+            slice_coord = full[name][index]
+            slice_coord = slice_coord if is_tracer(slice_coord) else float(slice_coord)
         else:
             name = None
             kept = _AXIS_NAMES

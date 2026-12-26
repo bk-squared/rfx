@@ -1,5 +1,6 @@
 """Shared graded distributed assembly, staging and forward packaging."""
 from __future__ import annotations
+from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
 from rfx._warning_origin import user_stacklevel
 from rfx.errors import ConfigurationWarning
 import math
@@ -8,21 +9,25 @@ import jax.numpy as jnp
 import numpy as np
 from rfx._internal import _realized, _grid_metric
 from rfx.model import conductors as _conductors
-from rfx.model.overrides import apply_material_overrides
 from rfx._diagnostic_transport import merge_diagnostics
 from rfx.api._spec import ForwardResult, _warn_if_nonfinite_result
+from rfx.sparams._record_selection import SReadPorts
 
 
 def _require_wrapped_records(records, step_kind):
-    if records.layouts and step_kind != "wrapped":
-        labels = {"planes": "DFT planes", "flux": "flux monitors", "ntff": "NTFF",
+    if step_kind == "wrapped":
+        return
+    unsupported = [kind for kind in records.layouts if kind != "ntff"]
+    if unsupported:
+        labels = {"planes": "DFT planes", "flux": "flux monitors",
                   "moments": "current moments", "snapshots": "field snapshots",
                   "time_planes": "dft_time_records"}
-        names = ", ".join(labels[kind] for kind in records.layouts)
+        names = ", ".join(labels[kind] for kind in unsupported)
         raise NotImplementedError(
             f"Graded multi-device {names} require the wrapped step; PMC is not supported")
 
 
+@host_assembly_scope
 def execute_from_materials(
     self,
     *, lane: str = "fwd_distributed_nu", subpixel_smoothing=False,
@@ -77,14 +82,7 @@ def execute_from_materials(
         stage_forward_dispersion_x_slab,
     )
     from rfx.stepping.slab import is_forward_sharded_override
-    from rfx.core.yee import MaterialArrays
-    from rfx.model.source_coefficients import (
-        make_current_source as _nu_make_current_source,
-        current_source_samples as _nu_current_source_samples,
-        current_source_volume as _nu_current_source_volume,
-    )
-    from rfx.api._source_semantics import needs_scale as _needs_scale
-    from rfx.simulation import ProbeSpec, SourceSpec
+    from rfx.simulation import ProbeSpec
 
     if devices is None:
         devices = list(jax.devices())
@@ -110,6 +108,7 @@ def execute_from_materials(
                     f"{d!r} is not in jax.devices() "
                     f"(available={len(available)} devices)."
                 )
+    self, (eps_override, sigma_override, pec_mask_override, pec_occupancy_override) = admit_host_assembly(self, devices, overrides=(eps_override, sigma_override, pec_mask_override, pec_occupancy_override))
     n_devices = len(devices)
 
     grid = self._build_nonuniform_grid()
@@ -200,18 +199,16 @@ def execute_from_materials(
         eps_override=eps_override, sigma_override=sigma_override, pec_mask_override=pec_mask_override,
         pec_occupancy_override=pec_occupancy_override, debye_spec=debye_spec, lorentz_spec=lorentz_spec, n_steps=n_steps, lane=lane,
         gather=gather_final_state, diagnostics=diagnostics, s_param_freqs=s_param_freqs, mesh=mesh,
-        compute_s_params=compute_s_params)
+        compute_s_params=compute_s_params, n_warmup=n_warmup)
     if _matrix_main and not _drive_scan:
         for spec in port_specs:
             spec["record_s"] = False
     from rfx.stepping import prepared as prepared_step
-    from rfx.materials.thin_conductor import sheet_update_coeffs
-    sheet_coeffs = (None if sheet_impedance is None else
-                    sheet_update_coeffs(sheet_impedance.sigma_sheet, materials, grid.dt))
     prepared_step.release_dense(stepping_product)
     del conductors
     from rfx.stepping.slab_lumped import metadata
-    rlc_metas = metadata(self, grid, materials)
+    from rfx.model.materials import with_sheet_law
+    rlc_metas = metadata(self, grid, with_sheet_law(materials, sheet_impedance, grid), debye_spec=debye_spec)
     from rfx.stepping.slab_ports import global_plan
     port_plan = global_plan(self, grid, port_specs, lane, s_param_freqs, compute_s_params)
 
@@ -253,7 +250,8 @@ def execute_from_materials(
         )
 
     probes: list[ProbeSpec] = []
-    for pe in self._probes:
+    from rfx.measurement.identification import read_ringdown_probes
+    for pe in (*self._probes, *read_ringdown_probes(self._probes, "runners/_distributed_nu_execute.py")):
         idx = _grid_metric.field_index(grid, pe.position, pe.component)
         probes.append(ProbeSpec(
             i=int(idx[0]), j=int(idx[1]), k=int(idx[2]),
@@ -292,7 +290,7 @@ def execute_from_materials(
         material_drive=tuple(material_drive),
         port_plan=port_plan, msl_ports=bool(self._msl_ports), rlc_metas=rlc_metas,
         slab_records=records,
-        sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs,
+        sheet_impedance=sheet_impedance,
         prepare_only=port_plan is not None,
     )
     if port_plan is not None:
@@ -331,8 +329,9 @@ def forward_from_materials(
         s_params=result.get('s_params'), freqs=result.get('s_param_freqs'),
         wire_port_sparams=result.get('wire_port_sparams'),
         lumped_port_sparams=result.get('lumped_port_sparams'),
-        sparam_time_records=result.get('sparam_time_records'),
-        sparam_read_ids=result.get('sparam_read_ids'),
+        sparam_time_records=() if result.get('sparam_time_records') is None else result['sparam_time_records'],
+        sparam_read_ids=SReadPorts() if result.get('s_params') is None and result.get('sparam_read_ids') is None
+            else result.get('sparam_read_ids'),
         dft_planes=result.get('dft_planes'),
         **{key: result.get(key) for key in ('flux_monitors', 'ntff_data', 'ntff_box',
             'current_moment_data', 'current_moment_monitor', 'snapshots', 'snapshot_axes')})
@@ -340,6 +339,12 @@ def forward_from_materials(
 
 def dispatch_forward(self, *, plan, _solve_assembly, _call_args):
     """Apply shared multi-device admission before the graded execution fences."""
+    if _call_args.get("ringdown") is not None:
+        from rfx.ringdown._distributed import complete_forward
+        return complete_forward(self, _call_args["ringdown"], plan=plan, assembly=_solve_assembly,
+            bins=_call_args["port_s11_freqs"], devices=_call_args["devices"],
+            call=lambda: dispatch_forward(self, plan=plan, _solve_assembly=_solve_assembly,
+                _call_args=dict(_call_args, ringdown=None)))
     from rfx.model.distributed_ports import refuse_unsupported_distributed_features
     refuse_unsupported_distributed_features(
         self, lane="distributed multi-device forward()",

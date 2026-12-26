@@ -185,9 +185,9 @@ def _prepare_mixed_indices(
     for mp in msl_ports:
         span = msl_cross_section_span(grid, mp, require_contiguous_width=True)
         port_idx_meta.append(dict(
-            j_lo=span["w_lo"], j_hi=span["w_hi"],
+            i_feed=span["i_feed"], j_lo=span["w_lo"], j_hi=span["w_hi"],
             k_lo=span["n_lo"], k_hi=span["n_hi"],
-            j_centre=span["w_centre"], k_top=span["n_hi"], half=span["half"],
+            j_centre=span["w_centre"], j_substrate=span["w_substrate"], k_top=span["n_hi"], half=span["half"],
         ))
     return dy_arr, dz_arr, port_idx_meta
 
@@ -210,7 +210,7 @@ def _prepare_mixed_anchors(
             k_mid = (meta["k_lo"] + meta["k_hi"]) // 2
             i_feed_p = _msl_yz_cells(grid, msl_ports[p_idx])[0][0]
             eps_r_ref = float(np.asarray(
-                materials.eps_r[i_feed_p, meta["j_centre"], k_mid]
+                materials.eps_r[i_feed_p, meta["j_substrate"], k_mid]
             ))
         eps_r_ref_per_port.append(eps_r_ref)
         z0_hj, eps_eff_hj = hammerstad_jensen_z0_eps_eff(
@@ -241,27 +241,13 @@ def _prepare_mixed_anchors(
             )
         trace_k_per_port.append((_k_lo_tr, _k_hi_tr))
 
-    n_live_lw = np.ones(n_lw, dtype=np.int64)
-    if wire_mode:
-        from rfx.sources.sources import WirePort, _wire_port_live_cells
-        axis_map = {"ex": 0, "ey": 1, "ez": 2}
-        for idx, pe in enumerate(lw_entries):
-            if _mx_pec_edges_traced:
-                raise RfxRefusal(
-                    f'compute_mixed_s_matrix: wire port {idx} live cells depend on PEC '
-                    'geometry that is traced, so they cannot be counted. '
-                    'Make that geometry concrete or remove the port.'
-                )
-            end = list(pe.position)
-            end[axis_map[pe.component]] += pe.extent
-            wp = WirePort(
-                start=pe.position, end=tuple(end),
-                component=pe.component, impedance=pe.impedance,
-                excitation=pe.waveform, allow_in_absorber=pe.allow_in_absorber,
-            )
-            n_live_lw[idx] = _wire_port_live_cells(
-                grid, wp, _mx_pec_edge_masks)[2]
-    return z0_hj_per_port, beta0_per_port, eps_r_ref_per_port, trace_k_per_port, n_live_lw
+    if wire_mode and _mx_pec_edges_traced:
+        raise RfxRefusal(
+            'compute_mixed_s_matrix: wire port 0 live cells depend on PEC '
+            'geometry that is traced, so they cannot be counted. '
+            'Make that geometry concrete or remove the port.'
+        )
+    return z0_hj_per_port, beta0_per_port, eps_r_ref_per_port, trace_k_per_port
 
 
 def _check_mixed_flux(
@@ -418,9 +404,9 @@ def _run_mixed_drive(
     _diagnostics, _mx_pec_sheets, _mx_pec_wires, box_lw, debye_spec, flux_faces_lw, flux_names_msl,
     freqs_arr, grid, i_lw, lorentz_spec, magnitude_channel, materials, merge_diagnostics,
     n_freqs_used, n_lw, n_steps, pec_mask, plane_msl, run_idx,
-    v_lw, variant, vref_lw, wire_mode,
+    v_lw, variant, wire_mode,
 ):
-    """``vref_lw`` uses pre-injection voltage from wire accumulator slot 4 or lumped slot 2 when a separate reference channel is present."""
+    """``v_lw`` is the voltage over the port's whole gap: wire accumulator slot 3, lumped slot 0."""
     raw = variant._forward_from_materials(
         grid, materials, debye_spec, lorentz_spec,
         n_steps=n_steps, checkpoint=False, pec_mask=pec_mask,
@@ -440,14 +426,8 @@ def _run_mixed_drive(
         )
     for i_port in range(n_lw):
         _spec_i, vi = accs[i_port]
-        v_lw[run_idx, i_port, :] = np.asarray(vi[0])
+        v_lw[run_idx, i_port, :] = np.asarray(vi[3] if wire_mode else vi[0])
         i_lw[run_idx, i_port, :] = np.asarray(vi[1])
-        if wire_mode:
-            vref_lw[run_idx, i_port, :] = np.asarray(
-                vi[4] if len(vi) > 4 else vi[0])
-        else:
-            vref_lw[run_idx, i_port, :] = np.asarray(
-                vi[2] if len(vi) > 2 else vi[0])
 
     planes = raw.get("dft_planes")
     if not planes:
@@ -470,15 +450,11 @@ def _run_mixed_drive(
         for p, faces in enumerate(flux_faces_lw):
             acc = np.zeros(n_freqs_used)
             for nm, sgn in faces:
-                acc = acc + sgn * np.asarray(
-                    flux_spectrum(fmon[nm]), dtype=np.float64
-                )
+                acc = acc + sgn * flux_spectrum(fmon[nm], exact_f64=True)
             box_lw[run_idx, p, :] = acc
         for p, nm in enumerate(flux_names_msl):
-            plane_msl[run_idx, p, :] = np.asarray(
-                flux_spectrum(fmon[nm]), dtype=np.float64
-            )
-    return _diagnostics, raw, planes, v_lw, i_lw, vref_lw, box_lw, plane_msl
+            plane_msl[run_idx, p, :] = flux_spectrum(fmon[nm], exact_f64=True)
+    return _diagnostics, raw, planes, v_lw, i_lw, box_lw, plane_msl
 
 
 def _score_mixed_record(
@@ -496,9 +472,10 @@ def _score_mixed_record(
             from rfx.measurement.record_end import injection_end
             from rfx.sources.waveguide_port import settling_db_from_named_records
             _source_end = injection_end(
-                _ts_np.shape[0], raw.get("dt", grid.dt),
+                _ts_np.shape[0], raw["dt"],
                 records=variant._probes[_witness_base:_witness_base + _witness_total],
                 grid=grid, sim=variant)
+            from rfx.measurement.port_time import recorded_values
             from rfx.sparams._tail_witness import msl_time_channels
             _plane_records = raw.get("dft_time_records")
             _channels = msl_time_channels(
@@ -509,7 +486,7 @@ def _score_mixed_record(
                 [{**meta, "dy_arr": dy_arr} for meta in port_idx_meta],
                 trace_k_per_port, dz_arr, [port.direction for port in msl_ports],
             ) if _plane_records else []
-            _channels.extend((f"{record.id}/{channel}", record[channel])
+            _channels.extend((f"{record.id}/{channel}", recorded_values(record[channel]))
                              for record in raw.get("sparam_time_records") or ()
                              for channel in record.channels)
             _channels.extend((f"probe{i}", _ts_np[:, i])
@@ -522,7 +499,7 @@ def _score_mixed_record(
                                for channel, key in zip(record.channels, _port_groups[record.id]))
             _groups.update((f"probe{i}", "ez") for i in range(_ts_np.shape[1]))
             settling_db_runs[run_idx], settling_details[run_idx] = settling_db_from_named_records(
-                _channels, source_end_index=_source_end, dt=raw.get("dt", grid.dt),
+                _channels, source_end_index=_source_end, dt=raw["dt"],
                 freqs=freqs_arr, freq_max=self._freq_max, return_detail=True,
                 scale_groups=_groups, _channel_labels=_labels,
                 echo_bound=raw['settling_echo_bound'])

@@ -24,7 +24,7 @@ def cavity(path, sigma, slab=False, **options):
         options.setdefault("dx_profile", PROFILE)
     flat = path.startswith("2d")
     sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec",
-                     mode=path if flat else "3d", **options)
+                     mode=path if flat else "3d", snap="declared", **options)
     film = Box((.005, .002, -.0005 if flat else .001), (.005, .006, .001 if flat else .005))
     sim.add_thin_conductor(film, sigma_bulk=sigma, thickness=35e-6)
     if slab:
@@ -281,7 +281,7 @@ def test_lowered_carry(wide):
 def test_source_on_film_and_traced_weights():
     @jax.jit
     def weighted(weights):
-        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec")
+        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec", snap="declared")
         sim.add_thin_conductor(Box((.005, .002, .001), (.005, .006, .005)), sigma_bulk=2.9e3)
         sim.add_source((.005, .004, .003), "ez", waveform=lambda t: jnp.ones_like(t), amplitude_kind="field")
         sim.add_energy_windows("pulse", [(0, 1, weights)], (FILM,))

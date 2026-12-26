@@ -17,7 +17,7 @@ def test_f0_record_width_regime(ratio):
                            thickness=35e-6, surface_impedance_f0=f0)
     grid = sim._build_grid()
     nodes = np.arange(grid.ny, dtype=float) * float(grid.dx)
-    offset = 0.35 * float(grid.dx) if ratio < 1 else 0.0
+    offset = 0.25 * np.sqrt(2) * float(grid.dx) if ratio < 1 else 0.0
     expected = (nodes[3] - offset, nodes[8] + offset)
     record = sim.realized_geometry()
     entity = record.entities[0]

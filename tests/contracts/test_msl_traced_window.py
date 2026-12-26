@@ -21,7 +21,7 @@ def _cells(q):
     return jnp.asarray(_NOMINAL).at[24].add(q * 0.001).at[25].add(-q * 0.001)
 
 
-def _line(cells, *, traced=True, window=_WINDOW, pin=True, mode="uniform"):
+def _line(cells, *, traced=True, window=_WINDOW, pin=True, mode="uniform", top=0.003):
     """Closed lossy box with the bottom PEC wall as ground."""
     declaration = {"x": NominalProfile(_NOMINAL, traced_cells=window)} if traced else None
     sim = rfx.Simulation(
@@ -36,7 +36,7 @@ def _line(cells, *, traced=True, window=_WINDOW, pin=True, mode="uniform"):
     sim.add(rfx.Box((0., 0., 0.), (0.032, 0.016, 0.003)), material="line")
     sim.add(rfx.Box((0.025, 0., 0.), (0.032, 0.016, 0.003)), material="load")
     sim.add(rfx.Box((0., 0., 0.003), (0.032, 0.016, 0.008)), material="cover")
-    sim.add(rfx.Box((0.006, 0.006, 0.003), (0.028, 0.010, 0.003)), material="pec")
+    sim.add(rfx.Box((0.006, 0.006, 0.003), (0.028, 0.010, top)), material="pec")
     sim.add_msl_port(
         (0.006, 0.008, 0.), width=0.004, height=0.003, direction="+x",
         impedance=50., eps_r_sub=2.2, n_probe_offset=6, n_probe_spacing=3,
@@ -82,6 +82,19 @@ def test_cached_and_batched_msl_keep_plane_positions_and_read_live_cells():
         misplaced = profiles[0].at[21].add(0.0001).at[22].add(-0.0001)
         with pytest.raises(jax.errors.JaxRuntimeError, match="outside declared traced_cells"):
             compiled(misplaced).block_until_ready()
+
+
+def test_solid_strip_gives_the_plain_result_compiled_and_batched():
+    with jax.enable_x64():
+        cells = _cells(0.125)
+        concrete = _s11(cells, traced=False, top=0.004)
+
+        def read(widths):
+            return _s11(widths, top=0.004)
+
+        _check_peak(jax.jvp(read, (cells,), (jnp.zeros_like(cells),))[0], concrete)
+        _check_peak(jax.jit(read)(cells), concrete)
+        _check_peak(jax.vmap(read)(cells[None])[0], concrete)
 
 
 @pytest.mark.parametrize("mode", ["uniform", "laplace"])

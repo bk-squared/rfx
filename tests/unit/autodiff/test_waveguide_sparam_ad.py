@@ -24,9 +24,6 @@ solved domain equals the declared one.
 """
 from __future__ import annotations
 
-import hashlib
-import os
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -52,7 +49,6 @@ def _scoped_x64():
     with _enable_x64(True):
         yield
 
-_FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "fixtures")
 _FREQS = jnp.linspace(5e9, 6.5e9, 4)
 
 
@@ -84,56 +80,28 @@ def _make_wr90_sim():
 
 
 
-@pytest.mark.parametrize("mode_name,normalize", [
-    ("false", False),
-    ("true", True),
-    ("flux", "flux"),
-])
-def test_wg_smatrix_golden_equivalence_float64(mode_name, normalize):
-    """jnp float64 assembly matches pre-refactor numpy golden to 1e-6.
-    The 4-period snapshot has no physical oracle of its own because the record ends while the pulse
-    is in the guide.
+@pytest.mark.parametrize("normalize", [False, True, "flux"])
+def test_wg_smatrix_of_the_empty_guide_is_the_mesh_wave_in_float64(normalize):
+    """S21 = S12 = exp(-j beta L) with the TE10 beta of the cells and the time step, and no reflection.
+
+    The guide is 14 cells wide. The record holds the whole pulse, and the absorber behind it is the only reflector.
     """
-    golden_path = os.path.join(_FIXTURE_DIR, f"golden_wg_smatrix_normalize_{mode_name}.npy")
-    if not os.path.exists(golden_path):
-        pytest.skip(f"Golden fixture not found: {golden_path}")
-
-    golden = np.load(golden_path)
-    assert golden.dtype == np.complex128 and golden.shape == (2, 2, 4), (
-        "Golden input must be complex128 with shape (2, 2, 4)."
-    )
-
-    sha = hashlib.sha256(golden.tobytes()).hexdigest()
-    _EXPECTED_SHA = {
-        "false": "733efc8db8bee6fb39d795e12cafe9b3815ba7b3ccb668938053de4a4455f067",
-        "true":  "bcd91d6d198ba9df7943eaeeb77911ca6d5255099e909c19a382d0182b8b11d5",
-        "flux":  "99e0d3a1eab60c50776711e5b35e6af99f45bae52f7c65482b7bb15fa833e978",
-    }
-    assert sha == _EXPECTED_SHA[mode_name], (
-        f"Golden fixture sha256 mismatch for normalize={normalize}: "
-        f"got {sha}, expected {_EXPECTED_SHA[mode_name]}"
-    )
-
+    dx, light = 0.003, 299792458.0
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        res = _make_wr90_sim().compute_waveguide_s_matrix(
-            num_periods=4, normalize=normalize,
-        )
-
-    s = np.array(res.s_params, dtype=np.complex128)
-    diff = np.abs(s - golden)
-
-    print(f"\n[normalize={normalize}] per-freq max|delta| per (port_i, port_j):")
-    for i in range(s.shape[0]):
-        for j in range(s.shape[1]):
-            print(f"  S[{i},{j},:] max_err={diff[i,j,:].max():.3e}  "
-                  f"values={np.array2string(s[i,j,:], precision=6)}")
-
-    assert diff.max() < 1e-6, (
-        f"normalize={normalize}: max abs deviation {diff.max():.3e} exceeds 1e-6 gate. "
-        "Shape-divergence in the assembly — see per-frequency overlay above."
-    )
-
+        sim = _make_wr90_sim()
+        dt = float(sim._build_realized_grid().dt)
+        res = sim.compute_waveguide_s_matrix(num_periods=60, normalize=normalize)
+    s = np.asarray(res.s_params)
+    assert s.dtype == np.complex128 and s.shape == (2, 2, 4)
+    transverse = 2 / dx * np.sin(np.pi / (2 * 14))
+    stepped = np.sin(np.pi * np.asarray(_FREQS) * dt) / (light * dt / 2)
+    beta = 2 / dx * np.arcsin(dx / 2 * np.sqrt(stepped**2 - transverse**2))
+    left, right = np.asarray(res.reference_planes, dtype=float)
+    through = np.exp(-1j * beta * (right - left))
+    np.testing.assert_allclose(s[1, 0], through, rtol=0, atol=1e-4)
+    np.testing.assert_allclose(s[0, 1], through, rtol=0, atol=1e-4)
+    assert max(abs(s[0, 0]).max(), abs(s[1, 1]).max()) <= (1e-2 if normalize is False else 1e-9)
 
 
 @pytest.mark.parametrize("normalize", [False, True, "flux"])
