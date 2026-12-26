@@ -18,7 +18,7 @@ gives S-parameters for it:
 | discrete feed, component terminals | `add_port(...)` (lumped; with `extent=` a wire port) | `run(compute_s_params=True)`, or `forward(port_s11_freqs=...)` for gradients |
 | microstrip line | `add_msl_port(...)` | `compute_msl_s_matrix()` |
 | rectangular waveguide | `add_waveguide_port(...)` | `compute_waveguide_s_matrix()` |
-| coaxial line | `add_coaxial_port(...)` | experimental uniform `run()` / `forward()`; `compute_coaxial_line_reflection()`, `compute_coaxial_two_port()` |
+| coaxial line | `add_coaxial_port(...)` | experimental `run()` / `forward()` on one device; `compute_coaxial_line_reflection()`, `compute_coaxial_two_port()` |
 
 Each calculator takes one port family, apart from two that join families:
 `compute_mixed_s_matrix()` (lumped or wire plus microstrip) is experimental,

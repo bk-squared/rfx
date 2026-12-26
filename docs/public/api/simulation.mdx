@@ -312,7 +312,7 @@ edge conductivities directly inside a design box. It skips the cell mean.
 | `eps_override`, `sigma_override`, `mu_r_override` | whole-grid material arrays, shape `grid.shape`; they replace the registered materials everywhere |
 | `design_box=` with `design_eps_override=` / `design_sigma_override=` / `design_occupancy_override=` | a box-sized design region; far less reverse-mode memory than a whole-grid override (pass `checkpoint=False` with it) |
 | `pec_occupancy_override` | relaxed metal occupancy in [0, 1] |
-| `port_s11_freqs=` | lumped/wire S at these frequencies, shape (ports, ports, frequencies), with the driven port's column filled; on either mesh; over several devices see [Multi-device runs](/rfx/run/multi-device/) |
+| `port_s11_freqs=` | lumped/wire S at these frequencies, shape (ports, ports, frequencies). On a graded mesh every column is filled; on a uniform mesh, or with `ringdown=`, only the driven port's. Over several devices see [Multi-device runs](/rfx/run/multi-device/) |
 | `rlc_values_override={index: {"R": ..., "L": ..., "C": ...}}` | values of registered `add_lumped_rlc` elements |
 
 **`gradient="adjoint"`.** The default `gradient="autodiff"` differentiates the

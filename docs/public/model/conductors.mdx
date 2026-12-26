@@ -524,15 +524,17 @@ add in phase and the current peaks, and across the rim it falls. This current
 is what a resistive card or an absorber is for: it sets what the sheet
 absorbs and what it scatters.
 
-The reference is openEMS given the same discrete sheet. Each solver
-normalises the current by its own incident field, and the half-covered rim
-edges carry 1000 Ω in both. Along the cut through the centre, rfx is within
-0.14 % of openEMS inside the disk and 0.16 % near the rim on λ/20 cells, and
-within 0.10 % and 0.08 % on λ/40 cells. The outermost edge cells, where the
-current falls, differ by at most 0.22 % and 0.07 %. That is two meshes, and
-the agreement improves with the cell. Both solvers have the same staircased
-rim, so this checks the sheet itself, not how well the rim stands for a circle:
-check the absorption of a curved film on three meshes. Preflight's upper value
+The reference is openEMS with the same sheet resistance on the same mesh. Each
+solver normalises the current by its own incident field. Along the cut through
+the centre the two sheets are equal edge for edge, and rfx is within 0.14 % of
+openEMS inside the disk and 0.16 % near the rim on λ/20 cells, and within
+0.10 % and 0.08 % on λ/40 cells. The outermost edge cells, where the current
+falls, differ by at most 0.22 % and 0.07 %. That is two meshes, and the
+agreement improves with the cell. Away from the cut the staircased rims differ:
+each solver samples the circle at its own points, so 160 edges per direction
+carry another resistance on λ/40 cells. This checks the current along the cut,
+not the map near the rim and not how well the rim stands for a circle: check
+the absorption of a curved film on three meshes. Preflight's upper value
 (`film_edge_loss`) holds only while the film is small against the wavelength,
 which this disk is not. It was measured with
 scripts that are not part of this repository.

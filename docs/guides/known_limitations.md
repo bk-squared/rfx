@@ -133,6 +133,7 @@ uniform `run()` with no S argument: with two driven lumped ports the graded run
 returns fields and S=None with the isolated-drive warning (uniform drives each
 port in its own scan). On one device, the uniform and graded `run()` drive scans drive each
 port in turn, so a passive port still gets its S column.
+Graded `forward(port_s11_freqs=...)` with two or more ports does the same. Uniform
 `forward(port_s11_freqs=...)` and the single-wire path read one record and,
 with every port passive, refuse an explicit S request or warn and return no S
 for a default request; the per-port V, I and V_ref spectra stay in
@@ -143,19 +144,18 @@ decomposition and the wire default: the remaining exception to one wave
 definition per port kind. On one device `run()` and `forward()` form this S
 for periodic declarations too.
 
-### A passive lumped port on a graded mesh split across devices
+### On a uniform mesh `forward()` fills only the driven port's S column
 
 Tracker: #3271
 
-With one driven lumped port and another declared with `excite=False`,
-a single record supplies only the driven column. The passive receiver
-still contributes to that column. An explicit `run(compute_s_params=True,
-devices=...)` refuses the full matrix because the passive port needs its
-own drive. With the default request, `run()` warns and returns
-`s_params=None`. On the same devices, `forward(distributed=True,
-port_s11_freqs=...)` returns the driven column and fills the undriven
-column with NaN. Exclude that column from objectives. To obtain all
-columns, use `run()` on one device if the model fits.
+`forward(port_s11_freqs=...)` on a uniform mesh reads one record. It returns
+the column of the driven lumped or wire port and NaN in the columns of the
+ports declared with `excite=False`; two driven ports are refused. With
+`ringdown=`, which takes wire ports only, the same holds on a graded mesh. Leave the NaN columns out of an
+objective, and make one call per driven port to obtain the others. `run()` on
+one device fills every column, and so does `forward(port_s11_freqs=...)`
+without `ringdown=` on a graded mesh, on one device or several. On several
+devices a uniform mesh refuses a port with `excite=False`.
 
 ### S-parameters from a run with several excited ports
 
@@ -406,7 +406,7 @@ Tracker: #1632
 
 ### Under a trace, preflight does not judge a traced permittivity, and two traced materials are smoothed as two media.
 
-Tracker: #2436
+Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_preflight_not_judged_traced.py::test_p1_material)
 
 `jax.grad`, `jax.jit` and `jax.vmap` over a material's `eps_r` now run through `subpixel_smoothing=True` (uniform and graded mesh) and `"kottke_pec"` (uniform mesh); `"full_tensor"` refuses a traced `eps_r` (#2441; see the full-tensor entry on non-Box shapes).
 With the default `skip_preflight=False`, `forward()` with a traced `eps_r` runs: each preflight check that reads the traced permittivity warns that it was not judged and names the input, for example `not judged: _validate_mesh_quality reads a traced input (add_material(eps_r))` (`tests/unit/preflight/test_preflight_not_judged_traced.py`), and the gradient equals the one with `skip_preflight=True` (`tests/unit/geometry/test_traced_eps_smoothing.py`).
@@ -854,15 +854,16 @@ a synthetic 2.1 µm-cell box driven at 180 GHz gives NaN, and the same box scale
 A longer record does not help the small structure. What to do: raise the source amplitude (S does not depend on it), or use
 `precision="float64"`. Check that a gradient is finite before using it.
 
-### The staircased coax line can be 40–44 ohm for a drawn 48.6-ohm line.
+### The staircased coax line can be 32–48 ohm for a drawn 48.6-ohm line.
 
 Tracker: #1958
 
-On these meshes the built coax line is 40–44 ohm for a drawn 48.6 ohm, so the 50-ohm |S11| of a matched coax through-line reads up to about 0.14.
+On these meshes the built coax line is 32.0–48.4 ohm for a drawn 48.6 ohm. One step from 50 ohm to the lowest of them
+reflects |S11| = 0.22, and the two ends of a through-line can add to 0.42.
 The cause is the staircased line, not the port; `line_impedances` reports the built value.
 Setting `impedance=` to that value requests the line's own reference; it does not correct the built geometry.
-A finer mesh changes Z_built non-monotonically: 40.55 / 44.08 / 41.29 ohm at
-0.4 / 0.3 / 0.2 mm on the SMA line (measured; record kept with the project).
+A finer mesh changes Z_built non-monotonically: 44.8 / 32.0 / 45.4 / 48.4 / 45.0 ohm at
+0.5 / 0.4 / 0.3 / 0.25 / 0.2 mm for the default port centred on a mesh node (measured; record kept with the project).
 
 ### A coax-fed patch's S11 does not yet converge over three uniform meshes.
 
@@ -1499,15 +1500,6 @@ The spread of |S11| across those three offsets, largest over the band, is 0.043 
 The spread of |S21| on the same lines is 0.010, 0.009 and 0.023.
 These are the numbers on the test's meshes (cells of h/4, h/3 and h/4); other meshes were not measured.
 Until a fix lands, read the |S11| of a well-matched microstrip structure as uncertain by about this much, and keep the probe offset fixed when you compare designs.
-
-### The default microstrip drive can stand up to three quarters of a cell to one side of the strip.
-
-Tracker: #3717
-
-It depends on the port's width in cells: 6.60 cells are centred, 6.65 cells stand a quarter of a cell to one side,
-6.75 three quarters. A symmetric circuit then gets a one-sided field near the port, which looks like an odd mode.
-Check on the first step that the field is the same on both sides of the strip. A port width that differs by a few
-hundredths of a cell shows how much a result depends on it. It is a comparison, not a correction.
 
 ### A lumped element close to a microstrip feed can lie before the automatic probes and is then missing from S.
 
@@ -2330,7 +2322,7 @@ optimization that starts from an empty profile then sees no direction to go. Sta
 
 ### Multi-device forward supports four whole-grid overrides
 
-Tracker: #3049
+Tracker: none — accepted limitation (refused at default: tests/unit/runners/test_forward_distributed_uniform.py::test_unsupported_keyword_refused)
 
 On uniform and graded meshes, `forward(distributed=True)` takes `eps_override`, `sigma_override`, `pec_mask_override` and `pec_occupancy_override`. The Boolean mask adds PEC cells. The other three inputs support gradients of probe signals. Use the default `edge_keep` occupancy model on several devices. Use one device for design boxes and a uniform mesh on one device for `mu_r_override` or `rlc_values_override`. Uniform multi-device forward still refuses checkpointing and gradients through port S.
 

@@ -234,14 +234,17 @@ every column is filled. Use `s_param_freqs=` to choose the frequencies.
 On a graded mesh over several devices, set `n_steps` to the length you want and
 omit `s_param_n_steps`, or set both equal; another length is refused.
 
-`forward(port_s11_freqs=...)` reads only the one record it runs, so it fills
-only the column of the port driven in it; the other columns are NaN, and a
-record with two or more driven ports is refused (each entry would be a sum
-over the drives). Drive one port per call, with the others passive
+What `forward(port_s11_freqs=...)` fills depends on the mesh. On a graded mesh
+with two or more ports it drives each port in turn, passive ports included, and
+fills every column, on one device or several. On a uniform mesh, and with
+`ringdown=` on either mesh, it reads only the one record it runs: it fills the
+column of the port driven in it, the other columns are NaN, and a record with
+two or more driven ports is refused (each entry would be a sum over the
+drives). There, drive one port per call, with the others passive
 (`excite=False`). S11 is `s_params[0, 0]`, S21 `s_params[1, 0]`.
 
 When every port is passive, a request that reads one record
-(`forward(port_s11_freqs=...)`, or `run()` with a single wire port) has no S
+(`forward(port_s11_freqs=...)` on a uniform mesh, or `run()` with a single wire port) has no S
 to give: an explicit request is refused, and a default one warns and returns
 no S. The per-port V, I and V_ref spectra stay available in
 `lumped_port_sparams` / `wire_port_sparams` from `run(compute_s_params=False)`.

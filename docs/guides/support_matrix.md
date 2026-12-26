@@ -593,8 +593,8 @@ Passivity, reciprocity, replay and warning checks are necessary, but none of
 them alone shows that a result is accurate. The automatic checks also differ by
 calculator: the microstrip and waveguide calculators check the power in every
 driven column; lumped and wire results are checked only for non-finite or too
-large individual `|S|` values; `compute_coaxial_line_reflection(...)` has no
-shared passivity check (`compute_coaxial_two_port(...)` has). An absent warning
+large individual `|S|` values; `compute_coaxial_line_reflection(...)` warns when
+|S11| is above 1.01, and `compute_coaxial_two_port(...)` has the shared passivity check. An absent warning
 therefore means different things for different port families.
 
 ### API summary
@@ -602,13 +602,13 @@ therefore means different things for different port families.
 | Primitive | Calculation API | Result | Current status |
 |---|---|---|---|
 | Lumped `add_port(..., extent=None)` | `run(compute_s_params=True, s_param_freqs=...)` | `Result.s_params`, `Result.freqs` | **limited**: a one-cell feed with a scalar reference impedance, not a transmission-line mode; uniform or graded mesh |
-| Lumped `add_port(..., extent=None)` | `forward(port_s11_freqs=...)` | `ForwardResult.s_params`, `.freqs` (shape (ports, ports, frequencies): the driven port's column, the others NaN) | **limited**: uniform or graded mesh, one device or several |
+| Lumped `add_port(..., extent=None)` | `forward(port_s11_freqs=...)` | `ForwardResult.s_params`, `.freqs` (shape (ports, ports, frequencies): every column on a graded mesh; on a uniform mesh the driven port's column, the others NaN) | **limited**: uniform or graded mesh, one device or several |
 | Wire `add_port(..., extent=...)` | `run(compute_s_params=True, s_param_freqs=...)` | `Result.s_params`, `Result.freqs` | **limited**: a feed spread over `extent`; on a graded mesh experimental |
-| Wire `add_port(..., extent=...)` | `forward(port_s11_freqs=...)` | `ForwardResult.s_params`, `.freqs` (shape (ports, ports, frequencies): the driven port's column, the others NaN) | **limited**: uniform or graded mesh, one device or several |
+| Wire `add_port(..., extent=...)` | `forward(port_s11_freqs=...)` | `ForwardResult.s_params`, `.freqs` (shape (ports, ports, frequencies): every column on a graded mesh; on a uniform mesh, or with `ringdown=`, the driven port's column, the others NaN) | **limited**: uniform or graded mesh, one device or several |
 | `add_msl_port(...)` | `compute_msl_s_matrix(...)` | `MSLSMatrixResult.S`, `.freqs`, `.Z0`, `.beta`, `.port_names`, `.reliable`, `.probe_clearance`, `.beta_railed`, `.reference_impedances` | **limited**: quasi-TEM (`mode="laplace"`) on a uniform mesh; on a graded mesh experimental; `mode="eigenmode"` refused |
 | `add_waveguide_port(...)` | `compute_waveguide_s_matrix(...)` | `WaveguideSMatrixResult.s_params`, `.freqs`, `.port_names`, `.port_directions`, `.reference_planes` | **limited** to the documented single-mode checks below. Graded meshes remain experimental outside the stated cases. |
 | `add_waveguide_port(...)` | `run(...)` | `Result.waveguide_sparams[name]` | **limited** to per-port output. With one driven port, `s_driven` gives its column in both `run()` and `forward()`. |
-| `add_coaxial_port(...)` | `run(...)` / `forward(...)` | `Result` / `ForwardResult` | **experimental**: uniform single-device line, reference-plane S11 and occupancy gradients; antenna-level independent-solver result not yet shown |
+| `add_coaxial_port(...)` | `run(...)` / `forward(...)` | `Result` / `ForwardResult` | **experimental**: one device, uniform cells throughout the feed; reference-plane S11 and occupancy gradients; antenna-level independent-solver result not yet shown |
 | `add_coaxial_port(...)` | `compute_coaxial_line_reflection(...)` | `CoaxialLineReflectionResult` | **limited**: one `face="top"` port on a line the calculator builds itself |
 | `add_coaxial_port(...)` | `compute_coaxial_two_port(...)` | `CoaxialTwoPortResult` | **limited**, validated with scope: one through-line family, symmetric (TM0n) discontinuities only |
 | `add_coaxial_port(...)` + `add_msl_port(...)` | `compute_coax_msl_transition(...)` | `CoaxMSLTransitionResult` | **not supported (deprecated); removed after 2.3**; result remains **experimental**, diagnostic only: the matrix is not passive (mechanism unresolved) and is refused by default |
@@ -957,7 +957,7 @@ transition keeps its analytic Hammerstad–Jensen impedance.
 S at the 50-ohm `impedance=` therefore includes the built line's mismatch; see
 [known limitations](known_limitations.md) for its size.
 
-Uniform single-device `run()` and `forward()` return coax S11 at the declared reference plane. The former
+On one device, `run()` and `forward()` return coax S11 at the declared reference plane. The former
 `compute_coaxial_s_matrix(...)` is removed.
 
 ### Floquet/Bloch and non-port observables

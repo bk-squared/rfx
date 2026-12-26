@@ -87,6 +87,8 @@ tan_delta, *, f_ref, band)` returns Debye poles whose loss tangent stays at
 and tanδ:
 
 ```python
+from rfx import constant_loss_tangent
+
 m = constant_loss_tangent(4.04, 0.021, f_ref=2e9, band=(2e9, 5e9))
 sim.add_material("fr4", eps_r=m.eps_inf, debye_poles=m.poles)
 ```
