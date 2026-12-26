@@ -1190,7 +1190,8 @@
         "staggered_area",
         "node_coords",
         "periodic_axes",
-        "normal_h_weights"
+        "normal_h_weights",
+        "image"
       ]
     },
     "init_multimode_waveguide_port": {

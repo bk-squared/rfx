@@ -44,31 +44,16 @@ Wire-port `forward(ringdown=...)` refuses the drive because it must verify
 that the source is off throughout the identification window. Repeat the
 solve with concrete waveform values to judge settling or complete ring-down.
 
-### Small conductivity losses can give biased decay and Q in float32
+### A very small conductivity in a Debye, Lorentz or Drude material is rounded in float32
 
-Tracker: #3184
+Tracker: #3208
 
-A low-loss resonator can return a biased decay rate and Q with
-`precision="float32"`. The electric update forms and stores
-`Ca=(1-x)/(1+x)`, where `x=sigma*dt/(2*epsilon)`. Rounding a coefficient close
-to one quantizes the small loss per step. For a dielectric represented by an
-equivalent conductivity at frequency `f`, `x=pi*f*dt*tan_delta`.
-
-This was measured on a homogeneous, closed PEC cavity on the uniform,
-single-device CPU path. In that cavity the decay-rate errors were +0.027 %,
-+0.14 %, -1.65 %, and +19.2 % at `x=1e-4`, `1e-5`, `1e-6`, and `1e-7`,
-respectively; Q errors were +1.7 % at `1e-6` and -16.1 % at `1e-7`.
-These are measured samples, not a universal boundary below which every result
-has the same error. The non-uniform and multi-device paths reach the same
-coefficient expression by source tracing; this cavity result has not yet
-been measured on those paths. This entry does not establish the behavior of
-dispersive damping or every other loss representation.
-
-Use `precision="float64"` with JAX 64-bit mode enabled on a backend that
-supports it. It gave much smaller decay errors in this single-device CPU
-case. Explicit float64 is currently refused on the multi-device paths and on
-the Apple MPS backend, so it is not a workaround available there. It does not
-replace the normal mesh and record-length checks for the result being read.
+In single precision the electric update of a material with poles stores its loss inside a coefficient next to one, so the
+conductivity acts in steps of 6e-8 per time step. With `n = 2**24 * sigma * dt / eps` the loss is off by up to `0.5/n`:
+in a closed box filled with a loss-free Lorentz dielectric of loss tangent 1e-5 at 14.7 GHz on 1 mm cells (n = 30) the
+decay was 1.2 % too slow. The decay of the poles themselves is not affected in this way. A material without poles keeps
+its declared loss. Use `precision="float64"` inside `jax.enable_x64()` where such a small loss matters; the multi-device
+paths refuse it.
 
 ### The settling check's partial SVD can cost more than full SVD when it falls back
 
@@ -1302,12 +1287,6 @@ not fall with record length: it is the a/45 mesh. Measured on an empty WR-90 at 
 (f/fc 1.07–1.20) on 2026-10-28; record kept with the project.
 Give `n_steps` explicitly when the band starts below 1.2 fc.
 
-### When two modes of a waveguide cross-section share a cutoff (for example TE10 and TE01 on a square guide, or TE20 and TE01 on a guide twice as wide as it is high), `rfx.eigenmode.solve_waveguide_modes` returns that pair in an arbitrary basis chosen by the eigensolver, which can differ between machines.
-
-Tracker: #2725
-
-The waveguide ports' own mode profiles do not have this problem: they take the requested mode within the pair.
-
 ### Saved waveguide-port configurations checked in another process can read "cannot judge" for a correct record.
 
 Tracker: #2988
@@ -1528,8 +1507,8 @@ The same rounding-level choice of poles reaches a gradient taken through the com
 resonance (a lossy PEC box, eps_r 2.2, Q about 5000, its TM110 resonance at 12.425 GHz seen through a short corner wire
 port), dS11/d ln(eps_r) with the poles identified from the port alone was 2.1 % off on one machine, and up to 6.8 % at
 another source scale, while the gradient check of 2.3.1 (the same gradient through the completion from [T/4, T] against
-[T/2, T], 1 % per bin) read 0.27 % and passed. The check now ends its earlier window at 3T/4; this case has not been run
-with it. With `RingdownSpec(identification_probes=...)` the error was 0.18 to
+[T/2, T], 1 % per bin) read 0.27 % and passed. The check now ends its earlier window at 3T/4 and can still pass a wrong
+gradient there: at one source scale it read 0.995 % while the error was 3.9 %. With `RingdownSpec(identification_probes=...)` the error was 0.18 to
 0.20 % on every run, and the check read it at 0.94 to 0.99 of its size.
 What to do: do not read a `settling_db` difference between versions or hosts as a change of the field; read
 `settling_witness["error_per_bin"]` beside it, or compare at a longer record. For a gradient at a weakly coupled resonance, pass
@@ -1716,10 +1695,10 @@ settled-spectrum gradients only.
 Tracker: #3696
 
 Reverse mode (`jax.grad`) through the half-precision fields is refused. `jax.jvp` runs, and it stores its derivative
-fields in half precision too, so a small one can be rounded to zero inside the absorber; how much that costs is not
-measured. Before the refusal, the reverse derivative of the energy at a probe inside a slab read -0.22 on 1/3 mm cells,
-where a centred difference of the same runs gave +0.355. Compute derivatives with `precision="float32"`, the default:
-there the derivative and the difference were both +0.363.
+fields in half precision too, so a derivative asked for with a very small direction is rounded off. For the energy at a
+probe inside a slab on 1/2 mm cells, a direction of 1 gives +0.364, as `precision="float32"` does; the same direction
+scaled by 1e-5 gives +0.23 after scaling back. Use a direction near 1, or compute derivatives with
+`precision="float32"`, the default.
 
 ### Port-only ring-down completion can miss the gradient of a weakly coupled high-Q resonance.
 

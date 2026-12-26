@@ -128,6 +128,14 @@ its net flux around a source does not depend on where the box sits or how
 large it is, and a plane on a magnetic (PMC) face reads zero
 (`tests/contracts/test_flux_box_closure.py`).
 
+Keep `dft_window="rect"` for a pulse. `"hann"` and `"tukey"` weigh each step of
+the record, so they weigh a pulse by the time at which it passes the plane: two
+planes 60 mm apart in empty space read a flux ratio of 3.5 to 4.1 with `"hann"`
+where 1 is right, and a longer record does not help. `run()` and `forward()`
+warn about it and add `flux.window_on_pulse` to `result.diagnostics`. A window
+fits a drive that is still on when the record ends, such as `CWSource`. There
+`"hann"` came within 0.4 % of 1 over 6000 steps and `"rect"` within 4.2 %.
+
 `forward()` accumulates the flux monitors you declare as well, with the same
 values as `run()` bit for bit, and returns them in
 `ForwardResult.flux_monitors`; they add to the autodiff tape, so a gradient

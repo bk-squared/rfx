@@ -108,7 +108,8 @@ def flux_metadata(monitors, *, window, phase=None):
     return tuple(_with_phase(
         (m.axis, m.index, m.freqs, tuple(field_channel(c) for c in _FLUX_COMPONENTS[m.axis]),
          flux_regions(m), m.normal_h_zero, m.normal_h_weights, m.normal_periodic)
-        + ((m.total_steps, m.window, m.window_alpha) if window else ()), phase)
+        + ((m.total_steps, m.window, m.window_alpha) if window else ()),
+        None if phase is None else phase._replace(image=m.image))
         for m in monitors)
 
 
@@ -206,7 +207,8 @@ def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow
         fluxes.append(_with_phase(
             (axis, index, owner.frequencies, tuple(field_channel(c.name) for c in owner.channels),
              tuple(box[2] for box in boxes), *owner.normal_h,
-             plan.time_base.record_length, owner.dft_window, owner.dft_window_alpha), phase))
+             plan.time_base.record_length, owner.dft_window, owner.dft_window_alpha),
+            None if phase is None else phase._replace(image=monitor.image)))
     return tuple(planes), tuple(fluxes) + flux_metadata(flux_monitors[len(selected):], window=True,
                                                       phase=phase)
 

@@ -735,9 +735,11 @@ def run_until_decay(
     refuse_radiated_flux_stop(radiated_flux_box, decay_by, boundary)
     use_flux_stop = radiated_flux_box is not None
     if use_flux_stop:
-        from rfx.measurement.radiated_flux import make_radiated_power
+        from rfx.measurement.radiated_flux import make_power_ahead, make_radiated_power
         flux_power = vector_pad.physical_reader(make_radiated_power(grid, radiated_flux_box), _pad)
 
+    side_step = (lambda c, xs, inv: jax.lax.scan(lambda cc, x: step_fn(cc, x, inv), c, xs)[0],
+                 lambda n: one_step_xs(n, src_waveforms, mag_src_waveforms), _inv_args)
     energy_stop, energy = make_decay_stop(
         grid, _setup.ctx_kwargs["materials"], dt=_setup.dt, thr=decay_by, min_steps=min_steps,
         rlc_metas=_setup.rlc_meta,
@@ -746,10 +748,10 @@ def run_until_decay(
         absorbing=bool(boundary == "cpml" and grid.cpml_layers > 0
                        and padded_axes(grid, drop_periodic_axes(cpml_axes, _setup.periodic))),
         mag_sources=mag_sources, tfsf=tfsf, waveguide_ports=waveguide_ports, dx=dx,
-        periodic=_setup.periodic, side_step=(lambda c, xs, inv: jax.lax.scan(lambda cc, x: step_fn(
-            cc, x, inv), c, xs)[0], lambda n: one_step_xs(n, src_waveforms, mag_src_waveforms), _inv_args))
+        periodic=_setup.periodic, side_step=side_step)
     stop_rule = energy_stop
     if use_flux_stop:
+        power_ahead = make_power_ahead(flux_power, side_step, check_interval, max_steps)
         stop_rule = make_field_decay_stop(
             grid, materials=_setup.ctx_kwargs["materials"], dt=_setup.dt,
             thr=decay_by, min_steps=min_steps, interval=check_interval,
@@ -825,7 +827,8 @@ def run_until_decay(
             _reporter.report(actual_steps)
 
         if use_flux_stop:
-            stopped = stop_rule.check(actual_steps, lambda: flux_power(carry["fdtd"]))
+            stopped = stop_rule.check(actual_steps, lambda: flux_power(carry["fdtd"]),
+                                      lambda: power_ahead(carry, actual_steps))
         else:
             stopped = stop_rule.check(actual_steps, lambda: energy(carry, actual_steps))
         if stopped is not None:

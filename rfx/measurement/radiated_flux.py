@@ -2,6 +2,7 @@
 
 from functools import partial
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -40,7 +41,7 @@ def make_radiated_power(grid, box):
                    weights=weights, two_d=two_d)
 
 
-def radiated_power(state, bounds, shape, *, weights=None, two_d=False) -> float:
+def radiated_power(state, bounds, shape, *, weights=None, two_d=False) -> jax.Array:
     """Signed co-located flux in common units for the decay ratio.
 
     Use unit weights only for equal measures. The Yee half-cell sample
@@ -71,4 +72,30 @@ def radiated_power(state, bounds, shape, *, weights=None, two_d=False) -> float:
     if not two_d:
         p += face(2, (ii, jj, kh), ex, hy, ey, hx)
         p -= face(2, (ii, jj, kl), ex, hy, ey, hx)
-    return float(p)
+    return p
+
+
+def make_power_ahead(power, side_step, interval, max_steps):
+    """``largest(carry, count)``: the largest |power| over the next ``interval`` steps, read at every step.
+
+    The power of a ringing mode passes zero twice per period. Readings that lie a whole number of half periods
+    apart can all fall there, so the stop asks this before it ends a run. The steps are the loop's own
+    program on a copy of ``carry``; ``side_step`` is that of ``make_decay_stop``. At the step cap it is 0.
+    """
+    program, xs_of, extra = side_step
+
+    @jax.jit
+    def scan(carry, xs, extra):
+        def body(c, x):
+            c = program(c, jax.tree_util.tree_map(lambda v: v[None], x), extra)
+            return c, jnp.abs(power(c["fdtd"]))
+        return jnp.max(jax.lax.scan(body, carry, xs)[1])
+
+    def largest(carry, count):
+        rows = [xs_of(n) for n in range(count, min(count + interval, max_steps))]
+        if not rows:
+            return 0.0
+        xs = jax.tree_util.tree_map(lambda *v: jnp.concatenate(v), *rows)
+        return float(scan(carry, xs, extra))
+
+    return largest

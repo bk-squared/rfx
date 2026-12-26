@@ -1,4 +1,6 @@
 """Record-end coverage of returned frequency-domain accumulators."""
+import warnings
+
 from rfx.errors import AccuracyWarning
 from rfx._warning_origin import user_stacklevel
 from dataclasses import dataclass
@@ -63,6 +65,11 @@ def accumulator_records(result):
     return tuple(rows)
 
 
+def _record_length(result, n_steps):
+    series = getattr(result, "time_series", None)
+    return series.shape[0] if series is not None else n_steps
+
+
 def accumulator_coverage(result, *, sim=None, tfsf=None, n_steps=None):
     """Collect the same drives as the probe witness, at accumulator corners.
 
@@ -75,8 +82,7 @@ def accumulator_coverage(result, *, sim=None, tfsf=None, n_steps=None):
     records = accumulator_records(result)
     if not records:
         return AccumulatorCoverage()
-    series = getattr(result, "time_series", None)
-    n_record = series.shape[0] if series is not None else n_steps
+    n_record = _record_length(result, n_steps)
     if n_record is None:
         return AccumulatorCoverage(tuple(
             (name, None, None, "cannot judge: the record length is not available "
@@ -109,7 +115,6 @@ def with_coverage(db, witness, coverage):
 
 def warn_uncovered(witness):
     """One warning for the first uncovered accumulator, before other advisories."""
-    import warnings
 
     failed = next((r for r in witness.get("coverage", ()) if r["verdict"] != "covered"), None)
     if failed is None:
@@ -122,3 +127,47 @@ def warn_uncovered(witness):
                   f"(record step {failed['n_record']}, end step {failed['end_step']}){extra}",
                   AccuracyWarning, stacklevel=user_stacklevel())
     return True
+
+
+def warn_windowed_flux(sim, result, *, n_steps=None):
+    """Say when a flux monitor's window meets a drive that ends inside the record.
+
+    The window weighs each sample by its step, so it weighs a pulse by the
+    time at which the pulse passes the plane. The drives are the same ones the
+    probe witness reads, at the source rather than at a probe.
+    """
+    from rfx.core.jax_utils import is_tracer
+    from rfx.diagnostic_records import Diagnostic
+    from rfx.measurement.record_end import injection_end
+
+    windowed = [m for m in sim._flux_monitors if getattr(m, "dft_window", "rect") != "rect" and not (
+        m.dft_window == "tukey" and not is_tracer(m.dft_window_alpha) and m.dft_window_alpha <= 0)]
+    n_record = _record_length(result, n_steps) if windowed else None
+    if n_record is None:
+        return result
+    n_record = int(n_record)
+    dt = getattr(result, "dt", None)
+    _, _, drives = injection_end(
+        n_record, result.grid.dt if dt is None else dt, grid=result.grid, sim=sim,
+        waveguide_ports=getattr(result, "waveguide_ports", None),
+        tfsf_angle_deg=getattr(result, "tfsf_angle_deg", None), return_detail=True)
+    ended = [(name, step) for name, kind, step in drives if kind == "ok" and step > 0]
+    unknown = [name for name, kind, _ in drives if kind in ("traced", "unavailable")]
+    if not ended and not unknown:
+        return result
+    if ended:
+        name, step = max(ended, key=lambda drive: drive[1])
+        cause = f"{name} ends at step {step} of {n_record}"
+    else:
+        step, cause = "unknown", f"the end of {unknown[0]} cannot be judged, and it may be a pulse"
+    monitors = ", ".join(f"{m.name!r} ({m.dft_window})" for m in windowed)
+    message = (
+        f"flux monitor window on a pulse: {monitors}; {cause}. The window weighs a pulse by the time at which it "
+        "passes the plane, so the flux depends on where the plane stands and on the record length, and a ratio of two "
+        "planes or two runs is wrong. Use dft_window='rect' (the default) and a record long enough for the fields to "
+        "die away; a window fits only a drive that is still on when the record ends.")
+    warnings.warn(message, AccuracyWarning, stacklevel=user_stacklevel())
+    found = tuple(Diagnostic("flux.window_on_pulse", "warning", m.name, message,
+                             {"window": m.dft_window, "drive_end_step": step, "n_steps": n_record})
+                  for m in windowed)
+    return result._replace(diagnostics=(*result.diagnostics, *found))

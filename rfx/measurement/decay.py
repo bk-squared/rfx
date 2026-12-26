@@ -361,7 +361,11 @@ def refuse_radiated_flux_stop(box, until_decay, boundary):
 
 @dataclass
 class FluxStop:
-    """Radiated-power envelope, with its peak tracked from the first check."""
+    """Radiated-power envelope, with its peak tracked from the first check.
+
+    ``ahead`` gives the largest power over the next interval, read at every step. A stop needs it low as well:
+    readings one interval apart can all fall on the zeros of a ringing mode's power.
+    """
 
     thr: float
     min_steps: int
@@ -378,7 +382,7 @@ class FluxStop:
     echo_bound: Mapping[str, float | str | None] | None = None
     dt: float | None = None
 
-    def check(self, count, power):
+    def check(self, count, power, ahead=None):
         if count % self.interval:
             return self.stop
         sample = abs(float(power()))
@@ -394,7 +398,11 @@ class FluxStop:
             self.below += 1
             if (self.stop is None and self.below >= self.consecutive and self.thr > 0
                     and echo_stop_ready(self, count)):
-                self.stop = count
+                coming = 0.0 if ahead is None else ahead()
+                if coming < self.thr * self.peak:
+                    self.stop = count
+                else:
+                    self.history.append(coming)
         else:
             self.below = 0
         return self.stop

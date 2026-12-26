@@ -957,7 +957,7 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                 for k in np.flatnonzero(np.any(uncertain, axis=1)):
                     reasons.append(f"{label}: identification windows disagree at {bins[k]:.12g} Hz")
         except (ValueError, np.linalg.LinAlgError, FloatingPointError) as exc:
-            reasons.append(f"{label}: {exc}")
+            reasons.append(_screen.refuse(f"{label}: {exc}"))
     for k in np.flatnonzero(kept_count == 0):
         if dropped_names[k]:
             reasons.append(f"every channel dropped at read bin {bins[k]:.12g} Hz")

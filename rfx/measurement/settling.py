@@ -204,10 +204,11 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
     """Attach the value witness and warn for requested spectral outputs."""
     from rfx.api._spec import ForwardResult
 
-    from rfx.measurement.coverage import accumulator_coverage, warn_uncovered, with_coverage
+    from rfx.measurement.coverage import accumulator_coverage, warn_uncovered, warn_windowed_flux, with_coverage
     forward_result = isinstance(result, ForwardResult)
     if not forward_result and (not hasattr(result, "_replace") or not hasattr(result, "settling_witness")):
         return result
+    result = warn_windowed_flux(sim, result, n_steps=n_steps)
     coverage = accumulator_coverage(result, sim=sim, n_steps=n_steps)
     from rfx.measurement.record_end import with_echo_bound
     from rfx.sparams._tail_witness import result_read_bins

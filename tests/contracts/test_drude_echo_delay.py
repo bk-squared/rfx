@@ -51,18 +51,36 @@ def test_only_strength_on_occupied_valid_cells_blocks_completion(graded):
 
 
 @pytest.mark.parametrize("graded", [False, True])
-def test_energy_only_guard_cannot_be_used_to_pass_a_spectrum(graded):
+def test_only_the_stored_energy_stop_runs_without_a_finite_delay(graded):
     sim, grid, materials = _grid(graded)
     pole = rfx.drude_pole(2*np.pi*5e9, 8e6)
-    for freqs, energy_stop in [((), True), ([6e9], True), ((), False)]:
+    for freqs, energy_stop in [((), True), ([6e9], True), ((), False), ([6e9], False)]:
         spectral, guard = runner_echo_and_decay_bounds(
             sim, grid, materials, freqs=freqs, energy_stop=energy_stop,
             lorentz=([pole], [None]))
         assert np.isposinf(spectral["tau_max"])
-        if energy_stop and not freqs:
+        if energy_stop:
             assert np.isfinite(guard["tau_max"]) and guard["tau_max"] > 0
         else:
             assert np.isposinf(guard["tau_max"])
+
+
+@pytest.mark.parametrize("path", ["run", "forward", "graded"])
+def test_a_port_cutoff_moved_by_its_fill_keeps_the_delay_of_a_plasma_infinite(path):
+    size = (.120, .040, .020)
+    options = dict(dz_profile=np.full(10, .002)) if path == "graded" else {}
+    sim = rfx.Simulation(domain=size, dx=.002, freq_max=7e9, cpml_layers=8,
+                         boundary=dict(x="cpml", y="pec", z="pec"), **options)
+    sim.add_material("fill", eps_r=2.)
+    sim.add_material("plasma", eps_r=2., lorentz_poles=[rfx.drude_pole(2*np.pi*4e9, 8e6)])
+    sim.add(rfx.Box((0.,)*3, size), material="fill")
+    sim.add(rfx.Box((.050, 0., 0.), (.070, .040, .020)), material="plasma")
+    sim.add_waveguide_port(.020, f0=5e9, freqs=np.array([5e9]), name="in")
+    run = sim.forward if path == "forward" else sim.run
+    result = run(n_steps=4)
+    bound = result.settling_witness["echo_bound"]
+    assert bound["g"] < 1.
+    assert np.isposinf(bound["tau_max"])
 
 
 def _pec_response(n, h, dt, steps, frequency, plasma, damping):

@@ -189,6 +189,7 @@ def build_flux_monitor_cfgs(sim, grid, n_steps, entries=None, *, periodic=None):
     periodic = monitor_periodic_flags(sim, grid) if periodic is None else periodic
     axis_to_index = {"x": 0, "y": 1, "z": 2}
     from rfx.probes.flux_region import resolve_flux_region
+    from rfx._internal._grid_metric import image_offset
     from rfx.boundaries.pec import resolve_wall_faces
     flux_monitors = []
     if entries is None:
@@ -222,7 +223,7 @@ def build_flux_monitor_cfgs(sim, grid, n_steps, entries=None, *, periodic=None):
                 dft_total_steps=n_steps,
                 dft_window=getattr(pe, 'dft_window', 'rect'),
                 dft_window_alpha=getattr(pe, 'dft_window_alpha', 0.25),
-                lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2,
+                lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2, image=image_offset(grid, axis_idx, pe.coordinate),
                 pmc_faces=resolve_wall_faces(grid, periodic)[1],
             )
         )

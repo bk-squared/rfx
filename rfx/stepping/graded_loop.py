@@ -511,20 +511,21 @@ def run_nonuniform_until_decay(
 
     use_flux_stop = radiated_flux_box is not None
     if use_flux_stop:
-        from rfx.measurement.radiated_flux import make_radiated_power
+        from rfx.measurement.radiated_flux import make_power_ahead, make_radiated_power
         flux_power = make_radiated_power(grid, radiated_flux_box)
 
     from rfx.sources._sampling import field_time_step
     measurement_grid = grid._replace(dt=field_time_step(grid.dt, field_dtype))
+    side_step = (lambda c, xs, inv: _stop_side_step(c, xs, inv)[0], lambda n: one_step_xs(n, src_waveforms), inv_args)
     energy_stop, energy = make_decay_stop(
         measurement_grid, materials, dt=measurement_grid.dt, thr=decay_by, min_steps=min_steps, interval=check_interval,
         rlc_metas=rlc_metas,
         consecutive=decay_energy_consecutive, n_end=n_end, criterion=not use_flux_stop, echo_bound=echo_bound, debye=debye, lorentz=lorentz,
         rows=True, max_steps=max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf, absorbing=bool(absorbing),
-        waveguide_ports=waveguide_ports, side_step=(lambda c, xs, inv: _stop_side_step(c, xs, inv)[0],
-                                                    lambda n: one_step_xs(n, src_waveforms), inv_args))
+        waveguide_ports=waveguide_ports, side_step=side_step)
     stop_rule = energy_stop
     if use_flux_stop:
+        power_ahead = make_power_ahead(flux_power, side_step, check_interval, max_steps)
         stop_rule = make_field_decay_stop(
             measurement_grid, materials=materials, dt=measurement_grid.dt,
             thr=decay_by, min_steps=min_steps, interval=check_interval,
@@ -564,7 +565,8 @@ def run_nonuniform_until_decay(
             reporter.report(steps_done)
 
         if use_flux_stop:
-            stopped = stop_rule.check(steps_done, lambda: flux_power(carry["fdtd"]))
+            stopped = stop_rule.check(steps_done, lambda: flux_power(carry["fdtd"]),
+                                      lambda: power_ahead(carry, steps_done))
         else:
             stopped = stop_rule.check(steps_done, lambda: energy(carry, steps_done))
         if stopped is not None:

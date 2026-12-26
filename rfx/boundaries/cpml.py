@@ -607,6 +607,11 @@ def _edge_materials(materials, grid, boundary):
                                  cell_sizes=electric_cell_sizes(grid))
 
 
+def _curl_operand(field):
+    """Accumulate both neighbour contributions before rounding back to storage."""
+    return field.astype(jnp.promote_types(field.dtype, jnp.float32))
+
+
 def apply_cpml_e(
     state, cpml_params, cpml_state: CPMLState, grid,
     axes: str = "xyz", materials=None,
@@ -772,6 +777,12 @@ def apply_cpml_e(
 
     _fdtype = state.ex.dtype
     _work = jnp.promote_types(_fdtype, jnp.float32)
+    stored = state
+    state = state._replace(
+        hx=_curl_operand(state.hx),
+        hy=_curl_operand(state.hy),
+        hz=_curl_operand(state.hz),
+    )
     ex = state.ex.astype(_work)
     terms_ex = []
     ey = state.ey.astype(_work)
@@ -931,8 +942,11 @@ def apply_cpml_e(
         new_psi_ey_zhi = cpml_state.psi_ey_zhi
 
 
-    state = state._replace(ex=apply_ordered(ex, terms_ex).astype(_fdtype), ey=apply_ordered(ey, terms_ey).astype(_fdtype),
-                           ez=apply_ordered(ez, terms_ez).astype(_fdtype))
+    state = stored._replace(
+        ex=apply_ordered(ex, terms_ex).astype(_fdtype),
+        ey=apply_ordered(ey, terms_ey).astype(_fdtype),
+        ez=apply_ordered(ez, terms_ez).astype(_fdtype),
+    )
     cpml_state = cpml_state._replace(
         psi_ey_xlo=store_psi(cpml_state.psi_ey_xlo, new_psi_ey_xlo,
             psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_ey_xlo,
@@ -1051,6 +1065,12 @@ def apply_cpml_h(
 
     _fdtype = state.hx.dtype
     _work = jnp.promote_types(_fdtype, jnp.float32)
+    stored = state
+    state = state._replace(
+        ex=_curl_operand(state.ex),
+        ey=_curl_operand(state.ey),
+        ez=_curl_operand(state.ez),
+    )
     hx = state.hx.astype(_work)
     terms_hx = []
     hy = state.hy.astype(_work)
@@ -1210,8 +1230,11 @@ def apply_cpml_h(
         new_psi_hy_zhi = cpml_state.psi_hy_zhi
 
 
-    state = state._replace(hx=apply_ordered(hx, terms_hx).astype(_fdtype), hy=apply_ordered(hy, terms_hy).astype(_fdtype),
-                           hz=apply_ordered(hz, terms_hz).astype(_fdtype))
+    state = stored._replace(
+        hx=apply_ordered(hx, terms_hx).astype(_fdtype),
+        hy=apply_ordered(hy, terms_hy).astype(_fdtype),
+        hz=apply_ordered(hz, terms_hz).astype(_fdtype),
+    )
     cpml_state = cpml_state._replace(
         psi_hy_xlo=store_psi(cpml_state.psi_hy_xlo, new_psi_hy_xlo,
             psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_hy_xlo,

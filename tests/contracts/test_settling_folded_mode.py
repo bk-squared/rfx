@@ -117,6 +117,20 @@ def test_remaining_residual_only_withholds_affected_ratio(limited_reader):
     assert "full-rate residual" in result.reason
 
 
+def test_a_refused_wider_fit_only_withholds_the_entry_that_needs_it(limited_reader):
+    read, tone = limited_reader
+    ref = tone(8, 30)
+    clean, clean_db = read(.002 * ref, ref)
+    result, db = read(.002 * ref + .005 * tone(400, 16000), ref)
+    assert clean.status_per_entry == {"S21": "pass", "S22": "pass"}
+    assert result.status_per_entry == {"S21": "undetermined", "S22": "pass"}
+    assert result.status == "undetermined" and np.isnan(result.db)
+    np.testing.assert_allclose(result.record_end_error_per_entry["S22"],
+                               clean.record_end_error_per_entry["S22"], atol=1e-6)
+    assert np.isnan(db["v"]) and db["ref"] == pytest.approx(clean_db["ref"], abs=1e-3)
+    assert "wider fit over memory budget" in result.reason and "for S21" in result.reason
+
+
 def test_retry_targets_largest_tail_contribution(limited_reader):
     read, tone = limited_reader
     ref = tone(8, 30)

@@ -1893,6 +1893,12 @@ class Simulation(
             through ``report.flux_regions``.
         name : str or None
             Result key. Default: ``flux_{axis}_{idx}``.
+        dft_window : "rect", "hann" or "tukey"
+            Weight of each step in the transform. Keep ``"rect"`` for a pulse:
+            the others weigh it by the time at which it passes the plane, and
+            the run warns. They fit a drive still on when the record ends.
+        dft_window_alpha : float
+            Tapered fraction of the Tukey window.
         """
         _admit_declaration("Simulation.add_flux_monitor", locals())
         self._validate_declared_plane_coordinate(axis, coordinate)

@@ -70,6 +70,12 @@ def lossy(graded):
     return small_box(graded, "lossy", eps_r=2., sigma=.05)
 
 
+def lossy_plasma(graded):
+    sim = small_box(graded, "gas", eps_r=1., lorentz_poles=[rfx.drude_pole(2 * np.pi * 5.2e9, 2 * np.pi * .3e9)])
+    sim.add_dft_plane_probe(axis="x", coordinate=.005, component="ez", freqs=np.linspace(4e9, 9e9, 6), name="cut")
+    return sim
+
+
 def plasma(graded):
     return small_box(graded, "gas", eps_r=1., lorentz_poles=[rfx.drude_pole(2 * np.pi * 5.2e9, 0.)])
 
@@ -89,6 +95,59 @@ def test_the_decay_stop_leaves_nothing_that_comes_back(scene, ends, graded):
     if accepted:
         trace = np.abs(np.asarray(run(scene(graded), n_steps=2 * stop["stop_step"]).time_series[:, 0]))
         assert trace[stop["stop_step"]:].max() <= .1 * trace.max()
+
+
+@MESHES
+def test_the_decay_stop_of_a_lossy_plasma_gives_the_spectrum_of_a_longer_record(graded):
+    """The stop runs and its spectrum holds, though the settling verdict has no finite delay to pass it with."""
+    stopped = run(lossy_plasma(graded), until_decay=1e-6, decay_max_steps=30000)
+    stop = stop_of(stopped)
+    assert stop["criterion"] == "threshold", stop
+    assert stopped.settling_witness["status"] != "pass"
+    longer = run(lossy_plasma(graded), n_steps=2 * stop["stop_step"])
+    a, b = (np.asarray(r.dft_planes["cut"].accumulator) for r in (stopped, longer))
+    assert np.abs(a - b).max() <= 1e-2 * np.abs(b).max()
+
+
+FACES = ((.004,) * 3, (.020,) * 3)
+
+
+def dielectric_resonator(graded):
+    """A ceramic cube of 8 mm that rings in open space."""
+    mesh = {"dz_profile": np.repeat([.0009, .0011, .0009, .0011], 6)} if graded else {}
+    sim = rfx.Simulation(domain=(.024,) * 3, dx=1e-3, freq_max=10e9, boundary="cpml", cpml_layers=8, **mesh)
+    sim.add_material("ceramic", eps_r=20.)
+    sim.add(rfx.Box((.008,) * 3, (.016,) * 3), material="ceramic")
+    sim.add_source((.010, .012, .012), "ez", amplitude_kind="current",
+                   waveform=rfx.GaussianPulse(f0=6e9, bandwidth=.8))
+    sim.add_probe((.014, .012, .012), "ez")
+    return sim
+
+
+@MESHES
+def test_the_radiated_power_stop_does_not_depend_on_when_it_reads(graded):
+    """The power of the ring is zero every 26 steps, so readings 50 or 52 steps apart can all miss it."""
+    common = dict(until_decay=1e-4, radiated_flux_box=FACES, decay_min_steps=100, decay_max_steps=8000)
+    every_step = stop_of(run(dielectric_resonator(graded), decay_check_interval=1, decay_energy_consecutive=60, **common))
+    sparse = stop_of(run(dielectric_resonator(graded), decay_check_interval=52 if graded else 50, **common))
+    assert every_step["criterion"] == sparse["criterion"] == "threshold"
+    assert sparse["stop_step"] >= .95 * every_step["stop_step"], (sparse, every_step)
+
+
+@MESHES
+def test_a_settled_far_field_does_not_move_with_a_longer_record(graded):
+    fields, settled = [], []
+    for n in (1000, 8000, 16000):
+        sim = dielectric_resonator(graded)
+        sim.add_ntff_box(*FACES, freqs=np.array([5e9, 6.5e9, 8e9]))
+        result = run(sim, n_steps=n)
+        settled.append(result.settling_witness["status"] == "pass")
+        far = rfx.compute_far_field(result.ntff_data, result.ntff_box, result.grid,
+                                    np.linspace(.2, 2.9, 7), np.array([0., 1.2]))
+        fields.append(np.stack([np.asarray(far.E_theta), np.asarray(far.E_phi)], axis=1).reshape(3, -1))
+    assert settled[:2] == [False, True], settled
+    peak = np.abs(fields[2]).max(axis=1)
+    assert np.all(np.abs(fields[1] - fields[2]).max(axis=1) <= 1e-2 * peak)
 
 
 @MESHES

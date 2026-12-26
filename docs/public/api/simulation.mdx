@@ -166,7 +166,9 @@ around the radiator and clear of the CPML, makes `until_decay` watch the power
 flowing out through that box instead: the run stops once the drive has ended
 and the largest |power| of the last `flux_env_checks` checks has stayed below
 `until_decay` times its largest value since the run began for
-`decay_energy_consecutive` checks in a row. The box needs `boundary="cpml"`.
+`decay_energy_consecutive` checks in a row, and over the next interval at
+every step. A model with a Drude medium is refused here: a slow wave inside
+the box does not show in that power. The box needs `boundary="cpml"`.
 Without it, `until_decay` watches the total interior field
 energy relative to its largest value after the drive ends. That energy takes one
 permittivity per edge: it leaves out the off-diagonal terms of

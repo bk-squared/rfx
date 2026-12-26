@@ -213,9 +213,12 @@ def echo_delay_bound_on_grid(grid, bound):
     if bound.get('reason'):
         return bound
     result = bound_on_grid(grid, bound['n_max'], group=bound['g'])
-    result['tau_max'] = jnp.where(jnp.isfinite(bound['tau_max']), result['tau_max'],
-                                  jnp.asarray(bound['tau_max'], jnp.float32))
-    return result
+    return dict(result, tau_max=_finite_only_if(bound['tau_max'], result['tau_max']))
+
+
+def _finite_only_if(before, tau):
+    """A medium without a finite delay keeps none, whatever length or group speed ``tau`` was formed with."""
+    return jnp.where(jnp.isfinite(before), tau, jnp.asarray(before, jnp.float32))
 
 
 def with_resolved_ports(bound, built, resolved):
@@ -229,7 +232,8 @@ def with_resolved_ports(bound, built, resolved):
         return bound
     from rfx.measurement.record_end import echo_group_factor
     group = _outward_leaf(echo_group_factor(resolved), lower=True)
-    return dict(bound, g=group, tau_max=_up(2 * bound['D'] * bound['n_max'] / (299792458.0 * group), 4))
+    tau = _up(2 * bound['D'] * bound['n_max'] / (299792458.0 * group), 4)
+    return dict(bound, g=group, tau_max=_finite_only_if(bound['tau_max'], tau))
 
 
 def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=None,
@@ -254,14 +258,14 @@ def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=N
 def runner_echo_and_decay_bounds(sim, grid, materials, *, freqs, energy_stop, **inputs):
     """Return the spectral bound and the guard for the active stop rule.
 
-    With no spectral read, total stored energy can be monitored without
-    timing a reflected wave at a receiver. Keep the background transit
-    guard for that rule alone. Never attach it to the spectral result.
+    A Drude medium has no finite echo delay, so a spectrum read there is never passed. The stored-energy stop
+    needs no such delay: a wave still inside, however slow, keeps its energy in the fields and in the poles, and
+    both are counted. It waits for the transit of the background. The radiated-power stop does not see that energy
+    and keeps the spectral bound. Never attach the guard to the spectral result.
     """
     bound = runner_echo_bound(sim, grid, materials, freqs=freqs, **inputs)
-    if (energy_stop and not len(freqs) and not inputs.get('waveguide_ports')
-            and inputs.get('lorentz') is not None):
-        return bound, bound_on_grid(grid, bound['n_max'])
+    if energy_stop and inputs.get('lorentz') is not None and not bound.get('reason'):
+        return bound, bound_on_grid(grid, bound['n_max'], group=bound['g'])
     return bound, bound
 
 

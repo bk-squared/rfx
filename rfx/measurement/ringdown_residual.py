@@ -18,9 +18,14 @@ class ResidualScreen:
         self.amount: dict[str, float] = {}
         self.peak: dict[str, float] = {}
         self.retry_hz = 0.
+        self.refused = False
         self.entries: set[str] = set()
         self.owners: dict[str, str] = {}
         self.suspect_records: set[str] = set()
+
+    def refuse(self, reason):
+        self.refused = True
+        return reason
 
     def observe(self, model, window, bins, names, scale, fit_residues):
         key = (model.n_ref, model.n_window)
@@ -90,15 +95,26 @@ class ResidualScreen:
 
 
 def check_residual(attempt, freq_max, record_results):
-    """Run at most one wider fit. A failed check must survive quantity readers."""
+    """Run at most one wider fit. A failed check must survive quantity readers.
+
+    A wider fit that cannot be formed says nothing new: the first judgement stands, without the entries
+    that needed the wider one.
+    """
     screen = ResidualScreen()
     result = attempt(freq_max, screen)
     if not screen.retry_hz or (result.status != 'pass' and
                                'pass' not in (result.status_per_entry or {}).values()):
         return result
-    limit = max(freq_max, screen.retry_hz)
+    first, limit = (result, screen, dict(record_results or {})), max(freq_max, screen.retry_hz)
     screen = ResidualScreen(screen.edges)
     result = attempt(limit, screen)
+    if screen.refused:
+        refusal, (result, screen, rows) = result.reason, first
+        result = result._replace(reason='; '.join(filter(None, (
+            f"no wider identification up to {limit:.12g} Hz: {refusal}", result.reason))))
+        limit = freq_max
+        if record_results is not None:
+            record_results.update(rows)
     if not screen.retry_hz or (not screen.entries and result.status != 'pass'):
         return result
     entries = result.status_per_entry

@@ -495,12 +495,8 @@ def test_a_weakly_driven_bin_is_completed_as_run_completes_it():
 
 
 def test_an_x64_run_weights_the_port_dft_in_complex128():
-    """Under float64 the port V and I accumulators are complex128 and so are
-    their Fourier weights (S2 pre-declaration 7.3): S is the float64 sum of the
-    run's own port record at the port's bins, with E at (n+1) dt and H at
-    (n+1/2) dt. Until M2 the weights were complex64 on an x64 run too, and the
-    weak bins of this pulse carried their rounding: 2.5e-5 of peak before M2,
-    5.6e-5 with the one kernel and complex64 weights (3000 steps), 2e-12 now."""
+    """Under float64 the port accumulators are complex128 and so are their Fourier weights: S is the float64 sum of
+    the run's own port record and drive at the port's bins, with E at (n+1) dt and the drive at (n+1/2) dt."""
     pulse = GaussianPulse(f0=13.0e9, bandwidth=0.42, cutoff=4.5)
     with enable_x64():
         f = _box("uniform", pulse=pulse, precision="float64").forward(
@@ -510,11 +506,12 @@ def test_an_x64_run_weights_the_port_dft_in_complex128():
         record = f.sparam_time_records[0]
         bins = np.asarray(meta.freqs, dtype=np.float64)
         S = np.asarray(f.s_params).ravel()
+        drive = -np.asarray(meta.source, dtype=np.float64)
     n = np.arange(record.samples.shape[0], dtype=np.float64)
     dt = float(f.dt)
-    vp = np.exp(-2j * np.pi * bins[:, None] * (n + 1.0) * dt) @ np.asarray(record['V_port'], dtype=np.float64)
-    ii = np.exp(-2j * np.pi * bins[:, None] * (n + 0.5) * dt) @ np.asarray(record['I'], dtype=np.float64)
-    ref = (vp - 50.0 * ii) / (vp + 50.0 * ii)
+    voltage = np.exp(-2j * np.pi * bins[:, None] * (n + 1.0) * dt) @ np.asarray(record['V_port'], dtype=np.float64)
+    source = np.exp(-2j * np.pi * bins[:, None] * (n + 0.5) * dt) @ drive
+    ref = 2 * np.cos(np.pi * bins * dt) * voltage / source - 1
     err = float(np.max(np.abs(S - ref)) / np.max(np.abs(ref)))
     print(f"\n[x64, 600 steps] |S - float64 sum of the record| {err:.3g} of peak")
     assert err <= 1.0e-9, err

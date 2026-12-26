@@ -509,6 +509,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/materials/thin_conductor.py', 'warn_sheet_planes_inside_dielectric', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/coax_records.py', 'solve_two_port_from_wave_amplitudes', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/coverage.py', 'warn_uncovered', 1, 'non-preflight runtime warning'),
+    ('rfx/measurement/coverage.py', 'warn_windowed_flux', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/decay.py', 'warn_unused_decay_monitor', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/decay.py', 'finish_decay', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/decay.py', 'warn_dc_floor', 3, 'non-preflight runtime warning'),

@@ -96,21 +96,15 @@ def test_msl_one_cell_profile(direction, thin_axis):
 
 @pytest.mark.parametrize('axis', [0, 1])
 @pytest.mark.parametrize('kind', ['TE', 'TM'])
-def test_scalar_eigenmode_vector_conversion_singleton(axis, kind):
-    from rfx.eigenmode import (
-        _scalar_eigenmodes_to_vector, _build_laplacian_2d_neumann,
-        _build_laplacian_2d_dirichlet,
-    )
+def test_filled_guide_mode_on_a_single_cell(axis, kind):
+    from rfx.eigenmode import solve_waveguide_modes
     shape = (1, 7) if axis == 0 else (7, 1)
-    builder = _build_laplacian_2d_neumann if kind == 'TE' else _build_laplacian_2d_dirichlet
-    matrix = builder(*shape, .002, .003).toarray()
-    values, vectors = np.linalg.eigh(matrix)
-    index = 1 if kind == 'TE' else 0
-    profiles = _scalar_eigenmodes_to_vector(values[index:index+1], vectors[:, index:index+1],
-                                           *shape, .002, .003, kind, .014, .021)
-    ey, ez, hy, hz, kc2 = profiles[0]
-    assert kc2 > 0
-    np.testing.assert_allclose(np.sum(ey**2 + ez**2)*.002*.003, 1.)
+    mode = next(mode for mode in solve_waveguide_modes(
+        shape[0] * .002, shape[1] * .002, .002, np.array([2e10]), n_modes=9, eps_cross=np.ones(shape))
+        if mode.mode_type == kind)
+    ey, ez = mode.ey_profile, mode.ez_profile
+    assert mode.f_cutoff > 0
+    np.testing.assert_allclose(np.sum(ey**2 + ez**2) * .002**2, 1.)
     zero = ey if (axis == 1 and kind == 'TE') or (axis == 0 and kind == 'TM') else ez
     np.testing.assert_array_equal(zero, 0.)
 

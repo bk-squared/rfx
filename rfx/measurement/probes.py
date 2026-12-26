@@ -560,6 +560,8 @@ def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     Returns
     -------
     s11 : (n_freqs,) complex array
+        From the voltage and the current of one loop. It leaves out the capacitance of the port's own cell,
+        which ``run()``, ``forward()`` and ``extract_s_matrix`` count.
     """
     return driven_port_reflection(probe.v_dft, probe.i_dft, z0)
 
@@ -694,6 +696,8 @@ class FluxMonitor(NamedTuple):
     the high endpoint on its nodal tangential axis, so their shapes differ.
 
     ``normal_h_weights`` weights the left and right half-cell planes.
+    ``image`` is one period in cells for a plane declared on the upper face of a periodic axis, which is
+    stored at the lower one; under an oblique plane wave the fields there differ by a phase.
     """
     e1_dft: jnp.ndarray
     e2_dft: jnp.ndarray
@@ -714,6 +718,7 @@ class FluxMonitor(NamedTuple):
     normal_h_zero: bool = False
     normal_h_weights: tuple[float, float] = (.5, .5)
     normal_periodic: bool = False
+    image: int = 0
     c_e1_dft: jnp.ndarray | None = None
     c_e2_dft: jnp.ndarray | None = None
     c_h1_dft: jnp.ndarray | None = None
@@ -746,6 +751,7 @@ def init_flux_monitor(
     node_coords=None,
     periodic_axes: str = "",
     normal_h_weights: tuple[float, float] = (.5, .5),
+    image: int = 0,
 ) -> FluxMonitor:
     """Create a Poynting flux monitor on a (possibly finite-size) plane region.
 
@@ -805,7 +811,7 @@ def init_flux_monitor(
         total_steps=int(dft_total_steps),
         window=dft_window,
         window_alpha=float(dft_window_alpha),
-        lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2,
+        lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2, image=image,
     )
 
 
