@@ -166,6 +166,17 @@ class TestSubstratePresets:
 
 
 class TestSynthesisRobustness:
+    def test_width_falls_as_impedance_rises_across_wh_two(self):
+        """Regression for #3874: width must fall as the target impedance rises, including across w/h = 2."""
+        h = 1.0e-3
+        targets = [88.7 + 0.05 * i for i in range(11)]
+        widths = [microstrip_width(z0, h, 1.0) for z0 in targets]
+        assert all(later < earlier for earlier, later in zip(widths, widths[1:]))
+        assert widths[0] / h == pytest.approx(2.02465, rel=1e-4)
+        for z0, w in zip(targets, widths):
+            z0_back, _ = microstrip_impedance(w, h, 1.0)
+            assert z0_back == pytest.approx(z0, rel=1e-9)
+
     def test_high_z_high_eps_no_crash_and_warns(self):
         with pytest.warns(UserWarning, match="validated range"):
             w = microstrip_width(200.0, 1.6e-3, 9.8)
