@@ -100,7 +100,8 @@ def result_port_s_reader(result, records):
 
 def waveguide_s_reader(configs, drive_index):
     """Reference-plane modal ratio; probe channels have zero weight."""
-    from rfx.measurement.waveguide_s import _compute_mode_impedance
+    from rfx.measurement.waveguide_power import averaged_current
+    from rfx.model.waveguide_modes import _compute_mode_impedance
     from rfx.core.jax_utils import is_tracer
     if any(is_tracer(cfg.freqs) or is_tracer(getattr(cfg, 'v_ref_t', None)) for cfg in configs):
         return dict(entries={}, sampling={}, reason='record is traced')
@@ -108,10 +109,12 @@ def waveguide_s_reader(configs, drive_index):
     for k, cfg in enumerate(configs):
         z = np.asarray(_compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type,
                                                medium=cfg.medium, dt=cfg.dt, dx=cfg.dx))
+        up = np.asarray(averaged_current(cfg, cfg.ref_x))
+        into, away = (up.conj(), up) if cfg.direction.startswith('+') else (up, up.conj())
         direction = 1 if cfg.direction.startswith('+') else -1
         v, i = f'port{k}/v_ref_t', f'port{k}/i_ref_t'
-        incoming.append({v: .5, i: .5 * direction * z})
-        outgoing.append({v: .5, i: -.5 * direction * z})
+        incoming.append({v: into / (2 * up.real), i: direction * z / (2 * up.real)})
+        outgoing.append({v: away / (2 * up.real), i: -direction * z / (2 * up.real)})
         for name in ('v_ref_t', 'i_ref_t', 'v_probe_t', 'i_probe_t'):
             sampling[f'port{k}/{name}'] = ('E' if name.startswith('v') else 'H', 2.)
     return dict(entries={f'S{k+1}{drive_index+1}': (b, incoming[drive_index])

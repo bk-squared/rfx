@@ -198,6 +198,7 @@ class WaveguidePortConfig(NamedTuple):
     probe_medium_description: str = ""
     splits_probe_wave: bool = True
     h_weights: tuple[tuple[float, float], ...] = ()
+    h_offsets: tuple[tuple[float, float], ...] = ()
     multimode: bool = False
     incident_table_tol: float | None = None
     incident_dc: IncidentDC | None = None

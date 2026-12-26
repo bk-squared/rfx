@@ -30,7 +30,7 @@ from rfx.model.waveguide_modes import (
 )
 from rfx.core.scale import Scaled, over_power_of_two
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, finite_wave_ratio, flux_reflection, flux_scattering, mask_power_wave, power_wave_ratio,
+    averaged_current, modal_waves, power_wave_defined, power_wave_pair, finite_wave_ratio, flux_reflection, flux_scattering, mask_power_wave, power_wave_ratio,
     warn_power_waves,
 )
 from rfx.measurement.record_end import echo_delay_bound
@@ -226,19 +226,10 @@ def _extract_global_waves(
     cfg: WaveguidePortConfig,
     voltage_dft: jnp.ndarray,
     current_dft: jnp.ndarray,
+    plane: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Return global (+x/-x) modal waves from colocated modal V/I spectra."""
-    z_mode = _compute_mode_impedance(
-        cfg.freqs,
-        cfg.f_cutoff,
-        cfg.mode_type,
-        medium=cfg.medium,
-        dt=cfg.dt,
-        dx=cfg.dx,
-    )
-    forward = 0.5 * (voltage_dft + z_mode * current_dft)
-    backward = 0.5 * (voltage_dft - z_mode * current_dft)
-    return forward, backward
+    """Return global (+x/-x) modal waves from the modal V/I spectra of one plane, by default the reference plane."""
+    return modal_waves(cfg, voltage_dft, current_dft, cfg.ref_x if plane is None else plane)
 
 
 def _rect_dft(time_series: jnp.ndarray, freqs: jnp.ndarray, dt: float,
@@ -251,6 +242,7 @@ def _extract_global_waves_from_time_series(
     cfg: WaveguidePortConfig,
     voltage_t: jnp.ndarray,
     current_t: jnp.ndarray,
+    plane: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Post-scan: rect-DFT the time series, then run the standard wave decomp.
 
@@ -262,13 +254,14 @@ def _extract_global_waves_from_time_series(
     n_valid = cfg.n_steps_recorded
     voltage_dft = _rect_dft(voltage_t, cfg.freqs, cfg.dt, n_valid)
     current_dft = _rect_dft(current_t, cfg.freqs, cfg.dt, n_valid, 'H')
-    return _extract_global_waves(cfg, voltage_dft, current_dft)
+    return _extract_global_waves(cfg, voltage_dft, current_dft, plane)
 
 
 def _extract_port_waves(
     cfg: WaveguidePortConfig,
     voltage_dft: jnp.ndarray,
     current_dft: jnp.ndarray,
+    plane: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Return port-local (incident, outgoing) waves.
 
@@ -276,7 +269,7 @@ def _extract_port_waves(
     forward wave and outgoing is the local backward wave. For a negative
     direction port, the mapping is reversed.
     """
-    forward, backward = _extract_global_waves(cfg, voltage_dft, current_dft)
+    forward, backward = _extract_global_waves(cfg, voltage_dft, current_dft, plane)
     if cfg.direction.startswith("+"):
         return forward, backward
     return backward, forward
@@ -286,10 +279,11 @@ def _extract_port_waves_from_time_series(
     cfg: WaveguidePortConfig,
     voltage_t: jnp.ndarray,
     current_t: jnp.ndarray,
+    plane: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Time-series variant of ``_extract_port_waves`` (post-scan rect DFT)."""
     forward, backward = _extract_global_waves_from_time_series(
-        cfg, voltage_t, current_t
+        cfg, voltage_t, current_t, plane
     )
     if cfg.direction.startswith("+"):
         return forward, backward
@@ -447,13 +441,13 @@ def _extract_waveguide_sparams(
     )
     if explicit:
         a_ref, b_ref = _extract_port_waves(cfg, v_ref_dft, i_ref_dft)
-        a_probe, b_probe = _extract_port_waves(cfg, v_probe_dft, i_probe_dft)
+        a_probe, b_probe = _extract_port_waves(cfg, v_probe_dft, i_probe_dft, cfg.probe_x)
     else:
         a_ref, b_ref = _extract_port_waves_from_time_series(
             cfg, cfg.v_ref_t, cfg.i_ref_t,
         )
         a_probe, b_probe = _extract_port_waves_from_time_series(
-            cfg, cfg.v_probe_t, cfg.i_probe_t,
+            cfg, cfg.v_probe_t, cfg.i_probe_t, cfg.probe_x,
         )
     a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta, ref_shift, step_sign)
     a_probe, b_probe = _shift_modal_waves(a_probe, b_probe, beta, probe_shift, step_sign)
@@ -539,8 +533,8 @@ def _s_matrix_port_waves(cfg, *, ref_shift):
 
 def _between_modes(receiving, driving, defined):
     """Ratio of two modes' voltage waves times this is their power-wave ratio; 1 where not ``defined``."""
-    zi, zj = (_compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type,
-                                      medium=cfg.medium, dt=cfg.dt, dx=cfg.dx) for cfg in (receiving, driving))
+    zi, zj = (_compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
+              / averaged_current(cfg, cfg.ref_x).real for cfg in (receiving, driving))
     return jnp.sqrt(finite_wave_ratio(zj, zi, defined) + jnp.where(defined, 0, 1))
 
 

@@ -13,7 +13,7 @@ from rfx.model.waveguide_modes import (
     _compute_mode_impedance,
     guided_wave_travels,
 )
-from rfx.model.waveguide_planes import h_weights
+from rfx.model.waveguide_planes import h_offsets, h_weights
 from rfx.measurement.waveguide_s import (
     _shift_modal_waves,
 )
@@ -99,14 +99,17 @@ def overlap_modal_amplitude(
         raise ValueError(
             f"overlap_modal_amplitude: freq={float(freq):g} Hz is not above the mode's cutoff of "
             f"{float(cfg.f_cutoff):g} Hz, so no wave of this mode travels.")
-    half = jnp.real(_compute_beta(jnp.asarray([freq]), cfg.f_cutoff, **at)[0]) * cfg.dx / 2
+    beta = jnp.real(_compute_beta(jnp.asarray([freq]), cfg.f_cutoff, **at)[0])
+    (below, above), (down, up) = h_weights(cfg, x_idx), h_offsets(cfg, x_idx)
+    mean = below * jnp.cos(beta * down) + above * jnp.cos(beta * up)
     z_mode = jnp.real(_compute_mode_impedance(jnp.asarray([freq]), cfg.f_cutoff, cfg.mode_type, **at)[0])
     voltage = modal_voltage(state, cfg, x_idx, dx)
-    late = z_mode / jnp.cos(half) * modal_current(state, cfg, x_idx, dx)
-    slope = modal_voltage(state, cfg, x_idx + 1, dx) - modal_voltage(state, cfg, x_idx - 1, dx)
+    late = z_mode / mean * modal_current(state, cfg, x_idx, dx)
+    slope = (modal_voltage(state, cfg, x_idx + 1, dx) - modal_voltage(state, cfg, x_idx - 1, dx)
+             - voltage * (jnp.cos(2 * beta * up) - jnp.cos(2 * beta * down)))
     turn = jnp.pi * freq * cfg.dt
-    along = jnp.where(travels, jnp.sin(2 * half), 1.)
-    current = (late - jnp.sin(turn) * slope / (2 * along)) / jnp.cos(turn)
+    along = jnp.where(travels, jnp.sin(2 * beta * up) + jnp.sin(2 * beta * down), 1.)
+    current = (late - jnp.sin(turn) * slope / along) / jnp.cos(turn)
     scale = 2.0 * mode_self_overlap(cfg, dx)
     forward, backward = (voltage + current) / scale, (voltage - current) / scale
     return jnp.where(travels, forward, jnp.nan), jnp.where(travels, backward, jnp.nan)
@@ -201,21 +204,18 @@ def update_overlap_dft(
 def _overlap_to_waves(
     p1_dft: jnp.ndarray,
     p2_dft: jnp.ndarray,
-    z_mode: jnp.ndarray,
+    cfg: WaveguidePortConfig,
+    plane: int,
     c_stored: float,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Convert overlap cross-product DFTs to forward/backward modal amplitudes.
+    """Convert the overlap cross-product DFTs of one plane to forward/backward modal amplitudes.
 
-    a_fwd(f) = 0.5 * (P1(f) + Z_mode(f) * P2(f)) / C_stored
-    a_bwd(f) = 0.5 * (P1(f) - Z_mode(f) * P2(f)) / C_stored
-
-    The Z_mode scaling compensates for the stored h_mode profiles being
-    un-normalized by impedance (h_stored = Z_mode * H_mode_physical).
+    The voltage waves of ``modal_waves`` over the self-overlap C_stored of the mode.
     """
+    from rfx.measurement.waveguide_power import modal_waves
     safe_c = max(abs(c_stored), 1e-30)
-    a_fwd = 0.5 * (p1_dft + z_mode * p2_dft) / safe_c
-    a_bwd = 0.5 * (p1_dft - z_mode * p2_dft) / safe_c
-    return a_fwd, a_bwd
+    a_fwd, a_bwd = modal_waves(cfg, p1_dft, p2_dft, plane)
+    return a_fwd / safe_c, a_bwd / safe_c
 
 
 def extract_waveguide_sparams_overlap(
@@ -250,23 +250,15 @@ def extract_waveguide_sparams_overlap(
     from rfx.measurement.waveguide_power import power_wave_ratio, warn_power_waves
     require_probe_medium(cfg)
     beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
-    z_mode = _compute_mode_impedance(
-        cfg.freqs,
-        cfg.f_cutoff,
-        cfg.mode_type,
-        medium=cfg.medium,
-        dt=cfg.dt,
-        dx=cfg.dx,
-    )
     c_stored = mode_self_overlap(cfg, cfg.dx)
     p2_ref = acc.p2_ref_dft
     p2_probe = acc.p2_probe_dft
 
     fwd_ref, bwd_ref = _overlap_to_waves(
-        acc.p1_ref_dft, p2_ref, z_mode, c_stored
+        acc.p1_ref_dft, p2_ref, cfg, cfg.ref_x, c_stored
     )
     fwd_probe, bwd_probe = _overlap_to_waves(
-        acc.p1_probe_dft, p2_probe, z_mode, c_stored
+        acc.p1_probe_dft, p2_probe, cfg, cfg.probe_x, c_stored
     )
 
     if cfg.direction.startswith("+"):

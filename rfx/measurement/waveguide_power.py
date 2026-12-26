@@ -11,7 +11,31 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import RfxWarning
 from rfx.core.jax_utils import is_tracer
 from rfx.core.scale import wave_ratio
-from rfx.model.waveguide_modes import guided_wave_travels
+from rfx.model.waveguide_modes import _compute_beta, _compute_mode_impedance, guided_wave_travels
+from rfx.model.waveguide_planes import h_offsets, h_weights
+
+
+def averaged_current(cfg, plane):
+    """What the mean of the two H planes beside E node ``plane`` reads of a wave going up the guide.
+
+    In units of that wave's current at the node: cos(beta dx / 2) on equal cells.
+    A wave going down reads minus the conjugate. Without a time step the
+    impedance is that of the continuum, and so is this factor: 1.
+    """
+    if not is_tracer(cfg.dt) and cfg.dt <= 0.0:
+        return jnp.ones(jnp.shape(cfg.freqs), jnp.result_type(float, 1j))
+    beta = jnp.real(_compute_beta(cfg.freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx))
+    (below, above), (down, up) = h_weights(cfg, plane), h_offsets(cfg, plane)
+    return below * jnp.exp(1j * beta * down) + above * jnp.exp(-1j * beta * up)
+
+
+def modal_waves(cfg, voltage, current, plane):
+    """The voltage waves going up and down the guide at E node ``plane``, from the spectra recorded there."""
+    factor = averaged_current(cfg, plane)
+    drop = current * _compute_mode_impedance(
+        cfg.freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
+    both = 2 * factor.real
+    return (jnp.conj(factor) * voltage + drop) / both, (factor * voltage - drop) / both
 
 
 def driven_waveguide_indices(ports, *, amplitude_field="amplitude"):

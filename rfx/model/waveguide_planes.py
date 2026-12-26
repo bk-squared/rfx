@@ -23,9 +23,9 @@ def for_s_matrix(configs):
 
 
 def with_h_weights(configs, cells):
-    """Give the ports the distance weights of the two H samples beside every E node of a graded normal axis.
+    """Give the ports the weights and distances of the two H samples beside every E node of a graded normal axis.
 
-    A uniform axis needs none: both weights are one half there.
+    A uniform axis needs none: both weights are one half and both distances half a cell there.
     """
     if isinstance(configs, list):
         return [with_h_weights(cfg, cells) for cfg in configs]
@@ -34,12 +34,19 @@ def with_h_weights(configs, cells):
         return configs
     from rfx.measurement.flux_weights import normal_weights
     nodes = np.insert(np.cumsum(cells), 0, 0.)
-    return configs._replace(h_weights=tuple(normal_weights(nodes, i) for i in range(len(cells))))
+    half = (cells / 2).tolist()
+    return configs._replace(h_weights=tuple(normal_weights(nodes, i) for i in range(len(cells))),
+                            h_offsets=tuple(zip([half[0], *half[:-1]], half)))
 
 
 def h_weights(cfg, plane):
     """The weights of the H samples half a cell below and above E node ``plane``."""
     return cfg.h_weights[plane] if getattr(cfg, "h_weights", ()) else (.5, .5)
+
+
+def h_offsets(cfg, plane):
+    """The distances of those two H samples from E node ``plane`` in metres."""
+    return cfg.h_offsets[plane] if getattr(cfg, "h_offsets", ()) else (cfg.dx / 2, cfg.dx / 2)
 
 
 def offset_plane(source_m, source_index, offset, dx, *, grid=None, axis="x"):
