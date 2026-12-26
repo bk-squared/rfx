@@ -49,7 +49,7 @@ def wave_launched(incident, defined, *, xp=jnp):
 
 
 def flux_scattering(magnitude, outgoing, incident, defined, *, xp=jnp):
-    """A magnitude from power fluxes with the phase of ``outgoing / incident``.
+    """A transmitted entry: a magnitude from power fluxes with the phase of ``outgoing / incident``.
 
     NaN where no incident wave was measured, on every mesh. An outgoing wave of
     zero has no phase and takes 0.
@@ -58,6 +58,27 @@ def flux_scattering(magnitude, outgoing, incident, defined, *, xp=jnp):
     present = wave_launched(incident, defined, xp=xp) & xp.isfinite(ratio) & xp.isfinite(magnitude)
     phase = xp.angle(xp.where(present & (xp.abs(ratio) > 0), ratio, 1))
     return mask_power_wave(xp.where(present, magnitude, 0) * xp.exp(1j * phase), present, xp=xp)
+
+
+REFLECTION_FROM_POWER = 0.03
+
+
+def flux_reflection(power, change, incident, defined, *, xp=jnp):
+    """A reflected entry: the size from the power, the phase from ``change / incident``.
+
+    ``change`` is the wave leaving the driven port less the one of the
+    reference run, which holds the port's own reflection; ``power`` is the
+    reflected over the incident power. A power near zero carries neither a
+    slope nor digits, so well below ``REFLECTION_FROM_POWER`` in ``|S|`` the
+    size is that of the wave as well. Size and phase stay one complex product:
+    formed apart, S has no slope at an exact match.
+    """
+    wave = finite_wave_ratio(change, incident, defined, xp=xp)
+    present = wave_launched(incident, defined, xp=xp) & xp.isfinite(wave) & xp.isfinite(power)
+    wave, power = xp.where(present, wave, 0), xp.abs(xp.where(present, power, 0))
+    size2 = wave.real ** 2 + wave.imag ** 2
+    floor = REFLECTION_FROM_POWER ** 4
+    return mask_power_wave(wave * xp.sqrt((floor + size2 * power) / (size2 ** 2 + floor)), present, xp=xp)
 
 
 def power_wave_ratio(numerator, denominator, receiving, driving, *, xp=jnp):
