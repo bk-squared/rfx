@@ -361,6 +361,7 @@ def _forward_from_materials(
                     port_index=_sparam_port_idx,
                     pec_mask=_refplane_conductor_mask(
                         pec_mask, sheet_impedance, pec_sheets),
+                    pec_edges=_msl_geometry_edges,
                 )
                 _refplane_reject_planes_off_the_uniform_line(
                     grid, pe, _plane_specs, line_axis=_l_ax)

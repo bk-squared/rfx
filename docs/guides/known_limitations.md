@@ -807,20 +807,6 @@ take power among themselves, and 1 − |S11|² counts it. For a 15 mm gap in a 3
 3 to 14 GHz on cells of 1/3 mm, up to 8 % on 0.6 mm and up to 14 % on 1 mm. Read the fed power from `port_power`, and
 keep the gap short against the wavelength.
 
-### Wire reference planes read a wrong voltage when a conductor lies at the lower end of the port's gap.
-
-Tracker: #3732
-
-With `reference_plane_cells`, `run()` reads voltage and current at planes on the line. Where a metal sheet lies at the
-lower end of the gap (the end with the smaller coordinate), the voltage leaves out the first cell above it. With a
-sheet that starts between a port and its planes, `run()` refuses. With a sheet under the whole line of both ports the
-errors cancel in S for equal lines, and no message says that the voltage is wrong. With the strips 3 and 4 cells above the sheet, S12 and
-S21 differ by 1.1 dB. A wire that runs from the strip up to the upper metal reads the voltage with the opposite sign,
-and `run()` refuses with the advice to bring the planes closer together, which does not help. With planes more than
-half a wavelength apart it does not refuse and the phase of S21 was up to 82 degrees off. Run the wires from the
-return conductor up to the strip. Use as return conductor a metal wall or a metal block at least one cell thick, with
-no sheet drawn on either. If the return conductor lies only above the strip, turn the model over.
-
 ### With `reference_plane_cells`, S11 of a short or an open has a wrong phase around certain frequencies.
 
 Tracker: #3766
