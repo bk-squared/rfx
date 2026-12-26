@@ -149,6 +149,7 @@ def _forward_from_materials(
 
     if _setup_inputs is not None:
         materials = _setup_inputs.pop()
+    line_materials = materials
 
     rlc_metas = None
     preparation = getattr(self, "_terminal_preparation", None)
@@ -363,6 +364,11 @@ def _forward_from_materials(
                 )
                 _refplane_reject_planes_off_the_uniform_line(
                     grid, pe, _plane_specs, line_axis=_l_ax)
+                from rfx.measurement.port_span import refuse_uneven_wire_line
+                refuse_uneven_wire_line(
+                    pe, _plane_specs, grid, line_materials, cells=wp_cells, debye=debye_spec, lorentz=lorentz_spec,
+                    conductor=_refplane_conductor_mask(pec_mask, sheet_impedance, pec_sheets),
+                    edges=_msl_geometry_edges, elements=self._lumped_rlc)
                 wire_refplane_specs.extend(_plane_specs)
             continue
 

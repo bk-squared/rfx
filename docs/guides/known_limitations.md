@@ -813,26 +813,13 @@ Tracker: #3732
 
 With `reference_plane_cells`, `run()` reads voltage and current at planes on the line. Where a metal sheet lies at the
 lower end of the gap (the end with the smaller coordinate), the voltage leaves out the first cell above it. With a
-sheet under the planes of one port only, S12 and S21 of a passive line differ by 3.2 dB with 3 cells under the strip
-and 0.9 dB with 9. Each is off by half of that, and no message says so while |S| stays below 1. With a sheet under the
-planes of both ports, the errors cancel in S for equal lines. With the strips 3 and 4 cells above the sheet, S12 and
+sheet that starts between a port and its planes, `run()` refuses. With a sheet under the whole line of both ports the
+errors cancel in S for equal lines, and no message says that the voltage is wrong. With the strips 3 and 4 cells above the sheet, S12 and
 S21 differ by 1.1 dB. A wire that runs from the strip up to the upper metal reads the voltage with the opposite sign,
 and `run()` refuses with the advice to bring the planes closer together, which does not help. With planes more than
 half a wavelength apart it does not refuse and the phase of S21 was up to 82 degrees off. Run the wires from the
 return conductor up to the strip. Use as return conductor a metal wall or a metal block at least one cell thick, with
 no sheet drawn on either. If the return conductor lies only above the strip, turn the model over.
-
-### `reference_plane_cells=N` is right only when the line is plain from the port to the plane at 2N cells.
-
-Tracker: #3746
-
-The option carries the S-parameters of a wire port back to the port with the phase measured between planes at N and 2N
-cells. rfx checks that the metal trace is uniform there, not the filling, and gives no message. A 4 mm sample between
-the two planes made the line 8 mm longer instead of 4, at 5 GHz a phase error of S21 of 24 degrees. The same sample
-between the port and the first plane was missing altogether: one that reflects half of the wave read |S11| = 0.01. The
-values are the same on 1, 0.5 and 0.33 mm cells. Keep the line plain from each port to its plane at 2N cells, with the
-device beyond it, and keep N at 10 or more: closer planes read the port's own near field. If the line is too short for
-that, make it longer.
 
 ### With `reference_plane_cells`, S11 of a short or an open has a wrong phase around certain frequencies.
 
@@ -1208,19 +1195,6 @@ The spread of |S11| across those three offsets, largest over the band, is 0.043 
 The spread of |S21| on the same lines is 0.010, 0.009 and 0.023.
 These are the numbers on the test's meshes (cells of h/4, h/3 and h/4); other meshes were not measured.
 Until a fix lands, read the |S11| of a well-matched microstrip structure as uncertain by about this much, and keep the probe offset fixed when you compare designs.
-
-### A lumped element close to a microstrip feed can lie before the automatic probes and is then missing from S.
-
-Tracker: #3754
-
-`compute_msl_s_matrix()` places the probes of a port by itself, at least five substrate heights from the feed, and
-does not look at `add_lumped_rlc` elements. An element nearer to the feed is passed, the S-parameters describe the
-line behind it, and `probe_clearance` says "satisfied". A 50 ohm resistor to ground 3 mm from the feed of a 50 ohm
-line on a 1 mm substrate gave |S11| = 0.02 instead of 0.33 and |S21| = 0.99 instead of 0.67, on 4, 5 and 6 cells
-through the substrate. Compare `first_probe_m` and `deepest_probe_m` in `result.probe_clearance` with the positions of
-the elements: all probes of a port must lie between its feed and the first one. If they do not, set `n_probe_offset`
-and `n_probe_spacing` (in cells) in `add_msl_port` by hand. The first probe needs at least five substrate heights, and
-twelve where you read small losses or reflections: lengthen a shorter feed.
 
 ### Microstrip first-probe distance at the default 5h offset
 

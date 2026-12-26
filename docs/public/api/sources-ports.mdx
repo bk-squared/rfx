@@ -146,7 +146,9 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
   number of its `add(...)` call, counted from 0. A line should end at its ports, not in the
   absorber.
 - `reference_plane_cells=N`: opt-in reference planes for a wire port's
-  off-diagonal terms. See the [generated reference](/rfx/api/generated/).
+  S-parameters. The line must be the same from the port to the plane at 2N
+  cells: `run()` refuses a lumped element, another material or other metal in
+  between. See the [generated reference](/rfx/api/generated/).
 
 For a one-cell lumped port, use `sim.port_terminal_readback()` to inspect its
 PEC contacts and discrete load. Preflight reports

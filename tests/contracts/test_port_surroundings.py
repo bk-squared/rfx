@@ -57,7 +57,6 @@ def microstrip(*, shunt=None, planes=None):
     return np.asarray(sim.compute_msl_s_matrix(freqs=BAND, n_steps=2100).S)
 
 
-@known(3754, "the automatic probes of a microstrip port go behind a resistor near the feed")
 def test_a_resistor_near_a_microstrip_port_is_seen():
     """50 ohm across a matched 50 ohm line: S11 = -1/3, S21 = 2/3."""
     s = answer(lambda: microstrip(shunt=.007))
@@ -112,7 +111,6 @@ def channel(*, planes=.010, sample=None, start=0., sheet=False, short=False, ban
     return np.asarray(result.s_params), result.dt
 
 
-@known(3732, "wire reference planes leave out the first cell above a metal sheet")
 def test_a_sheet_under_the_planes_of_one_wire_port_keeps_the_line_reciprocal():
     """The sheet lies on the metal wall, so it changes no field."""
     result = answer(lambda: channel(sheet=True))
@@ -122,10 +120,7 @@ def test_a_sheet_under_the_planes_of_one_wire_port_keeps_the_line_reciprocal():
 
 
 @pytest.mark.parametrize("start", [
-    pytest.param(.010, id="before the first plane",
-                 marks=known(3746, "a sample between a wire port and its planes is counted wrongly")),
-    pytest.param(.020, id="between the planes",
-                 marks=known(3746, "a sample between a wire port and its planes is counted wrongly"))])
+    pytest.param(.010, id="before the first plane"), pytest.param(.020, id="between the planes")])
 def test_a_sample_reads_the_same_wherever_it_stands(start):
     """A slab with the wave impedance of air reflects nothing and adds 4 mm of path at every place."""
     slab = dict(eps_r=2., mu_r=2.)

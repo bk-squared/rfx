@@ -228,6 +228,10 @@ def _msl_geometry(
         "compute_msl_s_matrix", entries, port_idx_meta, _msl_materials,
         _msl_assembled[1], _msl_assembled[2], trace_k_per_port, eps_override=eps_override,
     )
+    from rfx.measurement.port_span import refuse_uneven_msl_lines
+    refuse_uneven_msl_lines(
+        "compute_msl_s_matrix", entries, port_idx_meta, grid, _msl_materials, debye=_msl_assembled[1],
+        lorentz=_msl_assembled[2], edges=_msl_pec_edge_masks, elements=self._lumped_rlc, eps_override=eps_override)
     return dz_arr, port_idx_meta, beta0_per_port, z0_hj_per_port, eps_r_ref_per_port, line_eps_per_port, declared_refs, trace_k_per_port
 
 

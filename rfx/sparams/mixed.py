@@ -274,6 +274,10 @@ def compute_mixed_s_matrix(
         "compute_mixed_s_matrix", entries, port_idx_meta, materials, debye_spec, lorentz_spec,
         trace_k_per_port,
     )
+    from rfx.measurement.port_span import refuse_uneven_msl_lines
+    refuse_uneven_msl_lines(
+        "compute_mixed_s_matrix", entries, port_idx_meta, grid, materials, debye=debye_spec, lorentz=lorentz_spec,
+        edges=_mx_pec_edge_masks, elements=self._lumped_rlc)
 
     if not skip_preflight:
         _diagnostics = report_diagnostics(self._auto_preflight(context="compute_mixed_s_matrix", check_ntff="advisory"))
