@@ -19,7 +19,7 @@
       ],
       "result_type": [
         "Result.s_params / Result.freqs",
-        "ForwardResult.s_params / ForwardResult.freqs (S11 vectors only)"
+        "ForwardResult.s_params / ForwardResult.freqs, shape (ports, ports, frequencies)"
       ],
       "supported_configurations": [
         "uniform_yee_rf",
@@ -27,10 +27,10 @@
       ],
       "validation_status": "Limited to the one-cell impedance model on uniform and graded meshes. Analytic extractor, real V/I replay, replay/passivity/reciprocity, and narrow rfx/OpenEMS PEC-box magnitude checks exist. Broad matched/open/short/load external validation is absent.",
       "known_limits": [
-        "on a graded mesh, run() on one device forms every column (one drive per port); run() on several devices forms S only for a record with one lumped port (a passive port is refused there); forward(port_s11_freqs=...) reads the driven column on one device or several; graded periodic run() S requests are refused",
-        "forward(port_s11_freqs=...) returns S11 vectors on uniform and graded meshes, on one device or with distributed=True",
+        "on a graded mesh, run() and forward(port_s11_freqs=...) form every column (one drive per port), on one device or several; on a uniform mesh forward(port_s11_freqs=...) reads the driven column only, and several devices refuse a port with excite=False; several devices refuse periodic axes",
+        "forward(port_s11_freqs=...) runs on uniform and graded meshes, on one device or with distributed=True; every column on a graded mesh, the driven port's column on a uniform one",
         "TFSF, waveguide ports, and mixed port families are unsupported in the same S-parameter calculation",
-        "automatic runtime checks cover non-finite and excessive individual |S| values; they do not apply the full column-power guard"
+        "automatic runtime checks cover non-finite values, a single |S| above 1.1 and a largest singular value above 1.01"
       ],
       "evidence_level": "E2/E3/E4-partial",
       "validation_gaps": [
@@ -68,7 +68,7 @@
       ],
       "result_type": [
         "Result.s_params / Result.freqs",
-        "ForwardResult.s_params / ForwardResult.freqs (S11 vectors only)"
+        "ForwardResult.s_params / ForwardResult.freqs, shape (ports, ports, frequencies)"
       ],
       "supported_configurations": [
         "uniform_yee_rf",
@@ -77,9 +77,9 @@
       "validation_status": "Limited one-cell transverse-feed result. Uniform-grid V/I replay, replay/passivity/reciprocity, patch/OpenEMS magnitude, and a mesh/length OpenEMS comparison exist. Absolute modal calibration remains limited. Nonuniform use is experimental.",
       "known_limits": [
         "wire ports are one-cell transverse feed models, not full microstrip or modal ports",
-        "forward(port_s11_freqs=...) returns S11 vectors on uniform and graded meshes, on one device or with distributed=True",
+        "forward(port_s11_freqs=...) runs on uniform and graded meshes, on one device or with distributed=True; every column on a graded mesh, the driven port's column on a uniform one or with ringdown= on a graded one",
         "nonuniform regression and AD coverage are not external RF validation",
-        "automatic runtime checks cover non-finite and excessive individual |S| values; they do not apply the full column-power guard",
+        "automatic runtime checks cover non-finite values, a single |S| above 1.1 and a largest singular value above 1.01",
         "With reference_plane_cells=10 on both wire ports, one 16 mm thru at 0.5 mm pitch checks |S21| against rfx closed-box flux. Independent transmission accuracy remains unverified."
       ],
       "evidence_level": "E2/E3/E4-partial",

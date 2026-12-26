@@ -102,7 +102,7 @@ accurate.
 | Plane wave + graded mesh | **experimental** | Normal incidence along ±x, through `run()` and `forward()`; x may be graded. Oblique incidence, incidence along ±z, a closed box and a `CustomWaveform` are refused. |
 | Waveguide S-matrix + graded mesh | **experimental** | Single mode, `normalize=True` or `"flux"`. With `boundary` omitted a full-aperture guide is refused; declare the walls. A reference-plane shift across cells of more than one size is refused. |
 | Microstrip S-matrix + graded mesh | **experimental** | `mode="laplace"` / `"uniform"`; regression checks only. `mode="eigenmode"` is refused. |
-| Coaxial port + graded mesh | **refused** | |
+| Coaxial port + graded mesh | **experimental** | `run()` and `forward()` on one device, where the cells are uniform throughout the feed. The coaxial calculators need a uniform mesh. |
 | Periodic axis + graded mesh | **experimental** | One device, `run()` and `forward()`, with one cell size along the periodic axis. A plane wave along x runs at normal incidence with y and z both periodic. A graded profile along a periodic axis, `interface_eps='dual_average'` and Bloch phases are refused. |
 | Floquet port + graded mesh | **refused** | |
 
