@@ -487,14 +487,16 @@ print(np.abs(refl.s11))
 ```
 
 - `termination`: `"short"`, `"open"` or `"matched"`. With `"matched"`,
-  `dut_impedance=R` makes the load a resistor R. Don't pass `dut_impedance`
-  otherwise.
+  `dut_impedance=R` makes the load a resistor R; without it the load has the
+  analytic impedance of the PTFE line, whatever `feed_impedance` is. Don't pass
+  `dut_impedance` with the other two.
 - `feed_impedance`: the feed resistor. `None` uses the line's analytic TEM
   impedance.
 - Keep `freq_max` below the line's TE11 cutoff. Here the layout uses the
   declared 4–20 GHz band even though the readout stops at 12 GHz.
 - Omit `probe_count` or set it to 12. Leave `probe_start_cells` and
-  `probe_spacing_cells` unset for automatic placement. The line must fit
+  `probe_spacing_cells` unset for automatic placement. A spacing of half a
+  wavelength on the mesh or more at `freq_max` is refused. The line must fit
   all twelve planes between the load and the source.
 - `dx = 0.35 mm` puts about 4 cells across the 1.42 mm annulus. Keep at least
   4. `status` reads `"under_resolved"` below about 3.5 and `"contaminated"`

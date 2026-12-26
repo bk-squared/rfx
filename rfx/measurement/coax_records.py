@@ -514,6 +514,9 @@ class CoaxialLineReflection(NamedTuple):
     is the complex reflection coefficient Gamma at ``reference_plane_m``.
     ``recurrence_residual`` is the single-TEM-mode cleanliness gate (0 = a clean
     two-wave field; >~0.1 flags multi-mode/under-resolved contamination).
+    It is relative to the sum of the two neighbours of a plane, or to the voltage
+    of the plane itself where that is larger: a quarter wavelength apart the
+    neighbours cancel.
     ``fit_residual`` is the relative two-wave least-squares residual.
     """
 
@@ -631,7 +634,7 @@ def _coaxial_line_reflection_jnp(
 
     gamma = jax.lax.cond(near, endpoint_phase, _coax_acosh, safe_h) / D
     gamma = jnp.where(jnp.imag(gamma) < 0.0, jnp.conj(gamma), gamma)
-    rec_den = jnp.abs(p) ** 2 * den
+    rec_den = jnp.maximum(jnp.abs(p), 1.) ** 2 * den
     rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / jnp.where(rec_den > 0, rec_den, 1.)
     rec_ok = rec_arg > 0.0
     rec_resid = jnp.where(rec_ok, jnp.sqrt(jnp.where(rec_ok, rec_arg, 1.0)), 0.0)
@@ -758,7 +761,7 @@ def coaxial_line_reflection_from_plane_voltages(
     gamma = np.arccosh(safe_h) / D
     if np.imag(gamma) < 0.0:
         gamma = np.conj(gamma)
-    rec_den = np.abs(p) ** 2 * den
+    rec_den = max(np.abs(p), 1.) ** 2 * den
     rec_resid = float(np.sqrt(np.sum(np.abs((Vm + Vp) - p * Vc) ** 2) / rec_den)) if rec_den > 0 else np.nan
 
     Phi = np.stack([np.exp(+gamma * (z - z0)), np.exp(-gamma * (z - z0))], axis=1)

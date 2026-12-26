@@ -948,26 +948,6 @@ read a narrow resonance of a closed structure, run the same model without loss a
 radiates, so check the same port and mesh on a closed lossless box instead. S11 of a coax port on a fine mesh from 2.3.0
 or earlier must be computed again.
 
-### `compute_coaxial_line_reflection` with `feed_impedance` alone also changes the matched load at the far end.
-
-Tracker: #3721
-
-With `termination="matched"` and no `dut_impedance` the load takes the value of the feed. On a 50 ohm line
-`feed_impedance=75` then reads |S11| = 0.20 and status `"passed"`. Give `dut_impedance` whenever you give
-`feed_impedance`: for a matched load the impedance of the line, 60 ohm · ln(b/a)/√εr with the radii a of the pin and b
-of the shell.
-
-### `compute_coaxial_line_reflection` can exchange the two waves when you set `probe_spacing_cells`.
-
-Tracker: #3726
-
-Where the voltage planes are just over half a wavelength apart on the mesh, |S11| comes back as one over its value and
-the phase is wrong: a matched line reads |S11| = 12 with status `"passed"`. A warning says that S is not passive, but
-not where the true |S11| is above 0.99; there only the phase is wrong and nothing shows it. The check of the spacing
-uses the wavelength of the real line, which is a little longer. At a quarter wavelength a clean line can be marked
-`"contaminated"`, with the right reflection. Leave `probe_spacing_cells` unset, here and in
-`compute_coaxial_two_port`, or keep the planes clearly less than a quarter wavelength apart at `freq_max`.
-
 ### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
 
 Tracker: #2975

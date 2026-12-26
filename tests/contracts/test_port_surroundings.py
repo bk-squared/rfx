@@ -183,7 +183,6 @@ def coax(**options):
     return np.abs(np.asarray(result.s11))
 
 
-@known(3721, "the impedance of the source changes the load at the far end")
 def test_the_source_impedance_does_not_change_a_matched_coax_line():
     s11 = answer(lambda: coax(feed_impedance=75.))
     if s11 is not None:

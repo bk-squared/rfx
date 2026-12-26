@@ -108,6 +108,8 @@ def compute_coaxial_line_reflection(
     matched resistive feed near the +z boundary, drives a TEM TFSF source one
     cell below the feed, and reflects off a calibration ``termination`` at the
     -z end: ``"short"`` (Γ=-1), ``"open"`` (Γ=+1), or ``"matched"`` (Γ→0).
+    A matched load has the analytic impedance of the PTFE line, whatever
+    ``feed_impedance`` is; ``eps_scale`` changes the line and not this load.
     With ``termination="matched"`` and ``dut_impedance=R`` the DUT is instead a
     known resistive load (analytic ``Γ=(R-Z0)/(R+Z0)``) — used by the broad-E5
     envelope to test non-trivial reflection magnitudes against exact truth.
@@ -300,7 +302,7 @@ def compute_coaxial_line_reflection(
 
     z_tem = coaxial_tem_characteristic_impedance(a, b)
     R_feed = float(feed_impedance) if feed_impedance is not None else float(z_tem)
-    R_dut = float(dut_impedance) if dut_impedance is not None else R_feed
+    R_dut = float(dut_impedance) if dut_impedance is not None else float(z_tem)
 
     materials, _, _ = self._build_materials(grid)
     def finish_line(materials, shell_inner, pec_cells):
