@@ -41,6 +41,7 @@ from rfx.farfield import (
     _ntff_face_pads,
 )
 from rfx.measurement.farfield import (
+    _in_normal_range,
     compute_far_field,
     compute_far_field_jax,
 )
@@ -164,10 +165,14 @@ def compute_rcs_jax(
     compute_far_field_jax : the differentiable far-field this builds on.
     """
     ff = compute_far_field_jax(ntff_data, box, grid, theta, phi)
-    power_scat = jnp.abs(ff.E_theta) ** 2 + jnp.abs(ff.E_phi) ** 2
-    power_inc = jnp.abs(jnp.asarray(e_inc_amplitude)) ** 2
-    safe_power_inc = jnp.where(power_inc > 0, power_inc, 1e-30)
-    return 4.0 * jnp.pi * power_scat / safe_power_inc[:, None, None]
+    E_theta, E_phi, exponent = _in_normal_range(ff, jnp)
+    incident, incident_exponent = jnp.frexp(jnp.abs(jnp.asarray(e_inc_amplitude)))
+    incident = jnp.where(incident > 0, incident, 1e-15)
+    limits = jnp.finfo(incident.dtype)
+    factor = jnp.ldexp(jnp.ones_like(incident),
+                       jnp.clip(-2 * (exponent + incident_exponent), limits.minexp, limits.maxexp - 1))
+    power_scat = jnp.abs(E_theta) ** 2 + jnp.abs(E_phi) ** 2
+    return 4.0 * jnp.pi * power_scat / incident[:, None, None] ** 2 * factor[:, None, None]
 
 
 _LAZY_EXPORTS = {

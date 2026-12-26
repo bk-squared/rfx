@@ -70,17 +70,20 @@ if TYPE_CHECKING:
 from rfx._internal._grid_metric import field_index
 from dataclasses import dataclass, field
 from typing import Callable, cast
+import warnings
 
 import jax
 import jax.numpy as jnp
 
+from rfx._declarations import declaration_variant
+from rfx.core.scale import over_power_of_two, wave_ratio
 from rfx.measurement import dft
 import numpy as np
 
 from rfx.materials.debye import DebyePole, init_debye
 from rfx.materials.lorentz import LorentzPole, init_lorentz
 from rfx.optimize import _adam_update
-from rfx.errors import RfxRefusal
+from rfx.errors import AccuracyWarning, RfxRefusal
 from rfx.material_fit import _EPS_INF_FLOOR, _warn_fit_bounds
 
 
@@ -99,11 +102,13 @@ class MaterialFitResult:
     loss_history : list[float]
         Loss value at each iteration.
     final_s_params : np.ndarray or None
-        S-parameters from the final simulation.
+        S-parameters from the final simulation. NaN at a frequency where the
+        reference recorded nothing; the fit leaves it out.
     freqs : np.ndarray
         Frequency array in Hz.
     converged : bool
-        Whether the optimizer converged (loss plateau).
+        True if the last five recorded losses are all zero, or all finite
+        with a range below 1% of the first loss in that window.
     """
 
     eps_inf: float
@@ -113,6 +118,15 @@ class MaterialFitResult:
     final_s_params: np.ndarray | None = None
     freqs: np.ndarray | None = None
     converged: bool = False
+
+
+def _loss_has_plateaued(loss_history: list[float]) -> bool:
+    recent = loss_history[-5:]
+    if len(recent) < 5 or not np.isfinite(recent).all():
+        return False
+    if recent[0] <= 0:
+        return all(loss == 0 for loss in recent)
+    return (max(recent) - min(recent)) / recent[0] < 0.01
 
 
 def _poles_to_params(
@@ -202,7 +216,8 @@ def sparam_loss(
     weight_mag : float
         Weight on magnitude error.
     weight_phase : float
-        Weight on phase error (wrapped to [-pi, pi]).
+        Weight on phase error (wrapped to [-pi, pi]). Zero disables phase
+        even at a spectral null, where the phase derivative is undefined.
 
     Returns
     -------
@@ -212,8 +227,10 @@ def sparam_loss(
     mag_meas = jnp.abs(s_meas)
     mag_loss = jnp.mean((mag_sim - mag_meas) ** 2)
 
-    phase_sim = jnp.angle(s_sim)
-    phase_meas = jnp.angle(s_meas)
+    if isinstance(weight_phase, (int, float)) and weight_phase == 0:
+        return weight_mag * mag_loss
+    phase_sim = jnp.angle(jnp.where(weight_phase == 0, jnp.ones_like(s_sim), s_sim))
+    phase_meas = jnp.angle(jnp.where(weight_phase == 0, jnp.ones_like(s_meas), s_meas))
     phase_diff = phase_sim - phase_meas
     phase_diff = jnp.arctan2(jnp.sin(phase_diff), jnp.cos(phase_diff))
     phase_loss = jnp.mean(phase_diff ** 2)
@@ -294,31 +311,53 @@ def _normalize_probe_spectra(
     designated reference probe's spectrum — preserves relative and
     response-vs-reference magnitude and phase; invariant to the shared
     drive amplitude.
+
+    A frequency where the reference recorded nothing is NaN in the whole
+    matrix, the zeros between the ports included: nothing was measured there.
     """
     n_probes = s_raw.shape[0]
-    s_sim = jnp.zeros(target_shape, dtype=jnp.complex64)
+    s_sim = jnp.zeros(target_shape, dtype=jnp.result_type(s_raw, jnp.complex64))
     if normalization == "per_probe_max":
+        (s_raw,), _ = over_power_of_two(s_raw, axis=1)
         if n_probes >= n_ports:
             for i in range(min(n_ports, n_probes)):
                 mag = jnp.abs(s_raw[i])
-                safe_max = jnp.maximum(jnp.max(mag), 1e-30)
-                s_sim = s_sim.at[i, i, :].set(s_raw[i] / safe_max)
+                s_sim = s_sim.at[i, i, :].set(wave_ratio(s_raw[i], jnp.max(mag)))
         else:
             mag = jnp.abs(s_raw[0])
-            safe_max = jnp.maximum(jnp.max(mag), 1e-30)
-            s_sim = (s_raw[0] / safe_max).reshape(target_shape)
+            s_sim = wave_ratio(s_raw[0], jnp.max(mag)).reshape(target_shape)
         return s_sim
     if normalization == "reference_probe":
         ref = s_raw[reference_probe]
-        ref_safe = jnp.where(jnp.abs(ref) > 1e-30, ref,
-                             jnp.asarray(1e-30, dtype=ref.dtype))
         for i in range(min(n_ports, n_probes)):
-            s_sim = s_sim.at[i, i, :].set(s_raw[i] / ref_safe)
-        return s_sim
+            s_sim = s_sim.at[i, i, :].set(wave_ratio(s_raw[i], ref))
+        return jnp.where(jnp.isfinite(wave_ratio(1., ref)), s_sim, jnp.nan)
     raise ValueError(
         f"normalization must be 'per_probe_max' or 'reference_probe', "
         f"got {normalization!r}"
     )
+
+
+def _loss_where_measured(s_sim, s_meas, weight_mag, weight_phase):
+    """:func:`sparam_loss` as a mean over the entries that have a value."""
+    measured = jnp.isfinite(s_sim)
+    return sparam_loss(
+        jnp.where(measured, s_sim, 1), jnp.where(measured, s_meas, 1),
+        weight_mag=weight_mag, weight_phase=weight_phase,
+    ) * (measured.size / jnp.maximum(measured.sum(), 1))
+
+
+def _frequencies_without_reference(s_sim, freqs, normalization):
+    """The frequencies that no port can be read at; a fit that has no other is refused."""
+    diagonal = np.isfinite(np.asarray(s_sim))[np.arange(s_sim.shape[0]), np.arange(s_sim.shape[1])]
+    if not diagonal.any(axis=1).all():
+        ports = np.flatnonzero(~diagonal.any(axis=1)).tolist()
+        what = "the reference probe" if normalization == "reference_probe" else "the probe itself"
+        raise RfxRefusal(
+            f"differentiable_material_fit: {what} recorded nothing, or no finite value, at every frequency for "
+            f"port(s) {ports}, so there is no measurement to fit. Move the probe off the metal and out of a field "
+            "null, or choose frequencies the source excites.")
+    return np.asarray(freqs)[~diagonal.all(axis=0)]
 
 
 def _require_supported_fixture(sim) -> None:
@@ -331,6 +370,20 @@ def _require_supported_fixture(sim) -> None:
             "(BoundarySpec per-face periodic declarations). Remove the "
             "periodic-axis override from sim_factory; use Simulation.forward() "
             "with a custom loss to retain it.")
+
+
+def _on_the_template_mesh(sim, template, mesh):
+    """A copy of a trial model that keeps the starting model's mesh; a trial that declares another mesh is refused."""
+    own, start = ({**model._declared_mesh, **model.__dict__.get("_frozen_mesh", {})} for model in (sim, template))
+    changed = [name[1:] for name in own if not np.array_equal(own[name], start[name])]
+    if changed:
+        raise RfxRefusal(
+            f"differentiable_material_fit(): sim_factory returned a model with another {', '.join(changed)} than "
+            "for the starting material. The fit solves every iteration on one mesh; let sim_factory declare the "
+            "same mesh for every material.")
+    variant = declaration_variant(sim)
+    variant.__dict__["_frozen_mesh"] = mesh
+    return variant
 
 
 def _require_ports_clear_of_pec(sim, grid, pec_mask, pec_sheets, pec_wires) -> None:
@@ -493,7 +546,7 @@ def differentiable_material_fit(
         lorentz_poles = _params_to_lorentz_poles(p, n_lorentz_poles, lorentz_offset)
 
         sim = (_fixture if _fixture is not None
-               else sim_factory(eps_inf, debye_poles, lorentz_poles))
+               else _on_the_template_mesh(sim_factory(eps_inf, debye_poles, lorentz_poles), dummy_sim, template_mesh))
 
         field_dtype = resolve_field_dtype(sim._precision) or jnp.float32
 
@@ -580,14 +633,13 @@ def differentiable_material_fit(
             normalization=normalization, reference_probe=reference_probe,
         )
 
-        loss = sparam_loss(
-            s_sim, s_meas_jnp,
-            weight_mag=weight_mag, weight_phase=weight_phase,
-        )
-        return loss, s_sim
+        return _loss_where_measured(s_sim, s_meas_jnp, weight_mag, weight_phase), s_sim
 
     forward(params, _fixture=dummy_sim, _validate_only=True)
     grid = dummy_sim._build_grid()
+    template = declaration_variant(dummy_sim)
+    template._freeze_mesh()
+    template_mesh = template.__dict__["_frozen_mesh"]
     dt = grid.dt
     n_steps = grid.num_timesteps(num_periods=20.0)
 
@@ -638,6 +690,12 @@ def differentiable_material_fit(
 
     for it in range(n_iterations):
         (loss_val, s_sim_aux), grad = grad_fn(params)
+        unread = _frequencies_without_reference(s_sim_aux, freqs, normalization)
+        if unread.size and it == 0:
+            warnings.warn(
+                f"differentiable_material_fit: the reference recorded nothing at {unread.size} of {np.size(freqs)} "
+                f"frequencies ({unread.tolist()} Hz); the fit leaves them out and final_s_params is NaN there.",
+                AccuracyWarning, stacklevel=2)
         loss_val = float(loss_val)
         loss_history.append(loss_val)
         last_s_sim = s_sim_aux
@@ -665,13 +723,6 @@ def differentiable_material_fit(
         for p in final_lorentz
     ]
 
-    converged = False
-    if len(loss_history) >= 5:
-        recent = loss_history[-5:]
-        if recent[0] > 0:
-            rel_change = abs(recent[0] - recent[-1]) / abs(recent[0])
-            converged = rel_change < 0.01
-
     return MaterialFitResult(
         eps_inf=eps_inf_out,
         debye_poles=debye_out,
@@ -680,5 +731,5 @@ def differentiable_material_fit(
         final_s_params=(None if last_s_sim is None
                         else np.asarray(last_s_sim)),
         freqs=freqs,
-        converged=converged,
+        converged=_loss_has_plateaued(loss_history),
     )

@@ -69,7 +69,8 @@ def assert_components(actual, expected):
 @pytest.mark.parametrize('debye', [False, True], ids=['static', 'debye'])
 def test_wall_material_probe_lane_parity(debye, count, graded):
     """A dielectric ending at PMC keeps its near-wall record across lanes.
-    The float32 stepping intervals must agree despite different rounding of the grid builders' float64 Courant calculations."""
+    The float32 stepping intervals must agree despite different rounding of the grid builders' float64 Courant calculations.
+    A pole medium may differ by 9 ULP of the record's peak, as the static one, or by the accumulated law where that is larger."""
     devices = host_devices(count)
     options = dict(n_steps=40, compute_s_params=False, skip_preflight=True)
     reference = wall_scene(debye).run(devices=devices[:1], **options)
@@ -131,8 +132,8 @@ def test_wall_material_probe_lane_parity(debye, count, graded):
               f'mesh={result.grid.shape}', file=sys.stderr)
         assert residual < bar, f'{row}: residual {residual:.12g} >= {bar:.12g}'
     elif debye:
-        bar = 1.2e-7 * np.cumsum(np.abs(a.astype(np.float64)).max(axis=1))
-        ratio = np.divide(error, bar, out=np.where(error > 0, np.inf, 0.), where=bar > 0)
+        bar = np.maximum(9 * ulp, 1.2e-7 * np.cumsum(np.abs(a.astype(np.float64)).max(axis=1)))
+        ratio = error / bar
         worst = int(np.argmax(ratio))
         print(f'{row}: worst_step={worst + 1} expected={a[worst, 0]:.12g} '
               f'measured={b[worst, 0]:.12g} error_at_worst={error[worst]:.12g} '

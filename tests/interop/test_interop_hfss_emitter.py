@@ -14,7 +14,9 @@ from __future__ import annotations
 import ast
 import copy
 import math
+from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from rfx.api import Simulation
@@ -25,6 +27,7 @@ from rfx.interop import (
     UnsupportedDesignFeature,
     design_to_dict,
     emit_hfss_script,
+    plan_cst_projection,
     plan_hfss_projection,
 )
 from rfx.materials.lorentz import drude_pole
@@ -132,6 +135,43 @@ def test_cavity_script_carries_the_planned_model():
     assert out["TOUCHSTONE_NAME"] == "s_parameters.s2p" and out["FARFIELD"] is None
 
 
+@pytest.mark.parametrize("project", [plan_hfss_projection, plan_cst_projection])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_pmc_port_requires_a_half_domain_model(project, mixed):
+    sim = Simulation(freq_max=2e9, domain=(.016, .010, .008), dx=.001,
+                     boundary=BoundarySpec(x=Boundary(lo="pmc", hi="pec"), y="pec", z="pec"))
+    sim.add_port((0, .005, .003), "ez", impedance=50., waveform=GaussianPulse(f0=1e9, bandwidth=.8))
+    if mixed:
+        sim.add_port((.008, .005, .003), "ez", impedance=50., excite=False)
+    with _refuses("beside the magnetic wall x_lo" if mixed else "PMC.*x_lo"):
+        project(design_to_dict(sim))
+
+
+@pytest.mark.parametrize("project", [plan_hfss_projection, plan_cst_projection])
+@pytest.mark.parametrize("kind", ["wire", "msl"])
+def test_pmc_port_at_a_high_wall_is_refused(project, kind):
+    sim = Simulation(freq_max=2e9, domain=(.016, .010, .008), dx=.001,
+                     boundary=BoundarySpec(x="pec", y=Boundary(lo="pec", hi="pmc"), z="pec"))
+    pulse = GaussianPulse(f0=1e9, bandwidth=.8)
+    if kind == "wire":
+        sim.add_port((.008, .0099, .004), "ez", impedance=50., extent=-.002, waveform=pulse)
+    else:
+        sim.add(Box((0, .009, .002), (.016, .010, .002)), material="pec")
+        sim.add_msl_port((.004, .010, 0), width=.002, height=.002, waveform=pulse)
+    with _refuses("PMC.*y_hi"):
+        project(design_to_dict(sim))
+
+
+@pytest.mark.parametrize("project", [plan_hfss_projection, plan_cst_projection])
+def test_graded_port_uses_the_lower_node_within_the_tie_band(project):
+    profile = np.array([.001] * 4 + [.0005] * 4 + [.001] * 78)
+    sim = Simulation(freq_max=2e9, domain=(.084, .018, .008), dx=.001, dx_profile=profile, boundary="pec")
+    sim.add_port((.0025000000000001, .005, .003), "ez", impedance=50.,
+                 waveform=GaussianPulse(f0=1e9, bandwidth=.8))
+    port, = project(design_to_dict(sim)).common.ports
+    assert (port.start[0], port.stop[0]) == pytest.approx((2., 2.))
+
+
 def test_negative_extent_port_line_runs_along_plus_component():
     out = _emit(design_to_dict(_cavity(port2_z=0.010, port2_extent=-0.005)))
     assert out["PORTS"][1]["line"] == [pytest.approx([15.0, 10.0, 5.0]), pytest.approx([15.0, 10.0, 10.0])]
@@ -188,6 +228,24 @@ def test_waveguide_slab_wave_ports_cover_the_faces_behind_on_rfx_report_grid():
     sweep = out["SWEEP"]
     assert (sweep["start_ghz"], sweep["stop_ghz"], sweep["points"]) == pytest.approx((1.5, 15.0, 50))
     assert len(sweep["rfx_report_freqs_hz"]) == 50
+
+
+@pytest.mark.parametrize("freqs", [None, [0.4e9, 1.2e9, 1.7e9]])
+def test_discrete_sweep_setup_uses_the_requested_grid(freqs):
+    script = emit_hfss_script(design_to_dict(_cavity()), sweep_type="Discrete", freqs_hz=freqs)
+    scope = {"__name__": "emitted"}
+    exec(script, scope)
+    app = Mock()
+    scope["_setup"](app)
+    if freqs is None:
+        app.create_single_point_sweep.assert_not_called()
+        args = app.create_linear_count_sweep.call_args.kwargs
+        assert args["sweep_type"] == "Discrete"
+        assert (args["start_frequency"], args["stop_frequency"], args["num_of_freq_points"]) == pytest.approx(
+            (.2, 1.8, 201))
+    else:
+        app.create_linear_count_sweep.assert_not_called()
+        assert app.create_single_point_sweep.call_args.kwargs["freq"] == pytest.approx([.4, 1.2, 1.7])
 
 
 def test_freqs_hz_makes_a_discrete_sweep():

@@ -85,7 +85,8 @@ def _box(n, path, lengths):
     return Box(tuple(c - half), tuple(c + half))
 
 
-def base(n, path="uniform", scale=1, *, pec=False, point_source=True, boundary=None):
+def base(n, path="uniform", scale=1, *, pec=False, point_source=True, boundary=None,
+         snap="strict"):
     kwargs = {}
     domain = (n * DX,) * 3
     if "graded" in path:
@@ -94,7 +95,7 @@ def base(n, path="uniform", scale=1, *, pec=False, point_source=True, boundary=N
         domain = (n * DX, n * DX, float(profile.sum()))
     sim = Simulation(freq_max=3e9, domain=domain, dx=DX,
                      boundary=boundary if boundary is not None else ("pec" if pec else "cpml"), cpml_layers=8,
-                     precision="float32", **kwargs)
+                     precision="float32", snap=snap, **kwargs)
     c = _centre(n, path)
     if point_source:
         sim.add_source(tuple(c + np.array((-5, -4, -3)) * DX),
@@ -196,7 +197,7 @@ def pec_sheet(n, path="uniform", scale=1):
 
 
 def lossy_film(n, path="uniform", scale=1):
-    scene = base(n, path)
+    scene = base(n, path, snap="declared")
     scene.sim.add_thin_conductor(_box(n, path, (16 * scale, 16, 0)),
                                  sigma_bulk=1e4, thickness=1e-5)
     scene.footprint, scene.footprint_kind = 256 * scale, "material_cells"

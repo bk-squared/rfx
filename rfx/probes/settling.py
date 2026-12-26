@@ -53,7 +53,7 @@ def drive_cells(grid, *entry_groups, sim=None):
 
     Point sources, lumped and wire ports, and microstrip feeds use their
     registered locations. Coax cells come from the assembled source table;
-    the Floquet source uses its realized plane-centre cell. Waveguide ports
+    a Floquet sheet drives its entire periodic plane. Waveguide ports
     and TFSF are not included because their plane or volume drives require
     a membership test beyond point-cell co-location.
     """
@@ -97,7 +97,7 @@ def drive_cells(grid, *entry_groups, sim=None):
             for entry in groups["_floquet_ports"]:
                 _, spec = floquet_port_source(grid, entry, sim._freq_max, sim._domain, 1,
                                              dtype=resolve_coefficient_dtype(sim._precision))
-                cells.add((int(spec.i), int(spec.j), int(spec.k)))
+                cells.update(spec.cells(grid.shape))
     return frozenset(cells)
 
 

@@ -6,11 +6,7 @@ is adequately resolved before trusting quantitative metrics.
 
 Usage
 -----
->>> result = convergence_study(
-...     sim_factory=lambda dx: build_my_sim(dx=dx),
-...     dx_values=[2e-3, 1.5e-3, 1e-3, 0.75e-3],
-...     metric_fn=lambda r: float(r.find_resonances()[0].freq),
-... )
+>>> result = quick_convergence(sim, metric="resonance", resonance_band=(4e9, 5e9))
 >>> result.summary()
 >>> result.plot()
 """
@@ -28,6 +24,7 @@ if TYPE_CHECKING:
 
 from rfx._internal._precision import resolve_field_dtype
 from rfx._plotting import _pyplot
+from rfx.measurement.resonance_tracking import ResonanceMetric
 
 
 @dataclass(frozen=True)
@@ -243,8 +240,20 @@ class ConvergenceResult:
         Estimated convergence order.
     errors : ndarray
         Relative error of each metric w.r.t. the extrapolated value.
+        Undefined (NaN) when the extrapolated value is zero.
+    absolute_errors : ndarray
+        Absolute residuals in the units returned by the metric function.
+        Use these to judge a metric whose true limit is zero. Roundoff can
+        leave a tiny nonzero extrapolate and a very large relative error.
     results : list
         Raw simulation results (one per dx).
+    tracked : str or None
+        The resonance a ``"resonance"`` study follows, as the summary prints it.
+    diagnostics : RichardsonDiagnostics or None
+        How ``order`` was chosen. Where the finest meshes show no trend,
+        ``extrapolated``, ``order`` and ``errors`` still hold what
+        :func:`richardson_extrapolation` returned, and :meth:`summary` and
+        :meth:`plot` state the reason instead of a limit.
     """
 
     dx_values: np.ndarray
@@ -253,9 +262,53 @@ class ConvergenceResult:
     order: float
     errors: np.ndarray
     results: list
+    tracked: str | None = None
+    diagnostics: RichardsonDiagnostics | None = None
+
+    def _no_limit(self) -> str | None:
+        """Why the finest meshes give no grid-independent value, or None when they do."""
+        info = self.diagnostics
+        if info is None:
+            return None
+        if info.order_source == "invalid" or not math.isfinite(self.extrapolated):
+            return "a metric, a cell size or the fit is not finite"
+        if info.order_source == "repeated_spacing":
+            return "two of the three finest cell sizes are equal"
+        if info.monotone is False:
+            return "the metric turns back between the three finest meshes"
+        if info.order_source == "bound":
+            return ("the change between meshes shrinks more slowly than order 0.5, or not at all" if self.order < 1.0
+                    else "the last change is too small for any order up to 10")
+        return None
+
+    def _order_origin(self) -> str:
+        """What to add to the printed order when no three meshes measured it."""
+        source = None if self.diagnostics is None else self.diagnostics.order_source
+        return {"two_point": " (assumed: two meshes)",
+                "roundoff": " (assumed: two of the finest meshes agree to rounding)"}.get(source or "", "")
+
+    def _distance_from_finest(self) -> np.ndarray:
+        finest = self.metrics[int(np.argmin(self.dx_values))]
+        return np.abs(self.metrics - finest) / (abs(finest) or 1.0)
+
+    @property
+    def absolute_errors(self) -> np.ndarray:
+        """Absolute differences from the extrapolate in the metric's units."""
+        return np.abs(self.metrics - self.extrapolated)
+
+    def _error_column(self) -> tuple[np.ndarray, str]:
+        """The errors that the report shows, and whether they are relative, absolute or against the finest mesh."""
+        if self._no_limit() is not None:
+            return self._distance_from_finest(), "finest"
+        if self.extrapolated == 0:
+            return self.absolute_errors, "absolute"
+        return self.errors, "relative"
 
     def plot(self, *, ax=None, title: str = "Mesh Convergence"):
-        """Plot convergence: metric vs dx and log-log error vs dx.
+        """Plot the metric and error against cell size.
+
+        A zero limit uses absolute errors. If any of these are zero,
+        linear axes keep those samples visible.
 
         Parameters
         ----------
@@ -272,11 +325,18 @@ class ConvergenceResult:
         plt = _pyplot()
         import matplotlib
         matplotlib.use("Agg")
+        no_limit = self._no_limit()
+
+        def draw_limit(axes):
+            if no_limit is None:
+                axes.axhline(self.extrapolated, color="r", ls="--", alpha=0.7,
+                             label=f"Extrapolated = {self.extrapolated:.6g}")
+            else:
+                axes.plot([], [], " ", label=f"No limit: {no_limit}")
 
         if ax is not None:
             ax.plot(self.dx_values * 1e3, self.metrics, "o-", label="Simulated")
-            ax.axhline(self.extrapolated, color="r", ls="--", alpha=0.7,
-                       label=f"Extrapolated = {self.extrapolated:.6g}")
+            draw_limit(ax)
             ax.set_xlabel("Cell size dx (mm)")
             ax.set_ylabel("Metric")
             ax.set_title(title)
@@ -288,27 +348,31 @@ class ConvergenceResult:
 
         ax1.plot(self.dx_values * 1e3, self.metrics, "o-", color="C0",
                  label="Simulated")
-        ax1.axhline(self.extrapolated, color="r", ls="--", alpha=0.7,
-                     label=f"Extrapolated = {self.extrapolated:.6g}")
+        draw_limit(ax1)
         ax1.set_xlabel("Cell size dx (mm)")
         ax1.set_ylabel("Metric")
         ax1.set_title(title)
         ax1.legend()
         ax1.grid(True, alpha=0.3)
 
-        nonzero = self.errors > 0
-        if np.any(nonzero):
+        errors, column = self._error_column()
+        scale = 1 if column == "absolute" else 100
+        nonzero = errors > 0
+        if column == "absolute" and np.any(errors == 0):
+            ax2.plot(self.dx_values * 1e3, errors, "s-", color="C1")
+        elif np.any(nonzero):
             ax2.loglog(self.dx_values[nonzero] * 1e3,
-                       self.errors[nonzero] * 100, "s-", color="C1")
-            if np.sum(nonzero) >= 2:
+                       errors[nonzero] * scale, "s-", color="C1")
+            if np.sum(nonzero) >= 2 and no_limit is None:
                 dx_ref = self.dx_values[nonzero]
-                err_fit = self.errors[nonzero][-1] * (dx_ref / dx_ref[-1]) ** self.order
-                ax2.loglog(dx_ref * 1e3, err_fit * 100, "k--", alpha=0.4,
-                           label=f"Order {self.order:.1f} slope")
+                err_fit = errors[nonzero][-1] * (dx_ref / dx_ref[-1]) ** self.order
+                ax2.loglog(dx_ref * 1e3, err_fit * scale, "k--", alpha=0.4,
+                           label=f"Order {self.order:.1f} slope{self._order_origin()}")
                 ax2.legend()
         ax2.set_xlabel("Cell size dx (mm)")
-        ax2.set_ylabel("Relative error (%)")
-        ax2.set_title("Convergence Rate")
+        ax2.set_ylabel({"relative": "Relative error (%)", "absolute": "Absolute error (metric units)",
+                        "finest": "Difference from the finest mesh (%)"}[column])
+        ax2.set_title("Relative error undefined at zero limit" if column == "absolute" else "Convergence Rate")
         ax2.grid(True, alpha=0.3, which="both")
 
         fig.tight_layout()
@@ -317,19 +381,34 @@ class ConvergenceResult:
     def summary(self) -> str:
         """Return a formatted convergence summary table.
 
+        Without a trend in the finest meshes the table gives the reason in
+        place of an extrapolated value, and differences from the finest mesh
+        in place of errors.
+
         Returns
         -------
         str
             Multi-line summary table.
         """
+        no_limit = self._no_limit()
+        errors, column = self._error_column()
+        heading = {"relative": "Rel. Error", "absolute": "Abs. Error", "finest": "vs. finest"}[column]
         lines = ["Mesh Convergence Summary", "=" * 50]
-        lines.append(f"{'dx (mm)':>10s}  {'Metric':>14s}  {'Rel. Error':>12s}")
+        if self.tracked is not None:
+            lines.append(self.tracked)
+        if column == "absolute":
+            lines.append("Relative error is undefined at zero. Absolute errors use metric units.")
+        lines.append(f"{'dx (mm)':>10s}  {'Metric':>14s}  {heading:>12s}")
         lines.append("-" * 50)
-        for dx, m, e in zip(self.dx_values, self.metrics, self.errors):
-            lines.append(f"{dx*1e3:10.4f}  {m:14.6g}  {e*100:11.4f}%")
+        for dx, m, e in zip(self.dx_values, self.metrics, errors):
+            value = f"{e:12.6g}" if column == "absolute" else f"{e*100:11.4f}%"
+            lines.append(f"{dx*1e3:10.4f}  {m:14.6g}  {value}")
         lines.append("-" * 50)
-        lines.append(f"Extrapolated value : {self.extrapolated:.6g}")
-        lines.append(f"Convergence order  : {self.order:.2f}")
+        if no_limit is None:
+            lines.append(f"Extrapolated value : {self.extrapolated:.6g}")
+            lines.append(f"Convergence order  : {self.order:.2f}{self._order_origin()}")
+        else:
+            lines.append(f"Extrapolated value : none, {no_limit}")
         text = "\n".join(lines)
         print(text)
         return text
@@ -368,7 +447,10 @@ def convergence_study(
     -------
     ConvergenceResult
         Container with dx_values, metrics, extrapolated value, order,
-        relative errors, and raw results.
+        relative errors, and raw results. If the metric is expected to tend
+        to zero, compare ``absolute_errors`` with a tolerance in the units of
+        ``metric_fn``. Roundoff can leave a small nonzero extrapolate. Only
+        an exactly zero extrapolate makes the relative errors undefined.
     """
     dx_values = np.asarray(dx_values, dtype=np.float64).ravel()
     if len(dx_values) < 2:
@@ -385,22 +467,27 @@ def convergence_study(
 
     results = []
     metrics = []
+    resonance = metric_fn if isinstance(metric_fn, ResonanceMetric) else None
     for dx in dx_values:
         sim = sim_factory(float(dx))
         result = sim.run(**kw)
         results.append(result)
-        metrics.append(float(metric_fn(result)))
+        value = metric_fn(result)
+        metrics.append(value if resonance else float(value))
 
+    tracked = None
+    if resonance:
+        metrics, tracked = resonance.track(dx_values, metrics)
     metrics_arr = np.asarray(metrics, dtype=np.float64)
 
-    extrapolated, order = richardson_extrapolation(
-        metrics_arr, dx_values, expected_order=expected_order,
+    extrapolated, order, diagnostics = richardson_extrapolation(
+        metrics_arr, dx_values, expected_order=expected_order, return_diagnostics=True,
     )
 
-    if abs(extrapolated) > 0:
-        errors = np.abs(metrics_arr - extrapolated) / abs(extrapolated)
+    if extrapolated == 0:
+        errors = np.full_like(metrics_arr, np.nan)
     else:
-        errors = np.abs(metrics_arr - extrapolated)
+        errors = np.abs(metrics_arr - extrapolated) / abs(extrapolated)
 
     return ConvergenceResult(
         dx_values=dx_values,
@@ -409,6 +496,8 @@ def convergence_study(
         order=order,
         errors=errors,
         results=results,
+        tracked=tracked,
+        diagnostics=diagnostics,
     )
 
 
@@ -420,6 +509,7 @@ def quick_convergence(
     n_steps: int | None = None,
     until_decay: float | None = None,
     run_kwargs: dict | None = None,
+    resonance_band: tuple[float, float] | None = None,
 ) -> ConvergenceResult:
     """Run a convergence study on an existing Simulation with dx scaling.
 
@@ -439,7 +529,9 @@ def quick_convergence(
         A fully configured simulation. Its realized grid's dx is the reference
         cell size scaled by each factor.
     metric : str or callable
-        ``"resonance"`` extracts the first resonance frequency.
+        ``"resonance"`` selects the strongest resonance at the first probe
+        on the finest mesh and tracks the nearest frequency in Hz on each
+        other mesh. The summary identifies the selected frequency.
         ``"peak_field"`` extracts the peak probe amplitude.
         A callable ``metric(Result) -> float`` is used directly.
     dx_factors : list of float or None
@@ -451,6 +543,16 @@ def quick_convergence(
         Forwarded to ``sim.run()``.
     run_kwargs : dict or None
         Additional keyword arguments forwarded to ``sim.run()``.
+    resonance_band : (float, float) or None
+        Restrict resonance candidates on every mesh to this inclusive band
+        in Hz. By default all modes from ``find_resonances()`` are eligible.
+
+    Raises
+    ------
+    ValueError
+        If a mesh has no candidate, or its nearest frequency lies closer to
+        another resonance of the finest mesh. The error lists the
+        frequencies found on that mesh.
 
     Returns
     -------
@@ -458,6 +560,8 @@ def quick_convergence(
     """
     from rfx._declarations import declaration_at_dx
 
+    if resonance_band is not None and metric != "resonance":
+        raise ValueError("resonance_band requires metric='resonance'.")
     resolve_field_dtype(sim._precision)
     if dx_factors is None:
         dx_factors = [2.0, 1.5, 1.0, 0.75]
@@ -473,13 +577,10 @@ def quick_convergence(
         dx_values.append(dx)
         variants[dx] = variant
 
+    metric_fn: Callable
     if isinstance(metric, str):
         if metric == "resonance":
-            def metric_fn(result):
-                modes = result.find_resonances()
-                if not modes:
-                    return float("nan")
-                return float(modes[0].freq)
+            metric_fn = ResonanceMetric(resonance_band)
         elif metric == "peak_field":
             def metric_fn(result):
                 ts = np.asarray(result.time_series)

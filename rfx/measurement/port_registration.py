@@ -6,7 +6,8 @@ def ordered_specs(specs):
     return tuple(s for kind in ('wire', 'lumped') for s in specs if s[2] == kind)
 
 
-def register_wire(records, spectra, component, cells, live, freqs, impedance, excite, port_id):
+def register_wire(records, spectra, component, cells, live, freqs, impedance, excite, port_id,
+                  source=None):
     from rfx._internal._uniform_specs import WirePortSParamSpec
     if not cells:
         return
@@ -15,15 +16,16 @@ def register_wire(records, spectra, component, cells, live, freqs, impedance, ex
     records.append((component, live_cells, 'wire', mid, port_id))
     if freqs is not None:
         spectra.append(WirePortSParamSpec(*mid, component, freqs,
-                                          float(impedance), live_cells, bool(excite)))
+                                          float(impedance), live_cells, bool(excite), source))
 
 
-def register_lumped(records, spectra, component, idx, freqs, impedance, excite, port_id):
+def register_lumped(records, spectra, component, idx, freqs, impedance, excite, port_id,
+                    source=None):
     from rfx._internal._uniform_specs import LumpedPortSParamSpec
     mid = tuple(int(x) for x in idx)
     records.append((component, (mid,), 'lumped', mid, port_id))
     if freqs is not None:
-        spectra.append(LumpedPortSParamSpec(*mid, component, freqs, float(impedance), bool(excite)))
+        spectra.append(LumpedPortSParamSpec(*mid, component, freqs, float(impedance), bool(excite), source))
 
 
 def uniform_run_specs(grid, wires, live_cells, lumped, ports):

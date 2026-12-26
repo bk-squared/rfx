@@ -8,7 +8,7 @@ the run's own length over L and the outside medium is the declared content
 on both sides. Closed forms are the laminate's over the support, formed here
 from the declared faces and cell edges: normal 1/(sum p_i/eps_i), tangential
 sum p_i*eps_i.
-The graded-z node at 1.0 mm has the centred support (0.5 + 0.6)/2 = 0.55 mm.
+The graded-z node at 1.0 mm has the support [0.75, 1.30] mm, half of the cell on each side of it.
 """
 import sys
 
@@ -31,7 +31,7 @@ SCENES = {
     'uniform': dict(lo=2.05 * MM, hi=2.20 * MM, k=4, cell=.5 * MM, ez_cell=(2.0 * MM, 2.5 * MM),
                     node_support=(1.75 * MM, 2.25 * MM)),
     'graded': dict(lo=1.10 * MM, hi=1.28 * MM, k=2, cell=.6 * MM, ez_cell=(1.0 * MM, 1.6 * MM),
-                   node_support=(.725 * MM, 1.275 * MM)),
+                   node_support=(.75 * MM, 1.30 * MM)),
 }
 DZ_GRADED = np.array([.5, .5, .6, .4, .5, .6, .4, .5]) * MM
 
@@ -88,8 +88,8 @@ def _expected(mesh, lo, hi):
 @pytest.mark.parametrize('mesh', ['uniform', 'graded'])
 def test_thin_slab_reads_its_own_length(mesh, shape, traced):
     """Ez of the slab's cell is 1/(p/4 + 1 - p), p = 0.3; Ex and Ey over the
-    node's support are 4p + 1 - p (0.3 uniform; graded, one face in the
-    centred 0.55 mm support, p = 0.175/0.55)."""
+    node's support are 4p + 1 - p (0.3 uniform; graded, the whole slab in
+    the 0.55 mm support, p = 0.18/0.55)."""
     scene = SCENES[mesh]
     grid = _grid(mesh)
     index = (4, 4, scene['k'])

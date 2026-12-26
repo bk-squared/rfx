@@ -16,6 +16,7 @@ Typical workflow::
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -148,7 +149,9 @@ def export_training_data(
             f"output samples={outputs.shape[0]})"
         )
 
-    np.savez(str(output_path), **save_dict)
+    from rfx.io import _save_npz
+
+    _save_npz(output_path, **save_dict)
     return output_path
 
 
@@ -181,6 +184,59 @@ def _sheet_footprint_on_samples(shape, x, y, z, *, name):
     return np.asarray(spec.footprint, dtype=bool)
 
 
+def _paint_kind(sim, entry) -> str:
+    """How the solver paints a shape: metal joins, any other material replaces, vacuum clears."""
+    from rfx.core.jax_utils import is_tracer
+    from rfx._internal._precision import resolve_coefficient_dtype
+    from rfx.materials.library import MATERIAL_LIBRARY
+    from rfx.model.materials import assembled_as_pec
+
+    if assembled_as_pec(sim, entry):
+        return "metal"
+    mat = sim._resolve_material(entry.material_name)
+    values = (mat.eps_r, mat.mu_r, mat.sigma, mat.chi3)
+    if mat.debye_poles or mat.lorentz_poles or any(map(is_tracer, values)):
+        return "body"
+    air = MATERIAL_LIBRARY["air"]
+    vacuums = ((1., 1., 0., 0.), (air["eps_r"], 1., air["sigma"], 0.))
+    dtype = resolve_coefficient_dtype(sim._precision)
+    clear = np.any(np.all(np.asarray(values, dtype=dtype) == np.asarray(vacuums, dtype=dtype), axis=1))
+    return "vacuum" if clear else "body"
+
+
+def _painted(masks, shape) -> np.ndarray:
+    """Solid samples after the shapes are painted in order. Metal stays under a later shape."""
+    metal, body = np.zeros(shape, dtype=bool), np.zeros(shape, dtype=bool)
+    for kind, mask in masks:
+        if kind == "metal":
+            metal |= mask
+        elif kind == "vacuum":
+            body &= ~mask
+        else:
+            body |= mask
+    return metal | body
+
+
+def _with_samples_behind_walls(sim, occupied, samplers, lines, sampling):
+    """Occupancy with one more sample behind each metal or magnetic wall, and the domain's place in it.
+
+    A shape that ends at such a wall has its boundary there. Behind an absorbing or a
+    periodic face it goes on, as in a run, so no sample is added. A 2-D model has no z faces.
+    """
+    from rfx.boundaries.serialization import face_label
+
+    walls = {face for face, kind in face_label(sim)[1].items() if kind in ("pec", "pmc")}
+    wider, inner = [], []
+    for axis, line, step in zip("xyz", lines, sampling, strict=True):
+        lo, hi = (line.size > 1 and f"{axis}_{side}" in walls for side in ("lo", "hi"))
+        wider.append(np.concatenate([[line[0] - step] * lo, line, [line[-1] + step] * hi]))
+        inner.append(slice(int(lo), int(lo) + line.size))
+    full = _painted([(kind, np.asarray(sample(*wider), dtype=bool)) for kind, sample in samplers],
+                    tuple(line.size for line in wider))
+    full[tuple(inner)] = occupied
+    return full, tuple(inner)
+
+
 def export_geometry_sdf(
     sim: Simulation,
     *,
@@ -195,10 +251,13 @@ def export_geometry_sdf(
     ``geometry[i]``, including dielectrics; use a finer ``resolution``.
     The SDF is approximated from the binary mask via a distance transform:
 
-    - negative inside geometry (material regions)
+    - negative inside geometry (material regions). Shapes are painted in order as in a
+      run, so a vacuum shape added after a dielectric is a hole in it. Metal stays metal
     - positive outside
     - magnitude = approximate Euclidean distance to the nearest boundary
-      (in metres)
+      (in metres). A shape that ends at a metal or magnetic wall of the
+      domain has a boundary there; at an absorbing or periodic face it
+      continues, as in a run
 
     This is suitable as input to geometry-conditioned neural operators
     (e.g., DeepONet, Fourier Neural Operator).
@@ -258,44 +317,50 @@ def export_geometry_sdf(
     y = np.linspace(0, domain[1], ny)
     z = np.linspace(0, domain[2], nz)
 
-    occupied = np.zeros((nx, ny, nz), dtype=bool)
+    size = (nx, ny, nz)
+    samplers, masks = [], []
 
-    from rfx.model.materials import assembled_as_pec
-    for gi, entry in enumerate(sim._geometry):
+    from rfx.geometry.composite import entry_labels
+    for label, entry in zip(entry_labels(sim), sim._geometry):
         shape = entry.shape
+        kind = _paint_kind(sim, entry)
         lo_b = getattr(shape, "corner_lo", None)
         hi_b = getattr(shape, "corner_hi", None)
-        if lo_b is not None and hi_b is not None and assembled_as_pec(sim, entry):
+        if lo_b is not None and hi_b is not None and kind == "metal":
             zero = [i for i in range(3)
                     if float(hi_b[i]) - float(lo_b[i]) == 0.0]
             if len(zero) == 1:
-                occupied |= _sheet_footprint_on_samples(
-                    shape, x, y, z, name=f"geometry[{gi}] 'pec'")
+                samplers.append((kind, partial(
+                    _sheet_footprint_on_samples, shape, name=f"{label} 'pec'")))
+                masks.append((kind, samplers[-1][1](x, y, z)))
                 continue
         try:
             mask = np.asarray(shape.mask_on_coords(x, y, z), dtype=bool)
-            if mask.shape != occupied.shape:
+            if mask.shape != size:
                 raise ValueError(
-                    f"mask shape {mask.shape} does not match {occupied.shape}")
+                    f"mask shape {mask.shape} does not match {size}")
         except TimeoutError:
             raise
         except Exception as exc:
             raise ValueError(
-                f"geometry[{gi}] ({type(shape).__name__}) cannot be "
+                f"{label} ({type(shape).__name__}) cannot be "
                 "evaluated on the SDF samples; it would be missing "
                 "from the exported geometry"
             ) from exc
         if not np.any(mask):
             raise ValueError(
-                f"geometry[{gi}] ({type(shape).__name__}) realizes no SDF "
+                f"{label} ({type(shape).__name__}) realizes no SDF "
                 f"sample at resolution={resolution} m; it would be missing "
                 "— refine resolution"
             )
-        occupied |= mask
+        samplers.append((kind, shape.mask_on_coords))
+        masks.append((kind, mask))
 
     for ti, tc in enumerate(getattr(sim, "_thin_conductors", ()) or ()):
-        occupied |= _sheet_footprint_on_samples(
-            tc.shape, x, y, z, name=f"thin_conductor[{ti}]")
+        samplers.append(("metal", partial(
+            _sheet_footprint_on_samples, tc.shape, name=f"thin_conductor[{ti}]")))
+        masks.append(("metal", samplers[-1][1](x, y, z)))
+    occupied = _painted(masks, size)
 
     sampling = tuple(length / (n - 1) if n > 1 else resolution
                      for length, n in zip(domain, (nx, ny, nz)))
@@ -303,7 +368,8 @@ def export_geometry_sdf(
     try:
         from scipy.ndimage import distance_transform_edt
         dist_outside = distance_transform_edt(~occupied, sampling=sampling)
-        dist_inside = distance_transform_edt(occupied, sampling=sampling)
+        full, inner = _with_samples_behind_walls(sim, occupied, samplers, (x, y, z), sampling)
+        dist_inside = distance_transform_edt(full, sampling=sampling)[inner]
         sdf = dist_outside - dist_inside
     except ImportError:
         spacing = min(sampling)

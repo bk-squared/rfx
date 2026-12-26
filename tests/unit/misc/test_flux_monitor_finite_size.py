@@ -28,6 +28,27 @@ except ImportError:
 C0 = 2.998e8
 
 
+def test_positional_flux_monitor_resumes_all_four_compensations():
+    from rfx import FluxMonitor, init_flux_monitor, update_flux_monitor
+    from rfx.core.yee import init_state
+    from rfx.measurement.accumulators import flux_carry
+
+    shape = (4, 11, 7)
+    m = init_flux_monitor(0, 2, jnp.array([1.e9]), shape, .001, .001,
+                          lo1=1, hi1=9, lo2=1, hi2=5)
+    corrections = tuple(jnp.full_like(a, k) for k, a in enumerate(m[:4], 1))
+    restored = FluxMonitor(
+        m.e1_dft, m.e2_dft, m.h1_dft, m.h2_dft, m.freqs, m.axis, m.index,
+        m.dA, m.total_steps, m.window, m.window_alpha, m.lo1, m.hi1, m.lo2, m.hi2,
+        m.dA2, m.normal_h_zero, m.normal_h_weights, m.normal_periodic, *corrections)
+    state = init_state(shape)._replace(step=jnp.asarray(1))
+    updated = update_flux_monitor(restored, state, 1.e-12)
+    assert updated.image == 0
+    for k, (total, (_, correction)) in enumerate(zip(updated[:4], flux_carry([restored])[0]), 1):
+        np.testing.assert_array_equal(total, -k)
+        np.testing.assert_array_equal(correction, k)
+
+
 def _build_and_run():
     """The run is long enough to establish the standing wave but short enough that the DFT window closes while the field still rings."""
     dx = 1.0e-3

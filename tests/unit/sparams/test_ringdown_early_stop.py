@@ -713,3 +713,22 @@ def test_check_schedule_uses_first_chunk_at_or_after_growth():
     expected_next = math.ceil((1.25 * expected) / 100) * 100
     assert not schedule.due(expected_next - 100)
     assert schedule.due(expected_next)
+
+
+def test_a_bin_without_a_value_does_not_shorten_the_decay_that_the_stop_waits_for():
+    """A line at 10 Hz that decays in 100 s; its own bin has no S, the one 0.5 Hz above does."""
+    from rfx import ringdown as rd
+    t = np.arange(1250) * 1e-3
+    record = (4e-4 * np.exp(-0.01 * t) * np.cos(20 * np.pi * t))[:, None]
+
+    def decay(bins):
+        def observable(spectra):
+            data = 0.5 + np.asarray(spectra)[:, 0]
+            data[np.tile(bins == 10.0, len(data) // len(bins))] = np.nan
+            return data[None, None]
+        check = rd._judge_record(record[:1000], 1e-3, bins, 1000, 500, rd.RingdownSpec(witness_tol=0.01), ref_hz=100.0,
+                                 observable=observable, driven=[0])
+        return check["tau_own_s"]
+
+    alone, beside = decay(np.array([10.5])), decay(np.array([10.0, 10.5]))
+    assert alone == pytest.approx(100.0, rel=1e-2) and beside == pytest.approx(alone, rel=1e-6)

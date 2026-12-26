@@ -440,11 +440,14 @@ def test_continuation_into_cpml_keeps_the_full_dual_width():
 
 def test_one_orientation_stores_two_coefficients_per_tangential_component():
     import jax
+    from rfx.materials.thin_conductor import sheet_edge_coeffs
+    from rfx.model.materials import with_components
     from rfx.core.yee import init_materials
-    from rfx.materials.thin_conductor import sheet_update_coeffs
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
 
     sim = _f0_sim(((2, 2.65, 5), (7, 8.8, 5)))
     grid = sim._build_grid()
-    sigma = _sheet_ctx(sim).sigma_sheet
-    coeffs = sheet_update_coeffs(sigma, init_materials(grid.shape), grid.dt)
+    materials = with_components(init_materials(grid.shape), grid, periodic=(False, False, False),
+                                high_wall=unpadded_high_walls(grid))
+    coeffs = sheet_edge_coeffs(_sheet_ctx(sim), materials.components, grid.dt)
     assert [a.shape for a in jax.tree.leaves(coeffs)] == [grid.shape] * 4

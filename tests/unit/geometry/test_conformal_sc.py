@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, Sphere, Simulation, GaussianPulse
+from rfx import Box, Cylinder, ModulatedGaussian, Sphere, Simulation, GaussianPulse
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.geometry.conformal import compute_conformal_fractions, clamp_conformal_weights
 from rfx.geometry.conformal_cells import sc_clamp
@@ -327,3 +327,202 @@ def test_conformal_operand_dtype_follows_run(precision, field_dtype, expected_dt
                 assert all(array.dtype == expected_dtype for array in components)
                 assert any(np.any((np.asarray(array) > 0) & (np.asarray(array) < 1))
                            for array in components)
+
+
+@pytest.mark.parametrize("mode", ["3d", "2d_tez"])
+def test_conformal_diagonal_rod_gap_remains_bounded(mode):
+    mm = 1e-3
+    z = 8 * mm if mode == "3d" else 0.
+    rods = []
+    sim = Simulation(domain=(16 * mm,) * 3, dx=mm, freq_max=15e9,
+                     boundary="pec", snap="declared", mode=mode)
+    for sign in (-1, 1):
+        center = (8.5 + sign * 2.8 / np.sqrt(2)) * mm
+        rod = Cylinder((center, center, z), 2.5 * mm, 16 * mm, "z")
+        rods.append(rod)
+        sim.add(rod, material="pec")
+    sim.add_source((3 * mm, 12 * mm, z), "ex", amplitude_kind="current",
+                   waveform=ModulatedGaussian(f0=10e9, bandwidth=.8, cutoff=4.5))
+    sim.add_probe((12 * mm, 4 * mm, z), "ex")
+    weights, areas = compute_conformal_fractions(sim.freeze_mesh(), rods, field_dtype=np.float32)
+    site = (8, 8, 8 if mode == "3d" else 0)
+    assert 0 < float(weights[0][site]) < 1
+    assert 0 < float(areas[2][site]) < 1
+    trace = np.asarray(sim.run(n_steps=600, conformal_pec=True).time_series)
+    assert np.isfinite(trace).all()
+    assert 0 < np.abs(trace).max() < 10 * np.abs(trace[:200]).max()
+
+
+@pytest.mark.parametrize("radius_mm", [2.0, 2.5, 3.0])
+@pytest.mark.parametrize("gap_mm", [0.4, 0.5, 0.6])
+def test_diagonal_posts_with_absorbing_sides_keep_ordinary_step(radius_mm, gap_mm):
+    """The gap cuts opposite corners of one cell between the PEC end walls."""
+    from rfx.grid import Grid
+
+    mm = 1e-3
+    sim = Simulation(domain=(20 * mm, 20 * mm, 4 * mm), dx=mm, freq_max=15e9,
+                     boundary=BoundarySpec(x="cpml", y="cpml", z="pec"), cpml_layers=8)
+    offset = (2 * radius_mm * mm + gap_mm * mm) / np.sqrt(8)
+    for sign in (-1, 1):
+        xy = 10.5 * mm + sign * offset
+        sim.add(Cylinder((xy, xy, 2 * mm), radius_mm * mm, 4 * mm, "z"), material="pec")
+    sim.add_source((3 * mm, 15 * mm, 2 * mm), "ex", amplitude_kind="current",
+                   waveform=GaussianPulse(f0=10e9, bandwidth=.8))
+    sim.add_probe((17 * mm, 5 * mm, 2 * mm), "ex")
+    result = sim.run(n_steps=629, conformal_pec=True)
+    assert result.dt == Grid.courant_dt(mm, 3)
+    trace = np.abs(np.asarray(result.time_series))
+    assert trace.shape == (629, 1)
+    assert np.isfinite(trace).all()
+    assert 0 < trace.max() < 10 * trace[:200].max()
+    for component in ("ex", "ey", "ez", "hx", "hy", "hz"):
+        assert np.isfinite(np.asarray(getattr(result.state, component))).all(), component
+
+
+@pytest.mark.parametrize("periodic", [False, True])
+def test_cut_face_at_end_of_lattice_limits_shared_edges(periodic):
+    from rfx.model.conformal_stability import limit_cut_cells
+
+    grid = RectGrid(shape=(4, 4, 1))
+    grid.is_2d = True
+    grid.periodic_axes = "x" if periodic else ""
+    lengths = [np.ones(grid.shape) for _ in range(3)]
+    areas = [np.ones(grid.shape) for _ in range(3)]
+    areas[2][-1, 1, 0] = .2
+    areas[2][-1, 2, 0] = .1
+    limit_cut_cells(lengths, areas, grid)
+    x, y, z = lengths
+    count = 4 if periodic else 3
+    assert x[-1, 2, 0] == pytest.approx(.4 / count)
+    assert y[0, 1, 0] == pytest.approx(.2 if periodic else 1.)
+    assert y[-1, 1, 0] == pytest.approx(.8 / count)
+    np.testing.assert_array_equal(z, np.ones(grid.shape))
+
+
+def test_single_curved_body_keeps_sc_weights():
+    from rfx.geometry.cell_table import build_cell_table
+
+    grid = RectGrid(shape=(12, 12, 12), widths=(.001,) * 3,
+                    pad_x_lo=0, pad_y_lo=0, pad_z_lo=0)
+    shapes = [Sphere((.0057, .006, .0055), .0031)]
+    table = build_cell_table(grid, shapes)
+    lengths, areas = (tuple(a[table.sc_lattice_slice] for a in arrays)
+                      for arrays in (table.lengths, table.areas))
+    expected = sc_clamp(lengths, areas)
+    actual, _ = compute_conformal_fractions(grid, shapes, field_dtype=np.float32)
+    for weight, old in zip(actual, expected):
+        np.testing.assert_array_equal(weight, old[table.sc_physical_slice].astype(np.float32))
+
+
+@pytest.mark.parametrize("axis", range(3))
+def test_cut_cube_across_periodic_seam_matches_interior(axis):
+    from rfx.model.conformal_stability import limit_cut_cells
+
+    grid = RectGrid(shape=(6, 6, 6))
+    grid.periodic_axes = "xyz"[axis]
+    areas = [np.ones(grid.shape) for _ in range(3)]
+    gap = [2, 2, 2]
+    gap[(axis + 1) % 3] = slice(None)
+    areas[(axis + 1) % 3][tuple(gap)] = .4
+    original = [np.ones(grid.shape) for _ in range(3)]
+    lengths = sc_clamp(original, areas)
+    moved = [np.roll(a, 3, axis=axis) for a in lengths]
+    limit_cut_cells(lengths, areas, grid)
+    limit_cut_cells(moved, [np.roll(a, 3, axis=axis) for a in areas], grid)
+    assert 0 < lengths[axis][2, 2, 2] < .7
+    for a, b in zip(lengths, moved):
+        np.testing.assert_allclose(np.roll(a, 3, axis=axis), b, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("mode", ["2d_tez", "3d"])
+@pytest.mark.parametrize("part", [.3, .6, .7, .9])
+def test_single_block_keeps_sc_weights_and_a_stable_step(mode, part):
+    """The curl of a block that ends inside a cell stays below the empty lattice's, so nothing is limited."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import svds
+
+    from rfx.geometry.cell_table import build_cell_table
+
+    mm, plane = 1e-3, mode == "2d_tez"
+    sim = Simulation(domain=(9 * mm,) * 3, dx=mm, freq_max=15e9, boundary="pec",
+                     snap="declared", mode=mode)
+    end = (3 + part) * mm
+    block = Box((3 * mm, 3 * mm, -mm if plane else 3 * mm), (3 * mm + end, 3 * mm + end, mm if plane else 3 * mm + end))
+    sim.add(block, material="pec")
+    grid = sim.freeze_mesh()
+    table = build_cell_table(grid, [block])
+    lengths, areas = (tuple(a[table.sc_lattice_slice] for a in arrays)
+                      for arrays in (table.lengths, table.areas))
+    clamped = [a[table.sc_physical_slice] for a in sc_clamp(lengths, areas)]
+    faces = [a[table.sc_physical_slice] for a in areas]
+    actual, _ = compute_conformal_fractions(grid, [block], field_dtype=np.float32)
+    assert any(np.any((a > 0) & (a < 1)) for a in faces)
+    for weight, old in zip(actual, clamped):
+        np.testing.assert_array_equal(weight, old.astype(np.float32))
+
+    shape = faces[0].shape
+    index = np.arange(np.prod(shape)).reshape(shape)
+    rows, columns, values = [], [], []
+    for normal in ((2,) if plane else (0, 1, 2)):
+        u, v = (normal + 1) % 3, (normal + 2) % 3
+        for site in np.argwhere(faces[normal] > 0):
+            for axis, shift, sign in ((u, None, 1), (u, v, -1), (v, None, -1), (v, u, 1)):
+                edge = site.copy()
+                if shift is not None:
+                    edge[shift] += 1
+                if np.all(edge < shape):
+                    rows.append(normal * index.size + index[tuple(site)])
+                    columns.append(axis * index.size + index[tuple(edge)])
+                    values.append(sign * np.sqrt(clamped[axis][tuple(edge)] / faces[normal][tuple(site)]))
+    curl = coo_matrix((values, (rows, columns)), shape=(3 * index.size,) * 2).tocsr()
+    assert svds(curl, k=1, return_singular_vectors=False)[0] ** 2 < (8 if plane else 12)
+
+
+POSTS = {"2d_tez": (((0., 4.), .97), ((2., 2.), 1.80)), "3d": (((0., 2.34), .86), ((2.78, .41), 2.16))}
+
+
+@pytest.mark.parametrize("mode", ["2d_tez", "3d"])
+@pytest.mark.parametrize("side", ["lo", "hi"])
+def test_metal_beside_a_magnetic_wall_is_limited_as_its_mirrored_pair(mode, side):
+    """A magnetic wall is the symmetry plane of a domain twice as wide, so both share the weight of every edge."""
+    mm, n = 1e-3, 10
+    plane = mode == "2d_tez"
+
+    def weights(posts, cells, wall):
+        sim = Simulation(domain=(cells * mm, cells * mm, 4 * mm), dx=mm, freq_max=15e9, mode=mode, snap="declared",
+                         boundary=BoundarySpec(x=wall, y=wall, z="pec"))
+        shapes = [Cylinder((x * mm, y * mm, 2 * mm), r * mm, 8 * mm, "z") for x, y, r in posts]
+        grid = sim.freeze_mesh()
+        free, _ = compute_conformal_fractions(grid, shapes, clamp=False, field_dtype=np.float32)
+        limited, areas = compute_conformal_fractions(grid, shapes, field_dtype=np.float32)
+        return [np.asarray(a) for a in limited], sc_clamp([np.asarray(a) for a in free], [np.asarray(a) for a in areas])
+
+    def place(x):
+        return x if side == "lo" else n - x
+
+    half, clamped = weights([(place(x), place(y), r) for (x, y), r in POSTS[mode]], n,
+                            Boundary("pmc", "pec") if side == "lo" else Boundary("pec", "pmc"))
+    both = [(n + i * x, n + j * y, r) for (x, y), r in POSTS[mode] for i in (-1, 1) for j in (-1, 1)]
+    pair, _ = weights(both, 2 * n, "pec")
+    cut = slice(n, 2 * n + 1) if side == "lo" else slice(0, n + 1)
+    changed = 0
+    for axis in (0, 1) if plane else (0, 1, 2):
+        real = [slice(None)] * 3
+        if side == "hi" and axis < 2:
+            real[axis] = slice(0, n)
+        one, two, before = half[axis][tuple(real)], pair[axis][cut, cut][tuple(real)], clamped[axis][tuple(real)]
+        np.testing.assert_allclose(one, two, rtol=1e-5, atol=1e-7)
+        changed += np.count_nonzero(np.abs(one - before) > 1e-4)
+    assert changed
+
+
+def test_metal_beside_a_magnetic_wall_rings_without_growing():
+    mm = 1e-3
+    sim = Simulation(domain=(10 * mm,) * 3, dx=mm, freq_max=15e9, mode="2d_tez", snap="declared",
+                     boundary=BoundarySpec(x="pmc", y="pmc", z="pec"))
+    for (x, y), radius in POSTS["2d_tez"]:
+        sim.add(Cylinder((x * mm, y * mm, 5 * mm), radius * mm, 20 * mm, "z"), material="pec")
+    sim.add_source((2 * mm, 5 * mm, 0), "ex", amplitude_kind="current", waveform=GaussianPulse(f0=10e9, bandwidth=.8))
+    sim.add_probe((1.5 * mm, 5 * mm, 0), "ex")
+    trace = np.abs(np.asarray(sim.run(n_steps=600, conformal_pec=True, skip_preflight=True).time_series))
+    assert 0 < trace.max() < 3 * trace[:200].max()

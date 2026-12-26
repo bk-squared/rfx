@@ -17,6 +17,10 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from rfx.core.scale import wave_ratio
+
+_PORT_VI_SCHEMA_VERSION = 2
+
 
 @dataclass(frozen=True)
 class PortSMatrixObservable:
@@ -49,7 +53,7 @@ class PortDumpMetadata:
     should record the commit, geometry/material/grid/boundary setup, port and
     reference-plane definitions, waveform, time step, frequency grid, raw
     phasor convention, and the production S-matrix being audited.
-    ``diagonal_frame`` identifies whether the driven diagonal uses stored into-DUT V/I or the driven-terminal voltage convention ``V_fdtd = -V``."""
+    ``diagonal_frame`` identifies the waves of the recorded production S: stored into-DUT V/I, the driven-terminal voltage convention ``V_fdtd = -V``, or ``power_wave``, formed from the voltages, the drive's source voltage and ``dt_s``."""
 
     commit_hash: str
     geometry: Mapping[str, Any] = field(default_factory=dict)
@@ -77,7 +81,7 @@ class PortDumpMetadata:
 
         return {
             "schema": "rfx.port_vi_dump",
-            "schema_version": 1,
+            "schema_version": _PORT_VI_SCHEMA_VERSION,
             "commit_hash": self.commit_hash,
             "geometry": dict(self.geometry),
             "materials": dict(self.materials),
@@ -117,6 +121,7 @@ class PortVIDump:
     production_smatrix: np.ndarray | None = None
     reference_plane_offsets_m: np.ndarray | None = None
     propagation_constants: np.ndarray | None = None
+    drive_source_voltages: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -564,8 +569,12 @@ def _impedance_vector(raw: Any, n_ports: int) -> np.ndarray:
         raise ValueError(
             f"port_impedances must be scalar or shape ({n_ports},); got {z.shape}"
         )
-    if np.any(z == 0):
-        raise ValueError("port_impedances must be nonzero")
+    if not np.all(np.isfinite(z)) or np.any(z.imag != 0) or np.any(z.real <= 0):
+        raise ValueError(
+            "port_impedances must be finite positive real references: with a complex reference "
+            "(V - Z0 I) / (V + Z0 I) is no power wave, and a conjugate match would read a reflection. "
+            f"Replay with the real reference the waves were defined with; got {z.tolist()}"
+        )
     return z
 
 
@@ -586,9 +595,11 @@ def replay_smatrix_from_vi_dump(
     port_names: Any | None = None,
     driven_port_indices: Any | None = None,
     current_convention: str = "positive_into_dut",
-    diagonal_frame: str = "port_branch",
+    diagonal_frame: str | None = None,
     reference_plane_offsets_m: Any | None = None,
     propagation_constants: Any | None = None,
+    drive_source_voltages: Any | None = None,
+    dt_s: float | None = None,
     source: str = "vi_dump_replay",
 ) -> PortSMatrixObservable:
     """Replay an S-matrix from raw V/I phasors.
@@ -608,14 +619,15 @@ def replay_smatrix_from_vi_dump(
     the overall sign is pinned empirically by the DC falsifier on the
     canonical thru, S21(DC) -> +1)
 
-    ``diagonal_frame`` selects the DRIVEN diagonal.  The default,
-    ``"port_branch"``, is ``b/a`` on the stored ``(V, I)`` — the standard
+    ``diagonal_frame`` selects the DRIVEN diagonal.  Omitted, it is ``"power_wave"`` when
+    ``drive_source_voltages`` is given and ``"port_branch"`` otherwise; the other two frames refuse that
+    argument, which they do not read. ``"port_branch"`` is ``b/a`` on the stored ``(V, I)`` — the standard
     power-wave reflection for a pair that really is (voltage into the DUT,
     current into the DUT), and this function's contract.
     ``"driven_terminal"`` is ``(V_fdtd - Z0 I)/(V_fdtd + Z0 I)`` with
     ``V_fdtd = -V``, for a dump whose stored voltage sign makes the pair
     inconsistent AT THE DRIVEN PORT while keeping the off-diagonal role
-    channel right — which is the case for rfx's own lumped-port dump with the driven-terminal metadata
+    channel right — which is the case for a lumped-port dump that an earlier rfx wrote with the driven-terminal metadata
     (the lumped known-load measurement; on that
     known-load line ``b/a`` at a driven port reads 4.757 where the closed
     form is 0.333, the reciprocal of the physical reflection).  Such a dump
@@ -625,8 +637,14 @@ def replay_smatrix_from_vi_dump(
     In the ``"driven_terminal"`` frame the whole column shares ONE incident
     wave, the physical one at the driven port, so the diagonal and the
     off-diagonals have the same denominator.  That is the wire family's
-    whole-port frame, which rfx's lumped lane now evaluates at one live cell,
+    whole-port frame of those dumps, evaluated at one live cell,
     and it needs no channel beyond the stored V and I.
+
+    ``"power_wave"`` is the frame of rfx's lumped and wire S. It reads the
+    voltages, ``drive_source_voltages`` ``(n_driven, n_freqs)`` in the same
+    sign, and the time step ``dt_s``: with ``c = cos(pi f dt_s)``,
+    ``S[i, j] = 2 c (V_i / W_j) sqrt(Z_j / Z_i) - delta_ij``. The currents are
+    kept in the dump and not read. A column whose port was not driven is NaN.
 
     with current positive **into** the DUT by default.  If the dump records
     current positive out of the DUT, set ``current_convention="positive_out_of_dut"``
@@ -667,11 +685,18 @@ def replay_smatrix_from_vi_dump(
     z = _impedance_vector(port_impedances, n_ports)
     z_view = z.reshape(1, n_ports, 1)
     sqrt_z = np.sqrt(z_view)
+    if diagonal_frame is None:
+        diagonal_frame = "port_branch" if drive_source_voltages is None else "power_wave"
     frame = diagonal_frame.lower().replace("-", "_")
-    if frame not in {"driven_terminal", "port_branch"}:
+    if frame not in {"driven_terminal", "port_branch", "power_wave"}:
         raise ValueError(
-            "diagonal_frame must be 'driven_terminal' or 'port_branch'"
+            "diagonal_frame must be 'power_wave', 'driven_terminal' or 'port_branch'"
         )
+
+    if frame != "power_wave" and drive_source_voltages is not None:
+        raise ValueError(
+            f"diagonal_frame={diagonal_frame!r} does not read drive_source_voltages; "
+            "use 'power_wave', or leave the frame out")
 
     a = (v + z_view * i) / (2.0 * sqrt_z)
     b = (v - z_view * i) / (2.0 * sqrt_z)
@@ -679,6 +704,35 @@ def replay_smatrix_from_vi_dump(
     b_recv = -(v + z_view * i) / (2.0 * sqrt_z)
     a_drv = (-v + z_view * i) / (2.0 * sqrt_z)
     b_drv = (-v - z_view * i) / (2.0 * sqrt_z)
+
+    if driven_port_indices is None:
+        driven = tuple(range(n_driven))
+    else:
+        driven = tuple(int(idx) for idx in driven_port_indices)
+    if len(driven) != n_driven:
+        raise ValueError(
+            f"driven_port_indices length {len(driven)} does not match "
+            f"n_driven {n_driven}"
+        )
+    if any(idx < 0 or idx >= n_ports for idx in driven):
+        raise ValueError(f"driven_port_indices out of range for {n_ports} ports: {driven}")
+    if len(set(driven)) != n_driven:
+        raise ValueError(f"driven_port_indices must be unique, got {driven}")
+
+    if frame == "power_wave":
+        if drive_source_voltages is None or dt_s is None or freqs is None:
+            raise ValueError(
+                "a power_wave dump needs freqs, drive_source_voltages and dt_s")
+        w = np.asarray(drive_source_voltages, dtype=np.complex128)
+        if w.shape != (n_driven, n_freqs):
+            raise ValueError(
+                f"drive_source_voltages must have shape ({n_driven}, {n_freqs}); got {w.shape}")
+        average = np.cos(np.pi * freqs_arr * float(dt_s))
+        a = np.zeros_like(v)
+        a[np.arange(n_driven), list(driven)] = w
+        scale = 2.0 * sqrt_z * np.sqrt(average)
+        b = b_recv = (2.0 * average * v - a) / scale
+        a = a / scale
 
     if reference_plane_offsets_m is not None:
         if propagation_constants is None:
@@ -707,21 +761,7 @@ def replay_smatrix_from_vi_dump(
         a_drv = a_drv / shift
         b_drv = b_drv * shift
 
-    if driven_port_indices is None:
-        driven = tuple(range(n_driven))
-    else:
-        driven = tuple(int(idx) for idx in driven_port_indices)
-    if len(driven) != n_driven:
-        raise ValueError(
-            f"driven_port_indices length {len(driven)} does not match "
-            f"n_driven {n_driven}"
-        )
-    if any(idx < 0 or idx >= n_ports for idx in driven):
-        raise ValueError(f"driven_port_indices out of range for {n_ports} ports: {driven}")
-    if len(set(driven)) != n_driven:
-        raise ValueError(f"driven_port_indices must be unique, got {driven}")
-
-    s = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
+    s = np.full((n_ports, n_ports, n_freqs), np.nan + 1j * np.nan if frame == "power_wave" else 0j)
     for drive_i, driven_port in enumerate(driven):
         numer = b_recv[drive_i, :, :].copy()
         if frame == "driven_terminal":
@@ -754,7 +794,10 @@ def compare_replayed_smatrix(
     atol: float = 1e-9,
     rtol: float = 1e-6,
 ) -> PortReplayComparison:
-    """Compare an independent replay against production S-matrix output."""
+    """Compare an independent replay against production S-matrix output.
+
+    An entry whose difference or allowance is not a finite number fails.
+    """
 
     replay_obs = (
         replayed
@@ -776,7 +819,7 @@ def compare_replayed_smatrix(
     scale = np.maximum(np.abs(replay_obs.s_params), np.abs(prod_obs.s_params))
     allowed = float(atol) + float(rtol) * scale
     return PortReplayComparison(
-        ok=bool(np.all(diff <= allowed)),
+        ok=bool(np.all(np.isfinite(allowed) & (diff <= allowed))),
         max_abs_diff=float(np.max(diff)) if diff.size else 0.0,
         max_allowed=float(np.max(allowed)) if allowed.size else float(atol),
         n_ports=int(replay_obs.s_params.shape[0]),
@@ -799,8 +842,9 @@ def save_port_vi_dump_npz(
     production_smatrix: Any | None = None,
     reference_plane_offsets_m: Any | None = None,
     propagation_constants: Any | None = None,
+    drive_source_voltages: Any | None = None,
 ) -> None:
-    """Write a compact ``.npz`` V/I dump for independent replay."""
+    """Write a v2 V/I dump with an explicit frame. An unlabelled drive selects power waves."""
 
     v = _as_driven_port_array("voltages", voltages)
     i = _as_driven_port_array("currents", currents)
@@ -820,8 +864,12 @@ def save_port_vi_dump_npz(
         tuple(range(n_driven)) if driven_port_indices is None else tuple(driven_port_indices),
         dtype=np.int64,
     )
+    meta = _metadata_to_mapping(metadata)
+    meta.update(schema="rfx.port_vi_dump", schema_version=_PORT_VI_SCHEMA_VERSION)
+    if meta.get("diagonal_frame") is None:
+        meta["diagonal_frame"] = "port_branch" if drive_source_voltages is None else "power_wave"
     payload: dict[str, Any] = {
-        "metadata_json": np.asarray(json.dumps(_metadata_to_mapping(metadata))),
+        "metadata_json": np.asarray(json.dumps(meta)),
         "freqs_hz": f,
         "voltages": v,
         "currents": i,
@@ -835,6 +883,8 @@ def save_port_vi_dump_npz(
         payload["reference_plane_offsets_m"] = np.asarray(reference_plane_offsets_m, dtype=np.float64)
     if propagation_constants is not None:
         payload["propagation_constants"] = np.asarray(propagation_constants, dtype=np.complex128)
+    if drive_source_voltages is not None:
+        payload["drive_source_voltages"] = np.asarray(drive_source_voltages, dtype=np.complex128)
     from rfx.io import _save_npz
 
     _save_npz(path, **payload)
@@ -852,6 +902,7 @@ def load_port_vi_dump_npz(path: str | Path) -> PortVIDump:
         production = data["production_smatrix"] if "production_smatrix" in data else None
         offsets = data["reference_plane_offsets_m"] if "reference_plane_offsets_m" in data else None
         gamma = data["propagation_constants"] if "propagation_constants" in data else None
+        drives = data["drive_source_voltages"] if "drive_source_voltages" in data else None
         if "raw_v" in data:
             if metadata.get("schema") != "rfx.msl_nprobe_dump":
                 raise ValueError("raw_v requires an explicit MSL dump schema")
@@ -873,6 +924,7 @@ def load_port_vi_dump_npz(path: str | Path) -> PortVIDump:
             production_smatrix=None if production is None else np.asarray(production, dtype=np.complex128),
             reference_plane_offsets_m=None if offsets is None else np.asarray(offsets, dtype=np.float64),
             propagation_constants=None if gamma is None else np.asarray(gamma, dtype=np.complex128),
+            drive_source_voltages=None if drives is None else np.asarray(drives, dtype=np.complex128),
         )
 
 
@@ -926,9 +978,19 @@ def _replay_msl_port_vi_dump(dump):
     if expected == "power":
         a, b = a / np.sqrt(z.real), b / np.sqrt(z.real)
     assembly = metadata.get("production_smatrix_assembly")
+    single = metadata.get("single_ratio_frequency_indices")
+
+    def solved(k):
+        return np.linalg.solve(a[:, :, k], b[:, :, k]).T
+
     if assembly == "multi_drive_solve":
-        s = np.stack([np.linalg.solve(a[:, :, k], b[:, :, k]).T
-                      for k in range(n_freqs)], axis=-1)
+        s = np.stack([solved(k) for k in range(n_freqs)], axis=-1)
+    elif assembly == "single_ratio_fallback" and single is not None:
+        s = np.empty((n_ports, n_ports, n_freqs), dtype=np.complex128)
+        for record, driven in enumerate(dump.driven_port_indices):
+            s[:, driven, :] = wave_ratio(b[record], a[record, driven], xp=np)
+        for k in sorted(set(range(n_freqs)) - set(single)):
+            s[..., k] = solved(k)
     elif assembly == "single_ratio_fallback":
         if expected == "power":
             scales = np.sqrt(refs.real[0]) / np.sqrt(refs.real)
@@ -958,12 +1020,15 @@ def _replay_msl_port_vi_dump(dump):
 
 
 def replay_smatrix_from_port_vi_dump(dump: PortVIDump) -> PortSMatrixObservable:
-    """Replay an S-matrix from a loaded :class:`PortVIDump`."""
+    """Replay the stored frame. Legacy dumps without one used V/I even with a saved drive."""
 
     if dump.metadata.get("schema") == "rfx.msl_nprobe_dump":
         return _replay_msl_port_vi_dump(dump)
     current_convention = str(dump.metadata.get("current_convention", "positive_into_dut"))
-    diagonal_frame = str(dump.metadata.get("diagonal_frame", "port_branch"))
+    diagonal_frame = dump.metadata.get("diagonal_frame")
+    if diagonal_frame is None:
+        diagonal_frame = "port_branch"
+    power_wave = diagonal_frame.lower().replace("-", "_") == "power_wave"
     return replay_smatrix_from_vi_dump(
         dump.voltages,
         dump.currents,
@@ -975,5 +1040,7 @@ def replay_smatrix_from_port_vi_dump(dump: PortVIDump) -> PortSMatrixObservable:
         diagonal_frame=diagonal_frame,
         reference_plane_offsets_m=dump.reference_plane_offsets_m,
         propagation_constants=dump.propagation_constants,
+        drive_source_voltages=dump.drive_source_voltages if power_wave else None,
+        dt_s=dump.metadata.get("dt_s"),
         source="port_vi_dump",
     )

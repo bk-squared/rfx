@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx._traced_check import traced_check
-from rfx.core.yee import EPS_0, edge_mean_components, lumped_components, lumped_total
+from rfx.core.yee import EPS_0, component_e_materials, edge_mean_components, lumped_components, lumped_total
 from rfx.errors import RfxUnsupported
 from rfx.geometry.rasterize_grid import extend_cpml_pad_materials, unpadded_high_walls
 from rfx.materials.thin_conductor import sheet_contributions, sheet_update_coeffs
@@ -26,8 +26,6 @@ def _volume_sigma(sim, product, label):
     The continuation decision tests only whether both relative properties
     are one and conductivity is zero. The vacuum flag preserves that test
     for cells owned by other materials when their conductivity is omitted.
-    An impedance-sheet edge is stepped with its node's cell conductivity
-    instead of the edge mean, so the label's share there is its cell value.
     """
     grid = product.grid
     pads = tuple(getattr(grid, f"pad_{a}_{side}") for a in "xyz" for side in ("lo", "hi"))
@@ -51,10 +49,8 @@ def _volume_sigma(sim, product, label):
     rewritten = jnp.any(checked & (jnp.abs(product.materials.sigma - cells) > resolution))
     if vacuum is not None:
         cells = extend_cpml_pad_materials(vacuum, cells, vacuum, *pads)[1]
-    means = edge_mean_components(cells, product.periodic, high_wall=unpadded_high_walls(grid),
-                                 cell_sizes=electric_cell_sizes(grid))
-    return tuple(mean if mask is None else jnp.where(mask, cells, mean)
-                 for mean, mask in zip(means, _sheet_masks(product))), rewritten
+    return edge_mean_components(cells, product.periodic, high_wall=unpadded_high_walls(grid),
+                                cell_sizes=electric_cell_sizes(grid)), rewritten
 
 
 def _sheet_masks(product):
@@ -82,12 +78,16 @@ def sheet_storage(product, region):
 
     A sheet edge steps as E' = A E + B curl H. With the mean of E and E' in
     the loss, that is a lossy edge of conductivity (1 - A) / B, the declared
-    one, and permittivity dt (1 + A) / 2B.
+    one, and permittivity dt (1 + A) / 2B. ``A`` and ``B`` are formed from the
+    edge's own permittivity and conductivity, as the update forms them.
     """
     ctx = getattr(product, "sheet_operator", None)
     if ctx is None:
         return ()
-    materials, dt, storage = product.materials, product.grid.dt, []
+    dt, storage = product.grid.dt, []
+    eps_r, conductivity = component_e_materials(
+        product.materials, product.periodic, high_wall=unpadded_high_walls(product.grid),
+        cell_sizes=electric_cell_sizes(product.grid))
     for axis, mask in enumerate(_sheet_masks(product)):
         sigma = ctx.sigma_sheet[axis]
         if sigma is None:
@@ -98,8 +98,7 @@ def sheet_storage(product, region):
         box = tuple(slice(max(b.start, r.start), min(b.stop, r.stop)) for b, r in zip(box, region))
         if any(b.start >= b.stop for b in box):
             continue
-        local = materials._replace(eps_r=materials.eps_r[box], sigma=materials.sigma[box])
-        a, b = sheet_update_coeffs(sigma[box], local, dt)
+        a, b = sheet_update_coeffs(sigma[box], eps_r[axis][box], conductivity[axis][box], dt)
         storage.append((axis, box, mask[box], dt * (1 + a) / (2 * b) / EPS_0))
     return tuple(storage)
 

@@ -21,17 +21,22 @@ def _surface():
 
 
 def _drive(grid, box, data, column=0):
-    v, i = np.array([4 + 4j, 4]), np.array([1 - 1j, 1j])
-    pair = SimpleNamespace(impedance=4., excite=True), (v * 0, i, v * 0, v, -v)
+    source = np.zeros(71)
+    source[0] = -4 / grid.dt
+    pair = SimpleNamespace(impedance=4., excite=True, source=source), (np.zeros(2, complex),) * 5
     return drive_field(port_id=f"port:{column}:mode:0", column=column, ntff_data=data,
                        ntff_box=box, dt=grid.dt, n_steps=71, freqs=np.array([1e9, 2e9]),
                        pair=pair, wire=True)
 
 
-def test_gap_uses_whole_voltage_and_matches_box_bins():
+def test_the_incident_wave_is_the_drive_s_own():
+    """One pulse of -4 V dt behind 4 ohm: a = W / (2 sqrt(R cos(pi f dt))), W stamped half a step in."""
     grid, box, data = _surface()
     field = _drive(grid, box, data)
-    np.testing.assert_allclose(field.incident_wave, [2, 1 + 1j])
+    angle = np.pi * np.array([1e9, 2e9]) * grid.dt
+    wave = np.exp(-1j * angle) / np.sqrt(np.cos(angle))
+    np.testing.assert_allclose(field.incident_wave, wave, rtol=1e-6)
+    field = field._replace(incident_wave=np.array([2, 1 + 1j]))
     assert field.ntff_to_s == (1, 0)
     angles = ([.6, 1.1], [.3])
     raw = compute_far_field(data, box, grid, *angles)

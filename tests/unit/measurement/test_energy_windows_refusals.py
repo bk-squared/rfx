@@ -164,7 +164,7 @@ def test_internal_stop_fn(runner):
 
 
 @pytest.mark.parametrize("options, reason", [
-    (dict(boundary="upml"), "upml"), (dict(stencil_order=4), "stencil_order"),
+    (dict(stencil_order=4), "stencil_order"),
     (dict(boundary=BoundarySpec(x="pmc", y="pec", z="pec")), "PMC"),
 ])
 def test_unsupported_mesh(options, reason):

@@ -72,6 +72,7 @@ def run_graded_legacy_slab_loop(
     n_src,
     n_steps,
     n_warmup,
+    ntff,
     nx_local,
     nx_per,
     nx_real,
@@ -534,6 +535,17 @@ def run_graded_legacy_slab_loop(
         )
         return new_st, new_cs
 
+    def _close_debye_shmap(coeffs, p_old, before, after, *, ranks):
+        """Close the polarization slab by slab: the pole arrays pack the slabs along their pole axis."""
+        from rfx.materials.debye import close_debye_polarization
+
+        def close(coeffs, p_old, before, after, *, rank):
+            old, new = (SimpleNamespace(ex=e[0], ey=e[1], ez=e[2]) for e in (before, after))
+            return close_debye_polarization(coeffs, p_old, old, new)
+
+        return rank_shard_map(close, mesh=mesh, in_specs=(P("x"),) * 4, out_specs=P("x"), check_rep=False)(
+            ranks, coeffs, p_old, before, (after.ex, after.ey, after.ez))
+
     def step_fn(carry, xs, invariants, e_materials=None, *, ranks):
         (sharded_materials, sharded_pec_mask, edge_keep,
          debye_coeffs, lorentz_coeffs, cpml_params, spacings) = invariants
@@ -542,7 +554,7 @@ def run_graded_legacy_slab_loop(
         if magnetic_cpml_spacings:
             cpml_params = cpml_params._replace(
                 magnetic=cpml_params.magnetic._replace(**magnetic_cpml_spacings))
-        _step_idx, src_vals = xs
+        step_idx, src_vals = xs
         st = carry["fdtd"]
         cs = carry.get("cpml")
         db_st = carry.get("debye")
@@ -597,10 +609,13 @@ def run_graded_legacy_slab_loop(
             probe_out = jnp.zeros(0, dtype=jnp.float32)
 
         new_carry = {"fdtd": st}
+        if ntff is not None:
+            new_carry["ntff"] = ntff.update(carry["ntff"], st, dt, step_idx, ranks=ranks)
         if use_cpml:
             new_carry["cpml"] = cs
         if use_debye:
-            new_carry["debye"] = db_st
+            new_carry["debye"] = _close_debye_shmap(
+                debye_coeffs, carry["debye"], (ex_old_snapshot, ey_old_snapshot, ez_old_snapshot), st, ranks=ranks)
         if use_lorentz:
             new_carry["lorentz"] = lr_st
         return new_carry, probe_out
@@ -609,6 +624,8 @@ def run_graded_legacy_slab_loop(
     xs_full = (step_indices, src_waveforms_rep)
 
     carry_init = {"fdtd": sharded_state}
+    if ntff is not None:
+        carry_init["ntff"] = ntff.initial()
     if use_cpml:
         carry_init["cpml"] = cpml_state
     if use_debye:
@@ -666,29 +683,31 @@ def run_graded_legacy_slab_loop(
         opt_xs = _drive_xs(opt_xs, scales, ranks, weights)
         e_materials = slab_e_materials_shmap(
             invariants[0], mesh, nx_per, nx_real, ranks=ranks, grid=electric_grid, high_wall=high_wall)
-        scan_step = partial(step_fn, invariants=invariants, e_materials=e_materials, ranks=ranks)
-        if warmup_xs is not None:
-            warmup_final, warmup_ys = lax.scan(scan_step, c0, warmup_xs)
-            c0_opt = jax.tree_util.tree_map(lax.stop_gradient, warmup_final)
-            warmup_ys = lax.stop_gradient(warmup_ys)
-        else:
-            c0_opt = c0
-            warmup_ys = None
+        from rfx.model.host_assembly import stepping_scope
+        with stepping_scope():
+            scan_step = partial(step_fn, invariants=invariants, e_materials=e_materials, ranks=ranks)
+            if warmup_xs is not None:
+                warmup_final, warmup_ys = lax.scan(scan_step, c0, warmup_xs)
+                c0_opt = jax.tree_util.tree_map(lax.stop_gradient, warmup_final)
+                warmup_ys = lax.stop_gradient(warmup_ys)
+            else:
+                c0_opt = c0
+                warmup_ys = None
 
-        if use_segmented:
-            final_, opt_ys = segmented_scan(
-                scan_step, c0_opt, opt_xs, int(checkpoint_every), scan=lax.scan
-            )
-        else:
-            final_, opt_ys = lax.scan(scan_step, c0_opt, opt_xs)
+            if use_segmented:
+                final_, opt_ys = segmented_scan(
+                    scan_step, c0_opt, opt_xs, int(checkpoint_every), scan=lax.scan
+                )
+            else:
+                final_, opt_ys = lax.scan(scan_step, c0_opt, opt_xs)
 
-        if warmup_ys is not None:
-            full_ys = jnp.concatenate([warmup_ys, opt_ys], axis=0)
-        else:
-            full_ys = opt_ys
-        if emit_time_series:
-            full_ys = jnp.sum(full_ys, axis=1)
-        return final_, full_ys
+            if warmup_ys is not None:
+                full_ys = jnp.concatenate([warmup_ys, opt_ys], axis=0)
+            else:
+                full_ys = opt_ys
+            if emit_time_series:
+                full_ys = jnp.sum(full_ys, axis=1)
+            return final_, full_ys
 
     from rfx.stepping.sharded import recorded_sharded_call
     final_carry, probe_ts = recorded_sharded_call(run_fn,
@@ -704,4 +723,4 @@ def run_graded_legacy_slab_loop(
     final_debye_sharded = final_carry.get("debye") if use_debye else None
     final_lorentz_sharded = final_carry.get("lorentz") if use_lorentz else None
 
-    return final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts
+    return final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts, final_carry.get("ntff")

@@ -19,8 +19,15 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import jax.numpy as jnp
+import numpy as np
 
 from rfx.core.yee import EPS_0
+from rfx.errors import RfxRefusal
+
+
+def refuse_complex_chi3(chi3, name="chi3"):
+    if np.iscomplexobj(chi3):
+        raise RfxRefusal(f"{name} is complex. The Kerr law takes a real chi3.")
 
 
 class KerrMaterial(NamedTuple):

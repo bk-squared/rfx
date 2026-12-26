@@ -160,6 +160,12 @@ class CoaxialPlaneSourceSpec(NamedTuple):
     z_tem_ohm: float
 
 
+def coax_conductor_cells(grid, port, shell_inner_radius):
+    """The cells of one cross-section that the centre pin and everything outside the bore fill."""
+    pin_cells = coax_pin_cross_section(grid, port.position[:2], port.pin_radius)
+    return pin_cells | ~coax_cross_section(grid, port.position[:2], shell_inner_radius)
+
+
 def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
                             pec_cell_mask=None):
     """Unit-voltage TEM E on the realized Ex/Ey edges (host float64).
@@ -179,9 +185,7 @@ def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
 
     with jax.ensure_compile_time_eval():
         if pec_cell_mask is None:
-            pin_cells = coax_pin_cross_section(grid, port.position[:2], port.pin_radius)
-            bore_cells = coax_cross_section(grid, port.position[:2], shell_inner_radius)
-            cells = (pin_cells | ~bore_cells)[:, :, None]
+            cells = coax_conductor_cells(grid, port, shell_inner_radius)[:, :, None]
             edge_plane = 0
         else:
             cells = np.asarray(pec_cell_mask, dtype=bool)
@@ -346,6 +350,7 @@ def build_coaxial_tem_plane_source_specs(
         extractor.
     """
 
+    from rfx._internal._axis_frame import Direction
     from rfx._internal._uniform_specs import MagneticSourceSpec, SourceSpec
 
     axis, direction, _component, pin_center, _pin_tip, _gap_idx = (
@@ -357,23 +362,15 @@ def build_coaxial_tem_plane_source_specs(
             "default z-axis coaxial port (face='top'/'bottom')."
         )
 
-    forward_sign = float(direction)
-
     plane_index = (int(grid.position_to_index(pin_center)[2])
                    if plane_axial_index is None else int(plane_axial_index)) + int(
         reference_plane_axial_index_offset
     )
 
-    if forward_sign > 0:
-        h_plane_idx = plane_index - 1
-        e_plane_idx = plane_index
-        h_sign = -1.0
-        e_sign = -1.0
-    else:
-        h_plane_idx = plane_index
-        e_plane_idx = plane_index + 1
-        h_sign = +1.0
-        e_sign = -1.0
+    launch = Direction("xyz".index(axis), 1 if direction > 0 else -1)
+    e_plane_idx, h_plane_idx = launch.launch_planes(plane_index)
+    h_sign = -float(launch.sign)
+    e_sign = -1.0
 
     z_med = float(np.sqrt(MU_0 / (float(eps_r) * EPS_0)))
 

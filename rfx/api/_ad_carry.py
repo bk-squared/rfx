@@ -81,21 +81,36 @@ def load_values(sim):
             for index, spec in enumerate(sim._lumped_rlc)}
 
 
-def load_step_bytes(sim, steps=(16, 32)):
-    """Bytes one unsegmented step keeps when only load values are traced.
+def design_inputs(sim, design, design_box, shape):
+    """The forward overrides one design traces, and an abstract value for each."""
+    if design == "loads":
+        return ("rlc_values_override",), (load_values(sim),)
+    names = (("design_occupancy_override",) if design_box is not None and design == "occupancy"
+             else ("pec_occupancy_override",) if design == "occupancy"
+             else ("design_eps_override", "design_sigma_override") if design_box is not None
+             else ("eps_override", "sigma_override"))
+    return names, tuple(jax.ShapeDtypeStruct(shape, jnp.float32) for _ in names)
+
+
+def pullback_step_bytes(sim, *, design, design_box, shape, steps=(16, 32)):
+    """Bytes one step keeps for the backward pass when steps are not recomputed.
 
     An element solved on its own edge keeps a few numbers per step. An R or C
     added into the material arrays makes the whole array traced, and each
-    step then keeps full fields. The pullbacks of two short records are
-    traced, never run; what grows with the record is the per-step tape.
+    step then keeps full fields. A Kerr material keeps several more full
+    arrays, because its update is not linear in the fields. The pullbacks of
+    two short records are traced, never run; what grows with the record is
+    the per-step tape.
     """
+    names, inputs = design_inputs(sim, design, design_box, shape)
+
     def held(n_steps):
-        def forward(values):
+        def forward(*values):
             result = sim.forward(n_steps=n_steps, checkpoint=False, skip_preflight=True,
-                                 rlc_values_override=values)
+                                 design_box=design_box, **dict(zip(names, values)))
             return result.time_series, result.ntff_data
 
-        pullback = jax.eval_shape(lambda values: jax.vjp(forward, values)[1], load_values(sim))
+        pullback = jax.eval_shape(lambda *values: jax.vjp(forward, *values)[1], *inputs)
         return sum(math.prod(leaf.shape) * leaf.dtype.itemsize
                    for leaf in jax.tree_util.tree_leaves(pullback))
 
@@ -105,7 +120,7 @@ def load_step_bytes(sim, steps=(16, 32)):
     except TimeoutError:
         raise
     except Exception as error:
-        raise ADMemoryUnavailable(f"AD memory load tape could not be read: {error}") from error
+        raise ADMemoryUnavailable(f"AD memory per-step tape could not be read: {error}") from error
 
 
 def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
@@ -114,13 +129,7 @@ def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
     try:
         if grid is None:
             raise ValueError("grid could not be built")
-        names = (("rlc_values_override",) if design == "loads"
-                 else ("design_occupancy_override",) if design_box is not None and design == "occupancy"
-                 else ("pec_occupancy_override",) if design == "occupancy"
-                 else ("design_eps_override", "design_sigma_override") if design_box is not None
-                 else ("eps_override", "sigma_override"))
-        inputs = ((load_values(sim),) if design == "loads"
-                  else tuple(jax.ShapeDtypeStruct(shape, jnp.float32) for _ in names))
+        names, inputs = design_inputs(sim, design, design_box, shape)
 
         def forward(*values):
             result = sim.forward(n_steps=n_steps, checkpoint=checkpoint,

@@ -65,8 +65,6 @@ def require_radius_support(sim, lane):
         reason = lane
     elif sim._solver != "yee" or sim._mode != "3d" or sim._stencil_order != 2:
         reason = "only the 3-D second-order Yee solver carries this radius model"
-    elif sim._boundary == "upml":
-        reason = "UPML does not read the wire H-component material record"
     elif sim._refinement is not None:
         reason = "subgridding does not carry the radius stamps"
     if reason is not None:

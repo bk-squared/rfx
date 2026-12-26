@@ -14,16 +14,17 @@ def admit_graded_periodic(sim):
         raise NotImplementedError(
             f"interface_eps='dual_average' with graded periodic axes {axes!r} "
             "is not implemented; use the default interface_eps on a periodic axis")
-    if sim._tfsf is not None and set(axes) != {"y", "z"}:
-        raise NotImplementedError(
-            f"A plane wave with only {axes!r} periodic on the graded mesh is not "
-            "implemented; declare both y and z periodic")
-    ends = sim._boundary_spec.x
-    if sim._tfsf is not None and (ends.lo, ends.hi) != ("cpml", "cpml"):
-        raise RfxRefusal(
-            f"A plane wave with x faces {ends.lo!r} and {ends.hi!r}: the incident wave ends before the face, so "
-            "the face would act on the scattered field alone. Declare x='cpml' and draw a ground plane as a "
-            "zero-thickness PEC sheet, Box((x0, 0, 0), (x0, Ly, Lz)), between the source's injection planes")
+    if sim._tfsf is not None:
+        if set(axes) != {"y", "z"}:
+            raise NotImplementedError(
+                f"A plane wave with only {axes!r} periodic on the graded mesh is not "
+                "implemented; declare both y and z periodic")
+        ends = sim._boundary_spec.x
+        near, far = (ends.lo, ends.hi) if sim._tfsf.direction == "+x" else (ends.hi, ends.lo)
+        if near != "cpml" or far not in ("cpml", "pec", "pmc"):
+            raise RfxRefusal(
+                f"A plane wave with x faces {ends.lo!r} and {ends.hi!r} needs CPML on the source side "
+                "and CPML, PEC or PMC at the far end.")
     for axis in axes:
         profile = getattr(sim, f"_d{axis}_profile")
         if profile is not None and (is_tracer(profile) or not np.all(

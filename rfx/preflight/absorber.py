@@ -4,8 +4,7 @@ The absorber family: what the absorber is made of
 (the dispersive-pole advisory and the lossless-Q anti-pattern), how
 thick it is (the per-face CPML thickness and the allocation-budget
 advisory, over the shared ``_preflight_face_layers``), which boundary
-combinations are refused (``pec_faces`` against finite PEC, UPML against
-refinement, UPML against a mesh profile), and what is standing inside it
+combinations are refused (``pec_faces`` against finite PEC), and what is standing inside it
 (probe/source placement and geometry extending into the pad).
 
 The move is gated on the committed advisory-text snapshot every
@@ -13,13 +12,11 @@ The move is gated on the committed advisory-text snapshot every
 (``tests/locks/test_preflight_split_snapshot.py``), whose corpus was
 extended first. The extension was chosen by a CALL CENSUS, as leg 3's was,
 and it came back the mirror image of leg 3's answer. Leg 3 found a body no
-fixture had ever entered. Here all eleven bodies were entered -- the family
+fixture had ever entered. Here every body was entered -- the family
 hangs off ``_validate_simulation_config``'s unconditional spine, so 47 or 48
-of the 48 fixtures called each one -- and two of them emitted nothing:
+of the 48 fixtures called each one -- and one of them emitted nothing:
 ``_validate_cfg_absorber_budget_vs_grid``, whose advisory is reachable only
-through a per-face ``BoundarySpec``, and
-``_validate_cfg_upml_nonuniform_lane``, which needs ``upml`` together with a
-mesh profile and a positive layer count. Both now have a fixture. The lock
+through a per-face ``BoundarySpec``. It now has a fixture. The lock
 module's own docstring carries the measurement.
 
 Import contract, inherited from ``rfx.api._preflight``: import ONLY external
@@ -37,7 +34,7 @@ leg 0, precisely because their readers were never confined to this family:
 ``_validate_cfg_ntff_absorber_overlap``, which leg 6 moved on to
 ``rfx/preflight/ntff.py``, reads a fourth. Measured over the eleven bodies below, every free module-level name
 they hold is already in ``_common``: ``PreflightWarning``,
-``PreflightConfigError``, ``_fmt_len``, ``_ABSORBER_PROXIMITY_CELLS``,
+``_fmt_len``, ``_ABSORBER_PROXIMITY_CELLS``,
 ``_coord_in_absorber``, ``_coord_near_absorber`` and
 ``_absorber_boundary_for_axis``, plus ``math``, ``numpy`` and
 ``is_tracer``. So the facade's module namespace is untouched by this leg
@@ -62,7 +59,7 @@ this module and that one from having to import each other.
 ``_validate_cfg_pec_boundary_open_structure`` is the one the split inventory
 flagged as ambiguous, and it is here. Decided by reading it rather than by
 its name: the body tests ``self._boundary == "pec"`` against ``self._ntff is
-not None`` and advises ``boundary='cpml'``/``'upml'``. That is a statement
+not None`` and advises ``boundary='cpml'``. That is a statement
 about which absorber the domain has, not about how a conductor rasterizes,
 and it reads no ``pec_geometry`` module global -- it holds only
 ``PreflightWarning``. The NTFF condition is its trigger, not its subject.
@@ -82,6 +79,7 @@ import numpy as np
 from rfx._internal._grid_metric import NODE_TIE_REL, node_tie_tol
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxRefusal
+from rfx.geometry.composite import add_numbers, entry_labels
 from rfx.geometry.csg import Box
 from rfx.model.point_placement import admit_point
 from rfx.preflight._common import (
@@ -91,21 +89,20 @@ from rfx.preflight._common import (
     _coord_near_absorber,
     _fmt_len,
     profile_boundary_cell,
-    PreflightConfigError,
     PreflightWarning,
 )
 
 
 def _validate_cfg_lossless_resonator_in_absorber(self, _w) -> None:
-    """Warn when EVERY dielectric is perfectly lossless in an open (CPML/
-    UPML) domain — design-guide lossless-Q anti-pattern: a lossless substrate in an
+    """Warn when EVERY dielectric is perfectly lossless in an open (CPML)
+    domain — design-guide lossless-Q anti-pattern: a lossless substrate in an
     open boundary yields an artificially infinite Q that reads as a
     plausible-but-wrong resonance (an R5 surface-metric trap detectable
     purely from setup). Deliberately narrow + single-shot to avoid noise:
     it fires only when no dielectric carries any loss, and is hedged
     because it is harmless if you are not measuring Q.
     """
-    if self._boundary not in ("cpml", "upml"):
+    if self._boundary != "cpml":
         return
     from rfx.api._spec import MATERIAL_LIBRARY
 
@@ -165,7 +162,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     cpml_thick_lo: list[float], cpml_thick_hi: list[float],
 ) -> None:
     """Advisory: a resonance-risk dispersive material
-    touching a CPML/UPML face.
+    touching a CPML face.
 
     The pad extension replicates only the STATIC eps_r/sigma/mu_r into
     the absorber — dispersion-pole masks are deliberately not
@@ -196,7 +193,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     dispersive face-toucher; resonance-risk families additionally receive divergence wording. One aggregated advisory
     per simulation.
     """
-    if self._boundary not in ("cpml", "upml"):
+    if self._boundary != "cpml":
         return
     if not any(t > 0 for t in list(cpml_thick_lo) + list(cpml_thick_hi)):
         return
@@ -286,8 +283,9 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
             "background and the rasterizer's dropped boundary node is "
             "left unrepaired"
         )
+    numbers = add_numbers(self)
     msg = (
-        f"Dispersive material '{worst[1]}' (geometry entry #{worst[0]}, "
+        f"Dispersive material '{worst[1]}' (geometry entry #{numbers[worst[0]]}, "
         f"{worst[3]}) touches absorbing face(s) {worst[2]}. The realized "
         f"absorber there matches no declared material: a lo-face pad "
         f"replicates the material's STATIC eps/sigma/mu without its "
@@ -327,7 +325,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
             **finding_subjects(self, objects=(("_geometry", h[0]) for h in hits)),
             code="dispersive_pole_at_absorber_face",
             loc="geometry[" + ",".join(
-                f"#{h[0]} {h[2]} {h[3]}" for h in hits) + "]",
+                f"#{numbers[h[0]]} {h[2]} {h[3]}" for h in hits) + "]",
             source="_validate_cfg_dispersive_pole_at_absorber_face",
         ),
         stacklevel=2,
@@ -532,8 +530,8 @@ def _validate_cfg_pec_faces_with_finite_pec(self, _w) -> None:
     if self._pec_faces and self._geometry:
         from rfx.model.materials import assembled_as_pec
         closing = _pec_walls_closing_a_guide(self)
-        finite_pec_objects = [entry for i, entry in enumerate(self._geometry) if
-            assembled_as_pec(self, entry) and f"geometry[{i}]" not in closing
+        finite_pec_objects = [entry for label, entry in zip(entry_labels(self), self._geometry) if
+            assembled_as_pec(self, entry) and label not in closing
         ]
         has_finite_pec = bool(finite_pec_objects)
         if has_finite_pec:
@@ -558,93 +556,6 @@ def _validate_cfg_pec_faces_with_finite_pec(self, _w) -> None:
                 stacklevel=3,
             )
 
-def _validate_cfg_upml_refinement(self) -> None:
-    """UPML boundary does not support subgridding/refinement."""
-    if self._boundary == "upml" and self._refinement is not None:
-        raise PreflightConfigError(
-            "boundary='upml' does not support subgridding/refinement",
-            code="upml_refinement",
-            source="_validate_cfg_upml_refinement",
-        )
-
-def _validate_cfg_upml_nonuniform_lane(self, _w) -> None:
-    """Advisory: ``boundary='upml'`` + a mesh profile is refused at run.
-
-    Same shape as ``_validate_cfg_precision_x64``'s non-uniform arm:
-    the enforcement point is ``_reject_upml_on_nonuniform`` at lane
-    entry (``rfx/api/_execute.py``), which ``skip_preflight=True``
-    does NOT bypass. This warning exists so the coming ``ValueError``
-    is explained before the run reaches it, and so a
-    ``skip_preflight=True`` caller still sees the reason in the one
-    place they do look. Without it ``preflight()`` printed "All checks
-    passed" and ``run()`` then refused, which reads as a preflight
-    that does not know what the runner will do.
-
-    The advisory carries its BASIS, not just its verdict, so a reader
-    can tell a live guard from a stale one:
-
-    * observed — on a 4x4x3 mm ez-dipole domain, two configs identical
-      apart from the mesh profile: ``apply_upml_e`` ran 1x on the
-      uniform lane and 0x on the non-uniform lane, while
-      ``sim._boundary`` still read ``'upml'`` afterwards;
-    * mechanism — ``rfx/nonuniform.py`` picks its absorber with
-      ``use_cpml = grid.cpml_layers > 0`` (line 1051) and never reads
-      the boundary type; every ``apply_upml_e``/``apply_upml_h`` call
-      site is in the uniform scan body in ``rfx/simulation.py``. There
-      is no UPML code on that lane to reach;
-    * cost — CPML and UPML differ in reflection and in how material
-      inside the pad is handled, so the run was a different absorber's
-      result, and any post-hoc audit of ``sim._boundary`` reported the
-      absorber that never ran;
-    * alternative — ``boundary='cpml'`` runs what IS implemented here;
-      dropping the mesh profile(s) reaches the uniform lane, which
-      does implement UPML;
-    * falsifier — this guard is stale the moment ``rfx/nonuniform.py``
-      dispatches its absorber on the boundary type instead of on
-      ``cpml_layers``, or an ``apply_upml_*`` call site appears
-      outside ``rfx/simulation.py``. Both are one grep.
-
-    Fires on exactly the condition ``_reject_upml_on_nonuniform``
-    raises on (``boundary == 'upml'`` and ``cpml_layers > 0``), plus
-    the mesh-profile test that its call sites supply — so the advisory
-    and the error cannot disagree about which configs are refused.
-    """
-    is_nonuniform = (
-        self._dx_profile is not None
-        or self._dy_profile is not None
-        or self._dz_profile is not None
-    )
-    if not is_nonuniform or self._boundary != "upml":
-        return
-    if self._cpml_layers <= 0:
-        return
-    _w.warn(PreflightWarning(
-        "boundary='upml' was requested with a non-uniform mesh "
-        "(dx/dy/dz profile set), but the non-uniform runner has no "
-        "UPML code at all: rfx/nonuniform.py selects its absorber "
-        "with `use_cpml = grid.cpml_layers > 0` and never reads the "
-        "boundary type, and every apply_upml_e/apply_upml_h call site "
-        "is in the uniform scan body (rfx/simulation.py). Measured "
-        "before this was guarded (4x4x3 mm ez-dipole, configs "
-        "identical apart from the mesh profile): apply_upml_e ran 1x "
-        "on the uniform lane and 0x on the non-uniform lane while "
-        "sim._boundary still read 'upml', so the run was CPML and "
-        "even a post-hoc audit reported the absorber that never ran"
-        ". That is not a slightly worse UPML — CPML and "
-        "UPML differ in reflection and in how material inside the pad "
-        "is treated. Use boundary='cpml' to run the absorber that is "
-        "implemented on this lane, or drop the mesh profile(s) to "
-        "reach the uniform lane, which does implement UPML. "
-        "run()/forward() raise ValueError at lane entry rather than "
-        "proceed; this advisory explains that error in advance and "
-        "covers skip_preflight=True, which does NOT bypass the lane "
-        "guard. This guard is stale if rfx/nonuniform.py ever "
-        "dispatches its absorber on the boundary type, or if an "
-        "apply_upml_* call site appears outside rfx/simulation.py.",
-        code="upml_nonuniform_lane_unsupported",
-        source="_validate_cfg_upml_nonuniform_lane",
-    ))
-
 
 def _validate_cfg_absorber_placement(
     self,
@@ -653,7 +564,6 @@ def _validate_cfg_absorber_placement(
     cpml_thickness: float,
     cpml_thick_lo: list[float],
     cpml_thick_hi: list[float],
-    absorber_label: str,
 ) -> None:
     """P1.2/P1.3: Probe or source inside, or suspiciously close to, the
     absorber region.
@@ -728,8 +638,8 @@ def _validate_cfg_absorber_placement(
                 if _coord_in_absorber(coord, domain_extent, ct_lo, ct_hi):
                     _w.warn(
                         PreflightWarning(
-                            f"Probe at {pos} is near/inside {absorber_label} region "
-                            f"({absorber_label} {'xyz'[ax]}-thickness: "
+                            f"Probe at {pos} is near/inside CPML region "
+                            f"(CPML {'xyz'[ax]}-thickness: "
                             f"lo={_fmt_len(ct_lo)}, hi={_fmt_len(ct_hi)}). "
                             f"Signal will be attenuated. Move probe to interior.",
                             **finding_subjects(self, objects=(pe,)),
@@ -748,7 +658,7 @@ def _validate_cfg_absorber_placement(
                             f"{_ABSORBER_PROXIMITY_CELLS} cells "
                             f"({_fmt_len(_band)}) of the "
                             f"domain edge on the {'xyz'[ax]}-axis, just past which "
-                            f"the {absorber_label} absorber is active. "
+                            f"the CPML absorber is active. "
                             f"Fields there carry CPML fringe/reflection error; move "
                             f"inward for claims-bearing measurement.",
                             **finding_subjects(self, objects=(pe,)),
@@ -770,8 +680,8 @@ def _validate_cfg_absorber_placement(
                 if _coord_in_absorber(coord, domain_extent, ct_lo, ct_hi):
                     _w.warn(
                         PreflightWarning(
-                            f"Source/port at {pos} is near/inside {absorber_label} region "
-                            f"({absorber_label} {'xyz'[ax]}-thickness: "
+                            f"Source/port at {pos} is near/inside CPML region "
+                            f"(CPML {'xyz'[ax]}-thickness: "
                             f"lo={_fmt_len(ct_lo)}, hi={_fmt_len(ct_hi)}). "
                             f"Energy will be absorbed. Move source to interior.",
                             **finding_subjects(self, objects=(pe,)),
@@ -790,7 +700,7 @@ def _validate_cfg_absorber_placement(
                             f"{_ABSORBER_PROXIMITY_CELLS} cells "
                             f"({_fmt_len(_band)}) of the "
                             f"domain edge on the {'xyz'[ax]}-axis, just past which "
-                            f"the {absorber_label} absorber is active. "
+                            f"the CPML absorber is active. "
                             f"Fields there carry CPML fringe/reflection error; move "
                             f"inward for claims-bearing measurement.",
                             **finding_subjects(self, objects=(pe,)),
@@ -834,7 +744,6 @@ def _validate_cfg_geometry_in_cpml(
     cpml_thickness: float,
     cpml_thick_lo: list[float],
     cpml_thick_hi: list[float],
-    absorber_label: str,
 ) -> None:
     """P1.9: Geometry extending past an absorber face, and what is built there.
 
@@ -898,13 +807,14 @@ def _validate_cfg_geometry_in_cpml(
                         not_judged(None, "_validate_cfg_geometry_in_cpml")
                     pass
 
+        numbers = add_numbers(self)
         for ax in sorted(per_axis):
             recs = per_axis[ax]
             axis = "xyz"[ax]
             over, idx, mat, kind, side, coord, bound = max(recs, key=lambda r: r[0])
             msg = (
-                f"Material '{mat}' (geometry entry #{idx}, {kind}) extends "
-                f"into {absorber_label} region along {axis}-axis: bbox {side} face at "
+                f"Material '{mat}' (geometry entry #{numbers[idx]}, {kind}) extends "
+                f"into CPML region along {axis}-axis: bbox {side} face at "
                 f"{_fmt_len(coord)} is {_fmt_len(over)} past the "
                 f"{axis}-{side} absorber boundary at {_fmt_len(bound)}."
             )
@@ -917,11 +827,11 @@ def _validate_cfg_geometry_in_cpml(
                     f"overshoot in this finding's loc."
                 )
             msg += (
-                f" The {absorber_label} layers do not hold the body as drawn. They continue the "
-                f"material of the boundary nodes outward, so a solid body that fills those nodes goes on "
-                f"beyond the face; a PEC wire, a curved shape, a dispersive or Kerr material or a "
-                f"conductor that a port ends on can differ from that. Leave free space between "
-                f"the body and the face, or declare that continuation on purpose."
+                " The CPML layers do not hold the body as drawn. They continue the "
+                "material of the boundary nodes outward, so a solid body that fills those nodes goes on "
+                "beyond the face; a PEC wire, a curved shape, a dispersive or Kerr material or a "
+                "conductor that a port ends on can differ from that. Leave free space between "
+                "the body and the face, or declare that continuation on purpose."
             )
             _w.warn(
                 PreflightWarning(
@@ -929,7 +839,7 @@ def _validate_cfg_geometry_in_cpml(
                     **finding_subjects(self, objects=(("_geometry", r[1]) for r in recs)),
                     code="geometry_in_absorber",
                     loc="geometry[" + ",".join(
-                        f"#{r[1]} {r[4]} {_fmt_len(r[0])}" for r in recs
+                        f"#{numbers[r[1]]} {r[4]} {_fmt_len(r[0])}" for r in recs
                     ) + "]",
                     source="_validate_cfg_geometry_in_cpml",
                 ),
@@ -938,7 +848,7 @@ def _validate_cfg_geometry_in_cpml(
 
 
 def _validate_cfg_body_flush_on_absorber(
-    self, _w, cpml_thickness, cpml_thick_lo, cpml_thick_hi, absorber_label,
+    self, _w, cpml_thickness, cpml_thick_lo, cpml_thick_hi,
 ) -> None:
     """Warn when an absorber continues a static body's thin dimension as a half-space.
 
@@ -987,18 +897,19 @@ def _validate_cfg_body_flush_on_absorber(
                     -width + tie < offset <= width / 2):
                 per_face.setdefault((ax, side), []).append(
                     (extents[ax], idx, type(entry.shape).__name__, entry.material_name))
+    numbers = add_numbers(self)
     for (ax, side), entries in sorted(per_face.items()):
         _, idx, kind, material = min(entries)
         face = f"{'xyz'[ax]}-{side}"
         _w.warn(PreflightWarning(
             f"{len(entries)} geometry entries lie flush on the {face} "
-            f"{absorber_label} face; thinnest is geometry entry #{idx}, "
+            f"CPML face; thinnest is geometry entry #{numbers[idx]}, "
             f"{kind}, material '{material}': the absorber continues this body's "
             "material into its layers, so the run models a half-space of it "
             "beyond the face; leave free space between the body and the face, "
             "or declare that half-space on purpose",
             **finding_subjects(self, objects=tuple(("_geometry", row[1]) for row in entries)),
-            code="body_flush_on_absorber", loc=f"geometry[{idx}] {face}",
+            code="body_flush_on_absorber", loc=f"geometry[{numbers[idx]}] {face}",
             source="_validate_cfg_body_flush_on_absorber"), stacklevel=3)
 
 
@@ -1040,7 +951,7 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
     what permittivity the pad there will hold. It does not predict what that
     costs the result -- how much a facet reflects depends on the mode.
     """
-    if self._boundary not in ("cpml", "upml") or not self._geometry:
+    if self._boundary != "cpml" or not self._geometry:
         return
     if int(getattr(self, "_cpml_layers", 0)) <= 0:
         return
@@ -1066,18 +977,20 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
     if not unextendable:
         return
 
+    numbers = add_numbers(self)
     for u in unextendable:
         idx, mat_name = u.entry_index, u.material_name
+        number = idx if u.collection == "thin_conductor" else numbers[idx]
         axis_name = "xyz"[u.axis]
         if u.conductor:
             message = (
-                f"Conductor '{mat_name}' ({u.collection} entry #{idx}, "
+                f"Conductor '{mat_name}' ({u.collection} entry #{number}, "
                 f"{type(u.shape).__name__}) reaches the {axis_name}-{u.side} "
                 f"absorber seam, and {u.reason}. No continuation is applied "
                 "across this face.")
         else:
             message = (
-                f"Material '{mat_name}' (geometry entry #{idx}, "
+                f"Material '{mat_name}' (geometry entry #{number}, "
                 f"{type(u.shape).__name__}) reaches the {axis_name}-{u.side} "
                 f"absorber seam, and {u.reason}. With subpixel smoothing the "
                 f"pad there is not continued: it holds eps_r = 1.0, or only "
@@ -1091,7 +1004,7 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
                 message,
                 **finding_subjects(self, objects=(("_thin_conductors" if u.collection == "thin_conductor" else "_geometry", idx),)),
                 code="dielectric_at_absorber_seam",
-                loc=f"{u.collection}[#{idx}] {axis_name}-{u.side}",
+                loc=f"{u.collection}[#{number}] {axis_name}-{u.side}",
                 source="_validate_cfg_dielectric_at_absorber_seam",
             ),
             stacklevel=3,
@@ -1100,7 +1013,7 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
 
 def _validate_cfg_port_conductor_continues(self, _w) -> None:
     """Report exact terminal contacts of ports that name no termination."""
-    if self._boundary not in ("cpml", "upml") or self._cpml_layers <= 0:
+    if self._boundary != "cpml" or self._cpml_layers <= 0:
         return
     from rfx.geometry.port_termination import (
         conductor_entries, lattice_intersects_aperture, port_terminal_points,
@@ -1151,7 +1064,8 @@ def _validate_cfg_port_conductor_continues(self, _w) -> None:
             face_text = ", ".join("xyz"[a]+"-"+side for a in range(3)
                                   for side in ("lo", "hi") if (a, side) in faces)
             contact_objects.append(entry)
-            contacts.append(f"'{name}' ({label} {entry_index}) under its terminal "
+            number = add_numbers(self)[entry_index] if ref.collection == "_geometry" else entry_index
+            contacts.append(f"'{name}' ({label} {number}) under its terminal "
                             f"continues into the {face_text} absorber")
         if contacts:
             _w.warn(
@@ -1175,7 +1089,7 @@ def _validate_cfg_pec_boundary_open_structure(self, _w) -> None:
         _w.warn(
             PreflightWarning(
                 "PEC boundary with NTFF far-field: PEC reflects all energy "
-                "back into domain. Use boundary='cpml' or boundary='upml' for open structures "
+                "back into domain. Use boundary='cpml' for open structures "
                 "(antennas, scatterers).",
                 code="pec_boundary_open",
                 source="_validate_cfg_pec_boundary_open_structure",
@@ -1199,12 +1113,6 @@ _validate_cfg_absorber_budget_vs_grid.__qualname__ = (
 _preflight_face_layers.__qualname__ = "_PreflightMixin._preflight_face_layers"
 _validate_cfg_pec_faces_with_finite_pec.__qualname__ = (
     "_PreflightMixin._validate_cfg_pec_faces_with_finite_pec"
-)
-_validate_cfg_upml_refinement.__qualname__ = (
-    "_PreflightMixin._validate_cfg_upml_refinement"
-)
-_validate_cfg_upml_nonuniform_lane.__qualname__ = (
-    "_PreflightMixin._validate_cfg_upml_nonuniform_lane"
 )
 _validate_cfg_absorber_placement.__qualname__ = (
     "_PreflightMixin._validate_cfg_absorber_placement"
@@ -1266,7 +1174,7 @@ def _realized_clearance_cells(distance: float, dx: float) -> int:
     return int(np.rint(distance / dx))
 
 
-def _validate_cfg_conductor_in_thin_absorber(self, _w, dx, absorber_label) -> None:
+def _validate_cfg_conductor_in_thin_absorber(self, _w, dx) -> None:
     """A conductor reaches an absorber face that has few layers.
 
     Fires on a CONJUNCTION, because that is what was measured: a conductor
@@ -1307,12 +1215,13 @@ def _validate_cfg_conductor_in_thin_absorber(self, _w, dx, absorber_label) -> No
 
     """
     findings = _conductor_in_thin_absorber_findings(self, dx)
+    numbers = add_numbers(self)
     for idx, mat_name, shape_name, axis_name, side, layers, cells, distance in findings:
         _w.warn(
             PreflightWarning(
-                f"Conductor '{mat_name}' (geometry entry #{idx}, {shape_name}) "
+                f"Conductor '{mat_name}' (geometry entry #{numbers[idx]}, {shape_name}) "
                 f"realizes {cells} cell(s) of clearance from the {axis_name}-{side} "
-                f"{absorber_label} face (declared {_fmt_len(abs(distance))} "
+                f"CPML face (declared {_fmt_len(abs(distance))} "
                 f"{'past' if distance < 0 else 'from'} it), and that face has "
                 f"{layers} absorbing layer(s). Both at once is a measured growth "
                 f"class: on the isolated-patch rig at dx = h/3 with a "
@@ -1328,7 +1237,7 @@ def _validate_cfg_conductor_in_thin_absorber(self, _w, dx, absorber_label) -> No
                 f"this may over-warn on an unpadded domain.",
                 **finding_subjects(self, objects=(("_geometry", idx),)),
                 code="conductor_in_thin_absorber",
-                loc=f"geometry[#{idx}] {axis_name}-{side}",
+                loc=f"geometry[#{numbers[idx]}] {axis_name}-{side}",
                 source="_validate_cfg_conductor_in_thin_absorber",
             ),
             stacklevel=3,
@@ -1337,7 +1246,7 @@ def _validate_cfg_conductor_in_thin_absorber(self, _w, dx, absorber_label) -> No
 
 def _conductor_in_thin_absorber_findings(self, dx) -> list[tuple]:
     """The conductor-clearance predicate, shared only to identify overlapping advice."""
-    if self._boundary not in ("cpml", "upml") or not self._geometry:
+    if self._boundary != "cpml" or not self._geometry:
         return []
     if dx is None or dx <= 0 or is_tracer(dx) or is_tracer(self._dx):
         if is_tracer(dx) or is_tracer(self._dx):
@@ -1401,8 +1310,8 @@ def _validate_cfg_thin_absorber(self, _w, dx) -> None:
     """Report absorbing faces with fewer than eight realized layers.
 
     This is an absorption advisory, including vacuum and graded meshes.
-    Reference reflections are measured CPML values, not interpolated
-    estimates for the caller's mesh or for UPML. Solver inputs are untouched.
+    Reference reflections are measured values, not interpolated estimates
+    for the caller's mesh. Solver inputs are untouched.
     """
     axes = "xy" if self._mode.startswith("2d") else "xyz"
     declared = {
@@ -1410,7 +1319,7 @@ def _validate_cfg_thin_absorber(self, _w, dx) -> None:
         for axis in axes for side in ("lo", "hi")
     }
     absorbing = {face: token for face, token in declared.items()
-                 if token in ("cpml", "upml")}
+                 if token == "cpml"}
     if not absorbing or is_tracer(self._dx) or any(
         is_tracer(extent) for extent in self._domain
     ) or any(
@@ -1463,7 +1372,7 @@ def _validate_cfg_thin_absorber(self, _w, dx) -> None:
         messages.append("CPML reference reflections measured at 1 mm cells with "
                         "the shipped CFS alpha: " + "; ".join(rows)
                         + ". These reference values do not predict reflection "
-                        "on a different mesh or for UPML.")
+                        "on a different mesh.")
     messages.append("Use at least 8 absorbing layers; 16 layers is the default recommendation.")
     conductor_faces = {
         f"{axis}_{side}"

@@ -98,9 +98,13 @@ def test_replay_refuses_different_port_bins(graded):
 @pytest.mark.parametrize("graded", (False, True), ids=("uniform", "graded"))
 @pytest.mark.parametrize("kind", ("lumped", "wire", "dft_plane", "flux", "point", "tfsf"))
 def test_other_forward_measurements_have_no_replay_tables(kind, graded, monkeypatch):
+    """The spectrum of a port's own drive is allowed: no gradient passes through it, so it keeps no table."""
     from rfx.measurement import dft
+    original = dft.transform
 
-    def unexpected_replay(*args, **kwargs):
+    def unexpected_replay(record, *args, **kwargs):
+        if kind in ("lumped", "wire") and not isinstance(record, jax.core.Tracer):
+            return original(record, *args, **kwargs)
         pytest.fail(f"{kind} unexpectedly reached stored-record transform")
 
     monkeypatch.setattr(dft, "transform", unexpected_replay)

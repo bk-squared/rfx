@@ -35,9 +35,13 @@ from rfx.interop import UnsupportedDesignFeature, design_to_dict
 from rfx.interop.emitters import (
     OPENEMS_EMITTER_VERSION,
     emit_openems_script,
+    plan_cst_projection,
+    plan_hfss_projection,
     plan_openems_projection,
 )
 from rfx.interop.emitters.openems import PEC_SIGMA_THRESHOLD, UNIT_M
+from rfx.materials.debye import DebyePole
+from rfx.materials.lorentz import LorentzPole, drude_pole
 from rfx.sources.sources import GaussianPulse
 
 
@@ -137,7 +141,8 @@ def test_mesh_span_reproduces_rfx_grid_shape(cpml_layers, boundary):
                  impedance=50.0, waveform=_PULSE)
 
     plan = plan_openems_projection(design_to_dict(sim))
-    assert plan.grid_shape == sim._build_grid().shape
+    walls = [plan.boundary[2 * a:2 * a + 2].count("PMC") for a in range(3)]
+    assert plan.grid_shape == tuple(n + w for n, w in zip(sim._build_grid().shape, walls))
 
 
 def test_mesh_extends_outside_the_user_domain_by_the_pads():
@@ -299,7 +304,7 @@ def test_cylinder_becomes_axis_endpoints_plus_radius():
         freq_max=10e9, domain=(0.010, 0.010, 0.010), dx=1.0e-3,
         boundary="pec", cpml_layers=0,
     )
-    sim.add(Cylinder(center=(0.005, 0.005, 0.004), radius=6.0e-4,
+    sim.add(Cylinder(center=(0.005, 0.005, 0.004), radius=8.0e-4,
                      height=2.0e-3, axis="z"), material="pec")
     sim.add_port(position=(0.005, 0.005, 0.008), component="ez",
                  impedance=50.0, waveform=_PULSE)
@@ -309,7 +314,7 @@ def test_cylinder_becomes_axis_endpoints_plus_radius():
     assert cylinder.kind == "cylinder"
     assert cylinder.start_mm == pytest.approx((5.0, 5.0, 3.0))
     assert cylinder.stop_mm == pytest.approx((5.0, 5.0, 5.0))
-    assert cylinder.radius_mm == pytest.approx(0.6)
+    assert cylinder.radius_mm == pytest.approx(0.8)
 
 
 
@@ -332,11 +337,12 @@ def test_every_port_edge_lands_exactly_on_a_mesh_line(build):
             assert hi in lines, f"{port.label} {axis}-stop {hi} off-grid"
 
 
-def test_off_grid_port_position_is_snapped_and_reported():
+@pytest.mark.parametrize("profile", [None, [1.0e-3] * 6 + [0.5e-3] * 4 + [1.0e-3] * 2])
+def test_off_grid_port_position_is_snapped_and_reported(profile):
     """A position between lines is moved onto the grid, and the shift is itemised."""
     sim = Simulation(
         freq_max=10e9, domain=(0.010, 0.010, 0.010), dx=1.0e-3,
-        boundary="pec", cpml_layers=0,
+        boundary="pec", cpml_layers=0, dx_profile=None if profile is None else np.array(profile),
     )
     sim.add_port(position=(0.0053, 0.005, 0.005), component="ez",
                  impedance=50.0, waveform=_PULSE)
@@ -438,6 +444,24 @@ def test_num_periods_and_n_timesteps_are_mutually_exclusive():
         emit_openems_script(_cavity_doc(), n_timesteps=100, num_periods=10.0)
 
 
+def test_msl_launch_meets_both_independently_snapped_planes():
+    sim = Simulation(freq_max=6e9, domain=(.084, .018, .008), dx=.001, snap="declared", boundary="pec")
+    for z in (.0014, .0038):
+        sim.add(Box((.012, .007, z), (.072, .011, z)), material="pec")
+    sim.add_msl_port((.012, .009, .0014), width=.004, height=.0024, waveform=_PULSE)
+    plan = plan_openems_projection(design_to_dict(sim))
+    port, = plan.ports
+    assert [g.start_mm[2] for g in plan.geometry] == pytest.approx([1, 4])
+    assert (port.stop_mm[2], port.start_mm[2]) == pytest.approx((1, 4))
+
+
+def test_msl_launch_requires_an_attached_trace():
+    sim = Simulation(freq_max=6e9, domain=(.084, .018, .008), dx=.001, boundary="pec")
+    sim.add_msl_port((.012, .009, 0), width=.004, height=.002, waveform=_PULSE)
+    with _refuses(r"msl_ports\[0\].*trace.*no longitudinal conductor"):
+        emit_openems_script(design_to_dict(sim))
+
+
 def test_msl_port_span_and_direction():
     """msl_port_w_cells has no rfx counterpart, so it must surface in the header as an assumption the reader is accepting."""
     plan = plan_openems_projection(design_to_dict(_thru(msl=True)),
@@ -514,6 +538,17 @@ def test_msl_span_extends_along_the_rfx_propagation_direction():
     assert len(sense) == 1
     assert "NO negation" in sense[0]
     assert "msl_port_w_cells" not in sense[0], "the two facts stay separable"
+
+
+@pytest.mark.parametrize("z, extent", [(.002, .002), (.004, -.002)])
+def test_wire_voltage_follows_the_positive_component(z, extent):
+    sim = Simulation(freq_max=6e9, domain=(.016, .010, .008), dx=.001, boundary="pec")
+    sim.add_port((.003, .005, .002), "ez", impedance=50., extent=.002, waveform=_PULSE)
+    sim.add_port((.012, .005, z), "ez", impedance=50., extent=extent, excite=False)
+    plan = plan_openems_projection(design_to_dict(sim))
+    assert not any("position+extent" in note for note in plan.approximations)
+    for port in plan.ports:
+        assert (port.start_mm[2], port.stop_mm[2]) == pytest.approx((2, 4))
 
 
 def test_wire_port_direction_is_reported_as_not_carried():
@@ -745,11 +780,25 @@ def test_refuses_dispersive_and_magnetic_materials():
             emit_openems_script(doc)
 
 
+@pytest.mark.parametrize("project", [plan_openems_projection, plan_hfss_projection, plan_cst_projection])
+@pytest.mark.parametrize("properties, setting", [
+    (dict(chi3=1e-20), "chi3"),
+    (dict(debye_poles=[DebyePole(delta_eps=1., tau=1e-11)]), "Debye"),
+    (dict(lorentz_poles=[LorentzPole(omega_0=3e10, delta=1e8, kappa=1e20)]), "Lorentz"),
+    (dict(lorentz_poles=[drude_pole(3e10, 1e8)]), "Lorentz|Drude"),
+])
+def test_conducting_sheet_cannot_lose_material_response(project, properties, setting):
+    sim = _cavity()
+    sim.add_material("foil", eps_r=1., sigma=5.8e7, **properties)
+    sim.add(Box((.005, .005, .005), (.025, .015, .005)), material="foil")
+    with _refuses(f"foil.*({setting})"):
+        project(design_to_dict(sim))
+
+
 def test_pec_material_is_not_refused_for_its_unused_fields():
-    """rfx ignores eps_r / mu_r / poles on a PEC material, so the emitter must too."""
     doc = _cavity_doc()
     doc["materials"]["weird_pec"] = {
-        "eps_r": 4.0, "sigma": 1e10, "mu_r": 7.0, "chi3": 1e-20,
+        "eps_r": 4.0, "sigma": 1e10, "mu_r": 7.0, "chi3": 0.0,
         "debye_poles": None, "lorentz_poles": None,
     }
     emit_openems_script(doc)
@@ -766,10 +815,11 @@ def test_refuses_non_gaussian_waveform():
 
 
 def test_refuses_reference_plane_cells():
-    doc = _cavity_doc()
-    doc["excitations"]["lumped_ports"][0]["reference_plane_cells"] = 4
+    sim = Simulation(freq_max=10e9, domain=_THRU_DOMAIN, dx=_THRU_DX, boundary="pec")
+    sim.add_port((_THRU_X1, 0.010, 0.0), "ez", impedance=50.0, extent=_THRU_H, waveform=_PULSE,
+                 direction="-x", reference_plane_cells=4)
     with _refuses("reference_plane_cells=4"):
-        emit_openems_script(doc)
+        emit_openems_script(design_to_dict(sim))
 
 
 def test_refuses_mixed_port_families_and_undriveable_designs():
@@ -887,32 +937,6 @@ def test_generated_script_runs_under_openems_and_is_finite_and_passive():
     assert np.all(np.abs(s11) > 0.9)
 
 
-def test_upml_collapse_onto_pml_is_itemised():
-    """rfx has two absorber formulations; openEMS has one. Say so.
-
-    rfx refuses to mix CPML and UPML across faces (``rfx/boundaries/spec.py:182``
-    — "the update stencils differ"), so a design is all-one or all-the-other.
-    Both map to the same ``PML_<N>`` string, which is exactly why the collapse
-    has to be stated rather than inferred from the boundary list.
-    """
-    sim = Simulation(
-        freq_max=10e9, domain=(0.010, 0.010, 0.010), dx=1.0e-3,
-        boundary="upml", cpml_layers=8,
-    )
-    sim.add_port(position=(0.005, 0.005, 0.005), component="ez",
-                 impedance=50.0, waveform=_PULSE)
-    plan = plan_openems_projection(design_to_dict(sim))
-
-    assert plan.boundary == ("PML_8",) * 6
-    notes = [n for n in plan.approximations if "UPML faces" in n]
-    assert len(notes) == 1
-    assert "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi" in notes[0]
-    assert "The layer count survives; the absorber does not" in notes[0]
-
-    quiet = plan_openems_projection(design_to_dict(_thru()))
-    assert not [n for n in quiet.approximations if "UPML faces" in n]
-
-
 def test_differing_per_face_pml_depth_is_flagged_as_assumed_not_measured():
     sim = Simulation(
         freq_max=10e9, domain=(0.010, 0.010, 0.010), dx=1.0e-3,
@@ -949,7 +973,7 @@ def test_conductivity_pec_boundary_selects_emitted_material():
                         ("at", threshold),
                         ("above", np.nextafter(threshold, np.inf))):
         sim.add_material(name, eps_r=2.0, sigma=float(sigma))
-        sim.add(Box((0.005, 0.005, 0.005), (0.01, 0.01, 0.005)), material=name)
+        sim.add(Box((0.005, 0.005, 0.005), (0.01, 0.01, 0.010)), material=name)
     script = emit_openems_script(design_to_dict(sim))
     assert "csx.AddMaterial('mat_below'" in script
     assert "csx.AddMetal('metal_at')" in script
@@ -984,6 +1008,8 @@ def test_corners_on_mesh_lines_equal_them_exactly(port):
     for k in range(1, 59):
         z = round(0.26 * k, 2) * 1e-3
         sim.add(Box((3.38e-3, 1.3e-3, z), (13.0e-3, 13.0e-3, z)), material="pec")
+    if port == "msl":
+        sim.add(Box((7 * dx, 28 * dx, 5 * dx), (13 * dx, 32 * dx, 5 * dx)), material="pec")
     sim.add(Cylinder(center=(7.02e-3, 7.02e-3, 7.02e-3), radius=0.6e-3, height=0.52e-3, axis="z"),
             material="pec")
     sim.add(Box((0.1e-3, 0.1e-3, 0.1e-3), (7.1e-3, 7.1e-3, 7.1e-3)), material="pec")
@@ -1003,18 +1029,18 @@ def test_corners_on_mesh_lines_equal_them_exactly(port):
 
 
 @pytest.mark.parametrize("axis,start,stop", [
-    ("x", (4, 7, 6), (6, 7, 6)),
-    ("y", (5, 6, 6), (5, 8, 6)),
-    ("z", (5, 7, 5), (5, 7, 7)),
+    ("x", (2, 7, 6), (8, 7, 6)),
+    ("y", (5, 4, 6), (5, 10, 6)),
+    ("z", (5, 7, 3), (5, 7, 9)),
 ])
 def test_emitted_cylinder_axis_endpoints(axis, start, stop):
     sim = _cavity()
-    sim.add(Cylinder(center=(0.005, 0.007, 0.006), radius=0.0006,
-                     height=0.002, axis=axis), material="pec")
+    sim.add(Cylinder(center=(0.005, 0.007, 0.006), radius=0.004,
+                     height=0.006, axis=axis), material="pec")
     cylinder, = plan_openems_projection(design_to_dict(sim)).geometry
     assert cylinder.start_mm == pytest.approx(start)
     assert cylinder.stop_mm == pytest.approx(stop)
-    assert cylinder.radius_mm == pytest.approx(0.6)
+    assert cylinder.radius_mm == pytest.approx(4)
 
 
 def test_emitted_single_cell_port_spans_excitation_axis():
@@ -1033,3 +1059,26 @@ def test_msl_width_parameter_changes_only_propagation_span():
         assert b.stop_mm[0] - b.start_mm[0] == pytest.approx(sign * 7 * _THRU_DX / UNIT_M)
         assert a.start_mm[1:] == b.start_mm[1:]
         assert a.stop_mm[1:] == b.stop_mm[1:]
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("inside", [0.0, 0.45])
+def test_port_at_a_high_wall_is_written_on_the_edge_rfx_drives(axis, inside):
+    """Seven cells between electric walls: rfx drives the last cell for a port placed on the high wall."""
+    from rfx._internal._grid_metric import field_index
+
+    def plan(cells):
+        sim = Simulation(freq_max=10e9, domain=(0.007,) * 3, boundary="pec", dx=1e-3)
+        position = [0.003] * 3
+        position[axis] = cells * 1e-3
+        component = ("ex", "ey", "ez")[axis]
+        sim.add_port(tuple(position), component, impedance=50.0, waveform=GaussianPulse(f0=5e9, bandwidth=0.8))
+        plan = plan_openems_projection(design_to_dict(sim))
+        (port,), grid = plan.ports, sim._build_grid()
+        assert port.start_mm[axis] == pytest.approx(field_index(grid, position, component)[axis])
+        assert tuple(len(plan.mesh_lines_mm[a]) for a in "xyz") == grid.shape
+        return port
+
+    at_wall, last_cell, low = plan(7 - inside), plan(6), plan(0)
+    assert (at_wall.start_mm, at_wall.stop_mm) == (last_cell.start_mm, last_cell.stop_mm)
+    assert (low.start_mm[axis], low.stop_mm[axis]) == pytest.approx((0.0, 1.0))

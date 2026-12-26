@@ -25,8 +25,8 @@ class MinimizeResult:
     ``solves`` counts forward, reverse and forward-mode passes in the loop.
     ``scale`` is the initial largest entry for worst-case problems, else None.
     ``solves_history`` holds cumulative loop solves at each finite iterate.
-    ``subproblem_caps`` counts capped MMA and GCMMA subproblem solves, including
-    inner solves. ``inner_caps`` counts GCMMA inner caps (zero otherwise).
+    ``subproblem_caps`` counts capped Newton solves for constrained models.
+    ``inner_caps`` counts GCMMA inner caps (zero otherwise).
     ``stopped_nonfinite`` means fewer than the requested iterates were recorded.
     """
 
@@ -137,14 +137,19 @@ def minimize(
         +/-13.8, placing a boundary start about 1e-6 of the box inside it.
         Projected Adam, MMA and GCMMA require bounds and use p in [0, 1].
         MMA and GCMMA use the standard moving-asymptote constants and no
-        learning rate. GCMMA tests conservativeness with a tolerance of 50
-        units in the last place of |f|, in the objective value's dtype.
-        This tolerance is relative to |f|: an objective whose float32 noise
-        stays absolute while f approaches zero is outside what was measured.
+        learning rate. For scalar objectives both minimize their separable
+        models in closed form within the move limits. MMA takes that step
+        directly and may overshoot the true minimum. GCMMA checks that
+        the model bounds the trial value to within 50 units in the last
+        place of |f| in the objective's dtype. This tolerance scales with
+        |f|. The measurements do not cover objectives with constant
+        absolute float32 noise as f approaches zero.
     worst_case : bool
         MMA only: minimise the largest entry using epigraph rows fun(x)/s,
         with a0=1, a=1, c=1000, d=1 and s the initial maximum. One setup
-        forward computes both s and the row count.
+        forward computes both s and the row count. The host solver lowers
+        its barrier to 1e-12 in these initial units unless a cap is hit.
+        Check the history for stagnation when the entries become tiny.
         For n parameters and m entries, use forward mode if n < m + 2,
         otherwise reverse mode. Scalar objectives use value-and-gradient.
     n_iters : int
@@ -183,9 +188,10 @@ def minimize(
         solve counts after each finite iterate, excluding setup_forwards.
         Scalar iterates cost two solves and GCMMA trials one; worst_case MMA
         iterates cost n in forward mode or m + 2 in reverse mode.
-        subproblem_caps counts every capped MMA or GCMMA subproblem solve,
-        including inner solves. inner_caps counts GCMMA inner caps and is
-        zero for other methods.
+        subproblem_caps counts capped Newton solves for worst_case MMA.
+        The scalar box solves have no iteration cap. inner_caps counts GCMMA
+        conservativeness checks that reached the retry limit and is zero
+        for other methods.
 
     Raises
     ------
@@ -226,7 +232,7 @@ def minimize(
         0.0375 against 0.15 for "adam".
     "mma" with worst_case=True
         The method of moving asymptotes in its minimax form. On the worst-bin
-        reflectance:
+        reflectance with the earlier 1e-7 barrier floor:
         - it first came within 1 % of its final value after 12 solves and
           stayed there; from iteration 7 it held that value within 6.2e-7;
         - "adam" on the q = 32 soft-max of the 15 bins first came within
@@ -241,19 +247,21 @@ def minimize(
     "mma" on a scalar objective
         Can cycle on its move limit. Once the asymptotes reach their floor
         of 0.01 of the box, that limit is 0.9 of it, 0.009 of the box. On
-        the mean reflectance:
+        the mean reflectance with the earlier barrier solver:
         - over its last 20 iterations it moved every variable by 0.0086-0.0090
           of the box at each step, alternating between two points;
         - it ended at 1.27 times the cost of "adam".
         For an unconstrained scalar cost, use "adam", "projected_adam" or
         "gcmma".
     "gcmma"
-        The conservative form of "mma". It evaluates each subproblem
-        solution without a gradient (a trial, one solve) and accepts it only
+        The conservative form of "mma". A stationary coordinate stays fixed.
+        If the trial rounds to the current design it needs no extra evaluation.
+        Otherwise GCMMA evaluates it without a gradient (one solve) and accepts it
         if the subproblem's approximation did not underestimate the value
         there by more than the tolerance. Otherwise it makes the
-        approximation more conservative and solves the subproblem again. On
-        the mean reflectance:
+        approximation more conservative and solves the subproblem again,
+        up to the inner cap. On the mean reflectance with the earlier
+        barrier solver:
         - it ended at the cost of "adam" (ratio 0.9992);
         - it first came within 1 % of its final value after 35 solves and
           stayed there; "adam" first did so after 68 solves;
@@ -341,7 +349,9 @@ def minimize(
     rate = 0.01 if lr is None else lr
     opt = (_Adam(rate) if method == "adam" else _ProjectedAdam(rate)
            if method == "projected_adam" else _RecordingGCMMA(m=0, e=0, _ulp_multiple=50)
-           if method == "gcmma" else _RecordingMMA(m=m, a=1.0, scale=scale))
+           if method == "gcmma" else _RecordingMMA(
+               m=m, a=1.0, scale=scale, barrier_floor=1e-12 if worst_case else 1e-7,
+           ))
     mode = "fwd" if m and start.size < m + 2 else "rev"
     _, history, visited, solves = _run_optimizer(
         opt, objective, start, (0.0, 1.0) if opt.native_box else None,

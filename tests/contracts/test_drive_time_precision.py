@@ -25,7 +25,7 @@ def observe_times():
     from rfx._internal import _realized
     from rfx.sources.tfsf import line_source_value
     from rfx.model.source_coefficients import uniform_source_table, current_source_samples
-    from rfx.sources.port_drive import port_drive_waveform
+    from rfx.sources.port_drive import drive_samples
     observed = set()
     previous = sys.getprofile()
 
@@ -39,7 +39,7 @@ def observe_times():
                  line_source_value.__code__: ('TFSF', 't'),
                  uniform_source_table.__code__: ('uniform source', 'times'),
                  current_source_samples.__code__: ('current source', 'times'),
-                 port_drive_waveform.__code__: ('port drive', 'times')}
+                 drive_samples.__code__: ('port drive', 'times')}
         if code in slots:
             name, key = slots[code]
             value = local.get(key)

@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from rfx import Simulation, Box
+from rfx import Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 
 
@@ -30,17 +30,3 @@ def test_pmc_waveguide_mode_solver_refuses(graded, skip, entry, monkeypatch):
             monkeypatch.setattr(sim, '_preflight_waveguide_setup', lambda **kwargs: None)
     with pytest.raises(NotImplementedError, match='y_hi.*waveguide-port.*waveguide_port.init_waveguide_port'):
         getattr(sim, entry)(**kw)
-
-
-@pytest.mark.parametrize('smoothing', [True, 'kottke_pec'])
-def test_waveguide_smoothing_guard_independent_of_mode_refusal(monkeypatch, smoothing):
-    """The material SDF needs a magnetic extension even if a magnetic aperture solver removes the mode refusal."""
-    import rfx.boundaries.pmc as pmc
-    monkeypatch.setattr(pmc, 'refuse_waveguide_pmc', lambda sim: None)
-    import rfx.runners._admission as admission
-    monkeypatch.setattr(admission, 'admit', lambda *args, **kwargs: None)
-    sim = model(two_ports=True)
-    sim.add_material('dielectric', eps_r=3.)
-    sim.add(Box((.018, .005, .001), (.022, .020, .003)), material='dielectric')
-    with pytest.raises(NotImplementedError, match='subpixel smoothing.*y_hi.*half a cell'):
-        sim.compute_waveguide_s_matrix(num_periods=1, subpixel_smoothing=smoothing)

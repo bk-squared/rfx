@@ -559,7 +559,7 @@ def test_graded_passive_port_is_carried(entry):
     assert len(multi.sparam_time_records) == 2
     if entry == 'forward':
         witness = multi.settling_witness
-        assert any(row.get('reader_frame') == 'whole-port'
+        assert any(row.get('reader_frame') == 'power waves'
                    for row in witness.get('runs', (witness,))), witness
     for a, b in zip(one.sparam_time_records, multi.sparam_time_records):
         np.testing.assert_array_equal(a.samples, b.samples)
@@ -757,7 +757,7 @@ def test_msl_forward_ringdown_refused(lane):
     from rfx.ringdown import RingdownSpec
     from tests.unit.runners._msl_multidevice_scene import build_scene
     sim = build_scene('T1A' + ('_graded' if lane == 'graded' else ''), excite_all=True).sim
-    with pytest.raises(NotImplementedError, match='ringdown=.*distributed=True'):
+    with pytest.raises(NotImplementedError, match=r'completes wire-port S-parameters only.*microstrip \(add_msl_port\)'):
         sim.forward(n_steps=2, distributed=True, devices=_devices(), ringdown=RingdownSpec())
 
 

@@ -591,9 +591,10 @@ def test_wp_meta_live_cell_slots_carry_primal_widths(monkeypatch):
                   "S-param path stopped routing through it"
     grid = grids[0]
     meta = metas[0][0]
-    assert len(meta) == 15, (
-        f"wp_meta is a {len(meta)}-tuple, expected 15 (slots 13/14 added "
-        f"by issue #764)")
+    assert len(meta) == 16, (
+        f"wp_meta is a {len(meta)}-tuple, expected 16 (slots 13/14 added "
+        f"by issue #764, slot 15 the driven port's source voltage)")
+    assert meta[15].shape == (8,)
 
     live_cells = meta[13]
     d_par = meta[14]

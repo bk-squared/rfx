@@ -33,6 +33,8 @@ def retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, pole_mask
             outer, inner = slab(n-hi-1, n-hi), slab(n-hi-2, n-hi-1)
             use_inner = None
             if n-lo-hi >= 2:
+                cut = vacuum[outer] & vacuum[inner] & (owner[outer] < 0)
+                owner[outer] = np.where(cut, owner[inner], owner[outer])
                 use_inner = vacuum[outer] & ~vacuum[inner]
                 if pole is not None:
                     use_inner &= ~pole[inner]

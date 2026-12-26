@@ -106,7 +106,7 @@ class ConfigCheckContext(NamedTuple):
     """Shared state computed ONCE per ``preflight()`` and handed to every
     check.
 
-    ``_PreflightMixin._validate_simulation_config`` builds exactly these seven
+    ``_PreflightMixin._validate_simulation_config`` builds exactly these six
     values at the top of its body and then passes subsets of them positionally
     to the 36 checks. They are gathered here so the adapters in
     :data:`CORE_CONFIG_CHECKS` can reproduce those calls without the hub
@@ -123,7 +123,7 @@ class ConfigCheckContext(NamedTuple):
         ``self._dx or C0 / self._freq_max / 20.0`` -- the declared cell size,
         or the twenty-cells-per-wavelength fallback when none was declared.
     cpml_thickness:
-        ``self._cpml_layers * dx`` when the boundary is ``cpml``/``upml``,
+        ``self._cpml_layers * dx`` when the boundary is ``cpml``,
         else ``0``. The scalar pad depth, before per-face resolution.
     cpml_thick_lo, cpml_thick_hi:
         The per-face pad depths from
@@ -134,10 +134,6 @@ class ConfigCheckContext(NamedTuple):
         The third value that same call returns -- the set of PMC faces, bound
         as ``_pmc_faces_set`` by the hub and read by exactly one check,
         ``_validate_cfg_source_on_reflector_plane``.
-    absorber_label:
-        ``"UPML"`` or ``"CPML"``, interpolated into advisory TEXT by four
-        checks, which is why it is context rather than something each of them
-        re-derives.
     """
 
     warn: Any
@@ -146,7 +142,6 @@ class ConfigCheckContext(NamedTuple):
     cpml_thick_lo: Any
     cpml_thick_hi: Any
     pmc_faces: Any
-    absorber_label: str
 
 
 class ConfigCheck(NamedTuple):
@@ -183,19 +178,13 @@ CORE_CONFIG_CHECKS: tuple[ConfigCheck, ...] = (
                 lambda sim, c: sim._validate_cfg_pec_faces_with_finite_pec(
                     c.warn),
                 "absorber"),
-    ConfigCheck("_validate_cfg_upml_refinement",
-                lambda sim, c: sim._validate_cfg_upml_refinement(),
-                "absorber"),
-    ConfigCheck("_validate_cfg_upml_nonuniform_lane",
-                lambda sim, c: sim._validate_cfg_upml_nonuniform_lane(c.warn),
-                "absorber"),
     ConfigCheck("_validate_cfg_floquet_nonuniform",
                 lambda sim, c: sim._validate_cfg_floquet_nonuniform(),
                 "mesh"),
     ConfigCheck("_validate_cfg_absorber_placement",
                 lambda sim, c: sim._validate_cfg_absorber_placement(
                     c.warn, c.dx, c.cpml_thickness, c.cpml_thick_lo,
-                    c.cpml_thick_hi, c.absorber_label),
+                    c.cpml_thick_hi),
                 "absorber"),
     ConfigCheck("_validate_cfg_source_on_reflector_plane",
                 lambda sim, c: sim._validate_cfg_source_on_reflector_plane(
@@ -203,8 +192,7 @@ CORE_CONFIG_CHECKS: tuple[ConfigCheck, ...] = (
                 "sources"),
     ConfigCheck("_validate_cfg_ntff_absorber_overlap",
                 lambda sim, c: sim._validate_cfg_ntff_absorber_overlap(
-                    c.warn, c.cpml_thickness, c.cpml_thick_lo, c.cpml_thick_hi,
-                    c.absorber_label),
+                    c.warn, c.cpml_thickness, c.cpml_thick_lo, c.cpml_thick_hi),
                 "ntff"),
     ConfigCheck("_validate_cfg_settling_witness_present",
                 lambda sim, c: sim._validate_cfg_settling_witness_present(
@@ -212,13 +200,11 @@ CORE_CONFIG_CHECKS: tuple[ConfigCheck, ...] = (
                 "execution"),
     ConfigCheck("_validate_cfg_geometry_in_cpml",
                 lambda sim, c: sim._validate_cfg_geometry_in_cpml(
-                    c.warn, c.cpml_thickness, c.cpml_thick_lo, c.cpml_thick_hi,
-                    c.absorber_label),
+                    c.warn, c.cpml_thickness, c.cpml_thick_lo, c.cpml_thick_hi),
                 "absorber"),
     ConfigCheck("_validate_cfg_body_flush_on_absorber",
                 lambda sim, c: sim._validate_cfg_body_flush_on_absorber(
-                    c.warn, c.cpml_thickness, c.cpml_thick_lo, c.cpml_thick_hi,
-                    c.absorber_label),
+                    c.warn, c.cpml_thickness, c.cpml_thick_lo, c.cpml_thick_hi),
                 "absorber"),
     ConfigCheck("_validate_cfg_port_inside_pec",
                 lambda sim, c: sim._validate_cfg_port_inside_pec(c.warn, c.dx),
@@ -311,7 +297,7 @@ CORE_CONFIG_CHECKS: tuple[ConfigCheck, ...] = (
                 "absorber"),
     ConfigCheck("_validate_cfg_conductor_in_thin_absorber",
                 lambda sim, c: sim._validate_cfg_conductor_in_thin_absorber(
-                    c.warn, c.dx, c.absorber_label),
+                    c.warn, c.dx),
                 "absorber"),
     ConfigCheck("_validate_cfg_port_conductor_continues",
                 lambda sim, c: sim._validate_cfg_port_conductor_continues(c.warn),

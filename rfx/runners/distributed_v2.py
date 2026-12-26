@@ -29,6 +29,7 @@ retired pmap version so callers retain the same entry-point arguments.
 """
 
 from __future__ import annotations
+from rfx.model.host_assembly import entry_scope as host_assembly_scope, admit as admit_host_assembly
 
 from rfx._declarations import release_declaration_caches
 from rfx.errors import RfxUnsupported
@@ -289,6 +290,7 @@ def refuse_unsupported_distributed_features(sim, *, lane, bloch=None, diagnostic
 
 
 
+@host_assembly_scope
 def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_interval=1, lane='run_distributed',
                     _source_port_indices=None, _record_probes=None, preflight=None, assembly=None,
                     eps_override=None, sigma_override=None, pec_mask_override=None,
@@ -341,8 +343,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     validate_exchange_interval(exchange_interval)
     from rfx.model.wall_loss import refuse_wall_loss
     refuse_wall_loss(sim, "distributed (v2) runner")
-    if sim._boundary == "upml":
-        raise ValueError("boundary='upml' does not support distributed execution")
 
     refuse_unsupported_distributed_features(
         sim,
@@ -390,11 +390,17 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
             "for a non-uniform grid (shared distributed NU staging).")
     release_declaration_caches(sim)
     from rfx.model.conductors import assembled_materials, solve_conductors, kernel_conductors, at_kernel
+    from rfx.model.smoothing_admission import admit_option_word
+    conformal = admit_option_word("conformal_pec", kwargs.get("conformal_pec"))
     _d_pec_sheets: list = []
     _d_pec_wires: list = []
     _geometry_masks, _assembly_entries = [], []
     if assembly is None:
-        grid = sim._build_grid()
+        sim, (eps_override, sigma_override, pec_mask_override, pec_occupancy_override) = admit_host_assembly(
+            sim, devices, overrides=(eps_override, sigma_override, pec_mask_override, pec_occupancy_override))
+    if assembly is None:
+        from rfx.boundaries.features import solve_wall_grid
+        grid = solve_wall_grid(sim, sim._build_grid(), conformal)
         conductors = solve_conductors(sim, grid, n_devices=n_devices)
         if preflight is not None:
             diagnostics = merge_diagnostics(
@@ -436,7 +442,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(base_materials, lane="distributed_v2", unsupported=True)
     from rfx.runners._admission import admit
-    admit(sim, "run_distributed", run_args={"conformal_pec": kwargs.get("conformal_pec")})
+    admit(sim, "run_distributed", run_args={"conformal_pec": conformal})
     from rfx.stepping import slab_lumped
     materials = slab_lumped.fold(sim, grid, base_materials)
 
@@ -463,7 +469,15 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     probes = []
     port_idx = -1
     wire_edges = None
-    port_entries, port_specs = [], []
+    port_entries, port_specs, port_sources = [], [], []
+
+    source_dtype = materials.eps_r.dtype
+
+    def port_source(driven, waveform):
+        from rfx.sources.port_drive import drive_samples
+        return (drive_samples(waveform, grid.dt, n_steps, source_dtype)
+                if driven and compute_s_params and preparation is None else None)
+
     msl_geometry_edges = conductors.pec_edges if sim._msl_ports else None
     from rfx.model.conductors import lumped_port_stage, publish_port_release
     for _port_index, pe in enumerate(sim._ports):
@@ -483,7 +497,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
             conductors = lumped_port_stage(conductors, pe, f"port[{_port_index}]")
-            if _source_port_indices is None or port_idx in _source_port_indices:
+            driven = _source_port_indices is None or port_idx in _source_port_indices
+            port_sources.append(port_source(driven, pe.waveform))
+            if driven:
                 sources.defer(make_port_source, grid, lp, n_steps=n_steps)
         elif pe.impedance > 0.0 and pe.extent is not None:
             from rfx.sources.sources import wire_port_from_entry, setup_wire_port
@@ -503,7 +519,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                                         radius_sim=sim, radius_port=f"port[{_port_index}]",
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
-            if _source_port_indices is None or port_idx in _source_port_indices:
+            driven = _source_port_indices is None or port_idx in _source_port_indices
+            port_sources.append(port_source(driven, wp.excitation))
+            if driven:
                 sources.defer(make_wire_port_sources,
                               grid, wp, n_steps=n_steps, pec_edge_masks=wire_edges)
         elif pe.is_soft_source:
@@ -530,13 +548,19 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     else:
         probes.extend(_record_probes)
 
+    from rfx.measurement.identification import read_ringdown_probes
+    for pe in read_ringdown_probes(sim._probes, "runners/distributed_v2.py"):
+        probes.append(make_probe(grid, pe.position, pe.component))
+
     if pec_occupancy_override is not None:
         from rfx.model.conductors import prepare_port_occupancy
         conductors, pec_occupancy_override = prepare_port_occupancy(
             conductors, (), pec_occupancy_override, None, sim=sim, occupancy_mesh=mesh)
         diagnostics = merge_diagnostics(diagnostics, conductors.design_findings)
-    rlc_metas = slab_lumped.metadata(sim, grid, materials,
-                                     pec_edges=conductors.pec_edges, uniform=True)
+    from rfx.model.materials import with_sheet_law
+    sheet_impedance = conductors.sheet_context(conductors.pec_edges)
+    rlc_metas = slab_lumped.metadata(sim, grid, with_sheet_law(materials, sheet_impedance, grid),
+                                     debye_spec=debye_spec, pec_edges=conductors.pec_edges, uniform=True)
     from rfx.stepping.uniform_slab_ports import UniformPortPlan
     order = sorted(range(len(port_specs)), key=lambda k: port_specs[k][2] != 'wire')
     if compute_s_params and s_param_freqs is None:
@@ -545,7 +569,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     port_args = (grid, [port_entries[k] for k in order], [port_specs[k] for k in order],
                  CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, sim._periodic_flags()))
     port_freqs = s_param_freqs if compute_s_params else None
-    ports = UniformPortPlan(*port_args, jnp.float32, port_freqs)
+    ports = UniformPortPlan(*port_args, jnp.float32, port_freqs, [port_sources[k] for k in order])
     if sim._tfsf is not None or exchange_interval != 1:
         from rfx.materials.thin_conductor import refuse_f0_sheets
         refuse_f0_sheets(sim._thin_conductors, "uniform multi-device TF/SF step")
@@ -555,6 +579,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     drive_materials = dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=grid,
         in_program=mesh.devices.size < 2,
         field_dtype=resolve_field_dtype(sim._precision) or jnp.float32)
+    drive_materials = with_sheet_law(drive_materials, sheet_impedance, grid)
     sources = sources.resolve(drive_materials)
     del wire_edges, drive_materials, msl_geometry_edges
 
@@ -563,7 +588,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     from rfx.stepping import prepared as prepared_step
     conductors = prepared_step.stage(conductors, grid=grid, materials=materials)
     stepping_product = conductors
-    sheet_impedance = conductors.sheet_context(conductors.pec_edges)
     conductors, geometry_record = at_kernel(sim, conductors, lane="run_distributed",
         pec_edges=conductors.pec_edges, sheet_operator=sheet_impedance)
     pec_edges = conductors.pec_edges

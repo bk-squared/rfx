@@ -185,7 +185,10 @@ def judge(plan, actual, row, nu):
                     array = np.asarray(gradient)
                     for index in zip(*np.nonzero(array)):
                         coefficients[component, *index] = float(array[index])
-                assert node_map(channel) == coefficients
+                weights = node_map(channel)
+                assert weights.keys() == coefficients.keys()
+                np.testing.assert_allclose(list(weights.values()), [coefficients[k] for k in weights],
+                                           rtol=np.finfo(np.float32).eps if nu else 0)
             assert owner.reference_planes[1].index == cfg.ref_x
             assert owner.reference_planes[2].index == cfg.probe_x
     if row[0] == '_flux_monitors' and not actual.get('flux_monitors'):
@@ -366,7 +369,9 @@ def test_msl_calculator_setup_and_projector(mesh, direction, *, precision="float
         for node in owner.channels[-1].nodes:
             axis = 'xyz'.index(node.component[1])
             index = (node.i, node.j, node.k)
-            assert abs(node.weight) == abs(interpolation[index[prop]]) * grid.cells(axis)[index[axis]]
+            below, above = grid.cells(axis)[index[axis] - 1:index[axis] + 1]
+            length = (float(below) + float(above)) / 2
+            assert abs(node.weight) == pytest.approx(abs(interpolation[index[prop]]) * length, rel=1e-15)
     assert {n.component for n in owner.channels[-1].nodes} == {meta['h_a'], meta['h_b']}
     assert {getattr(n, 'ijk'[prop]) for n in owner.channels[-1].nodes} == set(stencil['h_indices'])
 

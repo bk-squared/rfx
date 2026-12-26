@@ -90,6 +90,16 @@ class NonUniformGrid(NamedTuple):
     pec_faces: frozenset[str] = frozenset()
     pmc_faces: frozenset[str] = frozenset()
     boundary_depths: tuple[FaceDepth, ...] | None = None
+    wrapped_axes: str = ""
+
+    @property
+    def step_periodic(self) -> tuple[bool, bool, bool]:
+        """Which axes the time step closes on themselves.
+
+        ``periodic_axes`` hold one period and no pads. ``wrapped_axes`` keep their pads and close over them:
+        the side axes of an open plane wave without declared side faces, as on the uniform mesh.
+        """
+        return tuple(a in self.periodic_axes or a in self.wrapped_axes for a in "xyz")
 
     @property
     def shape(self) -> tuple[int, int, int]:
@@ -190,7 +200,8 @@ class NonUniformGrid(NamedTuple):
 
         ``dual[0] = d[0]``, ``dual[k] = (d[k-1]+d[k])/2`` -- the control
         volume an E node's material acts over, and the metric the NU E update
-        divides its curl by. float64 for a concrete axis; a traced axis goes
+        divides its curl by. A wrapped axis closes its last cell onto its first:
+        ``dual[0] = (d[-1]+d[0])/2``. float64 for a concrete axis; a traced axis goes
         through ``e_node_dual_spacings`` so the gradient survives.
 
         Reproduces ``e_node_dual_spacing_at(grid.cells(axis), k)`` for every
@@ -199,9 +210,16 @@ class NonUniformGrid(NamedTuple):
         rule's, and it is why the accessor reads the spine.
         """
         d = self.cells(axis)
-        if is_tracer(d):
-            return e_node_dual_spacings(d)
-        return _dual_spacings_from_cells(d)
+        duals = e_node_dual_spacings(d) if is_tracer(d) else _dual_spacings_from_cells(d)
+        return self.close_seam(axis, d, duals)
+
+    def close_seam(self, axis: str | int | np.integer, cells: np.ndarray | jax.Array,
+                   duals: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
+        """``duals`` with the seam of a wrapped axis as the time step has it; other axes unchanged."""
+        if "xyz"[_normalize_axis(axis)] not in self.wrapped_axes:
+            return duals
+        xp = jnp if is_tracer(cells) or is_tracer(duals) else np
+        return xp.concatenate([0.5 * (cells[-1:] + cells[:1]), duals[1:]])
 
     def index_of(self, axis: str | int | np.integer, x: float) -> int:
         """Padded index of the node nearest physical coordinate ``x``.
@@ -518,7 +536,7 @@ def node_positions_from_profile(profile):
     return _axis_node_positions(_append_bounding_node(profile), 0)
 
 
-def _profile_to_inv_arrays(profile_full: np.ndarray, *, dtype, periodic=False) -> tuple[jnp.ndarray, jnp.ndarray]:
+def _profile_to_inv_arrays(profile_full: np.ndarray, *, dtype, periodic=False, wrapped=False) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Return ``(inv_d_e, inv_d_h)`` — the E-update and H-update inverse
     cell-spacing arrays for a padded 1-D cell-size profile ``d``.
 
@@ -541,7 +559,9 @@ def _profile_to_inv_arrays(profile_full: np.ndarray, *, dtype, periodic=False) -
     curl by ``2 d[k]/(d[k]+d[k±1])`` on every graded cell. The boundary
     entries (``inv_d_h[N-1]=0``, ``inv_d_e[0]=1/d[0]``) reproduce the
     prior boundary behaviour exactly, so PEC/CPML faces are untouched.
-    On a constant-spacing periodic axis both metrics are 1/d everywhere.
+    On a constant-spacing periodic axis both metrics are 1/d everywhere. A
+    ``wrapped`` axis closes its last cell onto its first one, whatever the
+    spacing.
 
     The return order ``(inv_d_e, inv_d_h)`` matches the caller's
     ``inv_dx, inv_dx_h = _profile_to_inv_arrays(...)`` unpacking: the
@@ -553,6 +573,8 @@ def _profile_to_inv_arrays(profile_full: np.ndarray, *, dtype, periodic=False) -
         inv_periodic = jnp.asarray(1.0 / np.asarray(profile_full, dtype=np.float64), dtype=dtype)
         return inv_periodic, inv_periodic
     inv_mean = 2.0 / (arr[:-1] + arr[1:])
+    if wrapped:
+        return jnp.concatenate([2.0 / (arr[-1:] + arr[:1]), inv_mean]), inv_local
     inv_d_h = jnp.concatenate([inv_local[:-1], jnp.zeros(1, dtype=dtype)])
     inv_d_e = jnp.concatenate([inv_local[:1], inv_mean])
     return inv_d_e, inv_d_h
@@ -725,16 +747,23 @@ def _warn_float32_width_resolution(profile, axis):
             Float32WidthResolutionWarning, stacklevel=user_stacklevel())
 
 
-def _assert_boundary_cells(profile, boundary, axis, *, match_each_other=False):
-    """Match end cells at the caller's precision, with the declared-span floor."""
+def _assert_boundary_cells(profile, boundary, axis, *, ends=(0, -1), match_each_other=False):
+    """Match end cells at the caller's precision, with the declared-span floor.
+
+    ``ends`` holds the ends an absorber or a periodic seam continues. A PEC or
+    PMC wall has no cells behind it, so the cell at a wall takes any width.
+    """
+    if not ends or (match_each_other and len(ends) < 2):
+        return
     dtype = getattr(profile, "dtype", np.dtype(np.float64))
     eps = np.finfo(dtype if np.issubdtype(dtype, np.floating) else np.float64).eps
     boundary = float(boundary)
     tolerance = max(DECLARED_SPAN_TOL_M, 4 * float(eps) * abs(boundary))
 
     def _check(lo, hi):
-        ends = ((-1, hi),) if match_each_other else ((0, lo), (-1, hi))
-        for index, cell in ends:
+        cells = {0: lo, -1: hi}
+        for index in (-1,) if match_each_other else ends:
+            cell = cells[index]
             if not abs(float(cell) - boundary) <= tolerance:
                 if match_each_other:
                     raise ValueError(
@@ -773,6 +802,7 @@ def make_nonuniform_grid(
     domain: tuple | None = None,
     boundary_depths: tuple | None = None,
     snap: str = "strict",
+    wrapped_axes: str = "",
 ) -> NonUniformGrid:
     """Create a non-uniform Yee grid.
 
@@ -790,9 +820,11 @@ def make_nonuniform_grid(
         absorbing — see ``pec_faces`` / ``pmc_faces``).
     dx_profile, dy_profile : 1D arrays or None
         Optional per-cell x / y spacings for the physical (non-CPML)
-        interior. Both x ends must match ``dx`` within the profile's dtype
-        resolution (at least 1e-12 m). Concrete y ends must match each
-        other; traced y ends must match ``dx``, the stored boundary width.
+        interior. An x end at an absorber or a periodic seam must match
+        ``dx`` within the profile's dtype resolution (at least 1e-12 m).
+        Two such concrete y ends must match each other; a traced one must
+        match ``dx``, the stored boundary width. The cell at a PEC or PMC
+        wall takes any width.
     pec_faces, pmc_faces : set of str or None
         Face labels (``x_lo``, ``x_hi``, ``y_lo``, ``y_hi``, ``z_lo``,
         ``z_hi``) where the boundary is PEC / PMC. Per-face pad count
@@ -842,7 +874,9 @@ def make_nonuniform_grid(
         raise ValueError("unknown PEC or PMC face")
     if _pec & _pmc:
         raise ValueError("PEC and PMC faces overlap")
-    if any(face[0] in periodic_axes for face in _pec | _pmc):
+    if both := set(periodic_axes) & set(wrapped_axes):
+        raise ValueError(f"axis {'xyz'[min(map('xyz'.index, both))]} is given as periodic and as wrapped; a periodic axis has no pads to close over")
+    if any(face[0] in periodic_axes + wrapped_axes for face in _pec | _pmc):
         raise ValueError("PEC or PMC face on a periodic axis")
     boundary_depths = boundary_depths if boundary_depths is not None else resolve_face_depths(
         budget=cpml_layers, absorbing_axes="".join(a for a in cpml_axes if a not in periodic_axes),
@@ -860,15 +894,18 @@ def make_nonuniform_grid(
     )
     from rfx.grid import axis_kinds, realized_cells
     kinds = axis_kinds(boundary_depths)
+    _walls = pec_from_depths | pmc_from_depths
+    continued = {axis: tuple(end for end, side in ((0, "lo"), (-1, "hi")) if f"{axis}_{side}" not in _walls)
+                 for axis in "xy"}
     if dx_profile is None:
         nx_interior = realized_cells(domain_xy[0], dx, kinds["x"])
         dx_prof_phys = np.full(nx_interior, float(dx))
     elif is_tracer(dx_profile):
         dx_prof_phys = jnp.asarray(dx_profile, dtype=dtype)
         if nominal_profiles is None or "x" not in nominal_profiles:
-            _assert_boundary_cells(dx_prof_phys, dx, "x")
+            _assert_boundary_cells(dx_prof_phys, dx, "x", ends=continued["x"])
     else:
-        _assert_boundary_cells(dx_profile, dx, "x")
+        _assert_boundary_cells(dx_profile, dx, "x", ends=continued["x"])
         dx_prof_phys = np.asarray(dx_profile, dtype=np.float64)
     dx_full = _append_bounding_node(_pad_profile(dx_prof_phys, pad_x_lo, pad_x_hi, dtype=dtype), periodic="x" in periodic_axes)
     if not is_tracer(dx_full):
@@ -884,10 +921,10 @@ def make_nonuniform_grid(
         dy_prof_phys = jnp.asarray(dy_profile, dtype=dtype)
         dy_boundary = float(dx)
         if nominal_profiles is None or "y" not in nominal_profiles:
-            _assert_boundary_cells(dy_prof_phys, dy_boundary, "y")
+            _assert_boundary_cells(dy_prof_phys, dy_boundary, "y", ends=continued["y"])
     else:
-        dy_boundary = float(dy_profile[0])
-        _assert_boundary_cells(dy_profile, dy_boundary, "y", match_each_other=True)
+        dy_boundary = float(dy_profile[-1 if continued["y"] == (-1,) else 0])
+        _assert_boundary_cells(dy_profile, dy_boundary, "y", ends=continued["y"], match_each_other=True)
         dy_prof_phys = np.asarray(dy_profile, dtype=np.float64)
     dy_full = _append_bounding_node(_pad_profile(dy_prof_phys, pad_y_lo, pad_y_hi, dtype=dtype), periodic="y" in periodic_axes)
     if not is_tracer(dy_full):
@@ -947,9 +984,12 @@ def make_nonuniform_grid(
         profile = (dx_profile, dy_profile, dz_profile)["xyz".index(axis)]
         _assert_traced_cells_match_nominal(profile, nominal_cells[axis], window, axis, dtype=dtype)
 
-    inv_dx, inv_dx_h = _profile_to_inv_arrays(dx_full, dtype=dtype, periodic="x" in periodic_axes)
-    inv_dy, inv_dy_h = _profile_to_inv_arrays(dy_full, dtype=dtype, periodic="y" in periodic_axes)
-    inv_dz, inv_dz_h = _profile_to_inv_arrays(dz_full, dtype=dtype, periodic="z" in periodic_axes)
+    inv_dx, inv_dx_h = _profile_to_inv_arrays(
+        dx_full, dtype=dtype, periodic="x" in periodic_axes, wrapped="x" in wrapped_axes)
+    inv_dy, inv_dy_h = _profile_to_inv_arrays(
+        dy_full, dtype=dtype, periodic="y" in periodic_axes, wrapped="y" in wrapped_axes)
+    inv_dz, inv_dz_h = _profile_to_inv_arrays(
+        dz_full, dtype=dtype, periodic="z" in periodic_axes, wrapped="z" in wrapped_axes)
 
     return NonUniformGrid(
         nx=nx, ny=ny, nz=nz,
@@ -968,6 +1008,7 @@ def make_nonuniform_grid(
         nominal_cells=nominal_cells,
         traced_cells=traced_cells, periodic_axes=periodic_axes, domain=domain,
         pec_faces=pec_from_depths, pmc_faces=pmc_from_depths, boundary_depths=boundary_depths,
+        wrapped_axes=wrapped_axes,
     )
 
 

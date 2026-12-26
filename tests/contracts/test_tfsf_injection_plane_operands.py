@@ -353,7 +353,7 @@ def test_material_leaf_classification_is_complete():
     nested = {'components': ComponentMaterials, 'tensor': TensorOperands,
               'node_smoothing': NodeTensor, 'debye': ComponentDispersion,
               'lorentz': ComponentDispersion}
-    nonspatial = {'periodic', 'grid_key', 'source_upml', 'inv_eps_smooth', 'guard_count', 'poles', 'dt'}
+    nonspatial = {'periodic', 'grid_key', 'inv_eps_smooth', 'guard_count', 'poles', 'dt'}
 
     def visit(cls, prefix):
         names = cls._fields if hasattr(cls, '_fields') else [

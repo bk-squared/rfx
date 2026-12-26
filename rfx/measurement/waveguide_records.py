@@ -7,12 +7,15 @@ from .ports import waveguide_owner
 from .projector import sample_table
 
 
-def check_waveguide_owner(owner, expected):
-    """Require the attached channel map to equal the runner's map in bytes."""
+def check_waveguide_owner(owner, expected, *, cut_rows=False):
+    """Require the attached channel map to equal the runner's map in bytes.
+
+    The plan is made before the walls are cut, so with ``cut_rows`` the weights of the runner's map stand.
+    """
     def signature(channel):
         metadata = tuple(getattr(channel, f.name) for f in fields(channel) if f.name != 'nodes')
         nodes = tuple((n.component, n.i, n.j, n.k,
-                       np.asarray(n.weight).tobytes(),
+                       None if cut_rows else np.asarray(n.weight).tobytes(),
                        None if n.area is None else np.asarray(n.area).tobytes()) for n in channel.nodes)
         return metadata, nodes
     if tuple(map(signature, owner.channels)) != tuple(map(signature, expected.channels)):
@@ -26,7 +29,7 @@ def compile_waveguide_table(grid, cfgs, *, measurement=None, dtype):
         selected = tuple(o for o in measurement.owners if o.kind == 'waveguide')
         if len(selected) != len(cfgs):
             raise ValueError(f'waveguide owners: plan count {len(selected)} != runner count {len(cfgs)}')
-        for owner, expected in zip(selected, owners):
-            check_waveguide_owner(owner, expected)
-        owners = selected
+        for owner, expected, cfg in zip(selected, owners, cfgs):
+            check_waveguide_owner(owner, expected, cut_rows=bool(cfg.cut_rows))
+        owners = tuple(e if c.cut_rows else o for o, e, c in zip(selected, owners, cfgs))
     return sample_table(owners, dtype=dtype)

@@ -69,12 +69,6 @@ def test_point_source_keeps_its_existing_registration_fence():
 
 
 @pytest.mark.parametrize("skip", [False, True])
-def test_upml_remains_refused(skip):
-    with pytest.raises(ValueError, match="upml"):
-        plane(boundary="upml").run(n_steps=1, skip_preflight=skip)
-
-
-@pytest.mark.parametrize("skip", [False, True])
 def test_propagation_axis_wall_keeps_main_admission(skip, monkeypatch):
     sim = plane(boundary={"x": {"lo": "cpml", "hi": "pec"}, "y": "periodic", "z": "periodic"})
     stop_kernel(monkeypatch, periodic=(False, True, True))

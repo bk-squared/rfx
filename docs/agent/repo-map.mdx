@@ -21,7 +21,7 @@ is the map of what exists.
 | `rfx/model/` | The realized model: the declaration and the grid turned into what the time step reads (conductors, thin films, materials, occupancy, overrides, source coefficients, admission of declarations) |
 | `rfx/stepping/` | The time step: the fixed order of operations (`sequence.py`) and the per-path step functions |
 | `rfx/measurement/` | The measurement: DFT primitives, port voltage and current records, monitors and the measurement plan, on the physical clock |
-| `rfx/boundaries/` | Boundaries (CPML, UPML, PEC, PMC, periodic seams, plane-wave injection rules) and `BoundarySpec`; Floquet and periodic helpers are in `rfx/floquet.py` and `rfx/_internal/_periodic.py` |
+| `rfx/boundaries/` | Boundaries (CPML, PEC, PMC, periodic seams, plane-wave injection rules) and `BoundarySpec`; Floquet and periodic helpers are in `rfx/floquet.py` and `rfx/_internal/_periodic.py` |
 | `rfx/runners/` | The run paths and their admission checks (`_admission.py`), including the multi-device runners |
 | `rfx/preflight/` | Preflight findings: what the grid built against what was declared, absorber and mesh checks |
 | `rfx/sources/` | Source and port implementations (waveguide, TFSF, MSL, coaxial, lumped, Floquet) and the port drive (`port_drive.py`) |
@@ -60,7 +60,7 @@ command is verified to return at least one hit on the current tree.
 | Sources / ports (lumped, wire, coax, TFSF, waveguide, MSL, Floquet) | `grep "def add_source\|def add_polarized_source\|def add_tfsf_source\|def add_waveguide_port\|def add_floquet_port\|def add_coaxial_port\|def add_port\|def add_msl_port\|def add_lumped_rlc" rfx/api/__init__.py` | `rfx/sources/`, `rfx/lumped.py` |
 | Probes / measurements | `grep "def add_probe\|def add_vector_probe\|def add_dft_plane_probe\|def add_flux_monitor\|def add_ntff_box" rfx/api/__init__.py` | `rfx/probes/` |
 | Materials / dispersion | `grep "def add_material" rfx/api/__init__.py` | `rfx/materials/` |
-| Boundaries | `grep -rl "cpml\|upml\|pec\|floquet" rfx/boundaries/` | `rfx/boundaries/` |
+| Boundaries | `grep -rl "cpml\|pec\|floquet" rfx/boundaries/` | `rfx/boundaries/` |
 | Post-processing (flux, Harminv) | `grep "def flux_spectrum\|def subtract_flux_monitors\|def harminv" rfx/measurement/probes.py rfx/harminv.py` | `rfx/measurement/probes.py`, `rfx/harminv.py` |
 | **Which S-parameter method do my ports need? Start here.** | `sim.s_matrix_lane()` — returns the method name, runs no FDTD; `sim.compute_s_matrix(**kw)` routes there and forwards `**kw` unchanged | `rfx/sparams/dispatch.py`, `docs/guides/support_matrix.md` (S-parameters section, "Which calculator"). It refuses rather than guesses on two rows: a single coaxial port (two calculators share that registration — pass `method=`), and lumped/wire only (use `run(compute_s_params=True)`) |
 | S-parameters and port-family calculators (high-level, use these first) | `grep -rn "def compute_.*_s_matrix\|def compute_coaxial_line_reflection\|def compute_coaxial_two_port\|def compute_coax_msl_transition" rfx/api/ rfx/sparams/` | `rfx/sparams/{coax,waveguide,mixed,msl}.py` (bodies), `rfx/api/_sparams.py` (class bindings), `rfx/sources/`, `rfx/probes/sparam_driver.py` |

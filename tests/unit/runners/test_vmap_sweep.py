@@ -305,25 +305,3 @@ def test_explicit_current_sweep_is_bit_identical_to_run(build, monkeypatch):
         assert np.asarray(reference.time_series).dtype == np.float32
         assert np.max(np.abs(reference.time_series)) > 0
         npt.assert_array_equal(result.time_series[idx], reference.time_series)
-
-
-def test_explicit_current_upml_sweep_fallback_is_bit_identical_to_run(monkeypatch):
-    from rfx import vmap_sweep
-
-    original = vmap_sweep._sequential_fallback
-    calls = []
-
-    def record_fallback(*args, **kwargs):
-        calls.append(True)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(vmap_sweep, "_sequential_fallback", record_fallback)
-    values = np.array([2., 6.])
-    result = vmap_material_sweep(
-        _make_cpml_sim(amplitude_kind="current", boundary="upml"),
-        "substrate.eps_r", values, n_steps=200)
-    assert calls == [True]
-    for idx, eps in enumerate(values):
-        reference = _make_cpml_sim(eps_r=float(eps), amplitude_kind="current",
-                                   boundary="upml").run(n_steps=200)
-        npt.assert_array_equal(result.time_series[idx], reference.time_series)

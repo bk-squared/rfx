@@ -26,7 +26,7 @@ def undecided(case, nominal, name, row):
 
 
 CASES = (
-    undecided("i:material_eps_r", 3.66, "material 'sub' eps_r", "Simulation.add_material.eps_r / Simulation.add_msl_port.eps_r_sub"),
+    ("i:material_eps_r", 3.66, "material 'sub' eps_r"),
     ("ii:pec_corner_x", 0.0, "shape 2 (Box) corner_lo"),
     ("iii:material_eps_r_explicit_anchor", 3.66, "material 'sub' eps_r"),
     ("iii:material_sigma", 0.0, "material 'sub' sigma"),

@@ -192,7 +192,7 @@ def test_g5_default(precision, record_property):
 
 
 @pytest.mark.parametrize("path", ["graded", "distributed", "ringdown", "ports",
-    "debye", "lorentz", "kerr", "upml", "occupancy", "whole_grid", "missing_box",
+    "debye", "lorentz", "kerr", "occupancy", "whole_grid", "missing_box",
     "tfsf", "precision", "invalid", "sheet", "current_moments", "stencil",
     "ntff", "no_bins", "boundary_plane", "duplicate", "dc", "nyquist",
     "different_bins", "time_domain"])
@@ -217,9 +217,6 @@ def test_g5_refusals(path):
             else {"chi3": 1e-20})
         sim.add_material("disp", eps_r=3., **extra)
         sim.add(Box(BOX_LO, BOX_HI), material="disp")
-    elif path == "upml":
-        sim = _sim(boundary="upml")
-        match = "upml"
     elif path == "occupancy":
         options["design_occupancy_override"] = jnp.zeros_like(eps)
     elif path == "whole_grid":
@@ -285,7 +282,7 @@ def test_wavelet_targets(precision, record_property):
         assert dc < (1e-12 if precision == "float64" else 2e-5)
 
 
-@pytest.mark.parametrize("flag", ["use_debye", "use_lorentz", "use_kerr", "use_upml",
+@pytest.mark.parametrize("flag", ["use_debye", "use_lorentz", "use_kerr",
     "use_design_occupancy", "use_current_moments", "use_sheet_impedance", "use_tfsf",
     "use_waveguide_ports", "use_lumped_rlc", "use_wire_sparams", "use_lumped_sparams",
     "use_flux_monitors", "use_aniso_inv", "use_conformal",
@@ -352,11 +349,11 @@ def _raw_coefficient_results(n_steps):
             with pytest.raises(Captured):
                 objective(sim, steps=n_steps, mode="adjoint")(eps, None)
         ctx, initial, xs = (captured[k] for k in ("ctx", "initial", "xs"))
-        coefficients = (ctx.design_box.ca, ctx.design_box.cb)
+        coefficients = (ctx.design_box.a, ctx.design_box.cb)
 
         def loss(coeffs, mode):
             local = replace(ctx, design_box=ctx.design_box._replace(
-                ca=coeffs[0], cb=coeffs[1]))
+                a=coeffs[0], cb=coeffs[1]))
             if mode == "adjoint":
                 last, _ = adjoint_scan.design_adjoint_scan(local, initial, xs)
             else:
@@ -374,6 +371,8 @@ def _raw_coefficient_results(n_steps):
 
         results = [jax.jit(jax.value_and_grad(lambda ab: loss(ab, mode)))(coefficients)
                    for mode in ("autodiff", "adjoint")]
+        results = [(value, (jax.tree.map(lambda g: -g, gradients[0]), gradients[1]))
+                   for value, gradients in results]
         return results, coefficients
 
 
@@ -419,12 +418,19 @@ def test_adjoint_settling(precision, steps, record_property):
                 design_eps_override=e, n_steps=steps, gradient="adjoint",
                 skip_preflight=True)
             return jnp.sum(jnp.abs(result.dft_planes["out"].accumulator)**2), result.adjoint_settling
-        (_, witness), grad = jax.jit(jax.value_and_grad(measure, has_aux=True))(eps)
+        gradient = jax.jit(jax.value_and_grad(measure, has_aux=True))
+        witness = jax.jit(measure)(eps)[1]
         record_property("measurement", f"SETTLING {precision=} {steps=} ratio={float(witness):.17g}")
-        np.testing.assert_array_equal(jax.jit(measure)(eps)[1], witness)
         assert witness.shape == ()
-        assert np.all(np.isfinite(grad))
-        assert witness < 1e-5 if steps == STEPS else witness > 1e-1
+        if steps == STEPS:
+            (_, same), grad = gradient(eps)
+            np.testing.assert_array_equal(same, witness)
+            assert np.all(np.isfinite(grad))
+            assert witness < 1e-5
+        else:
+            assert witness > 1e-1
+            with pytest.raises(jax.errors.JaxRuntimeError, match="target spectrum"):
+                jax.block_until_ready(gradient(eps))
 
 
 def test_clearing_drives_suppresses_electric_and_magnetic_sources(monkeypatch):

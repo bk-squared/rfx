@@ -208,6 +208,9 @@ def _assert_floor_arrays(left, right, n_steps, grid, materials, record_property,
                 or name.startswith(".snapshot_axes")):
             np.testing.assert_array_equal(a, b, err_msg=name)
             continue
+        if name == "api.s_params" and n_steps == 1:
+            assert np.isnan(a).all() and np.isnan(b).all(), "S is NaN where the drive has no spectrum yet."
+            continue
         atol = atols[name] if name in atols else _reassoc_atol(scale, n_steps)
         delta = float(np.max(np.abs(a.astype(np.complex128) - b.astype(np.complex128))))
         rtol = 0.0 if name in law_rows else _RTOL
@@ -290,7 +293,8 @@ def test_decay_chunks_match_old_loop_per_stop_branch(
 @pytest.mark.parametrize("branch,stop,interval", [("closed", 481, 37), ("energy", 374, 17),
                                                 ("flux", 323, 17)])
 def test_decay_stops_before_absorbed_tail(branch, stop, interval, monkeypatch, record_property):
-    kw = dict(cap=stop + 1, interval=interval, report_every=13)
+    confirmation = interval if branch == "flux" else 1
+    kw = dict(cap=stop + confirmation, interval=interval, report_every=13)
     ref = _run(branch, run_until_decay_reference, monkeypatch, **kw)
     got = _run(branch, simulation.run_until_decay, monkeypatch, **kw)
     _assert_contract(got, ref, record_property)

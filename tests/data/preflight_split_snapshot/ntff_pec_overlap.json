@@ -67,6 +67,13 @@
         "source": "_validate_cfg_port_conductor_continues"
       },
       {
+        "code": "ntff_body_outside",
+        "loc": null,
+        "numbers": [],
+        "severity": "warning",
+        "source": "_validate_ntff_inverse_design"
+      },
+      {
         "code": "ntff_near_field",
         "loc": null,
         "numbers": [
@@ -153,7 +160,7 @@
       }
     ],
     "n_errors": 1,
-    "n_issues": 8,
+    "n_issues": 9,
     "ok": false
   }
 }

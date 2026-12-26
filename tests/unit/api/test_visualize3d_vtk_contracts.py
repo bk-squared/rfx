@@ -202,6 +202,28 @@ def test_vtk_rejects_mismatched_field_before_staging(monkeypatch, tmp_path, rout
         assert not target.exists()
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_ascii_vtk_refuses_selected_complex_field(field_case, monkeypatch, tmp_path, existing):
+    grid, state, _ = field_case
+    state.hx = state.hx + 1j
+    monkeypatch.setattr(visual, "_pyvista", lambda **kwargs: None)
+    stem = str(tmp_path / "fields")
+    target = tmp_path / "fields.vtk"
+    if existing:
+        visual.save_field_vtk(state, grid, stem, components=("ez",))
+        before = target.read_bytes()
+        values = before.split(b"LOOKUP_TABLE default\n")[1].split()
+        np.testing.assert_array_equal(np.asarray(values, dtype=float), state.ez.ravel(order="F"))
+
+    with pytest.raises(ValueError, match="complex field hx"):
+        visual.save_field_vtk(state, grid, stem, components=("ez", "hx"))
+
+    if existing:
+        assert target.read_bytes() == before
+    else:
+        assert not target.exists()
+
+
 def test_vtk_preserves_flat_point_order(field_case, monkeypatch, tmp_path):
     grid, state, _ = field_case
     points = state.ez.ravel(order="F")

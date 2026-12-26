@@ -832,6 +832,7 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
     depends on the realized footprint, not whether a declared edge rounds.
     """
     from rfx._internal._grid_metric import node_tie_tol
+    from rfx.boundaries._plane_mask import SheetFootprint
     from rfx.geometry.rasterize_grid import (
         _local_cell, cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
         coords_from_nonuniform_grid, coords_from_uniform_grid, sheet_spec_from_shape,
@@ -882,9 +883,13 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
                    for a in tangent):
                 continue
             sheet = sheet_spec_from_shape(shape, coords, sizes, name=name, grid=grid)
-            occupied = np.nonzero(np.asarray(sheet.footprint))
+            footprint = SheetFootprint.normalize(sheet.footprint, sheet.normal_axis, sheet.plane)
+            occupied = np.nonzero(footprint.mask)
             if not occupied[0].size:
                 continue
+            span = {footprint.normal_axis: (footprint.plane, footprint.plane)}
+            span.update((a, (int(o.min()), int(o.max()))) for a, o in zip(
+                (t for t in range(3) if t != footprint.normal_axis), occupied))
             if nu:
                 from rfx.nonuniform import position_to_index
                 port_node = (position_to_index(grid, pe.position) if pe.extent is not None
@@ -892,8 +897,8 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
             else:
                 port_node = (grid.position_to_index(pe.position) if pe.extent is not None
                              else field_index(grid, pe.position, pe.component))
-            for dimension, a in enumerate(tangent):
-                first, last = int(occupied[dimension].min()), int(occupied[dimension].max())
+            for a in tangent:
+                first, last = span[a]
                 if not first <= port_node[a] <= last:
                     messages.append(SubjectMessage(
                         f"Port at {pe.position} touches trace {name!r}, but its realized "

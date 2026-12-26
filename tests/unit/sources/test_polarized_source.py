@@ -43,6 +43,20 @@ def test_a_rounded_imaginary_part_is_a_real_weight():
     np.testing.assert_array_equal(drives["ex"], -drives["ey"])
 
 
+@pytest.mark.parametrize("weak", [1e-10, -8e-11, 1e-13, 8e-11j])
+@pytest.mark.parametrize("strong", ["ex", "ey"])
+def test_a_weight_far_below_the_other_keeps_its_share(weak, strong):
+    t = np.arange(4000) * 1e-12
+    drives = _drives((1, weak) if strong == "ex" else (weak, 1), PULSE, t)
+    given, *legs = (np.exp(-2j * np.pi * F0 * t) @ np.asarray(x, np.float64)
+                    for x in (jax.vmap(PULSE)(t), drives[strong], drives["ey" if strong == "ex" else "ex"]))
+    np.testing.assert_allclose(np.array(legs) / given, [1, weak], rtol=2e-4)
+
+
+def test_a_right_angle_gives_one_component():
+    assert [*_drives((np.cos(np.pi / 2), np.sin(np.pi / 2)), GaussianPulse(f0=F0), np.zeros(1))] == ["ey"]
+
+
 @pytest.mark.parametrize("waveform", [
     PULSE, GaussianPulse(f0=F0, bandwidth=.7, cutoff=4.), CWSource(f0=F0, ramp_steps=3),
     CustomWaveform(func=lambda t: 3e9 * t),

@@ -30,7 +30,8 @@ def execute(sim, route="run", **kw):
         warnings.simplefilter("ignore")
         if route == "compute_waveguide_s_matrix" and sim._uses_nonuniform_mesh:
             kw.setdefault("normalize", "flux")
-        return getattr(sim, route)(n_steps=2, skip_preflight=True, **kw)
+        kw.setdefault("n_steps", 2)
+        return getattr(sim, route)(skip_preflight=True, **kw)
 
 
 def fill(sim, lo, hi, material="fill", **props):
@@ -94,6 +95,29 @@ def test_filled_guide_admitted(graded, route):
     result = execute(sim, route)
     if route != "compute_waveguide_s_matrix":
         assert result.waveguide_ports["launch"].medium.eps_r == pytest.approx(2.2)
+
+
+@pytest.mark.parametrize("route,graded", [("run", False), ("forward", False), ("run", True)])
+def test_the_longest_echo_is_timed_with_the_cutoff_of_the_filled_guide(route, graded):
+    """TE10 at 8 GHz in a guide 24 mm wide: the cutoff is 4.2 GHz with eps_r 2.2, and 6.2 GHz in the empty guide.
+
+    The speed is the slope of omega(beta) of that mode on the mesh, 1.8 % under sqrt(1 - (fc / f)^2) at 12 cells
+    per wavelength.
+    """
+    sim = guide(graded)
+    fill(sim, 0, L)
+    dt = float(sim._build_realized_grid().dt)
+    bound = execute(sim, route).settling_echo_bound
+    light = 299792458.0 / np.sqrt(2.2)
+    transverse = 2 / DX * np.sin(np.pi * DX / (2 * A))
+
+    def beta(f):
+        stepped = np.sin(np.pi * f * dt) / (.5 * light * dt)
+        return 2 / DX * np.arcsin(.5 * DX * np.sqrt(stepped ** 2 - transverse ** 2))
+
+    speed = 2 * np.pi * 2e6 / (beta(8e9 + 1e6) - beta(8e9 - 1e6)) / light
+    assert float(bound["g"]) == pytest.approx(speed, rel=1e-4)
+    assert float(bound["tau_max"]) == pytest.approx(2 * float(bound["D"]) / (light * speed), rel=1e-4)
 
 
 @pytest.mark.parametrize("graded", [False, True])
@@ -388,6 +412,7 @@ def test_probe_medium_refuses_s21_only(graded):
         cfg = sim._build_waveguide_port_config(entry, grid, entry.freqs, 2)
     cfg = resolve_preflight_port_configs(sim, grid, [cfg])[0]
     assert not cfg.probe_medium_matches
+    cfg = cfg._replace(v_ref_t=jnp.ones_like(cfg.v_ref_t), n_steps_recorded=cfg.v_ref_t.shape[0])
     assert np.all(np.isfinite(extract_waveguide_s11(cfg)))
     with pytest.raises(ValueError, match='probe plane'):
         extract_waveguide_s21(cfg)
@@ -615,7 +640,7 @@ def test_power_wave_entries_below_either_cutoff_are_nan():
     freqs = np.array([5e9, 8e9])
     sim.add_waveguide_port(.02, direction="+x", name="launch", f0=8e9, freqs=freqs)
     sim.add_waveguide_port(.10, direction="-x", name="receive", f0=8e9, freqs=freqs)
-    s = np.asarray(execute(sim, "compute_waveguide_s_matrix", normalize=False).s_params)
+    s = np.asarray(execute(sim, "compute_waveguide_s_matrix", normalize=False, n_steps=400).s_params)
     assert np.all(np.isnan(s[1, 0, 0])) and np.all(np.isnan(s[0, 1, 0])), "transmission below the vacuum cutoff"
     assert np.all(np.isfinite(s[:, :, 1])), "both ports propagate at 8 GHz"
     assert np.isnan(s[0, 0, 0]), "the vacuum port has no power wave at 5 GHz, including reflection"
@@ -652,7 +677,6 @@ def test_y_normal_aperture_axes_and_forward_flux():
     assert (cfg.e_u_component, cfg.e_v_component) == ("ex", "ez")
     assert (cfg.h_u_component, cfg.h_v_component) == ("hx", "hz")
     assert np.asarray(cfg.ey_profile).shape == (12, 6)
-    flux = np.sum((np.asarray(cfg.ez_profile) * np.asarray(cfg.hy_profile)
-                   - np.asarray(cfg.ey_profile) * np.asarray(cfg.hz_profile))
-                  * np.asarray(cfg.aperture_dA))
+    flux = np.sum(np.asarray(cfg.ez_profile) * np.asarray(cfg.hy_profile) * np.asarray(cfg.e_v_dA)
+                  - np.asarray(cfg.ey_profile) * np.asarray(cfg.hz_profile) * np.asarray(cfg.e_u_dA))
     assert flux == pytest.approx(1., rel=1e-6)

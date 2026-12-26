@@ -360,7 +360,7 @@ def test_run_scores_probe_resonance_with_weak_port_coupling(monkeypatch, readout
                      sparam_time_records=(PortTimeRecord('port:0:mode:0', 'wire', ('V_port', 'I'),
                     np.column_stack([port, port/100.]), ('ez', 0, 0, 0)),),
                      wire_port_sparams=((SimpleNamespace(impedance=50., live_cells=((0, 0, 0),),
-                         component='ez', mid_i=0, mid_j=0, mid_k=0, excite=True), None),))
+                         component='ez', mid_i=0, mid_j=0, mid_k=0, excite=True, source=None), None),))
     else:
         incident = np.zeros(len(t))
         incident[0] = 1.

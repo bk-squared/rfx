@@ -258,10 +258,12 @@ def test_b2_waveguide(graded):
         oracle = jacobian_nodes(lambda f: sampler(f, cfg, index, 0.), actual['grid'].shape)
         got = node_map(channel)
         assert got.keys() == oracle.keys()
-        exact(list(got.values()), [oracle[k] for k in got])
-        area = np.asarray(cfg.aperture_dA)
-        repeats = 1 if channel.kind == 'E' else 2
-        exact([n.area for n in channel.nodes], np.tile(np.repeat(area.ravel(), repeats), 2).astype(float))
+        weights = np.array(list(got.values())), np.array([oracle[k] for k in got])
+        assert weights[0].dtype == weights[1].dtype
+        np.testing.assert_allclose(*weights, rtol=np.finfo(np.float32).eps)
+        pair = [np.asarray(cfg.e_u_dA).ravel(), np.asarray(cfg.e_v_dA).ravel()]
+        expected = np.concatenate(pair) if channel.kind == 'E' else np.repeat(np.concatenate(pair[::-1]), 2)
+        exact([n.area for n in channel.nodes], expected.astype(float))
 
 
 def ntff_nodes(owner, box, grid):

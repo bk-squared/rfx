@@ -6,6 +6,14 @@ from rfx.model.graded_admission import host_cells
 import numpy as np
 
 
+def waveguide_flux_aperture(cfg):
+    """Sample matrix power at the measured V/I section before phase transport."""
+    return dict(
+        axis="xyz".index(cfg.normal_axis), index=cfg.ref_x,
+        lo1=cfg.u_lo, hi1=cfg.u_hi, lo2=cfg.v_lo, hi2=cfg.v_hi,
+    )
+
+
 def admit_waveguide_planes(sim, *, axis_idx, x_position, direction,
                            ref_offset, probe_offset):
     """Refuse a waveguide port whose snapped planes leave the domain.

@@ -70,12 +70,12 @@ def fractions(xp, grid, shapes, nodes, *, signed_distance=None, normal=None,
     Each dual-face area clips the unit square by the local plane in one Sutherland-Hodgman half-plane pass.
     """
     if signed_distance is None:
+        from rfx.geometry._smoothing_support import node_support
         from rfx.geometry.node_tensor import _union
 
-        fill_length = (None if cell_lengths is None else
-                       tuple((minus + plus) / 2 for minus, plus in cell_lengths))
         _, normal, signed_distance = _union(
-            xp, grid, shapes, nodes, distance=True, fill_length=fill_length)
+            xp, grid, shapes, nodes, distance=True,
+            cell=None if cell_lengths is None else node_support(cell_lengths))
     dtype = np.float64 if xp is np else getattr(signed_distance, 'dtype', jnp.float32)
     from rfx.geometry.node_tensor import uniform_cell
     h = uniform_cell(grid) if cell_lengths is None else None
@@ -250,6 +250,14 @@ def matrices(xp, entries):
                      ((xx, xy, xz), (xy, yy, yz), (xz, yz, zz))], axis=-2)
 
 
+def rounding_fraction(dtype):
+    """A fraction this small is the rounding of a surface that only touches the octant.
+
+    Taken as content it hands the octant to the body on one side of a symmetric drawing and not on the other.
+    """
+    return 16 * np.finfo(np.float32).eps if np.finfo(dtype).bits < 64 else 2. ** -40
+
+
 def build_triplets(xp, grid, shapes, nodes, normal, eps, outside, fallback,
                    *, signed_distance=None, cell_lengths=None, outside_pieces=None):
     lengths, areas = fractions(xp, grid, shapes, nodes,
@@ -285,6 +293,7 @@ def build_triplets(xp, grid, shapes, nodes, normal, eps, outside, fallback,
                 rows.append((edge, face))
             portions.append(rows)
     tensors, guards, touched = [], [], []
+    least = rounding_fraction(lengths[0][0].dtype)
     for signs in SIGNS:
         ls = xp.stack([lengths[a][s] for a, s in enumerate(signs)], axis=-1)
         ars = xp.stack([areas[a][s] for a, s in enumerate(signs)], axis=-1)
@@ -298,7 +307,7 @@ def build_triplets(xp, grid, shapes, nodes, normal, eps, outside, fallback,
         tensor, guard = guarded_tensor(xp, ns, ls, ars, eps, operand, fallback)
         tensors.append(tensor)
         guards.append(guard)
-        touched.append(xp.any(ls > 0, axis=-1) | xp.any(ars > 0, axis=-1))
+        touched.append(xp.any(ls > least, axis=-1) | xp.any(ars > least, axis=-1))
     return xp.stack(tensors), xp.stack(guards), xp.stack(touched)
 
 

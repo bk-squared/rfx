@@ -55,10 +55,10 @@ def test_remis_energy_witness_validity_f64():
     SBP adjointness < 1e-12 (host f64), then the full revert-proof
     (baseline f64 conservation < 1e-12 AND both deliberate defect
     injections break it) in a JAX_ENABLE_X64 subprocess — the exact
-    committed ``tests/unit/nonuniform/_multiband/revert_proof.py`` run
-    (x64 is required for the kernel-realized coefficients; without it
-    the functional carries the documented ~5e-8 f32-coefficient
-    residual, not a conservation defect)."""
+    committed ``tests/unit/nonuniform/_multiband/revert_proof.py`` run,
+    fields, materials and coefficients in float64 (a float32 coefficient
+    may round differently in the compiled step than here, which leaves
+    ~5e-8 in the functional and is not a conservation defect)."""
     import json
     import os
     import subprocess

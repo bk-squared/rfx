@@ -66,6 +66,12 @@ column. Sources and probes on the board need the same translation.
 `None`, not missing. `artifact_root` only records intended output paths; it
 writes nothing.
 
+Read `plan.absorber["physical_thickness_by_face"]` for the thickness in metres
+on each of `x_lo`, `x_hi`, `y_lo`, `y_hi`, `z_lo` and `z_hi`. Disabled faces
+report zero. The axis value in `plan.absorber["physical_thickness"]` is the
+thinnest active side, or zero when both sides are disabled. For example,
+16 layers at a 0.5 mm profile endpoint span 8 mm on that face.
+
 `to_sim_kwargs()` gives the constructor arguments only. It does not add your
 geometry or move it into the new domain. Add each shape translated by
 `plan.offset`, as above, then run `sim.preflight()` and resolve what it reports.

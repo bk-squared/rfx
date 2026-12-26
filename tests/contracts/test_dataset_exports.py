@@ -1,12 +1,45 @@
-"""Batch dataset exports preserve previous files and CSV compression."""
+"""Batch datasets preserve case values, previous files and CSV compression."""
 
 import csv
 import gzip
 
+import h5py
 import numpy as np
 import pytest
 
 from rfx.batch import SimulationDataset
+
+
+@pytest.mark.parametrize("reuse", [True, False], ids=["shared-buffer", "fresh-vector"])
+def test_dataset_preserves_each_callback_result(tmp_path, reuse):
+    loads = np.array([25.0, 75.0, 225.0])
+    traces = np.array([
+        [1.0, -0.875, 0.125],
+        [1.0, -0.75, 0.375],
+        [1.0, -0.5, 0.25],
+    ], dtype=np.float32)
+    cases = [({"R": load}, trace) for load, trace in zip(loads, traces, strict=True)]
+    buffer = np.empty(2, dtype=np.float32) if reuse else None
+
+    def sample(trace):
+        return np.take(trace, [1, 2], out=buffer)
+
+    dataset = SimulationDataset.from_results(cases, ["R"], sample)
+    inputs, outputs = dataset.to_numpy()
+    expected = traces[:, 1:]
+    np.testing.assert_array_equal(inputs, loads[:, None], strict=True)
+    np.testing.assert_array_equal(outputs, expected, strict=True)
+
+    csv_path = tmp_path / "responses.csv"
+    dataset.to_csv(str(csv_path))
+    rows = np.loadtxt(csv_path, delimiter=",", skiprows=1)
+    np.testing.assert_array_equal(rows, np.column_stack((loads, expected)))
+
+    h5_path = tmp_path / "responses.h5"
+    dataset.to_hdf5(str(h5_path))
+    with h5py.File(h5_path, "r") as saved:
+        np.testing.assert_array_equal(saved["inputs"][:], loads[:, None], strict=True)
+        np.testing.assert_array_equal(saved["outputs"][:], expected, strict=True)
 
 
 @pytest.mark.parametrize("existing", [True, False], ids=["overwrite", "new"])

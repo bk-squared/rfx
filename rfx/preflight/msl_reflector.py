@@ -15,6 +15,19 @@ from rfx.preflight._subjects import SubjectMessage
 from rfx.preflight.msl_codes import msl_text
 
 
+def scanned_strip(grid, pe):
+    """The port's strip for the scan. On a magnetic wall only its outer edge is in the domain."""
+    from rfx.preflight._common import local_cell
+    from rfx.sources.msl_port import _MSL_AXIS_INDEX, msl_axis_roles, msl_half_strip, msl_port_from_entry
+
+    axis = _MSL_AXIS_INDEX[msl_axis_roles(pe.direction)[1]]
+    centre, width = float(pe.position[axis]), float(pe.width)
+    half = msl_half_strip(grid, msl_port_from_entry(pe))
+    edges = [centre + sign * width / 2 for end, sign in (("lo", -1), ("hi", 1)) if end != half]
+    return dict(y_feed=centre, w_trace=width, half=half,
+                width_cell=min(local_cell(grid, axis, edge) for edge in edges))
+
+
 def msl_nearest_downstream_reflector(
     geometry,
     *,
@@ -34,6 +47,7 @@ def msl_nearest_downstream_reflector(
     ground_cell: float | None = None,
     port_position=None,
     grid=None,
+    half: str | None = None,
 ):
     """Distance from ``x_probe`` to the nearest downstream conductor edge.
 
@@ -84,7 +98,8 @@ def msl_nearest_downstream_reflector(
     ``dx`` is the local rasterization resolution at the feed along
     propagation; ``width_cell`` is the smaller resolution at the two trace
     edges on its width axis. Legacy callers that supply only ``dx`` retain
-    their cubic tolerance.
+    their cubic tolerance. ``half`` is the end of the width axis whose magnetic
+    wall halves the strip; a conductor that meets it counts with its image.
 
     Axis generality: the parameter names are the ``"+x"``-frame
     names. ``x_probe`` / ``x_feed`` are coordinates on the PROPAGATION axis,
@@ -218,10 +233,15 @@ def msl_nearest_downstream_reflector(
             continue
         box_x_lo, box_x_hi = float(lo[_ip]), float(hi[_ip])
         box_y_lo, box_y_hi = float(lo[_iw]), float(hi[_iw])
-        box_y_extent = box_y_hi - box_y_lo
+        whole_lo, whole_hi = box_y_lo, box_y_hi
+        tie = 1e-6 * width_cell
+        if half is not None and box_y_lo - tie <= y_feed <= box_y_hi + tie:
+            reach = box_y_hi - y_feed if half == "lo" else y_feed - box_y_lo
+            whole_lo, whole_hi = y_feed - reach, y_feed + reach
+        box_y_extent = whole_hi - whole_lo
         if (
             abs(box_y_extent - w_trace) <= width_cell
-            and box_y_lo - width_cell <= y_feed <= box_y_hi + width_cell
+            and whole_lo - width_cell <= y_feed <= whole_hi + width_cell
             and box_x_lo - dx <= x_feed <= box_x_hi + dx
         ):
             continue

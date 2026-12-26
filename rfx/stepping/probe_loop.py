@@ -12,12 +12,15 @@ from .sequence import HookPoint
 
 def make_probe_step(grid, materials, ports, driven, *, use_cpml,
                     cpml_params, cpml_axes, debye, lorentz, pec_edge_masks,
-                    curl_boundary, wire=False):
+                    curl_boundary, wire=False, drive_materials=None):
     """Keep eager port source arithmetic and probe objects around a uniform step.
 
     This interface accumulates directly; Simulation.run() and
-    Simulation.forward() use compensated accumulation.
+    Simulation.forward() use compensated accumulation. ``drive_materials``
+    carries the poles of a dispersive model: the step divides the source by
+    the coefficient of its own E update, poles included.
     """
+    drive_materials = materials if drive_materials is None else drive_materials
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("eager port-probe loop")
     from rfx._internal._uniform_specs import _StepContext
@@ -41,7 +44,7 @@ def make_probe_step(grid, materials, ports, driven, *, use_cpml,
 
     def source_values(t):
         return jnp.stack([port_drive_waveform(
-            grid, cell, port.component, port.excitation, None, materials,
+            grid, cell, port.component, port.excitation, None, drive_materials,
             sigma_port=stamped_drive(port, cell)[0],
             unit_field=stamped_drive(port, cell)[1], time=t, dtype=jnp.float32) for cell in cells])
 
@@ -66,7 +69,7 @@ def make_probe_step(grid, materials, ports, driven, *, use_cpml,
     ctx = _StepContext(
         grid=grid, materials=materials, dt=grid.dt, dx=float(grid.cells('x')[0]),
         periodic=(False, False, False), pec_axes="xyz", stencil_order=2,
-        use_fast_he=False, use_upml=False, use_cpml=use_cpml, use_tfsf=False,
+        use_fast_he=False, use_cpml=use_cpml, use_tfsf=False,
         use_debye=debye is not None, use_lorentz=lorentz is not None,
         use_ntff=False, use_dft_planes=False, use_flux_monitors=False,
         use_waveguide_ports=False, use_pec_faces=True, use_pmc_faces=False,
@@ -109,7 +112,7 @@ def resolve_extractor_axes(grid, cpml_axes):
 def run_probe_loop(grid, materials, ports, driven, *, n_steps, dt, state, sprobes,
                    cpml_state, debye_state, lorentz_state, use_cpml,
                    cpml_params, cpml_axes, debye, lorentz, pec_edge_masks,
-                   curl_boundary, wire=False):
+                   curl_boundary, wire=False, drive_materials=None):
     """Build and run the legacy eager loop, preserving its source schedule.
 
     This interface accumulates directly; Simulation.run() and
@@ -119,7 +122,7 @@ def run_probe_loop(grid, materials, ports, driven, *, n_steps, dt, state, sprobe
         grid, materials, ports, driven, use_cpml=use_cpml,
         cpml_params=cpml_params, cpml_axes=cpml_axes,
         debye=debye, lorentz=lorentz, pec_edge_masks=pec_edge_masks,
-        curl_boundary=curl_boundary, wire=wire)
+        curl_boundary=curl_boundary, wire=wire, drive_materials=drive_materials)
     carry = {"fdtd": state, "sprobes": tuple(sprobes)}
     if use_cpml:
         carry["cpml"] = cpml_state

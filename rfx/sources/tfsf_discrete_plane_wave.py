@@ -19,6 +19,7 @@ import jax.numpy as jnp
 from jax import lax, tree_util
 
 from rfx.core.yee import EPS_0, MU_0, FDTDState, e_update_coeffs
+from rfx.sources._tfsf_bounds import axis_nodes, grid_pads
 
 if TYPE_CHECKING:
     from rfx.api import Simulation
@@ -202,7 +203,7 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
                     f0=5e9, bandwidth=.5, amplitude=1., polarization="ez", direction="+x",
                     theta_deg=0., phi_deg=0., direction_tol_deg=.1, max_component=100,
                     waveform="differentiated_gaussian", n_steps=None, _zero_absorber=False,
-                    _absorber_nodes=None, dtype):
+                    _absorber_nodes=None, face_pads=None, dtype):
     """Bound every read by a clean margin and a matched graded lossy layer."""
     from rfx.sources.sources import CustomWaveform
     from rfx.sources.tfsf import AUX_N_MARGIN_1D, AUX_SRC_OFFSET_1D
@@ -216,7 +217,7 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
     if norm != 1.:
         amplitude *= norm
     shape = (nx, ny, nz)
-    bounds = box_bounds(shape, cpml_layers, tfsf_margin)
+    bounds = box_bounds(shape, cpml_layers, tfsf_margin, face_pads=face_pads)
     projections = YEE_OFFSETS @ m
     fractions = projections % 1
     tables_e = _tables(shape, bounds, m, projections, dt, dx, False, dtype=dtype)
@@ -229,7 +230,7 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
     if info["m"] == (1, 0, 0):
         source_p = bounds.x_lo - (AUX_N_MARGIN_1D - AUX_SRC_OFFSET_1D)
     elif info["m"] == (-1, 0, 0):
-        source_p = -(bounds.x_hi + AUX_N_MARGIN_1D - AUX_SRC_OFFSET_1D + 1)
+        source_p = -(bounds.x_hi + AUX_N_MARGIN_1D - AUX_SRC_OFFSET_1D)
     else:
         q1, sigma = launch_window_width(info["m"])
         source_p -= 4 * sigma
@@ -378,7 +379,7 @@ def tfsf_box_indices(sim) -> dict[str, tuple[int, int]]:
     if sim._tfsf is None:
         raise ValueError("No TFSF source registered")
     from rfx.sources.tfsf import tfsf_from_declaration, tfsf_injection_planes
-    grid = sim._build_grid()
+    grid = sim._build_realized_grid()
     cfg, _ = tfsf_from_declaration(sim._tfsf, grid, sim._freq_max, bounds_only=True, dtype=resolve_coefficient_dtype(sim._precision))
     return tfsf_injection_planes(cfg)
 
@@ -492,9 +493,9 @@ def tfsf_incidence(self) -> dict[str, object]:
                      entry.direction_tol_deg, entry.max_component)
 
 
-def box_bounds(shape, cpml_layers, margin):
-    lo = cpml_layers + margin
-    bounds = {a: (lo, n - lo - 1) for a, n in zip("xyz", shape)}
+def box_bounds(shape, cpml_layers, margin, *, face_pads=None):
+    bounds = {a: axis_nodes(a, n, margin, cpml_layers, face_pads)
+              for a, n in zip("xyz", shape)}
     if any(low <= 0 or low >= high or high >= n - 1
            for (low, high), n in zip(bounds.values(), shape)):
         raise ValueError(f"TFSF margin/cpml_layers are too large for the closed box: shape={shape}")
@@ -520,7 +521,7 @@ def validate_declaration(sim, theta, phi, tol, cap, pol, direction, angle, wavef
     cell = float(np.asarray(grid.cells("x"))[0])
     if any(not np.all(np.asarray(grid.cells(a)) == cell) for a in "xyz"):
         raise NotImplementedError("closed_box requires a cubic uniform grid (dx=dy=dz)")
-    cfg = box_bounds(grid.shape, grid.cpml_layers, margin)
+    cfg = box_bounds(grid.shape, grid.cpml_layers, margin, face_pads=grid_pads(grid))
     materials, debye, lorentz, pec, _, _, kerr = sim._assemble_materials(
         grid, pec_sheets=[], pec_wires=[])
     masks = [v for v in (pec, kerr) if v is not None]
@@ -572,10 +573,11 @@ def add_tfsf_source(
     Nonzero theta requires s or p polarization. direction_tol_deg is a
     refusal threshold; max_component bounds the exhaustive integer search.
 
-    The slab (``closed_box=False``) keeps a narrow scope: x-directed
-    propagation, ``ez``/``ey`` polarization, 3D mode and CPML along x;
-    ``angle_deg`` tilts it only in the transverse plane implied by the
-    chosen polarization.
+    For a Bloch slab, ``angle_deg`` tilts the carrier in xy for ``ez``
+    (TE) or ``p`` (TM), and in xz for ``ey`` (TE). The 3D uniform
+    xy TM wave has Ex, Ey and Hz. At zero angle ``p`` uses the ordinary
+    Ey line and its default differentiated Gaussian. At oblique incidence
+    amplitude scales the magnetic sheet in vacuum impedance units.
 
     Parameters
     ----------
@@ -661,6 +663,11 @@ def add_tfsf_source(
         raise ValueError(
             f"TFSF plane-wave source requires mode='3d', '2d_tmz', or '2d_tez', got {self._mode!r}"
         )
+    if not closed_box and polarization == "p":
+        from rfx.sources.tfsf import validate_slab_tm
+        validate_slab_tm(angle_deg, method, phi_deg)
+        if self._mode != "3d":
+            raise RfxUnsupported("Slab polarization='p' requires a uniform 3D grid.")
     transverse = "" if closed_box else (
         "z" if method == "methodB" and is_oblique(angle_deg) else "yz")
     if any(axis not in transverse for axis in self._periodic_axes):
@@ -674,8 +681,8 @@ def add_tfsf_source(
         raise ValueError(f"bandwidth must be positive, got {bandwidth}")
     if margin < 1:
         raise ValueError(f"margin must be >= 1, got {margin}")
-    if polarization not in (("ez", "ey", "s", "p") if closed_box else ("ez", "ey")):
-        raise ValueError(f"polarization must be 'ez' or 'ey', got {polarization!r}")
+    if polarization not in (("ez", "ey", "s", "p") if closed_box else ("ez", "ey", "p")):
+        raise ValueError(f"Expected 'ez', 'ey' or 'p' on the slab, got polarization={polarization!r}")
     if direction not in ("+x", "-x"):
         raise ValueError(f"direction must be '+x' or '-x', got {direction!r}")
     if abs(angle_deg) >= 90.0:

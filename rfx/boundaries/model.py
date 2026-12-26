@@ -13,7 +13,7 @@ from inspect import signature
 import jax
 import jax.numpy as jnp
 
-from rfx.boundaries import cpml, upml
+from rfx.boundaries import cpml
 from rfx.boundaries.spec import normalize_boundary
 from rfx.boundaries.depths import FACES, Kind, resolve_face_depths, grid_face_depths
 from rfx.boundaries.serialization import scalar_spec
@@ -114,11 +114,7 @@ def _read_absorber_parameters():
                        for name in ("order", "R_asymptotic", "kappa_max")}
     with jax.ensure_compile_time_eval():
         cpml_parameters["alpha_max"] = float(cpml._cpml_profile(2, 0.0, 1.0, dtype=jnp.float32).alpha.max())
-    upml_defaults = signature(upml._sigma_profile_1d).parameters
-    return {
-        "cpml": tuple(sorted(cpml_parameters.items())),
-        "upml": tuple((name, upml_defaults[name].default) for name in ("order", "R_asymptotic")),
-    }
+    return tuple(sorted(cpml_parameters.items()))
 
 
 _ABSORBER_PARAMETERS = _read_absorber_parameters()
@@ -150,7 +146,7 @@ def resolve_kinds(spec, *, mode: str, features: Features) -> BoundaryModel:
             if invariant:
                 equivalent = Kind.PEC if mode == "2d_tmz" else Kind.PMC
                 token = getattr(declaration, side)
-                declared_kind = Kind.ABSORBER if token in ("cpml", "upml") else Kind(token.upper())
+                declared_kind = Kind.ABSORBER if token == "cpml" else Kind(token.upper())
                 if features.explicit_faces and declared_kind != equivalent:
                     departures.append(f"{name}: declared {declared_kind.value}; {mode} equivalent {equivalent.value}; fixed in B5")
                 kind = equivalent
@@ -161,9 +157,7 @@ def resolve_kinds(spec, *, mode: str, features: Features) -> BoundaryModel:
     absorber = boundary.absorber_type if any(f.kind == Kind.ABSORBER for f in faces) else None
     metadata = replace(features, layers=features.layers if absorber else 0, face_origins=(),
                        explicit_faces=features.explicit_faces if mode != "3d" else True)
-    parameters = dict(_ABSORBER_PARAMETERS.get(absorber, ()))
-    if absorber:
-        parameters.update(features.absorber_parameters)
+    parameters = {**dict(_ABSORBER_PARAMETERS), **dict(features.absorber_parameters)} if absorber else {}
     return BoundaryModel(tuple(faces), tuple(axes), absorber,
                          tuple(sorted(parameters.items())),
                          tuple(sorted(features.requirements, key=repr)), tuple(departures),
@@ -222,7 +216,8 @@ def collect_requirements(sim, *, rcs: bool = False) -> tuple[Requirement, ...]:
     tfsf = sim._tfsf
     if tfsf is not None:
         requirements.append(Requirement("TFSF", ("x_lo", "x_hi"), (Kind.ABSORBER,)))
-        electric_axis = tfsf.polarization[-1]
+        from rfx.sources.tfsf import slab_electric_component
+        electric_axis = slab_electric_component(tfsf.polarization)[-1]
         magnetic_axis = "y" if electric_axis == "z" else "z"
         oblique = is_oblique(tfsf.angle_deg)
         for axis, wall in ((electric_axis, Kind.PEC), (magnetic_axis, Kind.PMC)):

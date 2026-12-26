@@ -4,6 +4,7 @@ from typing import Any, Self, TYPE_CHECKING
 from collections.abc import Iterable
 
 import jax
+from rfx.geometry.composite import drawn_entry, is_shape_of
 from rfx.geometry.csg import Shape
 
 from rfx.errors import RfxRefusal
@@ -29,6 +30,9 @@ class _WallLossMixin:
         or ``faces``, a subset of the six PEC domain face names. Surface
         resistance is sqrt(pi*f0*mu0/sigma_bulk); reactance is not modelled.
         Uniform and graded run()/forward() support staircase solids.
+        Loss is evaluated on the grid faces. On curved or slanted walls
+        it stays too large on any mesh, about 1.2 times for a round rod.
+        Check loss or Q against a reference for the same mode before use.
         """
         if (shape is None) == (faces is None):
             raise RfxRefusal("add_wall_loss requires exactly one of shape or faces")
@@ -38,9 +42,10 @@ class _WallLossMixin:
                 if np.ndim(value) or not np.isfinite(value) or value <= 0:
                     raise RfxRefusal(f"add_wall_loss requires {name} > 0 and finite")
         if shape is not None:
-            entries = [e for e in self._geometry if e.shape is shape]
+            entries = [e for e in self._geometry if is_shape_of(e, shape)]
             if not entries or any(e.material_name != "pec" for e in entries) or "pec" in self._materials:
                 raise RfxRefusal("add_wall_loss shape must be an already added PEC material shape, matched by identity")
+            shape = drawn_entry(entries[0]).shape
         else:
             assert faces is not None
             faces = (faces,) if isinstance(faces, str) else tuple(faces)

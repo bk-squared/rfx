@@ -269,7 +269,7 @@ def test_thin_conductor_lossy_nonuniform_runs_no_skip_warn():
     L = N * dx
     dz = [dx] * N
     sim = Simulation(freq_max=10e9, domain=(L, L, 0), dx=dx, dz_profile=dz,
-                     boundary="cpml", cpml_layers=6)
+                     boundary="cpml", cpml_layers=6, snap="declared")
     sim.add_thin_conductor(Box((9 * dx, 9 * dx, 15 * dx),
                                (15 * dx, 15 * dx, 15 * dx)),
                            sigma_bulk=1.0e3, thickness=35e-6)

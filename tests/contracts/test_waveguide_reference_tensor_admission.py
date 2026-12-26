@@ -1,10 +1,9 @@
-"""Unsupported per-port Kottke media refuse before the first field step."""
+"""Each reference guide of a waveguide S-matrix is smoothed from its own shapes."""
 
 import numpy as np
 import pytest
 
 from rfx import Box, Simulation
-from rfx.errors import RfxUnsupported
 from rfx.stepping import uniform_loop
 
 
@@ -29,32 +28,19 @@ def _guide(eps_r=1, *, local=False):
     return sim
 
 
-def _stop_before_step(*args, **kwargs):
-    raise _StepReached
+def _s(device, references, smoothing, steps):
+    kw = {} if references is None else dict(port_reference_sims=references)
+    return np.asarray(device.compute_waveguide_s_matrix(
+        n_steps=steps, normalize="flux", subpixel_smoothing=smoothing, skip_preflight=True, **kw).s_params)
 
 
-@pytest.mark.parametrize("route", ["compute_waveguide_s_matrix", "compute_s_matrix"])
-@pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize("local", [False, True])
-def test_kottke_unrepresented_reference_refused_before_step(monkeypatch, route, index, local):
+def test_a_dielectric_in_a_reference_guide_is_in_its_tensor():
+    """The slab ends on nodes, so smoothing has nothing to average and must change no number."""
     device = _guide()
-    references = [_guide(), _guide()]
-    references[index] = _guide(4, local=local)
-    monkeypatch.setattr(uniform_loop, "run", _stop_before_step)
-    with pytest.raises(RfxUnsupported) as raised:
-        getattr(device, route)(
-            n_steps=2, normalize="flux", subpixel_smoothing="kottke_pec",
-            port_reference_sims=references,
-        )
-    message = str(raised.value)
-    for expected in (f"port_reference_sims[{index}]", "kottke_pec",
-                     "Per-port reference dielectrics outside that shared medium are unsupported.",
-                     "eps_r=[4.0]", "port medium eps_r=1", "each reference port section",
-                     "matched straight reference guide", "not a validated remedy",
-                     "homogeneous straight guide", "omit port_reference_sims",
-                     "not a junction remedy", "subpixel_smoothing=False"):
-        assert expected in message
-    assert "#3125" not in message
+    references = [_guide(4, local=True), _guide(4, local=True)]
+    plain, smoothed = _s(device, references, False, 500), _s(device, references, "kottke_pec", 500)
+    np.testing.assert_allclose(smoothed, plain, rtol=0, atol=1e-4)
+    assert np.abs(plain - _s(device, None, False, 500)).max() > 0.1
 
 
 def _stop_after_setup(monkeypatch):
@@ -80,18 +66,7 @@ def test_matching_medium_completes_runner_setup(monkeypatch, device_eps):
         )
 
 
-def test_smoothing_off_bypasses_kottke_guard_before_section_checks(monkeypatch):
-    device = _guide()
-    references = [_guide(4), _guide(4)]
-    monkeypatch.setattr(uniform_loop, "run", _stop_before_step)
-    with pytest.raises(_StepReached):
-        device.compute_waveguide_s_matrix(
-            n_steps=2, normalize="flux", subpixel_smoothing=False,
-            port_reference_sims=references,
-        )
-
-
-def _three_port_guide(*, local=False):
+def _three_port_guide():
     """Use disjoint boundary apertures of a PEC-walled T junction."""
     sim = Simulation(
         freq_max=10e9, domain=(.12, .12, .02), dx=.002,
@@ -101,9 +76,6 @@ def _three_port_guide(*, local=False):
                    ((0., .08, 0.), (.04, .12, .02)),
                    ((.08, .08, 0.), (.12, .12, .02))):
         sim.add(Box(lo, hi), material="pec")
-    if local:
-        sim.add_material("local dielectric", eps_r=4.)
-        sim.add(Box((.052, .052, 0.), (.058, .058, .02)), material="local dielectric")
     common = dict(mode=(1, 0), freqs=np.array([8e9, 10e9]), f0=9e9,
                   z_range=(0., .02), ref_offset=3, probe_offset=15)
     sim.add_waveguide_port(.01, y_range=(.04, .08), direction="+x", name="left", **common)
@@ -112,23 +84,27 @@ def _three_port_guide(*, local=False):
     return sim
 
 
-@pytest.mark.parametrize("route", ["compute_waveguide_s_matrix", "compute_s_matrix"])
-@pytest.mark.parametrize("index", [0, 1, 2])
-def test_three_port_local_reference_refused_before_step(monkeypatch, route, index):
-    device = _three_port_guide()
-    references = [_three_port_guide(local=port == index) for port in range(3)]
-    monkeypatch.setattr(uniform_loop, "run", _stop_before_step)
-    with pytest.raises(RfxUnsupported) as raised:
-        getattr(device, route)(
-            n_steps=2, normalize="flux", subpixel_smoothing="kottke_pec",
-            port_reference_sims=references,
-        )
-    message = str(raised.value)
-    for expected in (f"port_reference_sims[{index}]", "eps_r=[4.0]",
-                     "port medium eps_r=1",
-                     "Per-port reference dielectrics outside that shared medium are unsupported."):
-        assert expected in message
-    assert "#3125" not in message
+def _straight_arm(top):
+    """The guide that one arm of the junction continues; the ports of the other arms end in closed pockets."""
+    sim = _three_port_guide()
+    sim.add(Box((.04, .08, 0.), (.08, .084, .02)) if not top else Box((.036, .04, 0.), (.04, .08, .02)), material="pec")
+    if top:
+        sim.add(Box((.08, .04, 0.), (.084, .08, .02)), material="pec")
+    return sim
+
+
+@pytest.mark.parametrize("own", (False, True), ids=("default-reference", "own-references"))
+def test_metal_drawn_on_mesh_lines_gives_the_s_matrix_of_no_smoothing(own):
+    """The metal of each reference guide is its own. With one tensor for all, the drawn walls of the references were
+    missing and S was off by 0.6. The top arm's own reference ends in a wall, so that case is read before its echo:
+    a part of the pulse has then passed the junction, and the largest |S| of the unfinished record is 0.18."""
+    references = [_straight_arm(False), _straight_arm(False), _straight_arm(True)] if own else None
+    plain, smoothed = (_s(_three_port_guide(), references, how, 300 if own else 1500) for how in (False, "kottke_pec"))
+    np.testing.assert_allclose(smoothed, plain, rtol=0, atol=1e-4)
+    if own:
+        assert np.abs(plain).max() == pytest.approx(0.18, abs=0.02)
+    else:
+        np.testing.assert_allclose((np.abs(plain) ** 2).sum(axis=0), 1., atol=.01)
 
 
 @pytest.mark.parametrize("route", ["compute_waveguide_s_matrix", "compute_s_matrix"])

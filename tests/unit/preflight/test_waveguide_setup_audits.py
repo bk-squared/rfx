@@ -95,17 +95,23 @@ def test_analytic_cutoff_is_an_independent_oracle_for_the_port_config():
 
 
 def test_record_shorter_than_one_round_trip_is_error_severity():
-    """The port's discrete-solve cutoff can round differently from the analytic cutoff."""
+    """The port's discrete-solve cutoff can round differently from the analytic cutoff.
+
+    Differentiate the time and axial sine symbols of the Yee mesh.
+    """
     num_periods = 10.0
     sim, grid, cfgs, n_steps = _built(num_periods=num_periods)
 
     f_min = float(min(F.FREQS))
     f_c = _analytic_te10_cutoff_hz(RUNG_N)
-    v_g = C0 * math.sqrt(1.0 - (f_c / f_min) ** 2)
+    dt = float(grid.dt)
+    stepped = math.sin(math.pi * f_min * dt) / (math.pi * dt)
+    u = math.pi * float(grid.dx) / C0 * math.sqrt(stepped**2 - f_c**2)
+    v_g = C0 * math.sqrt((1.0 - (f_c / stepped) ** 2) * (1.0 - u**2)) / math.cos(math.pi * f_min * dt)
     pad_m = int(grid.pad_x_hi) * float(grid.dx)
     far_path = (F.DOMAIN_X_M - F.PORT_LEFT_X_M) + pad_m
     tau_far = 2.0 * far_path / v_g
-    T = n_steps * float(grid.dt)
+    T = n_steps * dt
     ratio = T / tau_far
     assert ratio < 1.0, ratio
 
@@ -142,6 +148,20 @@ def test_record_shorter_than_one_round_trip_is_error_severity():
         assert all(t == f"{float(t):.4g}" for t in tokens), (label, tokens)
         assert all(significant_figures(t) >= significant_figures(f"{value:.4g}")
                    for t in tokens), (label, tokens, f"{value:.4g}")
+
+
+def test_record_notice_uses_axial_group_velocity_and_rejects_mesh_stop_band():
+    sim = Simulation(freq_max=12e9, domain=(.04, .02, .12), dx=.002, dz_profile=np.full(30, .004),
+                     boundary=dict(x="pec", y="pec", z="cpml"), cpml_layers=8)
+    sim.add_waveguide_port(.02, direction="+z", f0=10e9, freqs=np.array([10e9]))
+    messages = _collect(sim, "_validate_cfg_record_vs_far_boundary", freqs=[10e9], n_steps=50)
+    hit, = (m for m in messages if m.code == "record_shorter_than_far_boundary_round_trip")
+    assert _number_after(str(hit), "v_g(f_min)/c = ") == pytest.approx(.8627285, rel=1e-5)
+    assert _number_after(str(hit), "tau_far = 2 x far_path / v_g = ") == pytest.approx(1.0207, rel=1e-4)
+    assert "num_periods >= 37" in str(hit)
+    messages = _collect(sim, "_validate_cfg_record_vs_far_boundary", freqs=[45e9], n_steps=50)
+    assert "record_far_boundary_band_above_mesh_limit" in _codes(messages)
+    assert "record_shorter_than_far_boundary_round_trip" not in _codes(messages)
 
 
 def test_record_three_round_trips_long_draws_no_finding():
@@ -189,45 +209,35 @@ def test_unreadable_launch_direction_is_skipped_with_a_note():
 def _runner_plane_sums(grid, cfgs):
     """The four index sums, from the runner's own plane arithmetic.
 
-    ``apply_waveguide_port_e`` puts the ``-`` port's E correction at
-    ``x_index + 1`` and ``apply_waveguide_port_h`` puts the ``+`` port's H
+    ``apply_waveguide_port_e`` puts the E correction of either port at
+    ``x_index`` and ``apply_waveguide_port_h`` puts the ``+`` port's H
     correction at ``x_index - 1``; ``ref_x`` / ``probe_x`` come off the config
     already signed by direction.
     """
     plus = next(c for c in cfgs if str(c.direction).startswith("+"))
     minus = next(c for c in cfgs if str(c.direction).startswith("-"))
     return {
-        "source E plane": int(plus.x_index) + (int(minus.x_index) + 1),
+        "source E plane": int(plus.x_index) + int(minus.x_index),
         "source H plane": (int(plus.x_index) - 1) + int(minus.x_index),
         "reference probe plane": int(plus.ref_x) + int(minus.ref_x),
         "measurement probe plane": int(plus.probe_x) + int(minus.probe_x),
     }
 
 
-def test_mirror_audit_reports_only_the_known_e_plane_offset():
+def test_mirror_audit_is_silent_on_a_mirrored_pair():
     """A dual node at (j+0.5)*d mirrors to j' = n_axis - 2 - j."""
     sim, grid, cfgs, n_steps = _built()
     n_axis = int(grid.shape[0])
     sums = _runner_plane_sums(grid, cfgs)
 
-    assert sums["source E plane"] == n_axis
+    assert sums["source E plane"] == n_axis - 1
     assert sums["source H plane"] == n_axis - 2
     assert sums["reference probe plane"] == n_axis - 1
     assert sums["measurement probe plane"] == n_axis - 1
 
     msgs = _collect(sim, "_validate_cfg_port_index_mirror_covariance",
                     freqs=F.FREQS, grid=grid, cfgs=cfgs, n_steps=n_steps)
-    codes = _codes(msgs)
-    assert "port_index_mirror_asymmetry" not in codes, [str(m) for m in msgs]
-    info = [m for m in msgs
-            if m.code == "port_index_mirror_known_e_plane_offset"]
-    assert len(info) == 1
-    assert info[0].severity == "info"
-    text = str(info[0])
-    assert "source E plane" in text
-    assert f"sum = {n_axis} on n_axis = {n_axis}" in text
-    assert f"covariant sum for a primal plane is {n_axis - 1}" in text
-    assert "x_index + 1" in text
+    assert msgs == [], [str(m) for m in msgs]
 
 
 def test_one_port_moved_one_cell_fires_the_asymmetry_warning():
@@ -288,11 +298,9 @@ def test_preflight_sparameters_waveguide_carries_the_audits():
     report = sim.preflight_sparameters(calculator="waveguide")
     codes = [i.code for i in report]
     assert "record_shorter_than_far_boundary_round_trip" in codes
-    assert "port_index_mirror_known_e_plane_offset" in codes
     assert report.ok and not report.errors
     assert len(report.errors) + len(report.warnings) + len(report.infos) == len(report)
-    assert [i.code for i in report.infos] == [
-        "port_index_mirror_known_e_plane_offset"]
+    assert not report.infos
     assert all(i.code == "record_shorter_than_far_boundary_round_trip"
                for i in report.warnings)
     grid = sim._build_grid()
@@ -306,14 +314,13 @@ def test_preflight_sparameters_waveguide_carries_the_audits():
 def test_strict_does_not_raise_on_a_healthy_two_port_guide():
     """The falsifier for the review's HIGH finding.
 
-    Every healthy two-port guide carries the informational E-plane note, so a
-    strict gate keyed on emptiness would raise on every correct waveguide
-    setup. This one has advisories and an info note and no error.
+    A strict gate keyed on emptiness would raise on a correct waveguide
+    setup that carries an advisory. This one has advisories and no error.
     """
     sim = F.build_simulation("thru", F.DX_LADDER[0])
     report = sim.preflight_sparameters(calculator="waveguide", strict=True)
     assert not report.errors
-    assert report.warnings and report.infos
+    assert report.warnings
     assert report.ok
 
 
@@ -329,8 +336,6 @@ def test_strict_raises_when_an_error_severity_finding_is_present():
     text = str(excinfo.value)
     assert "error-severity issue(s)" in text
     assert "record ends BEFORE the far-boundary round trip" in text
-    assert "advisory/informational finding(s)" in text
-    assert "port_index_mirror_known_e_plane_offset" not in text
 
 
 

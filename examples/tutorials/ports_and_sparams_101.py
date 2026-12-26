@@ -8,16 +8,16 @@ This tutorial runs two very small single-cell-port S11 calculations, then
 builds representative microstrip, rectangular-waveguide, and coaxial models
 and checks each setup without running the larger calculations.
 
-One honest limitation applies to strongly reflecting devices.  In a
-single-run reflection measurement, voltage and current can both pass through
-a standing-wave null at the port at some frequencies.  The extractor marks
-those bins unreliable and warns.  Do not read ``|S11| > 1`` there as physics.
+S11 of a lumped port is the reflection of everything connected to its gap,
+seen from the port's resistor.  The capacitance of the port's own cell and a
+component drawn on the port's edge are part of it.  ``|S11| > 1`` on a passive
+structure is never physics: look for a record that is too short.
 
 Run as::
 
     python examples/tutorials/ports_and_sparams_101.py
 
-The lumped R+C sits one cell from the feed because a component inside the feed cell is in parallel with the source, which changes the drive level but not S11.
+The series R+C sits one cell from the feed: on the edge of a driven port the fields of a series component are wrong (known limitation, rfx#3697).
 """
 
 from __future__ import annotations
@@ -126,7 +126,7 @@ def build_microstrip_ports() -> Simulation:
         (domain[0] - 2 * pad, domain[1] - 2 * pad, domain[2]), 0.25e-3, boundary_cell=edge_dx,
         sheets=[interior_box(ground), interior_box(trace)],
         solids=[interior_box(substrate)],
-        faces={"x": [4e-3 + margin - pad, 16e-3 + margin - pad], "y": [5e-3 + margin - pad]}, axes="xy",
+        faces={"x": [4e-3 + margin - pad, 16e-3 + margin - pad], "y": [5e-3 + margin - pad]}, axes="xy", normal_cell=dx,
     )
     profiles = {key: np.concatenate((np.full(8, edge_dx), cells, np.full(8, edge_dx)))
                 for key, cells in profiles.items()}

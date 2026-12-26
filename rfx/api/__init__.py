@@ -45,6 +45,7 @@ from rfx.fidelity import fidelity_report as _fidelity_report
 from rfx.sources.coaxial_port import CoaxialPort
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole, LorentzPoleMap
+from rfx.materials.nonlinear import refuse_complex_chi3
 from rfx.lumped import LumpedRLCSpec
 from rfx.materials.thin_conductor import (  # noqa: F401
     _PEC_SIGMA_THRESHOLD,
@@ -97,6 +98,7 @@ from rfx.api._spec import (  # noqa: E402
     MSLSMatrixResult,
     MixedSMatrixResult,
 )
+from rfx.geometry.composite import drawn_groups, geometry_entries, rebuild_pieces  # noqa: E402
 from rfx.mesh_planner import MeshPlan, mesh_intelligence_report, plan_simulation_mesh  # noqa: E402,F401
 from rfx.auto_config import simulation_auto  # noqa: E402
 
@@ -111,6 +113,7 @@ from rfx.api._validators import (  # noqa: E402
     _positive_divisors,
     _preflight_json_safe,
     _validate_constructor_choices,
+    _validated_scalar_boundary,
     _validate_residual_context,
 )
 
@@ -170,8 +173,8 @@ class Simulation(
         Maximum simulation frequency (Hz).
     domain : (Lx, Ly, Lz) in metres
         Physical domain size.  For 2D modes Lz is ignored.
-    boundary : "pec", "cpml", or "upml"
-        Boundary condition. Default "cpml".
+    boundary : "pec" or "cpml"
+        Boundary condition. Default "cpml"; "upml" is another name for it.
     cpml_layers : int
         Number of CPML layers per face. Default 16 (ignored for "pec").
     dx : float or None
@@ -254,12 +257,14 @@ class Simulation(
         (default, the standard (2,2) scheme — BYTE-IDENTICAL to prior
         releases) or ``4`` (the (2,4) fourth-order-in-space stencil). Order
         4 is supported ONLY on the plain uniform Cartesian vacuum/dielectric
-        path: boundary ``pec``/``periodic`` (NOT cpml/upml), default ``yee``
+        path: boundary ``pec``/``periodic`` (NOT cpml), default ``yee``
         solver, uniform mesh (no dz/dx/dy profile), no dispersive
         materials, no anisotropic/subpixel eps, no conformal PEC, no Kerr,
         not distributed. Any unsupported combination with
         ``stencil_order=4`` raises ``NotImplementedError``. Order 4 derates
-        the timestep by ~0.857x for stability (the (2,4) CFL bound).
+        the timestep by ~0.857x for stability (the (2,4) CFL bound). Fields
+        are mirrored at the domain walls, so the order holds up to them. The
+        time step itself stays second order.
 
     Absorber cells pad the outside of the physical ``domain``.
     """
@@ -310,11 +315,7 @@ class Simulation(
         if _explicit_spec:
             spec = normalize_boundary(boundary)
         else:
-            if boundary not in ("pec", "cpml", "upml"):
-                raise ValueError(
-                    f"boundary must be 'pec', 'cpml', or 'upml', got {boundary!r}"
-                )
-            spec = None
+            boundary, spec = _validated_scalar_boundary(boundary), None
         if freq_max <= 0:
             raise ValueError(f"freq_max must be positive, got {freq_max}")
         if precision not in ("float32", "mixed", "float64"):
@@ -347,7 +348,7 @@ class Simulation(
         self._freq_max = freq_max
         self._domain = domain
         self._boundary = boundary
-        self._cpml_layers = cpml_layers if boundary in ("cpml", "upml") else 0
+        self._cpml_layers = cpml_layers if boundary == "cpml" else 0
         self._cpml_kappa_max = cpml_kappa_max
         self._dx = dx
         self._mode = mode
@@ -437,7 +438,8 @@ class Simulation(
             rejects this lane until waveform gates and crossval pass.
         tau : float
             SAT penalty coefficient (default 0.5). Higher values give
-            stronger coupling but more dissipation.
+            stronger coupling but more dissipation. Read only by an inset region
+            (``xy_margin``); ``run()`` refuses another value for a full x/y slab.
         validation : {"production", "research", "off"}
             Production refuses the unstable, unverified subgridded lane before
             stepping. An empty PEC cavity's first resonance is 8 % high
@@ -461,12 +463,12 @@ class Simulation(
                 "topology must be one of 'overlap_z_slab' or "
                 "'stage2_disjoint_3d'"
             )
-        if self._boundary in ("cpml", "upml") and self._cpml_layers > 0:
+        if self._boundary == "cpml" and self._cpml_layers > 0:
             import warnings
             z_lo_kind = self._boundary_spec.z.lo if self._boundary_spec else self._boundary
             z_hi_kind = self._boundary_spec.z.hi if self._boundary_spec else self._boundary
-            zlo_absorbing = z_lo_kind in ("cpml", "upml")
-            zhi_absorbing = z_hi_kind in ("cpml", "upml")
+            zlo_absorbing = z_lo_kind == "cpml"
+            zhi_absorbing = z_hi_kind == "cpml"
             domain_z = self._domain[2] if len(self._domain) > 2 else 0
             z_lo, z_hi = z_range
             if (zlo_absorbing and z_lo <= 0.0) or (
@@ -514,22 +516,21 @@ class Simulation(
             Third-order (Kerr) susceptibility in m^2/V^2: the material
             follows D = eps0 (eps_r + chi3 |E|^2) E, solved for E in every
             cell at every step. A positive value is solved at any field
-            strength. With a negative one the time step is stable inside the
-            material up to |E|^2 = (eps_r - 0.981) / (3 |chi3|), and up to
-            less on a surface facing a lower permittivity. Past the limit the
-            field can grow to NaN, and a run that ends sooner can be finite
-            and wrong.
+            strength. With a negative one the time step is stable up to
+            |E|^2 = (eps_r - 0.981) / (3 |chi3|). Past the limit the field
+            can grow to NaN, and a run that ends sooner can be finite and
+            wrong.
             Next to a CPML face it continues into the absorber, which
             reflects more as 3|chi3| |E|^2 / eps_r grows (2 % at 0.5).
-            Conductivity (also a port's or resistor's), an impedance sheet
-            and a solved lumped element act as in a linear material of
-            eps_r; an oblique Bloch plane wave is refused.
+            Conductivity, poles, a port, a resistor and an impedance
+            sheet are part of the law on their edge. A series lumped
+            element, an inductor and an oblique Bloch plane wave are refused.
         """
+        refuse_complex_chi3(chi3)
         self._materials[name] = MaterialSpec(
             eps_r=eps_r, sigma=sigma, mu_r=mu_r,
-            debye_poles=debye_poles, lorentz_poles=lorentz_poles,
-            chi3=chi3,
-        )
+            debye_poles=debye_poles, lorentz_poles=lorentz_poles, chi3=chi3)
+        rebuild_pieces(self)
         return self
 
     def _resolve_material(self, name: str) -> MaterialSpec:
@@ -572,11 +573,12 @@ class Simulation(
         exactly as :meth:`add_thin_conductor` would realize it. A PEC Box
         thinner than one local cell (but not zero) is refused at
         assembly; so is any PEC shape that rasterizes to zero cells.
-        There is no per-entry realization knob.
+        There is no per-entry realization knob. A PEC ``Via`` is its barrel,
+        a volume, and its pads, sheets: each takes one place in the geometry
+        list and is judged as the ``Box`` it is.
         """
         self._resolve_material(material)
-        self._geometry.append(_GeometryEntry(
-            shape=shape, material_name=material))
+        self._geometry.extend(geometry_entries(self, shape, material))
         return self
 
     __getstate__ = _simulation_state
@@ -633,7 +635,7 @@ class Simulation(
               ``dV`` = local cell volume). Resolution-independent injected
               power; Meep's convention; the declaration default.
             - ``'field'``: the amplitude is a raw E-field increment per
-              step, ``E += w(t)`` on every path (Kerr: eps_r w(t) of D).
+              step, ``E += w(t)`` on every path (Kerr: before its law).
 
             Cell-volume convention: ``dV = dx * dy * dz`` at the source
             cell; a 2D grid is treated as ONE CELL DEEP (``dz`` one cell,
@@ -821,7 +823,7 @@ class Simulation(
             and on a graded one the E-node DUAL spacing ``(d[k-1]+d[k])/2``. Both the uniform and
             the non-uniform (``dz_profile``)
             ``run()``/S-parameter lanes apply the operator; lanes that do
-            not (subgridded, UPML, dispersive-overlap,
+            not (subgridded, dispersive-overlap,
             multimode-waveguide, MSL-junction/mixed, optimize/topology
             drivers) refuse f0 sheets loudly rather than silently dropping
             them; ``compute_msl_s_matrix`` applies the sheet through its
@@ -1260,14 +1262,17 @@ class Simulation(
                 "xfail. Use mode='laplace' (the default) for a y-directed " "port."
             )
         from rfx.preflight._msl_probe_rules import msl_auto_probe_declaration
-        (_, _near_field_m, span_total, _eps_eff_hj,
-         _auto_offset, _auto_spacing) = msl_auto_probe_declaration(
-            self, position=position, width=width, height=height,
-            n_probes=n_probes, eps_r_sub=eps_r_sub)
         _offset_is_auto = n_probe_offset is None
+        _spacing_is_auto = n_probe_spacing is None
+        _estimate = msl_auto_probe_declaration(
+            self, position=position, width=width, height=height,
+            n_probes=n_probes, eps_r_sub=eps_r_sub, name=name,
+            automatic=_offset_is_auto or _spacing_is_auto)
+        if _estimate is not None:
+            (_, _near_field_m, span_total, _eps_eff_hj,
+             _auto_offset, _auto_spacing) = _estimate
         if _offset_is_auto:
             n_probe_offset = _auto_offset
-        _spacing_is_auto = n_probe_spacing is None
         if _spacing_is_auto:
             n_probe_spacing = _auto_spacing
         if n_probe_offset < 3:
@@ -1296,8 +1301,9 @@ class Simulation(
             self._msl_auto_offset_min[name] = int(n_probe_offset)
         if _spacing_is_auto:
             self._msl_auto_probe_spacing[name] = float(_eps_eff_hj)
-        self._msl_auto_probe_lengths[name] = (
-            float(_near_field_m), float(span_total))
+        if _estimate is not None:
+            self._msl_auto_probe_lengths[name] = (
+                float(_near_field_m), float(span_total))
 
         from rfx.geometry.port_termination import resolve_terminates
         terminated = (None if terminates is None else resolve_terminates(
@@ -1565,6 +1571,7 @@ class Simulation(
             raise ValueError(
                 "calibration_preset cannot be combined with explicit reference_plane/probe_plane"
             )
+        from rfx._internal._axis_frame import Direction
         axis_domain = self._domain[axis_idx]
         if reference_plane is not None and not (0.0 <= reference_plane <= axis_domain):
             raise ValueError(
@@ -1577,9 +1584,12 @@ class Simulation(
         if (
             reference_plane is not None
             and probe_plane is not None
-            and probe_plane < reference_plane
+            and Direction.parse(direction).ahead(reference_plane, probe_plane) < 0
         ):
-            raise ValueError("probe_plane must be >= reference_plane when both are provided")
+            raise ValueError(
+                f"probe_plane {probe_plane} m lies behind reference_plane {reference_plane} m for a port that "
+                f"launches towards {direction}; the wave must reach reference_plane first"
+            )
         if freqs is None:
             if not isinstance(n_freqs, Integral):
                 raise RfxRefusal(f"n_freqs must be a positive integer, got {n_freqs!r}")
@@ -1658,9 +1668,11 @@ class Simulation(
     ) -> "Simulation":
         """Add a Floquet port for periodic structure / phased array analysis.
 
-        The Floquet port injects a plane wave at the given scan angle
-        and extracts Floquet mode amplitudes (S-parameters) from the
-        unit cell response. Scalar CPML/UPML (including the default) absorbs
+        The Floquet port drives the unit cell at normal incidence. ``run()`` and
+        ``forward()`` return the fields and form no Floquet S-parameters. A nondefault
+        value for ``freqs``, ``n_freqs`` or ``scan_phi`` is named in a warning. For
+        S-parameters accumulate planes yourself (``rfx.compute_floquet_s_params``,
+        experimental). Scalar CPML (including the default) absorbs
         along the port axis and makes the transverse axes periodic.
 
         Parameters
@@ -1672,15 +1684,15 @@ class Simulation(
         scan_theta : float
             Scan angle theta from broadside (degrees). Default 0.
         scan_phi : float
-            Scan angle phi in the transverse plane (degrees). Default 0.
+            Scan angle phi in the transverse plane (degrees). Default 0. Not read at normal incidence.
         polarization : str
             ``"te"`` or ``"tm"``. Default ``"te"``.
         n_modes : int
             Number of Floquet modes to extract (default 1 = specular).
         freqs : array or None
-            Analysis frequencies. Auto-generated if None.
+            Analysis frequencies. Not read by ``run()`` or ``forward()``.
         n_freqs : int
-            Number of frequency points when ``freqs`` is None.
+            Number of frequency points when ``freqs`` is None. Not read either.
         f0 : float or None
             ``f0`` of the ``GaussianPulse`` (Hz), which sets its width; the
             spectrum peaks at ``f0 * bandwidth / sqrt(2)``.
@@ -1709,8 +1721,8 @@ class Simulation(
                 "add_floquet_port(polarization='tm'): TM Floquet S-parameter extraction is not "
                 "implemented — the extractor is hardwired to the TE (Ex,Hy) pair and TE wave "
                 "impedance, so a TM drive yields wrong S-parameters. Use polarization='te'. "
-                "(For an oblique TM, p-polarized, plane wave without S-parameters on a finite structure, use "
-                "add_tfsf_source(closed_box=True, theta_deg=..., polarization='p'); the open plane wave is TE at oblique incidence.)"
+                "For TM fields use add_tfsf_source(polarization='p', angle_deg=...) on a periodic xy-incidence slab "
+                "or add_tfsf_source(closed_box=True, theta_deg=..., polarization='p') for a finite structure."
             )
         if self._tfsf is not None:
             raise ValueError(
@@ -1729,6 +1741,9 @@ class Simulation(
 
         if name is None:
             name = f"floquet_{len(self._floquet_ports)}"
+
+        from rfx.floquet import warn_unread_analysis
+        warn_unread_analysis(freqs=freqs, n_freqs=n_freqs, scan_phi=scan_phi)
 
         self._floquet_ports.append(_FloquetPortEntry(
             name=name,
@@ -1775,7 +1790,7 @@ class Simulation(
         """Validate a builder coordinate without resolving unfinished geometry."""
         axis_idx = {"x": 0, "y": 1, "z": 2}[axis]
         extent = self._declared_mesh["_domain"][axis_idx]
-        if coordinate < 0 or coordinate > extent:
+        if not -1e-9 * extent <= coordinate <= (1 + 1e-9) * extent:
             raise ValueError(
                 f"coordinate {coordinate} m is outside the {axis}-domain [0, {extent}]"
             )
@@ -1880,6 +1895,12 @@ class Simulation(
             through ``report.flux_regions``.
         name : str or None
             Result key. Default: ``flux_{axis}_{idx}``.
+        dft_window : "rect", "hann" or "tukey"
+            Weight of each step in the transform. Keep ``"rect"`` for a pulse:
+            the others weigh it by the time at which it passes the plane, and
+            the run warns. They fit a drive still on when the record ends.
+        dft_window_alpha : float
+            Tapered fraction of the Tukey window.
         """
         _admit_declaration("Simulation.add_flux_monitor", locals())
         self._validate_declared_plane_coordinate(axis, coordinate)
@@ -1991,6 +2012,15 @@ class Simulation(
         and blocks with k·|delta| > 0.5 at the top frequency (|delta|: edge to
         block centre, slab thickness included): use smaller blocks or NTFF.
 
+        A port ``radius`` below 0.2 of the cell ``d`` puts a permeability
+        above 1 on the four magnetic edges around the port, and the current
+        summed here does not hold the magnetic current on them. The field of
+        that port reads low by about ``(k d)**2 ln(0.2 d / radius) / (2 pi)``:
+        2 % at 9 GHz for 5 um on 1 mm cells, 0.4 % on 0.5 mm. Where the fields
+        of several ports nearly cancel, the same error is a large part of the
+        remainder; read a deep null or a cancelled pattern from
+        :meth:`add_ntff_box`.
+
         The named arguments here are the whole public surface. The low-level
         builder additionally takes deliberately wrong metrics, centres, curl
         signs and time stamps so the mutation harness can measure what the
@@ -2058,12 +2088,14 @@ class Simulation(
             "domain": tuple(float(v) for v in self._domain),
             "boundary": str(self._boundary),
             "cpml_layers": int(self._cpml_layers),
-            "pec_faces": tuple(sorted(getattr(self, "_pec_faces", set()))),
+            "absorber_thickness": self._validate_cfg_compute_cpml_thickness(
+                self._cpml_layers * grid.dx)[:2],
             "dx": None if self._dx is None else float(self._dx),
             "dx_profile": self._dx_profile,
             "dy_profile": self._dy_profile,
             "dz_profile": self._dz_profile,
             "dt": float(grid.dt),
+            "stencil_order": self._stencil_order,
         }
     def plan_mesh(
         self,
@@ -2093,7 +2125,7 @@ class Simulation(
             f"  grid={grid},\n"
             f"  boundary={self._boundary!r},\n"
             f"  materials={len(self._materials)} custom + library,\n"
-            f"  geometry={len(self._geometry)} shapes,\n"
+            f"  geometry={len(drawn_groups(self))} shapes,\n"
             f"  ports={len(self._ports)},\n"
             f"  probes={len(self._probes)},\n"
             f"  dft_planes={len(self._dft_planes)},\n"

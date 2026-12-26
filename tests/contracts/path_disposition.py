@@ -716,24 +716,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
             fwd_distributed_nu=carries(),
 
         ),
-        "upml": lanes(
-            run_uniform=carries(),
-            run_nonuniform=refuses("the graded runner implements CPML only",
-                                   raises="boundary='upml' does not support the non-uniform run() lane"),
-            run_subgridded=_subgrid("subgrid_overlaps_absorber",
-                                    "no absorber on every face in the guarded envelope; a UPML lid "
-                                    "inside it runs as CPML (measured), so it is refused too"),
-
-            run_distributed=refuses("boundary='upml' refused",
-                                    raises="boundary='upml' does not support distributed execution"),
-            fwd_uniform=carries(),
-            fwd_nonuniform=refuses("the graded runner implements CPML only",
-                                   raises="boundary='upml' does not support the non-uniform forward() lane"),
-            fwd_distributed_nu=refuses(
-                "boundary='upml' refused by the multi-device check both entries call",
-                raises="boundary='upml' does not support distributed execution"),
-
-        ),
     },
     "_pec_faces": {"pec_face": lanes(
         run_uniform=carries(),
@@ -773,7 +755,7 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
                 "the refined slab touches the PEC floor: production validation's guarded envelope, "
                 "admitted in every validation mode through LANE_GATES. The lid moves the late field "
                 "(#1355 review); whether it absorbs as well as the uniform lane's is not measured "
-                "here. A UPML lid is refused by the upml row: this lane runs CPML in its place"),
+                "here"),
 
             run_distributed=carries(),
             fwd_uniform=carries(),
@@ -808,13 +790,13 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
 
     )},
     "_cpml_kappa_max": {"kappa": lanes(
-        run_uniform=carries("CPML carries kappa; UPML refuses cpml_kappa_max != 1 before stepping"),
+        run_uniform=carries(),
         run_nonuniform=admission("cpml_kappa_max != 1", RUN_NU, "the graded grid build was never given it "
                                  "(#1310)"),
         run_subgridded=_subgrid("subgrid_overlaps_absorber", "a CPML box: " + GUARDED_LID_NOTE),
 
         run_distributed=carries("uniform only; graded shared staging refuses nondefault kappa (#1461)"),
-        fwd_uniform=carries("CPML carries kappa; UPML refuses cpml_kappa_max != 1 before stepping"),
+        fwd_uniform=carries(),
         fwd_nonuniform=admission("cpml_kappa_max != 1", FWD_NU, "it was dropped (#1310)"),
         fwd_distributed_nu=admission("cpml_kappa_max != 1", FWD_DNU, "it was dropped (#1310)"),
 
@@ -988,7 +970,7 @@ CALCULATOR_CELLS = {
         'coaxial_line_reflection': carries('rfx/sparams/coax.py: compute_coaxial_line_reflection stamped grid and TEM run'),
         'coaxial_two_port': carries('rfx/sparams/coax.py: compute_coaxial_two_port stamped grid and TEM runs'),
         'coax_msl_transition': carries('rfx/sparams/coax.py: compute_coax_msl_transition registered geometry assembly and TEM/MSL runs'),
-        'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn', wrong="#1293"),
+        'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn; num_periods is refused when the values would mesh to different step counts'),
         'material_fit': carries('rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss'),
     },
     ('_dt_pin', ''): {
@@ -1400,17 +1382,6 @@ CALCULATOR_CELLS = {
         'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn'),
         'material_fit': carries('rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss'),
     },
-    ('_boundary', 'upml'): {
-        's_matrix_scan': carries('rfx/probes/sparam_driver.py: assembly and _forward_from_materials device scans'),
-        'mixed_s_matrix': carries('rfx/sparams/mixed.py: assembly; rfx/sparams/_mixed_stages.py:_run_mixed_drive: per-drive _forward_from_materials'),
-        'topology_optimize': carries('rfx/topology.py: base assembly and the objective forward solve'),
-        'waveguide_s_matrix': refuses('admission before the scan; rfx/sparams/waveguide.py: device extractors; graded run_nonuniform_path, with its existing conditional guards', raises='a UPML absorber'),
-        'coaxial_line_reflection': refuses('admission before the scan; rfx/sparams/coax.py: compute_coaxial_line_reflection stamped grid and TEM run', raises='a UPML absorber'),
-        'coaxial_two_port': refuses('admission before the scan; rfx/sparams/coax.py: compute_coaxial_two_port stamped grid and TEM runs', raises='a UPML absorber'),
-        'coax_msl_transition': refuses('admission before the scan; rfx/sparams/coax.py: compute_coax_msl_transition registered geometry assembly and TEM/MSL runs', raises='a UPML absorber'),
-        'vmap_sweep_batched': not_reachable("_build_full_scan_fn returns None or the mesh gate selects sequential run() before the batched entry"),
-        'material_fit': carries('rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss'),
-    },
     ('_pec_faces', 'pec_face'): {
         's_matrix_scan': carries('rfx/probes/sparam_driver.py: assembly and _forward_from_materials device scans'),
         'mixed_s_matrix': carries('rfx/sparams/mixed.py: assembly; rfx/sparams/_mixed_stages.py:_run_mixed_drive: per-drive _forward_from_materials'),
@@ -1640,7 +1611,7 @@ for _attr, _feature in (
     ("_msl_ports", "msl_port"), ("_coaxial_ports", "coax_port"),
     ("_floquet_ports", "floquet_port"), ("_floquet_ports", "scan_angle"),
     ("_lumped_rlc", "R"), ("_lumped_rlc", "series_RL"),
-    ("_boundary", "upml"), ("_interface_eps", "dual_average"),
+    ("_interface_eps", "dual_average"),
 ):
     TABLE[_attr][_feature]["run_distributed_nu"] = TABLE[_attr][_feature]["run_distributed"]
 TABLE["_cpml_kappa_max"]["kappa"]["run_distributed_nu"] = admission(
@@ -1700,5 +1671,4 @@ WIRE_RADIUS_PATHS = {
     "fwd_uniform": carries("unchanged one-device radius model"),
     "fwd_nonuniform": carries("unchanged one-device radius model"),
     "subgridded": refuses("no radius record carrier", raises="radius"),
-    "upml": refuses("no H component record carrier", raises="radius"),
 }

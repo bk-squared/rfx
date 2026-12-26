@@ -368,6 +368,42 @@ def test_run_kwargs_change_invalidates_resume(tmp_path: Path):
     assert calls == [1.0, 1.0]
 
 
+@pytest.mark.parametrize("single_bin", [False, True], ids=["elided", "rounded"])
+def test_resume_tracks_jax_frequency_values(tmp_path: Path, single_bin):
+    import jax.numpy as jnp
+
+    calls: list[float] = []
+    if single_bin:
+        grid = jnp.array([15_600_000_000.0], dtype=jnp.float32)
+        before, after = 15_600_000_000.0, 16_400_000_000.0
+    else:
+        grid = jnp.arange(1, 1002, dtype=jnp.float32)
+        before, after = 501.0, 501.5
+    middle = len(grid) // 2
+    changed = grid.at[middle].set(after)
+
+    def run(grid):
+        case, = run_batch_with_manifest(
+            lambda width: _FakeSimulation(width, calls),
+            ParameterSweep(width=[1.0]),
+            tmp_path,
+            run_kwargs={"s_param_freqs": grid},
+            metric_fn=lambda r: {"Hz": float(r.kwargs["s_param_freqs"][middle])},
+        )
+        return case
+
+    with np.printoptions(precision=1 if single_bin else 8, threshold=1000):
+        assert run(grid).metrics == {"Hz": before}
+        rerun = run(changed)
+    assert rerun.status == "completed"
+    assert rerun.metrics == {"Hz": after}
+    with np.printoptions(precision=8, threshold=2000):
+        resumed = run(changed.copy())
+    assert resumed.status == "skipped"
+    assert resumed.metrics == {"Hz": after}
+    assert calls == [1.0, 1.0]
+
+
 def test_user_run_fingerprint_change_invalidates_resume(tmp_path: Path):
     calls: list[float] = []
     sweep = ParameterSweep(width=[1.0])
@@ -483,6 +519,134 @@ def test_continue_on_error_records_failure_and_runs_remaining_cases(tmp_path: Pa
         1 for record in manifest["cases"].values()
         if record["status"] == "failed"
     ) == 1
+
+
+@pytest.mark.parametrize("steps, resume", [(2, True), (2, False), (1, False)])
+def test_summary_counts_only_current_visits(tmp_path, steps, resume):
+    path = tmp_path / "manifest.json"
+    calls = []
+    widths = [1, 2, 3]
+    run_batch_with_manifest(
+        lambda width: _FakeSimulation(width, calls), ParameterSweep(width=widths),
+        tmp_path, run_kwargs={"n_steps": 1}, include_environment=False,
+    )
+    dispatches = []
+    handoffs = []
+
+    def factory(width):
+        dispatches.append(summarize_batch_manifest(path))
+        return _FakeSimulation(width, calls)
+
+    class Watch(ParameterSweep):
+        def combinations(self):
+            for params in super().combinations():
+                yield params
+                handoffs.append(json.loads(path.read_text())["summary"])
+
+    run_batch_with_manifest(
+        factory, Watch(width=widths), tmp_path, run_kwargs={"n_steps": steps},
+        resume=resume, include_environment=False,
+    )
+    assert [s["completed_case_count"] for s in dispatches] == [0, 1, 2]
+    assert [s["running_case_count"] for s in dispatches] == [1, 1, 1]
+    assert [s["completed_case_count"] for s in handoffs] == [1, 2, 3]
+    assert all(s["last_run_status"] == "running" for s in handoffs)
+    assert not any(s["all_cases_completed"] for s in handoffs)
+    assert summarize_batch_manifest(path)["all_cases_completed"] is True
+
+
+def test_narrowed_resume_preserves_excluded_cases(tmp_path):
+    path = tmp_path / "manifest.json"
+    calls = []
+    progress = []
+
+    class Watch(ParameterSweep):
+        def combinations(self):
+            for params in super().combinations():
+                yield params
+                progress.append(summarize_batch_manifest(path)["completed_case_count"])
+
+    def run(widths):
+        return run_batch_with_manifest(
+            lambda width: _FakeSimulation(width, calls), Watch(width=widths),
+            tmp_path, include_environment=False,
+        )
+
+    run([1, 2, 3, 4])
+    progress.clear()
+    run([4, 2])
+    assert progress == [1, 2]
+    manifest = json.loads(path.read_text())
+    summary = summarize_batch_manifest(manifest)
+    assert summary["case_count"] == summary["expected_total"] == 2
+    assert summary["status_counts"] == {"completed": 2}
+    assert summary["stored_status_counts"] == {"completed": 4}
+    assert summary["all_cases_completed"] is True
+    assert manifest["last_run"]["result_status_counts"] == {"skipped": 2}
+    del manifest["last_run"]["visits"]
+    legacy = summarize_batch_manifest(manifest)
+    assert legacy["completed_case_count"] == 2
+    assert legacy["all_cases_completed"] is None
+    assert [row.status for row in run([1, 2, 3, 4])] == ["skipped"] * 4
+    assert calls == [1, 2, 3, 4]
+
+
+def test_summary_preserves_failed_visit_when_same_case_succeeds(tmp_path):
+    path = tmp_path / "manifest.json"
+    attempts = []
+
+    def factory(width):
+        attempts.append(summarize_batch_manifest(path))
+        if len(attempts) == 1:
+            raise ValueError("first attempt")
+        return _FakeSimulation(width, [])
+
+    run_batch_with_manifest(
+        factory, ParameterSweep(width=[1, 1]), tmp_path,
+        continue_on_error=True, include_environment=False,
+    )
+    assert attempts[1]["last_run_status"] == "running"
+    summary = summarize_batch_manifest(path)
+    assert summary["status_counts"] == {"completed": 1, "failed": 1}
+    assert summary["failed_case_ids"] == [case_id_from_params({"width": 1})]
+    assert summary["stored_case_count"] == 1
+    assert summary["all_cases_completed"] is False
+
+
+def test_legacy_summary_cannot_infer_completion_from_matching_totals():
+    manifest = {
+        "sweep": {"total": 2},
+        "run_config": {"run_fingerprint": "current"},
+        "cases": {
+            "a": {"status": "completed", "run_fingerprint": "current"},
+            "b": {"status": "completed", "run_fingerprint": "earlier"},
+        },
+    }
+    summary = summarize_batch_manifest(manifest)
+    assert summary["stored_case_count"] == 2
+    assert summary["completed_case_count"] is None
+    assert summary["all_cases_completed"] is None
+
+
+def test_legacy_summary_does_not_attribute_stored_cases_to_current_run():
+    manifest = {
+        "sweep": {"total": 2},
+        "cases": {"old": {"status": "failed"}, "current": {"status": "running"}},
+        "last_run": {"status": "running", "result_status_counts": {}},
+    }
+    summary = summarize_batch_manifest(manifest)
+    assert summary["running_case_count"] is None
+    assert summary["completed_case_count"] is None
+    assert summary["stored_status_counts"] == {"failed": 1, "running": 1}
+    assert summary["all_cases_completed"] is False
+
+    manifest["cases"] = {"old": {"status": "failed"}, "current": {"status": "completed"}}
+    manifest["last_run"] = {
+        "status": "completed", "result_status_counts": {"failed": 1, "completed": 1},
+    }
+    summary = summarize_batch_manifest(manifest)
+    assert summary["failed_case_count"] == 1
+    assert summary["failed_case_ids"] == []
 
 
 def test_summarize_batch_manifest_accepts_dict_or_path(tmp_path: Path):

@@ -531,6 +531,7 @@ ROWS = (
     ('quick_convergence', 'n_steps', 'undecided', 'step 2 decides; rules did not decide; rfx/convergence.py:354'),
     ('quick_convergence', 'until_decay', 'undecided', 'step 2 decides; rules did not decide; rfx/convergence.py:354'),
     ('quick_convergence', 'run_kwargs', 'undecided', 'step 2 decides; rules did not decide; rfx/convergence.py:354'),
+    ('quick_convergence', 'resonance_band', 'undecided', 'step 2 decides; rules did not decide; rfx/convergence.py:354'),
     ('save_screenshot', 'sim', 'undecided', 'step 2 decides; rules did not decide; rfx/visualize3d.py:514'),
     ('save_screenshot', 'state', 'undecided', 'step 2 decides; rules did not decide; rfx/visualize3d.py:514'),
     ('save_screenshot', 'filename', 'no_number', 'annotation str; rfx/visualize3d.py:514'),
@@ -677,6 +678,7 @@ ROWS = (
     ('NonUniformGrid', 'pec_faces', 'no_number', 'annotation frozenset[str]; rfx/model/graded_grid.py'),
     ('NonUniformGrid', 'pmc_faces', 'no_number', 'annotation frozenset[str]; rfx/model/graded_grid.py'),
     ('NonUniformGrid', 'boundary_depths', 'undecided', 'step 2 decides; annotation admits a number'),
+    ('NonUniformGrid', 'wrapped_axes', 'no_number', 'annotation str; rfx/model/graded_grid.py'),
 )
 
 

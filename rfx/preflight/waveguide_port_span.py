@@ -121,10 +121,11 @@ def _built(grid, axis, x):
 
 
 def _objects(sim, grid, axis):
-    for i, g in enumerate(sim._geometry):
+    from rfx.geometry.composite import entry_labels
+    for label, g in zip(entry_labels(sim), sim._geometry):
         bounds = _bounds(g.shape)
         if bounds is not None:
-            yield f"{g.material_name} (geometry[{i}])", bounds, True, g
+            yield f"{g.material_name} ({label})", bounds, True, g
     for i, sheet in enumerate(sim._thin_conductors):
         bounds = _bounds(sheet.shape)
         if bounds is not None and abs(bounds[1][axis] - bounds[0][axis]) <= 1e-9:

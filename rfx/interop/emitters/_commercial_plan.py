@@ -3,6 +3,8 @@
 ``plan_document(document, tool)`` applies the refusals the CST and HFSS
 emitters share and records, item by item, what it approximates and what rfx
 carries that the tool does not (its grid, absorber depth, solver controls).
+An entry of the document that nothing here reads is refused by its path
+(``rfx.interop._read_ledger``).
 
 Shape ownership follows rfx's painting order (``rfx.model.materials``):
 non-PEC shapes paint in declaration order, a later one overwriting an earlier
@@ -21,6 +23,8 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from rfx.boundaries.serialization import with_declared_names
+from rfx.interop._read_ledger import ReadLedger
 from rfx.interop.emitters._commercial import (
     AXES,
     PEC_SIGMA_THRESHOLD,
@@ -46,7 +50,10 @@ from rfx.interop.emitters._commercial import (
 )
 from rfx.interop.emitters._commercial_ports import plan_ports
 
-_ABSORBING = ("cpml", "upml")
+_RESTATED = {
+    "boundary.legacy.boundary": "boundary.spec names the kind of every face",
+    "non_portable": "remarks derived from the other sections, and the plan repeats them",
+}
 
 
 @dataclass(frozen=True)
@@ -119,7 +126,7 @@ def _plan_faces(rd: Reader, doc: dict, notes: Notes) -> dict[str, str]:
                 faces[face] = "pec"
             elif token == "pmc":
                 faces[face] = "pmc"
-            elif token in _ABSORBING:
+            elif token == "cpml":
                 layers = depths.get(f"{name}_{key}", 0)
                 if layers <= 0:
                     raise rd.refuse(
@@ -204,23 +211,17 @@ def _plan_materials(rd: Reader, doc: dict, used: set[str], notes: Notes) -> dict
         chi3 = rd.number(payload, "chi3", what)
         debye = rd.get(payload, "debye_poles", what)
         lorentz = rd.get(payload, "lorentz_poles", what)
+        if chi3 != 0.0:
+            raise rd.refuse(f"material {name!r} with chi3={chi3!r}",
+                            "this emitter cannot represent the Kerr response")
+        if debye:
+            raise rd.refuse(f"material {name!r} with Debye poles",
+                            "this emitter cannot represent Debye relaxation")
         is_pec = sigma >= PEC_SIGMA_THRESHOLD
-        drude = None
-        if not is_pec:
-            if debye:
-                raise rd.refuse(
-                    f"material {name!r} with Debye poles",
-                    "rfx's Debye relaxation has no tool model confirmed to be the "
-                    "same form here, and flattening it to one eps_r changes the material",
-                )
-            if chi3 != 0.0:
-                raise rd.refuse(
-                    f"material {name!r} with chi3={chi3!r}",
-                    "the Kerr term would be dropped, turning a nonlinear design "
-                    "into a linear one under the same name",
-                )
-            if lorentz:
-                drude = _drude(rd, name, lorentz)
+        if is_pec and lorentz:
+            raise rd.refuse(f"material {name!r} with Lorentz or Drude poles",
+                            "a perfect conductor cannot carry the dispersive response")
+        drude = _drude(rd, name, lorentz) if lorentz else None
         plans[name] = MaterialPlan(
             name=name, ident=ident("rfx", name, taken), is_pec=is_pec,
             eps_r=eps_r, mu_r=mu_r, sigma=sigma, drude=drude,
@@ -324,12 +325,8 @@ def _via(rd: Reader, what: str, e: _Entry, mat: MaterialPlan, domain, names: set
     center_m = rd.vector(e.params, "center", where, 2)
     drill_m = rd.number(e.params, "drill_radius", where)
     pad_m = rd.number(e.params, "pad_radius", where)
-    cx, cy = (mm(v) for v in center_m)
-    drill = mm(drill_m)
-    pad = mm(pad_m)
     layers_m = [rd.vector({"layer": layer}, "layer", f"{where}.layers", 2)
                 for layer in rd.listing(rd.get(e.params, "layers", where), f"{where}.layers")]
-    layers = [tuple(mm(z) for z in pair) for pair in layers_m]
     own = rd.text(e.params, "material", where)
     if own != e.material:
         raise rd.refuse(
@@ -337,7 +334,7 @@ def _via(rd: Reader, what: str, e: _Entry, mat: MaterialPlan, domain, names: set
             "rfx paints the via with the geometry entry's material while the via "
             "records another, so which one the design means is ambiguous",
         )
-    if not mat.is_pec or not layers:
+    if not mat.is_pec or not layers_m:
         raise rd.refuse(
             f"{what} via of material {e.material!r}",
             "the via's pads are zero-thickness boxes, which rfx realizes only as PEC sheets",
@@ -347,17 +344,15 @@ def _via(rd: Reader, what: str, e: _Entry, mat: MaterialPlan, domain, names: set
                   layers=[(z0, z1) for z0, z1 in layers_m], material=own)
     except ValueError as exc:
         raise rd.refuse(f"{what} via", f"rfx rejects it: {exc}") from exc
-    z_min = min(z for z, _ in layers)
-    z_max = max(z for _, z in layers)
-    _box(rd, what, e.index, mat, (cx - drill, cy - drill, z_min), (cx + drill, cy + drill, z_max),
-         domain, names, solids, sheets, notes, via)
-    for z in sorted({z for pair in layers for z in pair}):
-        _box(rd, f"{what} pad at z={z!r} mm", e.index, mat, (cx - pad, cy - pad, z),
-             (cx + pad, cy + pad, z), domain, names, solids, sheets, notes, via)
+    (barrel, _), *pads = via.to_shapes()
+    pieces = [(what, barrel), *((f"{what} pad at z={mm(pad.corner_lo[2])!r} mm", pad) for pad, _ in pads)]
+    for label, piece in pieces:
+        _box(rd, label, e.index, mat, mm3(piece.corner_lo), mm3(piece.corner_hi), domain, names,
+             solids, sheets, notes, piece)
     notes.approx.append(
-        f"{what}: built from rfx's own decomposition (Via.to_shapes): a square "
-        "barrel of side 2*drill_radius and a square PEC pad of side 2*pad_radius "
-        "at each layer boundary; rfx rasterizes their union on its cell centres"
+        f"{what}: built as the boxes rfx solves a metal via as (Via.to_shapes): a square "
+        "barrel of side 2*drill_radius, a volume, and at each layer boundary a square "
+        "zero-thickness PEC pad of side 2*pad_radius, a sheet"
     )
 
 
@@ -629,7 +624,9 @@ def _clearance(domain, solids, sheets) -> dict[str, float]:
 def plan_document(document: Any, tool: str) -> CommercialPlan:
     """Read *document* into the tool-neutral plan, refusing in *tool*'s name."""
     rd = Reader(tool)
-    doc = rd.mapping(document, "document")
+    ledger = ReadLedger(with_declared_names(rd.mapping(document, "document")), target=f"{tool} emitter",
+                        restated=_RESTATED, not_carried={})
+    doc = ledger.document
     notes = Notes()
     schema = rd.text(doc, "schema", "document")
     if schema != SCHEMA:
@@ -669,8 +666,9 @@ def plan_document(document: Any, tool: str) -> CommercialPlan:
             f"refinement = {refinement!r}: rfx's subgrid; the tool refines its own mesh"
         )
     non_portable = tuple(rd.listing(rd.get(doc, "non_portable", "document"), "non_portable"))
+    notes.not_carried.extend(ledger.close())
     return CommercialPlan(
-        tool=tool, schema=schema, rfx_version=rfx_version, document_sha256=document_sha256(doc),
+        tool=tool, schema=schema, rfx_version=rfx_version, document_sha256=document_sha256(document),
         domain=domain, faces=faces, materials=materials, solids=solids, sheets=tuple(sheets),
         ports=ports, farfield=farfield, band_hz=band, clearance=_clearance(domain, solids, sheets),
         solver=solver, approximations=tuple(notes.approx), not_carried=tuple(notes.not_carried),

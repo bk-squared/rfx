@@ -46,13 +46,15 @@ def context_from_conductors(sim, conductors, *, grid=None, include_pinned_sheets
             return None
         return cells, sheet, wire
 
+    from rfx.geometry.composite import drawn_entry, entry_labels
     from rfx.geometry.cross_section import section_entries
     sections = section_entries(sim, ctx.grid)
     products = {key: (cells, sheet, wire, shape)
                 for key, cells, sheet, wire, shape in conductors.assembly_entries}
+    labels = entry_labels(sim)
     for collection, prefix in ((sim._geometry, 'geometry'), (sim._thin_conductors, 'thin_conductor')):
         for i, entry in enumerate(collection):
-            label = f'{prefix}[{i}]'
+            label = labels[i] if prefix == 'geometry' else f'{prefix}[{i}]'
             cells, sheet, wire, shape = products.get(id(entry), (None, None, None, entry.shape))
             if id(entry) not in products and prefix == 'geometry':
                 continue
@@ -65,7 +67,7 @@ def context_from_conductors(sim, conductors, *, grid=None, include_pinned_sheets
             section = sections[i].shape if prefix == "geometry" else entry.shape
             bounds = _shape_bounds(section)
             ctx._entries.append(_EntryRealization(label=label,
-                name=getattr(entry, 'material_name', label), shape=section, declared_shape=entry.shape,
+                name=getattr(entry, 'material_name', label), shape=section, declared_shape=drawn_entry(entry).shape,
                 solved_shape=shape, kind=kind, cells=cells, sheet=sheet, wire=wire,
                 lo=None if bounds is None else np.asarray(bounds[0]),
                 hi=None if bounds is None else np.asarray(bounds[1])))

@@ -208,6 +208,13 @@ def realized_geometry(sim: Simulation, dx: float, dut: str) -> dict:
     rec["ports"] = ports
     return rec
 
+def _solved_edge(nodes, drawn: float, side: int, normal: float) -> float:
+    """The profiles put the last metal node 0.35 cell inside a drawn edge; it solves by the edge rule."""
+    inside = np.flatnonzero(side * (nodes - drawn) <= 1e-15)
+    last = int(inside[-1] if side > 0 else inside[0])
+    cell = abs(float(nodes[last + side] - nodes[last]))
+    return drawn + side * (0.25 * np.hypot(cell, normal) - 0.35 * cell)
+
 def assert_realized(sim: Simulation, dx: float, dut: str) -> dict:
     """Refuse before any step unless free edges, seam, substrate and ladders agree.
 
@@ -220,7 +227,11 @@ def assert_realized(sim: Simulation, dx: float, dut: str) -> dict:
         xc = domain()[0] / 2
         expected.update({"stub_x": [xc - W_STUB / 2, xc + W_STUB / 2],
                          "stub_open_y": [MARGIN_LAT + W_TRACE + L_STUB]})
+    nodes = sim.realized_geometry().nodes
     for name, drawn in expected.items():
+        sides = (-1, 1) if len(drawn) == 2 else (1,)
+        drawn = [_solved_edge(np.asarray(nodes["xy".index(name[-1])]), at, side, dx)
+                 for at, side in zip(drawn, sides)]
         if not np.allclose(m["free_edges_m"][name], drawn, rtol=0, atol=1e-9):
             raise AssertionError(f"battery free edge {name}: {m['free_edges_m'][name]} != {drawn}")
     if dut == "notch":

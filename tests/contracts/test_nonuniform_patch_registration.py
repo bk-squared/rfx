@@ -32,8 +32,8 @@ def _build(mod):
 
 
 def test_committed_board_is_solved_at_its_drawn_size():
+    """The patch follows the edge rule; the ground ends on the substrate's faces and keeps 0.35 cell."""
     from rfx.geometry.rasterize_grid import coords_from_nonuniform_grid
-    from rfx.mesh_edges import EDGE_OFFSET
     from rfx.nonuniform import position_to_index
     from tests._realized_geometry import realized
 
@@ -44,9 +44,11 @@ def test_committed_board_is_solved_at_its_drawn_size():
     coords = coords_from_nonuniform_grid(rz.grid)
     x, y = np.asarray(coords.x, float), np.asarray(coords.y, float)
 
-    def solved(nodes, a0, a1):
-        return (nodes[a0] - EDGE_OFFSET * (nodes[a0] - nodes[a0 - 1]),
-                nodes[a1] + EDGE_OFFSET * (nodes[a1 + 1] - nodes[a1]))
+    def solved(nodes, a0, a1, sheet):
+        def past(cell):
+            return 0.35 * cell if sheet == "ground" else 0.25 * np.hypot(cell, mod.dz_sub)
+        return (nodes[a0] - past(nodes[a0] - nodes[a0 - 1]),
+                nodes[a1] + past(nodes[a1 + 1] - nodes[a1]))
 
     drawn = {"ground": (mod.gx_lo, mod.gx_hi, mod.gy_lo, mod.gy_hi),
              "patch": (mod.patch_x_lo, mod.patch_x_hi, mod.patch_y_lo, mod.patch_y_hi)}
@@ -55,7 +57,7 @@ def test_committed_board_is_solved_at_its_drawn_size():
     for name, k in zip(("ground", "patch"), planes):
         i = np.flatnonzero(ex[:, :, k].any(axis=1))
         j = np.flatnonzero(ey[:, :, k].any(axis=0))
-        got = solved(x, i[0], i[-1] + 1) + solved(y, j[0], j[-1] + 1)
+        got = solved(x, i[0], i[-1] + 1, name) + solved(y, j[0], j[-1] + 1, name)
         assert np.allclose(got, drawn[name], rtol=0.0, atol=1e-6 * mod.dx), (
             name, got, drawn[name])
 
@@ -81,7 +83,7 @@ def test_the_uniform_lattice_is_refused_at_build():
         _build(mod)
     msg = str(exc.value)
     assert ("patch solved: drawn (27.25, 56.75, 20.50, 58.50), "
-            "realized (27.65, 56.35, 20.65, 58.35) mm") in msg, msg
+            "realized (27.74, 56.26, 20.74, 58.26) mm") in msg, msg
     assert ("ground solved: drawn (12.00, 72.00, 12.00, 67.00), "
             "realized (11.65, 72.35, 11.65, 67.35) mm") in msg, msg
     assert ("feed Ez edge: drawn (35.25, 39.50), "

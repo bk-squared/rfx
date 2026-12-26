@@ -61,15 +61,17 @@ def msl_solved_width(grid, port: MSLPort) -> tuple[float, float]:
     return (centre, port.y_hi) if half == "lo" else (port.y_lo, centre)
 
 
-def msl_half_widths(widths, lo: int, hi: int, half: str) -> np.ndarray:
-    """Width weights of nodes ``lo..hi`` of a half strip and its image together.
+def msl_node_widths(widths, lo: int, hi: int, half: str | None = None) -> np.ndarray:
+    """Length of the current loop at nodes ``lo..hi``: half of the cell on either side of each node.
 
-    The whole strip sums ``widths[j]`` over its nodes. Node ``m`` cells from
-    the wall and its image carry ``widths[j] + widths[j-1]``; the wall node
-    carries the one cell beside it.
+    H along the loop stands at the nodes, so its share runs between the centres of the two cells beside it. Of a
+    half strip the node and its image count together; the node on the wall has no image and carries the one cell
+    beside it.
     """
     d = np.asarray(widths, dtype=float)
     pair = (d + np.r_[d[0], d[:-1]])[lo:hi + 1]
+    if half is None:
+        return 0.5 * pair
     if half == "lo":
         pair[0] = d[lo]
     else:

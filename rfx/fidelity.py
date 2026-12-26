@@ -48,13 +48,11 @@ from rfx.realized_geometry import _node_arrays
 
 def _entity_mask(entry, sim, grid, nonuniform, *, pec_volume: bool = False, record=None):
     """Read an entity mask from the public diagnostic record."""
-    collection = sim._thin_conductors if hasattr(entry, "sigma_bulk") else sim._geometry
-    prefix = "thin_conductor" if hasattr(entry, "sigma_bulk") else "geometry"
-    index = next(i for i, candidate in enumerate(collection) if candidate is entry)
+    from rfx.geometry.composite import labels_by_id
+    label = labels_by_id(sim)[id(entry)]
     if record is None:
         record = sim.realized_geometry()
-    row = next(row for row in record.entities
-               if row.label == f"{prefix}[{index}]")
+    row = next(row for row in record.entities if row.label == label)
     if row.mask_error is not None:
         raise ValueError(row.mask_error)
     return vars(row)['mask']
@@ -102,10 +100,14 @@ def _contract_refusals(sim, grid, nonuniform):
             continue
         try:
             classify_pec_entry(entry.shape, coords, centres, sizes,
-                               name=entry.material_name, grid=grid)
+                               name=entry.material_name, part=getattr(entry, "part", None), grid=grid)
         except ValueError as exc:
             out[i] = str(exc)
     return out
+
+
+THICK_METAL_EDGES = ("its size is read at its faces; the edge rule for "
+                     "zero-thickness sheets does not apply to it")
 
 
 def _max_run_length(mask, axis):
@@ -173,7 +175,7 @@ def _report_domain_axes(
 
 
 def _report_entity_axes(
-    area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows,
+    area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows, periodic,
 ):
     axes = []
     clipped_axes = []
@@ -181,7 +183,8 @@ def _report_entity_axes(
         r_lo, r_hi = comparison.bounds_m
         d_lo, d_hi = float(lo[a]), float(hi[a])
         dom_hi = float(domain[a]) if a < len(domain) else 0.0
-        if dom_hi > 0 and (d_lo < -1e-12 or d_hi > dom_hi + 1e-12):
+        moved = _axis_names()[a] in periodic and d_hi - d_lo < dom_hi * (1 - 1e-9)
+        if dom_hi > 0 and not moved and (d_lo < -1e-12 or d_hi > dom_hi + 1e-12):
             clipped_axes.append(_axis_names()[a])
             d_lo, d_hi = max(d_lo, 0.0), min(d_hi, dom_hi)
         cell_m = comparison.cell_size_m
@@ -196,6 +199,9 @@ def _report_entity_axes(
                                     _zero_tie(abs(residual[1]), cell_m) * 1e6),
                   declared_extent_um=(d_hi - d_lo) * 1e6,
                   realized_extent_um=comparison.extent_m * 1e6)
+        solved_edge = comparison.edge_offsets_text
+        if solved_edge:
+            ax["solved_edge"] = solved_edge
         ext = ax["declared_extent_um"]
         ax["cell_um"] = cell_um
         ax["sub_cell"] = bool(ext < cell_um * (1.0 - _SUB_CELL_TIE_REL))
@@ -231,13 +237,13 @@ def _report_entity_axes(
                                f"({100 * worst / ext:.2f}% of the declared "
                                f"{ext:.1f} um extent); {size_txt}",
                         remedy=(
-                            "a sheet's in-plane edge is solved about 0.35 "
-                            "cell beyond its last node, so a node ON the "
-                            "edge is not the fix: put a node 0.35 cell "
-                            "INSIDE the metal with "
-                            "rfx.mesh_edges.edge_aware_profile "
-                            "(non-uniform profile for this axis)"
-                            if sheet_fp is not None else
+                            "a sheet's in-plane edge is solved past its last "
+                            f"node ({solved_edge}), so a node ON the edge is "
+                            "not the fix: put the last node that far INSIDE "
+                            "the metal with rfx.mesh_edges.edge_aware_profile "
+                            "(non-uniform profile for this axis; normal_cell= "
+                            "places it by the rule)"
+                            if sheet_fp is not None and solved_edge and "cells it covers" not in solved_edge else
                             "place a mesh node on this face "
                             "(non-uniform profile) or choose the cell "
                             "size / origin commensurate with it")))
@@ -303,12 +309,14 @@ def _report_entity_material(
         runs = [_max_run_length(mask, a) for a in range(3)]
         thin_axes = [a for a, r in enumerate(runs) if r == 1]
         if not thin_axes:
-            item["realization"] = "volumetric PEC (>= 2 cells on every axis)"
+            item["realization"] = ("volumetric PEC (>= 2 cells on every axis; "
+                                   + THICK_METAL_EDGES + ")")
         else:
             aname = "+".join(_axis_names()[a] for a in thin_axes)
             item["realization"] = (
                 f"one-cell PEC volume (thin along {aname}): electric "
-                "walls on BOTH bounding node planes, interior shorted")
+                "walls on BOTH bounding node planes, interior shorted; "
+                + THICK_METAL_EDGES)
     else:
         m = item["material"]
         if m["kind"] == "dielectric":
@@ -412,6 +420,8 @@ def fidelity_report(sim, print_report: bool = True):
     pads = (int(grid.pad_x_lo), int(grid.pad_y_lo), int(grid.pad_z_lo))
     nodes = tuple(n - n[p] for n, p in zip(nodes, pads))
 
+    from rfx.geometry.composite import entry_labels
+    geometry_labels = entry_labels(sim)
     entries = [("geometry", i, e) for i, e in enumerate(sim._geometry)]
     for j, tc in enumerate(getattr(sim, "_thin_conductors", ()) or ()):
         entries.append(("thin_conductor", j, tc))
@@ -433,7 +443,7 @@ def fidelity_report(sim, print_report: bool = True):
     pec_faces_by_entity: dict = {}
 
     for kind_src, i, entry in entries:
-        label = f"{kind_src}[{i}]"
+        label = geometry_labels[i] if kind_src == "geometry" else f"{kind_src}[{i}]"
         row = table_rows[label]
         if row.status.startswith("not represented:"):
             report.append(dict(entity=label, findings=[dict(
@@ -447,7 +457,7 @@ def fidelity_report(sim, print_report: bool = True):
             name = (f"thin_conductor[{i}] sigma_bulk={sig:.3g} S/m"
                     f" -> {mat_name}")
         else:
-            name = f"geometry[{i}] '{entry.material_name}'"
+            name = f"{label} '{entry.material_name}'"
             mat_name = entry.material_name
         bounds = row.declared_bounds_m
         if bounds is None:
@@ -508,7 +518,7 @@ def fidelity_report(sim, print_report: bool = True):
             from rfx.preflight.pec_geometry import _SHEET_EFFECTIVE_SIZE_TOL
 
             verdict = sheet_area_finding(
-                SheetSizeMetrics(row.realized_area_m2, row.declared_area_m2),
+                SheetSizeMetrics(row.realized_area_m2, row.declared_area_m2, (), row.edge_offsets),
                 sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
             if verdict is not None:
                 code, severity, detail = verdict
@@ -598,7 +608,7 @@ def fidelity_report(sim, print_report: bool = True):
             if n_ov > 0:
                 contributors.sort()
                 who = ", ".join(
-                    f"geometry[{m}] '{sim._geometry[m].material_name}' "
+                    f"{geometry_labels[m]} '{sim._geometry[m].material_name}' "
                     f"({n_m} "
                     f"{'faces' if m in pec_faces_by_entity else 'cells'})"
                     for m, n_m in contributors)
@@ -684,7 +694,8 @@ def fidelity_report(sim, print_report: bool = True):
                        "domain so the absorber stays empty"))
 
         item = _report_entity_axes(
-            area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows)
+            area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows,
+            getattr(grid, "periodic_axes", "") or "")
 
         if kind_src == "geometry" and i in refused:
             item["realization"] = "REFUSED by the lattice ownership contract (docs/public/model/conductors.mdx)"
@@ -731,6 +742,7 @@ def fidelity_report(sim, print_report: bool = True):
             info[f"{axis.axis}_node_indices"] = axis.node_range
             info[f"{axis.axis}_edges_m"] = axis.bounds_m
             info[f"{axis.axis}_span_m"] = axis.extent_m
+            info[f"{axis.axis}_edge_text"] = axis.edge_offsets_text
         a = int(info["normal_axis"])
         k = int(info["plane_index"])
         others = tuple(b for b in range(3) if b != a)
@@ -754,7 +766,9 @@ def fidelity_report(sim, print_report: bool = True):
                  node_indices=info[f"{_axis_names()[t]}_node_indices"],
                  realized_lo_um=info[f"{_axis_names()[t]}_edges_m"][0] * 1e6,
                  realized_hi_um=info[f"{_axis_names()[t]}_edges_m"][1] * 1e6,
-                 realized_extent_um=info[f"{_axis_names()[t]}_span_m"] * 1e6)
+                 realized_extent_um=info[f"{_axis_names()[t]}_span_m"] * 1e6,
+                 **({"solved_edge": info[f"{_axis_names()[t]}_edge_text"]}
+                    if info[f"{_axis_names()[t]}_edge_text"] else {}))
             for t in others]
         report.append(item)
 
@@ -857,6 +871,8 @@ def _print(report):
             print(f"    cells: {it['n_cells']}")
         for ax in it.get("axes", []):
             print(_format_axis_line(ax))
+            if ax.get("solved_edge"):
+                print(f"      solved past the last node: {ax['solved_edge']}")
             if ax.get("note"):
                 print(f"       note: {ax['note']}")
             walls = it.get("realized_wall_planes", {}).get(ax["axis"])

@@ -12,11 +12,12 @@ LEAF mixin module — it must NEVER do ``from rfx.api import ...`` or
 ``rfx.*`` / stdlib / jax / numpy.
 """
 from __future__ import annotations
+from rfx.model import admit_host_assembly
 
 from rfx.core.yee import CellComponents
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxUnsupported
 
-from rfx.stepping import steps_for_periods
+from rfx.stepping import steps_for_periods, uniform_steps_for_periods
 from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
 from rfx.api._removed_kwargs import _reject_removed_forward_kwargs
 from rfx.api._forward_result import pack_nu_forward_result
@@ -26,6 +27,7 @@ from rfx.preflight._impl import auto_preflight, run_preflight_gate, user_stackle
 import functools
 
 from rfx._internal import _realized, _grid_metric
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.model import apply_material_overrides, conductors as _conductors, design_box_window
 
 import jax
@@ -88,7 +90,7 @@ class _ExecuteMixin:
         order=4 is implemented ONLY in the plain uniform-Cartesian core_step
         kernel (``rfx.simulation.update_e``/``update_h``). The nonuniform,
         distributed and distributed-NU lanes are SEPARATE runners that
-        do not flow through that kernel; CPML/UPML boundaries pull the E/H
+        do not flow through that kernel; CPML boundaries pull the E/H
         update onto the absorber path. None of those honour ``stencil_order``,
         so a 4th-order request there would silently fall back to 2nd order —
         a CRITICAL correctness failure. This single guard, called at the top
@@ -122,7 +124,7 @@ class _ExecuteMixin:
         _spec = getattr(self, "_boundary_spec", None)
         if _spec is not None:
             _absorber = _spec.absorber_type
-        if _absorber in ("cpml", "upml") or self._boundary in ("cpml", "upml"):
+        if _absorber == "cpml" or self._boundary == "cpml":
             unsupported.append(
                 f"boundary='{_absorber or self._boundary}'"
             )
@@ -238,11 +240,7 @@ class _ExecuteMixin:
         if s_params is None or freqs is None:
             return
         from rfx.probes.probes import warn_if_nonpassive_lumped_s11
-        from rfx.measurement import observed_port_s
-        pairs = getattr(result, "wire_port_sparams", None)
-        warn_if_nonpassive_lumped_s11(
-            observed_port_s(s_params, pairs) if pairs else s_params, freqs,
-            extractor="run()")
+        warn_if_nonpassive_lumped_s11(s_params, freqs, extractor="run()")
 
     def _warn_postrun_energy_witness(
         self,
@@ -415,7 +413,7 @@ class _ExecuteMixin:
             "until_decay":
                 "this lane runs exactly n_steps; the decay stop exists on "
                 "the uniform lane and on the non-uniform lane with "
-                "cpml/upml boundaries",
+                "cpml boundaries",
             "conformal_pec":
                 "the Dey-Mittra conformal weights are wired only into the "
                 "uniform Yee lane, so PEC would be staircased",
@@ -513,7 +511,6 @@ class _ExecuteMixin:
 
         return [pe for pe in self._ports if pe.impedance > 0.0]
 
-    from rfx.runners._admission import _reject_upml_on_nonuniform
 
     def _auto_preflight(
         self, *, skip: bool = False, context: str = "forward",
@@ -716,8 +713,8 @@ class _ExecuteMixin:
         if kerr_chi3 is not None:
             raise NotImplementedError(
                 "forward(design_box=...) does not support Kerr chi3 "
-                "materials: the reactive Kerr correction rescales "
-                "the E increment using the background eps_r. Use "
+                "materials: the Kerr law reads each edge's linear "
+                "coefficient, and the box replaces it inside. Use "
                 "eps_override.")
         if pec_occupancy_override is not None:
             raise NotImplementedError(
@@ -884,7 +881,7 @@ class _ExecuteMixin:
             Declare the largest |angle| used: the cutoff warning grows with |angle|.
         subpixel_smoothing : bool or str
             False: staircase (the default); True: diagonal only, first order on curved interfaces (an eps-38 cylinder about 1 % high at 0.5 mm).
-            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (UPML, conformal PEC, traced eps_r, ...): support matrix.
+            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (conformal PEC, traced eps_r, ...): support matrix.
             Farjadpour 2006; Oskooi 2009; Werner-Bauer-Cary 2013 node form. "kottke_pec": unified PEC inverse tensor.
         gradient : {"autodiff", "adjoint"}
             Opt-in settled-spectrum reciprocity design eps adjoint.
@@ -895,8 +892,8 @@ class _ExecuteMixin:
             ``ForwardResult.adjoint_settling`` reads the primal design-edge max|E| over the last period of the lowest bin, capped at the record length, divided by the record maximum.
             Above about 1e-2 means unsettled; small proves nothing: it follows the strongest field and says nothing about the adjoint record.
             Use ``gradient_record_length_witness`` to witness an adjoint gradient.
-            Uniform Yee design_box only; unsupported paths raise. Checkpoint
-            options are unused by the adjoint (its storage does not depend on them).
+            Uniform Yee design_box only. The adjoint ignores ``checkpoint``
+            and ``checkpoint_segments`` and refuses ``checkpoint_every``.
         eps_override : jnp.ndarray or rfx.CellComponents or None
             Relative permittivity at cells. Use one array of shape ``grid.shape``
             or ``rfx.CellComponents(x, y, z)`` of three such arrays on a
@@ -963,7 +960,7 @@ class _ExecuteMixin:
 
             Fenced, not degraded — for a design PERMITTIVITY
             (*design_eps_override*): ``distributed=True``,
-            ``boundary='upml'``, Debye/Lorentz
+            Debye/Lorentz
             dispersion, Kerr, subpixel/anisotropic permittivity,
             ``pec_occupancy_override``, ``stencil_order=4``, the oblique
             Bloch path, combining with ``eps_override`` / ``sigma_override``
@@ -1076,13 +1073,20 @@ class _ExecuteMixin:
             ``NotImplementedError`` (frequency-domain objectives such as NTFF
             and S-params still emit the series there).
         checkpoint_every : int, tuple of decreasing lengths, or None
-            Non-uniform-mesh counterpart of *checkpoint_segments* (a chunk
-            size, not a segment count).  When set to a positive
-            integer ``K``, the non-uniform scan is run as a scan-of-scan that
-            remats every ``K`` steps for ≈sqrt(n_steps) memory.  Currently
-            only supported on the non-uniform forward path; on the uniform
-            path it raises ``NotImplementedError`` (use *checkpoint_segments*
-            there).  ``None`` (default) leaves forward-only runs unchanged.
+            Checkpoint lengths in steps on a uniform or graded mesh on
+            one device. Pass a positive integer for one level or a strictly
+            decreasing tuple of positive integers, outermost first. For
+            example, ``(48, 7)`` splits each 48-step block into six 7-step
+            segments and six more steps. Partial blocks split again using
+            the same rule. No steps are added or dropped.
+
+            Within each block, a length at least as large as the block is
+            skipped. Other lengths are limited to half the block size
+            rounded down. Each active level recomputes its segments during
+            reverse mode regardless of ``checkpoint``. Leave this option
+            unset to keep the existing per-step or ``checkpoint_segments``
+            behavior. On uniform meshes this option requires autodiff and
+            excludes ``checkpoint_segments``, snapshots and distributed runs.
         n_warmup : int
             Number of leading timesteps to run with the carry
             ``stop_gradient``'d so reverse-mode AD builds no tape for the
@@ -1147,7 +1151,7 @@ class _ExecuteMixin:
             only supported on the non-uniform / distributed-non-uniform
             forward paths; on the uniform single-device lane it raises
             ``NotImplementedError``.  Use
-            *checkpoint_segments* for uniform-lane reverse-mode memory
+            *checkpoint_segments* or *checkpoint_every* for uniform-lane reverse-mode memory
             relief instead — it is exact regardless of placement, at the
             cost of recompute rather than gradient accuracy.
         skip_preflight : bool
@@ -1162,7 +1166,7 @@ class _ExecuteMixin:
             every waveguide port, and every plane wave but a normal-incidence
             closed box on a uniform mesh, is refused by name. On a uniform mesh,
             design and checkpoint arguments (``checkpoint=True`` too),
-            ``n_warmup``, ``emit_time_series=False``, ``ringdown`` and port S inside
+            ``n_warmup``, ``emit_time_series=False`` and port S inside
             ``jax.jit`` are refused. Compared with one device in tests; no accuracy claim.
         devices : list of jax.Device or None, optional
             Devices for the distributed run.  When ``distributed=True``
@@ -1185,7 +1189,7 @@ class _ExecuteMixin:
             including passive ports. Without ringdown, the full matrix uses
             wire ports first, then lumped ports, in declaration order within
             each family. The main probes keep the declared excitations.
-            Uniform forward returns the driven column. Compare with
+            Uniform forward returns the driven column in the same port order. Compare with
             ``run(compute_s_params=True)``. Needed by :func:`minimize_s11_at_freq_wave_decomp`.
             Supported on both meshes on one device and with ``distributed=True``
             on a graded mesh; on a uniform mesh with ``distributed=True``, S is
@@ -1222,8 +1226,8 @@ class _ExecuteMixin:
             ``jax.grad`` through it differentiates the infinite-record
             spectrum (the poles by the frozen Gauss-Newton implicit
             derivative, the residues re-fitted), not the cut record.
-            ``.s_params_long`` is the completion from the window that starts
-            twice as early; the gradient through it, against the gradient
+            ``.s_params_long`` is a second completion that uses the record only
+            up to ``(1 - window_start/2) T``; the gradient through it, against the gradient
             through ``.s_params``, is the gradient's witness
             (:func:`rfx.ringdown.gradient_witness`). ``.report`` holds the
             checks of the value (W0, W1, WE and the rest, as ``run()``'s),
@@ -1231,7 +1235,7 @@ class _ExecuteMixin:
             traced. Wire ports only (``add_port(..., extent=...)``); on the
             uniform lane one port is supported; ``port_s11_freqs=`` (the
             bins) is needed on both lanes. Everything ``run(ringdown=...)`` refuses is refused, and
-            so are ``distributed=True`` and ``emit_time_series=False``.
+            so is ``emit_time_series=False``. Single-process multi-device completion covers one wire port plus probes or graded legacy probe-only; graded requests with two or more wire ports are refused.
             ``None`` (default) leaves every output and the traced program as
             they were.
 
@@ -1284,6 +1288,8 @@ class _ExecuteMixin:
             pec_occupancy=pec_occupancy_override, design_occupancy=design_occupancy_override)
         if gradient not in ("autodiff", "adjoint"):
             raise ValueError("gradient must be 'autodiff' or 'adjoint'")
+        from rfx.api._dispatch import admit_forward_checkpoints
+        admit_forward_checkpoints(self, _call_args)
         if gradient == "adjoint":
             from rfx.adjoint import admit_forward_adjoint
             admit_forward_adjoint(
@@ -1300,7 +1306,7 @@ class _ExecuteMixin:
         if ringdown is not None:
             from rfx.ringdown import refuse_forward_request
             refuse_forward_request(self, ringdown, distributed=distributed,
-                                   emit_time_series=emit_time_series)
+                                   emit_time_series=emit_time_series, devices=devices)
 
         global _DISTRIBUTED_FIRST_CALL_WARNED
         if distributed and not _DISTRIBUTED_FIRST_CALL_WARNED:
@@ -1328,6 +1334,8 @@ class _ExecuteMixin:
             self._validate_forward_sparameter_request(isolated=ringdown is None)
         _line_stub_scope = _line_stub_admit(self, port_s11_freqs)
 
+        self, (eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override) = admit_host_assembly(self, jax.devices() if distributed and devices is None else devices, enabled=distributed, overrides=(eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override))
+        _call_args.update(eps_override=eps_override, sigma_override=sigma_override, mu_r_override=mu_r_override, pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override, design_eps_override=design_eps_override, design_sigma_override=design_sigma_override, design_occupancy_override=design_occupancy_override, rlc_values_override=rlc_values_override)
         conformal = bool(self._boundary_spec.conformal_faces())
         _solve_assembly = self._auto_preflight(skip=skip_preflight, context="forward", prepare=True, distributed=distributed,
             conformal=conformal, tfsf_material_overrides=(eps_override, sigma_override, mu_r_override), realization_options=(subpixel_smoothing, conformal),
@@ -1393,7 +1401,7 @@ class _ExecuteMixin:
             refuse_unapplied_rlc_override(self._lumped_rlc, rlc_values_override)
 
         if (plan.lane != "fwd_uniform"
-                and any(getattr(m, "chi3", 0.0) != 0.0 for m in self._materials.values())):
+                and any(traced_or_nonzero(getattr(m, "chi3", 0.0)) for m in self._materials.values())):
             raise NotImplementedError(
                 "forward() supports Kerr χ³ (nonlinear) materials only on the uniform "
                 f"single-device lane, not {plan.lane!r} (which discards chi3 → silent "
@@ -1497,17 +1505,9 @@ class _ExecuteMixin:
         pec_mask = merge_forward_pec_mask(self, pec_mask, pec_mask_override)
 
         if n_steps is None:
-            n_steps = grid.num_timesteps(num_periods=num_periods)
+            n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
 
         _fwd_sheet_ctx = _conductors.forward_sheet_context(conductors, pec_mask)
-        if _fwd_sheet_ctx is not None and self._boundary == "upml":
-            raise ValueError(
-                "surface-impedance (surface_impedance_f0) sheets are not "
-                "supported with boundary='upml' on the uniform forward() / "
-                "eps_override lane: UPML replaces the whole E "
-                "update with its split-field form, which the sheet operator "
-                "would silently override at its edges. Use boundary='cpml' "
-                "or 'pec'.")
 
         _design_spec = None
         _design_occ_spec = None
@@ -1542,6 +1542,7 @@ class _ExecuteMixin:
             n_steps=n_steps,
             checkpoint=checkpoint,
             checkpoint_segments=checkpoint_segments,
+            checkpoint_every=checkpoint_every,
             snapshot=snapshot,
             pec_mask=pec_mask, pec_shapes=pec_shapes,
             pec_sheets=tuple(_fwd_pec_sheets),
@@ -1684,7 +1685,7 @@ class _ExecuteMixin:
             Field snapshot schedule and selection; None disables snapshots.
         subpixel_smoothing : bool or str
             False: staircase (the default); True: diagonal only, first order on curved interfaces (an eps-38 cylinder about 1 % high at 0.5 mm).
-            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (UPML, conformal PEC, traced eps_r, ...): support matrix.
+            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (conformal PEC, traced eps_r, ...): support matrix.
             Farjadpour 2006; Oskooi 2009; Werner-Bauer-Cary 2013 node form. "kottke_pec": unified PEC occupancy rule.
         skip_preflight : bool
             Skip advisories only; realization refusals and runtime admission still apply.
@@ -1745,6 +1746,9 @@ class _ExecuteMixin:
             Short tag prefixed to each progress line (e.g. ``"drive p1"``).
             Ignored when ``report_every`` is None.
         ringdown : rfx.ringdown.RingdownSpec or None
+            In one process, graded multi-device runs with multiple wire ports
+            scan each drive for ordinary S and complete only the main column.
+            Uniform runs support one wire port. Probe-only runs are supported.
             Complete the wire-port S-parameters of a record
             cut while the structure still rings. The slow poles are
             identified on ``[window_start * T, T]`` of the port voltage and
@@ -1757,7 +1761,7 @@ class _ExecuteMixin:
             same run gives without ``ringdown=``. Wire ports
             (``add_port(..., extent=...)``) on the uniform (one port) and
             graded-mesh lanes, fixed record length; other ports, TFSF, Kerr,
-            ``devices=`` and ``until_decay`` are refused with the reason.
+            and ``until_decay`` are refused with the reason.
         until_identified : bool
             With ``ringdown=``, end the run once the completion
             is witnessed instead of at ``n_steps``, which becomes the longest

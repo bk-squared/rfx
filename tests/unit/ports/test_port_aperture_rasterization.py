@@ -401,15 +401,11 @@ def test_the_two_profiles_do_not_get_the_same_cutoff_sentence():
     )
 
 
-def test_the_discrete_row_names_the_mode_and_who_picks_the_eigenvalue():
+def test_the_discrete_row_names_the_mode_and_its_widths():
     """#1101 review P7. Two claims the row has to carry.
 
-    The number is ONE mode's cutoff, so the row names that mode. And
-    "built from the realized aperture" alone overstates the mechanism:
-    ``_discrete_te_mode_profiles`` solves on the realized cell widths but
-    SELECTS among the eigenvectors by overlap with the analytic profile
-    built from the declared ``port.a``/``port.b``, which its own TE30/TE21
-    comment says can decide the answer. Both halves belong in the clause.
+    The number is ONE mode's cutoff, so the row names that mode. The mode
+    is built from the realized cells alone, and the row says so.
     """
     sim = _snap_sim("discrete")
     _grid, cfg = _built_cfg(sim)
@@ -419,11 +415,7 @@ def test_the_discrete_row_names_the_mode_and_who_picks_the_eigenvalue():
             f"the row must name the mode its cutoff belongs to "
             f"({cfg.mode_type}{m}{n}); got {row!r}"
         )
-        assert ("eigenvalues from the realized cells; the declared widths "
-                "pick which eigenvalue") in row, (
-            f"the row must not claim the realized aperture alone decides "
-            f"the eigenvalue; got {row!r}"
-        )
+        assert "the declared width does not enter it" in row, row
 
 
 

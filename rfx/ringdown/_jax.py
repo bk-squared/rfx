@@ -124,6 +124,31 @@ def _callback_keywords():
     return {"vectorized": False}
 
 
+def _replicated_like(array):
+    """Return the replica layout for a concrete multi-device identification window."""
+    while hasattr(array, "primal"):
+        array = array.primal
+    if isinstance(array, jax.core.Tracer):
+        return None
+    sharding = getattr(array, "sharding", None)
+    if sharding is None or len(sharding.device_set) == 1:
+        return None
+    if isinstance(sharding, jax.sharding.NamedSharding):
+        return jax.sharding.NamedSharding(sharding.mesh, jax.sharding.PartitionSpec())
+    return jax.sharding.NamedSharding(
+        jax.sharding.Mesh(np.asarray(sharding._device_assignment), ("d",)),
+        jax.sharding.PartitionSpec())
+
+
+def _window_callback(window, host, shapes, *inputs):
+    """Run on one device and replicate every output before decoding its words."""
+    target = _replicated_like(window)
+    if target is not None:
+        inputs = jax.device_put(inputs, target.mesh.devices.flat[0])
+    outputs = jax.pure_callback(host, shapes, *inputs, **_callback_keywords())
+    return outputs if target is None else jax.device_put(outputs, target)
+
+
 def host_poles(identify_window, window, k_max, dt, freqs, *, guard=False):
     """``(s, mask, status, tail_arg, count)`` from the host, traced constants.
 
@@ -144,6 +169,10 @@ def host_poles(identify_window, window, k_max, dt, freqs, *, guard=False):
     With ``guard=True``, append the derivative-only poles and mask in unused
     slots starting at count, the full dropped count and a capacity flag.
     On overflow no partial guard basis is returned.
+
+    On a concrete mesh, place the callback input on one device before
+    broadcasting its outputs. Reinterpreting a maximal callback output
+    as replicated can leave the other devices with empty pole masks.
     """
     return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=False, guard=guard)
 
@@ -236,8 +265,8 @@ def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_dige
         shapes += (shapes[0], shapes[1], shapes[4], jax.ShapeDtypeStruct((), jnp.bool_))
     if with_digest:
         shapes += (jax.ShapeDtypeStruct((8,), jnp.uint32),)
-    s_words, mask_i, status, arg_words, count, *extra = jax.pure_callback(
-        host, shapes, w_in, **_callback_keywords())
+    s_words, mask_i, status, arg_words, count, *extra = _window_callback(
+        window, host, shapes, w_in)
 
     def from_words(x):
         parts = jax.lax.bitcast_convert_type(x[..., 0] if n_words == 1 else x, rdt)
@@ -531,6 +560,6 @@ def traced_diagnostics(y, s, dt, factors, coefficients, active):
 
     sizes = (jax.ShapeDtypeStruct(shape+(() if words_per_real == 1 else (words_per_real,)), jnp.uint32),
              jax.ShapeDtypeStruct(shape, jnp.bool_))
-    words, identified = jax.pure_callback(host, sizes, encode(y), encode(s), encode(coefficients),
-                                         jax.lax.stop_gradient(active), **_callback_keywords())
+    words, identified = _window_callback(
+        y, host, sizes, encode(y), encode(s), encode(coefficients), jax.lax.stop_gradient(active))
     return jax.lax.bitcast_convert_type(words, coefficients.real.dtype), identified

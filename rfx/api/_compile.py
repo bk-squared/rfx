@@ -357,6 +357,15 @@ class _CompileMixin:
             )
         return (lo_idx, hi_idx), actual_span
 
+    def _waveguide_axis_slice(self, entry, grid, axis):
+        i = "xyz".index(axis)
+        requested = getattr(entry, f"{axis}_range")
+        end = self._domain[i]
+        if requested is None and f"{axis}_hi" in self._boundary_spec.conformal_faces():
+            end = grid.conformal_wall_ends.get(axis, grid.node_of(axis, grid.interior[i].stop - 1))
+        return self._range_to_slice(requested, end, grid.dx, grid.shape[i],
+                                    grid.axis_pads[i], getattr(grid, f"pad_{axis}_hi"))
+
     def _default_waveguide_f0(self, freqs) -> float:
         """Default waveguide source center = center of the requested DFT band.
 
@@ -409,15 +418,8 @@ class _CompileMixin:
                 f"{normal_axis}-domain after grid snapping; reduce ref_offset/probe_offset, "
                 "flip direction, or move x_position inward"
             )
-        if normal_axis == "x":
-            u_slice, a_span = self._range_to_slice(entry.y_range, self._domain[1], grid.dx, grid.ny, grid.axis_pads[1], grid.pad_y_hi)
-            v_slice, b_span = self._range_to_slice(entry.z_range, self._domain[2], grid.dx, grid.nz, grid.axis_pads[2], grid.pad_z_hi)
-        elif normal_axis == "y":
-            u_slice, a_span = self._range_to_slice(entry.x_range, self._domain[0], grid.dx, grid.nx, grid.axis_pads[0], grid.pad_x_hi)
-            v_slice, b_span = self._range_to_slice(entry.z_range, self._domain[2], grid.dx, grid.nz, grid.axis_pads[2], grid.pad_z_hi)
-        else:
-            u_slice, a_span = self._range_to_slice(entry.x_range, self._domain[0], grid.dx, grid.nx, grid.axis_pads[0], grid.pad_x_hi)
-            v_slice, b_span = self._range_to_slice(entry.y_range, self._domain[1], grid.dx, grid.ny, grid.axis_pads[1], grid.pad_y_hi)
+        (u_slice, a_span), (v_slice, b_span) = (
+            self._waveguide_axis_slice(entry, grid, axis) for axis in "xyz" if axis != normal_axis)
         u_slice, v_slice = _node_span_to_cell_span(u_slice), _node_span_to_cell_span(v_slice)
         port = WaveguidePort(
             x_index=x_index,
@@ -478,6 +480,7 @@ class _CompileMixin:
         from rfx.runners.nonuniform import build_nonuniform_grid
         from rfx._internal._precision import resolve_field_dtype
         from rfx.boundaries.depths import resolve_face_depths
+        from rfx.boundaries.tfsf import graded_wrapped_axes
         periodic = self._periodic_axes or ""
         if cpml_axes is None:
             cpml_axes = "".join(a for a in "xyz" if a not in periodic)
@@ -502,6 +505,7 @@ class _CompileMixin:
             nominal_profiles=getattr(self, "_nominal_profiles", None),
             automatic=self._declared_mesh["_dx"] is None,
             snap=getattr(self, "_snap", "strict"),
+            wrapped_axes=graded_wrapped_axes(self),
         )
         from rfx.boundaries.features import judge_wall_axes
         judge_wall_axes(self, grid, boundary_depths=depths)
