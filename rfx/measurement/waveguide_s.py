@@ -30,7 +30,7 @@ from rfx.model.waveguide_modes import (
 )
 from rfx.core.scale import Scaled, over_power_of_two
 from rfx.measurement.waveguide_power import (
-    power_wave_pair, finite_wave_ratio, mask_power_wave, power_wave_ratio, warn_power_waves,
+    power_wave_defined, power_wave_pair, finite_wave_ratio, mask_power_wave, power_wave_ratio, warn_power_waves,
 )
 from rfx.measurement.record_end import echo_delay_bound
 from rfx.measurement.settling import (
@@ -481,7 +481,7 @@ def extract_waveguide_s11(cfg: WaveguidePortConfig,
                           *,
                           ref_shift: float = 0.0) -> jnp.ndarray:
     """Extract S11 from backward/forward modal amplitudes with optional de-embedding."""
-    a_ref, b_ref = extract_waveguide_port_waves(cfg, ref_shift=ref_shift)
+    a_ref, b_ref = _port_waves(cfg, ref_shift=ref_shift)
     warn_power_waves([cfg])
     return power_wave_ratio(b_ref, a_ref, cfg, cfg)
 
@@ -493,10 +493,20 @@ def extract_waveguide_port_waves(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Return port-local (incident, outgoing) waves at a shifted reference plane.
 
+    A bin at which the mode does not travel carries no wave: NaN, with a
+    ``WaveguideCutoffWarning``.
+
     The spectra are recomputed POST-SCAN from the per-step modal V/I
     time series via a rectangular full-record DFT (matching OpenEMS's
     ``utilities.DFT_time2freq``).
     """
+    warn_power_waves([cfg])
+    defined = power_wave_defined(cfg)
+    return tuple(mask_power_wave(wave, defined) for wave in _port_waves(cfg, ref_shift=ref_shift))
+
+
+def _port_waves(cfg, *, ref_shift=0.0):
+    """The two waves of every bin; at a bin without a wave the numbers have no meaning and the caller masks them."""
     beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     a_ref, b_ref = _extract_port_waves_from_time_series(
@@ -519,7 +529,7 @@ def _s_matrix_dtypes(field_dtype, port_cfgs):
 
 def _s_matrix_port_waves(cfg, *, ref_shift):
     """Store modal amplitudes with the JAX default float precision floor."""
-    waves = extract_waveguide_port_waves(cfg, ref_shift=ref_shift)
+    waves = _port_waves(cfg, ref_shift=ref_shift)
     complex_dtype = jnp.result_type(
         cfg.v_ref_t.dtype, cfg.freqs.dtype, jnp.result_type(float), 1j,
     )

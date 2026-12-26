@@ -749,7 +749,7 @@ def _compute_waveguide_s_matrix_nu(
         denominator carries the band-edge fragility).
 
     Extracts ``a_inc`` / ``b_out`` via the same
-    ``extract_waveguide_port_waves`` helper as the uniform path and
+    port-wave helper as the uniform path and
     assembles one S at the declared planes: transmission divides by the
     driven port's reference incident wave, and reflection first subtracts
     its reference outgoing wave. One-way Yee dispersion remains, as on
@@ -763,8 +763,8 @@ def _compute_waveguide_s_matrix_nu(
     if self._interface_eps == "dual_average":
         raise ValueError("interface_eps='dual_average' is not supported on the S-parameter NU lane")
     from rfx.runners.nonuniform import run_nonuniform_path
+    from rfx.measurement.waveguide_s import _port_waves
     from rfx.sources.waveguide_port import (
-        extract_waveguide_port_waves,
         settling_db_from_port_records,
         waveguide_plane_positions,
     )
@@ -893,7 +893,7 @@ def _compute_waveguide_s_matrix_nu(
             final_cfgs = [dev_wg[e.name] for e in original_entries]
 
         drive_name = original_entries[drive_idx].name
-        a_inc_ref, _ = extract_waveguide_port_waves(
+        a_inc_ref, _ = _port_waves(
             ref_wg[drive_name], ref_shift=ref_shifts[drive_idx],
         )
 
@@ -910,7 +910,7 @@ def _compute_waveguide_s_matrix_nu(
             recv_col = []
             for recv_idx in range(n_ports):
                 recv_name = original_entries[recv_idx].name
-                _, b_recv_dev = extract_waveguide_port_waves(
+                _, b_recv_dev = _port_waves(
                     dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
                 )
                 defined = power_wave_pair(dev_wg[recv_name], ref_wg[drive_name])
@@ -928,10 +928,10 @@ def _compute_waveguide_s_matrix_nu(
         b_out_ref, b_out_dev = [], []
         for recv_idx in range(n_ports):
             recv_name = original_entries[recv_idx].name
-            _, b_ref = extract_waveguide_port_waves(
+            _, b_ref = _port_waves(
                 ref_wg[recv_name], ref_shift=ref_shifts[recv_idx],
             )
-            _, b_dev = extract_waveguide_port_waves(
+            _, b_dev = _port_waves(
                 dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
             )
             b_out_ref.append(b_ref)

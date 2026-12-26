@@ -1077,7 +1077,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         energy_stop=until_decay is not None and until_decay > 0 and radiated_flux_box is None,
         freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, jnp.float32), waveguide_ports=waveguide_port_cfgs),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
-        waveguide_ports=waveguide_port_cfgs)
+        waveguide_ports=waveguide_port_cfgs, design_box=design_box)
     del materials, drive_view, materials_drive, _drawn_eps_r, ports
     if stop_fn is not None:
         if until_decay is not None or checkpoint_every is not None or n_warmup:

@@ -54,6 +54,7 @@ import numpy as np
 
 from rfx.boundaries.cpml import CPMLParams, _cpml_profile
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, component_h_materials
+from rfx.errors import RfxRefusal
 from rfx.sources._tfsf_bounds import axis_nodes
 
 
@@ -224,6 +225,7 @@ def init_tfsf_2d(
         n_cpml_2d, dt, dx, dtype=jnp.float32, sample_offset=-0.5, **profile_options)
     b_prof, c_prof, kappa_prof = prof.b, prof.c, prof.kappa
 
+    require_travelling_carrier(theta_deg, f0, dx, dt)
     tau, t0 = pulse_timing(waveform, f0, bandwidth)
 
     if polarization == "ez":
@@ -532,6 +534,17 @@ def oblique_angle_fields(theta_deg, f0, direction_sign, xp):
     k0 = 2.0 * np.pi * f0 / c0
     k_transverse = -direction_sign * k0 * sin_theta
     return theta, cos_theta, sin_theta, k_transverse
+
+
+def require_travelling_carrier(theta_deg, f0, dx, dt):
+    """Refuse a carrier for which the mesh has no travelling plane wave at this angle."""
+    c0 = 1.0 / np.sqrt(EPS_0 * MU_0)
+    across = np.pi * f0 * dx * abs(np.sin(np.radians(theta_deg))) / c0
+    along = (dx * np.sin(np.pi * f0 * dt) / (c0 * dt)) ** 2 - np.sin(across) ** 2
+    if across >= np.pi / 2 or not 0.0 < along < 1.0:
+        raise RfxRefusal(
+            f"Bloch TF/SF: at {f0 / 1e9:g} GHz and {theta_deg:g} degrees the mesh carries no travelling plane wave "
+            f"({c0 / f0 / dx:.2g} cells per wavelength); use smaller cells or a lower f0")
 
 
 def with_angle(cfg, theta_deg):

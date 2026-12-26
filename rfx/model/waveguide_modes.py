@@ -12,6 +12,7 @@ import warnings
 import jax
 import jax.numpy as jnp
 import numpy as np
+from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import EPS_0, MU_0
 from rfx.errors import RfxRefusal
 from rfx.model.waveguide_waveform import waveguide_waveform_error
@@ -1036,6 +1037,31 @@ def component_areas(cfg: WaveguidePortConfig) -> tuple[jnp.ndarray, jnp.ndarray]
     return area, area
 
 
+def stepped_frequency(freqs, dt, *, xp=jnp):
+    """The frequency the time step realizes, sin(pi f dt)/(pi dt); a guided mode travels where it exceeds the cutoff."""
+    return xp.sin(xp.pi * freqs * dt) / (xp.pi * dt) if dt > 0.0 else freqs
+
+
+def guided_wave_travels(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
+    """Where a guided mode carries a wave: the stepped frequency exceeds the cutoff and beta does not round to zero.
+
+    Concrete frequencies are compared in float64; a float32 comparison errs by a few parts in 1e7 of the cutoff.
+    """
+    resolved = jnp.real(_compute_beta(freqs, f_cutoff, medium=medium, dt=dt, dx=dx)) > 0
+    if any(is_tracer(value) for value in (freqs, f_cutoff, dt)):
+        return resolved & (stepped_frequency(freqs, dt) > f_cutoff)
+    return resolved & (stepped_frequency(np.asarray(freqs, np.float64), float(dt), xp=np) > float(f_cutoff))
+
+
+def guided_group_factor(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
+    """Group velocity of travelling bins over the light speed of the section, from the mesh's own dispersion."""
+    freqs = np.asarray(freqs, np.float64)
+    if dt > 0.0 and dx > 0.0:
+        beta = _compute_beta(freqs, f_cutoff, medium=medium, dt=dt, dx=dx, _table=True).real
+        return port_light_speed(medium) * dt / dx * np.sin(beta * dx) / np.sin(2 * np.pi * freqs * dt)
+    return np.sqrt(1 - (f_cutoff / stepped_frequency(freqs, dt, xp=np)) ** 2)
+
+
 def _compute_beta(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0, _table=False):
     """Guided beta from the section medium and geometric transverse eigenvalue.
 
@@ -1101,7 +1127,7 @@ def _compute_mode_impedance(freqs, f_cutoff, mode_type, *, medium,
         else:
             raise ValueError(f"mode_type must be 'TE' or 'TM', got {mode_type!r}")
         sentinel = jnp.asarray(1e30, dtype=jnp.float32) if mode_type == "TE" else 0.0
-        return xp.where(freqs > f_cutoff, z, sentinel)
+        return xp.where(guided_wave_travels(freqs, f_cutoff, medium=medium, dt=dt, dx=dx), z, sentinel)
     if mode_type == "TE":
         z = omega * mu / safe_beta
     elif mode_type == "TM":

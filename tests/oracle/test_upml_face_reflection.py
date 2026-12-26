@@ -82,13 +82,13 @@ def _face_reflections(ends, normal, dx):
 
 @pytest.mark.parametrize("dx", [1e-3, 0.5e-3, 0.25e-3])
 @pytest.mark.parametrize("normal", range(3), ids=("x", "y", "z"))
-def test_each_face_returns_less_than_one_percent(normal, dx):
+def test_each_face_returns_less_than_a_thousandth(normal, dx):
     found = _face_reflections("upml", normal, dx)
     print("xyz"[normal], dx, {key: f"{value:.1e}" for key, value in found.items()})
-    assert max(found.values()) < 1e-2, found
+    assert max(found.values()) < 1e-3, found
 
 
 def test_the_two_receivers_read_a_metal_face_as_one():
     found = _face_reflections(Boundary(lo="pec", hi="upml"), 2, 1e-3)
     for (_, face), value in found.items():
-        assert abs(value - 1.0) < 1e-2 if face == "low" else value < 1e-2, found
+        assert abs(value - 1.0) < 1e-2 if face == "low" else value < 1e-3, found

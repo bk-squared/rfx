@@ -241,7 +241,7 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
     monkeypatch.setattr(facade, "waveguide_plane_positions", lambda cfg: {"reference": 0.})
     monkeypatch.setattr(facade, "settling_db_from_port_records", lambda *a, **kw: (-60., {}))
     monkeypatch.setattr("rfx.sparams._tail_witness.combine_witness_details", lambda *a: {})
-    monkeypatch.setattr(facade, "extract_waveguide_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
+    monkeypatch.setattr(ws, "_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
     calls = []
 
     def run(*a, **kw):
@@ -292,3 +292,39 @@ def test_declared_run_forward_records(entry, monkeypatch):
         value = getattr(got["waveguide_sparams"]["launch"], key)
         assert np.isnan(value[:2]).all()
         np.testing.assert_array_equal(value[2:], expected)
+
+
+def test_a_bin_between_the_guides_cutoff_and_that_of_the_time_step_carries_no_power():
+    """sin(pi f dt)/(pi dt) must exceed the cutoff: 4.161 GHz over a 4.16 GHz cutoff does not travel on 7.7 ps steps."""
+    from rfx.measurement.waveguide_power import power_wave_defined
+    from rfx.model.waveguide_modes import _compute_beta, _compute_mode_impedance
+
+    at = dict(medium=PortMedium(1.0, 1.0), dt=7.7e-12, dx=4e-3)
+    freqs = jnp.array([4.1e9, 4.161e9, 4.17e9, 8e9])
+    cfg = record(4.16e9, freqs=freqs, dt=at["dt"], dx=at["dx"])
+    travels = np.real(np.asarray(_compute_beta(freqs, 4.16e9, **at))) > 0
+    assert travels.tolist() == [False, False, True, True]
+    assert np.asarray(power_wave_defined(cfg)).tolist() == travels.tolist()
+    assert np.asarray(power_wave_defined(cfg._replace(dt=0.0))).tolist() == [False, True, True, True]
+    impedance = np.real(np.asarray(_compute_mode_impedance(freqs, 4.16e9, "TE", **at)))
+    assert impedance[0] == impedance[1] == np.float32(1e30) and np.all(impedance[2:] < 1e5)
+    with pytest.raises(ValueError, match="not above the mode's cutoff"):
+        wm.overlap_modal_amplitude(None, cfg, 1, 4e-3, freq=4.161e9)
+
+
+def test_every_reader_of_a_guided_wave_uses_the_cutoff_of_the_time_step():
+    """4167053312 Hz lies 1.3e-8 below what the 4.16 GHz cutoff asks for on 7.7 ps steps; float32 cannot tell."""
+    from rfx.measurement.record_end import echo_group_factor
+    from rfx.measurement.waveguide_power import power_wave_defined
+
+    freqs = jnp.array([4.161e9, 4167053312., 4.17e9], jnp.float32)
+    cfg = record(4.16e9, freqs=freqs, dt=7.7e-12, dx=4e-3, v_ref_t=jnp.eye(4)[0], i_ref_t=jnp.eye(4)[0])
+    expected = [False, False, True]
+    assert np.asarray(power_wave_defined(cfg)).tolist() == expected
+    traced = jax.jit(lambda f: power_wave_defined(cfg._replace(freqs=f)))(freqs)
+    assert np.asarray(traced).tolist() == expected
+    with pytest.warns(WaveguideCutoffWarning, match=r"bins \[0, 1\]"):
+        waves = np.asarray(ws.extract_waveguide_port_waves(cfg))
+    assert np.isnan(waves[:, :2]).all() and np.all(abs(waves[:, 2]) < 1e6)
+    stepped = np.sin(np.pi * 4.17e9 * cfg.dt) / (np.pi * cfg.dt)
+    assert echo_group_factor([cfg]) == pytest.approx(np.sqrt(1 - (4.16e9 / stepped)**2), rel=.01)

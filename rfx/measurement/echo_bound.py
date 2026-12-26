@@ -234,7 +234,13 @@ def with_resolved_ports(bound, built, resolved):
 
 def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=None,
                       smoothing=False, waveguide_ports=(), valid=None, design_box=None):
-    """Use precisely the smoothing shape reader and physical pole specs."""
+    """Use precisely the smoothing shape reader and physical pole specs.
+
+    None for a design of another shape than its box, which the step setup refuses by name.
+    """
+    if design_box is not None and tuple(jnp.shape(design_box.eps_r)) != tuple(
+            hi - lo for lo, hi in zip(design_box.bounds[::2], design_box.bounds[1::2])):
+        return None
     shapes = ()
     if smoothing:
         from rfx.geometry.smoothing import smoothed_shape_pairs

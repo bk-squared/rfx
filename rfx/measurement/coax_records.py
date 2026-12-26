@@ -9,7 +9,7 @@ from rfx._internal._precision import HIGHEST
 from rfx.core.jax_utils import complex_inv
 import numpy as np
 from rfx.grid import Grid
-from rfx.model.coax_stamp import SMA_PIN_RADIUS, SMA_OUTER_RADIUS, PTFE_EPS_R, _require_coaxial_aperture, _coaxial_port_geometry
+from rfx.model.coax_stamp import SMA_PIN_RADIUS, SMA_OUTER_RADIUS, PTFE_EPS_R, _require_coaxial_aperture, _coaxial_port_geometry, coax_conductor_cells
 
 if TYPE_CHECKING:
     from rfx.sources.coaxial_port import CoaxialPort
@@ -233,13 +233,16 @@ def _coaxial_plane_vi(e_u, h_u, h_v, *, center_u, center_v, inner_radius, outer_
     """V/I of field planes given as (samples, u coordinates, v coordinates), each at its own places."""
     u_coords = e_u[1]
     if radial_positions_m is None:
+        cell = float(np.min(np.diff(u_coords)))
+        rounding = 1e-6 * cell + min(4 * np.finfo(np.float32).eps * float(np.max(np.abs(u_coords))), 1e-2 * cell)
         radial_positions = u_coords - center_u
-        rounding = 1e-6 * float(np.min(np.diff(u_coords)))
         radial_positions = np.clip(radial_positions[
             (radial_positions >= inner_radius - rounding) & (radial_positions <= outer_radius + rounding)
         ], inner_radius, outer_radius)
-        if radial_positions.size < 2:
-            radial_positions = np.linspace(inner_radius, outer_radius, 33)
+        if not radial_positions.size:
+            raise ValueError(
+                f"no sample of the plane lies in the coax gap from {inner_radius:g} m to {outer_radius:g} m along +u; "
+                f"sample it on cells finer than {cell:g} m, or give radial_positions_m")
     else:
         radial_positions = np.asarray(radial_positions_m, dtype=np.float64)
 
@@ -268,9 +271,10 @@ def _coaxial_plane_vi(e_u, h_u, h_v, *, center_u, center_v, inner_radius, outer_
     h_v_loop = _interp_bilinear_plane(*h_v, loop_u, loop_v)
     h_phi = -h_u_loop * np.sin(angles) + h_v_loop * np.cos(angles)
 
+    single = radial_positions.size == 1 and radial_positions_m is None
     vi = coaxial_tem_reference_plane_vi(
-        radial_positions,
-        e_radial,
+        np.array([inner_radius, outer_radius]) if single else radial_positions,
+        np.zeros((*e_radial.shape[:-1], 2)) if single else e_radial,
         h_phi,
         h_sample_radius_m=h_radius,
         inner_radius=inner_radius,
@@ -426,8 +430,10 @@ def extract_coaxial_plane_vi_from_dft(
     It takes the DFT-plane outputs as the solver stores them (one per
     Ex/Ey/Hx/Hy component), reads each component at its own place in the
     cell (Ex and Hy half a cell up in x, Ey and Hx half a cell up in y) and
-    forms the radial line integral and the azimuthal loop integral of
-    :func:`coaxial_tem_reference_plane_vi_from_cartesian_plane`. The two H
+    forms the azimuthal loop integral of
+    :func:`coaxial_tem_reference_plane_vi_from_cartesian_plane`. The voltage
+    is the sum of Ex over the whole edges between the pin and the shell as
+    the mesh fills them, not up to the drawn radii. The two H
     planes stand half a cell above the E planes of the same index, so the
     current belongs to that height.
 
@@ -448,29 +454,44 @@ def extract_coaxial_plane_vi_from_dft(
     biased away from 1 by numerical asymmetries.
     """
 
-    _, direction, _, _, _, _ = _coaxial_port_geometry(grid, port)
+    from rfx.model.coax_mesh import feed_mesh, transverse_coordinates
+    from .coax_voltage import coax_voltage_weights
+    mesh = feed_mesh(grid, port)
+    _, direction, _, _, _, _ = _coaxial_port_geometry(mesh, port)
     current_sign = float(direction)
 
     _validate_coaxial_tem_geometry(port.pin_radius, port.outer_radius, eps_r=eps_r)
-    u_nodes = (np.arange(grid.nx, dtype=np.float64) - grid.pad_x_lo) * grid.dx
-    v_nodes = (np.arange(grid.ny, dtype=np.float64) - grid.pad_y_lo) * grid.dx
-    half = 0.5 * grid.dx
+    shapes = [np.shape(plane) for plane in (ex_dft, ey_dft, hx_dft, hy_dft)]
+    if len(set(shapes)) != 1:
+        raise ValueError(f"ex_dft/ey_dft/hx_dft/hy_dft must have identical shapes, got {shapes}")
+    u_nodes, v_nodes = (transverse_coordinates(mesh, axis, centres=False) for axis in (0, 1))
+    u_centres, v_centres = (transverse_coordinates(mesh, axis, centres=True) for axis in (0, 1))
 
     def plane(samples, u, v, name):
         return _validate_plane_field(samples, u, v, name=name), u, v
 
-    plane(ey_dft, u_nodes, v_nodes + half, "ey_dft")
-    return _coaxial_plane_vi(
-        plane(ex_dft, u_nodes + half, v_nodes, "ex_dft"),
-        plane(hx_dft, u_nodes, v_nodes + half, "hx_dft"),
-        plane(hy_dft, u_nodes + half, v_nodes, "hy_dft"),
+    ex = plane(ex_dft, u_centres, v_nodes, "ex_dft")
+    read = _coaxial_plane_vi(
+        ex,
+        plane(hx_dft, u_nodes, v_centres, "hx_dft"),
+        plane(hy_dft, u_centres, v_nodes, "hy_dft"),
         center_u=float(port.position[0]),
         center_v=float(port.position[1]),
         inner_radius=float(port.pin_radius),
         outer_radius=float(port.outer_radius),
         eps_r=float(eps_r),
+        radial_positions_m=(float(port.pin_radius), float(port.outer_radius)),
         current_sign=current_sign,
     )
+    cells = coax_conductor_cells(mesh, port, float(port.outer_radius))[:, :, None]
+    ladder = coax_voltage_weights(
+        mesh, center_xy=port.position[:2], pec_cell_mask=np.broadcast_to(cells, mesh.shape),
+        plane_index=plane_axial_index)
+    i, j, length = map(np.asarray, zip(*ladder))
+    radii = u_centres[i] - float(port.position[0])
+    return read._replace(
+        radial_positions_m=radii,
+        vi=read.vi._replace(voltage=np.sum(ex[0][..., i, j] * length, axis=-1), radial_positions_m=radii))
 
 
 STATUS_OK = 0

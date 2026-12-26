@@ -11,6 +11,7 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import RfxWarning
 from rfx.core.jax_utils import is_tracer
 from rfx.core.scale import wave_ratio
+from rfx.model.waveguide_modes import guided_wave_travels
 
 
 def driven_waveguide_indices(ports, *, amplitude_field="amplitude"):
@@ -25,8 +26,8 @@ class WaveguideCutoffWarning(RfxWarning):
 
 
 def power_wave_defined(cfg):
-    """A mode carries a power wave strictly above its own medium's cutoff."""
-    return cfg.freqs > cfg.f_cutoff
+    """A mode carries a power wave strictly above the cutoff its own medium and time step give it."""
+    return guided_wave_travels(cfg.freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
 
 
 def power_wave_pair(receiving, driving):

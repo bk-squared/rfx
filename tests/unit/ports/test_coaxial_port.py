@@ -263,30 +263,56 @@ def test_cartesian_plane_vi_covers_the_gap_when_no_node_lies_on_a_conductor():
     assert abs(got.vi.voltage) == pytest.approx(1.0, abs=5e-3)
 
 
-def test_solver_planes_are_read_at_the_places_of_their_components():
+def test_one_sample_in_the_gap_gives_the_whole_voltage_and_none_is_refused():
+    import numpy as np
+
+    axis = np.arange(-8, 9) * .5e-3
+    eu, ev = _tem_plane(axis, axis, 1.2e-3, 1.8e-3)
+
+    def read(inner, outer):
+        return coaxial_tem_reference_plane_vi_from_cartesian_plane(
+            axis, axis, eu, ev, -ev, eu, center_u_m=0.0, center_v_m=0.0,
+            inner_radius=inner, outer_radius=outer, eps_r=1.0)
+
+    assert abs(read(1.2e-3, 1.8e-3).vi.voltage) == pytest.approx(1.0, rel=1e-12)
+    with pytest.raises(ValueError, match="no sample of the plane lies in the coax gap"):
+        read(1.6e-3, 1.9e-3)
+
+
+@pytest.mark.parametrize("widths,node", [
+    (None, 16),
+    ([.5, .4, .3, .4] + [.5] * 24 + [.4, .3, .4, .5], 16),
+], ids=["uniform", "graded"])
+def test_a_matched_wave_on_the_built_line_reads_no_reflection(widths, node):
+    """The mode of the line as the cells fill it: 1 V, the current of its own impedance, on 0.5 mm cells."""
     import numpy as np
 
     from rfx.grid import Grid
+    from rfx.model.coax_mesh import feed_mesh
+    from rfx.model.coax_stamp import _coaxial_tem_edge_profile, coaxial_built_line_impedance
     from rfx.sources.coaxial_port import extract_coaxial_plane_vi_from_dft
 
-    eta, inner, outer = 376.730313668, 1e-3, 4e-3
-    z0 = eta * np.log(outer / inner) / (2 * np.pi)
-    reflections = []
-    for cells in (2, 4, 8):
-        d = 1e-3 / cells
-        middle = 5 * cells
-        grid = Grid(freq_max=1e9, domain=(2 * middle * d, 2 * middle * d, 4 * d), dx=d, cpml_layers=0)
-        node = (np.arange(grid.nx) - grid.pad_x_lo - middle) * d
-        port = CoaxialPort(position=(middle * d, middle * d, 0.0), face="bottom", pin_length=d,
-                           pin_radius=inner, outer_radius=outer, impedance=z0, excitation=None)
-        ex, hy = _tem_plane(node + d / 2, node, inner, outer)[0], _tem_plane(node + d / 2, node, inner, outer)[0] / eta
-        ey = _tem_plane(node, node + d / 2, inner, outer)[1]
-        got = extract_coaxial_plane_vi_from_dft(
-            grid=grid, port=port, plane_axial_index=1, ex_dft=ex, ey_dft=ey, hx_dft=-ey / eta,
-            hy_dft=hy, eps_r=1.0)
-        reflections.append(abs(coaxial_tem_reference_plane_s11(got.vi.voltage, got.vi.current, z0)))
-    assert reflections[0] < 5e-3
-    assert reflections[1] < reflections[0] / 2.5 and reflections[2] < reflections[1] / 2.5
+    d, eta, inner, outer = .5e-3, 376.730313668, .8e-3, 3.2e-3
+    if widths is None:
+        grid = Grid(freq_max=1e9, domain=(16e-3, 16e-3, 2e-3), dx=d, cpml_layers=0)
+        centre = node * d
+    else:
+        cells = np.array(widths) * 1e-3
+        sim = Simulation(freq_max=1e9, domain=(cells.sum(), cells.sum(), 2e-3), dx=d, boundary="pec",
+                         dx_profile=cells, dy_profile=cells)
+        grid, centre = sim._build_nonuniform_grid(), float(cells[:node].sum())
+    port = CoaxialPort(position=(centre, centre, 0.0), face="bottom", pin_length=d,
+                       pin_radius=inner, outer_radius=outer, impedance=50., excitation=None)
+    mesh = feed_mesh(grid, port)
+    ex, ey = _coaxial_tem_edge_profile(mesh, port, 0, outer)
+    planes = dict(ex_dft=ex, ey_dft=ey, hx_dft=-ey / eta, hy_dft=ex / eta)
+    got = extract_coaxial_plane_vi_from_dft(grid=grid, port=port, plane_axial_index=1, eps_r=1.0, **planes)
+    assert got.vi.voltage == pytest.approx(1.0, rel=1e-6)
+    assert abs(coaxial_tem_reference_plane_s11(
+        got.vi.voltage, got.vi.current, coaxial_built_line_impedance(mesh, ex, ey, 1.0))) < 5e-3
+    with pytest.raises(ValueError, match="identical shapes"):
+        extract_coaxial_plane_vi_from_dft(
+            grid=grid, port=port, plane_axial_index=1, eps_r=1.0, **dict(planes, ex_dft=np.stack([ex, ex])))
 
 
 def test_coaxial_tem_reference_plane_vi_validates_sampling_geometry():

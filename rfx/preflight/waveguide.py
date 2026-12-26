@@ -61,6 +61,7 @@ from rfx.errors import AccuracyWarning
 from rfx.model.graded_admission import host_cells
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
+from rfx.model.waveguide_modes import stepped_frequency
 from rfx.stepping.step_count import steps_for_periods, uniform_drive_grid, uniform_step_dt
 import math
 
@@ -1450,7 +1451,8 @@ def _validate_cfg_record_vs_far_boundary(
             f"{float(self._domain[axis_map[axis]]) * 1e3:.4g} mm domain, "
             f"absorber pad {pad_m * 1e3:.4g} mm included)"
         )
-        if f_c > 0.0 and f_min <= f_c:
+        stepped = float(stepped_frequency(f_min, dt, xp=np))
+        if f_c > 0.0 and stepped <= f_c:
             _w.warn(PreflightWarning(
                 f"{label} ({direction}): the lowest measured frequency "
                 f"f_min = {f_min / 1e9:.5g} GHz is at or below this port's "
@@ -1467,7 +1469,7 @@ def _validate_cfg_record_vs_far_boundary(
                 source="_validate_cfg_record_vs_far_boundary",
             ), stacklevel=3)
             continue
-        v_g = speed * math.sqrt(max(0.0, 1.0 - (f_c / f_min) ** 2)) if f_c > 0 else speed
+        v_g = speed * math.sqrt(max(0.0, 1.0 - (f_c / stepped) ** 2)) if f_c > 0 else speed
         if v_g <= 0.0 or far_path <= 0.0:
             continue
         tau_far = 2.0 * far_path / v_g

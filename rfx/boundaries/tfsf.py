@@ -451,25 +451,25 @@ def refuse_injection_plane_operands(cfg, grid, materials, updates, localized):
             for record, cut in operands_at(operands, select):
                 arrays.append(cut)
                 metadata.append((prefix, plane, record.name, record.vacuum, record.label))
-    if closed:
-        outside = ("closed_box TFSF requires vacuum outside the total-field box, in the scattered-field "
-                   "margin and the CPML, where an object sees no incident wave; non-vacuum material found at ")
-        for axis, (lo, hi) in bounds.items():
-            d = "xyz".index(axis)
-            for start, stop, plane in ((0, lo - 1, f"{axis}<{lo - 1}"), (hi + 2, grid.shape[d], f"{axis}>{hi + 1}")):
-                if start >= stop:
-                    continue
-                region = [slice(None)] * 3
-                region[d] = slice(start, stop)
+    region_name = "the total-field box" if closed or method_b else "the total-field slab"
+    outside = (f"{feature} requires vacuum outside {region_name}, in the scattered-field "
+               "margin and the CPML, where an object sees no incident wave; non-vacuum material found at ")
+    for axis, (lo, hi) in bounds.items():
+        d = "xyz".index(axis)
+        for start, stop, plane in ((0, lo - 1, f"{axis}<{lo - 1}"), (hi + 2, grid.shape[d], f"{axis}>{hi + 1}")):
+            if start >= stop or getattr(cfg, "far_wall", "") == f"{axis}_{'lo' if start == 0 else 'hi'}":
+                continue
+            region = [slice(None)] * 3
+            region[d] = slice(start, stop)
 
-                def select_outside(record, region=tuple(region)):
-                    if record.kinds and all(rule[kind] == "accept" for kind in record.kinds):
-                        return None
-                    return region
+            def select_outside(record, region=tuple(region)):
+                if record.kinds and all(rule[kind] == "accept" for kind in record.kinds):
+                    return None
+                return region
 
-                for record, cut in operands_at(operands, select_outside):
-                    arrays.append(cut)
-                    metadata.append((outside, plane, record.name, record.vacuum, record.label))
+            for record, cut in operands_at(operands, select_outside):
+                arrays.append(cut)
+                metadata.append((outside, plane, record.name, record.vacuum, record.label))
 
     def check(*values):
         for value, (head, plane, name, vacuum, label) in zip(values, metadata):

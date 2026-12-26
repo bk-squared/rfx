@@ -1248,13 +1248,13 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
     if lane in {"run_subgridded", "material_fit"}:
         from rfx.materials.pole_map import refuse_maps
         refuse_maps([p for m in _placed(sim) for p in (m.lorentz_poles or ())], lane)
-    if sim._precision == "float64":
+    if sim._precision != "float32":
         from rfx.sources.tfsf import is_oblique
         tfsf = sim._tfsf
         if tfsf is not None and is_oblique(tfsf.angle_deg) and tfsf.method == "bloch":
             raise RfxUnsupported(
-                "precision='float64' with oblique Bloch would compute complex64 fields. "
-                "Declare precision='float32' or use normal incidence for float64.")
+                f"precision={sim._precision!r} with oblique Bloch would compute complex64 fields. "
+                f"Declare precision='float32' or use normal incidence for {sim._precision}.")
     if lane == "run_subgridded":
         from rfx.materials.relative_strength import RelativeStrength
         if any(isinstance(p.kappa, RelativeStrength)
@@ -1271,7 +1271,6 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
         refuse_distributed_sources(sim, lane)
     if lane == "s_matrix_scan":
         _refuse_traced_conformal_shapes(sim, (run_args or {}).get("conformal_pec"))
-    refuse_undriven_drives(sim)
     from rfx.sources.wire_radius import require_radius_support
     require_radius_support(sim, lane)
     if (any(_thin(c) == "surface_impedance" for c in sim._thin_conductors)
@@ -1284,6 +1283,7 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
             from rfx._diagnostic_transport import diagnostic_refusal
             raise diagnostic_refusal(RfxUnsupported(message(lane, rows, sim, run_args, grid)), diagnostics)
         raise NotImplementedError(message(lane, rows, sim, run_args, grid))
+    refuse_undriven_drives(sim)
     from rfx.boundaries.model import refresh_boundary_model
     refresh_boundary_model(sim)
     from rfx.boundaries.features import admit_ntff, admit_waveguide

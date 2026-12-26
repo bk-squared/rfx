@@ -160,6 +160,12 @@ class CoaxialPlaneSourceSpec(NamedTuple):
     z_tem_ohm: float
 
 
+def coax_conductor_cells(grid, port, shell_inner_radius):
+    """The cells of one cross-section that the centre pin and everything outside the bore fill."""
+    pin_cells = coax_pin_cross_section(grid, port.position[:2], port.pin_radius)
+    return pin_cells | ~coax_cross_section(grid, port.position[:2], shell_inner_radius)
+
+
 def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
                             pec_cell_mask=None):
     """Unit-voltage TEM E on the realized Ex/Ey edges (host float64).
@@ -179,9 +185,7 @@ def _coaxial_tem_edge_profile(grid, port, e_plane_idx, shell_inner_radius,
 
     with jax.ensure_compile_time_eval():
         if pec_cell_mask is None:
-            pin_cells = coax_pin_cross_section(grid, port.position[:2], port.pin_radius)
-            bore_cells = coax_cross_section(grid, port.position[:2], shell_inner_radius)
-            cells = (pin_cells | ~bore_cells)[:, :, None]
+            cells = coax_conductor_cells(grid, port, shell_inner_radius)[:, :, None]
             edge_plane = 0
         else:
             cells = np.asarray(pec_cell_mask, dtype=bool)

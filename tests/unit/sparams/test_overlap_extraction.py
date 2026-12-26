@@ -1,5 +1,6 @@
 """TE10 mode normalization, S11 and S21 extraction, and mid-band passivity."""
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -186,19 +187,29 @@ def test_one_instant_separates_the_waves_up_and_down_the_guide(axis):
     at = np.indices(shape)
     turn = np.cross(np.eye(3)[v], np.eye(3)[u])[normal]
 
-    def read(up, down):
-        time, along = np.pi * freq * dt / 2, at[normal] - n // 2
-        electric = up * np.cos(time - 2 * half * along) + down * np.cos(time + 2 * half * along)
-        magnetic = up * np.cos(-time - half * (2 * along + 1)) - down * np.cos(-time + half * (2 * along + 1))
+    def read(up, down, angle=0., read_mode=overlap_modal_amplitude):
+        along = at[normal] - n // 2
+        before = angle - np.pi * freq * dt
+        electric = up * np.cos(angle - 2 * half * along) + down * np.cos(angle + 2 * half * along)
+        magnetic = up * np.cos(before - half * (2 * along + 1)) - down * np.cos(before + half * (2 * along + 1))
         profile = np.sin(np.pi * at[u] / n)
         state = init_state(tuple(shape))._replace(**{
             "e" + "xyz"[v]: jnp.asarray(profile * electric), "h" + "xyz"[u]: jnp.asarray(turn * profile * magnetic / impedance)})
-        return np.array(overlap_modal_amplitude(state, cfg, n // 2, dx))
+        return np.array(read_mode(state, cfg, n // 2, dx))
 
     one = read(1., 0.)[0]
     assert one > 0 and mode_self_overlap(cfg, dx) > 0
     for up, down in ((1., 0.), (0., 1.), (1., .5)):
-        np.testing.assert_allclose(read(up, down), (up * one, down * one), atol=1e-4 * one)
+        for angle in (0., .7, np.pi / 2, 2.6):
+            np.testing.assert_allclose(
+                read(up, down, angle), np.array([up, down]) * np.cos(angle) * one, atol=1e-4 * one)
+    by_frequency = jax.vmap(lambda f, state: overlap_modal_amplitude(state, cfg, n // 2, dx, freq=f), (0, None))
+    np.testing.assert_allclose(
+        read(1., .5, .7, lambda state, *_: jax.jit(lambda s: overlap_modal_amplitude(s, cfg, n // 2, dx))(state)),
+        read(1., .5, .7), rtol=1e-5)
+    swept = read(1., .5, .7, lambda state, *_: by_frequency(jnp.array([4e9, freq]), state))
+    assert np.isnan(swept[:, 0]).all()
+    np.testing.assert_allclose(swept[:, 1], read(1., .5, .7), rtol=1e-5)
     with pytest.raises(ValueError, match="cutoff"):
         overlap_modal_amplitude(init_state(tuple(shape)), cfg, n // 2, dx, freq=4e9)
 

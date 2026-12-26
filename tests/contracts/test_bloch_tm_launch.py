@@ -100,3 +100,57 @@ def test_declared_wall_at_the_far_end_reflects_tm(direction, wall, sign):
     kx = 2*np.arcsin(np.sqrt((np.sin(np.pi*f*dt)*h/(c*dt))**2 - np.sin(ky*h/2)**2))/h
     to_wall = .056 - .027 if direction == "+x" else .027
     np.testing.assert_allclose(spectra[1]/spectra[0] - 1, sign * np.exp(-2j*kx*to_wall), atol=.01, rtol=0)
+
+
+@pytest.mark.parametrize("angle,polarization", [(0., "ez"), (30., "ez"), (30., "p")])
+@pytest.mark.parametrize("place,where", [(.0015, "x<"), (.0525, "x>")])
+def test_a_slab_outside_the_launch_planes_is_refused(angle, polarization, place, where):
+    """No incident wave reaches it: its transmission read 1.00000 where the same slab inside gives 0.973."""
+    from rfx import Box
+    from rfx.errors import RfxRefusal
+
+    def loaded(at):
+        sim = cell()
+        sim.add_material("d", eps_r=4.)
+        sim.add(Box((at, 0., 0.), (at + .001, .007, .004)), material="d")
+        sim.add_tfsf_source(polarization=polarization, angle_deg=angle, f0=10e9, bandwidth=.14, margin=6)
+        return sim
+
+    for entry in ("run", "forward"):
+        with pytest.raises(RfxRefusal, match=f"vacuum outside the total-field slab.*{where}"):
+            getattr(loaded(place), entry)(n_steps=2)
+    loaded(.028).run(n_steps=2)
+
+
+def test_a_carrier_without_a_travelling_wave_on_the_mesh_is_refused():
+    """2.5 cells per wavelength: the Yee relation has no real longitudinal wave number."""
+    import jax
+    from rfx.errors import RfxRefusal
+
+    def sim(f0):
+        made = Simulation(freq_max=180e9, dx=.001, cpml_layers=8, domain=(.032, .004, .003),
+                          boundary=dict(x="cpml", y="periodic", z="periodic"))
+        made.add_tfsf_source(polarization="p", angle_deg=10., f0=f0, bandwidth=.1, margin=4)
+        return made
+
+    with pytest.raises(RfxRefusal, match="carries no travelling plane wave"):
+        sim(120e9).run(n_steps=2)
+    sim(60e9).run(n_steps=2)
+    kept = cell()
+    kept.add_tfsf_source(polarization="ez", angle_deg=30., f0=120e9, bandwidth=.1, margin=6)
+    kept.forward(n_steps=2, skip_preflight=True)
+    with pytest.raises(RfxRefusal, match="carries no travelling plane wave"):
+        kept.forward(n_steps=2, tfsf_angle_override=np.float32(10.), skip_preflight=True)
+    with pytest.raises(Exception, match="carries no travelling plane wave"):
+        jax.block_until_ready(jax.jit(lambda angle: kept.forward(
+            n_steps=2, tfsf_angle_override=angle, skip_preflight=True).time_series)(10.))
+
+
+def test_oblique_bloch_refuses_half_precision_fields():
+    from rfx.errors import RfxUnsupported
+
+    sim = Simulation(freq_max=15e9, dx=.001, cpml_layers=12, domain=(.056, .007, .004), precision="mixed",
+                     boundary=dict(x="cpml", y="periodic", z="periodic"))
+    sim.add_tfsf_source(polarization="p", angle_deg=30., f0=10e9, bandwidth=.14, margin=6)
+    with pytest.raises(RfxUnsupported, match="precision='mixed' with oblique Bloch"):
+        sim.run(n_steps=2)

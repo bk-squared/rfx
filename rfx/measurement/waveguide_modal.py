@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import NamedTuple
 import jax.numpy as jnp
+import numpy as np
 from rfx.core.jax_utils import is_tracer
 from rfx.model.waveguide_modes import (
     WaveguidePortConfig,
     component_areas,
     _compute_beta,
     _compute_mode_impedance,
+    guided_wave_travels,
 )
 from rfx.measurement.waveguide_s import (
     _shift_modal_waves,
@@ -63,8 +65,9 @@ def mode_self_overlap(cfg: WaveguidePortConfig, dx: float) -> float:
     """
     area_u, area_v = component_areas(cfg)
     turn = -1. if cfg.normal_axis == "y" else 1.
-    return turn * float(jnp.sum(
-        cfg.ey_profile * cfg.hz_profile * area_u - cfg.ez_profile * cfg.hy_profile * area_v))
+    overlap = turn * jnp.sum(
+        cfg.ey_profile * cfg.hz_profile * area_u - cfg.ez_profile * cfg.hy_profile * area_v)
+    return overlap if is_tracer(overlap) else float(overlap)
 
 
 def overlap_modal_amplitude(
@@ -79,21 +82,30 @@ def overlap_modal_amplitude(
       a_backward = (V - Z I) / (2 C_mode)
 
     One instant holds no frequency, so Z is taken at ``freq`` in Hz, by
-    default the centre frequency of the port's drive. The split is exact for a
-    wave of that frequency.
+    default the centre frequency of the port's drive. The state holds H half
+    a time step before E; the slope of the voltage along the guide brings I to
+    the instant of V. The split is exact for a wave of that frequency.
+    Below the cutoff no wave travels: a ``ValueError``, or NaN where ``freq``
+    is traced.
     """
     freq = cfg.src_fcen if freq is None else freq
-    if not is_tracer(freq) and not is_tracer(cfg.f_cutoff) and freq <= cfg.f_cutoff:
+    at = dict(medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
+    travels = guided_wave_travels(jnp.asarray([freq]), cfg.f_cutoff, **at)[0]
+    if not is_tracer(travels) and not travels:
         raise ValueError(
             f"overlap_modal_amplitude: freq={float(freq):g} Hz is not above the mode's cutoff of "
             f"{float(cfg.f_cutoff):g} Hz, so no wave of this mode travels.")
-    at = dict(medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
     half = jnp.real(_compute_beta(jnp.asarray([freq]), cfg.f_cutoff, **at)[0]) * cfg.dx / 2
     z_mode = jnp.real(_compute_mode_impedance(jnp.asarray([freq]), cfg.f_cutoff, cfg.mode_type, **at)[0])
     voltage = modal_voltage(state, cfg, x_idx, dx)
-    current = z_mode / jnp.cos(half) * modal_current(state, cfg, x_idx, dx)
+    late = z_mode / jnp.cos(half) * modal_current(state, cfg, x_idx, dx)
+    slope = modal_voltage(state, cfg, x_idx + 1, dx) - modal_voltage(state, cfg, x_idx - 1, dx)
+    turn = jnp.pi * freq * cfg.dt
+    along = jnp.where(travels, jnp.sin(2 * half), 1.)
+    current = (late - jnp.sin(turn) * slope / (2 * along)) / jnp.cos(turn)
     scale = 2.0 * mode_self_overlap(cfg, dx)
-    return (voltage + current) / scale, (voltage - current) / scale
+    forward, backward = (voltage + current) / scale, (voltage - current) / scale
+    return jnp.where(travels, forward, jnp.nan), jnp.where(travels, backward, jnp.nan)
 
 
 def update_waveguide_port_probe(cfg: WaveguidePortConfig, state,
