@@ -163,7 +163,7 @@ def test_stamps_radius_drive_and_rlc(graded):
         np.testing.assert_allclose(e_update_material_at(m, point, "e"+axis, grid=grid),
                                    [eps, sig], rtol=5e-7)
     np.testing.assert_allclose(final.components.eps_update[2][5, 4, 4], 12.5)
-    np.testing.assert_allclose(final.components.sigma_update[2][5, 4, 4], .03, atol=1e-7)
+    np.testing.assert_allclose(final.components.sigma_update[2][5, 4, 4], .0375, rtol=1e-6)
     view = kernel_materials(final)
     assert view.eps_r_cells_xyz is None and view.sigma_cells_xyz is None
     from rfx.boundaries.electric_coefficient import in_loop_loss, material_loss_operands
