@@ -218,9 +218,11 @@ def realization_table(prepared) -> RealizationTable:
     original_domain = getattr(sim._unresolved_domain, "declared", sim._unresolved_domain)
     rows.append(RealizationRow("domain", "domain", tuple(
         _axis(d.axis, (0., original_domain[a] if a < len(original_domain) and
-                      original_domain[a] > 0 else d.declared_length_m), (0., d.length_m),
+                      original_domain[a] > 0 else d.declared_length_m), (0., d.solved_length_m),
               float(np.mean(record.cell_sizes[a][d.padding[0]:d.padding[0] + max(d.n_cells, 1)])))
-        for a, d in enumerate(record.domain)), model="grid nodes",
+        for a, d in enumerate(record.domain)),
+        model=("grid nodes and conformal domain planes"
+               if any(d.conformal_end_m is not None for d in record.domain) else "grid nodes"),
         domain_geometry=record.domain,
         domain_face_cells_m=tuple((float(record.cell_sizes[a][d.padding[0]]),
             float(record.cell_sizes[a][max(d.padding[0] + d.n_cells - 1, d.padding[0])]))

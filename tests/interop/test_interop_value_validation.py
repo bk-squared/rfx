@@ -11,7 +11,7 @@ import json
 import pytest
 
 from rfx.api._spec import MaterialSpec
-from rfx.geometry.csg import Box, Cylinder, PolylineWire, Sphere
+from rfx.geometry.csg import Box, PolylineWire, Sphere
 from rfx.geometry.via import Via
 from rfx.interop import (
     UnsupportedDesignFeature,
@@ -65,10 +65,11 @@ def test_null_sequence_is_refused_before_iteration():
                          "params": {"points": None, "radius": 5e-5}})
 
 
-def test_none_axis_is_refused_rather_than_stringified():
-    with pytest.raises(UnsupportedDesignFeature, match="must be a string"):
-        shape_to_dict(Cylinder(center=(0.0, 0.0, 0.0), radius=1e-4,
-                               height=1e-3, axis=None))
+@pytest.mark.parametrize("axis", ["Z", "xy", None])
+def test_design_file_with_unknown_cylinder_axis_is_refused(axis):
+    with pytest.raises(ValueError):
+        shape_from_dict({"kind": "cylinder", "params": {
+            "center": [0.0, 0.0, 0.0], "radius": 1e-4, "height": 1e-3, "axis": axis}})
 
 
 def test_material_spec_in_a_name_slot_is_refused():
@@ -86,8 +87,8 @@ def test_traced_string_field_is_refused():
 
     def export_inside_trace(t):
         try:
-            shape_to_dict(Cylinder(center=(0.0, 0.0, 0.0), radius=1e-4,
-                                   height=1e-3, axis=t))
+            shape_to_dict(Via(center=(0.0, 0.0), drill_radius=1e-4, pad_radius=2e-4,
+                              layers=[(0.0, 1e-3)], material=t))
             captured["error"] = None
         except UnsupportedDesignFeature as exc:
             captured["error"] = str(exc)

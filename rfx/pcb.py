@@ -89,9 +89,9 @@ class Stackup:
     """PCB stackup builder.
 
     Layers are specified bottom-to-top (index 0 is the lowest z layer).
-    The stackup is centred at z = 0 so that
-    ``z_bottom = -total_thickness / 2`` and
-    ``z_top = +total_thickness / 2``.
+    The manufactured stack and the sheet model are each centred at z = 0.
+    The manufactured faces are at ±total_thickness / 2. For placements in
+    the model use the boxes returned by ``to_shapes``, in layer order.
 
     Parameters
     ----------
@@ -106,30 +106,52 @@ class Stackup:
 
     @property
     def total_thickness(self) -> float:
-        """Sum of all layer thicknesses (metres)."""
+        """Manufactured thickness in metres, including every foil."""
         return sum(layer.thickness for layer in self.layers)
 
     @property
     def num_layers(self) -> int:
         return len(self.layers)
 
-    def get_layer_z(self, name: str) -> tuple[float, float]:
-        """Return ``(z_lo, z_hi)`` of the named layer.
+    def _layer_intervals(self, *, manufactured: bool = False):
+        mats = [resolve_pcb_material(layer.material) for layer in self.layers]
+        metal = [_is_conductor_layer(m) for m in mats]
+        widths = [layer.thickness for layer in self.layers]
+        if not manufactured:
+            for i in range(1, len(widths) - 1):
+                if metal[i] and not metal[i - 1] and not metal[i + 1]:
+                    widths[i] = 0.0
 
-        The stackup is centred at z = 0.
+        z = -sum(widths) / 2.0
+        for i, (layer, mat, width) in enumerate(zip(self.layers, mats, widths)):
+            hi = z + width
+            plane = None
+            if metal[i]:
+                if i > 0 and not metal[i - 1]:
+                    plane = z
+                elif i + 1 < len(metal) and not metal[i + 1]:
+                    plane = hi
+                else:
+                    plane = z + 0.5 * width
+            yield layer, mat, z, hi, plane
+            z = hi
 
-        Raises
-        ------
-        KeyError
-            If no layer with *name* exists.
+    def get_layer_z(
+        self, name: str, *, manufactured: bool = False,
+    ) -> tuple[float, float]:
+        """Return the named layer interval in metres, centred about the stack.
+
+        By default the interval follows the model used by ``to_shapes``.
+        Use dielectric intervals directly for ``Via.layers``. An inner foil
+        between dielectrics has zero span. Outer foils retain their interval
+        and the sheet is on the face touching the dielectric.
+
+        Pass ``manufactured=True`` for the original build dimensions including
+        the full thickness of every foil. Unknown names raise ``KeyError``.
         """
-        z = -self.total_thickness / 2.0
-        for layer in self.layers:
-            z_lo = z
-            z_hi = z + layer.thickness
+        for layer, _, lo, hi, _plane in self._layer_intervals(manufactured=manufactured):
             if layer.name == name:
-                return (z_lo, z_hi)
-            z = z_hi
+                return lo, hi
         raise KeyError(f"No layer named {name!r} in stackup")
 
     def to_shapes(
@@ -159,17 +181,16 @@ class Stackup:
         layer is emitted as a ZERO-THICKNESS Box, the canonical sheet
         declaration.
 
-        The plane is the foil's DIELECTRIC INTERFACE, not its mid-plane
-        (§4 rule 2): the face it shares with the neighbouring dielectric
-        layer — ``z_hi`` when the dielectric is above, ``z_lo`` when it is
-        below (``z_lo`` when both, and the mid-plane only when neither
-        neighbour is a dielectric).  On the mid-plane the sheet sits half
-        a foil thickness OFF the laminate, and a mesh that puts a line at
-        both the interface and the sheet gets a 17.5 µm vacuum cell in
-        series with the board, with a ~23x dt
-        collapse on a standard 2-layer stack-up.  Dielectric layers keep
-        their finite extent, so the stack-up's z arithmetic
-        (``get_layer_z``, ``total_thickness``) is unchanged.
+        A foil with dielectrics on both sides occupies one shared plane
+        in the model. Omit that foil's thickness from the z advance and
+        centre the resulting stack. Each dielectric keeps its full thickness.
+        A foil with just one dielectric neighbour sits on that interface.
+        A foil with neither uses its midpoint. Face placement and the
+        centring of a two-layer board are unchanged.
+
+        Use the returned box corners for model z positions. The manufactured
+        dimensions from ``get_layer_z(name, manufactured=True)`` and ``total_thickness``
+        include all foils. Use ``get_layer_z(name)`` for via spans.
         """
         cx, cy = center_xy
         sx, sy = size_xy
@@ -179,37 +200,11 @@ class Stackup:
         y_hi = cy + sy / 2.0
 
         shapes: list[tuple[Box, str]] = []
-        z = -self.total_thickness / 2.0
-
-        mats = [resolve_pcb_material(la.material) for la in self.layers]
-        is_cond = [_is_conductor_layer(m) for m in mats]
-
-        for idx, layer in enumerate(self.layers):
-            z_lo = z
-            z_hi = z + layer.thickness
-            mat = mats[idx]
-            if is_cond[idx]:
-                below_is_dielectric = idx > 0 and not is_cond[idx - 1]
-                above_is_dielectric = (idx + 1 < len(self.layers)
-                                       and not is_cond[idx + 1])
-                if below_is_dielectric:
-                    z_sheet = z_lo
-                elif above_is_dielectric:
-                    z_sheet = z_hi
-                else:
-                    z_sheet = z_lo + 0.5 * layer.thickness
-                box = Box(
-                    corner_lo=(x_lo, y_lo, z_sheet),
-                    corner_hi=(x_hi, y_hi, z_sheet),
-                )
-            else:
-                box = Box(
-                    corner_lo=(x_lo, y_lo, z_lo),
-                    corner_hi=(x_hi, y_hi, z_hi),
-                )
+        for _, mat, lo, hi, plane in self._layer_intervals():
+            if plane is not None:
+                lo = hi = plane
+            box = Box(corner_lo=(x_lo, y_lo, lo), corner_hi=(x_hi, y_hi, hi))
             shapes.append((box, mat))
-            z = z_hi
-
         return shapes
 
     @classmethod

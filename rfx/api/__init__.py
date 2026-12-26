@@ -262,7 +262,9 @@ class Simulation(
         materials, no anisotropic/subpixel eps, no conformal PEC, no Kerr,
         not distributed. Any unsupported combination with
         ``stencil_order=4`` raises ``NotImplementedError``. Order 4 derates
-        the timestep by ~0.857x for stability (the (2,4) CFL bound).
+        the timestep by ~0.857x for stability (the (2,4) CFL bound). Fields
+        are mirrored at the domain walls, so the order holds up to them. The
+        time step itself stays second order.
 
     Absorber cells pad the outside of the physical ``domain``.
     """

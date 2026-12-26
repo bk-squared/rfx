@@ -63,7 +63,7 @@ CONFORMAL_MODEL_ADVISORY = (
     "0.7); judge a curved body by a mesh series (docs/guides/known_limitations.md).")
 
 
-def warn_conformal_model(conformal_pec=None):
+def warn_conformal_model(conformal_pec=None, *, walls=()):
     """Warn with the selected conformal model's measured limitations.
 
     Under Python's default warning filter it is shown once per calling
@@ -73,6 +73,11 @@ def warn_conformal_model(conformal_pec=None):
                'cut-face area floor; see the q-specific sphere measurements in '
                'docs/guides/support_matrix.md' if conformal_pec == "cut_cell_floor"
                else CONFORMAL_MODEL_ADVISORY)
+    for axis, lo, hi, n, dx in walls:
+        message += (
+            f" Conformal wall axis {axis!r}: solved {(hi-lo)*1e3:.12g} mm"
+            f" (planes {lo*1e3:.12g} to {hi*1e3:.12g} mm,"
+            f" grid {n} cells to {n*dx*1e3:.12g} mm).")
     warnings.warn(message, AccuracyWarning, stacklevel=user_stacklevel())
 
 

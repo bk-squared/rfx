@@ -7,6 +7,15 @@ import numpy as np
 from rfx.core.jax_utils import is_tracer
 
 
+def mode_field_axes(mode):
+    """Electric and magnetic axes shared by drive admission and energy reads."""
+    if mode == "2d_tmz":
+        return (2,), (0, 1)
+    if mode == "2d_tez":
+        return (0, 1), (2,)
+    return (0, 1, 2), (0, 1, 2)
+
+
 class Drives(NamedTuple):
     """Nodes and coefficients keyed by Yee component; waves are (wave, time).
 

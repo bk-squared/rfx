@@ -39,8 +39,8 @@ sim = Simulation(freq_max=5e9, domain=domain, dx=1e-3, boundary="cpml",
 
 sim.add_material("substrate", eps_r=4.3, sigma=0.02)
 sim.add_material("lossy_block", sigma=5.0e5)            # below the PEC threshold
-sim.add_material("water_body", eps_r=4.9,
-                 debye_poles=[DebyePole(delta_eps=74.1, tau=8.3e-12)])
+sim.add_material("water_body", eps_r=5.6,
+                 debye_poles=[DebyePole(delta_eps=74.61, tau=9.36e-12)])
 sim.add_material("resonant", lorentz_poles=[
     lorentz_pole(delta_eps=2.0, omega_0=2 * np.pi * 10e9, delta=1e8)])
 sim.add_material("plasma",                              # 10 GHz plasma frequency
@@ -59,9 +59,10 @@ sim.add_material("plasma",                              # 10 GHz plasma frequenc
 **Library materials** need no `add_material` call: `"vacuum"`, `"air"`,
 `"fr4"`, `"rogers4003c"`, `"rogers4350b"`, `"rt_duroid_5880"`, `"alumina"`,
 `"silicon"`, `"ptfe"`, `"water_20c"`, `"copper"`, `"aluminum"` and `"pec"`.
-The values are in `rfx.MATERIAL_LIBRARY`. The dielectric losses there are a
-constant conductivity matched at one frequency, so use your laminate's data
-for real designs.
+The values are in `rfx.MATERIAL_LIBRARY`. The `water_body` example above
+matches the one-pole model for pure water at 20 °C in `water_20c`.
+For laminate entries with constant conductivity matched at one frequency,
+use your laminate's data for real designs.
 
 **The conductor threshold.** Any material with `sigma >= 1e6` S/m is treated
 as PEC: tangential E is forced to zero and the conductivity is not used. So
@@ -224,6 +225,37 @@ at any thickness.
 
 The removed `two_plane=True` keyword of `add()` raises `TypeError`. Delete it:
 a PEC volume already gets both faces.
+
+### Layer positions on a board
+
+`stack.total_thickness` and `stack.get_layer_z(name, manufactured=True)`
+give the manufactured dimensions, including the copper. `stack.to_shapes()` returns boxes in layer
+order. For an inner foil between two dielectrics, both laminates meet at
+the same sheet. The model omits that foil thickness and centres the stack
+again. Each outer foil stays on its laminate face.
+
+For boards with inner planes, `stack.get_layer_z(name)` now follows the
+model. Use the default for the dielectric spans passed to `Via`. For
+fabrication drawings that need the previous coordinates, set
+`manufactured=True`. Outer foil intervals still have their full width.
+Take a sheet's exact plane from its returned box.
+
+For example, in `Stackup.standard_4layer()` the manufactured board is
+1.54 mm thick. The model's four planes are at −0.70, −0.50, +0.50 and
++0.70 mm before translation. Use those model coordinates for traces,
+via ends and ports. Apply the same translation to every layer.
+
+```python
+from rfx import Stackup, Via
+
+stack = Stackup.standard_4layer()
+boxes = stack.to_shapes()
+planes = {layer.name: box.corner_lo[2]
+          for layer, (box, _) in zip(stack.layers, boxes)
+          if box.corner_lo[2] == box.corner_hi[2]}
+via = Via(center=(0., 0.), drill_radius=0.25e-3, pad_radius=0.5e-3,
+          layers=[stack.get_layer_z("prepreg_top")])
+```
 
 ## Limits
 

@@ -330,6 +330,21 @@ together with conformal PEC is refused.
 Judge a curved body by a mesh series of at least three refinements; the
 known-limitations list has the numbers and the shapes conformal PEC refuses.
 
+**Wall loss on curves and slopes.** `add_wall_loss(shape=...)` applies the
+surface resistance to the staircase faces, so refinement leaves an error in
+loss and Q. For a round rod of radius R, the staircase perimeter tends to
+8R while the circumference is 2πR, and the field crowds at the outer corners of
+the steps. The loss is about 1.2 times too large for current along or around the
+rod; the known-limitations list has the numbers.
+
+The `wall_loss_staircase` preflight advisory flags a coated shape unless
+it is a `Box` or a grid-aligned `OrientedBox`. This includes imported
+meshes whose alignment is unknown. Explicit domain faces are grid-aligned.
+For a curved or slanted wall, compare loss or Q with an independent reference
+for the same shape and current direction before using the result. A stable
+frequency alone gives no assurance about Q. Conformal PEC cannot be combined
+with this wall-loss model.
+
 A rotated box (`OrientedBox`) has no conformal or smoothed form. A run with
 `conformal_pec=True`, or with a `Boundary(..., conformal=True)` face that turns
 it on, or with `subpixel_smoothing`, refuses a model that holds one, so a

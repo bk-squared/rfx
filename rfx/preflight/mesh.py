@@ -344,6 +344,9 @@ def _validate_mesh_quality(self) -> None:
 
         if isinstance(shape, (Sphere, Cylinder)):
             _warn_small_curved_body(self, entry, realized_cells, is_pec)
+            if not is_pec and not is_tracer(shape.radius):
+                from rfx.preflight.negative_permittivity import warn_curved_negative_permittivity
+                warn_curved_negative_permittivity(self, entry, mat, cell_sizes)
 
     from rfx.model.materials import assembled_as_pec
     pec_entries = [e for e in self._geometry if assembled_as_pec(self, e)]

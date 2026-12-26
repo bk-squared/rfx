@@ -137,6 +137,8 @@ class Boundary:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Boundary":
+        _refuse_unknown_keys(
+            d, ("lo", "hi", "lo_thickness", "hi_thickness", "conformal"), "an axis boundary")
         return cls(
             lo=d["lo"], hi=d["hi"],
             lo_thickness=d.get("lo_thickness"),
@@ -153,6 +155,13 @@ class Boundary:
 
 
 _BoundaryInput = Union[str, Boundary, dict]
+
+
+def _refuse_unknown_keys(d: dict, known: tuple[str, ...], what: str) -> None:
+    unknown = [key for key in d if key not in known]
+    if unknown:
+        raise ValueError(f"{what} does not take {', '.join(map(repr, unknown))}; "
+                         f"known keys: {', '.join(known)}")
 
 
 def _coerce_axis(value: _BoundaryInput) -> Boundary:
@@ -256,6 +265,7 @@ class BoundarySpec:
 
     @classmethod
     def from_dict(cls, d: dict) -> "BoundarySpec":
+        _refuse_unknown_keys(d, ("x", "y", "z"), "a boundary")
         return cls(x=d["x"], y=d["y"], z=d["z"])
 
 

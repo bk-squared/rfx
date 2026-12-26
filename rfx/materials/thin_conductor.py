@@ -929,22 +929,11 @@ def conductor_footprint(
 
 
 def warn_sheet_planes_inside_dielectric(sheets, eps_r) -> None:
-    """a realized sheet plane buried strictly inside a dielectric.
+    """Report equal dielectric samples across a realized sheet.
 
-    A sheet is realized ON one node plane.  When the primal cells on BOTH
-    sides of that plane along the sheet's normal carry the SAME dielectric,
-    the declared conductor is sitting half a cell inside a dielectric body
-    rather than on its interface — the geometry the declaration described
-    (a foil ON the laminate) is not the geometry the lattice realized.
-    That is the measurement in its honest form: the cavity gains a
-    half-cell of the wrong medium in series, 17 % on a 127 µm stack.
-
-    Reported through the ordinary ``warnings`` channel, once per sheet.
-    Nothing is re-sampled and nothing is refused — the remedy is to draw
-    the dielectric boxes up to the sheet plane, or the sheet on the
-    interface.  Preflight formalises this as a named check; this guard is
-    preflight-independent so the assembly warns even when preflight is
-    skipped.
+    A foil between matching laminates and a misplaced exterior sheet can
+    produce the same samples. The two values alone cannot establish a
+    displacement. Warn once per affected sheet without changing the grid.
 
     A no-op when there are no sheets or when ``eps_r`` is traced (the
     comparison would concretize a tracer).
@@ -979,15 +968,13 @@ def warn_sheet_planes_inside_dielectric(sheets, eps_r) -> None:
         _warnings.warn(
             f"PEC sheet {getattr(sp, 'name', None) or '<unnamed>'!s} realizes "
             f"on node plane {k} of axis {'xyz'[a]}, and the cells on BOTH "
-            f"sides of that plane carry the same dielectric (eps_r = "
-            f"{eps_val:.4g}) over {n_buried} of its footprint nodes. The "
-            "sheet is therefore buried half a cell inside the dielectric "
-            "instead of lying on its interface, so the realized cavity "
-            "carries half a cell of the wrong medium in series (a sheet-bounded "
-            "127 um dielectric stack measured a 17 % excess in sum(d/eps), "
-            "the series-capacitance electrical thickness). Draw the "
-            "dielectric bodies up to the sheet plane, or move the sheet to "
-            "the interface. Nothing is re-sampled.",
+            f"sides of that plane have the same dielectric permittivity (eps_r = "
+            f"{eps_val:.4g}) over {n_buried} of its footprint nodes. "
+            "This is expected for an inner plane between matching laminates. "
+            "If you intended an exposed sheet, check whether it is buried "
+            "inside a dielectric. A displaced interface changes the series "
+            "capacitance. Align the sheet and the intended dielectric face "
+            "on the same mesh line. Nothing is re-sampled.",
             AccuracyWarning,
             stacklevel=user_stacklevel(),
         )

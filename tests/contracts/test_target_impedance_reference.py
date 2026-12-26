@@ -9,6 +9,7 @@ import pytest
 
 from rfx import Simulation, target_impedance
 from rfx._internal._uniform_specs import LumpedPortSParamSpec
+from rfx.measurement.port_waves import port_metadata
 
 FREQS = np.array([4e9, 6e9, 8e9])
 TARGET = 100.0
@@ -55,10 +56,16 @@ def _box(ports, graded=False):
     (True, [(100.0, False, True)], False),
     (True, [(50.0, False, False), (100.0, True, True)], True),
 ])
-def test_forward_loss_is_formed_from_the_terminal_voltage_and_current(graded, ports, wire):
+def test_forward_loss_is_formed_from_the_terminal_voltage_and_the_drive(graded, ports, wire):
+    """The load's current is that of the port's resistor: the drive less the terminal voltage, over the resistance."""
     result = _box(ports, graded).forward(n_steps=400, skip_preflight=True, port_s11_freqs=FREQS)
-    _, accs = (result.wire_port_sparams if wire else result.lumped_port_sparams)[0]
-    z_in = np.asarray(accs[3 if wire else 0]) / np.asarray(accs[1])
+    meta, accs = (result.wire_port_sparams if wire else result.lumped_port_sparams)[0]
+    resistance, _, source = port_metadata(meta)
+    dt = float(result.dt)
+    n = np.arange(len(source))
+    drive = -dt * np.exp(-2j * np.pi * FREQS[:, None] * (n + .5) * dt) @ np.asarray(source, dtype=np.float64)
+    voltage = np.cos(np.pi * FREQS * dt) * np.asarray(accs[3 if wire else 0])
+    z_in = voltage * resistance / (drive - voltage)
     for f, z in zip(FREQS, z_in):
         loss = float(target_impedance(f, TARGET)(result))
         assert abs(loss - abs(z - TARGET) ** 2) <= 1e-4 * (abs(z) + TARGET) ** 2

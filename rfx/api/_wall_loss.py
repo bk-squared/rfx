@@ -30,6 +30,9 @@ class _WallLossMixin:
         or ``faces``, a subset of the six PEC domain face names. Surface
         resistance is sqrt(pi*f0*mu0/sigma_bulk); reactance is not modelled.
         Uniform and graded run()/forward() support staircase solids.
+        Loss is evaluated on the grid faces. On curved or slanted walls
+        it stays too large on any mesh, about 1.2 times for a round rod.
+        Check loss or Q against a reference for the same mode before use.
         """
         if (shape is None) == (faces is None):
             raise RfxRefusal("add_wall_loss requires exactly one of shape or faces")

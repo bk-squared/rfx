@@ -21,13 +21,13 @@ from rfx.core.small_loss import (
 )
 
 
-@partial(jax.jit, static_argnames=("periodic", "stencil_order", "bloch", "high_wall"))
+@partial(jax.jit, static_argnames=("periodic", "stencil_order", "bloch", "high_wall", "boundary"))
 def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
              periodic: tuple = (False, False, False),
              stencil_order: int = 2,
              bloch: tuple | None = None, *, high_wall: tuple[bool, bool, bool],
              magnetic_factors=(None, None, None),
-             h_row_factors=(None, None, None), bloch_operand=None) -> FDTDState:
+             h_row_factors=(None, None, None), bloch_operand=None, boundary=None) -> FDTDState:
     """Magnetic field half-step update (Faraday's law).
 
     H^{n+1/2} = H^{n-1/2} - (dt / μ) * curl(E^n)
@@ -36,8 +36,9 @@ def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
     For non-uniform z grids, use ``update_h_nu`` / ``update_e_nu`` instead.
 
     periodic: tuple of 3 bools selecting periodic boundary per axis (x, y, z).
-    stencil_order: 2 (default, byte-identical) or 4 (Fang (2,4) wide stencil,
-        reverting to 2nd order in the 1-cell ribbon at non-periodic faces).
+    stencil_order: 2 (default, byte-identical) or 4 (Fang (2,4) wide stencil).
+        Between the PEC walls named by ``boundary`` it reads their images; a
+        non-periodic axis without that keeps second-order rows at its ends.
     bloch: None (default, real path, byte-identical) or a length-3 tuple of
         per-axis complex phases ``exp(-j·k_axis·dx)`` for the oblique-periodic
         Bloch field-transformation.  When set, the fields must be a
@@ -75,16 +76,16 @@ def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
         (ch_x, ch_y, ch_z), h_row_factors)
 
     curl_x = (
-        _diff_fwd_o(ez, 1, periodic, so, bloch) / dx
-        - _diff_fwd_o(ey, 2, periodic, so, bloch) / dx
+        _diff_fwd_o(ez, 1, periodic, so, bloch, boundary=boundary) / dx
+        - _diff_fwd_o(ey, 2, periodic, so, bloch, boundary=boundary) / dx
     )
     curl_y = (
-        _diff_fwd_o(ex, 2, periodic, so, bloch) / dx
-        - _diff_fwd_o(ez, 0, periodic, so, bloch) / dx
+        _diff_fwd_o(ex, 2, periodic, so, bloch, boundary=boundary) / dx
+        - _diff_fwd_o(ez, 0, periodic, so, bloch, boundary=boundary) / dx
     )
     curl_z = (
-        _diff_fwd_o(ey, 0, periodic, so, bloch) / dx
-        - _diff_fwd_o(ex, 1, periodic, so, bloch) / dx
+        _diff_fwd_o(ey, 0, periodic, so, bloch, boundary=boundary) / dx
+        - _diff_fwd_o(ex, 1, periodic, so, bloch, boundary=boundary) / dx
     )
 
     hx = (state.hx.astype(_cdtype) - ch_x * curl_x).astype(_fdtype)
@@ -235,8 +236,9 @@ def update_e(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
     this replaces.
 
     periodic: tuple of 3 bools selecting periodic boundary per axis (x, y, z).
-    stencil_order: 2 (default, byte-identical) or 4 (Fang (2,4) wide stencil,
-        reverting to 2nd order in the 1-cell ribbon at non-periodic faces).
+    stencil_order: 2 (default, byte-identical) or 4 (Fang (2,4) wide stencil).
+        Between the PEC walls named by ``boundary`` it reads their images; a
+        non-periodic axis without that keeps second-order rows at its ends.
     bloch: None (default, real path, byte-identical) or a length-3 tuple of
         per-axis complex phases ``exp(-j·k_axis·dx)`` for the oblique-periodic
         Bloch field-transformation; requires stencil_order=2 and complex

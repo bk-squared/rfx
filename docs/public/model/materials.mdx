@@ -42,7 +42,7 @@ sim.add(Box((0.005, 0.005, 0.005), (0.045, 0.045, 0.005)), material="pec")
 | `copper` | 1.0 | 5.8×10⁷ | treated as PEC |
 | `aluminum` | 1.0 | 3.5×10⁷ | treated as PEC |
 | `pec` | 1.0 | 1×10¹⁰ | perfect conductor |
-| `water_20c` | 4.9 + one Debye pole | 0 | water at 20 °C |
+| `water_20c` | 5.6 + one Debye pole | 0 | pure water at 20 °C |
 
 The laminate σ values are a constant conductivity that matches the datasheet
 loss tangent at one frequency. Loss away from that frequency scales as 1/f, so
@@ -89,11 +89,26 @@ A Debye pole models dipolar relaxation (water, tissue):
 ```python
 from rfx import DebyePole
 
-sim.add_material("water_body", eps_r=4.9,
-                 debye_poles=[DebyePole(delta_eps=74.1, tau=8.3e-12)])
+sim.add_material("water_body", eps_r=5.6,
+                 debye_poles=[DebyePole(delta_eps=74.61, tau=9.36e-12)])
 ```
 
 `delta_eps` is εₛ − ε_∞ and `tau` is the relaxation time in seconds.
+
+The example matches `water_20c`. It uses the nominal pure-water microwave
+fit in [Kaatze, Table III](https://doi.org/10.1021/je00058a001) at 20 °C.
+The static relative permittivity is 80.21. Relaxation produces dielectric
+loss even with zero DC conductivity. Use the fit below 100 GHz. For saline
+water or another temperature, supply a model for those conditions.
+
+Earlier versions used a different pole. To reproduce a calculation that
+used the old entry, declare the old coefficients and use this name and
+the original mesh explicitly.
+
+```python
+sim.add_material("water_legacy", eps_r=4.9,
+                 debye_poles=[DebyePole(delta_eps=74.1, tau=8.3e-12)])
+```
 
 ### Lorentz and Drude poles
 

@@ -337,6 +337,11 @@
     },
     {
       "file": "rfx/core/yee.py",
+      "function": "_pec4_difference",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/core/yee.py",
       "function": "component_h_materials",
       "kind": "neighbour"
     },
@@ -518,6 +523,11 @@
     {
       "file": "rfx/measurement/_radiated_power.py",
       "function": "integrate_radiated_power",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/coax_records.py",
+      "function": "_coaxial_plane_vi",
       "kind": "roll/diff"
     },
     {

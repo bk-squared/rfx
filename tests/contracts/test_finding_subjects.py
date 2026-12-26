@@ -73,9 +73,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 109
+    assert len(CODE_SCOPE) == 110
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 81, 'place': 2, 'model': 24, 'mixed': 2}
+        'object': 81, 'place': 2, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -1015,6 +1015,7 @@ def test_undriven_subjects():
 def test_tfsf_model_scope():
     from tests.contracts.test_tfsf_boundary_admission import plane
     assert_target(plane(), 'tfsf_transverse_periodic', [()])
+    assert_target(plane(mode="2d_tez"), 'source_mode_conflict', [()])
 
 
 def test_precision_model_scope():

@@ -313,6 +313,15 @@ it cannot solve does not come back as a wrong number. This section lists every
 such refusal. Defects that are not refused are in
 [known limitations](known_limitations.md).
 
+### Uniform 2-D drive polarization
+
+A drive outside the selected field set would be invisible to the energy
+stop. Both `run()` and `forward()` refuse it even with `skip_preflight=True`.
+Use Ex, Ey or Hz in TEz and Ez, Hx or Hy in TMz. For a normal TF/SF wave
+choose `polarization="ey"` in TEz and `"ez"` in TMz. An Ey tilt toward z
+requires 3-D. These restrictions apply when a port is driven, including
+when selected by a calculator. Probes can still read the other components.
+
 ### Refused by solver path
 
 A model runs on one of these solver paths: `run()` or `forward()` on a uniform

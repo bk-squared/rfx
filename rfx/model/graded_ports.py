@@ -98,11 +98,12 @@ def assemble_graded_ports(sim, grid, materials, materials_drive, conductors, *,
     from rfx.sources._sampling import field_time_step
     from rfx.sources.port_drive import DriveRecipe
     drive_dt = field_time_step(grid.dt, resolve_field_dtype(sim._precision))
+    reads_terminals = getattr(sim, "_terminal_preparation", None) is not None
 
     def port_source(pe):
         return (DriveRecipe(pe.waveform, drive_dt, sizing_n, resolve_coefficient_dtype(sim._precision),
                             n_warmup)
-                if pe.excite else None)
+                if pe.excite and not reads_terminals else None)
 
     dom_lx = float(sim._domain[0])
     dom_ly = float(sim._domain[1])

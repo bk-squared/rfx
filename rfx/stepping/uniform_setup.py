@@ -883,6 +883,8 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     compiled from its owners once here, in ``dtype``, before the loop.
     """
     from rfx.model.materials import with_components
+    from rfx.sources.drive_modes import admit_step_drives
+    admit_step_drives(ctx.grid, ctx.drives)
     ctx = replace(ctx, materials=with_components(ctx.materials, ctx.grid, periodic=ctx.periodic))
     materials = ctx.materials
     tensor = materials.components.tensor

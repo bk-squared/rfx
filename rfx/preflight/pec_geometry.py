@@ -88,8 +88,6 @@ _OFF_LATTICE_EDGE_TOL = 5e-3
 _CAMPAIGN_MAX_OFFENDERS = 5
 
 
-
-
 def _validate_cfg_thin_conductor_thickness(self, _w) -> None:
     """Report unmodelled metal thickness relative to the nearest dielectric,
     excluding sheets that cover that dielectric's in-plane footprint."""

@@ -13,6 +13,21 @@ TRACED_SIGMA_GEOMETRY = (
     "from concrete geometry. Trace one of the two at a time."
 )
 
+OPTION_WORDS = {
+    "subpixel_smoothing": ("full_tensor", "kottke_pec"),
+    "conformal_pec": ("cut_cell_floor",),
+}
+
+
+def admit_option_word(option, value):
+    """Refuse a value the solve would otherwise read as True: anything but None, a flag or a listed word."""
+    words = OPTION_WORDS[option]
+    if value is None or value in (False, True, *words):
+        return
+    raise RfxUnsupported(
+        f"{option}={value!r} is not a known value. Use one of False, True, "
+        + ", ".join(repr(word) for word in words) + ".")
+
 
 def _traced_materials(sim, attribute):
     """Names of placed materials with a traced value for the given property."""
@@ -45,6 +60,7 @@ def admit_full_tensor(sim, value, *, distributed=False, devices=None, unsupporte
     A traced shape coordinate is refused when a dielectric Box is in the
     scene: the exact box content is scoped on concrete coordinates.
     """
+    admit_option_word("subpixel_smoothing", value)
     if value != "full_tensor":
         return
     if (unsupported or distributed or (devices is not None and len(devices) > 1)

@@ -404,13 +404,12 @@ _C4_FAR = -1.0 / 24.0
 
 
 def _ribbon_2nd(d4, d2, axis):
-    """Revert the first TWO and last TWO slices along ``axis`` to the 2nd-order
-    difference. The (2,4) far term f[i+2]-f[i-1] (fwd) / f[i+1]-f[i-2] (bwd)
-    reaches outside the domain for any gap within 2 cells of a non-periodic face;
-    those zero-padded far terms form a malformed stencil, so revert them. Width-2
-    covers every boundary-affected gap for BOTH directions (over-reverts at most
-    one interior-valid cell — negligible in the large domains 4th order targets;
-    for tiny axes it safely degenerates to all-2nd-order)."""
+    """Second-order rows for a bare kernel call that names no walls.
+
+    The first and last two slices revert to the second-order difference.
+    The two staggered curls are not transposes of each other there, so a model
+    with walls passes ``boundary`` and uses ``_pec4_difference``.
+    """
     lead = [slice(None)] * d4.ndim
     lead[axis] = slice(0, 2)
     trail = [slice(None)] * d4.ndim
@@ -420,7 +419,43 @@ def _ribbon_2nd(d4, d2, axis):
     return d4
 
 
-def _diff_fwd_o(arr, axis, periodic, order, bloch=None):
+def _pec_pair(boundary, axis):
+    """Whether metal walls, with or without loss, close both ends of ``axis``."""
+    if boundary is None or boundary.periodic[axis]:
+        return False
+    a = "xyz"[axis]
+    return {f"{a}_lo", f"{a}_hi"} <= boundary.pec_faces
+
+
+def _pec4_difference(field, axis, *, forward):
+    """Fourth-order difference between two metal walls, all rows.
+
+    N cells store N+1 rows. Tangential E sits on nodes 0..N and is odd about its
+    wall value, which is zero on PEC and finite on a wall with loss. Tangential H
+    sits in gaps 0..N-1 and is even about the walls; row N is a stored ghost and
+    is not read. The two differences are exact negative transposes, wall rows
+    included, which keeps the closed box reciprocal and its energy balanced.
+    """
+    rows = jnp.moveaxis(field, axis, 0)
+    if rows.shape[0] < 2:
+        return jnp.zeros_like(field)
+    if forward:
+        inner, low, high = rows, 2 * rows[:1] - rows[1:2], 2 * rows[-1:] - rows[-2:-1]
+    else:
+        inner = rows[:-1]
+        low, high = inner[:1], inner[-1:]
+    extended = jnp.concatenate((low, inner, high), axis=0)
+    values = _C4_NEAR * (inner[1:] - inner[:-1]) + _C4_FAR * (extended[3:] - extended[:-3])
+    if forward:
+        parts = (values, jnp.zeros_like(rows[:1]))
+    else:
+        near = _C4_NEAR + 2 * _C4_FAR
+        parts = (near * extended[1:2] + _C4_FAR * extended[2:3], values,
+                 -(near * extended[-2:-1] + _C4_FAR * extended[-3:-2]))
+    return jnp.moveaxis(jnp.concatenate(parts, axis=0), 0, axis)
+
+
+def _diff_fwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None):
     """Forward staggered first difference (f[i+1]-f[i] family), at i+1/2; the
     caller divides by dx. order=2 is byte-identical to ``_shift_fwd(arr)-arr``
     when ``bloch is None``.
@@ -442,6 +477,8 @@ def _diff_fwd_o(arr, axis, periodic, order, bloch=None):
         near = jnp.roll(arr, -1, axis) - arr
         far = jnp.roll(arr, -2, axis) - jnp.roll(arr, 1, axis)
         return _C4_NEAR * near + _C4_FAR * far
+    if _pec_pair(boundary, axis):
+        return _pec4_difference(arr, axis, forward=True)
     near = _shift_fwd(arr, axis) - arr
     far = _shift_fwd(_shift_fwd(arr, axis), axis) - _shift_bwd(arr, axis)
     return _ribbon_2nd(_C4_NEAR * near + _C4_FAR * far, near, axis)
@@ -460,6 +497,10 @@ def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=
     if order != 2 and boundary is not None and boundary.pmc_faces:
         raise NotImplementedError("PMC magnetic image: yee._diff_bwd_o far neighbors "
                                   "require stencil_order=2")
+    if order == 4 and _pec_pair(boundary, axis):
+        if frame is not None or owned is not None:
+            raise NotImplementedError("stencil_order=4 between PEC walls needs the whole axis in one array")
+        return _pec4_difference(arr, axis, forward=False)
     back = h_neighbor(arr, axis, periodic=periodic, boundary=boundary, frame=frame, owned=owned)
     if order == 2:
         if periodic[axis] and bloch is not None:
@@ -476,10 +517,11 @@ def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=
 
 
 class CurlBoundary(NamedTuple):
-    """Realized terminal walls and periodic axes of an E-update stencil.
+    """Realized terminal walls and periodic axes of the update stencils.
 
     Built from ``resolve_wall_faces`` by each single-device step setup.
     Tangential H is read with an odd image across each magnetic face.
+    With ``stencil_order=4`` both curls read the images of a pair of PEC walls.
     """
 
     pec_faces: frozenset = frozenset()

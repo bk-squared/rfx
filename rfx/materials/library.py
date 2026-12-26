@@ -28,7 +28,7 @@ MATERIAL_LIBRARY: dict[str, dict] = {
     "aluminum":    {"eps_r": 1.0, "sigma": 3.5e7},
     "pec":         {"eps_r": 1.0, "sigma": 1e10},
     "water_20c":   {
-        "eps_r": 4.9, "sigma": 0.0,
-        "debye_poles": [DebyePole(delta_eps=74.1, tau=8.3e-12)],
+        "eps_r": 5.6, "sigma": 0.0,
+        "debye_poles": [DebyePole(delta_eps=74.61, tau=9.36e-12)],
     },
 }

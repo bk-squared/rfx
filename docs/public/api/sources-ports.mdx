@@ -78,6 +78,13 @@ For oblique TM use a magnitude above 0.01° and below 90°.
 The modulated Gaussian drives a magnetic sheet with peak increment
 `amplitude` divided by the vacuum impedance, signed by the x direction.
 
+**Uniform 2-D drives.** Every active source and driven port must use a field
+carried by the model. For normal incidence in `mode="2d_tez"` (Ex, Ey, Hz),
+call `add_tfsf_source(polarization="ey")`. The default `"ez"` drives
+`mode="2d_tmz"` (Ez, Hx, Hy). Tilting the Ey wave introduces variation
+along z and requires 3-D. A vector probe can still read all six fields.
+A passive port becomes a drive when an S-matrix calculation excites its column.
+
 **`amplitude_kind`.** The default is `"current"`: the waveform amplitude is
 a current moment I in A·m, injected as the current density I/dV over the
 source cell (dV is the cell's volume), so E gains `Cb * I / dV` each step,

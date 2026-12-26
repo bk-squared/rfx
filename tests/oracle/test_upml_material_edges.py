@@ -83,7 +83,10 @@ def test_material_fills_the_edges_on_both_magnetic_walls(entry, wall):
 
 @pytest.mark.parametrize("dx", [1e-3, 0.5e-3, 0.25e-3])
 def test_receivers_mirrored_between_magnetic_walls_agree(dx):
-    """A uniform sheet between two magnetic walls has a mirror plane midway between them."""
+    """A uniform sheet between two magnetic walls has a mirror plane midway between them.
+
+    Mirrored updates round in another order, so the bar grows with the running sum of the field.
+    """
     lx, ly, lz = 0.010, 2 * dx, 0.040
     sim = Simulation(domain=(lx, ly, lz), dx=dx, cpml_layers=10, freq_max=10e9,
                      boundary=BoundarySpec(x="pmc", y="periodic", z="upml"))
@@ -99,6 +102,6 @@ def test_receivers_mirrored_between_magnetic_walls_agree(dx):
     traces = np.asarray(sim.run(n_steps=steps, skip_preflight=True).time_series)
     peak = np.abs(traces).max()
     assert peak > 1e-3
-    tol = 9 * np.spacing(np.float32(peak))
-    np.testing.assert_allclose(traces[:, 0], traces[:, 3], atol=tol, rtol=0.0)
-    np.testing.assert_allclose(traces[:, 1], traces[:, 2], atol=tol, rtol=0.0)
+    tol = 1.2e-7 * np.cumsum(np.abs(traces).max(axis=1)) + 9 * np.spacing(np.float32(peak))
+    assert np.all(np.abs(traces[:, 0] - traces[:, 3]) <= tol)
+    assert np.all(np.abs(traces[:, 1] - traces[:, 2]) <= tol)

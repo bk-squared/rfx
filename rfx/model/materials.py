@@ -62,6 +62,21 @@ def assembled_as_pec(sim, entry) -> bool:
     return float(sigma or 0.0) >= float(getattr(sim, "_PEC_SIGMA_THRESHOLD", 1e6))
 
 
+def conformal_wall_limits(sim, grid, axis):
+    """Domain wall planes after the existing transverse port restrictions."""
+    i = "xyz".index(axis)
+    lo = 0.0
+    hi = getattr(grid, "conformal_wall_ends", {}).get(axis, float(sim._unresolved_domain[i]))
+    for entry in sim._waveguide_ports:
+        if entry.direction[1] == axis:
+            continue
+        span = (entry.x_range, entry.y_range, entry.z_range)[i]
+        if span is not None:
+            lo = max(lo, float(span[0]))
+            hi = min(hi, float(span[1]))
+    return lo, hi
+
+
 def assemble_cells(
     sim, grid, *, include_thin_conductors=True, include_cpml_pad_extension=True,
     sheet_specs=None, pec_sheets=None, pec_wires=None, pad_fill_findings=None,
@@ -318,17 +333,7 @@ def assemble_cells(
         for face in conformal_faces:
             axis_name, side = face.split("_")
             axis_idx = "xyz".index(axis_name)
-            wall_lo = 0.0
-            wall_hi = float(_conformal_domain[axis_idx])
-            for entry in sim._waveguide_ports:
-                if entry.direction[1] == axis_name:
-                    continue
-                rng = (entry.x_range, entry.y_range,
-                       entry.z_range)[axis_idx]
-                if rng is None:
-                    continue
-                wall_lo = max(wall_lo, float(rng[0]))
-                wall_hi = min(wall_hi, float(rng[1]))
+            wall_lo, wall_hi = conformal_wall_limits(sim, grid, axis_name)
 
             corner_lo = [-big, -big, -big]
             corner_hi = [big, big, big]

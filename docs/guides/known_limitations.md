@@ -434,6 +434,34 @@ of the same mesh edge. Lumped conductances and films remain on their own edges.
 `subpixel_smoothing=True` admits all of these. A `sigma_override` array is then
 stepped as given, and the permittivity is smoothed as if the shapes had no loss.
 
+### A curved body of negative permittivity absorbs the wrong power, on meshes that look fine.
+
+Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_negative_permittivity_body.py::test_plasma_ball_and_rod_are_named_with_cells_in_the_radius)
+
+A plasma, or a metal at optical frequency, has a negative permittivity. On the cell staircase the steps of a curved surface are small corners, and corners of negative permittivity resonate by themselves, so the body absorbs another power than the drawn one. Smoothing is refused for materials with poles.
+A Drude sphere of 3 mm radius (plasma frequency 11 GHz, collision rate 0.5 GHz) in a plane wave, absorbed power over the power that falls on its cross-section:
+
+| cells in the radius | 3 GHz, permittivity −12 | 4.77 GHz, −4.3 | 6 GHz, −2.3 | 7.5 GHz, −1.1 |
+|---|---:|---:|---:|---:|
+| 10 | 0.095 | 2.50 | 4.16 | 1.25 |
+| 14 | 0.080 | 1.87 | 5.82 | 1.11 |
+| 20 | 0.073 | 1.56 | 6.27 | 1.00 |
+| the three extrapolated | 0.071 | 1.35 | 4.66 | 0.73 |
+| Mie | 0.051 | 0.50 | 9.17 | 0.56 |
+
+Near the sphere's own resonance (permittivity about −2) it absorbs too little, elsewhere too much. At 4.77 GHz it is still three times too much with 20 cells in the radius, which are 420 cells per wavelength. With 7 cells it reads 2.31, so 7 and 10 cells agree within 8 % on a value five times too large.
+More meshes show that the value is not settled. They do not lead to the right one: the extrapolation (second degree in the cell size) is 2.7 times too large at 4.77 GHz and half the right value at 6 GHz.
+A static model with the same cell rule and 10 % loss shows how far it reaches. Absorption over the exact value, for a sphere:
+
+| permittivity | −1.5 | −2.5 | −4 | −6 | −10 | −20 | −50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 7 cells in the radius | 0.7 | 2.6 | 4.2 | 13 | 2.9 | 2.0 | 1.7 |
+| 14 cells in the radius | 1.0 | 2.3 | 3.7 | 5.1 | 1.8 | 1.4 | 1.3 |
+
+Preflight names a `Sphere` or `Cylinder` whose permittivity is negative between a tenth of `freq_max` and `freq_max`. It does not judge a pole map or another shape.
+A flat slab with its faces on mesh lines agrees with the closed form. A cube on mesh lines is better than a sphere but not right: at permittivity −10 with 10 cells in half its side the static model absorbs 1.4 times too much, because the field at a real edge is resolved at first order only.
+Take the absorbed or scattered power of such a body from a closed form, or from a solver whose mesh follows the surface.
+
 ### Under a trace, preflight does not judge a traced permittivity, and two traced materials are smoothed as two media.
 
 Tracker: #2436

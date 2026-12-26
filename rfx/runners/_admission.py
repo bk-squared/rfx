@@ -830,6 +830,9 @@ FLOOR_LANES = frozenset({"run_uniform", "waveguide_s_matrix"})
 
 def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=None):
     """Keep a uniform pin and its operand declaration together on every entry."""
+    from rfx.model.smoothing_admission import admit_option_word
+    admit_option_word("conformal_pec", conformal)
+    admit_option_word("subpixel_smoothing", smoothing)
     floor = conformal == FLOOR_VALUE
     if grid is not None:
         from rfx.model.graded_grid import NonUniformGrid

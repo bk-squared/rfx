@@ -175,10 +175,10 @@ def test_e14_public_msl_pinned():
         with observe() as rows:
             result = sim.run(n_steps=2, compute_s_params=False, conformal_pec='cut_cell_floor')
             jax.block_until_ready(result)
-        calls = rows['port_drive_waveform']
-        assert calls
-        for local, _ in calls:
-            assert type(local['grid'].dt) is float
-            times = np.arange(local['n_steps'], dtype=np.float64)*local['grid'].dt
+        calls = rows['drive_samples']
+        assert calls and rows['port_drive_waveform']
+        for local, samples in calls:
+            assert type(local['dt']) is float
+            times = np.arange(local['n_steps'], dtype=np.float64)*local['dt']
             assert_value(local['times'], times, 0)
-            assert_value(local['samples'], gaussian(times, local['excitation']), 307)
+            assert_value(samples, gaussian(times, local['excitation']), 307)

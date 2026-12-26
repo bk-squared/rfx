@@ -148,12 +148,8 @@ def _interior(grid):
 def field_axes(grid):
     """(E axes, H axes) the grid's mode carries: 2-D TMz Ez, Hx, Hy; 2-D TEz
     Ex, Ey, Hz; 3-D all six."""
-    mode = getattr(grid, "mode", "3d")
-    if mode == "2d_tmz":
-        return (2,), (0, 1)
-    if mode == "2d_tez":
-        return (0, 1), (2,)
-    return (0, 1, 2), (0, 1, 2)
+    from rfx.core.drives import mode_field_axes
+    return mode_field_axes(getattr(grid, "mode", "3d"))
 
 
 def conserved_energy(state, next_h, eps, mu, volume, region, *, axes=((0, 1, 2), (0, 1, 2))):

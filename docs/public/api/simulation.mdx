@@ -48,7 +48,7 @@ sim = Simulation(
 | `precision` | `"float32"` (default), `"float64"` (enable JAX x64 first) or `"mixed"` (float16 fields). Float64 runs on one device on a uniform or graded mesh. Mixed supports ordinary runs and forward-mode derivatives on a uniform mesh on one device. Use `"float32"` for reverse mode. |
 | `pec_occupancy_model` | How a relaxed metal occupancy (`pec_occupancy_override` in `forward()`) enters the update. `"edge_keep"` (default) scales the E-edge update; `"kottke"` converts occupancy to an inverse-permittivity tensor on single-device uniform `forward()` and `topology_optimize()`. Graded `forward()` (including distributed) refuses `"kottke"` with an occupancy input. Uniform distributed `forward()` refuses occupancy overrides; `run()` has no occupancy input. |
 | `solver` | `"yee"` (default). `"adi"` was removed in 2.1 and is refused by name. |
-| `stencil_order` | `2` (default) or `4`. Order 4 only runs on a uniform, PEC or periodic, non-dispersive model. |
+| `stencil_order` | `2` (default) or `4`. Order 4 only runs on a uniform, PEC or periodic, non-dispersive model. It is fourth order in space up to the domain walls; the time step stays second order. |
 | `dt`, `dt_min_cell` | Pin the time step on a graded mesh (for mesh-as-design-variable work). Refused on a uniform mesh. |
 | `interface_eps` | The permittivity an E edge on a dielectric interface takes. `"sampled"` (default): the value assembled for each cell. `"dual_average"`: the area-weighted mean of the four cells around each E edge, on a graded mesh on one device (`run()` and `forward()`); it is refused with thin conductors, lumped RLC, Debye or Lorentz materials, `subpixel_smoothing`, `eps_override`, traced profiles and a graded periodic axis. |
 

@@ -298,7 +298,13 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
         from rfx.geometry.cell_table import build_cell_table
         from rfx.geometry.conformal import warn_conformal_model
         from rfx.model.conformal_rules import conformal_fractions_from_table
-        warn_conformal_model(conformal)
+        from rfx.model.materials import conformal_wall_limits
+        walls = []
+        for axis in getattr(grid, "conformal_wall_ends", {}):
+            span = grid.interior["xyz".index(axis)]
+            lo, hi = conformal_wall_limits(sim, grid, axis)
+            walls.append((axis, lo, hi, span.stop - span.start - 1, grid.dx))
+        warn_conformal_model(conformal, walls=walls)
         from rfx.geometry.rasterize_grid import refuse_traced_conformal_shape
         for shape in pec_shapes:
             refuse_traced_conformal_shape(shape)
@@ -429,6 +435,13 @@ def refuse_full_tensor_conformal(smoothing, conformal, pec_shapes):
 def refuse_tensor_conflicts(sim, grid, *, subpixel_smoothing, conformal_pec,
                             debye_spec, lorentz_spec, pec_shapes, kerr_chi3=None):
     """Refuse updates that cannot read geometry tensors, in run entry order."""
+    if conformal_pec is False:
+        for axis, end in getattr(grid, "conformal_wall_ends", {}).items():
+            span = grid.interior["xyz".index(axis)]
+            if end < (span.stop - span.start - 1) * grid.dx:
+                raise RfxUnsupported(
+                    f"conformal_pec=False would discard the cut wall on {axis!r}. "
+                    "Use Boundary(conformal=False) for a node wall or keep the conformal update.")
     refuse_full_tensor_conformal(subpixel_smoothing, conformal_pec, pec_shapes)
     if subpixel_smoothing:
         from rfx.geometry.smoothing import refuse_pmc_smoothing

@@ -177,6 +177,12 @@ class DomainAxisGeometry:
     length_m: float
     padding: tuple[int, int]
     declared_length_m: float
+    conformal_end_m: float | None = None
+
+    @property
+    def solved_length_m(self):
+        """Domain span to the physical boundary before any port aperture restriction."""
+        return self.length_m if self.conformal_end_m is None else self.conformal_end_m
 
 
 @dataclass(frozen=True)
@@ -542,7 +548,8 @@ def _build_record(sim, ctx, *, compact=False):
             end += 1
         domain.append(DomainAxisGeometry(axis, end - plo,
                                         float(nodes[a][end] - nodes[a][plo]),
-                                        (plo, phi), float(sim._domain[a])))
+                                        (plo, phi), float(sim._domain[a]),
+                                        getattr(ctx.grid, "conformal_wall_ends", {}).get(axis)))
     entities.extend(_pinned_entities(sim, ctx, assembled, nodes, sizes, compact=compact))
     if assembled.stamped_entities:
         from rfx.model.coax import stamped_geometry_entities

@@ -236,6 +236,13 @@ class FloquetPort:
     amplitude: float = 1.0
 
 
+def floquet_drive_component(entry):
+    """Electric field selected by the port orientation and polarization."""
+    if entry.polarization == "te":
+        return {"z": "ex", "x": "ey", "y": "ex"}[entry.axis]
+    return {"z": "ey", "x": "ez", "y": "ez"}[entry.axis]
+
+
 def floquet_port_source(grid, entry, freq_max, domain, n_steps, *, dtype):
     """The field source a Floquet port declaration drives: ``(center, FloquetSheet)``.
 
@@ -252,10 +259,7 @@ def floquet_port_source(grid, entry, freq_max, domain, n_steps, *, dtype):
     waveform = GaussianPulse(f0=f0, bandwidth=entry.bandwidth, amplitude=entry.amplitude)
     center = [domain[i] / 2.0 for i in range(3)]
     center["xyz".index(entry.axis)] = entry.position
-    if entry.polarization == "te":
-        component = {"z": "ex", "x": "ey", "y": "ex"}[entry.axis]
-    else:
-        component = {"z": "ey", "x": "ez", "y": "ez"}[entry.axis]
+    component = floquet_drive_component(entry)
     cell = field_index(grid, tuple(center), component)
     table = uniform_source_table(grid, cell, component, waveform, n_steps, None, dtype=dtype)
     return tuple(center), FloquetSheet(cell[0], cell[1], cell[2], component, table, "xyz".index(entry.axis))

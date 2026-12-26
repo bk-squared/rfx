@@ -186,6 +186,7 @@ def make_uniform_step(
         if not ctx.use_fast_he:
             frame.st = update_h(frame.st, materials, dt, curl_dx, periodic=periodic,
                 high_wall=high_wall, stencil_order=ctx.stencil_order, **bloch_args,
+                boundary=ctx.curl_boundary if ctx.stencil_order == 4 else None,
                 magnetic_factors=invariants["magnetic_factors"],
                 h_row_factors=invariants["h_row_factors"])
 

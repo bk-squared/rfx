@@ -135,7 +135,7 @@ def build_grid(sim, *, extra_waveguide_axes=""):
 
 def _build_uniform_grid(sim, axes):
     """Allocate a lattice for the selected axes, without feature admission."""
-    from rfx.grid import C0, Grid, _periodic_resolution, axis_kinds
+    from rfx.grid import C0, Grid, _periodic_resolution, axis_kinds, fitted_walls
     sim._require_uniform_mesh("uniform grid construction")
     periodic = "".join(a for a, yes in zip("xyz", sim._periodic_flags()) if yes)
     dx = sim._dx if sim._dx is not None else C0 / sim._freq_max / 20.0
@@ -157,8 +157,7 @@ def _build_uniform_grid(sim, axes):
     physical = periodic.replace("z", "") if sim._mode.startswith("2d") else periodic
     dx = _periodic_resolution(
         sim._domain, physical, dx, automatic=sim._declared_mesh["_dx"] is None,
-        wall_axes="".join(a for a in "xyz" if kinds[a] == "wall"
-                          and not (a == "z" and sim._mode.startswith("2d"))))
+        wall_axes=fitted_walls(kinds, kwargs["conformal_faces"], sim._mode.startswith("2d")))
     grid = Grid(**kwargs, dx=dx, periodic_axes=periodic, boundary_depths=depths)
     pin = sim._dt_pin
     if pin is not None:
@@ -209,7 +208,7 @@ def judge_wall_axes(sim, grid, *, boundary_depths=None):
             span = grid.interior[index]
             n = span.stop - span.start - 1
             cell = float(host_cells(grid, axis)[span.start])
-            solved = n * cell
+            solved = getattr(grid, "conformal_wall_ends", {}).get(axis, n * cell)
         rel = solved / length - 1
         judged_axes.add(axis)
         if not legacy_mismatch(rel, .01):

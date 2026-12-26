@@ -315,6 +315,8 @@ def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=No
 
 def admit_simulation(sim, *, root=None, materials=None, material_overrides=()):
     """Dispatch and preflight use the production rasterization, never shapes."""
+    from rfx.sources.drive_modes import admit_declared_drives
+    admit_declared_drives(sim)
     if sim._tfsf is None or sim._tfsf.closed_box:
         return ()
     import jax
@@ -488,6 +490,8 @@ def admit_setup(*, grid, tfsf, materials, waveguide_ports, ntff, updates,
     admit_grid_waveguide(grid, waveguide_ports)
     waveguide_ports = resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates, localized,
                                    design_box=updates.get("design_box"))
+    from rfx.sources.drive_modes import admit_surface_drives
+    admit_surface_drives(grid, tfsf, waveguide_ports)
     if tfsf is None:
         return waveguide_ports
     cfg = tfsf[0]

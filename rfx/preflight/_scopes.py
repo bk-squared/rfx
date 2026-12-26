@@ -88,6 +88,7 @@ CODE_SCOPE = {
     'volume_sheet_edge_mismatch': 'object',
     'sheet_slot_vacuum': 'object',
     'source_decoupled': 'object',
+    'source_mode_conflict': 'model',
     'source_on_graded_node': 'object',
     'subgrid_unsupported_feature': 'model',
     'tfsf_transverse_periodic': 'model',

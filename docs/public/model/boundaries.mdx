@@ -71,11 +71,12 @@ The rules the spec enforces when you build it:
   that face's layer count and may not exceed `cpml_layers` (preflight refuses it), which is the
   largest depth rfx allocates; a face without its own thickness gets
   `cpml_layers`.
-- `Boundary(lo="pec", hi="pec", conformal=True)` adds the Dey–Mittra conformal
-  correction at the two walls. The axis is still a wall axis, so the cell-count
-  rule below applies to it: under the default `snap="strict"` a length more
-  than 1 % off a whole number of cells is refused, and `snap="declared"`
-  accepts it with a warning.
+- `Boundary(lo="pec", hi="pec", conformal=True)` puts the domain walls at the
+  drawn planes on a uniform mesh. The grid covers the full interval, with
+  a cut in its last cell where needed. At 1 mm spacing, a 12.4 mm wall
+  uses 13 cells. Both snap modes judge the 12.4 mm physical span. The
+  node span remains 13 mm. A narrower port aperture can restrict the
+  planes. Omit the conformal boundary declaration for staircase walls.
 
 The 1.x arguments `pec_faces=` and `set_periodic_axes()` are gone; the error
 names the replacement (see [Upgrading to 2.0](/rfx/start/upgrading/)).
@@ -106,10 +107,9 @@ What an absorber needs from the model:
 
 ### How the domain becomes cells
 
-The grid holds whole cells, so a declared length is solved as a whole number
-of them:
+The grid stores whole cells. A conformal wall can cut the last one.
 
-- **An axis closed by walls on both faces** (PEC, PMC, or faces with no
+- **An axis closed by ordinary walls on both faces** (PEC, PMC, or faces with no
   absorber layers) is solved at the nearest whole number of cells. If that is
   more than 1 % off the declared length, the default `snap="strict"` refuses
   the model and the message names the nearest `dx` that fits;

@@ -297,7 +297,7 @@ def test_forward_checks_only_callback_window_bytes(mode):
     n_start, n_long = (window.start for window in record.windows[:2])
     assert 0 < n_long < n_start
     children, ctx = result.ringdown.tree_flatten()
-    assert children[19].shape == (2, 8)
+    assert children[20].shape == (2, 8)
     for row in (n_start, n_long, 0):
         channels = np.array(children[3], copy=True)
         channels[row] = 1
@@ -313,9 +313,9 @@ def test_forward_checks_only_callback_window_bytes(mode):
             with pytest.raises(ValueError, match="callback window sample bytes"):
                 rd.identification_record(changed)
     for index in (0, 1):
-        digest = np.array(children[19], copy=True)
+        digest = np.array(children[20], copy=True)
         digest[index, 0] ^= np.uint32(1)
-        altered = rd.RingdownForwardResult.tree_unflatten(ctx, (*children[:19], digest))
+        altered = rd.RingdownForwardResult.tree_unflatten(ctx, (*children[:20], digest))
         with pytest.raises(ValueError, match="callback window sample bytes"):
             rd.identification_record(result._replace(ringdown=altered))
 
@@ -326,7 +326,7 @@ def test_forward_precondition_failure_has_no_window_digests(monkeypatch):
 
     monkeypatch.setattr(rd.RingdownForward, "_check_solver_step", fail)
     result = box().forward(n_steps=SHORTEST["uniform"], ringdown=spec(), skip_preflight=True)
-    assert len(result.ringdown.tree_flatten()[0]) == 19
+    assert len(result.ringdown.tree_flatten()[0]) == 20
     record = rd.identification_record(result)
     assert record.identification_options == ()
     assert all(w.usage == "skipped" for w in record.windows)
@@ -672,7 +672,7 @@ def test_missing_or_legacy_results_refuse(concrete_probe):
         with pytest.raises(ValueError, match="run identification inputs"):
             rd.identification_record(result._replace(ringdown=legacy))
     children, ctx = concrete_probe.ringdown.tree_flatten()
-    legacy_children = children[:19]
+    legacy_children = children[:20]
     forward = rd.RingdownForwardResult.tree_unflatten(ctx, legacy_children)
     assert forward._channel_digest is None
     with pytest.raises(ValueError, match="callback window sample bytes"):
@@ -710,7 +710,7 @@ def test_traced_refusals(concrete_probe):
 
 def test_pytree_batch_refusal_and_indexing(concrete_probe):
     children, _ = concrete_probe.ringdown.tree_flatten()
-    assert len(children) == 20
+    assert len(children) == 21
     result = jax.jit(jax.vmap(lambda _: concrete_probe))(jnp.arange(2))
     with pytest.raises(ValueError, match=r"tree_map\(lambda a: a\[i\], result\)"):
         rd.identification_record(result)
