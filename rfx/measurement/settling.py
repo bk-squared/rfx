@@ -24,6 +24,7 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
                                    rounding_groups=None, _warn_stacklevel=2,
                                    known_drives=None, n_record=None,
                                    scale_groups=None, _channel_labels=None, reader=None,
+                                   _modal_read=None,
                                    echo_bound: Mapping[str, float | str | None] | None = None):
     """Adapt the per-bin pole-tail value witness to legacy dB report fields.
 
@@ -39,10 +40,12 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
     result = tail_share_witness(named, dt, source_end_index, freqs, freq_max=freq_max,
                                 rounding_groups=rounding_groups,
                                 scale_groups=scale_groups, _channel_labels=_channel_labels,
-                                known_drives=known_drives, n_record=n_record,
+                                known_drives=known_drives, n_record=n_record, _modal_read=_modal_read,
                                 _record_results=per_record if return_detail else None, reader=reader)
     from rfx.measurement.record_end import with_echo_bound
     db, detail = with_echo_bound(result.db, result._asdict(), echo_bound, dt)
+    if _modal_read is not None:
+        db, detail = _modal_read.apply(db, detail)
     if not return_detail:
         return db
     finite = {name: value for name, value in per_record.items() if np.isfinite(value)}
@@ -54,10 +57,13 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
 
 def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
                                    return_detail: bool = False, reader=None,
+                                   drive_index=None, reference_only=False, _result_axis=False,
                                    echo_bound: Mapping[str, float | str | None] | None = None):
-    """Per-bin pole-tail value witness over the four modal records per port.
+    """Judge reference planes and each driven port's own transmission probe.
 
-    sensitivities are judged by a separate witness
+    A matrix column reads only reference planes. Its normalization run
+    contributes the driven reference alone. Timing uses every plane.
+    Sensitivities are judged by a separate witness.
     """
     from rfx.core.jax_utils import is_tracer
     from rfx.measurement.modal import recorded as _recorded
@@ -95,16 +101,45 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
     bins = freqs if freqs is not None else (
         getattr(final_cfgs[0], "freqs", None) if final_cfgs else None)
     if freq_max is None and bins is not None and not is_tracer(bins):
-        freq_max = float(np.max(bins)) if np.size(bins) else None
-    return settling_db_from_named_records(
+        freq_max = float(np.max(np.asarray(bins))) if np.size(bins) else None
+    from rfx.measurement.settling_bins import ModalRead, aligned_detail, select_reader, waveguide_read_masks
+    from jax import ensure_compile_time_eval
+    with ensure_compile_time_eval():
+        selection = waveguide_read_masks(final_cfgs, bins, drive_index, reference_only, _result_axis)
+    modal_read = None
+    if selection is not None:
+        masks, own = selection
+        selected = np.logical_or.reduce(list(masks.values()))
+        channel_bins = {name: masks[name.split('/')[0]][selected] for name, _ in named}
+        named = [(name, y) for name, y in named if channel_bins[name].any()
+                 and (name.endswith('_ref_t') or name.split('/')[0] in own)]
+        bins = np.asarray(bins).reshape(-1)[selected]
+        reader = select_reader(reader, selected, channel_bins)
+        modal_read = ModalRead(channel_bins, {
+            f"port{i}/{name}": float(cfg.f_cutoff)
+            for i, cfg in enumerate(final_cfgs) for name in _SETTLING_RECORD_NAMES})
+    result = settling_db_from_named_records(
         named, source_end_index=source_end,
         scale_groups={name: f"{name.split('/')[0]}/{name.split('/')[1][0]}"
                       for name, _ in named},
         dt=getattr(final_cfgs[0], "dt", None) if final_cfgs else None,
         freqs=bins, freq_max=freq_max, record_noun="port records",
         known_drives=known_drives if isinstance(known_drives, ValueError) else (known_drives or None),
-        n_record=n_record,
+        n_record=n_record, _modal_read=modal_read,
         return_detail=return_detail, _warn_stacklevel=3, reader=reader, echo_bound=echo_bound)
+    if selection is None:
+        return result
+    if not return_detail:
+        return result if selected.any() else None
+    db, detail = result
+    detail = aligned_detail(detail, selected)
+    detail['eligible_per_port'] = masks
+    detail['withheld_bins'] = {port: np.flatnonzero(~mask).tolist()
+                               for port, mask in masks.items() if not mask.all()}
+    if not selected.any():
+        return None, {**detail, 'selection': 'withheld', 'status': 'absent', 'db': None,
+                      'worst_freq_hz': None, 'reason': 'no waveguide S entry is delivered'}
+    return db, detail
 
 
 def warn_postrun_energy_witness(
@@ -270,6 +305,8 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
     groups = _warning_groups(result, witness, every_output, groups)
     s_untagged = has_s and not any("S-parameters" in g.get("reads", ()) for g in groups)
     for row in groups:
+        if row.get('selection') == 'withheld':
+            continue
         reads = tuple(row.get("reads", ())) or declared
         if s_untagged:
             reads = ("S-parameters",) + reads
@@ -285,14 +322,17 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             bin_label = (f"worst bin {worst:.9g} Hz"
                          if worst is not None and np.isfinite(worst)
                          else "worst bin undetermined")
-            shares = np.asarray(row.get("share_per_bin", ()))
+            from rfx.measurement.settling_bins import eligible_values
+            shares = eligible_values(row, 'share_per_bin')
             peak = float(np.max(shares)) if shares.size else float("nan")
-            errors = np.asarray(row.get('record_end_error_per_bin', ()))
-            kappas = np.asarray(row.get('kappa_per_bin', ()))
+            errors = eligible_values(row, 'record_end_error_per_bin')
+            kappas = eligible_values(row, 'kappa_per_bin')
             quantity = (f", e_Q {np.max(errors):.9g}, kappa_Q {np.max(kappas):.9g}"
                         if errors.size and kappas.size else "")
             reason = row.get("reason") or ""
-            warning_witness = {**row, "reason": reason if row.get('echo_bound_refused') or "rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES" in reason else f"share {peak:.9g}"}
+            explain = (row.get('echo_bound_refused') or row.get('modal_growth_only')
+                       or "rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES" in reason)
+            warning_witness = {**row, "reason": reason if explain else f"share {peak:.9g}"}
             _warn_if_ringdown_truncated(
                 [np.nan if row.get('db') is None else row['db']], (), witnesses=[warning_witness],
                 n_steps=realized_n_steps,

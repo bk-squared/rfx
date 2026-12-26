@@ -2082,9 +2082,18 @@ Tracker: #3034
 
 S-parameters from a record of such a structure change with record length without
 settling. The settling witness reports this growth, and the warning names the
-identified growing pole, its e-folding time in steps and its largest share at the
-read bins. A passive structure cannot gain energy after its source ends; a longer
-record carries a larger error from this term.
+identified growing pole, its e-folding time in steps and its largest share.
+A passive structure cannot gain energy after its source ends.
+
+For waveguide records that supply S, the check also looks for a discarded growing
+term below the mode cutoff. Both overlapping fit windows must find it in the
+same channel, with frequency and growth agreeing within 0.01% and 1%. In each
+window its contribution at its own frequency must exceed 1% of the full-record
+DFT there, subject to the usual channel floor. This fitted growth can make an
+otherwise passing report undetermined even when all requested bins propagate.
+The pole share can then refer to its own frequency. No withheld bin receives
+an S score. The two fits share samples, so agreement alone cannot prove a
+physical instability.
 
 In a WR-90-size guide with a 22.86 × 2.406 mm cross-section, an eps_r 10 slab
 2.406 mm thick and 2.0 mm from the CPML face holds a TE10 field near 4.76 GHz that

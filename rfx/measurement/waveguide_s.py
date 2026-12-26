@@ -663,7 +663,11 @@ def extract_waveguide_s_matrix(
         if return_settling:
             from rfx.measurement.record_readers import waveguide_s_reader
             value, detail = settling_db_from_port_records(
-                final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=final_cfgs)), freq_max=getattr(grid, "freq_max", None),
+                final_cfgs, drive_index=drive_idx,
+                echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=final_cfgs)),
+                freq_max=getattr(grid, "freq_max", None),
                 return_detail=True, reader=waveguide_s_reader(final_cfgs, drive_idx))
             settling_runs.append(value)
             if settling_details is not None:
@@ -676,6 +680,26 @@ def extract_waveguide_s_matrix(
     if return_settling:
         return s_matrix, np.asarray(settling_runs, dtype=float)
     return s_matrix
+
+
+def _paired_column_settling(
+    device, reference, *, drive_index, device_echo_bound, reference_echo_bound, freq_max,
+):
+    """Judge the device column and only the reference port used to normalize it."""
+    from rfx.sparams._record_selection import _combine_rows
+
+    _, device_detail = settling_db_from_port_records(
+        device, drive_index=drive_index, echo_bound=device_echo_bound,
+        freq_max=freq_max, return_detail=True)
+    _, reference_detail = settling_db_from_port_records(
+        reference, drive_index=drive_index, reference_only=True,
+        echo_bound=reference_echo_bound, freq_max=freq_max, return_detail=True)
+    bins = np.empty(0) if is_tracer(device[0].freqs) else np.asarray(device[0].freqs)
+    column = _combine_rows([device_detail, reference_detail], bins)
+    for key in ('eligible_per_port', 'withheld_bins'):
+        if key in device_detail:
+            column[key] = device_detail[key]
+    return (float('nan') if column['db'] is None else column['db']), column
 
 
 def extract_waveguide_s_matrix_flux(
@@ -726,8 +750,8 @@ def extract_waveguide_s_matrix_flux(
 
 
     ``return_settling=True``: returns ``(S, settling_db)``;
-    the witness per drive is the WORST of the device and reference runs'
-    port records (the reference run produces the ``P_inc``/``a_inc``
+    the witness per drive covers the delivered device entries and the
+    driven reference port (the reference run produces the ``P_inc``/``a_inc``
     normalization, so its truncation corrupts the same S values). Scope:
     modal port records only — non-modal power crossing the flux plane
     enters the |S| magnitudes but is orthogonal-projected out of the
@@ -920,16 +944,18 @@ def extract_waveguide_s_matrix_flux(
                     f"device port resolved {dev_cfg.medium}; a reference run must share its port's medium "
                     "(fill the reference guide like the device's port section)")
         if return_settling:
-            _sd_dev, _detail_dev = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True)
-            _sd_ref, _detail_ref = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_mat_drive, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True)
-            settling_runs.append(
-                float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
-                else max(_sd_dev, _sd_ref))
+            value, detail = _paired_column_settling(
+                dev_final_cfgs, ref_final_cfgs, drive_index=drive_idx,
+                device_echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=dev_final_cfgs)),
+                reference_echo_bound=echo_delay_bound(
+                    grid, materials=ref_mat_drive, debye=ref_debye, lorentz=ref_lorentz,
+                    waveguide_ports=ref_final_cfgs),
+                freq_max=getattr(grid, "freq_max", None))
+            settling_runs.append(value)
             if settling_details is not None:
-                from rfx.sparams._tail_witness import combine_witness_details
-                settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
+                settling_details.append(detail)
 
         F_dev_drive = flux_spectrum(dev_final_mons[drive_idx])
 
@@ -1200,16 +1226,18 @@ def extract_waveguide_s_params_normalized(
                 "waveguide S-matrix extraction expected one final config per port"
             )
         if return_settling:
-            _sd_dev, _detail_dev = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True)
-            _sd_ref, _detail_ref = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True)
-            settling_runs.append(
-                float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
-                else max(_sd_dev, _sd_ref))
+            value, detail = _paired_column_settling(
+                dev_final_cfgs, ref_final_cfgs, drive_index=drive_idx,
+                device_echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=dev_final_cfgs)),
+                reference_echo_bound=echo_delay_bound(
+                    grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz,
+                    waveguide_ports=ref_final_cfgs),
+                freq_max=getattr(grid, "freq_max", None))
+            settling_runs.append(value)
             if settling_details is not None:
-                from rfx.sparams._tail_witness import combine_witness_details
-                settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
+                settling_details.append(detail)
 
         b_out_dev = []
         for recv_idx, cfg in enumerate(dev_final_cfgs):
@@ -1351,16 +1379,20 @@ def extract_multimode_s_matrix(
             field_dtype=field_dtype,
         )
         final_cfgs = result.waveguide_ports or ()
-        if settling_details is not None:
-            from rfx.measurement.record_readers import waveguide_s_reader
-            _, detail = settling_db_from_port_records(
-                final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True,
-                reader=waveguide_s_reader(final_cfgs, drive_flat_idx))
-            settling_details.append(detail)
         if len(final_cfgs) != n_total:
             raise RuntimeError(
                 f"Expected {n_total} final waveguide configs, got {len(final_cfgs)}"
             )
+        if settling_details is not None:
+            from rfx.measurement.record_readers import waveguide_s_reader
+            _, detail = settling_db_from_port_records(
+                final_cfgs, drive_index=drive_flat_idx,
+                echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=final_cfgs)),
+                freq_max=getattr(grid, "freq_max", None), return_detail=True,
+                reader=waveguide_s_reader(final_cfgs, drive_flat_idx))
+            settling_details.append(detail)
 
         a_drive, _ = _s_matrix_port_waves(
             final_cfgs[drive_flat_idx],
@@ -1570,15 +1602,19 @@ def extract_multimode_s_matrix_flux(
             **common_run_kw,
         )
         dev_final_cfgs = dev_result.waveguide_ports or ()
-        if settling_details is not None:
-            from rfx.sparams._tail_witness import combine_witness_details
-            _, ref_detail = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True)
-            _, dev_detail = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True)
-            settling_details.append(combine_witness_details(dev_detail, ref_detail))
         if len(dev_final_cfgs) != n_total:
             raise RuntimeError("multimode flux extraction expected one final config per channel")
+        if settling_details is not None:
+            _, detail = _paired_column_settling(
+                dev_final_cfgs, ref_final_cfgs, drive_index=drive_flat_idx,
+                device_echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=dev_final_cfgs)),
+                reference_echo_bound=echo_delay_bound(
+                    grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz,
+                    waveguide_ports=ref_final_cfgs),
+                freq_max=getattr(grid, "freq_max", None))
+            settling_details.append(detail)
 
         F_dev = [_modal_net_power(cfg) for cfg in dev_final_cfgs]
 

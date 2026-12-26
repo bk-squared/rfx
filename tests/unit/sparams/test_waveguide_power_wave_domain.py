@@ -208,8 +208,6 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
     monkeypatch.setattr(calculator, "_waveguide_s21_phase_residual", lambda *a, **kw: (None, {}))
     monkeypatch.setattr(calculator, "resolve_reported_planes", lambda *a, **kw: Record(reference=0.))
     monkeypatch.setattr(facade, "waveguide_plane_positions", lambda cfg: {"reference": 0.})
-    monkeypatch.setattr(facade, "settling_db_from_port_records", lambda *a, **kw: (-60., {}))
-    monkeypatch.setattr("rfx.sparams._tail_witness.combine_witness_details", lambda *a: {})
     monkeypatch.setattr(facade, "extract_waveguide_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
     calls = []
 
@@ -233,6 +231,9 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
     check_warning(caught)
     assert result.incident_dc is None
     s = np.asarray(result.s_params)
+    for drive, row in enumerate(result.settling_witness):
+        np.testing.assert_array_equal(row["eligible_per_bin"], np.isfinite(s[:, drive]).any(axis=0))
+        assert row["status"] == "undetermined"
     for i in range(2):
         for j in range(2):
             defined = np.array([False, False, i == j == 0, True])

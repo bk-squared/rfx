@@ -631,7 +631,7 @@ class IdentificationOps:
     memory_bound: Callable | None = None
 
 
-def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None):
+def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None, observe=None):
     """Return per-bin maxima and collect above-bar growing poles when requested."""
     from rfx.measurement.ringdown_tail import plain_dft
 
@@ -685,10 +685,19 @@ def _pole_contributions(model, series, bins, denominator, record_s, *, identific
             samples = np.exp((time - time[-1]) * model.s_growing[k])[:, None] * joint[k]
             with np.errstate(divide='ignore', invalid='ignore'):
                 ratio = np.abs(plain_dft(samples, model.dt, bins)) / denominator
+            if observe is not None:
+                observe(model.s_growing[k], samples)
             collect(model.s_growing[k], np.max(ratio), rule)
             value = np.maximum(value, np.max(ratio, axis=1))
         values[rule] = value
     return values
+
+
+def same_growing_pole(pole, member):
+    f1, f2 = abs(pole['frequency_hz']), abs(member['frequency_hz'])
+    g1, g2 = pole['growth_per_step'], member['growth_per_step']
+    return (abs(f1 - f2) <= 1e-4 * max(f1, f2)
+            and abs(g1 - g2) <= 1e-2 * max(g1, g2))
 
 
 def _group_growing_poles(poles):
@@ -705,10 +714,7 @@ def _group_growing_poles(poles):
         matches = []
         for index, group in enumerate(groups):
             for member in group:
-                f1, f2 = abs(pole['frequency_hz']), abs(member['frequency_hz'])
-                g1, g2 = pole['growth_per_step'], member['growth_per_step']
-                if (abs(f1 - f2) <= 1e-4 * max(f1, f2)
-                        and abs(g1 - g2) <= 1e-2 * max(g1, g2)):
+                if same_growing_pole(pole, member):
                     matches.append(index)
                     break
         members = [pole]
@@ -762,7 +768,7 @@ class TailShareWitness(NamedTuple):
 def _channel_tail_witness(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
                        scale_groups=None, _channel_labels=None, _tails=None,
-                       _window_starts=None):
+                       _window_starts=None, _modal_read=None):
     """Judge per-bin pole tails by agreement between two source-free windows.
 
     ``rounding_groups`` names co-located same-kind records whose peaks share
@@ -910,7 +916,10 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
             for columns in columns_by_key.values():
                 group_scale[:, columns] = raw_dft[:, columns].max(axis=1)[:, None]
             dropped = raw_dft < _MINUS_40_DB_AMPLITUDE * group_scale
-            kept_count += np.sum(~dropped, axis=1)
+            eligible = (np.column_stack([_modal_read.bins[name] for name in channel_names])
+                        if _modal_read is not None else True)
+            dropped &= eligible
+            kept_count += np.sum(eligible & ~dropped, axis=1)
             for k in range(len(bins)):
                 dropped_names[k].extend(channel_names[c] for c in np.flatnonzero(dropped[k]))
 
@@ -923,11 +932,12 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                                  freq_max=max(freq_max, float(np.max(bins))))
                 from rfx.measurement.ringdown_joint import expand_model_channels
                 model = expand_model_channels(model, active, y.shape[1])
-                unmasked = np.where(active, denom, np.inf)
+                unmasked = np.where(active & eligible, denom, np.inf)
                 return model, centered, np.where(dropped, np.inf, unmasked), unmasked
 
             main, main_series, main_denom, main_horizon = identify_window(start, n)
             other, other_series, other_denom, other_horizon = identify_window(check_start, check_stop)
+            modal_windows = []
             for model, series, window_denom, horizon_denom in (
                     (main, main_series, main_denom, main_horizon),
                     (other, other_series, other_denom, other_horizon)):
@@ -941,7 +951,15 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                     reasons.append(f"{label}: growing-pole judge {growth_status.status}: {growth_status.reason}")
                 undamped_poles.extend(undamped_rows(
                     model, n * dt, channel_names, growth_status.unresolved_tail_bound, _static_pole))
-                for rule, value in _pole_contributions(model, series, bins, window_denom, n*dt, identification=identification, growth=growth, growing_poles=growing_poles).items():
+                observe = None
+                if _modal_read is not None:
+                    observe, evidence = _modal_read.window(
+                        channel_names, np.isfinite(horizon_denom).any(axis=0),
+                        y, scale, columns_by_key, dt)
+                    modal_windows.append(evidence)
+                for rule, value in _pole_contributions(
+                        model, series, bins, window_denom, n*dt, identification=identification,
+                        growth=growth, growing_poles=growing_poles, observe=observe).items():
                     contributions[rule] = np.maximum(contributions.get(rule, np.zeros(len(bins))), value)
                     if rule == "kept non-static growing":
                         continue
@@ -950,6 +968,9 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                         reasons.append(
                             f"{label}: {rule} pole at read bin {bins[k]:.12g} Hz; "
                             f"identification-window term DFT / whole-record DFT = {value[k]:.12g} {comparison}")
+            if _modal_read is not None:
+                _modal_read.match(*modal_windows)
+
             def resolved_nonstatic(model):
                 classes = pole_classes(model)
                 keep = np.array([classes[k] != 0 and not _static_pole(model.pole(k), n*dt, 1e-6)
@@ -962,13 +983,14 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
             if _tails is not None:
                 for col, channel in enumerate(channel_names):
                     _tails[channel] = (tail[:, col] * scale[col], alt[:, col] * scale[col])
+            scored = eligible & ~dropped
             with np.errstate(divide="ignore", invalid="ignore"):
                 per_channel = np.abs(tail) / main_denom
                 other_channel = np.abs(alt) / other_denom
                 err_channel = np.abs(tail - alt) / np.minimum(main_denom, other_denom)
-            per_channel = np.where(dropped, 0., per_channel)
-            other_channel = np.where(dropped, 0., other_channel)
-            err_channel = np.where(dropped, 0., err_channel)
+            per_channel = np.where(scored, per_channel, 0.)
+            other_channel = np.where(scored, other_channel, 0.)
+            err_channel = np.where(scored, err_channel, 0.)
             if not np.isfinite(per_channel).all() or not np.isfinite(err_channel).all() or not np.isfinite(other_channel).all():
                 reasons.append(f"{label}: non-finite tail or zero in-record DFT")
                 continue
@@ -983,7 +1005,7 @@ def _channel_tail_witness(records, dt, source_end, freqs, *, identification: Ide
                         continue
                     columns = slice(offset, offset + array.shape[1])
                     peak = np.max(per_channel[:, columns])
-                    if np.any(~dropped[:, columns]) and not np.any(uncertain[:, columns]):
+                    if np.any(scored[:, columns]) and not np.any(uncertain[:, columns]):
                         _record_results[name] = float(20*np.log10(max(peak, np.finfo(float).tiny)))
                     offset += array.shape[1]
             if np.any(uncertain):
@@ -1036,7 +1058,8 @@ def settling_verdict(settling_db) -> str:
 
 def record_end_error(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max,
                      rounding_groups=None, _record_results=None, known_drives=None,
-                     n_record=None, scale_groups=None, _channel_labels=None, reader=None):
+                     n_record=None, scale_groups=None, _channel_labels=None, reader=None,
+                     _modal_read=None):
     """One record-end rule, with an identity or linear/ratio quantity reader.
 
     Reader entries contain one linear operand, or (b, a) for a ratio. Each
@@ -1061,7 +1084,7 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
         rounding_groups=rounding_groups if reader is None else None,
         _record_results=_record_results, known_drives=known_drives,
         n_record=n_record, scale_groups=scale_groups, _channel_labels=_channel_labels,
-        _tails=tails, _window_starts=windows)
+        _tails=tails, _window_starts=windows, _modal_read=_modal_read)
     result = result._replace(tails_per_channel={k: v[0] for k, v in tails.items()},
                              second_tails_per_channel={k: v[1] for k, v in tails.items()},
                              window_starts=windows)
@@ -1108,19 +1131,21 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     reasons = []
     for entry, operands in reader['entries'].items():
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
-        for weights in operands:
-            q = sum(w * spectra[name] for name, w in weights.items())
-            numerator = sum(abs(w) * abs(aligned_tails[name][0])
+        read = reader.get('entry_bins', {}).get(entry, slice(None))
+        for operand in operands:
+            weights = {name: w[read] if np.ndim(w) else w for name, w in operand.items()}
+            q = sum(w * spectra[name][read] for name, w in weights.items())
+            numerator = sum(abs(w) * abs(aligned_tails[name][0][read])
                             for name, w in weights.items() if name not in skip)
-            alternate = sum(abs(w) * abs(aligned_tails[name][1])
+            alternate = sum(abs(w) * abs(aligned_tails[name][1][read])
                             for name, w in weights.items() if name not in skip)
             with np.errstate(divide='ignore', invalid='ignore'):
-                error += numerator / abs(q)
-                other += alternate / abs(q)
-                kappa += sum(abs(w) * abs(spectra[name]) for name, w in weights.items()) / abs(q)
-                floor += sum(abs(w) * sigma[name] for name, w in weights.items()) / abs(q)
-        error += kappa * drive
-        other += kappa * drive
+                error[read] += numerator / abs(q)
+                other[read] += alternate / abs(q)
+                kappa[read] += sum(abs(w) * abs(spectra[name][read]) for name, w in weights.items()) / abs(q)
+                floor[read] += sum(abs(w) * sigma[name] for name, w in weights.items()) / abs(q)
+        error[read] += kappa[read] * drive[read]
+        other[read] += kappa[read] * drive[read]
         errors[entry], kappas[entry], floors[entry] = error, kappa, floor
         second_errors[entry] = other
         entry_reason = ''
