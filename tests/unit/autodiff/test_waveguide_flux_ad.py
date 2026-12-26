@@ -119,5 +119,21 @@ def test_flux_smatrix_forward_matches_untraced():
     np.testing.assert_allclose(sb, sa, rtol=1e-5, atol=1e-7)
 
 
+def test_flux_smatrix_jit_grad_matches_eager():
+    """#3872: the flux S-matrix must compile together with its design.
+
+    The port modal tables depend only on mesh and frequencies, so building
+    them under jax.jit must not leak tracers into the extraction. The jitted
+    value and gradient must match the eager ones.
+    """
+    deps0 = jnp.asarray(0.5, dtype=jnp.float32)
+    val_eager, g_eager = jax.value_and_grad(_s21_mag2)(deps0)
+    val_jit, g_jit = jax.jit(jax.value_and_grad(_s21_mag2))(deps0)
+    assert np.isfinite(float(val_jit))
+    assert np.isfinite(float(g_jit)), f"jit grad is {g_jit}"
+    np.testing.assert_allclose(float(val_jit), float(val_eager), rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(float(g_jit), float(g_eager), rtol=1e-4, atol=1e-7)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-q"])

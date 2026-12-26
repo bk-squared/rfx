@@ -22,6 +22,7 @@ from rfx.boundaries.depths import resolve_face_depths
 
 import math  # noqa: F401
 
+import jax
 import jax.numpy as jnp
 import numpy as np  # noqa: F401
 
@@ -389,6 +390,19 @@ class _CompileMixin:
         return entry.f0 if entry.f0 is not None else self._default_waveguide_f0(freqs)
 
     def _build_waveguide_port_config(
+        self,
+        entry: _WaveguidePortEntry,
+        grid: Grid,
+        freqs: jnp.ndarray,
+        n_steps: int,
+    ):
+        # The port tables depend only on mesh and frequencies, never on a
+        # traced eps_override. Build them eagerly so they stay concrete under
+        # jax.jit / jax.grad(jax.jit(...)) and can be read as numbers later.
+        with jax.ensure_compile_time_eval():
+            return self._build_waveguide_port_config_eager(entry, grid, freqs, n_steps)
+
+    def _build_waveguide_port_config_eager(
         self,
         entry: _WaveguidePortEntry,
         grid: Grid,
