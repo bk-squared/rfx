@@ -35,9 +35,8 @@ def _assemble(lane: str, pms, spectra_vp, freqs32, dt):
     import jax.numpy as jnp
 
     acc_dtype = np.asarray(pms[0].accs[2]).dtype
-    S = np.asarray(_assemble_core(
+    return np.asarray(_assemble_core(
         lane, pms, [jnp.asarray(np.asarray(a), dtype=acc_dtype) for a in spectra_vp], freqs32, dt))
-    return S.astype(np.complex64) if lane == "uniform" else S
 
 
 def _assemble_core(lane: str, pms, vp, freqs32, dt):

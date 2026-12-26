@@ -154,8 +154,7 @@ class _ForwardReportContext:
         a copy of the plan uses that realized bound for the report's witness.
         On the uniform lane the plain S goes into
         ``run()``'s container for the lane's single wire port
-        (``rfx/runners/uniform.py``): (1, 1, nf) complex64, whatever the
-        accumulator dtype (complex128 under x64).
+        (``rfx/runners/uniform.py``): (1, 1, nf) in the accumulators' dtype.
         """
         from dataclasses import replace
         from types import SimpleNamespace
@@ -184,7 +183,7 @@ class _ForwardReportContext:
         metas = _with_sources(metas, res._sources)
         s_plain = np.asarray(res._s_plain)
         if plan.lane == "uniform":
-            s_plain = s_plain.reshape(1, 1, -1).astype(np.complex64)
+            s_plain = s_plain.reshape(1, 1, -1)
         result_like = SimpleNamespace(
             wire_port_sparams=tuple(zip(metas, res._accs)), s_params=s_plain,
             grid=grid, freqs=self.bins, dt=self.step)

@@ -86,6 +86,8 @@ _HOST = "host arithmetic on Python/NumPy values"
 _VACUUM = "a vacuum constant: EPS_0 divides no permittivity"
 _C0 = "host: c0 or the wave impedance from EPS_0 and MU_0"
 _ENERGY = "a diagnostic energy: EPS_0 multiplies fields, divides nothing"
+_STORED = ("the stored energy that ends a run: EPS_0 scales polarizations, charges and inductances "
+           "that the step has already used; it builds no E coefficient")
 _SUBGRID = ("the SBP-SAT coupling takes SI eps, but no traced permittivity "
             "reaches the subgridded lane: forward()/optimize() refuse "
             "add_refinement (#1240) and run() takes no eps_override")
@@ -149,8 +151,11 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/sources/tfsf.py", "update_tfsf_1d_e"): _VACUUM + " (the 1-D auxiliary line)",
     ("rfx/stepping/tfsf_2d.py", "_update_e_tez"): _VACUUM + " (the 1-D auxiliary line)",
     ("rfx/stepping/tfsf_2d.py", "_update_e_tmz"): _VACUUM + " (the 1-D auxiliary line)",
+    ("rfx/stepping/tfsf_2d.py", "_update_e_tmxy"): _VACUUM + " (the auxiliary line of a TM wave)",
+    ("rfx/stepping/tfsf_2d.py", "_magnetic_sheet"): _C0,
     ("rfx/sources/tfsf_2d.py", "apply_tfsf_2d_e"): _VACUUM,
     ("rfx/sources/tfsf_2d.py", "oblique_angle_fields"): _C0,
+    ("rfx/sources/tfsf_2d.py", "require_travelling_carrier"): _C0,
     ("rfx/stepping/tfsf_oblique.py", "apply_methodB_e"): _VACUUM,
     ("rfx/model/waveguide_modes.py", "_compute_mode_impedance"):
         "port medium is a concrete resolved scalar; traced section permittivity is refused",
@@ -171,6 +176,9 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/subgridding/sbp_sat_2d.py", "_update_ez_interior_2d"): _VACUUM,
     ("rfx/subgridding/sbp_sat_2d.py", "compute_energy_2d"): _ENERGY,
     ("rfx/subgridding/sbp_sat_3d.py", "compute_energy_3d"): _ENERGY,
+    ("rfx/measurement/reactive_energy.py", "_lorentz"): _STORED,
+    ("rfx/measurement/reactive_energy.py", "pole_energy"): _STORED,
+    ("rfx/measurement/reactive_energy.py", "circuit_energy"): _STORED,
     ("rfx/measurement/energy_loss.py", "sheet_storage"):
         "the stored energy read out of A and B; EPS_0 only scales the result",
     ("rfx/preflight/film_edge_loss.py", "_judge"):
@@ -179,9 +187,11 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
         "unit conversion of concrete solved coefficients into Meep's conductivity, on the host",
     ("rfx/interop/emitters/meep.py", "_plan_media"):
         "unit conversion of a concrete declared conductivity into Meep's D-conductivity, on the host",
+    ("rfx/geometry/_lossy_edges.py", "loss_factor_per_sigma"):
+        "the ratio 1 / (w EPS_0) between a conductivity and a loss factor in the fit of a cut edge; the update coefficient is built later",
 }
 
-ALLOWLIST_CEILING = 54
+ALLOWLIST_CEILING = 59
 
 HELPER = "si_value_eps_r_grad"
 SHARED_ROUTES = {

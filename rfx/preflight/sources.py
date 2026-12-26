@@ -214,11 +214,12 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     ``undriven_pulse``); one that still has samples gets the warning.
     """
     dt = dx / (C0 * math.sqrt(3.0)) * 0.99
-    if not self._uses_nonuniform_mesh and self._dt_pin is not None:
+    uniform = not self._uses_nonuniform_mesh
+    if uniform and self._dt_pin is not None:
         dt = float(self._dt_pin)
     cached = getattr(self, "_pf_campaign_ctx", None)
     grid = getattr(cached[1], "grid", None) if cached is not None else None
-    if grid is None and self._stencil_order == 4:
+    if grid is None and uniform and self._stencil_order == 4:
         grid = self._build_grid()
     if grid is not None:
         from rfx.stepping.step_count import uniform_step_dt

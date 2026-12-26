@@ -305,8 +305,9 @@ def _prepare_waveguide_configs(
     _reference_medium, debye, entries, freqs, grid, lorentz, materials,
     n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
 ):
+    from rfx.model.waveguide_planes import for_s_matrix
     has_multimode = any(entry.n_modes > 1 for entry in entries)
-    raw_cfgs = [self._build_waveguide_port_config(entry, grid, freqs, n_steps) for entry in entries]
+    raw_cfgs = for_s_matrix([self._build_waveguide_port_config(entry, grid, freqs, n_steps) for entry in entries])
     from rfx.boundaries.features import resolve_waveguide_section_medium
     for _i, (_ref_base, _ref_pec_mask) in enumerate(zip(ref_materials_per_port or (), ref_pec_masks)):
         try:

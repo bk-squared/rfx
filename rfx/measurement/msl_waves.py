@@ -5,7 +5,18 @@ import jax
 import jax.numpy as jnp
 
 from rfx._internal._precision import HIGHEST
-from rfx.measurement.two_wave_fit import two_wave_amplitudes
+from rfx.measurement.two_wave_fit import column_rounding, two_directions, two_wave_amplitudes
+
+
+def _wave_columns(x, beta):
+    x_c = x.astype(jnp.complex64)
+    columns = jnp.stack([jnp.exp(-1j * beta * x_c), jnp.exp(+1j * beta * x_c)], axis=-1)
+    return columns, column_rounding(jnp.abs(beta) * jnp.abs(x))
+
+
+def two_waves_seen(x, beta):
+    """Whether the probes tell the two directions apart: not with a whole number of half waves between them."""
+    return two_directions(*_wave_columns(x, beta))
 
 
 def _sum_of_squares(values):
@@ -35,11 +46,8 @@ def _lstsq_alpha_gamma(
         Squared L2 norm of ``V − (α e^{−jβx} + γ e^{+jβx})``. It has a
         derivative where the fit is exact; its root has none.
     """
-    x_c = x.astype(jnp.complex64)
-    col_fwd = jnp.exp(-1j * beta * x_c)
-    col_bwd = jnp.exp(+1j * beta * x_c)
-    a_mat = jnp.stack([col_fwd, col_bwd], axis=-1)
-    sol = two_wave_amplitudes(a_mat, v)
+    a_mat, rounding = _wave_columns(x, beta)
+    sol = two_wave_amplitudes(a_mat, v, rounding)
     alpha = sol[0]
     gamma = sol[1]
     pred = jnp.matmul(a_mat, sol, precision=HIGHEST)

@@ -128,6 +128,27 @@ def test_a_lossless_one_port_reflects_everything_at_either_time_step(order):
     np.testing.assert_allclose(np.abs(S), 1., atol=1e-3)
 
 
+@pytest.mark.parametrize("order", [2, 4])
+def test_s_of_a_lossy_one_port_uses_the_samples_the_step_applied(order):
+    """The recorded voltage over the pulse, sampled here at the executed step, gives the same S11."""
+    sim = rfx.Simulation(freq_max=10e9, domain=(12e-3, 1e-3, 1e-3), dx=1e-3, stencil_order=order,
+                         boundary=BoundarySpec(x="pec", y="periodic", z="pec"))
+    pulse = rfx.GaussianPulse(f0=4e9, bandwidth=1.2)
+    sim.add_port((4e-3, 0., 0.), "ez", impedance=50., waveform=pulse)
+    shape = sim._build_grid().shape
+    loss = jnp.zeros(shape).at[8:].set(2.)
+    freqs = np.array([2e9, 4e9, 6e9])
+    result = sim.forward(n_steps=6000, port_s11_freqs=freqs, sigma_override=loss)
+    S = np.asarray(result.s_params)[0, 0]
+    spec, channels = result.lumped_port_sparams[0]
+    dt = float(result.dt)
+    drive = np.array([float(pulse(jnp.float32(n * dt))) for n in range(1200)])
+    W = -np.exp(-2j * np.pi * freqs[:, None] * (np.arange(1200) + .5) * dt) @ drive * dt
+    c = np.cos(np.pi * freqs * dt)
+    np.testing.assert_allclose(S, 2 * c * np.asarray(channels[0]) / W - 1, atol=1e-4)
+    assert .02 < np.min(1 - np.abs(S) ** 2) and np.max(np.abs(S)) < 1
+
+
 def test_the_gradient_is_finite_where_the_port_current_underflows():
     """A bin 60 dB and more under the pulse's peak: S and its float32 gradient stay finite."""
     sim = rfx.Simulation(freq_max=180e9, domain=(2.1e-5,) * 3, dx=2.1e-6, boundary="pec")
@@ -144,16 +165,46 @@ def test_the_gradient_is_finite_where_the_port_current_underflows():
     assert np.isfinite(value) and np.isfinite(slope)
 
 
-@pytest.mark.parametrize("n_warmup", [0, 700])
-def test_s_does_not_change_with_the_drive_amplitude(n_warmup):
+@pytest.mark.parametrize("mesh, amplitude, n_warmup", [
+    ("graded", 2., 0), ("graded", 2., 700), ("uniform", 1e-10, 0), ("graded", 1e-10, 0)])
+def test_s_does_not_change_with_the_drive_amplitude(mesh, amplitude, n_warmup):
     """The derivative stays zero when reverse mode skips the steps that hold the pulse."""
     def loss(amplitude):
-        sim = _plates("graded", False)
+        sim = _plates(mesh, False)
         for k, port in enumerate(sim._ports):
             sim._ports[k] = port.__class__(**{**vars(port), "excite": k == 0, "waveform": rfx.GaussianPulse(
                 f0=3e9, bandwidth=1.2, amplitude=amplitude)})
         S = sim.forward(n_steps=2000, port_s11_freqs=BINS, n_warmup=n_warmup).s_params[:, 0]
         return jnp.sum(jnp.abs(S[0]) ** 2)
 
-    value, slope = jax.value_and_grad(loss)(jnp.float32(2.))
-    assert value > .1 and abs(slope) < 1e-3 * value
+    value, slope = jax.value_and_grad(loss)(jnp.float32(amplitude))
+    assert value > .1 and abs(slope * amplitude) < 2e-3 * value
+
+
+def test_a_drive_that_float16_fields_cannot_hold_is_refused():
+    """The fields stayed zero and S11 read -1, a perfect short."""
+    def run(amplitude):
+        sim = rfx.Simulation(freq_max=8e9, domain=(12e-3, 2e-3, 2e-3), dx=1e-3, boundary="pec", precision="mixed")
+        sim.add_port((4e-3, 1e-3, 0.), "ez", impedance=50.,
+                     waveform=rfx.GaussianPulse(f0=4e9, bandwidth=1.2, amplitude=amplitude))
+        return sim.forward(n_steps=64, port_s11_freqs=np.array([4e9]))
+
+    with pytest.raises(ValueError, match="rounds to zero in float16"):
+        run(1e-12)
+    assert np.isfinite(np.asarray(run(1.).s_params)).all()
+
+
+def test_the_eager_reader_takes_a_waveform_written_with_math():
+    import math
+    from rfx.measurement.probes import extract_s_matrix
+    from rfx.model.materials import MaterialArrays
+    from rfx.sources.sources import LumpedPort
+
+    def reading(waveform):
+        grid = rfx.Grid(freq_max=10e9, domain=(5e-3,) * 3, dx=1e-3, cpml_layers=0)
+        materials = MaterialArrays(*(jnp.full(grid.shape, v, jnp.float32) for v in (1., 0., 1.)))
+        port = LumpedPort(position=(2e-3,) * 3, component="ez", impedance=50., excitation=waveform)
+        return np.asarray(extract_s_matrix(grid, materials, [port], jnp.array([4e9]), n_steps=20))
+
+    np.testing.assert_allclose(reading(lambda t: math.cos(2 * math.pi * 4e9 * float(t))),
+                               reading(lambda t: jnp.cos(2 * jnp.pi * 4e9 * t)), atol=1e-4)

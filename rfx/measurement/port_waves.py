@@ -34,22 +34,6 @@ def port_metadata(meta):
     return meta[4], meta[7], meta[15]
 
 
-def applied_drive(meta, cells, grid, materials, dt):
-    """``meta`` with the source voltage the step applies when it runs at ``dt``.
-
-    The injected table holds the E-update coefficient at ``grid.dt``. A step
-    at another ``dt`` (``stencil_order=4``) therefore sees each edge's source
-    scaled by the ratio of the two coefficients.
-    """
-    if meta.source is None or dt is grid.dt or dt == grid.dt:
-        return meta
-    from rfx.model.materials import e_update_coefficient_at, electric_grid_kwargs
-    scale = sum(e_update_coefficient_at(materials, cell, meta.component, grid.dt, **electric_grid_kwargs(grid))
-                / e_update_coefficient_at(materials, cell, meta.component, dt, **electric_grid_kwargs(grid))
-                for cell in cells) / len(cells)
-    return meta._replace(source=meta.source * scale)
-
-
 def source_spectrum(source, freqs, dt, dtype):
     """``W``: the drive's DFT on the H clock, signed as the gap voltage ``-E d``."""
     from rfx.measurement.dft import transform
@@ -67,18 +51,16 @@ def power_wave_column(voltages, source, impedances, drive, average):
     the driven port's :func:`source_spectrum` over the same steps and
     ``average`` the bins' :func:`mid_step_average`. Host arrays stay on the host.
     """
+    from rfx.core.scale import times_measured, wave_ratio
     host = all(isinstance(value, np.ndarray) for value in (voltages, source, average))
     xp = np if host else jnp
     voltages = xp.asarray(voltages)
     real = xp.real(voltages).dtype
     impedances = xp.asarray(impedances, dtype=real)
-    present = source != 0
-    ratio = voltages / xp.where(present, source, 1.)[None, :]
     scale = (2. * xp.asarray(average, dtype=real)[None, :]
              * xp.sqrt(impedances[drive] / impedances)[:, None])
     own = xp.asarray(np.arange(len(voltages)) == drive, dtype=real)[:, None]
-    column = scale * ratio - own
-    return xp.where(present[None, :], column, xp.asarray(complex(np.nan, np.nan), dtype=column.dtype))
+    return times_measured(wave_ratio(voltages, source[None, :], xp=xp), scale, xp=xp) - own
 
 
 def power_wave_matrix(voltages, sources, impedances, average):

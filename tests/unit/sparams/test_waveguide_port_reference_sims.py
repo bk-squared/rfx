@@ -293,6 +293,7 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
     locations is unchanged (different conductor orientations).
     """
     from rfx.api._sparams import _warn_junction_probe_clearance
+    from rfx.model.waveguide_modes import PortMedium
 
     shape = (8, 2, 2)
     dev_sigma = np.zeros(shape)
@@ -315,7 +316,7 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
     if difference == "reference_only":
         ref_edges[1][3] = True
         dev_edges = None
-    cfg = SimpleNamespace(a=0.04, normal_axis="x", ref_x=3, probe_x=7)
+    cfg = SimpleNamespace(a=0.04, normal_axis="x", ref_x=3, probe_x=7, medium=PortMedium())
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         _warn_junction_probe_clearance(

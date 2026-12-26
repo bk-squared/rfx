@@ -11,6 +11,7 @@ import numpy as np
 
 
 _SETTLING_RECORD_NAMES = ("v_probe_t", "v_ref_t", "i_probe_t", "i_ref_t")
+S_MATRIX_RECORDS = ("v_ref_t", "i_ref_t")
 _LONE_PROBE_NOTE = (
     " (no other component of its field (E or H) is recorded at its cell: a probe on a field null "
     "holds only rounding and cannot be judged alone; record the co-located "
@@ -54,8 +55,12 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
 
 def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
                                    return_detail: bool = False, reader=None,
-                                   echo_bound: Mapping[str, float | str | None] | None = None):
-    """Per-bin pole-tail value witness over the four modal records per port.
+                                   echo_bound: Mapping[str, float | str | None] | None = None,
+                                   names=_SETTLING_RECORD_NAMES):
+    """Per-bin pole-tail value witness over the modal records ``names`` of each port.
+
+    An S-matrix reads only :data:`S_MATRIX_RECORDS`. The auxiliary plane is left out of its
+    verdict: a stronger record there would hide the reference records as too weak to count.
 
     sensitivities are judged by a separate witness
     """
@@ -68,7 +73,7 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
     named = [
         (f"port{port_index}/{name}", _recorded(cfg, name))
         for port_index, cfg in enumerate(final_cfgs)
-        for name in _SETTLING_RECORD_NAMES
+        for name in names
     ]
     n_record = len(named[0][1]) if named else 0
     timing_fields = ("e_inc_table", "src_amp", "source_x_m", "reference_x_m", "probe_x_m", "dt")

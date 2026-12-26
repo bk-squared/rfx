@@ -3,7 +3,8 @@
 The normal line through an edge reads the media along the surface normal. Across the normal the support is a
 cell wide, and the flat face of another body can cut it beside the line. This module cuts the support there and
 paints every cell in declaration order. As for a face on the line itself, the cells act side by side across the
-E component and one after the other along it.
+E component and one after the other along it. With a medium table the cells are painted with medium codes, so two
+media of equal permittivity stay apart, and the conductivity is the derivative of the edge along the table.
 
 Only where the body that supplies the surface holds the whole support on the axis that is cut: next to that
 body's own edge the one-face rule stays. A curved wall that crosses the support beside the line is read on the
@@ -13,8 +14,10 @@ keeps the line.
 from __future__ import annotations
 
 from itertools import product
+from functools import partial
 from typing import Any, NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -115,6 +118,9 @@ class _Samples:
         return xp.take(full, self.nodes, axis=self.axis, mode="clip")
 
     def put(self, values, mask, new):
+        if self.index is not None and any(isinstance(v, jax.Array) for v in (values, new)):
+            full = jnp.broadcast_to(values, self.shape)
+            return full.at[self.index].set(jnp.where(mask, new, full[self.index]))
         if self.index is not None:
             result = np.array(np.broadcast_to(values, self.shape))
             result[self.index] = np.where(mask, new, result[self.index])
@@ -125,26 +131,34 @@ class _Samples:
 
 
 class CellReading(NamedTuple):
-    """The values to write back: per block the samples, where they change, the edge value and the own share."""
+    """The values to write back: per block the samples, where they change, the edge value, its derivative along the
+    conductivities of the medium table and the own share."""
     blocks: list
 
     def edge(self, values):
-        for samples, mask, value, _, _ in self.blocks:
+        for samples, mask, value, _, _, _ in self.blocks:
             values = samples.put(values, mask, value)
+        return values
+
+    def tangent(self, values):
+        for samples, mask, _, tangent, _, _ in self.blocks:
+            values = samples.put(values, mask, tangent)
         return values
 
     def fill(self, fraction):
         """The part of the fill that belongs to the piece itself, for its report."""
-        for samples, _, _, layered, share in self.blocks:
+        for samples, _, _, _, layered, share in self.blocks:
             fraction = samples.put(fraction, layered, samples.take(fraction) * share)
         return fraction
 
 
-def read_cells(xp, lattice, contacts, component, normal, support, fraction, eps_r, background, pieces, source, readers):
+def read_cells(xp, lattice, contacts, component, normal, support, fraction, medium, background, pieces, source, readers,
+               *, media=None):
     """Paint the cut supports of one component; None where no support is cut.
 
     ``source`` is (declared positions, chosen position, chosen image) of the body that supplies each sample's
-    surface, and ``readers`` maps (declared position, image) to its carried-on reading.
+    surface, and ``readers`` maps (declared position, image) to its carried-on reading. ``medium``, ``background``
+    and the bodies carry permittivities, or codes of the table ``media``.
     """
     bodies = pieces.bodies
     cuts = [_axis_cuts(lattice, component, axis, bodies) for axis in range(3)]
@@ -180,8 +194,8 @@ def read_cells(xp, lattice, contacts, component, normal, support, fraction, eps_
                 if not nodes.size:
                     continue
             blocks.append(_Samples(jnp, shape, axis=axis, nodes=nodes))
-    read = [_read_block(xp, samples, lattice, contacts, component, normal, support, fraction, eps_r, background,
-                        pieces, cuts, source, layers) for samples in blocks]
+    read = [_read_block(xp, samples, lattice, contacts, component, normal, support, fraction, medium, background,
+                        pieces, cuts, source, layers, media) for samples in blocks]
     read = [block for block in read if block is not None]
     return CellReading(read) if read else None
 
@@ -194,9 +208,27 @@ def _match(samples, source, index, image):
     return match
 
 
-def _read_block(xp, samples, lattice, contacts, component, normal, support, fraction, eps_r, background,
-                pieces, cuts, source, layers):
+def _edge_value(xp, geometry, mean, columns, own):
+    """The edge permittivity from the content of its cells, all linear in the medium table."""
+    from rfx.geometry._smoothing_media import _kottke_tensor_eps
+    from rfx.geometry.outside_content import _SegmentContent
+    f, normal, component, depth, widths, varies = geometry
+    mean = xp.where(varies, mean, 1.)
+    own = xp.where(varies, own, 1.)
+    outside = xp.sum(depth * mean, axis=0)
+    inverse = xp.sum(depth / mean, axis=0)
+    content = _SegmentContent(outside, inverse, xp.zeros(f.shape, dtype=bool), None, None)
+    projected = _kottke_tensor_eps(f, own, outside, *normal, outside_content=content, xp=xp)[component]
+    used = widths > 0
+    series = xp.sum(xp.where(used, widths / xp.where(used & varies, columns, 1.), 0.), axis=0)
+    return xp.where(normal[component] == 0, 1 / xp.where(series > 0, series, 1.), projected)
+
+
+def _read_block(xp, samples, lattice, contacts, component, normal, support, fraction, medium, background,
+                pieces, cuts, source, layers, media):
     take = samples.take
+    tables = [lambda painted: painted] if media is None else [
+        table.__getitem__ for table in (media.eps, media.sigma) if table is not None]
     normal = tuple(take(n) for n in normal)
     f = take(fraction)
     reach = pieces.reach
@@ -236,7 +268,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             for other, piece, eps, shift, met in layer.members:
                 start, end = span(piece, a)
                 members.append((mask & take(met), a, start + shift - at[a], end + shift - at[a],
-                                eps_r if eps is None else eps, other == index))
+                                medium if eps is None else eps, other == index))
     active = [(normal[a] == 0) & held[a] for a in range(3)]
     hit = layered
     usable = xp.ones(f.shape, dtype=bool)
@@ -310,13 +342,13 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
     whole = [xp.maximum(high - low, 0) for low, high in ranges]
     whole = [xp.where(w > 0, w, 1) for w in whole]
     slices = xp.zeros((counts[component],) + f.shape, dtype=f.dtype)
-    start = (xp.zeros(depth.shape, dtype=f.dtype), slices, slices, xp.zeros(f.shape, dtype=f.dtype),
-             xp.zeros(f.shape, dtype=f.dtype), xp.full(depth.shape, xp.inf, dtype=f.dtype),
-             xp.full(depth.shape, -xp.inf, dtype=f.dtype), xp.full(f.shape, xp.inf, dtype=f.dtype),
-             xp.full(f.shape, -xp.inf, dtype=f.dtype))
+    empty = (xp.zeros(depth.shape, dtype=f.dtype), slices, xp.zeros(f.shape, dtype=f.dtype))
+    start = ((empty,) * len(tables), slices, xp.zeros(f.shape, dtype=f.dtype),
+             xp.full(depth.shape, xp.inf, dtype=f.dtype), xp.full(depth.shape, -xp.inf, dtype=f.dtype),
+             xp.full(f.shape, xp.inf, dtype=f.dtype), xp.full(f.shape, -xp.inf, dtype=f.dtype))
 
     def step(carry, cell):
-        mean, columns, widths, own_mean, share, least, most, own_least, own_most = carry
+        sums, widths, share, least, most, own_least, own_most = carry
         centre, probe, weight = [], [], []
         for a in range(3):
             left, right = lines[a][cell[a]], lines[a][cell[a] + 1]
@@ -331,7 +363,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             for a, along, first, last in tests:
                 here = here & (~along | ((first <= probe[a]) & (probe[a] < last)))
             values = xp.where(here, eps, values)
-        own = xp.broadcast_to(xp.asarray(eps_r, dtype=f.dtype), f.shape)
+        own = xp.broadcast_to(xp.asarray(medium, dtype=f.dtype if media is None else None), f.shape)
         mine = xp.ones(f.shape, dtype=f.dtype)
         for mask, a, first, last, eps, itself in members:
             here = mask & (first <= centre[a]) & (centre[a] < last)
@@ -339,35 +371,31 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             mine = xp.where(here, float(itself), mine)
         area = weight[0] * weight[1] * weight[2]
         across = weight[others[0]] * weight[others[1]]
-        column = f * own + (1 - f) * xp.sum(depth * values, axis=0)
         k = cell[component]
-        if xp is np:
-            columns[k] += across * column
-            widths[k] = weight[component]
-        else:
-            columns = columns.at[k].add(across * column)
-            widths = widths.at[k].set(weight[component])
+        added = []
+        for table, (mean, columns, own_mean) in zip(tables, sums):
+            line, body = table(values), table(own)
+            column = across * (f * body + (1 - f) * (depth * line).sum(axis=0))
+            columns = ([*columns[:k], columns[k] + column, *columns[k + 1:]] if xp is np
+                       else columns.at[k].add(column))
+            added.append((mean + area * line, columns, own_mean + area * body))
+        widths = [*widths[:k], weight[component], *widths[k + 1:]] if xp is np else widths.at[k].set(weight[component])
         positive = area > 0
         seen = positive & (depth > 0)
-        return (mean + area * values, columns, widths, own_mean + area * own, share + area * mine,
+        return (tuple(added), widths, share + area * mine,
                 xp.where(seen, xp.minimum(least, values), least), xp.where(seen, xp.maximum(most, values), most),
                 xp.where(positive, xp.minimum(own_least, own), own_least),
                 xp.where(positive, xp.maximum(own_most, own), own_most))
 
-    if xp is np:
-        start = (start[0], slices.copy(), slices.copy(), *start[3:])
     cells = np.asarray(list(product(*(range(n) for n in counts))), dtype=np.int32)
-    mean, columns, widths, own, share, least, most, own_least, own_most = _cell_stream(xp, step, start, cells)
+    sums, widths, share, least, most, own_least, own_most = _cell_stream(xp, step, start, cells)
     varies = hit & (xp.any(most > least, axis=0) | (own_most > own_least))
-    from rfx.geometry.outside_content import _SegmentContent
-    from rfx.geometry.smoothing import _kottke_tensor_eps
-    mean = xp.where(varies, mean, 1.)
-    own = xp.where(varies, own, 1.)
-    outside = xp.sum(depth * mean, axis=0)
-    inverse = xp.sum(depth / mean, axis=0)
-    content = _SegmentContent(outside, inverse, xp.zeros(f.shape, dtype=bool), None, None)
-    projected = _kottke_tensor_eps(f, own, outside, *normal, outside_content=content, xp=xp)[component]
-    used = widths > 0
-    series = xp.sum(xp.where(used, widths / xp.where(used & varies, columns, 1.), 0.), axis=0)
-    value = xp.where(normal[component] == 0, 1 / xp.where(series > 0, series, 1.), projected)
-    return samples, varies, value, layered, share
+    widths = xp.stack(widths) if xp is np else widths
+    of = xp if media is None or media.host else jnp
+    sums = [(mean, of.stack(columns) if xp is np else columns, own) for mean, columns, own in sums]
+    geometry = f, normal, component, depth, widths, varies
+    value, tangent = _edge_value(of, geometry, *sums[0]), None
+    if len(sums) > 1:
+        from rfx.geometry._smoothing_media import material_tangent
+        tangent = material_tangent(of, partial(_edge_value, jnp, geometry), *sums)
+    return samples, varies, value, tangent, layered, share

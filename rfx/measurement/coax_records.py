@@ -570,6 +570,15 @@ def _coax_acosh_jvp(primals, tangents):
     return a, dh / jnp.sinh(a)
 
 
+def two_waves_differ(h, eps):
+    """Whether e^{+γΔ} and e^{-γΔ} differ by more than the rounding ``eps`` of the samples, for h = cosh(γΔ).
+
+    They are equal where the planes lie a whole number of half wavelengths apart and at zero frequency.
+    The samples then hold no split into two directions, and h² - 1 = sinh²(γΔ) is zero.
+    """
+    return abs(h * h - 1.0) > 8 * eps
+
+
 def _coaxial_line_reflection_jnp(
     z, plane_voltages, *, reference_plane_m, D, z0, load_below, lossy=False, _bin_ok=True
 ) -> CoaxialLineReflection:
@@ -582,7 +591,7 @@ def _coaxial_line_reflection_jnp(
     points (all-zero field, zero incident wave) use double-``where`` so the
     gradient stays finite at a perfect match / null.
     """
-    from .two_wave_fit import power_of_two_scale, two_wave_amplitudes
+    from .two_wave_fit import column_rounding, power_of_two_scale, two_wave_amplitudes
     V = jnp.asarray(plane_voltages)
     scale = power_of_two_scale(V)
     V = V / scale
@@ -592,6 +601,7 @@ def _coaxial_line_reflection_jnp(
     p = jnp.sum((Vm + Vp) * jnp.conj(Vc)) / safe_den
     h = p / 2.0 + 0j
     prop_ok = (jnp.asarray(True) if lossy else (den > 0.0) & (jnp.abs(jnp.real(h)) <= 1.0)) & _bin_ok
+    prop_ok = prop_ok & two_waves_differ(h, jnp.finfo(V.dtype).eps)
     safe_h = jnp.where(prop_ok, h, 0.0 + 0j)
     gamma = _coax_acosh(safe_h) / D
     gamma = jnp.where(jnp.imag(gamma) < 0.0, jnp.conj(gamma), gamma)
@@ -601,7 +611,7 @@ def _coaxial_line_reflection_jnp(
 
     zc = jnp.asarray(z) - z0
     Phi = jnp.stack([jnp.exp(+gamma * zc), jnp.exp(-gamma * zc)], axis=1)
-    AB = two_wave_amplitudes(Phi, V)
+    AB = two_wave_amplitudes(Phi, V, column_rounding(jnp.abs(gamma) * jnp.abs(jnp.asarray(zc))))
     A, B = AB[0], AB[1]
     resid = jnp.matmul(Phi, AB, precision=HIGHEST) - V
     fit_sq = jnp.sum(jnp.abs(resid) ** 2)
@@ -700,13 +710,16 @@ def coaxial_line_reflection_from_plane_voltages(
             D=D, z0=z0, load_below=load_below, lossy=lossy, _bin_ok=_bin_ok,
         )
 
-    V = np.asarray(plane_voltages, dtype=np.complex128)
+    V = np.asarray(plane_voltages)
+    sample_eps = np.finfo(np.result_type(V.dtype, np.complex64)).eps
+    V = V.astype(np.complex128)
 
     Vm, Vc, Vp = V[:-2], V[1:-1], V[2:]
     den = float(np.sum(np.abs(Vc) ** 2))
     p = np.sum((Vm + Vp) * np.conj(Vc)) / np.where(den > 0.0, den, 1.0)
     h = p / 2.0 + 0j
     prop_ok = (True if lossy else bool((den > 0.0) & (abs(np.real(h)) <= 1.0))) and bool(_bin_ok)
+    prop_ok = prop_ok and bool(two_waves_differ(h, sample_eps))
     safe_h = np.where(prop_ok, h, 0.0 + 0j)
     gamma = np.arccosh(safe_h) / D
     if np.imag(gamma) < 0.0:

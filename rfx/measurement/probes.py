@@ -1480,13 +1480,18 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
 
 
 def _eager_drives(ports, freqs, dt, n_steps, dtype):
-    """Each port's source spectrum ``(n_ports, n_freqs)`` and the bins' mid-step average."""
+    """Each port's source spectrum ``(n_ports, n_freqs)`` and the bins' mid-step average.
+
+    The waveform is evaluated at the scalar times of the eager loop, so one written with ``math`` works.
+    """
     import numpy as np
     from rfx.measurement.port_waves import mid_step_average, source_spectrum
-    from rfx.sources.port_drive import drive_samples
     acc_dtype = jnp.result_type(jnp.complex64, jnp.float64)
-    sources = [source_spectrum(drive_samples(port.excitation, dt, n_steps, dtype), freqs, dt, acc_dtype)
-               for port in ports]
+
+    def samples(port):
+        return np.stack([np.asarray(port.excitation(step * dt), dtype=dtype) for step in range(n_steps)])
+
+    sources = [source_spectrum(samples(port), freqs, dt, acc_dtype) for port in ports]
     return (np.asarray(sources, dtype=np.complex128).reshape(len(ports), -1),
             np.asarray(mid_step_average(freqs, dt)))
 

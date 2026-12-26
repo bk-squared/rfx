@@ -171,3 +171,46 @@ def guard_float16_source_increment(waveform, field_dtype, amplitude_kind=None):
         return waveform + token.astype(waveform.dtype)
     traced_check("float16 soft source", "one-step increment", check, waveform)
     return waveform
+
+
+def guard_float16_drive(specs, field_dtype, what):
+    """Refuse a drive whose every one-step increment rounds to zero in float16 fields, or overflows them.
+
+    ``specs`` are the source rows of one port, or of all soft sources of the run. The fields of such a run
+    stay zero, and a port would read as a perfect short. A drive declared with amplitude zero passes.
+    """
+    import numpy as np
+
+    if field_dtype is None or np.dtype(field_dtype) != np.dtype(np.float16) or not specs:
+        return specs
+
+    import jax
+    import jax.numpy as jnp
+
+    from rfx._traced_check import traced_check
+
+    limit = float(np.finfo(np.float16).max)
+
+    def check(peak):
+        peak = float(peak)
+        if not np.isfinite(peak) or peak > limit:
+            raise ValueError(
+                f"float16 {what}: the largest one-step field increment {peak:g} exceeds the float16 maximum "
+                f"({limit:g}); scale the waveform down or use precision='float32'.")
+        if peak > 0 and np.float16(peak) == 0:
+            raise ValueError(
+                f"float16 {what}: the largest one-step field increment {peak:g} rounds to zero in float16 fields, "
+                "so nothing would be driven; scale the waveform up or use precision='float32'.")
+        return np.int32(0)
+
+    rows = [spec.waveform if hasattr(spec, "waveform") else spec[-1] for spec in specs]
+    if not any(isinstance(row, jax.core.Tracer) for row in rows):
+        check(max(float(np.max(np.abs(np.asarray(row)), initial=0)) for row in rows))
+        return specs
+    peak = jnp.max(jnp.stack([jnp.max(jnp.abs(jax.lax.stop_gradient(row)), initial=0) for row in rows]))
+    token = traced_check(f"float16 {what}", "one-step increment", check, peak, ordered=False,
+                         result_shape=jax.ShapeDtypeStruct((), jnp.int32))
+    first = rows[0] + token.astype(rows[0].dtype)
+    head = specs[0]
+    head = head._replace(waveform=first) if hasattr(head, "waveform") else (*head[:-1], first)
+    return [head, *specs[1:]]

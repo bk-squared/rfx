@@ -593,7 +593,7 @@ def replay_smatrix_from_vi_dump(
     port_names: Any | None = None,
     driven_port_indices: Any | None = None,
     current_convention: str = "positive_into_dut",
-    diagonal_frame: str = "port_branch",
+    diagonal_frame: str | None = None,
     reference_plane_offsets_m: Any | None = None,
     propagation_constants: Any | None = None,
     drive_source_voltages: Any | None = None,
@@ -617,8 +617,9 @@ def replay_smatrix_from_vi_dump(
     the overall sign is pinned empirically by the DC falsifier on the
     canonical thru, S21(DC) -> +1)
 
-    ``diagonal_frame`` selects the DRIVEN diagonal.  The default,
-    ``"port_branch"``, is ``b/a`` on the stored ``(V, I)`` — the standard
+    ``diagonal_frame`` selects the DRIVEN diagonal.  Omitted, it is ``"power_wave"`` when
+    ``drive_source_voltages`` is given and ``"port_branch"`` otherwise; the other two frames refuse that
+    argument, which they do not read. ``"port_branch"`` is ``b/a`` on the stored ``(V, I)`` — the standard
     power-wave reflection for a pair that really is (voltage into the DUT,
     current into the DUT), and this function's contract.
     ``"driven_terminal"`` is ``(V_fdtd - Z0 I)/(V_fdtd + Z0 I)`` with
@@ -641,7 +642,7 @@ def replay_smatrix_from_vi_dump(
     voltages, ``drive_source_voltages`` ``(n_driven, n_freqs)`` in the same
     sign, and the time step ``dt_s``: with ``c = cos(pi f dt_s)``,
     ``S[i, j] = 2 c (V_i / W_j) sqrt(Z_j / Z_i) - delta_ij``. The currents are
-    kept in the dump and not read.
+    kept in the dump and not read. A column whose port was not driven is NaN.
 
     with current positive **into** the DUT by default.  If the dump records
     current positive out of the DUT, set ``current_convention="positive_out_of_dut"``
@@ -682,11 +683,18 @@ def replay_smatrix_from_vi_dump(
     z = _impedance_vector(port_impedances, n_ports)
     z_view = z.reshape(1, n_ports, 1)
     sqrt_z = np.sqrt(z_view)
+    if diagonal_frame is None:
+        diagonal_frame = "port_branch" if drive_source_voltages is None else "power_wave"
     frame = diagonal_frame.lower().replace("-", "_")
     if frame not in {"driven_terminal", "port_branch", "power_wave"}:
         raise ValueError(
             "diagonal_frame must be 'power_wave', 'driven_terminal' or 'port_branch'"
         )
+
+    if frame != "power_wave" and drive_source_voltages is not None:
+        raise ValueError(
+            f"diagonal_frame={diagonal_frame!r} does not read drive_source_voltages; "
+            "use 'power_wave', or leave the frame out")
 
     a = (v + z_view * i) / (2.0 * sqrt_z)
     b = (v - z_view * i) / (2.0 * sqrt_z)
@@ -751,7 +759,7 @@ def replay_smatrix_from_vi_dump(
         a_drv = a_drv / shift
         b_drv = b_drv * shift
 
-    s = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
+    s = np.full((n_ports, n_ports, n_freqs), np.nan + 1j * np.nan if frame == "power_wave" else 0j)
     for drive_i, driven_port in enumerate(driven):
         numer = b_recv[drive_i, :, :].copy()
         if frame == "driven_terminal":
@@ -1011,7 +1019,7 @@ def replay_smatrix_from_port_vi_dump(dump: PortVIDump) -> PortSMatrixObservable:
     if dump.metadata.get("schema") == "rfx.msl_nprobe_dump":
         return _replay_msl_port_vi_dump(dump)
     current_convention = str(dump.metadata.get("current_convention", "positive_into_dut"))
-    diagonal_frame = str(dump.metadata.get("diagonal_frame", "port_branch"))
+    diagonal_frame = dump.metadata.get("diagonal_frame")
     return replay_smatrix_from_vi_dump(
         dump.voltages,
         dump.currents,

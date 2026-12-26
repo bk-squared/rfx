@@ -95,6 +95,7 @@ OPERANDS = {
     **{f"materials.components.tensor.{name}.*": (1, "tensor permittivity", frozenset({kind}))
        for name, kind in (("eps", OperandKind.EPS), ("inv_eps", OperandKind.EPS),
                           ("conformal_weights", OperandKind.PEC_VOLUME))},
+    "materials.components.tensor.volume_sigma.*": (0, "tensor conductivity", frozenset({OperandKind.SIGMA})),
     **{f"materials.components.tensor.node_smoothing.{name}*": (value, "node tensor", frozenset(kinds))
        for name, value, kinds in (("xi", "symmetric_identity", (OperandKind.EPS,)),
                                   ("triplets", "identity", (OperandKind.EPS,)),
@@ -125,7 +126,7 @@ COMPONENTS = {
             "eps", "sigma", "eps_update", "sigma_update",
             "eps_lumped", "sigma_lumped")),
         *(f"materials.components.tensor.{name}" for name in (
-            "eps", "inv_eps", "conformal_weights")),
+            "eps", "inv_eps", "conformal_weights", "volume_sigma")),
         *(f"materials.components.tensor.node_smoothing.{name}" for name in (
             "bulk", "pec_keep")))},
     **{f"materials.components.tensor.node_smoothing.masked_cross.{direction}.{pair}.{sa}.{sb}":

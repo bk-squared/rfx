@@ -5,25 +5,29 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import CustomWaveform, Simulation, SnapshotSpec, Sphere
+from rfx import Box, CustomWaveform, Simulation, SnapshotSpec, Sphere
 from tests.contracts.path_equivalence.comparison import compare
 from tests.unit.sparams.test_ringdown_probe_channels import box, spec
 
 
 def test_uniform_tensor_cpml_conductivity_gradient():
     """The last 12 samples depend on currents propagated through earlier checkpoints."""
-    sim = Simulation(freq_max=10e9, domain=(.012, .010, .010), dx=.001,
-                     boundary="cpml", cpml_layers=3)
-    sim.add_material("bead", eps_r=3.)
-    sim.add(Sphere((.0062, .0053, .0051), .0022), material="bead")
-    sim.add_source((.003, .005, .005), "ez", amplitude_kind="field",
-                   waveform=CustomWaveform(lambda t: jnp.where(t == 0., 1., 0.)))
-    sim.add_probe((.009, .005, .005), "ez")
-    sigma = jnp.full(sim.freeze_mesh().shape, .02, dtype=jnp.float32)
+    def scene(sigma):
+        sim = Simulation(freq_max=10e9, domain=(.012, .010, .010), dx=.001,
+                         boundary="cpml", cpml_layers=3)
+        sim.add_material("host", eps_r=1., sigma=sigma)
+        sim.add(Box((0., 0., 0.), (.012, .010, .010)), material="host")
+        sim.add_material("bead", eps_r=3.)
+        sim.add(Sphere((.0062, .0053, .0051), .0022), material="bead")
+        sim.add_source((.003, .005, .005), "ez", amplitude_kind="field",
+                       waveform=CustomWaveform(lambda t: jnp.where(t == 0., 1., 0.)))
+        sim.add_probe((.009, .005, .005), "ez")
+        return sim
+
+    sigma = jnp.asarray(.02, dtype=jnp.float32)
 
     def objective(s, **options):
-        result = sim.forward(n_steps=108, subpixel_smoothing="full_tensor",
-                             sigma_override=s, **options)
+        result = scene(s).forward(n_steps=108, subpixel_smoothing="full_tensor", **options)
         return jnp.sum(result.time_series[-12:] ** 2), result.time_series
 
     _, concrete = objective(sigma, checkpoint_every=(48, 7))

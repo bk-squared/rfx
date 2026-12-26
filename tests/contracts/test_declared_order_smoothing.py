@@ -162,8 +162,7 @@ def test_join_window_checks_every_later_painted_group(path, mode):
 def mesh_arrays(delta, mode, *, nominal=True, adjacent=False, order='ADC',
                 nearby=False, membership_only=False, windowed=False):
     """Centres and bounds clear the realized and nominal plane sets by >= 0.03 mm."""
-    from types import SimpleNamespace
-    from rfx.model.tensor_operands import full_tensor_eps, smoothing_nominal_h_max
+    from rfx.model.tensor_operands import smoothed_eps, smoothing_nominal_h_max
     profile = np.array([.001] * 4 + [.0008, .0012] * 2 + [.001] * 4)
     traced = isinstance(delta, jax.core.Tracer)
     widths = jnp.asarray(profile).at[4].add(delta).at[5].add(-delta) if traced else profile
@@ -186,7 +185,7 @@ def mesh_arrays(delta, mode, *, nominal=True, adjacent=False, order='ADC',
     if membership_only:
         return membership
     if mode == 'full_tensor':
-        result = full_tensor_eps(sim, grid, SimpleNamespace(eps_r=jnp.ones((), jnp.float32)), pairs)
+        result = smoothed_eps(sim, grid, None, pairs, 'full_tensor')
         arrays = {'diagonal': jnp.stack(result.diagonal), 'xi': jnp.stack(result.nodes.xi),
                   'triplets': result.nodes.triplets}
     else:

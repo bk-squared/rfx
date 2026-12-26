@@ -963,9 +963,8 @@ def _validate_cfg_wire_port_on_graded_node(self, _w) -> None:
                     f"Ampere-loop axes, so the DUAL spacing "
                     f"{_fmt_len(dual)} weights BOTH that leg of the loop "
                     f"that measures I and the termination "
-                    f"conductance that realizes Z0. The "
-                    f"extracted Z_in = -V/I, and every S-parameter built "
-                    f"on it, is most mesh-sensitive here: move the port "
+                    f"conductance that realizes Z0. The S-parameters of "
+                    f"the port are most mesh-sensitive here: move the port "
                     f"onto a locally uniform node (or flatten the "
                     f"grading there) if its S-parameters are "
                     f"claims-bearing.",

@@ -22,6 +22,7 @@ import pytest
 
 from rfx import Box, Cylinder, DebyePole, LorentzPole, Simulation, Sphere, export_geometry_sdf
 from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.errors import ConfigurationWarning, RfxUnsupported
 from rfx.interop import design_to_dict, emitters, simulation_from_design
 from rfx.sources.sources import GaussianPulse
 from tests._scene_changes import Unmapped, change_leaf, leaves
@@ -29,11 +30,12 @@ from tests.contracts.test_design_in_records import RECORDS
 
 FREQS = np.array([6e9, 9e9])
 PULSE = GaussianPulse(f0=8e9, bandwidth=.8)
-STEPS = 40
+STEPS, GUIDE_STEPS, LINE_STEPS = 40, 120, 400
 CACHED = 16
 """How many changed inputs share compiled functions. One is nine times slower, and all of them take 2 GiB."""
 FIELDS = ("ex", "ey", "ez", "hx", "hy", "hz")
 FLUX_SUMS = ("e1_dft", "e2_dft", "h1_dft", "h2_dft")
+BOX_FACES = ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
 
 
 def bodies(**mesh):
@@ -129,6 +131,59 @@ def dipole():
     return sim
 
 
+def wave():
+    """A plane wave in a closed box on a pinned sheet and a block, inside a far-field box."""
+    sim = Simulation(freq_max=15e9, domain=(.024, .018, .018), dx=1e-3, cpml_layers=4, boundary="cpml")
+    sim.add_material("block", eps_r=3., chi3=1.)
+    sim.add(Box((.010, .008, .008), (.013, .010, .010)), material="block")
+    sim.add_pinned_sheet(plane_index=9, i_range=(8, 10), j_range=(8, 10), normal_axis=0)
+    sim.add_tfsf_source(f0=8e9, bandwidth=.8, margin=5, closed_box=True)
+    sim.add_ntff_box((.001, .001, .001), (.023, .017, .017), freqs=[6e9, 9e9])
+    sim.add_probe((.008, .008, .008), "ez")
+    return sim
+
+
+def cell(*, n_freqs=3, **analysis):
+    """The Kerr slab ends inside the cell so moving the probe across the incident plane changes its trace."""
+    sim = Simulation(freq_max=15e9, domain=(.006, .006, .014), dx=1e-3, cpml_layers=4,
+                     boundary=BoundarySpec(x="periodic", y="periodic", z="cpml"))
+    sim.add_material("slab", eps_r=3., chi3=1e3)
+    sim.add(Box((0, 0, .007), (.006, .004, .009)), material="slab")
+    sim.add_floquet_port(.004, axis="z", f0=8e9, bandwidth=.8, n_freqs=n_freqs, **analysis)
+    sim.add_probe((.003, .003, .011), "ex")
+    return sim
+
+
+def coax():
+    """A coaxial feed whose pin fills one cell."""
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .056), dx=1e-3, cpml_layers=4, boundary="cpml")
+    sim.add_coaxial_port((.0065, .0065, .004), face="top", pin_length=0., waveform=PULSE)
+    sim.add_probe((.0075, .007, .012), "ex")
+    return sim
+
+
+def driven_guide():
+    """A short guide with a slab, a driven waveguide port and a listening one."""
+    sim = Simulation(freq_max=20e9, domain=(.030, .012, .006), dx=1e-3, cpml_layers=4,
+                     boundary=BoundarySpec(x="cpml", y="pec", z="pec"))
+    sim.add_material("slab", eps_r=2.)
+    sim.add(Box((.013, 0, 0), (.016, .012, .006)), material="slab")
+    for x, direction, name, amplitude in ((.006, "+x", "left", 1.), (.024, "-x", "right", 0.)):
+        sim.add_waveguide_port(x, direction=direction, n_freqs=3, f0=15e9, bandwidth=.5, probe_offset=4, ref_offset=2,
+                               amplitude=amplitude, name=name)
+    sim.add_probe((.020, .006, .003), "ez")
+    return sim
+
+
+def refined(*, tau=.5):
+    """A box whose lower part has a finer grid."""
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .020), dx=1e-3, cpml_layers=0, boundary="pec")
+    sim.add_source((.004, .006, .006), "ez", waveform=PULSE)
+    sim.add_probe((.008, .006, .006), "ez")
+    sim.add_refinement(z_range=(0., .014), ratio=2, tau=tau, validation="research")
+    return sim
+
+
 GRADED = {"domain": (.012, .010, 0), "dz_profile": np.array([1e-3] * 3 + [.9e-3] * 3 + [1e-3] * 3)}
 
 
@@ -148,14 +203,25 @@ def _script(emitter):
     return read
 
 
+def _steps(sim):
+    """Wait for the guide probe to see the nonlinear response and the coaxial pulse to cross its planes twice."""
+    if sim._waveguide_ports:
+        return GUIDE_STEPS
+    return LINE_STEPS if sim._coaxial_ports else STEPS
+
+
 def _measured(run):
     def read(document, sim, folder):
         result = run(sim)
         state = getattr(result, "state", None)
         planes = getattr(result, "dft_planes", None) or {}
         fluxes = getattr(result, "flux_monitors", None) or {}
-        return {"time_series": result.time_series, "s_params": getattr(result, "s_params", None),
-                "state": {} if state is None else {name: getattr(state, name) for name in FIELDS},
+        guides = getattr(result, "waveguide_sparams", None) or {}
+        far = getattr(result, "ntff_data", None)
+        return {"far": {} if far is None else {name: getattr(far, name) for name in BOX_FACES},
+                "guides": {name: [guide.s11, guide.s21, guide.s_driven] for name, guide in guides.items()},
+                "time_series": result.time_series, "s_params": getattr(result, "s_params", None),
+                "state": {} if state is None else {n: getattr(state, n) for n in state._fields if n[:2] in FIELDS},
                 "planes": {name: plane.accumulator for name, plane in planes.items()},
                 "fluxes": {name: [getattr(flux, part) for part in FLUX_SUMS] for name, flux in fluxes.items()}}
     return read
@@ -172,6 +238,16 @@ BOARD_EDGE = "the board ends at the domain, and one cell more lies outside"
 SHAPES_ONLY = "the distance field shows shapes, not what they are made of or how they are driven"
 PULSE_GIVEN = {"domain.freq_max": "with dx= and a waveform given it sets no cell, step or pulse; it bounds and labels"}
 MONITORS = {"boundary.legacy": NO_ABSORBER, "observables.flux_monitors[].n_freqs": COUNT_WITH_FREQS}
+ON_AXIS = "an oblique direction is matched to the mesh within it, and this wave runs along an axis"
+LOSSLESS = "add_pinned_sheet: the sheet is lossless metal whatever this value is"
+LISTENS = "this port has amplitude 0, so its pulse is never sent"
+GUIDE = {"geometry[0].shape.params.corner_hi[2]": BOARD_EDGE,
+         "excitations.waveguide_ports[1].f0": LISTENS, "excitations.waveguide_ports[1].bandwidth": LISTENS}
+REFINED = {**PULSE_GIVEN, "boundary.legacy": NO_ABSORBER,
+           "refinement.validation": "it decides which checks come before the run, not what is solved"}
+WAVE = {"excitations.tfsf.direction_tol_deg": ON_AXIS, "excitations.tfsf.max_component": ON_AXIS,
+        "pinned_sheets[].sigma_bulk": LOSSLESS, "pinned_sheets[].thickness": LOSSLESS}
+FEED_SCENES = {wave: WAVE, cell: {}, coax: {}, driven_guide: GUIDE}
 RUN_SCENES = {
     bodies: {**PULSE_GIVEN, "thin_conductors[].shape.params.corner_hi[2]":
              "a sheet of up to one cell takes the node plane nearest its middle, and one cell more is a tie"},
@@ -199,6 +275,13 @@ CONSUMERS = {
                            (pytest.mark.slow,)),
     "forward_graded": Consumer(_measured(lambda sim: sim.forward(n_steps=STEPS)), GRADED_SCENES, NOT_READ_BY_A_RUN,
                                (pytest.mark.slow,)),
+    "run_feeds": Consumer(_measured(lambda sim: sim.run(n_steps=_steps(sim))),
+                          {**FEED_SCENES, refined: REFINED}, NOT_READ_BY_A_RUN,
+                          (pytest.mark.slow,)),
+    "forward_feeds": Consumer(_measured(lambda sim: sim.forward(
+                                  n_steps=_steps(sim), port_s11_freqs=FREQS if sim._coaxial_ports else None)),
+                              FEED_SCENES, NOT_READ_BY_A_RUN,
+                              (pytest.mark.slow,)),
     "openems": Consumer(_script("emit_openems_script"), {
         board: {},
         microstrip: {"geometry[0].shape.params.corner_hi[0]": BOARD_EDGE,
@@ -268,6 +351,10 @@ def words_for(path, document):
     words = {path, [key for key in keys if not key.isdigit()][-1]}
     if path.startswith(("excitations.", "observables.")) and "]" in path:
         words.add(path[:path.index("]") + 1])
+    if path.startswith("excitations.coaxial_ports["):
+        words.add("add_coaxial_port()")
+    if path.startswith("boundary.spec."):
+        words.add("on all six faces")
     if path.rpartition(".")[2] in ("material_name", "mode_type"):
         words.add(f" {dict(leaves(document))[path]}")
     if path.startswith(("geometry[", "thin_conductors[")):
@@ -306,7 +393,7 @@ def silent_inputs(consumer, unread, document, folder):
         words = words_for(path, changed)
         why = reason_for(path, unread)
         if isinstance(output, Exception):
-            if not any(word in str(output).lower() for word in words):
+            if not any(word in f" {output}".lower() for word in words):
                 wrong.append(f"{path}: refused without its name: {type(output).__name__}: {str(output)[:200]}")
         elif output != first:
             if why and set(names_of(path)[:3]) & set(unread):
@@ -324,6 +411,17 @@ def test_every_input_reaches_the_output_or_is_named(name, scene, tmp_path):
     consumer = CONSUMERS[name]
     wrong = silent_inputs(consumer, consumer.unread | consumer.scenes[scene], design_to_dict(scene()), tmp_path)
     assert not wrong, "\n".join([f"{name} drops or misnames {len(wrong)} input(s):", *wrong])
+
+
+@pytest.mark.parametrize("setting, value", [("n_freqs", 3), ("freqs", FREQS), ("scan_phi", 30.)])
+def test_floquet_names_unused_setting(setting, value):
+    with pytest.warns(ConfigurationWarning, match=rf"\b{setting}="):
+        cell(**{"n_freqs": 50, setting: value})
+
+
+def test_full_slab_refuses_unused_tau():
+    with pytest.raises(RfxUnsupported, match="tau"):
+        refined(tau=.7).run(n_steps=1)
 
 
 def test_a_dropped_input_is_found(tmp_path):

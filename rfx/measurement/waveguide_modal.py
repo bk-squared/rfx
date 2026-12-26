@@ -13,6 +13,7 @@ from rfx.model.waveguide_modes import (
     _compute_mode_impedance,
     guided_wave_travels,
 )
+from rfx.model.waveguide_planes import h_weights
 from rfx.measurement.waveguide_s import (
     _shift_modal_waves,
 )
@@ -27,8 +28,11 @@ def _plane_field(field, cfg: WaveguidePortConfig, plane_index: int):
 
 
 def _plane_h_field(field, cfg: WaveguidePortConfig, plane_index: int):
-    """Extract a tangential H field slice averaged to the E plane along the normal."""
+    """Extract a tangential H field slice interpolated to the E plane along the normal."""
     prev_index = plane_index - 1
+    if cfg.h_weights:
+        below, above = h_weights(cfg, plane_index)
+        return above * _plane_field(field, cfg, plane_index) + below * _plane_field(field, cfg, prev_index)
     return 0.5 * (
         _plane_field(field, cfg, plane_index)
         + _plane_field(field, cfg, prev_index)
@@ -48,7 +52,7 @@ def modal_current(state, cfg: WaveguidePortConfig, x_idx: int,
                   dx: float) -> jnp.ndarray:
     """Modal current: I = integral H_t . h_mode dA.
 
-    H is averaged between x_idx-1 and x_idx to co-locate with E
+    H is interpolated between x_idx-1 and x_idx to co-locate with E
     on the Yee grid (H sits at x+1/2, E sits at x).
     """
     h_u_sim = _plane_h_field(getattr(state, cfg.h_u_component), cfg, x_idx)

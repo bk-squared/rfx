@@ -123,8 +123,9 @@ This limitation was measured on Linux. macOS, Windows and GPU backends were not 
 Tracker: #1373
 
 Graded `run()` and `forward(port_s11_freqs=...)` form S with the power waves of
-the uniform mesh, with at most one driven port, and for equal bins and step
-counts return the same driven S column and lumped spectra. `run()` with no
+the uniform mesh and for equal bins and step counts return the same S and lumped
+spectra. With two or more ports `forward()` drives each port in its own run, as
+`run()` does, and fills the whole matrix. `run()` with no
 S argument forms lumped S on the 50 default bins, as on a uniform mesh, when the
 ports are all lumped with exactly one driven port and no plain source or 0-ohm
 port, periodic axes included; with a plain source or 0-ohm port it warns and returns
@@ -133,7 +134,7 @@ uniform `run()` with no S argument: with two driven lumped ports the graded run
 returns fields and S=None with the isolated-drive warning (uniform drives each
 port in its own scan). On one device, the uniform and graded `run()` drive scans drive each
 port in turn, so a passive port still gets its S column.
-`forward(port_s11_freqs=...)` and the single-wire path read one record and,
+The single-port and single-wire paths read one record and,
 with every port passive, refuse an explicit S request or warn and return no S
 for a default request; the per-port V, I and V_ref spectra stay in
 `lumped_port_sparams` / `wire_port_sparams` through `run(compute_s_params=False)`.
@@ -383,6 +384,70 @@ Multiple devices, subgrids and the waveguide S driver refuse this option.
 Kerr and declared-shape gradients remain refused for every smoothing option.
 The full_tensor diagonal can jump where an interface enters an absorber pad (triplet interior, Kottke midpoint pad); oblique TFSF refuses a noninvariant padded periodic axis; use a closed box (#1632).
 Tracker: #1632
+
+### Smoothed dielectric faces hold their loss for one frequency, on the diagonal only
+
+Tracker: #1632
+
+With `subpixel_smoothing=True` or `"full_tensor"`, an E edge that a lossy face cuts
+holds one permittivity and one conductivity. Up to a loss tangent of 6.4 they are its
+complex permittivity at half of `freq_max`: the mean of ε − jσ/ω along a flat face and
+its harmonic mean across the face. Away from that frequency the true value across a
+face varies and the pair does not. For one edge filled 10 to 90 % with εr 4 to 40, the
+power absorbed at a given D at half or twice that frequency is within 3 % at a loss
+tangent of 0.1. It is up to 2.5 times too large or 1.6 times too small at 1, and up to
+3.9 times too large or 3.7 times too small at 6.4. Set `freq_max` to twice the frequency
+at which a strong loss matters. `"kottke_pec"` smooths the permittivity alone.
+
+A flat face along the mesh is exact at that frequency. An edge that an oblique or curved
+face cuts is fitted. For εr 4 the loss of one edge is then off by up to 0.3, 12, 21 and
+34 % at loss tangents 0.1, 1, 3 and 6.4, against the same average taken at the complex
+permittivity, and by less for a higher εr.
+
+Off-diagonal conductivity vanishes on axis-aligned faces. The solver also omits it on
+oblique and curved faces, where it can matter. With `"full_tensor"` the fit can give an
+edge just outside a curved face a small negative conductivity. The solver sets it to
+zero, so that a lossy body only takes energy out.
+
+### Smoothing does not improve the loss of a strongly lossy curved body
+
+Tracker: #1632
+
+Above a loss tangent of 6.4 at half of `freq_max`, a cut edge returns gradually to the
+lossless smoothed permittivity and the mean conductivity of the cells around it. In
+between, the reciprocals of the two complex permittivities are mixed. Above 12.8 a lossy
+body is filled as before, also on flat faces, where the complex permittivity would have
+been exact. On a curved one the complex permittivity is farther from the reference there.
+
+A sphere of εr 4 in a metal box shows it. With `subpixel_smoothing=True`, 1/Q over the
+closed form (spherical waves) reads as follows. The loss tangent is taken at the
+resonance and is 1.18 times larger at half of `freq_max`.
+
+| Loss tangent | 0.13 | 1.9 | 6.4 | 10 | 13 | 100 |
+|---|---|---|---|---|---|---|
+| 3 cells across the radius | 1.15 | 1.28 | 1.71 | 2.28 | 2.26 | 2.23 |
+| 5 cells across the radius | 1.08 | 1.13 | 1.34 | 1.60 | 1.58 | 1.62 |
+| conductivity of the cells, 3 cells | 1.74 | 2.14 | 2.30 | 2.28 | 2.26 | 2.23 |
+| conductivity of the cells, 5 cells | 1.37 | 1.57 | 1.63 | 1.60 | 1.58 | 1.62 |
+
+On the same sphere `"full_tensor"` reads up to 1.4 % more 1/Q than the conductivity of the
+cells at a loss tangent of 9 to 10 with 3 cells across the radius, and 0.4 % at 10 with 5
+cells; every other point run is at or below that rule or within 0.005 of it.
+
+For such a body the mesh has to resolve the skin depth.
+
+### Full-tensor smoothing refuses `sigma_override`, and a traced conductivity in two cases
+
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_full_tensor_sigma_follows_fill.py::test_no_cell_sigma_override)
+
+With `subpixel_smoothing="full_tensor"`, declare σ on each material. A cell
+array supplied through `forward(sigma_override=...)` has no subcell fill.
+A traced σ gives the same operands as its concrete value. It is refused beside
+a traced shape coordinate or mesh, and where another lossy material fills part
+of the same mesh edge. Lumped conductances and films remain on their own edges.
+
+`subpixel_smoothing=True` admits all of these. A `sigma_override` array is then
+stepped as given, and the permittivity is smoothed as if the shapes had no loss.
 
 ### Under a trace, preflight does not judge a traced permittivity, and two traced materials are smoothed as two media.
 
@@ -1610,27 +1675,6 @@ time. rfx warns when the pulse level at f_c is above −60 dB of its level at f0
 (`rfx/api/__init__.py`, `Simulation.add_tfsf_source`); the warning names the angle,
 bandwidth, f_c and level. Narrow the bandwidth, or taper the tail of the time series
 before the DFT.
-
-### In single precision `topology_optimize` loses a small conductivity beside a large one, and small densities.
-
-Tracker: #3790
-
-The conductivity of the design is right only to about 6e-8 of the larger conductivity of its two materials. This also
-holds where the density is 1 and selects a weak `material_fg` alone; a weak `material_bg` at density 0 is exact. A
-dielectric of 0.02 S/m as `material_fg` was solved with 0.023, 0.031 and 0 S/m beside a `material_bg` of 1e5, 5e5 and
-9e5 S/m that the design did not use, on three meshes. At beta 64, the last value of the default schedule, a density
-(after the filter) below about 0.37 becomes 0 and one above about 0.63 becomes 1, both with slope 0, for any two
-materials: the objective no longer steers the design there. There is no message.
-
-For the loss, use `Simulation(..., precision="float64")` and put the density array and the call inside a `with
-jax.enable_x64():` block: this gave the right loss in every case tried. In single precision the loss was right within
-1 % beside 1e3 S/m, that is 5e4 times the loss. For the slope, end `beta_schedule` at a lower value such as 16:
-between 0 and 0.05 S/m in single precision, start densities from 0.05 to 0.95 then moved in one step, and 0.99 did
-not. The design stays less close to two pure materials. Double precision alone does not free every density: at beta 64
-the slope is 0 below about 0.2 and above about 0.8 there too. A design that does not move can also start where the
-objective is flat, or have an objective so small that its gradient per cell is below about 1e-8 (multiply it by a
-constant). Run a few steps with `beta_schedule=[(0, 1.0)]`: if the design moves there and not at beta 64, the
-projection is the likely cause.
 
 ### An oblique Bloch plane wave is read by flux monitors and DFT planes only on a uniform mesh with one device, and never by an NTFF box.
 

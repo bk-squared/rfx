@@ -105,11 +105,13 @@ def waveguide_owners(sim, grid, n_steps, nu):
 def waveguide_owner(grid, cfg, *, port_id=0, mode_id=0):
     """Copy the config's mode reference."""
     from rfx.model.waveguide_modes import component_areas
+    from rfx.model.waveguide_planes import h_weights
     axis = 'xyz'.index(cfg.normal_axis)
     axes = [a for a in range(3) if a != axis]
     area_u, area_v = (np.asarray(area) for area in component_areas(cfg))
     channels = []
     for label, plane in (('probe', cfg.probe_x), ('ref', cfg.ref_x)):
+        below, above = h_weights(cfg, plane)
         for kind, components, profiles, areas in (
                 ('E', (cfg.e_u_component, cfg.e_v_component), (cfg.ey_profile, cfg.ez_profile), (area_u, area_v)),
                 ('H', (cfg.h_u_component, cfg.h_v_component), (cfg.hy_profile, cfg.hz_profile), (area_v, area_u))):
@@ -118,7 +120,7 @@ def waveguide_owner(grid, cfg, *, port_id=0, mode_id=0):
                 weighted = np.asarray(profile) * area
                 for u, v in np.ndindex(weighted.shape):
                     for p, factor in (((plane, 1.0),) if kind == 'E' else
-                                      ((plane-1, .5), (plane, .5))):
+                                      ((plane-1, below), (plane, above))):
                         idx = [0, 0, 0]
                         idx[axis] = p % grid.shape[axis]
                         idx[axes[0]], idx[axes[1]] = cfg.u_lo+u, cfg.v_lo+v

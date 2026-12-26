@@ -117,6 +117,15 @@ def test_power_wave_dump_replays_through_the_file(tmp_path):
                           metadata={'diagonal_frame': 'power_wave', 'dt_s': dt})
     loaded = replay_smatrix_from_port_vi_dump(load_port_vi_dump_npz(path))
     np.testing.assert_allclose(loaded.s_params, production, rtol=1e-12, atol=1e-12)
+    without_frame = {**fields, 'diagonal_frame': None}
+    np.testing.assert_array_equal(
+        replay_smatrix_from_vi_dump(voltages, currents, **without_frame).s_params, direct.s_params)
+    with pytest.raises(ValueError, match='does not read drive_source_voltages'):
+        replay_smatrix_from_vi_dump(voltages, currents, **{**fields, 'diagonal_frame': 'port_branch'})
+    second = replay_smatrix_from_vi_dump(voltages[1:], currents[1:], driven_port_indices=(1,),
+                                         **{**fields, 'drive_source_voltages': drives[1:]}).s_params
+    assert np.isnan(second[:, 0]).all()
+    np.testing.assert_array_equal(second[:, 1], direct.s_params[:, 1])
     with pytest.raises(ValueError, match='power_wave dump needs'):
         replay_smatrix_from_vi_dump(voltages, currents, **{**fields, 'drive_source_voltages': None})
 

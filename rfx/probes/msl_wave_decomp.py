@@ -34,7 +34,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.core.scale import Scaled, over_power_of_two, times_power_of_two, wave_ratio
-from rfx.measurement.msl_waves import _lstsq_alpha_gamma, _msl_fit_conditioning
+from rfx.measurement.msl_waves import _lstsq_alpha_gamma, _msl_fit_conditioning, two_waves_seen
 from rfx.measurement.phasors import exp_j
 
 
@@ -546,7 +546,9 @@ def extract_msl_nprobe(
     Returns
     -------
     dict with keys
-        ``s11``   : (n_freqs,) complex — γ/α at the probe-0 reference plane.
+        ``s11``   : (n_freqs,) complex — γ/α at the probe-0 reference plane. NaN, like ``z0``,
+                     ``alpha`` and ``gamma``, where the probes stand a whole number of half
+                     waves apart: their voltages then hold no split into two directions.
         ``z0``    : (n_freqs,) complex — (α − γ)/I1; NaN where no current was measured.
         ``alpha`` : (n_freqs,) complex — forward wave amplitude at x=0.
         ``gamma`` : (n_freqs,) complex — backward wave amplitude at x=0.
@@ -604,6 +606,8 @@ def extract_msl_nprobe(
         v_row = jnp.where(recorded, v_row, wave)
         beta, railed = _estimate_beta(v_row, x, b0)
         alpha, gamma, squared = _lstsq_alpha_gamma(v_row, x, beta)
+        seen = two_waves_seen(x, beta)
+        alpha, gamma = (jnp.where(seen, a, jnp.nan) for a in (alpha, gamma))
         inexact = squared > 0
         residual = jnp.where(inexact, jnp.sqrt(jnp.where(inexact, squared, 1)), 0)
         alpha, gamma, residual = (

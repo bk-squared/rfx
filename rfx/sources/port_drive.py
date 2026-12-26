@@ -99,9 +99,10 @@ class PortSourceQueue(list):
     pre-clearing wire masks) are captured at registration time.
     """
 
-    def __init__(self, *, preparation=None):
+    def __init__(self, *, preparation=None, field_dtype=None):
         super().__init__()
         self._preparation = preparation
+        self._field_dtype = field_dtype
 
     def defer(self, builder, *args, **kwargs):
         from functools import partial
@@ -111,13 +112,21 @@ class PortSourceQueue(list):
         if self._preparation is not None:
             return self._preparation.sources(self)
         from functools import partial
-        sources = []
+        from rfx.api._source_semantics import guard_float16_drive
+        sources, soft = [], []
         for entry in self:
-            if isinstance(entry, partial):
-                built = entry(materials=materials)
-                sources.extend(built if isinstance(built, list) else [built])
-            else:
+            if not isinstance(entry, partial):
                 sources.append(entry)
+                continue
+            built = entry(materials=materials)
+            built = built if isinstance(built, list) else [built]
+            if entry.func is soft_source:
+                soft.extend(range(len(sources), len(sources) + len(built)))
+            else:
+                built = guard_float16_drive(built, self._field_dtype, "lumped, wire or microstrip port")
+            sources.extend(built)
+        for index, checked in zip(soft, guard_float16_drive([sources[i] for i in soft], self._field_dtype, "soft sources")):
+            sources[index] = checked
         return sources
 
 

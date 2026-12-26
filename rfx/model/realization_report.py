@@ -1,6 +1,5 @@
 """Build requested diagnostic arrays from current declarations, never a snapshot."""
 
-from rfx._internal._precision import resolve_coefficient_dtype
 from dataclasses import replace
 
 
@@ -51,18 +50,14 @@ def _integrals(sim, root, table, smoothing, conformal=None):
     mode = {0: False, 1: True, 2: "full_tensor", 3: "kottke_pec"}[smoothing]
     if root.lane == "nonuniform":
         from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
-        from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
+        from rfx.geometry.smoothing import smoothed_shape_pairs
         from rfx.model.realization_integrals import begin
-        from rfx.model.tensor_operands import full_tensor_eps, smoothing_nominal_h_max
+        from rfx.model.tensor_operands import smoothed_eps
         pairs, _ = smoothed_shape_pairs(sim, root.grid)
         if smoothing:
             refuse_unsmoothable_dielectrics(pairs, sim, root.grid)
         begin(sim, root.grid, shapes=pairs, smoothing=mode)
-        if mode == "full_tensor":
-            full_tensor_eps(sim, root.grid, root.materials, pairs)
-        else:
-            compute_smoothed_eps_nonuniform(
-                root.grid, pairs, nominal_h_max=smoothing_nominal_h_max(sim, root.grid), dtype=resolve_coefficient_dtype(sim._precision))
+        smoothed_eps(sim, root.grid, root.materials, pairs, mode, sigma_given=not mode)
     else:
         from rfx.model.tensor_operands import form_tensor_operands
         shapes = root.assembly[4]

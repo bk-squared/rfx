@@ -170,7 +170,8 @@ def _forward_from_materials(
     aniso_eps, aniso_inv_eps, conformal_weights, unextendable, conformal_areas = form_tensor_operands(
         self, grid, materials, subpixel_smoothing=subpixel_smoothing,
         mu_r_override=(monitor_overrides or {}).get("mu_r"),
-        conformal=_conformal, conformal_min_weight=conformal_min_weight, pec_shapes=pec_shapes)
+        conformal=_conformal, conformal_min_weight=conformal_min_weight, pec_shapes=pec_shapes,
+        sigma_given=(monitor_overrides or {}).get("sigma") is not None)
     if conformal_weights is not None:
         pec_mask = None
     tensor_smoothing = subpixel_smoothing if aniso_eps is not None or aniso_inv_eps is not None else False
@@ -181,7 +182,7 @@ def _forward_from_materials(
     from rfx.sources.port_drive import PortSourceQueue
     from rfx.stepping.step_count import uniform_drive_grid
     drive_grid = uniform_drive_grid(grid, self._stencil_order)
-    sources = PortSourceQueue(preparation=preparation)
+    sources = PortSourceQueue(preparation=preparation, field_dtype=self._resolve_field_dtype())
     mag_sources: list = []
     probes = []
     periodic_bool = resolve_periodic(grid, self._periodic_flags())
@@ -281,7 +282,7 @@ def _forward_from_materials(
         _drive_source = None
         if _drive_this_port and _s11_freqs_arr is not None and preparation is None:
             from rfx.sources.port_drive import drive_samples
-            _drive_source = drive_samples(_drive_waveform, grid.dt, n_steps, materials.eps_r.dtype)
+            _drive_source = drive_samples(_drive_waveform, drive_grid.dt, n_steps, materials.eps_r.dtype)
 
         if pe.extent is not None:
             axis_map = {"ex": 0, "ey": 1, "ez": 2}

@@ -175,10 +175,11 @@ def run_uniform(
         refuse_bare_waveguide_edges(sim, grid, lane="run_uniform",
                                     conformal_weights=conformal_weights)
 
+    from rfx._internal._precision import resolve_field_dtype
     from rfx.sources.port_drive import PortSourceQueue
     from rfx.stepping.step_count import uniform_drive_grid
     drive_grid = uniform_drive_grid(grid, sim._stencil_order)
-    sources = PortSourceQueue(preparation=preparation)
+    sources = PortSourceQueue(preparation=preparation, field_dtype=resolve_field_dtype(sim._precision))
     mag_sources = []
     probes = []
     dft_planes = []
@@ -334,7 +335,7 @@ def run_uniform(
     source_dtype = materials.eps_r.dtype
 
     def port_source(waveform):
-        return (drive_samples(waveform, grid.dt, sizing_n, source_dtype)
+        return (drive_samples(waveform, drive_grid.dt, sizing_n, source_dtype)
                 if preparation is None else None)
 
     lumped_sparam_specs = []
@@ -470,35 +471,7 @@ def run_uniform(
                     "open-domain oblique scattering."
                 )
 
-    floquet_port_configs = []
-    axis_map_str = {"x": 0, "y": 1, "z": 2}
     for fpe in sim._floquet_ports:
-        axis_idx = axis_map_str[fpe.axis]
-        pos_vec = [0.0, 0.0, 0.0]
-        pos_vec[axis_idx] = fpe.position
-        port_grid_index = grid.position_to_index(tuple(pos_vec))[axis_idx]
-
-        fp_f0 = fpe.f0 if fpe.f0 is not None else sim._freq_max / 2
-        fp_freqs = (
-            fpe.freqs
-            if fpe.freqs is not None
-            else jnp.linspace(sim._freq_max / 10, sim._freq_max, fpe.n_freqs)
-        )
-
-        floquet_port_configs.append({
-            "name": fpe.name,
-            "axis": axis_idx,
-            "port_index": port_grid_index,
-            "scan_theta": fpe.scan_theta,
-            "scan_phi": fpe.scan_phi,
-            "polarization": fpe.polarization,
-            "n_modes": fpe.n_modes,
-            "freqs": fp_freqs,
-            "f0": fp_f0,
-            "bandwidth": fpe.bandwidth,
-            "amplitude": fpe.amplitude,
-        })
-
         from rfx.floquet import floquet_port_source
         refuse_terminal_source_preparation(sim, "Floquet source preparation")
         sources.append(floquet_port_source(drive_grid, fpe, sim._freq_max, sim._domain, sizing_n, dtype=resolve_coefficient_dtype(sim._precision))[1])

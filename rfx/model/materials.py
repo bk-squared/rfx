@@ -806,6 +806,11 @@ def _view_wall_cells(array, grid, view, high_wall):
     return jnp.take(array, rows, axis=0)
 
 
+def finish_sigma(sigma, sigma_lumped, materials):
+    """Add each edge's own lumped stamp and then its film to the volume law."""
+    return add_film(tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped)), materials)
+
+
 def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None, grid_kind="Grid", high_wall=None,
                        field_dtype=jnp.float32):
     """Realize final cells once, using the existing E/pole and H rules.
@@ -885,8 +890,7 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
                                periodic, high_wall=high_wall, cell_sizes=widths)
     mu_wire = lumped_components(materials.mu_r_wire)
     eps_update = add_lumped_eps(eps, materials.eps_r_lumped)
-    sigma_update = tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped))
-    sigma_update = add_film(sigma_update, materials)
+    sigma_update = finish_sigma(sigma, sigma_lumped, materials)
     mu_update = tuple(m if p is None else m + p for m, p in zip(mu, mu_wire))
     return ComponentMaterials(
         eps, sigma, mu, eps_lumped, sigma_lumped, mu_wire,

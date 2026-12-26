@@ -4,6 +4,8 @@ from __future__ import annotations
 from rfx._warning_origin import user_stacklevel
 from rfx.errors import AccuracyWarning, ConfigurationWarning
 from rfx.model.graded_admission import host_cells
+import math
+
 import numpy as np
 from rfx._internal._grid_metric import cells_crossed, distinct_cell_sizes
 from rfx.core.jax_utils import is_tracer
@@ -1016,17 +1018,19 @@ _C0_SPARAMS = 299792458.0
 
 def _warn_junction_probe_clearance(
     grid, cfgs, device_sigma, ref_sigmas, freqs, *,
-    device_pec_edges=None, ref_pec_edges=None,
+    device_pec_edges=None, ref_pec_edges=None, device_media=(), ref_media=None,
 ):
     """Check modal reference clearance from a junction (pure NumPy, no FDTD).
 
     For each driven port, the junction is where the device materials differ
-    from that port's straight-guide reference. We reduce the ``sigma`` and
-    componentwise realized PEC edge differences over the two transverse axes
+    from that port's straight-guide reference. We reduce the ``sigma``, the
+    ``device_media`` against each port's ``ref_media`` (permittivity and
+    permeability arrays) and the componentwise realized PEC edge differences over the two transverse axes
     to a 1-D profile along the port normal axis, find the nearest difference
     to the measured modal reference, and compare its distance to evanescent decay
-    lengths of the next higher mode (TE20, cutoff ``fc2 = C0 / a``).
-    ``alpha = 2*pi*sqrt(fc2^2 -
+    lengths of the next higher mode (TE20, cutoff ``fc2 = C0 / (n a)``
+    in a guide filled with a medium of index n).
+    ``alpha = 2*pi*n*sqrt(fc2^2 -
     f^2)/C0`` is evaluated at the band-CENTRE frequency — the validated
     far-port campaign sized its arms in mid-band decay lengths, and a band-max
     evaluation diverges (L -> inf) as the band edge approaches ``fc2``, which
@@ -1047,12 +1051,17 @@ def _warn_junction_probe_clearance(
     f_cen = 0.5 * (float(f_arr.min()) + f_max)
     for i, cfg in enumerate(cfgs):
         a = float(cfg.a)
-        fc2 = _C0_SPARAMS / a
+        speed = _C0_SPARAMS / math.sqrt(cfg.medium.eps_r * cfg.medium.mu_r)
+        fc2 = speed / a
         if f_max >= fc2:
             continue
         ax = axis_idx[cfg.normal_axis]
         other_axes = tuple(j for j in range(3) if j != ax)
         diff_profile = np.any(np.asarray(ref_sigmas[i]) != dev, axis=other_axes)
+        for device_medium, ref_medium in zip(device_media, () if ref_media is None else ref_media[i]):
+            if is_tracer(device_medium):
+                continue
+            diff_profile |= np.any(np.asarray(ref_medium) != np.asarray(device_medium), axis=other_axes)
         ref_edges = None if ref_pec_edges is None else ref_pec_edges[i]
         if device_pec_edges is not None or ref_edges is not None:
             for component in range(3):
@@ -1067,7 +1076,7 @@ def _warn_junction_probe_clearance(
         plane = int(cfg.ref_x)
         clearance_m = min(node_distance(grid, ax, plane, int(node))
                           for node in differing)
-        alpha = 2.0 * np.pi * np.sqrt(max(fc2 ** 2 - f_cen ** 2, 0.0)) / _C0_SPARAMS
+        alpha = 2.0 * np.pi * np.sqrt(max(fc2 ** 2 - f_cen ** 2, 0.0)) / speed
         if alpha <= 0.0:
             continue
         minimum_m = _MINIMUM_EVANESCENT_DECAY_LENGTHS / alpha

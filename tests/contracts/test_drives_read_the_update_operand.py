@@ -379,17 +379,31 @@ def test_kottke_drives_read_the_inverse_operand(entry, operator, kind):
 
 
 @pytest.mark.parametrize('entry', ('run', 'forward'))
-def test_rlc_reads_the_edge_conductivity(entry):
-    """RLC D0 with smoothing on, on a lossy edge.
+@pytest.mark.parametrize('cut', (True, False), ids=('cut-edge', 'edge-beside-the-body'))
+def test_rlc_reads_the_conductivity_of_its_edge(entry, cut):
+    """RLC D0 with smoothing on, at the face of a lossy body.
 
-    The sphere occupies one of four incident cells at ez(6, 6, 6).
-    Its 0.5 S/m gives 0.125 S/m at the edge. Using the full value
-    would raise the denominator by 0.1875 S/m.
+    O2's sphere carries 0.5 S/m. It cuts the edge ez(7, 9, 9), whose owner cell
+    holds 0.5 S/m and whose four cells hold 0.375 S/m on average; the edge itself
+    has about 0.2 S/m, and D0 must be the ``1/Cb`` of the step with it.
+    The edge ez(6, 6, 6) lies outside the sphere: permittivity 1 and no loss,
+    although its owner cell is in the sphere.
     """
-    row = _judge_row(lambda: _scene('rlc', 'smooth', sigma=.5), entry, 'smooth', 'rlc')
-    assert row['edge'] == (6, 6, 6), row
+    def scene():
+        sim = _scene('rlc', 'smooth', sigma=.5)
+        if cut:
+            spec = sim._lumped_rlc.pop()
+            sim.add_lumped_rlc((.005, .007, .007), spec.component, R=spec.R, L=spec.L, C=spec.C,
+                               topology=spec.topology)
+        return sim
+
+    row = _judge_row(scene, entry, 'smooth', 'rlc')
+    assert row['edge'] == ((7, 9, 9) if cut else (6, 6, 6)), row
     np.testing.assert_allclose(row['sigma_cell'], .5, rtol=1e-6)
-    np.testing.assert_allclose(row['sigma_mean'], .125, rtol=1e-6)
+    if cut:
+        assert 2. < row['operand'] < 3.4 and .13 < row['sigma_mean'] < .28, row
+    else:
+        assert (row['operand'], row['sigma_mean']) == (1., 0.), row
 
 
 @pytest.mark.parametrize('entry', ('run', 'forward'))

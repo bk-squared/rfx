@@ -862,6 +862,9 @@ def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=No
 
 
 def resolve_run_conformal(sim, conformal_pec, devices, smoothing):
+    """Admit run geometry options before preflight classifies PEC materials."""
+    from rfx.model.smoothing_admission import admit_full_tensor
+    admit_full_tensor(sim, smoothing, devices=devices)
     if conformal_pec is None:
         conformal_pec = bool(sim._boundary_spec.conformal_faces())
     lane = ("run_distributed" if devices is not None and len(devices) > 1 else
@@ -1226,6 +1229,9 @@ def admit_forward_entry(sim, args) -> None:
     """Keep the forward entry checks while admitting the coax model lanes."""
     admit_component_cells(sim, args)
     from rfx.snapshots import validate_snapshot_spec
+    from rfx.runners._smoothing_admission import refuse_smoothing_overrides
+    refuse_smoothing_overrides(subpixel_smoothing=args.get("subpixel_smoothing"),
+                               sigma_override=args.get("sigma_override"))
     snapshot = args.get('snapshot')
     if snapshot is not None:
         validate_snapshot_spec(snapshot, args.get('n_steps'))
@@ -1298,20 +1304,9 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
 
 def _warn_implicit_s(message):
     """Attribute implicit S warnings to the first caller outside rfx."""
-    import sys
     import warnings
-    stacklevel = 2
-    frame = sys._getframe(1)
-    try:
-        while frame is not None and (
-            frame.f_globals.get("__name__", "") == "rfx"
-            or frame.f_globals.get("__name__", "").startswith("rfx.")
-        ):
-            stacklevel += 1
-            frame = frame.f_back
-    finally:
-        del frame
-    warnings.warn(message, ConfigurationWarning, stacklevel=stacklevel)
+    from rfx._warning_origin import user_stacklevel
+    warnings.warn(message, ConfigurationWarning, stacklevel=user_stacklevel())
 
 
 def default_run_forms_s(sim, *, devices=None):

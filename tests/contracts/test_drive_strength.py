@@ -415,12 +415,15 @@ def test_a_missing_frequency_stays_out_of_the_impedance_slope(wrap):
 def test_a_missing_column_stays_out_of_the_other_columns():
     """Only port 0 changes its reference; the column driven at port 1 was refused."""
     whole = np.array([[.2, .3], [.4, .1]], np.complex64)
-    s = jnp.asarray(whole).at[:, 1].set(jnp.nan)
     z = [45., 50.], [50., 50.]
-    read = np.asarray(rfx.renormalize_power_waves(s, *z))
+
+    def missing(t):
+        return (t * jnp.asarray(whole)).at[:, 1].set(jnp.nan)
+
+    read = np.asarray(rfx.renormalize_power_waves(missing(1.), *z))
     np.testing.assert_allclose(read[:, 0], rfx.renormalize_power_waves(whole, *z)[:, 0], rtol=1e-6)
     assert np.isnan(read[:, 1]).all()
-    slope = jax.grad(lambda t: rfx.renormalize_power_waves(t * s, *z)[1, 0].real)(1.)
+    slope = jax.grad(lambda t: rfx.renormalize_power_waves(missing(t), *z)[1, 0].real)(1.)
     exact = jax.grad(lambda t: rfx.renormalize_power_waves(t * whole, *z)[1, 0].real)(1.)
     assert float(slope) == pytest.approx(float(exact), rel=1e-6)
 

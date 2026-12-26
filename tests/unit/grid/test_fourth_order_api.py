@@ -98,7 +98,8 @@ def test_order4_fenced_cpml():
         sim.run(n_steps=10, skip_preflight=True)
 
 
-def test_order4_fenced_nonuniform():
+@pytest.mark.parametrize("entry, options", [("run", {"skip_preflight": True}), ("run", {}), ("forward", {})])
+def test_order4_fenced_nonuniform(entry, options):
     """stencil_order=4 on a non-uniform (graded) mesh raises."""
     dz = np.full(20, 0.001)
     sim = Simulation(
@@ -107,7 +108,7 @@ def test_order4_fenced_nonuniform():
     )
     sim.add_source((0.008, 0.008, 0.01), component="ez")
     with pytest.raises(NotImplementedError, match="stencil_order=4"):
-        sim.run(n_steps=10, skip_preflight=True)
+        getattr(sim, entry)(n_steps=10, **options)
 
 
 def test_order4_fenced_dispersive():

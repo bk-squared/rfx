@@ -739,7 +739,7 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
         if traced:
             def judge_traced(*values):
                 medium = judge(*values[:len(arrays)])
-                if not driven_waveguide_indices([cfg], amplitude_field="src_amp"):
+                if not (cfg.splits_probe_wave and driven_waveguide_indices([cfg], amplitude_field="src_amp")):
                     return
                 matches, description = probe_medium(medium, *values[len(arrays):])
                 if not matches:

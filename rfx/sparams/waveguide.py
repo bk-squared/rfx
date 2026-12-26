@@ -464,7 +464,7 @@ def compute_waveguide_s_matrix(
     aniso_eps, aniso_inv_eps, conformal_weights, _unextendable, conformal_areas = form_tensor_operands(
         self, grid, materials, subpixel_smoothing=subpixel_smoothing,
         conformal=conformal_pec, conformal_min_weight=0.1,
-        pec_shapes=pec_shapes, zero_inverse_on=pec_mask_wg)
+        pec_shapes=pec_shapes, zero_inverse_on=pec_mask_wg, sigma_given=sigma_override is not None)
     if subpixel_smoothing:
         from rfx.geometry.smoothing import warn_unextendable_shapes
         warn_unextendable_shapes(_unextendable)
@@ -544,6 +544,8 @@ def compute_waveguide_s_matrix(
             [conductivity_envelope(m) for m in ref_materials_per_port], freqs,
             device_pec_edges=_wg_geometry_pec_edges,
             ref_pec_edges=ref_pec_edge_masks_per_port,
+            device_media=(materials.eps_r, materials.mu_r),
+            ref_media=[(m.eps_r, m.mu_r) for m in ref_materials_per_port],
         )
 
     def _slices_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
@@ -762,9 +764,9 @@ def _compute_waveguide_s_matrix_nu(
     if self._interface_eps == "dual_average":
         raise ValueError("interface_eps='dual_average' is not supported on the S-parameter NU lane")
     from rfx.runners.nonuniform import run_nonuniform_path
+    from rfx.measurement.settling import S_MATRIX_RECORDS, settling_db_from_port_records
     from rfx.measurement.waveguide_s import _port_waves
     from rfx.sources.waveguide_port import (
-        settling_db_from_port_records,
         waveguide_plane_positions,
     )
 
@@ -870,10 +872,10 @@ def _compute_waveguide_s_matrix_nu(
 
         _sd_dev, _detail_dev = settling_db_from_port_records(
             [dev_wg[e.name] for e in original_entries],
-            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
+            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, names=S_MATRIX_RECORDS)
         _sd_ref, _detail_ref = settling_db_from_port_records(
             [ref_wg[e.name] for e in original_entries],
-            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True)
+            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, names=S_MATRIX_RECORDS)
         settling_runs.append(
             float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
             else max(_sd_dev, _sd_ref))

@@ -44,7 +44,8 @@ S[i, j, f] = 2 c (V_i / W_j) sqrt(Z_j / Z_i) - delta_ij
 `dump.voltages` and `drive_source_voltages` carry the same sign, so the
 convention drops out. The loop currents stay in the dump and are not read:
 they leave out the port cell's displacement current and the current of an
-element on the port's edge.
+element on the port's edge. With `drive_source_voltages` and no frame named,
+the replay uses this one. The column of a port that was not driven is NaN.
 
 ## Frames of older dumps
 
@@ -135,9 +136,10 @@ save_port_vi_dump_npz(
     currents=i_raw,
     freqs=freqs_hz,
     port_impedances=50.0,
-    metadata=PortDumpMetadata(commit_hash="..."),
+    metadata={"commit_hash": "...", "diagonal_frame": "power_wave", "dt_s": dt},
     port_names=("in", "out"),
     production_smatrix=S_prod,
+    drive_source_voltages=w_raw,
 )
 
 dump = load_port_vi_dump_npz("port_dump.npz")

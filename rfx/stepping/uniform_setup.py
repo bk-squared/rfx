@@ -592,7 +592,6 @@ def _build_step_setup(
 
     _sparam_acc_dtype = jnp.result_type(jnp.complex64, jnp.float64)
 
-    from rfx.measurement.port_waves import applied_drive
     wire_sparam_meta: tuple = ()
     if use_wire_sparams:
         carry_init["wire_sparam_accs"] = tuple(
@@ -606,8 +605,7 @@ def _build_step_setup(
             for wp in wire_port_sparams
         )
         carry_init["_wire_sparam_comp"] = jax.tree.map(jnp.zeros_like, carry_init["wire_sparam_accs"])
-        wire_sparam_meta = tuple(applied_drive(m, m.live_cells or ((m.mid_i, m.mid_j, m.mid_k),),
-                                               grid, materials, dt) for m in wire_port_sparams)
+        wire_sparam_meta = tuple(wire_port_sparams)
 
     wire_refplane_meta: tuple = ()
     if use_wire_refplanes:
@@ -633,8 +631,7 @@ def _build_step_setup(
             for lp in lumped_port_sparams
         )
         carry_init["_lumped_sparam_comp"] = jax.tree.map(jnp.zeros_like, carry_init["lumped_sparam_accs"])
-        lumped_sparam_meta = tuple(applied_drive(m, ((m.i, m.j, m.k),), grid, materials, dt)
-                                   for m in lumped_port_sparams)
+        lumped_sparam_meta = tuple(lumped_port_sparams)
 
     flux_meta_8: tuple = ()
     flux_meta_11: tuple = ()

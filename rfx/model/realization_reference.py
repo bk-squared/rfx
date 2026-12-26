@@ -1,6 +1,5 @@
 """Reference metadata for inputs whose live geometry cannot be read on host."""
 
-from rfx._internal._precision import resolve_coefficient_dtype
 from dataclasses import fields, is_dataclass
 from weakref import ref
 
@@ -171,18 +170,13 @@ def nominal_record(sim, conductors, lane, *, compact):
         mode = quantities(conductors.grid).get("smoothing", 0)
         if mode:
             from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
-            from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
+            from rfx.geometry.smoothing import smoothed_shape_pairs
             from rfx.model.realization_integrals import begin
             pairs, _ = smoothed_shape_pairs(reference, grid)
             refuse_unsmoothable_dielectrics(pairs, reference, grid)
             begin(reference, grid, shapes=pairs)
-            if mode == 2:
-                from rfx.model.tensor_operands import full_tensor_eps
-                full_tensor_eps(reference, grid, root.materials, pairs)
-            else:
-                from rfx.model.tensor_operands import smoothing_nominal_h_max
-                compute_smoothed_eps_nonuniform(
-                    grid, pairs, nominal_h_max=smoothing_nominal_h_max(reference, grid), dtype=resolve_coefficient_dtype(reference._precision))
+            from rfx.model.tensor_operands import smoothed_eps
+            smoothed_eps(reference, grid, root.materials, pairs, "full_tensor" if mode == 2 else True)
         record = record_from_conductors(reference, root, lane=lane, compact=compact)
         if record is not None:
             object.__setattr__(record, "_quantity_grid", grid)

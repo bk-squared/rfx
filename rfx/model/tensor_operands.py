@@ -25,17 +25,41 @@ class TensorOperands:
     inv_eps_smooth: bool = field(default=False, metadata={"static": True})
 
     node_smoothing: object = field(default=None, kw_only=True)
+    volume_sigma: tuple | None = field(default=None, kw_only=True)
 
     @classmethod
     def of(cls, eps=None, inv_eps=None, conformal_weights=None, inv_eps_smooth=False,
            *, node_smoothing=None):
         """Represent an absent tensor by None, never an empty operand set."""
         from rfx.geometry.node_tensor import SmoothedEps
+        volume_sigma = None
         if isinstance(eps, SmoothedEps):
+            volume_sigma = eps.sigma
             node_smoothing, eps = eps.nodes, eps.diagonal
         if eps is None and inv_eps is None and conformal_weights is None and node_smoothing is None:
             return None
-        return cls(eps, inv_eps, conformal_weights, inv_eps_smooth, node_smoothing=node_smoothing)
+        return cls(eps, inv_eps, conformal_weights, inv_eps_smooth,
+                   node_smoothing=node_smoothing, volume_sigma=volume_sigma)
+
+
+def _edge_conductivity(components, operands, materials):
+    """Give the smoothed edges their own conductivity, before stamps and films.
+
+    An edge shortened by conformal PEC keeps the cell conductivity, as it
+    keeps the cell permittivity.
+    """
+    from rfx.model.materials import finish_sigma
+
+    volume = operands.volume_sigma
+    update = finish_sigma(volume, components.sigma_lumped, materials)
+
+    def keep(new, old):
+        if operands.conformal_weights is None:
+            return new
+        return tuple(jnp.where(w < 1, o, n) for n, o, w in zip(new, old, operands.conformal_weights))
+
+    return replace(components, sigma=keep(volume, components.sigma),
+                   sigma_update=keep(update, components.sigma_update))
 
 
 def attach_tensor(materials, operands):
@@ -45,6 +69,9 @@ def attach_tensor(materials, operands):
         raise ValueError("tensor operands require realized material components")
     if components.tensor is not None and components.tensor is not operands:
         raise ValueError("two tensor operand sets for one model")
+    if operands is not None and operands.volume_sigma is not None:
+        components = _edge_conductivity(components, operands, materials)
+        operands = replace(operands, volume_sigma=None)
     return materials._replace(components=replace(components, tensor=operands))
 
 
@@ -77,6 +104,8 @@ def step_tensor(materials, operands):
             and _same_operand(attached.inv_eps, operands.inv_eps)
             and _same_operand(attached.conformal_weights, operands.conformal_weights)
             and _same_operand(attached.node_smoothing, operands.node_smoothing)
+            and (operands.volume_sigma is None or operands.conformal_weights is not None or
+                 _same_operand(materials.components.sigma, operands.volume_sigma))
             and bool(attached.inv_eps_smooth) == bool(operands.inv_eps_smooth))
     if not same:
         raise ValueError("two tensor operand sets for one model")
@@ -122,22 +151,102 @@ def smoothing_nominal_h_max(sim, grid):
     return max(maxima)
 
 
-def full_tensor_eps(sim, grid, materials, shape_eps_pairs):
-    """Build node tensors at the realized permittivity precision on either mesh."""
-    from rfx.geometry.node_tensor import compute_node_tensor_eps
-    return compute_node_tensor_eps(
-        grid, shape_eps_pairs, background_eps=1.0,
-        nominal_h_max=smoothing_nominal_h_max(sim, grid),
-        field_dtype=resolve_coefficient_dtype(sim._precision))
+def _constant_conductivity(grid, pairs, sigmas):
+    """Keep the original edge arithmetic for zero loss or a single medium filling the domain."""
+    import numpy as np
+    from rfx.geometry.box_content import is_exact_box
+    from rfx.geometry.csg import Box
+    from rfx.geometry.smoothing import _host_path, medium_key
+    from rfx.model.realization_integrals import _drawn_union_volume
+
+    if _host_path(*sigmas):
+        if not any(sigmas):
+            return True
+        if any(s != sigmas[0] for s in sigmas):
+            return False
+    elif any(s is not sigmas[0] for s in sigmas):
+        return False
+    if len({medium_key(e) for _, e in pairs}) != 1:
+        return False
+    boxes = [s for s, _ in pairs if is_exact_box(s)]
+    if not boxes or not _host_path(*(x for b in boxes for x in (*b.corner_lo, *b.corner_hi))):
+        return False
+    if not _host_path(*grid.domain):
+        return False
+    domain = np.array(grid.domain, dtype=float)
+    if getattr(grid, "is_2d", False):
+        domain[2] = grid.dx
+    clipped = [Box(tuple(np.clip(b.corner_lo, 0., domain)), tuple(np.clip(b.corner_hi, 0., domain)))
+               for b in boxes]
+    return bool(np.isclose(_drawn_union_volume(clipped), np.prod(domain), rtol=1e-14, atol=0.))
+
+
+def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_given=False):
+    """Build the smoothed permittivity of every E edge and the conductivity that goes with it.
+
+    ``smoothing`` is True (Yee-edge diagonal) or "full_tensor" (node tensors),
+    on a uniform or a graded grid. An edge that a lossy face cuts gets its
+    complex permittivity at half of ``freq_max``, less and less of it above a
+    loss tangent of 6.4 (:mod:`rfx.model.loss_fade`). No conductivity is returned
+    where the cell values stay: no loss, one medium in the whole domain, or a
+    conductivity the caller supplied per cell (``sigma_given``).
+    """
+    from rfx.geometry._lossy_edges import lossy_edges, scale_couplings
+    from rfx.geometry.cross_section import section_entries
+    from rfx.geometry.node_tensor import SmoothedEps, compute_node_tensor_eps
+    from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
+    from rfx.core.jax_utils import is_tracer
+    from rfx.model.graded_grid import NonUniformGrid
+    from rfx.model.loss_fade import cell_conductivity, faded, law_share
+    from rfx.model.materials import assembled_as_pec
+    from rfx.model.smoothing_admission import TRACED_SIGMA_GEOMETRY
+
+    full = smoothing == "full_tensor"
+    dtype = resolve_coefficient_dtype(sim._precision)
+    nominal_h_max = smoothing_nominal_h_max(sim, grid)
+
+    def build(pairs, sigmas=None, keys=None):
+        if full:
+            return compute_node_tensor_eps(grid, pairs, background_eps=1.0, sigmas=sigmas, keys=keys,
+                                           nominal_h_max=nominal_h_max, field_dtype=dtype)
+        smooth = compute_smoothed_eps_nonuniform if isinstance(grid, NonUniformGrid) else compute_smoothed_eps
+        result = smooth(grid, pairs, background_eps=1.0, sigmas=sigmas, keys=keys,
+                        nominal_h_max=nominal_h_max, dtype=dtype)
+        return SmoothedEps(result, None) if sigmas is None else SmoothedEps(result[0], None, result[1])
+
+    sigmas = tuple(sim._resolve_material(entry.material_name).sigma
+                   for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry))
+    if sigma_given or _constant_conductivity(grid, shape_eps_pairs, sigmas):
+        edges = build(shape_eps_pairs)
+        return edges if full else edges.diagonal
+    if full and any(map(is_tracer, sigmas)) and any(is_tracer(grid.cells(a)) for a in range(3)):
+        raise RfxUnsupported(TRACED_SIGMA_GEOMETRY)
+    edges, eps, sigma = lossy_edges(build, shape_eps_pairs, sigmas, sim._freq_max / 2, dtype,
+                                    traced_build=not full)
+    if eps is edges.diagonal:
+        return replace(edges, sigma=sigma)
+    periodic = tuple(a in grid.periodic_axes or (a == "z" and getattr(grid, "is_2d", False))
+                     for a in "xyz")
+    share = law_share(build, shape_eps_pairs, sigmas, edges, grid, materials, sim._freq_max / 2, periodic,
+                      traced_build=not full)
+    if share is not None:
+        eps, sigma = faded(share, (eps, sigma), (edges.diagonal, cell_conductivity(grid, materials, periodic)),
+                           sim._freq_max / 2)
+    nodes = edges.nodes
+    if full:
+        cross, reverse = scale_couplings(nodes, edges.diagonal, eps, periodic)
+        nodes = replace(nodes, cross=cross, cross_reverse=reverse)
+    return replace(edges, diagonal=eps, sigma=sigma, nodes=nodes)
 
 
 def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
                          conformal, conformal_min_weight, pec_shapes,
-                         zero_inverse_on=None, mu_r_override=None):
+                         zero_inverse_on=None, mu_r_override=None, sigma_given=False):
     """Form geometry operands; finish eps after final source/material setup.
 
     The caller retains its warning policy and PEC-mask handling. Only the
     waveguide device supplies ``zero_inverse_on`` for interior PEC cells.
+    ``sigma_given`` keeps a caller's cell conductivity on every edge.
     """
     from rfx.model.realization_integrals import begin
     begin(sim, grid, conformal_shapes=pec_shapes or (), smoothing=subpixel_smoothing,
@@ -180,13 +289,8 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
         if subpixel_smoothing != "full_tensor":
             warn_curved_high_contrast(shape_eps_pairs, sim=sim)
         if shape_eps_pairs:
-            if subpixel_smoothing == "full_tensor":
-                aniso_eps = full_tensor_eps(sim, grid, materials, shape_eps_pairs)
-            else:
-                from rfx.geometry.smoothing import compute_smoothed_eps
-                aniso_eps = compute_smoothed_eps(
-                    grid, shape_eps_pairs, background_eps=1.0,
-                    nominal_h_max=smoothing_nominal_h_max(sim, grid), dtype=resolve_coefficient_dtype(sim._precision))
+            aniso_eps = smoothed_eps(sim, grid, materials, shape_eps_pairs, subpixel_smoothing,
+                                     sigma_given=sigma_given)
 
     conformal_weights = None
     conformal_areas = None
@@ -213,9 +317,9 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
 def finish_tensor_operands(materials, aniso_eps, conformal_weights):
     """Merge conformal volume eps, then add edge-owned lumped capacitors."""
     from rfx.geometry.node_tensor import SmoothedEps
-    nodes = aniso_eps.nodes if isinstance(aniso_eps, SmoothedEps) else None
-    if nodes is not None:
-        aniso_eps = aniso_eps.diagonal
+    smoothed = aniso_eps if isinstance(aniso_eps, SmoothedEps) else None
+    if smoothed is not None:
+        aniso_eps = smoothed.diagonal
     if conformal_weights is not None:
         w_ex, w_ey, w_ez = conformal_weights
         eps_mean = materials.components.eps
@@ -231,14 +335,15 @@ def finish_tensor_operands(materials, aniso_eps, conformal_weights):
     if materials.mu_r_wire is not None and aniso_eps is not None:
         from rfx.sources.wire_radius import require_radius_tensor
         unloaded = TensorOperands.of(aniso_eps, conformal_weights=conformal_weights,
-                                     node_smoothing=nodes)
+                                     node_smoothing=None if smoothed is None else smoothed.nodes)
         require_radius_tensor(materials, materials.mu_r_wire, unloaded=unloaded)
-    if nodes is not None:
+    if smoothed is not None and smoothed.nodes is not None:
         from rfx.core.node_tensor import load_couplings
-        nodes = load_couplings(nodes, aniso_eps, lumped_components(materials.eps_r_lumped))
+        smoothed = replace(smoothed, nodes=load_couplings(
+            smoothed.nodes, aniso_eps, lumped_components(materials.eps_r_lumped)))
     aniso_eps = add_lumped_eps(aniso_eps, materials.eps_r_lumped)
 
-    return SmoothedEps(aniso_eps, nodes) if nodes is not None else aniso_eps
+    return replace(smoothed, diagonal=aniso_eps) if smoothed is not None else aniso_eps
 
 
 def thin_metal_in_tensor(edge_masks, aniso_inv_eps, sheets=(), wires=(),

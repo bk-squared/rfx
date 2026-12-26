@@ -176,6 +176,20 @@ def solver_pairs(grid, pairs):
     return bodies
 
 
+def solver_media(grid, pairs, sigmas, keys):
+    """``solver_pairs`` with the conductivity and the medium key of every body, images included."""
+    if sigmas is None and keys is None:
+        return solver_pairs(grid, pairs), None, None
+    found = solver_pairs(grid, [(shape, index) for index, (shape, _) in enumerate(pairs)])
+    declared = [index for _, index in found]
+    bodies = Bodies((shape, _number(pairs[index][1])) for shape, index in found)
+    bodies.images = found.images
+
+    def each(values):
+        return None if values is None else tuple(values[index] for index in declared)
+    return bodies, each(sigmas), each(keys)
+
+
 def mirror_wall_nodes(xp, grid, triplets, region=None):
     """Give the octants behind a magnetic wall the mirror image of the octants inside.
 

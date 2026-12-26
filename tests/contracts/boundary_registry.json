@@ -386,6 +386,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/_lossy_edges.py",
+      "function": "scale_couplings",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/_mesh_scanline.py",
       "function": "_separated",
       "kind": "difference"

@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from rfx.measurement.msl_waves import _lstsq_alpha_gamma
+from rfx.measurement.two_wave_fit import two_wave_amplitudes
 from rfx.probes.msl_wave_decomp import extract_msl_nprobe
 
 
@@ -112,3 +113,29 @@ def test_fixed_seed_refinement(n, h, guess, phi, ratio, power, beta, slope):
         np.testing.assert_allclose(phase, beta / base, rtol=0, atol=2e-6)
         for tangent in (forward, reverse):
             np.testing.assert_allclose(tangent, slope, rtol=0, atol=5e-5)
+
+
+def test_probes_half_a_wave_apart_hold_no_reflection():
+    """V_n = (-1)^n [1 + j t n]: both waves are the same at every probe, so S11 is not a number."""
+    n = jnp.arange(8)
+
+    def read(t):
+        v = ((-1.) ** n * (1 + 1j * t * n)).astype(jnp.complex64)
+        return extract_msl_nprobe(v, 1e-3 * np.arange(8), jnp.ones(1, jnp.complex64), jnp.float32(np.pi / 1e-3))
+
+    out = read(jnp.float32(1e-9))
+    for name in ("s11", "z0", "alpha", "gamma"):
+        assert np.isnan(out[name][0]), name
+
+
+def test_parallel_columns_keep_one_direction_in_value_and_slope():
+    with jax.enable_x64():
+        w, dw, y, dy = (jnp.asarray(np.random.default_rng(k).normal(size=(2, 6)).T @ [1, 1j]) for k in range(4))
+
+        def shortest(t):
+            v = jnp.array([1., (.3 + .5j) * (1 + t)])
+            return two_wave_amplitudes((w + t * dw)[:, None] * jnp.conj(v), y + t * dy, 1e-12)
+
+        slope = jax.jvp(shortest, (0.,), (1.,))[1]
+        h = 1e-6
+        np.testing.assert_allclose(slope, (shortest(h) - shortest(-h)) / (2 * h), rtol=1e-7)

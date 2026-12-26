@@ -28,6 +28,7 @@ Reference:
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -258,6 +259,24 @@ def floquet_port_source(grid, entry, freq_max, domain, n_steps, *, dtype):
     cell = field_index(grid, tuple(center), component)
     table = uniform_source_table(grid, cell, component, waveform, n_steps, None, dtype=dtype)
     return tuple(center), FloquetSheet(cell[0], cell[1], cell[2], component, table, "xyz".index(entry.axis))
+
+
+def warn_unread_analysis(*, freqs, n_freqs, scan_phi):
+    """Name the analysis settings of ``add_floquet_port`` that no run reads."""
+    from rfx.errors import ConfigurationWarning
+    from rfx._warning_origin import user_stacklevel
+    from rfx.runners._admission import _differs
+
+    given = [f"{name}={value}" for name, value, default in (
+        ("freqs", freqs, None), ("n_freqs", n_freqs, 50), ("scan_phi", scan_phi, 0.0))
+        if _differs(value, default)]
+    if given:
+        warnings.warn(
+            f"add_floquet_port({', '.join(given)}): not read. run() and forward() return the fields under "
+            "a Floquet port at normal incidence and form no Floquet S-parameters. For S-parameters accumulate "
+            "the planes with init_floquet_dft() and update_floquet_dft() at your own frequencies and pass them "
+            "to compute_floquet_s_params(), which also takes phi_deg.",
+            ConfigurationWarning, stacklevel=user_stacklevel())
 
 
 FLOQUET_TAIL_REASON = (

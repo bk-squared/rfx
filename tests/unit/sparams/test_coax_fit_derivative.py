@@ -94,3 +94,26 @@ def test_nonzero_fit_residual_at_orthogonality():
         np.testing.assert_allclose(primal, expected, rtol=0, atol=1e-10)
         for actual in (tangent, jax.jacrev(observe)(1.0)):
             np.testing.assert_allclose(actual, derivative, rtol=0, atol=1e-8)
+
+
+@pytest.mark.parametrize("sign", [1., -1.])
+def test_a_row_without_two_waves_is_named_and_leaves_the_others(sign):
+    """Equal voltages, or voltages of alternating sign: the two directions look the same at every plane."""
+    z = .002 * np.arange(1, 7)
+    beta = 125.75
+
+    def rows(load):
+        g = (load - 50) / (load + 50)
+        good = jnp.exp(1j * beta * z) + g * jnp.exp(-1j * beta * z)
+        flat = sign ** jnp.arange(6) + 0j * load
+        return jax.vmap(lambda v: extract(z, v, reference_plane_m=0.))(
+            jnp.stack([good, flat]).astype(jnp.complex64))
+
+    out = rows(jnp.float32(75.))
+    assert int(out.status_code[0]) == 0 and int(out.status_code[1]) != 0
+    assert np.isnan(out.reflection[1])
+    concrete = extract(
+        z, (sign ** np.arange(6)).astype(np.complex64), reference_plane_m=0.)
+    assert concrete.status_code != 0 and np.isnan(concrete.reflection)
+    slope = jax.jit(jax.grad(lambda load: jnp.abs(rows(load).reflection[0]) ** 2))(jnp.float32(75.))
+    np.testing.assert_allclose(slope, 2 * .2 * 100 / 125 ** 2, rtol=2e-3)

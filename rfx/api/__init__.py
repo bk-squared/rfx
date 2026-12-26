@@ -436,7 +436,8 @@ class Simulation(
             rejects this lane until waveform gates and crossval pass.
         tau : float
             SAT penalty coefficient (default 0.5). Higher values give
-            stronger coupling but more dissipation.
+            stronger coupling but more dissipation. Read only by an inset region
+            (``xy_margin``); ``run()`` refuses another value for a full x/y slab.
         validation : {"production", "research", "off"}
             Production refuses the unstable, unverified subgridded lane before
             stepping. An empty PEC cavity's first resonance is 8 % high
@@ -1665,9 +1666,11 @@ class Simulation(
     ) -> "Simulation":
         """Add a Floquet port for periodic structure / phased array analysis.
 
-        The Floquet port injects a plane wave at the given scan angle
-        and extracts Floquet mode amplitudes (S-parameters) from the
-        unit cell response. Scalar CPML (including the default) absorbs
+        The Floquet port drives the unit cell at normal incidence. ``run()`` and
+        ``forward()`` return the fields and form no Floquet S-parameters. A nondefault
+        value for ``freqs``, ``n_freqs`` or ``scan_phi`` is named in a warning. For
+        S-parameters accumulate planes yourself (``rfx.compute_floquet_s_params``,
+        experimental). Scalar CPML (including the default) absorbs
         along the port axis and makes the transverse axes periodic.
 
         Parameters
@@ -1679,15 +1682,15 @@ class Simulation(
         scan_theta : float
             Scan angle theta from broadside (degrees). Default 0.
         scan_phi : float
-            Scan angle phi in the transverse plane (degrees). Default 0.
+            Scan angle phi in the transverse plane (degrees). Default 0. Not read at normal incidence.
         polarization : str
             ``"te"`` or ``"tm"``. Default ``"te"``.
         n_modes : int
             Number of Floquet modes to extract (default 1 = specular).
         freqs : array or None
-            Analysis frequencies. Auto-generated if None.
+            Analysis frequencies. Not read by ``run()`` or ``forward()``.
         n_freqs : int
-            Number of frequency points when ``freqs`` is None.
+            Number of frequency points when ``freqs`` is None. Not read either.
         f0 : float or None
             ``f0`` of the ``GaussianPulse`` (Hz), which sets its width; the
             spectrum peaks at ``f0 * bandwidth / sqrt(2)``.
@@ -1736,6 +1739,9 @@ class Simulation(
 
         if name is None:
             name = f"floquet_{len(self._floquet_ports)}"
+
+        from rfx.floquet import warn_unread_analysis
+        warn_unread_analysis(freqs=freqs, n_freqs=n_freqs, scan_phi=scan_phi)
 
         self._floquet_ports.append(_FloquetPortEntry(
             name=name,
