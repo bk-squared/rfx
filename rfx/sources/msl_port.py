@@ -35,6 +35,9 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.sources._laplace import _solve_laplace_2d
+from rfx.sources.msl_current import msl_loop_current as msl_loop_current
+from rfx.sources.msl_half_strip import msl_half_strip, msl_solved_width
+from rfx.sources.msl_half_strip import msl_half_widths as msl_half_widths
 
 from rfx.core.yee import EPS_0, MU_0
 from rfx.sources.sources import stamp_lumped_sigma as _stamp_lumped_sigma
@@ -512,9 +515,10 @@ def _msl_yz_cells(grid, port: MSLPort) -> list[tuple[int, int, int]]:
     inr = _MSL_AXIS_INDEX[normal]
 
     from rfx._internal._periodic import interval_indices
+    y_lo, y_hi = msl_solved_width(grid, port)
     lo_idx, hi_idx = interval_indices(
-        grid, msl_physical_point(port.direction, port.feed_x, port.y_lo, port.z_lo),
-        msl_physical_point(port.direction, port.feed_x, port.y_hi, port.z_hi))
+        grid, msl_physical_point(port.direction, port.feed_x, y_lo, port.z_lo),
+        msl_physical_point(port.direction, port.feed_x, y_hi, port.z_hi))
     i_feed = int(lo_idx[ip])
     w_a, w_b = sorted((int(lo_idx[iw]), int(hi_idx[iw])))
     widths = list(range(w_a, w_b + 1))
@@ -553,6 +557,7 @@ def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=Fals
     Width nodes are inclusive. Normal E edges use ``n_lo <= k < n_hi``;
     ``n_hi`` is the upper bounding NODE (trace plane), as extraction and
     trace searches require. ``cells`` contains edges, not that upper node.
+    ``half`` is :func:`msl_half_strip`; the nodes are those in the domain.
     """
     prop, width, normal, sign = msl_axis_roles(port.direction)
     ip = _MSL_AXIS_INDEX[prop]
@@ -579,7 +584,7 @@ def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=Fals
         width_nodes=tuple(ws),
         w_centre=int(centre),
         n_lo=int(ns[0]), n_hi=int(ns[-1]) + 1,
-        cells=cells,
+        cells=cells, half=msl_half_strip(grid, port),
     )
 
 
@@ -655,6 +660,8 @@ def compute_msl_mode_profile(
         ``k_grid_lo``    : int — substrate-bottom FDTD-grid k of the box.
         ``trace_j_lo``   : int — local j-index where trace conductor sits.
         ``trace_j_hi``   : int — inclusive.
+        ``half``         : the wall end of :func:`msl_half_strip`. The profile
+                           is then that of the whole strip, cut at the wall.
     """
     span = msl_cross_section_span(grid, port, require_contiguous_width=True)
     width_axis = span["width_axis"]
@@ -664,9 +671,14 @@ def compute_msl_mode_profile(
     k_sub_lo = span["n_lo"]
     i_feed = span["i_feed"]
 
+    dy = float(_axis_cell_size(
+        grid, width_axis, j_trace_hi - 1 if span["half"] == "lo" else j_trace_lo))
+    if span["half"] == "lo":
+        j_trace_lo = 2 * j_trace_lo - j_trace_hi
+    elif span["half"] == "hi":
+        j_trace_hi = 2 * j_trace_hi - j_trace_lo
     n_y_trace = j_trace_hi - j_trace_lo + 1
     n_z_sub = span["n_hi"] - k_sub_lo
-    dy = float(_axis_cell_size(grid, width_axis, j_trace_lo))
     dz = float(_axis_cell_size(grid, normal_axis, k_sub_lo))
 
     H_sub = float(port.z_hi - port.z_lo)
@@ -750,14 +762,12 @@ def compute_msl_mode_profile(
         else:
             ez_fine[:, k_loc] = -(phi_sub[:, k_loc] - phi_sub[:, k_loc - 1]) / dz_fine
 
-    n_y_box_coarse = n_y_trace + 2 * (laplace_pad_y_fine // refine)
+    laplace_pad_y_coarse, crop_y_fine = divmod(laplace_pad_y_fine, refine)
+    n_y_box_coarse = n_y_trace + 2 * laplace_pad_y_coarse
     ez_coarse_full = np.zeros((n_y_box_coarse, n_z_sub), dtype=np.float64)
-    laplace_pad_y_coarse = laplace_pad_y_fine // refine
     for j_c in range(n_y_box_coarse):
-        j_f0 = j_c * refine
-        j_f1 = (j_c + 1) * refine
-        if j_f1 > n_y_box_fine:
-            continue
+        j_f0 = crop_y_fine + j_c * refine
+        j_f1 = j_f0 + refine
         for k_c in range(n_z_sub):
             k_f0 = k_c * refine
             k_f1 = (k_c + 1) * refine
@@ -802,6 +812,7 @@ def compute_msl_mode_profile(
         trace_j_lo=int(j_trace_lo),
         trace_j_hi=int(j_trace_hi),
         n_z_sub=int(n_z_sub),
+        half=span["half"],
         dy=float(dy),
         dz=float(dz),
         direction=str(port.direction),
@@ -847,6 +858,8 @@ def setup_msl_port(grid, port: MSLPort, materials, *, mode_profile: dict | None 
         if not cells:
             return materials
         n_y = len(span["width_nodes"])
+        if span["half"] is not None:
+            n_y = 2 * n_y - 1
         n_z = span["n_hi"] - span["n_lo"]
         ax_p = span["prop_axis"]
         ax_w = span["width_axis"]
@@ -886,8 +899,14 @@ def setup_msl_port(grid, port: MSLPort, materials, *, mode_profile: dict | None 
     n_prim = np.array(
         [_axis_cell_size(grid, ax_n, k_box_lo + kl)
          for kl in range(ez_profile.shape[1])], dtype=np.float64)
-    integrand = float(np.sum(
-        ez_profile * ez_profile * w_dual[:, None] * n_prim[None, :]))
+    if mode_profile.get("half") is None:
+        integrand = float(np.sum(
+            ez_profile * ez_profile * w_dual[:, None] * n_prim[None, :]))
+    else:
+        wall, inner = (0, 0) if mode_profile["half"] == "lo" else (-1, len(w_dual) - 2)
+        w_dual[wall] = _axis_cell_size(grid, ax_w, j_box_lo + inner)
+        rows = np.sum(ez_profile * ez_profile * w_dual[:, None] * n_prim[None, :], axis=1)
+        integrand = float(2.0 * np.sum(rows) - rows[wall])
     if integrand <= 0:
         return materials
     sigma_uniform = 1.0 / (port.impedance * dx_feed * integrand)
@@ -1158,7 +1177,7 @@ def msl_sampled_node_coordinates(grid, port: MSLPort, coordinates) -> tuple[floa
     for coordinate in coordinates:
         if not np.isfinite(float(coordinate)):
             raise ValueError("MSL probe coordinate must be finite")
-        point = msl_physical_point(port.direction, coordinate, port.y_lo, port.z_lo)
+        point = msl_physical_point(port.direction, coordinate, msl_solved_width(grid, port)[0], port.z_lo)
         index = _msl_position_to_index(grid, point)[_MSL_AXIS_INDEX[axis]]
         result.append(float(nodes[index]))
     return tuple(result)
@@ -1200,7 +1219,8 @@ def msl_h_plane_stencil(grid, port: MSLPort, e_plane_coordinate: float) -> dict:
         coordinate = plane_coordinate(grid, axis_index, coordinate)
     if not declared_periodic and not nodes[0] <= coordinate <= nodes[-1]:
         raise ValueError("MSL voltage plane must lie inside the grid")
-    point = msl_physical_point(port.direction, coordinate, port.y_lo, port.z_lo)
+    y_inside = msl_solved_width(grid, port)[0]
+    point = msl_physical_point(port.direction, coordinate, y_inside, port.z_lo)
     index = int(_msl_position_to_index(grid, point)[axis_index])
     if not declared_periodic and not 0 < index < len(nodes) - 1:
         raise ValueError(
@@ -1215,7 +1235,7 @@ def msl_h_plane_stencil(grid, port: MSLPort, e_plane_coordinate: float) -> dict:
     if not (np.isfinite(samples).all() and samples[0] < target < samples[1]):
         raise ValueError("MSL H samples do not bracket the voltage E-node")
     for expected, position in zip(indices, registration):
-        point = msl_physical_point(port.direction, position, port.y_lo, port.z_lo)
+        point = msl_physical_point(port.direction, position, y_inside, port.z_lo)
         if int(_msl_position_to_index(grid, point)[axis_index]) != expected:
             raise ValueError(
                 "MSL H-plane coordinate resolves to a different grid index; "
@@ -1261,7 +1281,7 @@ def msl_probe_x_coords(
     """
     prop, _w, _n, sign_f = msl_axis_roles(port.direction)
     idx = _msl_position_to_index(
-        grid, msl_physical_point(port.direction, port.feed_x, port.y_lo, port.z_lo)
+        grid, msl_physical_point(port.direction, port.feed_x, msl_solved_width(grid, port)[0], port.z_lo)
     )
     i_feed = int(idx[_MSL_AXIS_INDEX[prop]])
     sign = int(sign_f)
@@ -1298,7 +1318,7 @@ def msl_probe_x_coords_n(
         raise ValueError(f"n_probes must be >= 3, got {n_probes}")
     prop, _w, _n, sign_f = msl_axis_roles(port.direction)
     idx = _msl_position_to_index(
-        grid, msl_physical_point(port.direction, port.feed_x, port.y_lo, port.z_lo)
+        grid, msl_physical_point(port.direction, port.feed_x, msl_solved_width(grid, port)[0], port.z_lo)
     )
     i_feed = int(idx[_MSL_AXIS_INDEX[prop]])
     sign = int(sign_f)
@@ -1315,150 +1335,6 @@ def msl_probe_x_coords_n(
     )
 
 
-
-
-def msl_loop_current(
-    hy_plane,
-    hz_plane,
-    *,
-    j_lo: int,
-    j_hi: int,
-    k_trace_lo: int,
-    k_trace_hi: int,
-    dy_arr,
-    dz_arr,
-    direction: str,
-):
-    """Longitudinal trace current via the closed Ampere loop ``∮H·dl``.
-
-    The microstrip trace conductor occupies the grid cells
-    ``y ∈ [j_lo, j_hi]``, ``z ∈ [k_trace_lo, k_trace_hi]``.  The line
-    current ``I(f)`` is the closed contour integral of the transverse H
-    field around that conductor in the x-normal probe plane.  By the
-    discrete Ampere identity on the Yee grid this contour integral
-    equals the longitudinal current threading the trace::
-
-        I = ∮ H·dl
-          = + Σ_j  Hy[j, k_trace_lo-1]·dy     (bottom leg, below trace)
-            − Σ_j  Hy[j, k_trace_hi  ]·dy     (top leg,    above trace)
-            + Σ_k  Hz[j_hi,   k]·dz           (right leg)
-            − Σ_k  Hz[j_lo-1, k]·dz           (left leg)
-
-    with ``j`` spanning ``[j_lo, j_hi]`` on the horizontal legs and ``k``
-    spanning ``[k_trace_lo, k_trace_hi]`` on the side legs.
-
-    Yee staggering (rfx convention — ``rfx/core/yee.py``): ``Hy[i,j,k]``
-    sits at ``z=(k+½)dz``, so ``Hy[·,·,k_trace_lo-1]`` is the edge on the
-    bottom face of the trace block and ``Hy[·,·,k_trace_hi]`` the edge on
-    the top face.  ``Hz[i,j,k]`` sits at ``y=(j+½)dy``, so
-    ``Hz[·,j_hi,·]`` / ``Hz[·,j_lo-1,·]`` are the right / left side edges.
-
-    A bottom-leg-only Hy integral undercounted
-    ``I`` by ~1.5x — it dropped the air-side return Hy and the trace-edge
-    Hz — which inflated the de-embedded Z0 to ~74 ohm vs the ~48 ohm
-    analytic Hammerstad-Jensen value.  Closing the loop restores Ampere's
-    law.
-
-    Parameters
-    ----------
-    hy_plane, hz_plane : (n_freqs, ny, nz) complex
-        x-normal DFT-plane accumulators for Hy and Hz at the probe plane.
-    j_lo, j_hi : int
-        Trace-conductor y-cell span (inclusive).
-    k_trace_lo, k_trace_hi : int
-        Trace-conductor z-cell span (inclusive).
-    dy_arr, dz_arr : array
-        Per-cell sizes along the ``a`` / ``b`` axes (uniform or
-        non-uniform).
-    direction : str
-        Propagation direction, one of :data:`MSL_SUPPORTED_DIRECTIONS`.
-        The raw contour integral is negated for POSITIVE-going ports
-        (``"+x"``, ``"+y"``) and left as-is for negative-going ones.
-
-        **Sign convention.** The returned ``I`` is positive for a forward quasi-TEM wave (``Z0 = V/I > 0``) only for a
-        POSITIVE-going port. The contour is traversed
-        right-handedly about ``+p_hat`` regardless of the direction sign,
-        so the raw integral is the current along ``+p_hat`` for both
-        signs; negating it only on positive-going ports leaves a
-        negative-going port's ``I`` referenced the opposite way round.
-        Measured on the committed thru fixture, each port on its OWN
-        drive: ``Re((alpha - gamma)/I1)`` = **+57.52 ohm** for the
-        ``"+x"`` port and **-57.56 ohm** for the ``"-x"`` port — same
-        magnitude to 0.08 %, opposite sign.
-
-        That is not a defect, it is the convention, and the lane is
-        self-consistent about it: ``compute_msl_s_matrix`` multiplies the
-        REPORTED ``Z0`` by ``msl_axis_roles(direction)[3]`` so both ports
-        report positive, while the wave split ``a = (V + Z0*I)/2``,
-        ``b = (V - Z0*I)/2`` consumes the un-normalised current at every
-        port, which keeps ``S = B A^-1`` physical (same fixture:
-        ``|S11| = |S22|`` to 5 decimals, reciprocity
-        ``max ||S21| - |S12|| = 1.27e-05``, column power <= 0.99998).
-        The mechanism behind the flip is that ``extract_msl_nprobe`` is
-        fed raw physical coordinates, so ``alpha`` is the ``+p_hat``
-        wave at BOTH ports and the ``(alpha - gamma)`` numerator swaps
-        role with the direction — visible in the same measurement as
-        ``|alpha| >> |gamma|`` at both ports on drive 0 and the reverse
-        on drive 1.
-
-        On the shipped fixture (VESSL 369367257265), the two ports read |Gamma| 0.1799 and 0.1759, reproduced to 4
-        decimals by the cell-aligned and ±y-rotated variants. The fitted Zc is 41.9 Ω against the Hammerstad-Jensen 47.9
-        Ω, a dx bias rather than evidence of a termination error. The passive port's reflection remains unexplained.
-
-    Axis generality
-    ----------------------------
-    The parameter names above are the ``"+x"``-frame names, but what the
-    body actually needs is the right-handed transverse pair ``(a, b)``
-    with ``a_hat x b_hat = p_hat`` for propagation axis ``p``
-    (:func:`msl_ampere_pair`).  Read the arguments in that frame:
-
-    * ``hy_plane`` / ``hz_plane`` are ``H_a`` / ``H_b``, each indexed
-      ``[freq, a_index, b_index]``;
-    * ``j_lo``/``j_hi`` is the trace span along ``a``, ``k_trace_lo``/
-      ``k_trace_hi`` the span along ``b``;
-    * ``dy_arr``/``dz_arr`` are the per-cell sizes along ``a`` / ``b``.
-
-    For ``"+x"`` that is ``(a, b) = (y, z)``, i.e. literally the legacy
-    meaning — this function's arithmetic is unchanged.  For ``"+y"`` it
-    is ``(a, b) = (z, x)``: ``H_a`` is **Hz** and ``H_b`` is **Hx**, and
-    the caller must transpose the recorded y-normal plane (which the DFT
-    probe stores as ``[freq, x, z]``) into ``[freq, z, x]``.
-
-    Do not "generalise" this by swapping x and y.  That is a reflection,
-    not a rotation: measured on the committed thru fixture's own recorded
-    H planes, the cyclic pair reproduces the x-port current to 9.2e-8
-    relative while the swap returns exactly ``-I`` (ratio -1.00000009),
-    which silently inverts the S-matrix.  See :data:`_MSL_CYCLIC_PAIR`.
-
-    Returns
-    -------
-    (n_freqs,) complex line current ``I(f)``.
-    """
-    n_y = int(hy_plane.shape[1])
-    n_z = int(hy_plane.shape[2])
-    if k_trace_lo < 1 or j_lo < 1 or k_trace_hi >= n_z or j_hi >= n_y:
-        raise ValueError(
-            "msl_loop_current: the Ampere loop runs one cell outside the "
-            "trace block, so the trace needs >=1 cell of margin below it, "
-            "above it, and on each side. Got "
-            f"j=[{j_lo},{j_hi}], k_trace=[{k_trace_lo},{k_trace_hi}] "
-            f"on a ({n_y},{n_z}) y-z plane."
-        )
-    dy = np.asarray(dy_arr, dtype=float)
-    dz = np.asarray(dz_arr, dtype=float)
-    js = slice(j_lo, j_hi + 1)
-    ks = slice(k_trace_lo, k_trace_hi + 1)
-
-    bottom = (hy_plane[:, js, k_trace_lo - 1] * dy[js]).sum(axis=1)
-    top = (hy_plane[:, js, k_trace_hi] * dy[js]).sum(axis=1)
-    right = (hz_plane[:, j_hi, ks] * dz[ks]).sum(axis=1)
-    left = (hz_plane[:, j_lo - 1, ks] * dz[ks]).sum(axis=1)
-
-    i_loop = bottom - top + right - left
-    _prop, _w, _n, sign = msl_axis_roles(direction)
-    if sign > 0:
-        i_loop = -i_loop
-    return i_loop
 
 
 def deferred_msl_sources_jm(grid, port, n_steps, eigenmode_data,

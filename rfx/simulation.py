@@ -212,7 +212,7 @@ def make_wire_port_sources(grid, port, materials, n_steps, pec_edge_masks=None):
 def make_probe(grid: Grid, position: tuple[float, ...] | list[float], component: str) -> ProbeSpec:
     """Create a ProbeSpec from a physical position."""
     idx = _grid_metric.field_index(grid, position, component)
-    return ProbeSpec(i=idx[0], j=idx[1], k=idx[2], component=component)
+    return ProbeSpec(i=idx[0], j=idx[1], k=idx[2], component=component, image=_grid_metric.image_offsets(grid, position))
 
 
 

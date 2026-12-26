@@ -49,6 +49,11 @@ from rfx.interop.emitters.hfss import (
     emit_hfss_script,
     plan_hfss_projection,
 )
+from rfx.interop.emitters.meep import (
+    emit_meep_script,
+    MEEP_EMITTER_VERSION,
+    plan_meep_projection,
+)
 from rfx.interop.emitters.openems import (
     emit_openems_script,
     OPENEMS_EMITTER_VERSION,
@@ -62,15 +67,18 @@ __all__ = [
     "design_to_json",
     "emit_cst_script",
     "emit_hfss_script",
+    "emit_meep_script",
     "emit_openems_script",
     "HFSS_EMITTER_VERSION",
     "material_from_dict",
     "material_to_dict",
     "materials_from_dict",
     "materials_to_dict",
+    "MEEP_EMITTER_VERSION",
     "OPENEMS_EMITTER_VERSION",
     "plan_cst_projection",
     "plan_hfss_projection",
+    "plan_meep_projection",
     "plan_openems_projection",
     "shape_field_names",
     "shape_from_dict",

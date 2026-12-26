@@ -213,6 +213,7 @@ from rfx.vmap_sweep import vmap_material_sweep, VmapSweepResult
 from rfx.pcb import PCBLayer, Stackup
 from rfx.microstrip import (
     microstrip_impedance, microstrip_eps_eff, microstrip_width,
+    microstrip_open_end_extension, open_stub_resonances, OpenStubResonance,
 )
 from rfx.floquet import (
     FloquetPort,
@@ -230,7 +231,7 @@ from rfx.stepping.floquet import (
     inject_floquet_source,
 )
 from rfx.material_fit import (
-    load_material_csv, fit_debye, fit_lorentz,
+    load_material_csv, fit_debye, fit_lorentz, constant_loss_tangent,
     eval_debye, eval_lorentz, plot_material_fit,
     DebyeFitResult, LorentzFitResult,
 )
@@ -272,6 +273,7 @@ __all__ = [
     "MeshShape",
     "PCBLayer", "Stackup",
     "microstrip_impedance", "microstrip_eps_eff", "microstrip_width",
+    "microstrip_open_end_extension", "open_stub_resonances", "OpenStubResonance",
     "GaussianPulse", "ModulatedGaussian", "CWSource", "CustomWaveform",
     "WaveguidePort", "WaveguidePortConfig", "CoaxialPort",
     "FloquetPort",
@@ -283,7 +285,7 @@ __all__ = [
     "LorentzPoleMap", "drude_pole_map", "lorentz_pole_map",
     "ThinConductor", "MATERIAL_LIBRARY",
     "realized_pec_edge_masks", "realized_wall_planes", "edge_is_pec",
-    "load_material_csv", "fit_debye", "fit_lorentz", "eval_debye", "eval_lorentz",
+    "load_material_csv", "fit_debye", "fit_lorentz", "constant_loss_tangent", "eval_debye", "eval_lorentz",
     "plot_material_fit", "DebyeFitResult", "LorentzFitResult",
     "differentiable_material_fit", "MaterialFitResult", "sparam_loss",
     "NTFFBox", "NTFFData", "FarFieldResult", "make_ntff_box",

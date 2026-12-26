@@ -65,6 +65,43 @@ def _ntff_frequency_array(freqs):
     return jnp.asarray(freqs)
 
 
+def _spans_period(self, axis, lo, hi) -> bool:
+    """True where ``[lo, hi]`` covers a whole period of a periodic axis."""
+    length = float(self._domain[axis])
+    return "xyz"[axis] in (self._periodic_axes or "") and lo <= 1e-9 * length and hi >= length * (1 - 1e-9)
+
+
+def _warn_cell_cut(self, corner_lo, corner_hi, bboxes, points) -> None:
+    """A box inside a periodic cell leaves out what lies past it along the periodic axes."""
+    import warnings as _w
+
+    for axis in range(3):
+        if "xyz"[axis] not in (self._periodic_axes or "") or _spans_period(
+                self, axis, corner_lo[axis], corner_hi[axis]):
+            continue
+        tol = 1e-9 * float(self._domain[axis])
+        outside = [(name, owner) for name, lo, hi, owner in
+                   bboxes + [(f"{name} at {pos}", pos, pos, owner) for name, pos, owner in points]
+                   if lo[axis] < corner_lo[axis] - tol or hi[axis] > corner_hi[axis] + tol]
+        if not outside:
+            continue
+        name = "xyz"[axis]
+        _w.warn(
+            PreflightWarning(
+                f"The NTFF box ends inside the periodic cell along {name}, and "
+                + ", ".join(f"'{label}'" for label, _ in outside)
+                + " reaches past it. What lies outside the box is missing from the far field and from "
+                f"the radiated power of the cell. Span the whole period along {name}: corner 0 to "
+                f"{float(self._domain[axis]):.6g} m.",
+                **finding_subjects(self, objects=("ntff", *(owner for _, owner in outside)),
+                                   region=(corner_lo, corner_hi)),
+                code="ntff_cell_cut",
+                source="_validate_ntff_inverse_design",
+            ),
+            stacklevel=4,
+        )
+
+
 def _validate_ntff_inverse_design(
     self, *, include_pec_overlap_error: bool = True,
 ) -> None:
@@ -94,6 +131,8 @@ def _validate_ntff_inverse_design(
         other = [a for a in range(3) if a != axis]
         tang = ((corner_lo[other[0]], corner_hi[other[0]]),
                 (corner_lo[other[1]], corner_hi[other[1]]))
+        if _spans_period(self, axis, corner_lo[axis], corner_hi[axis]):
+            continue
         faces.append(("lo", axis, corner_lo[axis], tang))
         faces.append(("hi", axis, corner_hi[axis], tang))
 
@@ -153,8 +192,10 @@ def _validate_ntff_inverse_design(
                     f"[{w_lo*1e3:.3f}, {w_hi*1e3:.3f}] mm; declared "
                     f"bbox {tuple(e.lo)}–{tuple(e.hi)}). NTFF box must "
                     f"enclose all radiators with no conductor surface "
-                    f"on or crossing any face. Shrink or move the NTFF "
-                    f"box.",
+                    f"on or crossing any face. "
+                    + (f"Metal runs through the periodic {'xyz'[axis]} faces: span the whole period, corner 0 to "
+                       f"{float(self._domain[axis]):.6g} m."
+                       if "xyz"[axis] in (self._periodic_axes or "") else "Shrink or move the NTFF box."),
                     **finding_subjects(self, objects=("ntff", e), region=(corner_lo, corner_hi)),
                     code="ntff_pec_overlap",
                     source="_validate_ntff_inverse_design",
@@ -194,8 +235,11 @@ def _validate_ntff_inverse_design(
     points: list[tuple[str, tuple, object]] = []
     for pe in self._ports:
         points.append(("port/source", tuple(pe.position), pe))
+    _warn_cell_cut(self, corner_lo, corner_hi, bboxes, points)
 
     for side, axis, coord, tang in faces:
+        if "xyz"[axis] in (self._periodic_axes or ""):
+            continue
         other = [a for a in range(3) if a != axis]
         min_gap = float("inf")
         culprit = None
@@ -331,7 +375,10 @@ def _validate_ntff_small_ground_plane(
         ext = [c2[a] - c1[a] for a in range(3)]
         thin = min(range(3), key=lambda a: ext[a])
         lat = [a for a in range(3) if a != thin]
-        l_small = min(ext[lat[0]], ext[lat[1]])
+        ended = [ext[a] for a in lat if not _spans_period(self, a, c1[a], c2[a])]
+        if not ended:
+            continue
+        l_small = min(ended)
         l_big = max(ext[lat[0]], ext[lat[1]])
         if ext[thin] > max(lam / 20.0, l_small / 10.0):
             continue

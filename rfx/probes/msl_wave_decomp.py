@@ -179,6 +179,7 @@ class MSLPlaneProbeSet:
     hy_left_name: str | None = None
     hz_left_name: str | None = None
     h_weights: tuple[float, float] | None = None
+    half: str | None = None
 
 
 def register_msl_plane_probes(
@@ -231,7 +232,7 @@ def register_msl_plane_probes(
     """
     import numpy as np
     from rfx.sources.msl_port import (
-        msl_cross_section_span, msl_h_plane_stencil, msl_port_from_entry,
+        msl_cross_section_span, msl_h_plane_stencil, msl_half_strip, msl_port_from_entry,
         msl_probe_x_coords,
     )
 
@@ -332,6 +333,7 @@ def register_msl_plane_probes(
         hy_left_name=hy_left_name,
         hz_left_name=hz_left_name,
         h_weights=h_stencil["weights"],
+        half=msl_half_strip(grid, mp),
     )
 
 
@@ -432,7 +434,7 @@ def _i_from_plane(fr, plane_name: str, p: MSLPlaneProbeSet) -> jnp.ndarray:
         j_lo=p.j_lo, j_hi=p.j_hi,
         k_trace_lo=p.k_trace_lo, k_trace_hi=p.k_trace_hi,
         dy_arr=p.dy_arr, dz_arr=p.dz_arr,
-        direction=p.direction,
+        direction=p.direction, half=p.half,
     )
 
 

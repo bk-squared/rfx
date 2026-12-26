@@ -46,7 +46,8 @@ sim.add(Box((0.005, 0.005, 0.005), (0.045, 0.045, 0.005)), material="pec")
 
 The laminate σ values are a constant conductivity that matches the datasheet
 loss tangent at one frequency. Loss away from that frequency scales as 1/f, so
-it is not a frequency-dependent loss model.
+it is not a frequency-dependent loss model. For a loss tangent that holds over
+a band, use `constant_loss_tangent` (API reference, geometry and materials).
 
 When you omit `dx`, rfx picks the mesh from your geometry and materials, and
 `preflight()`, `fidelity_report()` and `run()` all use that same mesh. Adding

@@ -903,8 +903,8 @@ class _ExecuteMixin:
             uniform or graded mesh on one device. Each E edge averages its own component
             over incident cells. Entries may be traced. A design-box
             conductivity tuple instead supplies edge values directly.
-            With ``distributed=True``, eps/sigma/occupancy overrides also accept
-            x-sharded global arrays from :meth:`distributed_override_layout`.
+            With ``distributed=True`` on a graded mesh, eps/sigma/occupancy overrides
+            also accept x-sharded global arrays from :meth:`distributed_override_layout`.
             That form is required across processes; gradients keep its sharding.
             Use :meth:`shard_distributed_override` for a concrete local initializer.
         sigma_override : jnp.ndarray or rfx.CellComponents or None
@@ -1161,7 +1161,7 @@ class _ExecuteMixin:
             ``run(devices=...)``, a graded mesh the graded multi-device runner;
             every waveguide port, and every plane wave but a normal-incidence
             closed box on a uniform mesh, is refused by name. On a uniform mesh,
-            override, design and checkpoint arguments (``checkpoint=True`` too),
+            design and checkpoint arguments (``checkpoint=True`` too),
             ``n_warmup``, ``emit_time_series=False``, ``ringdown`` and port S inside
             ``jax.jit`` are refused. Compared with one device in tests; no accuracy claim.
         devices : list of jax.Device or None, optional

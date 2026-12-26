@@ -153,6 +153,24 @@ with zero layers: a half model cut by a magnetic symmetry plane would give a
 pattern 6 dB wrong, not only a scale factor. For a far field, draw a finite
 ground plane as geometry and keep every face absorbing.
 
+A port may stand on a `"pmc"` wall, so half of a symmetric structure gives the
+S of the whole. Declare the port as in the whole model:
+
+- `add_msl_port`: the trace centre on the wall, with the `width` and `impedance`
+  of the whole trace. A trace that touches the wall off its centre is refused.
+- `add_port(..., extent=..., radius=...)`: the pin on the wall or on the edge of
+  two walls, with the `radius` and `impedance` of the whole pin.
+- `compute_mixed_s_matrix` needs `magnitude_channel="wave"`.
+
+A port that stands beside the wall has a mirror image, and driving it drives
+both. When another port stands on that wall, rfx refuses such a drive: the S
+column would add the responses to the two images. Then solve the whole
+structure. With `add_port` ports on a uniform mesh the half model still gives
+the column of the port on the wall: declare `excite=False` on the others, and
+`forward(port_s11_freqs=...)` returns S11, and S21 into one of the two images.
+With every port beside the wall, S is that of the pairs driven in phase, not of
+one port of the whole structure.
+
 ### Periodic walls and a phase across the cell
 
 A `"periodic"` axis joins its two faces: the field leaving one face enters the

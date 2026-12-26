@@ -18,7 +18,7 @@ edges. This nearest-neighbour quadrature is a low-frequency approximation;
 the parallel-plate Hankel oracle, not a claimed exact contour integration,
 sets its tested accuracy. No S-parameter postprocessing is changed.
 
-The magnetic increments have a shared per-H-component material owner; the
+The magnetic increments scale the local harmonic face permeability. The
 electric increments use the existing per-E-component lumped record.
 """
 
@@ -32,7 +32,7 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
-from rfx.core.yee import lumped_components
+from rfx.core.yee import face_permeability, lumped_components
 from rfx.model.materials import e_update_material_at
 
 
@@ -326,8 +326,13 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
     stamp term for the stencil's own cells; those cells are declared fixed
     (the run stops if they move), so their gradient entries are not meaningful.
     Material differentiation stays in JAX throughout the stamping itself.
+
+    A port on a PMC face is declared as in the whole model. The stencil edges
+    beyond the face are images of those inside, so only the latter are
+    stamped, and a magnetic face centred on the wall lies in one material.
     """
     validate_radius(radius)
+    from rfx.boundaries.pmc import magnetic_image_faces
     from rfx.sources.sources import stamp_lumped_eps
 
     axis = {"ex": 0, "ey": 1, "ez": 2}[component]
@@ -392,16 +397,24 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
             tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"), grid=grid)[0]
            - (0 if own_eps is None else own_eps[c]) for c in cells]
     owned = set()
+    walls = magnetic_image_faces(getattr(grid, "pmc_faces", None) or (), grid.shape,
+                                 tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))
     for cell, eps_c in zip(cells, eps):
         owned.add((axis, tuple(cell)))
         local = []
+        outside = {}
         for t in transverse:
             i = cell[t]
-            pad_lo = getattr(grid, f"pad_{'xyz'[t]}_lo", 0)
-            pad_hi = getattr(grid, f"pad_{'xyz'[t]}_hi", 0)
-            if i < pad_lo + 2 or i >= grid.shape[t] - pad_hi - 2:
-                raise ValueError("wire-port radius stencil must be at least two cells from transverse boundaries/CPML")
-            local.extend(widths[t][i-2:i+2])
+            letter = "xyz"[t]
+            pad_lo = getattr(grid, f"pad_{letter}_lo", 0)
+            pad_hi = getattr(grid, f"pad_{letter}_hi", 0)
+            outside[t] = (-1 if i == 0 and f"{letter}_lo" in walls
+                          else 1 if i == grid.shape[t] - 1 and f"{letter}_hi" in walls else 0)
+            if not outside[t] and (i < pad_lo + 2 or i >= grid.shape[t] - pad_hi - 2):
+                raise ValueError(
+                    "wire-port radius stencil must be at least two cells from transverse "
+                    "boundaries/CPML, or the port must stand on a PMC face")
+            local.extend(widths[t][i if outside[t] < 0 else i-2:i if outside[t] > 0 else i+2])
         d = float(local[0])
         if not np.allclose(local, d, rtol=2e-6, atol=0):
             raise NotImplementedError("wire-port radius requires a locally uniform square transverse mesh")
@@ -415,13 +428,24 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
             h_axis = 3 - axis - t
             if h_parts[h_axis] is None:
                 h_parts[h_axis] = jnp.zeros_like(materials.mu_r)
+            face = [cell[h_axis] - 1, cell[h_axis]]
+            if outside[h_axis]:
+                face = [face[outside[h_axis] < 0]] * 2
+            face_widths = None
+            if hasattr(grid, "dx_arr"):
+                sizes = (grid.dx_arr, grid.dy_arr, grid.dz)[h_axis]
+                face_widths = tuple(sizes[i] for i in face)
             for offset in (-1, 0):
+                if outside[t] == 2 * offset + 1:
+                    continue
                 h_index = list(cell)
                 h_index[t] += offset
-                h_cell = tuple(h_index)
-                h_parts[h_axis] = h_parts[h_axis].at[h_cell].add(
-                    materials.mu_r[h_cell] * delta)
+                lower, upper = (tuple(i if a == h_axis else v for a, v in enumerate(h_index)) for i in face)
+                mu_face = face_permeability(materials.mu_r[lower], materials.mu_r[upper], face_widths)
+                h_parts[h_axis] = h_parts[h_axis].at[tuple(h_index)].add(mu_face * delta)
             for offset in (-1, 1):
+                if offset == outside[t]:
+                    continue
                 e_cell = list(cell)
                 e_cell[t] += offset
                 owned.add((axis, tuple(e_cell)))

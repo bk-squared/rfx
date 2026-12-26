@@ -1,7 +1,7 @@
 """Boundary setup shared by the unchanged uniform and graded operators."""
 
 
-def oblique_bloch(tfsf, *, use_ntff, use_dft_planes, use_flux_monitors,
+def oblique_bloch(tfsf, *, use_ntff,
                   aniso_eps=None, aniso_inv_eps=None, conformal_weights=None,
                   aniso_inv_eps_smooth=False, subpixel_smoothing=False,
                   node_smoothing=False, pec_present=False, use_upml=False, use_kerr=False):
@@ -49,19 +49,12 @@ def oblique_bloch(tfsf, *, use_ntff, use_dft_planes, use_flux_monitors,
                 "does not apply the Bloch phase, so the fields would be wrong. "
                 f"Use normal incidence{route}."
             )
-        _unsupported_ob = []
         if use_ntff:
-            _unsupported_ob.append("NTFF box")
-        if use_dft_planes:
-            _unsupported_ob.append("DFT plane probe")
-        if use_flux_monitors:
-            _unsupported_ob.append("flux monitor")
-        if _unsupported_ob:
             raise NotImplementedError(
                 "Oblique (angle_deg != 0) TFSF uses the complex Bloch path; "
-                "frequency-domain monitors are not yet transform-aware on it. "
-                "Unsupported: " + ", ".join(_unsupported_ob) + ". Use field "
-                "snapshots / final state (returned as physical fields), or "
+                "the far-field transform does not apply its phase. "
+                "Unsupported: NTFF box. Use add_flux_monitor or "
+                "add_dft_plane_probe (physical fields), or "
                 "compute_rcs for open-domain oblique scattering."
             )
 

@@ -346,6 +346,8 @@ def _build_step_setup(
                          design_occupancy=design_occupancy, gradient=gradient)
     materials = with_components(materials, grid, periodic=periodic,
         high_wall=unpadded_high_walls(grid), tensor=tensor)
+    from rfx.model.wall_loss import hold_inner_field
+    materials = hold_inner_field(materials, sheet_impedance)
     tensor = materials.components.tensor
     if tensor is not None and (debye is not None or lorentz is not None):
         from rfx.errors import RfxUnsupported
@@ -422,7 +424,6 @@ def _build_step_setup(
 
     from rfx.boundaries.setup import oblique_bloch
     _oblique_bloch = oblique_bloch(tfsf, use_ntff=use_ntff,
-                                 use_dft_planes=use_dft_planes, use_flux_monitors=use_flux_monitors,
                                  aniso_eps=aniso_eps, aniso_inv_eps=aniso_inv_eps,
                                  conformal_weights=conformal_weights,
                                  aniso_inv_eps_smooth=aniso_inv_eps_smooth,
@@ -484,6 +485,7 @@ def _build_step_setup(
     _tfsf_is_2d = False
     tfsf_cfg = None
     _bloch = None
+    measurement_phase = None
     init_ntff_data_fn = accumulate_ntff_fn = None
     apply_kerr_ade = None
     update_rlc_elements = None
@@ -547,7 +549,9 @@ def _build_step_setup(
         if _tfsf_is_2d:
             from rfx.sources.tfsf_2d import update_tfsf_2d_h, update_tfsf_2d_e
             from rfx.stepping.tfsf_2d import bloch_phase_tuple
+            from rfx.measurement.oblique import oblique_phase
             _bloch = bloch_phase_tuple(tfsf_cfg, grid.dx)
+            measurement_phase = oblique_phase(tfsf_cfg, grid)
 
     if use_ntff:
         from rfx.farfield import init_ntff_data as _init_ntff_data
@@ -632,8 +636,8 @@ def _build_step_setup(
     flux_meta_11: tuple = ()
     if use_flux_monitors:
         from rfx.measurement.accumulators import flux_metadata
-        flux_meta_8 = flux_metadata(flux_monitors, window=False)
-        flux_meta_11 = flux_metadata(flux_monitors, window=True)
+        flux_meta_8 = flux_metadata(flux_monitors, window=False, phase=measurement_phase)
+        flux_meta_11 = flux_metadata(flux_monitors, window=True, phase=measurement_phase)
         carry_init["flux_monitors"] = flux_carry(flux_monitors)
 
     rlc_meta: tuple = ()
@@ -652,12 +656,13 @@ def _build_step_setup(
     mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
     prb_meta = [(p.i, p.j, p.k, p.component) for p in probes]
     from rfx.measurement.accumulators import plane_metadata
-    dft_meta = plane_metadata(dft_planes)
+    dft_meta = plane_metadata(dft_planes, phase=measurement_phase)
     if measurement is not None:
         from rfx.measurement.accumulators import plan_accumulator_meta
         dft_meta, flux_meta_11 = plan_accumulator_meta(
-            measurement, _field_dtype, grid=grid, dft_planes=dft_planes, flux_monitors=flux_monitors)
-        flux_meta_8 = tuple(meta[:8] for meta in flux_meta_11)
+            measurement, _field_dtype, grid=grid, dft_planes=dft_planes, flux_monitors=flux_monitors,
+            phase=measurement_phase)
+        flux_meta_8 = tuple(meta[:8] + meta[11:] for meta in flux_meta_11)
     waveguide_meta = tuple(waveguide_ports)
 
     design_box_coeffs = None

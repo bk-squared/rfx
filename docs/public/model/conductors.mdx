@@ -137,15 +137,15 @@ Rs is the resistance of one metal face. A real strip carries current on both
 faces, and its thickness spreads the current at its edges, so a strip declared
 with `surface_impedance_f0` reads too much conductor loss on any mesh: 1.6 to 3
 times that of a 17.5 or 35 µm copper foil on three microstrips calculated at 10
-and 20 GHz. Take its loss as an upper estimate. On a ground plane with the field
-on one side, Rs is right.
+and 20 GHz. Take its loss as an upper estimate, or draw the strip as a solid
+([Conductor loss of a strip](#conductor-loss-of-a-strip)). On a ground plane with
+the field on one side, Rs is right.
 
 The strip conducts over its drawn width wherever its edges lie on the mesh. The
 loss of a metal strip still depends on the mesh, because its current crowds into
 the outermost row of grid edges: against the converged loss of the same sheet it
 is 1 to 16 % too low with 16 and 32 cells across a gold strip on an
-`edge_aware_profiles` mesh. Take the loss of a line from a closed form or a
-measurement.
+`edge_aware_profiles` mesh.
 
 A lossy film covers the squares the grid draws in its node plane (the cell
 faces in that plane) whose centres lie inside its drawing. A film whose
@@ -198,6 +198,70 @@ A sheet owns no cell: its update uses the permittivity of the cells it lies
 in. If you leave a vacuum slot for the foil between two dielectric boxes, the
 E edges on the sheet plane sit in vacuum and the stack-up gains a thin air
 layer. Extend the dielectric to the sheet plane; preflight flags the slot.
+
+### Conductor loss of a strip
+
+A real strip carries current on all its faces, and most of it near its edges.
+To include its loss, draw the strip as a PEC solid at least one cell thick and
+give that solid wall loss. Here 6.9 mm of a microstrip between two microstrip
+ports is copper:
+
+```python
+from rfx import Box, Simulation
+from rfx.boundaries.spec import Boundary, BoundarySpec
+
+h = 0.254e-3                                    # substrate height
+dx = h / 3
+lx, ly = 213 * dx, 35 * dx
+y0, y1 = 14 * dx, 21 * dx                       # strip 0.593 mm wide
+x0, x1 = 65 * dx, 147 * dx                      # copper from x0 to x1
+
+line = Simulation(freq_max=5e9, domain=(lx, ly, 24 * dx), dx=dx, cpml_layers=8,
+                  boundary=BoundarySpec(x="cpml", y="cpml",
+                                        z=Boundary(lo="pec", hi="cpml")))
+line.add_material("laminate", eps_r=3.66)
+line.add(Box((0, 0, 0), (lx, ly, h)), material="laminate")
+copper = Box((x0, y0, h), (x1, y1, h + dx))
+for strip in (Box((0, y0, h), (x0, y1, h + dx)), copper,
+              Box((x1, y0, h), (lx, y1, h + dx))):
+    line.add(strip, material="pec")
+line.add_wall_loss(shape=copper, sigma_bulk=5.8e7, f0=3.5e9)
+for x, direction in ((24 * dx, "+x"), (lx - 24 * dx, "-x")):
+    line.add_msl_port(position=(x, ly / 2, 0), width=y1 - y0, height=h,
+                      direction=direction)
+```
+
+`line.compute_msl_s_matrix()` returns an S21 that includes this loss. It warns that
+the feed line is too short for a clean measurement, because the start of the
+copper counts as a reflector. S21 is not affected: all probe planes lie before it.
+
+- **Ends:** keep the strip lossless inside the absorber, where rfx refuses a
+  lossy solid, and from each port to its last probe plane.
+- **Loss per length:** run two copper lengths and divide the change of |S21| in
+  dB by the change of length. The ports cancel. On this line, with a surface
+  resistance of 0.1 ohm, that gives 9.7 dB/m, 8 % less than the static current of
+  the strip (10.55 dB/m). For a closer value read the power: put two
+  `add_flux_monitor` planes across the copper, let the line run into the
+  absorber, and take off the drop of the same line with a lossless strip. That
+  gives 10.2 dB/m.
+- **Frequency:** the surface resistance is that of `f0` over the whole band. A
+  small loss in dB at another frequency f is that value times √(f/f0).
+- **Ground:** a PEC domain face under an absorber on another axis cannot be
+  lossy. Draw a PEC plate of its own and give it wall loss in the same way.
+- **Metal thickness:** the surface resistance assumes metal several skin depths
+  thick. Thinner metal loses more.
+- **Round or slanted metal** loses 14 to 26 % too much in our cases, however fine
+  the mesh: its loss follows the steps the mesh makes of it.
+- **Rough foil is not modelled.** It loses more than smooth metal.
+
+**Accuracy.** On a gold strip 51 µm wide and 9 µm thick on 75 µm of GaAs (Rautio
+and Demir, IEEE Transactions on Microwave Theory and Techniques, 2003), rfx reads
+93 % of the loss measured from 2 to 19 GHz, in the median, and 86 to 94 % of the
+authors' converged calculation from 10 to 20 GHz. The last of four meshes, 34
+cells across the width and 6 through the thickness, changed the result by at most
+1.6 % from 4 to 20 GHz. The dielectric loss, 5 % of the total at 10 GHz, was added
+from a formula. In dB, for 6.888 mm at 10 GHz: rfx −0.293, measured −0.292, calculated by the
+authors −0.340.
 
 ### Pinned sheets
 

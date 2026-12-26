@@ -190,6 +190,9 @@
     "NonUniformGrid": {
       "kind": "class"
     },
+    "OpenStubResonance": {
+      "kind": "class"
+    },
     "OptimizeResult": {
       "kind": "class"
     },
@@ -711,6 +714,15 @@
         "theta",
         "phi",
         "e_inc_amplitude"
+      ]
+    },
+    "constant_loss_tangent": {
+      "kind": "function",
+      "params": [
+        "eps_r",
+        "tan_delta",
+        "f_ref",
+        "band"
       ]
     },
     "convergence_study": {
@@ -1496,6 +1508,14 @@
         "eps_r"
       ]
     },
+    "microstrip_open_end_extension": {
+      "kind": "function",
+      "params": [
+        "width",
+        "height",
+        "eps_r"
+      ]
+    },
     "microstrip_width": {
       "kind": "function",
       "params": [
@@ -1548,6 +1568,17 @@
         "freqs",
         "port_names",
         "source"
+      ]
+    },
+    "open_stub_resonances": {
+      "kind": "function",
+      "params": [
+        "length",
+        "width",
+        "height",
+        "eps_r",
+        "through_width",
+        "count"
       ]
     },
     "optimize": {

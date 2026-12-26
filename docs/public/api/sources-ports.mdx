@@ -101,6 +101,7 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
 - `radius`: the physical probe-pin radius for a wire port, subject to the
   local thin-probe mesh restrictions. With `radius=None`, the effective pin
   radius follows the mesh, so refining changes its series inductance.
+  On a PMC face, give the radius and the impedance of the whole pin.
   With `radius` on one device, `run()` and `forward()` also
   take `subpixel_smoothing=True` or `"full_tensor"`, if the pin and the four
   parallel edges next to it keep the plain permittivity (within four float32 ULP)

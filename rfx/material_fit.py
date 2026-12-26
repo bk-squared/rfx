@@ -23,7 +23,7 @@ import warnings
 import numpy as np
 from scipy.optimize import lsq_linear, minimize
 
-from rfx.errors import AccuracyWarning
+from rfx.errors import AccuracyWarning, RfxRefusal
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
 
@@ -350,6 +350,160 @@ def fit_debye(
 
     return DebyeFitResult(eps_inf=float(ei_opt), poles=debye_poles,
                           fit_error=fit_err)
+
+
+_CONSTANT_LOSS_POLES_PER_DECADE = 2
+_CONSTANT_LOSS_MARGIN_DECADES = 0.5
+_CONSTANT_LOSS_FIT_POINTS = 400
+_CONSTANT_LOSS_CHECK_POINTS = 1601
+_CONSTANT_LOSS_TAN_DELTA_TOL = 1e-2
+_CONSTANT_LOSS_EPS_REAL_TOL = 5e-3
+
+
+def _constant_q_permittivity(freqs, eps_r, tan_delta, f_ref):
+    """Exact constant-tan-delta permittivity, causal, with eps' = eps_r at f_ref."""
+    gamma = np.arctan(tan_delta) / np.pi
+    return eps_r * (freqs / f_ref) ** (-2.0 * gamma) * (1.0 - 1j * tan_delta)
+
+
+def constant_loss_tangent(eps_r: float, tan_delta: float, *, f_ref: float,
+                          band: tuple[float, float]) -> DebyeFitResult:
+    """Debye poles for a dielectric with a constant loss tangent over a band.
+
+    Use it to give a dielectric its datasheet permittivity and loss tangent
+    over a band, in place of a constant ``sigma`` (whose loss tangent falls
+    as 1/f)::
+
+        m = constant_loss_tangent(4.04, 0.021, f_ref=2e9, band=(2e9, 5e9))
+        sim.add_material("fr4", eps_r=m.eps_inf, debye_poles=m.poles)
+
+    Target: the causal constant-Q model
+    ``eps(f) = eps_r / cos(pi*g) * (f/f_ref)**(-2*g) * exp(-1j*pi*g)``
+    with ``g = arctan(tan_delta)/pi``. Its loss tangent is ``tan_delta`` at
+    every frequency, and ``eps'`` equals ``eps_r`` at ``f_ref``. By
+    Kramers-Kronig ``eps'`` cannot then be constant: it falls by a factor
+    ``10**(-2*g)``, about ``1 - 1.47*tan_delta``, per decade.
+
+    Relaxation frequencies are log-spaced at 2 per decade from
+    ``f_lo/sqrt(10)`` to ``f_hi*sqrt(10)``, so the fit holds at the band
+    edges. ``eps_inf >= 1`` and nonnegative pole strengths are solved by
+    bounded linear least squares, each part weighted by the target's own
+    size (``fit_debye`` weights by the table's RMS instead). Poles of zero
+    strength are dropped. A band of D decades takes ``ceil(2*(D+1)) + 1``
+    poles.
+
+    Limits. Each pole adds about ten full-grid arrays to a run. With cell
+    occupancy traced under ``jax.jit`` or ``jax.vmap``, more than 8 distinct
+    poles in one model are refused, which a band wider than 2.5 decades
+    alone exceeds. A pole material touching an absorbing face draws the
+    absorber-pad advisory, because the pad carries ``eps_inf`` without the
+    poles: keep at least one cell of background between it and the face.
+
+    Parameters
+    ----------
+    eps_r : float
+        Real permittivity at ``f_ref``, at least 1.
+    tan_delta : float
+        Loss tangent, greater than 0.
+    f_ref : float
+        Frequency in Hz at which ``eps_r`` is given, greater than 0.
+    band : (f_lo, f_hi)
+        Band in Hz over which the fit must hold, with 0 < f_lo < f_hi.
+        ``f_ref`` and ``band`` are keyword-only.
+
+    Returns
+    -------
+    DebyeFitResult
+        ``eps_inf``, ``poles`` (list of DebyePole) and ``fit_error``, the RMS
+        complex residual divided by the RMS target magnitude on the check
+        frequencies, as in ``fit_debye``. ``fit_error`` is not the tolerance
+        measure: ``eps'`` dominates it, so a 1 % loss-tangent miss on a
+        low-loss laminate adds only about 2e-4.
+
+    Raises
+    ------
+    RfxRefusal
+        For an argument outside the ranges above, for a traced argument
+        (the fit runs on the host), and when the fit misses its tolerance at
+        any of 1601 log-spaced frequencies over the band, a grid distinct
+        from the 400 points it is fitted on: the loss tangent within 1 %
+        (relative) and ``eps'`` within 0.5 % of the target's
+        Kramers-Kronig ``eps'(f)``, not of the datasheet ``eps_r``. A target
+        whose ``eps'`` nears 1 in or above the band, such as a large loss
+        tangent over many decades, cannot be met.
+    """
+    from rfx.core.jax_utils import is_tracer
+
+    traced = [name for name, value in
+              (("eps_r", eps_r), ("tan_delta", tan_delta), ("f_ref", f_ref))
+              if is_tracer(value)]
+    try:
+        band_items: tuple = tuple(band)
+    except TypeError:
+        band_items = (band,)
+    traced += ["band"] if is_tracer(band) or any(map(is_tracer, band_items)) else []
+    if traced:
+        raise RfxRefusal(
+            f"constant_loss_tangent received a traced {', '.join(traced)}: the "
+            "fit runs on the host with scipy and cannot be traced; call it with "
+            "concrete numbers outside jax.jit, jax.grad or jax.vmap")
+    try:
+        eps_r = float(eps_r)
+        tan_delta = float(tan_delta)
+        f_ref = float(f_ref)
+    except (TypeError, ValueError) as exc:
+        raise RfxRefusal("eps_r, tan_delta and f_ref must be real numbers") from exc
+    try:
+        f_lo, f_hi = (float(f) for f in band)
+    except (TypeError, ValueError) as exc:
+        raise RfxRefusal("band must be a pair (f_lo, f_hi) in Hz") from exc
+    if not (np.isfinite(eps_r) and eps_r >= _EPS_INF_FLOOR):
+        raise RfxRefusal(f"eps_r={eps_r:g} must be at least {_EPS_INF_FLOOR:g}")
+    if not (np.isfinite(tan_delta) and tan_delta > 0):
+        raise RfxRefusal(f"tan_delta={tan_delta:g} must be greater than 0; "
+                         "for a lossless dielectric use add_material(name, eps_r=...)")
+    if not (np.isfinite(f_ref) and f_ref > 0):
+        raise RfxRefusal(f"f_ref={f_ref:g} Hz must be greater than 0")
+    if not (np.isfinite(f_lo) and np.isfinite(f_hi) and 0 < f_lo < f_hi):
+        raise RfxRefusal(f"band=({f_lo:g}, {f_hi:g}) Hz must satisfy 0 < f_lo < f_hi")
+
+    freqs = np.geomspace(f_lo, f_hi, _CONSTANT_LOSS_FIT_POINTS)
+    target = _constant_q_permittivity(freqs, eps_r, tan_delta, f_ref)
+    margin = 10.0 ** _CONSTANT_LOSS_MARGIN_DECADES
+    p_lo, p_hi = f_lo / margin, f_hi * margin
+    n_poles = int(np.ceil(np.log10(p_hi / p_lo) * _CONSTANT_LOSS_POLES_PER_DECADE)) + 1
+    taus = 1.0 / (2.0 * np.pi * np.geomspace(p_lo, p_hi, n_poles))
+    design = np.column_stack([np.ones(len(freqs)),
+                              1.0 / (1.0 + 2j * np.pi * freqs[:, None] * taus[None, :])])
+    w_re = target.real[:, None]
+    w_im = np.abs(target.imag)[:, None]
+    solution = lsq_linear(
+        np.vstack([design.real / w_re, design.imag / w_im]),
+        np.r_[np.ones(len(freqs)), -np.ones(len(freqs))],
+        bounds=(np.r_[_EPS_INF_FLOOR, np.zeros(n_poles)], np.inf), method="bvls")
+    eps_inf = float(solution.x[0])
+    poles = [DebyePole(float(d), float(t))
+             for d, t in zip(solution.x[1:], taus) if d > 0]
+
+    freqs = np.geomspace(f_lo, f_hi, _CONSTANT_LOSS_CHECK_POINTS)
+    target = _constant_q_permittivity(freqs, eps_r, tan_delta, f_ref)
+    fitted = _debye_model(freqs, eps_inf, [(p.delta_eps, p.tau) for p in poles])
+    tan_error = float(np.max(np.abs((fitted.imag / fitted.real)
+                                    / (target.imag / target.real) - 1)))
+    real_error = float(np.max(np.abs(fitted.real / target.real - 1)))
+    if (tan_error > _CONSTANT_LOSS_TAN_DELTA_TOL
+            or real_error > _CONSTANT_LOSS_EPS_REAL_TOL):
+        raise RfxRefusal(
+            f"constant_loss_tangent(eps_r={eps_r:g}, tan_delta={tan_delta:g}, "
+            f"f_ref={f_ref:g}, band=({f_lo:g}, {f_hi:g})) misses its tolerance: "
+            f"worst loss-tangent error {100 * tan_error:.3g} % (limit 1 %), worst "
+            f"eps' error {100 * real_error:.3g} % (limit 0.5 %); the target's eps' "
+            f"spans {target.real.min():.4g} to {target.real.max():.4g} and keeps "
+            "falling above the band, while a Debye medium keeps eps' at or above "
+            "eps_inf >= 1; narrow the band or give eps_r at a frequency inside it")
+    norm = float(np.sqrt(np.mean(np.abs(target) ** 2)))
+    error = float(np.sqrt(np.mean(np.abs(fitted - target) ** 2)) / norm)
+    return DebyeFitResult(eps_inf, poles, error)
 
 
 def _lorentz_model(freqs: np.ndarray, eps_inf: float,

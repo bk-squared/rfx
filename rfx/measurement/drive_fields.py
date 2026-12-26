@@ -123,13 +123,17 @@ def normalized_far_fields(fields, grid, theta, phi):
             raise ValueError("Unit incident fields need a finite, full-rank incident matrix")
     raw = [compute_far_field(f.ntff_data, f.ntff_box, grid, theta, phi) for f in fields]
 
-    def unit(component):
-        values = np.stack([getattr(ff, component) for ff in raw], axis=1)
+    def unit(component, records):
+        values = np.stack([getattr(record, component) for record in records], axis=1)
         if first.incident_column is None:
-            return values / a[:, :, None, None]
+            return values / a.reshape(a.shape + (1,) * (values.ndim - 2))
         rhs = values.reshape(len(bins), len(fields), -1)
         return np.linalg.solve(a.swapaxes(1, 2), rhs).reshape(values.shape)
 
-    et, ep = unit("E_theta"), unit("E_phi")
-    return tuple(ff._replace(E_theta=et[:, j], E_phi=ep[:, j])
-                 for j, ff in enumerate(raw))
+    def fields_of(records):
+        et, ep = unit("E_theta", records), unit("E_phi", records)
+        return [record._replace(E_theta=et[:, j], E_phi=ep[:, j]) for j, record in enumerate(records)]
+
+    lobes = ([None] * len(raw) if raw[0].array_lobes is None
+             else fields_of([ff.array_lobes for ff in raw]))
+    return tuple(ff._replace(array_lobes=lobe) for ff, lobe in zip(fields_of(raw), lobes))

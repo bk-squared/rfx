@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, Simulation
+from rfx import Box, GaussianPulse, Simulation
 from rfx.ringdown import RingdownSpec
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.runners import distributed_v2
@@ -93,12 +93,113 @@ def test_conformal_request_refused_by_both_entries():
                                   devices=devices(), skip_preflight=True)
 
 
+def assert_probe_records(expected, actual):
+    expected, actual = np.asarray(expected), np.asarray(actual)
+    assert expected.shape == actual.shape
+    peak = np.max(np.abs(expected), axis=0)
+    assert np.all(peak > 0)
+    assert np.all(np.max(np.abs(actual - expected), axis=0) <= 9 * np.spacing(peak.astype(np.float32)))
+
+
+def port_in_block():
+    """The port sees the new medium and the block extends into both slabs."""
+    sim = Simulation(freq_max=20e9, domain=(.016, .012, .010), dx=.001,
+                     cpml_layers=4, boundary="cpml")
+    sim.add_material("block", eps_r=2.3, sigma=.03)
+    sim.add(Box((.005, .003, .002), (.011, .009, .008)), material="block")
+    sim.add_port((.006, .006, .005), "ez", impedance=50.,
+                 waveform=GaussianPulse(f0=12e9, bandwidth=.9))
+    sim.add_probe((.007, .006, .005), "ez")
+    sim.add_probe((.010, .006, .005), "ez")
+    grid = sim._build_grid()
+    block = sim._assemble_materials(grid)[0].eps_r > 1
+    return sim, block
+
+
+@pytest.mark.parametrize("jvp", [False, True], ids=["plain", "jvp"])
+def test_eps_probe_records(jvp):
+    sim, block = port_in_block()
+    eps = jnp.where(block, 3.1, 1.)
+
+    def record(**lane):
+        def trace(x):
+            return sim.forward(eps_override=x, n_steps=128, skip_preflight=True,
+                               **lane).time_series
+
+        if jvp:
+            return jax.jvp(trace, (eps,), (jnp.ones_like(eps),))[0]
+        return trace(eps)
+
+    assert_probe_records(record(checkpoint=False), record(distributed=True, devices=devices()))
+
+
+@pytest.mark.parametrize("combined", [False, True], ids=["eps", "eps-sigma-occupancy"])
+def test_port_in_overridden_block(combined):
+    sim, block = port_in_block()
+    values = dict(eps_override=jnp.where(block, 3.1, 1.))
+    if combined:
+        values.update(sigma_override=jnp.where(block, .17, 0.),
+                      pec_occupancy_override=jnp.where(block, .037, 0.))
+    options = dict(n_steps=128, skip_preflight=True)
+
+    def energy(inputs, **lane):
+        result = sim.forward(**inputs, **options, **lane)
+        return jnp.sum(result.time_series ** 2), result.time_series
+
+    evaluate = jax.value_and_grad(energy, has_aux=True)
+    (_, expected), one = evaluate(values, checkpoint=False)
+    (_, actual), two = evaluate(values, distributed=True, devices=devices())
+    assert_probe_records(expected, actual)
+    original = sim.forward(**options).time_series
+    assert not np.array_equal(actual, original)
+    for name, reference in one.items():
+        peak = np.max(np.abs(np.asarray(reference)))
+        assert np.isfinite(peak) and peak > 0, name
+        error = np.max(np.abs(np.asarray(two[name]) - np.asarray(reference)))
+        assert error <= 1e-4 * peak, (name, error, peak)
+
+
+def test_pec_override_keeps_drawn_metal_and_releases_port():
+    sim = Simulation(freq_max=20e9, domain=(.016, .012, .010), dx=.001,
+                     cpml_layers=4, boundary="cpml")
+    sim.add(Box((.009, .004, .003), (.011, .008, .007)), material="pec")
+    port = (.006, .006, .005)
+    sim.add_port(port, "ez", impedance=50.)
+    for pos in (port, (.010, .006, .005), (.008, .006, .005)):
+        sim.add_probe(pos, "ez")
+    grid = sim._build_grid()
+    mask = jnp.zeros(grid.shape, dtype=bool)
+    for pos in (port, (.008, .006, .005)):
+        mask = mask.at[grid.position_to_index(pos)].set(True)
+    options = dict(n_steps=32, skip_preflight=True)
+    plain = np.asarray(sim.forward(**options).time_series)
+    expected = np.asarray(sim.forward(pec_mask_override=mask, **options).time_series)
+    actual = sim.forward(pec_mask_override=mask, distributed=True, devices=devices(), **options)
+    assert np.any(plain[:, 2])
+    assert_probe_records(expected[:, :1], actual.time_series[:, :1])
+    assert not np.any(expected[:, 1:])
+    assert not np.any(np.asarray(actual.time_series[:, 1:]))
+
+
+def test_partial_metal_weights_soft_source_at_seam():
+    sim = Simulation(freq_max=20e9, domain=(.016, .012, .010), dx=.001,
+                     cpml_layers=4, boundary="cpml")
+    point = (.009, .006, .005)
+    sim.add_source(point, "ez", amplitude_kind="field")
+    sim.add_probe(point, "ez")
+    grid = sim._build_grid()
+    i, j, k = grid.position_to_index(point)
+    assert i == (grid.shape[0] + 1) // 2
+    occupancy = jnp.zeros(grid.shape).at[i - 1, j, k].set(.35)
+    options = dict(n_steps=24, pec_occupancy_override=occupancy, skip_preflight=True)
+    one = sim.forward(**options)
+    two = sim.forward(distributed=True, devices=devices(), **options)
+    assert_probe_records(one.time_series, two.time_series)
+    assert any(d.code == "source_under_design_occupancy" for d in two.diagnostics)
+
+
 REFUSED = {
-    "eps_override": jnp.asarray(2.0),
-    "sigma_override": jnp.asarray(.02),
     "mu_r_override": jnp.asarray(1.5),
-    "pec_mask_override": jnp.asarray(True),
-    "pec_occupancy_override": jnp.asarray(.5),
     "design_box": ((.013, .006, .003), (.020, .012, .008)),
     "design_eps_override": jnp.asarray(3.7),
     "design_sigma_override": jnp.asarray(.02),
@@ -122,7 +223,6 @@ def test_unsupported_keyword_refused(keyword):
 
 
 @pytest.mark.parametrize("keyword,works_today", [
-    ("eps_override", "use a graded mesh"), ("sigma_override", "use a graded mesh"),
     ("design_box", "omit distributed=True"), ("mu_r_override", "omit distributed=True"),
     ("checkpoint_every", "omit the checkpoint arguments")])
 def test_refusal_says_what_works_today(keyword, works_today):

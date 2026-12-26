@@ -166,17 +166,11 @@ class _PreflightMixin:
                     "turn. Pass waveform=... even for ports whose main-run "
                     "excite flag is False."
                 )
+        if devices is None or len(devices) <= 1:
+            from rfx.boundaries.graded_periodic import admit_periodic_s_lane
+            admit_periodic_s_lane(self)
 
-        if self._periodic_axes and port_entries:
-            raise NotImplementedError(
-                "run(compute_s_params=True) for lumped/wire add_port(...) does "
-                "not honor periodic axes: the S-parameter extraction re-run uses "
-                "non-periodic boundaries, so the returned S-matrix would silently "
-                f"ignore BoundarySpec periodic axes {self._periodic_axes!r}. Remove the "
-                "periodic axes for the S-parameter run, or use a port family that "
-                "supports periodicity (e.g. a Floquet port)."
-            )
-        return compute_s_params
+        return True if requested and compute_s_params is None else compute_s_params
 
     def _validate_forward_sparameter_request(self, *, isolated=True) -> None:
         """Reject ``forward(port_s11_freqs=...)`` outside its narrow path."""

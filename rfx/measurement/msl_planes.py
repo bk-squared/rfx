@@ -265,12 +265,13 @@ def msl_feed_to_probe0_distance(grid, port, n_probe_offset: int,
         _msl_position_to_index,
         msl_axis_roles,
         msl_physical_point,
+        msl_solved_width,
     )
     prop, _w, _n, sign_f = msl_axis_roles(port.direction)
     sign = int(sign_f)
     idx = _msl_position_to_index(
-        grid, msl_physical_point(port.direction, port.feed_x, port.y_lo,
-                                 port.z_lo))
+        grid, msl_physical_point(port.direction, port.feed_x,
+                                 msl_solved_width(grid, port)[0], port.z_lo))
     i_feed = int(idx[_MSL_AXIS_INDEX[prop]])
     x_feed = float(_msl_coord_for_index(grid, prop, i_feed))
     x_probe0 = float(_msl_coord_for_index(

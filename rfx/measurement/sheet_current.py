@@ -55,7 +55,7 @@ class SheetCurrent(NamedTuple):
 
 class _Plane(NamedTuple):
     axis: int
-    index: int
+    position: int
     metal: tuple
     label: str
 
@@ -132,6 +132,13 @@ def _widths(cells, periodic):
     return width, inverse
 
 
+def _refuse_bloch(sim):
+    from rfx.sources.tfsf import is_oblique
+    if sim._tfsf is not None and sim._tfsf.method == "bloch" and is_oblique(sim._tfsf.angle_deg):
+        raise ValueError("sheet_current does not support a plane wave at angle_deg with method='bloch': the fields at "
+                         "the two ends of a period differ by a phase that its curl does not carry")
+
+
 def _declarations(sim):
     return tuple(tuple((id(e), e) for e in group)
                  for group in (sim._geometry, sim._thin_conductors, sim._pinned_sheets,
@@ -179,6 +186,7 @@ def sheet_current(sim: Any, sheet: int | str, freqs: Any) -> Callable[[Any], She
         raise ValueError("sheet_current does not support subgridding")
     if sim._stencil_order != 2:
         raise ValueError("sheet_current requires stencil_order=2")
+    _refuse_bloch(sim)
     if is_tracer(freqs):
         raise ValueError("sheet_current needs concrete frequencies")
     freqs = np.array(freqs)
@@ -188,7 +196,7 @@ def sheet_current(sim: Any, sheet: int | str, freqs: Any) -> Callable[[Any], She
     periodic = tuple(bool(p) for p in monitor_periodic_flags(sim, grid))
     face = isinstance(sheet, str) and sheet in _FACES
     plane = _face_plane(sim, grid, sheet, periodic) if face else _sheet_plane(sim, sheet, periodic)
-    axis, index = plane.axis, plane.index
+    axis, index = plane.axis, plane.position
     if shape[axis] == 1:
         raise ValueError("sheet_current needs more than one cell normal to the sheet")
     if any(is_tracer(host_cells(grid, a)) for a in range(3)):
@@ -216,7 +224,7 @@ def sheet_current(sim: Any, sheet: int | str, freqs: Any) -> Callable[[Any], She
 
     region = tuple(v for a in tangential for v in window[a])
     crop = tuple(slice(None) if a == axis else slice(*window[a]) for a in range(3))
-    metal = tuple(m[crop] for m in metal)
+    metal = [m[crop] for m in metal]
     cells = [np.asarray(host_cells(grid, a), dtype=np.float64) for a in range(3)]
     normal_width = e_dual_spacings(cells[axis])[index]
     rows = {a: slice(*window[a]) for a in tangential}
@@ -259,6 +267,7 @@ def sheet_current(sim: Any, sheet: int | str, freqs: Any) -> Callable[[Any], She
         return probe
 
     def read(result):
+        _refuse_bloch(sim)
         if _declarations(sim) != declared:
             raise ValueError("the structure changed after sheet_current was attached")
         if tuple(getattr(result.grid, "shape", ())) != shape:
@@ -289,7 +298,7 @@ def sheet_current(sim: Any, sheet: int | str, freqs: Any) -> Callable[[Any], She
                                                   inv_spacing=spacing))(*fields)
         density = tuple(jnp.where(jnp.squeeze(m, axis=axis), jnp.take(curl[c], 1, axis=axis + 1), 0)
                         for c, m in zip(tangential, metal))
-        return SheetCurrent(freqs, tuple("xyz"[a] for a in tangential), density,
+        return SheetCurrent(freqs, ("xyz"[tangential[0]], "xyz"[tangential[1]]), density,
                             tuple(k * w for k, w in zip(density, across)), coordinates,
                             tuple(np.squeeze(m, axis=axis) for m in metal))
 

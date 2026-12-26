@@ -48,8 +48,12 @@ def _total_radiated_power(ff: FarFieldResult) -> np.ndarray:
     P_rad = integral U(theta, phi) sin(theta) d_theta d_phi
 
     Requires full-sphere coverage. A single phi cut assumes axisymmetry.
+    In a model with periodic faces it is the power per cell of the infinite
+    array, the sum over its lobes (``ff.array_lobes``), and any angles will do.
     Returns (n_freqs,).
     """
+    if ff.array_lobes is not None:
+        return ff.array_lobes.power / (2.0 * ETA_0)
     return integrate_radiated_power(_radiation_intensity(ff), ff.theta, ff.phi)
 
 
@@ -66,6 +70,11 @@ def antenna_gain(
     or P_ref = P_in (realized gain) when *input_power* is given.
     P_rad requires full-sphere coverage (a single phi cut assumes
     axisymmetry). Realized gain accepts partial angular patterns.
+
+    In a model with periodic faces P_rad is the power per cell of the infinite
+    array. Toward broadside and the grating lobes the result is then the gain of
+    the array divided by its number of cells; in other directions the array does
+    not radiate.
 
     Parameters
     ----------
@@ -110,7 +119,8 @@ def antenna_efficiency(
     """Radiation efficiency eta = P_rad / P_in.
 
     P_rad requires full-sphere coverage (a single phi cut assumes axisymmetry),
-    even though input_power is supplied.
+    even though input_power is supplied. In a model with periodic faces both
+    powers are those of one cell inside the infinite array, and any angles will do.
 
     Parameters
     ----------
@@ -139,6 +149,8 @@ def half_power_beamwidth(
     freq_idx: int = 0,
 ) -> float:
     """Half-power (3 dB) beamwidth in degrees.
+
+    For a periodic cell this is the pattern of one cell with its currents in the array, not of the array.
 
     Parameters
     ----------
@@ -213,6 +225,8 @@ def front_to_back_ratio(
 
     F/B = max gain in forward hemisphere (theta < 90 deg)
         - max gain in backward hemisphere (theta > 90 deg)
+
+    For a periodic cell this is the pattern of one cell with its currents in the array, not of the array.
 
     Parameters
     ----------

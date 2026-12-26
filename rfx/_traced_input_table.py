@@ -97,6 +97,14 @@ VALUE_TYPES = {
 
 ANNOTATION_VALUE_TYPES = {'Simulation.add_tfsf_source': ('GaussianPulse', 'ModulatedGaussian', 'CWSource', 'CustomWaveform'), 'Simulation.artifact_report': (), 'Simulation.compute_s_matrix': (), 'Simulation.compute_waveguide_s_matrix': (), 'Simulation.conductor_mask': ('Grid', 'NonUniformGrid'), 'Simulation.export_artifact_bundle': ()}
 
+_PORT_WAVEFORM = (
+    'grad/jvp/vjp/jit of forward() on one device, lumped and wire ports on uniform and graded meshes, coax on uniform: '
+    'tests/contracts/test_traced_port_waveform.py::test_port_waveform_primal, '
+    'tests/contracts/test_traced_port_waveform.py::test_injected_table_jacobian, '
+    'tests/contracts/test_traced_port_waveform.py::test_derivative_drives_the_fields, '
+    'tests/contracts/test_traced_port_waveform.py::test_amplitude_linearity'
+)
+
 ROWS = (
     ('Simulation.__init__', 'freq_max', 'undecided', 'step 2 decides; rules did not decide; rfx/api/__init__.py:288'),
     ('Simulation.__init__', 'domain', 'undecided', 'step 2 decides; rules did not decide; rfx/api/__init__.py:288'),
@@ -130,7 +138,7 @@ ROWS = (
     ('Simulation.add_coaxial_port', 'pin_radius', 'static', 'S2: rfx/model/coax_port.py::radial_mask builds the static pin mask from pin_radius'),
     ('Simulation.add_coaxial_port', 'outer_radius', 'static', 'S2: rfx/model/coax_line.py::coax_port_layout uses outer_radius for static shell indices and clearance'),
     ('Simulation.add_coaxial_port', 'impedance', 'static', 'S1: rfx/sources/coaxial_port.py::CoaxialPort stores the static port reference; rfx/measurement/coax_port.py::coax_port_s11 uses the declared impedance'),
-    ('Simulation.add_coaxial_port', 'waveform', 'undecided', 'step 2 decides; rules did not decide; rfx/api/__init__.py:883'),
+    ('Simulation.add_coaxial_port', 'waveform', 'traceable', 'rfx/api/__init__.py:733 ' + _PORT_WAVEFORM),
     ('Simulation.add_coaxial_port', 'terminates', 'undecided', 'step 2 decides; rules did not decide; rfx/api/__init__.py:883'),
     ('Simulation.add_current_moment_monitor', 'corner_lo', 'static', 'S2: SHAPE-77,SHAPE-83; INDEX/STRUCTURE with VALIDITY only; no nominal twin or traced metric use'),
     ('Simulation.add_current_moment_monitor', 'corner_hi', 'static', 'S2: SHAPE-77,SHAPE-83; INDEX/STRUCTURE with VALIDITY only; no nominal twin or traced metric use'),
@@ -217,7 +225,7 @@ ROWS = (
     ('Simulation.add_port', 'position', 'static', 'S2: SHAPE-104,SHAPE-106,SHAPE-107,SHAPE-109,SHAPE-110,SHAPE-111,SHAPE-112,SHAPE-113,SHAPE-121; INDEX/STRUCTURE with VALIDITY only; no nominal twin or traced metric use'),
     ('Simulation.add_port', 'component', 'no_number', 'annotation str; rfx/api/__init__.py:1095'),
     ('Simulation.add_port', 'impedance', 'undecided', 'step 2 decides; rules did not decide; rfx/api/__init__.py:1095'),
-    ('Simulation.add_port', 'waveform', 'undecided', 'step 2 decides; rules did not decide; rfx/api/__init__.py:1095'),
+    ('Simulation.add_port', 'waveform', 'traceable', 'rfx/api/__init__.py:941 ' + _PORT_WAVEFORM),
     ('Simulation.add_port', 'extent', 'undecided', 'step 2 decides; SHAPE-105,SHAPE-108 OTHER not decided by the S rules'),
     ('Simulation.add_port', 'radius', 'undecided', 'step 2 decides; SHAPE-93; tests/contracts/test_traced_input_classification.py::test_named_wire_radius_refusal_is_preserved'),
     ('Simulation.add_port', 'excite', 'undecided', 'step 2 decides; rules did not decide; rfx/api/__init__.py:1095'),
@@ -571,13 +579,13 @@ ROWS = (
     ('Via', 'pad_radius', 'undecided', 'step 2 decides; SHAPE-2,SHAPE-3,SHAPE-4,SHAPE-5; constructor non-static host-check gap'),
     ('Via', 'layers', 'undecided', 'step 2 decides; SHAPE-2,SHAPE-3,SHAPE-4,SHAPE-5; constructor non-static host-check gap'),
     ('Via', 'material', 'no_number', 'annotation str; rfx/geometry/via.py:39'),
-    ('GaussianPulse', 'f0', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:117'),
-    ('GaussianPulse', 'bandwidth', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:118'),
-    ('GaussianPulse', 'amplitude', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:119'),
+    ('GaussianPulse', 'f0', 'traceable', 'rfx/sources/sources.py:111 ' + _PORT_WAVEFORM),
+    ('GaussianPulse', 'bandwidth', 'traceable', 'rfx/sources/sources.py:112 ' + _PORT_WAVEFORM),
+    ('GaussianPulse', 'amplitude', 'traceable', 'rfx/sources/sources.py:113 ' + _PORT_WAVEFORM),
     ('GaussianPulse', 'cutoff', 'undecided', 'step 2 decides; WAVE-8; constructor non-static host-check gap'),
-    ('ModulatedGaussian', 'f0', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:177'),
-    ('ModulatedGaussian', 'bandwidth', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:178'),
-    ('ModulatedGaussian', 'amplitude', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:179'),
+    ('ModulatedGaussian', 'f0', 'traceable', 'rfx/sources/sources.py:176 ' + _PORT_WAVEFORM),
+    ('ModulatedGaussian', 'bandwidth', 'traceable', 'rfx/sources/sources.py:177 ' + _PORT_WAVEFORM),
+    ('ModulatedGaussian', 'amplitude', 'traceable', 'rfx/sources/sources.py:178 ' + _PORT_WAVEFORM),
     ('ModulatedGaussian', 'cutoff', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:180'),
     ('CWSource', 'f0', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:379'),
     ('CWSource', 'amplitude', 'undecided', 'step 2 decides; rules did not decide; rfx/sources/sources.py:380'),

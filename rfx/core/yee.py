@@ -114,6 +114,24 @@ def volume_cells(materials, name):
     return cells if stamp is None else cells - stamp
 
 
+def face_permeability(lo, hi, widths=None):
+    """Harmonic permeability on an H face, with both cell tangents at a tie."""
+    @jax.custom_jvp
+    def exact_equal(lo, hi, mean):
+        return jnp.where(lo == hi, hi, mean)
+
+    @exact_equal.defjvp
+    def exact_equal_jvp(primals, tangents):
+        return exact_equal(*primals), tangents[2]
+
+    if widths is None:
+        mean = 2 / (1 / lo + 1 / hi)
+    else:
+        lo_d, hi_d = widths
+        mean = (lo_d + hi_d) / (lo_d / lo + hi_d / hi)
+    return exact_equal(lo, hi, mean)
+
+
 def component_h_materials(materials, periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
     """Relative permeability at Hx, Hy, Hz, including local wire contours.
 
@@ -125,14 +143,6 @@ def component_h_materials(materials, periodic=(False, False, False), *, high_wal
     """
     parts = getattr(materials, "mu_r_wire", None)
     mu = materials.mu_r
-    @jax.custom_jvp
-    def exact_equal(lo, hi, mean):
-        return jnp.where(lo == hi, hi, mean)
-
-    @exact_equal.defjvp
-    def exact_equal_jvp(primals, tangents):
-        return exact_equal(*primals), tangents[2]
-
     if jnp.ndim(mu) == 0:
         volume = (mu,) * 3
     else:
@@ -142,7 +152,7 @@ def component_h_materials(materials, periodic=(False, False, False), *, high_wal
         for axis in range(3):
             lo = _material_bwd_neighbour(mu, axis, periodic, high_wall=high_wall)
             if cell_sizes is None:
-                mean = 2 / (1 / lo + 1 / mu)
+                face_widths = None
             else:
                 widths = jnp.asarray(cell_sizes[axis])
                 if widths.shape[0] == mu.shape[axis] - 1:
@@ -152,8 +162,8 @@ def component_h_materials(materials, periodic=(False, False, False), *, high_wal
                 hi_d = widths.reshape(shape)
                 hi_d = _material_wall_view(hi_d, high_wall)
                 lo_d = _material_bwd_neighbour(hi_d, axis, periodic, high_wall=high_wall)
-                mean = (lo_d + hi_d) / (lo_d / lo + hi_d / mu)
-            volume.append(exact_equal(lo, mu, mean))
+                face_widths = (lo_d, hi_d)
+            volume.append(face_permeability(lo, mu, face_widths))
         volume = tuple(volume)
     if parts is None:
         return volume

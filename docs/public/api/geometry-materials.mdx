@@ -81,6 +81,38 @@ it too, never below 1. `fit_lorentz` keeps every resonance inside the data
 span; it starts from several resonance sets spread across the span and keeps
 the best fit.
 
+**A datasheet loss tangent over a band.** `constant_loss_tangent(eps_r,
+tan_delta, *, f_ref, band)` returns Debye poles whose loss tangent stays at
+`tan_delta` across `band` (in Hz), for a laminate given by its datasheet εr
+and tanδ:
+
+```python
+m = constant_loss_tangent(4.04, 0.021, f_ref=2e9, band=(2e9, 5e9))
+sim.add_material("fr4", eps_r=m.eps_inf, debye_poles=m.poles)
+```
+
+A library material or `sigma=` matched at one frequency has tanδ ∝ 1/f, so on
+this FR-4 its loss tangent is 0.012 at 3.5 GHz instead of 0.021. With
+`constant_loss_tangent`, ε′ follows the law that equals `eps_r` at `f_ref` (the
+frequency of the datasheet value, inside `band` or not) and falls by about
+1.47·tanδ per decade across the band, which a causal medium with constant loss
+must do. The poles sit at 2 per decade from f_lo/√10 to f_hi·√10, with
+`eps_inf` at least 1; a band of D decades takes ⌈2(D+1)⌉+1 poles. The call
+checks its fit at 1601 frequencies across the band, apart from the 400 it fits
+on, and refuses if the loss tangent is off by more than 1 % or ε′ by more than
+0.5 % of the falling ε′ above, not of the datasheet `eps_r`. That happens, for
+example, when ε′ would near 1 in or above the band. `fit_error` means what it
+means for `fit_debye` and is dominated by ε′; the 1 % and 0.5 % are the
+guarantee.
+
+Each pole adds about ten full-grid arrays to a run. With cell occupancy traced
+under `jax.jit` or `jax.vmap`, more than 8 distinct poles in one model are
+refused, which one band wider than 2.5 decades already exceeds. A pole material
+that touches an absorbing face draws the absorber-pad advisory, because the pad
+carries `eps_inf` without the poles: leave at least one cell of background
+between the laminate and the face. The fit runs on the host, so a traced
+argument is refused.
+
 ## Placing shapes
 
 ```text
@@ -151,7 +183,8 @@ sim.add_thin_conductor(patch, surface_impedance_f0=3e9)
   the loss and never the geometry. Combinations the loss model does not
   support raise. The sheet has the resistance of one metal face: right for a
   ground plane with the field on one side, but a strip reads 1.6 to 3 times the
-  loss of a copper foil. Take its loss as an upper estimate.
+  loss of a copper foil. For a strip, use a solid with `add_wall_loss`
+  ([Conductor loss of a strip](/rfx/model/conductors/#conductor-loss-of-a-strip)).
 - `sigma_bulk < 1e6` makes a resistive sheet whose sheet conductance is
   `sigma_bulk * thickness`.
 
