@@ -2,8 +2,9 @@
 
 Host-side (numpy/math) analytical helpers for the single most common RF
 design task: *what trace width gives a target characteristic impedance on
-a given substrate?* These are pure closed-form functions — they do **not**
-run a simulation and are intentionally decoupled from JAX.
+a given substrate?* The analysis functions are closed-form; width synthesis
+is a numerical inversion of the analysis. None of them runs a simulation,
+and they are intentionally decoupled from JAX.
 
 Formula source
 --------------
@@ -23,7 +24,10 @@ Handbook*). The effective-permittivity term uses the Hammerstad form
 
 with the thin-line ``(w/h < 1)`` correction term, and the impedance is
 the standard two-regime Wheeler/Hammerstad expression. Width synthesis
-uses the closed-form Wheeler inversion (Pozar eqs. 3.197).
+inverts that analysis numerically (bisection on the impedance over
+``0.05 <= w/h <= 20``), so the width is monotonic in the target impedance;
+the Wheeler closed form (Pozar eqs. 3.197) is kept only as the extrapolation
+for targets outside that range.
 
 Accuracy
 --------
@@ -126,6 +130,35 @@ def microstrip_impedance(
     return z0, eps_eff
 
 
+_WH_LOW = 0.05
+_WH_HIGH = 20.0
+
+
+def _width_ratio_closed_form(z0: float, eps_r: float) -> float:
+    """Wheeler/Hammerstad closed-form ``w/h`` for ``z0`` (Pozar eq. 3.197).
+
+    Used only for targets outside the impedance range of the validated
+    ``w/h`` interval, where it is an extrapolation.
+    """
+    b = _ETA_0 * math.pi / (2.0 * z0 * math.sqrt(eps_r))
+    if b > 1.0:
+        u_wide = (2.0 / math.pi) * (
+            b - 1.0 - math.log(2.0 * b - 1.0)
+            + (eps_r - 1.0) / (2.0 * eps_r)
+            * (math.log(b - 1.0) + 0.39 - 0.61 / eps_r)
+        )
+    else:
+        u_wide = float("-inf")
+
+    a = (
+        z0 / 60.0 * math.sqrt((eps_r + 1.0) / 2.0)
+        + (eps_r - 1.0) / (eps_r + 1.0) * (0.23 + 0.11 / eps_r)
+    )
+    u_narrow = 8.0 * math.exp(a) / (math.exp(2.0 * a) - 2.0)
+
+    return u_wide if u_wide >= 2.0 else u_narrow
+
+
 def microstrip_width(z0: float, height: float, eps_r: float) -> float:
     """Trace width that yields a target characteristic impedance (synthesis).
 
@@ -149,41 +182,42 @@ def microstrip_width(z0: float, height: float, eps_r: float) -> float:
 
     Notes
     -----
-    Closed-form Wheeler/Hammerstad synthesis (Pozar §3.8, eq. 3.197).
-    A trial ``w/h`` is computed for both the narrow and wide regimes and
-    the branch consistent with its own validity condition is selected.
+    The width is found by bisection on :func:`microstrip_impedance` over
+    ``0.05 <= w/h <= 20``, so the result is the width whose analysis impedance
+    is ``z0`` and the function is monotonic in ``z0`` across ``w/h = 2``. For
+    a target outside the impedance range of that interval, the Wheeler/Hammerstad
+    closed form (Pozar §3.8, eq. 3.197) is returned as an extrapolation, with an
+    :class:`~rfx.errors.AccuracyWarning`.
     """
     if not (z0 > 0.0):
         raise ValueError(f"z0 must be positive (ohm), got {z0!r}")
     _validate_geometry(height, eps_r)
 
-    b = _ETA_0 * math.pi / (2.0 * z0 * math.sqrt(eps_r))
-    if b > 1.0:
-        u_wide = (2.0 / math.pi) * (
-            b - 1.0 - math.log(2.0 * b - 1.0)
-            + (eps_r - 1.0) / (2.0 * eps_r)
-            * (math.log(b - 1.0) + 0.39 - 0.61 / eps_r)
-        )
-    else:
-        u_wide = float("-inf")
+    def impedance_at(u: float) -> float:
+        return microstrip_impedance(u * height, height, eps_r)[0]
 
-    a = (
-        z0 / 60.0 * math.sqrt((eps_r + 1.0) / 2.0)
-        + (eps_r - 1.0) / (eps_r + 1.0) * (0.23 + 0.11 / eps_r)
+    z_max = impedance_at(_WH_LOW)
+    z_min = impedance_at(_WH_HIGH)
+    if z_min <= z0 <= z_max:
+        # Impedance falls as w/h rises, so bisect in log(w/h) for the crossing.
+        low, high = _WH_LOW, _WH_HIGH
+        while high > low * (1.0 + 1e-13):
+            middle = math.sqrt(low * high)
+            if impedance_at(middle) > z0:
+                low = middle
+            else:
+                high = middle
+        return math.sqrt(low * high) * height
+
+    u = _width_ratio_closed_form(z0, eps_r)
+    warnings.warn(
+        f"microstrip_width: z0={z0!r} ohm is outside the impedance range "
+        f"[{z_min:.4g}, {z_max:.4g}] ohm of the Hammerstad-Jensen validated range "
+        f"w/h in [0.05, 20] (eps_r={eps_r!r}); the returned width "
+        f"(w/h={u:.3g}) is an extrapolation with degraded accuracy.",
+        AccuracyWarning,
+        stacklevel=2,
     )
-    u_narrow = 8.0 * math.exp(a) / (math.exp(2.0 * a) - 2.0)
-
-    u = u_wide if u_wide >= 2.0 else u_narrow
-
-    if not (0.05 <= u <= 20.0):
-        warnings.warn(
-            f"microstrip_width: resulting w/h={u:.3g} is outside the "
-            f"Hammerstad-Jensen validated range [0.05, 20]; the returned "
-            f"width is an extrapolation with degraded accuracy "
-            f"(z0={z0!r} ohm, eps_r={eps_r!r}).", AccuracyWarning,
-            stacklevel=2,
-        )
-
     return u * height
 
 
