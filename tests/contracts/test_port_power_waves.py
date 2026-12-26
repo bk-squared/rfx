@@ -263,10 +263,12 @@ def test_each_soft_source_must_survive_float16():
 
 
 def test_waveguide_drive_must_survive_float16():
-    sim = rfx.Simulation(freq_max=25e9, domain=(.022, .016, .008), dx=.001, precision="mixed",
-                         boundary=dict(x="cpml", y="pec", z="pec"), cpml_layers=5)
-    sim.add_waveguide_port(.005, name="src", f0=20e9, freqs=np.array([20e9]), amplitude=1e-12, probe_offset=8)
-    sim.add_probe((.009, .008, .004), "ez")
-    for entry in (sim.run, sim.forward):
-        with pytest.raises(ValueError, match="waveguide port 'src'.*rounds to zero in float16"):
-            entry(n_steps=220, skip_preflight=True)
+    """A lost magnetic half alone would send the wave both ways, the one behind the port 1.2 times as strong."""
+    for amplitude, part in ((1e-12, "waveguide port 'src'"), (1.3e-7, "waveguide port 'src' .magnetic field.")):
+        sim = rfx.Simulation(freq_max=25e9, domain=(.022, .016, .008), dx=.001, precision="mixed",
+                             boundary=dict(x="cpml", y="pec", z="pec"), cpml_layers=5)
+        sim.add_waveguide_port(.005, name="src", f0=20e9, freqs=np.array([20e9]), amplitude=amplitude, probe_offset=8)
+        sim.add_probe((.009, .008, .004), "ez")
+        for entry in (sim.run, sim.forward):
+            with pytest.raises(ValueError, match=f"{part}.*rounds to zero in float16"):
+                entry(n_steps=220, skip_preflight=True)

@@ -42,7 +42,8 @@ def _e_coefficient(cfg, dt, dx):
 
 
 def guard_waveguide_drive(cfg, dt, dx_h, dx_e):
-    """Peak of each separable correction over time and both transverse components."""
+    """The E and the H correction each keep a peak that half precision can hold: without one of them the port
+    sends its wave both ways."""
     from rfx.api._source_semantics import guard_float16_peak
     from rfx.core.jax_utils import is_tracer
 
@@ -50,7 +51,6 @@ def guard_waveguide_drive(cfg, dt, dx_h, dx_e):
         return jnp.max(jnp.abs(a))
 
     electric = jnp.maximum(peak(cfg.ey_profile), peak(cfg.ez_profile))
-    h = 0.
     if cfg.e_inc_table.size > 1:
         h = _h_coefficient(cfg, dt, dx_h) * (cfg.src_amp * peak(cfg.e_inc_table)) * electric
     if cfg.h_inc_table.size > 1:
@@ -59,9 +59,11 @@ def guard_waveguide_drive(cfg, dt, dx_h, dx_e):
     else:
         times = jnp.arange(max(1, cfg.dft_total_steps), dtype=jnp.float32) * dt
         e = peak(_soft_pulse(cfg, times)) * electric
-    token = guard_float16_peak(jnp.maximum(jnp.abs(e), jnp.abs(h)), f"waveguide port {cfg.port_name!r}",
-                               driven=cfg.src_amp != 0.)
-    return cfg._replace(src_amp=cfg.src_amp + token) if is_tracer(token) else cfg
+    name, driven = f"waveguide port {cfg.port_name!r}", cfg.src_amp != 0.
+    tokens = [guard_float16_peak(jnp.abs(e), name, driven=driven)]
+    if cfg.e_inc_table.size > 1:
+        tokens.append(guard_float16_peak(jnp.abs(h), f"{name} (magnetic field)", driven=driven))
+    return cfg._replace(src_amp=cfg.src_amp + sum(tokens)) if any(map(is_tracer, tokens)) else cfg
 
 
 def inject_waveguide_port(state, cfg: WaveguidePortConfig,

@@ -215,8 +215,7 @@ class NonUniformGrid(NamedTuple):
 
     def close_seam(self, axis, cells, duals):
         """``duals`` with the seam of a wrapped axis as the time step has it; other axes unchanged."""
-        name = axis if isinstance(axis, str) else "xyz"[int(axis)]
-        if name not in self.wrapped_axes:
+        if "xyz"[_normalize_axis(axis)] not in self.wrapped_axes:
             return duals
         xp = jnp if is_tracer(cells) or is_tracer(duals) else np
         return xp.concatenate([0.5 * (cells[-1:] + cells[:1]), duals[1:]])
@@ -865,6 +864,8 @@ def make_nonuniform_grid(
         raise ValueError("unknown PEC or PMC face")
     if _pec & _pmc:
         raise ValueError("PEC and PMC faces overlap")
+    if both := set(periodic_axes) & set(wrapped_axes):
+        raise ValueError(f"axis {'xyz'[min(map('xyz'.index, both))]} is given as periodic and as wrapped; a periodic axis has no pads to close over")
     if any(face[0] in periodic_axes + wrapped_axes for face in _pec | _pmc):
         raise ValueError("PEC or PMC face on a periodic axis")
     boundary_depths = boundary_depths if boundary_depths is not None else resolve_face_depths(

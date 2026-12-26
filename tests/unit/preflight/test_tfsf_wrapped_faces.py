@@ -152,6 +152,15 @@ def test_a_wall_on_a_wrapped_axis_is_refused(faces):
         nonuniform_boundaries(grid, "", faces.get("pec_faces"), faces.get("pmc_faces"))
 
 
+def test_an_axis_is_periodic_or_wrapped_and_its_name_has_either_case():
+    cells = np.array([1.0, 1.2, 1.4, 1.6]) * 1e-3
+    build = lambda **axes: make_nonuniform_grid((4e-3, 4e-3), cells, 1e-3, cpml_layers=0, **axes)
+    grid = build(wrapped_axes="z")
+    assert grid.duals("Z")[0] == grid.duals("z")[0] == grid.duals(2)[0] == pytest.approx(1.3e-3)
+    with pytest.raises(ValueError, match="axis z is given as periodic and as wrapped"):
+        build(periodic_axes="z", wrapped_axes="z")
+
+
 def test_several_devices_refuse_a_wrapped_axis():
     from rfx.runners.distributed_nu import build_sharded_nu_grid
 

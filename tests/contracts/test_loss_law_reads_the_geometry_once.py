@@ -74,9 +74,8 @@ jax.monitoring.register_event_duration_secs_listener(_count_compile)
 @FULL
 def test_bodies_of_other_sizes_reuse_the_compiled_derivative(full):
     """Every body cuts another number of edges; only the first setup of a process pays for the compilation."""
-    def build(size):
-        sim = scene(False, (Box((0.0012, 0.0013, 0.0014), (0.0012 + size, 0.0053, 0.0061)), 4., 0.3),
-                    (Sphere((0.0071, 0.0066, 0.0052), 0.55 * size), 6., 0.7))
+    def build(radius):
+        sim = scene(False, (layer(0., 0.0034), 2., 0.05), (Sphere((0.0041, 0.0039, 0.0048), radius), 9., 1.3))
         grid, cells = sim._build_realized_grid(), assembled(sim)
         pairs, _ = smoothing.smoothed_shape_pairs(sim, grid)
         _COMPILES.update(on=True, count=0)
@@ -86,8 +85,8 @@ def test_bodies_of_other_sizes_reuse_the_compiled_derivative(full):
             _COMPILES["on"] = False
         return _COMPILES["count"]
     jax.clear_caches()
-    assert build(0.0031) > 0
-    assert build(0.0043) == 0
+    assert build(0.0022) > 0
+    assert build(0.0029) == 0
 
 
 def test_the_derivative_in_blocks_is_the_derivative_of_every_marked_sample():

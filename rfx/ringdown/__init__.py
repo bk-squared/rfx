@@ -1487,7 +1487,7 @@ def _tail_influence(model: RingdownModel, n_record: int, f_bins, spectra,
 
     ``influence[k] = max |obs(spectra) - obs(spectra - tail_k)|`` over every
     bin and entry, ``tail_k`` pole ``k``'s term of the completion's tail at
-    the requested bins with the pole moved onto the nearest bin within
+    the requested bins with the pole moved onto the nearest bin that has a value, within
     ``1 / T`` (:func:`_on_nearest_bin`, ``T`` the record), ``obs`` the
     observable (the lane's S assembly) and ``peak = max |obs(spectra)|``. The
     observable is called once, on every copy stacked along the bins, and must
@@ -1496,10 +1496,12 @@ def _tail_influence(model: RingdownModel, n_record: int, f_bins, spectra,
     """
     from rfx.measurement.ringdown_tail import _pole_tails
     record_s = int(n_record) * float(model.dt)
-    shifted = _dc_replace(model, s=_on_nearest_bin(model.s, f_bins, record_s))
-    tails = _pole_tails(shifted, int(n_record) - 1, f_bins)
     full = np.asarray(observable(spectra))
     peak = _witness_peak(full)
+    by_bin = np.moveaxis(full, -1 if full.shape[-1] == len(f_bins) else 0, 0).reshape(len(f_bins), -1)
+    read = np.isfinite(by_bin).any(axis=1)
+    shifted = _dc_replace(model, s=_on_nearest_bin(model.s, np.asarray(f_bins)[read] if read.any() else f_bins, record_s))
+    tails = _pole_tails(shifted, int(n_record) - 1, f_bins)
     nf, K, C = tails.shape
     if K == 0:
         return np.zeros(0), peak
