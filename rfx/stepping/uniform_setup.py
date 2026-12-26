@@ -380,7 +380,6 @@ def _build_step_setup(
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
         materials, lane="uniform Yee with Kerr, higher-order or design-box updates",
-        debye=debye, lorentz=lorentz,
         unsupported=(stencil_order != 2 or design_box is not None
                      or design_occupancy is not None or kerr_chi3 is not None))
     cpml_axes = drop_periodic_axes(cpml_axes, periodic)

@@ -777,11 +777,12 @@ cell widths. When separate extents are unavailable, the check uses the
 volume-equivalent length of the shape or material union if a reference exists.
 Standalone `preflight()` checks the cell mask.
 
-Debye, Lorentz and Drude material cells may lie outside its electric stencil.
-They are refused when they reach a live pin edge, one of its four parallel
-neighbours, or a cell supplying those edges' material means: the electric
-stamp is ε∞/4, while the missing dispersive storage scales with ε(ω)
-(`tests/contracts/test_wire_radius_poles.py`).
+The pin may stand in a medium with conductivity or with Debye, Lorentz or Drude poles: the edges beside it get the same
+quarter of its conductivity and of each pole as of its permittivity. Pins of 0.025 mm radius between plates were compared
+with the closed form from 6 to 14 GHz, in media of permittivity 2 with and without a pole or conductivity: the largest
+impedance error was 2.4 to 4.0 % on 0.5 mm cells, 0.6 to 0.9 % on 0.25 mm and 0.16 to 0.25 % on 0.125 mm.
+A run on several devices refuses a pole on the pin's own edge, and every run refuses a pole there whose strength or
+damping varies in space (`tests/contracts/test_wire_radius_poles.py`). Both read the finished cells.
 Resolve larger wire ports geometrically with a coax feed or a volume wire.
 Each halving of the transverse cell adds `ω·(μ0·ℓ/2π)·ln 2` of series reactance
 to a port of length `ℓ` without `radius=`, about 5 Ω per halving at 5.8 GHz for a

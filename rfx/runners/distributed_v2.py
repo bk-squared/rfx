@@ -574,6 +574,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         from rfx.materials.thin_conductor import refuse_f0_sheets
         refuse_f0_sheets(sim._thin_conductors, "uniform multi-device TF/SF step")
 
+    from rfx.sources.wire_radius import refuse_radius_poles
+    refuse_radius_poles(materials, debye_spec, lorentz_spec, lane="a run on several devices")
     from rfx.model.source_coefficients import dispersive_drive_model
     from rfx._internal._precision import resolve_field_dtype
     drive_materials = dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=grid,

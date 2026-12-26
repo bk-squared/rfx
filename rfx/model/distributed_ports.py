@@ -70,6 +70,8 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
         lane='fwd_nonuniform' if lane == 'fwd_distributed_nu' else 'run_nonuniform',
         s_param_freqs=s_param_freqs, msl=True, msl_drawn_eps=drawn_eps, n_warmup=n_warmup)
     materials, conductors = ports.materials, ports.conductors
+    from rfx.sources.wire_radius import refuse_radius_poles
+    refuse_radius_poles(materials, debye_spec, lorentz_spec, lane="a graded run on several devices")
     from rfx.model.materials import with_sheet_law
     sheet = conductors.sheet_context(conductors.pec_edges)
     drive_model = with_sheet_law(drive_model, sheet, grid)

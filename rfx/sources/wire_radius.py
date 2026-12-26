@@ -19,7 +19,10 @@ the parallel-plate Hankel oracle, not a claimed exact contour integration,
 sets its tested accuracy. No S-parameter postprocessing is changed.
 
 The magnetic increments scale the local harmonic face permeability. The
-electric increments use the existing per-E-component lumped record.
+electric increments use the existing per-E-component lumped record. The
+storage is that of the medium at the frequency of the field: its
+conductivity is shared in the same record, and each of its poles by the
+pole's weight on the four edges.
 """
 
 from __future__ import annotations
@@ -74,95 +77,87 @@ def require_radius_support(sim, lane):
             "resolve the pin geometrically (for example a coax feed or a volume wire).")
 
 
-def require_radius_pole_clearance(sim, grid, component, cells, *, port):
-    """Refuse declared pole cells in the live radius edges' cell support."""
-    entries = [entry for entry in sim._geometry
-               if (sim._resolve_material(entry.material_name).debye_poles
-                   or sim._resolve_material(entry.material_name).lorentz_poles)]
-    if not entries:
-        return
-    from rfx.geometry.smoothing import _shape_parameters
-    from rfx.geometry.rasterize_grid import (
-        _material_cell_mask, coords_from_uniform_grid, coords_from_nonuniform_grid,
-        centres_from_uniform_grid, centres_from_nonuniform_grid,
-        cell_sizes_from_uniform_grid, cell_sizes_from_nonuniform_grid,
-        volume_domain_faces,
-    )
-    from rfx.model.graded_grid import host_nominal_grid
-
-    axis = ("ex", "ey", "ez").index(component)
-    transverse = [a for a in range(3) if a != axis]
-    edges = set(map(tuple, cells))
-    for cell in cells:
-        for a in transverse:
-            for offset in (-1, 1):
-                edge = list(cell)
-                edge[a] += offset
-                edges.add(tuple(edge))
-    support = set()
-    for edge in edges:
-        for u in (-1, 0):
-            for v in (-1, 0):
-                cell = list(edge)
-                cell[transverse[0]] += u
-                cell[transverse[1]] += v
-                support.add(tuple(cell))
-    stencil = sorted(c for c in support if all(0 <= i < n for i, n in zip(c, grid.shape)))
-    with jax.ensure_compile_time_eval():
-        graded = hasattr(grid, "dx_arr")
-        nominal = host_nominal_grid(grid) if graded else grid
-        coords = (coords_from_nonuniform_grid(nominal) if graded
-                  else coords_from_uniform_grid(nominal))
-        centres = (centres_from_nonuniform_grid(nominal, coords) if graded
-                   else centres_from_uniform_grid(nominal))
-        sizes = (cell_sizes_from_nonuniform_grid(nominal) if graded
-                 else cell_sizes_from_uniform_grid(nominal))
-        for entry in entries:
-            if any(is_tracer(value) for value in _shape_parameters(entry.shape)):
-                raise NotImplementedError(
-                    f"wire-port radius at {port} cannot check traced Debye/Lorentz "
-                    f"geometry {entry.material_name!r}; declare concrete pole geometry")
-            mask = _material_cell_mask(
-                entry.shape, coords, centres, grid=nominal if not graded or nominal.periodic_axes else None,
-                cell_sizes=sizes, domain_faces=volume_domain_faces(nominal),
-                name=entry.material_name, refuse_empty=False)
-            if is_tracer(mask):
-                raise NotImplementedError(
-                    f"wire-port radius at {port} cannot check traced Debye/Lorentz "
-                    f"geometry {entry.material_name!r}; declare concrete pole geometry")
-            declared = np.asarray(mask)
-            hit = next((cell for cell in stencil if declared[cell]), None)
-            if hit is not None:
-                raise NotImplementedError(
-                    f"wire-port radius at {port}: Debye/Lorentz material "
-                    f"{entry.material_name!r} reaches radius stencil cell {hit}; "
-                    "the electric stamp is ε∞/4, while the storage it represents "
-                    "scales with the medium's ε(ω); per-pole quarter stamps are "
-                    "not implemented. Move the pole geometry outside the stencil "
-                    "or resolve the pin geometrically.")
-
-
 @jax.tree_util.register_pytree_node_class
 class _RadiusContours(tuple):
-    """Carry stamped E-edge indices, declaration clearance and port owners with H arrays."""
+    """Carry stamped E-edge indices, port owners and the edges that share a pin edge's storage with H arrays."""
 
     edges: tuple
-    cleared: bool
     ports: tuple
+    shares: tuple
 
-    def __new__(cls, parts, edges=(), cleared=False, ports=()):
+    def __new__(cls, parts, edges=(), ports=(), shares=()):
         result = super().__new__(cls, parts)
         result.edges = edges
-        result.cleared = cleared
         result.ports = ports
+        result.shares = shares
         return result
 
     def tree_flatten(self):
-        return tuple(self), (self.edges, self.cleared, self.ports)
+        return tuple(self), (self.edges, self.ports, self.shares)
 
     @classmethod
     def tree_unflatten(cls, metadata, parts):
         return cls(parts, *metadata)
+
+
+def _pin_edges(contours):
+    return tuple(dict.fromkeys((axis, pin) for axis, pin, _ in contours.shares))
+
+
+def _port_at(contours, edge):
+    return next((label for label, owned in contours.ports if edge in owned), "the wire port")
+
+
+def share_pole_weights(weights, contours, shape, poles):
+    """Give the edges beside a pin a quarter of each pole the pin's own edge holds.
+
+    The radius rule puts a quarter of the pin edge's electric storage on each
+    of them, and the poles are part of that storage. ``weights`` holds, per
+    pole, the fraction of every edge that carries it; None is the pole everywhere.
+    """
+    if contours is None:
+        return weights
+    if not isinstance(contours, _RadiusContours):
+        raise NotImplementedError(
+            "wire-port radius with Debye/Lorentz poles needs its stamped edge "
+            "indices; rebuild the port with setup_wire_port")
+    if not contours.shares:
+        return weights
+    from rfx.materials.pole_map import is_map
+    result = []
+    for pole, fractions in zip(poles, weights, strict=True):
+        volume = (jnp.ones(shape, jnp.float32),) * 3 if fractions is None else fractions
+        if is_map(pole):
+            for axis, pin in _pin_edges(contours):
+                held = volume[axis][pin]
+                if is_tracer(held) or held > 0:
+                    raise NotImplementedError(
+                        f"wire-port radius at {_port_at(contours, (axis, pin))}: a pole whose "
+                        f"strength or damping varies in space reaches {('ex', 'ey', 'ez')[axis]} "
+                        f"pin edge {_index(pin)}. Declare a constant pole around the pin.")
+            result.append(fractions)
+            continue
+        shared = list(volume)
+        for axis, pin, beside in contours.shares:
+            shared[axis] = shared[axis].at[beside].add(volume[axis][pin] / 4)
+        result.append(tuple(shared))
+    return tuple(result)
+
+
+def refuse_radius_poles(materials, *specs, lane):
+    """Refuse a pole on a pin edge where the lane does not carry its share to the edges beside it."""
+    contours = materials.mu_r_wire
+    if contours is None:
+        return
+    for poles, masks in (spec for spec in specs if spec is not None):
+        for mask in masks if isinstance(masks, (tuple, list)) else [masks] * len(poles):
+            for axis, pin in _pin_edges(contours):
+                around = tuple(slice(i if a == axis else max(i - 1, 0), i + 1) for a, i in enumerate(pin))
+                if mask is None or is_tracer(mask) or np.any(np.asarray(mask[around])):
+                    raise NotImplementedError(
+                        f"wire-port radius at {_port_at(contours, (axis, pin))}: a Debye/Lorentz "
+                        f"material reaches {('ex', 'ey', 'ez')[axis]} pin edge {_index(pin)}, which "
+                        f"{lane} does not support. Use one device.")
 
 
 def _index(cell):
@@ -274,7 +269,7 @@ def require_radius_tensor(materials, contours, *, unloaded=None):
                     f"stamp assumes the plain {plain:.9g}. " + _PLAIN_STENCIL_REMEDY)
 
 
-def require_radius_update(materials, *, lane, unsupported=False, debye=None, lorentz=None):
+def require_radius_update(materials, *, lane, unsupported=False):
     """Defense for low-level runners taking already-stamped materials."""
     if getattr(materials, "mu_r_wire", None) is not None and unsupported:
         raise NotImplementedError(
@@ -283,33 +278,9 @@ def require_radius_update(materials, *, lane, unsupported=False, debye=None, lor
     contours = getattr(materials, "mu_r_wire", None)
     if contours is not None:
         require_radius_tensor(materials, contours)
-    if contours is None or (debye is None and lorentz is None):
-        return
-    terms = tuple(poles[0].beta if kind == "Debye" else poles[0].c
-                  for kind, poles in (("Debye", debye), ("Lorentz", lorentz))
-                  if poles is not None)
-    if any(is_tracer(value) for value in jax.tree.leaves(terms)):
-        if getattr(contours, "cleared", False):
-            return
-        raise NotImplementedError(
-            "wire-port radius cannot check traced Debye/Lorentz coefficients; "
-            "declare concrete pole geometry through Simulation")
-    edges = getattr(contours, "edges", None)
-    if edges is None:
-        raise NotImplementedError(
-            "wire-port radius with Debye/Lorentz coefficients needs its stamped "
-            "edge indices; rebuild the port with setup_wire_port")
-    for component, cell in edges:
-        if any(np.any(np.asarray(term[component])[(slice(None),) + cell] != 0)
-               for term in terms):
-            raise NotImplementedError(
-                f"wire-port radius: Debye/Lorentz pole reaches stamped "
-                f"{('ex', 'ey', 'ez')[component]} edge {cell}; the electric stamp "
-                "is ε∞/4, while the storage it represents scales with the "
-                "medium's ε(ω); per-pole quarter stamps are not implemented")
 
 
-def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearance=False, port=None):
+def stamp_wire_radius(grid, materials, component, radius, cells, *, port=None):
     """Stamp live probe edges once, before sources/coefficients are built.
 
     The transverse mesh must be locally square and uniform; spacing along
@@ -331,13 +302,13 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
     """
     validate_radius(radius)
     from rfx.boundaries.pmc import magnetic_image_faces
-    from rfx.sources.sources import stamp_lumped_eps
+    from rfx.sources.sources import stamp_lumped_eps, stamp_lumped_sigma
 
     axis = {"ex": 0, "ey": 1, "ez": 2}[component]
     transverse = [t for t in range(3) if t != axis]
     contours = materials.mu_r_wire
     edges = set(getattr(contours, "edges", ()))
-    cleared = pole_clearance and (contours is None or getattr(contours, "cleared", False))
+    shares = list(getattr(contours, "shares", ()))
     if hasattr(grid, "dx_arr"):
         from rfx.model.graded_ports import port_metric_axes
         spine = (grid.dx_arr_f64, grid.dy_arr_f64, grid.dz_f64)
@@ -391,13 +362,17 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
     volume = (materials if materials.eps_r_cells_xyz is None else
               materials._replace(eps_r_lumped=None, components=None))
     own_eps = lumped_components(volume.eps_r_lumped)[axis]
-    eps = [e_update_material_at(volume, c, component,
-            tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"), grid=grid)[0]
+    own_sigma = lumped_components(materials.sigma_lumped)[axis]
+    periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
+    medium = materials._replace(sigma_film=None, components=None)
+    eps = [e_update_material_at(volume, c, component, periodic, grid=grid)[0]
            - (0 if own_eps is None else own_eps[c]) for c in cells]
+    sigma = [e_update_material_at(medium, c, component, periodic, grid=grid)[1]
+             - (0 if own_sigma is None else own_sigma[c]) for c in cells]
     owned = set()
     walls = magnetic_image_faces(getattr(grid, "pmc_faces", None) or (), grid.shape,
                                  tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))
-    for cell, eps_c in zip(cells, eps):
+    for cell, eps_c, sigma_c in zip(cells, eps, sigma):
         owned.add((axis, tuple(cell)))
         local = []
         outside = {}
@@ -447,8 +422,11 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, pole_clearan
                 e_cell = list(cell)
                 e_cell[t] += offset
                 owned.add((axis, tuple(e_cell)))
+                shares.append((axis, tuple(cell), tuple(e_cell)))
                 materials = stamp_lumped_eps(materials, tuple(e_cell), eps_c / 4, component)
+                if is_tracer(sigma_c) or sigma_c != 0:
+                    materials = stamp_lumped_sigma(materials, tuple(e_cell), sigma_c / 4, component)
     label = port or f"the {component} wire port at cell {_index(cells[0]) if len(cells) else ()}"
     ports = tuple(getattr(contours, "ports", ())) + ((label, tuple(sorted(owned))),)
     return materials._replace(mu_r_wire=_RadiusContours(
-        h_parts, tuple(sorted(edges | owned)), cleared, ports))
+        h_parts, tuple(sorted(edges | owned)), ports, tuple(shares)))

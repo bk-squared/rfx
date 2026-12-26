@@ -774,7 +774,7 @@ def pole_component_weights(mask, periodic=(False, False, False), *, high_wall: t
                                 high_wall=high_wall, cell_sizes=cell_sizes)
 
 
-def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype):
+def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, contours=None):
     if spec is None:
         return None
     from rfx.materials.pole_map import sample_spec, is_map, build_map_coeffs
@@ -788,6 +788,8 @@ def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=N
         masks = [masks] * len(poles)
     weights = tuple(pole_component_weights(_view_wall_cells(m, grid, view, high_wall), periodic,
                     high_wall=high_wall, cell_sizes=cell_sizes, field_dtype=field_dtype) for m in masks)
+    from rfx.sources.wire_radius import share_pole_weights
+    weights = share_pole_weights(weights, contours, shape, poles)
     if grid is None:
         return ComponentDispersion(tuple(poles), None, weights, None)
     if any(is_map(p) for p in poles):
@@ -894,6 +896,7 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
                                mu_r=_view_wall_cells(materials.mu_r, grid, view, high_wall)),
                                periodic, high_wall=high_wall, cell_sizes=widths)
     mu_wire = lumped_components(materials.mu_r_wire)
+    contours = materials.mu_r_wire if view is None else None
     eps_update = add_lumped_eps(eps, materials.eps_r_lumped)
     sigma_update = finish_sigma(sigma, sigma_lumped, materials)
     mu_update = tuple(m if p is None else m + p for m, p in zip(mu, mu_wire))
@@ -902,10 +905,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         eps_update, sigma_update, mu_update,
         _realize_poles(debye_spec, periodic, "Debye", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype),
+                       field_dtype=field_dtype, contours=contours),
         _realize_poles(lorentz_spec, periodic, "Lorentz", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype),
+                       field_dtype=field_dtype, contours=contours),
         materials, tuple(periodic), _component_grid_key(grid, view),
         pole_sets_judged=pole_sets_judged)
 

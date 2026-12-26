@@ -1,21 +1,20 @@
-"""Radius ports admit remote pole volumes and refuse their electric stencil."""
+"""A pin of known radius in a medium with Debye or Lorentz poles or conductivity."""
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import rfx
 from rfx import Box, DebyePole, GaussianPulse, LorentzPole, Simulation, Sphere
+from rfx.boundaries.spec import BoundarySpec
 from rfx.core.yee import init_materials
 from rfx.grid import Grid
 from rfx.materials.debye import init_debye
 from rfx.materials.lorentz import init_lorentz
-from rfx.materials.lorentz import drude_pole
+from rfx.materials.lorentz import drude_pole, lorentz_pole_map
 from rfx.errors import RfxRefusal
 from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
 from rfx.sources.sources import WirePort, setup_wire_port
-from rfx.stepping.graded_loop import run_nonuniform
 
 
 D = 1e-3
@@ -135,77 +134,109 @@ def test_remote_zero_strength_pole_matches_eps_infinity(lane, kind, monkeypatch)
 
 
 @pytest.mark.parametrize("lane", LANES[:8])
-@pytest.mark.parametrize("kind", ["debye", "drude", "lorentz"])
-def test_pole_one_cell_from_pin_is_refused(lane, kind):
-    sim = scene(kind, graded="nonuniform" in lane or lane.endswith("_nu"), near=True)
-    options = dict(n_steps=1, skip_preflight=True)
-    if "distributed" in lane:
-        options["devices"] = jax.devices("cpu")[:2]
-    with pytest.raises(NotImplementedError, match=(
-            r"port\[0\].*Debye/Lorentz.*'block'.*stencil cell \(4, 3, 3\).*"
-            r"ε∞/4.*ε\(ω\)")):
-        if lane.startswith("run"):
-            sim.run(**options, compute_s_params=False)
-        else:
-            sim.forward(**options, distributed="distributed" in lane, checkpoint=False)
+@pytest.mark.parametrize("kind", ["debye", "lorentz"])
+def test_pole_beside_the_pin_edge_runs_on_every_lane(lane, kind, monkeypatch):
+    graded = "nonuniform" in lane or lane.endswith("_nu")
+    expected = solve(scene("plain", graded=graded, near=True), lane, monkeypatch)
+    assert_records(expected, solve(scene(kind, graded=graded, near=True), lane, monkeypatch))
+
+
+def board(kind, graded, *, plain_box=False):
+    sim = scene(kind, graded=graded)
+    sim.add(Box((D, D, 2*D), (6*D, 6*D, 6*D)), material="block")
+    if plain_box:
+        sim.add_material("plain", eps_r=2.)
+        sim.add(Box((2*D, 2*D, 2*D), (4*D, 4*D, 6*D)), material="plain")
+    return sim
+
+
+@pytest.mark.parametrize("lane", LANES[4:8])
+@pytest.mark.parametrize("kind", ["debye", "lorentz"])
+def test_several_devices_refuse_a_pole_on_the_pin_by_the_finished_cells(lane, kind, monkeypatch):
+    graded = lane.endswith("_nu")
+    with pytest.raises(NotImplementedError, match=r"radius at port\[0\].*pin edge \(3, 3, 3\).*Use one device"):
+        solve(board(kind, graded), lane, monkeypatch)
+    assert all(np.isfinite(r).all() for r in solve(board(kind, graded, plain_box=True), lane, monkeypatch))
+
+
+MEDIA = {
+    "debye": (dict(debye_poles=[DebyePole(delta_eps=2., tau=1/(2*np.pi*10e9))]), 3 - 1j),
+    "lorentz": (dict(lorentz_poles=[LorentzPole(
+        omega_0=2*np.pi*25e9, delta=5e9, kappa=(2*np.pi*25e9)**2)]),
+        2 + 25e9**2 / (25e9**2 - 10e9**2 + 1j*10e9*5e9/np.pi)),
+}
+
+
+def pin_impedance(medium, graded):
+    h, dx, n = 1.5e-3, .5e-3, 18
+    widths = dict(dx_profile=np.full(n, dx), dy_profile=np.full(n, dx)) if graded else {}
+    sim = Simulation(freq_max=30e9, domain=(n*dx, n*dx, h), dx=dx, cpml_layers=12,
+                     boundary=BoundarySpec(x="cpml", y="cpml", z="pec"), **widths)
+    sim.add_material("medium", **medium)
+    sim.add(Box((-1, -1, -1), (1, 1, 1)), material="medium")
+    sim.add_port((n*dx/2, n*dx/2, 0.), "ez", extent=h, radius=.05e-3,
+                 waveform=GaussianPulse(f0=11e9, bandwidth=.9))
+    s = np.asarray(sim.run(n_steps=1100, skip_preflight=True, compute_s_params=True,
+                           s_param_freqs=np.array([10e9])).s_params).item()
+    return 50*(1 + s)/(1 - s)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("kind", ["debye", "lorentz"])
+def test_pin_in_a_dispersive_medium_equals_the_constant_medium_of_that_frequency(kind, graded):
+    poles, eps = MEDIA[kind]
+    dispersive = pin_impedance(dict(eps_r=2., **poles), graded)
+    constant = pin_impedance(dict(eps_r=eps.real, sigma=-eps.imag*2*np.pi*10e9*8.8541878128e-12), graded)
+    assert abs(dispersive - constant) <= 1e-3*abs(constant)
 
 
 @pytest.mark.parametrize("graded", [False, True])
 @pytest.mark.parametrize("kind", ["debye", "drude", "lorentz"])
-@pytest.mark.parametrize("near", [True, False])
-def test_lowlevel_radius_pole_clearance(graded, kind, near):
+def test_edges_beside_the_pin_hold_a_quarter_of_its_pole(graded, kind):
     grid = (scene("plain", graded=True)._build_nonuniform_grid() if graded else
             Grid(freq_max=30e9, domain=(.008,) * 3, dx=D, cpml_layers=0))
     port = WirePort((.004, .004, .002), (.004, .004, .005), "ez", radius=.0001)
     materials = setup_wire_port(grid, port, init_materials(grid.shape))
-    assert materials.mu_r_wire is not None
-    materials = jax.tree.map(lambda value: value, materials)
-    mask = jnp.zeros(grid.shape, bool)
-    mask = mask.at[2:6, 2:6, :].set(True) if near else mask.at[6:8, 6:8, :].set(True)
-    if kind == "debye":
-        poles = dict(debye=init_debye(
-            [DebyePole(delta_eps=1., tau=1e-11)], materials, grid.dt, mask=mask, grid=grid))
-    else:
+    mask = jnp.zeros(grid.shape, bool).at[2:4, 2:4, :].set(True)
+
+    def strength(mats):
+        if kind == "debye":
+            coeffs, _ = init_debye([DebyePole(delta_eps=1., tau=1e-11)], mats, grid.dt, mask=mask, grid=grid)
+            return np.asarray(coeffs.beta[2][0])
         pole = (drude_pole(omega_p=2*np.pi*6e9, gamma=1e9) if kind == "drude" else
                 LorentzPole(omega_0=2*np.pi*6e9, delta=1e9, kappa=(2*np.pi*3e9)**2))
-        poles = dict(lorentz=init_lorentz([pole], materials, grid.dt, mask=mask, grid=grid))
+        coeffs, _ = init_lorentz([pole], mats, grid.dt, mask=mask, grid=grid)
+        return np.asarray(coeffs.c[2][0])
 
-    def run():
-        if graded:
-            return run_nonuniform(grid, materials, 2, **poles)
-        return rfx.run(grid, materials, 2, boundary="pec", **poles)
-
-    if near:
-        with pytest.raises(NotImplementedError, match=r"radius.*Debye/Lorentz.*edge.*ε∞/4.*ε\(ω\)"):
-            run()
-    else:
-        run()
-
-
-@pytest.mark.parametrize("component", ["ex", "ey", "ez"])
-@pytest.mark.parametrize("offset", [(-2, -1), (-1, -2), (1, 0), (0, 1)])
-def test_edge_mean_cells_are_in_the_stencil(component, offset):
-    sim = scene("debye", component=component)
-    axis = ("ex", "ey", "ez").index(component)
-    transverse = [a for a in range(3) if a != axis]
-    cell = [3, 3, 3]
-    for a, delta in zip(transverse, offset):
-        cell[a] += delta
-    sim._geometry.clear()
-    sim.add(Box(tuple(i*D for i in cell), tuple((i+1)*D for i in cell)), material="block")
-    with pytest.raises(NotImplementedError, match=r"port\[0\].*stencil cell"):
-        sim.run(n_steps=1, compute_s_params=False, skip_preflight=True)
+    held, bare = strength(materials), strength(init_materials(grid.shape))
+    added = np.zeros_like(bare)
+    for di, dj in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        added[4 + di, 4 + dj, 2:5] = bare[4, 4, 2:5]/4
+    assert bare[4, 4, 3] > 0
+    np.testing.assert_allclose(held, bare + added, rtol=3e-7, atol=0)
+    with pytest.raises(NotImplementedError, match="rebuild the port with setup_wire_port"):
+        strength(materials._replace(mu_r_wire=tuple(materials.mu_r_wire)))
 
 
-def test_traced_pole_geometry_is_refused_by_name():
+@pytest.mark.parametrize("graded", [False, True])
+def test_traced_pole_geometry_over_the_pin_equals_the_concrete_one(graded):
     def forward(radius):
-        sim = scene("debye")
-        sim._geometry.clear()
-        sim.add(Sphere((9*D, 7*D, 4*D), radius), material="block")
-        return sim.forward(n_steps=1, skip_preflight=True).time_series
+        sim = scene("plain", graded=graded)
+        sim.add_material("lossy", eps_r=2., debye_poles=[DebyePole(delta_eps=1., tau=1e-11)])
+        sim.add(Sphere((3*D, 3*D, 4*D), radius), material="lossy")
+        return sim.forward(n_steps=STEPS, skip_preflight=True).time_series
 
-    with pytest.raises(NotImplementedError, match=r"radius.*port\[0\].*traced Debye/Lorentz"):
-        jax.jit(forward)(2*D)
+    concrete, traced = np.asarray(forward(2.2*D)), np.asarray(jax.jit(forward)(2.2*D))
+    assert np.max(np.abs(traced - concrete)) <= 1e-5*np.max(np.abs(concrete))
+
+
+def test_a_pole_that_varies_in_space_is_refused_on_the_pin():
+    sim = scene("plain")
+    sim.add_material("varying", eps_r=2., lorentz_poles=[
+        lorentz_pole_map(lambda x, y, z: 1. + x/D, 2*np.pi*12e9, 1e9)])
+    sim.add(Box((D, D, 2*D), (6*D, 6*D, 6*D)), material="varying")
+    with pytest.raises(NotImplementedError, match=r"radius at port\[0\].*varies in space"):
+        sim.run(n_steps=1, compute_s_params=False, skip_preflight=True)
 
 
 def test_mixed_s_matrix_cannot_build_the_wire_only_scene():
