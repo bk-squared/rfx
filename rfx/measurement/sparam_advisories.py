@@ -180,11 +180,8 @@ def _assert_nu_shift_span_in_one_grading_zone(grid, cfg, desired_plane_m: float,
                                               port_name: str):
     """Refuse a NU reference-plane shift whose span crosses more than one cell size.
 
-    The NU lane evaluates beta for the reference-plane shift at the boundary
-    cell (``cfg.dx``), not the cell the plane sits in. Inside one uniform
-    grading zone that is a documented second-order envelope
-    (``(beta*dx)^2/24``; ``docs/guides/support_matrix.md``, nonuniform
-    waveguide row, and ``tests/fixtures/waveguide_nu_beta_cell_size_envelope.json``).
+    The reference-plane shift takes beta on the cell beside the record plane,
+    which is the beta of the whole span inside one uniform grading zone.
     Across a graded span a single beta is right only by accident, and
     integrating beta cell by cell over the span is not implemented -- the case fails
     loudly here instead of silently applying one beta. Returns the
@@ -204,7 +201,7 @@ def _assert_nu_shift_span_in_one_grading_zone(grid, cfg, desired_plane_m: float,
             f"{len(distinct)} sizes: {[round(d * 1e3, 6) for d in distinct]} mm "
             f"(cells crossed in order: {[round(float(v) * 1e3, 6) for v in sizes]} mm). "
             "The reference-plane shift applies one exp(-/+ j*beta*shift) with beta "
-            f"evaluated at the grid's boundary cell ({float(cfg.dx) * 1e3:.4f} mm), "
+            "evaluated on the cell beside the modal record plane, "
             "which is exact only inside one uniform grading zone; integrating beta "
             "over a graded span is not implemented on the nonuniform lane. Move the "
             "port and its reference plane into one uniform zone of the profile, or "

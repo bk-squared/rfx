@@ -94,21 +94,22 @@ def overlap_modal_amplitude(
     """
     freq = cfg.src_fcen if freq is None else freq
     at = dict(medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
-    travels = guided_wave_travels(jnp.asarray([freq]), cfg.f_cutoff, dt=cfg.dt)[0]
+    travels = guided_wave_travels(jnp.asarray([freq]), cfg.f_cutoff, **at)[0]
     if not is_tracer(travels) and not travels:
         raise ValueError(
             f"overlap_modal_amplitude: freq={float(freq):g} Hz is not above the mode's cutoff of "
             f"{float(cfg.f_cutoff):g} Hz, so no wave of this mode travels.")
-    beta = jnp.real(_compute_beta(jnp.asarray([freq]), cfg.f_cutoff, **at)[0])
-    (below, above), (down, up) = h_weights(cfg, x_idx), h_offsets(cfg, x_idx)
-    mean = below * jnp.cos(beta * down) + above * jnp.cos(beta * up)
+    below, above = h_weights(cfg, x_idx)
+    down, up = (jnp.real(_compute_beta(jnp.asarray([freq]), cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=2 * half)[0])
+                * half for half in h_offsets(cfg, x_idx))
+    mean = below * jnp.cos(down) + above * jnp.cos(up)
     z_mode = jnp.real(_compute_mode_impedance(jnp.asarray([freq]), cfg.f_cutoff, cfg.mode_type, **at)[0])
     voltage = modal_voltage(state, cfg, x_idx, dx)
     late = z_mode / mean * modal_current(state, cfg, x_idx, dx)
     slope = (modal_voltage(state, cfg, x_idx + 1, dx) - modal_voltage(state, cfg, x_idx - 1, dx)
-             - voltage * (jnp.cos(2 * beta * up) - jnp.cos(2 * beta * down)))
+             - voltage * (jnp.cos(2 * up) - jnp.cos(2 * down)))
     turn = jnp.pi * freq * cfg.dt
-    along = jnp.where(travels, jnp.sin(2 * beta * up) + jnp.sin(2 * beta * down), 1.)
+    along = jnp.where(travels, jnp.sin(2 * up) + jnp.sin(2 * down), 1.)
     current = (late - jnp.sin(turn) * slope / along) / jnp.cos(turn)
     scale = 2.0 * mode_self_overlap(cfg, dx)
     forward, backward = (voltage + current) / scale, (voltage - current) / scale
@@ -247,9 +248,8 @@ def extract_waveguide_sparams_overlap(
         S-parameters at the (optionally shifted) planes.
     """
     from rfx.measurement.waveguide_s import require_probe_medium
-    from rfx.measurement.waveguide_power import power_wave_ratio, warn_power_waves
+    from rfx.measurement.waveguide_power import beta_beside, power_wave_ratio, warn_power_waves
     require_probe_medium(cfg)
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
     c_stored = mode_self_overlap(cfg, cfg.dx)
     p2_ref = acc.p2_ref_dft
     p2_probe = acc.p2_probe_dft
@@ -269,11 +269,12 @@ def extract_waveguide_sparams_overlap(
         a_inc_probe = bwd_probe
 
     step_sign = 1 if cfg.direction.startswith("+") else -1
-    a_inc_ref, a_out_ref = _shift_modal_waves(a_inc_ref, a_out_ref, beta, ref_shift, step_sign)
+    a_inc_ref, a_out_ref = _shift_modal_waves(
+        a_inc_ref, a_out_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
     a_inc_probe, _ = _shift_modal_waves(
         a_inc_probe,
         jnp.zeros_like(a_inc_probe),
-        beta,
+        beta_beside(cfg, cfg.probe_x, probe_shift),
         probe_shift,
         step_sign,
     )

@@ -1045,24 +1045,34 @@ def stepped_frequency(freqs, dt, *, xp=jnp):
     return xp.sin(xp.pi * freqs * dt) / (xp.pi * dt) if dt > 0.0 else freqs
 
 
-def guided_wave_travels(freqs, f_cutoff, *, dt=0.0):
-    """Where a guided mode carries a wave: the stepped frequency exceeds the cutoff.
+def guided_wave_travels(freqs, f_cutoff, *, medium, dt=0.0, dx=0.0):
+    """Where a guided mode carries a wave: the stepped frequency lies above the cutoff and below what cells ``dx`` carry.
 
     It must do so by more than the rounding of the field precision; closer to
-    the cutoff beta holds no digits. With a concrete cutoff and time step the
-    bound is found in float64 and the frequencies are compared with it, so
-    eager and compiled calls read the same bins.
+    the cutoff beta holds no digits. With a concrete cutoff, time step and
+    cell the bounds are found in float64 and the frequencies are compared with
+    them, so eager and compiled calls read the same bins.
     """
-    bound = f_cutoff * (1 + 8 * float(jnp.finfo(jnp.result_type(freqs, float)).eps))
-    if is_tracer(f_cutoff) or is_tracer(dt):
-        return stepped_frequency(freqs, dt) > bound
-    bound, dt = float(bound), float(dt)
-    if dt > 0.0:
-        bound = float(np.arcsin(min(np.pi * bound * dt, 1.0)) / (np.pi * dt))
+    margin = 8 * float(jnp.finfo(jnp.result_type(freqs, float)).eps)
+    low, high = f_cutoff * (1 + margin), None
+    if is_tracer(dt) or is_tracer(dx) or dt > 0.0 < dx:
+        high = (f_cutoff ** 2 + (port_light_speed(medium) / (np.pi * dx)) ** 2) ** .5 * (1 - margin)
+    if any(is_tracer(value) for value in (f_cutoff, dt, dx)):
+        stepped = stepped_frequency(freqs, dt)
+        return (stepped > low) & (stepped < high) if high is not None else stepped > low
+    dt = float(dt)
+
+    def unstepped(bound):
+        return float(np.arcsin(min(np.pi * bound * dt, 1.0)) / (np.pi * dt)) if dt > 0.0 else float(bound)
+
+    low, high = unstepped(low), np.inf if high is None else unstepped(high)
     if not is_tracer(freqs):
-        return np.asarray(freqs, np.float64) > bound
-    below = np.asarray(bound, freqs.dtype)
-    return freqs > (np.nextafter(below, below.dtype.type(0)) if below > bound else below)
+        freqs = np.asarray(freqs, np.float64)
+        return (freqs > low) & (freqs < high)
+    kind = freqs.dtype.type
+    below, above = kind(low), kind(high)
+    return ((freqs > (np.nextafter(below, kind(0)) if below > low else below))
+            & (freqs < (np.nextafter(above, kind(np.inf)) if above < high else above)))
 
 
 def slowest_group_factor(cfg):
@@ -1073,7 +1083,7 @@ def slowest_group_factor(cfg):
     stepped = not (is_tracer(cfg.dt) or is_tracer(cfg.dx)) and cfg.dt > 0.0 and cfg.dx > 0.0
     at = dict(medium=cfg.medium, dt=float(cfg.dt) if stepped else 0.0, dx=float(cfg.dx) if stepped else 0.0)
     cutoff, freqs = float(cfg.f_cutoff), np.asarray(cfg.freqs, np.float64)
-    freqs = freqs[np.asarray(guided_wave_travels(freqs, cutoff, dt=at["dt"]))]
+    freqs = freqs[np.asarray(guided_wave_travels(freqs, cutoff, **at))]
     if stepped:
         turn = _compute_beta(freqs, cutoff, _table=True, **at).real * at["dx"]
         factors = port_light_speed(cfg) * at["dt"] / at["dx"] * np.sin(turn) / np.sin(2 * np.pi * freqs * at["dt"])
@@ -1147,7 +1157,7 @@ def _compute_mode_impedance(freqs, f_cutoff, mode_type, *, medium,
         else:
             raise ValueError(f"mode_type must be 'TE' or 'TM', got {mode_type!r}")
         sentinel = jnp.asarray(1e30, dtype=jnp.float32) if mode_type == "TE" else 0.0
-        return xp.where(guided_wave_travels(freqs, f_cutoff, dt=dt), z, sentinel)
+        return xp.where(guided_wave_travels(freqs, f_cutoff, medium=medium, dt=dt, dx=dx), z, sentinel)
     if mode_type == "TE":
         z = omega * mu / safe_beta
     elif mode_type == "TM":

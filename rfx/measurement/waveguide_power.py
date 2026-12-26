@@ -12,7 +12,19 @@ from rfx.errors import RfxWarning
 from rfx.core.jax_utils import is_tracer
 from rfx.core.scale import wave_ratio
 from rfx.model.waveguide_modes import _compute_beta, _compute_mode_impedance, guided_wave_travels
-from rfx.model.waveguide_planes import h_offsets, h_weights
+from rfx.model.waveguide_planes import h_offsets, h_weights, longest_cell
+
+
+def beta_beside(cfg, plane, shift):
+    """The mode's phase constant on the cell beside E node ``plane`` on the side of ``shift``."""
+    down, up = h_offsets(cfg, plane)
+    return _compute_beta(cfg.freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=2 * (up if shift > 0 else down))
+
+
+def mode_impedance(cfg):
+    """The mode's wave impedance, which is the same on every cell that carries the mode."""
+    return _compute_mode_impedance(
+        cfg.freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=longest_cell(cfg))
 
 
 def averaged_current(cfg, plane):
@@ -24,17 +36,21 @@ def averaged_current(cfg, plane):
     """
     if not is_tracer(cfg.dt) and cfg.dt <= 0.0:
         return jnp.ones(jnp.shape(cfg.freqs), jnp.result_type(float, 1j))
-    beta = jnp.real(_compute_beta(cfg.freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx))
-    (below, above), (down, up) = h_weights(cfg, plane), h_offsets(cfg, plane)
-    return below * jnp.exp(1j * beta * down) + above * jnp.exp(-1j * beta * up)
+    below, above = h_weights(cfg, plane)
+    down, up = (jnp.real(beta_beside(cfg, plane, side)) * half for side, half in zip((-1, 1), h_offsets(cfg, plane)))
+    return below * jnp.exp(1j * down) + above * jnp.exp(-1j * up)
 
 
 def modal_waves(cfg, voltage, current, plane):
-    """The voltage waves going up and down the guide at E node ``plane``, from the spectra recorded there."""
+    """The waves going up and down the guide at E node ``plane``, from the spectra recorded there.
+
+    Each is the wave's voltage times the root of what the averaged current
+    reads of it, so that |wave|^2 / Z is its power on cells of any size: of
+    two planes with the same power, the one on longer cells has the larger voltage.
+    """
     factor = averaged_current(cfg, plane)
-    drop = current * _compute_mode_impedance(
-        cfg.freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
-    both = 2 * factor.real
+    drop = current * mode_impedance(cfg)
+    both = 2 * jnp.sqrt(factor.real)
     return (jnp.conj(factor) * voltage + drop) / both, (factor * voltage - drop) / both
 
 
@@ -50,8 +66,8 @@ class WaveguideCutoffWarning(RfxWarning):
 
 
 def power_wave_defined(cfg):
-    """A mode carries a power wave strictly above the cutoff its own medium and time step give it."""
-    return guided_wave_travels(cfg.freqs, cfg.f_cutoff, dt=cfg.dt)
+    """A mode carries a power wave above its cutoff on this time step and where the longest cell it crosses carries it."""
+    return guided_wave_travels(cfg.freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=longest_cell(cfg))
 
 
 def power_wave_pair(receiving, driving):
@@ -133,7 +149,7 @@ def warn_power_waves(cfgs, *, port_indices=None):
                 rows.append(f"{label}: bins {bad.tolist()} ({np.asarray(bins)[bad].tolist()} Hz)")
         if rows:
             warnings.warn(
-                "Waveguide S entries set to NaN: below cutoff, no power wave; " + "; ".join(rows),
+                "Waveguide S entries set to NaN: below cutoff or on cells too long for the mode, no power wave; " + "; ".join(rows),
                 WaveguideCutoffWarning, stacklevel=user_stacklevel(),
             )
 

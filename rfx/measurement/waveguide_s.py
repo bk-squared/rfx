@@ -25,12 +25,10 @@ from rfx.core.jax_utils import is_tracer
 from rfx.model.waveguide_modes import (
     port_light_speed,
     WaveguidePortConfig,
-    _compute_beta,
-    _compute_mode_impedance,
 )
 from rfx.core.scale import Scaled, over_power_of_two
 from rfx.measurement.waveguide_power import (
-    averaged_current, modal_waves, power_wave_defined, power_wave_pair, finite_wave_ratio, flux_reflection, flux_scattering, mask_power_wave, power_wave_ratio,
+    beta_beside, modal_waves, mode_impedance, power_wave_defined, power_wave_pair, finite_wave_ratio, flux_reflection, flux_scattering, mask_power_wave, power_wave_ratio,
     warn_power_waves,
 )
 from rfx.measurement.record_end import echo_delay_bound
@@ -433,7 +431,6 @@ def _extract_waveguide_sparams(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Extract S entries, optionally suppressing an already emitted cutoff notice."""
     require_probe_medium(cfg)
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     explicit = (
         v_ref_dft is not None and i_ref_dft is not None
@@ -449,8 +446,9 @@ def _extract_waveguide_sparams(
         a_probe, b_probe = _extract_port_waves_from_time_series(
             cfg, cfg.v_probe_t, cfg.i_probe_t, cfg.probe_x,
         )
-    a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta, ref_shift, step_sign)
-    a_probe, b_probe = _shift_modal_waves(a_probe, b_probe, beta, probe_shift, step_sign)
+    a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
+    a_probe, b_probe = _shift_modal_waves(
+        a_probe, b_probe, beta_beside(cfg, cfg.probe_x, probe_shift), probe_shift, step_sign)
     if warn_cutoff:
         warn_power_waves([cfg])
     s11 = power_wave_ratio(b_ref, a_ref, cfg, cfg)
@@ -502,12 +500,11 @@ def extract_waveguide_port_waves(
 
 def _port_waves(cfg, *, ref_shift=0.0):
     """The two waves of every bin; at a bin without a wave the numbers have no meaning and the caller masks them."""
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     a_ref, b_ref = _extract_port_waves_from_time_series(
         cfg, cfg.v_ref_t, cfg.i_ref_t,
     )
-    return _shift_modal_waves(a_ref, b_ref, beta, ref_shift, step_sign)
+    return _shift_modal_waves(a_ref, b_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
 
 
 def _s_matrix_dtypes(field_dtype, port_cfgs):
@@ -533,8 +530,7 @@ def _s_matrix_port_waves(cfg, *, ref_shift):
 
 def _between_modes(receiving, driving, defined):
     """Ratio of two modes' voltage waves times this is their power-wave ratio; 1 where not ``defined``."""
-    zi, zj = (_compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
-              / averaged_current(cfg, cfg.ref_x).real for cfg in (receiving, driving))
+    zi, zj = mode_impedance(receiving), mode_impedance(driving)
     return jnp.sqrt(finite_wave_ratio(zj, zi, defined) + jnp.where(defined, 0, 1))
 
 
