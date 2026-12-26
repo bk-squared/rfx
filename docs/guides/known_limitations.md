@@ -1219,20 +1219,6 @@ Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/tes
 (b) Provisional, on one wider-clearance fixture and one 50.8 µm mesh: placing both first V/I probes at 12h or 16h keeps C within 0.3% of one at all 81 frequencies from 20 to 40 GHz.
 (c) For current calculations, set n_probe_offset so the first V/I plane is at least 12 substrate heights from each feed, and check |S11|²+|S21|² against one on a lossless line; this first-column check does not establish full-network passivity.
 
-### With `normalize="flux"` a waveguide S11 has no slope at an exact match.
-
-Tracker: #3747
-
-`compute_waveguide_s_matrix(normalize="flux")` takes the size of S11 from the reflected power, so for an empty guide
-it returns S11 = 0 and a derivative of exactly 0 with respect to every design variable: an optimization that starts
-there does not move, and no message says why. Do not rely on the slope at another perfect match either. For a 10 mm
-insert in an empty guide the true slope of S11 with permittivity is 0.76 to 1.41 between 9 and 12 GHz. On a uniform
-mesh start with `normalize=False`, which gave it within 2 %. On a graded mesh, where `False` is refused, start with a
-small insert that is not matched: at a permittivity of 1.02 the slope with `"flux"` was right on a uniform mesh. The
-phase of an S11 that is as small as the port's own reflection is not that of the device, with `"flux"` or `False`. Run
-the empty guide with `False` on a uniform mesh to see that level; it was 0.003 to 0.004 on 1 mm cells and about 0.001
-on 0.5 mm.
-
 ### Weak waveguide reflections depend on the DFT summation order
 
 Tracker: #3358

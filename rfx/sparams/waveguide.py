@@ -27,7 +27,7 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, flux_scattering, warn_power_waves,
+    power_wave_defined, power_wave_pair, flux_reflection, flux_scattering, warn_power_waves,
 )
 from rfx.measurement.waveguide_s import (
     assemble_normalized_waveguide_column,
@@ -894,7 +894,7 @@ def _compute_waveguide_s_matrix_nu(
             final_cfgs = [dev_wg[e.name] for e in original_entries]
 
         drive_name = original_entries[drive_idx].name
-        a_inc_ref, _ = _port_waves(
+        a_inc_ref, b_own_ref = _port_waves(
             ref_wg[drive_name], ref_shift=ref_shifts[drive_idx],
         )
 
@@ -915,9 +915,12 @@ def _compute_waveguide_s_matrix_nu(
                     dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
                 )
                 defined = power_wave_pair(dev_wg[recv_name], ref_wg[drive_name])
-                P_num = P_inc.minus(F_dev[drive_idx]) if recv_idx == drive_idx else F_dev[recv_idx]
-                mag = P_num.root_over(P_inc)
-                recv_col.append(flux_scattering(mag, b_recv_dev, a_inc_ref, defined))
+                if recv_idx == drive_idx:
+                    recv_col.append(flux_reflection(
+                        P_inc.minus(F_dev[drive_idx]).over(P_inc), b_recv_dev - b_own_ref, a_inc_ref, defined))
+                else:
+                    recv_col.append(flux_scattering(
+                        F_dev[recv_idx].root_over(P_inc), b_recv_dev, a_inc_ref, defined))
             s_columns.append(recv_col)
             continue
 
