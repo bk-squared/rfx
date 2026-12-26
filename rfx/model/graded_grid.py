@@ -746,16 +746,23 @@ def _warn_float32_width_resolution(profile, axis):
             Float32WidthResolutionWarning, stacklevel=user_stacklevel())
 
 
-def _assert_boundary_cells(profile, boundary, axis, *, match_each_other=False):
-    """Match end cells at the caller's precision, with the declared-span floor."""
+def _assert_boundary_cells(profile, boundary, axis, *, ends=(0, -1), match_each_other=False):
+    """Match end cells at the caller's precision, with the declared-span floor.
+
+    ``ends`` holds the ends an absorber or a periodic seam continues. A PEC or
+    PMC wall has no cells behind it, so the cell at a wall takes any width.
+    """
+    if not ends or (match_each_other and len(ends) < 2):
+        return
     dtype = getattr(profile, "dtype", np.dtype(np.float64))
     eps = np.finfo(dtype if np.issubdtype(dtype, np.floating) else np.float64).eps
     boundary = float(boundary)
     tolerance = max(DECLARED_SPAN_TOL_M, 4 * float(eps) * abs(boundary))
 
     def _check(lo, hi):
-        ends = ((-1, hi),) if match_each_other else ((0, lo), (-1, hi))
-        for index, cell in ends:
+        cells = {0: lo, -1: hi}
+        for index in (-1,) if match_each_other else ends:
+            cell = cells[index]
             if not abs(float(cell) - boundary) <= tolerance:
                 if match_each_other:
                     raise ValueError(
@@ -812,9 +819,11 @@ def make_nonuniform_grid(
         absorbing — see ``pec_faces`` / ``pmc_faces``).
     dx_profile, dy_profile : 1D arrays or None
         Optional per-cell x / y spacings for the physical (non-CPML)
-        interior. Both x ends must match ``dx`` within the profile's dtype
-        resolution (at least 1e-12 m). Concrete y ends must match each
-        other; traced y ends must match ``dx``, the stored boundary width.
+        interior. An x end at an absorber or a periodic seam must match
+        ``dx`` within the profile's dtype resolution (at least 1e-12 m).
+        Two such concrete y ends must match each other; a traced one must
+        match ``dx``, the stored boundary width. The cell at a PEC or PMC
+        wall takes any width.
     pec_faces, pmc_faces : set of str or None
         Face labels (``x_lo``, ``x_hi``, ``y_lo``, ``y_hi``, ``z_lo``,
         ``z_hi``) where the boundary is PEC / PMC. Per-face pad count
@@ -884,15 +893,18 @@ def make_nonuniform_grid(
     )
     from rfx.grid import axis_kinds, realized_cells
     kinds = axis_kinds(boundary_depths)
+    _walls = pec_from_depths | pmc_from_depths
+    continued = {axis: tuple(end for end, side in ((0, "lo"), (-1, "hi")) if f"{axis}_{side}" not in _walls)
+                 for axis in "xy"}
     if dx_profile is None:
         nx_interior = realized_cells(domain_xy[0], dx, kinds["x"])
         dx_prof_phys = np.full(nx_interior, float(dx))
     elif is_tracer(dx_profile):
         dx_prof_phys = jnp.asarray(dx_profile, dtype=dtype)
         if nominal_profiles is None or "x" not in nominal_profiles:
-            _assert_boundary_cells(dx_prof_phys, dx, "x")
+            _assert_boundary_cells(dx_prof_phys, dx, "x", ends=continued["x"])
     else:
-        _assert_boundary_cells(dx_profile, dx, "x")
+        _assert_boundary_cells(dx_profile, dx, "x", ends=continued["x"])
         dx_prof_phys = np.asarray(dx_profile, dtype=np.float64)
     dx_full = _append_bounding_node(_pad_profile(dx_prof_phys, pad_x_lo, pad_x_hi, dtype=dtype), periodic="x" in periodic_axes)
     if not is_tracer(dx_full):
@@ -908,10 +920,10 @@ def make_nonuniform_grid(
         dy_prof_phys = jnp.asarray(dy_profile, dtype=dtype)
         dy_boundary = float(dx)
         if nominal_profiles is None or "y" not in nominal_profiles:
-            _assert_boundary_cells(dy_prof_phys, dy_boundary, "y")
+            _assert_boundary_cells(dy_prof_phys, dy_boundary, "y", ends=continued["y"])
     else:
-        dy_boundary = float(dy_profile[0])
-        _assert_boundary_cells(dy_profile, dy_boundary, "y", match_each_other=True)
+        dy_boundary = float(dy_profile[-1 if continued["y"] == (-1,) else 0])
+        _assert_boundary_cells(dy_profile, dy_boundary, "y", ends=continued["y"], match_each_other=True)
         dy_prof_phys = np.asarray(dy_profile, dtype=np.float64)
     dy_full = _append_bounding_node(_pad_profile(dy_prof_phys, pad_y_lo, pad_y_hi, dtype=dtype), periodic="y" in periodic_axes)
     if not is_tracer(dy_full):
