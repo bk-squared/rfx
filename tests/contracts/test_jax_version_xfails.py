@@ -86,3 +86,14 @@ def test_wire_probe_marks_keep_separate_version_boundaries():
     for version in ((0, 12, 1), (0, 12, 2)):
         assert plugin.reason_for(r3, version).startswith("#2896 ")
         assert plugin.reason_for(f"{probe}[graded-cpml-R2]", version) is None
+
+
+def test_only_the_passive_winner_expectation_is_marked_on_newer_jax():
+    path = "tests/contracts/test_settling_witness_shared.py::"
+    winner = path + "test_passive_drive_is_worst_at_600_steps"
+    mapping = path + "test_two_port_drive_witnesses_tell_driven_from_passive"
+    assert plugin.reason_for(winner, (0, 11, 1)) is None
+    assert plugin.reason_for(winner, (0, 12, 0, 1)) is None
+    for version in ((0, 12, 1), (0, 12, 2)):
+        assert plugin.reason_for(winner, version).startswith("#2896 ")
+        assert plugin.reason_for(mapping, version) is None
