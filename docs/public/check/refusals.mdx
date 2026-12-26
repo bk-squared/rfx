@@ -120,7 +120,7 @@ Most refusals have the same few ways through:
 | the input is not implemented on a graded mesh or on several devices | run it on a uniform mesh, or on one device |
 | subgridding is not validated | use a graded mesh for local resolution |
 | a `run()` argument the path does not implement | drop the argument, or run on a path that has it (the message names one) |
-| S-parameters asked from one run with several lumped or wire ports excited | run once per driven port with the others passive (`excite=False`), or use `run(compute_s_params=True)` on a uniform mesh, which drives one port per run |
+| S-parameters asked from one run with several lumped or wire ports excited | run once per driven port with the others passive (`excite=False`), or use `run(compute_s_params=True)`, which drives one port per run |
 | a far-field box in a model with a PEC, PMC or zero-depth absorbing face (a symmetry plane, an infinite ground plane) | draw a finite ground plane as geometry and keep every face absorbing |
 | a pulse with no value above 10⁻⁶ of its amplitude at any time step, usually `bandwidth` given in Hz | give `bandwidth` as a fraction of `f0`, e.g. `GaussianPulse(f0=5e9, bandwidth=0.8)` |
 | a gradient with respect to a declared shape's size or position | differentiate through material overrides or a design region |

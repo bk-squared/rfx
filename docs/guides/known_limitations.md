@@ -123,7 +123,7 @@ This limitation was measured on Linux. macOS, Windows and GPU backends were not 
 Tracker: #1373
 
 Graded `run()` and `forward(port_s11_freqs=...)` use the uniform lumped wave
-decomposition for all-lumped records, with at most one driven port, and for
+decomposition for all-lumped records, and for
 equal bins and step counts return the same driven S column and lumped spectra. `run()` with no
 S argument forms lumped S on the 50 default bins, as on a uniform mesh, when the
 ports are all lumped with exactly one driven port and no plain source or 0-ohm
@@ -157,6 +157,11 @@ one device fills every column, and so does `forward(port_s11_freqs=...)`
 without `ringdown=` on a graded mesh, on one device or several. On several
 devices a uniform mesh refuses a port with `excite=False`.
 
+With lumped and wire ports in one model, uniform `forward()` returns only the
+ports of the driven port's kind, in a smaller matrix and without a message, and
+uniform `run()` refuses to form S. Use a graded mesh, where both calls return
+every port.
+
 ### S-parameters from a run with several excited ports
 
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_lumped_wire_s_isolated_drives.py::test_several_excited_ports_refused_before_step)
@@ -173,9 +178,11 @@ the reported S11 was 0 dB: an error of 100 % of max |S|.
 Changed in 2.0.0rc1: explicit S requests, including ringdown, on these paths raise
 before stepping when two or more impedance ports have excite=True. Graded
 forward() with neither port_s11_freqs nor ringdown warns once and returns
-s_params=None while the run proceeds.
-Set excite=False on every port but the driven one and run once per driven port,
-or use run(compute_s_params=True) on one device, which drives one port per run
+s_params=None while the run proceeds. After 2.3.1 an explicit request to graded
+run() or forward(port_s11_freqs=...) no longer raises: it drives each port in
+turn. Uniform forward() and forward(ringdown=...) still raise.
+There, set excite=False on every port but the driven one and run once per driven
+port, or use run(compute_s_params=True), which drives one port per run
 on the uniform and the graded mesh. Uniform run(), including its multi-device S
 driver, is unchanged. One excited port with passive receiver ports is unchanged.
 
@@ -404,7 +411,7 @@ Kerr and declared-shape gradients remain refused for every smoothing option.
 The full_tensor diagonal can jump where an interface enters an absorber pad (triplet interior, Kottke midpoint pad); oblique TFSF refuses a noninvariant padded periodic axis; use a closed box (#1632).
 Tracker: #1632
 
-### Under a trace, preflight does not judge a traced permittivity, and two traced materials are smoothed as two media.
+### Under a trace, preflight does not judge a traced permittivity.
 
 Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_preflight_not_judged_traced.py::test_p1_material)
 
@@ -864,6 +871,7 @@ The cause is the staircased line, not the port; `line_impedances` reports the bu
 Setting `impedance=` to that value requests the line's own reference; it does not correct the built geometry.
 A finer mesh changes Z_built non-monotonically: 44.8 / 32.0 / 45.4 / 48.4 / 45.0 ohm at
 0.5 / 0.4 / 0.3 / 0.25 / 0.2 mm for the default port centred on a mesh node (measured; record kept with the project).
+It also moves with the place of the port on the mesh: half a cell off the node, the 0.4 mm line is 40.5 ohm.
 
 ### A coax-fed patch's S11 does not yet converge over three uniform meshes.
 

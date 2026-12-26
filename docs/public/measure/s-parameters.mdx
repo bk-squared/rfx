@@ -189,7 +189,7 @@ only that calculator gives S-parameters for it:
 |---|---|---|
 | lumped `add_port(...)` (one cell) | `run(compute_s_params=True)` | `result.s_params`, `result.freqs` |
 | wire `add_port(..., extent=...)` | `run(compute_s_params=True)` | `result.s_params`, `result.freqs` |
-| lumped or wire, inside `jax.grad` | `forward(port_s11_freqs=...)` | the port S-matrix in `ForwardResult.s_params`; columns of ports not driven are NaN |
+| lumped or wire, inside `jax.grad` | `forward(port_s11_freqs=...)` | the port S-matrix in `ForwardResult.s_params`; every column on a graded mesh; on a uniform mesh the driven port's column, the others NaN |
 | microstrip `add_msl_port(...)` | `compute_msl_s_matrix()` | `MSLSMatrixResult` (`.S`, `.freqs`, `.reliable`, …) |
 | rectangular waveguide `add_waveguide_port(...)` | `compute_waveguide_s_matrix()` | `WaveguideSMatrixResult` (`.s_params`, `.freqs`, …) |
 | coaxial `add_coaxial_port(...)` | `compute_coaxial_line_reflection()` (one-port) or `compute_coaxial_two_port()` | their own result objects |
@@ -236,15 +236,22 @@ omit `s_param_n_steps`, or set both equal; another length is refused.
 
 What `forward(port_s11_freqs=...)` fills depends on the mesh. On a graded mesh
 with two or more ports it drives each port in turn, passive ports included, and
-fills every column, on one device or several. On a uniform mesh, and with
-`ringdown=` on either mesh, it reads only the one record it runs: it fills the
-column of the port driven in it, the other columns are NaN, and a record with
-two or more driven ports is refused (each entry would be a sum over the
-drives). There, drive one port per call, with the others passive
-(`excite=False`). S11 is `s_params[0, 0]`, S21 `s_params[1, 0]`.
+fills every column, on one device or several. On a uniform mesh it reads only
+the one record it runs: it fills the column of the port driven in it, the other
+columns are NaN, and a record with two or more driven ports is refused (each
+entry would be a sum over the drives). There, drive one port per call, with the
+others passive (`excite=False`). S11 is `s_params[0, 0]`, S21 `s_params[1, 0]`.
+
+`forward(ringdown=...)` also reads one record, and takes wire ports only. On a
+graded mesh it fills the driven port's column; on a uniform mesh it accepts a
+single wire port.
+
+Put lumped and wire ports in one model only on a graded mesh. On a uniform mesh
+`forward()` returns the ports of the driven port's kind and leaves the others
+out of the matrix, and `run()` refuses to form S.
 
 When every port is passive, a request that reads one record
-(`forward(port_s11_freqs=...)` on a uniform mesh, or `run()` with a single wire port) has no S
+(`forward(port_s11_freqs=...)` on a uniform mesh or with a single port, or `run()` with a single wire port) has no S
 to give: an explicit request is refused, and a default one warns and returns
 no S. The per-port V, I and V_ref spectra stay available in
 `lumped_port_sparams` / `wire_port_sparams` from `run(compute_s_params=False)`.

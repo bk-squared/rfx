@@ -152,7 +152,7 @@ more strongly away from the other port.
 
 `drive.column` is zero-based. On graded meshes the matrix lists wires
 before lumped ports. `port_id` uses the declaration index. Use
-`compute_far_field(drive.ntff_data, drive.ntff_box, result.grid, theta, phi)`
+`compute_far_field(drive.ntff_data, drive.ntff_box, fed.grid, theta, phi)`
 for the raw drive. The host helper above gives complex fields per unit
 incident power wave, in V/√W with the distance factor omitted. It matches
 box bins to unique realized S frequencies and uses the full incident matrix
@@ -212,7 +212,7 @@ global step window as `run()`.
 `forward()` returns a smaller named tuple: `time_series`, `s_params` and
 `freqs` (with `port_s11_freqs=`, lumped/wire S of shape (ports, ports,
 frequencies): every column on a graded mesh; on a uniform mesh, or with
-`ringdown=`, the driven port's column and NaN in the others),
+`ringdown=` on a graded one, the driven port's column and NaN in the others),
 `lumped_port_sparams`, `wire_port_sparams`, `dft_planes`, `ntff_data`,
 `ntff_box`, `grid`, `dt`, `settling_probe_info` and `settling_echo_bound`. Its
 JAX arrays can carry a gradient (`settling_echo_bound`'s `n_max` carries no
