@@ -184,7 +184,7 @@ on periodic axes). Non-Box films retain their existing admission rule. Surface-i
 
 ### A resistive film acts about 0.4 cell longer than drawn at each edge where its current ends
 
-Tracker: #3678
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_edge_offset_rule.py::test_a_resistive_patch_is_reported_at_its_solved_size)
 
 Where the current of a resistive film (`add_thin_conductor` below 1e6 S/m) ends at an edge, as on a resistive patch, a film
 of low sheet resistance acts longer than drawn, as a metal sheet does. A square film of 6 mm, one per 10 mm period, on 2 mm of relative permittivity 3
@@ -464,7 +464,7 @@ Take the absorbed or scattered power of such a body from a closed form, or from 
 
 ### Under a trace, preflight does not judge a traced permittivity, and two traced materials are smoothed as two media.
 
-Tracker: #2436
+Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_preflight_not_judged_traced.py::test_p1_material)
 
 `jax.grad`, `jax.jit` and `jax.vmap` over a material's `eps_r` now run through `subpixel_smoothing=True` (uniform and graded mesh) and `"kottke_pec"` (uniform mesh); `"full_tensor"` refuses a traced `eps_r` (#2441; see the full-tensor entry on non-Box shapes).
 With the default `skip_preflight=False`, `forward()` with a traced `eps_r` runs: each preflight check that reads the traced permittivity warns that it was not judged and names the input, for example `not judged: _validate_mesh_quality reads a traced input (add_material(eps_r))` (`tests/unit/preflight/test_preflight_not_judged_traced.py`), and the gradient equals the one with `skip_preflight=True` (`tests/unit/geometry/test_traced_eps_smoothing.py`).
@@ -581,25 +581,6 @@ Tracker: none — accepted limitation (refused at default: tests/contracts/test_
 
 On one device, a fixed-step `run()` inside a user `jax.jit` stays within the cross-trace bar of plain `run()` on Linux CPU (9 float32 ULP of the probe peak per step, 1e-4 of the peak summed over the record) for a point current source and for a lumped or wire port, on uniform and graded meshes. The same holds for `forward()` with a traced `eps_override` and a point source or a lumped port, and for `run(devices=...)` and `forward(distributed=True)` with a point source or a lumped or wire port, on uniform and graded meshes (`tests/contracts/test_user_jit_drive_and_probe.py`). Four requests are refused under a user `jax.jit`: on a uniform mesh, `run()`'s S-parameters of a single lumped or wire port (use `forward(port_s11_freqs=...)` or a plain `run()`); a closed-box plane wave on several devices; `until_decay`; and `report_every` (`test_host_control_keeps_its_user_jit_behavior`). Call these without an enclosing `jax.jit`.
 
-### Material setup on several GPUs needs host memory for the whole grid
-
-Tracker: #2150
-
-For concrete float32 solves in one process with a CPU backend and at least two local devices,
-`run(devices=...)` and `forward(distributed=True)` assemble whole-grid materials on the CPU before
-cutting slabs. This includes geometry preparation and each drive in `compute_msl_s_matrix(devices=...)`.
-Allow about 13.2 whole-grid float32 arrays of host memory for setup. Size each GPU for its slab and time loop.
-With traced materials, an outer JIT, sharded overrides, multiple processes or no CPU backend,
-allow for whole-grid setup on the default device as well.
-
-Before host assembly, a float32 box of 1024 × 64 × 192 cells with a 3-cell wire port and a DFT plane
-gave these historical measurements on two RTX A6000 GPUs.
-- GPU 0 reached 0.665 GB while building the whole-grid arrays. The other GPU held nothing yet.
-- The compiler estimated 0.923 GB per GPU for the time loop.
-- The largest per-GPU peak observed by the allocator was 0.832 GB during the time loop.
-
-→ [#2150](https://github.com/bk-squared/rfx/issues/2150)
-
 ### A closed PEC box with a TF/SF plane wave runs 11.6 % slower per step on two GPUs than before the shared multi-device time step.
 
 Tracker: #2472
@@ -661,7 +642,7 @@ where nx is the cell count along x, the axis the run splits; the 2 counts one gh
 - a graded mesh: each material array, that is the permittivity (also with a lumped port), or the two arrays of a lossy thin film.
 
 Example, measured: a Debye box of 25 × 13 × 13 cells holds 13 × 20,280 = 263,640 bytes on each of two devices, and 13 × 22,308 = 290,004 bytes on each of three. By the formula, a model of 10⁸ cells with one Debye pole holds about 13 × 0.4 GB ≈ 5.2 GB on every device, whatever the device count.
-What to do: if a model fits only when split over devices, call `run(devices=...)` or `forward(distributed=True)` without an enclosing `jax.jit`.
+What to do: if a model fits only when split over devices, call `run(devices=...)` or `forward(distributed=True)` without an enclosing `jax.jit`. Such a call with concrete float32 materials, in one process with a CPU backend, assembles the whole grid on the host and needs host memory for about 13.2 float32 arrays of the whole grid; each device then holds its slab.
 Or set the environment variable `JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS=1` before Python imports jax. Then the twelve measured caller-jit cases (uniform and graded boxes with a dielectric, a Debye or Lorentz pole, a lumped port or a thin wire, on two and three devices) compile with no constant as large as one device's slab. Setting it from Python after jax is imported has no effect. The variable is process-wide: it changes how every jax program in the process takes in the arrays its functions close over. What each device then holds as program inputs was not measured.
 
 ### `preflight()` and `realized_geometry()` keep the model's whole-domain inspection arrays until a solve or `clear_inspection_cache()`
@@ -681,15 +662,6 @@ measured): a board of 161 sheets on 3.05 M cells, with `preflight()`, `realized_
 the same process, completes with the GPU pool capped at about 5.6 GiB at a 0.46 GiB peak, where 2.0.0 ran out of
 memory. What to do: call `clear_inspection_cache()` after inspecting a model you will not solve, and drop any
 `realized_geometry()` record before a large solve.
-
-### `save_state` and `save_snapshots` fail with the grid of a graded run.
-
-Tracker: #3689
-
-After a run with explicit cell widths, for example `dz_profile`, `save_state(..., grid=result.grid)` and
-`save_snapshots(..., grid=result.grid)` raise `AttributeError` and write no file. Leave `grid` out, and pass
-`dt=result.dt, axes=result.snapshot_axes` for the snapshots: the fields then read back unchanged. Keep the cell widths
-and the time step yourself: the state file holds neither.
 
 ### An imported solid loses walls and slots thinner than a cell.
 
@@ -1400,16 +1372,6 @@ The ring-down tail routines reduce saved records offline, with complex128 chunk 
 Neither operation is a per-step port accumulator. If a passive port appears to return more power than it
 receives, check the power balance before interpreting the result.
 
-### Precision of Fresnel time records
-
-Tracker: #3738
-
-The normal and oblique reflection readers use the joint precision of their
-inputs, at least float32. Changing the time step's dtype after acquisition
-cannot recover a reflection already lost in the stored histories. Keep
-both runs in float64 for weak returns. A vanishing incident phasor cannot
-support a complex ratio, even when the sampled fields are large.
-
 ## Ring-down completion and the early stop
 
 Ring-down completion (extrapolating the time signal past the end of the run from fitted decaying poles; cf. the CST AR filter).
@@ -1611,13 +1573,6 @@ within half an adjacent cell of the face is refused, and extending it at least a
 supported. A sphere, or a cylinder that is round across the face, is refused when its centre lies behind the
 face and the body reaches inside. No issue plans these kernels or the conductor's image; they stay refusals.
 
-### Separating plane-wave orders on a transverse crop
-
-The signed Fresnel projection uses the vacuum transverse wave number.
-Opposite orders can overlap on a noncommensurate crop or alias on a coarse
-grid. Use a resolved span of whole transverse periods for order separation.
-Tracker: #3727
-
 ### A plane wave requires compatible transverse faces and an invariant absorber replacement.
 
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_tfsf_boundary_admission.py::test_finite_box_is_refused)
@@ -1662,14 +1617,6 @@ mesh's cells the probe record equals the uniform mesh's within 2×10⁻⁶ of it
 request, solved as declared or refused: periodic faces run on both meshes, on the graded one with y and z both periodic; CPML or the wall pair that suits
 the polarization runs on the graded mesh, and on the uniform mesh only on an axis it does not wrap (Method B's y). One transverse operator for both meshes is planned after 2.0.
 
-### Sampling an oblique reflection along x
-
-The incident phase fit needs at least two distinct locations and a nonzero
-incident signal at each probe. Keep the phase change between consecutive
-physical samples below half a turn. Ordering by position cannot recover
-missing spatial cycles. Repeated indices retain their measurement weights.
-Tracker: #3728
-
 ### An oblique Bloch plane wave rings at its cutoff along the source plane, so a value read at f0 depends on the simulation time.
 
 Tracker: none — accepted limitation (warns at default: tests/unit/sources/test_tfsf_bloch_cutoff_warning.py::test_bloch_cutoff_warning)
@@ -1701,7 +1648,7 @@ this source.
 
 ### Multi-device forward supports four whole-grid overrides
 
-Tracker: #3049
+Tracker: none — accepted limitation (refused at default: tests/unit/runners/test_forward_distributed_uniform.py::test_unsupported_keyword_refused)
 
 On uniform and graded meshes, `forward(distributed=True)` takes `eps_override`, `sigma_override`, `pec_mask_override` and `pec_occupancy_override`. The Boolean mask adds PEC cells. The other three inputs support gradients of probe signals. Use the default `edge_keep` occupancy model on several devices. Use one device for design boxes and a uniform mesh on one device for `mu_r_override` or `rlc_values_override`. Uniform multi-device forward still refuses checkpointing and gradients through port S.
 

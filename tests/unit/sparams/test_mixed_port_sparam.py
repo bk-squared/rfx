@@ -750,11 +750,9 @@ def _fake_forward_mixed_z_profile(nz_markers, n_lw):
                 component=entry.component, axis=0, index=0,
                 total_steps=1, window="rect", window_alpha=0.25,
             )
-        wire_accs = [
-            (None, (np.full(n_f, 0.7 + 0.1j, dtype=np.complex128),
-                   np.full(n_f, 0.02 - 0.01j, dtype=np.complex128)))
-            for _ in range(n_lw)
-        ]
+        voltage = np.full(n_f, 0.7 + 0.1j, dtype=np.complex128)
+        current = np.full(n_f, 0.02 - 0.01j, dtype=np.complex128)
+        wire_accs = [(None, (voltage, current, voltage, voltage)) for _ in range(n_lw)]
         return {"lumped": wire_accs, "wire": wire_accs,
                "dft_planes": planes, "time_series": None}
 

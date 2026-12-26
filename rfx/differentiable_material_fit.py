@@ -532,6 +532,8 @@ def differentiable_material_fit(
 
         sim = (_fixture if _fixture is not None
                else sim_factory(eps_inf, debye_poles, lorentz_poles))
+        if _fixture is None:
+            sim.__dict__.setdefault("_frozen_mesh", template_mesh)
 
         field_dtype = resolve_field_dtype(sim._precision) or jnp.float32
 
@@ -622,6 +624,8 @@ def differentiable_material_fit(
 
     forward(params, _fixture=dummy_sim, _validate_only=True)
     grid = dummy_sim._build_grid()
+    dummy_sim._freeze_mesh()
+    template_mesh = dummy_sim.__dict__["_frozen_mesh"]
     dt = grid.dt
     n_steps = grid.num_timesteps(num_periods=20.0)
 

@@ -2,7 +2,6 @@
 import sys
 
 import numpy as np
-import pytest
 
 from rfx import Box, DebyePole, GaussianPulse, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
@@ -14,44 +13,35 @@ def _conformal_walls():
     return BoundarySpec(x="cpml", y=Boundary(lo="pec", hi="pec", conformal=True), z="cpml")
 
 
-@pytest.mark.parametrize("conformal", [False], ids=["default-boundary"])
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="#2535: the conformal-floor admission (rfx/runners/_admission.py:876) "
-    "resolves the auto mesh on the fit's traced per-iteration simulation, so an "
-    "auto-mesh differentiable_material_fit is refused before the first step",
-)
-def test_auto_mesh_material_fit_returns_finite_s_params(conformal):
-    def factory(eps_inf, debye_poles, lorentz_poles):
-        kwargs = {"boundary": _conformal_walls()} if conformal else {}
-        sim = Simulation(freq_max=5e9, domain=(0.024, 0.009, 0.009), **kwargs)
-        sim.add_material("dut", eps_r=eps_inf, debye_poles=debye_poles,
-                         lorentz_poles=lorentz_poles)
-        sim.add(Box((0.010, 0.0, 0.0), (0.016, 0.009, 0.009)), material="dut")
-        sim.add_port((0.003, 0.004, 0.003), "ez", waveform=GaussianPulse(f0=3e9, bandwidth=0.5))
-        sim.add_probe((0.020, 0.004, 0.003), "ez")
-        sim.add_probe((0.007, 0.004, 0.003), "ez")
-        return sim
-
+def test_auto_mesh_material_fit_solves_the_mesh_of_its_first_model():
+    """The fit's traced models are solved on the mesh planned for the starting material."""
     truth = DebyeFitResult(eps_inf=2.0, poles=[DebyePole(delta_eps=3.0, tau=50e-12)], fit_error=0.0)
-    grid = factory(truth.eps_inf, truth.poles, []).freeze_mesh()
-    print(f"fit conformal={conformal}: mesh={grid.shape}, dx={grid.dx:.12g}, "
-          f"steps={grid.num_timesteps(num_periods=20.0)}, expected=finite final_s_params",
-          file=sys.stderr)
-    fit = differentiable_material_fit(
-        factory, np.zeros((1, 1, 5), complex), np.linspace(2e9, 4e9, 5),
-        n_debye_poles=1, n_iterations=1, learning_rate=0.0,
-        initial_guess=truth, verbose=False,
-        normalization="reference_probe", reference_probe=1,
-    )
-    assert fit.final_s_params is not None, "material fit returned no final_s_params"
-    values = np.asarray(fit.final_s_params)
-    nonfinite = int(np.count_nonzero(~np.isfinite(values)))
-    print(f"fit conformal={conformal}: nonfinite={nonfinite}, bar=0, "
-          f"abs_s={np.abs(values).tolist()}", file=sys.stderr)
-    assert values.shape == (1, 1, 5)
-    assert nonfinite == 0, f"material fit returned {nonfinite} nonfinite S values"
+
+    def fitted(**mesh):
+        def factory(eps_inf, debye_poles, lorentz_poles):
+            sim = Simulation(freq_max=5e9, domain=(0.024, 0.009, 0.009), **mesh)
+            sim.add_material("dut", eps_r=eps_inf, debye_poles=debye_poles,
+                             lorentz_poles=lorentz_poles)
+            sim.add(Box((0.010, 0.0, 0.0), (0.016, 0.009, 0.009)), material="dut")
+            sim.add_port((0.003, 0.004, 0.003), "ez", waveform=GaussianPulse(f0=3e9, bandwidth=0.5))
+            sim.add_probe((0.020, 0.004, 0.003), "ez")
+            sim.add_probe((0.007, 0.004, 0.003), "ez")
+            return sim
+
+        grid = factory(truth.eps_inf, truth.poles, []).freeze_mesh()
+        fit = differentiable_material_fit(
+            factory, np.zeros((1, 1, 5), complex), np.linspace(2e9, 4e9, 5),
+            n_debye_poles=1, n_iterations=1, learning_rate=0.0,
+            initial_guess=truth, verbose=False,
+            normalization="reference_probe", reference_probe=1,
+        )
+        return grid, np.asarray(fit.final_s_params)
+
+    grid, automatic = fitted()
+    assert automatic.shape == (1, 1, 5) and np.isfinite(automatic).all()
+    declared_grid, declared = fitted(dx=float(grid.dx))
+    assert declared_grid.shape == grid.shape
+    np.testing.assert_array_equal(automatic, declared)
 
 
 def _frozen_model(domain):

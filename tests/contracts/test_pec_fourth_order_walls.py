@@ -129,9 +129,10 @@ def test_lossy_walls_damp_the_box_at_the_closed_form_rate(order):
         sim.add_wall_loss(faces=("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"), sigma_bulk=sigma, f0=f0)
         sim.add_source((.012, .00525, .012), "ey", waveform=CustomWaveform(wave))
         sim.add_probe((.012, .00525, .012), "ey")
-        result = sim.run(n_steps=4000)
+        result = sim.run(n_steps=6000)
         dt, record = float(result.dt), np.asarray(result.time_series[:, 0])
     t = np.arange(len(record)) * dt
+    assert t[-1] >= .7e-9 + 120 / f0
     window = lambda start: (t >= start) & (t < start + 60 / f0)
     amplitude = [np.abs(np.sum(record[window(s)] * np.hanning(window(s).sum())
                                * np.exp(-2j * np.pi * f0 * t[window(s)]))) for s in (.7e-9, .7e-9 + 60 / f0)]

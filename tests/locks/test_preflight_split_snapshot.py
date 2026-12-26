@@ -96,6 +96,11 @@ SNAPSHOT CHANGE, 2026-12-26 (#3671). "upml" is another name for the CPML, so the
 refined and on a graded mesh are deleted, and with them guards_upml_refinement.json and upml_nonuniform_lane.json.
 nu_grading_reaches_absorber.json still covers the grading codes of the second.
 
+SNAPSHOT CHANGE, 2026-12-26 (#3259). waveguide_setup_thru and waveguide_layout_near_cutoff: the slowest group
+velocity of the port follows the mesh and the time step, as the run does, instead of the continuous guide. At 6.75 GHz
+over a 6.555 GHz cutoff it reads 0.23816 c, was 0.23859 c, so the round trip reads 4.269 ns, was 4.261 ns. No finding
+appears or leaves.
+
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change
 to those structured observables; each updated case skips visibly.
 
