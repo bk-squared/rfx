@@ -173,9 +173,7 @@ def test_uneven_planes_whole_half_waves_apart_cannot_split_the_record():
 
 @pytest.mark.parametrize("planes", [(0, 1, 2, 3, 4), (0, 1, 3, 4, 6), (0, 2, 5, 7)])
 def test_an_answer_with_the_directions_exchanged_inside_the_scan_is_not_a_number(planes):
-    """The scan reaches 35 % either way. At 0.8 and 1.3 half waves the exchanged answer lies outside it.
-
-    There the step of the scan leaves up to 0.007 of error on the planes that span 29 rad."""
+    """The scan reaches 35 % either way. At 0.8 and 1.3 half waves the exchanged answer lies outside it."""
     x, half = 1e-3 * np.array(planes), np.pi / 1e-3
     spacing = np.array([.7, .8, .86, .94, .97, .99, 1., 1.01, 1.06, 1.2, 1.3])
     beta = spacing * half
@@ -208,3 +206,28 @@ def test_no_voltage_with_a_current_has_no_impedance_on_any_planes():
                                      jnp.full(1, current, jnp.complex64), jnp.full(1, 300.))
             assert np.isnan(out["z0"][0]) and np.isnan(out["s11"][0]) and out["beta_railed"][0]
             assert np.isnan(out["alpha"][0]) == (current != 0)
+
+
+@pytest.mark.parametrize("rounding", [0., 1e-3])
+@pytest.mark.parametrize("planes", [(0, 1, 4), (0, 1, 8), (0, 1, 12), (0, 1, 20), (0, 1, 40), (0, 1, 5, 20)])
+def test_few_planes_over_many_half_waves_give_the_right_split_or_none(planes, rounding):
+    """200 lines with 0.7 half waves between the first two planes, up to 88 rad over the last (#3861)."""
+    rng = np.random.default_rng(3861)
+    x = np.array(planes) * 1e-3
+    beta = .7 * np.pi / 1e-3 * (1 + rng.uniform(-.02, .02, 200))
+    gamma = rng.uniform(0, .9, 200) * np.exp(2j * np.pi * rng.random(200))
+    v = np.exp(-1j * beta[:, None] * x) + gamma[:, None] * np.exp(1j * beta[:, None] * x)
+    v = v + rounding * rng.normal(size=(*v.shape, 2)) @ [1, 1j]
+    guess = jnp.asarray(beta * (1 + rng.uniform(-.02, .02, 200)))
+    got = extract_msl_nprobe(jnp.asarray(v, jnp.complex64), x, jnp.ones(200, jnp.complex64), guess)
+    read = ~np.asarray(got["beta_railed"])
+    np.testing.assert_array_equal(np.isfinite(got["s11"]), read)
+    assert read.mean() > (.99 if planes in ((0, 1, 4), (0, 1, 8), (0, 1, 5, 20)) else .5)
+    np.testing.assert_allclose(np.asarray(got["s11"])[read], gamma[read], atol=.01 + 10 * rounding)
+
+
+def test_planes_over_more_phase_than_the_scan_resolves_give_no_number():
+    x, beta = np.array([0, 1e-3, .2]), .7 * np.pi / 1e-3
+    v = np.exp(-1j * beta * x) + .3 * np.exp(1j * beta * x)
+    got = extract_msl_nprobe(jnp.asarray(v[None], jnp.complex64), x, jnp.ones(1, jnp.complex64), jnp.array([beta]))
+    assert np.isnan(got["s11"]).all() and np.isnan(got["z0"]).all() and got["beta_railed"].all()
