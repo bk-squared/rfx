@@ -51,7 +51,7 @@ class WaveguideCutoffWarning(RfxWarning):
 
 def power_wave_defined(cfg):
     """A mode carries a power wave strictly above the cutoff its own medium and time step give it."""
-    return guided_wave_travels(cfg.freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
+    return guided_wave_travels(cfg.freqs, cfg.f_cutoff, dt=cfg.dt)
 
 
 def power_wave_pair(receiving, driving):

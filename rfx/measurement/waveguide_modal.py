@@ -94,7 +94,7 @@ def overlap_modal_amplitude(
     """
     freq = cfg.src_fcen if freq is None else freq
     at = dict(medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
-    travels = guided_wave_travels(jnp.asarray([freq]), cfg.f_cutoff, **at)[0]
+    travels = guided_wave_travels(jnp.asarray([freq]), cfg.f_cutoff, dt=cfg.dt)[0]
     if not is_tracer(travels) and not travels:
         raise ValueError(
             f"overlap_modal_amplitude: freq={float(freq):g} Hz is not above the mode's cutoff of "

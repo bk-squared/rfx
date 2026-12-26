@@ -328,3 +328,22 @@ def test_every_reader_of_a_guided_wave_uses_the_cutoff_of_the_time_step():
     assert np.isnan(waves[:, :2]).all() and np.all(abs(waves[:, 2]) < 1e6)
     stepped = np.sin(np.pi * 4.17e9 * cfg.dt) / (np.pi * cfg.dt)
     assert echo_group_factor([cfg]) == pytest.approx(np.sqrt(1 - (4.16e9 / stepped)**2), rel=.01)
+
+
+@pytest.mark.parametrize("dt", [0., 7.7e-12])
+def test_eager_and_compiled_calls_read_the_same_bins_beside_the_cutoff(dt):
+    """Every single-precision frequency around the bound, given to the compiled call or closed over by it."""
+    from rfx.measurement.waveguide_power import power_wave_defined
+
+    start = 4.16e9 if dt == 0 else np.arcsin(np.pi * 4.16e9 * dt) / (np.pi * dt)
+    freqs = jnp.asarray(np.float32(start) + np.spacing(np.float32(start)) * np.arange(-40, 60, dtype=np.float32))
+    cfg = record(4.16e9, freqs=freqs, dt=dt, dx=4e-3, v_ref_t=jnp.eye(4)[0], i_ref_t=jnp.eye(4)[0])
+    eager = np.asarray(power_wave_defined(cfg))
+    assert not eager[:41].any() and eager[60:].all() and np.all(np.diff(eager.astype(int)) >= 0)
+    np.testing.assert_array_equal(jax.jit(lambda f: power_wave_defined(cfg._replace(freqs=f)))(freqs), eager)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", WaveguideCutoffWarning)
+        for waves in (ws.extract_waveguide_port_waves(cfg), jax.jit(lambda: ws.extract_waveguide_port_waves(cfg))(),
+                      jax.jit(lambda f: ws.extract_waveguide_port_waves(cfg._replace(freqs=f)))(freqs)):
+            np.testing.assert_array_equal(np.isnan(np.asarray(waves)), np.broadcast_to(~eager, (2, 100)))
+            assert np.all(abs(np.asarray(waves)[:, eager]) < 1e9)
