@@ -586,6 +586,49 @@ def _decompose(s, **kw):
         freqs=s["freqs"], dt=s["dt"], dx=s["dx"], **kw)
 
 
+def test_two_plane_zc_flags_total_reflection_singular_bins():
+    """Two planes symmetric about a standing-wave zero or maximum of a
+    total reflection give V1^2 = V2^2 and I1^2 = I2^2 at the same bin, so
+    the two-plane quotient is 0/0 and a departure from ideal waves would
+    decide Zc.  Those bins must come back NaN with an AccuracyWarning
+    instead of a noise-driven phase.  A matched line stays finite and
+    silent."""
+    import warnings as _w
+    from rfx.errors import AccuracyWarning
+
+    freqs = _FREQS
+    w = 2 * np.pi * freqs
+    dt = 9.6e-13
+    zc_true = 48.3
+    beta = SYNTHETIC_SLOW_WAVE_RATIO * w / C0
+    field, _ = _synthetic_line(freqs, zc_true, beta, dt)
+    f0 = (1.0 + 0.3j) * np.ones_like(w, dtype=np.complex128)
+
+    # Total reflection (g = f): V = 2 f cos(beta x), I = -2j f sin(beta x)/Zc.
+    # Planes at +a and -a sit symmetrically about the voltage maximum at x=0.
+    a = 3 * _DX
+    v1, i1 = field(a, f0, f0)
+    v2, i2 = field(-a, f0, f0)
+    assert np.max(np.abs(v1 ** 2 - v2 ** 2)) < 1e-12 * np.max(np.abs(v1) ** 2)
+    assert np.max(np.abs(i1 ** 2 - i2 ** 2)) < 1e-12 * np.max(np.abs(i1) ** 2)
+    with pytest.warns(AccuracyWarning, match="Zc is undefined at"):
+        zc_total = refplane_zc_two_plane(v1, i1, v2, i2)
+    assert np.all(np.isnan(zc_total)), zc_total
+
+    # Matched line (no reflection) with the same plane-pair construction:
+    # every bin is well defined, Zc is recovered, and nothing is warned.
+    d = 3 * _DX
+    v1m, i1m = field(d, f0, 0.0 * f0)
+    v2m, i2m = field(2 * d, f0, 0.0 * f0)
+    with _w.catch_warnings(record=True) as rec:
+        _w.simplefilter("always")
+        zc_match = refplane_zc_two_plane(v1m, i1m, v2m, i2m)
+    assert not [r for r in rec if issubclass(r.category, AccuracyWarning)], (
+        [str(r.message) for r in rec])
+    assert np.all(np.isfinite(zc_match)), zc_match
+    assert np.max(np.abs(zc_match - zc_true)) < 1e-9, zc_match
+
+
 def test_zc_witness_warns_on_contaminated_synthetic_line():
     """A synthetic line whose measured Zc carries the N=3 near-field
     signature (Im/Re = 8.2%, the measured contaminated class) must warn,
