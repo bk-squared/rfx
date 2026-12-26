@@ -511,11 +511,8 @@ def _estimate_beta(
     return beta, railed
 
 
-def _indistinguishable_samples(v, x, beta=None):
-    """Planes a whole number of half waves apart repeat the first sample up to sign.
-
-    Even planes are judged for any wave number, uneven ones for the ``beta`` that was fitted.
-    """
+def _indistinguishable_samples(v, x):
+    """Even planes a whole number of half waves apart repeat the first sample up to sign, for any wave number."""
     tolerance = 2 * jnp.finfo(v.dtype).eps * jnp.max(jnp.abs(v))
     round_off = 4 * jnp.finfo(x.dtype).eps * jnp.max(jnp.abs(x))
     span = x - x[0]
@@ -524,12 +521,41 @@ def _indistinguishable_samples(v, x, beta=None):
         return (jnp.all(jnp.abs(span - halves * half_wave) <= round_off)
                 & jnp.all(jnp.abs(v - jnp.where(halves % 2 == 1, -v[0], v[0])) <= tolerance))
 
-    if beta is not None:
-        halves = jnp.round(jnp.real(beta) * span / jnp.pi)
-        return repeats(halves, jnp.sum(halves * span) / jnp.maximum(jnp.sum(halves**2), 1))
     n = jnp.arange(x.size)
     step = span[-1] / (x.size - 1)
     return repeats(n, step) | repeats(2 * n, step / 2)
+
+
+_HALF_WAVE_TRIALS = 16
+
+
+def _two_solutions(v, x, beta0, beta):
+    """Whether the scan window holds a second answer that fits the samples as well as ``beta`` does.
+
+    Where every plane lies a whole number of half waves of some wave number b from the first one, 2b - beta fits
+    the same samples with the two directions exchanged. At b itself the samples repeat up to sign and fit any split.
+    Both are judged for each such b inside the window. The planes are compared within the rounding of their positions.
+    """
+    v, x, beta0, beta = (jax.lax.stop_gradient(a) for a in (v, x, jnp.real(beta0), jnp.real(beta)))
+    lo, hi = beta0 * (1 - _BETA_SCAN_FRAC), beta0 * (1 + _BETA_SCAN_FRAC)
+    span = jnp.abs(x - x[0])
+    nearest = jnp.min(jnp.where(span > 0, span, jnp.inf))
+    first = jnp.ceil(lo * nearest / jnp.pi * (1 - 1e-6))
+    b = ((first + jnp.arange(_HALF_WAVE_TRIALS)) * jnp.pi / nearest)[:, None]
+    halves = jnp.round(b * span / jnp.pi)
+    eps = jnp.finfo(x.dtype).eps
+    phase_error = b * eps * (2 * jnp.max(jnp.abs(x)) * (1 + span / nearest) + 4 * span)
+    fits = jnp.all(jnp.abs(b * span - halves * jnp.pi) <= phase_error, axis=1)
+    b, phase_error = b[:, 0], phase_error.max(axis=1)
+    slack = 1e-6 * hi
+    held = (b >= lo - slack) & (b <= hi + slack)
+    mirror = 2 * b - beta
+    exchanged = (mirror >= lo - slack) & (mirror <= hi + slack)
+    v_scale = jnp.max(jnp.abs(v))
+    repeated = jnp.all(jnp.abs(v - jnp.where(halves % 2 == 1, -v[0], v[0]))
+                       <= (4 * jnp.finfo(v.dtype).eps + phase_error[:, None]) * v_scale, axis=1)
+    untried = (first + _HALF_WAVE_TRIALS) * jnp.pi / nearest <= hi
+    return jnp.any(fits & held & (exchanged | repeated)) | untried
 
 
 def extract_msl_nprobe(
@@ -568,8 +594,9 @@ def extract_msl_nprobe(
     -------
     dict with keys
         ``s11``   : (n_freqs,) complex — γ/α at the probe-0 reference plane. NaN, like ``z0``,
-                     ``alpha`` and ``gamma``, where the probes stand a whole number of half
-                     waves apart: their voltages then hold no split into two directions.
+                     ``alpha`` and ``gamma``, where the probes stand so close to a whole
+                     number of half waves apart that a second answer, with the two directions
+                     exchanged, lies inside the ±35 % scan of β as well.
         ``z0``    : (n_freqs,) complex — (α − γ)/I1; NaN where no current was measured.
         ``alpha`` : (n_freqs,) complex — forward wave amplitude at x=0.
         ``gamma`` : (n_freqs,) complex — backward wave amplitude at x=0.
@@ -601,8 +628,8 @@ def extract_msl_nprobe(
     referenced to probe 0 — identical to the 3-probe extractor's
     convention.
 
-    Zero voltage on uniform planes with nonzero current can be a standing-wave
-    node at every probe. A frequency with no voltage or current has amplitudes 0, ``s11`` and
+    Zero voltage with nonzero current can be a standing-wave node at every probe:
+    all four are NaN. A frequency with no voltage and no current has amplitudes 0, ``s11`` and
     ``z0`` NaN and ``beta_railed`` True, and gives no other frequency a derivative.
     """
     v = jnp.asarray(v)
@@ -622,13 +649,13 @@ def extract_msl_nprobe(
         finite = jnp.isfinite(v_row).all()
         recorded = finite & (v_row != 0).any()
         ambiguous = _indistinguishable_samples(v_row, positions)
-        absent = jnp.where(finite & ((current == 0) | ~ambiguous), 0., jnp.nan)
+        absent = jnp.where(finite & (current == 0), 0., jnp.nan)
         guess = jnp.real(b0)
         wave = exp_j(-jax.lax.stop_gradient(guess) * x, xp=jnp).astype(v_row.dtype)
         v_row = jnp.where(recorded, v_row, wave)
         beta, railed = _estimate_beta(v_row, x, b0)
         alpha, gamma, squared = _lstsq_alpha_gamma(v_row, x, beta)
-        seen = two_waves_seen(x, beta) & ~ambiguous & ~_indistinguishable_samples(v_row, positions, beta)
+        seen = two_waves_seen(x, beta) & ~ambiguous & ~_two_solutions(v_row, positions, b0, beta)
         alpha, gamma = (jnp.where(seen, a, jnp.nan) for a in (alpha, gamma))
         inexact = squared > 0
         residual = jnp.where(inexact, jnp.sqrt(jnp.where(inexact, squared, 1)), 0)

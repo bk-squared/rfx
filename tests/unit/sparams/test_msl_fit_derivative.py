@@ -169,3 +169,42 @@ def test_uneven_planes_whole_half_waves_apart_cannot_split_the_record():
     wave = np.exp(-.5j * half * x) + .3 * np.exp(.5j * half * x)
     out = extract_msl_nprobe(jnp.asarray(wave[None], jnp.complex64), x, jnp.full(1, .02), jnp.full(1, .49 * half))
     np.testing.assert_allclose(out["s11"][0], .3, atol=1e-5)
+
+
+@pytest.mark.parametrize("planes", [(0, 1, 2, 3, 4), (0, 1, 3, 4, 6), (0, 2, 5, 7)])
+def test_an_answer_with_the_directions_exchanged_inside_the_scan_is_not_a_number(planes):
+    """The scan reaches 35 % either way. At 0.8 and 1.3 half waves the exchanged answer lies outside it.
+
+    There the step of the scan leaves up to 0.007 of error on the planes that span 29 rad."""
+    x, half = 1e-3 * np.array(planes), np.pi / 1e-3
+    spacing = np.array([.7, .8, .86, .94, .97, .99, 1., 1.01, 1.06, 1.2, 1.3])
+    beta = spacing * half
+    v = np.exp(-1j * beta[:, None] * x) + .3 * np.exp(1j * beta[:, None] * x)
+    for fit in (extract_msl_nprobe, jax.jit(extract_msl_nprobe)):
+        out = fit(jnp.asarray(v, jnp.complex64), x, jnp.asarray(.7 / 50 + 0 * beta, jnp.complex64), jnp.asarray(beta))
+        two = (spacing > .85) & (spacing < 1.25)
+        for name in ("s11", "z0", "alpha", "gamma"):
+            np.testing.assert_array_equal(np.isnan(out[name]), two, err_msg=name)
+        np.testing.assert_array_equal(out["beta_railed"], two)
+        np.testing.assert_allclose(out["s11"][~two], .3, atol=1e-2)
+        np.testing.assert_allclose(out["z0"][~two], 50, atol=1.)
+
+
+def test_a_half_wave_is_found_with_a_guess_beside_it_and_rounded_voltages():
+    half, rng = np.pi / 1e-3, np.random.default_rng(0)
+    for planes in ((0, 1, 20), (0, 1, 3, 4, 6)):
+        x = 1e-3 * np.array(planes)
+        guess = np.repeat(np.linspace(.97, 1.03, 13), 6) * half
+        noise = rng.normal(size=(guess.size, x.size, 2)) @ [6e-8, 6e-8j]
+        v = (-1.) ** np.array(planes) + noise
+        out = extract_msl_nprobe(jnp.asarray(v, jnp.complex64), x, jnp.full(guess.size, .02), jnp.asarray(guess))
+        assert np.isnan(out["s11"]).all() and np.asarray(out["beta_railed"]).all(), planes
+
+
+def test_no_voltage_with_a_current_has_no_impedance_on_any_planes():
+    for planes in ((0, 1, 3, 4, 6), (0, 1, 2, 3, 4)):
+        for current in (.02, 0.):
+            out = extract_msl_nprobe(jnp.zeros((1, 5), jnp.complex64), 1e-3 * np.array(planes),
+                                     jnp.full(1, current, jnp.complex64), jnp.full(1, 300.))
+            assert np.isnan(out["z0"][0]) and np.isnan(out["s11"][0]) and out["beta_railed"][0]
+            assert np.isnan(out["alpha"][0]) == (current != 0)
