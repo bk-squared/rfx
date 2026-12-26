@@ -6,9 +6,8 @@ neither is listed; the 4 tests of #2116 stay under #2125, the open slowdown issu
 run 40632569850) found #2167 (a two-device mirror case).
 The jax 0.12.1 run 44523333144 found the newest-jax failures tracked in #2896.
 Runs 47896248516 and 48809089969 passed 14 of its rows (XPASS strict on both), so those rows are no longer listed.
-Six rows fail on jax 0.12.1 and pass on 0.11.1 at 64a8ac8f7: two C2 mirror residuals 1.3-1.5x their bar (red on
-both runs), and four complex64 jit-versus-eager differences of 2**-24 that first appeared on the 12-11 run, so a
-change between 2bd284532 and 64a8ac8f7 under jax 0.12.1 (#2896 tracks which).
+After #3866 four graded wire caller-JIT checks and the graded PMC design box pass on both 0.12.1 and 0.12.2.
+The two-port fixture changed its worst drive on those versions. Only the passive winner expectation is marked.
 The graded lumped JIT case passed on 0.12.2, where nine other IDs failed in run 50825531491 (#3654).
 Each entry applies from its first affected version up to, but excluding, any version in _UNTIL.
 A passing test with an active mark fails the job (strict XPASS).
@@ -17,6 +16,7 @@ Ids are exact node ids, parameters included, because several parametrized tests 
 """
 import pytest
 
+_PASSIVE = "tests/contracts/test_settling_witness_shared.py::test_passive_drive_is_worst_at_600_steps"
 _GRADED_LUMPED = "tests/unit/autodiff/test_forward_jit_contract.py::test_jit_with_no_traced_input_equals_the_plain_call[lumped port, cpml/graded]"
 _WIRE = "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[uniform-pec-R2]"
 _NESTED = "tests/unit/autodiff/test_nested_segmented_scan.py::test_nested_values_equal_plain_scan[lengths19-5]"
@@ -62,10 +62,6 @@ JAX_XFAILS = {
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pec-uniform_run]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pmc-graded_forward]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[ii-2-pmc-graded_run]",
-            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-report_every-2]",
-            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-report_every-3]",
-            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-run-2]",
-            "tests/contracts/test_multidevice_one_setup_region.py::test_caller_jit_equals_eager[wire_port-graded-run-3]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R1]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-pec-R4]",
             "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[uniform-pec-R3]",
@@ -75,7 +71,7 @@ JAX_XFAILS = {
             "tests/contracts/test_oblique_bloch_material_admission.py::test_supported_probe_record_bytes_unchanged[plain-ez-30-5c0b0fa223c360448be858d0298a30f4bb0e6a645b9f947433fea5d850e30f27]",
             "tests/contracts/test_uniform_distributed_main_s.py::test_main_record_and_s[forward-lumped-pec]",
             "tests/contracts/test_uniform_distributed_main_s.py::test_main_record_and_s[run-lumped-pec]",
-            "tests/unit/autodiff/test_design_box_tape.py::test_design_box_on_a_reflecting_wall_is_accepted_and_exact[pmc-graded]",
+            _PASSIVE,
             _GRADED_LUMPED,
         ),
     ),
@@ -98,6 +94,7 @@ JAX_XFAILS = {
 
 _UNTIL = {_GRADED_LUMPED: (0, 12, 2)}
 _NODE_REASONS = {
+    _PASSIVE: "JAX 0.12.1 and 0.12.2 select the driven port as worst at 600 steps after #3866",
     _WIRE: "JAX 0.12.2 wire probe exceeds 9 peak ULP with the rounded drive",
     _NESTED: "JAX 0.12.2 nested scan and plain scan differ bitwise on CPU",
 }

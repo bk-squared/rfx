@@ -99,20 +99,32 @@ def test_two_port_drive_witnesses_follow_run_row_location(two_port_s_results):
     }
 
 
-def test_two_port_drive_witnesses_tell_driven_from_passive():
-    """The 600-step record determines differing drive witnesses, so the driven entry's equality with forward's port row is not a constant."""
-    from copy import deepcopy
+@pytest.fixture(scope='module')
+def two_port_600_steps():
     pair = port_s_pair('P-lumped2', 'uniform', n_steps=600)
     run, forward = (pair[entry]['result'] for entry in ('run', 'forward'))
+    row = next(r for r in run.settling_witness['runs'] if r.get('route') == 's_channels')
+    forward_row = next(r for r in forward.settling_witness['runs'] if r.get('route') == 's_channels')
+    return run, forward, row, forward_row
+
+
+def test_passive_drive_is_worst_at_600_steps(two_port_600_steps):
+    _, _, row, forward_row = two_port_600_steps
+    driven, passive = row['per_drive']
+    assert passive['db'] > driven['db']
+    assert row['db'] != forward_row['db']
+
+
+def test_two_port_drive_witnesses_tell_driven_from_passive(two_port_600_steps):
+    from copy import deepcopy
+    run, forward, row, forward_row = two_port_600_steps
     sim = BUILDERS['P-lumped2']('uniform')
     port_drive_witness_leaves(sim, run, forward)
-    row = next(r for r in run.settling_witness['runs'] if r.get('route') == 's_channels')
     driven, passive = row['per_drive']
     assert driven['status'] == passive['status'] == 'pass'
     assert not np.array_equal(driven['error_per_bin'], passive['error_per_bin'])
+    assert driven['db'] != passive['db']
     worst = max((driven, passive), key=lambda drive: drive['db'])
-    assert worst is passive
-    forward_row = next(r for r in forward.settling_witness['runs'] if r.get('route') == 's_channels')
     for key in ('db', 'error_per_bin', 'share_per_bin'):
         np.testing.assert_array_equal(row[key], worst[key])
         np.testing.assert_array_equal(forward_row[key], driven[key])
@@ -122,7 +134,6 @@ def test_two_port_drive_witnesses_tell_driven_from_passive():
         for key in ('error_per_bin', 'share_per_bin'):
             np.testing.assert_array_equal(top[key], np.maximum.reduce([r[key] for r in top['runs']]))
             assert np.all(top[key] >= worst[key]), key
-    assert row['db'] != forward_row['db']
     witness = deepcopy(run.settling_witness)
     for holder in [witness] + [r for r in witness['runs'] if r.get('route') == 's_channels']:
         if 'per_drive' in holder:
