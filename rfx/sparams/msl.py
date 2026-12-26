@@ -9,10 +9,11 @@ from rfx._traced_inputs import admit_traced_inputs
 
 from rfx.sparams import _msl_stages
 
-from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal, RfxUnsupported
+from rfx.errors import AccuracyWarning, RfxRefusal, RfxUnsupported
 
 from rfx._declarations import declaration_variant
 from rfx._internal._precision import resolve_field_dtype
+from rfx.core.scale import wave_ratio
 from rfx.preflight.realization import release_inspection
 
 from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
@@ -117,7 +118,7 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
                 z0hj_d = z0_hj_per_port[driven]
                 a_fwd_d = 0.5 * (v0_d + z0hj_d * i_f)
                 b_ref_d = 0.5 * (v0_d - z0hj_d * i_f)
-                S = S.at[driven, driven, :].set(jnp.asarray(b_ref_d / (a_fwd_d + 1e-30), dtype=_complex_dtype))
+                S = S.at[driven, driven, :].set(wave_ratio(b_ref_d, a_fwd_d).astype(_complex_dtype))
                 Z0_per_run = Z0_per_run.at[driven, :].set(z0_fit)
                 alpha_d = a_fwd_d * power_scales[driven]
                 if driven == 0:
@@ -130,7 +131,8 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
             b_out_p = 0.5 * (
                 v0_p - z0_hj_per_port[j] * i_first_per_port[j]
             ) * power_scales[j]
-            S = S.at[j, driven, :].set(jnp.asarray(b_out_p, dtype=_complex_dtype) / (jnp.asarray(alpha_d, dtype=_complex_dtype) + 1e-30))
+            S = S.at[j, driven, :].set(wave_ratio(
+                jnp.asarray(b_out_p, dtype=_complex_dtype), jnp.asarray(alpha_d, dtype=_complex_dtype)))
 
         for j in range(n_ports):
             v0_j = v_per_port[j][0]
@@ -143,21 +145,23 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
 
     msl_assembly: str | None = None
     msl_cond_a = None
+    single_ratio_bins: list[int] = []
     if all(wave_a[d][j] is not None
            for d in range(n_ports) for j in range(n_ports)):
         import warnings as _w507
         S_solved, cond_a = msl_solve_s_from_waves(wave_a, wave_b)
         _bad = False
         if cond_a is not None:
-            _bad = bool(np.any(~np.isfinite(
-                np.asarray(jax.lax.stop_gradient(S_solved))
-            )))
+            _bins = ~np.isfinite(np.asarray(S_solved)).all(axis=(0, 1))
+            _bad = bool(_bins.any())
+            single_ratio_bins = np.flatnonzero(_bins).tolist()
             if _bad:
                 _w507.warn(
                     "compute_msl_s_matrix: the multi-drive S solve"
-                    f" produced non-finite entries with "
-                    f"cond(A) up to {float(np.max(cond_a)):.3g}; "
-                    "keeping the single-ratio S for this run, which "
+                    f" has no solution at {int(_bins.sum())} of {_bins.size} frequencies "
+                    f"(bins {single_ratio_bins}); "
+                    "keeping the single-ratio S there, which is NaN "
+                    "where the drive launched no wave and otherwise "
                     "carries the far port's echo in S11 (so expect "
                     "|S11|^2+|S21|^2 above 1). The drive matrix is "
                     "degenerate — check that each drive actually "
@@ -176,8 +180,8 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
                     "Check port isolation and settling_db.", AccuracyWarning,
                     stacklevel=2,
                 )
-        if not _bad:
-            S = S_solved.astype(_complex_dtype)
+        _solved = jnp.isfinite(S_solved).all(axis=(0, 1))
+        S = jnp.where(_solved, S_solved, S).astype(_complex_dtype)
         msl_assembly = (
             None if cond_a is None
             else ("single_ratio_fallback" if _bad
@@ -196,7 +200,7 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
         grid, jnp, line_eps_per_port, msl_ports, probe_xs, renormalize_power_waves, z0_hj_per_port,
     )
 
-    return (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs)
+    return (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, single_ratio_bins, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs)
 
 
 def compute_msl_s_matrix(
@@ -210,7 +214,7 @@ def compute_msl_s_matrix(
     strict_extractor: bool = False,
     eps_override: "jnp.ndarray | None" = None,
     devices: list | None = None,
-    checkpoint_every: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     checkpoint_segments: int | None = None,
     enforce_passivity: bool = False,
     report_every: int | None = None,
@@ -219,7 +223,8 @@ def compute_msl_s_matrix(
 
     ``devices`` selects the devices for every drive run on uniform or graded
     meshes. With ``eps_override`` it is refused: a gradient through
-    compute_msl_s_matrix with devices has no parity bar. Per-step settling records retain stop_gradient.
+    compute_msl_s_matrix with devices has no parity bar. The settling check reads the values of the
+    per-step records, not their derivative.
 
     On a graded mesh, differentiate a remote window of cell widths on one
     device. Supply nominal_profiles with interior, fixed-total traced_cells,
@@ -281,12 +286,7 @@ def compute_msl_s_matrix(
     the sheet is realized node-thin by the per-step operator inside the
     ``run()``/``forward()`` device dispatches — no lane-level ctx is
     built here. Combination refusals fire downstream at whichever lane
-    entry the call actually reaches, and the two channels carry their
-    OWN copies: on ``run()`` the dispersive-substrate and
-    ``boundary='upml'`` refusals come from ``run_uniform`` with run-lane
-    wording, while the ``forward()`` / ``eps_override`` channel never
-    enters ``run_uniform`` and raises instead from the forward-lane
-    entry in ``rfx/api/_execute.py``, naming that lane. The subgridded and distributed lanes
+    entry the call actually reaches. The subgridded and distributed lanes
     carry their own call sites at whichever entry reaches them —
     ``FENCE_REGISTRY`` in ``tests/unit/materials/test_sheet_impedance.py`` is the
     authoritative per-lane list, AST-guarded against drift.
@@ -327,7 +327,10 @@ def compute_msl_s_matrix(
     distance (``reference_plane_offsets_m``) and ``β_p`` the closed-form
     β (Hammerstad-Jensen ε_eff(0) with Kirschning-Jansen dispersion, from
     the port's width, height and substrate εr; ``shift_beta``). β is
-    real, so the shift moves phase only. Measured against the simulated
+    real, so the shift moves phase only. The line assumes unit relative
+    permeability and omits substrate poles. A warning names affected
+    ports even with explicit ``eps_r_sub`` or ``eps_override``.
+    Measured against the simulated
     line's two-line β on the resolved boards measured (chain-battery thru
     at 100 µm, 50 µm and z-graded, and an εr 10.2 / h 0.6 mm board, all
     with snap="declared", which solves the drawn 600 µm strip 670 µm wide
@@ -343,8 +346,10 @@ def compute_msl_s_matrix(
     β and that Z0 come from the permittivity the override sets under the
     port line (traced, so the gradient carries the plane term), the shift
     is applied in that line's reference, and S is then referred to
-    ``impedance=``; an override that varies between a feed plane and its
-    probe 0 is refused by name, as is a call under ``jax.jit``, where its
+    ``impedance=``. A traced material does the same for a port that does
+    not pass ``eps_r_sub=``; a passed value stays fixed. A permittivity that
+    varies between a feed plane and its probe 0 is refused by name, as is a
+    call under ``jax.jit``, where its
     values cannot be checked. The two bracketing H planes are linearly
     interpolated to the E-node using their physical coordinates, then
     the leapfrog temporal offset is corrected. Comparing different
@@ -394,36 +399,24 @@ def compute_msl_s_matrix(
         for what each setting costs and which channels the projection can
         reach.
     checkpoint_segments : int or None
-        Gradient-checkpointing segment count for the reverse-mode AD tape on
-        the **uniform** mesh (the standard MSL path), forwarded to
-        :meth:`forward` (only active on the differentiable ``eps_override``
-        channel). Must DIVIDE the auto-computed ``n_steps`` exactly — padding
-        is rejected because it would shift the DFT accumulator windows.
-        Choose the divisor nearest ``sqrt(n_steps)`` so backward memory scales
-        ~``sqrt(n_steps)*carry`` instead of ``n_steps*carry`` — required for
-        converged ``num_periods>=20`` AD that otherwise OOMs (G-AD-CHECKPOINT).
-        Default ``None`` leaves forward-only runs and small-period AD unchanged.
+        On a uniform mesh, divide the record into this many equal segments.
+        The count must divide the number of steps exactly. Either checkpoint
+        option routes each drive through ``forward()``, including when a
+        material is traced without ``eps_override``.
     devices : list or None
         Devices for each per-drive run, as in ``run(devices=...)``. S and the
         settling witness equal one device's. Refused together with
         ``eps_override`` because a gradient through compute_msl_s_matrix with
         devices has no parity bar. ``checkpoint_every`` and
         ``checkpoint_segments`` are also refused with devices.
-    checkpoint_every : int or None
-        Non-uniform-mesh counterpart of ``checkpoint_segments`` (chunk size,
-        not segment count). Forwarded to :meth:`forward`; raises
-        ``NotImplementedError`` on the uniform path — use
-        ``checkpoint_segments`` there.
+    checkpoint_every : int or tuple of int or None
+        Checkpoint block length or decreasing tuple of nested lengths on
+        one device. A final block may be shorter. Use only one of
+        ``checkpoint_every`` and ``checkpoint_segments``.
     report_every : int or None
-        Progress reporting for long solves. Forwarded to
-        each per-drive :meth:`run` call, tagged ``MSL drive pI/N`` so
-        the drives are distinguishable in a log. ``None`` (default) is
-        OFF and leaves the solve byte-identical. The measured case this
-        exists for: a 42.15 M-cell / 225,000-step call whose last log
-        line was written at second 0 and was still the last line 4 h
-        10 min later, with no way to tell slow from wedged. Ignored
-        (with a warning) on the differentiable ``eps_override``
-        channel, which routes through the traced :meth:`forward`.
+        Report progress per drive in ``run()``. This is refused with
+        ``eps_override``, a moving mesh or checkpoint options because
+        ``forward()`` has no host progress reporting.
 
     Returns
     -------
@@ -457,6 +450,7 @@ def compute_msl_s_matrix(
         ):
             if value is not None:
                 raise RfxUnsupported(f"compute_msl_s_matrix({name}=..., devices=...): {reason}")
+    checkpointed = checkpoint_every is not None or checkpoint_segments is not None
     resolve_field_dtype(self._precision)
     _diagnostics = ()
     from rfx.probes.msl_wave_decomp import extract_msl_nprobe
@@ -486,6 +480,11 @@ def compute_msl_s_matrix(
     from rfx.model.msl_mesh import msl_layout_declaration
     layout = msl_layout_declaration(self)
     moving = layout is not self
+    use_forward = eps_override is not None or moving or checkpointed
+    if use_forward and report_every is not None:
+        raise RfxUnsupported(
+            "compute_msl_s_matrix: report_every is unavailable in forward(). "
+            "Omit report_every with eps_override, traced mesh widths or checkpoints.")
     if moving and devices is not None:
         raise RfxUnsupported("compute_msl_s_matrix on a traced mesh needs a single device.")
     if moving and raw_3probe_dump_path is not None:
@@ -509,7 +508,7 @@ def compute_msl_s_matrix(
         dz_arr, port_idx_meta, beta0_per_port, z0_hj_per_port, eps_r_ref_per_port, line_eps_per_port, declared_refs, trace_k_per_port = _msl_stages._prepare_msl_geometry(
             _msl_cell_profile, entries, eps_override, freqs_arr, grid, hammerstad_jensen_z0_eps_eff, is_nonuniform,
             jax, msl_ampere_pair, msl_cell, msl_cross_section_span, msl_ports, n_ports,
-            layout,
+            layout, devices=devices,
         )
 
     if moving:
@@ -532,18 +531,7 @@ def compute_msl_s_matrix(
                 self, trace_k_per_port,
             )
 
-        if eps_override is not None or moving:
-            if report_every is not None:
-                import warnings as _w667
-                _w667.warn(
-                    "report_every is ignored on the "
-                    "compute_msl_s_matrix differentiable channel: "
-                    "that channel routes through forward(), which is "
-                    "the differentiable (traced) path, and host-side "
-                    "wall-clock progress reporting cannot run under a "
-                    "trace.",
-                    ConfigurationWarning, stacklevel=2,
-                )
+        if use_forward:
             fwd_result = variant.forward(
                 eps_override=eps_override,
                 n_steps=n_steps,
@@ -579,7 +567,7 @@ def compute_msl_s_matrix(
 
         plane_records.append((variant, ez_probe_names, h_probe_names, planes))
 
-    (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs) = _assemble_msl_plane_records(
+    (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, single_ratio_bins, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs) = _assemble_msl_plane_records(
         plane_records, entries=entries, freqs_arr=freqs_arr, grid=grid, msl_ports=msl_ports,
         n_probes_per_port=n_probes_per_port, probe_xs=probe_xs, h_stencils=h_stencils,
         dz_arr=dz_arr, port_idx_meta=port_idx_meta, beta0_per_port=beta0_per_port,
@@ -632,17 +620,17 @@ def compute_msl_s_matrix(
         fit_span_phase = None
         fit_amplification = None
 
-    if moving and is_tracer(jax.lax.stop_gradient(S)):
+    if is_tracer(jax.lax.stop_gradient(S)):
         from rfx._traced_check import traced_check
 
-        def check_extraction(reflection, impedance):
+        def check_extraction(reflection, impedance, references):
             _msl_stages._check_msl_extraction(
                 RfxRefusal, reflection, _diagnostics, diagnostic_refusal, entries, freqs_arr,
                 jax, n_ports, probe_clearance, impedance, reliable, strict_extractor,
-                z0_hj_per_port,
+                references,
             )
 
-        traced_check("compute_msl_s_matrix", "MSL extraction", check_extraction, S, raw_z0)
+        traced_check("compute_msl_s_matrix", "MSL extraction", check_extraction, S, raw_z0, z0_hj_per_port)
     else:
         _msl_stages._check_msl_extraction(
             RfxRefusal, S, _diagnostics, diagnostic_refusal, entries, freqs_arr,
@@ -652,7 +640,7 @@ def compute_msl_s_matrix(
 
     _msl_stages._dump_msl_record(
         S, Z0_per_run, _reported, beta_first, declared_refs, entries, freqs_arr,
-        grid, h_stencils, msl_assembly, msl_planes, n_ports, n_probes_per_port, n_steps,
+        grid, h_stencils, msl_assembly, single_ratio_bins, msl_planes, n_ports, n_probes_per_port, n_steps,
         num_periods, raw_3probe_dump_path, raw_i1, raw_i1_left, raw_i1_same_index, raw_q,
         raw_v, raw_z0, s_line_refs, self,
         raw_fit_span_phase, raw_fit_amplification,

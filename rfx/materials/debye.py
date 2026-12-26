@@ -92,6 +92,22 @@ def debye_e_component(coeffs: DebyeCoeffs, c: int, e_old, curl, p,
     return e_new, p_new
 
 
+def close_debye_polarization(coeffs: DebyeCoeffs, p_old: DebyeState, before, after) -> DebyeState:
+    """``P^{n+1}`` from the field the step really ends with.
+
+    An absorber, an electric drive, a lumped element or a conductor changes E after its curl update, each as a
+    change of displacement over the same denominator ``Cb``. The pole answers the whole of ``E^{n+1}``, so the
+    polarization is formed from ``before`` (the state that entered the step) and ``after`` (the state that
+    leaves it). Formed at the curl update it misses ``beta`` times every later change, and the charge that a
+    current source leaves is too small.
+    """
+    return DebyeState(*(
+        (coeffs.alpha * p + per_component(coeffs.beta, "beta")[c] * (new[None] + old[None]))
+        .astype(jnp.promote_types(p.dtype, new.dtype))
+        for c, (p, old, new) in enumerate(zip(
+            (p_old.px, p_old.py, p_old.pz), (before.ex, before.ey, before.ez), (after.ex, after.ey, after.ez)))))
+
+
 _LAZY_EXPORTS = {
     "update_e_debye": "rfx.stepping.poles",
 }

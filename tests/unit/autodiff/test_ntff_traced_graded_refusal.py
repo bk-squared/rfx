@@ -196,6 +196,9 @@ def test_compute_rcs_refuses_traced_far_field_before_numpy(monkeypatch):
 
     with pytest.raises(TracedStructureRefusal, match="ntff:numpy-postprocessing: compute_rcs"):
         jax.jvp(objective, (jnp.float32(1),), (jnp.float32(1),))
+    with pytest.raises(TracedStructureRefusal, match="compute_rcs requires concrete materials"):
+        jax.jvp(lambda value: rcs.compute_rcs(grid, materials._replace(eps_r=value * ones), 1, f0=6e9),
+                (jnp.float32(1),), (jnp.float32(1),))
 
 
 @pytest.mark.parametrize("route", ["export", "constructor"])

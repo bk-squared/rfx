@@ -517,3 +517,17 @@ def test_slab_warmup_table_carries_the_same_weight(material_drive):
     warm = np.asarray(run(jnp.float32(.5), n_warmup=2)['time_series'])
     assert np.any(plain != 0)
     np.testing.assert_array_equal(warm, plain)
+
+
+@pytest.mark.parametrize("density", [.9, .98, .99, .995])
+def test_design_window_of_nearly_full_metal_keeps_its_remainder_and_slope(density):
+    """Four box cells of one density x let (1 - x)^4 of the edge through, with slope -4 (1 - x)^3, in single precision."""
+    from rfx.boundaries.pec import pec_occupancy_box_keep
+    rest = 1. - np.float64(np.float32(density))
+
+    def factor(x, c):
+        return pec_occupancy_box_keep((2, 5, 2, 5, 2, 5), jnp.full((3, 3, 3), x), shape=(8, 8, 8), dtype=jnp.float32)[1][c][2, 2, 2]
+    for c in range(3):
+        value, slope = jax.value_and_grad(factor)(jnp.float32(density), c)
+        assert float(value) == pytest.approx(rest**4, rel=1e-6)
+        assert float(slope) == pytest.approx(-4 * rest**3, rel=1e-6)

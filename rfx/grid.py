@@ -167,11 +167,19 @@ def axis_kinds(boundary_depths):
     return result
 
 
-def domain_cells(domain, dx, boundary_depths):
-    """Interior cell count per axis of ``domain`` from its resolved faces."""
+def domain_cells(domain, dx, boundary_depths, *, conformal_faces=()):
+    """Size each physical axis. A high cut requires the cell containing it."""
     kinds = axis_kinds(boundary_depths)
-    return tuple(realized_cells(float(length), dx, kinds[axis])
+    return tuple(cells_spanning(float(length), dx)
+                 if kinds[axis] == "wall" and f"{axis}_hi" in conformal_faces
+                 else realized_cells(float(length), dx, kinds[axis])
                  for axis, length in zip("xyz", domain))
+
+
+def fitted_walls(kinds, conformal_faces, is_2d):
+    """Only node walls constrain the automatic wall-spacing search."""
+    return "".join(a for a in "xyz" if kinds[a] == "wall"
+                   and f"{a}_hi" not in conformal_faces and not (is_2d and a == "z"))
 
 
 class Grid:
@@ -223,8 +231,8 @@ class Grid:
         periodic_axes: str = "",
         boundary_depths: tuple | None = None,
     ):
-        """In 3D, along a non-periodic axis, N interior cells carry N + 1 nodes, so walls on the
-        first and last of them span exactly ``N * dx``."""
+        """N nonperiodic cells carry N + 1 nodes. A conformal high wall can
+        cut the last cell before the last node."""
         if mode not in ("3d", "2d_tmz", "2d_tez"):
             raise ValueError(f"mode must be '3d', '2d_tmz', or '2d_tez', got {mode!r}")
         invalid_axes = sorted(set(cpml_axes) - set("xyz"))
@@ -257,8 +265,7 @@ class Grid:
         kinds = axis_kinds(self.boundary_depths)
         self.dx = _periodic_resolution(
             domain, self.periodic_axes, requested_dx, automatic=dx is None,
-            wall_axes="".join(a for a in "xyz" if kinds[a] == "wall"
-                              and not (self.is_2d and a == "z")))
+            wall_axes=fitted_walls(kinds, self.conformal_faces, self.is_2d))
         ndim = 2 if self.is_2d else 3
         self.dt = self.dx / (C0 * np.sqrt(float(ndim))) * 0.99
         if self.is_2d:
@@ -278,16 +285,23 @@ class Grid:
             self.pad_z_lo, self.pad_z_hi,
         )
 
-        self.nx = (realized_cells(domain[0], self.dx, kinds["x"]) + ("x" not in self.periodic_axes)
-                   + self.pad_x_lo + self.pad_x_hi)
-        self.ny = (realized_cells(domain[1], self.dx, kinds["y"]) + ("y" not in self.periodic_axes)
-                   + self.pad_y_lo + self.pad_y_hi)
-
-        if self.is_2d:
-            self.nz = 1
-        else:
-            self.nz = (realized_cells(domain[2], self.dx, kinds["z"]) + ("z" not in self.periodic_axes)
-                       + self.pad_z_lo + self.pad_z_hi)
+        counts = domain_cells(domain[:2] if self.is_2d else domain, self.dx, self.boundary_depths,
+                              conformal_faces=self.conformal_faces)
+        self.conformal_wall_ends = {}
+        for i, axis in enumerate("xyz"):
+            if kinds[axis] != "wall" or f"{axis}_hi" not in self.conformal_faces:
+                continue
+            if axis == "z" and self.is_2d:
+                continue
+            end = counts[i] * self.dx
+            length = float(domain[i])
+            if abs(length - end) > node_tie_tol(length, self.dx):
+                end = min(end, length)
+            self.conformal_wall_ends[axis] = float(end)
+        self.nx = counts[0] + ("x" not in self.periodic_axes) + self.pad_x_lo + self.pad_x_hi
+        self.ny = counts[1] + ("y" not in self.periodic_axes) + self.pad_y_lo + self.pad_y_hi
+        self.nz = (1 if self.is_2d else
+                   counts[2] + ("z" not in self.periodic_axes) + self.pad_z_lo + self.pad_z_hi)
 
         self.shape = (self.nx, self.ny, self.nz)
 

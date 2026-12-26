@@ -4,9 +4,7 @@ Validates the AD-friendly `Simulation.forward(port_s11_freqs=...)` path
 introduced for issue #72:
 
 1. PEC cavity (lossless) → |S11| ≈ 1 in the source bandwidth.
-2. JIT path agrees with the canonical Python-loop `extract_s11`
-   accumulator (tests/unit/sparams/test_sparam.py reference) within physical tolerance
-   on the same setup.
+2. JIT path agrees with the same record accumulated by a Python loop.
 3. `jax.grad` flows through `minimize_s11_at_freq_wave_decomp` to
    `eps_override` (the optimisation use case from issue #72).
 """
@@ -69,17 +67,17 @@ def test_pec_cavity_s11_magnitude_near_one():
 
 
 def test_jit_path_matches_python_loop_extractor():
-    """JIT-integrated path must agree with the canonical extract_s11 path.
-    The 0.05 tolerance absorbs ordering and precision differences between scan-body and Python accumulators.
-    """
+    """The compiled record and a Python loop over the same steps give one S11 from the voltage and the drive."""
     from rfx.grid import Grid
     from rfx.core.yee import init_state, init_materials
     from rfx.stepping.yee import update_e, update_h
     from rfx.boundaries.pec import apply_pec
     from rfx.sources.sources import LumpedPort, setup_lumped_port, apply_lumped_port
+    from rfx.measurement.port_waves import power_wave_matrix
+    from rfx.measurement.probes import _eager_drives
     from rfx.probes.probes import (
         init_sparam_probe, update_lumped_drive_ref_probe,
-        update_sparam_probe, extract_s11,
+        update_sparam_probe,
     )
 
     a, b, d = 0.05, 0.05, 0.025
@@ -109,7 +107,8 @@ def test_jit_path_matches_python_loop_extractor():
         state = apply_lumped_port(state, grid, port, t, materials)
         sprobe = update_sparam_probe(sprobe, state, grid, port, dt)
 
-    s11_loop = np.array(extract_s11(sprobe, z0=50.0))
+    source, average = _eager_drives([port], freqs, dt, n_steps, jnp.float32)
+    s11_loop = power_wave_matrix(np.asarray(sprobe.v_dft)[None, None], source, [50.], average)[0, 0]
 
     sim = _build_cavity_sim()
     result = sim.forward(
@@ -120,8 +119,8 @@ def test_jit_path_matches_python_loop_extractor():
     s11_jit = np.array(result.s_params[0, 0])
 
     diff = np.abs(s11_jit - s11_loop)
-    assert np.max(diff) < 0.05, (
-        f"JIT vs Python-loop disagree more than 0.05: "
+    assert np.max(diff) < 2e-3, (
+        f"JIT vs Python-loop disagree more than 0.002: "
         f"max_diff={np.max(diff):.4f}, jit={s11_jit}, loop={s11_loop}"
     )
 

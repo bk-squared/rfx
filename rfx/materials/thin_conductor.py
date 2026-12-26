@@ -597,7 +597,7 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
                         "f0 sheets of different orientation do not share "
                         "cells (PEC sheets may still cross freely).")
     sheets = [_edge_spec(sp) for sp in specs]
-    masks = realized_pec_edge_masks(None, sheets=sheets, periodic=periodic)
+    masks = realized_pec_edge_masks(_host_cells(specs[0]), sheets=sheets, periodic=periodic)
     if pec_edge_masks is not None:
         masks = tuple(m & ~p for m, p in zip(masks, pec_edge_masks, strict=True))
     sigma = [None, None, None]
@@ -608,6 +608,12 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
             if part is not None:
                 sigma[c] = part if sigma[c] is None else sigma[c] + part
     return SheetImpedanceCtx(*masks, tuple(sigma), footprint)
+
+
+def _host_cells(sp):
+    """No solid metal, held where the films are while the grid is assembled on the host."""
+    from rfx.model.host_assembly import assembly_device
+    return jnp.zeros_like(sp.sigma_sheet, dtype=bool) if assembly_device() is not None else None
 
 
 def _edge_spec(sp):
@@ -644,7 +650,8 @@ def sheet_contributions(specs, masks, periodic, sheets=None):
     else:
         if sheets is None:
             sheets = [_edge_spec(sp) for sp in specs]
-        owners = [realized_pec_edge_masks(None, sheets=[s], periodic=periodic) for s in sheets]
+        owners = [realized_pec_edge_masks(_host_cells(sp), sheets=[s], periodic=periodic)
+                  for sp, s in zip(specs, sheets, strict=True)]
         joins = list(masks)
         for own in owners:
             joins = [m & ~o for m, o in zip(joins, own, strict=True)]
@@ -667,7 +674,7 @@ def sheet_contributions(specs, masks, periodic, sheets=None):
         yield tuple(parts)
 
 
-def sheet_update_coeffs(sigma_sheet, materials, dt):
+def sheet_update_coeffs(sigma_sheet, eps_r, sigma, dt):
     """Holland exponential-stepping E-update coefficients (A, B).
 
     Exact per-step integration of the Ampere ODE at a sheet edge,
@@ -689,16 +696,97 @@ def sheet_update_coeffs(sigma_sheet, materials, dt):
 
     Ambient precision (PROMOTE, never PIN): coefficients are computed in
     the dtype jnp promotes from the inputs; callers cast at apply time.
-    ``eps_r`` is the BACKGROUND permittivity at the sheet cells (the f0
-    branch does not overwrite it).
+    ``eps_r`` and ``sigma`` are the background values of the EDGE, the ones
+    the E update divides its curl by (:func:`sheet_edge_coeffs`).
     """
-    components = isinstance(sigma_sheet, tuple)
-    pairs = []
-    for sigma in sigma_sheet if components else (sigma_sheet,):
-        pair = (None, None) if sigma is None else si_value_eps_r_grad(
-            _sheet_coeffs_si, _sheet_coeffs_eps_r, materials.eps_r, materials.sigma, sigma, dt)
-        pairs.append(pair)
-    return tuple(zip(*pairs)) if components else pairs[0]
+    return si_value_eps_r_grad(_sheet_coeffs_si, _sheet_coeffs_eps_r,
+                               eps_r, sigma, sigma_sheet, dt)
+
+
+def sheet_has_edges(mask):
+    """False only for a component that is known to carry no sheet edge."""
+    from rfx.core.jax_utils import is_tracer
+    if mask is None:
+        return False
+    if is_tracer(mask) or not getattr(mask, "is_fully_addressable", True):
+        return True
+    return bool(np.asarray(mask).any())
+
+
+def _sheet_sigma_of(context, axis):
+    """The sheet conductivity of one E component; a context may carry one array for all three."""
+    sigma = context.sigma_sheet
+    return sigma[axis] if isinstance(sigma, tuple) or sigma.ndim == 4 else sigma
+
+
+def sheet_edge_coeffs(context, components, dt, *, added=False, electric=(0, 1, 2)):
+    """``(A, B)`` of :func:`sheet_update_coeffs` for each E component.
+
+    ``components`` is the realized component record of the run's materials.
+    Its ``eps_update`` and ``sigma_update`` are what the E update reads on the
+    same edges, so on a board's surface the sheet sees the mean of board and
+    air, not one of the two cells. The sheet conductivity of each edge already
+    holds the share of its row that the drawn sheet covers. The entry of a
+    component without a sheet edge (a flat sheet's normal) or outside
+    ``electric`` (the E components the grid steps) is ``None``.
+
+    ``added`` appends ``B / Cb``, ``Cb`` the coefficient of the ordinary E
+    update: it turns what the absorber, an incident wave or a waveguide port
+    added to E with ``Cb`` into the same current under the sheet's law.
+    """
+    coefficients: list[tuple[object, ...] | None] = []
+    for c, mask in enumerate((context.mask_ex, context.mask_ey, context.mask_ez)):
+        sigma_sheet = _sheet_sigma_of(context, c)
+        if c not in electric or sigma_sheet is None or not sheet_has_edges(mask):
+            coefficients.append(None)
+            continue
+        eps, sigma = components.eps_update[c], components.sigma_update[c]
+        a, b = sheet_update_coeffs(sigma_sheet, eps, sigma, dt)
+        if added:
+            from rfx.core.yee import e_update_coeffs
+            coefficients.append((a, b, b / e_update_coeffs(eps, sigma, dt)[1]))
+        else:
+            coefficients.append((a, b))
+    return tuple(coefficients)
+
+
+def sheet_law_at(context, axis, cell, operands, dt):
+    """``(on, B)`` at one E edge: whether the sheet steps it, and the coefficient its law gives a current there.
+
+    ``operands`` returns the edge's realized ``(eps_r, sigma)`` and is read on a sheet edge only.
+    ``B`` is ``None`` when the edge is known to carry no sheet.
+    """
+    from rfx.core.jax_utils import is_tracer
+    mask = (context.mask_ex, context.mask_ey, context.mask_ez)[axis]
+    sigma_sheet = _sheet_sigma_of(context, axis)
+    on = False if mask is None or sigma_sheet is None else mask[cell]
+    if not is_tracer(on):
+        on = bool(on)
+        if not on:
+            return False, None
+    eps_r, sigma = operands()
+    return on, sheet_update_coeffs(sigma_sheet[cell], eps_r, sigma, dt)[1]
+
+
+def sheet_meets_absorber(context, grid, axes):
+    """Whether the absorber adds to E on a sheet edge; a mask that cannot be read here counts as yes.
+
+    The absorber of an axis adds to the components perpendicular to it.
+    """
+    from rfx.core.jax_utils import is_tracer
+    for c, mask in enumerate((context.mask_ex, context.mask_ey, context.mask_ez)):
+        if not sheet_has_edges(mask):
+            continue
+        if is_tracer(mask) or not getattr(mask, "is_fully_addressable", True):
+            return True
+        for a, name in enumerate("xyz"):
+            if a == c or name not in axes:
+                continue
+            rows = np.asarray(mask).any(axis=tuple(b for b in range(3) if b != a))
+            lo, hi = getattr(grid, f"pad_{name}_lo"), getattr(grid, f"pad_{name}_hi")
+            if (lo and rows[:lo + 1].any()) or (hi and rows[-hi - 1:].any()):
+                return True
+    return False
 
 
 def _sheet_coeffs_si(eps_r, sigma, sigma_sheet, dt):
@@ -841,22 +929,11 @@ def conductor_footprint(
 
 
 def warn_sheet_planes_inside_dielectric(sheets, eps_r) -> None:
-    """a realized sheet plane buried strictly inside a dielectric.
+    """Report equal dielectric samples across a realized sheet.
 
-    A sheet is realized ON one node plane.  When the primal cells on BOTH
-    sides of that plane along the sheet's normal carry the SAME dielectric,
-    the declared conductor is sitting half a cell inside a dielectric body
-    rather than on its interface — the geometry the declaration described
-    (a foil ON the laminate) is not the geometry the lattice realized.
-    That is the measurement in its honest form: the cavity gains a
-    half-cell of the wrong medium in series, 17 % on a 127 µm stack.
-
-    Reported through the ordinary ``warnings`` channel, once per sheet.
-    Nothing is re-sampled and nothing is refused — the remedy is to draw
-    the dielectric boxes up to the sheet plane, or the sheet on the
-    interface.  Preflight formalises this as a named check; this guard is
-    preflight-independent so the assembly warns even when preflight is
-    skipped.
+    A foil between matching laminates and a misplaced exterior sheet can
+    produce the same samples. The two values alone cannot establish a
+    displacement. Warn once per affected sheet without changing the grid.
 
     A no-op when there are no sheets or when ``eps_r`` is traced (the
     comparison would concretize a tracer).
@@ -891,15 +968,13 @@ def warn_sheet_planes_inside_dielectric(sheets, eps_r) -> None:
         _warnings.warn(
             f"PEC sheet {getattr(sp, 'name', None) or '<unnamed>'!s} realizes "
             f"on node plane {k} of axis {'xyz'[a]}, and the cells on BOTH "
-            f"sides of that plane carry the same dielectric (eps_r = "
-            f"{eps_val:.4g}) over {n_buried} of its footprint nodes. The "
-            "sheet is therefore buried half a cell inside the dielectric "
-            "instead of lying on its interface, so the realized cavity "
-            "carries half a cell of the wrong medium in series (a sheet-bounded "
-            "127 um dielectric stack measured a 17 % excess in sum(d/eps), "
-            "the series-capacitance electrical thickness). Draw the "
-            "dielectric bodies up to the sheet plane, or move the sheet to "
-            "the interface. Nothing is re-sampled.",
+            f"sides of that plane have the same dielectric permittivity (eps_r = "
+            f"{eps_val:.4g}) over {n_buried} of its footprint nodes. "
+            "This is expected for an inner plane between matching laminates. "
+            "If you intended an exposed sheet, check whether it is buried "
+            "inside a dielectric. A displaced interface changes the series "
+            "capacitance. Align the sheet and the intended dielectric face "
+            "on the same mesh line. Nothing is re-sampled.",
             AccuracyWarning,
             stacklevel=user_stacklevel(),
         )

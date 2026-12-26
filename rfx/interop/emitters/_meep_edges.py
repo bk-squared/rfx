@@ -95,11 +95,7 @@ def _slabs(shape):
 
 
 def _samples(model, electric, axis, indices, walls):
-    """Read only the incident cells of one slab, in the uniform update's order.
-
-    rfx advances E with the mean eps_r of the four cells and then solves the Kerr law with the eps_r of the
-    cell at the edge index. In terms of D with the mean eps_r, that is chi3 times mean over cell.
-    """
+    """Read only the incident cells of one slab, in the uniform update's order."""
     materials, _, lorentz = model.assembly[:3]
     shape = model.grid.shape
     high = [np.minimum(i, n - 2) if w else i for i, n, w in zip(indices, shape, walls)]
@@ -119,15 +115,9 @@ def _samples(model, electric, axis, indices, walls):
         values = np.broadcast_to(np.asarray(cells), shape)
         return _edge_mean_four([values[corner].astype(materials.eps_r.dtype, copy=False) for corner in corners])
 
-    eps = mean(materials.eps_r)
-    yield eps
+    yield mean(materials.eps_r)
     yield mean(materials.sigma)
-    if model.assembly[6] is None:
-        yield np.asarray(0.)
-    else:
-        own = np.ix_(*indices)
-        chi, cell = np.asarray(model.assembly[6])[own], np.broadcast_to(np.asarray(materials.eps_r), shape)[own]
-        yield np.where(eps == cell, chi, chi * (eps / cell))
+    yield np.asarray(0.) if model.assembly[6] is None else mean(model.assembly[6])
     if lorentz is not None:
         for mask in lorentz[1]:
             yield mean(mask)

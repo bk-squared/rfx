@@ -54,7 +54,7 @@ The boundary decides what happens at the edge of the domain.
 | `"pec"` | closed problems: cavities, shielded boxes | energy cannot leave, so resonances ring indefinitely |
 | `"pmc"` (via `BoundarySpec`) | a symmetry plane, which halves the problem | only where the fields really are symmetric |
 | `"periodic"` (via `BoundarySpec`) | infinite arrays and unit cells | the paired faces go together |
-| `"upml"` | legacy absorber | reflects noticeably more than CPML; prefer CPML |
+| `"upml"` | another name for `"cpml"` | builds the same absorber |
 
 A single string (`"cpml"`, `"pec"` or `"upml"`) applies to all six faces. To
 set each face separately, or to use `"pmc"` or `"periodic"`, pass a
@@ -113,7 +113,7 @@ substrate = Box((0.005, 0.005, 0.004), (0.015, 0.015, 0.005))
 foil = Box((0.005, 0.005, 0.004), (0.015, 0.015, 0.004))   # zero thickness in z
 block = Box((0.007, 0.007, 0.006), (0.009, 0.009, 0.007))
 
-# x and y mesh lines placed 0.35 cell inside the foil's drawn edges.
+# x and y mesh lines placed so that the foil is solved at its drawn size.
 profiles = edge_aware_profiles((0.02, 0.02, 0.01), 0.5e-3,
                                sheets=[foil], solids=[substrate, block])
 
@@ -139,15 +139,14 @@ sim.fidelity_report()   # declared vs realized planes for every entity
 The first `add_thin_conductor` call warns that the sheet is lossless PEC. That
 warning is expected: see the materials note above.
 
-Preflight takes a sheet's free edge to lie 0.35 of a cell past its last mesh
-node, so on a plain uniform grid it predicts this 10 mm foil wider than drawn.
+A sheet's free edge is solved a fraction of a cell past its last mesh node
+(0.354 cell for square cells), so on a plain uniform grid it predicts this 10 mm foil wider than drawn.
 Preflight reports a sheet predicted more than 1 % off its drawing as an error, so
 `run()` and `forward()` stop before the first step. Build the in-plane mesh with
 `rfx.mesh_edges.edge_aware_profiles`, as above: it puts the sheet's last nodes
-0.35 cell inside its drawn edges. The offset was measured where the cell
-normal to the sheet is as long as the in-plane cell beside its edge; here they
-are 0.5 and 0.475 mm, a ratio of 1.05, and the foil lies on the substrate's
-bottom face, where the offset at that ratio has not been measured. Or pass
+0.35 cell inside its drawn edges, which suits the nearly square cells here.
+[Mesh lines at sheet edges](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)
+says what to do with other cells. Or pass
 `Simulation(..., snap="declared")` to accept the difference as a warning,
 recorded in `sim.realized_geometry()`. With the graded in-plane mesh, preflight
 also warns that the grading reaches the cells next to an absorbing face, which

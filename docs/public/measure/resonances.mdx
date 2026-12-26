@@ -85,10 +85,10 @@ the first unless you pass `probe_idx=`, and returns a list of
   Pass `waveform=` with a `GaussianPulse` or `ModulatedGaussian` (as above)
   and rfx skips twice the pulse's peak time `t0`; another waveform object
   falls back to the estimate below. Pass
-  `source_decay_time=` in seconds to set it yourself. With neither, rfx
-  assumes a `GaussianPulse` with bandwidth 0.8 and `f0` at the centre
-  of `freq_range`; it does not look at your source, so a longer pulse is fitted
-  while it is still driving.
+  `source_decay_time=` in seconds to set it yourself. With neither, the
+  window starts at the end of the last drive of the run
+  (`Result.source_end_index`), and not before the end of a `GaussianPulse`
+  of fractional bandwidth 0.8 centred in `freq_range`.
   The window starts at `ceil(source_decay_time / dt)` and must contain at
   least 20 samples before centering or resampling. Zero selects the whole
   record and still requires 20 samples. An insufficient record raises
@@ -119,7 +119,7 @@ skip = 2 * pulse.t0                                   # what waveform= skipped
 probe_modes = matrix_pencil_from_probe(series, dt, (4e9, 7e9), source_decay_time=skip)
 
 ring = series[int(np.ceil(skip / dt)):]               # the free ring-down
-fit = matrix_pencil(ring - ring.mean(), dt, 4e9, 7e9)
+fit = matrix_pencil(ring, dt, 4e9, 7e9)
 for m in (probe_modes[0], fit[0]):
     print(f"{m.freq / 1e9:.3f} GHz   Q = {m.Q:.0f}")
 ```
@@ -129,8 +129,17 @@ for m in (probe_modes[0], fit[0]):
 5.390 GHz   Q = 200
 ```
 
-Both give the mode `find_resonances` found: it is the same fit on the same
-window.
+Both recover the same mode in this example. For a probe with an unknown
+constant offset, use `matrix_pencil_from_probe` or `find_resonances`. They
+remove the constant direction before choosing the pole count and fit an
+offset alongside the amplitudes. The direct `matrix_pencil` fits the samples
+as supplied.
+
+Pass the raw samples. A short oscillation can have a nonzero sample mean
+even with no DC offset. Subtracting that mean before a direct fit can
+introduce an extra constant and make a decaying mode look like growth when
+the fit retains only two poles. Check the sign of `decay` on a longer
+post-drive window before drawing a stability conclusion.
 
 `matrix_pencil` takes `min_Q` (default 1), `max_modes` (50), `sv_threshold`
 (1e-3, a relative singular-value cut, not a calibrated noise bound),
@@ -159,16 +168,13 @@ deprecated aliases in the `rfx.harminv` module (see [Upgrading to 2.0](/rfx/star
   moves frequency by at most 0.2 % and Q by at most 10 % against a fit of
   every sample
   (`tests/unit/misc/test_harminv_decimation.py`).
-- **Records that hold nothing in the band.** A record of zeros returns no
-  modes, nor does a short window holding only a tone outside the band, and
+- **No modes the record does not hold.** A record of zeros returns no modes,
+  nor does a short window holding only a tone outside the band, and
   `find_resonances` returns the same modes as a direct `matrix_pencil` call on
   the same window
-  (`tests/contracts/test_find_resonances_window_adds_no_modes.py`). A long
-  record is different: it is resampled, and the filter before that lets about
-  1/500 of the amplitude of the modes above the band through. A band that
-  holds no mode, or only weak ones, can then list one that is not there. To
-  check a band below the strong modes, ask for the whole range the pulse
-  excites, up to `freq_max`, and read your band out of that list.
+  (`tests/contracts/test_find_resonances_window_adds_no_modes.py`). A mode
+  more than about 50 dB weaker than the ringing above the band can be missing
+  from a long record, which is resampled before the fit.
 - **Graded meshes.** Stored records of PEC cavities graded along z return
   exactly the modes in the band
   (`tests/oracle/test_harminv_retained_cavity_records.py`).

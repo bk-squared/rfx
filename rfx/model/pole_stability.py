@@ -173,6 +173,8 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
 
     Widths include one neighbour on each side, wrapping periodic seams. Material
     values belong to the cell itself, never to the conformally scaled H faces.
+    The storage row beyond an electric or magnetic wall on a high face is no
+    cell of the model and no update reads it, so it is not judged.
     ``x_range`` selects owned global rows when materials contain just one slab.
     ``conservative`` is either the fine-grid budget for coarse subgrid cells or
     ``'conformal'`` for the cut-cell floor's unmeasured material margin.
@@ -197,6 +199,10 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
     eps = electric_cells(materials, "eps_r")
     mu = getattr(materials, 'mu_r', None)
     box_eps = None if design_box is None else design_box.eps_r
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    beyond = [(slice(None),) * axis + (-1,) for axis, wall in enumerate(unpadded_high_walls(grid))
+              if wall and not periodic[axis] and grid.shape[axis] > 1
+              and (axis or x_range is None or x_range[1] == grid.shape[0])]
     factor = 1.
     if stencil_order == 4:
         from rfx.core.yee import _C4_NEAR, _C4_FAR
@@ -209,6 +215,8 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
             b = design_box.bounds
             eps[tuple(slice(b[2*a], b[2*a+1]) for a in range(3))] = box_eps
         product = eps * (1. if mu is None else np.asarray(mu, dtype=np.float64))
+        for row in beyond:
+            product[row] = np.inf
         widths = tuple(np.atleast_1d(np.asarray(w, dtype=np.float64)) for w in widths)
         local = np.zeros(product.shape, dtype=np.float64)
         positions: list[tuple[np.ndarray, np.ndarray]] = []
@@ -267,6 +275,8 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
             b = design_box.bounds
             eps = eps.at[tuple(slice(b[2*a], b[2*a+1]) for a in range(3))].set(box_eps)
         product = eps if mu is None else eps * jnp.asarray(mu, dtype)
+        for row in beyond:
+            product = product.at[row].set(jnp.inf)
         delta = jnp.asarray(2. ** -16, dtype)
         if conservative == 'conformal':
             return product < 1. + delta

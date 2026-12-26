@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 from rfx import Box, GaussianPulse, Simulation, Sphere
-from rfx.measurement.record_end import echo_delay_bound, echo_delay_bound_on_grid, with_echo_bound
+from rfx.measurement.echo_bound import echo_delay_bound_on_grid
+from rfx.measurement.record_end import echo_delay_bound, with_echo_bound
 from rfx.ringdown import RingdownSpec
 
 
@@ -142,8 +143,16 @@ def test_traced_profile_has_a_conservative_requirement():
     assert required <= actual <= required * (1 + margin)
 
 
+def assembled_bound(sim, freqs=None):
+    """The runners' own reader on this declaration's materials and poles."""
+    from rfx.measurement.echo_bound import runner_echo_bound
+    grid = sim._build_realized_grid()
+    materials, debye, lorentz = sim._assemble_materials(grid)[:3]
+    return runner_echo_bound(sim, grid, materials, freqs=freqs, debye=debye, lorentz=lorentz)
+
+
 def test_drude_interior_does_not_raise_the_echo_index():
-    """A conductor contributes its background index, excluding its Drude pole."""
+    """The background index is finite even when the delay is unbounded."""
     from rfx.materials.lorentz import drude_pole
 
     eps_inf, mu_r = 2.25, 1.44
@@ -151,9 +160,9 @@ def test_drude_interior_does_not_raise_the_echo_index():
     sim.add_material('conductor', eps_r=eps_inf, mu_r=mu_r,
                      lorentz_poles=[drude_pole(2 * np.pi * 3e9, 2.300874e8)])
     sim.add(Box((0., 0., 0.), (.018, .012, .012)), material='conductor')
-    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
-    assert not bound.get('reason'), bound
-    assert np.isfinite(bound['tau_max']) and np.isfinite(bound['n_max'])
+    bound = assembled_bound(sim)
+    assert np.isposinf(bound['tau_max']) and np.isfinite(bound['n_max'])
+    assert np.isposinf(echo_delay_bound_on_grid(sim._build_realized_grid(), bound)['tau_max'])
     expected = np.nextafter(np.sqrt(np.float32(eps_inf) * np.float32(mu_r)), np.float32(np.inf))
     assert bound['n_max'] == expected
 
@@ -166,9 +175,8 @@ def test_undamped_lorentz_resonance_in_the_read_band_refuses_the_bound():
     sim.add_material('resonant', eps_r=2.,
                      lorentz_poles=[lorentz_pole(1., 2 * np.pi * 3e9, 0.)])
     sim.add(Box((0., 0., 0.), (.018, .012, .012)), material='resonant')
-    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim, freqs=[2e9, 4e9])
-    assert bound['tau_max'] is None
-    assert 'undamped Lorentz resonance lies inside the read band' in bound['reason']
+    with pytest.raises(ValueError, match='undamped Lorentz resonance lies inside the read band'):
+        assembled_bound(sim, freqs=[2e9, 4e9])
 
 
 @pytest.mark.parametrize('n', [4232, 3200])
@@ -339,6 +347,78 @@ def test_sheet_scene_with_runner_inputs_is_refused_by_name(scene, named):
     assert f"a scene with a PEC sheet or wire and {named}" in reason
     assert "settling_echo_bound" in reason
 
+
+def closed_box(graded, size=(.030, .020, .016), **kwargs):
+    """A closed metal box of 1 mm cells, without any PEC sheet."""
+    if graded:
+        kwargs["dz_profile"] = np.full(int(round(size[2] / 1e-3)), 1e-3)
+    return Simulation(freq_max=10e9, domain=size, dx=1e-3, **{"boundary": "pec", **kwargs})
+
+
+def guide_port(graded):
+    sim = closed_box(graded, (.060, .020, .016), boundary=dict(x="cpml", y="pec", z="pec"), cpml_layers=8)
+    sim.add_waveguide_port(.012, direction="+x", mode=(1, 0), mode_type="TE", f0=8.1e9,
+                           freqs=np.array([8e9, 8.2e9]))
+    return sim
+
+
+def coax_port(graded):
+    sim = closed_box(graded, (.030, .020, .060), boundary="cpml", cpml_layers=8)
+    return sim.add_coaxial_port((.0065, .0065, .004), face="top", pin_length=0.)
+
+
+def blocks(sim, *materials):
+    for i, (name, kwargs) in enumerate(materials):
+        sim.add_material(name, **kwargs)
+        sim.add(Box((.002 + .014 * i, .002, .002), (.012 + .014 * i, .018, .006)), material=name)
+    return sim
+
+
+def port_beside_lorentz(graded):
+    sim = blocks(closed_box(graded), lorentz_block())
+    sim.add_flux_monitor(axis="x", coordinate=.020, freqs=np.array([3e9]))
+    return with_port(sim)
+
+
+def capacitor_in_dielectric(graded):
+    sim = blocks(closed_box(graded), ("d", dict(eps_r=2.6)))
+    sim.add_lumped_rlc(position=(.006, .010, .004), component="ez", C=100e-9)
+    sim.add_source(position=(.015, .010, .008), component="ez", waveform=GaussianPulse(f0=5e9, bandwidth=1.0))
+    return sim
+
+
+def port_and_dielectric(graded):
+    return with_port(blocks(closed_box(graded), ("d", dict(eps_r=9.))))
+
+
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+@pytest.mark.parametrize("scene, refused", [
+    (guide_port, "waveguide ports"), (coax_port, "coaxial ports"),
+    (port_beside_lorentz, "dispersive media"), (capacitor_in_dielectric, "lumped RLC elements"),
+    (port_and_dielectric, None),
+], ids=["waveguide-port", "coaxial-port", "lorentz-medium", "lumped-capacitor", "lumped-port"])
+def test_helper_never_gives_less_than_the_run_judges_with(scene, refused, graded):
+    """A record sized from the helper is long enough for the run, or the helper names what only a run knows."""
+    sim = scene(graded)
+    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        judged = sim.run(n_steps=4, skip_preflight=True).settling_echo_bound
+    assert judged["tau_max"] > 0
+    if refused is None:
+        assert bound["tau_max"] >= judged["tau_max"]
+    else:
+        assert f"a scene with {refused}" in bound["reason"] and "settling_echo_bound" in bound["reason"]
+
+
+def test_helper_covers_a_smoothed_run_of_separate_blocks():
+    """eps_r 9 and mu_r 4 in separate blocks: smoothing judges with their product, 1.8 against 0.9 ns."""
+    sim = point_source(blocks(closed_box(False), ("d", dict(eps_r=9.)), ("mag", dict(mu_r=4.))))
+    bound = echo_delay_bound(sim._build_realized_grid(), sim=sim)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        judged = sim.run(n_steps=4, skip_preflight=True, subpixel_smoothing=True).settling_echo_bound
+    assert bound["tau_max"] >= judged["tau_max"]
 
 
 @pytest.mark.parametrize("eps", [2.2, 4.4, 9.7, 11.3])

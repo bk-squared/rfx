@@ -25,6 +25,7 @@ inside on a lower face, outside on an upper face.
 """
 from __future__ import annotations
 
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -115,6 +116,11 @@ class MeshShape:
         self._mesh = mesh
         self._mask_cache: dict = {}
         self._ray = None
+
+    @cached_property
+    def _shell_winding(self) -> bool:
+        from rfx.geometry._mesh_scanline import use_shell_winding
+        return use_shell_winding(self._mesh)
 
     def _intersector(self):
         """Pinned double-precision ray engine (built once, reused).
@@ -212,6 +218,61 @@ class MeshShape:
         part is well resolved."""
         lo, hi = self.bounding_box()
         return float(min(hi[i] - lo[i] for i in range(3)))
+
+    def _unsampled_intervals(self, centres):
+        """Yield a missed solid or void per axis, witnessed between two samples.
+
+        Axis-aligned faces suggest probe locations. Only opposite occupancy at
+        both neighbouring centres establishes a miss on the same line.
+        """
+        from copy import copy
+
+        if not self._is_watertight:
+            return
+        lo, hi = self.bounding_box()
+        cropped = [line[(line >= lo[i]) & (line <= hi[i])]
+                   for i, line in enumerate(centres)]
+        triangles = np.asarray(self._mesh.triangles)
+        for axis, line in enumerate(centres):
+            xyz = triangles[:, :, axis]
+            planes = np.unique(xyz[np.all(xyz == xyz[:, :1], axis=1), 0])
+            ranks = np.searchsorted(line + _TIE_BREAK_EPS_M * _D1[axis], planes)
+            gaps = np.flatnonzero((ranks[1:] == ranks[:-1]) & (ranks[:-1] > 0)
+                                  & (ranks[:-1] < len(line))
+                                  & (np.diff(planes) > 2 * _TIE_BREAK_EPS_M))
+            transverse = [i for i in range(3) if i != axis]
+            area = len(cropped[transverse[0]]) * len(cropped[transverse[1]])
+            if not area or not len(gaps):
+                continue
+            batch = max(1, 1_000_000 // (3 * area))
+            found = set()
+            sample = copy(self)
+            for first in range(0, len(gaps), batch):
+                indices = gaps[first:first + batch]
+                right = ranks[indices]
+                mid = (planes[indices] + planes[indices + 1]) * 0.5
+                valid = (line[right - 1] < mid) & (mid < line[right])
+                if not valid.any():
+                    continue
+                right, mid = right[valid], mid[valid]
+                section = cropped.copy()
+                section[axis] = np.concatenate((line[right - 1], mid, line[right]))
+                sample._mask_cache = {}
+                mask = np.asarray(sample.mask_on_coords(*section))
+                left, centre, last = np.split(np.moveaxis(mask, axis, 0), 3)
+                missed = (left == last) & (left != centre)
+                for kind, hits in (("solid", missed & centre), ("void", missed & ~centre)):
+                    if kind in found or not hits.any():
+                        continue
+                    i, j, k = np.unravel_index(hits.argmax(), hits.shape)
+                    where = [0.] * 3
+                    where[axis] = mid[i]
+                    where[transverse[0]] = cropped[transverse[0]][j]
+                    where[transverse[1]] = cropped[transverse[1]][k]
+                    found.add(kind)
+                    yield axis, kind, where, line[right[i] - 1], line[right[i]]
+                if len(found) == 2:
+                    break
 
     def _projected_triangles(self, normal_axis):
         tangents = [a for a in range(3) if a != normal_axis]
@@ -319,7 +380,9 @@ class MeshShape:
     ) -> jnp.ndarray:
         """(Nx, Ny, Nz) bool occupancy at cell centres via point-in-mesh containment.
 
-        Watertight meshes use scanline parity within the bounding box. With
+        A single watertight shell uses scanline parity. Multiple shells use
+        nonzero winding so overlapping solids add and reversed inner shells
+        form cavities. Intersections between opposite windings raise. With
         ``validate=False``, non-watertight meshes retain the legacy oblique-ray
         path; their occupancy is direction-dependent and mathematically undefined.
 
@@ -356,7 +419,8 @@ class MeshShape:
                 from rfx.geometry._mesh_scanline import scanline_mask
                 inside = scanline_mask(
                     self._mesh.triangles, x[ix] + eps * _D1[0],
-                    y[iy] + eps * _D1[1], z[iz] + eps * _D1[2])
+                    y[iy] + eps * _D1[1], z[iz] + eps * _D1[2],
+                    winding=self._shell_winding)
             else:
                 X, Y, Z = np.meshgrid(x[ix], y[iy], z[iz], indexing="ij")
                 pts = np.column_stack([X.ravel(), Y.ravel(), Z.ravel()])

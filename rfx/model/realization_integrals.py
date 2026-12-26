@@ -128,7 +128,12 @@ def host_owner(sdf, index=0, owner=None, union=None):
     return owner
 
 
-def capture(grid, shapes, fraction, owner, component, *, face=False):
+def capture(grid, shapes, fraction, owner, component, *, face=False, group=None, volume=True, extents=True):
+    """Reduce one fill to the volumes and sizes of the bodies in it.
+
+    ``group`` names the bodies whose union is judged together, where a call reports one of them. ``volume`` and
+    ``extents`` choose what the call sets.
+    """
     from rfx.core.jax_utils import is_tracer
     from rfx.geometry.csg import Box
     store = quantities(grid)
@@ -137,7 +142,7 @@ def capture(grid, shapes, fraction, owner, component, *, face=False):
     ids = store.get("owners", {})
     if not any(id(s) in ids for s in shapes):
         return
-    group = tuple(ids[id(s)] for s in shapes if id(s) in ids)
+    group = tuple(ids[id(s)] for s in (shapes if group is None else group) if id(s) in ids)
     for key in group:
         store.setdefault("groups", {})[key] = group
     axis_weights = _axis_weights(grid, component, face=face)
@@ -155,14 +160,16 @@ def capture(grid, shapes, fraction, owner, component, *, face=False):
         key = ids[id(shape)]
         if not face and isinstance(shape, Box):
             if component == 3 and id(shape) in store.get("exact_boxes", ()):
-                extents = _box_dual_extents(grid, shape)
-                total = float(np.prod(extents))
+                sizes = _box_dual_extents(grid, shape)
+                total = float(np.prod(sizes))
             elif len(shapes) == 1 or (not grid.periodic_axes and _separate_box(shape, shapes)):
-                extents = _line_extents(np.where(selected, fraction, 0.), axis_weights)
+                sizes = _line_extents(np.where(selected, fraction, 0.), axis_weights)
             else:
-                extents = None
-            if extents is not None:
-                store.setdefault("extents", {}).setdefault(key, {})[component] = extents
+                sizes = None
+            if extents and sizes is not None:
+                store.setdefault("extents", {}).setdefault(key, {})[component] = sizes
+        if not volume:
+            continue
         store.setdefault("open" if face else "filled", {}).setdefault(key, {})[component] = total
         if face and reference is not None:
             store.setdefault("drawn_open", {}).setdefault(key, {})[component] = float(
@@ -186,12 +193,14 @@ def capture(grid, shapes, fraction, owner, component, *, face=False):
 
 def read_rows(rows, grid, sim):
     from dataclasses import replace
+    from rfx.geometry.composite import entry_labels
     geometry = getattr(sim, "_geometry", ())
+    labels = entry_labels(sim)
     store = quantities(grid) or {}
     result = []
     for row in rows:
         if row.label.startswith("geometry["):
-            index = int(row.label[9:-1])
+            index = labels.index(row.label)
             if row.family == "material" and "continued" in store:
                 row = replace(row, continued_faces=tuple(
                     f"{'xyz'[face//2]}-{'hi' if face%2 else 'lo'}"

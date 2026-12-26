@@ -9,9 +9,12 @@ Validates:
 """
 
 import io
+import re
+import warnings
 import numpy as np
 import pytest
 
+from rfx.errors import AccuracyWarning
 from rfx.material_fit import (
     load_material_csv,
     fit_debye,
@@ -128,6 +131,108 @@ def test_fit_single_debye_pole():
     norm = np.sqrt(np.mean(np.abs(eps_meas) ** 2))
     assert rms / norm < 0.05
 
+
+
+def test_free_debye_recovers_loss_across_linear_band():
+    freqs = np.linspace(1e9, 40e9, 400)
+    measured = 4 + 1 / (1 + 1j * freqs / 2e9)
+
+    result = fit_debye(freqs, measured, n_poles=1)
+    pole, = result.poles
+    fitted = eval_debye(freqs, result.eps_inf, result.poles)
+
+    np.testing.assert_allclose(fitted.imag, measured.imag, rtol=0.01, atol=0)
+    assert result.eps_inf == pytest.approx(4, rel=1e-5)
+    assert pole.delta_eps == pytest.approx(1, rel=1e-5)
+    assert 1 / (2 * np.pi * pole.tau) == pytest.approx(2e9, rel=1e-5)
+    assert result.fit_error < 1e-6
+
+
+def test_fixed_eps_inf_preserves_strong_slow_debye_pole():
+    freqs = np.linspace(1, 40, 60) * 1e9
+    measured = 5 + 35 / (1 + 1j * freqs / 1.5e9)
+    result = fit_debye(freqs, measured, eps_inf=5)
+    pole, = result.poles
+    assert result.eps_inf == 5
+    assert pole.delta_eps == pytest.approx(35, rel=1e-5)
+    assert 1 / (2 * np.pi * pole.tau) == pytest.approx(1.5e9, rel=1e-5)
+    fitted = eval_debye(freqs, result.eps_inf, result.poles)
+    np.testing.assert_allclose(fitted.imag, measured.imag, rtol=0.01, atol=0)
+
+
+@pytest.mark.parametrize("eps_inf, poles", [
+    (1.18, [(63.5, 7e-12), (5.2, 60e-12)]),
+    (2.27, [(61.6, 10.3e-12), (3.97, 103e-12)]),
+    (3.0, [(30., 80e-12), (12., 25e-12), (4., 6e-12)]),
+])
+def test_free_debye_keeps_every_pole_of_an_exact_table(eps_inf, poles):
+    freqs = np.geomspace(1e9, 40e9, 41)
+    measured = eval_debye(freqs, eps_inf, [DebyePole(d, t) for d, t in poles])
+    result = fit_debye(freqs, measured, n_poles=len(poles))
+    fitted = eval_debye(freqs, result.eps_inf, result.poles)
+    np.testing.assert_allclose(fitted.imag, measured.imag, rtol=0.01, atol=0)
+    np.testing.assert_allclose(fitted.real, measured.real, rtol=0.01, atol=0)
+
+
+@pytest.mark.parametrize("upper,poles", [
+    (1000, [(40, 850), (2, 400), (.1, 1.5)]),
+    (40, [(40, 35), (2, 15), (.05, 1.5)]),
+])
+def test_weak_slow_pole_on_linear_grid(upper, poles):
+    f = np.linspace(1, upper, 60)
+    measured = 5 + sum(d / (1 + 1j*f/r) for d, r in poles)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", AccuracyWarning)
+        result = fit_debye(f * 1e9, measured, n_poles=3, eps_inf=5)
+    fitted = eval_debye(f * 1e9, result.eps_inf, result.poles)
+    np.testing.assert_allclose(fitted.real, measured.real, rtol=.01, atol=0)
+    np.testing.assert_allclose(fitted.imag, measured.imag, rtol=.01, atol=0)
+
+
+@pytest.mark.parametrize("tau", ["free", "placed"])
+@pytest.mark.parametrize("part", ["real", "loss"])
+def test_debye_warns_at_worst_point_even_with_small_rms(tau, part):
+    freqs = np.geomspace(1e9, 100e9, 101)
+    measured = 5 + 2 / (1 + 1j * freqs / 10e9)
+    component = measured.real if part == "real" else measured.imag
+    component[0] *= 1.05
+    with pytest.warns(AccuracyWarning, match="pointwise") as caught:
+        result = fit_debye(freqs, measured, eps_inf=5, tau=tau)
+    fitted = eval_debye(freqs, result.eps_inf, result.poles)
+    error = abs((fitted.real if part == "real" else fitted.imag) / component - 1)
+    assert np.argmax(error) == 0
+    match = re.search(rf"{part} error (\S+)% at (\S+) Hz", str(caught[0].message))
+    assert match
+    assert float(match[1]) == pytest.approx(100 * error[0], rel=5e-4)
+    assert float(match[2]) == freqs[0]
+
+
+@pytest.mark.parametrize("tau", ["free", "placed"])
+def test_unresolved_loss_does_not_mask_a_resolved_error(tau):
+    freqs = np.geomspace(1e6, 1e14, 201)
+    measured = 5 + 2 / (1 + 1j * freqs / 1e10)
+    measured.imag[0] *= .5
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", AccuracyWarning)
+        fit_debye(freqs, measured, eps_inf=5, tau=tau)
+    measured.imag[25] *= .95
+    with pytest.warns(AccuracyWarning, match="pointwise loss error") as caught:
+        fit_debye(freqs, measured, eps_inf=5, tau=tau)
+    assert float(re.search(r"at (\S+) Hz", str(caught[0].message))[1]) == 1e7
+
+
+@pytest.mark.parametrize("tau", ["free", "placed"])
+def test_zero_poles_fit_a_constant(tau):
+    freqs = np.arange(1, 8) * 1e9
+    result = fit_debye(freqs, np.full(7, 3+0j), n_poles=0, tau=tau)
+    assert result == DebyeFitResult(3., [], 0.)
+
+
+def test_poor_debye_fit_warns_about_residual():
+
+    freqs = np.linspace(1e9, 40e9, 60)
+    with pytest.warns(AccuracyWarning, match="weighted RMS residual"):
+        fit_debye(freqs, np.full(freqs.shape, 4 + 0.1j))
 
 
 def test_fit_two_debye_poles():

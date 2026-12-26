@@ -1,8 +1,12 @@
 """Flux quadrature on realized nodes, including full-plane storage conventions."""
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
+from rfx.core.scale import Scaled, over_power_of_two
 from rfx.model.graded_admission import host_cells, refuse_window_cells
+from rfx.model.host_assembly import commit_to_device, single_committed_device
 
 
 def axis_weights(nodes, lo, hi, *, nodal, periodic=False, extrusion=None):
@@ -41,6 +45,52 @@ def flux_weights(nodes, bounds, tangential, components,
                    zip(nodes, bounds, tangential, extrusions)]
         areas.append(weights[0][:, None] * weights[1][None, :])
     return tuple(areas)
+
+
+def _power(e1, e2, h1, h2, area1, area2):
+    if area2 is None:
+        return jnp.real(jnp.sum((e1 * jnp.conj(h2) - e2 * jnp.conj(h1)) * area1, axis=(-2, -1)))
+    return jnp.real(jnp.sum(e1 * jnp.conj(h2) * area1, axis=(-2, -1))
+                    - jnp.sum(e2 * jnp.conj(h1) * area2, axis=(-2, -1)))
+
+
+def _scaled_pair(first, second):
+    """Both fields over one power of two per frequency, and that power."""
+    (first, second), exponent = over_power_of_two(first, second, axis=(-2, -1))
+    power = jnp.ldexp(jnp.ones(exponent.shape, dtype=first.real.dtype), exponent)
+    return first, second, power[..., 0, 0]
+
+
+def scaled_flux(monitor):
+    """The power of :func:`flux_integral` through a flux monitor, before it is put in watts."""
+    (e1, e2), electric = over_power_of_two(monitor.e1_dft, monitor.e2_dft, axis=(-2, -1))
+    (h1, h2), magnetic = over_power_of_two(monitor.h1_dft, monitor.h2_dft, axis=(-2, -1))
+    return Scaled(_power(e1, e2, h1, h2, monitor.dA, monitor.dA2), (electric + magnetic)[..., 0, 0])
+
+
+@jax.custom_jvp
+def flux_integral(e1, e2, h1, h2, area1, area2):
+    """Power through the window, Re of the sum of E x H* times the cell areas, per frequency.
+
+    The products of weak fields lie below the smallest normal number of their precision.
+    They are therefore formed from scaled fields, in the value and in its derivative.
+    """
+    e1, e2, e_scale = _scaled_pair(e1, e2)
+    h1, h2, h_scale = _scaled_pair(h1, h2)
+    return _power(e1, e2, h1, h2, area1, area2) * e_scale * h_scale
+
+
+@flux_integral.defjvp
+def _flux_integral_jvp(primals, tangents):
+    e1, e2, h1, h2, area1, area2 = primals
+    de1, de2, dh1, dh2, d_area1, d_area2 = tangents
+    e1, e2, e_scale = _scaled_pair(e1, e2)
+    h1, h2, h_scale = _scaled_pair(h1, h2)
+    value = _power(e1, e2, h1, h2, area1, area2) * e_scale * h_scale
+    change = (_power(de1, de2, h1, h2, area1, area2) * h_scale
+              + _power(e1, e2, dh1, dh2, area1, area2) * e_scale
+              + _power(e1, e2, h1, h2, d_area1, d_area2) * e_scale * h_scale)
+    return value, change
 
 
 def normal_weights(nodes, index, *, uniform=False):
@@ -91,11 +141,12 @@ def grid_flux_monitor(grid, *, axis, index, freqs, pmc_faces=(), periodic=None, 
     normal_cells = np.asarray(host_cells(grid, axis))
     normal = np.r_[normal, normal[-1] + normal_cells[-1]]
     h_weights = normal_weights(normal, index, uniform=np.all(normal_cells == normal_cells[0]))
-    return init_flux_monitor(axis, index, freqs, grid.shape,
+    return commit_to_device(init_flux_monitor(axis, index, freqs, grid.shape,
                              np.asarray(host_cells(grid, tangential[0])),
                              np.asarray(host_cells(grid, tangential[1])),
                              node_coords=tuple(nodes), periodic_axes=periodic_axes,
-                             pmc_faces=pmc_faces, normal_h_weights=h_weights, **kwargs)
+                             pmc_faces=pmc_faces, normal_h_weights=h_weights, **kwargs),
+                            single_committed_device(freqs))
 
 
 def flux_regions(mon):
@@ -108,7 +159,7 @@ def monitor_periodic_flags(sim, grid):
     """Use the graded topology or the uniform stepper's TF/SF override."""
     from rfx.model.graded_grid import NonUniformGrid
     if isinstance(grid, NonUniformGrid):
-        return tuple(a in grid.periodic_axes for a in "xyz")
+        return grid.step_periodic
     from rfx.boundaries.tfsf import run_periodic_flags
     return run_periodic_flags(sim)
 
@@ -135,10 +186,10 @@ def build_flux_monitor_cfgs(sim, grid, n_steps, entries=None, *, periodic=None):
     entries here while the registered-monitor guard stays intact. ``sim``
     is still consulted for ``_freq_max``/``_domain``.
     """
-    import jax.numpy as jnp
     periodic = monitor_periodic_flags(sim, grid) if periodic is None else periodic
     axis_to_index = {"x": 0, "y": 1, "z": 2}
     from rfx.probes.flux_region import resolve_flux_region
+    from rfx._internal._grid_metric import image_offset
     from rfx.boundaries.pec import resolve_wall_faces
     flux_monitors = []
     if entries is None:
@@ -172,7 +223,7 @@ def build_flux_monitor_cfgs(sim, grid, n_steps, entries=None, *, periodic=None):
                 dft_total_steps=n_steps,
                 dft_window=getattr(pe, 'dft_window', 'rect'),
                 dft_window_alpha=getattr(pe, 'dft_window_alpha', 0.25),
-                lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2,
+                lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2, image=image_offset(grid, axis_idx, pe.coordinate),
                 pmc_faces=resolve_wall_faces(grid, periodic)[1],
             )
         )

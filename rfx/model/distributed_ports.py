@@ -17,7 +17,7 @@ from rfx.model.terminal_readback import refuse_terminal_source_preparation
 def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
              eps_override, sigma_override, pec_mask_override, pec_occupancy_override, debye_spec,
              lorentz_spec, n_steps, lane, gather, diagnostics, s_param_freqs, mesh,
-             compute_s_params=False):
+             compute_s_params=False, n_warmup=0):
     """Apply overrides, stamp loads, release edges, then resolve ordered drives."""
     from rfx.api._source_semantics import needs_scale
     from rfx.model.source_coefficients import make_current_source, current_source_samples, current_source_volume
@@ -35,7 +35,8 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
         if select_step(cpml=bool(grid.cpml_layers), debye=debye_spec is not None,
                        lorentz=lorentz_spec is not None, pmc=bool(sim._boundary_spec.pmc_faces())) != 'wrapped':
             raise NotImplementedError('Graded multi-device ports require the wrapped step; PMC port faces are not supported.')
-    admit(sim, lane, diagnostics=diagnostics)
+    options = getattr(conductors._prepared_solve, "realization_options", None)
+    admit(sim, lane, run_args={"conformal_pec": options[1]} if options else None, diagnostics=diagnostics)
     if pec_occupancy_override is not None:
         from rfx.materials.thin_conductor import refuse_f0_sheets
         refuse_f0_sheets(sim._thin_conductors, "graded multi-device design region (pec_occupancy_override)")
@@ -67,8 +68,11 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
     ports = assemble_graded_ports(sim, grid, materials, materials, conductors,
         pec_edge_masks=conductors.pec_edges, sizing_n=n_steps,
         lane='fwd_nonuniform' if lane == 'fwd_distributed_nu' else 'run_nonuniform',
-        s_param_freqs=s_param_freqs, msl=True, msl_drawn_eps=drawn_eps)
+        s_param_freqs=s_param_freqs, msl=True, msl_drawn_eps=drawn_eps, n_warmup=n_warmup)
     materials, conductors = ports.materials, ports.conductors
+    from rfx.model.materials import with_sheet_law
+    sheet = conductors.sheet_context(conductors.pec_edges)
+    drive_model = with_sheet_law(drive_model, sheet, grid)
     drives = {}
     for index, drive in ports.drives:
         drives.setdefault(index, []).append(drive)
@@ -124,19 +128,25 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
             material_drive.append(None)
     if (ports_present or sim._msl_ports) and not overridden:
         from rfx.model.materials import with_components
-        final_drive_model = with_components(materials, grid, periodic=(False,) * 3,
-            debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)
+        from rfx.model.host_assembly import assembly_device
+        if assembly_device() is not None:
+            from rfx.model._drive_window import windowed_drive_model
+            final_drive_model = windowed_drive_model(
+                materials, grid, debye_spec, lorentz_spec, field_dtype=field_dtype)
+        else:
+            final_drive_model = with_components(materials, grid, periodic=(False,) * 3,
+                debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)
     else:
         final_drive_model = materials
     sources = [SourceSpec(int(i), int(j), int(k), component, jnp.asarray(waveform))
-               for i, j, k, component, waveform in queue.resolve(final_drive_model)]
+               for i, j, k, component, waveform in queue.resolve(with_sheet_law(final_drive_model, sheet, grid))]
     conductors, pec_occupancy_override = conductor_model.prepare_port_occupancy(
         conductors, (), pec_occupancy_override, None, sim=sim, occupancy_mesh=mesh)
     from rfx.stepping.prepared import stage
     conductors = stage(conductors, materials=materials)
     conductors, record = conductor_model.at_kernel(sim, conductors,
         lane=lane, pec_edges=conductors.pec_edges,
-        sheet_operator=conductors.sheet_context(conductors.pec_edges))
+        sheet_operator=sheet)
     return conductors._prepared_owner or conductors, materials, cells, conductors.pec_edges, conductors.sheet_operator, record, sources, tuple(material_drive), ports.port_specs, pec_occupancy_override
 
 

@@ -24,6 +24,7 @@ RULES = {
     'cpml': ('padded', ''),
     'debye': ('padded', ''),
     'lorentz': ('padded', ''),
+    'kerr': ('padded', ''),
     'ntff': ('pass', ''),
     'current_moments': ('pass', ''),
     'dft_planes': ('pass', ''),
@@ -91,7 +92,7 @@ def test_vector_pad_carry_rules():
     found = carry_keys()
     print(f'VECTOR PAD CARRY KEYS {sorted(found)}', file=sys.stderr)
     assert found == RULES.keys(), (found - RULES.keys(), RULES.keys() - found)
-    flags = dict(use_upml=False, use_tfsf=True, bloch=None, use_waveguide_ports=False,
+    flags = dict(use_tfsf=True, bloch=None, use_waveguide_ports=False,
                  use_sheet_impedance=False, use_design_occupancy=False,
                  materials=SimpleNamespace(components=SimpleNamespace(tensor=None)))
     refused = vector_pad.uniform_unsupported(flags, stencil_order=2, field_dtype=np.float32)

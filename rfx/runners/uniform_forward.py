@@ -49,6 +49,7 @@ def _forward_from_materials(
     checkpoint: bool = True,
     gradient: str = "autodiff",
     checkpoint_segments: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     pec_mask: jnp.ndarray | None = None,
     pec_sheets: object = (),
     pec_wires: object = (),
@@ -112,9 +113,9 @@ def _forward_from_materials(
     from rfx.model.tensor_operands import (
         refuse_tensor_conflicts, form_tensor_operands, finish_tensor_operands, finish_conformal_mu)
     from rfx.runners._admission import admit_conformal_floor
-    admit_conformal_floor(self, "fwd_uniform", conformal_pec, grid=grid)
-    _conformal = (bool(self._boundary_spec.conformal_faces())
-                  if conformal_pec is None else bool(conformal_pec))
+    from rfx.boundaries.features import solve_wall_grid
+    _conformal = admit_conformal_floor(self, "fwd_uniform", conformal_pec, grid=grid)
+    grid = solve_wall_grid(self, grid, _conformal)
     if (subpixel_smoothing or _conformal) and sheet_impedance is not None:
         raise ValueError(
             "surface-impedance (surface_impedance_f0) sheets are not "
@@ -168,7 +169,9 @@ def _forward_from_materials(
 
     aniso_eps, aniso_inv_eps, conformal_weights, unextendable, conformal_areas = form_tensor_operands(
         self, grid, materials, subpixel_smoothing=subpixel_smoothing,
-        conformal=_conformal, conformal_min_weight=conformal_min_weight, pec_shapes=pec_shapes)
+        mu_r_override=(monitor_overrides or {}).get("mu_r"),
+        conformal=_conformal, conformal_min_weight=conformal_min_weight, pec_shapes=pec_shapes,
+        sigma_given=(monitor_overrides or {}).get("sigma") is not None)
     if conformal_weights is not None:
         pec_mask = None
     tensor_smoothing = subpixel_smoothing if aniso_eps is not None or aniso_inv_eps is not None else False
@@ -177,7 +180,9 @@ def _forward_from_materials(
         warn_unextendable_shapes([u for u in unextendable if not u.conductor])
 
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue(preparation=preparation)
+    from rfx.stepping.step_count import uniform_drive_grid
+    drive_grid = uniform_drive_grid(grid, self._stencil_order)
+    sources = PortSourceQueue(preparation=preparation, field_dtype=self._resolve_field_dtype())
     mag_sources: list = []
     probes = []
     periodic_bool = resolve_periodic(grid, self._periodic_flags())
@@ -187,20 +192,17 @@ def _forward_from_materials(
 
     tfsf_run = None
     if self._tfsf is not None:
-        from rfx.sources.tfsf import tfsf_from_declaration
+        from rfx.sources.tfsf import _realize_tfsf
         from rfx.snapshots import refuse_bloch_snapshot
         refuse_terminal_source_preparation(self, "TF/SF source preparation")
-        tfsf_run = tfsf_from_declaration(
-            self._tfsf, grid, self._freq_max, n_steps=n_steps,
-        dtype=resolve_coefficient_dtype(self._precision))
+        tfsf_run = _realize_tfsf(
+            self._tfsf, drive_grid, self._freq_max, n_steps=n_steps,
+            angle_override=tfsf_angle_override, dtype=resolve_coefficient_dtype(self._precision))
         refuse_bloch_snapshot(snapshot, tfsf_run[0])
-        if tfsf_angle_override is not None:
-            from rfx.sources.tfsf_2d import with_angle
-            tfsf_run = (with_angle(tfsf_run[0], tfsf_angle_override), tfsf_run[1])
         from dataclasses import replace
         from rfx.api._ad_memory_model import face_record_pays
         if face_record_pays(tfsf_run[0], n_steps, checkpoint=checkpoint,
-                            checkpoint_segments=checkpoint_segments):
+                            checkpoint_segments=checkpoint_segments, checkpoint_every=checkpoint_every):
             tfsf_run = (replace(tfsf_run[0], record_faces=True), tfsf_run[1])
         from rfx.boundaries.tfsf import boundary_flags as tfsf_boundary_flags
         periodic_bool, cpml_axes_run = tfsf_boundary_flags(tfsf_run[0], grid)
@@ -219,7 +221,7 @@ def _forward_from_materials(
     if self._coaxial_ports:
         from rfx.model.coax_port import assemble_coax_port
         materials, conductors, pec_occupancy_local = assemble_coax_port(
-            self, grid, materials, conductors, sources, mag_sources, n_steps=n_steps,
+            self, drive_grid, materials, conductors, sources, mag_sources, n_steps=n_steps,
             occupancy=pec_occupancy_local)
         from rfx.model.coax_admission import refuse_design_box
         refuse_design_box(design_box, conductors)
@@ -254,7 +256,7 @@ def _forward_from_materials(
     for _port_index, pe in enumerate(self._ports):
         if pe.is_soft_source:
             from rfx.sources.port_drive import defer_soft_source
-            defer_soft_source(sources, grid, pe, n_steps,
+            defer_soft_source(sources, drive_grid, pe, n_steps,
                               field_dtype=self._resolve_field_dtype())
             if pe.amplitude_kind != "field":
                 frozen_drive_requests.append((
@@ -269,6 +271,11 @@ def _forward_from_materials(
         if _drive_this_port and _drive_waveform is None:
             _drive_waveform = GaussianPulse(
                 f0=self._freq_max / 2, bandwidth=0.8)
+
+        _drive_source = None
+        if _drive_this_port and _s11_freqs_arr is not None and preparation is None:
+            from rfx.sources.port_drive import drive_samples
+            _drive_source = drive_samples(_drive_waveform, drive_grid.dt, n_steps, materials.eps_r.dtype)
 
         if pe.extent is not None:
             axis_map = {"ex": 0, "ey": 1, "ez": 2}
@@ -291,7 +298,7 @@ def _forward_from_materials(
                    if preparation is not None else {}))
             if _drive_this_port:
                 sources.defer(make_wire_port_sources,
-                    grid, wp, n_steps=n_steps,
+                    drive_grid, wp, n_steps=n_steps,
                     pec_edge_masks=pec_edge_masks_local)
                 frozen_drive_requests.append((
                     f"Wire port _ports[{_port_index}]", pe.position, pe.component,
@@ -304,7 +311,8 @@ def _forward_from_materials(
                               if _l]
             conductors, pec_mask_local, pec_edge_masks_local = _conductors.forward_port_stage(conductors, _wp_live_cells, pe.component, f"port[{_port_index}]", port_kind="wire", release_edges=False)
             register_wire(port_record_specs, wire_port_sparam_specs, pe.component,
-                          wp_cells, wp_live_flags, _s11_freqs_arr, pe.impedance, _drive_this_port, _port_index)
+                          wp_cells, wp_live_flags, _s11_freqs_arr, pe.impedance, _drive_this_port, _port_index,
+                          _drive_source)
             if (pe.reference_plane_cells is not None
                     and _s11_freqs_arr is not None
                     and _sparam_drive_idx is not None
@@ -369,14 +377,14 @@ def _forward_from_materials(
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
         if _drive_this_port:
-            sources.defer(make_port_source, grid, lp, n_steps=n_steps)
+            sources.defer(make_port_source, drive_grid, lp, n_steps=n_steps)
             frozen_drive_requests.append((
                 f"Lumped port _ports[{_port_index}]", pe.position, pe.component,
                 tuple(lp._drive_stamps)))
         idx = _grid_metric.field_index(grid, pe.position, pe.component)
         conductors, pec_mask_local, pec_edge_masks_local = _conductors.forward_lumped_port_stage(conductors, pe, f"port[{_port_index}]")
         register_lumped(port_record_specs, lumped_port_sparam_specs, pe.component,
-                        idx, _s11_freqs_arr, pe.impedance, _drive_this_port, _port_index)
+                        idx, _s11_freqs_arr, pe.impedance, _drive_this_port, _port_index, _drive_source)
 
     if self._msl_ports:
         from rfx.sources.msl_port import (
@@ -406,13 +414,12 @@ def _forward_from_materials(
                 span = msl_cross_section_span(grid, mp)
                 k_mid = (span["n_lo"] + span["n_hi"]) // 2
                 eps_cell = msl_cell(pe.direction, span["i_feed"],
-                                    span["w_centre"], k_mid)
+                                    span["w_substrate"], k_mid)
                 if pe.eps_r_sub is not None:
                     eps_r_sub = float(pe.eps_r_sub)
                 else:
-                    eps_r_sub = float(np.asarray(
-                        _static_eps_483[eps_cell]
-                    ))
+                    from rfx.model.msl_mesh import msl_launch_permittivity
+                    eps_r_sub = msl_launch_permittivity(pe, _static_eps_483[eps_cell])
                 mode_profile = compute_msl_mode_profile(grid, mp, eps_r_sub)
             elif port_mode == "eigenmode":
                 raise NotImplementedError(
@@ -432,7 +439,7 @@ def _forward_from_materials(
                     f"msl_port[{_msl_port_index}]", pe.position, "ez",
                     tuple(mp._drive_stamps)))
                 sources.defer(make_msl_port_sources,
-                    grid, mp, n_steps=n_steps,
+                    drive_grid, mp, n_steps=n_steps,
                     mode_profile=mode_profile, dtype=resolve_coefficient_dtype(self._precision),
                 )
             _msl_cells = list(_msl_yz_cells(grid, mp))
@@ -475,20 +482,28 @@ def _forward_from_materials(
         overrides={**(monitor_overrides or {}), "design_box": design_box,
                    "design_occupancy": design_occupancy})
 
+    from rfx.model.host_assembly import assembly_device, commit_like
+
+    target_overrides = (monitor_overrides, design_box, design_occupancy)
     flux_monitor_cfgs = []
     if self._flux_monitors:
         from rfx.runners.uniform import build_flux_monitor_cfgs
         flux_monitor_cfgs = build_flux_monitor_cfgs(self, grid, n_steps, periodic=periodic_bool)
+
+    if flux_monitor_cfgs and assembly_device() is None:
+        flux_monitor_cfgs = commit_like(flux_monitor_cfgs, flux_monitor_cfgs, target_overrides)
 
     from rfx.measurement.setup import build_planes
     dft_planes = build_planes(self, grid, n_steps)
 
     waveguide_ports = []
     if self._waveguide_ports:
+        if assembly_device() is None:
+            wg_freqs = commit_like(wg_freqs, wg_freqs, target_overrides)
         for pe in self._waveguide_ports:
             refuse_terminal_source_preparation(self, "waveguide source preparation")
             waveguide_ports.append(
-                self._build_waveguide_port_config(pe, grid, wg_freqs, n_steps))
+                self._build_waveguide_port_config(pe, drive_grid, wg_freqs, n_steps))
 
     conductors, pec_occupancy_local = _conductors.prepare_port_occupancy(conductors, waveguide_ports, pec_occupancy_local, design_occupancy, sim=self, sheet_operator=sheet_impedance)
 
@@ -504,14 +519,17 @@ def _forward_from_materials(
     from rfx.model.source_admission import refuse_frozen_drive_edges
     _run_tensor = getattr(materials.components, "tensor", None)
     refuse_frozen_drive_edges(_run_tensor, frozen_drive_requests)
-    from rfx.model.source_coefficients import resolve_run_sources, drive_materials
-    sources = resolve_run_sources(sources, materials, self, grid)
+    from rfx.runners.uniform import assemble_wall_loss
+    drive_sheet = assemble_wall_loss(self, conductors, sheet_impedance, lane=lane or "fwd_uniform")
+    from rfx.model.materials import with_sheet_law
+    from rfx.model.source_coefficients import resolve_run_sources
+    sources = resolve_run_sources(sources, materials, drive_sheet)
 
     if self._floquet_ports:
         from rfx.floquet import floquet_port_source
         for fpe in self._floquet_ports:
             refuse_terminal_source_preparation(self, "Floquet source preparation")
-            sources.append(floquet_port_source(grid, fpe, self._freq_max, self._domain, n_steps, dtype=resolve_coefficient_dtype(self._precision))[1])
+            sources.append(floquet_port_source(drive_grid, fpe, self._freq_max, self._domain, n_steps, dtype=resolve_coefficient_dtype(self._precision))[1])
 
     if self._lumped_rlc:
         from rfx.lumped import build_rlc_meta
@@ -522,7 +540,7 @@ def _forward_from_materials(
         for _rlc_idx, _rlc_spec in enumerate(self._lumped_rlc):
             _v = _rlc_ov.get(_rlc_idx, {})
             rlc_metas.append(build_rlc_meta(
-                grid, _rlc_spec, drive_materials(materials, self, grid),
+                drive_grid, _rlc_spec, with_sheet_law(materials, drive_sheet),
                 r_val=_v.get("R"), l_val=_v.get("L"), c_val=_v.get("C"),
                 periodic=_rlc_periodic,
             ))
@@ -568,21 +586,15 @@ def _forward_from_materials(
     if self._lumped_rlc:
         from rfx.model.source_admission import LumpedRLCInputs
         rlc_metas = LumpedRLCInputs(rlc_metas, self, stepping_product)
-    from rfx.runners.uniform import assemble_wall_loss
-    sheet_impedance = assemble_wall_loss(self, conductors, sheet_impedance, lane=lane or "fwd_uniform")
+    sheet_impedance = drive_sheet
     conductors, pec_edge_masks_local, sheet_impedance = _conductors.forward_kernel_inputs(
         self, conductors, lane or "fwd_uniform", pec_edge_masks_local, sheet_impedance,
         realization_options=(subpixel_smoothing, _conformal))
-    from rfx.measurement.echo_bound import runner_echo_bound
+    from rfx.measurement.echo_bound import runner_echo_bound, with_resolved_ports
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = None
-    if design_box is not None:
-        b = design_box.bounds
-    if design_box is None or tuple(jnp.shape(design_box.eps_r)) == tuple(
-            b[2 * d + 1] - b[2 * d] for d in range(3)):
-        echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, _s11_freqs_arr, waveguide_ports=waveguide_ports),
-            debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
-            waveguide_ports=waveguide_ports, design_box=design_box)
+    echo_bound = runner_echo_bound(self, grid, materials, freqs=declared_read_bins(self, _s11_freqs_arr, waveguide_ports=waveguide_ports),
+        debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
+        waveguide_ports=waveguide_ports, design_box=design_box)
     del materials, _drawn_materials, _
     result = prepared_step.advance(stepping_product, _run,
         grid,
@@ -603,6 +615,7 @@ def _forward_from_materials(
         current_moments=current_moments_fwd,
         checkpoint=checkpoint,
         checkpoint_segments=checkpoint_segments,
+        checkpoint_every=checkpoint_every,
         snapshot=snapshot,
         pec_mask=pec_mask_local,
         pec_edge_masks=pec_edge_masks_local,
@@ -628,6 +641,7 @@ def _forward_from_materials(
         field_dtype=self._resolve_field_dtype(),
         _observe_energy=not _return_raw_port_sparams,
     )
+    echo_bound = with_resolved_ports(echo_bound, waveguide_ports, result.waveguide_ports)
 
     from rfx.measurement import reconstruct_oblique_physical
     from rfx.sources.tfsf import is_tfsf_2d
@@ -679,13 +693,14 @@ def _forward_from_materials(
     if self._coaxial_ports and port_s11_freqs is not None:
         from rfx.measurement.coax_port import port_result
         s_params_out, freqs_out, coax_metadata = port_result(self, stepping_product, result)
-    from rfx.measurement.port_s_contract import uniform_record_pairs
-    pairs = uniform_record_pairs(result)
+    from rfx.measurement.port_records import port_record_pairs
+    pairs = port_record_pairs(result)
     if pairs:
         from rfx.measurement import port_s_from_record
         metas, channels = zip(*pairs)
         s_params_out = port_s_from_record(
-            channels, metas, wire_mode=pairs is result.wire_port_sparams)
+            channels, metas, wire_mode=bool(result.wire_port_sparams),
+            dt=getattr(result, "dt", grid.dt))
         freqs_out = metas[0].freqs
 
     if s_params_out is not None and (

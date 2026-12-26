@@ -36,7 +36,8 @@ def scene(kind, *, boundary="pec", graded=False, drop=False, seam=None):
              if kind == "pmc" and not drop else boundary)
     sim = Simulation(freq_max=15e9, domain=(.012, .008, .008), dx=.001,
                      boundary=faces, cpml_layers=2,
-                     **({"dx_profile": PROFILE} if graded else {}))
+                     **({"dx_profile": PROFILE} if graded else {}),
+                     **({"snap": "declared"} if kind == "film" else {}))
     source_x = .003 if seam is None else seam
     sim.add_source((source_x, .004, .004), "ez", amplitude_kind="field",
                    waveform=lambda t: jnp.exp(-((t - 8e-12) / 3e-12) ** 2))

@@ -72,6 +72,25 @@ def stamp_coax_pin(grid, port, layout):
     return cells
 
 
+def coax_contact_edges(grid, port, layout, *, periodic):
+    """Edges on which drawn metal joins the inner conductor in front of the line.
+
+    They are the pin's own edges. A pin shorter than half a cell has none; the
+    line then ends in a face at the reference node, and metal joins it there.
+    """
+    from rfx.boundaries.pec import realized_pec_edge_masks
+    pin = stamp_coax_pin(grid, port, layout)
+    if pin.any():
+        return tuple(np.asarray(e) for e in realized_pec_edge_masks(pin, periodic=periodic))
+    grid = feed_mesh(grid, port)
+    ref, top = layout.reference_index, port.face == 'top'
+    pin[:, :, ref - 1 if top else ref] = radial_mask(grid, port, port.pin_radius)
+    edges = tuple(np.array(e) for e in realized_pec_edge_masks(pin, periodic=periodic))
+    for transverse in edges[:2]:
+        transverse[:, :, ref - 1 if top else ref + 1] = False
+    return edges
+
+
 def refuse_front_metal(grid, root, port, layout):
     """In front of the reference node the port owns only the pin's span to its tip node; metal there shorts the pin unnamed or covers the aperture, and metal beyond the tip is the device's load."""
     from rfx._traced_check import traced_check
@@ -93,7 +112,6 @@ def refuse_front_metal(grid, root, port, layout):
 
 def _refuse_front_pec(grid, port, layout, shape, periodic, pec_cells, pec_edges, named):
     """Judge realized masks; ``named`` holds the terminates= entries' cells and edges."""
-    from rfx.boundaries.pec import realized_pec_edge_masks
     front = np.zeros(shape, bool)
     ref = layout.reference_index
     tip = _pin_tip_node(grid, port, layout)
@@ -108,8 +126,7 @@ def _refuse_front_pec(grid, port, layout, shape, periodic, pec_cells, pec_edges,
             mask[:, :, ref] = False
     allowed_cells = np.zeros(shape, bool)
     allowed_edges = [np.zeros(shape, bool) for _ in range(3)]
-    pin = stamp_coax_pin(grid, port, layout)
-    pin_edges = [np.asarray(e) for e in realized_pec_edge_masks(pin, periodic=periodic)]
+    pin_edges = coax_contact_edges(grid, port, layout, periodic=periodic)
     for cells, owned in named:
         owned = [np.asarray(e, dtype=bool) for e in owned]
         if any(np.any(e & p) for e, p in zip(owned, pin_edges)):

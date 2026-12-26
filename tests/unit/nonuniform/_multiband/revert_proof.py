@@ -24,7 +24,7 @@ def _f64_carry(setup, ex0):
     return carry
 
 def _drift(grid_run, grid_witness, mats, ex0, weights, n_chunks=10, chunk=100):
-    setup = _build_nu_scan(grid_run, mats, chunk, sources=[], probes=[])
+    setup = _build_nu_scan(grid_run, mats, chunk, sources=[], probes=[], field_dtype=jnp.float64)
     carry = _f64_carry(setup, ex0)
     xs = (jnp.arange(chunk, dtype=jnp.int32), jnp.zeros((chunk, 0), jnp.float32))
     run = jax.jit(lambda c: jax.lax.scan(setup.step_fn, c, xs)[0])
@@ -40,6 +40,7 @@ def main():
     assert jax.config.read("jax_enable_x64"), "run with JAX_ENABLE_X64=1"
     prof = fx.pa_profile(1.4, "abrupt", n_fine=12, n_coarse=8)
     grid, mats = build_pec_fixture(prof, (fx.A_X, fx.B_Y), fx.DXY)
+    mats = jax.tree.map(lambda a: a.astype(jnp.float64), mats)
     ex0 = te10_blob_ex(grid, z_sigma_cells=5.0)
     k_tr = 12
     w = energy_weights(grid)

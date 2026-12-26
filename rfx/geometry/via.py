@@ -6,7 +6,8 @@ where via structures connect copper layers.
 
 In FDTD the distinction between a circular drill and a square cell-aligned
 box is negligible when the drill diameter is on the order of a few cells,
-so this helper uses axis-aligned Box shapes throughout.
+so this helper uses axis-aligned Box shapes throughout. A metal via is
+solved as these boxes: the barrel is a volume and each pad is a sheet.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ class Via:
         Position in the xy-plane (meters).
     drill_radius : float
         Drill hole radius (meters).  Determines the width of the
-        vertical conductor.
+        vertical conductor, which a metal via needs at least one cell wide.
     pad_radius : float
         Copper pad radius (meters) on each layer boundary.
     layers : list of (z_bottom, z_top)

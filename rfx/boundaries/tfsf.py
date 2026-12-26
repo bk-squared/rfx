@@ -98,9 +98,7 @@ def without_attached_tensor(materials):
 
 
 def validate_source_boundary(sim, *, closed_box):
-    """Addendum 5c does not admit the previously unsupported UPML source."""
-    if any(token == "upml" for _, _, token in sim._boundary_spec.faces()):
-        raise ValueError("TFSF plane-wave source refuses boundary='upml'")
+    """A closed-box plane wave needs the absorber on the model's faces."""
     if closed_box and sim._boundary != "cpml":
         raise ValueError("Closed-box TFSF requires boundary='cpml'")
 
@@ -145,8 +143,27 @@ def _without_duplicated_end_edge(name, host, axis, index):
     return host
 
 
-def invariant(value, axis, shape, *, periodic=(False, False, False)):
-    """Exact equality over each full spatial array, pads included.
+def _graded_volume_slices(grid, axes, records):
+    """Discard only outside volume centres at resolved transverse walls."""
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    kinds = {face.name: face.kind for face in records}
+    return tuple(
+        slice(None, grid.shape[i] - 1) if wall and axis in axes and grid.shape[i] > 1
+        and kinds[f"{axis}_hi"] in (Kind.PEC, Kind.PMC) else slice(None)
+        for i, (axis, wall) in enumerate(zip("xyz", unpadded_high_walls(grid)))
+    )
+
+
+def _volume_operand(name):
+    """Raw material views before the wall-aware means on the graded lane."""
+    if not name.startswith("update.materials."):
+        return False
+    raw = name.removeprefix("update.materials.").removeprefix("components.cells_view.")
+    return raw in ("eps_r", "sigma", "mu_r")
+
+
+def invariant(value, axis, shape, *, periodic=(False, False, False), volume=None):
+    """Exact equality on the active span of each spatial array, pads included.
 
     Unknown traced inputs return None; Addendum 5c(5) preserves their legacy
     operator and reports that invariance was not judged.
@@ -174,6 +191,8 @@ def invariant(value, axis, shape, *, periodic=(False, False, False)):
         except (TimeoutError,): raise
         except Exception as exc:  # noqa: BLE001
             return False, f"{name} ({type(exc).__name__}: invariance unavailable)"
+        if volume is not None and _volume_operand(name):
+            host = host[(Ellipsis,) + volume]
         host = _without_duplicated_end_edge(name, host, axis, index)
         first = np.take(host, [0], axis=index)
         if not np.array_equal(host, np.broadcast_to(first, host.shape)):
@@ -220,7 +239,8 @@ def replacement_axes(cfg, grid, *, requirements=(), records=None, nonuniform=Fal
     from rfx.sources.tfsf import is_oblique
     if getattr(cfg, "closed_box", False):
         return ()
-    electric = getattr(cfg, "electric_component", getattr(cfg, "polarization", "ez"))[-1]
+    from rfx.sources.tfsf import slab_electric_component
+    electric = slab_electric_component(getattr(cfg, "electric_component", getattr(cfg, "polarization", "ez")))[-1]
     magnetic = "y" if electric == "z" else "z"
     records = {face.name: face for face in (grid_face_depths(grid) if records is None else records)}
     result = []
@@ -249,10 +269,13 @@ def replacement_axes(cfg, grid, *, requirements=(), records=None, nonuniform=Fal
 def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=None,
                  active_axes=None, nonuniform=False):
     from rfx.sources.tfsf import is_oblique
+    if records is None:
+        records = grid_face_depths(grid)
     axes = replacement_axes(cfg, grid, requirements=requirements, records=records,
                             nonuniform=nonuniform)
     if active_axes is not None:
         axes = tuple(axis for axis in axes if axis in active_axes)
+    volume = _graded_volume_slices(grid, axes, records) if nonuniform and axes else None
     for axis in axes:
         if isinstance(values, dict):
             for name in ("design_box", "design_occupancy"):
@@ -268,7 +291,7 @@ def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=No
         for name, updates in localized:
             if updates is not None and len(updates):
                 _refuse(axis, name, cfg=cfg, grid=grid, nonuniform=nonuniform)
-        okay, feature = invariant(values, "xyz".index(axis), grid.shape,
+        okay, feature = invariant(values, "xyz".index(axis), grid.shape, volume=volume,
                                   periodic=tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))
         if okay is None:
             operator = "existing graded" if nonuniform else "legacy periodic"
@@ -292,6 +315,8 @@ def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=No
 
 def admit_simulation(sim, *, root=None, materials=None, material_overrides=()):
     """Dispatch and preflight use the production rasterization, never shapes."""
+    from rfx.sources.drive_modes import admit_declared_drives
+    admit_declared_drives(sim)
     if sim._tfsf is None or sim._tfsf.closed_box:
         return ()
     import jax
@@ -333,10 +358,10 @@ def report(sim, issues, *, root=None, material_overrides=()):
     if (not sim._uses_nonuniform_mesh and sim._tfsf is not None
             and not sim._tfsf.closed_box and is_oblique(sim._tfsf.angle_deg)):
         grid = root.grid if root is not None else sim._build_realized_grid()
-        wrapped = (False, sim._tfsf.method != "methodB", True)
+        wrapped = run_periodic_flags(sim)
         axes = tuple(axis for axis, wraps, size in
                      zip("xyz", wrapped, grid.shape) if wraps and size > 1)
-    if axes and not sim._uses_nonuniform_mesh:
+    if axes and any(run_periodic_flags(sim)["xyz".index(axis)] for axis in axes) and not sim._periodic_axes:
         faces = ", ".join(f"{axis}_{side}" for axis in axes for side in ("lo", "hi"))
         issues.append(PreflightIssue(
             f"TF/SF faces {faces} are solved periodic, including their pads.",
@@ -357,9 +382,22 @@ def boundary_flags(cfg, grid=None):
 
 def run_periodic_flags(sim) -> tuple[bool, bool, bool]:
     """The per-axis periodic flags the time step uses."""
-    if sim._tfsf is not None and not sim._uses_nonuniform_mesh:
+    if sim._tfsf is not None and (not sim._uses_nonuniform_mesh or graded_wrapped_axes(sim)):
         return boundary_flags(sim._tfsf)[0]
     return sim._periodic_flags()
+
+
+def graded_wrapped_axes(sim) -> str:
+    """The axes a graded mesh closes over their pads: the sides of an open plane wave that declares none.
+
+    A declared side face is solved as declared there.
+    """
+    from rfx.boundaries.serialization import scalar_spec
+    from rfx.sources.tfsf import is_oblique
+    if (sim._tfsf is None or sim._tfsf.closed_box or is_oblique(sim._tfsf.angle_deg)
+            or sim._boundary_spec is not scalar_spec(sim)):
+        return ""
+    return _wrapped_axes(sim._tfsf)
 
 
 def require_tfsf_side_faces(sim):
@@ -410,6 +448,8 @@ def refuse_injection_plane_operands(cfg, grid, materials, updates, localized):
     arrays, metadata = [], []
     for axis, (lo, hi) in bounds.items():
         for index, suffix in zip((lo - 1, lo, hi, hi + 1), ("lo-1", "lo", "hi", "hi+1")):
+            if getattr(cfg, "far_wall", "") == f"{axis}_{suffix[:2]}":
+                continue
             plane = f"{axis}={index}" if closed else f"{axis}_{suffix}"
             spatial_slice = [slice(a - 1, b + 2) for a, b in bounds.values()] if closed else [slice(None)] * 3
             spatial_slice["xyz".index(axis)] = slice(index, index + 1)
@@ -426,25 +466,25 @@ def refuse_injection_plane_operands(cfg, grid, materials, updates, localized):
             for record, cut in operands_at(operands, select):
                 arrays.append(cut)
                 metadata.append((prefix, plane, record.name, record.vacuum, record.label))
-    if closed:
-        outside = ("closed_box TFSF requires vacuum outside the total-field box, in the scattered-field "
-                   "margin and the CPML, where an object sees no incident wave; non-vacuum material found at ")
-        for axis, (lo, hi) in bounds.items():
-            d = "xyz".index(axis)
-            for start, stop, plane in ((0, lo - 1, f"{axis}<{lo - 1}"), (hi + 2, grid.shape[d], f"{axis}>{hi + 1}")):
-                if start >= stop:
-                    continue
-                region = [slice(None)] * 3
-                region[d] = slice(start, stop)
+    region_name = "the total-field box" if closed or method_b else "the total-field slab"
+    outside = (f"{feature} requires vacuum outside {region_name}, in the scattered-field "
+               "margin and the CPML, where an object sees no incident wave; non-vacuum material found at ")
+    for axis, (lo, hi) in bounds.items():
+        d = "xyz".index(axis)
+        for start, stop, plane in ((0, lo - 1, f"{axis}<{lo - 1}"), (hi + 2, grid.shape[d], f"{axis}>{hi + 1}")):
+            if start >= stop or getattr(cfg, "far_wall", "") == f"{axis}_{'lo' if start == 0 else 'hi'}":
+                continue
+            region = [slice(None)] * 3
+            region[d] = slice(start, stop)
 
-                def select_outside(record, region=tuple(region)):
-                    if record.kinds and all(rule[kind] == "accept" for kind in record.kinds):
-                        return None
-                    return region
+            def select_outside(record, region=tuple(region)):
+                if record.kinds and all(rule[kind] == "accept" for kind in record.kinds):
+                    return None
+                return region
 
-                for record, cut in operands_at(operands, select_outside):
-                    arrays.append(cut)
-                    metadata.append((outside, plane, record.name, record.vacuum, record.label))
+            for record, cut in operands_at(operands, select_outside):
+                arrays.append(cut)
+                metadata.append((outside, plane, record.name, record.vacuum, record.label))
 
     def check(*values):
         for value, (head, plane, name, vacuum, label) in zip(values, metadata):
@@ -463,6 +503,8 @@ def admit_setup(*, grid, tfsf, materials, waveguide_ports, ntff, updates,
     admit_grid_waveguide(grid, waveguide_ports)
     waveguide_ports = resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates, localized,
                                    design_box=updates.get("design_box"))
+    from rfx.sources.drive_modes import admit_surface_drives
+    admit_surface_drives(grid, tfsf, waveguide_ports)
     if tfsf is None:
         return waveguide_ports
     cfg = tfsf[0]

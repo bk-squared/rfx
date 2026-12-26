@@ -832,3 +832,16 @@ def test_vector_cotangents_avoid_quadratic_eye_allocation(is_complex, itemsize):
     np.testing.assert_allclose(witness.grad["<root>"], expected_short, rtol=1e-5, atol=1e-6)
     np.testing.assert_allclose(witness.grad_long["<root>"], expected_long, rtol=1e-5, atol=1e-6)
     assert witness.observable_is_complex is is_complex
+
+
+def test_a_response_that_vanishes_in_the_long_record_reads_as_an_infinite_change():
+    """With floor_frac=0 the tables show a value or a derivative that went to zero, and leave an unchanged zero at zero."""
+    def objective(p, n_steps):
+        early = 1.0 if n_steps == 8 else 0.0
+        return jnp.stack([early * p[0] + (1.0 + 0.01 * early) * p[1] + 0.0 * p[2], early * p[0]])
+
+    witness = gradient_record_length_witness(objective, jnp.array([1.0, 2.0, 3.0]), 8, tol=0.05, floor_frac=0.0)
+    np.testing.assert_allclose(witness.grad_rel_change["<root>"], [[np.inf, 0.01, 0.0], [np.inf, 0.0, 0.0]], atol=1e-6)
+    np.testing.assert_allclose(witness.value_rel_change, [0.51, np.inf], rtol=1e-5)
+    assert witness.worst_elementwise == np.inf and witness.worst_value_rel_change == np.inf
+    assert not witness.passed

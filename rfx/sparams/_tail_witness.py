@@ -14,7 +14,8 @@ from rfx.ringdown import (_identify, judge_growing_poles, _static_pole,
                           _fit_residues, _fit_host_residue_domain, RingdownPole)
 from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
                                          _pole_contributions as _record_pole_contributions,
-                                         _rounding_only_records, merge_growing_poles, record_end_error)
+                                         _rounding_only_records, record_end_error)
+from rfx.measurement.ringdown_resolution import merge_growing_poles
 from rfx.measurement.ringdown_resolution import merge_undamped_poles
 
 def _witness_memory_bound():
@@ -48,7 +49,11 @@ def tail_share_witness(records, dt, source_end, freqs, *, freq_max, rounding_gro
 
 
 def result_read_bins(result):
-    """Collect the frequency bins stored by a result's spectral channels."""
+    """Collect the frequency bins stored by a result's spectral channels.
+
+    Each frequency once: in the order of ``result.freqs`` when no other output
+    reads a further one, ascending otherwise.
+    """
     from rfx.core.jax_utils import is_tracer
 
     values = []
@@ -66,7 +71,12 @@ def result_read_bins(result):
     for field in ('wire_port_sparams', 'lumped_port_sparams'):
         for meta, _ in (getattr(result, field, None) or ()):
             add(getattr(meta, 'freqs', None))
-    return np.unique(values)
+    ascending = np.unique(values)
+    declared = getattr(result, 'freqs', None)
+    if declared is None or is_tracer(declared):
+        return ascending
+    ordered = np.array(list(dict.fromkeys(np.asarray(declared, dtype=float).reshape(-1).tolist())))
+    return ordered if ordered.size == ascending.size else ascending
 
 
 class SettlingChannels(NamedTuple):
@@ -91,12 +101,13 @@ def port_record_witness(records, dt, source_end, freqs, *, freq_max, reader=None
     Drive witnesses are host reports: their bound retains scalar values,
     including the exact float32 values returned by the realized reduction.
     """
+    from rfx.measurement.port_time import recorded_values
     from rfx.sparams._settling_groups import port_column_groups
 
     records = tuple(records)
     groups, labels = port_column_groups(records)
     channels = SettlingChannels(
-        tuple((record.id, record.samples) for record in records),
+        tuple((record.id, recorded_values(record.samples)) for record in records),
         dt, source_end, freqs, freq_max)
     result = channels.witness(scale_groups=groups, _channel_labels=labels, reader=reader)
     from rfx.measurement.record_end import with_echo_bound
@@ -123,10 +134,12 @@ def msl_time_channels(plane_records, voltage_names, current_names, stencils,
     """Project recorded planes onto the MSL voltage ladders and loop currents."""
     from types import SimpleNamespace
 
+    from rfx.measurement.port_time import recorded_values
     from rfx.sparams._common import _collocated_msl_h, msl_modal_voltage
     from rfx.sources.msl_port import msl_loop_current
 
     regions = regions or {}
+    plane_records = {name: recorded_values(value) for name, value in plane_records.items()}
     planes = {name: SimpleNamespace(accumulator=value) for name, value in plane_records.items()}
     records = []
     for p, meta in enumerate(metas):

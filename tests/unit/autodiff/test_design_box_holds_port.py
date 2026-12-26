@@ -76,9 +76,9 @@ import jax.numpy as jnp
 import pytest
 
 import rfx.simulation as _sim_mod
-import rfx.stepping.uniform_setup as _uniform_setup
 from rfx import Box, GaussianPulse, Simulation
-from rfx.core.yee import cell_component_e_coeffs, e_component_coeffs
+from rfx.core.yee import cell_component_e_coeffs
+from rfx.core.small_loss import _material_loss_coeffs
 from tests._x64_compat import enable_x64
 from tests.contracts.path_equivalence.comparison import ACCUMULATED_RELATIVE
 
@@ -195,11 +195,10 @@ def _forward(sim, box=None, *, eps=None, sigma=None, holds=False,
 
 @contextmanager
 def _captured_box():
-    """Record every ``resolve_design_box`` call: its spec, materials, dt
+    """Record every internal design-box resolution: its spec, materials, dt
     and the coefficients it built."""
-    from rfx.model import resolve_design_box
-    import rfx.model as model
-    real = resolve_design_box
+    import rfx.model.design_box as model
+    real = model._resolve_small_loss_design_box
     seen = []
 
     def _spy(spec, **kw):
@@ -207,8 +206,8 @@ def _captured_box():
         seen.append((spec, kw["materials"], kw["dt"], out))
         return out
 
-    with mock.patch.object(_uniform_setup, "resolve_design_box", _spy), \
-            mock.patch.object(model, "resolve_design_box", _spy):
+    with mock.patch("rfx.stepping.uniform_setup._resolve_small_loss_design_box", _spy), \
+            mock.patch.object(model, "_resolve_small_loss_design_box", _spy):
         yield seen
 
 
@@ -243,9 +242,9 @@ def test_t1_the_box_coefficients_are_the_grid_wide_ones_bit_for_bit(
         assert spec.held_edges == _port_edges(port), spec.held_edges
         w = coeffs.bounds
         wsl = tuple(slice(w[2 * d], w[2 * d + 1]) for d in range(3))
-        grid_ca, grid_cb = e_component_coeffs(mats, dt, high_wall=(False, False, False))
+        grid_a, grid_cb = _material_loss_coeffs(mats, dt, high_wall=(False, False, False))
         for c in range(3):
-            for name, got, want in (("Ca", coeffs.ca[c], grid_ca[c]),
+            for name, got, want in (("a", coeffs.a[c], grid_a[c]),
                                     ("Cb", coeffs.cb[c], grid_cb[c])):
                 got, want = np.asarray(got), np.asarray(want)[wsl]
                 assert np.array_equal(got, want), (

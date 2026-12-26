@@ -233,7 +233,8 @@ def _new_exit(monkeypatch, exit_name, s):
         plan.probe_keys, plan.n_steps = ("internal",), 2
         if exit_name == "ringdown-run":
             plan.lane, plan.n_start, plan.n_long, plan.n_split = "uniform", 0, 0, 1
-            report = SimpleNamespace(ok=True, witnesses=(), failure=None, dt=1.0)
+            report = SimpleNamespace(ok=True, witnesses=(), failure=None, dt=1.0,
+                                     _warn_failed_witnesses=lambda *a: None)
             monkeypatch.setattr(plan, "_host_report", lambda *a: (s, report, None))
             completed = plan._finish(result, 0)
         else:

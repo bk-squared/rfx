@@ -43,6 +43,7 @@ import numpy as np
 
 from rfx.boundaries.cpml import CPMLParams, _cpml_profile
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, component_h_materials
+from rfx.sources._tfsf_bounds import axis_nodes, grid_pads
 from rfx.sources.sources import CustomWaveform
 
 
@@ -71,6 +72,19 @@ def pulse_timing(waveform, f0, bandwidth):
 def is_oblique(angle_deg):
     """Whether the plane wave uses an oblique auxiliary source above 0.01 degrees."""
     return abs(angle_deg) > 0.01
+
+
+def slab_electric_component(polarization):
+    """Tangential electric component at the x faces of a plane-wave slab."""
+    return "ey" if polarization == "p" else polarization
+
+
+def validate_slab_tm(angle_deg, method, phi_deg):
+    """Keep an unsupported tilt from falling through to the Ey line."""
+    if method != "bloch" or phi_deg != 0:
+        raise RfxUnsupported("Slab polarization='p' requires method='bloch' and phi_deg=0 (xy incidence).")
+    if not np.isfinite(angle_deg) or (angle_deg != 0 and not is_oblique(angle_deg)):
+        raise ValueError("Slab polarization='p' needs angle_deg=0 or 0.01 < |angle_deg| < 90.")
 
 
 def resolve_waveform(waveform, angle_deg, method):
@@ -111,8 +125,46 @@ def is_tfsf_methodB(cfg) -> bool:
 from rfx.boundaries.tfsf import boundary_flags as tfsf_boundary_flags
 
 
+def declared_far_wall(entry, grid) -> str:
+    """The face at the end of the wave's travel when it is a declared wall.
+
+    Returns ``"x_lo"`` or ``"x_hi"`` for an open slab whose far face is PEC or
+    PMC, else ``""``. The total-field region then runs up to that wall: the
+    field update holds the wall and reflects the wave, so no incident field
+    is taken out in front of it.
+    """
+    from rfx.boundaries.depths import Kind, grid_face_depths
+    if entry.closed_box:
+        return ""
+    walls = {face.name for face in grid_face_depths(grid) if face.kind in (Kind.PEC, Kind.PMC)}
+    if is_oblique(entry.angle_deg) and entry.method == "methodB":
+        crossed = sorted(walls & {"x_hi", "y_lo", "y_hi"})
+        if crossed:
+            raise RfxRefusal(
+                f"TF/SF method='methodB' takes the incident wave out in front of {', '.join(crossed)}, "
+                "so the wall declared there would not reflect it. Declare an absorber on that face and "
+                "draw the wall as a metal Box inside the domain.")
+        return ""
+    face = "x_hi" if entry.direction == "+x" else "x_lo"
+    return face if face in walls else ""
+
+
+def slab_bounds(nx, inner, far_wall) -> tuple[int, int]:
+    """Inclusive total-field node bounds of an open slab along x: ``inner``, or the wall that ends the slab."""
+    lo = 0 if far_wall == "x_lo" else inner[0]
+    hi = nx - 1 if far_wall == "x_hi" else inner[1]
+    if (far_wall != "x_lo" and lo <= 0) or (far_wall != "x_hi" and hi >= nx - 1) or lo >= hi:
+        raise ValueError(
+            "TFSF margin/cpml_layers are too large for the grid: "
+            f"nx={nx}, slab bounds {lo} to {hi}")
+    return lo, hi
+
+
 def tfsf_injection_planes(cfg) -> "dict[str, tuple[int, int]]":
     """The node planes that bound the total-field region, per injected axis.
+
+    A bound named by ``cfg.far_wall`` is the declared wall itself: the region
+    ends there and nothing is injected on it.
 
     Every config uses the same correction structure on every axis it drives:
     E is corrected at the low plane and one node past the high plane, H at
@@ -203,6 +255,7 @@ class TFSFConfig(NamedTuple):
     y_hi: int = 0
     z_lo: int = 0
     z_hi: int = 0
+    far_wall: str = ""
 
 
 def validate_custom_tfsf_waveform(waveform, dt: float, n_steps: int) -> None:
@@ -261,6 +314,8 @@ def init_tfsf(
     *, n_steps: int | None = None, theta_deg: float = 0.0, phi_deg: float = 0.0,
     direction_tol_deg: float = 0.1, max_component: int = 100,
     x_cells=None,
+    far_wall: str = "",
+    face_pads=None,
     dtype,
 ) -> tuple:
     """Initialize TFSF source.
@@ -274,7 +329,9 @@ def init_tfsf(
     dx, dt : float
         Cell size and timestep.
     cpml_layers : int
-        Number of 3D CPML layers (TFSF box is inset from these).
+        Symmetric pad count for dimension-only calls.
+    face_pads : dict or None
+        Realized depths by face when building from a grid.
     tfsf_margin : int
         Extra cells between CPML edge and TFSF boundary.
     f0, bandwidth, amplitude : float
@@ -283,8 +340,8 @@ def init_tfsf(
         ``modulated_gaussian`` (Meep-equivalent) ``bandwidth`` is the
         fractional frequency width: ``fwidth = f0·bandwidth``, and
         ``tau = 1/(π·fwidth)``.
-    polarization : "ez" or "ey"
-        Electric-field polarization for the incident plane wave.
+    polarization : "ez", "ey" or "p"
+        On a Bloch slab, "p" launches xy TM with tangential Ey.
     direction : "+x" or "-x"
         Propagation direction along the x-axis.
     angle_deg : float
@@ -298,7 +355,8 @@ def init_tfsf(
     x_cells : array-like | None
         Host-owned realized x cell widths for normal incidence. Equal cells
         use a Python float; otherwise the line stores primal and dual arrays.
-        None uses the uniform width dx.
+        None uses the uniform width dx. The high E correction needs two
+        exterior cells. Keep two on each side before extending the end widths.
     ny : int | None
         Number of cells in y (3D grid).  Required for oblique incidence
         with ez polarization (2D TMz auxiliary grid).  Ignored for
@@ -354,10 +412,15 @@ def init_tfsf(
         if ny is None or nz is None:
             raise ValueError("closed_box=True requires ny and nz")
         return init_plane_wave(nx, dx, dt, ny=ny, nz=nz, cpml_layers=cpml_layers,
+            face_pads=face_pads,
             tfsf_margin=tfsf_margin, f0=f0, bandwidth=bandwidth, amplitude=amplitude,
             polarization=polarization, direction=direction, theta_deg=theta_deg,
             phi_deg=phi_deg, direction_tol_deg=direction_tol_deg,
             max_component=max_component, waveform=waveform, n_steps=n_steps, dtype=dtype)
+    if polarization == "p":
+        validate_slab_tm(angle_deg, method, phi_deg)
+        if angle_deg == 0:
+            polarization = slab_electric_component(polarization)
     if waveform == "continuous_wave" and is_oblique(angle_deg):
         raise ValueError(
             "waveform='continuous_wave' is only supported at normal incidence "
@@ -387,6 +450,7 @@ def init_tfsf(
             nx, ny, dx, dt,
             nz=nz,
             cpml_layers=cpml_layers,
+            face_pads=face_pads,
             tfsf_margin=tfsf_margin,
             f0=f0,
             bandwidth=bandwidth,
@@ -404,6 +468,7 @@ def init_tfsf(
             nx, ny, dx, dt,
             nz=nz,
             cpml_layers=cpml_layers,
+            face_pads=face_pads,
             tfsf_margin=tfsf_margin,
             f0=f0,
             bandwidth=bandwidth,
@@ -416,6 +481,7 @@ def init_tfsf(
             aux_cpml_order=aux_cpml_order,
             aux_cpml_kappa_max=aux_cpml_kappa_max,
             aux_cpml_r_asymptotic=aux_cpml_r_asymptotic,
+            far_wall=far_wall,
         )
     if nx <= 0:
         raise ValueError(f"nx must be positive, got {nx}")
@@ -436,30 +502,24 @@ def init_tfsf(
 
     dx_1d = dx
 
-    offset = cpml_layers + tfsf_margin
-    x_lo = offset
-    x_hi = nx - offset - 1
-
-    if x_lo <= 0 or x_hi >= nx - 1 or x_lo >= x_hi:
-        raise ValueError(
-            "TFSF margin/cpml_layers are too large for the grid: "
-            f"nx={nx}, cpml_layers={cpml_layers}, tfsf_margin={tfsf_margin}"
-        )
+    inner = axis_nodes("x", nx, tfsf_margin, cpml_layers, face_pads)
+    x_lo, x_hi = slab_bounds(nx, inner, far_wall)
     n_cpml_1d = AUX_N_CPML_1D if aux_n_cpml is None else int(aux_n_cpml)
     n_tfsf = x_hi - x_lo + 2
     n_margin = AUX_N_MARGIN_1D
     n_1d = n_cpml_1d + n_margin + n_tfsf + n_margin + n_cpml_1d
 
     i0 = n_cpml_1d + n_margin
-    if direction == "+x":
-        src_idx = n_cpml_1d + AUX_SRC_OFFSET_1D
-    else:
-        src_idx = n_1d - n_cpml_1d - AUX_SRC_OFFSET_1D - 1
+    src_idx = n_cpml_1d + AUX_SRC_OFFSET_1D
+    if direction == "-x":
+        i0 = n_1d - 1 - (i0 + x_hi - x_lo)
+        src_idx = n_1d - 1 - src_idx
 
     cells = np.full(nx, dx) if x_cells is None else np.asarray(x_cells, dtype=float)
-    mapped = cells[x_lo - 1:x_hi + 2]
-    primal_widths = np.pad(mapped, (i0 - 1, n_1d - (i0 - 1) - len(mapped)),
-                          mode="edge")
+    first = max(x_lo - 2, 0)
+    before = i0 - (x_lo - first)
+    mapped = cells[first:x_hi + 2]
+    primal_widths = np.pad(mapped, (before, n_1d - before - len(mapped)), mode="edge")
     dual_widths = np.concatenate([primal_widths[:1],
                                  0.5 * (primal_widths[:-1] + primal_widths[1:])])
     uniform_x = bool(np.all(cells == cells[0]))
@@ -523,7 +583,7 @@ def init_tfsf(
         angle_deg=float(angle_deg),
         cos_theta=cos_theta,
         sin_theta=sin_theta,
-        grid_pad=cpml_layers,
+        grid_pad=inner[0] - tfsf_margin,
         transverse_axis=transverse_axis,
         dx_1d=float(dx_1d),
         magnetic_lo=magnetic_lo,
@@ -537,6 +597,7 @@ def init_tfsf(
         b_cpml_hi=jnp.array(_prof_hi.b, dtype=fdtype),
         c_cpml_hi=jnp.array(_prof_hi.c, dtype=fdtype),
         custom_waveform=waveform if custom else None,
+        far_wall=far_wall,
     )
 
     state = TFSFState(
@@ -586,25 +647,49 @@ def tfsf_from_declaration(entry, grid, freq_max, *, n_steps=None, line_steps=Non
     the injection-plane query), so no two entries build different sources.
     With ``n_steps``, a CustomWaveform is checked over that record first.
     ``line_steps`` independently bounds the closed-box record; ``bounds_only``
-    returns closed-box metadata without allocating that line.
+    returns closed-box or Bloch slab bounds without allocating that line.
     ``record_faces`` marks a closed box selected by forward's static memory
     rule: the field scan reads a face record instead of carrying the line.
     Runs and forward requests that do not save memory keep the line.
     """
+    return _realize_tfsf(entry, grid, freq_max, n_steps=n_steps, line_steps=line_steps,
+                         bounds_only=bounds_only, record_faces=record_faces, angle_override=None, dtype=dtype)
+
+
+def _realize_tfsf(entry, grid, freq_max, *, angle_override, dtype, n_steps=None, line_steps=None,
+                  bounds_only=False, record_faces=False):
+    """Build the declared source with the angle selected for this solve."""
     if n_steps is not None:
         validate_custom_tfsf_waveform(entry.waveform, grid.dt, n_steps)
+    pads = grid_pads(grid)
     if bounds_only and entry.closed_box:
         from rfx.sources.tfsf_discrete_plane_wave import box_bounds
-        return box_bounds(grid.shape, grid.cpml_layers, entry.margin), None
+        return box_bounds(grid.shape, grid.cpml_layers, entry.margin, face_pads=pads), None
+    if not entry.closed_box and entry.polarization == "p":
+        from rfx.grid import Grid
+        if not isinstance(grid, Grid) or grid.mode != "3d":
+            raise RfxUnsupported("Slab polarization='p' requires a uniform 3D grid.")
     refuse_graded_propagation_axis(entry, grid)
-    pair = init_tfsf(
-        grid.nx, float(grid.cells("x")[0]), grid.dt, cpml_layers=grid.cpml_layers,
-        tfsf_margin=entry.margin,
+    if bounds_only and entry.method == "bloch" and is_oblique(entry.angle_deg):
+        from types import SimpleNamespace
+        inner = axis_nodes("x", grid.nx, entry.margin, grid.cpml_layers, pads)
+        lo, hi = slab_bounds(grid.nx, inner, declared_far_wall(entry, grid))
+        return SimpleNamespace(x_lo=lo, x_hi=hi), None
+    dx = float(grid.cells("x")[0])
+    common = dict(
+        cpml_layers=grid.cpml_layers, ny=grid.ny, nz=grid.nz,
+        tfsf_margin=entry.margin, face_pads=pads,
         f0=entry.f0 if entry.f0 is not None else freq_max / 2,
         bandwidth=entry.bandwidth, amplitude=entry.amplitude,
         polarization=entry.polarization, direction=entry.direction,
-        angle_deg=entry.angle_deg, ny=grid.ny, nz=grid.nz,
-        waveform=entry.waveform, method=entry.method, closed_box=entry.closed_box,
+        waveform=entry.waveform, far_wall=declared_far_wall(entry, grid))
+    if angle_override is not None:
+        from rfx.sources.tfsf_2d import _build_bloch
+        return _build_bloch(grid.nx, dx=dx, dt=grid.dt, theta_deg=entry.angle_deg,
+                            angle_override=angle_override, **common)
+    pair = init_tfsf(
+        grid.nx, dx, grid.dt, **common,
+        angle_deg=entry.angle_deg, method=entry.method, closed_box=entry.closed_box,
         theta_deg=entry.theta_deg, phi_deg=entry.phi_deg,
         direction_tol_deg=entry.direction_tol_deg, max_component=entry.max_component,
         n_steps=line_steps if line_steps is not None else n_steps,

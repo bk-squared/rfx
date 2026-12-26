@@ -46,6 +46,7 @@ def index(result):
 
 
 def test_live_declared_material_completes_and_transports_exact_index(capsys):
+    """The slope is the centred difference of the same model in float64: -0.33217 and -0.33210 at steps 0.01 and 0.003."""
     eps = jnp.float32(2.2)
     expected_index = np.nextafter(np.sqrt(np.float32(2.2)), np.float32(np.inf))
 
@@ -70,8 +71,7 @@ def test_live_declared_material_completes_and_transports_exact_index(capsys):
         assert result.settling_witness['status'] == eager.settling_witness['status']
     assert np.isfinite(gradient) and np.isfinite(eager_gradient)
     assert abs(float(gradient - eager_gradient)) <= 1e-4 * abs(float(eager_gradient))
-    assert abs(float(eager_gradient) - (-0.5165157)) <= 1e-4 * abs(-0.5165157)
-    assert abs(float(gradient) - (-0.5165154)) <= 1e-4 * abs(-0.5165154)
+    assert abs(float(eager_gradient) - (-0.33213)) <= 3e-4 * .33213
     for result in (eager, compiled, auxiliary, eager_auxiliary, member):
         assert np.float64(index(result)).tobytes() == np.float64(expected_index).tobytes()
     with capsys.disabled():
@@ -109,6 +109,8 @@ def test_live_width_settling_reads_the_returned_grid(capsys):
 
 
 def test_default_guide_band_stops_after_echo_ready(capsys):
+    """The slowest group velocity is that of the mesh. The lowest read bin lies 0.3 % above cutoff, where
+    the group velocity carries 80 times the relative rounding of its float32 inputs."""
     sim = Simulation(freq_max=20e9, domain=(.024, .020, .016), dx=.001,
                      boundary=dict(x='cpml', y='pec', z='pec'), cpml_layers=2)
     sim.add_waveguide_port(.006, f0=10e9, probe_offset=3, ref_offset=2)
@@ -117,9 +119,11 @@ def test_default_guide_band_stops_after_echo_ready(capsys):
     read = np.asarray(jnp.linspace(2e9, 20e9, 50), dtype=np.float64)
     cutoff = C * np.sin(np.pi / (2 * 20)) / (np.pi * .001)
     lowest = min(read[read > cutoff])
-    group = np.sqrt(1 - (cutoff / lowest)**2)
+    dt, dx, half = float(result.dt), .001, np.pi * lowest * float(result.dt)
+    beta = 2 / dx * np.arcsin(np.sqrt((dx / (C * dt) * np.sin(half))**2 - np.sin(np.pi / (2 * 20))**2))
+    group = C * dt / dx * np.sin(beta * dx) / np.sin(2 * half)
     expected_tau = 2 * np.linalg.norm([.024, .020, .016]) / (C * group)
-    assert expected_tau <= diagnostic.values['echo_tau_max_s'] <= expected_tau * (1 + 10 * np.finfo(np.float32).eps)
+    assert expected_tau <= diagnostic.values['echo_tau_max_s'] <= expected_tau * (1 + 1e-5)
     assert diagnostic.values['stop_step'] >= diagnostic.values['echo_ready_step']
     assert diagnostic.values['stop_step'] < 50000
     assert diagnostic.values['criterion'] == 'threshold'

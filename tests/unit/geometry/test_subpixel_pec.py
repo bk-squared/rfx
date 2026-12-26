@@ -266,12 +266,12 @@ def test_run_conformal_auto_routes_from_boundaryspec():
         n_steps=n, conformal_pec=True,
     )
 
-    ey_off = np.asarray(r_off.state.ey)
-    ey_on = np.asarray(r_on.state.ey)
-    ey_on_e = np.asarray(r_on_explicit.state.ey)
+    ez_off = np.asarray(r_off.state.ez)
+    ez_on = np.asarray(r_on.state.ez)
+    ez_on_e = np.asarray(r_on_explicit.state.ez)
 
-    diff_vs_baseline = float(np.max(np.abs(ey_off - ey_on)))
-    assert diff_vs_baseline > 1e-9, (
+    diff_vs_baseline = float(np.max(np.abs(ez_off - ez_on)))
+    assert diff_vs_baseline > 1e-3 * np.abs(ez_off).max(), (
         "auto-routing failed: conformal=True produced bit-identical "
         f"fields to conformal=False (max|diff|={diff_vs_baseline:g}). "
         "BoundarySpec.conformal_faces() is non-empty but "
@@ -279,10 +279,11 @@ def test_run_conformal_auto_routes_from_boundaryspec():
     )
 
     np.testing.assert_allclose(
-        ey_on, ey_on_e, atol=1e-12, rtol=0,
+        ez_on, ez_on_e, atol=1e-12, rtol=0,
         err_msg="auto-routed conformal differs from explicit "
         "conformal_pec=True — they should be the same path.",
     )
+    assert np.abs(np.asarray(r_on.state.ey)).max() < 1e-5 * np.abs(ez_on).max(), "a TE10 wave has no Ey"
 
 
 def test_run_explicit_false_overrides_conformal_boundary():
@@ -297,8 +298,8 @@ def test_run_explicit_false_overrides_conformal_boundary():
     )
 
     np.testing.assert_array_equal(
-        np.asarray(r_off.state.ey),
-        np.asarray(r_forced.state.ey),
+        np.asarray(r_off.state.ez),
+        np.asarray(r_forced.state.ez),
         err_msg="explicit conformal_pec=False did not override the "
         "BoundarySpec.conformal_faces() auto-route.",
     )
@@ -393,14 +394,14 @@ def test_waveguide_port_refuses_node_plane_with_or_without_conformal_faces():
     dA_on = np.asarray(cfg_on.aperture_dA)
 
     dx = grid_off.dx
-    n_u, n_v = grid_off.ny - 1, grid_off.nz - 1
-    assert dA_off.shape == (n_u, n_v), (dA_off.shape, (n_u, n_v))
-    assert np.all(dA_off > 0.0), (
-        f"the builder aperture is the guide's {n_u} x {n_v} cells; none of "
-        f"them sits past a wall, so none may be dropped; got dA={dA_off}")
-    assert np.all(dA_on > 0.0), dA_on
-    assert np.array_equal(dA_off, dA_on)
-    assert float(dA_off.sum()) == pytest.approx(n_u * dx * n_v * dx, rel=1e-6)
+    assert [g.ny - 1 for g in (grid_off, grid_on)] == [13, 14]
+    for grid, dA in ((grid_off, dA_off), (grid_on, dA_on)):
+        n_u, n_v = grid.ny - 1, grid.nz - 1
+        assert dA.shape == (n_u, n_v), (dA.shape, (n_u, n_v))
+        assert np.all(dA > 0.0), (
+            f"the builder aperture is the guide's {n_u} x {n_v} cells; none of "
+            f"them sits past a wall, so none may be dropped; got dA={dA}")
+        assert float(dA.sum()) == pytest.approx(n_u * dx * n_v * dx, rel=1e-6)
 
     for grid in (grid_off, grid_on):
         port = WaveguidePort(
@@ -417,22 +418,19 @@ def test_waveguide_port_refuses_node_plane_with_or_without_conformal_faces():
         assert f"cell span y_slice={(0, grid.ny - 1)}" in str(error.value)
 
 
-def test_run_battery_geometry_auto_routes():
-    """End-to-end: with the battery geometry and conformal=True, the
-    Dey-Mittra pipeline must produce a different field from the
-    binary baseline. Closes the silent-no-op gap that Stage 1 step 1
-    left for the most-common WR-90 setup pattern (no y_range)."""
-    n = 30
-    r_off = _wr90_battery_sim(conformal=False).run(n_steps=n)
-    r_on = _wr90_battery_sim(conformal=True).run(n_steps=n)
-    diff = float(np.max(np.abs(np.asarray(r_off.state.ey)
-                                - np.asarray(r_on.state.ey))))
-    assert diff > 1e-9, (
-        "battery-geometry conformal=True still bit-identical to "
-        "baseline — Stage 1 step 3 did not close the silent no-op."
-    )
-
-
+@pytest.mark.parametrize("entry", ["run", "forward"])
+def test_run_battery_geometry_auto_routes(entry):
+    """A conformal wall stands at the drawn 40 mm, inside the 14th cell of 3 mm: the port of the
+    run has the cutoff of that guide, c0/(2 a). The staircase wall stands at 39 mm."""
+    cutoff = {}
+    for conformal in (False, True):
+        sim = _wr90_battery_sim(conformal=conformal)
+        sim.add_probe((0.06, 0.02, 0.01), "ez")
+        result = getattr(sim, entry)(n_steps=30)
+        ports = result.waveguide_ports
+        cutoff[conformal] = [float(port.f_cutoff) for port in ports.values()]
+    np.testing.assert_allclose(cutoff[True], 299792458.0 / (2 * 0.04), rtol=0.004)
+    np.testing.assert_allclose(cutoff[False], 299792458.0 / (2 * 0.039), rtol=0.004)
 
 
 def _pec_short_sim(*, conformal: bool, domain=(0.12, 0.04, 0.02)):

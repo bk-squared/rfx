@@ -34,4 +34,5 @@ def coax_voltage_weights(grid, *, center_xy, pec_cell_mask, plane_index):
         if not shell.size:
             raise ValueError('coax voltage ray has no realized outer conductor')
         stop = first + int(shell[0])
-        return tuple((i, int(j), float(grid.dx)) for i in range(first, stop))
+        widths = grid.cells(0)
+        return tuple((i, int(j), float(widths[i])) for i in range(first, stop))

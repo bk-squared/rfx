@@ -47,7 +47,7 @@ KERNEL_NAMES = {"core_step", "_core_step", "step_fn", "_single_step",
                 "step_with_previous", "apply_ordered", "slab_neighbor"}
 NOT_STEP = {"update_waveguide_port_probe", "update_overlap_dft"}
 KERNEL_RE = re.compile(
-    r"^(update_e|update_h|update_he|apply_cpml|apply_upml|apply_pec|apply_pmc|"
+    r"^(update_e|update_h|update_he|apply_cpml|apply_pec|apply_pmc|"
     r"apply_tfsf|update_tfsf|update_rlc|apply_waveguide_port|inject_|exchange_)"
     r"|^(lorentz|debye)_[a-z]_component$|^make_.*_step$"
 )

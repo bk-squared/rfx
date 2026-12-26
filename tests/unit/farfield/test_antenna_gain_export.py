@@ -6,6 +6,7 @@ from rfx.antenna import (
     ETA_0, antenna_efficiency, antenna_gain, antenna_gain_dB,
     _total_radiated_power,
 )
+from rfx.errors import AccuracyWarning
 from rfx.farfield import FarFieldResult, directivity
 from rfx.io import export_radiation_pattern
 
@@ -37,6 +38,24 @@ def test_short_dipole_export_gain(tmp_path, power_kind):
     analytic = 10 * np.log10(1.5 if input_power is None else 0.75)
     assert abs(peak - analytic) < 1e-6
     print(f"\n{power_kind}: exported_peak_dBi={peak:.9f}, analytic_dBi={analytic:.9f}")
+
+
+@pytest.mark.parametrize("missing", [np.nan, 0.0, -1.0, np.inf])
+def test_no_gain_without_a_positive_reference(tmp_path, missing):
+    theta, phi = np.linspace(0, np.pi, 181), np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    electric = 1e-14 * np.sin(theta)[None, :, None] * np.ones((2, 1, len(phi)), complex)
+    ff = FarFieldResult(electric, np.zeros_like(electric), theta, phi, np.array([3e9, 5e9]))
+    power = _total_radiated_power(ff) * np.array([2.0, missing])
+    path = tmp_path / "dipole.csv"
+    with pytest.warns(AccuracyWarning, match="input_power is missing, zero or negative at 5 GHz"):
+        gain = antenna_gain_dB(ff, input_power=power)
+    with pytest.warns(AccuracyWarning, match="antenna_efficiency.* at 5 GHz"):
+        efficiency = antenna_efficiency(ff, power)
+    with pytest.warns(AccuracyWarning, match="at 5 GHz"):
+        export_radiation_pattern(path, ff, freq_idx=1, input_power=power)
+    assert abs(gain[0].max() - 10 * np.log10(0.75)) < 1e-6 and abs(efficiency[0] - 0.5) < 1e-6
+    assert np.isnan(gain[1]).all() and np.isnan(efficiency[1])
+    assert np.isnan(np.genfromtxt(path, delimiter=",", names=True)["gain_dBi"]).all()
 
 
 _PARTIAL_GRIDS = [
@@ -129,7 +148,7 @@ def test_valid_sphere_uses_periodic_phi_weights(dtype, grid):
         np.complex64 if dtype == np.float32 else np.complex128)
     ep = et * (0.3 + 0.7j)
     ff = FarFieldResult(et, ep, theta, phi, np.array([3e9, 5e9]))
-    power = np.abs(et) ** 2 + np.abs(ep) ** 2
+    power = sum(np.abs(field.astype(np.complex128)) ** 2 for field in (et, ep))
 
     def periodic_phi_weights(p):
         """A 0/2*pi seam repeat is one direction; one sample is axisymmetric over 2*pi."""
@@ -157,7 +176,7 @@ def test_valid_sphere_uses_periodic_phi_weights(dtype, grid):
     expected_power = integral(intensity)
     expected_gain = 4.0 * np.pi * intensity / expected_power[:, None, None]
     expected_directivity = 10 * np.log10(4 * np.pi * np.max(power, axis=(1, 2)) / integral(power))
-    rtol = 4 * np.finfo(expected_power.dtype).eps
+    rtol = 4 * np.finfo(dtype).eps
     np.testing.assert_allclose(_total_radiated_power(ff), expected_power, rtol=rtol)
     np.testing.assert_allclose(antenna_gain(ff), expected_gain, rtol=rtol)
     np.testing.assert_allclose(antenna_gain_dB(ff), 10 * np.log10(expected_gain), rtol=rtol)

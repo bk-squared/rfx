@@ -757,7 +757,8 @@ def _product_identify_callback(kind, n_record, n_window):
     def cell(value):
         return (lambda: value).__closure__[0]
 
-    return FunctionType(code, namespace, closure=tuple(cell(bindings[name]) for name in code.co_freevars))
+    return FunctionType(code, namespace, argdefs=(n_record,),
+                        closure=tuple(cell(bindings[name]) for name in code.co_freevars))
 
 
 @pytest.mark.parametrize('kind', ['port', 'probe'])

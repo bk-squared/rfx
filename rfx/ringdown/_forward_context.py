@@ -10,6 +10,17 @@ if TYPE_CHECKING:
     from rfx.ringdown import RingdownReport
 
 
+def drive_sources(metas):
+    """Each port's source voltage per step: the arrays a result carries as children."""
+    from rfx.measurement.port_waves import port_metadata
+    return tuple(port_metadata(meta)[2] for meta in metas)
+
+
+def _with_sources(metas, sources):
+    return tuple(meta._replace(source=source) if hasattr(meta, "impedance") else (*meta[:15], source)
+                 for meta, source in zip(metas, sources, strict=True))
+
+
 def report_context(plan, result, bins):
     """End the plan's ownership of the realized traced mesh.
 
@@ -22,7 +33,8 @@ def report_context(plan, result, bins):
     traced. The caller passes the live arrays ``getattr(result.grid, store)``
     of those axes to the result as the child ``cells``; after the transform
     they are the realized widths of that design step, and the report
-    rebuilds the realized grid and metas from them.
+    rebuilds the realized grid and metas from them. The metas are kept without
+    their source voltages, which are the result's child ``sources``.
 
     ``host_nominal_grid`` supplies the nominal positions and widths only; the
     inverse metrics of each traced axis are rebuilt here from those widths,
@@ -33,6 +45,7 @@ def report_context(plan, result, bins):
 
     grid = result.grid
     metas = tuple(meta for meta, _ in (result.wire_port_sparams or ()))
+    metas = _with_sources(metas, (None,) * len(metas))
     traced_axes: tuple[tuple[str, str], ...] = ()
     ports: tuple[dict, ...] = ()
     meta_traced = None
@@ -141,13 +154,12 @@ class _ForwardReportContext:
         a copy of the plan uses that realized bound for the report's witness.
         On the uniform lane the plain S goes into
         ``run()``'s container for the lane's single wire port
-        (``rfx/runners/uniform.py``): (1, 1, nf) complex64, whatever the
-        accumulator dtype (complex128 under x64).
+        (``rfx/runners/uniform.py``): (1, 1, nf) in the accumulators' dtype.
         """
         from dataclasses import replace
         from types import SimpleNamespace
 
-        from rfx.ringdown import RingdownWitness, CONSISTENCY_BAR, _status_reason
+        from rfx.ringdown import RingdownWitness, CONSISTENCY_BAR, _status_reason, _witness_peak
 
         if self.solver_step_traced:
             raise ValueError(
@@ -168,9 +180,10 @@ class _ForwardReportContext:
         if plan.probe_mode:
             from rfx.ringdown._probe_channels import forward_probe_report
             return forward_probe_report(SimpleNamespace(plan=plan, grid=grid, step=self.step), res)
+        metas = _with_sources(metas, res._sources)
         s_plain = np.asarray(res._s_plain)
         if plan.lane == "uniform":
-            s_plain = s_plain.reshape(1, 1, -1).astype(np.complex64)
+            s_plain = s_plain.reshape(1, 1, -1)
         result_like = SimpleNamespace(
             wire_port_sparams=tuple(zip(metas, res._accs)), s_params=s_plain,
             grid=grid, freqs=self.bins, dt=self.step)
@@ -185,7 +198,7 @@ class _ForwardReportContext:
             nan_note = "the traced completion is NaN: " + "; ".join(
                 f"{w}: {_status_reason(code, c_now, kept_count=count, pole_budget=budget)}"
                 for w, code, count, budget in zip(
-                    ("[window_start T, T]", "[window_start/2 T, T]"), status,
+                    ("[window_start T, T]", "[window_start/2 T, (1 - window_start/2) T]"), status,
                     np.asarray(res._pole_counts), np.asarray(res._pole_budgets))
                 if int(code) != 0) if np.any(status != 0) else "the traced completion is NaN"
         tol = float(plan.spec.witness_tol)
@@ -199,8 +212,8 @@ class _ForwardReportContext:
                                 judged=False)
         else:
             S_ref = np.asarray(observed_port_s(S_host, pairs)).astype(np.complex128)
-            d = float(np.max(np.abs(S_traced - S_ref)))
-            w = RingdownWitness("traced", d, tol, d <= tol, rule, nan_note)
+            d = _witness_peak(S_traced, S_ref)
+            w = RingdownWitness("traced", d, tol, d <= tol, rule, nan_note if not math.isfinite(d) else "")
         c = float(c_now)
         wc = RingdownWitness(
             "consistency", c, math.nan if CONSISTENCY_BAR is None else CONSISTENCY_BAR,

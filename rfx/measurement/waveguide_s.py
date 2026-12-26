@@ -17,22 +17,25 @@ if TYPE_CHECKING:
     from rfx.grid import Grid
     from rfx.core.yee import MaterialArrays
 
+from rfx.model.host_assembly import commit_like, commit_to_device, single_committed_device
 import jax.numpy as jnp
 import numpy as np
 from rfx.boundaries.axes import resolve_cpml_axes
 from rfx.core.jax_utils import is_tracer
 from rfx.model.waveguide_modes import (
-    port_light_speed,
+    port_light_speed, propagation_pitch,
     WaveguidePortConfig,
     _compute_beta,
     _compute_mode_impedance,
 )
+from rfx.core.scale import Scaled, over_power_of_two
 from rfx.measurement.waveguide_power import (
-    power_wave_pair, finite_wave_ratio, mask_power_wave, power_wave_ratio, warn_power_waves,
+    power_wave_defined, power_wave_pair, finite_wave_ratio, flux_scattering, mask_power_wave, power_wave_ratio,
+    warn_power_waves,
 )
 from rfx.measurement.record_end import echo_delay_bound
 from rfx.measurement.settling import (
-    settling_db_from_port_records,
+    S_MATRIX_RECORDS, settling_db_from_port_records,
 )
 
 
@@ -48,6 +51,11 @@ class _BoundaryKw(TypedDict):
     cpml_axes: str | None
     pec_axes: str | None
     periodic: tuple[bool, bool, bool] | None
+
+
+def _commit_run_materials(materials, *sources):
+    from rfx.model.host_assembly import assembly_device
+    return commit_like(materials, *sources) if assembly_device() is None else materials
 
 
 def s21_phase_residual_deg_rms(
@@ -80,7 +88,7 @@ def s21_phase_residual_deg_rms(
     reflection number looks wrong.
 
     ``beta`` is the EXTRACTOR'S OWN: ``_compute_beta`` at the port config's
-    discrete ``f_cutoff``, ``dt`` and ``dx`` — the same call
+    discrete ``f_cutoff``, ``dt`` and normal pitch ``dx`` — the same call
     ``_shift_modal_waves`` uses to move a wave between reference planes. A
     continuous-medium ``sqrt(k^2 - kc^2)`` would fold the Yee dispersion of the
     grid into the residual and stop it being a statement about the port.
@@ -150,7 +158,7 @@ def _waveguide_s21_phase_residual(s_params, freqs, reference_planes, cfgs,
     """The S21 phase residual for one assembled two-port waveguide result.
 
     Reads the beta ingredients off the port configs the extractor itself ran
-    with (``f_cutoff``, ``dt``, ``dx``) and the length off the reference planes
+    with (``f_cutoff``, ``dt``, normal pitch) and the length off the reference planes
     the result reports, then prints ONE banner line after the settling line.
 
     Post-solve and report-only: no gate, no tolerance, no effect on any
@@ -193,7 +201,7 @@ def _waveguide_s21_phase_residual(s_params, freqs, reference_planes, cfgs,
         return None, meta
     rms, meta = s21_phase_residual_deg_rms(
         s_params, freqs,
-        f_cutoff_hz=fc[0], dt=float(cfgs[0].dt), dx=float(cfgs[0].dx), medium=cfgs[0].medium,
+        f_cutoff_hz=fc[0], dt=float(cfgs[0].dt), dx=float(propagation_pitch(cfgs[0])), medium=cfgs[0].medium,
         length_m=abs(float(planes[1]) - float(planes[0])),
     )
     meta["normalize"] = normalize
@@ -226,7 +234,7 @@ def _extract_global_waves(
         cfg.mode_type,
         medium=cfg.medium,
         dt=cfg.dt,
-        dx=cfg.dx,
+        dx=propagation_pitch(cfg),
     )
     forward = 0.5 * (voltage_dft + z_mode * current_dft)
     backward = 0.5 * (voltage_dft - z_mode * current_dft)
@@ -431,7 +439,7 @@ def _extract_waveguide_sparams(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Extract S entries, optionally suppressing an already emitted cutoff notice."""
     require_probe_medium(cfg)
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
+    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=propagation_pitch(cfg), medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     explicit = (
         v_ref_dft is not None and i_ref_dft is not None
@@ -449,11 +457,10 @@ def _extract_waveguide_sparams(
         )
     a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta, ref_shift, step_sign)
     a_probe, b_probe = _shift_modal_waves(a_probe, b_probe, beta, probe_shift, step_sign)
-    safe_ref = jnp.where(jnp.abs(a_ref) > 0, a_ref, jnp.ones_like(a_ref))
     if warn_cutoff:
         warn_power_waves([cfg])
-    s11 = power_wave_ratio(b_ref, safe_ref, cfg, cfg)
-    s21 = power_wave_ratio(a_probe, safe_ref, cfg, cfg)
+    s11 = power_wave_ratio(b_ref, a_ref, cfg, cfg)
+    s21 = power_wave_ratio(a_probe, a_ref, cfg, cfg)
     return s11, s21
 
 
@@ -475,10 +482,9 @@ def extract_waveguide_s11(cfg: WaveguidePortConfig,
                           *,
                           ref_shift: float = 0.0) -> jnp.ndarray:
     """Extract S11 from backward/forward modal amplitudes with optional de-embedding."""
-    a_ref, b_ref = extract_waveguide_port_waves(cfg, ref_shift=ref_shift)
+    a_ref, b_ref = _port_waves(cfg, ref_shift=ref_shift)
     warn_power_waves([cfg])
-    safe_ref = jnp.where(jnp.abs(a_ref) > 0, a_ref, jnp.ones_like(a_ref))
-    return power_wave_ratio(b_ref, safe_ref, cfg, cfg)
+    return power_wave_ratio(b_ref, a_ref, cfg, cfg)
 
 
 def extract_waveguide_port_waves(
@@ -488,11 +494,21 @@ def extract_waveguide_port_waves(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Return port-local (incident, outgoing) waves at a shifted reference plane.
 
+    A bin at which the mode does not travel carries no wave: NaN, with a
+    ``WaveguideCutoffWarning``.
+
     The spectra are recomputed POST-SCAN from the per-step modal V/I
     time series via a rectangular full-record DFT (matching OpenEMS's
     ``utilities.DFT_time2freq``).
     """
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
+    warn_power_waves([cfg])
+    defined = power_wave_defined(cfg)
+    return tuple(mask_power_wave(wave, defined) for wave in _port_waves(cfg, ref_shift=ref_shift))
+
+
+def _port_waves(cfg, *, ref_shift=0.0):
+    """The two waves of every bin; at a bin without a wave the numbers have no meaning and the caller masks them."""
+    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=propagation_pitch(cfg), medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     a_ref, b_ref = _extract_port_waves_from_time_series(
         cfg, cfg.v_ref_t, cfg.i_ref_t,
@@ -514,7 +530,7 @@ def _s_matrix_dtypes(field_dtype, port_cfgs):
 
 def _s_matrix_port_waves(cfg, *, ref_shift):
     """Store modal amplitudes with the JAX default float precision floor."""
-    waves = extract_waveguide_port_waves(cfg, ref_shift=ref_shift)
+    waves = _port_waves(cfg, ref_shift=ref_shift)
     complex_dtype = jnp.result_type(
         cfg.v_ref_t.dtype, cfg.freqs.dtype, jnp.result_type(float), 1j,
     )
@@ -527,7 +543,6 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
         configs[drive_idx],
         ref_shift=ref_shifts[drive_idx],
     )
-    safe_a = jnp.where(jnp.abs(a_drive) > 0, a_drive, jnp.ones_like(a_drive))
     col_slices: list[jnp.ndarray] = []
     for recv_idx, cfg in enumerate(configs):
         _a_recv, b_recv = _s_matrix_port_waves(
@@ -536,12 +551,12 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
         )
         drive_cfg = configs[drive_idx]
         defined = power_wave_pair(cfg, drive_cfg)
-        ratio = finite_wave_ratio(b_recv, safe_a, defined)
+        ratio = finite_wave_ratio(b_recv, a_drive, defined)
         if cfg.medium != drive_cfg.medium:
             zi = _compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type,
-                                         medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
+                                         medium=cfg.medium, dt=cfg.dt, dx=propagation_pitch(cfg))
             zj = _compute_mode_impedance(drive_cfg.freqs, drive_cfg.f_cutoff, drive_cfg.mode_type,
-                                         medium=drive_cfg.medium, dt=drive_cfg.dt, dx=drive_cfg.dx)
+                                         medium=drive_cfg.medium, dt=drive_cfg.dt, dx=propagation_pitch(drive_cfg))
             ratio = ratio * jnp.sqrt(finite_wave_ratio(zj, zi, defined) +
                                      jnp.where(defined, 0, 1))
         col_slices.append(mask_power_wave(ratio, defined))
@@ -621,15 +636,15 @@ def extract_waveguide_s_matrix(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     for drive_idx in range(n_ports):
         driven_cfgs = [
@@ -637,6 +652,7 @@ def extract_waveguide_s_matrix(
             for idx, cfg in enumerate(template_cfgs)
         ]
         _wg_checkpoint = checkpoint_segments is not None
+        materials = _commit_run_materials(materials, materials, driven_cfgs)
         result = run_simulation(
             grid,
             materials,
@@ -664,7 +680,7 @@ def extract_waveguide_s_matrix(
             from rfx.measurement.record_readers import waveguide_s_reader
             value, detail = settling_db_from_port_records(
                 final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=final_cfgs)), freq_max=getattr(grid, "freq_max", None),
-                return_detail=True, reader=waveguide_s_reader(final_cfgs, drive_idx))
+                return_detail=True, names=S_MATRIX_RECORDS, reader=waveguide_s_reader(final_cfgs, drive_idx))
             settling_runs.append(value)
             if settling_details is not None:
                 settling_details.append(detail)
@@ -704,6 +720,7 @@ def extract_waveguide_s_matrix_flux(
     sheet_impedance: object | None = None,
     pec_edge_masks: tuple | None = None,
     ref_pec_edge_masks_per_port: "list | None" = None,
+    ref_tensors_per_port: "list | None" = None,
     checkpoint_segments: int | None = None,
     return_settling: bool = False,
     settling_details: list | None = None,
@@ -751,21 +768,13 @@ def extract_waveguide_s_matrix_flux(
     Each reference retains the declared guide medium, which need not be
     vacuum. Without per-port materials, every drive uses ``ref_materials``.
 
-    NOT passive-by-construction (verified, compact 3-port T-junction):
-    the per-port straight-guide reference is NECESSARY but NOT SUFFICIENT — it
-    fixes |S11| (1.86→0.49, physical) and roughly halves the blow-up (max|S|
-    9.8→3.9), yet does NOT achieve passivity on a compact junction (residual
-    max|S|≈3.9, per-drive energy sum 2-6×). Additional multi-port de-embedding
-    (probe-plane placement, higher-order-mode filtering, larger port-to-junction
-    separation) is still required. See the skipped ``test_api.py`` T-junction
-    reciprocity test.
+    A matched reference alone cannot guarantee a passive compact junction.
+    Leave room for evanescent modes to decay before the measurement section.
 
-    For each driven port ``i``:
-
-      1. Reference run (empty guide, port ``i`` driven) → incident
-         Poynting flux ``P_inc`` at the driven port probe plane.
-      2. Device run (port ``i`` driven) → Poynting flux at every port
-         probe plane.
+    Both runs sample Poynting flux at each port's measured modal reference
+    (ref_x). The reference run supplies incident power at the driven port.
+    The device run supplies net power at the driven and receiving ports.
+    The auxiliary probe can lie beyond a load and miss its dissipation.
 
     Magnitudes are assembled from power ratios::
 
@@ -793,10 +802,9 @@ def extract_waveguide_s_matrix_flux(
         raise ValueError("ref_shifts must match the number of waveguide ports when provided")
 
     from rfx.stepping.uniform_loop import run as run_simulation
-    from rfx.probes.probes import flux_spectrum
+    from rfx.measurement.flux_weights import scaled_flux
     from rfx.measurement import grid_flux_monitor
-
-    _AXIS_IDX = {"x": 0, "y": 1, "z": 2}
+    from rfx.measurement.waveguide_planes import waveguide_flux_aperture
 
     template_cfgs = tuple(port_cfgs)
     warn_power_waves(template_cfgs)
@@ -808,37 +816,32 @@ def extract_waveguide_s_matrix_flux(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     def _make_flux_monitors():
         from rfx.boundaries.pec import resolve_wall_faces
         monitors = [
             grid_flux_monitor(
-                grid, axis=_AXIS_IDX[cfg.normal_axis],
-                index=cfg.probe_x,
-                freqs=freqs,
-                dft_total_steps=n_steps,
-                periodic=periodic,
-                lo1=cfg.u_lo, hi1=cfg.u_hi,
-                lo2=cfg.v_lo, hi2=cfg.v_hi,
+                grid, freqs=freqs, dft_total_steps=n_steps, periodic=periodic,
+                **waveguide_flux_aperture(cfg),
                 pmc_faces=resolve_wall_faces(grid, periodic or (False, False, False))[1],
             )
             for cfg in template_cfgs
         ]
-        return [mon._replace(
+        return [commit_to_device(mon._replace(
             e1_dft=mon.e1_dft.astype(complex_dtype),
             e2_dft=mon.e2_dft.astype(complex_dtype),
             h1_dft=mon.h1_dft.astype(complex_dtype),
             h2_dft=mon.h2_dft.astype(complex_dtype),
-        ) for mon in monitors]
+        ), single_committed_device(freqs)) for mon in monitors]
 
     common_run_kw = _BoundaryKw(
         boundary=boundary,
@@ -863,13 +866,16 @@ def extract_waveguide_s_matrix_flux(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_mat_drive, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_mat_drive, materials, ref_cfgs)
+        ref_eps, ref_inv_eps = ((ref_aniso_eps, ref_aniso_inv_eps) if ref_tensors_per_port is None
+                                else ref_tensors_per_port[drive_idx])
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
             waveguide_ports=ref_cfgs,
             flux_monitors=_make_flux_monitors(),
-            aniso_eps=ref_aniso_eps,
-            aniso_inv_eps=ref_aniso_inv_eps,
+            aniso_eps=ref_eps,
+            aniso_inv_eps=ref_inv_eps,
             conformal_weights=None if ref_conformal is None else ref_conformal[0],
             pec_edge_masks=_ref_edges,
             checkpoint=_flux_checkpoint,
@@ -882,9 +888,7 @@ def extract_waveguide_s_matrix_flux(
         if len(ref_final_cfgs) != n_ports:
             raise RuntimeError("waveguide S-matrix extraction expected one final config per port")
 
-        F_ref_drive = flux_spectrum(ref_final_mons[drive_idx])
-        P_inc = jnp.abs(F_ref_drive)
-        safe_P_inc = jnp.where(P_inc > 1e-60, P_inc, jnp.ones_like(P_inc))
+        P_inc = scaled_flux(ref_final_mons[drive_idx])
 
         a_inc_ref, _ = _s_matrix_port_waves(
             ref_final_cfgs[drive_idx], ref_shift=ref_shifts[drive_idx]
@@ -894,6 +898,7 @@ def extract_waveguide_s_matrix_flux(
             _reset_cfg(cfg, drive_enabled=(idx == drive_idx))
             for idx, cfg in enumerate(template_cfgs)
         ]
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,
@@ -921,9 +926,9 @@ def extract_waveguide_s_matrix_flux(
                     "(fill the reference guide like the device's port section)")
         if return_settling:
             _sd_dev, _detail_dev = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True)
+                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS)
             _sd_ref, _detail_ref = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_mat_drive, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True)
+                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_mat_drive, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS)
             settling_runs.append(
                 float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
                 else max(_sd_dev, _sd_ref))
@@ -931,30 +936,18 @@ def extract_waveguide_s_matrix_flux(
                 from rfx.sparams._tail_witness import combine_witness_details
                 settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
 
-        F_dev_drive = flux_spectrum(dev_final_mons[drive_idx])
-
         col_entries = []
         for recv_idx, dev_cfg in enumerate(dev_final_cfgs):
             _, b_recv_dev = _s_matrix_port_waves(
                 dev_cfg, ref_shift=ref_shifts[recv_idx]
             )
-            safe_a = jnp.where(jnp.abs(a_inc_ref) > 1e-60, a_inc_ref, jnp.ones_like(a_inc_ref))
             defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_idx])
-            ratio = finite_wave_ratio(b_recv_dev, safe_a, defined)
-            ratio_ok = jnp.abs(ratio) > 0.0
-            phase = jnp.angle(jnp.where(ratio_ok, ratio, jnp.ones_like(ratio)))
-
+            P_num = scaled_flux(dev_final_mons[recv_idx])
             if recv_idx == drive_idx:
-                P_num = jnp.abs(F_ref_drive - F_dev_drive)
-            else:
-                P_num = jnp.abs(flux_spectrum(dev_final_mons[recv_idx]))
-            p_ratio = finite_wave_ratio(P_num, safe_P_inc, defined)
-            p_ok = p_ratio > 0.0
-            mag = jnp.where(
-                p_ok, jnp.sqrt(jnp.where(p_ok, p_ratio, jnp.ones_like(p_ratio))), 0.0
-            )
+                P_num = P_inc.minus(P_num)
+            mag = P_num.root_over(P_inc)
 
-            col_entries.append(mask_power_wave(mag * jnp.exp(1j * phase), defined))
+            col_entries.append(flux_scattering(mag, b_recv_dev, a_inc_ref, defined))
 
         s_columns.append(jnp.stack(col_entries, axis=0))
 
@@ -965,7 +958,7 @@ def extract_waveguide_s_matrix_flux(
 
 
 def assemble_normalized_waveguide_column(
-    b_dev, b_ref, a_inc_ref, drive_idx, *, port_cfgs, diagonal_floor, transmission_floor, xp,
+    b_dev, b_ref, a_inc_ref, drive_idx, *, port_cfgs, xp,
 ):
     """Assemble one column at the declared planes using reference incidence.
 
@@ -973,16 +966,10 @@ def assemble_normalized_waveguide_column(
     outgoing reference wave is subtracted; both ratios use its incident wave.
     ``xp`` supplies NumPy-compatible operations without host conversion.
     """
-    safe_diagonal = xp.where(
-        xp.abs(a_inc_ref) > diagonal_floor, a_inc_ref, xp.ones_like(a_inc_ref),
-    )
-    safe_transmission = xp.where(
-        xp.abs(a_inc_ref) > transmission_floor, a_inc_ref, xp.ones_like(a_inc_ref),
-    )
     return xp.stack([
         power_wave_ratio(
             b_dev[i] - b_ref[i] if i == drive_idx else b_dev[i],
-            safe_diagonal if i == drive_idx else safe_transmission,
+            a_inc_ref,
             port_cfgs[i], port_cfgs[drive_idx], xp=xp,
         )
         for i in range(len(b_dev))
@@ -1118,15 +1105,15 @@ def extract_waveguide_s_params_normalized(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     common_run_kw = _BoundaryKw(
         boundary=boundary,
@@ -1145,6 +1132,7 @@ def extract_waveguide_s_params_normalized(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_materials, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_materials, materials, ref_cfgs)
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
@@ -1181,6 +1169,7 @@ def extract_waveguide_s_params_normalized(
             _reset_cfg(cfg, drive_enabled=(idx == drive_idx))
             for idx, cfg in enumerate(template_cfgs)
         ]
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,
@@ -1201,9 +1190,9 @@ def extract_waveguide_s_params_normalized(
             )
         if return_settling:
             _sd_dev, _detail_dev = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True)
+                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS)
             _sd_ref, _detail_ref = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True)
+                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS)
             settling_runs.append(
                 float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
                 else max(_sd_dev, _sd_ref))
@@ -1220,13 +1209,13 @@ def extract_waveguide_s_params_normalized(
             b_out_dev.append(np.array(b_recv_dev))
         s_matrix[:, drive_idx, :] = assemble_normalized_waveguide_column(
             b_out_dev, b_out_ref, a_inc_ref_np, drive_idx,
-            port_cfgs=dev_final_cfgs, diagonal_floor=1e-30, transmission_floor=1e-30, xp=np,
+            port_cfgs=dev_final_cfgs, xp=np,
         )
 
     if return_settling:
         import numpy as _np
-        return jnp.asarray(s_matrix), _np.asarray(settling_runs, dtype=float)
-    return jnp.asarray(s_matrix)
+        return commit_like(jnp.asarray(s_matrix), template_cfgs), _np.asarray(settling_runs, dtype=float)
+    return commit_like(jnp.asarray(s_matrix), template_cfgs)
 
 
 def extract_multimode_s_matrix(
@@ -1315,15 +1304,15 @@ def extract_multimode_s_matrix(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     for drive_flat_idx in range(n_total):
         driven_cfgs = [
@@ -1335,6 +1324,7 @@ def extract_multimode_s_matrix(
             src_amp=orig_amp,
         )
 
+        materials = _commit_run_materials(materials, materials, driven_cfgs)
         result = run_simulation(
             grid, materials, n_steps,
             boundary=boundary,
@@ -1354,7 +1344,7 @@ def extract_multimode_s_matrix(
         if settling_details is not None:
             from rfx.measurement.record_readers import waveguide_s_reader
             _, detail = settling_db_from_port_records(
-                final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True,
+                final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True, names=S_MATRIX_RECORDS,
                 reader=waveguide_s_reader(final_cfgs, drive_flat_idx))
             settling_details.append(detail)
         if len(final_cfgs) != n_total:
@@ -1366,7 +1356,6 @@ def extract_multimode_s_matrix(
             final_cfgs[drive_flat_idx],
             ref_shift=flat_ref_shifts[drive_flat_idx],
         )
-        safe_a = jnp.where(jnp.abs(a_drive) > 0, a_drive, jnp.ones_like(a_drive))
 
         for recv_idx, cfg in enumerate(final_cfgs):
             _, b_recv = _s_matrix_port_waves(
@@ -1374,14 +1363,14 @@ def extract_multimode_s_matrix(
                 ref_shift=flat_ref_shifts[recv_idx],
             )
             s_matrix[recv_idx, drive_flat_idx, :] = np.array(power_wave_ratio(
-                b_recv, safe_a, cfg, final_cfgs[drive_flat_idx],
+                b_recv, a_drive, cfg, final_cfgs[drive_flat_idx],
             ))
 
-    return jnp.asarray(s_matrix), mode_map
+    return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map
 
 
-def _modal_net_power(cfg: WaveguidePortConfig) -> np.ndarray:
-    """Per-mode net real power through the reference plane.
+def _modal_net_power(cfg: WaveguidePortConfig) -> Scaled:
+    """Per-mode net real power through the reference plane, with its own scale.
 
     P_m(f) = 0.5 · Re(V_m(f) · conj(I_m(f)))
 
@@ -1394,9 +1383,11 @@ def _modal_net_power(cfg: WaveguidePortConfig) -> np.ndarray:
     ``normalize=True`` cross-mode normalization. Sign follows the port's
     recorded V/I convention; callers use magnitudes / signed differences.
     """
-    v_dft = np.array(_rect_dft(cfg.v_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded))
-    i_dft = np.array(_rect_dft(cfg.i_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded, 'H'))
-    return 0.5 * np.real(v_dft * np.conj(i_dft))
+    v_dft = np.array(_rect_dft(cfg.v_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded), dtype=np.complex128)
+    i_dft = np.array(_rect_dft(cfg.i_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded, 'H'), dtype=np.complex128)
+    (v_dft,), volts = over_power_of_two(v_dft, axis=(), xp=np)
+    (i_dft,), amperes = over_power_of_two(i_dft, axis=(), xp=np)
+    return Scaled(0.5 * np.real(v_dft * np.conj(i_dft)), volts + amperes)
 
 
 def extract_multimode_s_matrix_flux(
@@ -1502,15 +1493,15 @@ def extract_multimode_s_matrix_flux(
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
-        return cfg._replace(
+        return commit_to_device(cfg._replace(
             src_amp=calculator_drive(drive_enabled, amplitude=cfg.src_amp),
             v_probe_t=zeros_t,
             v_ref_t=zeros_t,
             i_probe_t=zeros_t,
             i_ref_t=zeros_t,
             v_inc_t=zeros_t,
-            n_steps_recorded=jnp.zeros((), dtype=jnp.int32),
-        )
+            n_steps_recorded=jnp.zeros_like(cfg.n_steps_recorded),
+        ), single_committed_device(cfg))
 
     common_run_kw = _BoundaryKw(
         boundary=boundary,
@@ -1529,6 +1520,7 @@ def extract_multimode_s_matrix_flux(
         from rfx.model.tensor_operands import reference_conformal_materials
         ref_mat = reference_conformal_materials(
             grid, ref_materials, ref_conformal, periodic)
+        ref_mat = _commit_run_materials(ref_mat, ref_materials, materials, ref_cfgs)
         ref_result = run_simulation(
             grid, ref_mat, n_steps,
             debye=ref_debye, lorentz=ref_lorentz,
@@ -1544,20 +1536,19 @@ def extract_multimode_s_matrix_flux(
             raise RuntimeError("multimode flux extraction expected one final config per channel")
 
         F_ref = [_modal_net_power(cfg) for cfg in ref_final_cfgs]
-        P_inc = np.abs(F_ref[drive_flat_idx])
-        safe_P_inc = np.where(P_inc > 1e-60, P_inc, np.ones_like(P_inc))
+        P_inc = F_ref[drive_flat_idx]
         a_inc_ref, _ = _s_matrix_port_waves(
             ref_final_cfgs[drive_flat_idx],
             ref_shift=flat_ref_shifts[drive_flat_idx],
         )
         a_inc_ref = np.array(a_inc_ref)
-        safe_a_inc = np.where(np.abs(a_inc_ref) > 1e-60, a_inc_ref, np.ones_like(a_inc_ref))
 
         dev_cfgs = [
             _reset_cfg(cfg, drive_enabled=(idx == drive_flat_idx))
             for idx, cfg in enumerate(flat_cfgs)
         ]
         dev_cfgs[drive_flat_idx] = dev_cfgs[drive_flat_idx]._replace(src_amp=orig_amp)
+        materials = _commit_run_materials(materials, materials, dev_cfgs)
         dev_result = run_simulation(
             grid, materials, n_steps,
             debye=debye, lorentz=lorentz,
@@ -1573,9 +1564,9 @@ def extract_multimode_s_matrix_flux(
         if settling_details is not None:
             from rfx.sparams._tail_witness import combine_witness_details
             _, ref_detail = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True)
+                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True, names=S_MATRIX_RECORDS)
             _, dev_detail = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True)
+                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True, names=S_MATRIX_RECORDS)
             settling_details.append(combine_witness_details(dev_detail, ref_detail))
         if len(dev_final_cfgs) != n_total:
             raise RuntimeError("multimode flux extraction expected one final config per channel")
@@ -1587,15 +1578,11 @@ def extract_multimode_s_matrix_flux(
                 dev_cfg, ref_shift=flat_ref_shifts[recv_idx]
             )
             defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_flat_idx])
-            phase = np.angle(finite_wave_ratio(np.array(b_recv_dev), safe_a_inc, defined, xp=np))
-
             if recv_idx == drive_flat_idx:
-                P_refl = np.abs(F_ref[recv_idx] - F_dev[recv_idx])
-                mag = np.sqrt(finite_wave_ratio(P_refl, safe_P_inc, defined, xp=np))
+                mag = F_ref[recv_idx].minus(F_dev[recv_idx], xp=np).root_over(P_inc, xp=np)
             else:
-                P_out = np.abs(F_dev[recv_idx])
-                mag = np.sqrt(finite_wave_ratio(P_out, safe_P_inc, defined, xp=np))
+                mag = F_dev[recv_idx].root_over(P_inc, xp=np)
 
-            s_matrix[recv_idx, drive_flat_idx, :] = mask_power_wave(mag * np.exp(1j * phase), defined, xp=np)
+            s_matrix[recv_idx, drive_flat_idx, :] = flux_scattering(mag, np.array(b_recv_dev), a_inc_ref, np.asarray(defined), xp=np)
 
-    return jnp.asarray(s_matrix), mode_map
+    return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map

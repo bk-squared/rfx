@@ -64,7 +64,7 @@ from rfx.preflight.msl_codes import msl_text, msl_diagnostic, msl_join, msl_valu
 from rfx._internal._grid_metric import is_one_cell_size
 from rfx.preflight._subjects import finding_subjects
 from rfx.preflight._msl_subjects import conductor_owners, _msl_realized_substrate
-from rfx.preflight._msl_clearance import clearance_face, clearance_rule, clearance_span, strip_wall_end
+from rfx.preflight._msl_clearance import clearance_face, clearance_rule, strip_wall_end, trace_span
 from rfx.core.jax_utils import is_tracer
 from rfx.preflight._common import (
     _fmt_len, report_tracer_error,
@@ -242,7 +242,7 @@ from rfx.preflight._msl_probe_rules import (
 )
 
 
-from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector  # noqa: E402,F401
+from rfx.preflight.msl_reflector import msl_nearest_downstream_reflector, scanned_strip  # noqa: E402,F401
 
 
 def msl_probe_clearance_for_port(sim, pe, grid, *, probe_coordinates=None):
@@ -285,15 +285,10 @@ def msl_probe_clearance_for_port(sim, pe, grid, *, probe_coordinates=None):
         return unavailable(f"realized probe coordinates are unavailable: {type(exc).__name__}")
     feed = float(pe.position[_MSL_AXIS_INDEX[axis]])
     try:
-        centre = float(pe.position[_MSL_AXIS_INDEX[width_axis]])
-        half_width = float(pe.width) / 2
         distance, label, unevaluated = msl_nearest_downstream_reflector(
             getattr(sim, "_geometry", ()), x_probe=feed, x_feed=feed,
-            y_feed=float(pe.position[_MSL_AXIS_INDEX[width_axis]]),
-            w_trace=float(pe.width),
+            **scanned_strip(grid, pe),
             dx=local_cell(grid, axis, feed),
-            width_cell=min(local_cell(grid, width_axis, centre - half_width),
-                           local_cell(grid, width_axis, centre + half_width)),
             domain_y=float(sim._domain[_MSL_AXIS_INDEX[width_axis]]),
             direction=pe.direction, port_position=pe.position, grid=grid,
             resolve_material=getattr(sim, "_resolve_material", None),
@@ -414,8 +409,10 @@ def _check_msl_port_geometry(
 
     1. **Lateral clearance** from the port trace footprint's solved sheet edge
        to each realized interior/absorber interface node. The shared
-       ``solved_sheet_span`` model includes 0.35 of the outside cell at a free
-       edge. No absorber-depth buffer enters either distance. For an
+       ``solved_sheet_span`` model adds a fraction of the outside cell at a free
+       edge: the rule of ``rfx.mesh_edges`` where its conditions hold at the
+       feed, 0.35 otherwise, also for metal one cell thick or thicker. The
+       message names which one it used. No absorber-depth buffer enters either distance. For an
        absorbing face the threshold is ``max((2.2/3)*h_sub, 2.2*e)``, where
        ``e`` is that face's absorber end cell. PEC/PMC walls retain 2*h_sub.
        Warn strictly below the threshold. The absorbing rule is the smallest
@@ -498,6 +495,8 @@ def _check_msl_port_geometry(
         _MSL_AXIS_INDEX as _MSL_AX,
         _msl_grid_geometry,
         msl_axis_roles as _msl_axis_roles,
+        msl_half_strip,
+        msl_port_from_entry as _port_from_entry,
         msl_port_from_entry as _msl_port_from_entry,
         msl_probe_x_coords_n as _probe_x_coords_n,
         msl_sampled_node_coordinates as _sampled_node_coordinates,
@@ -643,13 +642,9 @@ def _check_msl_port_geometry(
             except (ValueError, TypeError, NotImplementedError) as exc:
                 report_tracer_error(exc, "_check_msl_port_geometry")
 
-        trace_y_lo = y_centre - w_trace / 2.0
-        trace_y_hi = y_centre + w_trace / 2.0
-        if _clearance_nodes is not None:
-            trace_y_lo, trace_y_hi = clearance_span(
-                _msl_grid, _clearance_nodes[_iw], _width_ax,
-                trace_y_lo, trace_y_hi, y_centre, float(domain[_iw]),
-            )
+        trace_y_lo, trace_y_hi, _edge_origin = trace_span(
+            _msl_grid, _clearance_nodes, domain, _msl_assembled, (_ip, _iw, _inr), x_feed,
+            _declared_trace if _gap is None else float(_gap["trace"]), y_centre, w_trace)
         y_abs_lo, _width_cell_lo = clearance_face(_msl_grid, _clearance_nodes, domain, dx,
                                                 cpml_thick_lo[_iw], _width_ax, _iw, "lo", getattr(self, f"_d{_width_ax}_profile"))
         y_abs_hi, _width_cell_hi = clearance_face(_msl_grid, _clearance_nodes, domain, dx,
@@ -679,8 +674,7 @@ def _check_msl_port_geometry(
                                 substrate_height_m=h_sub,
                                 side=side,
                                 lateral_clearance_m=c,
-                                edge_origin=("solved trace edge" if _clearance_nodes is not None
-                                             else "declared trace edge"),
+                                edge_origin=_edge_origin,
                                 clearance_height_ratio=c / h_sub,
                                 evidence=evidence,
                                 recommended_clearance_m=recommended,

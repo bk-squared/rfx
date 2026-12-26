@@ -405,6 +405,10 @@ class Cylinder:
     height: float
     axis: str = "z"
 
+    def __post_init__(self):
+        if not isinstance(self.axis, str) or self.axis not in ("x", "y", "z"):
+            raise ValueError(f"Cylinder axis must be 'x', 'y' or 'z', got {self.axis!r}")
+
     def footprint_area(self, normal: int) -> float | None:
         """Area of an axial disc; other normals do not describe this film."""
         return float(np.pi * self.radius**2) if normal == 'xyz'.index(self.axis) else None

@@ -27,7 +27,7 @@ Sections, each formerly its own file:
    asserted != 1); G4 footprint identity with ``apply_pec_mask``'s tangential
    edge masks (uniform, NU, patterned); G5 default-off run byte identity;
    G8 NU reference-strip negative control; G9 this module's share of the
-   lane fences (GPU fast path, both distributed runners, UPML, dispersive
+   lane fences (GPU fast path, both distributed runners, dispersive
    overlap, crossing normals).
 3. **#677 G9 lane fences pinned THROUGH each lane's entry point** — was
    ``test_sheet_lane_fences.py``. A lane that ignores the operator ctx does
@@ -608,12 +608,6 @@ def test_g9_dispersive_overlap_refuses_uniform_and_nu():
         sim_nu.run(n_steps=8, skip_preflight=True)
 
 
-def test_g9_upml_refuses():
-    sim = _sheet_sim(boundary="upml")
-    with pytest.raises(ValueError, match="upml"):
-        sim.run(n_steps=8, skip_preflight=True)
-
-
 F0 = 10e9
 _SHEET_BOX = Box(((4 - .35) * 1e-3, (4 - .35) * 1e-3, 10e-3),
                  ((16 + .35) * 1e-3, (16 + .35) * 1e-3, 10e-3))
@@ -906,20 +900,6 @@ def test_fence_nonuniform_run_anisotropic_eps():
            match=r"anisotropic permittivity")
 
 
-def test_fence_forward_upml():
-    """#679: ``run()``'s UPML refusal lives in ``run_uniform``, which
-    ``forward()`` never enters — so the ``forward()`` / ``eps_override``
-    channel needs its OWN copy, and before #679 it had none: the same sim
-    raised on ``run()`` and silently simulated a sheet over UPML's
-    split-field E update on ``forward()``. The frame is the load-bearing
-    half here, exactly as for the dispersive pair below."""
-    def go():
-        _cube(boundary="upml", cpml_layers=6).forward(
-            n_steps=4, skip_preflight=True)
-    _fence(go, where=("_execute.py", "forward"),
-           match=r"boundary='upml' on the uniform forward\(\) / eps_override")
-
-
 def test_fence_forward_dispersive_overlap():
     """``run()`` and ``forward()`` share one dispersive fence, in
     ``admit()``; the frame proves ``forward()`` reaches it."""
@@ -1027,17 +1007,12 @@ FENCE_REGISTRY: dict[tuple[str, str, str], tuple[str, str]] = {
     ("rfx/topology.py", "topology_optimize", "topology-optimization"):
         (__name__, "test_fence_topology_optimize"),
 
-    ("rfx/api/_execute.py", "forward",
-     "boundary='upml' on the uniform forward()"):
-        (__name__, "test_fence_forward_upml"),
     ("rfx/sparams/waveguide.py", "compute_waveguide_s_matrix",
      "waveguide S-matrix method"):
         (__name__, "test_fence_waveguide_s_matrix_subpixel"),
     ("rfx/sparams/waveguide.py", "compute_waveguide_s_matrix",
      "multimode waveguide S-matrix path"):
         (__name__, "test_fence_waveguide_s_matrix_multimode"),
-    ("rfx/runners/uniform.py", "run_uniform", "boundary='upml'"):
-        ("tests.unit.materials.test_sheet_impedance", "test_g9_upml_refuses"),
     ("rfx/runners/uniform.py", "run_uniform",
      "subpixel_smoothing / conformal_pec"):
         (__name__, "test_fence_uniform_run_subpixel_or_conformal"),

@@ -337,6 +337,9 @@ NOTE = {
         'is scaled 1.7x; coefficient stays 215.330292, reference becomes 126.664876.')
     for b in ('plain', 'smooth', 'full')
 }
+NOTE['waveguide', 'conformal'] = (
+    'conformal: the drive is formed from cfg.medium.eps_r and the free share that the wall leaves of the edge, '
+    'so it stays when only the update operand is scaled 1.7x.')
 _SHEET_REFUSAL = (
     'surface-impedance (surface_impedance_f0) sheets are not supported with '
     'subpixel_smoothing / conformal_pec: the sheet operator assumes the plain '
@@ -355,50 +358,6 @@ REFUSED = {
         'non-dispersive medium'),
 }
 UNREACHABLE = {}
-
-_O2_XFAIL_REL = {
-    ('waveguide', 'conformal'): .666666605,
-    ('sheet', 'plain'): .562499985,
-    ('kerr', 'plain'): 1.285714286, ('kerr', 'conformal'): .0692840508,
-}
-
-
-_O2_XFAIL_AT_EDGE = {
-    ('waveguide', 'conformal'): ('ez', (6, 0, 6), 1.0, 1.6666666269302368, 0.0, 0.6000000238418579, True),
-    ('sheet', 'plain'): ('ez', (6, 6, 6), 4.0, 1.75, 0.0, None, None),
-    ('kerr', 'plain'): ('ez', (5, 7, 7), 4.0, 1.75, 0.0, None, None),
-    ('kerr', 'conformal'): ('ez', (5, 5, 7), 4.0, 4.29776668548584, 0.0, 0.9307159185409546, False),
-}
-
-
-def _o2_parameter(operator, branch):
-    """An earlier measurement of the judged edge operands and |observed-reference|/|reference| was identical on run and forward."""
-    marks = []
-    if (operator, branch) in _O2_XFAIL_REL:
-        component, edge, operand, effective, sigma, weight, cut = _O2_XFAIL_AT_EDGE[operator, branch]
-        reads = ('components.eps_update' if operator in ('lumped', 'wire', 'msl', 'rlc') else
-                 'cfg.medium.eps_r (resolved from materials.eps_r)' if operator == 'waveguide' else
-                 'materials.eps_r')
-        update = ('components.eps_update' if branch == 'plain' else 'components.tensor.eps')
-        reads = f'{reads} = {operand:.12g}'
-        update = f'{update} = {effective:.12g}'
-        if operator in ('lumped', 'wire', 'msl', 'rlc', 'sheet'):
-            sigma_read = 'materials.sigma' if operator == 'sheet' else 'components.sigma_update'
-            reads += f' and {sigma_read} = {sigma:.12g}'
-            update += f' and components.sigma_update = {sigma:.12g}'
-        at = f'{component}({edge[0]},{edge[1]},{edge[2]})'
-        if weight is not None:
-            geometry = 'cut along its length' if cut else 'not cut along its length (SC clamp)'
-            at += f', w={weight:.12g}, {geometry}'
-        quantity = ('of the update denominator ε·ε0/dt + σ/2' if operator == 'rlc' else
-                    'of x2' if operator == 'sheet' else 'of the ε argument' if operator == 'kerr' else
-                    '|a−b|/|b| of the update coefficient Cb')
-        rel = _O2_XFAIL_REL[operator, branch]
-        marks.append(pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-            f'#1961: {operator} reads {reads}, the E update reads {update} at {at}; '
-            f'relative difference {quantity} = {rel:.9g}')))
-    return pytest.param(operator, branch, id=f'{operator}-{branch}', marks=marks)
-
 
 def _o2_boundary(branch):
     from rfx.boundaries.spec import Boundary, BoundarySpec
@@ -538,8 +497,9 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
     original_drive = port_drive.port_drive_waveform
     original_denominator = lumped.edge_update_denominator
     original_invariants = uniform_setup.core_step_invariants
-    original_sheet = thin_conductor.sheet_update_coeffs
+    original_sheet = thin_conductor.sheet_edge_coeffs
     original_waveguide = waveguide_source.apply_waveguide_port_e
+    original_strength = kerr.edge_strength
     original_entry = getattr(sim, entry)
 
     def public(**kwargs):
@@ -567,23 +527,22 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
         calls.append(dict(axis=('ex', 'ey', 'ez').index(component), edge=tuple(cell), value=float(value)))
         return value
 
-    def sheet(sigma_sheet, materials, dt):
+    def sheet(context, components, dt, **kwargs):
         """Read the weighted Ez operands, including edges along the drawn rim."""
-        result = original_sheet(sigma_sheet, materials, dt)
-        seen['sheet_a'] = np.asarray(result[0][2])
-        seen['sheet_sigma'] = np.asarray(sigma_sheet[2])
+        result = original_sheet(context, components, dt, **kwargs)
+        seen['sheet_a'] = np.asarray(result[2][0])
+        seen['sheet_sigma'] = np.asarray(context.sigma_sheet[2])
         return result
 
     def invariants(ctx, **kwargs):
         seen.update(materials=ctx.materials, dt=ctx.dt, dx=ctx.dx, ctx=ctx)
         result = original_invariants(ctx, **kwargs)
-        if operator not in ('kerr', 'waveguide'):
+        if operator != 'waveguide':
             raise _O2ReferenceCaptured
         return result
 
-    def nonlinear(state, e_prev, chi3, eps):
-        seen['kerr_eps'] = np.asarray(eps)
-        seen['chi3'] = np.asarray(chi3)
+    def strength(materials, dt, **kwargs):
+        seen.update(materials=materials, dt=dt, strength=np.asarray(original_strength(materials, dt, **kwargs)[2]))
         raise _O2ReferenceCaptured
 
     def waveguide(state, cfg, step, dt, dx):
@@ -602,10 +561,10 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
         patch.setattr(prepared, 'advance', advance)
         patch.setattr(port_drive, 'port_drive_waveform', drive)
         patch.setattr(lumped, 'edge_update_denominator', denominator)
-        patch.setattr(thin_conductor, 'sheet_update_coeffs', sheet)
+        patch.setattr(thin_conductor, 'sheet_edge_coeffs', sheet)
         patch.setattr(uniform_setup, 'core_step_invariants', invariants)
         patch.setattr(uniform_loop, 'core_step_invariants', invariants)
-        patch.setattr(kerr, 'apply_kerr_ade', nonlinear)
+        patch.setattr(kerr, 'edge_strength', strength)
         patch.setattr(waveguide_source, 'apply_waveguide_port_e', waveguide)
         captured = setup(sim, forward=entry == 'forward')
         grid = captured.pop('grid')
@@ -623,7 +582,7 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
         if operator == 'sheet':
             eligible = np.asarray(seen['ctx'].sheet_impedance.mask_ez).copy()
         elif operator == 'kerr':
-            eligible = seen['chi3'] != 0
+            eligible = np.ones(eps.shape, bool)
         else:
             cfg = seen['wg_cfg']
             seen.setdefault('checks', []).append(('waveguide orientation',
@@ -643,10 +602,12 @@ def _o2_measure_impl(operator, branch, entry, change, mixed_section, seen):
             total_sigma = seen['sheet_sigma'][edge] + sigma[edge]
             ref = float(total_sigma * dt / (EPS_0 * eps[edge]))
         elif operator == 'kerr':
-            value, ref = float(seen['kerr_eps'][edge]), float(eps[edge])
+            value = float(seen['strength'][edge])
+            free = 1. if branch == 'plain' else float(materials.components.tensor.conformal_weights[axis][edge])
+            ref = float(1. / free / (eps[edge] + sigma[edge] * dt / (2 * EPS_0)))
         else:
-            u, v = edge[1]-cfg.u_lo, edge[2]-cfg.v_lo
-            value = float(seen['wg_field'][edge] / (-seen['wg_inc'] * float(cfg.hy_profile[u, v])))
+            on_wall_nodes = np.asarray(cfg.hy_profile)[edge[1]-cfg.u_lo, 0]
+            value = float(seen['wg_field'][edge] / (-seen['wg_inc'] * on_wall_nodes))
             ref = float(dt / (EPS_0 * eps[edge] * seen['dx']))
     else:
         eligible = []
@@ -687,7 +648,7 @@ def _o2_observations():
     return observations
 
 
-@pytest.mark.parametrize('operator,branch', [_o2_parameter(*row) for row in _O2_ROWS])
+@pytest.mark.parametrize('operator,branch', _O2_ROWS, ids=['-'.join(row) for row in _O2_ROWS])
 @pytest.mark.parametrize('entry', ('run', 'forward'))
 def test_o2_operator_operand(_o2_observations, operator, branch, entry):
     row = _o2_observations[operator, branch, entry]

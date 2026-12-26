@@ -17,8 +17,7 @@ Discovery: every function in ``rfx/`` whose own body reads ``EPS_0`` (or an
 import alias of it) must be a SPELLING -- a function handed to the helper, or
 one such a function calls in its module -- or a
 ``NOT_A_TRACED_EPS_COEFFICIENT`` row. A new builder written in SI units fails
-here until someone routes it or says why it is not one (UPML's ``_e_coeffs``
-was missed this way before discovery existed). A routed builder may not read
+here until someone routes it or says why it is not one. A routed builder may not read
 ``EPS_0`` in its own body, so a builder that routes one coefficient and
 leaves another in SI is found too. Module-level code runs at import and cannot
 see a traced value, so it is not counted.
@@ -43,6 +42,10 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 
 BUILDERS = {
+    ("rfx/core/small_loss.py", "_electric_loss_coeffs"):
+        "private a/Cb SI primals and eps_r-unit tangents",
+    ("rfx/core/small_loss.py", "_inverse_electric_loss_coeffs"):
+        "private inverse-epsilon a/Cb with a frozen PEC mask",
     ("rfx/core/yee.py", "e_update_coeffs"):
         "Ca/Cb of update_e, update_e_nu, update_e_box, the design box and every "
         "Cb-normalised source",
@@ -56,8 +59,6 @@ BUILDERS = {
         "Stage-2 inverse-eps Ca/Cb (kottke_pec)",
     ("rfx/boundaries/cpml.py", "apply_cpml_e"):
         "the CPML psi coefficient dt/eps",
-    ("rfx/boundaries/upml.py", "init_upml"):
-        "UPML's Ca/Cb (_e_coeffs)",
 
 
 
@@ -85,6 +86,8 @@ _HOST = "host arithmetic on Python/NumPy values"
 _VACUUM = "a vacuum constant: EPS_0 divides no permittivity"
 _C0 = "host: c0 or the wave impedance from EPS_0 and MU_0"
 _ENERGY = "a diagnostic energy: EPS_0 multiplies fields, divides nothing"
+_STORED = ("the stored energy that ends a run: EPS_0 scales polarizations, charges and inductances "
+           "that the step has already used; it builds no E coefficient")
 _SUBGRID = ("the SBP-SAT coupling takes SI eps, but no traced permittivity "
             "reaches the subgridded lane: forward()/optimize() refuse "
             "add_refinement (#1240) and run() takes no eps_override")
@@ -115,13 +118,10 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
         "the CPML profile: sigma_max and b = exp(-(sigma/kappa + alpha)*dt/EPS_0)",
     ("rfx/boundaries/cpml.py", "apply_cpml_e._face"):
         "the vacuum dt/EPS_0 used when no materials are given",
-    ("rfx/boundaries/upml.py", "_sigma_profile_1d"): _C0,
-    ("rfx/boundaries/upml.py", "init_upml._h_coeffs"):
-        "UPML's H coefficients: the PML loss sigma_perp*dt/(2*EPS_0)",
     ("rfx/measurement/current_moments.py", "accumulate_current_moments"):
         "EPS_0/dt multiplies a field difference (displacement current)",
     ("rfx/measurement/current_moments.py", "end_of_record_moments"): _HOST,
-    ("rfx/floquet.py", "extract_floquet_modes"): _C0,
+    ("rfx/floquet.py", "_specular_te_waves"): _C0,
     ("rfx/lumped.py", "setup_rlc_materials"):
         "a capacitor's eps_r stamp C*d/(EPS_0*A): EPS_0 divides a capacitance",
     ("rfx/model/conductors.py", "f0_uses_solved_span"):
@@ -145,20 +145,25 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/sources/tfsf_discrete_plane_wave.py", "_tables"): _VACUUM,
     ("rfx/sources/tfsf_discrete_plane_wave.py", "_line_damping"):
         _C0 + "; the closed-box line's lossy ends are host float64 factors, no traced permittivity",
+    ("rfx/stepping/kerr.py", "edge_strength"):
+        "EPS_0/dt multiplies the Cb of the run's own coefficient, which is a routed builder's",
     ("rfx/stepping/tfsf.py", "apply_tfsf_e"): _VACUUM,
     ("rfx/sources/tfsf.py", "update_tfsf_1d_e"): _VACUUM + " (the 1-D auxiliary line)",
     ("rfx/stepping/tfsf_2d.py", "_update_e_tez"): _VACUUM + " (the 1-D auxiliary line)",
     ("rfx/stepping/tfsf_2d.py", "_update_e_tmz"): _VACUUM + " (the 1-D auxiliary line)",
+    ("rfx/stepping/tfsf_2d.py", "_update_e_tmxy"): _VACUUM + " (the auxiliary line of a TM wave)",
+    ("rfx/stepping/tfsf_2d.py", "_magnetic_sheet"): _C0,
     ("rfx/sources/tfsf_2d.py", "apply_tfsf_2d_e"): _VACUUM,
     ("rfx/sources/tfsf_2d.py", "oblique_angle_fields"): _C0,
+    ("rfx/sources/tfsf_2d.py", "require_travelling_carrier"): _C0,
     ("rfx/stepping/tfsf_oblique.py", "apply_methodB_e"): _VACUUM,
     ("rfx/model/waveguide_modes.py", "_compute_mode_impedance"):
         "port medium is a concrete resolved scalar; traced section permittivity is refused",
-    ("rfx/stepping/waveguide_source.py", "apply_waveguide_port_e"):
+    ("rfx/stepping/waveguide_source.py", "_e_coefficient"):
         "port medium is a concrete resolved scalar; traced section permittivity is refused",
     ("rfx/measurement/sparam_advisories.py", "_resolve_msl_auto_offsets"): _C0,
     ("rfx/sparams/_mixed_stages.py", "_prepare_mixed_anchors"): _C0,
-    ("rfx/sparams/_msl_stages.py", "_prepare_msl_geometry"): _C0,
+    ("rfx/sparams/_msl_stages.py", "_msl_geometry"): _C0,
     ("rfx/subgridding/disjoint_3d.py", "compute_disjoint_energy_3d"): _ENERGY,
     ("rfx/stepping/subgrid_coupling.py", "_z_slab_material_coupling_e_3d.face_coeffs"):
         _SUBGRID,
@@ -171,6 +176,9 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/subgridding/sbp_sat_2d.py", "_update_ez_interior_2d"): _VACUUM,
     ("rfx/subgridding/sbp_sat_2d.py", "compute_energy_2d"): _ENERGY,
     ("rfx/subgridding/sbp_sat_3d.py", "compute_energy_3d"): _ENERGY,
+    ("rfx/measurement/reactive_energy.py", "_lorentz"): _STORED,
+    ("rfx/measurement/reactive_energy.py", "pole_energy"): _STORED,
+    ("rfx/measurement/reactive_energy.py", "circuit_energy"): _STORED,
     ("rfx/measurement/energy_loss.py", "sheet_storage"):
         "the stored energy read out of A and B; EPS_0 only scales the result",
     ("rfx/preflight/film_edge_loss.py", "_judge"):
@@ -179,12 +187,16 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
         "unit conversion of concrete solved coefficients into Meep's conductivity, on the host",
     ("rfx/interop/emitters/meep.py", "_plan_media"):
         "unit conversion of a concrete declared conductivity into Meep's D-conductivity, on the host",
+    ("rfx/geometry/_lossy_edges.py", "loss_factor_per_sigma"):
+        "the ratio 1 / (w EPS_0) between a conductivity and a loss factor in the fit of a cut edge; the update coefficient is built later",
 }
 
-ALLOWLIST_CEILING = 54
+ALLOWLIST_CEILING = 59
 
 HELPER = "si_value_eps_r_grad"
 SHARED_ROUTES = {
+    ("rfx/core/small_loss.py", "_electric_loss_coeffs"),
+    ("rfx/core/small_loss.py", "_inverse_electric_loss_coeffs"),
     ("rfx/core/yee.py", "e_update_coeffs"),
     ("rfx/model/dispersive_poles.py", "debye_e_coeffs"),
     ("rfx/model/dispersive_poles.py", "lorentz_e_coeffs"),

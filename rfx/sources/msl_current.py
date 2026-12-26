@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import numpy as np
-
-from rfx.sources.msl_half_strip import msl_half_widths
+from rfx.sources.msl_half_strip import msl_node_widths
 
 
 def msl_loop_current(
@@ -36,7 +34,9 @@ def msl_loop_current(
             − Σ_k  Hz[j_lo-1, k]·dz           (left leg)
 
     with ``j`` spanning ``[j_lo, j_hi]`` on the horizontal legs and ``k``
-    spanning ``[k_trace_lo, k_trace_hi]`` on the side legs.
+    spanning ``[k_trace_lo, k_trace_hi]`` on the side legs. ``dy`` and ``dz``
+    are the lengths between the centres of the two cells beside each node
+    (:func:`rfx.sources.msl_half_strip.msl_node_widths`).
 
     Yee staggering (rfx convention — ``rfx/core/yee.py``): ``Hy[i,j,k]``
     sits at ``z=(k+½)dz``, so ``Hy[·,·,k_trace_lo-1]`` is the edge on the
@@ -144,13 +144,11 @@ def msl_loop_current(
             f"j=[{j_lo},{j_hi}], k_trace=[{k_trace_lo},{k_trace_hi}] "
             f"on a ({n_y},{n_z}) y-z plane."
         )
-    dy = np.asarray(dy_arr, dtype=float)
-    dz = np.asarray(dz_arr, dtype=float)
     js = slice(j_lo, j_hi + 1)
     ks = slice(k_trace_lo, k_trace_hi + 1)
 
-    a_len = dy[js] if a_wall is None else msl_half_widths(dy, j_lo, j_hi, a_wall)
-    b_len = dz[ks] if b_wall is None else msl_half_widths(dz, k_trace_lo, k_trace_hi, b_wall)
+    a_len = msl_node_widths(dy_arr, j_lo, j_hi, a_wall)
+    b_len = msl_node_widths(dz_arr, k_trace_lo, k_trace_hi, b_wall)
 
     bottom = (hy_plane[:, js, k_trace_lo - 1] * a_len).sum(axis=1)
     top = (hy_plane[:, js, k_trace_hi] * a_len).sum(axis=1)

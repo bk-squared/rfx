@@ -23,7 +23,8 @@ class CurvedPatch:
 
     The patch is approximated as a series of flat Box segments
     (staircase approximation). The number of segments depends on
-    the grid resolution dx.
+    the grid resolution dx. The run fills the cell layer above the
+    segments, so the metal is one cell thick and its steps are joined.
 
     Parameters
     ----------

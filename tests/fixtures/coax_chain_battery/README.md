@@ -53,14 +53,14 @@ brackets it with a ratio of 1.5.
 
 ## The rungs do not realize one line
 
-`stamp_coaxial_line` makes the outer conductor ONE CELL thick, so its inner
-radius is `b - dx` and moves with the mesh: the dielectric annulus runs to
-1700 um at 4 annulus cells and to 1897 um at 9, and the characteristic
-impedance that implies goes 40.74 -> 43.53 -> 45.29 ohm against the declared
-48.59. The pin rasterizes to 10, 21 and 52 cells and its realized radius is not
-monotone in dx. `ladder.<dut>.realized_cross_section` carries all of it per
-rung, because a ladder whose rungs refine the geometry as well as the mesh is
-not the convergence study the contract's dx-ladder guard asks for.
+`stamp_coaxial_line` gives the pin, the fill and the shell the cells whose
+centres lie inside their circles, so the section changes with the mesh. For the
+six current solves the solved line impedance is 38.88, 41.70 and 45.22 ohm at 4,
+6 and 9 annulus cells, against the declared 48.59. The pin holds 11, 24 and 51
+cells and the fill 95, 214 and 482. `ladder.<dut>.realized_cross_section`
+carries all of it per rung, because a ladder whose rungs refine the geometry as
+well as the mesh is not the convergence study the contract's dx-ladder guard
+asks for.
 
 ## Two witnesses of the same line, in `line_witnesses`
 
@@ -78,16 +78,18 @@ The fixture holds measurements and the pre-declared thresholds beside them, plus
 a boolean per comparison. What the numbers mean is written where a person signs
 it, not in the artifact.
 
-On 2026-12-11 the two-port thru and bead were re-measured on C20 at rungs
-4/6/9, with their ladders; their S is stored at each port's own line impedance
-(`s_reference: "line"`, `line_impedances_ohm`). All other entries are **stale under C20**: one-port solves/ladders,
-rung-9 double records and record-length invariance, pilot, identity, plane,
-both AD/FD stages, line witnesses and the fixed-step control. Their values
-are retained unchanged. The reason is the old 40 GHz drive declaration above
-the 25.1686 GHz TE11 cutoff and the legacy layout. The sections above describe
-the historical contents, not current verdicts. Readers must refuse entries
-with `stale_under_c20`; re-measure or retirement is deferred to a later change.
+On 2026-12-25 the two-port thru and bead were measured again at rungs 4/6/9,
+with their ladders, on the line whose cells are taken by their centres; their S
+is stored at each port's own line impedance (`s_reference: "line"`,
+`line_impedances_ohm`). All other entries are **stale under C20**: one-port
+solves/ladders, rung-9 double records and record-length invariance, pilot,
+identity, plane, both AD/FD stages, line witnesses and the fixed-step control.
+Their values are retained unchanged. The reason is the old 40 GHz drive
+declaration above the 25.1686 GHz TE11 cutoff and the legacy layout. The
+sections above describe the historical contents, not current verdicts. Readers
+must refuse entries with `stale_under_c20`; re-measure or retirement is deferred
+to a later change.
 
-The optional stale marker extends schema version 1 without changing numeric fields.
-The six unmarked thru/bead solves are the C20 re-measure of 2026-12-11; the live
-lock rebuilds the rung-4 line and solves it again against them.
+The optional stale marker extends schema version 1 without changing numeric
+fields. The six unmarked thru/bead solves are those of 2026-12-25; the live lock
+rebuilds the rung-4 line and solves it again against them.

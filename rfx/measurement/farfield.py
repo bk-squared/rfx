@@ -27,6 +27,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx._internal._precision import HIGHEST
+from rfx.core.scale import over_power_of_two
 from rfx.core.yee import EPS_0, MU_0
 from rfx.errors import RfxRefusal
 from rfx.grid import C0, Grid
@@ -980,6 +981,16 @@ def _require_numpy_far_field(ff, operation):
             f'ntff:numpy-postprocessing: {operation} requires concrete far-field inputs')
 
 
+def _double_field(ff: FarFieldResult) -> tuple[np.ndarray, np.ndarray]:
+    """E_theta and E_phi in double precision, where a product of two weak complex64 fields is not rounded to zero."""
+    return np.asarray(ff.E_theta, np.complex128), np.asarray(ff.E_phi, np.complex128)
+
+
+def _squared_field(ff: FarFieldResult) -> np.ndarray:
+    """``|E_theta|^2 + |E_phi|^2`` in double precision."""
+    return sum(np.abs(field) ** 2 for field in _double_field(ff))
+
+
 def radiation_pattern(ff: FarFieldResult) -> np.ndarray:
     """Normalized radiation pattern in dB.
 
@@ -988,10 +999,23 @@ def radiation_pattern(ff: FarFieldResult) -> np.ndarray:
     For a periodic cell this is the pattern of one cell with its currents in the array, not of the array.
     """
     _require_numpy_far_field(ff, "radiation_pattern")
-    power = np.abs(ff.E_theta) ** 2 + np.abs(ff.E_phi) ** 2
+    power = _squared_field(ff)
     peak = np.max(power, axis=(1, 2), keepdims=True)
     safe_peak = np.where(peak > 0, peak, 1.0)
     return 10 * np.log10(np.maximum(power / safe_peak, 1e-10))
+
+
+def _in_normal_range(ff: FarFieldResult, xp):
+    """Both field components times 2**exponent, one exponent per frequency, and the exponents.
+
+    The largest part ends between 1/2 and 1.
+
+    For a quantity that does not depend on the strength of the source. The square of a weak field, or its share in a
+    sum over the angles, can fall below the smallest number of the dtype. A power of two adds no rounding, and the
+    factor is a constant of the derivative. A frequency without field stays zero.
+    """
+    fields, exponent = over_power_of_two(ff.E_theta, ff.E_phi, axis=(1, 2), xp=xp)
+    return *fields, -exponent[:, 0, 0]
 
 
 def directivity(ff: FarFieldResult) -> np.ndarray:
@@ -1002,6 +1026,8 @@ def directivity(ff: FarFieldResult) -> np.ndarray:
     gradient weights in θ
     and computes D = 4π U_max / P_rad. Requires full-sphere coverage;
     a single phi cut assumes an axisymmetric pattern.
+    The value does not depend on the strength of the source; a frequency
+    without any field reads -100.
 
     In a model with periodic faces it is the directivity per cell of the
     infinite array toward its strongest lobe; any angles will do.
@@ -1009,12 +1035,18 @@ def directivity(ff: FarFieldResult) -> np.ndarray:
     Returns (n_freqs,) array.
     """
     from rfx.core.jax_utils import is_tracer
-    xp = jnp if is_tracer(ff.E_theta) or is_tracer(ff.E_phi) else np
-    if ff.array_lobes is not None:
-        P_rad = ff.array_lobes.power
-        peak = ff.array_lobes.intensity.max(axis=1, initial=0.0)
+    lobes = ff.array_lobes
+    read = (ff.E_theta, ff.E_phi) if lobes is None else (lobes.E_theta, lobes.E_phi, lobes.solid_angle)
+    xp = jnp if any(map(is_tracer, read)) else np
+    if lobes is not None:
+        leaves = xp.asarray(lobes.solid_angle) > 0
+        fields, _ = over_power_of_two(*(xp.where(leaves, field, 0) for field in read[:2]), axis=1, xp=xp)
+        lobes = lobes._replace(E_theta=fields[0], E_phi=fields[1])
+        P_rad = lobes.power
+        peak = lobes.intensity.max(axis=1, initial=0.0)
         return 10 * xp.log10(xp.maximum(4 * np.pi * peak / xp.where(P_rad > 0, P_rad, 1.0), 1e-10))
-    power = xp.abs(ff.E_theta) ** 2 + xp.abs(ff.E_phi) ** 2
+    E_theta, E_phi, _ = _in_normal_range(ff, xp)
+    power = xp.abs(E_theta) ** 2 + xp.abs(E_phi) ** 2
     P_rad = integrate_radiated_power(power, ff.theta, ff.phi)
 
     U_max = xp.max(power, axis=(1, 2))
@@ -1028,22 +1060,16 @@ def axial_ratio(ff: FarFieldResult) -> np.ndarray:
     """Axial ratio (AR) of far-field polarization.
 
     AR = |E_major| / |E_minor| (≥ 1). AR = 1 for circular, ∞ for linear.
+    It does not depend on the strength of the field.
 
     Returns (n_freqs, n_theta, n_phi) array.
     """
     _require_numpy_far_field(ff, "axial_ratio")
-    E_th = ff.E_theta
-    E_ph = ff.E_phi
+    E_th, E_ph = _double_field(ff)
 
-    a2 = np.abs(E_th)**2
-    b2 = np.abs(E_ph)**2
-    c = E_th * np.conj(E_ph)
+    S0 = np.abs(E_th)**2 + np.abs(E_ph)**2
+    S3 = 2 * np.imag(E_th * np.conj(E_ph))
 
-    S0 = a2 + b2
-    S1 = a2 - b2
-    S3 = 2 * np.imag(c)
-
-    np.sqrt(S1**2 + S3**2)
     safe_S0 = np.where(S0 > 0, S0, 1.0)
 
     sin2chi = np.clip(S3 / safe_S0, -1.0, 1.0)
@@ -1068,8 +1094,7 @@ def polarization_tilt(ff: FarFieldResult) -> np.ndarray:
     Returns (n_freqs, n_theta, n_phi) array.
     """
     _require_numpy_far_field(ff, "polarization_tilt")
-    E_th = ff.E_theta
-    E_ph = ff.E_phi
+    E_th, E_ph = _double_field(ff)
 
     a2 = np.abs(E_th)**2
     b2 = np.abs(E_ph)**2
@@ -1084,13 +1109,20 @@ def polarization_tilt(ff: FarFieldResult) -> np.ndarray:
 def polarization_sense(ff: FarFieldResult) -> np.ndarray:
     """Polarization sense: +1 = RHCP, -1 = LHCP, 0 = linear.
 
+    A direction is linear when its circular part is within the rounding of the
+    recorded surface fields, which are complex64 also where the far field itself
+    is complex128: |S3| at most 4 epsilon of float32 times S0, an axial ratio
+    above 130 dB. Any larger circular part has a hand; read ``axial_ratio_dB``
+    beside it to see whether that part matters.
+
     Returns (n_freqs, n_theta, n_phi) array of integers.
     """
     _require_numpy_far_field(ff, "polarization_sense")
-    E_th = ff.E_theta
-    E_ph = ff.E_phi
+    E_th, E_ph = _double_field(ff)
+    S0 = np.abs(E_th)**2 + np.abs(E_ph)**2
     S3 = 2 * np.imag(E_th * np.conj(E_ph))
-    return np.sign(S3).astype(int)
+    linear = np.abs(S3) <= 4 * np.finfo(np.float32).eps * S0
+    return np.where(linear, 0, np.sign(S3)).astype(int)
 
 
 """Far-field transforms of near-to-far-field surface records."""

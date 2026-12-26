@@ -11,6 +11,7 @@ import numpy as np
 
 
 _SETTLING_RECORD_NAMES = ("v_probe_t", "v_ref_t", "i_probe_t", "i_ref_t")
+S_MATRIX_RECORDS = ("v_ref_t", "i_ref_t")
 _LONE_PROBE_NOTE = (
     " (no other component of its field (E or H) is recorded at its cell: a probe on a field null "
     "holds only rounding and cannot be judged alone; record the co-located "
@@ -54,8 +55,12 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
 
 def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
                                    return_detail: bool = False, reader=None,
-                                   echo_bound: Mapping[str, float | str | None] | None = None):
-    """Per-bin pole-tail value witness over the four modal records per port.
+                                   echo_bound: Mapping[str, float | str | None] | None = None,
+                                   names=_SETTLING_RECORD_NAMES):
+    """Per-bin pole-tail value witness over the modal records ``names`` of each port.
+
+    An S-matrix reads only :data:`S_MATRIX_RECORDS`. The auxiliary plane is left out of its
+    verdict: a stronger record there would hide the reference records as too weak to count.
 
     sensitivities are judged by a separate witness
     """
@@ -65,13 +70,18 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
     from rfx.model.waveguide_modes import incident_tables_uncut
 
     final_cfgs = tuple(final_cfgs)
+    names = tuple(names)
     named = [
         (f"port{port_index}/{name}", _recorded(cfg, name))
         for port_index, cfg in enumerate(final_cfgs)
-        for name in _SETTLING_RECORD_NAMES
+        for name in names
     ]
     n_record = len(named[0][1]) if named else 0
-    timing_fields = ("e_inc_table", "src_amp", "source_x_m", "reference_x_m", "probe_x_m", "dt")
+    positions = tuple(field for field, records in (
+        ("reference_x_m", ("v_ref_t", "i_ref_t")),
+        ("probe_x_m", ("v_probe_t", "i_probe_t")),
+    ) if any(name in names for name in records))
+    timing_fields = ("e_inc_table", "src_amp", "source_x_m", "dt", *positions)
     timing_available = all(
         hasattr(cfg, name) and not is_tracer(getattr(cfg, name))
         for cfg in final_cfgs for name in timing_fields)
@@ -81,9 +91,9 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
         axis = "xyz".index(axes.pop())
         planes = []
         for other in final_cfgs:
-            for x in (other.reference_x_m, other.probe_x_m):
+            for field in positions:
                 point = np.zeros(3)
-                point[axis] = float(x)
+                point[axis] = float(getattr(other, field))
                 planes.append(point)
         source_end = injection_end(n_record, final_cfgs[0].dt, records=planes,
                                    waveguide_ports=final_cfgs)
@@ -149,7 +159,7 @@ def warn_postrun_energy_witness(
             isinstance(getattr(source, "waveform", None), GaussianPulse)
             for source in (*sim._ports, *sim._msl_ports)
         )
-        open_boundary = sim._boundary_spec.absorber_type in ("cpml", "upml")
+        open_boundary = sim._boundary_spec.absorber_type == "cpml"
         has_s = (getattr(result, 's_params', None) is not None
                  or bool(getattr(result, 'waveguide_sparams', None)))
         if (open_boundary and pulsed and fixed_num_periods and until_decay is None
@@ -185,15 +195,25 @@ def warn_postrun_energy_witness(
 
 
 
+def drive_end_index(sim, result):
+    """Record sample after the last drive; the record's length when a drive goes on, None when unknown."""
+    from rfx.api._settling import settling_source_end
+    end, _, rows = settling_source_end(sim, result, return_detail=True)
+    if end is None and any(kind == "still_on" for _, kind, _ in rows):
+        end = result.time_series.shape[0]
+    return end
+
+
 def attach_run_settling_witness(sim, result, *, n_steps=None,
                                  num_periods=None, context="run"):
     """Attach the value witness and warn for requested spectral outputs."""
     from rfx.api._spec import ForwardResult
 
-    from rfx.measurement.coverage import accumulator_coverage, warn_uncovered, with_coverage
+    from rfx.measurement.coverage import accumulator_coverage, warn_uncovered, warn_windowed_flux, with_coverage
     forward_result = isinstance(result, ForwardResult)
     if not forward_result and (not hasattr(result, "_replace") or not hasattr(result, "settling_witness")):
         return result
+    result = warn_windowed_flux(sim, result, n_steps=n_steps)
     coverage = accumulator_coverage(result, sim=sim, n_steps=n_steps)
     from rfx.measurement.record_end import with_echo_bound
     from rfx.sparams._tail_witness import result_read_bins
@@ -226,6 +246,8 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             settling_probe_source_end_index=probe_end)
         if is_tracer(result.time_series) or is_tracer(bound.get('tau_max')):
             return result
+    else:
+        result = result._replace(source_end_index=drive_end_index(sim, result))
     from types import SimpleNamespace
     from rfx.sparams._record_selection import field_outputs_read
 
@@ -326,11 +348,12 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             )
         elif status in {'undetermined', 'absent'}:
             import warnings
+            detail = ("The echo check withheld a settling pass." if row.get("echo_bound_refused")
+                      else "settling_db is None, which is not a pass.")
             warnings.warn(
                 f"no ring-down settling witness on this {operation}: "
                 f"{row['reason']}. This {operation} requests {names}, "
-                "so its truncation is unguarded; "
-                "settling_db is None, which is not a pass." + sentence, AccuracyWarning,
+                f"so its truncation is unguarded. {detail}{sentence}", AccuracyWarning,
                 stacklevel=user_stacklevel(),
             )
         elif row.get("source_dominated"):

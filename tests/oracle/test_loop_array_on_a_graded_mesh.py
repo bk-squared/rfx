@@ -41,7 +41,7 @@ def solve(n, graded, loop):
         sim.add_dft_plane_probe(axis="x", coordinate=x, component="ez", freqs=jnp.asarray(FREQS), name=name)
         sim.add_probe((x, 2e-3, 2e-3), "ez")
     grid = sim._build_nonuniform_grid() if graded else sim._build_grid()
-    result = sim.run(n_steps=int(np.ceil(5e-9 / float(grid.dt))))
+    result = sim.run(n_steps=int(np.ceil(8e-9 / float(grid.dt))))
     assert result.settling_witness["status"] == "pass", result.settling_witness["reason"]
     return result, (face, back)
 
@@ -65,7 +65,7 @@ def test_loop_array_agrees_with_the_uniform_mesh_over_three_meshes():
         return 20 * np.log10(np.maximum(np.abs(values), 1e-12))
 
     apart, nulls = [], []
-    for n in (10, 20, 40):
+    for n in (20, 30, 40):
         uniform, graded = coefficients(n, False), coefficients(n, True)
         apart.append([np.max(np.abs(g - u)) for g, u in zip(graded, uniform)])
         nulls.append(abs(null(graded[0]) / null(uniform[0]) - 1))

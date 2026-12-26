@@ -240,19 +240,15 @@ def field_energy(
 def field_softmax(
     names: str | Sequence[str], *, beta: float = 1.0,
 ) -> Callable:
-    """Objective factory: smooth (soft) max of ``|field|**2`` over space+frequency.
+    """Approximate the peak of ``|field|**2`` across space and frequency.
 
-    Uses the standard log-sum-exp soft-max, AUTO-SCALED to the field's own
-    magnitude each call: ``beta_eff = beta / stop_gradient(max(vals))``,
-    ``softmax = logsumexp(beta_eff * vals) / beta_eff``, computed with
-    ``jax.nn.logsumexp`` for numerical stability. As *beta* (equivalently
-    ``beta_eff * max(vals)``, which the normalization pins to exactly
-    *beta* by construction -- see "Auto-scaling", below) grows this
-    converges to the true ``max(|field|**2)``; a smaller *beta* trades a
-    looser max approximation for a smoother, better-conditioned gradient
-    (useful early in an optimization run, e.g. the shielding case: minimize
-    the worst-case leaked field anywhere behind a barrier, over all
-    monitored frequencies, rather than the mean leaked field).
+    Returns zero when every selected squared magnitude is zero. For a
+    positive peak, uses ``beta_eff = beta / max(vals)``
+    and ``softmax = logsumexp(beta_eff * vals) / beta_eff``, computed with
+    ``jax.nn.logsumexp`` for numerical stability. As *beta* grows this
+    converges to the true ``max(|field|**2)``. For example, a shielding
+    objective can penalize the largest leak behind a barrier across all
+    monitored frequencies.
 
     Parameters
     ----------
@@ -281,37 +277,26 @@ def field_softmax(
     physics, and it could coincidentally still pass a single
     finite-difference check while failing at a different step size.
 
-    This function now computes ``beta_eff = beta / stop_gradient(max(vals))``
-    and uses ``beta_eff`` in place of a raw *beta* everywhere above.
-    Because ``vals``' own current max scales out of the product exactly,
-    ``beta_eff * max(vals) == beta`` ALWAYS (BEFORE any overflow -- see
-    the next paragraph), regardless of the field's physical units -- the
-    ``log(count)/beta`` swallow above cannot recur at any REPRESENTABLE
-    (nonzero) field magnitude, at any *beta*, including the default. This
-    is scoped deliberately: below the working dtype's smallest
-    representable magnitude (~1.4e-45 for float32 subnormals) ``vals``
-    itself underflows to a literal ``0`` array, the degenerate all-zero
-    fallback below kicks in (``beta_eff = beta``, i.e. UNSCALED), and the
-    original swallow pattern can in principle recur there -- rfx's own
-    realistic DFT-plane field magnitudes (``|field|**2`` ~1e-10 to
-    1e-22) sit ~23-35 orders of magnitude above that floor, so this is a
-    dtype-representability edge, not a practical concern at any field
-    magnitude this simulator actually produces. ``stop_gradient`` on
-    the normalizer is deliberate: without it, the returned scalar would
-    differentiate the (physically meaningless) rescaling itself rather
-    than approximating ``max``; with it, the gradient is the standard
-    softmax-weighted average at the CURRENT call's ``beta_eff`` (a real,
-    directionally-correct signal, recomputed fresh -- and re-normalized --
-    every call).
+    For a positive peak, normalization keeps ``beta_eff * max(vals)``
+    equal to *beta* up to rounding and the overflow limit below.
+    Before clipping, the derivative includes both the softmax-weighted
+    power derivatives and ``(H / beta) * d(max(vals))``, where H is the
+    entropy of the softmax weights in nats. At tied peaks the score
+    can have a kink. JAX shares the peak derivative equally among ties.
 
-    What *beta* now controls (and does not control): a larger *beta*
-    tightens the approximation -- the softmax value can exceed the true
-    ``max(vals)`` by a factor of at most ``1 + log(count)/beta`` (default
-    ``beta=1.0`` is therefore LOOSE for a field with many samples: e.g.
-    ~14.8x at ``count=1e6``), so raise *beta* (5-50 is a reasonable range
-    for most plane sizes) for a tighter approximation once you know you
-    need one, exactly as before -- and the DEFAULT is now safe at any
-    field magnitude, merely loose, never rounding-noise.
+    Using the current peak as a fixed unit keeps the differentiable
+    peak ratio at one. This avoids squaring tiny powers in the reverse
+    pass through division while retaining the derivative of the peak.
+
+    At an exact field null the continuous limit of the score and its
+    first field derivative are both zero. The same rule applies if all
+    squared magnitudes underflow to zero in the working dtype.
+
+    Before overflow, the score lies between ``max(vals)`` and
+    ``max(vals) * (1 + log(count)/beta)``. At the default ``beta=1.0``
+    the upper bound is about 14.8 times the peak for a million samples.
+    For a tight bound choose *beta* large compared with ``log(count)``.
+    The score and the true peak can still have different slopes.
 
     .. warning::
         **The top-end overflow footgun MOVED, it did not disappear --
@@ -351,11 +336,8 @@ def field_softmax(
            extreme *beta* / tiny-field combinations -- no formulation
            tried avoids both).
 
-        **Practical guidance**: both thresholds sit many orders of
-        magnitude above the 5-50 dimensionless range recommended above,
-        and above the 100-1e6 range this repo's own re-calibrated tests
-        and examples actually use -- treat *beta* past ~1e6 as
-        unverified, not merely "less sharp than useful."
+        Treat *beta* above about 1e6 as unverified. Check the derivative
+        against centered differences of the score at a unique peak.
     """
     if beta <= 0.0:
         raise ValueError(f"field_softmax: beta must be positive, got {beta}")
@@ -366,14 +348,15 @@ def field_softmax(
         vals = jnp.concatenate(
             [jnp.abs(arrays[n]).reshape(-1) ** 2 for n in name_list]
         )
-        scale = jax.lax.stop_gradient(jnp.max(vals))
-        scale_safe = jnp.where(scale > 0, scale, jnp.asarray(1.0, dtype=vals.dtype))
-        beta_eff = beta / scale_safe
-        beta_eff_finite = jnp.isfinite(beta_eff)
-        beta_eff = jnp.where(
-            beta_eff_finite, beta_eff, jnp.asarray(jnp.finfo(vals.dtype).max, dtype=vals.dtype)
-        )
-        return logsumexp(beta_eff * vals) / beta_eff
+        peak = jnp.max(vals)
+        safe_peak = jnp.where(peak > 0, peak, jnp.ones_like(peak))
+        unit = jax.lax.stop_gradient(safe_peak)
+        gain = beta / unit
+        finite = jnp.isfinite(gain)
+        relative_peak = jnp.where(finite, safe_peak / unit, jnp.ones_like(peak))
+        gain = jnp.where(finite, gain, jnp.finfo(vals.dtype).max)
+        score = logsumexp((gain * vals) / relative_peak) * relative_peak / gain
+        return jnp.where(peak == 0, jnp.zeros_like(score), score)
 
     return objective
 

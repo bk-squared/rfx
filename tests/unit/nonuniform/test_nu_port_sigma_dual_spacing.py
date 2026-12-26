@@ -121,8 +121,7 @@ Preflight on this fixture, verbatim — two lines, one per Ampere-loop axis
 100% (500µm below, 1mm above). x is one of the port's two Ampere-loop axes,
 so the DUAL spacing 750µm weights BOTH that leg of the loop that measures I
 (issue #672) and the termination conductance that realizes Z0 (issue #688).
-The extracted Z_in = -V/I, and every S-parameter built on it, is most
-mesh-sensitive here: move the port onto a locally uniform node (or flatten
+The S-parameters of the port are most mesh-sensitive here: move the port onto a locally uniform node (or flatten
 the grading there) if its S-parameters are claims-bearing.``
 and the same sentence for ``y = 4mm``, ``200% (500µm below, 1.5mm above)``,
 ``DUAL spacing 1mm``.

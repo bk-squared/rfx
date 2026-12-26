@@ -24,7 +24,8 @@ def sensitivity_truncation_error(t_over_tau, detuning_halfwidths=0.0):
     actual run.
 
     Inputs broadcast using NumPy, or JAX if either input is a JAX array.
-    Floating dtypes follow the inputs, including float32; Python float scalars
+    Floating dtypes follow the inputs, including float32; half precision is
+    evaluated in float32 and rounded once at the end. Python float scalars
     return a Python float. Concrete inputs raise ValueError for nonpositive or
     non-finite ``t_over_tau``, or non-finite detuning. Traced JAX inputs cannot
     raise: invalid elements return NaN instead (their gradient is 0, not NaN).
@@ -34,7 +35,7 @@ def sensitivity_truncation_error(t_over_tau, detuning_halfwidths=0.0):
     traced = any(isinstance(v, jax.core.Tracer) for v in inputs)
     xp = jnp if any(isinstance(v, (jax.Array, jax.core.Tracer)) for v in inputs) else np
     dtype = xp.result_type(t_over_tau, detuning_halfwidths, 0.0)
-    x, d = (xp.asarray(v, dtype=dtype) for v in inputs)
+    x, d = (xp.asarray(v, dtype=xp.promote_types(dtype, np.float32)) for v in inputs)
     if xp.iscomplexobj(x) or xp.iscomplexobj(d):
         raise ValueError("t_over_tau and detuning_halfwidths must be real")
     valid = (x > 0) & xp.isfinite(x) & xp.isfinite(d)
@@ -46,6 +47,7 @@ def sensitivity_truncation_error(t_over_tau, detuning_halfwidths=0.0):
     result = xp.exp(-x) * xp.hypot(1 + x, d * x)
     if traced:
         result = xp.where(valid, result, xp.nan)
+    result = result.astype(dtype)
     if xp is np and all(isinstance(v, (int, float)) for v in inputs):
         return float(result)
     return result

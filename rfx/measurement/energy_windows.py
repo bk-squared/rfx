@@ -11,6 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.core.yee import EPS_0, MU_0
 from rfx.errors import RfxUnsupported
 from .decay import _interior, field_axes
@@ -141,8 +142,6 @@ def admit_energy_windows(sim, options):
         refuse("multiple devices")
     if options.get("gradient") == "adjoint":
         refuse("gradient='adjoint'")
-    if sim._boundary == "upml":
-        refuse("boundary='upml'")
     if sim._boundary_spec.pmc_faces():
         refuse("PMC domain faces")
     if sim._boundary_spec.conformal_faces():
@@ -162,7 +161,7 @@ def admit_energy_windows(sim, options):
         material = sim._resolve_material(entry.material_name)
         if material.debye_poles or material.lorentz_poles:
             refuse("Debye or Lorentz poles")
-        if material.chi3:
+        if traced_or_nonzero(material.chi3):
             refuse("Kerr (chi3)")
     if sim._coaxial_ports and any(spec.loss for spec in sim._energy_windows):
         refuse("loss labels with coaxial ports")

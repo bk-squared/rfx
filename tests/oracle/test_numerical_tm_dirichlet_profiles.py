@@ -8,7 +8,7 @@ import pytest
 
 from rfx import solve_waveguide_modes
 from rfx.core.yee import EPS_0, MU_0
-from rfx.eigenmode import _identify_mode_indices, _order_numerical_modes, WaveguideMode
+from rfx.eigenmode import _order_numerical_modes, WaveguideMode
 
 
 LIGHT_SPEED = 299792458.0
@@ -98,8 +98,6 @@ def test_continuum_wall_mesh_trend(a, b, families, route):
             })
             if a == b and cells == 8:
                 assert mode.mode_indices == (1, 1)
-                kc_squared = (2 * np.pi * mode.f_cutoff / LIGHT_SPEED)**2
-                assert _identify_mode_indices(kc_squared, a, b) == (1, 1)
         if a == b:
             pair = [mode for mode in modes if mode.mode_type == "TE"][:2]
             basis = np.column_stack([_electric(mode).ravel() for mode in pair])
@@ -169,7 +167,7 @@ def test_numerical_tie_precedes_truncation():
     assert abs(modes[2].f_cutoff**2 / modes[3].f_cutoff**2 - 1) <= 1e-9
 
 
-def test_relative_tie_orders_family_then_identified_indices():
+def test_relative_tie_orders_family_then_indices():
     """Known near-ties bracket the 1e-9 kc-squared rule independently."""
     field = np.ones((1, 1))
     def mode(relative_kc_squared, family, indices):

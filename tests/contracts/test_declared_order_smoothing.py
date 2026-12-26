@@ -108,8 +108,8 @@ def test_join_uses_latest_member_and_unknown_bounds():
     shapes = [a, d, c, unknown, a]
     groups = smoothing._medium_groups(shapes, grid)
     assert list(groups) == [(0, 4.), (1, 10.2), (2, 2.), (3, 4.)]
-    assert [[shapes.index((s, eps)) for s in group] for eps, group in groups.values()] == [
-        [0, 2], [1], [3], [0]]
+    drawn = [(eps, groups.pieces.get(key, group)) for key, (eps, group) in groups.items()]
+    assert [[shapes.index((s, eps)) for s in group] for eps, group in drawn] == [[0, 2], [1], [3], [0]]
 
 
 def test_periodic_images_and_axis_lengths():
@@ -162,8 +162,7 @@ def test_join_window_checks_every_later_painted_group(path, mode):
 def mesh_arrays(delta, mode, *, nominal=True, adjacent=False, order='ADC',
                 nearby=False, membership_only=False, windowed=False):
     """Centres and bounds clear the realized and nominal plane sets by >= 0.03 mm."""
-    from types import SimpleNamespace
-    from rfx.model.tensor_operands import full_tensor_eps, smoothing_nominal_h_max
+    from rfx.model.tensor_operands import smoothed_eps, smoothing_nominal_h_max
     profile = np.array([.001] * 4 + [.0008, .0012] * 2 + [.001] * 4)
     traced = isinstance(delta, jax.core.Tracer)
     widths = jnp.asarray(profile).at[4].add(delta).at[5].add(-delta) if traced else profile
@@ -186,7 +185,7 @@ def mesh_arrays(delta, mode, *, nominal=True, adjacent=False, order='ADC',
     if membership_only:
         return membership
     if mode == 'full_tensor':
-        result = full_tensor_eps(sim, grid, SimpleNamespace(eps_r=jnp.ones((), jnp.float32)), pairs)
+        result = smoothed_eps(sim, grid, None, pairs, 'full_tensor')
         arrays = {'diagonal': jnp.stack(result.diagonal), 'xi': jnp.stack(result.nodes.xi),
                   'triplets': result.nodes.triplets}
     else:

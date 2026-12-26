@@ -25,10 +25,10 @@ ALL_FACES = frozenset(f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi'))
 MONITOR_EXCLUSIONS = ('prb_meta', 'dft_meta', 'flux_meta', 'waveguide_meta',
                       'wire_sparam_meta', 'wire_refplane_meta', 'lumped_sparam_meta')
 BOUNDARY_INPUTS = ('periodic', 'pec_axes', 'pec_faces_frozen', 'pmc_faces_frozen',
-                  'curl_boundary', 'cpml_axes', 'cpml_params', 'upml_coeffs',
+                  'curl_boundary', 'cpml_axes', 'cpml_params',
                   'pec_edge_masks', 'pec_static_edge_masks',
                   'conformal_weights', 'sheet_impedance', 'bloch', 'tfsf_cfg',
-                  'use_cpml', 'use_upml', 'use_pec_faces', 'use_pmc_faces',
+                  'use_cpml', 'use_pec_faces', 'use_pmc_faces',
                   'use_pec_edges', 'use_pec_occupancy', 'use_sheet_impedance')
 
 
@@ -63,7 +63,7 @@ def model(case, path='uniform'):
 def expected_faces(sim, grid, case, path):
     record = realize(sim.boundary_model(), grid)
     periodic = {a for a, yes in zip('xyz', sim._periodic_flags()) if yes}
-    if case == 'plane' and not path.endswith('graded'):
+    if case == 'plane':
         periodic.update('yz')
     return frozenset(f.name for f in record.faces
                      if f.kind in (Kind.PEC, Kind.ABSORBER) and f.name[0] not in periodic)

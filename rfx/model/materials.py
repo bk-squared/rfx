@@ -13,12 +13,13 @@ from typing import Any, NamedTuple, cast
 import jax
 
 import jax.numpy as jnp
+import numpy as np
 
 from rfx._internal._precision import resolve_field_dtype
 from rfx.model.tensor_operands import TensorOperands
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx.core.yee import (
-    MaterialArrays, add_film, add_lumped_eps, cell_owned_component_materials,
+    MaterialArrays, add_film, add_lumped_eps,
     component_h_materials, edge_averaged_materials, edge_mean_components, entered_permeability,
     lumped_components, permittivity_without_lumped, volume_cells, CellComponents,
 )
@@ -61,11 +62,26 @@ def assembled_as_pec(sim, entry) -> bool:
     return float(sigma or 0.0) >= float(getattr(sim, "_PEC_SIGMA_THRESHOLD", 1e6))
 
 
+def conformal_wall_limits(sim, grid, axis):
+    """Domain wall planes after the existing transverse port restrictions."""
+    i = "xyz".index(axis)
+    lo = 0.0
+    hi = getattr(grid, "conformal_wall_ends", {}).get(axis, float(sim._unresolved_domain[i]))
+    for entry in sim._waveguide_ports:
+        if entry.direction[1] == axis:
+            continue
+        span = (entry.x_range, entry.y_range, entry.z_range)[i]
+        if span is not None:
+            lo = max(lo, float(span[0]))
+            hi = min(hi, float(span[1]))
+    return lo, hi
+
+
 def assemble_cells(
     sim, grid, *, include_thin_conductors=True, include_cpml_pad_extension=True,
     sheet_specs=None, pec_sheets=None, pec_wires=None, pad_fill_findings=None,
     check_declared_span=True,
-    geometry_masks=None, assembly_entries=None, n_devices=1,
+    geometry_masks=None, assembly_entries=None, n_devices=1, on_volume_stamp=None,
 ):
     """Build material arrays plus per-pole dispersion masks.
 
@@ -89,6 +105,10 @@ def assemble_cells(
         Out-parameters for the geometry masks and conductor classification
         records consumed by the realized-conductor object. Entries retain
         the original declaration's identity through conductor continuation.
+    on_volume_stamp : callable or None
+        Observe each background write in order as ``(material_name, mask)``.
+        PEC leaves the background untouched. A sweep can therefore track
+        the last writer without retaining a full grid for every shape.
     pec_sheets, pec_wires : list or None
         Out-parameters (same pattern as ``sheet_specs``) so the
         positional return tuple stays unchanged.  Sheets and wires are
@@ -188,7 +208,7 @@ def assemble_cells(
     _pec_wires = pec_wires if pec_wires is not None else []
 
     _check_pad_fill = (check_declared_span and not nonuniform and include_cpml_pad_extension
-                       and sim._boundary in ("cpml", "upml")
+                       and sim._boundary == "cpml"
                        and sim._cpml_layers > 0)
     from rfx.geometry.smoothing import UnextendableShape, continued_conductor_shape, warn_unextendable_shapes
     conductor_findings: list[UnextendableShape] = []
@@ -209,8 +229,8 @@ def assemble_cells(
                 sim, grid, entry.shape, entry=entry, unextendable=conductor_findings)
             cells, sheet, wire = classify_pec_entry(
                 solved_shape, _coords, _centres, _cell_sizes,
-                name=entry.material_name, grid=sampling_grid, domain_faces=domain_faces,
-                nominal_grid=grid)
+                name=entry.material_name, part=getattr(entry, "part", None), grid=sampling_grid,
+                domain_faces=domain_faces, nominal_grid=grid)
             if assembly_entries is not None:
                 assembly_entries.append((id(declared_entry), cells, sheet, wire, solved_shape))
             if cells is not None:
@@ -233,6 +253,8 @@ def assemble_cells(
             eps_r = jnp.where(mask, mat.eps_r, eps_r)
             sigma = jnp.where(mask, mat.sigma, sigma)
             mu_r = jnp.where(mask, mat.mu_r, mu_r)
+            if on_volume_stamp is not None:
+                on_volume_stamp(entry.material_name, mask)
             if has_kerr:
                 chi3_arr = jnp.where(mask, 0.0, chi3_arr)
             _clear_pole_masks(debye_masks_by_pole, mask)
@@ -241,7 +263,7 @@ def assemble_cells(
         if geometry_masks is not None and mat.sigma < sim._PEC_SIGMA_THRESHOLD:
             geometry_masks.append((id(declared_entry), mask))
 
-        if mat.chi3 != 0.0:
+        if traced_or_nonzero(mat.chi3):
             from rfx.boundaries.pec import SheetFootprint
             if isinstance(mask, SheetFootprint):
                 index = mask.plane_index
@@ -270,7 +292,7 @@ def assemble_cells(
 
     if nonuniform:
         pec_mask = _optional_pec_mask(pec_mask, has_pec_cells)
-        refuse_vaporized_sheets(_pec_sheets, lane=lane, periodic=tuple(a in grid.periodic_axes for a in "xyz"))
+        refuse_vaporized_sheets(_pec_sheets, lane=lane, periodic=grid.step_periodic)
 
     if include_cpml_pad_extension:
         plx, phx = grid.pad_x_lo, grid.pad_x_hi
@@ -304,24 +326,14 @@ def assemble_cells(
             _pec_sheets.append(pinned_sheet_spec(grid, _ps))
 
     boundary_pec_shapes: list = []
-    conformal_faces = () if nonuniform else sim._boundary_spec.conformal_faces()
+    conformal_faces = () if nonuniform else grid.conformal_faces
     if conformal_faces:
         _conformal_domain = sim._unresolved_domain
         big = max(_conformal_domain) * 100.0
         for face in conformal_faces:
             axis_name, side = face.split("_")
             axis_idx = "xyz".index(axis_name)
-            wall_lo = 0.0
-            wall_hi = float(_conformal_domain[axis_idx])
-            for entry in sim._waveguide_ports:
-                if entry.direction[1] == axis_name:
-                    continue
-                rng = (entry.x_range, entry.y_range,
-                       entry.z_range)[axis_idx]
-                if rng is None:
-                    continue
-                wall_lo = max(wall_lo, float(rng[0]))
-                wall_hi = min(wall_hi, float(rng[1]))
+            wall_lo, wall_hi = conformal_wall_limits(sim, grid, axis_name)
 
             corner_lo = [-big, -big, -big]
             corner_hi = [big, big, big]
@@ -425,8 +437,8 @@ class ComponentMaterials:
 
     ``eps``/``sigma``/``mu`` hold volume values. ``*_update`` include only
     the corresponding component's lumped/wire stamp, already added once.
-    UPML retains its historical cell-owned E convention explicitly. Tensor
-    operands are carried in ``tensor``; design windows remain separate.
+    A prescribed tensor supplies the permittivity where applicable. Design
+    windows remain separate.
     """
 
     eps: tuple
@@ -438,16 +450,14 @@ class ComponentMaterials:
     eps_update: tuple
     sigma_update: tuple
     mu_update: tuple
-    upml_eps: tuple
-    upml_sigma: tuple
     debye: ComponentDispersion | None
     lorentz: ComponentDispersion | None
     cells_view: MaterialArrays
     periodic: tuple = field(metadata={"static": True})
     grid_key: tuple = field(metadata={"static": True})
-    source_upml: bool = field(default=False, metadata={"static": True})
     tensor: TensorOperands | None = None
     pole_sets_judged: bool = field(default=False, metadata={"static": True})
+    sheet: Any = None
 
 
 from types import SimpleNamespace  # noqa: E402
@@ -464,8 +474,10 @@ class EdgePoles:
     lorentz_spec: tuple[Any, Any] | None
     grid: Any = None
     field_dtype: object = field(kw_only=True)
+    sheet: Any = None
 
     def at(self, cell, dt):
+        from rfx.stepping.slab import place
         lo = tuple(max(int(i) - 1, 0) for i in cell)
         window = tuple(slice(a, int(i) + 1) for a, i in zip(lo, cell))
         local = (slice(None),) + tuple(int(i) - a for a, i in zip(lo, cell))
@@ -483,7 +495,12 @@ class EdgePoles:
             poles = [replace(p, delta=p.delta[window], kappa=p.kappa[window],
                              centres=tuple(a[w] for a, w in zip(p.centres, window)))
                      if isinstance(p, SampledPoleMap) else p for p in poles]
-            cut = (poles, [m if m is None else m[window] for m in masks])
+            from rfx.model.host_assembly import assembly_device, coefficient_device
+            local_masks = [m if m is None else m[window] for m in masks]
+            if assembly_device() is not None:
+                target = coefficient_device()
+                local_masks = jax.tree.map(lambda a: place(a, target), local_masks)
+            cut = (poles, local_masks)
             widths = electric_cell_sizes(self.grid)
             widths = None if widths is None else tuple(
                 None if d is None else d[w] for d, w in zip(widths, window))
@@ -510,6 +527,29 @@ def _ade_cb(eps, sigma, dt, axis, debye_terms, lorentz_terms):
     return cast(Any, dc if dc is not None else lc).cb[axis]
 
 
+def debye_share_at(materials, cell, component, dt):
+    """``sum(beta)/dt`` on one edge: what its Debye poles add to ``1/Cb``. None without poles.
+
+    The polarization answers the field a step ends with, so a current that is solved together with
+    the field meets this share too. Lorentz and Drude poles answer the field before the step and add nothing.
+    """
+    c = getattr(materials, "components", None)
+    axis, cell = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()], tuple(cell)
+    if isinstance(c, EdgePoles):
+        if c.debye_spec is None:
+            return None
+        with jax.ensure_compile_time_eval():
+            beta = c.at(cell, dt)[0][1][axis]
+    else:
+        poles = getattr(c, "debye", None)
+        if poles is None:
+            return None
+        beta = poles.coefficients[1][axis][(slice(None),) + cell]
+    if is_tracer(beta):
+        return jnp.sum(beta) / dt
+    return float(np.sum(np.asarray(beta, dtype=float))) / dt
+
+
 def tensor_operand_at(materials, cell, component):
     """The attached tensor operand the step's E update reads at one edge.
 
@@ -518,8 +558,6 @@ def tensor_operand_at(materials, cell, component):
     no tensor), so the caller keeps the plain path. ``kind`` names the
     update that steps the edge:
 
-    - ``"upml"``: the UPML E update, which reads the float32 tensor diagonal
-      (``init_upml(aniso_eps=...)``) with the cell-owned conductivity;
     - ``"inv"``: the Stage-2 inverse ``tensor.inv_eps`` (``update_e_aniso_inv``);
     - ``"eps"``: the diagonal ``tensor.eps`` (smoothed, full tensor or
       conformal ``eps/w``; ``update_e_aniso``, ``update_e_nu_aniso``).
@@ -531,10 +569,6 @@ def tensor_operand_at(materials, cell, component):
         return None
     axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
     cell = tuple(cell)
-    if getattr(c, "source_upml", False):
-        if tensor.eps is None:
-            return None
-        return "upml", jnp.asarray(tensor.eps[axis][cell]).astype(jnp.float32)
     if tensor.inv_eps is not None:
         return "inv", tensor.inv_eps[axis][cell]
     if tensor.eps is not None:
@@ -542,32 +576,39 @@ def tensor_operand_at(materials, cell, component):
     return None
 
 
-def upml_operands_at(materials, cell, component):
-    """The UPML E update's operands ``(eps, sigma)`` at one edge.
+def with_sheet_law(materials, context, grid=None):
+    """The view of ``materials`` that drives and lumped elements read when impedance sheets step some edges.
 
-    ``init_upml`` forms every E coefficient from cell-owned operands, not
-    from the four-cell edge mean: the attached tensor's float32 diagonal
-    when there is one, else ``components.upml_eps``, with
-    ``components.upml_sigma``. Under ``source_upml`` a drive's coefficient
-    (:func:`e_update_coefficient_at`) and a lumped element's denominator
-    (:func:`rfx.lumped.edge_update_denominator`) both read them here.
+    ``context`` is the run's sheet operator, or None for no sheet. Only the drive builders read this view:
+    the kernels apply the sheet themselves. ``grid`` serves materials without a realization.
     """
-    c = materials.components
-    axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
-    cell = tuple(cell)
-    operand = tensor_operand_at(materials, cell, component)
-    eps = operand[1] if operand is not None else c.upml_eps[axis][cell]
-    return eps, c.upml_sigma[axis][cell]
+    if context is None:
+        return materials
+    components: Any = materials.components
+    if components is None:
+        components = EdgePoles(None, None, grid, field_dtype=jnp.float32)
+    return materials._replace(components=replace(components, sheet=context))
 
 
-def upml_update_cb(eps, sigma, dt):
-    """UPML's interior E coefficient ``Cb`` (``sigma_perp = 0``) from one
-    edge's operands, in the float32 arithmetic ``init_upml`` uses."""
-    from rfx.boundaries.upml import _upml_e_coeffs_si, _upml_e_coeffs_eps_r
-    from rfx.core.yee import si_value_eps_r_grad
-    return si_value_eps_r_grad(
-        _upml_e_coeffs_si, _upml_e_coeffs_eps_r, jnp.float32(0), eps,
-        jnp.asarray(sigma).astype(jnp.float32), jnp.float32(dt))[1]
+def sheet_law_of(materials, cell, component, dt, periodic, grid):
+    """``(on, B, bare)``: the sheet's law at one edge, and the materials without it.
+
+    ``bare`` is None when ``materials`` carries no sheet (:func:`with_sheet_law`).
+    """
+    components: Any = getattr(materials, "components", None)
+    sheet = getattr(components, "sheet", None)
+    if sheet is None:
+        return False, None, None
+    from rfx.materials.thin_conductor import sheet_law_at
+    bare = materials._replace(components=replace(components, sheet=None))
+    axis, cell = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()], tuple(cell)
+
+    def operands():
+        if isinstance(components, EdgePoles):
+            return e_update_material_at(bare, cell, component, periodic, grid=grid)
+        return components.eps_update[axis][cell], components.sigma_update[axis][cell]
+
+    return (*sheet_law_at(sheet, axis, cell, operands, dt), bare)
 
 
 def e_update_material_at(materials, cell, component, periodic=(False, False, False), *, grid=None, cell_sizes=None, high_wall=None):
@@ -580,6 +621,10 @@ def e_update_material_at(materials, cell, component, periodic=(False, False, Fal
     has no permittivity to return, and its readers use the inverse form.
     """
     c = getattr(materials, "components", None)
+    from rfx.model._drive_window import WindowedDrive
+    if isinstance(c, WindowedDrive):
+        local_materials, local_cell = c.at(materials, cell)
+        return e_update_material_at(local_materials, local_cell, component, periodic)
     if c is None or isinstance(c, EdgePoles):
         from rfx.core.yee import cell_component_e_materials
         grid = c.grid if isinstance(c, EdgePoles) else grid
@@ -602,8 +647,6 @@ def e_update_material_at(materials, cell, component, periodic=(False, False, Fal
                 "permittivity; read its coefficient with e_update_coefficient_at "
                 "or its denominator with edge_update_denominator, which use the "
                 "inverse form, never a re-inverted permittivity")
-        if kind == "upml":
-            return value, c.upml_sigma[axis][cell]
         return value, c.sigma_update[axis][cell]
     return c.eps_update[axis][cell], c.sigma_update[axis][cell]
 
@@ -617,29 +660,51 @@ def e_update_coefficient_at(materials, cell, component, dt,
     ``host`` selects the graded current source's eps_r-units formula
     on plain edges. All dispersive coefficients use the kernel's algebra.
     With an attached tensor the coefficient is formed from the operand the
-    step reads at the edge (:func:`tensor_operand_at`): the diagonal, the
-    UPML form, or the inverse form through the wrapper ``update_e_aniso_inv``
-    uses.
+    step reads at the edge (:func:`tensor_operand_at`): the diagonal, or the
+    inverse form through the wrapper ``update_e_aniso_inv`` uses. On an edge that an impedance sheet steps (:func:`with_sheet_law`)
+    it is the sheet's own ``B``.
     """
     c = getattr(materials, "components", None)
+    from rfx.model._drive_window import WindowedDrive
+    if isinstance(c, WindowedDrive):
+        local_materials, local_cell = c.at(materials, cell)
+        return e_update_coefficient_at(local_materials, local_cell, component, dt,
+                                       periodic, host=host)
+    on, b, bare = sheet_law_of(materials, cell, component, dt, periodic, grid)
+    if bare is not None:
+        if on is True:
+            return b
+        plain = e_update_coefficient_at(bare, cell, component, dt, periodic, host=host, grid=grid)
+        return plain if on is False else jnp.where(on, b, plain)
     axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
+    from rfx.model.host_assembly import assembly_device, coefficient_device
+    from rfx.stepping.slab import place
+    gathered = None
+    if assembly_device() is not None and (c is None or isinstance(c, EdgePoles)):
+        from rfx.core.yee import cell_component_e_materials
+        model_grid = c.grid if isinstance(c, EdgePoles) else grid
+        gathered = cell_component_e_materials(
+            materials, cell, component, periodic,
+            high_wall=unpadded_high_walls(model_grid),
+            cell_sizes=electric_cell_sizes(model_grid),
+            device=coefficient_device())
     if isinstance(c, EdgePoles):
-        eps, sigma = e_update_material_at(materials, cell, component, periodic, grid=grid)
+        eps, sigma = gathered if gathered is not None else e_update_material_at(materials, cell, component, periodic, grid=grid)
         terms = c.at(cell, dt)
+        from rfx.model.host_assembly import assembly_device
+        if assembly_device() is not None:
+            terms = jax.tree.map(lambda a: place(a, eps.sharding), terms)
         if terms[0] is not None or terms[1] is not None:
             return _ade_cb(eps, sigma, dt, axis, *terms)
         return _plain_drive_cb(eps, sigma, dt, host)
     operand = None if c is None else tensor_operand_at(materials, cell, component)
-    if c is not None and c.source_upml:
-        upml_eps, upml_sigma = upml_operands_at(materials, cell, component)
-        return upml_update_cb(upml_eps, upml_sigma, dt)
     if c is not None and operand is not None and operand[0] == "inv":
         from rfx.core.yee import (si_value_eps_r_grad, _e_update_coeffs_inv_si,
                                   _ca_cb_inv_eps_r_units)
         return si_value_eps_r_grad(
             _e_update_coeffs_inv_si, _ca_cb_inv_eps_r_units,
             operand[1], c.sigma_update[axis][tuple(cell)], dt)[1]
-    eps, sigma = e_update_material_at(materials, cell, component, periodic, grid=grid)
+    eps, sigma = gathered if gathered is not None else e_update_material_at(materials, cell, component, periodic, grid=grid)
     if c is not None and (c.debye is not None or c.lorentz is not None):
         pole_cell = (slice(None),) + tuple(cell)
         dt_terms = lt_terms = None
@@ -648,6 +713,10 @@ def e_update_coefficient_at(materials, cell, component, dt,
             dt_terms = (alpha[pole_cell], tuple(b[pole_cell] for b in beta))
         if c.lorentz is not None:
             lt_terms = jax.tree.map(lambda value: value[pole_cell], c.lorentz.coefficients)
+        from rfx.model.host_assembly import assembly_device
+        if assembly_device() is not None:
+            dt_terms, lt_terms = jax.tree.map(
+                lambda a: place(a, eps.sharding), (dt_terms, lt_terms))
         return _ade_cb(eps, sigma, dt, axis, dt_terms, lt_terms)
     return _plain_drive_cb(eps, sigma, dt, host and operand is None)
 
@@ -742,6 +811,11 @@ def _view_wall_cells(array, grid, view, high_wall):
     return jnp.take(array, rows, axis=0)
 
 
+def finish_sigma(sigma, sigma_lumped, materials):
+    """Add each edge's own lumped stamp and then its film to the volume law."""
+    return add_film(tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped)), materials)
+
+
 def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None, grid_kind="Grid", high_wall=None,
                        field_dtype=jnp.float32):
     """Realize final cells once, using the existing E/pole and H rules.
@@ -793,7 +867,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
     sigma_lumped = lumped_components(materials.sigma_lumped)
     sigma_volume = volume_cells(materials, "sigma")
     electric_widths = electric_cell_sizes(grid)
-    if view is not None and electric_widths is not None:
+    from rfx.model._drive_window import DriveWindow
+    if isinstance(view, DriveWindow) and electric_widths is not None:
+        electric_widths = view.widths(electric_widths)
+    elif view is not None and electric_widths is not None:
         electric_widths = (None if electric_widths[0] is None else
                            view.rows(electric_widths[0]),) + tuple(electric_widths[1:])
         electric_widths = (_view_wall_cells(electric_widths[0], grid, view, high_wall), *electric_widths[1:])
@@ -803,7 +880,11 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         high_wall=high_wall, cell_sizes=electric_widths)
     widths = ((grid.dx_arr, grid.dy_arr, grid.dz)
               if hasattr(grid, "dx_arr") else None)
-    if view is not None and widths is not None:
+    if isinstance(view, DriveWindow) and widths is not None:
+        widths = tuple(jnp.concatenate((d, d[-1:])) if d.shape[0] == n - 1 else d
+                       for d, n in zip(widths, grid.shape))
+        widths = view.widths(widths)
+    elif view is not None and widths is not None:
         x = jnp.asarray(widths[0])
         if x.shape[0] == grid.shape[0] - 1:
             x = jnp.concatenate((x, x[-1:]))
@@ -814,13 +895,11 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
                                periodic, high_wall=high_wall, cell_sizes=widths)
     mu_wire = lumped_components(materials.mu_r_wire)
     eps_update = add_lumped_eps(eps, materials.eps_r_lumped)
-    sigma_update = tuple(s if p is None else s + p for s, p in zip(sigma, sigma_lumped))
-    sigma_update = add_film(sigma_update, materials)
+    sigma_update = finish_sigma(sigma, sigma_lumped, materials)
     mu_update = tuple(m if p is None else m + p for m, p in zip(mu, mu_wire))
-    upml_eps, upml_sigma = ((), ()) if diagonal else cell_owned_component_materials(materials)
     return ComponentMaterials(
         eps, sigma, mu, eps_lumped, sigma_lumped, mu_wire,
-        eps_update, sigma_update, mu_update, upml_eps, upml_sigma,
+        eps_update, sigma_update, mu_update,
         _realize_poles(debye_spec, periodic, "Debye", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
                        field_dtype=field_dtype),
@@ -865,6 +944,9 @@ def _grid_key(grid):
 
 
 def _component_grid_key(grid, view):
+    from rfx.model._drive_window import DriveWindow
+    if isinstance(view, DriveWindow):
+        return (_grid_key(grid), tuple((w.start, w.stop) for w in view.window))
     if view is None:
         return _grid_key(grid)
     return (_grid_key(grid), view.x0, view.x1, view.halo_lo, view.halo_hi)
@@ -883,18 +965,44 @@ def validate_components(materials, *, periodic, grid=None, view=None):
         raise ValueError("realized material grid differs from the kernel")
 
 
-def kernel_materials(materials, *, keep_eps=False, electric=True, magnetic=True, epsilon=True):
+def _edge_tensor(materials, dispersive):
+    tensor = None if dispersive else materials.components.tensor
+    return (None, None) if tensor is None else (tensor.eps, tensor.inv_eps)
+
+
+def edge_inverse_permittivity(materials, *, dispersive):
+    """``1/eps_r`` on every edge, one array per E component, as the E update of this run has it.
+
+    A tensor (smoothed or conformal volumes, lumped capacitors included) steps the edge where there is one, the
+    mean of the cells around it otherwise. The update of a medium with poles reads no tensor. Metal is 0.
+    """
+    eps, inverse = _edge_tensor(materials, dispersive)
+    if inverse is not None:
+        return inverse
+    return tuple(1.0 / e for e in (materials.components.eps_update if eps is None else eps))
+
+
+def edge_permittivity(materials, *, dispersive):
+    """The reciprocal of :func:`edge_inverse_permittivity`; metal, where E is zero, reads 1."""
+    from rfx.boundaries.pec import PEC_INV_THRESHOLD
+    eps, inverse = _edge_tensor(materials, dispersive)
+    if inverse is not None:
+        return tuple(1.0 / jnp.where(i < PEC_INV_THRESHOLD, 1.0, i) for i in inverse)
+    return materials.components.eps_update if eps is None else eps
+
+
+def kernel_materials(materials, *, electric=True, magnetic=True, epsilon=True):
     """Drop assembly-only leaves before a scan/jitted step sees materials.
 
-    Diagnostic captures explicitly observe cell arrays too. Kerr reads cell
-    epsilon; all other step operands come from the realized components.
+    Diagnostic captures explicitly observe cell arrays too. The step's
+    operands come from the realized components.
     """
     from rfx._internal import _realized
     if _realized.ACTIVE is not None:
         return materials
     c = materials.components
     return MaterialArrays(
-        materials.eps_r if keep_eps else jnp.zeros((), materials.eps_r.dtype), None, None,
+        jnp.zeros((), materials.eps_r.dtype), None, None,
         mu_r_wire=True if materials.mu_r_wire is not None else None,
         edge_keep=materials.edge_keep,
         components=KernelComponents(c.eps_update if electric and epsilon else (),
@@ -906,9 +1014,9 @@ def kernel_context(ctx):
     """Select only the operands of the enabled uniform update branches."""
     tensor = ctx.materials.components.tensor
     return replace(ctx, materials=kernel_materials(
-        ctx.materials, keep_eps=ctx.use_kerr,
-        electric=not (ctx.use_debye or ctx.use_lorentz or ctx.use_upml or ctx.use_fast_he),
-        magnetic=not (ctx.use_upml or ctx.use_fast_he),
+        ctx.materials,
+        electric=not (ctx.use_debye or ctx.use_lorentz or ctx.use_fast_he),
+        magnetic=not ctx.use_fast_he,
         epsilon=tensor is None or (tensor.eps is None and tensor.inv_eps is None)))
 
 
@@ -1026,8 +1134,25 @@ def _design_box_constant_ca(bounds, sigma_box, materials, shape, held_edges=(), 
 
 def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
                             held_edges=(), *, grid=None):
-    """Per-component ``(Ca, Cb)`` over the design box's write window.
+    """Public-compatible Ca/Cb coefficients over the existing edge window."""
+    from rfx.core.yee import e_update_coeffs
+    return _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials,
+        dt, shape, held_edges, grid=grid, builder=e_update_coeffs)
 
+
+def _design_box_small_loss_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
+                            held_edges=(), *, grid=None):
+    """Private a/Cb coefficients with the same held edges and zero domain."""
+    from rfx.core.small_loss import _electric_loss_coeffs
+    return _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials,
+        dt, shape, held_edges, grid=grid, builder=_electric_loss_coeffs)
+
+
+def _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
+                            held_edges=(), *, grid=None, builder):
+    """Per-component diagonal/Cb over the unchanged design write window.
+
+    The selected builder defines the diagonal as public Ca or private a.
     The box works in EDGE (per-E-component) values, and what it is handed
     decides how each value is made:
 
@@ -1071,7 +1196,7 @@ def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
     (:func:`resolve_design_box`).
     """
     from rfx.model.design_box import design_box_window, held_edge_masks
-    from rfx.core.yee import component_e_materials, e_update_coeffs, map_lumped
+    from rfx.core.yee import component_e_materials, map_lumped
     from rfx.model.overrides import apply_material_overrides
     held = tuple(held_edges or ())
     write_bounds, win, inner, box_local = design_box_window(bounds, shape)
@@ -1095,8 +1220,8 @@ def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
             return edge_bg.at[box_local].set(edge_box)
         sig_c = tuple(_put(bg, v) for bg, v in zip(sig_c, sigma_box))
 
-    pairs = [e_update_coeffs(e, s_, dt) for e, s_ in zip(eps_c, sig_c)]
-    ca = tuple(p[0][inner] for p in pairs)
+    pairs = [builder(e, s_, dt) for e, s_ in zip(eps_c, sig_c)]
+    diagonal = tuple(p[0][inner] for p in pairs)
     cb = tuple(p[1][inner] for p in pairs)
     if held:
         bg_mats = MaterialArrays(
@@ -1109,18 +1234,18 @@ def _design_box_edge_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
             sigma_lumped=map_lumped(
                 getattr(materials, "sigma_lumped", None),
                 lambda a: jnp.asarray(a)[win]))
-        bg = [e_update_coeffs(e, s_, dt) for e, s_ in
+        bg = [builder(e, s_, dt) for e, s_ in
               zip(*component_e_materials(bg_mats, (False, False, False), high_wall=walls, cell_sizes=widths))]
         masks = held_edge_masks(held, write_bounds)
-        ca = tuple(a if m is None else jnp.where(m, b[0][inner], a)
-                   for a, b, m in zip(ca, bg, masks))
+        diagonal = tuple(a if m is None else jnp.where(m, b[0][inner], a)
+                   for a, b, m in zip(diagonal, bg, masks))
         cb = tuple(c if m is None else jnp.where(m, b[1][inner], c)
                    for c, b, m in zip(cb, bg, masks))
     constant_ca = _design_box_constant_ca(
         bounds, sigma_box, materials, shape, held, grid=grid)
-    ca = tuple(jax.lax.stop_gradient(a) if constant else a
-               for a, constant in zip(ca, constant_ca))
-    return write_bounds, ca, cb
+    diagonal = tuple(jax.lax.stop_gradient(a) if constant else a
+               for a, constant in zip(diagonal, constant_ca))
+    return write_bounds, diagonal, cb
 
 
 def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, bool, bool], cell_sizes=None):

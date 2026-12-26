@@ -1,4 +1,4 @@
-"""Unsupported periodic combinations refuse on both graded public entries."""
+"""Periodic boundary admission on both graded public entries."""
 import jax
 import numpy as np
 import pytest
@@ -45,13 +45,33 @@ def test_plane_wave_with_one_periodic_side_axis_on_graded_mesh_refuses(entry, sk
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])
-@pytest.mark.parametrize("ends", [("cpml", "pec"), ("pec", "cpml"), ("cpml", "pmc")])
-def test_a_wall_the_plane_wave_never_meets_refuses(entry, ends):
+@pytest.mark.parametrize("direction,ends", [("+x", ("pec", "cpml")), ("-x", ("cpml", "pmc"))])
+def test_a_wall_the_plane_wave_never_meets_refuses(entry, direction, ends):
     sim = Simulation(20e9, (.030, .004, .004), dx=.001, cpml_layers=6, dx_profile=np.full(30, .001),
                      boundary=BoundarySpec(x=Boundary(*ends), y="periodic", z="periodic"))
-    sim.add_tfsf_source(f0=10e9, margin=3)
-    with pytest.raises(ValueError, match="ends before the face.*zero-thickness PEC sheet"):
+    sim.add_tfsf_source(f0=10e9, margin=3, direction=direction)
+    with pytest.raises(ValueError, match="CPML on the source side"):
         getattr(sim, entry)(n_steps=1, skip_preflight=True)
+
+
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("direction,ends,bounds", [
+    ("+x", ("cpml", "pec"), (9, 36)), ("-x", ("pmc", "cpml"), (0, 27)),
+])
+def test_periodic_plane_wave_reaches_far_wall(entry, direction, ends, bounds):
+    def record(profile):
+        sim = Simulation(15e9, (.030, .006, .006), dx=.001, cpml_layers=6, dx_profile=profile,
+                         boundary=BoundarySpec(x=Boundary(*ends), y="periodic", z="periodic"))
+        sim.add_tfsf_source(f0=8e9, bandwidth=.8, margin=3, direction=direction)
+        sim.add_probe((.015, .003, .003), "ez")
+        trace = np.asarray(getattr(sim, entry)(n_steps=220).time_series)
+        assert sim.tfsf_box_indices() == {"x": bounds}
+        return trace
+
+    uniform = record(None)
+    peak = np.float32(np.max(np.abs(uniform)))
+    assert peak > 0
+    np.testing.assert_allclose(record(np.full(30, .001)), uniform, atol=9 * np.spacing(peak), rtol=0)
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])

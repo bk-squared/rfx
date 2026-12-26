@@ -5,45 +5,31 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx.model.waveguide_mode_solver import _cell_centred_gradient, _shift_profile_to_dual
+from rfx.errors import RfxRefusal
 from rfx.sources._laplace import _solve_laplace_2d
 from rfx.model.waveguide_modes import _discrete_te_mode_profiles, _discrete_tm_mode_profiles
 
 
 @pytest.mark.parametrize('axis', [0, 1])
-@pytest.mark.parametrize('bc', ['neumann', 'dirichlet'])
-@pytest.mark.parametrize('n', [1, 2])
-def test_gradient_boundary_face_average(axis, bc, n):
-    widths = np.array([0.7, 1.3])[:n]
-    field = np.array([[2., -3., 5.], [7., 4., -1.]])[:n]
-    faces = np.zeros((n + 1, 3))
-    if bc == 'dirichlet':
-        faces[0] = 2 * field[0] / widths[0]
-        faces[-1] = -2 * field[-1] / widths[-1]
-    if n == 2:
-        faces[1] = (field[1] - field[0]) / widths.mean()
-    expected = (faces[:-1] + faces[1:]) / 2
-    actual = _cell_centred_gradient(np.moveaxis(field, 0, axis), widths, axis, bc=bc)
-    np.testing.assert_allclose(actual, np.moveaxis(expected, 0, axis))
-
-
-@pytest.mark.parametrize('axis', [0, 1])
-@pytest.mark.parametrize('kind', ['TE', 'TM'])
-def test_discrete_profiles_singleton_each_axis(axis, kind):
+def test_discrete_te_profiles_singleton_each_axis(axis):
     widths = [np.full(7, .001), np.array([.001])]
     if axis == 0:
         widths.reverse()
-    mode = ((0, 1) if axis == 0 else (1, 0)) if kind == 'TE' else (1, 1)
-    solver = _discrete_te_mode_profiles if kind == 'TE' else _discrete_tm_mode_profiles
-    ey, ez, hy, hz, kc = solver(*(w.sum() for w in widths), *mode, *widths,
-                               h_offset=(.5, .5))
+    mode = (0, 1) if axis == 0 else (1, 0)
+    ey, ez, hy, hz, kc = _discrete_te_mode_profiles(*mode, *widths)
     dA = widths[0][:, None] * widths[1][None, :]
     assert kc > 0
     np.testing.assert_allclose(np.sum((ey**2 + ez**2) * dA), 1.)
     np.testing.assert_allclose(np.sum((ey*hz - ez*hy) * dA), 1.)
-    field = np.arange(7.).reshape(ey.shape)
-    offset = (.5, 0.) if axis == 0 else (0., .5)
-    np.testing.assert_array_equal(_shift_profile_to_dual(field, offset), field)
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+def test_a_tm_mode_needs_two_cells_each_way(axis):
+    widths = [np.full(7, .001), np.array([.001])]
+    if axis == 0:
+        widths.reverse()
+    with pytest.raises(RfxRefusal, match='Requested TM11 on'):
+        _discrete_tm_mode_profiles(1, 1, *widths)
 
 
 @pytest.mark.parametrize('axis', [0, 1])
@@ -110,21 +96,15 @@ def test_msl_one_cell_profile(direction, thin_axis):
 
 @pytest.mark.parametrize('axis', [0, 1])
 @pytest.mark.parametrize('kind', ['TE', 'TM'])
-def test_scalar_eigenmode_vector_conversion_singleton(axis, kind):
-    from rfx.eigenmode import (
-        _scalar_eigenmodes_to_vector, _build_laplacian_2d_neumann,
-        _build_laplacian_2d_dirichlet,
-    )
+def test_filled_guide_mode_on_a_single_cell(axis, kind):
+    from rfx.eigenmode import solve_waveguide_modes
     shape = (1, 7) if axis == 0 else (7, 1)
-    builder = _build_laplacian_2d_neumann if kind == 'TE' else _build_laplacian_2d_dirichlet
-    matrix = builder(*shape, .002, .003).toarray()
-    values, vectors = np.linalg.eigh(matrix)
-    index = 1 if kind == 'TE' else 0
-    profiles = _scalar_eigenmodes_to_vector(values[index:index+1], vectors[:, index:index+1],
-                                           *shape, .002, .003, kind, .014, .021)
-    ey, ez, hy, hz, kc2 = profiles[0]
-    assert kc2 > 0
-    np.testing.assert_allclose(np.sum(ey**2 + ez**2)*.002*.003, 1.)
+    mode = next(mode for mode in solve_waveguide_modes(
+        shape[0] * .002, shape[1] * .002, .002, np.array([2e10]), n_modes=9, eps_cross=np.ones(shape))
+        if mode.mode_type == kind)
+    ey, ez = mode.ey_profile, mode.ez_profile
+    assert mode.f_cutoff > 0
+    np.testing.assert_allclose(np.sum(ey**2 + ez**2) * .002**2, 1.)
     zero = ey if (axis == 1 and kind == 'TE') or (axis == 0 and kind == 'TM') else ez
     np.testing.assert_array_equal(zero, 0.)
 

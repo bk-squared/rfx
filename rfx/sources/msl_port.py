@@ -37,7 +37,7 @@ import numpy as np
 from rfx.sources._laplace import _solve_laplace_2d
 from rfx.sources.msl_current import msl_loop_current as msl_loop_current
 from rfx.sources.msl_half_strip import msl_half_strip, msl_solved_width
-from rfx.sources.msl_half_strip import msl_half_widths as msl_half_widths
+from rfx.sources.msl_half_strip import msl_node_widths as msl_node_widths
 
 from rfx.core.yee import EPS_0, MU_0
 from rfx.sources.sources import stamp_lumped_sigma as _stamp_lumped_sigma
@@ -557,7 +557,8 @@ def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=Fals
     Width nodes are inclusive. Normal E edges use ``n_lo <= k < n_hi``;
     ``n_hi`` is the upper bounding NODE (trace plane), as extraction and
     trace searches require. ``cells`` contains edges, not that upper node.
-    ``half`` is :func:`msl_half_strip`; the nodes are those in the domain.
+    ``w_substrate`` is the cell just inside an upper magnetic wall, while
+    ``w_centre`` stays on the wall for field measurements.
     """
     prop, width, normal, sign = msl_axis_roles(port.direction)
     ip = _MSL_AXIS_INDEX[prop]
@@ -576,15 +577,16 @@ def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=Fals
     ns = sorted({c[inr] for c in cells})
     centre = _msl_position_to_index(grid, msl_physical_point(
         port.direction, port.feed_x, .5*(port.y_lo+port.y_hi), port.z_lo))[iw]
+    half = msl_half_strip(grid, port)
     return dict(
         prop_axis=prop, width_axis=width, normal_axis=normal, sign=sign,
         prop_idx=ip, width_idx=iw, normal_idx=inr,
         i_feed=int(cells[0][ip]),
         w_lo=int(ws[0]), w_hi=int(ws[0] + len(ws) - 1),
         width_nodes=tuple(ws),
-        w_centre=int(centre),
+        w_centre=int(centre), w_substrate=int(centre) - int(half == "hi"),
         n_lo=int(ns[0]), n_hi=int(ns[-1]) + 1,
-        cells=cells, half=msl_half_strip(grid, port),
+        cells=cells, half=half,
     )
 
 

@@ -447,3 +447,24 @@ def test_exterior_increment_convention(graded, scene_name, vary_delta):
                            exterior_c_nonzero=int(np.count_nonzero(c[exterior]))))
     record(f'A7-exterior-{scene_name}-{graded}-{vary_delta}',
            dict(exterior_cells=int(exterior.sum()), components=counts))
+
+
+@pytest.mark.parametrize("traced", [False, True])
+@pytest.mark.parametrize("far", [2e9, 1e12, 1e14, 1e16])
+def test_a_distant_damping_leaves_the_local_coefficients(far, traced):
+    """Edges in the thin part of a map keep their own damping in single precision, whatever a denser layer declares."""
+    from rfx.materials.pole_map import SampledPoleMap, map_terms
+    from rfx.materials.relative_strength import RelativeStrength
+
+    shape, near, dt = (8, 3, 3), 1e9, 1e-11
+    delta, density = np.full(shape, near, np.float32), np.full(shape, .25, np.float32)
+    delta[5:], density[5:] = far, 1.
+
+    def damping(density):
+        pole = SampledPoleMap(0., delta, RelativeStrength(WP**2, density), (None,) * 3, None)
+        return map_terms(pole, None, dt, shape, None, periodic=(False,) * 3, high_wall=(False,) * 3, cell_sizes=None)[0]
+
+    found = (jax.jit(damping) if traced else damping)(jnp.asarray(density) if traced else density)
+    expected = 2 * near * dt / (1 + near * dt)
+    for component in found:
+        np.testing.assert_allclose(np.asarray(component)[:5], expected, rtol=3e-7)

@@ -237,7 +237,7 @@ def test_discrete_te_forward_power_is_positive():
 
     widths_u = np.full(12, .002)
     widths_v = np.full(6, .002)
-    ey, ez, hy, hz, _ = _discrete_te_mode_profiles(.024, .012, 1, 0, widths_u, widths_v)
+    ey, ez, hy, hz, _ = _discrete_te_mode_profiles(1, 0, widths_u, widths_v)
     assert np.sum((ey * hz - ez * hy) * .002**2) == pytest.approx(1.)
 
 

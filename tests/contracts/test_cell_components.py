@@ -219,7 +219,7 @@ def test_only_z_unstable_with_pole():
 
 
 @pytest.mark.parametrize("feature", [
-    "adjoint", "distributed", "graded distributed", "subgridding", "UPML", "subpixel_smoothing",
+    "adjoint", "distributed", "graded distributed", "subgridding", "subpixel_smoothing",
     "conformal PEC", "design_box", "occupancy design_box", "Kottke occupancy",
     "dual_average", "TF/SF", "closed_box", "coaxial port", "waveguide port",
     "Floquet", "microstrip port", "current-moment", "wall loss", "surface-impedance", "Kerr",
@@ -231,8 +231,6 @@ def test_incompatible_before_preflight(feature, monkeypatch):
         options.update(boundary="cpml", cpml_layers=3)
     elif feature == "Floquet":
         options["boundary"] = dict(x="periodic", y="periodic", z="cpml")
-    elif feature == "UPML":
-        options["boundary"] = "upml"
     elif feature == "conformal PEC":
         options["boundary"] = dict(x=Boundary("pec", "pec", conformal=True), y="pec", z="pec")
     elif feature == "dual_average":
@@ -451,7 +449,7 @@ def test_discrete_cells_use_model_precision_on_graded_edges(diagonal):
     (False, False, "aniso_eps"), (False, True, "aniso_inv_eps"),
     (True, False, "aniso_eps"), (True, True, "aniso_eps"),
     (False, False, "subpixel_smoothing"), (False, False, "conformal_weights"),
-    (False, False, "adjoint"), (False, False, "upml"),
+    (False, False, "adjoint"),
     (True, False, "sheet_impedance"), (True, True, "current_moments"),
     (False, False, "tfsf"), (False, False, "waveguide_ports"),
     (False, False, "design_occupancy"),
@@ -464,9 +462,7 @@ def test_low_level_component_conflicts(graded, decay, feature):
                                  **{"sigma_override" if decay else "eps_override": Cells(a, a, a)})
     runners = (run_nonuniform, run_nonuniform_until_decay) if graded else (rfx.run, rfx.run_until_decay)
     args = dict(max_steps=1, check_interval=1) if decay else dict(n_steps=1)
-    if feature == "upml":
-        args["boundary"] = "upml"
-    elif feature == "adjoint":
+    if feature == "adjoint":
         args["gradient"] = "adjoint"
     elif feature == "waveguide_ports":
         args[feature] = [SimpleNamespace(normal_axis="x", u_lo=1, u_hi=4, v_lo=1, v_hi=4,

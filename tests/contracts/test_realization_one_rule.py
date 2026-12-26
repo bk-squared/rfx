@@ -123,6 +123,13 @@ def scene(family, lane):
     return sim
 
 
+def edge_length(across, below, above):
+    """How far past its last node a sheet's free edge is solved, in metres."""
+    if max(below, above) > 1.01*min(below, above):
+        return .35*across
+    return .25*np.hypot(across, .5*(below + above))
+
+
 def expected(family, record):
     """Write the family rules out; use only public node/cell arrays as inputs."""
     nodes = tuple(np.asarray(axis) for axis in record.nodes)
@@ -156,7 +163,11 @@ def expected(family, record):
         indices = np.flatnonzero(mask)
         lo, hi = indices[0], indices[-1]
         if family == "sheet":
-            result.append((n[lo] - .35*(n[lo]-n[lo-1]), n[hi] + .35*(n[hi+1]-n[hi])))
+            z = nodes[2]
+            k = np.argmin(abs(z - 4.27*D))
+            normal = z[k]-z[k-1], z[k+1]-z[k]
+            result.append((n[lo] - edge_length(n[lo]-n[lo-1], *normal),
+                           n[hi] + edge_length(n[hi+1]-n[hi], *normal)))
         else:
             result.append((n[lo], n[hi+1]))
     return np.array(result)
@@ -786,8 +797,8 @@ def test_reporter_refuses_rows_that_changed_at_call_time(monkeypatch):
     key = declaration_key(sim)
     original_axis = tables._axis
 
-    def changed_rule(axis, declared, realized, cell):
-        return original_axis(axis, declared, (realized[0], realized[1] + cell), cell)
+    def changed_rule(axis, declared, realized, cell, *compared):
+        return original_axis(axis, declared, (realized[0], realized[1] + cell), cell, *compared)
 
     monkeypatch.setattr(tables, '_axis', changed_rule)
     assert declaration_key(sim) == key
@@ -1022,7 +1033,9 @@ def test_verdict_boundary(family, lane, miss, snap):
     elif family == "pec_sphere":
         sim.add(Sphere(tuple(centre), length/2), material="pec")
     elif family in ("sheet", "f0_film"):
-        length = 4.7*D/(1+miss)
+        k = np.argmin(abs(nodes[2]-centre[2]))
+        normal = cells[2][k-1], cells[2][k]
+        length = (4*D + 2*edge_length(D, *normal))/(1+miss)
         low, high = centre-length/2, centre+length/2
         low[2] = high[2] = centre[2]
         if family == "sheet":
@@ -1062,7 +1075,8 @@ def test_verdict_boundary(family, lane, miss, snap):
             sample = nodes[a][:-1] if family in ("sheet", "f0_film") else nodes[a][:-1]+cells[a]/2
             occupied = np.flatnonzero((sample >= low[a]) & (sample < high[a]))
             first, last = occupied[0], occupied[-1]
-            physical = (nodes[a][last]-nodes[a][first]+.35*(cells[a][first-1]+cells[a][last])
+            physical = (nodes[a][last]-nodes[a][first]
+                        + edge_length(cells[a][first-1], *normal) + edge_length(cells[a][last], *normal)
                         if family in ("sheet", "f0_film") else nodes[a][last+1]-nodes[a][first])
             spans.append(physical)
         expected_miss = (np.sqrt(np.prod(spans))/length-1

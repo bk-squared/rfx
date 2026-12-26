@@ -18,10 +18,11 @@ face by face, and the rules that ports and plane waves put on them.
 ## How to use it
 
 `Simulation(boundary=...)` takes one word for all six faces: `"cpml"` (the
-default), `"upml"` or `"pec"`. For different faces, pass a `BoundarySpec` with
+default) or `"pec"`. For different faces, pass a `BoundarySpec` with
 one entry per axis; an entry is a word for both faces of that axis, or a
 `Boundary(lo=..., hi=...)` for two different faces. The words for a face are
-`"cpml"`, `"upml"`, `"pec"`, `"pmc"` and `"periodic"`.
+`"cpml"`, `"pec"`, `"pmc"` and `"periodic"`. `"upml"` is accepted as another
+name for `"cpml"` and builds the same absorber.
 
 A board over a ground plane, open on top and at the sides, with a thinner
 absorber on top:
@@ -70,12 +71,12 @@ The rules the spec enforces when you build it:
   that face's layer count and may not exceed `cpml_layers` (preflight refuses it), which is the
   largest depth rfx allocates; a face without its own thickness gets
   `cpml_layers`.
-- CPML and UPML cannot be mixed in one model.
-- `Boundary(lo="pec", hi="pec", conformal=True)` adds the Dey–Mittra conformal
-  correction at the two walls. The axis is still a wall axis, so the cell-count
-  rule below applies to it: under the default `snap="strict"` a length more
-  than 1 % off a whole number of cells is refused, and `snap="declared"`
-  accepts it with a warning.
+- `Boundary(lo="pec", hi="pec", conformal=True)` puts the domain walls at the
+  drawn planes on a uniform mesh. The grid covers the full interval, with
+  a cut in its last cell where needed. At 1 mm spacing, a 12.4 mm wall
+  uses 13 cells. Both snap modes judge the 12.4 mm physical span. The
+  node span remains 13 mm. A narrower port aperture can restrict the
+  planes. Omit the conformal boundary declaration for staircase walls.
 
 The 1.x arguments `pec_faces=` and `set_periodic_axes()` are gone; the error
 names the replacement (see [Upgrading to 2.0](/rfx/start/upgrading/)).
@@ -103,17 +104,12 @@ What an absorber needs from the model:
   (`nu_grading_reaches_absorber`). A substrate that runs into the absorber on
   purpose (a line meant to look infinitely long) is reported too; read the
   warning and decide.
-- **CPML for most uses.** UPML is accepted on a uniform mesh on one device
-  only, is refused with a plane wave, and does
-  not read `cpml_kappa_max`. Its faces also return a large part of a wave that
-  should leave, up to 38 % measured, on any mesh, so use CPML for every open domain.
 
 ### How the domain becomes cells
 
-The grid holds whole cells, so a declared length is solved as a whole number
-of them:
+The grid stores whole cells. A conformal wall can cut the last one.
 
-- **An axis closed by walls on both faces** (PEC, PMC, or faces with no
+- **An axis closed by ordinary walls on both faces** (PEC, PMC, or faces with no
   absorber layers) is solved at the nearest whole number of cells. If that is
   more than 1 % off the declared length, the default `snap="strict"` refuses
   the model and the message names the nearest `dx` that fits;
@@ -187,6 +183,12 @@ array) is not set on the boundary itself but by the source that needs it:
   path today; at normal incidence it runs on a uniform mesh on one device.
 - A plane wave (`add_tfsf_source(..., angle_deg=..., method="bloch")`) applies
   the phase across a periodic transverse axis.
+  A point probe at the upper end of that axis reads the periodic image
+  with its Bloch phase. The same holds for a position that rounds to this
+  node. At a phase of π the two endpoints give opposite real traces.
+  With zero phase the endpoint traces agree.
+  The saved field array holds one period, without the upper end: index zero is the
+  lower end, so read the upper end with a point probe.
 
 ### Rules that ports and plane waves put on the boundary
 
@@ -197,12 +199,14 @@ array) is not set on the boundary itself but by the source that needs it:
   with a warning, and on a graded mesh you declare them explicitly.
 - **Plane wave from a slab source.** On each axis across the beam, the two
   faces must be periodic, or both the matching wall (PEC on the faces normal to
-  E, PMC on the faces normal to H), or both absorbing. On the uniform mesh
-  the faces the source wraps (y and z; z only for `method="methodB"`) are solved
-  as periodic: leave `boundary` out or pass
-  `boundary="cpml"`, and preflight warns (`tfsf_transverse_periodic`); along
+  E, PMC on the faces normal to H), or both absorbing. If you leave `boundary`
+  out or pass `boundary="cpml"`, the faces the source wraps (y and z; z only for
+  `method="methodB"`) are solved as periodic on the uniform and on the graded
+  mesh, and preflight warns (`tfsf_transverse_periodic`); along
   that axis you model an infinite array of your structure. CPML, PMC or PEC
-  declared on such a face is refused there, naming the faces. The graded mesh solves the declared faces as declared. A structure that is not uniform along
+  declared on such a face (`BoundarySpec`, `Boundary` or dict) is refused on the
+  uniform mesh, naming the faces. The graded mesh
+  solves the declared faces. A structure that is not uniform along
   such an axis is refused; declare the axis `"periodic"` to solve an array on
   purpose, or use `closed_box=True` for a finite scatterer. For oblique incidence,
   the finite-scatterer declaration is
@@ -217,7 +221,7 @@ array) is not set on the boundary itself but by the source that needs it:
 ## How rfx checks it
 
 When the spec is built: the face words, a periodic axis on both faces,
-thickness only on absorbing faces, and no CPML–UPML mix. A thickness above
+and thickness only on absorbing faces. A thickness above
 `cpml_layers` is refused by preflight and when the grid is built. Before the
 run, preflight checks the absorber depth, the room
 around the structure and the mesh next to each absorbing face (warnings), and
@@ -235,9 +239,6 @@ the solver path checks that it implements every face (refusals, below).
 | on a periodic axis: a graded cell profile along it, a plane wave with only one of y and z periodic, `interface_eps="dual_average"` or Bloch phases | graded mesh | refused | keep the cell size constant along the axis; for a plane wave at normal incidence declare both y and z periodic |
 | `extract_s_matrix` or `extract_s_matrix_wire` on a model with a periodic axis | all | refused: they solved six PEC walls | `run(compute_s_params=True)` |
 | a far-field box (`add_ntff_box`) with a PEC, PMC or zero-depth absorbing face | all | refused | a finite ground plane drawn as geometry, every face absorbing |
-| `"upml"` | graded mesh, multi-device, subgridded | refused | use `"cpml"` |
-| `"upml"` with a plane wave (`add_tfsf_source`) | all | refused | use `"cpml"` |
-| UPML with `cpml_kappa_max` other than 1 | all | refused: UPML does not read it | use `"cpml"` |
 | a waveguide port with no CPML face | all | refused when the port is added | use CPML |
 | a Floquet port scanned off normal | all | refused | normal incidence only |
 | a slab plane wave with a mixed pair of side faces, or (at normal incidence) a structure not uniform along a side axis that is not periodic | all | refused | declare that axis `"periodic"`, or use `closed_box=True` |

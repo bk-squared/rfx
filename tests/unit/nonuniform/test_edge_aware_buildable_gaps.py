@@ -51,9 +51,17 @@ def _preflight(c, profiles):
 
 
 def _check_preflight(c, profiles):
+    """These nodes lie 0.35 cell inside the strip, and its edges are solved
+    1/4*sqrt(h_t^2 + h_n^2) past them: refused where that is over 1 % off."""
     findings = _preflight(c, profiles).by_code("sheet_effective_size")
-    cells = {name: np.asarray(values).tolist() for name, values in profiles.items()}
-    assert not findings, f"c={c!r}, findings={findings!r}, profiles={cells!r}"
+    cells = np.asarray(profiles["dy_profile"], dtype=np.float64)
+    nodes = np.concatenate(([0.0], np.cumsum(cells)))
+    strip = _drawing(c)[1]
+    low, high = (int(np.searchsorted(nodes, position, side="right")) - 1
+                 for position in (strip.corner_lo[1], strip.corner_hi[1]))
+    solved = nodes[high] - nodes[low + 1] + 0.25 * (np.hypot(cells[low], DX) + np.hypot(cells[high], DX))
+    assert bool(findings) == (abs(solved / W - 1.0) > 0.01), (
+        f"c={c!r}, solved={solved!r}, findings={findings!r}, profiles={cells.tolist()!r}")
 
 
 def test_uniform_y_cells_expose_the_conductor_sheet_size_finding():

@@ -374,8 +374,13 @@ def test_occupied_queries_wall_columns_regions_and_contacts(normal):
 
 
 def dense_span(fp, axis, nodes, declared_lo, declared_hi, domain_hi, *, union=None,
-               volume_edges=None, edge_offset=.35, periodic=False, fed=None, normal_axis=None):
-    """Dense oracle expressed as per-node end ownership and outside-cell lengths."""
+               volume_edges=None, edge_offset=.35, periodic=False, fed=None, normal_axis=None,
+               surroundings=None):
+    """Dense oracle expressed as per-node end ownership and outside-cell lengths.
+
+    With ``surroundings`` the end rows and the metal one cell past them are read
+    node by node and handed to the shared edge rule.
+    """
     from rfx.mesh_edges import SolvedSheetSpan
     fp = np.asarray(fp, bool)
     occupied = list(zip(*np.nonzero(fp)))
@@ -429,14 +434,35 @@ def dense_span(fp, axis, nodes, declared_lo, declared_hi, domain_hi, *, union=No
     free_lo = bool((periodic or i0 > 0) and (periodic or declared_lo > tol) and not joined(i0, i0 - 1))
     free_hi = bool((periodic or i1 + 1 < len(nodes)) and
                    (periodic or declared_hi < domain_hi - tol) and not joined(i1, i1 + 1))
+    def offset(end, side):
+        if surroundings is None:
+            return None
+        across = 3 - axis - normal_axis
+        own = [p for p in occupied if p[axis] == end % shape[axis]]
+        row = np.zeros(shape[across], bool)
+        gap = False
+        for p in own:
+            row[p[across]] = True
+            for edges in (union if isinstance(union, (tuple, list)) else None, volume_edges):
+                for t in range(3):
+                    q = list(p)
+                    q[axis] = end + side if t != axis or side > 0 else end - 2
+                    if periodic:
+                        q[axis] %= shape[axis]
+                    if edges is not None and edges[t] is not None and 0 <= q[axis] < shape[axis]:
+                        gap |= bool(edges[t][tuple(q)])
+        return surroundings.edge(axis, end, side, normal_axis, own[0][normal_axis], row,
+                                 width=i1 - i0, one_cell_gap=gap)
     lo, hi = float(nodes[i0]), float(nodes[i1])
+    below = offset(i0, -1) if free_lo else None
+    above = offset(i1, 1) if free_hi else None
     if free_lo:
         previous = nodes[i0 - 1] if i0 else nodes[shape[axis] - 1] - domain_hi
-        lo -= edge_offset * float(nodes[i0] - previous)
+        lo -= (edge_offset if below is None else below.cells) * float(nodes[i0] - previous)
     if free_hi:
         following = nodes[i1 + 1] if i1 + 1 < len(nodes) else nodes[(i1 + 1) % shape[axis]] + domain_hi
-        hi += edge_offset * float(following - nodes[i1])
-    return SolvedSheetSpan(i0, i1, lo, hi, free_lo, free_hi)
+        hi += (edge_offset if above is None else above.cells) * float(following - nodes[i1])
+    return SolvedSheetSpan(i0, i1, lo, hi, free_lo, free_hi, below, above)
 
 
 @pytest.mark.parametrize('normal', range(3))
@@ -858,6 +884,7 @@ def test_shape_sheet_independent_dense_sampler(periodic, curved, normal):
 @pytest.mark.parametrize('precomputed', (False, True))
 def test_conductor_width_axes_independent_dense(normal, precomputed):
     from rfx.model.conductors import ConductorWidthAxis, conductor_width_axes
+    from rfx.model.sheet_surroundings import SheetSurroundings
     shape = (7, 8, 9)
     uv = tuple(t for t in range(3) if t != normal)
     mask = np.zeros(tuple(shape[t] for t in uv), bool)
@@ -869,7 +896,9 @@ def test_conductor_width_axes_independent_dense(normal, precomputed):
     bounds = ((1.5,) * 3, (5.5,) * 3)
     union = dense_edges(sheet, (False,) * 3)
     spans = tuple(dense_span(dense, a, nodes[a], bounds[0][a], bounds[1][a], float(shape[a]),
-                             union=union, normal_axis=normal) for a in range(3))
+                             union=union, normal_axis=normal,
+                             surroundings=None if precomputed or a == normal else SheetSurroundings(
+                                 nodes, shape, (False,) * 3, shape)) for a in range(3))
     source = SimpleNamespace(normal_axis=normal, solved_spans=spans) if precomputed else sheet
     root = SimpleNamespace(periodic=(False,) * 3, grid=SimpleNamespace(shape=shape, periodic_axes=''))
     sim = SimpleNamespace(_domain=shape)
@@ -884,7 +913,8 @@ def test_conductor_width_axes_independent_dense(normal, precomputed):
         expected.append(ConductorWidthAxis(i0, i1, None, float(i0) if a == normal else span.lo,
                         float(i1) if a == normal else span.hi,
                         None if a == normal else span.comparison_bounds(bounds[0][a], bounds[1][a], shape[a]),
-                        None if a == normal else (span.free_lo, span.free_hi)))
+                        None if a == normal else (span.free_lo, span.free_hi),
+                        None if a == normal else (span.offset_lo, span.offset_hi)))
     assert actual == tuple(expected)
 
 

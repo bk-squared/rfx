@@ -18,6 +18,7 @@ from tests._realized_geometry import (
     assert_sheet_planes, assert_wall_planes, realized)
 from rfx.config import (
     execution_to_run_kwargs,
+    run_and_save,
     shape_from_config,
     simulation_from_dict,
     simulation_from_yaml,
@@ -299,6 +300,52 @@ def test_unknown_top_level_key_raises():
         simulation_from_dict(bad)
 
 
+@pytest.mark.parametrize("section,extra", [
+    ("geometry", {"sigma": .5}),
+    ("geometry", {"thickness": None}),
+    ("thin_conductors", {"thicknes": 1e-7}),
+    ("thin_conductors", {"thickness_m": 1e-7}),
+    ("thin_conductors", {"material": "pec"}),
+])
+def test_unknown_box_key_names_the_entry_and_key(section, extra, tmp_path):
+    import yaml
+
+    if section == "geometry":
+        entry = {"shape": "box", "bounds": [[.004, .004, .002], [.01, .008, .003]],
+                 "material": "ptfe"}
+        first = entry
+    else:
+        entry = {"shape": "box", "bounds": [[.004, .004, .002], [.01, .008, .002]],
+                 "sigma_bulk": 1e5}
+        first = {**entry, "thickness": 1e-7}
+    cfg = {**_CFG, section: [first, {**entry, **extra}]}
+    path = tmp_path / "box.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    for load, arg in ((simulation_from_dict, cfg), (simulation_from_yaml, path)):
+        with pytest.raises(KeyError) as exc:
+            load(arg)
+        assert f"{section}[1]" in str(exc.value)
+        assert repr(next(iter(extra))) in str(exc.value)
+
+
+def test_box_key_check_does_not_hide_the_unsupported_shape():
+    sphere = {"shape": "sphere", "radius": .001, "material": "pec"}
+    with pytest.raises(NotImplementedError, match="sphere"):
+        simulation_from_dict(dict(_CFG, geometry=[sphere]))
+
+
+@pytest.mark.parametrize("params,resistance", [
+    ({}, 2 / 7),
+    ({"thickness": None}, 2 / 7),
+    ({"thickness": 1e-7, "eps_r": 1.}, 100.),
+])
+def test_dc_film_thickness_sets_sheet_resistance(params, resistance):
+    film = {"shape": "box", "bounds": [[.004, .004, .003], [.01, .008, .003]],
+            "sigma_bulk": 1e5, **params}
+    sim = simulation_from_dict(dict(_CFG, thin_conductors=[film]))
+    assert sim._thin_conductors[0].sheet_resistance == pytest.approx(resistance)
+
+
 def test_frequency_unknown_key_raises():
     bad = dict(_CFG)
     bad["frequency"] = {"freq_max": 12e9, "freq_min": 1e9}
@@ -383,6 +430,57 @@ def test_full_run_matches_direct():
         rtol=1e-6, atol=1e-8,
     )
 
+
+
+@pytest.mark.parametrize("length", [
+    {"num_periods": 3.0},
+    {"n_steps": 90},
+    {"until_decay": 0.1, "decay_max_steps": 120},
+], ids=["num_periods", "n_steps", "until_decay"])
+def test_run_length_of_the_caller_replaces_every_length_in_the_file(length, tmp_path):
+    """The saved record and S11 equal those of a file that sets no length."""
+    import h5py
+    import yaml
+
+    from rfx.cli import main
+
+    config = {
+        "frequency": {"freq_max": 10e9},
+        "domain": [0.012, 0.010, 0.008],
+        "boundary": "pec",
+        "dx": 0.002,
+        "materials": {"fill": {"eps_r": 2.0, "sigma": 0.05}},
+        "geometry": [{"shape": "box", "material": "fill",
+                      "bounds": [[0, 0, 0], [0.012, 0.010, 0.008]]}],
+        "sources": [{"type": "port", "position": [0.004, 0.004, 0.0], "component": "ez",
+                     "impedance": 50.0, "extent": 0.008,
+                     "waveform": {"type": "gaussian_pulse", "f0": 6e9, "bandwidth": 0.8}}],
+        "probes": [{"position": [0.008, 0.006, 0.004], "component": "ez"}],
+    }
+    sweep = {"compute_s_params": True, "s_param_freq_start": 5e9,
+             "s_param_freq_end": 8e9, "s_param_n_freqs": 4}
+
+    def saved(name, lengths, override):
+        path, output = tmp_path / f"{name}.yaml", tmp_path / f"{name}.h5"
+        path.write_text(yaml.safe_dump({**config, "execution": {**sweep, **lengths}}))
+        if set(override) == {"num_periods"}:
+            assert main(["run", str(path), "--output", str(output),
+                         "--num-periods", str(override["num_periods"])]) == 0
+        else:
+            run_and_save(path, output, **override)
+        with h5py.File(output, "r") as result:
+            return result["output/time_series"][:], result["output/s_params"][:]
+
+    in_file = {"n_steps": 40, "s_param_n_steps": 40}
+    record, s = saved("both", in_file, length)
+    expected_record, expected_s = saved("caller", {}, length)
+    file_record, file_s = saved("file", in_file, {})
+
+    assert len(file_record) == 40
+    assert len(record) == len(expected_record) > 40
+    np.testing.assert_array_equal(record, expected_record)
+    np.testing.assert_array_equal(s, expected_s)
+    assert np.max(np.abs(s - file_s)) > 1e-3
 
 
 def test_thin_conductor_entry_declares_a_sheet():

@@ -14,7 +14,7 @@ from rfx._internal._precision import resolve_coefficient_dtype
 
 import numpy as np
 
-from rfx._internal._grid_metric import field_index
+from rfx._internal._grid_metric import field_index, plane_index
 
 C0 = 299_792_458.0
 
@@ -89,9 +89,7 @@ def _probes(sim, ctx):
     for pe in sim._dft_planes:
         a = "xyz".index(pe.axis)
         try:
-            pos = [0.0, 0.0, 0.0]
-            pos[a] = pe.coordinate
-            k = int(locate(tuple(pos))[a])
+            k = int(plane_index(grid, a, pe.coordinate, pe.component))
             fixed = {a: (k, k)}
             region = regions.get(pe.name)
             if region is not None:

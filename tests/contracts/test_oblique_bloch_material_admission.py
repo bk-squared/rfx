@@ -269,25 +269,6 @@ def test_forward_kottke_occupancy_with_poles_refused(angle, kind, skip, monkeypa
         "Use no pec_occupancy_override, or a material without poles.")
 
 
-@pytest.mark.parametrize("tensor", [False, True])
-def test_low_level_oblique_upml_refused(tensor, monkeypatch):
-    import rfx
-
-    grid, materials, eps, options = low_level()
-    options["boundary"] = "upml"
-    if tensor:
-        options["aniso_eps"] = eps
-    def stop(*args, **kwargs):
-        raise AssertionError("oblique UPML reached a scan")
-    monkeypatch.setattr(jax.lax, "scan", stop)
-    with pytest.raises(RfxUnsupported) as caught:
-        rfx.run(grid, materials, 2, **options)
-    assert str(caught.value) == (
-        "An oblique Bloch plane wave (angle_deg=30.0, method='bloch') cannot be combined with "
-        "the UPML absorber: the electric-field update for it does not apply the Bloch phase, "
-        "so the fields would be wrong. Use normal incidence, or the CPML absorber.")
-
-
 def test_smoothed_dielectric_with_conformal_pec_keeps_only_pec_refusal(monkeypatch):
     sim, options = slab("conformal", "run", "ez", False, 30)
     sim.add(Box((.09, 0, 0), (.11, .016, .008)), material="slab")

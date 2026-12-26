@@ -69,12 +69,10 @@ def test_sums_over_the_drawn_sheet(path, sigma):
         for a, (rows, columns, weight) in rim.items():
             for j in rows:
                 for k in columns:
-                    inside = k < 5
                     sheet[a][5, j, k] = conductance / grid.duals(0)[5] * weight(j, k)
-                    bulk[a][5, j, k] = .3 if inside else 0.
                     total = sheet[a][5, j, k] + bulk[a][5, j, k]
                     x = total * dt / 2
-                    eps[a][5, j, k] = x / np.tanh(x / (EPS_0 * (4. if inside else 1.))) / EPS_0
+                    eps[a][5, j, k] = x / np.tanh(x / (EPS_0 * eps[a][5, j, k])) / EPS_0
         state = np.stack([result.snapshots[name] for name in FIELDS])
         before, after = state[:, 4:-1], state[:, 5:]
         stored, loss = np.zeros(len(before[0])), {FILM: np.zeros(3), "slab": np.zeros(3)}

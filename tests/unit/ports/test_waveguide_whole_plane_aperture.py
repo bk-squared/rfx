@@ -1,11 +1,7 @@
-"""Grid and run walls determine refusal; cell-span spectra match the merge base."""
+"""Grid and run walls determine refusal; cell-span ports carry TE10 as the closed form says."""
 
-import base64
-import json
-from pathlib import Path
 import re
 import warnings
-import zlib
 
 import jax.numpy as jnp
 import numpy as np
@@ -458,35 +454,16 @@ def test_simulation_builds_the_accepted_cell_span():
 
 
 @pytest.mark.parametrize("name", EXTRACTORS)
-def test_cell_span_s_equals_merge_base(scene, request, name):
-    """Repository cross-trace bar for a quantity summed over the record: 1e-4 of the peak."""
-    reference = json.loads((Path(__file__).parents[2] / "data" /
-                            "waveguide_cell_span_66be9e1f7.json").read_text())
-    assert reference["merge_base"] == "66be9e1f77e121f5b40d83b0dcd330ebc7f239cc"
-    expected = reference["extractors"][name]
-    if "multimode" in name:
-        scene = request.getfixturevalue("multimode_scene")
-        assert expected["domain_m"] == list(scene[0].domain)
-    actual = _extract(scene, name)
-    assert actual.dtype.str == expected["dtype"]
-    assert list(actual.shape) == expected["shape"]
-    shape = expected["shape"]
-    expected_array = np.frombuffer(
-        zlib.decompress(base64.b64decode(expected["zlib_base64"])),
-        dtype=expected["dtype"],
-    ).reshape(shape)
-    nan_mismatches = np.count_nonzero(np.isnan(actual) != np.isnan(expected_array))
-    finite = np.isfinite(expected_array)
-    scale = np.max(np.where(finite, np.abs(expected_array), 0.0))
-    delta_complex = np.zeros_like(actual)
-    np.subtract(actual, expected_array, out=delta_complex,
-                where=finite)
-    delta = np.abs(delta_complex)
-    ratio = np.divide(delta, scale, out=np.where(delta > 0, np.inf, 0.0),
-                      where=scale > 0)
-    ratio = np.where(finite & ~np.isfinite(actual), np.inf, ratio)
-    worst_ratio = np.max(ratio)
-    message = (f"max|delta| / M = {worst_ratio:.9g}; "
-               f"NaN-mask mismatch count = {nan_mismatches}")
-    assert nan_mismatches == 0, message
-    assert np.all(ratio <= 1e-4), message
+def test_cell_span_ports_of_an_empty_guide_pass_the_wave_with_its_phase(scene, multimode_scene, name):
+    """TE10 between the reference planes: |S21| = 1 and phase -beta L of the closed form, nothing elsewhere."""
+    grid, _, _ = multimode_scene if "multimode" in name else scene
+    freqs = np.linspace(5e9, 7.5e9, 6)
+    s = _extract((grid, jnp.asarray(freqs), grid.num_timesteps(num_periods=60)), name)
+    beta = np.sqrt((2 * np.pi * freqs / 299792458.0)**2 - (np.pi / 0.04)**2)
+    length = (grid.nx - 16 - 15 - 2 * 3) * grid.dx
+    other = s.shape[0] // 2
+    np.testing.assert_allclose(np.abs(s[other, 0]), 1.0, atol=1e-3)
+    assert np.max(np.abs(np.angle(s[other, 0] * np.exp(1j * beta * length)))) <= 0.03
+    np.testing.assert_allclose(s[0, other], s[other, 0], atol=1e-3)
+    rest = np.delete(s[:, 0], other, axis=0)
+    assert np.isfinite(rest[0]).all() and np.nanmax(np.abs(rest)) <= 1e-2

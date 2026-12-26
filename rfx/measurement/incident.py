@@ -152,8 +152,9 @@ def measure_incident_spectrum(
     )
     cx = 0.5 * (cfg.x_lo + cfg.x_hi)
     cy = 0.5 * (cfg.y_lo + cfg.y_hi)
-    ref = int(round(((cx * cfg.cos_theta + cy * cfg.sin_theta) * dx)
-                    / cfg.d_aux + cfg.src_idx))
+    ref = int(round(cfg.launch_distance(cx, cy, dx) / cfg.d_aux + cfg.src_idx))
+    if not cfg.src_idx < ref < state.e1d.shape[0] - cfg.n_cpml:
+        raise ValueError("Method B incident reference is outside the forward part of the auxiliary line")
 
     from rfx.sources._sampling import field_time_step
     dt = field_time_step(cfg.dt, state.e1d.dtype)

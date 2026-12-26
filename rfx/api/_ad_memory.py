@@ -238,6 +238,13 @@ class _AdMemoryMixin:
 
         The far-field transform adds at most one face-chunk phase factor under the gradient, outside this pre-solve estimate.
 
+        A Kerr (``chi3``) material makes the update nonlinear, and a step that
+        is not recomputed keeps several full arrays more than the carry. With
+        ``checkpoint=False`` or segments the estimate reads that tape from the
+        gradient itself, traced over two short records and never run. The
+        fixed term then also counts those arrays once, for the step the
+        backward pass is working on.
+
         Segments save one carry per active boundary and one live segment,
         independently of the per-step checkpoint flag.
         Balance K_active*carry_bytes against s*tape_step_bytes. Warmup

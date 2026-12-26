@@ -34,13 +34,18 @@ def _same(actual, expected):
     np.testing.assert_allclose(actual, expected, rtol=0., atol=1e-4 * peak)
 
 
-def _waves(result, port_id, z0, kind):
-    record, = (r for r in result.sparam_time_records if r.id == port_id)
-    phase = -2j * np.pi * BINS.astype(float)[:, None] * result.dt
+def _waves(sim, result, index):
+    """Incident and outgoing wave of port ``index`` from its gap voltage and its own drive."""
+    port = sim._ports[index]
+    record, = (r for r in result.sparam_time_records if r.id == f"port:{index}:mode:0")
     n = np.arange(len(record.samples))
-    v = (np.exp(phase * (n + 1)) @ np.asarray(record["V_port" if kind == "wire" else "V"])) * result.dt
-    i = (np.exp(phase * (n + .5)) @ np.asarray(record["I"])) * result.dt
-    return (v + z0 * i) / (2 * np.sqrt(z0)), (v - z0 * i) / (2 * np.sqrt(z0))
+    omega = 2 * np.pi * BINS.astype(float)[:, None]
+    v = np.exp(-1j * omega * (n + 1) * result.dt) @ np.asarray(record["V_port" if port.extent else "V"]) * result.dt
+    drive = np.array([float(port.waveform(k * result.dt)) for k in n]) if port.excite else np.zeros(len(n))
+    w = -np.exp(-1j * omega * (n + .5) * result.dt) @ drive * result.dt
+    c = np.cos(omega[:, 0] * result.dt / 2)
+    scale = 2 * np.sqrt(port.impedance * c)
+    return w / scale, (2 * c * v - w) / scale
 
 
 @pytest.mark.parametrize("graded,kinds", [
@@ -57,8 +62,8 @@ def test_each_feed_matches_separate_field_solve(graded, kinds, monkeypatch):
 
     monkeypatch.setattr(prepared, "advance", counted)
     options = dict(n_steps=192, skip_preflight=True)
-    controls = [_scene(graded, kinds, (0, 1), (k,)).run(
-        **options, compute_s_params=False) for k in range(2)]
+    scenes = [_scene(graded, kinds, (0, 1), (k,)) for k in range(2)]
+    controls = [scene.run(**options, compute_s_params=False) for scene in scenes]
     expected = [compute_far_field(c.ntff_data, c.ntff_box, c.grid, *ANGLES) for c in controls]
     for order in ((0, 1), (1, 0)):
         calls.clear()
@@ -75,8 +80,7 @@ def test_each_feed_matches_separate_field_solve(graded, kinds, monkeypatch):
             assert (field.port_id, field.column) == (f"port:{order.index(k)}:mode:0", column)
             assert (field.step_start, field.n_steps, field.dt) == (0, 192, controls[k].dt)
             assert field.ntff_to_s == (2, 0)
-            waves = [_waves(controls[k], f"port:{r}:mode:0", (50., 75.)[r], kinds[r])
-                     for r in range(2)]
+            waves = [_waves(scenes[k], controls[k], r) for r in range(2)]
             incident = waves[k][0]
             _same(field.incident_wave, incident)
             for row, receiver in enumerate(axes):
@@ -93,10 +97,11 @@ def test_each_feed_matches_separate_field_solve(graded, kinds, monkeypatch):
 
 @pytest.mark.parametrize("graded,kind", [(False, "wire"), (True, "lumped")])
 def test_one_drive_keeps_the_measured_main_record(graded, kind):
-    result = _scene(graded, (kind,), (0,), (0,)).run(
+    sim = _scene(graded, (kind,), (0,), (0,))
+    result = sim.run(
         n_steps=128, compute_s_params=True, s_param_freqs=BINS, skip_preflight=True)
     field, = result.drive_fields
-    incident, _ = _waves(result, "port:0:mode:0", 50., kind)
+    incident, _ = _waves(sim, result, 0)
     _same(field.incident_wave, incident)
     assert field.n_steps == 128
     for face, original in zip(field.ntff_data[:6], result.ntff_data[:6], strict=True):
@@ -111,10 +116,10 @@ def test_short_main_record_with_two_drives_keeps_separate_scan_intervals():
     assert len(result.time_series) == 96
     assert len(result.drive_fields) == 2
     for k, field in enumerate(result.drive_fields):
-        control = _scene(False, kinds, order, (k,)).run(
-            n_steps=192, compute_s_params=False, skip_preflight=True)
+        scene = _scene(False, kinds, order, (k,))
+        control = scene.run(n_steps=192, compute_s_params=False, skip_preflight=True)
         assert (field.step_start, field.n_steps) == (0, 192)
         for face, expected in zip(field.ntff_data[:6], control.ntff_data[:6], strict=True):
             _same(face, expected)
-        wave, _ = _waves(control, field.port_id, (50., 75.)[k], "lumped")
+        wave, _ = _waves(scene, control, k)
         _same(field.incident_wave, wave)

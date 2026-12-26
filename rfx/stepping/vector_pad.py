@@ -185,7 +185,6 @@ def uniform_unsupported(ctx_kwargs, *, stencil_order, field_dtype):
     from rfx._internal import _realized
     tensor = ctx_kwargs["materials"].components.tensor
     named = (
-        ("UPML", ctx_kwargs["use_upml"]),
         ("stencil_order=4", stencil_order != 2),
         ("TFSF plane-wave source", ctx_kwargs["use_tfsf"]),
         ("Bloch phase", ctx_kwargs["bloch"] is not None),
@@ -381,7 +380,7 @@ def pad_carry(carry, plan):
             out[key] = pad_state(value, plan)
         elif key == "cpml":
             out[key] = pad_cpml_state(value, plan)
-        elif key in ("debye", "lorentz"):
+        elif key in ("debye", "lorentz", "kerr"):
             out[key] = pad_pole_tree(value, plan)
         elif key in _CARRY_PASS:
             out[key] = value
@@ -397,7 +396,7 @@ def unpad_carry(carry, plan):
         out["fdtd"] = unpad_state(out["fdtd"], plan)
     if "cpml" in out:
         out["cpml"] = unpad_cpml_state(out["cpml"], plan)
-    for key in ("debye", "lorentz"):
+    for key in ("debye", "lorentz", "kerr"):
         if key in out:
             out[key] = unpad_pole_tree(out[key], plan)
     return out
@@ -475,7 +474,7 @@ def pad_invariants(invariants, plan):
 
 def pad_context(ctx, plan):
     """The step context with its per-cell operands padded and the plan attached."""
-    for name in ("fast_coeffs", "upml_coeffs", "tfsf_cfg", "design_occupancy",
+    for name in ("fast_coeffs", "tfsf_cfg", "design_occupancy",
                  "sheet_impedance", "bloch"):
         if getattr(ctx, name) is not None:
             raise NotImplementedError(f"vector padding: uniform step with {name} not padded yet")
@@ -486,5 +485,8 @@ def pad_context(ctx, plan):
         debye_coeffs=poles[0],
         lorentz_coeffs=poles[1],
         pec_edge_masks=_cells(ctx.pec_edge_masks, plan, False),
-        kerr_chi3=pad_cells(ctx.kerr_chi3, plan, 0.0),
+        kerr_chi3=None if ctx.kerr_chi3 is None else pad_cells(ctx.kerr_chi3, plan, 0.0),
+        kerr_strength=_cells(ctx.kerr_strength, plan, 0.0),
+        kerr_scale=_cells(ctx.kerr_scale, plan, 1.0),
+        kerr_falling=_cells(ctx.kerr_falling, plan, False),
         pad_plan=plan)

@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx.core.scale import Scaled
 from rfx.measurement import waveguide_s as ws, waveguide_modal as wm
 from rfx.measurement.waveguide_power import WaveguideCutoffWarning
 from rfx.model.waveguide_modes import PortMedium
@@ -45,7 +46,7 @@ def check_warning(caught, ports=2):
 def manufactured(monkeypatch):
     import rfx.stepping.uniform_loop as loop
     import rfx.measurement as measurement
-    import rfx.probes.probes as probes
+    import rfx.measurement.flux_weights as flux_weights
     import rfx.boundaries.pec as pec
 
     def run(grid, materials, n_steps, *, waveguide_ports, **kw):
@@ -57,11 +58,13 @@ def manufactured(monkeypatch):
     monkeypatch.setattr(loop, "run", run)
     monkeypatch.setattr(ws, "resolve_cpml_axes", lambda grid, axes: axes)
     monkeypatch.setattr(ws, "_s_matrix_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
-    monkeypatch.setattr(ws, "_modal_net_power", lambda cfg: np.full(4, 4. if float(cfg.v_ref_t[0]) == .5 else 1.))
+    monkeypatch.setattr(ws, "_modal_net_power", lambda cfg: Scaled(np.full(4, 4. if float(cfg.v_ref_t[0]) == .5 else 1.), np.zeros(4, int)))
     monkeypatch.setattr(pec, "resolve_wall_faces", lambda *a: ((), ()))
     monkeypatch.setattr(measurement, "grid_flux_monitor", lambda *a, **kw: Record(
+        index=kw["index"],
         **{k: jnp.zeros(4, complex) for k in ("e1_dft", "e2_dft", "h1_dft", "h2_dft")}))
-    monkeypatch.setattr(probes, "flux_spectrum", lambda mon: mon.e1_dft)
+    monkeypatch.setattr(flux_weights, "scaled_flux", lambda mon: Scaled(
+        mon.e1_dft, jnp.zeros(4, int)))
     return [record(), record(7e9)]
 
 
@@ -99,6 +102,34 @@ def test_matrix_assemblers(lane, manufactured):
             np.testing.assert_allclose(got[i, j, defined], expected, rtol=2e-6)
 
 
+def test_flux_transmission_excludes_power_dissipated_before_the_receiver(manufactured, monkeypatch):
+    """Four units enter, one reflects, one transmits, and two heat the load."""
+    import rfx.stepping.uniform_loop as loop
+
+    def run(grid, materials, n_steps, *, waveguide_ports, flux_monitors, **kw):
+        sign = 1 if waveguide_ports[0].src_amp else -1
+        if materials == "reference":
+            power = {2: 4., 5: 4., 7: 4.}
+        elif sign == 1:
+            power = {2: 3., 5: 1., 7: 1.}
+        else:
+            power = {2: 1., 5: 3., 7: 3.}
+        monitors = [m._replace(e1_dft=jnp.full(4, sign * power[m.index])) for m in flux_monitors]
+        cfgs = [c._replace(v_ref_t=jnp.full(4, -1. if c.src_amp else 1.)) for c in waveguide_ports]
+        return Record(waveguide_ports=cfgs, flux_monitors=monitors)
+
+    monkeypatch.setattr(loop, "run", run)
+    cfgs = [
+        record(4e9, x_index=1, ref_x=2, probe_x=5),
+        record(4e9, x_index=8, ref_x=7, probe_x=5, direction="-x"),
+    ]
+    got = ws.extract_waveguide_s_matrix_flux(
+        Record(shape=(10, 4, 4)), "device", "reference", cfgs, 4, cpml_axes="x",
+    )
+    expected = np.array([[-.5, .5], [.5, -.5]])
+    np.testing.assert_allclose(got, np.repeat(expected[:, :, None], 4, axis=2), atol=2e-6)
+
+
 @pytest.mark.parametrize("lane", ["pair", "s11", "s21", "overlap"])
 def test_scalar_extractors(lane, monkeypatch):
     cfg = record()
@@ -132,7 +163,7 @@ def test_traced_cutoff_notice_without_host_callbacks(lane, policy, monkeypatch):
                      boundary={"x": "cpml", "y": "pec", "z": "pec"}, cpml_layers=8)
     sim.add_waveguide_port(.02, direction="+x", name="launch", f0=9e9,
                           freqs=np.array([5e9, 8e9, 10e9]), ref_offset=3, probe_offset=10)
-    cfg = sim.forward(n_steps=2, skip_preflight=True).waveguide_ports["launch"]
+    cfg = sim.forward(n_steps=200, skip_preflight=True).waveguide_ports["launch"]
     extract = (lambda c: ws.extract_waveguide_sparams(c)[0]) if lane == "pair" else ws.extract_waveguide_s11
     below = np.asarray(cfg.freqs) <= cfg.f_cutoff
     assert below.any() and (~below).any()
@@ -164,7 +195,7 @@ def test_traced_cutoff_notice_without_host_callbacks(lane, policy, monkeypatch):
     assert len(notices) == 1
     assert notices[0].filename == __file__
     assert str(notices[0].message) == (
-        "Waveguide S: an entry whose mode is at or below its own cutoff is NaN; this backend "
+        "Waveguide S: an entry whose mode is outside its propagation band is NaN; this backend "
         "cannot list those ports and bins inside compiled code")
 
 
@@ -210,7 +241,7 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
     monkeypatch.setattr(facade, "waveguide_plane_positions", lambda cfg: {"reference": 0.})
     monkeypatch.setattr(facade, "settling_db_from_port_records", lambda *a, **kw: (-60., {}))
     monkeypatch.setattr("rfx.sparams._tail_witness.combine_witness_details", lambda *a: {})
-    monkeypatch.setattr(facade, "extract_waveguide_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
+    monkeypatch.setattr(ws, "_port_waves", lambda cfg, **kw: (jnp.full(4, 2.), cfg.v_ref_t))
     calls = []
 
     def run(*a, **kw):
@@ -224,7 +255,7 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
         echo_bound = runner_echo_bound(sim, grid, materials, debye=debye, lorentz=lorentz,
                                        waveguide_ports=cfgs)
         return Record(grid=grid, waveguide_ports=cfgs, settling_echo_bound=echo_bound,
-                      waveguide_port_flux=[jnp.full(4, 4. if ref else 1.)]*2)
+                      waveguide_port_flux=[Scaled(jnp.full(4, 4. if ref else 1.), jnp.zeros(4, int))]*2)
 
     monkeypatch.setattr(runner, "run_nonuniform_path", run)
     with warnings.catch_warnings(record=True) as caught:
@@ -261,3 +292,119 @@ def test_declared_run_forward_records(entry, monkeypatch):
         value = getattr(got["waveguide_sparams"]["launch"], key)
         assert np.isnan(value[:2]).all()
         np.testing.assert_array_equal(value[2:], expected)
+
+
+def test_a_bin_between_the_guides_cutoff_and_that_of_the_time_step_carries_no_power():
+    """sin(pi f dt)/(pi dt) must exceed the cutoff: 4.161 GHz over a 4.16 GHz cutoff does not travel on 7.7 ps steps."""
+    from rfx.measurement.waveguide_power import power_wave_defined
+    from rfx.model.waveguide_modes import _compute_beta, _compute_mode_impedance
+
+    at = dict(medium=PortMedium(1.0, 1.0), dt=7.7e-12, dx=4e-3)
+    freqs = jnp.array([4.1e9, 4.161e9, 4.17e9, 8e9])
+    cfg = record(4.16e9, freqs=freqs, dt=at["dt"], dx=at["dx"])
+    travels = np.real(np.asarray(_compute_beta(freqs, 4.16e9, **at))) > 0
+    assert travels.tolist() == [False, False, True, True]
+    assert np.asarray(power_wave_defined(cfg)).tolist() == travels.tolist()
+    assert np.asarray(power_wave_defined(cfg._replace(dt=0.0))).tolist() == [False, True, True, True]
+    impedance = np.real(np.asarray(_compute_mode_impedance(freqs, 4.16e9, "TE", **at)))
+    assert impedance[0] == impedance[1] == np.float32(1e30) and np.all(impedance[2:] < 1e5)
+    with pytest.raises(ValueError, match="not above the mode's cutoff"):
+        wm.overlap_modal_amplitude(None, cfg, 1, 4e-3, freq=4.161e9)
+
+
+def test_every_reader_of_a_guided_wave_uses_the_cutoff_of_the_time_step():
+    """4167053312 Hz lies 1.3e-8 below what the 4.16 GHz cutoff asks for on 7.7 ps steps; float32 cannot tell."""
+    from rfx.measurement.record_end import echo_group_factor
+    from rfx.measurement.waveguide_power import power_wave_defined
+
+    freqs = jnp.array([4.161e9, 4167053312., 4.17e9], jnp.float32)
+    cfg = record(4.16e9, freqs=freqs, dt=7.7e-12, dx=4e-3, v_ref_t=jnp.eye(4)[0], i_ref_t=jnp.eye(4)[0])
+    expected = [False, False, True]
+    assert np.asarray(power_wave_defined(cfg)).tolist() == expected
+    traced = jax.jit(lambda f: power_wave_defined(cfg._replace(freqs=f)))(freqs)
+    assert np.asarray(traced).tolist() == expected
+    with pytest.warns(WaveguideCutoffWarning, match=r"bins \[0, 1\]"):
+        waves = np.asarray(ws.extract_waveguide_port_waves(cfg))
+    assert np.isnan(waves[:, :2]).all() and np.all(abs(waves[:, 2]) < 1e6)
+    stepped = np.sin(np.pi * 4.17e9 * cfg.dt) / (np.pi * cfg.dt)
+    assert echo_group_factor([cfg]) == pytest.approx(np.sqrt(1 - (4.16e9 / stepped)**2), rel=.01)
+
+
+def test_mesh_stop_band_has_no_power_wave_or_delayed_echo():
+    from rfx.measurement.waveguide_power import power_wave_defined
+    from rfx.model.waveguide_modes import slowest_group_factor
+
+    cfg = record(4.16e9, freqs=jnp.array([10e9, 45e9]), dt=7.5e-12, dx=.004, v_ref_t=jnp.eye(4)[0])
+    with pytest.warns(WaveguideCutoffWarning, match=r"mesh limit.*bins \[1\]"):
+        waves = np.asarray(ws.extract_waveguide_port_waves(cfg))
+    assert np.all(np.isfinite(waves[:, 0])) and np.all(np.isnan(waves[:, 1]))
+    with pytest.warns(WaveguideCutoffWarning, match=r"bins \[1\]"):
+        s11 = ws.extract_waveguide_s11(cfg)
+    assert np.isfinite(s11[0]) and np.isnan(s11[1])
+    mask = jax.jit(lambda f: power_wave_defined(cfg._replace(freqs=f)))(cfg.freqs)
+    np.testing.assert_array_equal(mask, [True, False])
+    assert slowest_group_factor(cfg._replace(freqs=cfg.freqs[1:])) == 1.
+    assert .8 < slowest_group_factor(cfg) < .9
+    with pytest.raises(ValueError, match="mesh propagation limit"):
+        wm.overlap_modal_amplitude(None, cfg, 1, .004, freq=45e9)
+
+
+def test_graded_z_port_uses_axial_pitch_for_launch_split_shift_and_echo():
+    from rfx import Simulation
+    from rfx.core.yee import init_state
+    from tests.unit.ports.test_waveguide_incident_tables import numpy_reference
+
+    h, dx, f = .004, .002, 10e9
+    sim = Simulation(freq_max=12e9, domain=(.04, .02, .12), dx=dx, dz_profile=np.full(30, h),
+                     boundary=dict(x="pec", y="pec", z="cpml"), cpml_layers=8)
+    sim.add_waveguide_port(.02, direction="+z", name="launch", f0=f, freqs=np.array([f]))
+    result = sim.run(n_steps=400, skip_preflight=True)
+    cfg = result.waveguide_ports["launch"]
+    c, dt = 299792458., cfg.dt
+    across = 2 / dx * np.sin(np.pi / 40)
+    omega = 2 / dt * np.sin(np.pi * f * dt)
+    along = np.sqrt((omega / c)**2 - across**2)
+    half = np.arcsin(h / 2 * along)
+    velocity = c**2 * along / omega * np.cos(half) / np.cos(np.pi * f * dt)
+    assert float(result.settling_echo_bound["g"]) == pytest.approx(velocity / c, rel=1e-6)
+    delay = 2 * np.linalg.norm([.04, .02, .12]) / velocity
+    assert float(result.settling_echo_bound["tau_max"]) == pytest.approx(delay, rel=1e-6)
+
+    _, magnetic = numpy_reference(dict(
+        medium=cfg.medium, dt=dt, dx=h, f_c=c * across / (2 * np.pi), mode_type="TE",
+        f0=f, t0=cfg.src_t0, tau=cfg.src_tau), length=2**16)
+    np.testing.assert_allclose(cfg.h_inc_table, magnetic[:400], atol=1e-5 * abs(magnetic).max())
+    one, zero = jnp.ones(1), jnp.zeros(1)
+    s11, _ = ws.extract_waveguide_sparams(cfg, ref_shift=h, v_ref_dft=one, i_ref_dft=zero,
+                                         v_probe_dft=one, i_probe_dft=zero)
+    np.testing.assert_allclose(s11, np.exp(4j * half), atol=2e-6)
+
+    z = 4e-7 * np.pi * omega / along
+    k = jnp.arange(result.grid.shape[2]) - cfg.ref_x
+    profile = jnp.sin(jnp.pi * jnp.arange(result.grid.shape[0]) / 20)[:, None, None]
+    ey = profile * jnp.cos(2 * half * k)
+    hx = -profile * jnp.cos(np.pi * f * dt + half * (2 * k + 1)) / z
+    state = init_state(result.grid.shape)
+    state = state._replace(ey=ey + state.ey, hx=hx + state.hx)
+    forward, backward = wm.overlap_modal_amplitude(state, cfg, cfg.ref_x, dx)
+    assert forward > 0 and abs(backward / forward) < 1e-5
+
+
+def test_temporal_alias_has_no_travelling_wave():
+    from rfx import Simulation
+    from rfx.model.waveguide_modes import port_dispersion
+
+    sim = Simulation(freq_max=540e9, domain=(.022, .016, .008), dx=.001,
+                     boundary=dict(x="cpml", y="pec", z="pec"), cpml_layers=5)
+    freqs = np.array([20e9, 1 / sim._build_grid().dt - 20e9])
+    sim.add_waveguide_port(.005, name="src", f0=20e9, freqs=freqs, probe_offset=8)
+    cfg = sim.run(n_steps=240, skip_preflight=True).waveguide_ports["src"]
+    host = port_dispersion(cfg, host=True)
+    traced = jax.jit(lambda f: port_dispersion(cfg, f).travels)(cfg.freqs)
+    np.testing.assert_array_equal(host.travels, [True, False])
+    np.testing.assert_array_equal(traced, [True, False])
+    assert np.isnan(host.group_velocity[1])
+    with pytest.warns(WaveguideCutoffWarning, match=r"bins \[1\]"):
+        s11 = ws.extract_waveguide_s11(cfg)
+    assert np.isfinite(s11[0]) and np.isnan(s11[1])
+    assert any("Nyquist" in str(issue) for issue in sim.preflight())

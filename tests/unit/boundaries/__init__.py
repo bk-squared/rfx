@@ -1,1 +1,1 @@
-"""CPML, UPML, PEC, PMC, periodic, Bloch, BoundarySpec."""
+"""CPML, PEC, PMC, periodic, Bloch, BoundarySpec."""
