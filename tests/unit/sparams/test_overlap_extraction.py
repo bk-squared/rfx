@@ -214,6 +214,24 @@ def test_one_instant_separates_the_waves_up_and_down_the_guide(axis):
         overlap_modal_amplitude(init_state(tuple(shape)), cfg, n // 2, dx, freq=4e9)
 
 
+def test_instantaneous_split_frequency_gradient():
+    dx = .002
+    cfg = init_waveguide_port(
+        WaveguidePort(2, (0, 15), (0, 5), .030, .010), dx, jnp.array([8e9]),
+        f0=8e9, dt=.99 * dx / (C0 * np.sqrt(3)))
+    ones = jnp.ones((6, 16, 6))
+    state = init_state(ones.shape)._replace(ez=ones, hy=-.002 * ones)
+
+    def forward(ghz):
+        return overlap_modal_amplitude(state, cfg, 2, dx, freq=ghz * 1e9)[0]
+
+    value, slope = jax.jvp(forward, (8.,), (1.,))
+    difference = (forward(8.01) - forward(7.99)) / .02
+    assert float(value) == pytest.approx(.015361566, rel=1e-5)
+    assert float(difference) < 0.
+    np.testing.assert_allclose([slope, jax.grad(forward)(8.)], difference, rtol=1e-3)
+
+
 @pytest.fixture(scope="module")
 def overlap_guide():
     """Run one guide for both independently sampled extraction paths."""

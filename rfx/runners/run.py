@@ -69,6 +69,9 @@ def run_after_admission(
         until_identified = refuse_until_identified(
             self, ringdown, until_identified, until_decay=until_decay,
             snapshot=snapshot)
+    if until_identified and devices is not None and len(devices) > 1:
+        from rfx.ringdown._distributed import refuse_until_identified as refuse_distributed_stop
+        refuse_distributed_stop()
     if ringdown is not None:
         from rfx.ringdown import refuse_run_request
         refuse_run_request(self, ringdown, devices=devices,
@@ -134,7 +137,7 @@ def run_after_admission(
             compute_s_params=compute_s_params, s_param_freqs=s_param_freqs,
             s_param_n_steps=s_param_n_steps, conformal_pec=conformal_pec,
             subpixel_smoothing=subpixel_smoothing, checkpoint=checkpoint,
-            snapshot=snapshot, until_decay=until_decay, report_every=report_every)
+            snapshot=snapshot, until_decay=until_decay, report_every=report_every, ringdown=ringdown)
 
     if plan.lane == "run_nonuniform":
         _nu_refused = {

@@ -25,14 +25,14 @@ def test_float64_oblique_plane_wave_refused(entry):
         assert '#' not in str(error.value)
 
 
-@pytest.mark.parametrize('precision', ['float32', 'mixed'])
-def test_lower_precision_still_admitted(precision):
-    """rfx#2613: the new combination rule applies only to float64 declarations."""
+def test_an_oblique_plane_wave_runs_in_float32_only():
+    """rfx#2613: the complex fields of a Bloch cell are complex64, which is neither float64 nor half precision."""
     from rfx.runners._admission import admit
     with enable_x64():
-        sim = oblique_scene(precision)
-        admit(sim, 'run_uniform')
-        admit(sim, 'fwd_uniform')
+        for lane in ('run_uniform', 'fwd_uniform'):
+            admit(oblique_scene('float32'), lane)
+            with pytest.raises(NotImplementedError, match="precision='mixed' with oblique Bloch"):
+                admit(oblique_scene('mixed'), lane)
 
 
 def test_supported_boundary_field_storage_dtype(monkeypatch):

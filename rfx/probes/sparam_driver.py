@@ -141,8 +141,10 @@ def compute_lumped_wire_s_matrix_via_scan(
         require_isolated_s_drive(sim)
     else:
         refuse_foreign_s_drives(sim)
-    conformal_pec = (bool(sim._boundary_spec.conformal_faces())
-                     if conformal_pec is None else conformal_pec)
+    from rfx.model.smoothing_admission import admit_option_word
+    conformal_pec = admit_option_word("conformal_pec", conformal_pec)
+    if conformal_pec is None:
+        conformal_pec = bool(sim._boundary_spec.conformal_faces())
     if devices is not None and conformal_pec and sim._has_pec_to_conform():
         raise RfxUnsupported(
             "compute_lumped_wire_s_matrix_via_scan(devices=...) refuses conformal PEC; "
@@ -190,7 +192,8 @@ def compute_lumped_wire_s_matrix_via_scan(
             context="compute_lumped_wire_s_matrix_via_scan", check_ntff="advisory",
             prepare=True, distributed=devices is not None, conformal=bool(conformal_pec),
             realization_options=(subpixel_smoothing, bool(conformal_pec))))
-    grid = sim._build_nonuniform_grid() if graded else sim._build_grid()
+    from rfx.boundaries.features import solve_wall_grid
+    grid = sim._build_nonuniform_grid() if graded else solve_wall_grid(sim, sim._build_grid(), conformal_pec)
     if devices is None and not graded:
         _sheet_specs: list = []
         _pec_sheets: list = []
@@ -278,8 +281,8 @@ def compute_lumped_wire_s_matrix_via_scan(
     settling_runs = []
     for j in range(n_ports):
         if devices is not None:
-            raw = _distributed_lumped_accumulators(sim, grid, eligible, freqs,
-                                                  n_steps, devices,
+            raw = _distributed_lumped_accumulators(sim, eligible, freqs,
+                                                  n_steps, devices, conformal_pec,
                                                   None if _main_wire_record else j)
         else:
             from dataclasses import replace
@@ -505,8 +508,10 @@ def _graded_scan(sim, freqs, n_steps, devices, exchange_interval, conformal_pec,
                 conformal_pec=conformal_pec, subpixel_smoothing=subpixel_smoothing,
                 _drive_scan=True, waveguide_reference_only=True)
         else:
+            from rfx.model.conductors import prepare_solve
+            assembly = prepare_solve(drive, distributed=True, realization_options=(subpixel_smoothing, conformal_pec))
             grid, raw, _ = drive._execute_distributed_nonuniform_from_materials(
-                n_steps=n_steps, devices=devices, exchange_interval=exchange_interval,
+                n_steps=n_steps, devices=devices, exchange_interval=exchange_interval, assembly=assembly,
                 skip_preflight=True, gather_final_state=False, compute_s_params=True,
                 s_param_freqs=freqs, lane="run_distributed_nu", _drive_scan=True)
             record = SimpleNamespace(**dict(raw, grid=grid, dt=grid.dt, freqs=raw["s_param_freqs"]))
@@ -542,10 +547,10 @@ def _lumped_recording_dfts(samples, freqs, dt, dx):
             np.asarray(transform(i, f, dt, 'H')).T)
 
 
-def _distributed_lumped_accumulators(sim, grid, ports, freqs, n_steps, devices, drive):
+def _distributed_lumped_accumulators(sim, ports, freqs, n_steps, devices, conformal_pec, drive):
     """S-driver adapter over the same in-loop main-record sampler as run()."""
     from rfx.runners.distributed_v2 import run_distributed
-    result = run_distributed(sim, n_steps=n_steps, devices=devices,
+    result = run_distributed(sim, n_steps=n_steps, devices=devices, conformal_pec=conformal_pec,
                              _source_port_indices=None if drive is None else tuple(
                                  i for i in range(len(ports)) if calculator_drive(i == drive)),
                              s_param_freqs=freqs, compute_s_params=True)

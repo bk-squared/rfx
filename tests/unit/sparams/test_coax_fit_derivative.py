@@ -117,3 +117,56 @@ def test_a_row_without_two_waves_is_named_and_leaves_the_others(sign):
     assert concrete.status_code != 0 and np.isnan(concrete.reflection)
     slope = jax.jit(jax.grad(lambda load: jnp.abs(rows(load).reflection[0]) ** 2))(jnp.float32(75.))
     np.testing.assert_allclose(slope, 2 * .2 * 100 / 125 ** 2, rtol=2e-3)
+
+
+def test_coax_rank_agrees_near_zero_and_half_wave():
+    for count in (3, 6):
+        n = np.arange(count)
+
+        def fit(v):
+            return extract(n * .001, v, reference_plane_m=0.)
+
+        compiled = jax.jit(fit)
+        for delta in (.0008, .001, .0012):
+            for phase in (delta, np.pi - delta):
+                v = (np.exp(1j * phase * n) + .2 * np.exp(-1j * phase * n)).astype(np.complex64)
+                eager, traced = fit(v), compiled(v)
+                assert eager.status_code == traced.status_code
+                assert np.isfinite(eager.reflection) == np.isfinite(traced.reflection)
+                assert bool(eager.propagating_ok) == (delta >= .001)
+                if count == 6 and delta == .001:
+                    np.testing.assert_allclose([eager.reflection, traced.reflection], .198414, atol=1e-4)
+
+
+def test_empty_coax_record_leaves_residual_gradients_finite():
+    n = np.arange(6)
+    v = (np.exp(.4j * n) + .2 * np.exp(-.4j * n)).astype(np.complex64)
+
+    def fit(row):
+        return extract(.001 * n, row, reference_plane_m=0.)
+
+    def read(t):
+        return jax.vmap(fit)(t * jnp.stack([v, 0*v]))
+
+    for name in ("fit_residual", "recurrence_residual", "reflection"):
+        slope = jax.grad(lambda t: getattr(read(t), name)[0].real)
+        for evaluate in (slope, jax.jit(slope)):
+            np.testing.assert_allclose(evaluate(1.), 0., atol=2e-6)
+        assert np.isnan(getattr(read(1.), name)[1])
+
+
+def test_singular_coax_drives_leave_other_slopes_alone():
+    from rfx.measurement.coax_records import solve_two_port_from_wave_amplitudes
+
+    for bad in (jnp.ones((2, 2)), jnp.array([[1., 0.], [1., 0.]])):
+        a = jnp.stack([jnp.eye(2), bad], axis=-1).astype(jnp.complex64)
+
+        def read(t):
+            return solve_two_port_from_wave_amplitudes(t*a, a/4).s_params
+
+        slope = jax.grad(lambda t: read(t)[0, 0, 0].real)
+        for evaluate in (slope, jax.jit(slope)):
+            assert float(evaluate(1.)) == pytest.approx(-.25)
+        s = jax.jit(read)(1.)
+        np.testing.assert_allclose(s[..., 0], np.eye(2)/4)
+        assert np.isnan(s[..., 1]).all()

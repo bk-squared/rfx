@@ -647,11 +647,18 @@ def tfsf_from_declaration(entry, grid, freq_max, *, n_steps=None, line_steps=Non
     the injection-plane query), so no two entries build different sources.
     With ``n_steps``, a CustomWaveform is checked over that record first.
     ``line_steps`` independently bounds the closed-box record; ``bounds_only``
-    returns closed-box metadata without allocating that line.
+    returns closed-box or Bloch slab bounds without allocating that line.
     ``record_faces`` marks a closed box selected by forward's static memory
     rule: the field scan reads a face record instead of carrying the line.
     Runs and forward requests that do not save memory keep the line.
     """
+    return _realize_tfsf(entry, grid, freq_max, n_steps=n_steps, line_steps=line_steps,
+                         bounds_only=bounds_only, record_faces=record_faces, angle_override=None, dtype=dtype)
+
+
+def _realize_tfsf(entry, grid, freq_max, *, angle_override, dtype, n_steps=None, line_steps=None,
+                  bounds_only=False, record_faces=False):
+    """Build the declared source with the angle selected for this solve."""
     if n_steps is not None:
         validate_custom_tfsf_waveform(entry.waveform, grid.dt, n_steps)
     pads = grid_pads(grid)
@@ -663,18 +670,30 @@ def tfsf_from_declaration(entry, grid, freq_max, *, n_steps=None, line_steps=Non
         if not isinstance(grid, Grid) or grid.mode != "3d":
             raise RfxUnsupported("Slab polarization='p' requires a uniform 3D grid.")
     refuse_graded_propagation_axis(entry, grid)
-    pair = init_tfsf(
-        grid.nx, float(grid.cells("x")[0]), grid.dt, cpml_layers=grid.cpml_layers,
+    if bounds_only and entry.method == "bloch" and is_oblique(entry.angle_deg):
+        from types import SimpleNamespace
+        inner = axis_nodes("x", grid.nx, entry.margin, grid.cpml_layers, pads)
+        lo, hi = slab_bounds(grid.nx, inner, declared_far_wall(entry, grid))
+        return SimpleNamespace(x_lo=lo, x_hi=hi), None
+    dx = float(grid.cells("x")[0])
+    common = dict(
+        cpml_layers=grid.cpml_layers, ny=grid.ny, nz=grid.nz,
         tfsf_margin=entry.margin, face_pads=pads,
         f0=entry.f0 if entry.f0 is not None else freq_max / 2,
         bandwidth=entry.bandwidth, amplitude=entry.amplitude,
         polarization=entry.polarization, direction=entry.direction,
-        angle_deg=entry.angle_deg, ny=grid.ny, nz=grid.nz,
-        waveform=entry.waveform, method=entry.method, closed_box=entry.closed_box,
+        waveform=entry.waveform, far_wall=declared_far_wall(entry, grid))
+    if angle_override is not None:
+        from rfx.sources.tfsf_2d import _build_bloch
+        return _build_bloch(grid.nx, dx=dx, dt=grid.dt, theta_deg=entry.angle_deg,
+                            angle_override=angle_override, **common)
+    pair = init_tfsf(
+        grid.nx, dx, grid.dt, **common,
+        angle_deg=entry.angle_deg, method=entry.method, closed_box=entry.closed_box,
         theta_deg=entry.theta_deg, phi_deg=entry.phi_deg,
         direction_tol_deg=entry.direction_tol_deg, max_component=entry.max_component,
         n_steps=line_steps if line_steps is not None else n_steps,
-        x_cells=grid.cells("x"), far_wall=declared_far_wall(entry, grid), dtype=dtype)
+        x_cells=grid.cells("x"), dtype=dtype)
     if record_faces and entry.closed_box:
         from dataclasses import replace
         pair = (replace(pair[0], record_faces=True), pair[1])

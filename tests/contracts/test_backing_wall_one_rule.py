@@ -63,7 +63,7 @@ def model(case, path='uniform'):
 def expected_faces(sim, grid, case, path):
     record = realize(sim.boundary_model(), grid)
     periodic = {a for a, yes in zip('xyz', sim._periodic_flags()) if yes}
-    if case == 'plane' and not path.endswith('graded'):
+    if case == 'plane':
         periodic.update('yz')
     return frozenset(f.name for f in record.faces
                      if f.kind in (Kind.PEC, Kind.ABSORBER) and f.name[0] not in periodic)

@@ -358,10 +358,10 @@ def report(sim, issues, *, root=None, material_overrides=()):
     if (not sim._uses_nonuniform_mesh and sim._tfsf is not None
             and not sim._tfsf.closed_box and is_oblique(sim._tfsf.angle_deg)):
         grid = root.grid if root is not None else sim._build_realized_grid()
-        wrapped = (False, sim._tfsf.method != "methodB", True)
+        wrapped = run_periodic_flags(sim)
         axes = tuple(axis for axis, wraps, size in
                      zip("xyz", wrapped, grid.shape) if wraps and size > 1)
-    if axes and not sim._uses_nonuniform_mesh:
+    if axes and any(run_periodic_flags(sim)["xyz".index(axis)] for axis in axes) and not sim._periodic_axes:
         faces = ", ".join(f"{axis}_{side}" for axis in axes for side in ("lo", "hi"))
         issues.append(PreflightIssue(
             f"TF/SF faces {faces} are solved periodic, including their pads.",
@@ -382,9 +382,22 @@ def boundary_flags(cfg, grid=None):
 
 def run_periodic_flags(sim) -> tuple[bool, bool, bool]:
     """The per-axis periodic flags the time step uses."""
-    if sim._tfsf is not None and not sim._uses_nonuniform_mesh:
+    if sim._tfsf is not None and (not sim._uses_nonuniform_mesh or graded_wrapped_axes(sim)):
         return boundary_flags(sim._tfsf)[0]
     return sim._periodic_flags()
+
+
+def graded_wrapped_axes(sim) -> str:
+    """The axes a graded mesh closes over their pads: the sides of an open plane wave that declares none.
+
+    A declared side face is solved as declared there.
+    """
+    from rfx.boundaries.serialization import scalar_spec
+    from rfx.sources.tfsf import is_oblique
+    if (sim._tfsf is None or sim._tfsf.closed_box or is_oblique(sim._tfsf.angle_deg)
+            or sim._boundary_spec is not scalar_spec(sim)):
+        return ""
+    return _wrapped_axes(sim._tfsf)
 
 
 def require_tfsf_side_faces(sim):

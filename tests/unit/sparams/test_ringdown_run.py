@@ -783,10 +783,6 @@ def _case_kerr():
     return sim, {}
 
 
-def _case_devices():
-    return _wire(_open_box()), {"devices": list(jax.devices()) * 2}
-
-
 def _case_source_on():
     return _wire(_open_box(), waveform=CWSource(f0=10e9)), {}
 
@@ -843,7 +839,6 @@ def _case_not_a_spec():
     (_case_floquet, "periodic axes|Floquet"),
     (_case_tfsf_cw, "measured for the closed-box plane wave"),
     (_case_kerr, "Kerr"),
-    (_case_devices, "distributed"),
     (_case_source_on, "still on inside the identification window"),
     (_case_no_wire_port, "needs a wire port"),
     (_case_no_driven_port, "needs a driven wire port"),
@@ -911,3 +906,22 @@ def test_w0_relative_error_uses_each_reference_array_peak():
     assert rd._relative_at_peak(rebuilt, reference) == pytest.approx(expected)
     assert rd._relative_at_peak(10 * rebuilt, 10 * reference) == pytest.approx(expected)
     assert np.isinf(rd._relative_at_peak([1.0], [0.0]))
+
+
+def test_cancelled_drive_bin_leaves_the_other_ringdown_bin_measurable():
+    import jax.numpy as jnp
+    from rfx.grid import C0
+
+    dt = 2.**-39
+    h = dt * C0 * np.sqrt(3) / .99
+    sim = Simulation(domain=(8*h, 6*h, 4*h), dx=h, freq_max=28e9, boundary="pec")
+    sim.add_port((4*h, 3*h, h), "ez", impedance=50., extent=h,
+                 waveform=lambda t: jnp.where((t == 0) | (t == 64*dt), 1., 0.))
+    result = sim.run(n_steps=480, skip_preflight=True, s_param_freqs=np.array([2.**31, 2.**32]),
+                     ringdown=RingdownSpec(witness_tol=.01))
+    rd_result = result.ringdown
+    assert rd_result.report.ok, rd_result.report.failure
+    np.testing.assert_allclose(rd_result.s_params[0, 0, 0], .999296 - .023269j, atol=2e-6)
+    assert np.isnan(rd_result.s_params[0, 0, 1])
+    for name in ("W0", "W1", "W2", "WE", "passivity"):
+        assert np.isfinite(rd_result.report.witness(name).value)

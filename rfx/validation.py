@@ -19,6 +19,8 @@ import numpy as np
 
 from rfx.core.scale import wave_ratio
 
+_PORT_VI_SCHEMA_VERSION = 2
+
 
 @dataclass(frozen=True)
 class PortSMatrixObservable:
@@ -79,7 +81,7 @@ class PortDumpMetadata:
 
         return {
             "schema": "rfx.port_vi_dump",
-            "schema_version": 1,
+            "schema_version": _PORT_VI_SCHEMA_VERSION,
             "commit_hash": self.commit_hash,
             "geometry": dict(self.geometry),
             "materials": dict(self.materials),
@@ -842,7 +844,7 @@ def save_port_vi_dump_npz(
     propagation_constants: Any | None = None,
     drive_source_voltages: Any | None = None,
 ) -> None:
-    """Write a compact ``.npz`` V/I dump for independent replay."""
+    """Write a v2 V/I dump with an explicit frame. An unlabelled drive selects power waves."""
 
     v = _as_driven_port_array("voltages", voltages)
     i = _as_driven_port_array("currents", currents)
@@ -862,8 +864,12 @@ def save_port_vi_dump_npz(
         tuple(range(n_driven)) if driven_port_indices is None else tuple(driven_port_indices),
         dtype=np.int64,
     )
+    meta = _metadata_to_mapping(metadata)
+    meta.update(schema="rfx.port_vi_dump", schema_version=_PORT_VI_SCHEMA_VERSION)
+    if meta.get("diagonal_frame") is None:
+        meta["diagonal_frame"] = "port_branch" if drive_source_voltages is None else "power_wave"
     payload: dict[str, Any] = {
-        "metadata_json": np.asarray(json.dumps(_metadata_to_mapping(metadata))),
+        "metadata_json": np.asarray(json.dumps(meta)),
         "freqs_hz": f,
         "voltages": v,
         "currents": i,
@@ -1014,12 +1020,15 @@ def _replay_msl_port_vi_dump(dump):
 
 
 def replay_smatrix_from_port_vi_dump(dump: PortVIDump) -> PortSMatrixObservable:
-    """Replay an S-matrix from a loaded :class:`PortVIDump`."""
+    """Replay the stored frame. Legacy dumps without one used V/I even with a saved drive."""
 
     if dump.metadata.get("schema") == "rfx.msl_nprobe_dump":
         return _replay_msl_port_vi_dump(dump)
     current_convention = str(dump.metadata.get("current_convention", "positive_into_dut"))
     diagonal_frame = dump.metadata.get("diagonal_frame")
+    if diagonal_frame is None:
+        diagonal_frame = "port_branch"
+    power_wave = diagonal_frame.lower().replace("-", "_") == "power_wave"
     return replay_smatrix_from_vi_dump(
         dump.voltages,
         dump.currents,
@@ -1031,7 +1040,7 @@ def replay_smatrix_from_port_vi_dump(dump: PortVIDump) -> PortSMatrixObservable:
         diagonal_frame=diagonal_frame,
         reference_plane_offsets_m=dump.reference_plane_offsets_m,
         propagation_constants=dump.propagation_constants,
-        drive_source_voltages=dump.drive_source_voltages,
+        drive_source_voltages=dump.drive_source_voltages if power_wave else None,
         dt_s=dump.metadata.get("dt_s"),
         source="port_vi_dump",
     )

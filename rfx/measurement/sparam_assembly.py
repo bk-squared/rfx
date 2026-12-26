@@ -122,7 +122,7 @@ def msl_solve_s_from_waves(wave_a, wave_b):
 
     Returns ``(S, cond_a)`` with ``S`` shaped ``(n_ports, n_ports, n_freqs)``
     indexed ``[receiver, driven, freq]``, and ``cond_a`` the per-frequency
-    condition number of ``A`` with every drive at its own strength
+    condition number of ``A`` with each incident column at unit infinity norm
     (``None`` under tracing). A frequency whose drives were not measured, or are
     dependent to the rounding of their precision, is NaN in ``S`` and 1e300 in
     ``cond_a``, and leaves the other frequencies and their slopes alone.
@@ -143,6 +143,11 @@ def msl_solve_s_from_waves(wave_a, wave_b):
     ``|S11|² + |S21|² = 1 + γ²`` — the same power counted twice — which is the
     passivity violation.  Both cases are pinned in
     ``tests/unit/sparams/test_msl_modal_voltage_and_wave_solve.py``.
+
+    The rank test always uses unit columns. Where conditioning can cost
+    half the significant digits (κ ≥ 1/√eps), solve with the same divisors
+    on A and B. Otherwise cancel the remaining factors algebraically in
+    (B D⁻¹)(A D⁻¹)⁻¹ = B A⁻¹ to preserve the power-of-two solve's bits.
 
     ``cond_a`` bounds DEGENERACY of the drive system only — it is not a
     reliability score.  Same contract as the coax lane's
@@ -173,14 +178,20 @@ def msl_solve_s_from_waves(wave_a, wave_b):
     solvable = finite(fixed_a) & finite(fixed_b)
     one = jnp.eye(n_ports, dtype=A.dtype)
     fixed_a = jnp.where(solvable, fixed_a, one)
+    norms = jnp.max(jnp.abs(fixed_a), axis=-2, keepdims=True)
+    solvable &= (norms > 0).all(axis=-1, keepdims=True)
+    fixed_a = jnp.where(solvable, fixed_a / jnp.where(norms > 0, norms, 1), one)
     condition = size(fixed_a) * size(solve(fixed_a, jnp.broadcast_to(one, fixed_a.shape)))
-    solvable &= condition < 1 / (n_ports * jnp.finfo(A.dtype).eps)
-    A = jnp.where(solvable, A, one)
-    S_solved = jnp.where(solvable, solve(A, jnp.where(solvable, B, 0)), jnp.nan)
+    eps = jnp.finfo(A.dtype).eps
+    solvable &= condition < 1 / (n_ports * eps)
+    divisor = jnp.where(solvable & (condition >= 1 / np.sqrt(eps)), norms, 1)
+    A = jnp.where(solvable, A, one) / divisor
+    B = jnp.where(solvable, B, 0) / divisor
+    S_solved = jnp.where(solvable, solve(A, B), jnp.nan)
     cond_a = None
     if not is_tracer(A):
         _sv = np.linalg.svd(
-            np.asarray(jax.lax.stop_gradient(A)), compute_uv=False
+            np.asarray(fixed_a), compute_uv=False
         ).astype(np.float64)
         cond_a = np.where(np.asarray(solvable)[..., 0, 0],
                           _sv[..., 0] / np.maximum(_sv[..., -1], 1e-300), 1e300)

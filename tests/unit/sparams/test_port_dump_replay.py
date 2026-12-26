@@ -273,3 +273,31 @@ def test_comparison_fails_where_a_difference_or_its_allowance_is_not_finite(ours
     with np.errstate(over="ignore", invalid="ignore"):
         assert not compare_replayed_smatrix(record(ours), record(theirs)).ok
         assert not compare_replayed_smatrix(record(theirs), record(ours)).ok
+
+
+def test_legacy_drive_does_not_override_stored_vi(tmp_path):
+    import json
+
+    path = tmp_path / "legacy.npz"
+    v = np.ones((1, 1, 1))
+    for frame in ({}, {"diagonal_frame": "port_branch"}):
+        np.savez(path, metadata_json=json.dumps({"dt_s": 1e-12, **frame}),
+                 freqs_hz=[4e9], voltages=v, currents=v/50, port_impedances_ohm=[50.],
+                 drive_source_voltages=v[:, 0], port_names=["gap"], driven_port_indices=[0])
+        dump = load_port_vi_dump_npz(path)
+        assert replay_smatrix_from_port_vi_dump(dump).s_params.item() == 0.
+
+
+def test_new_vi_dump_records_its_frame_and_version(tmp_path):
+    from rfx.validation import PortDumpMetadata
+
+    v = np.ones((1, 1, 1))
+    path = tmp_path / "new.npz"
+    for metadata, frame, value in (({"dt_s": 1e-12}, "power_wave", 2*np.cos(np.pi*.004) - 1),
+                                   (PortDumpMetadata(commit_hash="test", dt_s=1e-12), "port_branch", 0.)):
+        save_port_vi_dump_npz(path, voltages=v, currents=v/50, freqs=[4e9],
+                              drive_source_voltages=v[:, 0], metadata=metadata)
+        dump = load_port_vi_dump_npz(path)
+        assert dump.metadata["schema_version"] == 2
+        assert dump.metadata["diagonal_frame"] == frame
+        assert replay_smatrix_from_port_vi_dump(dump).s_params.item() == pytest.approx(value)

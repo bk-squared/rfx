@@ -113,20 +113,15 @@ class PortSourceQueue(list):
             return self._preparation.sources(self)
         from functools import partial
         from rfx.api._source_semantics import guard_float16_drive
-        sources, soft = [], []
+        sources = []
         for entry in self:
             if not isinstance(entry, partial):
                 sources.append(entry)
                 continue
             built = entry(materials=materials)
             built = built if isinstance(built, list) else [built]
-            if entry.func is soft_source:
-                soft.extend(range(len(sources), len(sources) + len(built)))
-            else:
-                built = guard_float16_drive(built, self._field_dtype, "lumped, wire or microstrip port")
-            sources.extend(built)
-        for index, checked in zip(soft, guard_float16_drive([sources[i] for i in soft], self._field_dtype, "soft sources")):
-            sources[index] = checked
+            what = "soft source" if entry.func is soft_source else "lumped, wire or microstrip port"
+            sources.extend(guard_float16_drive(built, self._field_dtype, what))
         return sources
 
 

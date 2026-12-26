@@ -197,7 +197,7 @@ def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_give
     from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
     from rfx.core.jax_utils import is_tracer
     from rfx.model.graded_grid import NonUniformGrid
-    from rfx.model.loss_fade import cell_conductivity, faded, law_share
+    from rfx.model.loss_fade import cell_conductivity, faded, law_share, strong_media
     from rfx.model.materials import assembled_as_pec
     from rfx.model.smoothing_admission import TRACED_SIGMA_GEOMETRY
 
@@ -205,14 +205,14 @@ def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_give
     dtype = resolve_coefficient_dtype(sim._precision)
     nominal_h_max = smoothing_nominal_h_max(sim, grid)
 
-    def build(pairs, sigmas=None, keys=None):
+    def build(pairs, samples=None, keys=None):
         if full:
-            return compute_node_tensor_eps(grid, pairs, background_eps=1.0, sigmas=sigmas, keys=keys,
+            return compute_node_tensor_eps(grid, pairs, background_eps=1.0, samples=samples, keys=keys,
                                            nominal_h_max=nominal_h_max, field_dtype=dtype)
         smooth = compute_smoothed_eps_nonuniform if isinstance(grid, NonUniformGrid) else compute_smoothed_eps
-        result = smooth(grid, pairs, background_eps=1.0, sigmas=sigmas, keys=keys,
+        result = smooth(grid, pairs, background_eps=1.0, samples=samples, keys=keys,
                         nominal_h_max=nominal_h_max, dtype=dtype)
-        return SmoothedEps(result, None) if sigmas is None else SmoothedEps(result[0], None, result[1])
+        return SmoothedEps(result, None) if samples is None else [SmoothedEps(e, None, s) for e, s in result]
 
     sigmas = tuple(sim._resolve_material(entry.material_name).sigma
                    for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry))
@@ -221,14 +221,14 @@ def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_give
         return edges if full else edges.diagonal
     if full and any(map(is_tracer, sigmas)) and any(is_tracer(grid.cells(a)) for a in range(3)):
         raise RfxUnsupported(TRACED_SIGMA_GEOMETRY)
+    strong = strong_media(shape_eps_pairs, sigmas, sim._freq_max / 2)
     edges, eps, sigma = lossy_edges(build, shape_eps_pairs, sigmas, sim._freq_max / 2, dtype,
-                                    traced_build=not full)
+                                    apart=tuple(strong), traced_build=not full)
     if eps is edges.diagonal:
         return replace(edges, sigma=sigma)
     periodic = tuple(a in grid.periodic_axes or (a == "z" and getattr(grid, "is_2d", False))
                      for a in "xyz")
-    share = law_share(build, shape_eps_pairs, sigmas, edges, grid, materials, sim._freq_max / 2, periodic,
-                      traced_build=not full)
+    share = law_share(strong, edges, grid, materials, sim._freq_max / 2, periodic)
     if share is not None:
         eps, sigma = faded(share, (eps, sigma), (edges.diagonal, cell_conductivity(grid, materials, periodic)),
                            sim._freq_max / 2)
@@ -435,13 +435,6 @@ def refuse_full_tensor_conformal(smoothing, conformal, pec_shapes):
 def refuse_tensor_conflicts(sim, grid, *, subpixel_smoothing, conformal_pec,
                             debye_spec, lorentz_spec, pec_shapes, kerr_chi3=None):
     """Refuse updates that cannot read geometry tensors, in run entry order."""
-    if conformal_pec is False:
-        for axis, end in getattr(grid, "conformal_wall_ends", {}).items():
-            span = grid.interior["xyz".index(axis)]
-            if end < (span.stop - span.start - 1) * grid.dx:
-                raise RfxUnsupported(
-                    f"conformal_pec=False would discard the cut wall on {axis!r}. "
-                    "Use Boundary(conformal=False) for a node wall or keep the conformal update.")
     refuse_full_tensor_conformal(subpixel_smoothing, conformal_pec, pec_shapes)
     if subpixel_smoothing:
         from rfx.geometry.smoothing import refuse_pmc_smoothing

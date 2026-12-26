@@ -121,6 +121,7 @@ def build_nonuniform_grid(
     automatic: bool | None = None,
     boundary_depths: tuple | None = None,
     snap: str = "strict",
+    wrapped_axes: str = "",
 ) -> NonUniformGrid:
     """Build a NonUniformGrid from per-axis profiles.
 
@@ -175,7 +176,7 @@ def build_nonuniform_grid(
             face_layers=face_layers, boundary_depths=depths,
             dt=dt, dt_min_cell=dt_min_cell, dt_caller=dt_caller,
             nominal_profiles=nominal_profiles, periodic_axes=periodic_axes, domain=tuple(map(float, domain)),
-            snap=snap,
+            snap=snap, wrapped_axes=wrapped_axes,
         )
 
 
@@ -415,7 +416,7 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
     if conductors is None:
         from dataclasses import replace
         conductors = replace(kernel_conductors(sim, grid, materials, None,
-            periodic=tuple(a in grid.periodic_axes for a in "xyz"), sheet_specs=sheet_specs), pec_edges=pec_edge_masks)
+            periodic=grid.step_periodic, sheet_specs=sheet_specs), pec_edges=pec_edge_masks)
     from rfx.model.line_port_mesh import line_port_layout_grid
     source_grid = grid if source_grid is None else source_grid
     grid = line_port_layout_grid(sim, grid, feature="MSL")
@@ -437,7 +438,7 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
         validate_msl_port_geometry(
             grid, mp, pec_edge_masks=original_edges, conductors=conductors,
             pec_faces=sim._boundary_spec.pec_faces(), name=pe.name,
-            periodic=tuple(a in grid.periodic_axes for a in "xyz"))
+            periodic=grid.step_periodic)
         mode_profile = None
         if port_mode == "laplace":
             span = msl_cross_section_span(grid, mp)
@@ -724,7 +725,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     _pec_sheets = tuple(_pec_sheets)
     _pec_wires = tuple(_pec_wires)
     conductors = kernel_conductors(sim, grid, materials, pec_mask,
-        _pec_sheets, _pec_wires, periodic=tuple(a in grid.periodic_axes for a in "xyz"), sheet_specs=_sheet_specs, root=conductors)
+        _pec_sheets, _pec_wires, periodic=grid.step_periodic, sheet_specs=_sheet_specs, root=conductors)
     from rfx.sources.port_drive import PortSourceQueue
     preparation = getattr(sim, "_terminal_preparation", None)
     sources = PortSourceQueue(preparation=preparation)
@@ -746,7 +747,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if sim._msl_ports and pec_mask_override is None:
         from rfx.model.msl_mesh import msl_geometry_edges
         _msl_geometry_edges = msl_geometry_edges(
-            sim, grid, pec_edge_masks, tuple(a in grid.periodic_axes for a in "xyz"))
+            sim, grid, pec_edge_masks, grid.step_periodic)
     from rfx.measurement.prepared import attach_measurement
     attach_measurement(sim, conductors, n_steps=sizing_n, path=lane,
                        frequencies=(s_param_freqs if lane == 'fwd_nonuniform'
@@ -910,7 +911,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         pec_edge_masks = conductors.pec_edges
 
     from rfx.model.materials import with_components
-    materials = with_components(materials, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"),
+    materials = with_components(materials, grid, periodic=grid.step_periodic,
         debye_spec=debye_spec, lorentz_spec=lorentz_spec, field_dtype=field_dtype)
     materials = field_poles(materials, source_grid, debye_spec, lorentz_spec, field_dtype)
     from rfx.model.tensor_operands import attach_run_tensor, finish_tensor_operands
@@ -1003,7 +1004,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     from rfx.current_moments import monitor_for_simulation as _cm_for_sim
     current_moments = _cm_for_sim(
-        sim, grid, periodic=tuple(a in grid.periodic_axes for a in "xyz"), conductors=conductors,
+        sim, grid, periodic=grid.step_periodic, conductors=conductors,
         overrides={"eps_r": eps_override, "sigma": sigma_override,
                    "pec_mask": pec_mask_override,
                    "pec_occupancy": pec_occupancy_override,

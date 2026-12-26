@@ -645,7 +645,7 @@ def _msl_ports_with_resolved_offsets(sim: Any) -> list[Any]:
 
 from rfx.boundaries.serialization import (
     predict_legacy_spec as _predict_legacy_spec, export_spec, restore_legacy_boundary, design_constructor_boundary,
-    with_declared_names,
+    with_declared_names, declared_side_faces,
 )
 
 
@@ -657,6 +657,7 @@ def _dump_boundary(sim: Any) -> dict[str, Any]:
             f"the design document treats the spec as authoritative"
         )
     return {
+        **declared_side_faces(sim),
         "spec": spec.to_dict(),
         "legacy": {
             "boundary": check_text(sim._boundary, what="_boundary"),
@@ -689,6 +690,10 @@ def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False)
     therefore means reproducing the path, which is decided from the document
     rather than guessed.
     """
+    payload = dict(payload)
+    faces_declared = payload.pop("faces_declared", False)
+    if faces_declared is not False and faces_declared is not True:
+        raise _refuse(f"boundary.faces_declared must be true or false, got {faces_declared!r}")
     _require_exact_keys(payload, {"spec", "legacy"}, what="boundary")
     spec_payload = payload["spec"]
     if not isinstance(spec_payload, dict):
@@ -739,7 +744,7 @@ def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False)
         and periodic_ok
     ):
         return _BoundaryPlan(
-            kwargs={"boundary": design_constructor_boundary(spec, scalar, pec_faces, keeps_shorthand=has_floquet or open_tfsf), "cpml_layers": cpml_layers, **common},
+            kwargs={"boundary": design_constructor_boundary(spec, scalar, pec_faces, keeps_shorthand=has_floquet or (open_tfsf and not faces_declared)), "cpml_layers": cpml_layers, **common},
             legacy_views=None,
         )
 

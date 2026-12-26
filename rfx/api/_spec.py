@@ -1454,7 +1454,7 @@ class MSLSMatrixResult(MSLFeedPlaneFields):
         fallback result. ``None`` while tracing.
     cond_a : (n_freqs,) float, optional
         Per-frequency condition number of the power-wave drive matrix ``A``
-        (one common row scale cancels from this condition number). Bounds
+        with each incident column at unit infinity norm. Bounds
         DEGENERACY of the drive system only — it is **not** a reliability
         or accuracy score, and a low value does not certify the result
         (same contract as the coax lane's
@@ -1466,9 +1466,9 @@ class MSLSMatrixResult(MSLFeedPlaneFields):
         scan failed to bracket its residual optimum at bin *k* — the raw
         argmin sat at an edge node of the ±35% window around the analytic
         Hammerstad-Jensen guess, or the refined β landed within half a
-        grid step of a window limit.  ``Z0[p, k]`` (and ``beta[k]`` for
-        ``p = 0``) at such a bin is the scan-window limit, NOT a
-        measurement — do not quote it. Fitted Z0/beta do not enter S11/S21,
+        grid step of a window limit. The mask is also True if the probes
+        cannot distinguish the waves. Do not quote fitted Z0 or beta at
+        those bins. Fitted Z0/beta do not enter S11/S21,
         which use the analytic Z0 anchor and measured V/I. This separation
         does not certify the V/I or reference impedance: shared record
         contamination can affect both the fit and S. The
@@ -1568,8 +1568,8 @@ class MixedSMatrixResult(MSLFeedPlaneFields):
         own driven run, same criterion as
         :attr:`MSLSMatrixResult.beta_railed`.  In this lane
         the N-probe fit is DIAGNOSTIC ONLY (the |Zc| deviation warning);
-        a True bin means that diagnostic's β/|Zc| are the scan-window
-        limit, not a measurement. Fitted beta/Z0 do not enter S, but
+        a True bin means the fit reached a scan limit or could not
+        distinguish the waves. Fitted beta/Z0 do not enter S, but
         this does not certify their shared measured V/I.
     fit_span_phase : (n_msl, n_freqs) float, optional
         The line's phase across the probes at that bin, the quantity the

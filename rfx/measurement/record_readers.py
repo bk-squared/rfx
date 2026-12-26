@@ -100,14 +100,14 @@ def result_port_s_reader(result, records):
 
 def waveguide_s_reader(configs, drive_index):
     """Reference-plane modal ratio; probe channels have zero weight."""
-    from rfx.measurement.waveguide_s import _compute_mode_impedance
+    from rfx.model.waveguide_modes import _compute_mode_impedance, propagation_pitch
     from rfx.core.jax_utils import is_tracer
     if any(is_tracer(cfg.freqs) or is_tracer(getattr(cfg, 'v_ref_t', None)) for cfg in configs):
         return dict(entries={}, sampling={}, reason='record is traced')
     sampling, incoming, outgoing = {}, [], []
     for k, cfg in enumerate(configs):
         z = np.asarray(_compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type,
-                                               medium=cfg.medium, dt=cfg.dt, dx=cfg.dx))
+                                               medium=cfg.medium, dt=cfg.dt, dx=propagation_pitch(cfg)))
         direction = 1 if cfg.direction.startswith('+') else -1
         v, i = f'port{k}/v_ref_t', f'port{k}/i_ref_t'
         incoming.append({v: .5, i: .5 * direction * z})

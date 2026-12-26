@@ -159,7 +159,7 @@ class _ForwardReportContext:
         from dataclasses import replace
         from types import SimpleNamespace
 
-        from rfx.ringdown import RingdownWitness, CONSISTENCY_BAR, _status_reason
+        from rfx.ringdown import RingdownWitness, CONSISTENCY_BAR, _status_reason, _witness_peak
 
         if self.solver_step_traced:
             raise ValueError(
@@ -212,8 +212,8 @@ class _ForwardReportContext:
                                 judged=False)
         else:
             S_ref = np.asarray(observed_port_s(S_host, pairs)).astype(np.complex128)
-            d = float(np.max(np.abs(S_traced - S_ref)))
-            w = RingdownWitness("traced", d, tol, d <= tol, rule, nan_note)
+            d = _witness_peak(S_traced, S_ref)
+            w = RingdownWitness("traced", d, tol, d <= tol, rule, nan_note if not math.isfinite(d) else "")
         c = float(c_now)
         wc = RingdownWitness(
             "consistency", c, math.nan if CONSISTENCY_BAR is None else CONSISTENCY_BAR,

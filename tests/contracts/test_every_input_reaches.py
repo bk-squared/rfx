@@ -430,3 +430,20 @@ def test_a_dropped_input_is_found(tmp_path):
     wrong = silent_inputs(consumer, {}, design_to_dict(monitors()), tmp_path)
     assert any(line.startswith("domain.extent") for line in wrong)
     assert any(line.startswith("excitations.lumped_ports[") for line in wrong)
+
+
+@pytest.mark.parametrize("options", [{}, {"boundary": "cpml"}], ids=["default", "cpml"])
+def test_plane_wave_names_implicit_sides_on_both_meshes(options):
+    """Changing just the mesh must never change the slab's side faces."""
+    code, operator = "tfsf_transverse_periodic", "periodic"
+    for mesh in ({}, {"dz_profile": np.full(10, .001)}):
+        sim = Simulation(10e9, (.02, .01, .01), dx=.001, cpml_layers=2, **options, **mesh)
+        sim.add_tfsf_source(f0=5e9, margin=1)
+        for model in (sim, simulation_from_design(design_to_dict(sim))):
+            finding, = model.preflight(check_ntff=False).by_code(code)
+            assert finding.severity == "warning" and operator in str(finding)
+            assert all(face in str(finding) for face in ("y_lo", "y_hi", "z_lo", "z_hi"))
+    explicit = Simulation(10e9, (.02, .01, .01), dx=.001, cpml_layers=2,
+                          boundary=BoundarySpec.uniform("cpml"), dz_profile=np.full(10, .001))
+    explicit.add_tfsf_source(f0=5e9, margin=1)
+    assert not explicit.preflight(check_ntff=False).by_code("tfsf_transverse_periodic")

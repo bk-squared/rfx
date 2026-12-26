@@ -212,7 +212,7 @@ def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
     graded = hasattr(grid, "dx_arr")
     if not graded and dx is None:
         raise ValueError("the uniform energy measure needs the loop's cell size dx")
-    periodic = tuple(a in grid.periodic_axes for a in "xyz") if graded else tuple(periodic)
+    periodic = grid.step_periodic if graded else tuple(periodic)
     materials = with_components(materials, grid, periodic=periodic)
     sizes = (grid.dx_arr, grid.dy_arr, grid.dz) if graded else None
     bounds = _interior(grid) if absorbing else ((0, grid.nx), (0, grid.ny), (0, grid.nz))
@@ -359,7 +359,7 @@ def refuse_radiated_flux_stop(box, until_decay, boundary):
 class FluxStop:
     """Radiated-power envelope, with its peak tracked from the first check.
 
-    ``ahead`` gives the largest power over the next interval, read at every step. A stop needs it low as well:
+    ``ahead`` gives the largest power over the next interval, or None if incomplete. A stop needs it low as well:
     readings one interval apart can all fall on the zeros of a ringing mode's power.
     """
 
@@ -394,23 +394,41 @@ class FluxStop:
             self.below += 1
             if (self.stop is None and self.below >= self.consecutive and self.thr > 0
                     and echo_stop_ready(self, count)):
-                coming = 0.0 if ahead is None else ahead()
-                if coming < self.thr * self.peak:
+                coming = ahead() if ahead is not None else None
+                if coming is not None and not math.isfinite(coming):
+                    raise RfxRefusal(
+                        f"until_decay: radiated flux is nonfinite during confirmation after step {count}. "
+                        "Cannot judge decay. Check field magnitudes and precision.")
+                if coming is not None and abs(coming) < self.thr * self.peak:
                     self.stop = count
                 else:
-                    self.history.append(coming)
+                    self.below = 0
         else:
             self.below = 0
         return self.stop
 
 
-def echo_stop_ready(rule, count):
-    """A would-stop record must contain the complete identification window."""
+def _echo_ready_step(rule):
+    """First check with k steps past both drive end and round(count / 2).
+
+    At count = 2k - 1, ties to even leave k steps exactly when k is odd.
+    """
     from rfx.measurement.record_end import ECHO_BOUND_FACTOR
 
-    return (rule.echo_bound is None or
-            (int(count) - max(int(rule.n_end or 0), round(0.5 * int(count)))) * float(rule.dt)
-            >= ECHO_BOUND_FACTOR * float(rule.echo_bound['tau_max']))
+    duration = ECHO_BOUND_FACTOR * float(rule.echo_bound['tau_max'])
+    dt = float(rule.dt)
+    if not math.isfinite(duration / dt):
+        return math.nan
+    k = math.floor(duration / dt)
+    if k * dt < duration:
+        k += 1
+    first = max(int(rule.n_end or 0) + k, 2 * k - k % 2, rule.interval)
+    return ((first + rule.interval - 1) // rule.interval) * rule.interval
+
+
+def echo_stop_ready(rule, count):
+    """A would-stop record must contain the complete identification window."""
+    return rule.echo_bound is None or count >= _echo_ready_step(rule)
 
 
 def _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz):
@@ -576,15 +594,9 @@ def finish_decay(rule, steps, *, fired=False, flux=None, reporter=None,
     echo_values = {}
     if rule.echo_bound is not None:
         tau_max = float(rule.echo_bound['tau_max'])
-        echo_ready: int | None = None
-        if math.isfinite(tau_max):
-            echo_ready = next((count for count in range(rule.interval,
-                               2 * (int(math.ceil(ECHO_BOUND_FACTOR * tau_max / float(rule.dt)))
-                                    + (rule.n_end or 0) + rule.interval), rule.interval)
-                               if echo_stop_ready(rule, count)), None)
         echo_values = {"echo_tau_max_s": tau_max,
                        "echo_factor": float(ECHO_BOUND_FACTOR),
-                       "echo_ready_step": nan if echo_ready is None else float(echo_ready)}
+                       "echo_ready_step": float(_echo_ready_step(rule))}
     return Diagnostic(
         "until_decay.stop", "info" if criterion == "threshold" else "warning", criterion,
         message,
@@ -816,16 +828,18 @@ def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None) 
         materials, high_wall=unpadded_high_walls(grid), cell_sizes=(grid.dx_arr, grid.dy_arr, grid.dz)
         if hasattr(grid, "dx_arr") else None)
     mu_h = tuple(_wide(m[sl]) if jnp.ndim(m) else m for m in mu_h)
-    e2 = sum(getattr(state, "e" + "xyz"[a])[sl] ** 2 for a in e_axes)
+
+    def squared(component):
+        field = getattr(state, component)[sl]
+        return _dot(field, field)
+
+    e2 = sum(squared("e" + "xyz"[a]) for a in e_axes)
     u_e = 0.5 * EPS_0 * float(jnp.sum(eps_r * e2))
+    h2 = {a: squared("h" + "xyz"[a]) for a in h_axes}
+    weighted_h2 = sum(mu_h[a] * h2[a] for a in h_axes)
     if h_axes == (0, 1, 2):
-        h2 = state.hx[sl] ** 2 + state.hy[sl] ** 2 + state.hz[sl] ** 2
-        weighted_h2 = (mu_h[0] * state.hx[sl] ** 2 + mu_h[1] * state.hy[sl] ** 2
-                       + mu_h[2] * state.hz[sl] ** 2)
         same = (mu_h[0] == mu_h[1]) & (mu_h[0] == mu_h[2])
-        weighted_h2 = jnp.where(same, mu_h[0] * h2, weighted_h2)
-    else:
-        weighted_h2 = sum(mu_h[a] * getattr(state, "h" + "xyz"[a])[sl] ** 2 for a in h_axes)
+        weighted_h2 = jnp.where(same, mu_h[0] * sum(h2.values()), weighted_h2)
     u_h = 0.5 * MU_0 * float(jnp.sum(weighted_h2))
     tot = u_e + u_h
     if tot <= 0.0:

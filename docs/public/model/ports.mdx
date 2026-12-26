@@ -130,14 +130,13 @@ gives any other ellipse. These need a waveform with a carrier; see the
 `add_tfsf_source` launches a plane wave inside a total-field region, for
 scattering and RCS. It travels along x (`"+x"` or `"-x"`) with `"ez"` or `"ey"`
 polarization, and needs CPML on the two x faces. By default
-the plane wave fills the whole y-z cross-section. On the uniform mesh the
-faces across the beam (y, and z in 3-D; only z for an oblique
-`method="methodB"` source) are then solved periodic: with the
-default boundary or `boundary="cpml"`, preflight notes it, and a face declared
-CPML, PMC or PEC on those axes is refused. A structure that is not uniform
+the plane wave fills the whole y-z cross-section. With the default boundary or
+`boundary="cpml"` the faces across the beam (y, and z in 3-D; only z for an
+oblique `method="methodB"` source) are then solved periodic, and preflight notes
+it. A face declared CPML, PMC or PEC on those axes is refused on the uniform mesh
+and solved as declared on a graded mesh. A structure that is not uniform
 across those faces is refused unless you declare them periodic, and it then
-repeats across them as an array. A graded mesh keeps the declared side faces
-and refuses such a structure. `closed_box=True` builds a
+repeats across them as an array. `closed_box=True` builds a
 finite total-field box instead and needs `boundary="cpml"` on all six faces.
 
 ```python

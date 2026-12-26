@@ -20,10 +20,12 @@ OPTION_WORDS = {
 
 
 def admit_option_word(option, value):
-    """Refuse a value the solve would otherwise read as True: anything but None, a flag or a listed word."""
+    """Normalize flags to Python bool, preserve None and known words, refuse other values."""
     words = OPTION_WORDS[option]
-    if value is None or value in (False, True, *words):
-        return
+    if value in (False, True):
+        return bool(value)
+    if value is None or value in words:
+        return value
     raise RfxUnsupported(
         f"{option}={value!r} is not a known value. Use one of False, True, "
         + ", ".join(repr(word) for word in words) + ".")

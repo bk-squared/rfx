@@ -115,3 +115,36 @@ def _refuse_magnetic_cuts(sim, grid):
                 "smoothed. mu_r stays on whole cells, which can cause spurious reflection. "
                 "Place magnetic interfaces on grid-aligned Box faces or use "
                 "subpixel_smoothing=False.")
+
+
+def surface_at_wall(shape, wall, half, nodes, periodic_axes):
+    """Whether a Box, a Cylinder or a Sphere has a surface across a wall's axis within ``half`` of it in the domain.
+
+    A body that is symmetric about the wall is its own mirror image and has none.
+    """
+    from rfx.geometry._smoothing_support import span
+    from rfx.geometry.csg import declared_bounds
+    low, high = (np.asarray(v, dtype=float) for v in declared_bounds(shape))
+    a = wall.axis
+    if abs(low[a] + high[a] - 2 * wall.plane) <= 32 * half * np.finfo(np.float32).eps:
+        return False
+    flat = span(shape, a) is not None
+    if flat and min(abs(low[a] - wall.plane), abs(high[a] - wall.plane)) > half:
+        return False
+    nearest = farthest = 0.
+    for b in range(3):
+        if b == a:
+            continue
+        first, last = (-np.inf, np.inf) if "xyz"[b] in periodic_axes else (nodes[b][0], nodes[b][-1])
+        if high[b] < first or low[b] > last:
+            return False
+        centre = (low[b] + high[b]) / 2
+        if span(shape, b) is None:
+            nearest += max(first - centre, centre - last, 0.) ** 2
+            farthest += max(centre - first, last - centre) ** 2
+    if flat:
+        return True
+    offset = abs((low[a] + high[a]) / 2 - wall.plane)
+    radius = float(shape.radius)
+    return bool(offset - half <= radius and nearest <= radius ** 2 - max(offset - half, 0.) ** 2
+                and farthest >= radius ** 2 - (offset + half) ** 2)

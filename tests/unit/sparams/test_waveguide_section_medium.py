@@ -99,13 +99,25 @@ def test_filled_guide_admitted(graded, route):
 
 @pytest.mark.parametrize("route,graded", [("run", False), ("forward", False), ("run", True)])
 def test_the_longest_echo_is_timed_with_the_cutoff_of_the_filled_guide(route, graded):
-    """TE10 at 8 GHz in a guide 24 mm wide: the cutoff is 4.2 GHz with eps_r 2.2, and 6.2 GHz in the empty guide."""
+    """TE10 at 8 GHz in a guide 24 mm wide: the cutoff is 4.2 GHz with eps_r 2.2, and 6.2 GHz in the empty guide.
+
+    The speed is the slope of omega(beta) of that mode on the mesh, 1.8 % under sqrt(1 - (fc / f)^2) at 12 cells
+    per wavelength.
+    """
     sim = guide(graded)
     fill(sim, 0, L)
+    dt = float(sim._build_realized_grid().dt)
     bound = execute(sim, route).settling_echo_bound
-    speed = np.sqrt(1 - (299792458.0 / (2 * A * np.sqrt(2.2)) / 8e9) ** 2)
-    assert float(bound["g"]) == pytest.approx(speed, rel=.005)
-    assert float(bound["tau_max"]) == pytest.approx(2 * float(bound["D"]) * np.sqrt(2.2) / (299792458.0 * speed), rel=.005)
+    light = 299792458.0 / np.sqrt(2.2)
+    transverse = 2 / DX * np.sin(np.pi * DX / (2 * A))
+
+    def beta(f):
+        stepped = np.sin(np.pi * f * dt) / (.5 * light * dt)
+        return 2 / DX * np.arcsin(.5 * DX * np.sqrt(stepped ** 2 - transverse ** 2))
+
+    speed = 2 * np.pi * 2e6 / (beta(8e9 + 1e6) - beta(8e9 - 1e6)) / light
+    assert float(bound["g"]) == pytest.approx(speed, rel=1e-4)
+    assert float(bound["tau_max"]) == pytest.approx(2 * float(bound["D"]) / (light * speed), rel=1e-4)
 
 
 @pytest.mark.parametrize("graded", [False, True])

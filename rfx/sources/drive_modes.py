@@ -83,10 +83,19 @@ def admit_step_drives(grid, drives):
     mode = getattr(grid, "mode", "3d")
     if mode not in ("2d_tez", "2d_tmz") or drives is None:
         return
+    from rfx._traced_check import traced_check
+
+    def check(coefficients):
+        for component, weights in coefficients.items():
+            if np.any(np.asarray(weights) != 0):
+                _require(mode, component, "Source or port")
+
+    allowed = _components(mode)
     for layout in drives:
         if layout is not None:
-            for component in layout.nodes:
-                _require(mode, component, "Source or port")
+            outside = {c: weights for c, weights in layout.coef.items() if c not in allowed}
+            if outside:
+                traced_check("Source or port", "2-D drive components", check, outside, ordered=True)
 
 
 def admit_surface_drives(grid, tfsf, waveguide_ports):

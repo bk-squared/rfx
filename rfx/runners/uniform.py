@@ -125,10 +125,10 @@ def run_uniform(
         refuse_windowed_flux(sim, "uniform")
 
     from rfx.runners._admission import admit_conformal_floor
-    admit_conformal_floor(sim, "run_uniform", conformal_pec,
-                          smoothing=subpixel_smoothing, grid=grid)
-    if conformal_pec is None:
-        conformal_pec = bool(sim._boundary_spec.conformal_faces())
+    from rfx.boundaries.features import solve_wall_grid
+    conformal_pec = admit_conformal_floor(sim, "run_uniform", conformal_pec,
+                                          smoothing=subpixel_smoothing, grid=grid)
+    grid = solve_wall_grid(sim, grid, conformal_pec)
 
     sim._require_no_refinement_without_a_subgrid("run_uniform()")
 

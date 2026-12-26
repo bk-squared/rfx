@@ -6,9 +6,12 @@ import pytest
 
 from rfx import Box, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.materials.library import MATERIAL_LIBRARY
 
 EVERYWHERE = Box((-1.0,) * 3, (1.0,) * 3)
 EPS0 = 8.8541878128e-12
+WATER = MATERIAL_LIBRARY["water_20c"]
+STATIC = WATER["eps_r"] + sum(pole.delta_eps for pole in WATER["debye_poles"])
 
 
 @pytest.mark.parametrize("entry", ("run", "forward"))
@@ -29,7 +32,7 @@ def test_a_current_source_in_water_leaves_its_whole_charge(mesh, entry):
     x, y, z = (np.asarray(getattr(state, c), float) for c in ("ex", "ey", "ez"))
     flux = (x[3, 3, 3] - x[2, 3, 3] + y[3, 3, 3] - y[3, 2, 3] + z[3, 3, 3] - z[3, 3, 2]) * 1e-6
     charge = 1e-6 * 0.5e-9 / 1e-3
-    assert EPS0 * 79.0 * flux / charge == pytest.approx(1.0, rel=1e-4)
+    assert EPS0 * STATIC * flux / charge == pytest.approx(1.0, rel=1e-4)
 
 
 def _probe(cells):
@@ -51,7 +54,11 @@ def test_the_absorber_takes_a_wave_that_reaches_it_in_water():
 @pytest.mark.parametrize("wall", ("pec", "pmc"))
 @pytest.mark.parametrize("graded", (False, True), ids=("uniform", "graded"))
 def test_two_devices_give_one_devices_field_in_water(graded, wall):
-    """A magnetic wall on a graded mesh takes an older step loop, which packs the poles device by device."""
+    """A magnetic wall on a graded mesh takes an older step loop, which packs the poles device by device.
+
+    The last bit of a pole coefficient depends on how it was compiled. The bar is that rounding, summed over
+    the steps, of the largest field, which is at the source.
+    """
     if len(jax.devices()) < 2:
         pytest.skip("needs two devices")
     mesh = {"dz_profile": np.array([1.2e-3, 1e-3, 0.8e-3, 1e-3, 1e-3, 1e-3])} if graded else {}
@@ -59,8 +66,10 @@ def test_two_devices_give_one_devices_field_in_water(graded, wall):
                      boundary=BoundarySpec(x="cpml", y=Boundary(lo=wall, hi="pec"), z="pec"), **mesh)
     sim.add(EVERYWHERE, material="water_20c")
     sim.add_source((12e-3, 3e-3, 3e-3), "ez")
-    sim.add_probe((17e-3, 3e-3, 3e-3), "ez")
-    one = np.asarray(sim.run(n_steps=600).time_series, dtype=np.float64)[:, 0]
-    two = np.asarray(sim.run(n_steps=600, devices=jax.devices()[:2]).time_series, dtype=np.float64)[:, 0]
-    assert np.abs(one).max() > 0
-    assert (np.abs(two - one) <= 1.2e-7 * np.cumsum(np.maximum.accumulate(np.abs(one)))).all()
+    for x in (12e-3, 17e-3):
+        sim.add_probe((x, 3e-3, 3e-3), "ez")
+    one = np.asarray(sim.run(n_steps=600).time_series, dtype=np.float64)
+    two = np.asarray(sim.run(n_steps=600, devices=jax.devices()[:2]).time_series, dtype=np.float64)
+    assert (np.abs(one).max(axis=0) > 0).all()
+    largest = np.abs(one).max(axis=1)
+    assert (np.abs(two - one).max(axis=1) <= 1.2e-7 * np.cumsum(largest)).all()

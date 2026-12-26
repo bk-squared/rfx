@@ -9,9 +9,6 @@ and loses at a given electric flux is then linear in the share. Mixing the condu
 instead would pass through a loss larger than that of either rule.
 """
 
-from contextlib import nullcontext
-
-import jax
 import jax.numpy as jnp
 
 from rfx.core.jax_utils import is_tracer
@@ -59,31 +56,30 @@ def faded(share, law, cell, freq):
     return tuple(zip(*(one(*edge) for edge in zip(share, *law, *cell, strict=True))))
 
 
-def law_share(build, pairs, sigmas, edges, grid, materials, freq, periodic, *, traced_build):
+def strong_media(pairs, sigmas, freq):
+    """Loss tangent at ``freq`` of every medium, by its key, that is lossy enough to lose the law, or traced."""
+    z = loss_factor_per_sigma(freq)
+    lossy = {k: s * z / e for (_, e), s, k in zip(pairs, sigmas, medium_keys(pairs, sigmas), strict=True)
+             if is_tracer(s) or s != 0}
+    return {k: t for k, t in lossy.items() if is_tracer(t) or t > LAW_ALONE}
+
+
+def law_share(strong, edges, grid, materials, freq, periodic):
     """The law's share on every edge, or None where no medium is lossy enough to need one.
 
     An edge follows the most lossy medium that it holds, or that the four cells around it hold.
-    ``build`` and ``edges`` are the edge rule and the result of :func:`lossy_edges`. The fill
-    of an edge beside a curved face can be slightly negative and counts as well.
+    ``strong`` is that of :func:`strong_media` and ``edges`` the first result of :func:`lossy_edges`
+    with these media apart. The fill of an edge beside a curved face can be slightly negative and
+    counts as well.
     """
-    z = loss_factor_per_sigma(freq)
-    keys = medium_keys(pairs, sigmas)
-    lossy = {k: s * z / e for (_, e), s, k in zip(pairs, sigmas, keys, strict=True)
-             if is_tracer(s) or s != 0}
-    strong = {k: t for k, t in lossy.items() if is_tracer(t) or t > LAW_ALONE}
     if not strong:
         return None
-    on_host = any(map(is_tracer, sigmas)) and not traced_build
+    z = loss_factor_per_sigma(freq)
     held_eps = _over_edges(grid, jnp.where(volume_cells(materials, "sigma") > 0,
                                            permittivity_without_lumped(materials), 0.0), periodic)
     tangent = [jnp.where(e > 0, z * s / jnp.where(e > 0, e, 1.0), 0.0)
                for s, e in zip(cell_conductivity(grid, materials, periodic), held_eps, strict=True)]
-    for key, value in strong.items():
-        if len(lossy) == 1:
-            fill = edges.sigma
-        else:
-            with jax.ensure_compile_time_eval() if on_host else nullcontext():
-                fill = build(pairs, tuple(float(k == key) for k in keys), keys).sigma
+    for value, fill in zip(strong.values(), edges.sigma[-len(strong):], strict=True):
         tangent = [jnp.maximum(t, jnp.where(jnp.abs(f) > 1e-7, value, 0.0))
                    for t, f in zip(tangent, fill, strict=True)]
     return tuple(share_of(t) for t in tangent)

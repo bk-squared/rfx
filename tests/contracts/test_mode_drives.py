@@ -148,3 +148,48 @@ def test_guide_checks_the_driven_profile(mode, amplitude):
         result = launch()
         assert np.all(np.isfinite(result.state.ez))
         assert bool(np.any(result.state.ez)) == bool(amplitude)
+
+
+@pytest.mark.parametrize("kind", ["source", "port"])
+def test_zero_tensor_coupling_preserves_tez(kind):
+    import jax
+    from rfx import Cylinder
+    from rfx.sources.sources import CustomWaveform
+
+    sim = Simulation(mode="2d_tez", domain=(.012, .012, .001), dx=.001, freq_max=10e9, boundary="pec")
+    sim.add_material("glass", eps_r=4.)
+    sim.add(Cylinder((.006, .006, .0005), .003, .001, axis="z"), material="glass")
+    point = (.004, .004, 0.)
+    pulse = CustomWaveform(lambda t: jnp.where(t == 0., 1., 0.))
+    if kind == "source":
+        sim.add_source(point, "ey", amplitude_kind="current", waveform=pulse)
+    else:
+        sim.add_port(point, "ey", impedance=50., waveform=pulse)
+    sim.add_vector_probe(point)
+    opts = dict(n_steps=16, subpixel_smoothing="full_tensor")
+    record = np.asarray(sim.run(**opts, compute_s_params=False).time_series)
+    assert np.all(np.max(np.abs(record[:, [0, 1, 5]]), axis=0) > 0.)
+    assert not np.any(record[:, [2, 3, 4]])
+    np.testing.assert_array_equal(sim.forward(**opts).time_series, record)
+    traced = jax.jit(lambda: sim.forward(**opts).time_series)()
+    assert not np.any(np.asarray(traced)[:, [2, 3, 4]])
+    np.testing.assert_allclose(traced, record, rtol=0., atol=1.e-4 * np.max(np.abs(record)))
+
+
+def test_traced_nonzero_cross_polarization_is_refused():
+    import jax
+    from rfx.core.drives import StepDrives, drive_layout
+    from rfx.sources.drive_modes import admit_step_drives
+
+    grid = _line("2d_tez").freeze_mesh()
+
+    @jax.jit
+    def check(weight):
+        carried = [(0, "ez", [(1, 1, 0)], weight[None])]
+        layout = drive_layout([(1, 1, 0, "ey")], np.float32, carried=carried)
+        admit_step_drives(grid, StepDrives(layout, None))
+        return weight
+
+    check(0.).block_until_ready()
+    with pytest.raises(Exception, match="drives ez.*2d_tez"):
+        check(1.e-12).block_until_ready()

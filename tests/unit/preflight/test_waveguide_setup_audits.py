@@ -95,17 +95,23 @@ def test_analytic_cutoff_is_an_independent_oracle_for_the_port_config():
 
 
 def test_record_shorter_than_one_round_trip_is_error_severity():
-    """The port's discrete-solve cutoff can round differently from the analytic cutoff."""
+    """The port's discrete-solve cutoff can round differently from the analytic cutoff.
+
+    Differentiate the time and axial sine symbols of the Yee mesh.
+    """
     num_periods = 10.0
     sim, grid, cfgs, n_steps = _built(num_periods=num_periods)
 
     f_min = float(min(F.FREQS))
     f_c = _analytic_te10_cutoff_hz(RUNG_N)
-    v_g = C0 * math.sqrt(1.0 - (f_c / f_min) ** 2)
+    dt = float(grid.dt)
+    stepped = math.sin(math.pi * f_min * dt) / (math.pi * dt)
+    u = math.pi * float(grid.dx) / C0 * math.sqrt(stepped**2 - f_c**2)
+    v_g = C0 * math.sqrt((1.0 - (f_c / stepped) ** 2) * (1.0 - u**2)) / math.cos(math.pi * f_min * dt)
     pad_m = int(grid.pad_x_hi) * float(grid.dx)
     far_path = (F.DOMAIN_X_M - F.PORT_LEFT_X_M) + pad_m
     tau_far = 2.0 * far_path / v_g
-    T = n_steps * float(grid.dt)
+    T = n_steps * dt
     ratio = T / tau_far
     assert ratio < 1.0, ratio
 
@@ -142,6 +148,20 @@ def test_record_shorter_than_one_round_trip_is_error_severity():
         assert all(t == f"{float(t):.4g}" for t in tokens), (label, tokens)
         assert all(significant_figures(t) >= significant_figures(f"{value:.4g}")
                    for t in tokens), (label, tokens, f"{value:.4g}")
+
+
+def test_record_notice_uses_axial_group_velocity_and_rejects_mesh_stop_band():
+    sim = Simulation(freq_max=12e9, domain=(.04, .02, .12), dx=.002, dz_profile=np.full(30, .004),
+                     boundary=dict(x="pec", y="pec", z="cpml"), cpml_layers=8)
+    sim.add_waveguide_port(.02, direction="+z", f0=10e9, freqs=np.array([10e9]))
+    messages = _collect(sim, "_validate_cfg_record_vs_far_boundary", freqs=[10e9], n_steps=50)
+    hit, = (m for m in messages if m.code == "record_shorter_than_far_boundary_round_trip")
+    assert _number_after(str(hit), "v_g(f_min)/c = ") == pytest.approx(.8627285, rel=1e-5)
+    assert _number_after(str(hit), "tau_far = 2 x far_path / v_g = ") == pytest.approx(1.0207, rel=1e-4)
+    assert "num_periods >= 37" in str(hit)
+    messages = _collect(sim, "_validate_cfg_record_vs_far_boundary", freqs=[45e9], n_steps=50)
+    assert "record_far_boundary_band_above_mesh_limit" in _codes(messages)
+    assert "record_shorter_than_far_boundary_round_trip" not in _codes(messages)
 
 
 def test_record_three_round_trips_long_draws_no_finding():

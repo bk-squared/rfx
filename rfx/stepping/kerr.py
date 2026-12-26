@@ -34,7 +34,7 @@ import numpy as np
 
 
 PASSES = 2
-FALLING_PASSES = 11
+FALLING_ROUNDS = 4
 
 
 def _index_strength(drive):
@@ -91,8 +91,12 @@ def edge_chi3(chi3, *, grid, periodic):
 
 
 def falling_edges(chi3, *, grid, periodic):
-    """The edges that touch a cell of negative chi3, for each E component; None where the run is known to have none."""
+    """The edges that touch a cell of negative chi3, for each E component; None where the run is known to have none.
+
+    ``jax.grad`` and ``jax.jvp`` alone leave the sign of chi3 readable; ``jax.jit`` and ``jax.vmap`` hide it.
+    """
     from rfx.core.jax_utils import is_tracer
+    chi3 = jax.lax.stop_gradient(chi3)
     if not is_tracer(chi3) and not np.any(np.asarray(chi3) < 0):
         return None
     return tuple(v < 0 for v in edge_chi3(jnp.minimum(chi3, 0.0), grid=grid, periodic=periodic))
@@ -220,13 +224,19 @@ def kerr_step(state, stored, chi3, strength, *, falling=None, **geometry):
         index = once(index)
         terms.append(index)
     if falling is not None:
-        for left in reversed(range(FALLING_PASSES - PASSES)):
-            following = tuple(jnp.where(f, new, old) for f, new, old in zip(falling, once(index), index))
-            terms.append(following)
-            if len(terms) == 3 and left:
-                following = tuple(jnp.where(f, _series_limit(*t), t[2]) for f, t in zip(falling, zip(*terms)))
-                terms = [following]
-            index = following
+        def again(index):
+            return tuple(jnp.where(f, new, old) for f, new, old in zip(falling, once(index), index))
+
+        def limit(*terms):
+            return tuple(jnp.where(f, _series_limit(*t), t[2]) for f, t in zip(falling, zip(*terms)))
+
+        def two_passes(index, last):
+            second = again(index)
+            third = again(second)
+            return tuple(jnp.where(last, t, x) for t, x in zip(third, limit(index, second, third))), None
+
+        index = limit(*terms, again(index))
+        index, _ = jax.lax.scan(two_passes, index, jnp.arange(FALLING_ROUNDS) == FALLING_ROUNDS - 1)
     fields = tuple((y / (1.0 + u)).astype(e.dtype) for y, u, e in zip(total, index, given))
     return (state._replace(ex=fields[0], ey=fields[1], ez=fields[2]),
             tuple((e * u).astype(s.dtype) for e, u, s in zip(fields, index, stored)))

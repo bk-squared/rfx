@@ -23,7 +23,7 @@ import numpy as np
 from rfx.boundaries.axes import resolve_cpml_axes
 from rfx.core.jax_utils import is_tracer
 from rfx.model.waveguide_modes import (
-    port_light_speed,
+    port_light_speed, propagation_pitch,
     WaveguidePortConfig,
     _compute_beta,
     _compute_mode_impedance,
@@ -88,7 +88,7 @@ def s21_phase_residual_deg_rms(
     reflection number looks wrong.
 
     ``beta`` is the EXTRACTOR'S OWN: ``_compute_beta`` at the port config's
-    discrete ``f_cutoff``, ``dt`` and ``dx`` — the same call
+    discrete ``f_cutoff``, ``dt`` and normal pitch ``dx`` — the same call
     ``_shift_modal_waves`` uses to move a wave between reference planes. A
     continuous-medium ``sqrt(k^2 - kc^2)`` would fold the Yee dispersion of the
     grid into the residual and stop it being a statement about the port.
@@ -158,7 +158,7 @@ def _waveguide_s21_phase_residual(s_params, freqs, reference_planes, cfgs,
     """The S21 phase residual for one assembled two-port waveguide result.
 
     Reads the beta ingredients off the port configs the extractor itself ran
-    with (``f_cutoff``, ``dt``, ``dx``) and the length off the reference planes
+    with (``f_cutoff``, ``dt``, normal pitch) and the length off the reference planes
     the result reports, then prints ONE banner line after the settling line.
 
     Post-solve and report-only: no gate, no tolerance, no effect on any
@@ -201,7 +201,7 @@ def _waveguide_s21_phase_residual(s_params, freqs, reference_planes, cfgs,
         return None, meta
     rms, meta = s21_phase_residual_deg_rms(
         s_params, freqs,
-        f_cutoff_hz=fc[0], dt=float(cfgs[0].dt), dx=float(cfgs[0].dx), medium=cfgs[0].medium,
+        f_cutoff_hz=fc[0], dt=float(cfgs[0].dt), dx=float(propagation_pitch(cfgs[0])), medium=cfgs[0].medium,
         length_m=abs(float(planes[1]) - float(planes[0])),
     )
     meta["normalize"] = normalize
@@ -234,7 +234,7 @@ def _extract_global_waves(
         cfg.mode_type,
         medium=cfg.medium,
         dt=cfg.dt,
-        dx=cfg.dx,
+        dx=propagation_pitch(cfg),
     )
     forward = 0.5 * (voltage_dft + z_mode * current_dft)
     backward = 0.5 * (voltage_dft - z_mode * current_dft)
@@ -439,7 +439,7 @@ def _extract_waveguide_sparams(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Extract S entries, optionally suppressing an already emitted cutoff notice."""
     require_probe_medium(cfg)
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
+    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=propagation_pitch(cfg), medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     explicit = (
         v_ref_dft is not None and i_ref_dft is not None
@@ -508,7 +508,7 @@ def extract_waveguide_port_waves(
 
 def _port_waves(cfg, *, ref_shift=0.0):
     """The two waves of every bin; at a bin without a wave the numbers have no meaning and the caller masks them."""
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
+    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=propagation_pitch(cfg), medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     a_ref, b_ref = _extract_port_waves_from_time_series(
         cfg, cfg.v_ref_t, cfg.i_ref_t,
@@ -554,9 +554,9 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
         ratio = finite_wave_ratio(b_recv, a_drive, defined)
         if cfg.medium != drive_cfg.medium:
             zi = _compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type,
-                                         medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
+                                         medium=cfg.medium, dt=cfg.dt, dx=propagation_pitch(cfg))
             zj = _compute_mode_impedance(drive_cfg.freqs, drive_cfg.f_cutoff, drive_cfg.mode_type,
-                                         medium=drive_cfg.medium, dt=drive_cfg.dt, dx=drive_cfg.dx)
+                                         medium=drive_cfg.medium, dt=drive_cfg.dt, dx=propagation_pitch(drive_cfg))
             ratio = ratio * jnp.sqrt(finite_wave_ratio(zj, zi, defined) +
                                      jnp.where(defined, 0, 1))
         col_slices.append(mask_power_wave(ratio, defined))

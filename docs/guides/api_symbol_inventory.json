@@ -1395,7 +1395,8 @@
         "periodic_axes",
         "domain",
         "boundary_depths",
-        "snap"
+        "snap",
+        "wrapped_axes"
       ]
     },
     "make_ntff_box": {

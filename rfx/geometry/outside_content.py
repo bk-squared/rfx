@@ -235,7 +235,7 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
                 normal_source=xp.where(normal_source == source_index, 0, -1),
                 normal_image=normal_image)
             intervals.append((xp.where(point != 0, -reach, reach), reach, eps, code, {}))
-            bodies.append(LineBody(declared_index, (0, 0, 0), shape, coords, eps, *intervals[-1][:2], False))
+            bodies.append(LineBody(declared_index, (0, 0, 0), shape, coords, eps, key, *intervals[-1][:2], False))
             continue
         for image in _outside_images(grid, shape, h_max):
             shifted = tuple(p + k * float(grid.domain[a]) if k else p
@@ -278,7 +278,7 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
                     sides[a] = (lower, upper)
             intervals.append((lo, hi, eps, code, sides))
             if own_fill:
-                bodies.append(LineBody(declared_index, image, shape, shifted, eps, lo, hi, excluded))
+                bodies.append(LineBody(declared_index, image, shape, shifted, eps, key, lo, hi, excluded))
     broadcast = xp.broadcast_arrays(distance, background, *coords, *normal)[0]
     ends = [xp.full_like(broadcast, -reach), xp.full_like(broadcast, reach)]
     ends += [xp.broadcast_to(end, broadcast.shape) for lo, hi, _, _, _ in intervals for end in (lo, hi)]

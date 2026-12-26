@@ -45,10 +45,10 @@ Lane: slow_physics, the weekly CPU lane.
 LOCK_PROVENANCE = {
     "fixture": "tests/fixtures/coax_chain_battery/fixture.json",
     "generator": "tests/_coax_chain_battery.py",
-    "commit": "b240e16dd",
-    "date": "2026-12-10",
-    "run_id": "layers-c20-battery-bead-r4-fh57m, layers-c20-battery-thru-r4-qx7bc",
-    "host": "CPU, jax 0.10.2, float32",
+    "commit": "27d48aca1",
+    "date": "2026-12-25",
+    "run_id": "layers coaxial battery 2026-12-25, 4 annulus cells, thru and bead",
+    "host": "macOS arm64 CPU, jax 0.10.2, float32",
     "pinned_until": "2027-03-25",
 }
 
@@ -83,9 +83,9 @@ def driver():
 @pytest.mark.parametrize("dut", DUTS)
 def test_the_coarsest_mesh_still_solves_to_its_stored_s(fixture, driver, dut):
     """The stored S is at each port's own line impedance (the TEM impedance the source
-    solves on the realized cross-section, 40.36 ohm at this rung) and the solved S at the
+    solves on the realized cross-section, 38.88 ohm at this rung) and the solved S at the
     declared impedance= (50 ohm), so the live S is read back at the line before comparing;
-    read at 50 ohm, this rung's thru alone shows |S11| up to -13.5 dB.
+    read at 50 ohm, this rung's thru alone shows |S11| up to -12.2 dB.
     """
     key = f"{dut}_rung{RUNG}"
     entry = driver.require_current(fixture["solves"][key], key)

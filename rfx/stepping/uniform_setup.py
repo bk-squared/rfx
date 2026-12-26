@@ -342,6 +342,8 @@ def _build_step_setup(
             "steps or rfx.nonuniform.run_nonuniform_until_decay to stop on decay, or "
             "declare it on a Simulation, which dispatches to the graded update.")
     refuse_unresolved_name(boundary, "the uniform step setup")
+    from rfx.model.smoothing_admission import admit_option_word
+    admit_option_word("subpixel_smoothing", subpixel_smoothing)
     dt = uniform_step_dt(grid, stencil_order)
     dx = grid.dx
     periodic = resolve_periodic(grid, periodic)
@@ -502,6 +504,11 @@ def _build_step_setup(
 
     _field_dtype = field_dtype if field_dtype is not None else jnp.float32
     if _oblique_bloch:
+        if np.dtype(_field_dtype) not in (np.dtype("float32"), np.dtype("complex64")):
+            from rfx.errors import RfxUnsupported
+            raise RfxUnsupported(
+                f"field_dtype={np.dtype(_field_dtype)} with oblique Bloch would compute complex64 fields. "
+                "Use field_dtype=float32 or omit field_dtype.")
         _field_dtype = jnp.complex64
     _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
@@ -578,6 +585,9 @@ def _build_step_setup(
         carry_init["dft_planes"] = plane_carry(dft_planes)
 
     if use_waveguide_ports:
+        if _field_dtype == jnp.float16:
+            from rfx.stepping.waveguide_source import guard_waveguide_drive
+            waveguide_ports = [guard_waveguide_drive(cfg, dt, dx, dx) for cfg in waveguide_ports]
         carry_init["waveguide_port_accs"] = tuple(
             (
                 cfg.v_probe_t,

@@ -292,7 +292,7 @@ def assemble_cells(
 
     if nonuniform:
         pec_mask = _optional_pec_mask(pec_mask, has_pec_cells)
-        refuse_vaporized_sheets(_pec_sheets, lane=lane, periodic=tuple(a in grid.periodic_axes for a in "xyz"))
+        refuse_vaporized_sheets(_pec_sheets, lane=lane, periodic=grid.step_periodic)
 
     if include_cpml_pad_extension:
         plx, phx = grid.pad_x_lo, grid.pad_x_hi
@@ -326,7 +326,7 @@ def assemble_cells(
             _pec_sheets.append(pinned_sheet_spec(grid, _ps))
 
     boundary_pec_shapes: list = []
-    conformal_faces = () if nonuniform else sim._boundary_spec.conformal_faces()
+    conformal_faces = () if nonuniform else grid.conformal_faces
     if conformal_faces:
         _conformal_domain = sim._unresolved_domain
         big = max(_conformal_domain) * 100.0

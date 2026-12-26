@@ -312,11 +312,12 @@ leaf's largest gradient, against 1 %. A NaN in either gradient fails it.
 | an integer or boolean parameter leaf | `ValueError`: it carries no gradient | cast it to a float |
 | `gradient_record_length_witness` without `tol` | `TypeError` | state the tolerance |
 | `gradient_record_length_witness` with a record ratio `ceil(factor * n_steps) / n_steps` outside 1.5–2 | `ValueError` | use `factor` between 1.5 and 2 |
-| `forward(ringdown=...)` with `distributed=True` | refused | run on one device |
+| `forward(ringdown=...)` with `distributed=True` and several wire ports | refused | use one wire port, or run on one device with a graded mesh |
+| `forward(ringdown=...)` with `snapshot=` on a graded mesh or with `start_step > 0` | refused | request snapshots in a separate call |
 | `forward(ringdown=...)` with `emit_time_series=False` | refused: the port signals are recorded as probe series | keep the time series |
-| `forward(ringdown=...)` without `port_s11_freqs=`, on either mesh | refused | pass the frequencies |
+| `forward(ringdown=...)` for port S without `port_s11_freqs=`, on either mesh | refused | pass the frequencies |
 | a gradient with respect to a declared shape's size or position (a sphere radius, a box corner) | `NotImplementedError` naming the supported routes, on `run()` and `forward()` | differentiate through material overrides (`eps_override`) or a design region |
-| `forward(ringdown=...)` with more than one wire port on a uniform mesh | refused | use a graded mesh |
+| `forward(ringdown=...)` with more than one wire port on a uniform mesh | refused | use a graded mesh on one device |
 | `forward(ringdown=...)` or `run(ringdown=...)` under `jax.grad`, `jax.jvp`, `jax.vmap` or `jax.jit` with a traced drive waveform, or on a traced graded mesh without `dt=` | refused: the drive's off time inside the fit window cannot be judged | declare the waveform with concrete values (S does not depend on the drive's amplitude), or pin `dt=` |
 | `gradient_witness(..., against="early_start")` without `ringdown=` | `TypeError` | pass the call's `out.ringdown` |
 | `gradient_witness(..., pole_target=..., against="longer_record")` without a result pair | needs `ringdown=(res, res_longer)` | pass each record's concrete, unbatched `out.ringdown`, in gradient order |
@@ -326,8 +327,9 @@ leaf's largest gradient, against 1 %. A NaN in either gradient fails it.
 The refusals of `run(ringdown=...)` that concern the model (port kinds, solver
 paths, the source in the fit window) on the
 [Is the run long enough?](/rfx/check/simulation-time/#inputs-rfx-refuses)
-page apply to `forward(ringdown=...)` too. Like `run()`, `forward(ringdown=...)`
-needs a driven wire port, which the slab model above does not have.
+page apply to `forward(ringdown=...)` too. S-parameter completion requires
+a driven wire port, which the slab model above does not have. For a
+port-free model, use `probe_freqs` to complete identification probe spectra.
 
 ## Where it is tested
 

@@ -484,6 +484,11 @@ def _diff_fwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None):
     return _ribbon_2nd(_C4_NEAR * near + _C4_FAR * far, near, axis)
 
 
+def _require_pmc_stencil(order, boundary):
+    if order != 2 and boundary is not None and boundary.pmc_faces:
+        raise NotImplementedError("PMC magnetic image: far neighbors require stencil_order=2")
+
+
 def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=None, owned=None):
     """Backward staggered first difference (f[i]-f[i-1] family), at i-1/2; the
     caller divides by dx. order=2 is byte-identical to ``arr-_shift_bwd(arr)``
@@ -494,9 +499,7 @@ def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=
     the exact discrete adjoint of the forward stagger.  See ``_diff_fwd_o``."""
     if boundary is not None:
         periodic = boundary.periodic
-    if order != 2 and boundary is not None and boundary.pmc_faces:
-        raise NotImplementedError("PMC magnetic image: yee._diff_bwd_o far neighbors "
-                                  "require stencil_order=2")
+    _require_pmc_stencil(order, boundary)
     if order == 4 and _pec_pair(boundary, axis):
         if frame is not None or owned is not None:
             raise NotImplementedError("stencil_order=4 between PEC walls needs the whole axis in one array")

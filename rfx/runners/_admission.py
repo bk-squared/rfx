@@ -829,9 +829,9 @@ FLOOR_LANES = frozenset({"run_uniform", "waveguide_s_matrix"})
 
 
 def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=None):
-    """Keep a uniform pin and its operand declaration together on every entry."""
+    """Resolve the wall option and keep a uniform pin with its operand declaration."""
     from rfx.model.smoothing_admission import admit_option_word
-    admit_option_word("conformal_pec", conformal)
+    conformal = admit_option_word("conformal_pec", conformal)
     admit_option_word("subpixel_smoothing", smoothing)
     floor = conformal == FLOOR_VALUE
     if grid is not None:
@@ -862,19 +862,17 @@ def admit_conformal_floor(sim, lane, conformal=None, *, smoothing=False, grid=No
                 'conformal_pec="cut_cell_floor" requires an explicit uniform pin: '
                 f'dt=0.5 * Grid.courant_dt ({0.5 * ordinary!r} s) or '
                 f'dt=0.25 * Grid.courant_dt ({0.25 * ordinary!r} s)')
+    return bool(sim._boundary_spec.conformal_faces()) if conformal is None else conformal
 
 
 def resolve_run_conformal(sim, conformal_pec, devices, smoothing):
     """Admit run geometry options before preflight classifies PEC materials."""
     from rfx.model.smoothing_admission import admit_full_tensor
     admit_full_tensor(sim, smoothing, devices=devices)
-    if conformal_pec is None:
-        conformal_pec = bool(sim._boundary_spec.conformal_faces())
     lane = ("run_distributed" if devices is not None and len(devices) > 1 else
             "run_subgridded" if sim._refinement is not None else
             "run_nonuniform" if sim._uses_nonuniform_mesh else "run_uniform")
-    admit_conformal_floor(sim, lane, conformal_pec, smoothing=smoothing)
-    return conformal_pec
+    return admit_conformal_floor(sim, lane, conformal_pec, smoothing=smoothing)
 
 
 def _conformal_requested(sim, run_args) -> bool:
@@ -1240,8 +1238,8 @@ def admit_forward_entry(sim, args) -> None:
         validate_snapshot_spec(snapshot, args.get('n_steps'))
         if args.get('gradient') == 'adjoint':
             raise NotImplementedError("SnapshotSpec.start_step recording does not support gradient='adjoint'")
-        if args.get('ringdown') is not None:
-            raise NotImplementedError("SnapshotSpec.start_step recording does not support forward(ringdown=...)")
+        if args.get('ringdown') is not None and (sim._uses_nonuniform_mesh or snapshot.start_step):
+            raise NotImplementedError("forward(ringdown=...) with snapshot= requires a uniform mesh and SnapshotSpec.start_step=0")
     _refuse_ntff_traced_lane(sim, distributed=bool(args.get('distributed'))
                             or len(args.get('devices') or ()) > 1)
     refuse_forward_reference_planes(sim)
@@ -1253,7 +1251,8 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
     ``lane`` does not carry every input ``sim`` declares. ``run_args`` are
     the call's static arguments that ``CALL_GATES`` read; ``grid`` is the
     grid the lane built, for its ``LANE_GATES``. A drive whose pulse is not
-    resolved by dt is refused first (``refuse_undriven_drives``)."""
+    resolved by dt is refused after them (``refuse_undriven_drives``); an
+    automatic preflight before this call names it earlier."""
     if lane in {"run_subgridded", "material_fit"}:
         from rfx.materials.pole_map import refuse_maps
         refuse_maps([p for m in _placed(sim) for p in (m.lorentz_poles or ())], lane)

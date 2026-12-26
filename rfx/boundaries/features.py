@@ -174,6 +174,25 @@ def _build_uniform_grid(sim, axes):
     return grid
 
 
+def solve_wall_grid(sim, grid, conformal):
+    """Keep the allocated lattice but use its end nodes for an explicit staircase."""
+    if conformal is None or conformal or not getattr(grid, "conformal_wall_ends", None):
+        return grid
+    from copy import copy
+    from rfx.errors import RfxUnsupported
+    from rfx.model.realization_integrals import quantities
+
+    grid = copy(grid)
+    grid.conformal_faces = set()
+    grid.conformal_wall_ends = {}
+    quantities(grid, create=True)["conformal"] = False
+    try:
+        judge_wall_axes(sim, grid)
+    except ValueError as exc:
+        raise RfxUnsupported(f"conformal_pec=False would discard the cut wall. {exc}") from exc
+    return grid
+
+
 def judge_wall_axes(sim, grid, *, boundary_depths=None):
     """Judge the built unprofiled wall lengths where Simulation owns snap.
 

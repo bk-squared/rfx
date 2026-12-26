@@ -270,6 +270,10 @@ def build_sharded_nu_grid(
             "only exchange_interval=1 is supported in Phase 2A."
         )
 
+    if getattr(grid, "wrapped_axes", ""):
+        raise NotImplementedError(
+            f"wrapped_axes={grid.wrapped_axes!r} on several devices: the slab step does not close an axis "
+            "over its pads. Use one device, or build the grid without wrapped_axes.")
     ghost = exchange_interval
 
     nx, ny, nz = grid.nx, grid.ny, grid.nz
@@ -819,7 +823,8 @@ def run_nonuniform_distributed_pec(
     src_waveforms_rep = _concrete_on_mesh(src_waveforms, rep)
 
     from rfx.stepping.slab_graded_legacy_loop import run_graded_legacy_slab_loop
-    final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts = run_graded_legacy_slab_loop(
+    final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts, surface = run_graded_legacy_slab_loop(
+        ntff=slab_records.layouts.get("ntff") if slab_records is not None else None,
         cell_sizes=cell_sizes,
         checkpoint_every=checkpoint_every,
         cpml_params=cpml_params,
@@ -894,7 +899,13 @@ def run_nonuniform_distributed_pec(
     else:
         time_series = jnp.zeros((n_steps, 0), dtype=jnp.float32)
 
+    measurements = {}
+    if surface is not None:
+        measurements = slab_records.assemble(
+            {"ntff": surface},
+            multi_process=any(d.process_index != jax.process_index() for d in mesh.devices.flat))
     return {
+        **measurements,
         "time_series": time_series,
         "final_state": final_state,
         "final_state_sharded": final_state_sharded,

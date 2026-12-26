@@ -9,7 +9,7 @@ import jax.numpy as jnp
 from rfx._internal import _realized
 from rfx.core.yee import (
     FDTDState, MaterialArrays, MU_0,
-    _diff_fwd_o,
+    _diff_fwd_o, _require_pmc_stencil,
     _nu_e_metric_kwargs, _require_nu_aniso_metrics, _shift_fwd,
     component_e_materials, component_h_materials, curl_h, curl_h_nu,
     e_component_coeffs as e_component_coeffs,
@@ -49,6 +49,7 @@ def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
     so = stencil_order
     if so not in (2, 4):
         raise ValueError(f"stencil_order must be 2 or 4, got {so}")
+    _require_pmc_stencil(so, boundary)
     if materials.mu_r_wire is not None and so != 2:
         raise NotImplementedError("wire-port radius requires the second-order Yee stencil")
     if bloch is not None and so != 2:

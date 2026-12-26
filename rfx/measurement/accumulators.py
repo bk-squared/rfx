@@ -13,8 +13,10 @@ def plane_carry(probes):
 
 
 def flux_carry(monitors):
-    return tuple(tuple((a, jnp.zeros_like(a) if c is None else c)
-                       for a, c in zip(m[:4], m[-4:])) for m in monitors)
+    return tuple(
+        tuple((a, jnp.zeros_like(a) if c is None else c)
+              for a, c in zip(m[:4], (m.c_e1_dft, m.c_e2_dft, m.c_h1_dft, m.c_h2_dft)))
+        for m in monitors)
 
 
 def plane_result(probe, total):

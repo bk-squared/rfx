@@ -103,6 +103,7 @@ CODE_SCOPE = {
     'undriven_pulse': 'object',
     'unresolved_pulse': 'object',
     'wall_axis_off_node': 'model',
+    'wall_loss_staircase': 'object',
     'waveguide_port_obstacle_before_reference': 'object',
     'waveguide_reference_plane': 'object',
     'wire_port_dead_cell_classification_unavailable': 'object',

@@ -815,8 +815,9 @@ def test_s2_rule_first_eligible_check(kind, min_steps, n_d, monkeypatch):
     expected = (max(ceil_check(n_end) + (consecutive - 1) * interval,
                     ceil_check(max(min_steps, n_d))) if kind == "energy"
                 else first + (consecutive - 1) * interval)
+    confirmation = {"ahead": lambda: 1.} if kind == "flux" else {}
     for count in range(interval, 501, interval):
-        stopped = rule.check(count, lambda: 1.)
+        stopped = rule.check(count, lambda: 1., **confirmation)
         if count < expected:
             assert stopped is None
         else:
@@ -938,7 +939,7 @@ def test_s2_flux_peak_keeps_drive_checks():
         assert flux.check(count, lambda: value) is None
     assert flux.peak == 100. and flux.below == 1
     assert flux.check(45, lambda: pytest.fail("off-interval flux read")) is None
-    assert flux.check(50, lambda: 1.) == 50
+    assert flux.check(50, lambda: 1., ahead=lambda: 1.) == 50
 
 
 

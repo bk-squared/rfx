@@ -1166,7 +1166,7 @@ class _ExecuteMixin:
             every waveguide port, and every plane wave but a normal-incidence
             closed box on a uniform mesh, is refused by name. On a uniform mesh,
             design and checkpoint arguments (``checkpoint=True`` too),
-            ``n_warmup``, ``emit_time_series=False``, ``ringdown`` and port S inside
+            ``n_warmup``, ``emit_time_series=False`` and port S inside
             ``jax.jit`` are refused. Compared with one device in tests; no accuracy claim.
         devices : list of jax.Device or None, optional
             Devices for the distributed run.  When ``distributed=True``
@@ -1235,7 +1235,7 @@ class _ExecuteMixin:
             traced. Wire ports only (``add_port(..., extent=...)``); on the
             uniform lane one port is supported; ``port_s11_freqs=`` (the
             bins) is needed on both lanes. Everything ``run(ringdown=...)`` refuses is refused, and
-            so are ``distributed=True`` and ``emit_time_series=False``.
+            so is ``emit_time_series=False``. Single-process multi-device completion covers one wire port plus probes or graded legacy probe-only; graded requests with two or more wire ports are refused.
             ``None`` (default) leaves every output and the traced program as
             they were.
 
@@ -1306,7 +1306,7 @@ class _ExecuteMixin:
         if ringdown is not None:
             from rfx.ringdown import refuse_forward_request
             refuse_forward_request(self, ringdown, distributed=distributed,
-                                   emit_time_series=emit_time_series)
+                                   emit_time_series=emit_time_series, devices=devices)
 
         global _DISTRIBUTED_FIRST_CALL_WARNED
         if distributed and not _DISTRIBUTED_FIRST_CALL_WARNED:
@@ -1746,6 +1746,9 @@ class _ExecuteMixin:
             Short tag prefixed to each progress line (e.g. ``"drive p1"``).
             Ignored when ``report_every`` is None.
         ringdown : rfx.ringdown.RingdownSpec or None
+            In one process, graded multi-device runs with multiple wire ports
+            scan each drive for ordinary S and complete only the main column.
+            Uniform runs support one wire port. Probe-only runs are supported.
             Complete the wire-port S-parameters of a record
             cut while the structure still rings. The slow poles are
             identified on ``[window_start * T, T]`` of the port voltage and
@@ -1758,7 +1761,7 @@ class _ExecuteMixin:
             same run gives without ``ringdown=``. Wire ports
             (``add_port(..., extent=...)``) on the uniform (one port) and
             graded-mesh lanes, fixed record length; other ports, TFSF, Kerr,
-            ``devices=`` and ``until_decay`` are refused with the reason.
+            and ``until_decay`` are refused with the reason.
         until_identified : bool
             With ``ringdown=``, end the run once the completion
             is witnessed instead of at ``n_steps``, which becomes the longest

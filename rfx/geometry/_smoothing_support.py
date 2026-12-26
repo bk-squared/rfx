@@ -7,6 +7,12 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
+import jax
+import numpy as np
+
+from rfx.core.jax_utils import is_tracer
+from rfx.geometry.csg import Box, Cylinder
+
 
 class CellSupport(NamedTuple):
     """Widths of an averaging cell per axis, and per axis its reach (below, above) from the sample."""
@@ -27,6 +33,8 @@ class NormalSupport(NamedTuple):
         if self.inner is self.outer:
             return xp.clip(centred, 0.0, 1.0)
         shifted = (self.inner - distance) / self.length
+        if xp is not np:
+            centred = shifted + jax.lax.stop_gradient(centred - shifted)
         return xp.clip(xp.where((self.inner == half) & (self.outer == half), centred, shifted), 0.0, 1.0)
 
 
@@ -63,3 +71,102 @@ def normal_support(xp, cell, normal):
         inner = xp.where(n == 1, below, xp.where(n == -1, above, inner))
         outer = xp.where(n == 1, above, xp.where(n == -1, below, outer))
     return NormalSupport(length, inner, outer)
+
+
+def span(shape, axis):
+    """The interval of a body with planar ends on an axis, else None."""
+    if type(shape) is Box:
+        return shape.corner_lo[axis], shape.corner_hi[axis]
+    if type(shape) is Cylinder and shape.axis == "xyz"[axis]:
+        return shape.center[axis] - shape.height / 2, shape.center[axis] + shape.height / 2
+    return None
+
+
+def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
+    """The face that cuts most off the cell, where the nearest face of a body around the sample lies outside it.
+
+    On unequal cells a farther face can cut the wide side while the nearest one misses the narrow side. Faces of
+    different axes that cut equally much within ``tie`` share the normal, as equally near ones do.
+    """
+    bulk = (distance < 0) & (normal_support(xp, cell, normal).fill(xp, distance) >= 1) & ~kept
+    if xp is np and not np.any(bulk):
+        return distance, normal
+    faces = []
+    for a in range(3):
+        ends = span(shape, a)
+        if ends is not None:
+            (below, above), width = cell.halves[a], cell.widths[a]
+            down, up = points[a] - ends[0], ends[1] - points[a]
+            upper = above - up >= below - down
+            sign = xp.where(upper, 1., -1.)
+            faces.append((xp.where(upper, up, down), xp.maximum(above - up, below - down) / width, width,
+                          tuple(sign * (b == a) for b in range(3))))
+    if type(shape) is Cylinder:
+        offset = [0. if span(shape, a) is not None else points[a] - shape.center[a] for a in range(3)]
+        square = sum(d ** 2 for d in offset)
+        radial = xp.sqrt(xp.where(square > 0, square, 1.))
+        outward = tuple(d / radial for d in offset)
+        support = normal_support(xp, cell, outward)
+        depth = shape.radius - radial
+        faces.append((depth, xp.where(square > 0, (support.outer - depth) / support.length, 0.), support.length,
+                      outward))
+    largest = 0.
+    for _, share, _, _ in faces:
+        largest = xp.maximum(largest, share)
+    count, reach, direction = 0, 0., (0., 0., 0.)
+    for depth, share, width, outward in faces:
+        tied = (share > 0) & (share >= largest - tie / width)
+        count = count + tied
+        reach = reach + xp.where(tied, depth, 0.)
+        direction = tuple(d + xp.where(tied, n, 0.) for d, n in zip(direction, outward))
+    cuts = bulk & (count > 0)
+    square = sum(d ** 2 for d in direction)
+    size = xp.sqrt(xp.where(cuts, square, 1.))
+    distance = xp.where(cuts, -reach / xp.maximum(count, 1), distance)
+    return distance, tuple(xp.where(cuts, new / size, old) for new, old in zip(direction, normal))
+
+
+class Surface:
+    """The face that the pieces of one medium show to each sample, and the piece and periodic image it is on.
+
+    Of several pieces the one that holds the sample deepest supplies it. On unequal cells that is the piece that
+    fills most of the cell.
+    """
+
+    def __init__(self, xp, grid, coords, cell):
+        self.xp, self.grid, self.coords, self.cell = xp, grid, coords, cell
+        self.distance = self.normal = self.source = self.image = self.owner = self._fill = None
+
+    def add(self, index, shape, distance, normal, image, carried=()):
+        """Take in one piece; ``carried`` holds its readings carried on through partners, whose face is settled."""
+        from rfx.geometry.smoothing import _normal_tie
+        xp = self.xp
+        fill = None
+        if isinstance(self.cell, CellSupport):
+            if type(shape) in (Box, Cylinder):
+                points = tuple(p + k * float(self.grid.domain[a]) if "xyz"[a] in getattr(self.grid, "periodic_axes", "") else p
+                               for a, (p, k) in enumerate(zip(self.coords, image)))
+                kept = xp.zeros(np.shape(distance), dtype=bool)
+                for reader in carried:
+                    kept = kept | reader.taken
+                distance, normal = _cutting_face(xp, shape, points, self.cell, distance, normal, kept,
+                                                 _normal_tie(self.grid))
+            fill = normal_support(xp, self.cell, normal).fill(xp, distance)
+        if self.distance is None:
+            self.distance, self.normal, self.image, self._fill = distance, normal, image, fill
+            self.source = xp.asarray(index, dtype=xp.int32)
+            self.owner = None if is_tracer(distance) else np.zeros(np.shape(distance), dtype=np.int32)
+            return
+        closer = distance < self.distance
+        if fill is not None:
+            closer = (fill > self._fill) | ((fill == self._fill) & closer)
+            self._fill = xp.maximum(fill, self._fill)
+        if self.owner is not None and not is_tracer(closer):
+            np.copyto(self.owner, index, where=np.asarray(closer))
+        else:
+            self.owner = None
+        self.source = xp.where(closer, index, self.source)
+        self.image = tuple(xp.where(closer, k, old) for k, old in zip(image, self.image))
+        self.normal = tuple(xp.where(closer, n, old) for n, old in zip(normal, self.normal))
+        self.distance = (xp.minimum(self.distance, distance) if fill is None
+                         else xp.where(closer, distance, self.distance))

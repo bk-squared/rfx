@@ -277,7 +277,7 @@ def _plan_boundary(document: dict, extent: Sequence[float], dx_m: float, freq_ma
     from rfx.boundaries.depths import resolve_face_depths
     from rfx.grid import domain_cells
 
-    section = _keys(document["boundary"], "boundary", ("spec", "legacy"))
+    section = _keys(document["boundary"], "boundary", ("spec", "legacy"), ("faces_declared",))
     spec = _keys(section["spec"], "boundary.spec", _AXES)
     legacy = _keys(section["legacy"], "boundary.legacy",
                    ("boundary", "cpml_layers", "cpml_kappa_max", "pec_faces", "periodic_axes"))

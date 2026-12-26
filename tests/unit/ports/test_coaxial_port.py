@@ -315,6 +315,35 @@ def test_a_matched_wave_on_the_built_line_reads_no_reflection(widths, node):
             grid=grid, port=port, plane_axial_index=1, eps_r=1.0, **dict(planes, ex_dft=np.stack([ex, ex])))
 
 
+def test_graded_coax_gap_voltage_uses_each_ex_edge_length():
+    import numpy as np
+
+    from rfx.model.coax_mesh import feed_mesh
+    from rfx.model.coax_stamp import coax_conductor_cells
+    from rfx.sources.coaxial_port import coaxial_line_plane_voltage_jnp, extract_coaxial_plane_vi_from_dft
+
+    widths = np.full(32, .5e-3)
+    widths[19:21] = .7e-3
+    sim = Simulation(freq_max=1e9, domain=(widths.sum(), 16e-3, 2e-3),
+                     dx=.5e-3, dx_profile=widths, boundary="pec")
+    grid = sim._build_nonuniform_grid()
+    port = CoaxialPort(position=(8e-3, 8e-3, 0.), face="bottom", pin_length=.5e-3,
+                       pin_radius=.8e-3, outer_radius=3.2e-3, impedance=50., excitation=None)
+    ex = np.zeros((2, *grid.shape[:2]))
+    ex[0, 19, 16] = ex[1, 18, 16] = 1000.
+    zeros = np.zeros_like(ex)
+    read = extract_coaxial_plane_vi_from_dft(
+        grid=grid, port=port, plane_axial_index=1, ex_dft=ex, ey_dft=zeros, hx_dft=zeros, hy_dft=zeros)
+    np.testing.assert_allclose(read.vi.voltage, [.7, .5])
+
+    mesh = feed_mesh(grid, port)
+    metal = coax_conductor_cells(mesh, port, port.outer_radius)
+    voltage = coaxial_line_plane_voltage_jnp(
+        mesh, ex, center_xy=port.position[:2], pin_radius=port.pin_radius, outer_radius=port.outer_radius,
+        pec_cell_mask=np.broadcast_to(metal[:, :, None], grid.shape), plane_index=1)
+    np.testing.assert_allclose(voltage, [.7, .5])
+
+
 def test_coaxial_tem_reference_plane_vi_validates_sampling_geometry():
     import numpy as np
 

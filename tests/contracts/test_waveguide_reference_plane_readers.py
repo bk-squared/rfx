@@ -84,3 +84,27 @@ def test_the_clearance_message_knows_the_medium_and_sees_a_dielectric():
     speed = 299792458. / np.sqrt(2.3)
     depth = speed / (2 * np.pi * np.sqrt((speed / .0229) ** 2 - 7.5e9 ** 2))
     assert f"below {3e3 * depth:.1f} mm" in str(caught[0].message)
+
+
+def test_unused_probe_cannot_move_the_matrix_settling_window():
+    from rfx.measurement.settling import S_MATRIX_RECORDS, settling_db_from_port_records
+
+    n = np.arange(512)
+    drive = (n == 409).astype(float)
+    wave = np.cos(.2*n) * np.exp(-.01*n)
+
+    def score(probe):
+        ports = [SimpleNamespace(dt=1e-12, e_inc_table=drive, src_amp=1., source_x_m=x,
+                                 reference_x_m=x+.002, v_ref_t=wave, i_ref_t=wave/50,
+                                 **({} if p is None else dict(probe_x_m=p)))
+                 for x, p in ((.010, probe), (.030, .036))]
+        return settling_db_from_port_records(ports, names=S_MATRIX_RECORDS, return_detail=True, freqs=[10e9])
+
+    db, detail = score(.015)
+    assert detail["status"] == "fail" and np.isfinite(db)
+    assert detail["window_starts"][512][0] == 410 + int(np.ceil(.022 / (299792458. * 1e-12)))
+    for probe in (.040, None):
+        moved_db, moved = score(probe)
+        assert moved["status"] == detail["status"]
+        assert moved["window_starts"] == detail["window_starts"]
+        assert moved_db == db

@@ -10,8 +10,8 @@ import pytest
 import rfx
 from rfx.boundaries.spec import BoundarySpec
 from rfx.errors import RfxRefusal
-from rfx.measurement.decay import FluxStop
-from rfx.measurement.radiated_flux import make_radiated_power
+from rfx.measurement.decay import FluxStop, finish_decay
+from rfx.measurement.radiated_flux import make_power_ahead, make_radiated_power
 
 
 def _reader(widths, low, high, *, two_d=False, dtype=np.float32):
@@ -117,6 +117,47 @@ def test_nonfinite_flux_cannot_certify_decay(invalid, in_peak):
         rule.check(20, lambda: 0. if in_peak else invalid)
 
 
+def _flux_checks(cap, between_checks):
+    samples = np.zeros(cap, dtype=np.float32)
+    samples[9], samples[34] = 1., between_checks
+    rule = FluxStop(.1, 0, 10, 2, 1, env_checks=1)
+    side_step = (lambda carry, xs, extra: {"fdtd": xs[0]}, lambda n: samples[n:n + 1], None)
+    ahead = make_power_ahead(lambda x: x, side_step, rule.interval, cap)
+    for count in range(rule.interval, cap + 1, rule.interval):
+        sample = samples[count - 1]
+        if rule.check(count, lambda: sample, lambda: ahead({"fdtd": sample}, count)) is not None:
+            break
+    return rule
+
+
+def test_flux_cap_needs_complete_confirmation():
+    for cap, pulse in [(40, 1.), (39, 0.)]:
+        rule = _flux_checks(cap, pulse)
+        result = finish_decay(rule, cap).values
+        assert result["criterion"] == "cap"
+        assert result["reached"] == 0.
+        assert rule.history == [1.] + [0.] * (cap // 10 - 1)
+
+
+def test_flux_missing_confirmation_cannot_certify_decay():
+    rule = FluxStop(.1, 0, 10, 2, 1, env_checks=1)
+    rule.check(10, lambda: 1.)
+    rule.check(20, lambda: 0.)
+    assert rule.check(30, lambda: 0.) is None
+
+
+def test_flux_veto_restarts_consecutive_checks():
+    rule = _flux_checks(60, 1.)
+    assert rule.stop == 50
+    assert finish_decay(rule, rule.stop).values["criterion"] == "threshold"
+
+
+def test_flux_confirmation_rejects_nonfinite_power():
+    for bad_power in (np.nan, np.inf, -np.inf):
+        with pytest.raises(RfxRefusal, match="radiated flux.*nonfinite.*step 30"):
+            _flux_checks(40, bad_power)
+
+
 def _stop(result):
     return next(d.values for d in result.diagnostics if d.code == "until_decay.stop")
 
@@ -191,7 +232,8 @@ def test_periodic_sheet_stop(n, precision, cap):
                            radiated_flux_box=((.008, 0., 0.), (.016, w, w))))
     if cap == 410:
         assert record["criterion"] == "cap"
-        assert record["reached"] == pytest.approx(.02351145, rel=2e-4)
+        in_double_precision = .02348613
+        assert record["reached"] == pytest.approx(in_double_precision, rel=2e-4)
     else:
         assert record["criterion"] == "threshold"
         assert record["stop_step"] == 720

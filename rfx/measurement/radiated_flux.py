@@ -80,7 +80,7 @@ def make_power_ahead(power, side_step, interval, max_steps):
 
     The power of a ringing mode passes zero twice per period. Readings that lie a whole number of half periods
     apart can all fall there, so the stop asks this before it ends a run. The steps are the loop's own
-    program on a copy of ``carry``; ``side_step`` is that of ``make_decay_stop``. At the step cap it is 0.
+    program on a copy of ``carry``. Return None if the cap leaves less than a full interval.
     """
     program, xs_of, extra = side_step
 
@@ -92,9 +92,9 @@ def make_power_ahead(power, side_step, interval, max_steps):
         return jnp.max(jax.lax.scan(body, carry, xs)[1])
 
     def largest(carry, count):
-        rows = [xs_of(n) for n in range(count, min(count + interval, max_steps))]
-        if not rows:
-            return 0.0
+        if count + interval > max_steps:
+            return None
+        rows = [xs_of(n) for n in range(count, count + interval)]
         xs = jax.tree_util.tree_map(lambda *v: jnp.concatenate(v), *rows)
         return float(scan(carry, xs, extra))
 

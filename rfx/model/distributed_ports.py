@@ -35,7 +35,8 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
         if select_step(cpml=bool(grid.cpml_layers), debye=debye_spec is not None,
                        lorentz=lorentz_spec is not None, pmc=bool(sim._boundary_spec.pmc_faces())) != 'wrapped':
             raise NotImplementedError('Graded multi-device ports require the wrapped step; PMC port faces are not supported.')
-    admit(sim, lane, diagnostics=diagnostics)
+    options = getattr(conductors._prepared_solve, "realization_options", None)
+    admit(sim, lane, run_args={"conformal_pec": options[1]} if options else None, diagnostics=diagnostics)
     if pec_occupancy_override is not None:
         from rfx.materials.thin_conductor import refuse_f0_sheets
         refuse_f0_sheets(sim._thin_conductors, "graded multi-device design region (pec_occupancy_override)")

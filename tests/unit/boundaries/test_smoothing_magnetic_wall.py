@@ -90,6 +90,19 @@ def test_conductor_on_the_wall_is_refused_a_period_away():
         filled(.006, 0., "kottke_pec", metal=True)
 
 
+def test_conductor_between_the_nodes_is_refused():
+    """A cylinder whose nearest line to the wall lies between two rows of nodes, at .49 and at .6 of a cell."""
+    def run(gap):
+        sim = Simulation(freq_max=5e9, dx=H, domain=(8*H,)*3, boundary=dict(x="pmc", y="pec", z="pec"))
+        sim.add(Cylinder(((2+gap)*H, 3.54*H, 4*H), 2*H, 4*H, "z"), material="pec")
+        sim.add_source((5*H, 5*H, 5*H), "ey", amplitude_kind="field", waveform=lambda t: 1.)
+        sim.add_probe((5*H, 5*H, 5*H), "ey")
+        return sim.run(n_steps=1, subpixel_smoothing="kottke_pec", compute_s_params=False)
+    with pytest.raises(RfxUnsupported, match="PMC magnetic face x_lo: conductor"):
+        run(.49)
+    assert np.isfinite(np.asarray(run(.6).time_series)).all()
+
+
 @pytest.mark.parametrize("smoothing", [True, "full_tensor"])
 def test_curved_body_centred_behind_the_wall_is_refused(smoothing):
     """What the wall shows of such a body is a lens, which no smoother here reads."""

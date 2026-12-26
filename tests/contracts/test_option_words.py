@@ -61,3 +61,17 @@ def test_boundary_dictionary_names_an_unknown_key():
         BoundarySpec(x=face, y="pec", z="pec")
     with pytest.raises(ValueError, match="'z_lo'"):
         BoundarySpec.from_dict({"x": "pec", "y": "pec", "z": "pec", "z_lo": "cpml"})
+
+
+@pytest.mark.parametrize("decay", [False, True])
+def test_low_level_refuses_unknown_smoothing_word(decay):
+    import rfx
+    from rfx.core.yee import init_materials
+
+    grid = _sim().freeze_mesh()
+    materials = init_materials(grid.shape)
+    with pytest.raises(ValueError, match="subpixel_smoothing='off'"):
+        if decay:
+            rfx.run_until_decay(grid, materials, max_steps=2, check_interval=2, subpixel_smoothing="off")
+        else:
+            rfx.run(grid, materials, 2, subpixel_smoothing="off")

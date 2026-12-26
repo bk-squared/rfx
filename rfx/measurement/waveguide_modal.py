@@ -11,7 +11,7 @@ from rfx.model.waveguide_modes import (
     component_areas,
     _compute_beta,
     _compute_mode_impedance,
-    guided_wave_travels,
+    port_dispersion, propagation_pitch,
 )
 from rfx.model.waveguide_planes import h_weights
 from rfx.measurement.waveguide_s import (
@@ -89,18 +89,22 @@ def overlap_modal_amplitude(
     default the centre frequency of the port's drive. The state holds H half
     a time step before E; the slope of the voltage along the guide brings I to
     the instant of V. The split is exact for a wave of that frequency.
-    Below the cutoff no wave travels: a ``ValueError``, or NaN where ``freq``
+    Outside the propagation band no wave travels: a ``ValueError``, or NaN where ``freq``
     is traced.
     """
     freq = cfg.src_fcen if freq is None else freq
-    at = dict(medium=cfg.medium, dt=cfg.dt, dx=cfg.dx)
-    travels = guided_wave_travels(jnp.asarray([freq]), cfg.f_cutoff, **at)[0]
+    freqs = jnp.asarray([freq])
+    dispersion = port_dispersion(cfg, freqs)
+    travels = dispersion.travels[0]
     if not is_tracer(travels) and not travels:
+        reason = ("at or above the mesh propagation limit" if dispersion.at_mesh_limit[0] else
+                  f"not above the mode's cutoff of {float(cfg.f_cutoff):g} Hz")
         raise ValueError(
-            f"overlap_modal_amplitude: freq={float(freq):g} Hz is not above the mode's cutoff of "
-            f"{float(cfg.f_cutoff):g} Hz, so no wave of this mode travels.")
-    half = jnp.real(_compute_beta(jnp.asarray([freq]), cfg.f_cutoff, **at)[0]) * cfg.dx / 2
-    z_mode = jnp.real(_compute_mode_impedance(jnp.asarray([freq]), cfg.f_cutoff, cfg.mode_type, **at)[0])
+            f"overlap_modal_amplitude: freq={float(freq):g} Hz is {reason}, so no wave of this mode travels.")
+    pitch = dispersion.pitch
+    half = jnp.real(dispersion.beta[0]) * pitch / 2
+    z_mode = jnp.real(_compute_mode_impedance(
+        freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=pitch, dispersion=dispersion)[0])
     voltage = modal_voltage(state, cfg, x_idx, dx)
     late = z_mode / jnp.cos(half) * modal_current(state, cfg, x_idx, dx)
     slope = modal_voltage(state, cfg, x_idx + 1, dx) - modal_voltage(state, cfg, x_idx - 1, dx)
@@ -249,14 +253,14 @@ def extract_waveguide_sparams_overlap(
     from rfx.measurement.waveguide_s import require_probe_medium
     from rfx.measurement.waveguide_power import power_wave_ratio, warn_power_waves
     require_probe_medium(cfg)
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
+    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=propagation_pitch(cfg), medium=cfg.medium)
     z_mode = _compute_mode_impedance(
         cfg.freqs,
         cfg.f_cutoff,
         cfg.mode_type,
         medium=cfg.medium,
         dt=cfg.dt,
-        dx=cfg.dx,
+        dx=propagation_pitch(cfg),
     )
     c_stored = mode_self_overlap(cfg, cfg.dx)
     p2_ref = acc.p2_ref_dft

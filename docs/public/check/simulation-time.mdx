@@ -162,10 +162,17 @@ s_completed = result.ringdown.s_params      # same frequencies as result.s_param
 print(result.ringdown.report.summary())     # fitted poles and the checks
 ```
 
-`report.ok` tells you whether the completion is usable. `s_params` is `None`
-when no completion was produced, and the plain result is returned with the
-failed check named in the report and a warning. The options you are most
-likely to change, all on `RingdownSpec`:
+`report.ok` tells you whether the completion is usable. If no completion
+was produced, `result.ringdown.s_params` is `None`. The plain result is
+returned with the failed check named in the report and a warning.
+
+For several wire ports on a graded mesh, multi-device `run()` uses one
+JAX process and a fixed record. Each isolated port drive uses the same
+`n_steps` as the main solve. The ordinary `result.s_params` contains the
+full matrix. The report covers completion of the main driven column only.
+All other columns of `result.ringdown.s_params` are NaN.
+
+These options belong to `RingdownSpec`.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -174,7 +181,7 @@ likely to change, all on `RingdownSpec`:
 | `identification_probes` | none | Extra field probes, `((x, y, z), "ez")` pairs, used to find the poles. Add one inside a weakly coupled high-Q resonator, which the port alone may not see. |
 | `probe_freqs` | none | Frequencies at which the spectra of `identification_probes` are completed instead of the port S-parameters, for a model driven by soft sources or a closed-box plane wave; see [Ring-down completion](/rfx/api/simulation/#ring-down-completion). |
 
-`run(..., ringdown=RingdownSpec(), until_identified=True)` treats `n_steps` as
+On one device, `run(..., ringdown=RingdownSpec(), until_identified=True)` treats `n_steps` as
 the longest run. It stops at the first simulation time where the source is off
 over the fit windows, the identification window holds at least 2.05 longest
 round trips of the realized domain and materials, the two fits (below) agree
@@ -250,13 +257,14 @@ error bound.
 | a flux monitor with `dft_window="hann"` or `"tukey"`, with `until_decay` | uniform and graded mesh | refused: a window needs the run's length in advance | the default `dft_window="rect"`, or `n_steps` |
 | `decay_energy_consecutive` below 2 | uniform and graded mesh | refused | 2 or more |
 | `ringdown=` with `until_decay` | all | refused: the completion needs a run of fixed length | pass `n_steps` or `num_periods` |
-| `ringdown=` with `devices=` | multi-device | refused | run on one device |
-| `ringdown=` | subgridded, periodic axes, a plane-wave source, a Kerr (χ³) material, `mode` other than `"3d"`, `stencil_order=4` | refused, with the reason | run without `ringdown=` and lengthen the run |
+| `ringdown=` with several JAX processes or `until_identified=True` | multi-device | refused | use a fixed record in one process |
+| `ringdown=` | subgridded, periodic axes, a Kerr (χ³) material, `mode` other than `"3d"`, `stencil_order=4` | refused, with the reason | run without `ringdown=` and lengthen the run |
+| `ringdown=` for port S with a plane wave | all | refused | see [Ring-down completion](/rfx/api/simulation/#ring-down-completion) for the separate probe mode |
 | `ringdown=` with a microstrip, waveguide, coaxial or Floquet port, or a one-cell lumped port (`add_port` without `extent=`) | all | refused: only wire ports are completed | declare a wire port, or lengthen the run |
 | `ringdown=` with `reference_plane_cells=` on a port | all | refused | drop `reference_plane_cells` |
-| `ringdown=` with no driven wire port | all | `ValueError` | declare and drive a wire port |
-| `ringdown=` with more than one wire port | uniform mesh | refused: the uniform path builds the S-matrix from separate per-port runs | use a graded mesh, where one run fills the driven column |
-| `ringdown=` with `compute_s_params=False` | all | refused: there is nothing to complete | drop one of the two |
+| `ringdown=` for port S with no driven wire port | all | `ValueError` | declare and drive a wire port |
+| `ringdown=` with more than one wire port | uniform mesh or distributed `forward()` | refused | use graded `run()` with one main drive |
+| `ringdown=` for port S with `compute_s_params=False` | all | refused: there is nothing to complete | drop one of the two |
 | `ringdown=` when a source is on in the fit window | all | refused before the run | delay `window_start`, or run longer |
 | `until_identified=True` without `ringdown=` | all | `ValueError` | pass `ringdown=RingdownSpec(...)` |
 | `until_identified=True` with `until_decay=` | all | `ValueError`: two rules for where the record ends | pass one; with `until_identified`, `n_steps` is the longest record |

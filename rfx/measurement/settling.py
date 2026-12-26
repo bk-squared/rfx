@@ -70,13 +70,18 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
     from rfx.model.waveguide_modes import incident_tables_uncut
 
     final_cfgs = tuple(final_cfgs)
+    names = tuple(names)
     named = [
         (f"port{port_index}/{name}", _recorded(cfg, name))
         for port_index, cfg in enumerate(final_cfgs)
         for name in names
     ]
     n_record = len(named[0][1]) if named else 0
-    timing_fields = ("e_inc_table", "src_amp", "source_x_m", "reference_x_m", "probe_x_m", "dt")
+    positions = tuple(field for field, records in (
+        ("reference_x_m", ("v_ref_t", "i_ref_t")),
+        ("probe_x_m", ("v_probe_t", "i_probe_t")),
+    ) if any(name in names for name in records))
+    timing_fields = ("e_inc_table", "src_amp", "source_x_m", "dt", *positions)
     timing_available = all(
         hasattr(cfg, name) and not is_tracer(getattr(cfg, name))
         for cfg in final_cfgs for name in timing_fields)
@@ -86,9 +91,9 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
         axis = "xyz".index(axes.pop())
         planes = []
         for other in final_cfgs:
-            for x in (other.reference_x_m, other.probe_x_m):
+            for field in positions:
                 point = np.zeros(3)
-                point[axis] = float(x)
+                point[axis] = float(getattr(other, field))
                 planes.append(point)
         source_end = injection_end(n_record, final_cfgs[0].dt, records=planes,
                                    waveguide_ports=final_cfgs)

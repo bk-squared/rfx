@@ -50,3 +50,35 @@ def test_union_count_and_first_air_face():
 def test_strict_staircase_rejects_actual_size_error():
     with pytest.raises(ValueError, match="geometry"):
         metal((16,)*3, (3,)*3, (13.2,13,13)).run(n_steps=10, conformal_pec=False)
+
+
+@pytest.mark.parametrize("axis", range(3))
+def test_strict_box_on_high_periodic_face(axis):
+    boundary = dict.fromkeys("xyz", "pec")
+    boundary["xyz"[axis]] = "periodic"
+    sim = Simulation(domain=(.016,) * 3, dx=H, freq_max=12e9, boundary=boundary)
+    lo, hi = [.001] * 3, [.015] * 3
+    lo[axis], hi[axis] = .005, .016
+    box = Box(tuple(lo), tuple(hi))
+    sim.add(box, material="pec")
+    sim.add_source((.002,) * 3, "ez", amplitude_kind="field")
+    sim.add_probe((.002,) * 3, "ez")
+    result = sim.run(n_steps=2, conformal_pec=True)
+    row = result.realized_geometry.realization_table.row("geometry[0]")
+    assert row.realized_area_m2 == pytest.approx(row.declared_area_m2, rel=2.e-6)
+    free = drawn_open_fractions(result.grid, [box], axis)
+    assert np.sum(1 - np.take(free, 0, axis=axis)) == pytest.approx(14 * 14)
+    hi[axis], lo[axis] = .002, 0.
+    union = drawn_open_fractions(result.grid, [box, Box(tuple(lo), tuple(hi))], axis)
+    assert np.sum(1 - union) == pytest.approx(14 * 14 * 14)
+
+
+def test_periodic_box_images_share_partial_faces_once():
+    sim = Simulation(domain=(.016,) * 3, dx=H, freq_max=12e9,
+                     boundary=dict(x="periodic", y="periodic", z="pec"))
+    grid = sim.freeze_mesh()
+    high = Box((.010, .0155, .003), (.016, .0165, .009))
+    low = Box((0., 0., .003), (.002, .0005, .009))
+    free = drawn_open_fractions(grid, [high, low], 0)
+    np.testing.assert_allclose(free[0, [0, -1], 4], [.5, .5], atol=1.e-12)
+    assert np.sum(1 - free[0]) == pytest.approx(6.)

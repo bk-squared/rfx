@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, GaussianPulse, Simulation
+from rfx.errors import RfxRefusal
 from rfx.ringdown import RingdownSpec
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.runners import distributed_v2
@@ -211,8 +212,13 @@ REFUSED = {
     "checkpoint_segments": 4,
     "n_warmup": 4,
     "emit_time_series": False,
-    "ringdown": RingdownSpec(),
 }
+
+
+def test_ringdown_without_a_wire_names_the_missing_drive():
+    with pytest.raises(RfxRefusal, match=r"needs a wire port .*this model has none"):
+        scene().forward(n_steps=8, distributed=True, devices=devices(),
+                        skip_preflight=True, ringdown=RingdownSpec())
 
 
 @pytest.mark.parametrize("keyword", REFUSED)

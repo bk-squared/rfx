@@ -35,13 +35,23 @@ def port_metadata(meta):
 
 
 def source_spectrum(source, freqs, dt, dtype):
-    """``W``: the drive's DFT on the H clock, signed as the gap voltage ``-E d``."""
+    """H-clock drive DFT, signed as the gap voltage, zero within sum rounding.
+
+    Use 8 accumulator epsilons times dt Σ|source|. A balanced 256-term
+    dot has eight addition levels (4 eps to first order), compensated
+    block addition costs another eps, and 3 eps allow for the phase and
+    products. This estimates roundoff, not a bound on every backend's
+    reduction order or on the error in a traced phase.
+    """
     from rfx.measurement.dft import transform
     if source is None:
         raise NoDriveRecord(
             "Port S needs the source voltage of the driven port; this record does not carry it.")
     real = jnp.finfo(dtype).dtype
-    return -transform(jnp.asarray(source, dtype=real), freqs, dt, "H").astype(dtype)
+    samples = jnp.asarray(source, dtype=real)
+    drive = -transform(samples, freqs, dt, "H").astype(dtype)
+    rounding = 8 * jnp.finfo(real).eps * jnp.sum(jnp.abs(samples)) * jnp.asarray(dt, dtype=real)
+    return jnp.where(jnp.abs(drive) <= rounding, 0, drive)
 
 
 def power_wave_column(voltages, source, impedances, drive, average):

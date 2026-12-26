@@ -45,12 +45,32 @@ def drawn_open_fractions(grid, shapes, component):
         cells.append(d.reshape(shape))
     u, v = [a for a in range(3) if a != component]
     tol = 1.e-6 * min(float(np.min(d)) for d in cells)
+    periodic = getattr(grid, "periodic_axes", "")
+    if periodic and all(isinstance(s, Box) for s in shapes):
+        from itertools import product
+        from rfx.model.realization_faces import wrapped_intervals
+
+        def images(box):
+            intervals = []
+            for a, bounds in enumerate(zip(box.corner_lo, box.corner_hi)):
+                if a != component and "xyz"[a] in periodic:
+                    intervals.append(wrapped_intervals(bounds, 0., float(grid.domain[a])))
+                else:
+                    intervals.append((bounds,))
+            for bounds in product(*intervals):
+                yield Box(*zip(*bounds))
+
+        shapes = [image for box in shapes for image in images(box)]
 
     def on_box_section(box):
         """A zero-width normal support includes either boundary of a solid."""
         lo, hi = box.corner_lo[component], box.corner_hi[component]
         if any(b <= a for a, b in zip(box.corner_lo, box.corner_hi)):
             return np.zeros_like(nodes[component], dtype=bool)
+        if "xyz"[component] in periodic:
+            period = float(grid.domain[component])
+            distance = (nodes[component] - lo) % period
+            return (distance <= hi - lo + tol) | (distance >= period - tol)
         return (lo - tol <= nodes[component]) & (nodes[component] <= hi + tol)
 
     occupied = np.zeros(tuple(len(grid.cells(a)) for a in range(3)))
