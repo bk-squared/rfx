@@ -56,6 +56,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.core.drives import drive_layout
+from rfx.core.jax_utils import is_tracer
 import numpy as np
 from jax import lax
 from rfx.runners._rank import mesh_ranks, rank_shard_map
@@ -152,20 +153,20 @@ class ShardedNUGrid(_NamedTuple):
         CPML layer count from the source grid (replicated, same on every rank).
     dt : float
         Global shared timestep (same on every rank; not recomputed).
-    inv_dx_global : np.ndarray  shape (nx_padded,)
-        Cell-local inverse x-spacings for the padded full domain.
-    inv_dx_h_global : np.ndarray  shape (nx_padded,)
-        Mean-spacing inverse x-spacings (seam-aware) for the padded full domain.
-    dx_padded : np.ndarray  shape (nx_padded,)
+    inv_dx_global : array  shape (nx_padded,)
+        E-node inverse dual spacings for the padded full domain.
+    inv_dx_h_global : array  shape (nx_padded,)
+        H-node inverse primal spacings, zero at the real high wall.
+    dx_padded : array  shape (nx_padded,)
         Padded cell-size profile (float32); useful for diagnostics.
-    inv_dy : np.ndarray  shape (ny,)
-        Replicated y inverse spacings (every rank receives the full array).
-    inv_dy_h : np.ndarray  shape (ny,)
-        Replicated y mean-spacing inverse spacings.
-    inv_dz : np.ndarray  shape (nz,)
-        Replicated z inverse spacings.
-    inv_dz_h : np.ndarray  shape (nz,)
-        Replicated z mean-spacing inverse spacings.
+    inv_dy : array  shape (ny,)
+        Replicated y inverse dual spacings.
+    inv_dy_h : array  shape (ny,)
+        Replicated y inverse primal spacings.
+    inv_dz : array  shape (nz,)
+        Replicated z inverse dual spacings.
+    inv_dz_h : array  shape (nz,)
+        Replicated z inverse primal spacings.
     rank_has_high_x_pad : int
         Index of the rank that owns the high-x PEC padding cells
         (always ``n_devices - 1``; stored for Phase 3 trim logic).
@@ -212,10 +213,11 @@ class ShardedNUGrid(_NamedTuple):
     select_step = record_step_kind
 
 
-def split_1d_with_ghost(arr: "np.ndarray", n_devices: int, nx_per: int,
+def split_1d_with_ghost(arr: np.ndarray | jax.Array, n_devices: int, nx_per: int,
                         nx_local: int, ghost: int,
-                        pad_value: float) -> "np.ndarray":
-    return np.asarray(cut(arr, Slab(n_devices * nx_per, n_devices, ghost), Fill(pad_value, pad_value), mesh=None, host=True))
+                        pad_value: float) -> np.ndarray | jax.Array:
+    return cut(arr, Slab(n_devices * nx_per, n_devices, ghost),
+               Fill(pad_value, pad_value), mesh=None, host=not is_tracer(arr))
 
 
 def build_sharded_nu_grid(
@@ -247,8 +249,8 @@ def build_sharded_nu_grid(
     Returns
     -------
     ShardedNUGrid
-        Immutable metadata object.  All numpy arrays are float32 and live
-        on the host (CPU) at this stage.
+        Static slab ownership and live one-dimensional metrics. Concrete
+        operands stay on the host and traced operands retain their derivatives.
 
     Notes
     -----
@@ -286,10 +288,8 @@ def build_sharded_nu_grid(
         grid, n_devices, pad_x=pad_x
     )
 
-    inv_dy = np.asarray(grid.inv_dy, dtype=np.float32)
-    inv_dy_h = np.asarray(grid.inv_dy_h, dtype=np.float32)
-    inv_dz = np.asarray(grid.inv_dz, dtype=np.float32)
-    inv_dz_h = np.asarray(grid.inv_dz_h, dtype=np.float32)
+    def metric(value, dtype=None):
+        return (jnp if is_tracer(value) else np).asarray(value, dtype=dtype)
 
     x_starts, x_stops = zip(*layout.owned)
 
@@ -310,18 +310,18 @@ def build_sharded_nu_grid(
         inv_dx_global=inv_dx_global,
         inv_dx_h_global=inv_dx_h_global,
         dx_padded=dx_padded,
-        inv_dy=inv_dy,
-        inv_dy_h=inv_dy_h,
-        inv_dz=inv_dz,
-        inv_dz_h=inv_dz_h,
+        inv_dy=metric(grid.inv_dy, np.float32),
+        inv_dy_h=metric(grid.inv_dy_h, np.float32),
+        inv_dz=metric(grid.inv_dz, np.float32),
+        inv_dz_h=metric(grid.inv_dz_h, np.float32),
         rank_has_high_x_pad=n_devices - 1,
         nx_trim=pad_x,
         x_starts=x_starts,
         x_stops=x_stops,
         high_wall=unpadded_high_walls(grid),
         face_layers=grid.face_layers,
-        dy_cells=np.asarray(grid.dy_arr),
-        dz_cells=np.asarray(grid.dz),
+        dy_cells=metric(grid.dy_arr),
+        dz_cells=metric(grid.dz),
         e_cell_sizes=electric_cell_sizes(grid),
         layout=layout,
         global_grid=grid,

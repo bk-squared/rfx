@@ -301,8 +301,8 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
                                 raises="nominal_profiles="),
         fwd_uniform=not_reachable("the constructor refuses it without a traced profile"),
         fwd_nonuniform=carries("read by the graded grid build; resolves positions on a traced axis"),
-        fwd_distributed_nu=refuses("build_sharded_nu_grid host-coerces every cell profile, so a "
-                                   "traced profile cannot run there", raises="nominal_profiles="),
+        fwd_distributed_nu=carries("read by _build_nonuniform_grid before the slab split; resolves "
+                                   "positions on a traced axis"),
 
     )},
     "_precision": {"": lanes(

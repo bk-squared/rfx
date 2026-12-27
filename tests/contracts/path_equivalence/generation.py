@@ -14,6 +14,7 @@ PAIRS = (
     ('fwd_uniform', 'fwd_distributed', False),
     ('fwd_nonuniform', 'fwd_distributed_nu', True),
 )
+TRACED_ONLY_ROWS = {('_nominal_profiles', '')}
 LONG_ROWS = {('_dft_planes', 'dft_plane'), ('_flux_monitors', 'flux'), ('_ports', 'wire_port')}
 
 
@@ -49,7 +50,12 @@ class Cell:
 
 
 def generate(builders):
-    """The constructor refuses every non-Yee solver."""
+    """The constructor refuses every non-Yee solver.
+
+    It also refuses a row of ``TRACED_ONLY_ROWS`` on a concrete mesh, so an eager
+    builder cannot solve one. Their pairs keep the admission check here, and
+    ``tests/contracts/test_multidevice_graded_profile.py`` compares the solves.
+    """
     from .builders import build
     validated = set()
     cells = []
@@ -63,6 +69,8 @@ def generate(builders):
                 assert (lane in admitted) == (row in admission.ADMITS[lane]), (row, lane)
                 assert (lane in admitted) == (disposition.cell(*row, lane).kind in ('carries', 'ignorable')), (row, lane)
             equivalent = on_a and on_b
+            if equivalent and row in TRACED_ONLY_ROWS:
+                continue
             if equivalent:
                 for lane in (a, b):
                     key = (row, lane, graded)

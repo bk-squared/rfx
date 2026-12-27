@@ -38,6 +38,7 @@ from rfx.runners._admission import admit_traced_run, admit_forward_entry, refuse
 from rfx.runners._exchange_interval import validate_exchange_interval
 from rfx.runners.nonuniform import bind_solve_call
 from rfx.runners.graded_forward import _forward_nonuniform_from_materials as _graded_forward
+from rfx.runners.uniform_forward import declared_to_contact
 
 
 from rfx.simulation import SnapshotSpec  # noqa: F401
@@ -53,7 +54,7 @@ from rfx.api._spec import (
 _DISTRIBUTED_FIRST_CALL_WARNED: bool = False
 
 
-from rfx.api._refplane_checks import _refplane_conductor_mask, _refplane_reject_msl_ladder_in_plane_zone
+from rfx.api._refplane_checks import _refplane_reject_msl_ladder_in_plane_zone
 
 
 
@@ -1353,7 +1354,7 @@ class _ExecuteMixin:
             diagnostics=_solve_assembly.diagnostics,
             n_steps=n_steps,
             num_periods=num_periods,
-            distributed=distributed,
+            distributed=distributed, devices=devices if distributed else None,
             port_s11_freqs=port_s11_freqs,
             checkpoint_segments=checkpoint_segments,
             emit_time_series=emit_time_series,
@@ -1500,6 +1501,7 @@ class _ExecuteMixin:
         n_steps = plan.n_steps
         conductors, grid, assembly_inputs, _fwd_sheet_specs, _fwd_pec_sheets, _fwd_pec_wires = _conductors.uniform_solve_inputs(_solve_assembly)
         materials, debye_spec, lorentz_spec, pec_mask, pec_shapes, _, kerr_chi3 = assembly_inputs
+        materials = declared_to_contact(self, grid, materials, pec_shapes, None, subpixel_smoothing)
 
         if eps_override is not None or sigma_override is not None or mu_r_override is not None:
             materials = apply_material_overrides(

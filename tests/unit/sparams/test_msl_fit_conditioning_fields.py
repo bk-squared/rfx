@@ -246,3 +246,10 @@ def test_clearance_satisfied_z0_warning_points_to_conditioning():
             "and does not make the fitted Z0 more accurate. Otherwise "
             "reconcile the rasterized board with the declared one "
             "(sim.fidelity_report()) before quoting Z0.") in message
+
+
+def test_conditioning_needs_no_factorization_kernel():
+    """The Apple GPU backend has no complex QR, and the fit is part of every microstrip S-matrix."""
+    x, beta = jnp.arange(5) * 1e-3, jnp.asarray([100. + 0j, 200. + 0j], jnp.complex64)
+    program = str(jax.make_jaxpr(_msl_fit_conditioning)(x, beta, jnp.ones_like(beta), .3 * jnp.ones_like(beta)))
+    assert not any(name in program for name in ("geqrf", "householder", "qr[", "svd", "eigh", "lu["))

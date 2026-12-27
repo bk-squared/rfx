@@ -16,12 +16,17 @@ def _along(values, axis):
 
 
 def _images(grid, boxes, starts, stops, tol):
+    """The images of each Box that meet the lattice; one that covers an axis stands for all along it."""
     images = []
     for box in boxes:
         ranges = []
         for axis in range(3):
             if 'xyz'[axis] in getattr(grid, 'periodic_axes', ''):
                 period = float(grid.domain[axis])
+                first = math.ceil((max(stops[axis]) - box.corner_hi[axis]) / period)
+                if first * period <= min(starts[axis]) - box.corner_lo[axis]:
+                    ranges.append(range(first, first + 1))
+                    continue
                 ranges.append(range(math.ceil((min(starts[axis]) - box.corner_hi[axis] - tol) / period),
                                     math.floor((max(stops[axis]) - box.corner_lo[axis] + tol) / period) + 1))
             else:

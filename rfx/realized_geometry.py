@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from rfx._internal._grid_metric import field_index
 from dataclasses import Field, InitVar, dataclass, fields
+from functools import cache
 from typing import Any, ClassVar, Protocol, cast
 from rfx.model.realization_transport import GeometryMetadata
 
@@ -398,6 +399,12 @@ def _build_record(sim, ctx, *, compact=False):
     from rfx.model.film_edges import film_sheets
     from rfx.model.sheet_surroundings import SheetSurroundings
     films = {film.entry: film.sheet for film in film_sheets(ctx)}
+
+    @cache
+    def film_footprints():
+        from rfx.model.film_geometry import diagnostic_film_footprints
+        return diagnostic_film_footprints(sim, ctx.grid)[1]
+
     around = SheetSurroundings.of(assembled, nodes, sim._domain)
     for index, (label, name, shape) in enumerate(declarations):
         mask_error = None
@@ -513,7 +520,8 @@ def _build_record(sim, ctx, *, compact=False):
                 from rfx.model.thin_conductors import dc_footprint_areas
                 lo, hi = sheet_bounds(shape)
                 if lo is not None and hi is not None:
-                    areas = dc_footprint_areas(shape, ctx.grid, mask, sheet_normal_axis(lo, hi))
+                    share = getattr(film_footprints().get(tc_index), "share", None)
+                    areas = dc_footprint_areas(shape, ctx.grid, mask, sheet_normal_axis(lo, hi), share)
             if tc_index in refused_tc:
                 kind = 'refused'
         from rfx.geometry.coverage import realized_sheet_size_metrics

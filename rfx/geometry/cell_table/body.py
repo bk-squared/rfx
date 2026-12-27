@@ -4,7 +4,7 @@ from typing import Any
 
 import numpy as np
 
-from rfx._internal._periodic import periodic_sdf
+from rfx._internal._periodic import drawn_tol, joined_rods, periodic_sdf, seamless
 from rfx.boundaries.pec import resolve_wall_faces
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
@@ -93,10 +93,10 @@ def _continue_wall_cylinder(grid, shape, axis_nodes, lines, axis_cells, domain, 
     Along non-periodic axes outside the collapsed 2-D axis, eligible faces
     are unpadded (pad == 0) PEC and PMC electric and magnetic mirror planes.
     A flush or partly protruding cap qualifies when
-    cap_lo <= face_lo + 1e-6 * cell_lo or cap_hi >= face_hi - 1e-6 * cell_hi
-    on its respective face. Continue it to at least radius + 2.0 * cell
-    beyond the outer halo so h_ax < -radius <= r across the cell-table
-    lattice. Caps recessed more than 1e-6 of the boundary cell stay in place.
+    cap_lo <= face_lo + tol or cap_hi >= face_hi - tol, tol the band of a
+    drawn end (drawn_tol), on its respective face. Continue it to at least
+    radius + 2.0 * cell beyond the outer halo so h_ax < -radius <= r across
+    the cell-table lattice. Caps recessed by more than tol stay in place.
 
     The low face uses nodes[0]. The high face uses the minimum of the
     realized node and the declared domain, so a cap at domain[ax] stays
@@ -125,14 +125,15 @@ def _continue_wall_cylinder(grid, shape, axis_nodes, lines, axis_cells, domain, 
     cell_lo = float(cells[0])
     cell_hi = float(cells[-1 if len(cells) == 1 else -2])
     new_lo, new_hi = cap_lo, cap_hi
+    dom_hi = float(domain[ax]) if domain is not None else float(nodes[-1])
+    tol = drawn_tol(dom_hi)
     if int(getattr(grid, f'pad_{name}_lo', 0)) == 0 and f'{name}_lo' in walls:
         face_lo = float(nodes[0])
-        if cap_lo <= face_lo + 1e-6 * cell_lo:
+        if cap_lo <= face_lo + tol:
             new_lo = min(new_lo, float(line[0]) - radius - 2.0 * cell_lo)
     if int(getattr(grid, f'pad_{name}_hi', 0)) == 0 and f'{name}_hi' in walls:
-        dom_hi = float(domain[ax]) if domain is not None else float(nodes[-1])
         face_hi = min(float(nodes[-1]), dom_hi)
-        if cap_hi >= face_hi - 1e-6 * cell_hi:
+        if cap_hi >= face_hi - tol:
             new_hi = max(new_hi, float(line[-1]) + radius + 2.0 * cell_hi)
     if new_lo == cap_lo and new_hi == cap_hi:
         return shape
@@ -205,13 +206,17 @@ def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
     sdf = np.full(tuple(len(line) for line in lines), np.inf, dtype=np.float64)
     from rfx.geometry.csg import Box, PolylineWire
     from rfx.geometry.smoothing import _ContinuedSheetShape
-    owner = np.zeros(sdf.shape, dtype=int)
+    owner, nearest = np.zeros(sdf.shape, dtype=int), sdf
     tol = 1e-6 * min(widths)
     carried = []
-    for index, shape in enumerate(pec_shapes):
-        shape = _continue_wall_cylinder(
+
+    def continued(shape):
+        return _continue_wall_cylinder(
             grid, shape, axis_nodes, lines, axis_cells, getattr(grid, 'domain', None), walls,
         )
+
+    for index, (drawn, (shape, joined)) in enumerate(zip(pec_shapes, joined_rods(grid, pec_shapes), strict=True)):
+        shape = continued(shape)
         fn = _get_sdf_fn(shape)
         if fn is None and isinstance(shape, PolylineWire) and float(shape.radius) < 0.5 * min(widths):
             continue
@@ -232,8 +237,9 @@ def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
                     f'conformal PEC: the {type(shape).__name__} holds no grid node, so the cut-cell '
                     'operands would drop it; refine the mesh or use the staircase')
         carried.append((shape, fn))
-        owner = np.where(shape_sdf < sdf, index, owner)
-        sdf = np.minimum(sdf, shape_sdf)
+        own = periodic_sdf(grid, continued(seamless(grid, [drawn])[0]), coords, _get_sdf_fn(drawn), xp=np) if joined else shape_sdf
+        owner = np.where(own < nearest, index, owner)
+        nearest, sdf = np.minimum(nearest, own), np.minimum(sdf, shape_sdf)
     base = sdf[:-1, :-1, :-1]
 
     def union_at(half_axes):

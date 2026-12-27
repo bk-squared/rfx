@@ -46,11 +46,9 @@ def _wave(height):
 def test_the_launched_wave_is_that_of_a_guide_with_walls_on_nodes(height):
     ahead, behind = _wave(18 * MM)
     cut_ahead, cut_behind = _wave(height)
-    share = np.ones(7)
-    share[-1] = height / (3 * MM) - 6
     peak = np.abs(ahead).max()
-    np.testing.assert_allclose(cut_ahead, ahead[:, :1] * share, rtol=0, atol=1e-5 * peak)
-    np.testing.assert_allclose(cut_behind, behind[:, :1] * share, rtol=0, atol=1e-5 * peak)
+    np.testing.assert_allclose(cut_ahead, np.broadcast_to(ahead[:, :1], cut_ahead.shape), rtol=0, atol=1e-5 * peak)
+    np.testing.assert_allclose(cut_behind, np.broadcast_to(behind[:, :1], cut_behind.shape), rtol=0, atol=1e-5 * peak)
     assert np.abs(behind).max() < 5e-3 * peak
 
 

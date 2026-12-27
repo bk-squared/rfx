@@ -42,11 +42,12 @@ def driven_edges(sources, shape):
             for cell in (src.cells(shape) if isinstance(src, FloquetSheet) else ((src.i, src.j, src.k),))]
 
 
-def plane_columns(sources, shape, keep=None):
+def plane_columns(sources, shape, keep=None, conformal=None):
     """The other edges of each plane, as rows for :func:`rfx.core.drives.drive_layout`.
 
     The source table carries the conductor weight of the owning edge. Admission holds every weight at
     one, so the shares are one; with a traced weight each edge carries the derivative of its own.
+    ``conformal`` holds the open fractions: a cut edge stores that part of the same field.
     """
     rows = []
     for n, src in enumerate(sources):
@@ -60,6 +61,9 @@ def plane_columns(sources, shape, keep=None):
         weight = keep[("ex", "ey", "ez").index(src.component)] if keep is not None else None
         if weight is not None and is_tracer(weight):
             share = weight[tuple(np.asarray(cells).T)] / weight[own]
+        if conformal is not None:
+            weight = conformal[("ex", "ey", "ez").index(src.component)]
+            share = share * weight[tuple(np.asarray(cells).T)] / weight[own]
         rows.append((n, src.component, cells, share))
     return tuple(rows)
 

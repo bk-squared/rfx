@@ -126,6 +126,33 @@ def microstrip_impedance(
     return z0, eps_eff
 
 
+def _wide_ratio(z0: float, eps_r: float) -> float:
+    b = _ETA_0 * math.pi / (2.0 * z0 * math.sqrt(eps_r))
+    if b <= 1.0:
+        return -math.inf
+    return (2.0 / math.pi) * (
+        b - 1.0 - math.log(2.0 * b - 1.0)
+        + (eps_r - 1.0) / (2.0 * eps_r)
+        * (math.log(b - 1.0) + 0.39 - 0.61 / eps_r)
+    )
+
+
+def _narrow_ratio(z0: float, eps_r: float) -> float:
+    a = (
+        z0 / 60.0 * math.sqrt((eps_r + 1.0) / 2.0)
+        + (eps_r - 1.0) / (eps_r + 1.0) * (0.23 + 0.11 / eps_r)
+    )
+    return 8.0 * math.exp(a) / (math.exp(2.0 * a) - 2.0)
+
+
+def _wide_limit(eps_r: float) -> float:
+    """The impedance at which the wide-strip form gives ``w/h = 2``."""
+    low, high = 10.0 / math.sqrt(eps_r), 1000.0 / math.sqrt(eps_r)
+    while low < (middle := 0.5 * (low + high)) < high:
+        low, high = (middle, high) if _wide_ratio(middle, eps_r) >= 2.0 else (low, middle)
+    return high
+
+
 def microstrip_width(z0: float, height: float, eps_r: float) -> float:
     """Trace width that yields a target characteristic impedance (synthesis).
 
@@ -150,30 +177,21 @@ def microstrip_width(z0: float, height: float, eps_r: float) -> float:
     Notes
     -----
     Closed-form Wheeler/Hammerstad synthesis (Pozar §3.8, eq. 3.197).
-    A trial ``w/h`` is computed for both the narrow and wide regimes and
-    the branch consistent with its own validity condition is selected.
+    The wide-strip form is used where it gives ``w/h`` of 2 or more, and the
+    narrow-strip form otherwise. The two differ by up to 1.3 % at ``w/h = 2``,
+    so the narrow one is led to 2 there, smoothly from ``w/h = 1.5``: a higher
+    target always gives a narrower strip.
     """
     if not (z0 > 0.0):
         raise ValueError(f"z0 must be positive (ohm), got {z0!r}")
     _validate_geometry(height, eps_r)
 
-    b = _ETA_0 * math.pi / (2.0 * z0 * math.sqrt(eps_r))
-    if b > 1.0:
-        u_wide = (2.0 / math.pi) * (
-            b - 1.0 - math.log(2.0 * b - 1.0)
-            + (eps_r - 1.0) / (2.0 * eps_r)
-            * (math.log(b - 1.0) + 0.39 - 0.61 / eps_r)
-        )
-    else:
-        u_wide = float("-inf")
-
-    a = (
-        z0 / 60.0 * math.sqrt((eps_r + 1.0) / 2.0)
-        + (eps_r - 1.0) / (eps_r + 1.0) * (0.23 + 0.11 / eps_r)
-    )
-    u_narrow = 8.0 * math.exp(a) / (math.exp(2.0 * a) - 2.0)
-
-    u = u_wide if u_wide >= 2.0 else u_narrow
+    u = _wide_ratio(z0, eps_r)
+    if not u >= 2.0:
+        u = _narrow_ratio(z0, eps_r)
+        if u > 1.5:
+            joint = _narrow_ratio(_wide_limit(eps_r), eps_r)
+            u += (2.0 - joint) * ((u - 1.5) / (joint - 1.5)) ** 2
 
     if not (0.05 <= u <= 20.0):
         warnings.warn(

@@ -216,7 +216,7 @@ def test_mixed_observers_cover_ladder_and_outward_flux_faces():
     xs = [[0.004, 0.0045, 0.005]]
     observers, base, total, faces, names = _prepare_mixed_observers(
         declaration_variant, sim._msl_ports, np.array([1e9]), grid, jnp,
-        sim._ports, "flux", xs, sim)
+        sim._ports, "flux", xs, sim, [None])
     z = round((_H_SUB / 2) / float(grid.cells(2)[0])) * float(grid.cells(2)[0])
     assert total == 3
     assert [p.position for p in observers._probes[base:]] == [(x, y, z) for x in xs[0]]
@@ -229,9 +229,10 @@ def test_mixed_observers_cover_ladder_and_outward_flux_faces():
     margin = 3 * float(grid.dx)
     assert coords == pytest.approx([x_feed - margin, x_feed + margin,
                                      y - margin, y + margin, _H_SUB + margin])
-    assert monitors[names[0]].axis == "x"
-    assert monitors[names[0]].coordinate == xs[0][0]
-    assert monitors[names[0]].size is None
+    (line,), = names
+    assert monitors[line].axis == "x"
+    assert monitors[line].coordinate == xs[0][0]
+    assert monitors[line].size is None
     assert len(observers._flux_monitors) == 6
 
 

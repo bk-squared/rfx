@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import is_tracer, rounded_value
 from rfx.geometry.csg import Box, _grid_coords
 from rfx.geometry.rasterize_grid import (
     GridCoords, cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
@@ -121,6 +121,7 @@ class DCFilmGeometry:
     normal: int
     realized_area: float | None
     declared_area: float | None
+    share: object = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,8 @@ class FilmFootprint:
     plane: object
     drawn: object
     order: int
+    rectangular: bool = True
+    share: object = None
 
     @property
     def footprint(self):
@@ -138,69 +141,57 @@ class FilmFootprint:
 
 
 def separate_film_footprints(films, grid):
-    """Leave an empty cell at each unauthorized face between DC films.
+    """Leave an empty cell across each drawn gap between DC films of one plane.
 
-    Each transverse column is independent. Compare the two incident rows'
-    drawn coverage fractions; a floating-point tie belongs to the earlier
-    declaration. The shared sheet predicate owns tolerance and image joins.
+    Every line of cells along an axis is judged on the union of the drawn
+    intervals of the films that hold a cell of it, so films that cover a
+    stretch together are one, however they are cut. Where the cells on the two
+    sides of a gap are neighbours or one cell, the side drawn over less of its
+    cell loses it; a floating-point tie belongs to the earlier declaration.
+    Films that meet end to end inside a cell share its load by the area each
+    covers, see ``cell_shares``.
     """
-    from rfx.boundaries.pec import _sheet_pair_touches
-    from rfx.model.film_geometry import refuse_traced_film_pairs
-    if len(films) < 2:
-        return films
+    from rfx.model.film_geometry import cell_shares, cells_lost_beside_gaps, refuse_traced_film_pairs
     if any(is_tracer(v) for v in jax.tree_util.tree_leaves(
             (_grid_coords(grid), [(f.mask, f.plane, f.drawn) for f in films]))):
         refuse_traced_film_pairs(films, grid)
         return films
     masks = [np.array(f.mask, dtype=bool) for f in films]
-    periodic = tuple(a in getattr(grid, 'periodic_axes', '') for a in 'xyz')
-    nodes = _grid_coords(grid)
-
-    def coverage(film, axis, row):
-        lo, hi, _, length = film.drawn[axis]
-        x = float(nodes[axis][row])
-        width = float(grid.cells(axis)[row])
-        return max(max(0., min(x + width, hi + shift) - max(x, lo + shift)) / width
-                   for shift in ((0., length, -length) if periodic[axis] else (0.,)))
-
-    for i, left in enumerate(films):
-        for j in range(i + 1, len(films)):
-            right = films[j]
-            if left.normal != right.normal or left.plane != right.plane:
+    shares = [None] * len(films)
+    planes = {}
+    for i, film in enumerate(films):
+        planes.setdefault((film.normal, film.plane), []).append(i)
+    for (normal, _), members in planes.items():
+        flat = np.stack([masks[i].any(axis=normal) for i in members])
+        together = [films[i] for i in members]
+        axes = [a for a in range(3) if a != normal]
+        nodes = [np.asarray(_grid_coords(grid)[a], dtype=float) for a in axes]
+        widths = [np.asarray(grid.cells(a), dtype=float) for a in axes]
+        lengths = [float(grid.domain[a]) if 'xyz'[a] in getattr(grid, 'periodic_axes', '') else None for a in axes]
+        lost = np.zeros_like(flat)
+        for t, axis in enumerate(axes):
+            if flat.shape[1 + t] == 1 or len(members) == 1 and lengths[t] is None:
                 continue
-            a, b = masks[i].any(axis=left.normal), masks[j].any(axis=left.normal)
-            for axis in range(3):
-                if axis == left.normal or _sheet_pair_touches(left, right, axis, periodic):
-                    continue
-                t = axis - (axis > left.normal)
-                aa, bb = np.moveaxis(a, t, 0), np.moveaxis(b, t, 0)
-                n = len(aa)
-                for row in range(n):
-                    for other in (row - 1, row, row + 1):
-                        if not periodic[axis] and not 0 <= other < n:
-                            continue
-                        other %= n
-                        conflict = aa[row] & bb[other]
-                        if not conflict.any():
-                            continue
-                        ca, cb = coverage(left, axis, row), coverage(right, axis, other)
-                        earlier_loses = (ca < cb and not np.isclose(ca, cb, rtol=0, atol=1e-12))
-                        if np.isclose(ca, cb, rtol=0, atol=1e-12):
-                            earlier_loses = left.order > right.order
-                        if earlier_loses:
-                            aa[row, conflict] = False
-                        else:
-                            bb[other, conflict] = False
-            masks[i] &= np.expand_dims(a, left.normal)
-            masks[j] &= np.expand_dims(b, left.normal)
-    return [replace(f, mask=jnp.asarray(m)) for f, m in zip(films, masks)]
+            lines = np.moveaxis(flat, 1 + t, 1)
+            patterns, which = np.unique(lines.reshape(-1, lines.shape[2]), axis=1, return_inverse=True)
+            for number, pattern in enumerate(patterns.T):
+                removed = cells_lost_beside_gaps(
+                    pattern.reshape(lines.shape[:2]), together, axis, nodes[t], widths[t], lengths[t])
+                np.moveaxis(lost, 1 + t, 1)[:, :, np.ravel(which) == number] |= removed[:, :, None]
+        for i, gone, share in zip(members, lost, cell_shares(flat & ~lost, together, axes, nodes, widths, lengths)):
+            masks[i] &= ~np.expand_dims(gone, normal)
+            shares[i] = share
+    return [replace(f, mask=jnp.asarray(m), share=share) for f, m, share in zip(films, masks, shares)]
 
 
-def dc_footprint_areas(shape, grid, mask, normal):
-    """Area of the actual cell footprint, independent of folded conductivity."""
+def dc_footprint_areas(shape, grid, mask, normal, share=None):
+    """Area of the actual cell footprint, independent of folded conductivity.
+
+    A cell shared with other films counts by this film's ``share`` of it.
+    """
     tangents = [a for a in range(3) if a != normal]
     widths = [np.asarray(grid.cells(a), dtype=float) for a in tangents]
-    footprint = np.asarray(mask, dtype=bool).any(axis=normal)
+    footprint = np.asarray(mask, dtype=bool).any(axis=normal) * (1. if share is None else share)
     if isinstance(shape, Box):
         coords = _grid_coords(grid)
         spans = []
@@ -458,18 +449,25 @@ def admit_dc_plane(conductor, grid, *, pmc_faces=None, mode=None):
                                        code='dc_film_pmc')
 
 
-def _fold_dc_plane(grid, conductor, materials, mask, normal):
-    """In-plane cell coverage, carried only by tangential edges on one node."""
+def _fold_dc_plane(grid, conductor, materials, mask, normal, share=None):
+    """In-plane cell coverage, or its ``share``, carried only by tangential edges on one node.
+
+    Many films can add up on an edge. Every product is rounded by itself at the precision of the cells' conductivity, so
+    that a plain and a compiled call add the same numbers whatever the type of the film's values.
+    """
     from rfx.core.yee import lumped_components
     from rfx.model.materials import edge_coverage_weights
+    dtype = materials.sigma.dtype
     normal, plane = dc_film_plane(conductor.shape, grid)
     footprint = mask.any(axis=normal)
-    field = jnp.broadcast_to(jnp.expand_dims(footprint, normal), materials.sigma.shape)
+    cover = footprint if share is None else footprint * share
+    field = jnp.broadcast_to(jnp.expand_dims(cover, normal), materials.sigma.shape)
     periodic = tuple(a in getattr(grid, 'periodic_axes', '') for a in 'xyz')
-    weights = edge_coverage_weights(grid, field.astype(materials.sigma.dtype), periodic)
+    weights = edge_coverage_weights(grid, field.astype(dtype), periodic)
     dual = (e_node_dual_spacings((grid.dx_arr, grid.dy_arr, grid.dz)[normal])[plane]
             if hasattr(grid, 'dx_arr') else float(grid.duals(normal)[0]))
-    density = conductor.sigma_bulk * conductor.thickness / dual
+    sigma, thickness, over = (jnp.asarray(v, dtype) for v in (conductor.sigma_bulk, conductor.thickness, 1 / dual))
+    density = rounded_value(rounded_value(sigma * thickness) * over)
     view = [1, 1, 1]
     view[normal] = grid.shape[normal]
     on_plane = (jnp.arange(grid.shape[normal]) == plane).reshape(view)
@@ -479,7 +477,8 @@ def _fold_dc_plane(grid, conductor, materials, mask, normal):
             merged.append(previous)
             continue
         weight = jnp.where(on_plane, weights[component], 0)
-        merged.append(density * weight + (0 if previous is None else previous))
+        load = rounded_value(density * weight)
+        merged.append(load if previous is None else jnp.asarray(previous, dtype) + load)
     n_cells = grid.shape[normal] - (not periodic[normal])
     layer = jnp.minimum(plane, n_cells - 1)
     cell_mask = jnp.broadcast_to(jnp.expand_dims(footprint, normal), mask.shape)
@@ -670,7 +669,7 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
                 row.label = f"legacy:film-entry:{geometry_key}"
                 outcomes[("film-entry", geometry_key)] = row, finding
         mask, normal = film.mask, film.normal
-        materials, mask = _fold_dc_plane(grid, conductor, materials, mask, normal)
+        materials, mask = _fold_dc_plane(grid, conductor, materials, mask, normal, film.share)
         if geometry_masks is not None:
             geometry_masks.append((geometry_key, mask))
         return materials, pec_mask
@@ -689,13 +688,14 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             if nonuniform:
                 density = density * jnp.ones_like(materials.sigma)
             sigma_sheet = jnp.where(mask, density, 0.0)
-            from rfx.geometry.sheet_width import sheet_row_weights
+            from rfx.geometry.sheet_width import sheet_drawn_cells, sheet_row_weights
             weights, rims = sheet_row_weights(conductor.shape, normal, coords, sizes, mask, grid)
+            shares, halves = sheet_drawn_cells(conductor.shape, normal, coords, sizes, grid)
             sheet_specs.append(SheetImpedanceSpec(
                 mask=mask, normal_axis=normal, g_sheet=conductance,
                 sigma_sheet=sigma_sheet, plane=plane,
                 unwrapped_footprint=unwrapped, row_weights=weights, rim_rows=rims, drawn=drawn,
-                edge_u=edge_u, edge_v=edge_v,
+                edge_u=edge_u, edge_v=edge_v, density=density, edge_shares=shares, half_cells=halves,
                 join_by_bounds=isinstance(conductor.shape, Box)))
         return materials, pec_mask
 

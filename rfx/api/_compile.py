@@ -22,6 +22,7 @@ from rfx.boundaries.depths import resolve_face_depths
 
 import math  # noqa: F401
 
+import jax
 import jax.numpy as jnp
 import numpy as np  # noqa: F401
 
@@ -394,6 +395,7 @@ class _CompileMixin:
         """Use one source center for waveguide builders and cutoff checks."""
         return entry.f0 if entry.f0 is not None else self._default_waveguide_f0(freqs)
 
+    @jax.ensure_compile_time_eval()
     def _build_waveguide_port_config(
         self,
         entry: _WaveguidePortEntry,

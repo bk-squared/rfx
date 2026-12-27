@@ -601,8 +601,11 @@ def _plan_observables(observables: dict, *, freq_max: float, extent: Sequence[fl
     notes: list[str] = []
     for index, entry in enumerate(_list(observables["probes"], "observables.probes")):
         what = f"observables.probes[{index}]"
-        payload = _keys(entry, what, ("position", "component"), ("allow_in_absorber",))
+        payload = _keys(entry, what, ("position", "component"), ("allow_in_absorber", "edge_voltage"))
         component = payload["component"]
+        if payload.get("edge_voltage"):
+            notes.append(f"{what} reads an edge voltage per cell length in rfx; the script records the field there, "
+                         "which is the same number unless conformal metal shortens the edge")
         if component not in _E_AXIS and component not in _H_AXIS:
             raise _refuse(f"{what} component {component!r}", "a point probe records one of ex, ey, ez, hx, hy, hz")
         point, snapped = _point(grid, payload, component, what, unit_m)

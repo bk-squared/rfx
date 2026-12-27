@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -29,6 +30,13 @@ class WallOperator:
     wall_faces: frozenset
     footprint: object = None
     inner_h: tuple | None = None
+
+    def screen_layout(self, edge_sets):
+        """Drop the wall voltage on every edge that a layout array makes metal."""
+        masks = [self.mask_ex, self.mask_ey, self.mask_ez]
+        for _, _, _, axis, indices, values in edge_sets:
+            masks[axis] = masks[axis].at[indices].min(values == 0)
+        return replace(self, mask_ex=masks[0], mask_ey=masks[1], mask_ez=masks[2])
 
 
 HELD_PERMEABILITY = 1e15
@@ -143,26 +151,23 @@ def _empty(shape):
     return tuple(np.zeros(shape, dtype=bool) for _ in range(3))
 
 
-def _solids_as_drawn(records, lossy, shape, periodic, with_images):
+def _solids_as_drawn(records, lossy, sheets, wires, shape, periodic, with_images):
     """The cells each metal solid keeps, all metal cells, and the edges that perfect metal holds.
 
     A later solid takes the cells it shares with an earlier one, as one material does from another. An edge that
-    a perfect solid, a sheet or a wire also carries stays perfect: it shorts the lossy one beside it.
+    a perfect solid, a sheet or a wire also carries stays perfect: it shorts the lossy one beside it. The sheets
+    and wires are read together, a pinned sheet among them, so the edge that joins two of them counts.
     """
     metal, seen = np.zeros(shape, dtype=bool), {}
     for key, (cells, _, _) in reversed(records.items()):
         if cells is not None:
             cells = np.asarray(cells, dtype=bool)
             seen[key], metal = with_images(cells & ~metal), metal | cells
-    perfect = list(_empty(shape))
-    for key, (_, sheet, wire) in records.items():
-        cells = None if key in lossy else seen.get(key)
-        if cells is None and (key in lossy or sheet is None and wire is None):
-            continue
-        edges = realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
-                                        wires=() if wire is None else (wire,), periodic=periodic)
-        if edges is not None:
-            perfect = [p | np.asarray(q) for p, q in zip(perfect, edges)]
+    perfect = [np.array(m) for m in realized_pec_edge_masks(np.zeros(shape, dtype=bool), sheets=sheets, wires=wires,
+                                                            periodic=periodic)]
+    for key, cells in seen.items():
+        if key not in lossy:
+            perfect = [p | np.asarray(q) for p, q in zip(perfect, realized_pec_edge_masks(cells, periodic=periodic))]
     return seen, with_images(metal), perfect
 
 
@@ -207,7 +212,8 @@ def build_wall_operator(sim, root, film, *, lane):
     lossy = [{id(e) for e in sim._geometry if drawn_entry(e).shape is entry.shape} if entry.shape is not None else set()
              for entry in entries]
     if any(lossy):
-        seen, metal, perfect = _solids_as_drawn(records, set().union(*lossy), shape, periodic, with_images)
+        seen, metal, perfect = _solids_as_drawn(records, set().union(*lossy), root.sheets, root.wires,
+                                                shape, periodic, with_images)
     for entry, keys in zip(entries, lossy):
         conductance = 1 / jnp.sqrt(jnp.pi * entry.f0 * MU_0 / entry.sigma_bulk)
         candidates, kept = [], 0
@@ -299,8 +305,9 @@ def build_wall_operator(sim, root, film, *, lane):
             masks[c] |= np.asarray(m)
             if film.sigma_sheet[c] is not None:
                 sigma[c] = sigma[c] + film.sigma_sheet[c]
-    return WallOperator(mask_ex=jnp.asarray(masks[0]), mask_ey=jnp.asarray(masks[1]),
-                        mask_ez=jnp.asarray(masks[2]), sigma_sheet=jnp.stack(sigma),
+    with jax.ensure_compile_time_eval():
+        mask_ex, mask_ey, mask_ez = (jnp.asarray(m) for m in masks)
+    return WallOperator(mask_ex=mask_ex, mask_ey=mask_ey, mask_ez=mask_ez, sigma_sheet=jnp.stack(sigma),
                         wall_faces=faces, footprint=None if film is None else film.footprint,
                         inner_h=inner)
 

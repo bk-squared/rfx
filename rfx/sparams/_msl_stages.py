@@ -132,12 +132,13 @@ def _msl_geometry(
     _C0_MSL = 1.0 / float(np.sqrt(_MU_0 * _EPS_0))
     _msl_pec_sheets: list = []
     _msl_pec_wires: list = []
+    _msl_sheet_specs: list = []
     _msl_assembled = (
         self._assemble_materials_nu(
-            grid, pec_sheets=_msl_pec_sheets, pec_wires=_msl_pec_wires)
+            grid, sheet_specs=_msl_sheet_specs, pec_sheets=_msl_pec_sheets, pec_wires=_msl_pec_wires)
         if is_nonuniform
         else self._assemble_materials(
-            grid, pec_sheets=_msl_pec_sheets, pec_wires=_msl_pec_wires)
+            grid, sheet_specs=_msl_sheet_specs, pec_sheets=_msl_pec_sheets, pec_wires=_msl_pec_wires)
     )
     _msl_materials = _msl_assembled[0]
     from rfx.boundaries.pec import (
@@ -207,7 +208,7 @@ def _msl_geometry(
         )
         _k_lo_tr, _k_hi_tr = _trace_planes(
             _msl_pec_edge_masks, meta["normal_idx"], _ij, meta["k_top"],
-            periodic=self._periodic_flags())
+            periodic=self._periodic_flags(), line=meta["prop_idx"], magnetic=self._boundary_spec.pmc_faces())
         if _k_lo_tr is None:
             raise RuntimeError(
                 "compute_msl_s_matrix: no realized PEC trace conductor "
@@ -228,6 +229,11 @@ def _msl_geometry(
         "compute_msl_s_matrix", entries, port_idx_meta, _msl_materials,
         _msl_assembled[1], _msl_assembled[2], trace_k_per_port, eps_override=eps_override,
     )
+    from rfx.measurement.port_span import refuse_uneven_msl_lines
+    refuse_uneven_msl_lines(
+        "compute_msl_s_matrix", self, entries, port_idx_meta, trace_k_per_port, grid, _msl_materials,
+        debye=_msl_assembled[1], lorentz=_msl_assembled[2], edges=_msl_pec_edge_masks, sheet_specs=_msl_sheet_specs,
+        eps_override=eps_override)
     return dz_arr, port_idx_meta, beta0_per_port, z0_hj_per_port, eps_r_ref_per_port, line_eps_per_port, declared_refs, trace_k_per_port
 
 
@@ -346,7 +352,9 @@ def _score_msl_record(
                 records=variant._probes[_witness_base:_witness_base + _witness_total],
                 grid=grid, sim=variant)
             from rfx.sparams._tail_witness import msl_time_channels
-            _plane_records = getattr(_ts_result, "dft_time_records", None)
+            from rfx.measurement.cut_fields import edge_voltage_records
+            _plane_records = edge_voltage_records(getattr(_ts_result, "dft_time_records", None) or {},
+                                                  _ts_result.dft_planes)
             _channels = msl_time_channels(
                 _plane_records, ez_probe_names, h_probe_names, h_stencils,
                 port_idx_meta, trace_k_per_port, dz_arr,
@@ -371,9 +379,10 @@ def _integrate_msl_port(
     i_first_per_port, jnp, meta, msl_loop_current, msl_modal_voltage, msl_ports, p_idx,
     planes, raw_3probe_dump_path, raw_i1_left, raw_i1_same_index, trace_k_per_port, v_per_port, variant,
 ):
+    from rfx.measurement.cut_fields import edge_voltage_plane
     vs = []
     for nm in ez_probe_names[p_idx]:
-        ez_plane = jnp.asarray(planes[nm].accumulator)
+        ez_plane = jnp.asarray(edge_voltage_plane(planes[nm]))
         _v_region = variant._dft_plane_regions.get(nm)
         if (
             _v_region is not None

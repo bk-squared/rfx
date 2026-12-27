@@ -12,7 +12,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from rfx import CurvedPatch, DesignRegion, GaussianPulse, Grid, PolylineWire, Simulation, TopologyDesignRegion, Via
+from rfx import DesignRegion, GaussianPulse, Grid, Simulation, TopologyDesignRegion
 from rfx._traced_input_table import ROWS
 from rfx._traced_inputs import TracedStaticInput, admit_traced_inputs, walk
 from rfx.boundaries.spec import Boundary
@@ -202,17 +202,14 @@ FRAME_CASES = (
     ("shard_distributed_override", "rfx/api/_execute.py", 0),
     ("RingdownSpec", "rfx/ringdown/__init__.py", 0),
     ("Boundary", "rfx/boundaries/spec.py", 0),
-    ("PolylineWire", "rfx/geometry/csg.py", 0),
-    ("Via", "rfx/geometry/via.py", 0),
-    ("CurvedPatch", "rfx/geometry/curved.py", 0),
     ("Grid", "rfx/grid.py", 0),
+    ("add", "rfx/api/__init__.py", 0),
     ("add_wall_loss", "rfx/api/_wall_loss.py", 0),
 )
 SPECS = {
     "RingdownSpec": RingdownSpec().__post_init__,
     "Boundary": Boundary("pec", "pec").__post_init__,
-    "PolylineWire": PolylineWire(((0., 0., 0.), (1., 0., 0.)), .1).__post_init__,
-    **{cls.__name__: object.__new__(cls).__init__ for cls in (Via, CurvedPatch, Grid)},
+    "Grid": object.__new__(Grid).__init__,
 }
 
 
@@ -249,7 +246,8 @@ def test_t9_body_warning_keeps_caller(method, source, baseline_frames):
 
 def test_t9_every_static_owner_has_a_frame_case():
     owners = {owner for owner, _, state, _ in ROWS if state == "static"}
-    expected = {owner.removeprefix("Simulation.") for owner in owners}
+    added = {"PolylineWire", "Via", "CurvedPatch"}
+    expected = {"add" if owner in added else owner.removeprefix("Simulation.") for owner in owners}
     assert expected <= {method for method, _, _ in FRAME_CASES}
 
 

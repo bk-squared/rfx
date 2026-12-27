@@ -35,6 +35,32 @@ def _warn_refused_mixed_entries(port_names, mask):
     )
 
 
+def _warn_dependent_msl_drives(S_msl, freqs, condition):
+    """Name the bins where the drives of two or more microstrip ports leave the waves unsolved."""
+    if S_msl.shape[0] < 2:
+        return
+    lost = ~np.isfinite(np.asarray(jax.lax.stop_gradient(S_msl))).all(axis=(0, 1))
+    if lost.any():
+        warnings.warn(
+            f"compute_mixed_s_matrix: the microstrip columns are NaN at {int(lost.sum())} of {lost.size} "
+            f"frequencies ({', '.join(f'{f / 1e9:.4g}' for f in np.asarray(freqs)[lost][:8])} GHz). S is solved from "
+            "the waves of all microstrip lines together, and there a drive sent no wave or two drives "
+            "gave the same waves. Check that each drive's band holds these bins and that every line "
+            "reaches its port.",
+            AccuracyWarning, stacklevel=3,
+        )
+    solved = np.asarray(condition) < 1e300
+    if solved.any() and np.max(condition[solved]) > 1e3:
+        worst = int(np.argmax(np.where(solved, condition, 0)))
+        warnings.warn(
+            f"compute_mixed_s_matrix: the microstrip drives are nearly dependent, condition number up to "
+            f"{condition[worst]:.3g} at {np.asarray(freqs)[worst] / 1e9:.4g} GHz (cond_a). An error in a recorded wave "
+            "enters S enlarged by up to that factor, in both magnitude channels. Check settling_db and that each "
+            "drive excites its own line.",
+            AccuracyWarning, stacklevel=3,
+        )
+
+
 def _mixed_reciprocity_deviation(S):
     """Worst magnitude disagreement over finite reciprocal pairs and bins."""
     s = np.abs(np.asarray(jax.lax.stop_gradient(S)))

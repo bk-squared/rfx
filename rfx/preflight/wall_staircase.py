@@ -25,7 +25,7 @@ def warn_wall_staircase(sim, warn) -> None:
     warn.warn(PreflightWarning(
         f"add_wall_loss on {kinds} uses staircase faces. For curved or slanted "
         "surfaces, the loss stays too large on any mesh, 1.2 times for a round "
-        "rod and up to 1.26 times seen, so refining does not cure it. Check "
+        "rod and up to 1.28 times seen, so refining does not cure it. Check "
         "against an independent reference for the same shape and mode before "
         "using loss or Q.",
         code="wall_loss_staircase", severity="warning", source="warn_wall_staircase",

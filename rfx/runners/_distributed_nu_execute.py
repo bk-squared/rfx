@@ -210,7 +210,9 @@ def execute_from_materials(
     from rfx.model.materials import with_sheet_law
     rlc_metas = metadata(self, grid, with_sheet_law(materials, sheet_impedance, grid), debye_spec=debye_spec)
     from rfx.stepping.slab_ports import global_plan
-    port_plan = global_plan(self, grid, port_specs, lane, s_param_freqs, compute_s_params)
+    from rfx.stepping.slab_setup import replicate_live_metrics
+    mesh_grid = replicate_live_metrics(grid, mesh)
+    port_plan = global_plan(self, mesh_grid, port_specs, lane, s_param_freqs, compute_s_params)
 
     if _realized.ACTIVE is not None:
         _realized.sources(grid, materials, sources, "distributed_nu.sources")
@@ -299,7 +301,7 @@ def execute_from_materials(
         result = result()
 
     return (
-        grid,
+        mesh_grid,
         dict(
             result,
             settling_echo_bound=echo_bound,

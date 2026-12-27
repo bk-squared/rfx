@@ -1098,6 +1098,11 @@
               "allow_in_absorber": {
                 "type": "boolean",
                 "default": false
+              },
+              "edge_voltage": {
+                "type": "boolean",
+                "default": false,
+                "description": "True for a probe that port_power() added: on an edge that conformal metal shortens it reads the edge voltage per cell length, not the field."
               }
             }
           }

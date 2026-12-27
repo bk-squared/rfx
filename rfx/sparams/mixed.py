@@ -28,7 +28,8 @@ from rfx.sources.sources import GaussianPulse
 
 from rfx.api._spec import MixedSMatrixResult
 
-from rfx.sparams._mixed_checks import _mixed_refusal_mask, _warn_refused_mixed_entries
+from rfx.measurement.sparam_assembly import _single_line_drives
+from rfx.sparams._mixed_checks import _mixed_refusal_mask, _warn_dependent_msl_drives, _warn_refused_mixed_entries
 from rfx.sparams._port_reference import renormalize_power_waves
 
 from rfx.sparams._common import (
@@ -84,6 +85,13 @@ def compute_mixed_s_matrix(
     declared ``impedance=`` (``z0_ref``): MSL waves are formed at
     the analytic line Z0 (``line_impedances``) and the matrix is then
     referred to ``z0_ref`` by ``renormalize_power_waves``.
+    With two or more MSL ports the MSL columns are solved from the waves of
+    all lines in all MSL drives, and the powers of the flux channel are
+    formed from the fields summed with the same solution, so the echo of a
+    line that is not driven is no part of S. ``cond_a`` holds the condition
+    number of that solution. Only strips in the same chamber divide the
+    flux surface halfway between neighbours, including across periodic seams.
+    Gaps below four board heights in that chamber require ``magnitude_channel="wave"``.
     The microstrip line assumes unit relative permeability and omits
     substrate poles. An AccuracyWarning names affected microstrip ports.
 
@@ -95,8 +103,8 @@ def compute_mixed_s_matrix(
     measured line ratio on an interface-aligned mesh. Off-diagonal
     MAGNITUDES are therefore taken from Poynting flux by default:
     auto-registered surfaces (a closed 5-face box around each
-    lumped/wire port over the z-lo ground; a full cross-section plane
-    at each MSL port's probe-0 x) give per-drive net powers, and
+    lumped/wire port over the z-lo ground and each MSL port's share of
+    its chamber at probe 0) give per-drive net powers, and
 
         |S_ij|^2 = P_arrive,i / (P_net,j / (1 - |S_jj|^2))
 
@@ -245,9 +253,10 @@ def compute_mixed_s_matrix(
 
     _mx_pec_sheets: list = []
     _mx_pec_wires: list = []
+    _mx_sheet_specs: list = []
     materials, debye_spec, lorentz_spec, pec_mask, _, _, _ = \
         self._assemble_materials(
-            grid, pec_sheets=_mx_pec_sheets, pec_wires=_mx_pec_wires)
+            grid, sheet_specs=_mx_sheet_specs, pec_sheets=_mx_pec_sheets, pec_wires=_mx_pec_wires)
     from rfx.boundaries.pec import (
         realized_pec_edge_masks as _rpem_mx,
     )
@@ -274,6 +283,10 @@ def compute_mixed_s_matrix(
         "compute_mixed_s_matrix", entries, port_idx_meta, materials, debye_spec, lorentz_spec,
         trace_k_per_port,
     )
+    from rfx.measurement.port_span import refuse_uneven_msl_lines
+    refuse_uneven_msl_lines(
+        "compute_mixed_s_matrix", self, entries, port_idx_meta, trace_k_per_port, grid, materials, debye=debye_spec,
+        lorentz=lorentz_spec, edges=_mx_pec_edge_masks, sheet_specs=_mx_sheet_specs)
 
     if not skip_preflight:
         _diagnostics = report_diagnostics(self._auto_preflight(context="compute_mixed_s_matrix", check_ntff="advisory"))
@@ -290,9 +303,13 @@ def compute_mixed_s_matrix(
         jnp.complex128 if jax.config.x64_enabled else jnp.complex64
     )
 
+    line_windows = [None] * n_msl
+    if magnitude_channel == "flux":
+        from rfx.sparams._line_surfaces import power_windows
+        line_windows = power_windows(self, entries, port_idx_meta, trace_k_per_port, _mx_pec_edge_masks, grid)
     observers, _witness_base, _witness_total, flux_faces_lw, flux_names_msl = _mixed_stages._prepare_mixed_observers(
         declaration_variant, entries, freqs_arr, grid, jnp, lw_entries, magnitude_channel,
-        probe_xs, self,
+        probe_xs, self, line_windows,
     )
 
     v_lw = np.zeros((n_runs, n_lw, n_freqs_used), dtype=np.complex128)
@@ -308,6 +325,7 @@ def compute_mixed_s_matrix(
     settling_details = [{"status": "undetermined", "reason": "traced or unavailable S channels"} for _ in range(n_runs)]
     box_lw = np.zeros((n_runs, n_lw, n_freqs_used))
     plane_msl = np.zeros((n_runs, n_msl, n_freqs_used))
+    flux_runs: list = []
 
     for run_idx, (fam, loc) in enumerate(drive_plan):
         variant, names, h_names = _mixed_stages._prepare_mixed_drive(
@@ -321,6 +339,11 @@ def compute_mixed_s_matrix(
             n_freqs_used, n_lw, n_steps, pec_mask, plane_msl, run_idx,
             v_lw, variant, wire_mode,
         )
+        if fam == "msl" and n_msl > 1 and magnitude_channel == "flux":
+            flux_runs.append(jax.device_get({
+                name: raw["flux_monitors"][name]
+                for name in [face for faces in flux_faces_lw for face, _ in faces]
+                + [name for pieces in flux_names_msl for name in pieces]}))
 
         settling_db_runs, settling_details = _mixed_stages._score_mixed_record(
             _witness_base, _witness_total, dy_arr, dz_arr, freqs_arr, grid, h_names,
@@ -365,6 +388,10 @@ def compute_mixed_s_matrix(
         average=mid_step_average(freqs_arr, raw.get("dt", grid.dt)),
     )
     S = jnp.asarray(S, dtype=_complex_dtype)
+    single_line, cond_a = None, None
+    if n_msl > 1:
+        single_line, cond_a = _single_line_drives(v0_msl, i_msl, z0_hj_per_port, drive_plan)
+        _warn_dependent_msl_drives(S[n_lw:, n_lw:], freqs_arr, cond_a)
 
     z0_msl_fit, beta_railed_msl, fit_span_phase, fit_amplification = _mixed_stages._fit_mixed_impedance(
         beta0_per_port, entries, i_msl, jax, jnp, n_freqs_used,
@@ -384,8 +411,12 @@ def compute_mixed_s_matrix(
         msl_away = [
             (+1.0 if pe.direction == "+x" else -1.0) for pe in entries
         ]
+        box_single, plane_single = box_lw, plane_msl
+        if n_msl > 1:
+            box_single, plane_single = _mixed_stages._single_line_fluxes(
+                flux_runs, single_line, box_lw, plane_msl, flux_faces_lw, flux_names_msl, drive_plan)
         S, _ill_cond, _neg_power = _mixed_flux_magnitude_override(
-            S, box_lw, plane_msl, drive_plan, msl_away, n_lw,
+            S, box_single, plane_single, drive_plan, msl_away, n_lw,
             refused_columns=np.flatnonzero(np.all(refused_positions, axis=0)),
         )
         S = jnp.asarray(S, dtype=_complex_dtype)
@@ -492,6 +523,7 @@ def compute_mixed_s_matrix(
         probe_clearance=probe_clearance,
         reference_plane_offsets_m=plane_offsets_all,
         shift_beta=shift_beta_all,
+        cond_a=cond_a,
     )
     _warn_if_ringdown_truncated(
         settling_db_runs, port_names, num_periods=num_periods, witnesses=settling_details,

@@ -734,10 +734,20 @@ def _node_position(grid, idx) -> tuple:
     return tuple(host_node_of(grid, ax, int(idx[ax])) for ax in range(3))
 
 
-def _ringdown_probe_entries(grid, keys):
-    from rfx.api._spec import _ProbeEntry
-    return tuple(_ProbeEntry(position=_node_position(grid, idx), component=comp,
-                             allow_in_absorber=True) for comp, idx in keys)
+def _channel_index(keys):
+    """The first column of each key; a port's channel comes before an identification probe on the same edge."""
+    index: dict = {}
+    for n, key in enumerate(keys):
+        index.setdefault(key, n)
+    return index
+
+
+def _ringdown_probe_entries(grid, keys, n_port_keys=0):
+    """The run's extra probes: the port channels, summed over whole cells, then the declared field probes."""
+    from rfx.api._spec import _EdgeVoltageProbeEntry, _ProbeEntry
+    return tuple((_EdgeVoltageProbeEntry if n < n_port_keys else _ProbeEntry)(
+        position=_node_position(grid, idx), component=comp, allow_in_absorber=True)
+        for n, (comp, idx) in enumerate(keys))
 
 
 def _read_port_metas(lane: str, result, grid, boundary=None, port_ids=None) -> list:
@@ -997,12 +1007,13 @@ class RingdownRun:
         """
         resolve = _lane_resolver(self.lane, self.grid)
         keys = []
-        seen = set()
+        seen, declared = set(), set()
 
         def add(comp, idx, *, wire=True):
             key = (comp, tuple(int(v) for v in idx))
-            if key not in seen and (not wire or tuple(map(int, resolve(p := _node_position(self.grid, key[1])))) != key[1] or field_index(self.grid, p, comp) == key[1]):
-                seen.add(key)
+            taken = declared if not wire and comp.startswith("e") else seen
+            if key not in taken and (not wire or tuple(map(int, resolve(p := _node_position(self.grid, key[1])))) != key[1] or field_index(self.grid, p, comp) == key[1]):
+                taken.add(key)
                 keys.append(key)
 
         pads = tuple(int(getattr(self.grid, f"pad_{ax}_lo", 0)) for ax in "xyz")
@@ -1033,6 +1044,7 @@ class RingdownRun:
                                 "Move the port at least one cell inside.")
                         add(hname, back)
         from rfx.measurement.identification import resolve_identification_probes
+        self.n_port_keys = len(keys)
         self.identification_keys = resolve_identification_probes(
             self.spec.identification_probes, self.grid, pads, add, warn_duplicates=warn_identification)
         for comp, idx in keys:
@@ -1045,7 +1057,10 @@ class RingdownRun:
         return tuple(keys)
 
     def _identification_columns(self):
-        return [self.probe_keys.index(key) for key in self.identification_keys]
+        """The column of each identification probe: its own on an E edge, which a port's channel reads as a voltage."""
+        column = _channel_index(self.probe_keys)
+        column.update((key, n) for n, key in enumerate(self.probe_keys) if n >= self.n_port_keys)
+        return [column[key] for key in self.identification_keys]
 
     def _append_identification(self, Y, ts_all, n_user):
         columns = [n_user + j for j in self._identification_columns()]
@@ -1059,7 +1074,7 @@ class RingdownRun:
         _check_run_identification_memory(self)
         probes = self.sim._probes
         n_user = len(probes)
-        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.probe_keys), "RingdownRun.run"):
+        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.probe_keys, self.n_port_keys), "RingdownRun.run"):
             kwargs = {"keep_wire_port_sparams": True} if self.lane == "uniform" else {}
             result = call(**kwargs)
         return self._finish(result, n_user)
@@ -1199,7 +1214,7 @@ class RingdownRun:
                     "W0", math.nan, W0_REL_BAR,
                     f"port-channel probe {comp}{idx} resolved to {got} on the "
                     "run's own grid.")
-        col = {key: n_user + j for j, key in enumerate(self.probe_keys)}
+        col = {key: n_user + j for key, j in _channel_index(self.probe_keys).items()}
         pms = self._read_metas_checked(result, run_grid)
         e_cols, h_cols = [], []
         for layout in self._layouts_checked(pms, col):
@@ -1823,7 +1838,7 @@ class RingdownStop:
         probes = self.sim._probes
         n_user = len(probes)
         self.n_user = n_user
-        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.base.probe_keys), "RingdownStop.run"):
+        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.base.probe_keys, self.base.n_port_keys), "RingdownStop.run"):
             kwargs = {"keep_wire_port_sparams": True} if self.lane == "uniform" else {}
             result = call(stop_fn=self.after_chunk, stop_interval=self.chunk,
                           **kwargs)
@@ -2277,7 +2292,7 @@ class RingdownForward(RingdownRun):
         _check_run_identification_memory(self)
         probes = self.sim._probes
         n_user = len(probes) or (len(self.sim._ports) if self.lane == "uniform" else 0)
-        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.probe_keys), "RingdownForward.run"):
+        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.probe_keys, self.n_port_keys), "RingdownForward.run"):
             result = call()
         self.sim = None
         return self._finish_forward(result, n_user)
@@ -2319,7 +2334,7 @@ class RingdownForward(RingdownRun):
             self._check_solver_step(result)
             pms = self._read_metas_checked(result, result.grid)
             layouts = self._layouts_checked(
-                pms, {key: j for j, key in enumerate(self.probe_keys)})
+                pms, _channel_index(self.probe_keys))
         except _NotCompleted as exc:
             _forward_recipe(ctx, channels, failure=exc.message)
             nan = result.s_params * jnp.nan

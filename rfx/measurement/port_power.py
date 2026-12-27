@@ -109,6 +109,8 @@ def port_power(sim: Any, port: int = 0) -> Callable[[Any, Any], _Power]:
     Select a lumped or wire port. One E probe per live edge appends a column
     to time_series after your probes. A model without probes first gets one at
     each declared port and source, the columns forward() records by default.
+    On an edge that conformal metal shortens, a column of the meter holds the
+    edge voltage per cell length; your own probes read the field.
     Keep the structure, ports, probes and mesh fixed.
 
     Call meter(result, freqs) with positive frequencies in Hz. The returned
@@ -135,8 +137,10 @@ def port_power(sim: Any, port: int = 0) -> Callable[[Any, Any], _Power]:
             sim.add_probe(declared.position, declared.component,
                           allow_in_absorber=declared.allow_in_absorber)
     start = len(sim._probes)
+    from rfx.api._spec import _EdgeVoltageProbeEntry
     for position in positions:
         sim.add_probe(position, entry.component, allow_in_absorber=entry.allow_in_absorber)
+        sim._probes[-1] = _EdgeVoltageProbeEntry(**vars(sim._probes[-1]))
     declarations = _declarations(sim)
     shape, dt = grid.shape, float(grid.dt)
     dtype = jnp.float64 if sim._precision == "float64" else jnp.float32

@@ -85,12 +85,15 @@ def inject_waveguide_port(state, cfg: WaveguidePortConfig,
     field_v = getattr(state, cfg.e_v_component)
     indexer = _plane_indexer(cfg)
 
-    updated_u = field_u[indexer] + src_val * cfg.ey_profile
-    updated_v = field_v[indexer] + src_val * cfg.ez_profile
-    field_u = field_u.at[indexer].set(updated_u.astype(field_u.dtype))
-    field_v = field_v.at[indexer].set(updated_v.astype(field_v.dtype))
+    field_u = _add_on_aperture(field_u, indexer, src_val * cfg.ey_profile)
+    field_v = _add_on_aperture(field_v, indexer, src_val * cfg.ez_profile)
 
     return state._replace(**{cfg.e_u_component: field_u, cfg.e_v_component: field_v})
+
+
+def _add_on_aperture(field, indexer, increment):
+    """Add in the wider precision of the two and round once, to the precision the field is stored in."""
+    return field.at[indexer].set((field[indexer] + increment).astype(field.dtype))
 
 
 def apply_waveguide_port_h(state, cfg: WaveguidePortConfig,
@@ -128,8 +131,8 @@ def apply_waveguide_port_h(state, cfg: WaveguidePortConfig,
     h_u_field = getattr(state, cfg.h_u_component)
     h_v_field = getattr(state, cfg.h_v_component)
 
-    h_u_field = h_u_field.at[indexer_h].add(sign * coeff * src_val * cfg.ez_profile)
-    h_v_field = h_v_field.at[indexer_h].add(-sign * coeff * src_val * cfg.ey_profile)
+    h_u_field = _add_on_aperture(h_u_field, indexer_h, sign * coeff * src_val * cfg.ez_profile)
+    h_v_field = _add_on_aperture(h_v_field, indexer_h, -sign * coeff * src_val * cfg.ey_profile)
 
     return state._replace(**{
         cfg.h_u_component: h_u_field,
@@ -174,8 +177,8 @@ def apply_waveguide_port_e(state, cfg: WaveguidePortConfig,
     e_u_field = getattr(state, cfg.e_u_component)
     e_v_field = getattr(state, cfg.e_v_component)
 
-    e_v_field = e_v_field.at[indexer_e].add(sign * coeff * h_inc_scalar * cfg.hy_profile)
-    e_u_field = e_u_field.at[indexer_e].add(-sign * coeff * h_inc_scalar * cfg.hz_profile)
+    e_v_field = _add_on_aperture(e_v_field, indexer_e, sign * coeff * h_inc_scalar * cfg.hy_profile)
+    e_u_field = _add_on_aperture(e_u_field, indexer_e, -sign * coeff * h_inc_scalar * cfg.hz_profile)
 
     return state._replace(**{
         cfg.e_u_component: e_u_field,

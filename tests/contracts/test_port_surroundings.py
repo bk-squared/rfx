@@ -57,7 +57,6 @@ def microstrip(*, shunt=None, planes=None):
     return np.asarray(sim.compute_msl_s_matrix(freqs=BAND, n_steps=2100).S)
 
 
-@known(3754, "the automatic probes of a microstrip port go behind a resistor near the feed")
 def test_a_resistor_near_a_microstrip_port_is_seen():
     """50 ohm across a matched 50 ohm line: S11 = -1/3, S21 = 2/3."""
     s = answer(lambda: microstrip(shunt=.007))
@@ -112,20 +111,14 @@ def channel(*, planes=.010, sample=None, start=0., sheet=False, short=False, ban
     return np.asarray(result.s_params), result.dt
 
 
-@known(3732, "wire reference planes leave out the first cell above a metal sheet")
 def test_a_sheet_under_the_planes_of_one_wire_port_keeps_the_line_reciprocal():
     """The sheet lies on the metal wall, so it changes no field."""
-    result = answer(lambda: channel(sheet=True))
-    if result is not None:
-        s = result[0]
-        assert db_apart(s[1, 0], s[0, 1]) < .05
+    s = channel(sheet=True)[0]
+    assert db_apart(s[1, 0], s[0, 1]) < .05
 
 
 @pytest.mark.parametrize("start", [
-    pytest.param(.010, id="before the first plane",
-                 marks=known(3746, "a sample between a wire port and its planes is counted wrongly")),
-    pytest.param(.020, id="between the planes",
-                 marks=known(3746, "a sample between a wire port and its planes is counted wrongly"))])
+    pytest.param(.010, id="before the first plane"), pytest.param(.020, id="between the planes")])
 def test_a_sample_reads_the_same_wherever_it_stands(start):
     """A slab with the wave impedance of air reflects nothing and adds 4 mm of path at every place."""
     slab = dict(eps_r=2., mu_r=2.)
@@ -183,7 +176,6 @@ def coax(**options):
     return np.abs(np.asarray(result.s11))
 
 
-@known(3721, "the impedance of the source changes the load at the far end")
 def test_the_source_impedance_does_not_change_a_matched_coax_line():
     s11 = answer(lambda: coax(feed_impedance=75.))
     if s11 is not None:
@@ -208,7 +200,7 @@ def test_a_port_that_sends_nothing_has_no_reflection():
         np.testing.assert_allclose(s[1, 1], s[0, 0], atol=1e-3)
 
 
-def tapped_line(tap):
+def tapped_line(tap, channel=None):
     """A 50 ohm microstrip with 50 ohm to ground in the middle, as a passive wire port or as resistors."""
     dx, length, y, height, width = .4e-3, .048, .0072, .0012, .0036
     band = np.array([4e9, 5e9, 6e9, 7e9, 8e9])
@@ -228,13 +220,16 @@ def tapped_line(tap):
                          eps_r_sub=2.2, n_probes=3, n_probe_offset=15, n_probe_spacing=3,
                          waveform=GaussianPulse(f0=6e9, bandwidth=.9), terminates=strip)
     if tap == "port":
-        return np.asarray(sim.compute_mixed_s_matrix(n_steps=6000, freqs=band).S)[1:, 1:]
+        return np.asarray(sim.compute_mixed_s_matrix(n_steps=6000, freqs=band, magnitude_channel=channel).S)[1:, 1:]
     return np.asarray(sim.compute_msl_s_matrix(n_steps=6000, freqs=band).S)
 
 
-@known(3736, "the echo of the second line is counted as reflection of the device")
-def test_a_tap_reads_the_same_as_a_port_and_as_resistors():
-    port = answer(lambda: tapped_line("port"))
-    if port is not None:
-        resistors = tapped_line("resistors")
-        assert np.max(np.abs(port[0, 0] - resistors[0, 0])) < .02
+@pytest.mark.parametrize("channel", ["wave", "flux"])
+def test_a_tap_reads_the_same_as_a_port_and_as_resistors(channel):
+    """The echo of the second line is no part of the device (#3736)."""
+    port, resistors = tapped_line("port", channel), tapped_line("resistors")
+    if channel == "wave":
+        np.testing.assert_allclose(port, resistors, atol=1e-4)
+    else:
+        np.testing.assert_allclose(np.diagonal(port), np.diagonal(resistors), atol=1e-4)
+        np.testing.assert_allclose(np.abs(port), np.abs(resistors), atol=.02)

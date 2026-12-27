@@ -19,6 +19,7 @@ from rfx.measurement import (
     graded_acc_indices, graded_accumulators, graded_s_ports, graded_specs,
 )
 from rfx.model import graded_conductor_masks, with_graded_edge_keep
+from rfx.model.occupancy import graded_edge_operands
 from rfx.model.graded_grid import NonUniformGrid
 from rfx.model.host_assembly import on_target_device
 from rfx.model.source_coefficients import drive_table
@@ -389,7 +390,10 @@ def _build_nu_scan(
     src_meta = [(s[0], s[1], s[2], s[3]) for s in sources]
     element_edges = tuple((i, m.component, (int(m.i), int(m.j), int(m.k)))
                           for i, m in enumerate(rlc_metas)) if pinned_sheet_layout else ()
-    materials = with_graded_edge_keep(materials, pec_occupancy, pinned_sheet_layout, grid=grid, sources=sources, waveguide_ports=waveguide_ports, dtype=state.ex.dtype, sheet_edge_masks=pec_static_edge_masks, periodic=grid.step_periodic, cells=pec_mask, sheets=pec_sheets, wires=pec_wires, element_edges=element_edges)
+    materials, sheet_impedance = graded_edge_operands(
+        materials, pec_occupancy, pinned_sheet_layout, sheet_impedance, grid=grid, sources=sources,
+        waveguide_ports=waveguide_ports, dtype=state.ex.dtype, sheet_edge_masks=pec_static_edge_masks,
+        periodic=grid.step_periodic, cells=pec_mask, sheets=pec_sheets, wires=pec_wires, element_edges=element_edges)
     src_waveforms = drive_table([jnp.array(s[4]) for s in sources], src_meta, n_steps,
         occupancy=pec_occupancy, sheet_edge_masks=pec_static_edge_masks, keep=materials.edge_keep, periodic=grid.step_periodic, dtype=field_dtype)
     prb_meta = [(p[0], p[1], p[2], p[3]) for p in probes]

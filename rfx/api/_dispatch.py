@@ -176,7 +176,8 @@ def _dispatch_plan(
                     else devices is not None and len(devices) > 1)
     if multi_device and is_nonuniform:
         from rfx.model.graded_admission import admit_distributed_grading
-        admit_distributed_grading((self._dx_profile, self._dy_profile, self._dz_profile))
+        admit_distributed_grading(
+            (self._dx_profile, self._dy_profile, self._dz_profile), sim=self, devices=devices)
     if not multi_device and not is_nonuniform and self._refinement is None:
         from rfx.runners._smoothing_admission import warn_kottke_pec_volume
         warn_kottke_pec_volume(self, subpixel_smoothing)
@@ -361,18 +362,20 @@ def _declaration_setup_at_trace_time(entry=None, *, run=False):
                     or kwargs.get("until_identified", False) is not False
                     or self._refinement is not None):
                 return entry(self, *args, **kwargs)
-        if _setup_evaluated_at_trace_time(distributed=distributed):
-            from rfx.core.jax_utils import declaration_setup
-            with declaration_setup():
-                if not _staged_by_an_outer_trace():
-                    if entry.__name__ == 'forward':
-                        from rfx.model.host_assembly import execution_context
-                        with execution_context() as context:
-                            return context.run(entry, self, *args, **kwargs)
-                    return entry(self, *args, **kwargs)
-        if entry.__name__ == 'forward':
-            from rfx.model.host_assembly import execution_context
-            with execution_context() as context:
-                return context.run(entry, self, *args, **kwargs)
-        return entry(self, *args, **kwargs)
+        from rfx.model.profile_checks import profile_checks
+        with profile_checks(self, distributed):
+            if _setup_evaluated_at_trace_time(distributed=distributed):
+                from rfx.core.jax_utils import declaration_setup
+                with declaration_setup():
+                    if not _staged_by_an_outer_trace():
+                        if entry.__name__ == 'forward':
+                            from rfx.model.host_assembly import execution_context
+                            with execution_context() as context:
+                                return context.run(entry, self, *args, **kwargs)
+                        return entry(self, *args, **kwargs)
+            if entry.__name__ == 'forward':
+                from rfx.model.host_assembly import execution_context
+                with execution_context() as context:
+                    return context.run(entry, self, *args, **kwargs)
+            return entry(self, *args, **kwargs)
     return staged_entry

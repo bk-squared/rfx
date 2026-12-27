@@ -413,14 +413,32 @@ def finish_conformal_mu(materials, areas):
     return materials._replace(components=replace(components, mu_update=mu))
 
 
+def finish_conformal_materials(materials, areas, weights):
+    """Put the open length of a cut edge into its bulk conductivity, as it is in its permittivity.
+
+    The E update stores the voltage of an edge per full cell. The edge's own lumped load and film
+    already relate that voltage to a current and are added undivided.
+    """
+    if areas is None and weights is None:
+        return materials
+    if areas is None or weights is None:
+        raise ValueError("conformal materials require both edge and face metrics")
+    from rfx.model.materials import finish_sigma
+    materials = finish_conformal_mu(materials, areas)
+    components = materials.components
+    bulk = conformal_module.conformal_eps_correction(components.sigma, *weights)
+    return materials._replace(components=replace(
+        components, sigma=bulk, sigma_update=finish_sigma(bulk, components.sigma_lumped, materials)))
+
+
 def reference_conformal_materials(grid, materials, reference, periodic):
-    """Realize reference H operands using only its boundary-wall geometry."""
+    """Realize the reference conductivity and H operands using only its boundary-wall geometry."""
     if reference is None:
         return materials
     from rfx.model.materials import with_components
     from rfx._internal._uniform_specs import resolve_periodic
     materials = with_components(materials, grid, periodic=resolve_periodic(grid, periodic))
-    return finish_conformal_mu(materials, reference[1])
+    return finish_conformal_materials(materials, reference[1], reference[0])
 
 
 def refuse_full_tensor_conformal(smoothing, conformal, pec_shapes):

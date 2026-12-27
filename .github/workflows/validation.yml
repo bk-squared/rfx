@@ -504,6 +504,16 @@ jobs:
             devices: 3
             files: tests/unit/runners/test_distributed_msl_forward.py
             keyword: "n3 and L2100"
+          - selection: ringdown-3
+            devices: 3
+            files: >-
+              tests/contracts/test_multidevice_ringdown_completion.py
+              tests/unit/runners/test_distributed_ringdown_records.py
+            keyword: "graded-3 or uniform-3 or legacy-3 or slab3 or override[3] or witness[3 or replica[3]"
+          - selection: graded-profile-3
+            devices: 3
+            files: tests/contracts/test_multidevice_graded_profile.py
+            keyword: "every_device[3 or outside_jit[3 or steps[3] or 0.0-3 or 2e-05-3"
     steps:
       - name: Record job start time
         run: echo "JOB_T0=$(date +%s)" >> "$GITHUB_ENV"
