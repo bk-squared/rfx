@@ -252,7 +252,7 @@ def wrap(step, layout, mesh, *, table, port_table=None):
 
 def reduce(records, state, layout, *, gather=True):
     """Records arrive summed over devices in wrap; retain only owned field rows."""
-    from rfx.runners._distributed_common import gather_final_field
+    from rfx.stepping.slab_gather import gather_final_field
     fields = None
     if gather:
         fields = state._replace(**{name: gather_final_field(getattr(state, name),
