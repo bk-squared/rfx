@@ -66,8 +66,9 @@ def _msl_fit_conditioning(x, beta, alpha, gamma):
     sigma_perp only near a voltage null at the centre (a + g ≈ 0); the even
     term -(a + g)*y*sin(beta*y) has no such cancellation. No small-phase
     series is used.
-    QR uses the equivalent
-    well-scaled wave basis {cos(beta*y), y*sinc(beta*y/pi)}.
+    The projections use the equivalent
+    well-scaled wave basis {cos(beta*y), y*sinc(beta*y/pi)}, orthogonalized
+    column by column: a complex QR has no kernel on the Apple GPU backend.
     """
     x, beta, alpha, gamma = jax.tree.map(
         jax.lax.stop_gradient, (x, beta, alpha, gamma))
@@ -82,9 +83,16 @@ def _msl_fit_conditioning(x, beta, alpha, gamma):
         sinc = jnp.sinc(phase / jnp.pi)
         column = (-(a + g) * y * jnp.sin(phase)
                   + 1j * (g - a) * y * (cosine - sinc))
-        basis = jnp.stack((cosine, y * sinc), axis=-1)
-        q, _ = jnp.linalg.qr(basis, mode="reduced")
-        residual = column - q @ (q.conj().T @ column)
+        q1 = cosine / jnp.linalg.norm(cosine)
+        q2 = y * sinc
+        for _ in range(2):
+            q2 = q2 / jnp.linalg.norm(q2)
+            q2 = q2 - q1 * jnp.vdot(q1, q2, precision=HIGHEST)
+        q2 = q2 / jnp.linalg.norm(q2)
+        residual = column
+        for _ in range(2):
+            residual = (residual - q1 * jnp.vdot(q1, residual, precision=HIGHEST)
+                        - q2 * jnp.vdot(q2, residual, precision=HIGHEST))
         sigma = jnp.linalg.norm(residual)
         v_fit = a * jnp.exp(-1j * phase) + g * jnp.exp(1j * phase)
         return jnp.linalg.norm(v_fit) / (jnp.real(b) * sigma)

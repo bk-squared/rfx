@@ -54,8 +54,10 @@ class Via:
         layers: list[tuple[float, float]],
         material: str = "pec",
     ):
-        from rfx._traced_inputs import admit_traced_inputs
-        admit_traced_inputs("Via", locals())
+        from rfx._traced_inputs import admit_traced_inputs, eager_number
+        admit_traced_inputs("Via", {"layers": layers})
+        for name, value in (("drill_radius", drill_radius), ("pad_radius", pad_radius)):
+            eager_number("Via", name, value, "The two radii are compared on the host")
         if drill_radius <= 0:
             raise ValueError(f"drill_radius must be positive, got {drill_radius}")
         if pad_radius < drill_radius:

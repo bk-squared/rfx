@@ -478,23 +478,49 @@ def _fold_sheet_nodes(mask, shape, *, edge_axis=None, xp=jnp):
     return mask
 
 
-def _sheet_pair_touches(left, right, axis, periodic):
-    """Drawn intervals authorize cross-sheet edges; indices retain legacy joins."""
+def nearest_images(lo, hi, points, length, xp=np):
+    """The two images of a drawn interval beside each point, and which of them are nearest to it.
+
+    Returns ``(shifts, near)`` with the image on the leading axis. A point that a footprint holds by
+    rounding, or by the nearest-cell rule of a narrow strip, still belongs to the image beside it.
+    """
+    first = xp.floor((points - lo) / length)
+    shifts = xp.stack((first, first + 1)) * length
+    away = xp.maximum(xp.maximum(lo + shifts - points, points - hi - shifts), 0.)
+    return shifts, away <= xp.min(away, axis=0) + 1e-9 * length
+
+
+def _sheet_pair_touches(left, right, axis, periodic, *, unwrapped=False, samples=(0., 1.)):
+    """Whether two drawn sheets touch where left holds one sample of a row and right holds the other.
+
+    A periodic axis returns one decision per row, for the images nearest to the two samples, given in
+    cells from the row's node: the ends of an edge, or cell centres for DC films. A sheet that goes all
+    the way around has no end there and touches every other. On an unwrapped node
+    plane the trailing node has no forward neighbour.
+    """
     if left.drawn is None or right.drawn is None:
         return True
     from rfx.core.jax_utils import is_tracer
+    from rfx.geometry.coverage import spans_period
     a, b = left.drawn[axis], right.drawn[axis]
     xp = jnp if any(is_tracer(v) for v in (*a, *b)) else np
-    shifts = (0.0,)
-    if periodic[axis] and left.footprint.shape[axis] > 1:
-        if len(a) < 4 and len(b) < 4:
-            raise ValueError("periodic drawn-sheet joins require the grid domain length")
-        length = a[3] if len(a) == 4 else b[3]
-        shifts = (0.0, length, -length)
-    gap = xp.minimum.reduce(xp.asarray([
-        xp.maximum(b[0] + shift - a[1], a[0] - b[1] - shift)
-        for shift in shifts]))
-    return gap <= xp.maximum(a[2], b[2])
+    tol = xp.maximum(a[2], b[2])
+    n = left.footprint.shape[axis]
+    if not periodic[axis] or n == 1:
+        return xp.maximum(b[0] - a[1], a[0] - b[1]) <= tol
+    if len(a) < 4 and len(b) < 4:
+        raise ValueError("periodic drawn-sheet joins require the grid domain length")
+    length = a[3] if len(a) == 4 else b[3]
+    extent = [1, 1, 1]
+    extent[axis] = n + int(unwrapped)
+    row = xp.arange(extent[axis]).reshape(extent)
+    (sa, near_a), (sb, near_b) = (
+        nearest_images(v[0], v[1], (row + sample) * (length / n), length, xp)
+        for v, sample in zip((a, b), samples))
+    sa, near_a = sa[:, None], near_a[:, None]
+    gap = xp.maximum(b[0] + sb - a[1] - sa, a[0] + sa - b[1] - sb)
+    around = spans_period(a[0], a[1], length) | spans_period(b[0], b[1], length)
+    return xp.any(near_a & near_b & (gap <= tol), axis=(0, 1)) | around
 
 
 def _sheet_entry(sp, footprint):
@@ -601,14 +627,16 @@ def _sheet_plane_edges(entries, normal, axis, periodic, *, unwrapped=False):
                 if not _sheet_ranges_can_join(ranges, other_ranges, normal, axis,
                                               footprint.shape, neighbour_periodic):
                     continue
-                touch = _sheet_pair_touches(sp, other, axis, periodic)
-                if isinstance(touch, (bool, np.bool_)) and not touch:
+                forward = _sheet_pair_touches(sp, other, axis, periodic, unwrapped=unwrapped)
+                if isinstance(forward, (bool, np.bool_)) and not forward:
                     continue
-                cross = (view & other_shifted) | (other_view & shifted)
+                reverse = (_sheet_pair_touches(other, sp, axis, periodic, unwrapped=unwrapped)
+                           if periodic[axis] else forward)
+                cross = (view & other_shifted & forward) | (other_view & shifted & reverse)
                 if concrete:
-                    edge[index] |= cross & touch
+                    edge[index] |= cross
                 else:
-                    edge = edge | (cross & touch)
+                    edge = edge | cross
         item = (sp, view, shifted, ranges)
         previous.append(item)
         (unknown if plane is None else by_plane.setdefault(plane, [])).append(item)

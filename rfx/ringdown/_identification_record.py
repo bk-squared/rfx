@@ -218,9 +218,9 @@ def _layout(plan, pms):
 
 def _layout_from_keys(keys, columns, pms):
     from rfx.measurement.projector import sample_table
-    from rfx.ringdown import _port_layout
+    from rfx.ringdown import _channel_index, _port_layout
 
-    index = {key: j for j, key in enumerate(keys)}
+    index = _channel_index(keys)
     channels: list[IdentificationChannel] = []
     layouts, tables = [], []
     for pm in pms:

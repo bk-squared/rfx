@@ -627,7 +627,7 @@ def _build_step_setup(
     from rfx.model.floquet_source import admit_planes, driven_edges, plane_columns
     admit_planes(sources, grid, periodic, _pec_faces_frozen, pec_edge_masks,
                  materials.edge_keep, aniso_inv_eps, conformal_weights)
-    src_carried += plane_columns(sources, grid.shape, materials.edge_keep)
+    src_carried += plane_columns(sources, grid.shape, materials.edge_keep, conformal_weights)
     src_meta = [(s.i, s.j, s.k, s.component) for s in sources]
     mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
     prb_meta = [(p.i, p.j, p.k, p.component) for p in probes]

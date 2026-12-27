@@ -22,6 +22,7 @@ from rfx.measurement.coax_port import init_coax_records, coax_records
 from rfx.measurement.plane_records import init_plane_records
 from rfx.model.source_coefficients import drive_table
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
+from rfx.measurement.cut_fields import stored_sources
 from rfx.snapshots import admit_uniform_snapshot, plan_snapshot_pieces, snapshot_axes, snapshot_extractor
 
 from .remat import active_levels, checkpoint_lengths, segmented_scan
@@ -30,6 +31,7 @@ from .scan import recorded_scan
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
     from rfx.measurement.energy_windows import EnergyPlan
+    from rfx.measurement.cut_fields import CutReadout
     from rfx.stepping.vector_pad import PadPlan
 
 
@@ -76,6 +78,7 @@ class UniformLoop(NamedTuple):
     current_moments: object
     energy_plan: EnergyPlan | None
     checkpoint_every: int | tuple[int, ...] | None = None
+    cut_readout: CutReadout | None = None
 
 
 def admit_uniform_checkpoint_every(every, *, checkpoint_segments, gradient, snapshot,
@@ -160,7 +163,7 @@ def prepare_uniform(
         snapshot=snapshot, report_every=report_every, stop_fn=stop_fn)
     nested = bool(lengths) and bool(active_levels(n_steps, lengths))
     cpml_axes = resolve_cpml_axes(grid, cpml_axes)
-    sources = sources or []
+    sources = stored_sources(sources or [], materials, conformal_weights)
     probes = probes or []
     dft_planes = dft_planes or []
     flux_monitors = flux_monitors or []
@@ -409,6 +412,7 @@ def prepare_uniform(
     else:
         _make_recorder = _make_full_recorder
 
+    from rfx.measurement.cut_fields import CutReadout
     xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms, mag_src_waveforms)
     if energy_plan is not None:
         step_fn, xs = energy_plan.attach(step_fn, carry_init, xs, materials.components)
@@ -430,7 +434,7 @@ def prepare_uniform(
         wire_refplane_meta=wire_refplane_meta, waveguide_meta=waveguide_meta,
         dft_planes=dft_planes, flux_monitors=flux_monitors, return_state=return_state,
         measurement=measurement, ntff=ntff, current_moments=current_moments,
-        energy_plan=energy_plan,
+        energy_plan=energy_plan, cut_readout=CutReadout.of(_step_ctx.materials, probes),
     )
 
 
@@ -475,6 +479,8 @@ def scan_uniform(
                 def peek():
                     from rfx.measurement.port_records import recorded_drive
                     (series,) = concat_chunks(chunk_outputs)
+                    if loop.cut_readout is not None:
+                        series = loop.cut_readout.series(series)
                     wps = (tuple((recorded_drive(m, int(done)), a) for m, a in
                                  zip(wire_sparam_meta, carry["wire_sparam_accs"]))
                            if use_wire_sparams else None)
@@ -599,6 +605,13 @@ def assemble_uniform(
             for probe, acc in zip(dft_planes, final_carry["dft_planes"])
         )
 
+    plane_records = final_carry.get("dft_time_records", ())
+    if loop.cut_readout is not None:
+        time_series = loop.cut_readout.series(time_series)
+        final_dft_planes = loop.cut_readout.planes(final_dft_planes)
+        plane_records = loop.cut_readout.plane_records(plane_records, final_dft_planes)
+        snapshots = loop.cut_readout.snapshots(snapshots, snapshot)
+
     final_flux_monitors = None
     if use_flux_monitors:
         final_flux_monitors = tuple(
@@ -649,7 +662,7 @@ def assemble_uniform(
         coax_sparam_accs=final_carry.get("coax_sparam_accs"),
         sparam_time_records=uniform_records(final_carry, _step_ctx, int(final_carry["fdtd"].step) if stop_fn is not None else None) + coax_records(final_carry, measurement, int(final_carry["fdtd"].step) if stop_fn is not None else None),
         dft_time_records=tuple(r[:int(final_carry["fdtd"].step)] if stop_fn is not None else r
-                                for r in final_carry.get("dft_time_records", ()) if r is not None),
+                                for r in plane_records if r is not None),
         snapshots=snapshots,
         ntff_box=ntff,
         grid=grid,

@@ -5,6 +5,7 @@ import dataclasses
 import jax
 import jax.numpy as jnp
 
+from rfx.core.jax_utils import rounded_value
 from rfx.model.materials import e_update_coefficient_at, electric_grid_kwargs
 from rfx.sources._sampling import concrete_waveform_eval
 
@@ -112,7 +113,7 @@ def port_drive_waveform(grid, cell, component, excitation, n_steps, materials,
         target = coefficient_device()
         cb, sigma_port, unit_field = jax.tree.map(
             lambda a: place(a, target), (cb, sigma_port, unit_field))
-    return source_table(samples, native="cb", coefficient=cb * sigma_port * unit_field)
+    return source_table(samples, native="cb", coefficient=rounded_value(rounded_value(cb * sigma_port) * unit_field))
 
 
 class PortSourceQueue(list):

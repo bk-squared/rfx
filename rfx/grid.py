@@ -233,7 +233,7 @@ class Grid:
     ):
         """N nonperiodic cells carry N + 1 nodes. A conformal high wall can
         cut the last cell before the last node."""
-        from rfx._traced_inputs import admit_traced_inputs
+        from rfx._traced_inputs import admit_traced_inputs, eager_number
         admit_traced_inputs("Grid", locals())
         if mode not in ("3d", "2d_tmz", "2d_tez"):
             raise ValueError(f"mode must be '3d', '2d_tmz', or '2d_tez', got {mode!r}")
@@ -259,15 +259,18 @@ class Grid:
 
         lambda_min = C0 / freq_max
         requested_dx = dx if dx is not None else lambda_min / 20.0
+        cell = eager_number("Grid", "freq_max" if dx is None else "dx", requested_dx,
+                            "The cell count is formed on the host")
         self.boundary_depths = boundary_depths if boundary_depths is not None else resolve_face_depths(
             budget=cpml_layers, absorbing_axes=self.cpml_axes,
             pec_faces=self.pec_faces, pmc_faces=self.pmc_faces,
             periodic_axes=self.periodic_axes, mode=mode, face_layers=face_layers,
         )
         kinds = axis_kinds(self.boundary_depths)
-        self.dx = _periodic_resolution(
-            domain, self.periodic_axes, requested_dx, automatic=dx is None,
+        fitted = _periodic_resolution(
+            domain, self.periodic_axes, cell, automatic=dx is None,
             wall_axes=fitted_walls(kinds, self.conformal_faces, self.is_2d))
+        self.dx = requested_dx if fitted == cell else fitted
         ndim = 2 if self.is_2d else 3
         self.dt = self.dx / (C0 * np.sqrt(float(ndim))) * 0.99
         if self.is_2d:
@@ -287,7 +290,7 @@ class Grid:
             self.pad_z_lo, self.pad_z_hi,
         )
 
-        counts = domain_cells(domain[:2] if self.is_2d else domain, self.dx, self.boundary_depths,
+        counts = domain_cells(domain[:2] if self.is_2d else domain, fitted, self.boundary_depths,
                               conformal_faces=self.conformal_faces)
         self.conformal_wall_ends = {}
         for i, axis in enumerate("xyz"):

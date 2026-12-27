@@ -581,6 +581,7 @@ class Simulation(
         a volume, and its pads, sheets: each takes one place in the geometry
         list and is judged as the ``Box`` it is.
         """
+        _admit_declaration("Simulation.add", locals())
         self._resolve_material(material)
         self._geometry.extend(geometry_entries(self, shape, material))
         return self

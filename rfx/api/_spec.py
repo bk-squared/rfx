@@ -1044,6 +1044,8 @@ class _ProbeEntry:
     allow_in_absorber: bool = False
 
 
+class _EdgeVoltageProbeEntry(_ProbeEntry):
+    """A probe of a line integral: its column keeps the edge voltage per cell length on an edge metal shortens."""
 
 
 @dataclass(frozen=True)
@@ -1542,6 +1544,10 @@ class MixedSMatrixResult(MSLFeedPlaneFields):
         Power-wave reference impedance per port: the registered ``impedance=``.
     line_impedances : (n_ports,) float, optional
         Impedance the waves are formed at (MSL: Hammerstad-Jensen Z0).
+    cond_a : (n_freqs,) float, optional
+        Condition number of the matrix of incident waves that the MSL columns
+        are solved with, as :attr:`MSLSMatrixResult.cond_a`. ``None`` with one
+        MSL port, where S is a plain ratio.
     settling_db : (n_ports,) float, optional
         Per-drive pole-tail amplitude share in dB over recorded S channels
         and witness probes at the extraction bins.
@@ -1608,6 +1614,7 @@ class MixedSMatrixResult(MSLFeedPlaneFields):
     settling_witness: tuple | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
     line_impedances: np.ndarray | None = None
+    cond_a: np.ndarray | None = None
 
 
 @dataclass

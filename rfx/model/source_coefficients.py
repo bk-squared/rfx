@@ -17,7 +17,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import is_tracer, rounded_value
 from rfx.core.yee import EPS_0
 from rfx.grid import Grid
 from rfx.model.graded_grid import NonUniformGrid, e_node_dual_spacing_at
@@ -119,7 +119,8 @@ def source_table(samples, kind=None, *, native="raw", coefficient=None, volume=1
     ``cb_over_dv`` and multi-device slabs in :func:`drive_columns`.
     On concrete profiles dV comes from declared float64 widths, multiplied
     in x*y*z order; traced profiles retain their float32 volume. Keeping Cb
-    in the waveform product also makes eager and jit agree with traced Cb.
+    in the waveform product also makes eager and jit agree with traced Cb;
+    the product is rounded before the volume, as in a plain call.
     """
     from rfx.api._source_semantics import needs_scale
     needs_scale(kind, native)
@@ -132,10 +133,8 @@ def source_table(samples, kind=None, *, native="raw", coefficient=None, volume=1
         target = coefficient_device()
         cb = place(cb, target)
         samples = place(samples, target)
-    if native == "cb_over_dv":
-        return (1.0 / volume) * (cb * samples)
-    if kind == "current":
-        return (1.0 / volume) * (cb * samples)
+    if native == "cb_over_dv" or kind == "current":
+        return (1.0 / volume) * rounded_value(cb * samples)
     return cb * samples
 
 
@@ -159,6 +158,9 @@ def uniform_source_table(grid, cell, component, waveform, n_steps, materials,
     with concrete_waveform_eval(waveform, grid.dt):
         times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
         samples = jax.vmap(waveform)(times)
+    if kind == "field" or (kind is None and native == "raw"):
+        from rfx.measurement.cut_fields import stored_field
+        samples = stored_field(samples, materials, component, cell)
     return source_table(
         samples, kind, native=native,
         volume=_uniform_cell_volume(grid),
@@ -211,7 +213,22 @@ def current_source_cb(eps_r_c, sigma_c, dt):
     """
     eps_r = jnp.asarray(eps_r_c)
     sigma = jnp.asarray(sigma_c)
-    return (dt / EPS_0) / (eps_r + sigma * (dt / (2.0 * EPS_0)))
+    return (dt / EPS_0) / (eps_r + rounded_value(sigma * (dt / (2.0 * EPS_0))))
+
+
+def uniform_source_cb(eps, sigma, dt):
+    """The uniform E update's own Cb of an edge, rounded in a compiled call as in a plain one."""
+    from rfx.core.yee import _ca_cb_eps_r_units, e_update_coeffs, si_value_eps_r_grad
+
+    if not any(isinstance(value, jax.Array) for value in (eps, sigma)):
+        return e_update_coeffs(eps, sigma, dt)[1]
+
+    def coefficient(eps_r, sigma, dt):
+        permittivity = rounded_value(jax.lax.optimization_barrier(eps_r) * EPS_0)
+        loss = rounded_value(rounded_value(sigma * dt) / rounded_value(2.0 * permittivity))
+        return dt / rounded_value(permittivity * rounded_value(1.0 + loss))
+
+    return si_value_eps_r_grad(coefficient, lambda *args: _ca_cb_eps_r_units(*args)[1], eps, sigma, dt)
 
 
 def current_source_volume(grid, position_ijk, component):
@@ -388,8 +405,11 @@ def resolve_run_sources(queue, materials, sheet=None):
     ``sheet`` is the run's impedance-sheet operator: its edges are stepped by
     the sheet's law, and a drive there takes its coefficient from it.
     """
+    from rfx.measurement.cut_fields import stored_field
+    from rfx.model.floquet_source import FloquetSheet
     from rfx.model.materials import with_sheet_law
-    return queue.resolve(with_sheet_law(materials, sheet))
+    return [src._replace(waveform=stored_field(src.waveform, materials, src.component, tuple(src[:3])))
+            if isinstance(src, FloquetSheet) else src for src in queue.resolve(with_sheet_law(materials, sheet))]
 
 
 def dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=None, *,

@@ -523,10 +523,6 @@ class PolylineWire:
     points: tuple[tuple[float, float, float], ...]
     radius: float
 
-    def __post_init__(self):
-        from rfx._traced_inputs import admit_traced_inputs
-        admit_traced_inputs("PolylineWire", {"points": self.points})
-
     def bounding_box(self) -> tuple[tuple[float, float, float],
                                     tuple[float, float, float]]:
         message = "PolylineWire.points must contain exactly three coordinates per point"

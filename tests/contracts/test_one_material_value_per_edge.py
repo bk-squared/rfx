@@ -9,6 +9,7 @@ import pytest
 
 from rfx import Box, DebyePole, Simulation, Sphere
 from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.interop import design_to_dict
 from rfx.materials.lorentz import LorentzPole
 from rfx.sources.sources import GaussianPulse
 from tests._scene_changes import assert_same, run_pair, swap
@@ -30,6 +31,13 @@ def _scene(points=ON_THE_FACE, *, width=12 * MM, walls="pec", material=None, bod
     sim.add_source(source, driven, waveform=PULSE)
     sim.add_probe(probe, read)
     return sim
+
+
+def _edge_voltage(sim):
+    """The probe keeps the voltage of its edge: the current on a cut edge flows along the open part only."""
+    document = design_to_dict(sim)
+    document["observables"]["probes"][0]["edge_voltage"] = True
+    return document
 
 
 def _with(sim, declare):
@@ -54,7 +62,7 @@ SCENES = {
     "graded": (lambda: _scene(material=dict(eps_r=4., sigma=.05), dz_profile=GRADED), {}),
     "graded, smoothed": (lambda: _scene(material=PLAIN, dz_profile=GRADED), dict(subpixel_smoothing=True)),
     "magnetic wall": (lambda: _scene(material=PLAIN, walls=Boundary("pec", "pmc")), {}),
-    "cut wall": (lambda: _scene(BESIDE_THE_WALL, width=11.7 * MM, walls=CUT, material=PLAIN), {}),
+    "cut wall": (lambda: _edge_voltage(_scene(BESIDE_THE_WALL, width=11.7 * MM, walls=CUT, material=PLAIN)), {}),
     "cut metal": (lambda: _with(_scene(AT_THE_SPHERE), lambda sim: sim.add(SPHERE, material="pec")),
                   dict(conformal_pec=True)),
     "smoothed metal": (lambda: _with(_scene(AT_THE_SPHERE), lambda sim: sim.add(SPHERE, material="pec")),

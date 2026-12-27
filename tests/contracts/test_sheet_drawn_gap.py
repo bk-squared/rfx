@@ -13,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, PolylineWire, Simulation
+from rfx import Box, Cylinder, PolylineWire, Simulation
 from rfx.boundaries.pec import SheetSpec, realized_pec_edge_masks
 from rfx.boundaries.spec import BoundarySpec
 from rfx.geometry.rasterize_grid import (
@@ -244,6 +244,28 @@ def test_k7_dc_film_mirrored(graded, case):
     assert values[1] == 0.
 
 
+@pytest.mark.parametrize('graded', [False, True])
+def test_a_current_source_on_a_film_drives_alike_in_a_compiled_call(graded):
+    """The first step is the drive itself. A field source that nearly cancels it would show one unit in its last place."""
+    def first_step(thickness, sigma, component):
+        profile = .001 * np.array([1., 1., 1.11, .89, .815, 1.185, 1., 1.])
+        sim = Simulation(domain=(.009, .008, .008), dx=.001, boundary='pec', freq_max=12e9, snap='declared',
+                         **({'dz_profile': profile} if graded else {}))
+        sim.add_material('board', eps_r=3.38, sigma=.07)
+        sim.add(Box((0., 0., 0.), (.009, .008, .004)), material='board')
+        sim.add_thin_conductor(Box((.003, .002, .004), (.007, .006, .004)), sigma_bulk=sigma, thickness=thickness)
+        sim.add_source((.005, .004, .004), component, amplitude_kind='current', waveform=lambda t: 1e-9 * jnp.cos(3e10 * t))
+        sim.add_probe((.005, .004, .004), component)
+        return sim.forward(n_steps=1, checkpoint=False, skip_preflight=True).time_series[0, 0]
+
+    for sigma, component in ((6400., 'ey'), (310., 'ex'), (52000., 'ey')):
+        for thickness in (9.842105e-6, 3.1e-6, 1.77e-5):
+            value = jnp.float32(thickness)
+            plain = first_step(value, sigma, component)
+            assert plain > 0
+            assert jax.jit(first_step, static_argnums=(1, 2))(value, sigma, component) == plain
+
+
 @pytest.mark.parametrize('intervals', [((.005, .0097), (.0103, .015)),
                                      ((.005, .0100), (.0102, .015))])
 def test_k7_dc_film_extra_gaps(intervals):
@@ -346,6 +368,529 @@ def test_k7_dc_film_periodic_images(gap):
     assert bool(actual[1][:, 0].any()) == (gap == 0.)
 
 
+def _film_load(films, axis, periodic):
+    """Conductivity on the in-plane edges of films (x0, x1, y0, y1), in cells of a 12 by 12 plane turned to ``axis``."""
+    def turned(v):
+        return tuple(np.roll(np.array(v, dtype=float)*1e-3, axis).tolist())
+    walls = np.roll(np.array(['periodic' if p else 'pec' for p in periodic] + ['pec'], dtype=object), axis)
+    sim = Simulation(domain=turned((12, 12, 8)), dx=.001, freq_max=1e10, snap='declared', boundary=BoundarySpec(*walls))
+    for x0, x1, y0, y1 in films:
+        sim.add_thin_conductor(Box(turned((x0, y0, 4)), turned((x1, y1, 4))), sigma_bulk=4e4, thickness=1e-5)
+    grid = sim._build_realized_grid()
+    film = C.realized_conductors(sim, grid, nonuniform=False).materials.sigma_film
+    return np.stack([np.zeros(grid.shape) if film[(axis + c) % 3] is None else np.asarray(film[(axis + c) % 3])
+                     for c in (0, 1)])
+
+
+@pytest.mark.parametrize('seed', range(6))
+def test_k7_dc_film_drawn_in_two_loads_what_the_whole_does(seed):
+    """Random films over each other: one of them cut in two pieces wider than a cell."""
+    rng = np.random.default_rng(seed)
+    for _ in range(4):
+        axis, periodic = int(rng.integers(3)), rng.integers(2, size=2).astype(bool)
+        films = []
+        for _ in range(int(rng.integers(2, 4))):
+            x0, y0 = rng.uniform(0, 6, 2) + 5*periodic*rng.integers(2)
+            films.append((x0, x0 + rng.uniform(2.5, 6), y0, y0 + rng.uniform(2.5, 6)))
+        t = 2*int(rng.integers(2))
+        whole = films[0]
+        cut = rng.uniform(whole[t] + 1.02, whole[t+1] - 1.02)
+        pieces = [(*whole[:t], *ends, *whole[t+2:]) for ends in ((whole[t], cut), (cut, whole[t+1]))]
+        load = _film_load(films, axis, periodic)
+        assert load.any()
+        np.testing.assert_array_equal(_film_load(pieces + films[1:], axis, periodic), load)
+
+
+@pytest.mark.parametrize('periodic', [False, True])
+def test_k7_dc_film_gap_closed_by_a_third_film_stays_closed(periodic):
+    """The first film ends a quarter cell before the second; the third covers that quarter."""
+    def row(*films):
+        return _film_load([(*x, 0., 12.) for x in films], 0, (periodic, True))[0, :, 6, 4]
+    np.testing.assert_array_equal(row((1., 4.75), (5., 11.), (4.75, 11.)), row((1., 11.), (5., 11.)))
+    apart = row((1., 4.75), (5., 11.))
+    assert apart[3:6] == pytest.approx([400., 0., 400.], rel=1e-6)
+
+
+@pytest.mark.parametrize('films', [((5.2, 16.9),), ((5.2, 12.), (0., 4.9)), ((-6.8, 0.), (0., 3.), (3., 4.9))])
+def test_k7_dc_film_slot_of_a_period_stays_open_however_it_is_drawn(films):
+    row = _film_load([(*x, 0., 12.) for x in films], 0, (True, True))[0, :, 6, 4]
+    np.testing.assert_allclose(row, np.where(np.arange(12) == 5, 0., 400.), rtol=1e-6)
+
+
+@pytest.mark.parametrize('films', [((4.386, 4.629), (4.629, 4.669), (4.669, 7.435)),
+                                   ((2.777, 3.572), (3.572, 4.2), (4.2, 7.043)),
+                                   ((5.021, 5.203), (5.203, 5.562), (5.562, 8.468)),
+                                   ((2., 3.2), (3.2, 3.8), (3.8, 3.95)),
+                                   ((3.1, 3.5), (3.5, 10.))])
+def test_k7_dc_film_pieces_in_one_cell_load_it_once(films):
+    whole = _film_load([(films[0][0], films[-1][1], 2., 10.)], 0, (False, False))
+    np.testing.assert_allclose(_film_load([(*x, 2., 10.) for x in films], 0, (False, False)), whole, rtol=1e-6)
+
+
+@pytest.mark.parametrize('order', [1, -1])
+def test_k7_dc_film_layers_keep_their_load_where_each_is_cut(order):
+    """Three films of different metal over each other, all cut 0.05 cells beside the middle of a cell."""
+    def load(cut):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+        for sigma in (1e4, 2e4, 8e4)[::order]:
+            for a, b in ([(3.4, 4.45), (4.45, 10.)] if cut else [(3.4, 10.)]):
+                sim.add_thin_conductor(Box((a*1e-3, .002, .004), (b*1e-3, .010, .004)),
+                                       sigma_bulk=sigma, thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.asarray(film[0])[:, 6, 4]
+    np.testing.assert_allclose(load(False)[3:10], 1100., rtol=1e-6)
+    np.testing.assert_allclose(load(True), load(False), rtol=1e-6)
+
+
+@pytest.mark.parametrize('order', [(0, 1, 2), (1, 0, 2), (1, 2, 0), (2, 1, 0)])
+@pytest.mark.parametrize('axis', [0, 1])
+def test_k7_dc_film_cut_leaves_the_layer_beside_it(order, axis):
+    """The film of 1e4 S/m is cut at 3.7 cells; the other one ends at 3.6 and touches neither piece."""
+    def load(*films):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+        for (a, b), (c, d), sigma in films:
+            lo, hi = ((a, c) if axis == 0 else (c, a)), ((b, d) if axis == 0 else (d, b))
+            sim.add_thin_conductor(Box((lo[0]*1e-3, lo[1]*1e-3, .004), (hi[0]*1e-3, hi[1]*1e-3, .004)),
+                                   sigma_bulk=sigma, thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.asarray(film[axis])[(3, 6, 4) if axis == 0 else (6, 3, 4)]
+    other, wide = ((2., 3.6), (3., 9.), 8e4), ((2., 3.95), (2., 10.), 1e4)
+    pieces = [other, ((2., 3.7), *wide[1:]), ((3.7, 3.95), *wide[1:])]
+    np.testing.assert_allclose([load(other, wide), load(*(pieces[n] for n in order))], 900., rtol=1e-6)
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+def test_k7_dc_film_over_a_period_keeps_the_layer_that_ends_where_it_starts(axis):
+    """The strip from 3.1 to 3.4 lies on the film of a whole period, which has no end at 3.4 or anywhere."""
+    def load(start):
+        films = [((start, start + 12.), (3.2, 9.)), ((3.1, 3.4), (2., 9.))]
+        return _film_load([(*x, *y) if axis == 0 else (*y, *x) for x, y in films], 0, (axis == 0, axis == 1))
+    assert load(0.)[(axis, 3, 5, 4) if axis == 0 else (axis, 5, 3, 4)] == pytest.approx(800., rel=1e-6)
+    np.testing.assert_array_equal(load(3.4), load(0.))
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+@pytest.mark.parametrize('ends', [(3.7, 3.95), (3.05, 3.3), (3.25, 3.2500015), (3.7499985, 3.7500015)])
+def test_k7_dc_film_cut_beside_a_strip_that_lies_on_it_keeps_the_strip(axis, ends):
+    """The film below is cut at an edge or in the middle of the strip, which may be 1.5 nm wide and lie there twice."""
+    def load(*films):
+        load = _film_load([(*x, 2., 10.) if axis == 0 else (2., 10., *x) for x in films], 0, (False, False))
+        return load[axis][:, 6, 4] if axis == 0 else load[axis][6, :, 4]
+    whole = load((2., 10.), ends)
+    assert whole[3] == pytest.approx(800., rel=1e-6)
+    for cut in (*ends, sum(ends)/2):
+        np.testing.assert_allclose(load((2., cut), ends, (cut, 10.)), whole, rtol=1e-6)
+    np.testing.assert_allclose(load(ends, ends), 2*load(ends), rtol=1e-6)
+
+
+@pytest.mark.parametrize('start', [2., 6.3, -5.5])
+def test_k7_dc_film_of_a_whole_period_loads_alike_from_any_start(start):
+    """Two pieces of a film round the period, and two patches on it that touch at a corner."""
+    patches = [(3.1, 3.7, 6.1, 6.6), (3.7, 3.95, 6.6, 6.95)]
+    whole = _film_load([(2., 10., 0., 12.), *patches], 0, (False, True))
+    assert whole[0, 3, 6, 4] == pytest.approx(800., rel=1e-6)
+    pieces = [(2., 3.7, 0., 12.), (3.7, 10., start, start + 12.), *patches]
+    np.testing.assert_allclose(_film_load(pieces, 0, (False, True)), whole, rtol=1e-6)
+
+
+_BASE, _PATCHES = (2., 10., 0., 10.), [(3.1, 3.7, 6.1, 6.6), (3.7, 3.95, 6.6, 6.95)]
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+@pytest.mark.parametrize('films, cut', [
+    ([_BASE, *_PATCHES], {0: [(2., 3.7, 0., 10.), (3.7, 10., 0., 8.), (3.7, 10., 8., 10.)]}),
+    ([_BASE, *_PATCHES], {0: [(2., 3.7, 0., 10.), (3.7, 10., -1., 10.)]}),
+    ([(0., 12., 0., 9.), (4.854, 5.862, 2.627, 3.5)],
+     {0: [(0., 12., 0., 3.5), (0., 12., 3.5, 9.)], 1: [(4.854, 5.862, 2.627, 3.448), (4.854, 5.862, 3.448, 3.5)]}),
+    ([(4.229, 4.99, 2.835, 3.5), (3.935, 7.48, 0., 9.)],
+     {0: [(4.229, 4.485, 2.835, 3.5), (4.485, 4.99, 2.835, 3.5)], 1: [(3.935, 7.48, 0., 3.5), (3.935, 7.48, 3.5, 9.)]}),
+    ([(4.5, 5.265, 3.5, 4.705), (1.459, 4.939, 2.833, 3.5), (3.713, 4.99, 0., 9.)],
+     {2: [(3.713, 4.99, 0., 3.5), (3.713, 4.99, 3.5, 4.053), (3.713, 4.99, 4.053, 9.)]}),
+    ([(2.94, 3.668, 0., 9.), (3.668, 6.3, 4.396, 5.294), (3.668, 4.014, 0., 9.)],
+     {2: [(3.668, 4.014, 0., 4.841), (3.668, 4.014, 4.841, 9.)]}),
+    ([(2., 10., 3., 10.), (3.64, 3.85, 7., 10.)],
+     {0: [(2., 3.64, 3., 7.), (2., 3.64, 7., 10.), (3.64, 10., 3., 10.)]}),
+    ([(0., 4.278, 0., 9.), (0., 4.278, 3.324, 3.5)], {0: [(0., 4.278, 0., 3.5), (0., 4.278, 3.5, 9.)]}),
+    ([(1., 10., 3., 10.), (3.64, 3.85, 7., 10.)],
+     {0: [(1., 2.3, 3., 7.), (2.3, 3.64, 3., 7.), (1., 3.64, 7., 10.), (3.64, 10., 3., 10.)]}),
+    ([(2., 4.65, 5.1, 5.7), (2., 4.65, 5.3, 5.9), (4.65, 4.95, 2., 9.)],
+     {2: [(4.65, 4.95, 2., 5.55), (4.65, 4.95, 5.55, 9.)]})])
+def test_k7_dc_films_load_alike_wherever_each_is_cut(axis, films, cut):
+    """Films of different metal that meet or end on one line, whole and cut there, away from there or at a wall."""
+    def load(pieces):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+        for number, (a, b, c, d) in pieces:
+            lo, hi = ((a, c) if axis == 0 else (c, a)), ((b, d) if axis == 0 else (d, b))
+            sim.add_thin_conductor(Box((lo[0]*1e-3, lo[1]*1e-3, .004), (hi[0]*1e-3, hi[1]*1e-3, .004)),
+                                   sigma_bulk=(1e4, 3e4, 8e4)[number], thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.stack(film[:2])
+    pieces = [(n, part) for n, film in enumerate(films) for part in cut.get(n, [film])]
+    for order in (pieces, pieces[::-1]):
+        np.testing.assert_allclose(load(order), load(enumerate(films)), rtol=1e-6)
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+def test_k7_dc_film_cut_where_two_others_overlap_by_3_pm_keeps_the_load(axis):
+    """Ends a few 1e-9 of a cell apart meet or not, whatever lies between them."""
+    def load(*films):
+        return _film_load([film if axis == 0 else (*film[2:], *film[:2]) for film in films], 0, (False, False))
+    others = (2., 4.35, 5.1, 5.550000002), (4.15, 4.35, 5.549999999, 5.9)
+    whole = load(*others, (4.35, 4.95, 2., 9.))
+    np.testing.assert_allclose(load(*others, (4.35, 4.95, 2., 5.55), (4.35, 4.95, 5.55, 9.)), whole, rtol=1e-6)
+
+
+@pytest.mark.parametrize('seed', range(4))
+def test_k7_a_cell_loads_no_less_with_cut_films_and_no_more_than_one_by_one(seed):
+    """One cell with ends on shared lines or 1e-10 to 1e-4 of a cell beside them, and any pieces holding it."""
+    from types import SimpleNamespace
+    from rfx.model.film_geometry import cell_shares
+    rng = np.random.default_rng(seed)
+
+    def load(boxes, holds):
+        held = np.zeros((len(boxes), 3, 3), dtype=bool)
+        held[:, 1, 1] = holds
+        films = [SimpleNamespace(rectangular=True, drawn=((x0, x1, 2e-9), (y0, y1, 2e-9))) for x0, x1, y0, y1 in boxes]
+        nodes, widths = [np.arange(3.)]*2, [np.ones(3)]*2
+        return cell_shares(held, films, (0, 1), nodes, widths, (None, None))[:, 1, 1][holds].sum()
+
+    fewer = 0
+    for _ in range(1500):
+        step = 10**rng.uniform(-10, -4)
+        lines = [.3, 1.5, 2.6, *(line + k*step for line in 1 + rng.uniform(0, 1, 2) for k in rng.integers(-3, 4, 3))]
+        films = [(*sorted(rng.choice(lines, 2)), *sorted(rng.choice(lines, 2))) for _ in range(rng.integers(1, 5))]
+        films = [film for film in films if film[0] < film[1] and film[2] < film[3]]
+        holds, pieces, parts_hold = rng.random(len(films)) < .8, [], []
+        for film, hold in zip(films, holds):
+            parts = [film]
+            for _ in range(rng.integers(0, 4)):
+                x0, x1, y0, y1 = parts.pop(int(rng.integers(len(parts))))
+                at, along_x = rng.choice(lines) + rng.integers(2)*rng.uniform(-step, step), rng.random() < .5
+                if along_x and x0 < at < x1:
+                    parts += [(x0, at, y0, y1), (at, x1, y0, y1)]
+                elif not along_x and y0 < at < y1:
+                    parts += [(x0, x1, y0, at), (x0, x1, at, y1)]
+                else:
+                    parts.append((x0, x1, y0, y1))
+            keep = rng.random(len(parts)) < .6
+            keep[rng.integers(len(parts))] = True
+            pieces += parts
+            parts_hold += (keep & hold).tolist()
+        if not films:
+            continue
+        whole, cut, one_by_one = load(films, holds), load(pieces, np.array(parts_hold)), sum(parts_hold)
+        assert whole - 1e-6 <= cut <= one_by_one + 1e-6, (films, pieces, parts_hold)
+        fewer += cut < one_by_one - .5
+    assert fewer > 200
+
+
+@pytest.mark.parametrize('period', [None, .005])
+def test_k7_a_moved_mirrored_or_reordered_drawing_shares_a_cell_alike(period):
+    """Every film keeps its share, also where ends lie 1e-10 to 1e-4 of a cell apart or reach past a wall."""
+    from types import SimpleNamespace
+    from rfx.model.film_geometry import cell_shares
+    rng, size, n = np.random.default_rng(11), .001, 6 if period is None else 5
+
+    def share(films, holds, order=slice(None)):
+        held = np.zeros((len(films), n, n), dtype=bool)
+        held[:, 2, 2] = holds[order]
+        drawn = [SimpleNamespace(rectangular=True, drawn=((x0, x1, 0.), (y0, y1, 0.)))
+                 for x0, x1, y0, y1 in films[order]]
+        out = np.empty(len(films))
+        out[order] = cell_shares(held, drawn, (0, 1), [np.arange(n)*size]*2, [np.full(n, size)]*2, (period,)*2)[:, 2, 2]
+        return out
+
+    shared = 0
+    for trial in range(900):
+        lines = 2 + (rng.uniform(.2, .8, 3)[:, None] + rng.integers(-2, 3, 3)*10**rng.uniform(-10, -4)).ravel()
+        lines = [*lines, *(trial % 3 // 2*[-.3, 0., 5., 5.05, 5.2])]
+        films = np.array([[*sorted(rng.choice(lines, 2)), *sorted(rng.choice(lines, 2))] for _ in range(5)])*size
+        films = films[(films[:, 0] < films[:, 1]) & (films[:, 2] < films[:, 3])]
+        holds, order = rng.random(len(films)) < .75, rng.permutation(len(films))
+        want = share(films, holds)
+        shared += want.sum() < holds.sum() - .01
+        others = [share(films, holds, order), share(.005 - films[:, [1, 0, 3, 2]], holds)]
+        if len(lines) == 9:
+            others.append(share(films + np.repeat(rng.uniform(-.15, .15, 2), 2)*size, holds))
+        if period is None:
+            others.append(share(films.clip(0., .005), holds))
+        else:
+            others.append(share(films + np.repeat(rng.integers(-3, 4, 2), 2)*period, holds))
+        for other in others:
+            np.testing.assert_allclose(other, want, atol=1e-5)
+    assert shared > 100
+
+
+@pytest.mark.parametrize('moved', [0., -.007, -.025])
+@pytest.mark.parametrize('below,above', [(4e3, 8e4), (8e4, 4e3)])
+def test_k7_dc_film_between_two_metals_is_divided_by_the_length_of_its_joints(below, above, moved):
+    """Two contacts of 0.212 mm each take half of the cell, whichever of them conducts better."""
+    from rfx.model.conductors import realized_conductors
+    sim = Simulation(domain=(.012, .011, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+    for x0, x1, y0, y1, sigma in ((2., 4.4, 5.288, 5.712, 4e4), (4.4, 4.5, 5.2, 5.5, below), (4.4, 4.5, 5.5, 5.8, above)):
+        sim.add_thin_conductor(Box((x0*1e-3, (y0 + moved)*1e-3, .004), (x1*1e-3, (y1 + moved)*1e-3, .004)),
+                               sigma_bulk=sigma, thickness=1e-5)
+    film = realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film[1]
+    np.testing.assert_allclose(film[5, 5, 4], (below + above)/2 * 1e-2 / 2, rtol=1e-4)
+
+
+def test_k7_the_pieces_of_a_cut_film_report_its_area():
+    """Both pieces of a film narrower than a cell hold its one row of cells, each by the area that it covers there."""
+    def film(*pieces):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+        for lo, hi in pieces:
+            sim.add_thin_conductor(Box((lo*1e-3, .002, .004), (hi*1e-3, .010, .004)), sigma_bulk=4e4, thickness=1e-5)
+        return [entity.realized_footprint_area_m2 for entity in sim.realized_geometry().entities]
+    np.testing.assert_allclose(film((4., 5.)), [8e-6], rtol=1e-6)
+    np.testing.assert_allclose(film((4., 4.4), (4.4, 5.)), [3.2e-6, 4.8e-6], rtol=1e-6)
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+def test_k7_dc_films_that_meet_round_a_period_keep_their_overlap(axis):
+    """Together they are 17 cells long in a period of 12, so 5 cells hold two layers."""
+    def load(*films):
+        load = _film_load([(*x, *y) if axis == 0 else (*y, *x) for x, y in films], 0, (axis == 0, axis == 1))[axis]
+        return load[:12, 6, 4] if axis == 0 else load[6, :12, 4]
+    want = np.where(np.isin(np.arange(12), range(3, 8)), 800., 400.)
+    first, second = ((0., 8.), (2., 10.)), ((3., 12.), (2., 10.))
+    np.testing.assert_allclose(load(first, second), want, rtol=1e-6)
+    np.testing.assert_allclose(load(((0., 8.), (2., 6.7)), ((0., 8.), (6.7, 10.)), second), want, rtol=1e-6)
+    np.testing.assert_allclose(load(((0., 5.3), (2., 10.)), ((5.3, 8.), (2., 10.)), second), want, rtol=1e-6)
+
+
+@pytest.mark.parametrize('period', [12, 48])
+def test_k7_dc_film_overlap_does_not_depend_on_the_other_period(period):
+    """An overlap of 8 nm along x is one, however long the period along y is."""
+    sim = Simulation(domain=(.012, period*1e-3, .008), dx=.001, freq_max=1e10, snap='declared',
+                     boundary=BoundarySpec(x='pec', y='periodic', z='pec'))
+    for a, b in ((2., 3.600008), (3.6, 3.95)):
+        sim.add_thin_conductor(Box((a*1e-3, .002, .004), (b*1e-3, .010, .004)), sigma_bulk=4e4, thickness=1e-5)
+    film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+    np.testing.assert_allclose(np.asarray(film[0])[2:5, 6, 4], [400., 800., 0.], rtol=1e-6)
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+def test_k7_dc_film_cut_beside_unequal_cells_keeps_its_load(axis):
+    """A strip 1.01 mm wide whose middle lies between two cells, on a wider film, whole and cut across."""
+    widths = np.array([1., 1., 1., 1.2, 1., 1., 1., .9, .9, 1., 1., 1.])*1e-3
+
+    def load(*films):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec',
+                         **{('dx_profile', 'dy_profile')[axis]: widths})
+        for across, along in films:
+            box = (across, along) if axis == 0 else (along, across)
+            sim.add_thin_conductor(Box((box[0][0]*1e-3, box[1][0]*1e-3, .004), (box[0][1]*1e-3, box[1][1]*1e-3, .004)),
+                                   sigma_bulk=4e4, thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=True).materials.sigma_film
+        return np.asarray(film[axis])[:, :, 4]
+    under, strip = ((2., 9.), (2., 10.)), (3.67, 4.68)
+    whole = load(under, (strip, (2., 10.)))
+    assert whole.max() == pytest.approx(800., rel=1e-6)
+    np.testing.assert_allclose(load(under, (strip, (2., 6.)), (strip, (6., 10.))), whole, rtol=1e-6)
+
+
+@pytest.mark.parametrize('periodic', [False, True])
+@pytest.mark.parametrize('seed', range(4))
+def test_k7_a_cut_film_loads_a_cell_no_less_than_the_whole_and_no_more_than_its_pieces(seed, periodic):
+    """Random films with ends on shared lines, each cut up to four times there or elsewhere, also round a period."""
+    from rfx.model.film_geometry import prepare_film_footprints
+    kind = 'periodic' if periodic else 'pec'
+
+    def loads(films):
+        """The number of layers that load each cell, and the films that hold it one by one."""
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared',
+                         boundary=BoundarySpec(x=kind, y=kind, z='pec'))
+        for x0, x1, y0, y1 in films:
+            sim.add_thin_conductor(Box((x0*1e-3, y0*1e-3, .004), (x1*1e-3, y1*1e-3, .004)),
+                                   sigma_bulk=4e4, thickness=1e-5)
+        found = prepare_film_footprints(sim._thin_conductors, sim._build_realized_grid()).values()
+        held = [np.asarray(film.mask).any(axis=2) for film in found]
+        return sum(h*(1. if film.share is None else film.share) for h, film in zip(held, found)), held
+
+    rng, compared = np.random.default_rng(seed), 0
+    for _ in range(12):
+        lines = np.round(np.concatenate([rng.uniform(2., 9., 2), [4.5]]), 3) + (rng.integers(12) if periodic else 0)
+        films, cut, owner = [], [], []
+        for number in range(3):
+            starts, sizes = rng.choice(lines, 2), rng.uniform(.3, 3., 2)
+            low = np.where(rng.random(2) < .5, starts, starts - sizes)
+            films.append((low[0], low[0] + sizes[0], low[1], low[1] + sizes[1]))
+            pieces = [films[-1]]
+            for _ in range(rng.integers(0, 5)):
+                x0, x1, y0, y1 = pieces.pop(int(rng.integers(len(pieces))))
+                lo, hi, across = (x0, x1, 0) if rng.random() < .5 else (y0, y1, 1)
+                at = rng.choice(lines) if rng.random() < .7 else rng.uniform(lo, hi)
+                if not lo + .05 < at < hi - .05:
+                    at = hi
+                parts = [(x0, at, y0, y1), (at, x1, y0, y1)] if across == 0 else [(x0, x1, y0, at), (x0, x1, at, y1)]
+                pieces += parts if at < hi else parts[:1]
+            cut += pieces
+            owner += [number]*len(pieces)
+        (whole, held), (pieces_load, parts_held) = loads(films), loads(cut)
+        one_by_one = sum(h.astype(float) for h in parts_held)
+        assert np.all(pieces_load <= one_by_one + 1e-6)
+        alike = np.all([held[k] == np.any([h for h, o in zip(parts_held, owner) if o == k], axis=0)
+                        for k in range(3)], axis=0)
+        assert np.all((pieces_load >= whole - 1e-6)[alike])
+        right = alike & (one_by_one == whole)
+        np.testing.assert_allclose(pieces_load[right], whole[right], rtol=1e-6)
+        compared += int((alike & (one_by_one > whole + .5)).sum())
+    assert compared > 5
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+@pytest.mark.parametrize('length', [12, 48])
+def test_k7_two_dc_films_on_one_outline_are_two_layers(axis, length):
+    """Two strips 8 nm wide on each other, of two metals in either order, in a period of 12 or 48 mm."""
+    def load(*metals):
+        size = [.012, .012, .008]
+        size[axis] = length*1e-3
+        sim = Simulation(domain=tuple(size), dx=.001, freq_max=1e10, snap='declared',
+                         boundary=BoundarySpec(z='pec', **{'xy'[axis]: 'periodic', 'yx'[axis]: 'pec'}))
+        lo, hi = [.002, .002, .004], [.010, .010, .004]
+        lo[axis], hi[axis] = .0036, .003600008
+        for metal in metals:
+            sim.add_thin_conductor(Box(tuple(lo), tuple(hi)), sigma_bulk=metal, thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.asarray(film[axis])[(3, 6, 4) if axis == 0 else (6, 3, 4)]
+    assert load(4e4) == pytest.approx(400., rel=1e-6)
+    np.testing.assert_allclose([load(4e4, 4e4), load(4e4, 1e3), load(1e3, 4e4)], [800., 410., 410.], rtol=1e-6)
+
+
+def test_k7_dc_film_piece_is_joined_to_the_box_of_its_own_width():
+    """Two films of different width are cut on one line, and a third ends there; each cut film stays one film."""
+    def load(*films):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+        for x, y, sigma in films:
+            sim.add_thin_conductor(Box((x[0]*1e-3, y[0]*1e-3, .004), (x[1]*1e-3, y[1]*1e-3, .004)),
+                                   sigma_bulk=sigma, thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.asarray(film[0])[3, 5, 4]
+    first, second, third = ((3.1, 3.6), (2., 9.), 1e4), ((3.4, 3.7), (3., 8.), 8e4), ((3.45, 9.), (1., 10.), 2e4)
+    assert load(first, second, third) == pytest.approx(1100., rel=1e-6)
+    pieces = [(x, *film[1:]) for film in (first, second) for x in ((film[0][0], 3.45), (3.45, film[0][1]))]
+    for order in ((0, 1, 2, 3, 4), (4, 2, 1, 3, 0), (3, 0, 4, 1, 2)):
+        np.testing.assert_allclose(load(*([*pieces, third][n] for n in order)), 1100., rtol=1e-6)
+
+
+def test_k7_dc_film_pieces_of_two_metals_share_a_cell_by_their_area():
+    """The cell from 3 to 4 holds 0.6 of the first film and 0.3 of the second; no value of either makes a jump."""
+    def load(first, second):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+        for (a, b), sigma in (((2.e-3, 3.6e-3), first), ((3.6e-3, 3.9e-3), second)):
+            sim.add_thin_conductor(Box((a, .002, .004), (b, .010, .004)), sigma_bulk=sigma, thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.asarray(film[0])[2:5, 6, 4]
+    np.testing.assert_allclose(load(4e4, 4e4), [400., 400., 0.], rtol=1e-6)
+    np.testing.assert_allclose(load(4e4, 4.004e4), [400., 400. + .4/3, 0.], rtol=1e-6)
+    np.testing.assert_allclose(load(1e4, 9e4), [100., (100.*2 + 900.)/3, 0.], rtol=1e-6)
+
+
+@pytest.mark.parametrize('axis', [0, 1])
+def test_k7_dc_film_in_two_pieces_is_the_same_under_every_transform(axis):
+    """The pieces read one traced thickness each for themselves."""
+    def record(q, cut=True):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+
+        def at(x, y, z):
+            return tuple(v*1e-3 for v in ((x, y, z) if axis == 0 else (y, x, z)))
+        for a, b in ((2., 3.7), (3.7, 3.95)) if cut else ((2., 3.95),):
+            sim.add_thin_conductor(Box(at(a, 2, 4), at(b, 10, 4)), sigma_bulk=4e4, thickness=q[0])
+        name = ('ex', 'ey')[axis]
+        sim.add_source(at(3, 6, 3), name, amplitude_kind='field', waveform=lambda t: jnp.where(t == 0., 1., 0.))
+        sim.add_probe(at(3, 6, 5), name)
+        return sim.forward(n_steps=6, skip_preflight=True, checkpoint=False).time_series[:, 0]
+    q = jnp.array([1e-5])
+    plain, whole = record(q), record(q, cut=False)
+    value, slope = jax.jvp(record, (q,), (q,))
+    whole_slope = jax.jvp(lambda v: record(v, cut=False), (q,), (q,))[1]
+    peak = float(abs(whole).max())
+    assert peak > 1e-3
+    for other in (whole, value, jax.jit(record)(q), jax.vmap(record)(q[None])[0]):
+        np.testing.assert_allclose(other, plain, rtol=0, atol=9*2**-23*peak)
+    np.testing.assert_allclose(slope, whole_slope, rtol=0, atol=1e-5*float(abs(whole_slope).max()))
+
+
+def test_k7_dc_film_corner_keeps_one_of_its_two_films():
+    """Two strips meet at a right angle inside one cell; either may be the longer one."""
+    u, x, v, y = 6.65, 6.90, 6.55, 6.75
+    for films in ([(2., u, v, y), (u, x, 2., y)], [(2., x, v, y), (u, x, 2., v)]):
+        load = _film_load(films, 0, (False, False))
+        assert load[0, 6, 7, 4] == load[1, 7, 6, 4] == pytest.approx(200., rel=1e-6)
+        assert load.max() <= 400.0001
+
+
+class _Frame:
+    """A film with a rectangular hole; it reports the bounds of its outer edge."""
+
+    def __init__(self, outer, hole):
+        self.outer, self.hole = outer, hole
+
+    def bounding_box(self):
+        return self.outer.bounding_box()
+
+    def mask_on_coords(self, x, y, z):
+        return self.outer.mask_on_coords(x, y, z) & ~self.hole.mask_on_coords(x, y, z)
+
+    def footprint_area(self, normal):
+        return self.outer.footprint_area(normal) - self.hole.footprint_area(normal)
+
+
+@pytest.mark.parametrize('hole', [(4., 8.), (4., 11.7), (.3, 7.)])
+@pytest.mark.parametrize('shift', [-5, 0, 4])
+def test_k7_dc_film_frame_over_a_period_keeps_its_filled_hole(shift, hole):
+    left, right = hole
+
+    def load(framed):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared',
+                         boundary=BoundarySpec('periodic', 'pec', 'pec'))
+        outer, hole = (Box(((a + shift)*1e-3, c*1e-3, .004), ((b + shift)*1e-3, d*1e-3, .004))
+                       for a, b, c, d in ((0, 12, 1, 11), (left, right, 4, 8)))
+        for shape in ([_Frame(outer, hole), hole] if framed else [outer]):
+            sim.add_thin_conductor(shape, sigma_bulk=4e4, thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.stack([np.asarray(film[c]) for c in (0, 1)])
+    whole = load(False)
+    assert whole.any()
+    np.testing.assert_array_equal(load(True), whole)
+
+
+@pytest.mark.parametrize('axis', [0, 1, 2])
+def test_k7_dc_film_slot_beside_a_disc_stays_open(axis):
+    """The disc ends more than four cells before the slot on its line, but its bounds reach across it."""
+    def turned(*v):
+        return tuple(np.roll(np.array(v)*1e-3, axis).tolist())
+
+    def third(disc):
+        sim = Simulation(domain=turned(20, 20, 8), dx=.001, freq_max=1e10, snap='declared', boundary='pec')
+        shapes = [Box(turned(a, 14, 4), turned(b, 19, 4)) for a, b in ((13.2, 14.95), (15.25, 19))]
+        if disc:
+            shapes.append(Cylinder(turned(8, 8, 4), .0077, 0., 'zxy'[axis]))
+        for shape in shapes:
+            sim.add_thin_conductor(shape, sigma_bulk=4e4, thickness=1e-5)
+        sim.add_source(turned(15, 15, 3), 'e'+'xyz'[axis], amplitude_kind='field',
+                       waveform=lambda t: jnp.where(t == 0, 1., 0.))
+        sim.add_probe(turned(15, 15, 5), 'e'+'xyz'[axis])
+        return np.asarray(sim.run(n_steps=4, compute_s_params=False, skip_preflight=True).time_series)[2, 0]
+    np.testing.assert_allclose([third(False), third(True)], (.99/np.sqrt(3))**4, rtol=2e-6)
+
+
+@pytest.mark.parametrize('turns', [-6, 0, 5])
+def test_k7_dc_film_meets_at_a_single_precision_end_after_periods(turns):
+    """Both pieces are drawn to the same single-precision number, which is no cell boundary."""
+    lo, cut, hi = (np.float32((v + 12*turns)*1e-3) for v in (9, 15.25, 19))
+    def load(*spans):
+        sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared',
+                         boundary=BoundarySpec('periodic', 'pec', 'pec'))
+        for a, b in spans:
+            sim.add_thin_conductor(Box((a, .002, .004), (b, .009, .004)), sigma_bulk=4e4, thickness=1e-5)
+        film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.asarray(film[0])
+    whole = load((lo, hi))
+    assert set(np.flatnonzero(whole[:, 5, 4] == 0)) == {7, 8}
+    np.testing.assert_array_equal(load((lo, cut), (cut, hi)), whole)
+
+
 def test_k7_dc_film_vmap_uses_separated_masks():
     from rfx.core.yee import init_materials
     from rfx.vmap_sweep import _apply_batched_thin_conductors
@@ -437,6 +982,19 @@ def test_k7_dc_film_traced_pair_refused_by_name(near):
             jax.block_until_ready(jax.jit(fold)(jnp.full(20, .001)))
     else:
         jax.block_until_ready(jax.jit(fold)(jnp.full(20, .001)))
+
+
+def test_k7_dc_film_on_a_traced_periodic_mesh_is_refused_by_name():
+    from rfx.model.materials import assemble_cells
+
+    def fold(profile):
+        sim = Simulation(5e9, (.008, .020, .008), dx=.001, dx_profile=profile, snap='declared',
+                         boundary=BoundarySpec(x='pec', y='periodic', z='pec'))
+        sim.add_thin_conductor(Box((.002, 0., .004), (.006, .0194, .004)), sigma_bulk=1000., thickness=1e-5)
+        return assemble_cells(sim, sim._build_realized_grid())[0].sigma_film
+
+    with pytest.raises(NotImplementedError, match='periodic'):
+        jax.jit(fold)(jnp.full(8, .001))
 
 
 @pytest.mark.parametrize('graded', [False, True])
@@ -698,3 +1256,289 @@ def test_f1_solved_spans(graded, case, ends):
         root = C.realized_conductors(sim, grid, nonuniform=graded)
         spans = [sheet.solved_spans[1] for sheet in root.sheets]
     assert (spans[0].free_hi, spans[1].free_lo) == ends
+
+
+def _metal_load(films, **mesh):
+    """The conductivity of the tangential edges under films ``(x0, x1, y0, y1, sigma)`` with ends in mm."""
+    sim = Simulation(domain=(.012, .012, .008), dx=.001, freq_max=1e10, snap='declared', boundary='pec', **mesh)
+    for x0, x1, y0, y1, sigma in films:
+        sim.add_thin_conductor(Box((x0*1e-3, y0*1e-3, .004), (x1*1e-3, y1*1e-3, .004)), sigma_bulk=sigma, thickness=1e-5)
+    grid = sim._build_realized_grid()
+    return np.stack(C.realized_conductors(sim, grid, nonuniform=bool(mesh)).materials.sigma_film[:2])
+
+
+@pytest.mark.parametrize('apart', [9e-12, 12.5e-12])
+def test_k7_dc_film_cut_in_another_row_leaves_two_ends_apart(apart):
+    """The strip is cut between two ends 18 or 25 fm apart, seen along its line, and touches neither film."""
+    at, strip = 4.499, (2.499, 10.499, 8., 10., 4e4)
+    films = [(3.504, at - apart, 2., 7., 4e4), (at + apart, 5.494, 2., 7., 4e4)]
+    pieces = [(strip[0], at, *strip[2:]), (at, *strip[1:])]
+    np.testing.assert_array_equal(_metal_load(films + pieces), _metal_load([*films, strip]))
+
+
+def test_k7_dc_film_divides_by_joints_as_long_as_drawn_in_an_oblong_cell():
+    """In a 2 mm by 1 mm cell one film joins two others over 0.2 mm each, one along x and one along y."""
+    def load(first, second):
+        return _metal_load([(2., 4.4, 3., 5.4, 4e4), (4.4, 4.8, 5.2, 5.4, first), (4.2, 4.4, 5.4, 5.8, second)],
+                           dx_profile=np.array([1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1])*1e-3)
+    one = load(4e3, 8e4)
+    np.testing.assert_allclose(one[1, 5, 5, 4], 280., rtol=1e-5)
+    np.testing.assert_allclose(load(8e4, 4e3)[1, 5, 5, 4], 280., rtol=1e-5)
+
+
+def test_k7_dc_films_with_ends_10_fm_apart_load_alike_in_any_order():
+    """Joints of 20 fm: which of two ends 10 fm apart is declared first does not move their common place."""
+    films = [(2., 4.4, 5.3, 5.7, 4e4), (4.4 + 1e-11, 4.55, 5.7 - 2e-11, 5.9, 4e3),
+             (4.4 - 2e-11, 4.55, 5.7, 5.9, 8e4), (4.4, 4.99, 5.9, 5.998, 4e3)]
+    np.testing.assert_allclose(_metal_load([films[k] for k in (1, 0, 2, 3)]), _metal_load(films), rtol=1e-6)
+
+
+@pytest.mark.parametrize('mirrored', [False, True])
+def test_k7_dc_film_past_a_wall_loads_as_one_that_ends_there(mirrored):
+    """The part of a corner joint that reaches 0.2 mm into the wall changes no share between the metals."""
+    def load(end):
+        films = [(2., 4.4, 5.4, 12., 4e4), (4., 4.4, 5., 5.4, 8e4), (4.4, 4.8, 5.4, end, 4e3)]
+        return _metal_load([(a, b, *((12. - d, 12. - c) if mirrored else (c, d)), sigma) for a, b, c, d, sigma in films])
+    ends = load(12.)
+    np.testing.assert_allclose(ends[1, 5, 6 if mirrored else 5, 4], 115., rtol=1e-5)
+    np.testing.assert_allclose(load(12.2), ends, rtol=1e-6)
+
+
+def _strip_load(films, cells, periodic, **mesh):
+    """The conductivity of the y edges under films ``(x0, x1, y0, y1, sigma)`` in mm, ``cells`` cells long in y."""
+    spec = dict(x='pec', y='periodic' if periodic else 'pec', z='pec')
+    domain = (.012, .008, .001) if mesh else (.012, cells*1e-3, .008)
+    sim = Simulation(domain=domain, dx=.001, freq_max=1e10, snap='declared', boundary=spec, **mesh)
+    for x0, x1, a, b, sigma in films:
+        corners = np.array([(x0, 4., a), (x1, 4., b)] if mesh else [(x0, a, 4.), (x1, b, 4.)])*1e-3
+        sim.add_thin_conductor(Box(*map(tuple, corners)), sigma_bulk=sigma, thickness=1e-5)
+    film = C.realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+    return np.asarray(film[2][:, 4, 0] if mesh else film[1][:, :, 4])
+
+
+@pytest.mark.parametrize('moved', [0., .45, 7.8])
+def test_k7_dc_film_cut_along_a_period_of_one_cell_keeps_its_load(moved):
+    """Two films on each side of a narrow one, which is then cut across the period."""
+    def load(*narrow):
+        films = [(4.1, 4.4, .15, .8, 4e4), (4.6, 4.9, .15, .8, 4e4)]*2 + [(4.4, 4.6, *part, 4e4) for part in narrow]
+        return _strip_load([(x0, x1, a + moved, b + moved, sigma) for x0, x1, a, b, sigma in films], 1, True)
+    whole = load((.15, .8))
+    np.testing.assert_allclose(whole[5], 600., rtol=1e-5)
+    np.testing.assert_allclose(load((.15, .45), (.45, .8)), whole, rtol=1e-6)
+
+
+@pytest.mark.parametrize('cells', [1, 2, 3])
+def test_k7_dc_films_that_meet_in_a_corner_of_a_period_load_one_by_one(cells):
+    """They touch in one point, so neither continues the other, however many periods the mesh repeats."""
+    films = [(*x, a + k, b + k, 4e4) for k in range(cells)
+             for x, a, b in (((3.51, 4.504), 0., .4), ((4.504, 5.495), .4, 1.))]
+    np.testing.assert_allclose(_strip_load(films, cells, True)[5], 400., rtol=1e-5)
+
+
+@pytest.mark.parametrize('moved', [0., 1e-10, .3])
+@pytest.mark.parametrize('half,load', [(0., 200.), (7.5e-13, 400.), (-7.5e-13, 400.)])
+def test_k7_dc_films_1_5_fm_apart_across_the_face_of_a_period_do_not_meet(half, load, moved):
+    """The face lies within 1 fm of both ends, an overlap or a gap of 1.5 fm, and joins nothing."""
+    films = [(4., 5., -.4 + moved, half + moved, 4e4), (4., 5., -half + moved, .4 + moved, 4e4)]
+    np.testing.assert_allclose(_strip_load(films, 1, True)[5], load, rtol=1e-5)
+
+
+@pytest.mark.parametrize('periods', [0, 2**14])
+@pytest.mark.parametrize('cut', [(), (0.,), (-1.03e-10,)])
+def test_k7_dc_films_drawn_many_periods_away_keep_the_gap_between_them(cut, periods):
+    """Neither whole periods nor a film elsewhere closes a gap that the coordinates 16 m away just resolve."""
+    from types import SimpleNamespace
+    from rfx.model.film_geometry import cell_shares
+    size, away = .001, periods*.001
+    ends = (-.378, *cut, .2)
+    films = [(4, -16.000352 + away, -16. + away), (4, -16. + 2.**-49 + away, -15.99973 + away),
+             *((8, a*size, b*size) for a, b in zip(ends, ends[1:]))]
+    held = np.zeros((len(films), 12, 1), dtype=bool)
+    held[range(len(films)), [x for x, _, _ in films], 0] = True
+    drawn = [SimpleNamespace(rectangular=True, drawn=((x*size, (x + 1)*size, 0.), (a, b, 0.))) for x, a, b in films]
+    shares = cell_shares(held, drawn, (0, 1), [np.arange(12)*size, np.zeros(1)],
+                         [np.full(12, size), np.array([size])], (None, size))
+    np.testing.assert_array_equal(shares[:2, 4, 0], 1.)
+
+
+def test_k7_films_near_the_tolerance_meet_alike_in_every_equivalent_drawing():
+    """Ends 1 fm apart, give or take a float step: a mirror, another order or a film elsewhere changes no load."""
+    from types import SimpleNamespace
+    from rfx.model.film_geometry import cell_shares
+    rng = np.random.default_rng(306)
+
+    def load(size, films, elsewhere=((0., 1.),)):
+        rows = [(4, *pair) for pair in films] + [(8, a * size, b * size) for a, b in elsewhere]
+        held = np.zeros((len(rows), 12, 1), dtype=bool)
+        held[range(len(rows)), [row[0] for row in rows], 0] = True
+        drawn = [SimpleNamespace(rectangular=True, drawn=((x*size, (x + 1)*size, 0.), (a, b, 0.))) for x, a, b in rows]
+        return cell_shares(held, drawn, (0, 1), [np.arange(12)*size, np.zeros(1)],
+                           [np.full(12, size), np.array([size])], (None, size))[:, 4, 0].sum()
+
+    loads = []
+    for _ in range(300):
+        size, step = rng.uniform(4e-4, 1.6e-3), rng.uniform(-.45, .45)
+        a, b, cut = rng.uniform(.18, .4, 3) * size
+        gap = 1e-12*size + step*np.spacing(size)
+        films = [(-a, 0.), (gap, b)]
+        if rng.random() < .5:
+            end = np.spacing(size)*rng.uniform(.4, .9)
+            films = [(-a, end), (-a, 0.), (gap + end/2, b)]
+        loads.append(load(size, films))
+        assert load(size, films, ((0., cut/size), (cut/size, 1.))) == pytest.approx(loads[-1], abs=1e-9)
+        assert load(size, films[::-1]) == pytest.approx(loads[-1], abs=1e-9)
+        assert load(size, [(-hi, -lo) for lo, hi in films]) == pytest.approx(loads[-1], abs=1e-9)
+    assert min(loads) < 1.01 and max(loads) > 2.99
+
+
+def test_k7_areas_that_pass_a_joint_of_any_length_stay_whole():
+    """Chains of boxes hand their area to one holder or to two, through joints 1e-13 to 1 long, in any order."""
+    from rfx.model.film_geometry import _areas_of_holders
+    rng = np.random.default_rng(64)
+    for _ in range(300):
+        count = int(rng.integers(3, 8))
+        holds = np.zeros(count, dtype=bool)
+        holds[rng.choice(count, int(rng.integers(1, 3)), replace=False)] = True
+        edges = np.concatenate([[0.], np.sort(rng.random(count - 1)), [1.]])
+        areas = [[((lo, hi), (0., 1.))] for lo, hi in zip(edges, edges[1:])]
+        lengths = 10.**rng.uniform(-13, 0, count - 1)
+        order = rng.permutation(count)
+        place = np.argsort(order)
+        alike = [[(True, True)]*count for _ in range(count)]
+
+        def shared(new):
+            cell = [(bool(holds[n]),) for n in new]
+            where = np.argsort(new)
+            joints = [((where[n], where[n + 1], 0), length) for n, length in enumerate(lengths)]
+            return _areas_of_holders(cell, [areas[n] for n in new], joints, alike)
+
+        drawn = shared(range(count))
+        assert drawn[holds].sum() == pytest.approx(1., abs=1e-14)
+        np.testing.assert_allclose(shared(order)[place], drawn, rtol=0, atol=1e-14)
+        first, last = np.flatnonzero(holds)[[0, -1]]
+        if first != last:
+            into = 0.
+            for n in range(first + 1, last):
+                left, right = (1/lengths[first:n]).sum(), (1/lengths[n:last]).sum()
+                into += (edges[n + 1] - edges[n]) * right/(left + right)
+            assert drawn[first] == pytest.approx(edges[first + 1] + into, rel=1e-12)
+
+
+@pytest.mark.parametrize('pieces, value', [
+    ('two metals', jnp.float32(1.0001e-5)), ('two metals', np.float32(1.0003460374718998e-5)),
+    ('two metals', 1.000791962724179e-5), ('one strip', jnp.float32(1.1003345207427628e-5)),
+    ('one strip', np.float32(1.100585996027803e-5)), ('whole films above', jnp.float32(1.0003739589592442e-5)),
+    ('whole films across', jnp.float32(1.0003739589592442e-5)), ('whole numbers', np.float32(1e-5))])
+def test_k7_many_shares_on_one_edge_add_alike_in_a_compiled_call(pieces, value):
+    """Many equal films beside another metal in a cell, a strip in 41 pieces, whole films on two that share a cell."""
+    mm = .001
+    if pieces == 'two metals':
+        films = [(4., 4.25, 64000., 1e-5)] + [(4.25, 5., 100., None)]*32
+    elif pieces.startswith('whole films'):
+        films = [(4., 4.25, 64000., 1e-5), (4.25, 5., 100., 1e-5)] + [
+            (4., 5., 100., None) if pieces.endswith('above') else (5., 5., 100., None)]*32
+    elif pieces == 'whole numbers':
+        films = [(4., 4.24, 64000., 1e-5)] + [(4.24, 5., np.int32(100), None)]*32
+    else:
+        ends = [4.0625] + [4.9375 - .875*n*.004854044411331415 for n in range(40, -1, -1)]
+        films = [(a, b, 20000., None) for a, b in zip(ends, ends[1:])]
+
+    def record(value):
+        sim = Simulation(domain=(9*mm, 8*mm, 8*mm), dx=mm, boundary='pec', freq_max=12e9, snap='declared')
+        for a, b, sigma, own in films:
+            bottom, top = (3.5, 4.5) if a == b else (4., 4.)
+            sim.add_thin_conductor(Box((a*mm, 2*mm, bottom*mm), (b*mm, 6*mm, top*mm)), sigma_bulk=sigma,
+                                   thickness=value if own is None else own)
+        sim.add_source((5*mm, 4*mm, 3*mm), 'ey', amplitude_kind='field', waveform=lambda t: jnp.where(t == 0., 1., 0.))
+        sim.add_probe((5*mm, 4*mm, 5*mm), 'ey')
+        return sim.forward(n_steps=3, checkpoint=False, skip_preflight=True).time_series[:, 0]
+
+    with jax.enable_x64(pieces == 'whole numbers'):
+        plain = np.asarray(record(value))
+        assert plain[-1] > 0
+        for compiled in (jax.jit(record)(value), jax.vmap(record)(np.array([value]))[0]):
+            np.testing.assert_array_equal(compiled, plain)
+
+
+@pytest.mark.parametrize('end', [4.24, 5.])
+@pytest.mark.parametrize('kind', [float, np.int32, np.float64])
+def test_k7_numpy_values_of_a_film_leave_the_field_alike_in_a_compiled_call(kind, end):
+    """Two waves nearly cancel on the second film, which shares a cell with the first one or stands on whole cells."""
+    def record(thickness):
+        widths = 1e-3*np.array([1., 1., 1.11, .89, .815, 1.185, 1., 1.])
+        sim = Simulation(domain=(.009, .008, .008), dx=.001, dz_profile=widths, boundary='pec', freq_max=12e9,
+                         snap='declared', precision='float32')
+        for low, high, sigma, t in ((4., end, 64000., 1e-5), (end, 6. if end == 5. else 5., kind(100), thickness)):
+            sim.add_thin_conductor(Box((low*1e-3, .002, .004), (high*1e-3, .006, .004)), sigma_bulk=sigma, thickness=t)
+        for z, wave in ((.00311, lambda t: jnp.where(t == 0., 1., 0.)),
+                        (.004, lambda t: jnp.where((t > 0.) & (t < 2.5e-12), -.036736, 0.))):
+            sim.add_source((.005, .004, z), 'ey', amplitude_kind='field', waveform=wave)
+        sim.add_probe((.005, .004, .004), 'ey')
+        sim.add_energy_windows('w', [(1, 2, None)], loss=('thin_conductor[1]',))
+        out = sim.forward(n_steps=2, checkpoint=False, skip_preflight=True)
+        return out.time_series[:, 0], out.energy_windows['w'].loss['thin_conductor[1]'][0]
+
+    with jax.enable_x64(True):
+        thickness = np.float32(1.3e-5)
+        plain, lost = map(np.asarray, record(thickness))
+        field, loss = map(np.asarray, jax.jit(record)(thickness))
+    assert plain[-1] != 0. and lost.max() > 0.
+    np.testing.assert_array_equal(field, plain)
+    np.testing.assert_allclose(loss, lost, rtol=1e-6)
+
+
+def test_k7_a_film_on_another_plane_leaves_every_bit():
+    from rfx.model.conductors import realized_conductors
+
+    def load(x, y, films):
+        sim = Simulation(domain=(9*x, 8*x, 8*x), dx=x, boundary='pec', freq_max=12e9, snap='declared')
+        for a, b, z, sigma, thickness in films:
+            sim.add_thin_conductor(Box((a*x, 2*x, z*x), (b*x, 6*x, z*x)), sigma_bulk=sigma, thickness=thickness)
+        found = realized_conductors(sim, sim._build_realized_grid(), nonuniform=False).materials.sigma_film
+        return np.asarray(found[1])[:, :, y]
+
+    film = 4, 6, 4, 20000., jnp.float32(1.0040201232186519e-5)
+    alone, beside = load(.001, 4, [film]), load(.001, 4, [film, (1, 3, 6, 100., 1e-5)])
+    assert alone.max() > 0
+    np.testing.assert_array_equal(beside, alone)
+
+
+@pytest.mark.parametrize('end', [.9, .8, 1.3])
+def test_k7_dc_films_of_a_2d_model_load_alike_for_any_drawn_height(end):
+    def load(top):
+        films = [(3.51, 4.504, 0., 1., 8e4), (2.51, 4.504, 0., top, 4e3), (4.504, 5.495, 0., 1., 4e3)]
+        return _strip_load(films, 1, False, mode='2d_tmz')
+    np.testing.assert_array_equal(load(end), load(1.))
+
+
+def test_k7_films_along_a_period_of_one_cell_share_alike_wherever_the_period_starts():
+    """In random drawings a move along the period keeps every share and a cut never lowers the load."""
+    from types import SimpleNamespace
+    from rfx.model.film_geometry import cell_shares
+    rng, size = np.random.default_rng(5), .001
+
+    def share(films, holds):
+        held = np.zeros((len(films), 5, 1), dtype=bool)
+        held[:, 2, 0] = holds
+        drawn = [SimpleNamespace(rectangular=True, drawn=((x0, x1, 0.), (y0, y1, 0.))) for x0, x1, y0, y1 in films*size]
+        return cell_shares(held, drawn, (0, 1), [np.arange(5)*size, np.zeros(1)], [np.full(5, size), np.array([size])],
+                           (None, size))[:, 2, 0]
+
+    shared = 0
+    for _ in range(500):
+        lines = np.round(rng.uniform(.05, .95, 4), 3)
+        films = np.array([[*(2 + np.sort(rng.choice(lines, 2))), *np.sort(rng.choice([*lines, .02, .98], 2))]
+                          for _ in range(4)])
+        films = films[(films[:, 0] < films[:, 1]) & (films[:, 2] < films[:, 3])]
+        if not len(films):
+            continue
+        holds = rng.random(len(films)) < .75
+        holds[0] = True
+        want = share(films, holds)
+        shared += want.sum() < holds.sum() - .01
+        np.testing.assert_allclose(share(films + [0., 0., *[rng.uniform(-2., 2.)]*2], holds), want, atol=1e-6)
+        x0, x1, y0, y1 = films[0]
+        middle = rng.choice([v for v in lines if y0 < v < y1] or [(y0 + y1)/2])
+        cut = share(np.vstack([[x0, x1, y0, middle], [x0, x1, middle, y1], films[1:]]), np.r_[True, holds])
+        assert cut.sum() >= want.sum() - 1e-6
+    assert shared > 50

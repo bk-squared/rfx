@@ -77,6 +77,20 @@ unproven bound: 56 independent `_linalg` sites remain concurrent in one build. I
 set `PJRT_NPROC=1` before JAX starts; that workaround's cost is unmeasured. jaxlib ≥ 0.11.1 keeps full speed.
 In a fresh environment, pip selects jaxlib 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11.
 An rfx upgrade can leave jaxlib at 0.10.2 even on Python 3.12. This limitation still applies in that case.
+
+### A batched ring-down run can stop on a CPU with two or three threads
+
+Tracker: #2095
+
+`jax.vmap` over `forward(ringdown=...)` can stop at 0 % CPU and never return with jaxlib 0.10.2. The same jaxlib
+fault as in the entry above causes it: the least-squares solves of two identification windows run at the same time,
+and with a batch of two or more each one waits for threads that the other holds. On a small one-port scene, batches
+of 2 and 3 stopped on two threads and a batch of 2 on three; batches of 2, 3 and 5 finished on four. A batch of 1
+finished on two threads, and so did the same run without `jax.vmap`. Two or four such solves alone stopped on as many
+threads, so a run with more solves at the same time may need more than four.
+On a computer with two or three CPUs, set `PJRT_NPROC=4` before JAX starts. JAX then makes four threads whatever the
+number of CPUs. On two CPUs, batches of 2 and 3 finished with it; `PJRT_NPROC=1` and `PJRT_NPROC=8` also finished the
+batch of 2, in the same time. rfx does not detect the stop.
 Check the version in `rfx-diagnose`.
 
 ### One Python process that compiles many distinct grids can abort inside the JAX compiler on Linux hosts with the default vm.max_map_count
@@ -259,7 +273,7 @@ Tracker: #3827
 The lossy surface is the stairs the mesh makes of the metal. The field crowds at their outer corners at every scale and
 their outline does not shorten to the drawn one, so the loss does not converge to the drawn surface's. A round wire in a
 square shield, with the current along it, loses 1.21, 1.21 and 1.16 times the closed form with 4, 8 and 16 cells per
-radius. Other shapes, angles and current directions give other ratios (up to 1.26 seen). Metal whose faces lie along the
+radius. Other shapes, angles and current directions give other ratios (up to 1.28 seen). Metal whose faces lie along the
 mesh is not affected. Read such a loss as an estimate, or draw the metal with flat faces where its loss decides.
 
 ### Conductors join by drawn extents pair by pair: three cases a gap can still close
@@ -834,33 +848,6 @@ take power among themselves, and 1 − |S11|² counts it. For a 15 mm gap in a 3
 3 to 14 GHz on cells of 1/3 mm, up to 8 % on 0.6 mm and up to 14 % on 1 mm. Read the fed power from `port_power`, and
 keep the gap short against the wavelength.
 
-### Wire reference planes read a wrong voltage when a conductor lies at the lower end of the port's gap.
-
-Tracker: #3732
-
-With `reference_plane_cells`, `run()` reads voltage and current at planes on the line. Where a metal sheet lies at the
-lower end of the gap (the end with the smaller coordinate), the voltage leaves out the first cell above it. With a
-sheet under the planes of one port only, S12 and S21 of a passive line differ by 3.2 dB with 3 cells under the strip
-and 0.9 dB with 9. Each is off by half of that, and no message says so while |S| stays below 1. With a sheet under the
-planes of both ports, the errors cancel in S for equal lines. With the strips 3 and 4 cells above the sheet, S12 and
-S21 differ by 1.1 dB. A wire that runs from the strip up to the upper metal reads the voltage with the opposite sign,
-and `run()` refuses with the advice to bring the planes closer together, which does not help. With planes more than
-half a wavelength apart it does not refuse and the phase of S21 was up to 82 degrees off. Run the wires from the
-return conductor up to the strip. Use as return conductor a metal wall or a metal block at least one cell thick, with
-no sheet drawn on either. If the return conductor lies only above the strip, turn the model over.
-
-### `reference_plane_cells=N` is right only when the line is plain from the port to the plane at 2N cells.
-
-Tracker: #3746
-
-The option carries the S-parameters of a wire port back to the port with the phase measured between planes at N and 2N
-cells. rfx checks that the metal trace is uniform there, not the filling, and gives no message. A 4 mm sample between
-the two planes made the line 8 mm longer instead of 4, at 5 GHz a phase error of S21 of 24 degrees. The same sample
-between the port and the first plane was missing altogether: one that reflects half of the wave read |S11| = 0.01. The
-values are the same on 1, 0.5 and 0.33 mm cells. Keep the line plain from each port to its plane at 2N cells, with the
-device beyond it, and keep N at 10 or more: closer planes read the port's own near field. If the line is too short for
-that, make it longer.
-
 ### With `reference_plane_cells`, S11 of a short or an open has a wrong phase around certain frequencies.
 
 Tracker: #3766
@@ -874,20 +861,6 @@ error. For a strongly reflecting load run once more with a clearly different `re
 complex S11, not its magnitude. Planes at 14 and 28 mm moved the affected frequency from 3.0 to 3.9 GHz. The jump in
 phase moves with the planes, the right phase does not: where the two runs differ, do not use the one whose phase jumps
 there.
-
-### `compute_mixed_s_matrix` with two microstrip ports counts the echo of the second line as reflection.
-
-Tracker: #3736
-
-The calculator divides by the incident wave of the driven line only. The share that comes back from the end of a
-second microstrip line is added to S11 and S21. The S into the lumped or wire port is wrong too. On a 50 ohm line with
-a 50 ohm tap in the middle, 5 to 6 % came back and S11 was off by 0.035 to 0.043 (up to 1.2 dB in size). The error
-does not shrink with the cell, and it is larger where the second port absorbs less. A message that S is not passive
-appeared there. If the lumped or wire port is only a load, remove it, draw the load with `add_lumped_rlc` and use
-`compute_msl_s_matrix`, which solves for the waves of all lines. One element fills one cell only: for a wire port over
-N cells, add N resistors of R/N, one in each cell from the ground to the strip. A single one leaves the rest of the
-gap open, and no message says so. With one microstrip port in the model this error does not occur; #3724 below still
-applies.
 
 ### `compute_mixed_s_matrix` reads the wrong power for a port that starts above the ground or has a load beside it.
 
@@ -961,43 +934,16 @@ memory per step, about 0.21 GB at 74 000 steps (from that slope, an estimate). I
 grows by 12.2 kB per step; the cause of that growth is not known. What to do: nothing for
 records that fit; the fix is planned.
 
-### Up to 2.3.0 a coax port's S11 near a resonance could be far off on a fine mesh. The case that showed it has not been run again.
+### Up to 2.3.0 a coax port's S11 near a resonance could be far off on a fine mesh.
 
 Tracker: #3054
 
 Up to 2.3.0 the port read its voltages on planes 8 to 52 cells from the junction. On a fine mesh those planes stood where
 the TE11 mode had not yet decayed. On a closed lossless cavity (coax 1 / 6 mm, εr 2.1, 1.5–4.5 GHz), where |S11| is 1, the
 worst |S11| was 1.00063, 5.21 and 695.66 at dx = 1.0, 0.5 and 0.25 mm. 2.3.1 starts the planes where TE11 has decayed to
-the port's `layout_tolerance`, and returns NaN at a bin whose fitted wave does not propagate. That cavity has not been
-run again. In another closed box (same coax, resonance at 4.76 GHz) 2.3.1 read |S11| within 0.02 % of 1 on 1,
-0.5 and 0.25 mm cells. 2.3.0 was within 0.3 % there too, so that box does not show whether the first case is right now. Before you
-read a narrow resonance of a closed structure, run the same model without loss and check that |S11| is 1. An antenna
-radiates, so check the same port and mesh on a closed lossless box instead. S11 of a coax port on a fine mesh from 2.3.0
-or earlier must be computed again.
-
-### `compute_coaxial_line_reflection` with `feed_impedance` alone also changes the matched load at the far end.
-
-Tracker: #3721
-
-With `termination="matched"` and no `dut_impedance` the load takes the value of the feed. On a 50 ohm line
-`feed_impedance=75` then reads |S11| = 0.20 and status `"passed"`. Give `dut_impedance` whenever you give
-`feed_impedance`: for a matched load the impedance of the line, 60 ohm · ln(b/a)/√εr with the radii a of the pin and b
-of the shell.
-
-### `compute_coaxial_line_reflection` can exchange the two waves when you set `probe_spacing_cells`.
-
-Tracker: #3726
-
-Where the voltage planes are just over half a wavelength apart on the mesh, |S11| comes back as one over its value and
-the phase is wrong: a matched line reads |S11| = 12 with status `"passed"`. A warning says that S is not passive, but
-not where the true |S11| is above 0.99; there only the phase is wrong and nothing shows it. The check of the spacing
-uses the wavelength of the real line, which is a little longer. Exactly equal or alternating voltages leave
-the directions indistinguishable. The recurrence residual is then NaN. At quarter-wave spacing the predicted
-sum of adjacent voltages vanishes, so rfx measures the error against the interior voltages themselves.
-On a resolved annulus both coaxial calculators report `"contaminated"` for an unreadable wave or any nonfinite
-S entry. The differentiable path reports `"differentiable"` and leaves the checks to the caller.
-Leave `probe_spacing_cells` unset, here and in
-`compute_coaxial_two_port`, or keep the planes clearly less than a quarter wavelength apart at `freq_max`.
+the port's `layout_tolerance`, and returns NaN at a bin whose fitted wave does not propagate. The same cavity, on a coax
+line of 100 mm because the port now refuses the shorter ones, reads |S11| within 7e-6 of 1 at each of 735 bins on all
+three meshes, with no NaN. S11 of a coax port on a fine mesh from 2.3.0 or earlier must be computed again.
 
 ### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
 
@@ -1040,6 +986,13 @@ the calculator refuses added geometry:
   absorber 4 mm below it: the change stays at 0.32 to 0.70 of the open line's (median 0.61), at
   most 9.26e-4 and under 1e-3 at every bin; its largest value is at the band's top bin and still
   rising there.
+
+The wave that carries the change travels outside the shell. On the SMA-size line at 4-12 GHz, lengthened
+in four steps of 9.94 mm, S11 changes by at most 8.1e-4 per step, and its phase turns with the added
+length as a wave of 1.01 to 1.03 times the free-space phase constant does; the wave in the filling would
+give 1.45. This holds on 4, 6 and 9 cells across the filling. With a shorted end the steps change S11 by at
+most 1.4e-6. An open coax of finite length has this wave on its outer surface, so the change belongs to the
+modelled device, line length included.
 
 On this case the change therefore enters at the open device end, not at the calculator's open
 feed end; the other lines were not tested this way. Whether it passes through the 1 mm slot
@@ -1239,19 +1192,6 @@ The spread of |S11| across those three offsets, largest over the band, is 0.043 
 The spread of |S21| on the same lines is 0.010, 0.009 and 0.023.
 These are the numbers on the test's meshes (cells of h/4, h/3 and h/4); other meshes were not measured.
 Until a fix lands, read the |S11| of a well-matched microstrip structure as uncertain by about this much, and keep the probe offset fixed when you compare designs.
-
-### A lumped element close to a microstrip feed can lie before the automatic probes and is then missing from S.
-
-Tracker: #3754
-
-`compute_msl_s_matrix()` places the probes of a port by itself, at least five substrate heights from the feed, and
-does not look at `add_lumped_rlc` elements. An element nearer to the feed is passed, the S-parameters describe the
-line behind it, and `probe_clearance` says "satisfied". A 50 ohm resistor to ground 3 mm from the feed of a 50 ohm
-line on a 1 mm substrate gave |S11| = 0.02 instead of 0.33 and |S21| = 0.99 instead of 0.67, on 4, 5 and 6 cells
-through the substrate. Compare `first_probe_m` and `deepest_probe_m` in `result.probe_clearance` with the positions of
-the elements: all probes of a port must lie between its feed and the first one. If they do not, set `n_probe_offset`
-and `n_probe_spacing` (in cells) in `add_msl_port` by hand. The first probe needs at least five substrate heights, and
-twelve where you read small losses or reflections: lengthen a shorter feed.
 
 ### Microstrip first-probe distance at the default 5h offset
 

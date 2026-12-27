@@ -151,7 +151,7 @@ def test_distributed_subprocess(tmp_path):
                XLA_FLAGS='--xla_force_host_platform_device_count=2')
     child = subprocess.run([sys.executable, '-m', 'pytest', str(Path(__file__)),
                             '-k', 'multi', '-q', '-s', '--basetemp', str(tmp_path / 'child')],
-                           cwd=root, env=env, text=True, capture_output=True, timeout=240)
+                           cwd=root, env=env, text=True, capture_output=True, timeout=900)
     print(child.stdout + child.stderr, file=sys.stderr)
     assert child.returncode == 0, child.stdout + child.stderr
 

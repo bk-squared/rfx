@@ -272,7 +272,7 @@ def completed_gradients(sim, spec, eps, n, devices, *, checkpoint):
 
     values, pullback, result = jax.vjp(objectives, eps, has_aux=True)
     basis = jnp.eye(values.size, dtype=values.dtype).reshape(-1, *values.shape)
-    jacobians = np.stack([np.asarray(pullback(c)[0]) for c in basis]).reshape(*values.shape, *eps.shape)
+    jacobians = np.asarray(jax.vmap(pullback)(basis)[0]).reshape(*values.shape, *eps.shape)
     del pullback
     _, tangent = jax.jvp(lambda e: objectives(e)[0], (eps,), (jnp.ones_like(eps),))
     witness = gradient_witness(*jacobians, ringdown=result, bin_axis=0)

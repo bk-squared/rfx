@@ -9,6 +9,7 @@ from rfx.errors import RfxUnsupported
 from rfx.geometry.rasterize_grid import extend_cpml_pad_materials, unpadded_high_walls
 from rfx.materials.thin_conductor import sheet_contributions, sheet_update_coeffs
 from rfx.model.materials import electric_cell_sizes
+from rfx.model.film_geometry import diagnostic_film_footprints
 from rfx.model.thin_conductors import _fold_dc_plane, dc_film_plane
 
 
@@ -128,8 +129,11 @@ def loss_support(sim, product, label, film_index, region):
     else:
         film = sim._thin_conductors[film_index]
         normal, plane = dc_film_plane(film.shape, grid)
+        _, films = diagnostic_film_footprints(sim, grid)
+        held = films.get(film_index)
         folded, _ = _fold_dc_plane(grid, film, product.materials._replace(sigma_film=None),
-                                   product.geometry_masks[id(film)], normal)
+                                   product.geometry_masks[id(film)], normal,
+                                   None if held is None else held.share)
         contributions = folded.sigma_film
 
     def check(empty, padded, rewritten):

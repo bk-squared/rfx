@@ -30,6 +30,7 @@ from rfx.measurement.coax_port import init_coax_records, coax_records
 import jax
 import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
+from rfx.measurement.cut_fields import stored_sources
 from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop, warn_unused_decay_monitor
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.host_assembly import commit_scan_rows
@@ -556,7 +557,7 @@ def run_until_decay(
         raise ValueError(f"check_interval must be >= 1, got {check_interval}")
     if max_steps < 1:
         raise ValueError(f"max_steps must be >= 1, got {max_steps}")
-    sources = sources or []
+    sources = stored_sources(sources or [], materials, conformal_weights)
     probes = probes or []
     dft_planes = dft_planes or []
     flux_monitors = flux_monitors or []
@@ -607,6 +608,8 @@ def run_until_decay(
         stencil_order=stencil_order,
         sheet_impedance=sheet_impedance,
     )
+    from rfx.measurement.cut_fields import CutReadout
+    cut_readout = CutReadout.of(_setup.ctx_kwargs["materials"], probes)
     carry = _setup.carry_init
     init_coax_records(carry, measurement, max_steps)
     init_plane_records(carry, dft_planes, record_dft, max_steps)
@@ -898,6 +901,13 @@ def run_until_decay(
         snap_axes = snapshot_axes(
             grid, snapshot, actual_steps, dt=_setup.dt)
 
+    plane_records = carry.get("dft_time_records", ())
+    if cut_readout is not None:
+        time_series = cut_readout.series(time_series)
+        final_dft_planes = cut_readout.planes(final_dft_planes)
+        plane_records = cut_readout.plane_records(plane_records, final_dft_planes)
+        snapshots = cut_readout.snapshots(snapshots, snapshot)
+
     return SimResult(
         state=carry["fdtd"] if return_state else None,
         time_series=time_series,
@@ -909,7 +919,7 @@ def run_until_decay(
         lumped_port_sparams=final_lumped_sparams,
         coax_sparam_accs=carry.get("coax_sparam_accs"),
         sparam_time_records=uniform_records(carry, _step_ctx, actual_steps) + coax_records(carry, measurement, actual_steps),
-        dft_time_records=tuple(r[:actual_steps] for r in carry.get("dft_time_records", ()) if r is not None),
+        dft_time_records=tuple(r[:actual_steps] for r in plane_records if r is not None),
         snapshots=snapshots,
         ntff_box=ntff,
         grid=grid,

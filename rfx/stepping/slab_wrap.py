@@ -214,6 +214,9 @@ def wrap(step, layout, mesh, *, table, port_table=None):
 
         xs = (xs[0], xs[1][0])
         inputs = dict(invariants)
+        if 'mesh_metrics' in inputs:
+            metrics = jax.tree.map(lambda a: a[0], inputs.pop('mesh_metrics'))
+            local_context = replace(local_context, **metrics)
         if inputs.get('e_loss') is not None:
             inputs['e_loss'] = (*inputs['e_loss'], False)
         inputs['drives'] = jax.tree.map(lambda a: a[0], inputs['drives'])

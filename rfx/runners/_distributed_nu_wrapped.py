@@ -8,7 +8,7 @@ from jax.sharding import Mesh
 from rfx.nonuniform import NonUniformGrid
 from rfx.stepping.rank import mesh_ranks
 from rfx.stepping.slab import Slab
-from rfx.stepping.slab_setup import build_setup, finish as split
+from rfx.stepping.slab_setup import build_setup, finish as split, replicate_live_metrics
 from rfx.stepping.slab_wrap import wrap, reduce, run_steps
 
 
@@ -29,6 +29,7 @@ def run_wrapped(sg, materials, pec_mask, n_steps, sources, probes, *,
         np.asarray(sg.dx_padded[:sg.nx]), np.asarray(sg.dy_cells), np.asarray(sg.dz_cells),
         sg.dt, 0, np.asarray(sg.inv_dx_global[:sg.nx]), sg.inv_dy, sg.inv_dz,
         np.asarray(sg.inv_dx_h_global[:sg.nx]), sg.inv_dy_h, sg.inv_dz_h)
+    grid = replicate_live_metrics(grid, mesh)
     setup = build_setup(grid, materials, layout, mesh, n_steps, sources, probes,
         pec_mask=pec_mask, occupancy=occupancy, debye=debye, lorentz=lorentz,
         cpml=cpml, cpml_state=cpml_state, emit_time_series=emit_time_series,
@@ -41,6 +42,8 @@ def run_wrapped(sg, materials, pec_mask, n_steps, sources, probes, *,
     invariants['drives'] = invariants['drives']._replace(waves=None)
     advance = wrap(setup.step_fn_inv, layout, mesh, table=setup.invariants['probe_table'],
                    port_table=setup.invariants.get('port_table'))
+    from rfx.model.profile_checks import checked_carry
+    carry = checked_carry(carry, mesh)
     run = partial(run_prepared, setup, layout, mesh, invariants, carry, waves, advance,
         n_steps=n_steps, n_warmup=n_warmup, checkpoint_every=checkpoint_every,
         gather_final_state=gather_final_state, emit_time_series=emit_time_series, cpml=cpml,

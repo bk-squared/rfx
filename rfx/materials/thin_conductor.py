@@ -54,6 +54,7 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
+from rfx._internal._grid_metric import NODE_TIE_REL
 from rfx.grid import Grid
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, si_value_eps_r_grad
 from rfx.geometry.csg import Shape
@@ -503,6 +504,10 @@ class SheetImpedanceSpec:
     ``row_weights[t]`` scales edges running across axis t's dual strips.
     ``rim_rows[t]`` identifies their low and high rectangular rims, even
     where the resulting weight happens to be one.
+
+    ``density`` is ``G/d_dual`` without the footprint. ``edge_shares[c]`` is the
+    part of each edge along c that the drawn sheet covers, and ``half_cells[t]``
+    the weight of its drawn width in the halves of each cell: see :func:`sheet_contributions`.
     """
     mask: object
     normal_axis: int
@@ -516,6 +521,9 @@ class SheetImpedanceSpec:
     edge_u: np.ndarray | None = None
     edge_v: np.ndarray | None = None
     join_by_bounds: bool = True
+    density: object = None
+    edge_shares: tuple = (None, None, None)
+    half_cells: tuple = (None, None, None)
 
 
 @jax.tree_util.register_dataclass
@@ -631,39 +639,123 @@ def sheet_contributions(specs, masks, periodic, sheets=None):
     """Yield each film's S/m on exactly the edges the operator steps.
 
     Edges wholly owned by a sheet use only that sheet's contribution.
-    Abutting and overlapping owners add independently. An edge created
-    solely by joining two footprints retains the origin node's material.
+    Abutting and overlapping owners add independently. An edge that exists
+    only where two drawn sheets touch takes from each the part of its length
+    that the sheet covers. Beside another sheet every half cell of drawn
+    width counts in the row at its own node, or in the row at the other node
+    of the cell where the first does not conduct. A sheet without drawn
+    bounds loads a joint edge from its origin node.
     """
     from rfx.boundaries.pec import realized_pec_edge_masks
 
     if len(specs) == 1:
-        owners = [masks]
-        joins = None
-    else:
-        if sheets is None:
-            sheets = [_edge_spec(sp) for sp in specs]
-        owners = [realized_pec_edge_masks(_host_cells(sp), sheets=[s], periodic=periodic)
-                  for sp, s in zip(specs, sheets, strict=True)]
-        joins = list(masks)
-        for own in owners:
-            joins = [m & ~o for m, o in zip(joins, own, strict=True)]
-    for spec, own in zip(specs, owners, strict=True):
-        normal = int(spec.normal_axis)
+        spec, parts = specs[0], [None, None, None]
+        for c, mask in enumerate(masks):
+            if c != int(spec.normal_axis) or mask.shape[c] == 1:
+                parts[c] = jnp.where(mask, _weighted(spec, c, mask.shape, spec.sigma_sheet), 0.)
+        yield tuple(parts)
+        return
+    if sheets is None:
+        sheets = [_edge_spec(sp) for sp in specs]
+    owners = [realized_pec_edge_masks(_host_cells(sp), sheets=[s], periodic=periodic)
+              for sp, s in zip(specs, sheets, strict=True)]
+    shares = _drawn_shares(specs, owners, masks)
+    for n, spec in enumerate(specs):
         parts = [None, None, None]
         for c, mask in enumerate(masks):
-            if c == normal and mask.shape[c] > 1:
+            if c == int(spec.normal_axis) and mask.shape[c] > 1:
                 continue
-            active = mask if joins is None else mask & (own[c] | (joins[c] & spec.mask))
-            density = spec.sigma_sheet
-            if c != normal:
-                transverse = 3 - normal - c
-                weight = spec.row_weights[transverse]
-                if weight is not None:
-                    view = [1, 1, 1]
-                    view[transverse] = mask.shape[transverse]
-                    density = density * jnp.asarray(weight, dtype=density.dtype).reshape(view)
-            parts[c] = jnp.where(active, density, 0.)
+            density = spec.sigma_sheet if spec.density is None else jnp.asarray(spec.density, spec.sigma_sheet.dtype)
+            part = _weighted(spec, c, mask.shape, density) * shares[n][c]
+            if c != int(spec.normal_axis):
+                part = _in_rows_that_conduct(part, density, n, c, specs, shares, periodic)
+            parts[c] = jnp.where(mask, part, 0.)
         yield tuple(parts)
+
+
+def _along(vector, axis, dtype):
+    """A per-node vector of one axis, broadcast over the lattice."""
+    view = [1, 1, 1]
+    view[axis] = -1
+    return jnp.asarray(vector, dtype=dtype).reshape(view)
+
+
+def _weighted(spec, c, shape, density):
+    """The density of a film on the edges along ``c``, scaled by the width of its rows."""
+    if c == int(spec.normal_axis):
+        return density
+    t = 3 - int(spec.normal_axis) - c
+    weight = spec.row_weights[t]
+    return density if weight is None else density * _along(weight, t, spec.sigma_sheet.dtype)
+
+
+def _coplanar(a, b):
+    return a.normal_axis == b.normal_axis and a.plane == b.plane
+
+
+def _drawn_shares(specs, owners, masks):
+    """Per film and component, the part of each edge its metal covers.
+
+    An edge the film owns counts whole. On every other edge that conducts, whichever films close it, the film
+    adds the part of the length it is drawn over, so films drawn over each other add however they are cut.
+    """
+    result = []
+    for own, spec in zip(owners, specs, strict=True):
+        dtype, normal = spec.sigma_sheet.dtype, int(spec.normal_axis)
+        others = [mask & ~edges for mask, edges in zip(masks, own, strict=True)]
+        if spec.density is None or any(spec.edge_shares[c] is None for c in range(3)
+                                       if c != normal and masks[c].shape[c] > 1):
+            joins = list(masks)
+            for edges in owners:
+                joins = [join & ~edge for join, edge in zip(joins, edges, strict=True)]
+            result.append([(edges | (join & spec.mask)).astype(dtype) for edges, join in zip(own, joins)])
+            continue
+        shares = [edges.astype(dtype) for edges in own]
+        for c, part in enumerate(spec.edge_shares):
+            if c != normal and part is not None:
+                part = _along(part, c, dtype)
+                rows = jnp.any(spec.mask, axis=c, keepdims=True)
+                shares[c] = jnp.where(others[c] & rows & (part > NODE_TIE_REL), part, shares[c])
+        result.append(shares)
+    return result
+
+
+def _in_rows_that_conduct(part, density, n, c, specs, shares, periodic):
+    """Put the drawn width of film ``n`` into the rows along ``c`` that conduct, whichever film carries them.
+
+    ``part`` holds it as the film alone would, and stays where no other film adds a row or leaves one out.
+    """
+    spec = specs[n]
+    t = 3 - int(spec.normal_axis) - c
+    if spec.density is None or spec.half_cells[t] is None or spec.edge_shares[c] is None:
+        return part
+    dtype = part.dtype
+
+    def beside(values, step):
+        """The value at the next (``step`` 1) or the previous (-1) node of the transverse axis."""
+        moved = jnp.roll(values, -step, axis=t)
+        if periodic[t]:
+            return moved
+        end: list = [slice(None)] * values.ndim
+        end[t] = -1 if step > 0 else 0
+        return moved.at[tuple(end)].set(False)
+
+    rows = jnp.any(spec.mask, axis=c, keepdims=True)
+    length = _along(spec.edge_shares[c], c, dtype)
+    alone = rows & jnp.any(shares[n][c] > 0, axis=t, keepdims=True)
+    conducts = shares[n][c] > 0
+    for m, other in enumerate(specs):
+        if m != n and int(other.normal_axis) == int(spec.normal_axis):
+            conducts = conducts | (~rows & (shares[m][c] > 0))
+    changed = conducts != alone
+    changed = changed | beside(changed, 1) | beside(changed, -1)
+    (lower, lower_up), (upper_down, upper) = ((_along(v, t, dtype) for v in half) for half in spec.half_cells[t])
+    held = lower + jnp.where(beside(conducts, 1), 0., upper_down)
+    held = held + jnp.roll(upper + jnp.where(conducts, 0., lower_up), 1, axis=t)
+    own = jnp.any(spec.mask & (shares[n][c] == 1), axis=t, keepdims=True)
+    length = jnp.where(own, 1., jnp.where(length > NODE_TIE_REL, length, 0.))
+    plane = jnp.any(spec.mask, axis=(c, t), keepdims=True)
+    return jnp.where(changed & plane, density * length * held * conducts, part)
 
 
 def sheet_update_coeffs(sigma_sheet, eps_r, sigma, dt):

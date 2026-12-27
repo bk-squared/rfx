@@ -436,13 +436,9 @@ def test_refplane_registers_two_planes_per_port_with_phase0_geometry():
     Hand-derived indices for the canonical thru (dx=0.5mm, CPML pad 8 on
     x/y, PEC z_lo): port 1 at x=8mm -> i=24; planes at 9.5/11.0mm ->
     27/30; port 2 at 24mm -> i=56; planes at 22.5/21.0mm -> 53/50.  Ampere
-    loop legs half a cell outside the trace bbox (y 7.5..12.5mm -> j
-    23..33 realized; z 1.0..1.5mm -> k 2): Hz columns at j=22/34 spanning
-    k=[2,4), Hy rows at k=1/3 spanning j=[23,35) — the Phase-0 probe
-    layout with the hi leg one node out (#931: the trace footprint is
-    sampled CLOSED, so the drawn 5.0 mm strip realizes y 23..33 where the
-    old half-open rule stopped at 32, and the loop leg half a cell outside
-    the bbox follows it).
+    loop legs half a cell outside the nodes of the trace (y 7.5..12.5mm ->
+    j 23..33; z 1.0mm -> k 2). H index n stands at n + 1/2, so the Hz
+    columns are j=22/33 over k=[2,3) and the Hy rows k=1/2 over j=[23,34).
     """
     raw = _raw_drive(_build_thru(reference_plane_cells=3))
     rp = raw["wire_refplane"]
@@ -461,10 +457,10 @@ def test_refplane_registers_two_planes_per_port_with_phase0_geometry():
         assert spec.n_cells_outboard == (3 if key[1] == 0 else 6)
         assert (spec.e_lo, spec.e_hi) == (0, 2)
         assert spec.third_index == PADDED_Y_10MM_INDEX
-        assert (spec.u_lo_leg, spec.u_hi_leg) == (22, 34)
-        assert (spec.v_lo_leg, spec.v_hi_leg) == (1, 3)
-        assert (spec.u_span_lo, spec.u_span_hi) == (23, 35)
-        assert (spec.v_span_lo, spec.v_span_hi) == (2, 4)
+        assert (spec.u_lo_leg, spec.u_hi_leg) == (22, 33)
+        assert (spec.v_lo_leg, spec.v_hi_leg) == (1, 2)
+        assert (spec.u_span_lo, spec.u_span_hi) == (23, 34)
+        assert (spec.v_span_lo, spec.v_span_hi) == (2, 3)
         assert spec.hu_component == "hy" and spec.hv_component == "hz"
 
     for _, accs in rp:

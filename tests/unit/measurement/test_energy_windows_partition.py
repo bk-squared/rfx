@@ -43,6 +43,21 @@ def test_label_partition(graded):
         np.testing.assert_allclose(block + film + remainder, full, rtol=1e-14, atol=0)
 
 
+def test_two_films_that_share_a_cell_add_up_to_the_solved_film():
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .008), dx=.001, boundary="pec", snap="declared")
+    for first, last in ((.002, .0037), (.0037, .00395)):
+        sim.add_thin_conductor(Box((first, .002, .004), (last, .010, .004)), sigma_bulk=4e4, thickness=1e-5)
+    sim.add_energy_windows("parts", [(0, 1, None)], ("thin_conductor[0]", "thin_conductor[1]"))
+    root = prepare_solve(sim).realized()
+    solved, total = np.asarray(root.materials.sigma_film[0]), np.zeros(root.grid.shape)
+    for slices in prepare(sim, root).losses.values():
+        for axis, box, sigma in slices:
+            if axis == 0:
+                total[box] += np.asarray(sigma)
+    np.testing.assert_allclose(solved[3, 6, 4], 400., rtol=1e-6)
+    np.testing.assert_allclose(total, solved, rtol=1e-6)
+
+
 @pytest.mark.parametrize("replacement", [.3, 4e-6, .750004])
 def test_conductivity_replaced_by_another_value_is_refused(replacement):
     from dataclasses import replace

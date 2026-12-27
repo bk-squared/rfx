@@ -1,6 +1,4 @@
 """Admission and geometry checks for wire reference planes."""
-import jax
-
 from rfx.errors import RfxRefusal
 
 
@@ -22,41 +20,6 @@ def refuse_partial_wire_reference_planes(ports):
             "reference_plane_cells needs two or more wire ports in the S solve: "
             f"set on port {', '.join(opted)}, the only wire port; remove it, "
             "or add a second wire port with it")
-
-
-def _refplane_conductor_mask(pec_mask, sheet_ctx, pec_sheets=()):
-    """Full conductor footprint for the reference-plane trace scan.
-
-    ``pec_mask | (sheet footprints)`` — the footprint is the
-    cells of the PEC VOLUMES union the footprints of the SHEETS.  Neither
-    an f0 sheet nor a PEC sheet contributes to ``pec_mask``
-    or to ``materials.sigma``, so a bare ``pec_mask`` makes a sheet-traced transmission line look like an empty
-    cross-section.  ``sheet_ctx.footprint`` marks the f0
-    sheet cells; PEC sheets arrive as ``SheetSpec``s.
-
-    Returns ``pec_mask`` unchanged when there is nothing to add, or when
-    an input is traced — this caller already requires concrete values and
-    a traced OR would only relocate the failure.
-    """
-    from rfx.core.jax_utils import is_tracer
-    from rfx.materials.thin_conductor import conductor_footprint
-
-    masks = []
-    if pec_mask is not None and is_tracer(pec_mask):
-        return pec_mask
-    footprint = getattr(sheet_ctx, "footprint", None)
-    if footprint is not None:
-        if is_tracer(footprint):
-            return pec_mask
-        masks.append(footprint)
-    for sp in (pec_sheets or ()):
-        masks.append(sp.footprint)
-    if not masks:
-        return pec_mask
-    with jax.ensure_compile_time_eval():
-        footprint = conductor_footprint(pec_mask=pec_mask, sheet_masks=masks)
-    return pec_mask if is_tracer(footprint) else footprint
-
 
 
 def _refplane_reject_msl_ladder_in_plane_zone(

@@ -172,9 +172,8 @@ def assemble_cells(
     mu_r = jnp.ones(grid.shape, dtype=dtype)
     chi3_arr = jnp.zeros(grid.shape, dtype=dtype)
     pec_mask = jnp.zeros(grid.shape, dtype=jnp.bool_)
-    pec_shapes = []
-    has_kerr = False
-    has_pec_cells = False
+    pec_shapes: list = []
+    has_kerr = has_pec_cells = False
 
     debye_masks_by_pole: dict[DebyePole | int, tuple[DebyePole, jnp.ndarray]] = {}
     lorentz_masks_by_pole: dict[LorentzPole | int, tuple[LorentzPole, jnp.ndarray]] = {}
@@ -189,16 +188,15 @@ def assemble_cells(
         _cell_sizes = cell_sizes_from_nonuniform_grid(grid)
         _centres = centres_from_nonuniform_grid(grid, _coords)
     else:
-        _cx, _cy, _cz = _grid_coords(grid)
-        _coords = GridCoords(x=_cx, y=_cy, z=_cz, shape=grid.shape)
+        _coords = GridCoords(*_grid_coords(grid), shape=grid.shape)
         _centres = centres_from_uniform_grid(grid)
         _cell_sizes = cell_sizes_from_uniform_grid(grid)
     _pec_sheets = pec_sheets if pec_sheets is not None else []
     _pec_wires = pec_wires if pec_wires is not None else []
 
     _check_pad_fill = (check_declared_span and not nonuniform and include_cpml_pad_extension
-                       and sim._boundary == "cpml"
-                       and sim._cpml_layers > 0)
+                       and sim._boundary == "cpml" and sim._cpml_layers > 0)
+    from rfx.boundaries.pec import SheetFootprint
     from rfx.geometry.smoothing import UnextendableShape, continued_conductor_shape, warn_unextendable_shapes
     conductor_findings: list[UnextendableShape] = []
 
@@ -254,7 +252,6 @@ def assemble_cells(
             geometry_masks.append((id(declared_entry), mask))
 
         if traced_or_nonzero(mat.chi3):
-            from rfx.boundaries.pec import SheetFootprint
             if isinstance(mask, SheetFootprint):
                 index = mask.plane_index
                 chi3_arr = chi3_arr.at[index].set(
@@ -718,11 +715,8 @@ def e_update_coefficient_at(materials, cell, component, dt,
 def _plain_drive_cb(eps, sigma, dt, host):
     """A plain edge's drive coefficient: the graded current-source formula
     (eps_r units) when ``host``, else the uniform E update's own cb."""
-    if host:
-        from rfx.model.source_coefficients import current_source_cb
-        return current_source_cb(eps, sigma, dt)
-    from rfx.core.yee import e_update_coeffs
-    return e_update_coeffs(eps, sigma, dt)[1]
+    from rfx.model.source_coefficients import current_source_cb, uniform_source_cb
+    return (current_source_cb if host else uniform_source_cb)(eps, sigma, dt)
 
 
 def edge_coverage_weights(grid, covered, periodic):
@@ -874,8 +868,9 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         electric_widths = (None if electric_widths[0] is None else
                            view.rows(electric_widths[0]),) + tuple(electric_widths[1:])
         electric_widths = (_view_wall_cells(electric_widths[0], grid, view, high_wall), *electric_widths[1:])
+    eps_volume, mu_volume = permittivity_without_lumped(materials), materials.mu_r
     eps, sigma = edge_averaged_materials(
-        _view_wall_cells(permittivity_without_lumped(materials), grid, view, high_wall),
+        _view_wall_cells(eps_volume, grid, view, high_wall),
         _view_wall_cells(sigma_volume, grid, view, high_wall), periodic,
         high_wall=high_wall, cell_sizes=electric_widths)
     widths = ((grid.dx_arr, grid.dy_arr, grid.dz)
@@ -891,7 +886,7 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         widths = (view.rows(x),) + tuple(widths[1:])
         widths = (_view_wall_cells(widths[0], grid, view, high_wall), *widths[1:])
     mu = component_h_materials(materials._replace(mu_r_wire=None,
-                               mu_r=_view_wall_cells(materials.mu_r, grid, view, high_wall)),
+                               mu_r=_view_wall_cells(mu_volume, grid, view, high_wall)),
                                periodic, high_wall=high_wall, cell_sizes=widths)
     mu_wire = lumped_components(materials.mu_r_wire)
     contours = materials.mu_r_wire if view is None else None

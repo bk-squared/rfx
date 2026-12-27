@@ -137,6 +137,10 @@ def traced_check(feature, check_name, check, *operands, ordered=False,
     require_host_callbacks(feature, check_name)
     host, staged = _host_with_concrete_leaves(check, leaves, tree)
     host, staged = _callback_transport(host, tuple(staged))
+    if feature == "graded mesh" and result_shape is None:
+        from rfx.model.profile_checks import collect
+        if collect(host, staged):
+            return None
     if result_shape is not None:
         from jax.experimental import io_callback
         return io_callback(host, result_shape, *staged, ordered=ordered)

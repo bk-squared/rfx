@@ -591,6 +591,9 @@ class DFTPlaneProbe(NamedTuple):
     image : int
         Cells between the declared coordinate and ``index``: one period on the upper face of a periodic
         axis, else 0.
+    open_fraction : (n1, n2) float or None
+        Open fraction of each E edge where conformal metal cuts cells. The accumulator is the field; its
+        product with this fraction is the edge voltage per cell length, the term of a sum over whole cells.
     """
     accumulator: jnp.ndarray
     freqs: jnp.ndarray
@@ -603,6 +606,7 @@ class DFTPlaneProbe(NamedTuple):
     region: tuple[int, int, int, int] | None = None
     compensation: jnp.ndarray | None = None
     image: int = 0
+    open_fraction: jnp.ndarray | None = None
 
 
 def init_dft_plane_probe(

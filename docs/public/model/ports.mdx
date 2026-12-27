@@ -476,7 +476,10 @@ waveform) and call a calculator:
 
 - `compute_coaxial_line_reflection(termination=...)`: one port. The line ends
   in a `"short"`, an `"open"` or a `"matched"` load; with `"matched"`,
-  `dut_impedance=R` makes the load a resistor.
+  `dut_impedance=R` makes the load a resistor. Each load sits on the plane S11
+  refers to, so a short reads −1 at every frequency. An open or a resistor also
+  carries the small capacitance of the line's open end: on the line below, S11 of
+  the open lags +1 by 0.08 rad at 4 GHz and 0.24 rad at 12 GHz.
 - `compute_coaxial_two_port()`: a through line with a port at each end.
 
 ```python
