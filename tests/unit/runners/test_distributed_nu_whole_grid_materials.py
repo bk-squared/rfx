@@ -161,7 +161,7 @@ def test_every_product_matches_per_slab(n, family, monkeypatch):
             continue
         assert a.shape == e.shape, index
         assert a.dtype == e.dtype, index
-        assert a.sharding.spec == e.sharding.spec, index
+        assert a.sharding == e.sharding, index
         assert np.array_equal(np.asarray(a), np.asarray(e)), index
 
 
