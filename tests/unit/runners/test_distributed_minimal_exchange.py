@@ -325,7 +325,7 @@ def _compiled_hlo(patch, source_kind="field", grad=False):
 
         def run(*a, **k):
             if grad:
-                carry, invariants, waves, ranks = a
+                carry, invariants, waves, ranks, owned = a
                 materials = invariants['materials']
 
                 def loss(eps, ranks):
@@ -334,7 +334,7 @@ def _compiled_hlo(patch, source_kind="field", grad=False):
                         materials=materials._replace(components=components),
                         cpml_inv_eps_r=tuple(1.0 / e for e in eps),
                         e_loss=(eps, invariants['e_loss'][1]))
-                    samples = entry(carry, inputs, waves, ranks)[1]
+                    samples = entry(carry, inputs, waves, ranks, owned)[1]
                     return jnp.sum(jnp.sum(samples, axis=1) ** 2)
 
                 compiled = jax.jit(jax.grad(loss)).lower(

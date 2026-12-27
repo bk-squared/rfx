@@ -105,7 +105,7 @@ def test_distributed_lumped_s_is_published(entry):
     result = evaluate(scene('lumped'), entry, devices=devices[:2])
     other = evaluate(scene('lumped'), 'forward' if entry == 'run' else 'run', devices=devices[:2])
     run = result if entry == 'run' else other
-    assert len(run.state.ez.devices()) == 2
+    assert len(run.time_series.devices()) == 2
     assert result.s_params.shape == (1, 1, 3)
     same_bits(result.s_params, other.s_params)
     for a, b in zip(result.lumped_port_sparams[0][1], other.lumped_port_sparams[0][1], strict=True):
