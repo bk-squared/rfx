@@ -74,7 +74,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             compute_s_params = any(pe.is_port and pe.extent is not None
                                    for pe in self._ports)
             if not compute_s_params:
-                compute_s_params = graded_lumped_default_s(self)
+                compute_s_params = graded_lumped_default_s(self, devices=devices)
             if compute_s_params and s_param_freqs is None:
                 from rfx.measurement.monitors import default_frequency_grid
                 s_param_freqs = default_frequency_grid(self._freq_max, 50, host=True)
@@ -104,7 +104,8 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             "probe records, call run() directly, or run on one device (omit devices=).")
     _dist_ports = [pe for pe in self._ports if pe.is_port]
     _single_wire = len(_dist_ports) == 1 and _dist_ports[0].extent is not None
-    graded_matrix = _graded and compute_s_params and len(_dist_ports) > 1
+    from rfx.runners._admission import graded_run_scan
+    graded_matrix = _graded and compute_s_params and graded_run_scan(self)
     if _graded or (compute_s_params and _single_wire):
         if _single_wire:
             path = f"{'graded' if _graded else 'uniform'} single-wire-port S-parameter"
@@ -222,14 +223,18 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
             if s_param_freqs is None:
                 s_param_freqs = default_frequency_grid(self._freq_max, 50)
-            _s_params, _ = compute_lumped_wire_s_matrix_via_scan(
+            passive = any(not p.excite for p in _dist_ports)
+            scan = compute_lumped_wire_s_matrix_via_scan(
                 self, s_param_freqs, skip_preflight=True,
                 n_steps=s_param_n_steps if s_param_n_steps is not None else n_steps,
                 devices=devices, _drive_fields=fields, conformal_pec=conformal_pec,
                 **({"_main_wire_record": True} if _single_wire else {}),
-                **({"_forward_port_s11": True} if _forward_port_s11 else {}),
+                return_settling=passive,
             )
-            _res = _res._replace(s_params=_s_params, freqs=np.asarray(s_param_freqs))
+            _res = _res._replace(s_params=scan[0], freqs=np.asarray(s_param_freqs))
+            if passive:
+                _res = _res._replace(sparam_read_ids=SReadPorts(), settling_db=scan[2]["db"],
+                                     settling_witness=scan[2])
     if fields is not None and _res.s_params is not None:
         if not fields:
             from rfx.measurement.drive_fields import main_drive_field

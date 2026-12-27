@@ -65,6 +65,7 @@ edge here reds most of the corpus rather than one line of one report.
 from __future__ import annotations
 
 from rfx._declarations import release_inspection as release_inspection
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from contextlib import contextmanager
@@ -608,7 +609,7 @@ class _CampaignStaticsContext:
                 mat = sim._resolve_material(entry.material_name)
             except KeyError:
                 continue
-            if mat.sigma < sim._PEC_SIGMA_THRESHOLD:
+            if not declared_as_pec(mat.sigma, sim._PEC_SIGMA_THRESHOLD, entry.material_name):
                 continue
             lo, hi = _bounds(section)
             try:

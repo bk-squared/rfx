@@ -543,7 +543,7 @@ class _CompletionPoleView(NamedTuple):
 
 
 def _extract_identification(series, dt, n_start, n_stop, *, freq_max, guard,
-                            sv_rel, unit_tol, svd="full"):
+                            sv_rel, unit_tol, svd="full", thin=False):
     """Share the base normalization, planning and pencil-check order."""
     Y, _ = _as_2d(series)
     n_start, n_stop = int(n_start), int(n_stop)
@@ -554,7 +554,8 @@ def _extract_identification(series, dt, n_start, n_stop, *, freq_max, guard,
     dt, freq_max = float(dt), float(freq_max)
     win = Y[n_start:n_stop]
     win = win.astype(np.float64 if np.isrealobj(win) else np.complex128)
-    factors, _kept = _identification_plan(win.shape[0], dt, freq_max, win.shape[1])
+    factors, _kept = _identification_plan(win.shape[0], dt, freq_max, win.shape[1],
+                                          **({'thin': True} if thin else {}))
     Yd = _decimate(win, factors) if factors else win
     D = int(np.prod(factors)) if factors else 1
     from rfx.ringdown._pencil import _partial_fits

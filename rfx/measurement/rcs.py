@@ -10,7 +10,7 @@ from rfx.core.yee import MaterialArrays
 from rfx.errors import RfxRefusal
 from rfx.farfield import FarFieldResult, NTFFBox, _ntff_face_pads
 from rfx.grid import C0, Grid
-from rfx.measurement.farfield import _face_sample_offsets, compute_far_field
+from rfx.measurement.farfield import _StripAperture, _face_sample_offsets, compute_far_field
 from rfx.measurement.incident import measure_normal_incident_spectrum
 from rfx.rcs import RCSResult, ScatteringResponse
 from rfx.sources._tfsf_bounds import grid_pads
@@ -318,6 +318,7 @@ def compute_rcs(
                 f"cell on each side, so the grid needs at least 4 cells along z; it has "
                 f"{grid.nz}. The target is z-invariant, so more cells change nothing else.")
 
+    from rfx.boundaries.cpml import band_peak_shift
     tfsf_cfg, tfsf_st = init_tfsf(
         nx=grid.nx,
         dx=dx,
@@ -334,6 +335,7 @@ def compute_rcs(
         ny=grid.ny,
         nz=grid.nz,
         method="methodB" if _oblique else "bloch",
+        peak_shift=band_peak_shift(getattr(grid, "freq_max", None)),
         dtype=jnp.float32)
     from rfx.boundaries.depths import FACES, grid_face_depths
     from rfx.boundaries.features import refuse_ntff_reflecting_faces
@@ -361,9 +363,7 @@ def compute_rcs(
     ntff_j_lo = fl["y_lo"] + ntff_offset
     ntff_j_hi = grid.ny - fl["y_hi"] - ntff_offset
     if _oblique:
-        _kz = grid.nz // 2
-        ntff_k_lo = _kz - 1
-        ntff_k_hi = _kz + 1
+        ntff_k_lo, ntff_k_hi = _StripAperture.bounds(grid.nz)
     else:
         ntff_k_lo = fl["z_lo"] + ntff_offset
         ntff_k_hi = grid.nz - fl["z_hi"] - ntff_offset
@@ -376,7 +376,7 @@ def compute_rcs(
         ntff_k_lo = max(ntff_k_lo, 1)
         ntff_k_hi = min(ntff_k_hi, grid.nz - 2)
 
-    ntff_box = NTFFBox.from_grid(
+    ntff_box = (_StripAperture if _oblique else NTFFBox).from_grid(
         grid,
         i_lo=ntff_i_lo,
         i_hi=ntff_i_hi,

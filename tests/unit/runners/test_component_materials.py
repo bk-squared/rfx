@@ -17,6 +17,7 @@ from rfx.core import yee
 from rfx.materials.debye import DebyePole, init_debye
 from rfx.materials.lorentz import LorentzPole, init_lorentz
 from rfx.model import materials as model
+from rfx.sources.wire_radius import _RadiusContours
 
 
 def assert_tree_equal(left, right):
@@ -34,7 +35,7 @@ def test_realized_volume_stamps_poles_and_metric(periodic, graded):
                               1 + a / 13,
                               sigma_lumped=(None, 2 * stamp, None),
                               eps_r_lumped=(stamp, None, None),
-                              mu_r_wire=(None, None, stamp))
+                              mu_r_wire=_RadiusContours((None, None, stamp)))
     grid = SimpleNamespace(dx_arr=jnp.array([.9, 1.1, .8]),
                            dy_arr=jnp.array([.7, 1.3]),
                            dz=jnp.array([1., 1.1, .9, 1.2]), shape=shape, dt=1e-12) if graded else None

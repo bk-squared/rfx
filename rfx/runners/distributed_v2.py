@@ -207,7 +207,7 @@ def refuse_distributed_periodic(sim, *, lane, bloch=None):
 def refuse_unsupported_distributed_features(sim, *, lane, bloch=None, diagnostics=()):
     """Refuse what the multi-device lanes would silently drop or get wrong.
 
-    Periodic/Bloch boundaries, reference-plane or passive ports, Kerr materials,
+    Periodic/Bloch boundaries, reference planes, passive uniform wire ports, Kerr materials,
     MSL ports, subgridding, and surface monitors (flux,
     DFT planes; NTFF on graded meshes). ``tests/contracts/path_disposition.py``
     records the per-path disposition of every Simulation attribute;
@@ -243,16 +243,11 @@ def refuse_unsupported_distributed_features(sim, *, lane, bloch=None, diagnostic
         from rfx.probes.sparam_driver import refuse_distributed_lumped_s_pmc
         refuse_distributed_lumped_s_pmc(sim, entry="forward" if forward else "run")
 
-    if any(not pe.excite for pe in ports):
+    if not sim._uses_nonuniform_mesh and any(
+            pe.extent is not None and not pe.excite for pe in ports):
         raise RfxUnsupported(
-            "add_port(..., excite=False) (passive port) is not supported "
-            f"on the {lane} path; the lane would drive the port with its "
-            "waveform (or raise in make_port_source for waveform=None) "
-            "(rfx.runners.distributed_v2.run_distributed / "
-            "rfx.runners.distributed.run_distributed port setup). "
-            "Remove the passive-port configuration (excite=True), or "
-            f"{single_device_hint}."
-        )
+            "add_port(..., extent=..., excite=False) (passive port) is not supported "
+            f"on the uniform distributed wire path. Use a single device: {single_device_hint}.")
 
     kerr = sorted(name for name, material in (getattr(sim, "_materials", None) or {}).items()
                   if getattr(material, "chi3", 0.0) != 0.0)
@@ -460,9 +455,11 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
 
     mesh = _make_mesh(devices)
 
+    from rfx.measurement.port_s_contract import passive_record_diagnostic
     from rfx.measurement.prepared import attach_measurement
+    record_spectra = compute_s_params or (lane == "run_distributed" and passive_record_diagnostic(sim))
     attach_measurement(sim, conductors, n_steps=n_steps, path=lane, overrides=overrides,
-                       frequencies=s_param_freqs if compute_s_params else None)
+                       frequencies=s_param_freqs if record_spectra else None)
     from rfx._internal._grid_metric import field_index
     preparation = getattr(sim, "_terminal_preparation", None)
     sources = PortSourceQueue(preparation=preparation)
@@ -480,11 +477,15 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
 
     msl_geometry_edges = conductors.pec_edges if sim._msl_ports else None
     from rfx.model.conductors import lumped_port_stage, publish_port_release
+    from rfx.sources.port_drive import isolated_port
     for _port_index, pe in enumerate(sim._ports):
+        if pe.is_port:
+            port_idx += 1
+            if _source_port_indices is not None:
+                pe = isolated_port(pe, port_idx in _source_port_indices, sim._freq_max)
         if pe.component not in ("ex", "ey", "ez"):
             raise ValueError(f"distributed_v2: unsupported source component {pe.component}")
         if pe.impedance > 0.0 and pe.extent is None:
-            port_idx += 1
             lp = LumpedPort(
                 position=pe.position, component=pe.component,
                 impedance=pe.impedance, excitation=pe.waveform,
@@ -497,14 +498,13 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
             conductors = lumped_port_stage(conductors, pe, f"port[{_port_index}]")
-            driven = _source_port_indices is None or port_idx in _source_port_indices
+            driven = pe.excite
             port_sources.append(port_source(driven, pe.waveform))
             if driven:
                 sources.defer(make_port_source, grid, lp, n_steps=n_steps)
         elif pe.impedance > 0.0 and pe.extent is not None:
             from rfx.sources.sources import wire_port_from_entry, setup_wire_port
             from rfx.simulation import make_wire_port_sources
-            port_idx += 1
             wp = wire_port_from_entry(pe)
             wire_edges = conductors.pec_edges
             from rfx.sources.sources import _wire_port_live_cells
@@ -519,7 +519,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                                         radius_sim=sim, radius_port=f"port[{_port_index}]",
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
-            driven = _source_port_indices is None or port_idx in _source_port_indices
+            driven = pe.excite
             port_sources.append(port_source(driven, wp.excitation))
             if driven:
                 sources.defer(make_wire_port_sources,
@@ -563,17 +563,19 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
                                      debye_spec=debye_spec, pec_edges=conductors.pec_edges, uniform=True)
     from rfx.stepping.uniform_slab_ports import UniformPortPlan
     order = sorted(range(len(port_specs)), key=lambda k: port_specs[k][2] != 'wire')
-    if compute_s_params and s_param_freqs is None:
+    if record_spectra and s_param_freqs is None:
         from rfx.measurement import default_frequency_grid
         s_param_freqs = default_frequency_grid(sim._freq_max, 50)
     port_args = (grid, [port_entries[k] for k in order], [port_specs[k] for k in order],
                  CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, sim._periodic_flags()))
-    port_freqs = s_param_freqs if compute_s_params else None
+    port_freqs = s_param_freqs if record_spectra else None
     ports = UniformPortPlan(*port_args, jnp.float32, port_freqs, [port_sources[k] for k in order])
     if sim._tfsf is not None or exchange_interval != 1:
         from rfx.materials.thin_conductor import refuse_f0_sheets
         refuse_f0_sheets(sim._thin_conductors, "uniform multi-device TF/SF step")
 
+    from rfx.sources.wire_radius import refuse_radius_poles
+    refuse_radius_poles(materials, debye_spec, lorentz_spec, lane="a run on several devices")
     from rfx.model.source_coefficients import dispersive_drive_model
     from rfx._internal._precision import resolve_field_dtype
     drive_materials = dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=grid,

@@ -8,7 +8,7 @@ from rfx import Box, Cylinder, GaussianPulse, Simulation
 from rfx.core.yee import EPS_0
 from rfx.geometry.smoothing import smoothed_shape_pairs
 from rfx.model.graded_grid import NonUniformGrid
-from rfx.model.tensor_operands import smoothed_eps
+from rfx.model.tensor_operands import dielectric_edges, smoothed_eps
 
 SIDE = 0.008
 PROFILE = np.array([1, 1, 1, 1, 1.25, 1, 1, 0.75]) * 1e-3
@@ -67,11 +67,21 @@ def cells_of(build):
     return lambda sigma: low._replace(sigma=low.sigma + sigma * (high.sigma - low.sigma))
 
 
+def fixed_dielectrics(sim, grid, cells, smoothing):
+    """The supplied cells fix these bodies as dielectrics before the trace."""
+    materials = [sim._resolve_material(e.material_name) for e in sim._geometry]
+    pairs = [(e.shape, mat.eps_r) for e, mat in zip(sim._geometry, materials, strict=True)]
+    return dielectric_edges(sim, grid, cells, pairs, tuple(mat.sigma for mat in materials), smoothing)
+
+
 def edges(sim, grid=None, cells=None):
     """The smoothed (eps, sigma) of every edge; sigma is None where the cells keep it."""
     grid = sim._build_realized_grid() if grid is None else grid
-    pairs, _ = smoothed_shape_pairs(sim, grid)
-    result = smoothed_eps(sim, grid, assembled(sim) if cells is None else cells, pairs, True)
+    if cells is None:
+        pairs, _ = smoothed_shape_pairs(sim, grid)
+        result = smoothed_eps(sim, grid, assembled(sim), pairs, True)
+    else:
+        result = fixed_dielectrics(sim, grid, cells, True)
     return (result.diagonal, result.sigma) if hasattr(result, "sigma") else (tuple(result), None)
 
 

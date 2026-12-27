@@ -17,6 +17,7 @@ import numpy as np
 
 from rfx._internal._precision import resolve_field_dtype
 from rfx.model.tensor_operands import TensorOperands
+from rfx._traced_inputs import declared_as_pec
 from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx.core.yee import (
     MaterialArrays, add_film, add_lumped_eps,
@@ -32,34 +33,22 @@ from rfx.geometry.rasterize_grid import (
     centres_from_nonuniform_grid, centres_from_uniform_grid,
     classify_pec_entry, coords_from_nonuniform_grid, extend_cpml_pad_materials,
     fine_high_walls, unpadded_high_walls,
-    refuse_vaporized_sheets, sheet_footprint_traced, sheet_spec_from_shape,
+    refuse_vaporized_sheets,
 )
 from rfx.geometry.smoothing import continued_conductor_shape
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
-from rfx.materials.thin_conductor import (
-    check_sheet_occupancy, sheet_bounds,
-)
-from rfx.model.graded_grid import NonUniformGrid, e_node_dual_spacings
+from rfx.model.graded_grid import NonUniformGrid
 
 
 def assembled_as_pec(sim, entry) -> bool:
-    """Does the assembly below route this geometry entry to the PEC branch?
-
-    The one realized PEC predicate: the RESOLVED material's concrete
-    ``sigma >= sim._PEC_SIGMA_THRESHOLD``, as ``assemble_cells`` keys it, not
-    the literal name "pec" -- a named copper at 5.8e7 S/m is PEC there too.
-    An unresolvable name falls back to the literal "pec"; a traced sigma is
-    not PEC (it never reaches the PEC branch as a concrete number).
-    """
+    """Classify the resolved body, falling back to its name only for an unknown material."""
     try:
         mat = sim._resolve_material(entry.material_name)
     except KeyError:
         return entry.material_name == "pec"
     sigma = getattr(mat, "sigma", 0.0)
-    if is_tracer(sigma):
-        return False
-    return float(sigma or 0.0) >= float(getattr(sim, "_PEC_SIGMA_THRESHOLD", 1e6))
+    return declared_as_pec(sigma, getattr(sim, "_PEC_SIGMA_THRESHOLD", 1e6), entry.material_name)
 
 
 def conformal_wall_limits(sim, grid, axis):
@@ -214,17 +203,18 @@ def assemble_cells(
     conductor_findings: list[UnextendableShape] = []
 
     sections = realize_sections(sim._geometry, grid)
-    geometry = [replace(entry, shape=continued_conductor_shape(
-                    sim, grid, entry.shape, entry=entry, unextendable=conductor_findings))
-                if sim._resolve_material(entry.material_name).sigma >= sim._PEC_SIGMA_THRESHOLD
-                else entry for entry in sections] if nonuniform else sections
-    for declared_entry, section, entry in zip(sim._geometry, sections, geometry, strict=True):
+    for declared_entry, section in zip(sim._geometry, sections, strict=True):
+        entry = section
         mat = sim._resolve_material(entry.material_name)
+        metal = declared_as_pec(mat.sigma, sim._PEC_SIGMA_THRESHOLD, entry.material_name)
+        if nonuniform and metal:
+            entry = replace(section, shape=continued_conductor_shape(
+                sim, grid, section.shape, entry=section, unextendable=conductor_findings))
         mask = _material_cell_mask(entry.shape, _coords, _centres,
                                    grid=sampling_grid, cell_sizes=_cell_sizes, domain_faces=domain_faces,
-                                   name=entry.material_name, refuse_empty=mat.sigma < sim._PEC_SIGMA_THRESHOLD)
+                                   name=entry.material_name, refuse_empty=not metal)
 
-        if mat.sigma >= sim._PEC_SIGMA_THRESHOLD:
+        if metal:
             solved_shape = entry.shape if nonuniform else continued_conductor_shape(
                 sim, grid, entry.shape, entry=entry, unextendable=conductor_findings)
             cells, sheet, wire = classify_pec_entry(
@@ -260,7 +250,7 @@ def assemble_cells(
             _clear_pole_masks(debye_masks_by_pole, mask)
             _clear_pole_masks(lorentz_masks_by_pole, mask)
 
-        if geometry_masks is not None and mat.sigma < sim._PEC_SIGMA_THRESHOLD:
+        if geometry_masks is not None and not metal:
             geometry_masks.append((id(declared_entry), mask))
 
         if traced_or_nonzero(mat.chi3):
@@ -277,8 +267,8 @@ def assemble_cells(
         if mat.debye_poles or mat.lorentz_poles:
             pole_mask = _material_cell_mask(section.shape, _coords, _centres,
                                             grid=sampling_grid, cell_sizes=_cell_sizes, domain_faces=domain_faces,
-                                            name=entry.material_name, refuse_empty=mat.sigma < sim._PEC_SIGMA_THRESHOLD)
-            if mat.sigma >= sim._PEC_SIGMA_THRESHOLD and cells is not None:
+                                            name=entry.material_name, refuse_empty=not metal)
+            if metal and cells is not None:
                 from rfx.geometry.rasterize_grid import pec_volume_cell_mask
                 pole_mask = pec_volume_cell_mask(section.shape, _centres, _cell_sizes, grid=sampling_grid, domain_faces=domain_faces)
 
@@ -353,6 +343,9 @@ def assemble_cells(
     if n_devices > 1 and lorentz_spec is not None:
         refuse_maps(lorentz_spec[0], "distributed_v2 / distributed_nu")
     lorentz_spec = sample_spec(lorentz_spec, grid, grid.shape)
+    if debye_spec is not None or lorentz_spec is not None:
+        from rfx.model.pole_support import traced_supports
+        debye_spec, lorentz_spec = traced_supports(sim, sections, grid, debye_spec, lorentz_spec)
 
     if not nonuniform:
         pec_mask = _optional_pec_mask(pec_mask, has_pec_cells)
@@ -419,6 +412,7 @@ class ComponentDispersion(NamedTuple):
     coefficients: object
     weights: object
     dt: object
+    box: object = None
 
 
 class KernelComponents(NamedTuple):
@@ -709,8 +703,8 @@ def e_update_coefficient_at(materials, cell, component, dt,
         pole_cell = (slice(None),) + tuple(cell)
         dt_terms = lt_terms = None
         if c.debye is not None:
-            alpha, beta = c.debye.coefficients
-            dt_terms = (alpha[pole_cell], tuple(b[pole_cell] for b in beta))
+            relax, beta = c.debye.coefficients
+            dt_terms = (relax[pole_cell], tuple(b[pole_cell] for b in beta))
         if c.lorentz is not None:
             lt_terms = jax.tree.map(lambda value: value[pole_cell], c.lorentz.coefficients)
         from rfx.model.host_assembly import assembly_device
@@ -774,7 +768,7 @@ def pole_component_weights(mask, periodic=(False, False, False), *, high_wall: t
                                 high_wall=high_wall, cell_sizes=cell_sizes)
 
 
-def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype):
+def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, contours=None):
     if spec is None:
         return None
     from rfx.materials.pole_map import sample_spec, is_map, build_map_coeffs
@@ -786,19 +780,25 @@ def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=N
             raise ValueError(f"Expected {len(poles)} {kind} masks, got {len(masks)}")
     else:
         masks = [masks] * len(poles)
+    from rfx.model.pole_support import mask_support
     weights = tuple(pole_component_weights(_view_wall_cells(m, grid, view, high_wall), periodic,
                     high_wall=high_wall, cell_sizes=cell_sizes, field_dtype=field_dtype) for m in masks)
+    from rfx.sources.wire_radius import share_pole_weights
+    weights = share_pole_weights(weights, contours, shape, poles)
+    box = None if view is not None else mask_support(
+        shape, masks, periodic, high_wall=high_wall, weights=weights,
+        shares=getattr(contours, "shares", ()))
     if grid is None:
-        return ComponentDispersion(tuple(poles), None, weights, None)
+        return ComponentDispersion(tuple(poles), None, weights, None, box)
     if any(is_map(p) for p in poles):
         terms = build_map_coeffs(poles, masks, grid.dt, shape, weights, periodic=periodic,
                                  high_wall=high_wall, cell_sizes=cell_sizes)
-        return ComponentDispersion(tuple(poles), terms, None, grid.dt)
+        return ComponentDispersion(tuple(poles), terms, None, grid.dt, box)
     if kind == "Debye":
         from rfx.materials.debye import debye_pole_coeffs as build
     else:
         from rfx.materials.lorentz import lorentz_pole_coeffs as build
-    return ComponentDispersion(tuple(poles), build(poles, grid.dt, shape, weights), None, grid.dt)
+    return ComponentDispersion(tuple(poles), build(poles, grid.dt, shape, weights), None, grid.dt, box)
 
 
 def _view_wall_cells(array, grid, view, high_wall):
@@ -894,6 +894,7 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
                                mu_r=_view_wall_cells(materials.mu_r, grid, view, high_wall)),
                                periodic, high_wall=high_wall, cell_sizes=widths)
     mu_wire = lumped_components(materials.mu_r_wire)
+    contours = materials.mu_r_wire if view is None else None
     eps_update = add_lumped_eps(eps, materials.eps_r_lumped)
     sigma_update = finish_sigma(sigma, sigma_lumped, materials)
     mu_update = tuple(m if p is None else m + p for m, p in zip(mu, mu_wire))
@@ -902,10 +903,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         eps_update, sigma_update, mu_update,
         _realize_poles(debye_spec, periodic, "Debye", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype),
+                       field_dtype=field_dtype, contours=contours),
         _realize_poles(lorentz_spec, periodic, "Lorentz", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype),
+                       field_dtype=field_dtype, contours=contours),
         materials, tuple(periodic), _component_grid_key(grid, view),
         pole_sets_judged=pole_sets_judged)
 
@@ -1150,7 +1151,7 @@ def _design_box_small_loss_coeffs(bounds, eps_r_box, sigma_box, materials, dt, s
 
 def _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials, dt, shape,
                             held_edges=(), *, grid=None, builder):
-    """Per-component diagonal/Cb over the unchanged design write window.
+    """Build edge values for both the update and its energy over the same write window.
 
     The selected builder defines the diagonal as public Ca or private a.
     The box works in EDGE (per-E-component) values, and what it is handed
@@ -1220,7 +1221,10 @@ def _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials, dt, sha
             return edge_bg.at[box_local].set(edge_box)
         sig_c = tuple(_put(bg, v) for bg, v in zip(sig_c, sigma_box))
 
-    pairs = [builder(e, s_, dt) for e, s_ in zip(eps_c, sig_c)]
+    def build(e, s):
+        return (e, s) if builder is None else builder(e, s, dt)
+
+    pairs = [build(e, s_) for e, s_ in zip(eps_c, sig_c)]
     diagonal = tuple(p[0][inner] for p in pairs)
     cb = tuple(p[1][inner] for p in pairs)
     if held:
@@ -1234,13 +1238,15 @@ def _design_box_diagonal_coeffs(bounds, eps_r_box, sigma_box, materials, dt, sha
             sigma_lumped=map_lumped(
                 getattr(materials, "sigma_lumped", None),
                 lambda a: jnp.asarray(a)[win]))
-        bg = [builder(e, s_, dt) for e, s_ in
+        bg = [build(e, s_) for e, s_ in
               zip(*component_e_materials(bg_mats, (False, False, False), high_wall=walls, cell_sizes=widths))]
         masks = held_edge_masks(held, write_bounds)
         diagonal = tuple(a if m is None else jnp.where(m, b[0][inner], a)
                    for a, b, m in zip(diagonal, bg, masks))
         cb = tuple(c if m is None else jnp.where(m, b[1][inner], c)
                    for c, b, m in zip(cb, bg, masks))
+    if builder is None:
+        return write_bounds, diagonal, cb
     constant_ca = _design_box_constant_ca(
         bounds, sigma_box, materials, shape, held, grid=grid)
     diagonal = tuple(jax.lax.stop_gradient(a) if constant else a

@@ -1,6 +1,6 @@
 """Public bases for rfx exceptions and warnings."""
 
-from typing import Literal as _Literal, TypedDict as _TypedDict
+from typing import Callable as _Callable, Literal as _Literal, TypedDict as _TypedDict
 
 
 class _EdgeAwareBlockedRun(_TypedDict):
@@ -32,6 +32,38 @@ class EdgeAwareProfileRefusal(RfxRefusal):
     _single_axis: bool
     _route_calls: list[tuple[str, float | None, float | None, str]]
     _axis_diagnostics: list[tuple[str, _Literal["local", "forward"], list[_EdgeAwareBlockedRun], float, float]]
+    _diagnostic: _Callable[["EdgeAwareProfileRefusal"], None]
+    _advice: _Callable[["EdgeAwareProfileRefusal"], object]
+
+    def _resolve(self, key="_advice"):
+        state = super().__getattribute__("__dict__")
+        compute = state.pop(key, None)
+        if compute is not None:
+            try:
+                compute(self)
+            except Exception:
+                state[key] = compute
+                raise
+
+    def __getattribute__(self, name):
+        if name in ("diagnostic_kind", "blocked_runs"):
+            self._resolve("_diagnostic")
+        elif name in ("args", "route_dx", "route_boundary_cell", "_axis_diagnostics",
+                      "_route_calls", "_single_axis", "__dict__"):
+            self._resolve()
+        return super().__getattribute__(name)
+
+    def __str__(self):
+        self._resolve()
+        return super().__str__()
+
+    def __repr__(self):
+        self._resolve()
+        return super().__repr__()
+
+    def __reduce__(self):
+        self._resolve()
+        return super().__reduce__()
 
 
 class RfxUnsupported(RfxRefusal, NotImplementedError):

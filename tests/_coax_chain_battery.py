@@ -346,7 +346,7 @@ def realized_geometry(sim: Simulation, rung: int, dut: str, *,
             shell_inner_radius=shell_inner, pec_cell_mask=pec_cells)
         if dut == "short":
             materials, short_cells = stamp_coaxial_short_plane(
-                grid, materials, center_xy=center_xy, z_index=layout["z_dut"],
+                grid, materials, center_xy=center_xy, z_index=layout["z_dut"] - 1,
                 outer_radius=b)
             pec_cells = pec_cells | short_cells
         elif dut in ONE_PORT_LOAD_OHM:

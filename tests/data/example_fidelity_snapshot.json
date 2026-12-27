@@ -619,34 +619,7 @@
           "n_cells": null
         }
       },
-      "preflight": [
-        {
-          "code": "thin_absorber",
-          "loc": "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi",
-          "numbers": [
-            6.0,
-            6.0,
-            6.0,
-            6.0,
-            6.0,
-            6.0,
-            1.0,
-            6.0,
-            -38.0,
-            2.0,
-            -41.0,
-            10.0,
-            -32.0,
-            30.0,
-            -13.0,
-            1.0,
-            8.0,
-            16.0
-          ],
-          "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
-        }
-      ]
+      "preflight": []
     },
     "examples/tutorials/artifact_report_demo.py::build_demo_simulation::default": {
       "fidelity": {
@@ -2770,6 +2743,21 @@
       },
       "preflight": [
         {
+          "code": "absorber_low_frequency",
+          "loc": "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi",
+          "numbers": [
+            53.0,
+            600.0,
+            3.0,
+            5.0,
+            9.0,
+            1.0,
+            1.5
+          ],
+          "severity": "warning",
+          "source": "_validate_cfg_absorber_band"
+        },
+        {
           "code": "line_stub_behind_port",
           "loc": "_msl_ports[0]",
           "numbers": [
@@ -2995,6 +2983,21 @@
         }
       },
       "preflight": [
+        {
+          "code": "absorber_low_frequency",
+          "loc": "x_lo, x_hi",
+          "numbers": [
+            6.5,
+            8.0,
+            4.0,
+            1.0,
+            6.0,
+            1.0,
+            1.5
+          ],
+          "severity": "warning",
+          "source": "_validate_cfg_absorber_band"
+        },
         {
           "code": "thin_absorber",
           "loc": "x_lo, x_hi",

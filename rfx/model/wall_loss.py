@@ -143,6 +143,29 @@ def _empty(shape):
     return tuple(np.zeros(shape, dtype=bool) for _ in range(3))
 
 
+def _solids_as_drawn(records, lossy, shape, periodic, with_images):
+    """The cells each metal solid keeps, all metal cells, and the edges that perfect metal holds.
+
+    A later solid takes the cells it shares with an earlier one, as one material does from another. An edge that
+    a perfect solid, a sheet or a wire also carries stays perfect: it shorts the lossy one beside it.
+    """
+    metal, seen = np.zeros(shape, dtype=bool), {}
+    for key, (cells, _, _) in reversed(records.items()):
+        if cells is not None:
+            cells = np.asarray(cells, dtype=bool)
+            seen[key], metal = with_images(cells & ~metal), metal | cells
+    perfect = list(_empty(shape))
+    for key, (_, sheet, wire) in records.items():
+        cells = None if key in lossy else seen.get(key)
+        if cells is None and (key in lossy or sheet is None and wire is None):
+            continue
+        edges = realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
+                                        wires=() if wire is None else (wire,), periodic=periodic)
+        if edges is not None:
+            perfect = [p | np.asarray(q) for p, q in zip(perfect, edges)]
+    return seen, with_images(metal), perfect
+
+
 def build_wall_operator(sim, root, film, *, lane):
     """Read production ownership, sum each face's G/full curl spacing."""
     entries = getattr(sim, "_wall_losses", ())
@@ -181,20 +204,20 @@ def build_wall_operator(sim, root, film, *, lane):
             shifted[tuple(rim)] = cells[tuple(rim)]
         return shifted
 
-    for entry in entries:
+    lossy = [{id(e) for e in sim._geometry if drawn_entry(e).shape is entry.shape} if entry.shape is not None else set()
+             for entry in entries]
+    if any(lossy):
+        seen, metal, perfect = _solids_as_drawn(records, set().union(*lossy), shape, periodic, with_images)
+    for entry, keys in zip(entries, lossy):
         conductance = 1 / jnp.sqrt(jnp.pi * entry.f0 * MU_0 / entry.sigma_bulk)
-        candidates = []
+        candidates, kept = [], 0
         if entry.faces:
             for face in entry.faces:
                 candidates.append(("xyz".index(face[0]), wall_edge_masks(shape, (face,)), body, [1.0] * 3))
         else:
-            keys = [id(e) for e in sim._geometry if drawn_entry(e).shape is entry.shape]
-            own = np.zeros(shape, dtype=bool)
-            for key in keys:
-                cells, sheet, wire = records[key]
-                if cells is None:
-                    refuse_wall_loss(sim, lane, "shape must realize as a PEC solid, not a sheet or wire")
-                own |= np.asarray(cells)
+            if any(records[key][0] is None for key in keys):
+                refuse_wall_loss(sim, lane, "shape must realize as a PEC solid, not a sheet or wire")
+            own = np.any([seen[key] for key in keys], axis=0)
             for a, axis in enumerate("xyz"):
                 for side in ("lo", "hi"):
                     pad = getattr(grid, f"pad_{axis}_{side}")
@@ -202,20 +225,11 @@ def build_wall_operator(sim, root, film, *, lane):
                     sl[a] = slice(0, pad) if side == "lo" else slice(shape[a] - pad, None)
                     if pad and own[tuple(sl)].any():
                         refuse_wall_loss(sim, lane, "lossy PEC solid enters a CPML pad")
-            own = with_images(own)
             own_edges = realized_pec_edge_masks(own, periodic=periodic)
-            other = list(_empty(shape))
-            for key, (cells, sheet, wire) in records.items():
-                if key in keys or (cells is None and sheet is None and wire is None):
-                    continue
-                edges = realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
-                                               wires=() if wire is None else (wire,), periodic=periodic)
-                if edges is not None:
-                    other = [p | np.asarray(q) for p, q in zip(other, edges)]
             for a in range(3):
                 face_edges = list(_empty(shape))
                 share = [1.0] * 3
-                facet = own ^ behind(own, a)
+                facet = (metal ^ behind(metal, a)) & (own | behind(own, a))
                 for c in range(3):
                     if c == a:
                         continue
@@ -223,9 +237,9 @@ def build_wall_operator(sim, root, film, *, lane):
                     share[c] = _outer_row_share(
                         facet, b, grid.cells(b), periodic,
                         [getattr(grid, f"pad_{'xyz'[b]}_{side}") == 0 for side in ("lo", "hi")])
-                    plus = own | behind(own, b)
-                    minus = behind(plus, a)
-                    face_edges[c] = np.asarray(own_edges[c]) & np.asarray(body[c]) & (plus ^ minus)
+                    plus = metal | behind(metal, b)
+                    face_edges[c] = (np.asarray(own_edges[c]) & np.asarray(body[c]) & (plus ^ behind(plus, a))
+                                     & (facet | behind(facet, b)))
                     for d in range(3):
                         if not periodic[d]:
                             sl = [slice(None)] * 3
@@ -234,7 +248,7 @@ def build_wall_operator(sim, root, film, *, lane):
                                 face_edges[c][tuple(sl)] = False
                     for face in all_faces:
                         face_edges[c] &= ~wall_edge_masks(shape, (face,))[c]
-                candidates.append((a, face_edges, other, share))
+                candidates.append((a, face_edges, perfect, share))
         for a, edge_set, blocked, share in candidates:
             extent = [1, 1, 1]
             extent[a] = shape[a]
@@ -256,8 +270,15 @@ def build_wall_operator(sim, root, film, *, lane):
                             sl[d] = slice(0, pad) if side == "lo" else slice(shape[d] - pad, None)
                             if pad and selected[tuple(sl)].any():
                                 refuse_wall_loss(sim, lane, "lossy PEC domain face enters a CPML pad")
+                kept += int(selected.sum())
                 masks[c] |= selected
                 sigma[c] = sigma[c] + jnp.where(selected, density * share[c], 0)
+        if not kept:
+            named = " and ".join(entry.faces) or f"the {type(entry.shape).__name__} given as shape"
+            raise RfxRefusal(
+                f"add_wall_loss: {named} keeps no lossy surface: other metal drawn later, a sheet, a wire or a domain "
+                "wall lies on all of it, and the loss would vanish without a word. Draw the lossy solid after the "
+                "metal it lies in, or cut that metal away where the lossy solid is")
     for poles in root.assembly[1:3]:
         if poles is not None:
             for pole_mask in poles[1]:

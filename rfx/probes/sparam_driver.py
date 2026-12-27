@@ -18,7 +18,8 @@ eager loops are untouched (their removal is Stage 3).
 
 from __future__ import annotations
 
-from rfx.measurement.calculator_drive import calculator_drive
+from rfx.core.jax_utils import is_tracer
+from rfx.sources.port_drive import isolated_port
 from rfx.stepping.step_count import uniform_steps_for_periods
 
 from rfx.errors import RfxUnsupported
@@ -103,10 +104,9 @@ def compute_lumped_wire_s_matrix_via_scan(
         (R5 inspection surface).  ``(S, freqs, None)`` when no port
         opted in.
     devices : list or None
-        Uniform distributed scan devices. Excited lumped/wire ports without planes.
-        Records the live E line and four midpoint H samples per receive port;
-        host DFTs feed the same decomposer. return_vi_dump=True is refused
-        because pre-injection drive reference voltages are not recorded.
+        Distributed scan devices. Each solve uses the in-loop spectra of its
+        selected drive. Wire ports on a uniform mesh must be active and have
+        no reference planes. Distributed wire replay dumps are unavailable.
     conformal_pec : bool or None
         As in ``run()``: ``None`` reads ``Boundary(conformal=True)``. The
         production scan forms the same default conformal operands as run().
@@ -183,7 +183,8 @@ def compute_lumped_wire_s_matrix_via_scan(
 
     if not graded:
         sim._require_uniform_mesh("compute_lumped_wire_s_matrix_via_scan")
-        from rfx.runners._admission import admit
+        from rfx.runners._admission import admit, require_uniform_scan_family
+        require_uniform_scan_family(sim)
         admit(sim, "s_matrix_scan", run_args={"conformal_pec": conformal_pec,
                                                "subpixel_smoothing": subpixel_smoothing})
     if not skip_preflight:
@@ -225,13 +226,6 @@ def compute_lumped_wire_s_matrix_via_scan(
             subpixel_smoothing, return_settling, _drive_fields)
 
     is_wire = [pe.extent is not None for pe in eligible]
-    if any(is_wire) and not all(is_wire):
-        raise NotImplementedError(
-            "compute_lumped_wire_s_matrix_via_scan: mixed lumped + wire port "
-            "sets are not supported in Stage 1 (the off-diagonal wave-"
-            "decomposition conventions differ).  Use a homogeneous all-lumped "
-            "or all-wire port set."
-        )
     wire_mode = any(is_wire)
     if wire_mode and devices is not None:
         from rfx.model.conductors import realized_conductors
@@ -265,13 +259,13 @@ def compute_lumped_wire_s_matrix_via_scan(
     if devices is not None and wire_mode:
         del _pec_edge_masks
 
-    source_all = np.zeros((n_ports, n_freqs), dtype=np.complex128)
+    source_rows, voltage_rows = [], []
     average = None
-    v_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
-    i_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
-    vp_all = (np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
-              if wire_mode else None)
-    vref_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
+    if wire_mode or return_vi_dump:
+        i_all = np.zeros((n_ports, n_ports, n_freqs), dtype=np.complex128)
+    if wire_mode:
+        vp_all = np.zeros_like(i_all)
+        vref_all = np.zeros_like(i_all)
 
     plane_v = plane_im = plane_ip = None
     plane_enabled = np.zeros(n_ports, dtype=bool)
@@ -281,7 +275,7 @@ def compute_lumped_wire_s_matrix_via_scan(
     settling_runs = []
     for j in range(n_ports):
         if devices is not None:
-            raw = _distributed_lumped_accumulators(sim, eligible, freqs,
+            raw = _distributed_lumped_accumulators(sim, freqs,
                                                   n_steps, devices, conformal_pec,
                                                   None if _main_wire_record else j)
         else:
@@ -311,7 +305,7 @@ def compute_lumped_wire_s_matrix_via_scan(
             from copy import copy
             from dataclasses import replace
             driven_sim = copy(sim)
-            driven_sim._ports = [replace(pe, excite=calculator_drive(pe is eligible[j], excite=pe.excite))
+            driven_sim._ports = [isolated_port(pe, pe is eligible[j], sim._freq_max)
                                  if pe.is_port else pe for pe in sim._ports]
             receivers_by_id = {f"port:{i}:mode:0": pe for i, pe in zip(eligible_ids, eligible)}
             plane_counts = {}
@@ -369,24 +363,19 @@ def compute_lumped_wire_s_matrix_via_scan(
 
         from rfx.measurement.port_waves import mid_step_average, source_spectrum
         drive_spec, drive_channels = accs[j]
-        source_all[j] = np.asarray(source_spectrum(
+        source_rows.append(source_spectrum(
             drive_spec.source, drive_spec.freqs, raw["dt"], jnp.asarray(drive_channels[0]).dtype))
         average = mid_step_average(drive_spec.freqs, raw["dt"])
         result_dtype = np.result_type(
             accs[0][1][0].dtype if sim._precision == "float64" else np.complex64,
             np.complex64)
-        for i in range(n_ports):
-            spec, vi = accs[i]
-            v_dft, i_dft = vi[0], vi[1]
-            v_all[j, i, :] = np.asarray(v_dft, dtype=np.complex128)
-            i_all[j, i, :] = np.asarray(i_dft, dtype=np.complex128)
-            if wire_mode and is_wire[i]:
-                vp_all[j, i, :] = np.asarray(vi[3], dtype=np.complex128)
-                vref_all[j, i, :] = np.asarray(vi[4], dtype=np.complex128)
-            else:
+        voltage_rows.append([vi[0] for _, vi in accs])
+        if wire_mode or return_vi_dump:
+            for i, (_, vi) in enumerate(accs):
+                i_all[j, i, :] = np.asarray(vi[1], dtype=np.complex128)
                 if wire_mode:
-                    vp_all[j, i, :] = v_all[j, i, :]
-                vref_all[j, i, :] = np.asarray(vi[2], dtype=np.complex128)
+                    vp_all[j, i, :] = np.asarray(vi[3], dtype=np.complex128)
+                    vref_all[j, i, :] = np.asarray(vi[4], dtype=np.complex128)
 
         rp_accs = raw.get("wire_refplane")
         if rp_accs:
@@ -408,6 +397,14 @@ def compute_lumped_wire_s_matrix_via_scan(
                 plane_outboard[p] = int(rp_spec.outboard_sign)
                 if s == 0:
                     plane_offsets[p] = int(rp_spec.n_cells_outboard)
+
+    traced = any(is_tracer(v) for row in voltage_rows for v in row) or any(map(is_tracer, source_rows))
+    if traced:
+        v_all = jnp.stack([jnp.stack(row) for row in voltage_rows])
+        source_all = jnp.stack(source_rows)
+    else:
+        v_all = np.asarray(voltage_rows, dtype=np.complex128)
+        source_all = np.asarray(source_rows, dtype=np.complex128)
 
     def _forward_columns(S):
         if not _forward_port_s11:
@@ -449,8 +446,8 @@ def compute_lumped_wire_s_matrix_via_scan(
         return _forward_columns(np.asarray(out, dtype=result_dtype)), freqs
 
     from rfx.measurement.port_waves import power_wave_matrix
-    S = np.asarray(power_wave_matrix(vp_all if wire_mode else v_all, source_all, z0, average),
-                   dtype=result_dtype)
+    S = power_wave_matrix(vp_all if wire_mode else v_all, source_all, z0, average)
+    S = (jnp if is_tracer(S) else np).asarray(S, dtype=result_dtype)
     if wire_mode:
         if return_vi_dump:
             return WirePortVIReplayBundle(
@@ -515,7 +512,7 @@ def _graded_scan(sim, freqs, n_steps, devices, exchange_interval, conformal_pec,
                 skip_preflight=True, gather_final_state=False, compute_s_params=True,
                 s_param_freqs=freqs, lane="run_distributed_nu", _drive_scan=True)
             record = SimpleNamespace(**dict(raw, grid=grid, dt=grid.dt, freqs=raw["s_param_freqs"]))
-        columns.append(np.asarray(record.s_params)[:, axis])
+        columns.append(record.s_params[:, axis])
         if drive_fields is not None:
             from rfx.measurement.drive_fields import drive_field
             drive_fields.append(drive_field(
@@ -528,7 +525,7 @@ def _graded_scan(sim, freqs, n_steps, devices, exchange_interval, conformal_pec,
             scores.append(port_record_witness(
                 records, record.dt, end, freqs, freq_max=sim._freq_max,
                 reader=port_s_reader(records, metadata, whole_port=True), echo_bound=echo))
-    matrix = np.stack(columns, axis=1)
+    matrix = (jnp if any(map(is_tracer, columns)) else np).stack(columns, axis=1)
     if return_settling:
         return matrix, freqs, drive_summary(scores)
     return matrix, freqs
@@ -547,12 +544,11 @@ def _lumped_recording_dfts(samples, freqs, dt, dx):
             np.asarray(transform(i, f, dt, 'H')).T)
 
 
-def _distributed_lumped_accumulators(sim, ports, freqs, n_steps, devices, conformal_pec, drive):
+def _distributed_lumped_accumulators(sim, freqs, n_steps, devices, conformal_pec, drive):
     """S-driver adapter over the same in-loop main-record sampler as run()."""
     from rfx.runners.distributed_v2 import run_distributed
     result = run_distributed(sim, n_steps=n_steps, devices=devices, conformal_pec=conformal_pec,
-                             _source_port_indices=None if drive is None else tuple(
-                                 i for i in range(len(ports)) if calculator_drive(i == drive)),
+                             _source_port_indices=None if drive is None else (drive,),
                              s_param_freqs=freqs, compute_s_params=True)
     return {"lumped": result.lumped_port_sparams, "wire": result.wire_port_sparams,
             "sparam_time_records": result.sparam_time_records, "dt": result.dt,

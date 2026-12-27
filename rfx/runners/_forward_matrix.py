@@ -1,11 +1,10 @@
 """Graded isolated port drives with the main solve's numerical options."""
 
 from copy import copy
-from dataclasses import replace
 
 import jax.numpy as jnp
 
-from rfx.measurement.calculator_drive import calculator_drive
+from rfx.sources.port_drive import isolated_port
 from rfx.measurement.record_readers import realized_port_metadata
 from rfx.model.conductors import prepare_solve
 from rfx.sparams._record_selection import SReadPorts, s_read_records
@@ -13,20 +12,13 @@ from rfx.sparams._record_selection import SReadPorts, s_read_records
 
 def graded_drives(sim):
     """Yield isolated declarations in the wire-first order of the graded reader."""
-    from rfx.sources.sources import GaussianPulse
-
     ids = sorted((i for i, p in enumerate(sim._ports) if p.is_port),
                  key=lambda i: sim._ports[i].extent is None)
     for column, selected in enumerate(ids):
         drive = copy(sim)
         drive._ports = list(sim._ports)
         for index in ids:
-            port = sim._ports[index]
-            pulse = port.waveform
-            if index == selected and pulse is None:
-                pulse = GaussianPulse(f0=sim._freq_max / 2, bandwidth=0.8)
-            drive._ports[index] = replace(
-                port, excite=calculator_drive(index == selected), waveform=pulse)
+            drive._ports[index] = isolated_port(sim._ports[index], index == selected, sim._freq_max)
         yield column, selected, drive
 
 

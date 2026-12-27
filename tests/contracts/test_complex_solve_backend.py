@@ -12,6 +12,8 @@ from rfx import adjoint
 from rfx.ringdown import _jax as ringdown
 from rfx._internal._precision import HIGHEST
 from rfx.core import jax_utils as lb
+from rfx.measurement.dft import phase
+from rfx.measurement.wavelet import _wavelet_basis
 from rfx.sources.coaxial_port import _solve_two_port_from_wave_amplitudes_jnp
 from rfx.sparams._common import msl_solve_s_from_waves
 
@@ -122,15 +124,9 @@ def _site_case(site):
         freqs = jnp.asarray([0.071, 0.113], dtype=jnp.float32)
         dt, length = 1., 128
         target = b[0]
-        t = (jnp.arange(length, dtype=freqs.dtype) + 1) * dt
-        carrier = jnp.exp(2j * jnp.pi * t[:, None] * freqs)
-        def primitive(k):
-            env = jnp.where((k >= 0) & (k < length - 1),
-                            jnp.sin(jnp.pi * (k + 1) / length)**4, 0.)
-            return env[..., None] * jnp.exp(2j * jnp.pi * ((k + 1) * dt)[..., None] * freqs)
-        n = jnp.arange(length, dtype=freqs.dtype)
-        basis = primitive(n) - primitive(n - 1)
-        transform = jnp.conj(carrier).T * dt
+        steps = jnp.arange(length, dtype=jnp.int32)
+        basis = _wavelet_basis(freqs, dt, length, steps, freqs.dtype)
+        transform = phase(steps, freqs, dt, dtype=jnp.complex64).T
         a = jnp.matmul(transform, basis, precision=HIGHEST)
         b = jnp.matmul(transform, jnp.conj(basis), precision=HIGHEST)
         cross = jnp.linalg.solve(jnp.conj(a), jnp.conj(b))

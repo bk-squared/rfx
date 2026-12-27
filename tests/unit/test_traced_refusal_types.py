@@ -229,9 +229,9 @@ def test_pec_thin_conductor_refuses_a_permittivity():
 
 def test_thin_conductor_class_refuses_an_abstract_conductivity():
     exc = raised(jax.make_jaxpr(lambda sigma: ThinConductor(SHEET, sigma, 35e-6).is_pec), 1e8)
-    assert_moved(exc, RfxRefusal, ValueError,
-                 "sigma_bulk: the PEC/lossy class cannot be decided for an abstract value; "
-                 "keep sigma_bulk concrete or differentiate without jit.")
+    assert_moved(exc, TracedStaticInput, ValueError,
+                 "Simulation.add_thin_conductor(sigma_bulk=...) cannot decide the PEC/lossy class from an abstract "
+                 "value. Keep sigma_bulk fixed or differentiate a lossy sheet without jit on a fixed dx= mesh.")
 
 
 def test_pinned_sheet_refuses_a_surface_impedance():

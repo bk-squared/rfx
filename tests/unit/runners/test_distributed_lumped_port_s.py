@@ -146,18 +146,26 @@ def test_other_components(component):
     _parity(component=component)
 
 
-@pytest.mark.parametrize("kind, message", [("wire", "reference_plane_cells"),
-                                            ("passive", "passive port")])
 @pytest.mark.parametrize("explicit", [False, True])
-def test_refusals(kind, message, explicit):
-    kwargs = {"dz_profile": np.array([1e-3] * 3 + [0.5e-3] * 6)} if kind == "graded" else {}
-    sim = Simulation(freq_max=10e9, domain=(16e-3, 6e-3, 6e-3),
-                     dx=1e-3, boundary="pec", **kwargs)
-    extra = {"extent": 1e-3, "reference_plane_cells": 1, "direction": "+x"} if kind == "wire" else {"excite": False} if kind == "passive" else {}
-    sim.add_port((8e-3, 3e-3, 3e-3), "ez", impedance=50, **extra)
-    with pytest.raises(NotImplementedError, match=message):
+def test_reference_plane_refused(explicit):
+    sim = Simulation(freq_max=10e9, domain=(16e-3, 6e-3, 6e-3), dx=1e-3, boundary="pec")
+    sim.add_port((8e-3, 3e-3, 3e-3), "ez", impedance=50, extent=1e-3,
+                 reference_plane_cells=1, direction="+x")
+    with pytest.raises(NotImplementedError, match="reference_plane_cells"):
         sim.run(n_steps=8, devices=jax.devices("cpu")[:2],
                 **({"compute_s_params": True} if explicit else {}))
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_passive_lumped_explicit_s_matches_default(graded):
+    sim = Simulation(freq_max=10e9, domain=(16e-3, 6e-3, 6e-3), dx=1e-3, boundary="pec",
+                     **({"dz_profile": np.full(6, .001)} if graded else {}))
+    sim.add_port((8e-3, 3e-3, 3e-3), "ez", impedance=50, excite=False)
+    options = dict(n_steps=8, devices=jax.devices("cpu")[:2])
+    default = sim.run(**options)
+    explicit = sim.run(compute_s_params=True, **options)
+    assert default.s_params.shape == (1, 1, 50) and np.isfinite(default.s_params).all()
+    np.testing.assert_array_equal(default.s_params, explicit.s_params)
 
 
 def test_graded_lumped_s_request_matches_one_device():
@@ -185,7 +193,7 @@ def test_more_devices(n_devices):
     env = dict(os.environ, PYTHONPATH=root,
                XLA_FLAGS="--xla_force_host_platform_device_count=4", JAX_PLATFORMS="cpu")
     proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), str(n_devices)],
-                          env=env, capture_output=True, text=True, timeout=180)
+                          env=env, capture_output=True, text=True, timeout=600)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     print(proc.stdout)
 

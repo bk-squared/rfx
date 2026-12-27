@@ -438,10 +438,8 @@ def test_sheet_scene_bound_equals_a_compiled_forward(eps):
     assert bound["tau_max"] == compiled["tau_max"]
 
 
-@pytest.mark.xfail(not __import__("jax").config.jax_enable_x64, strict=True, raises=AssertionError,
-                   reason="#3426: with x64 off a traced radius realizes rim cells the declared one does not")
 def test_jit_over_a_sphere_radius_stays_within_the_helper_bound():
-    """Two mu_r 4 rim cells enter a jit forward() over the radius and not the declaration."""
+    """A sample on the rim belongs to the body for a declared and for a traced radius (#3426)."""
     import jax
 
     def scene(radius):

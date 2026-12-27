@@ -25,12 +25,10 @@ from rfx.core.jax_utils import is_tracer
 from rfx.model.waveguide_modes import (
     port_light_speed, propagation_pitch,
     WaveguidePortConfig,
-    _compute_beta,
-    _compute_mode_impedance,
 )
 from rfx.core.scale import Scaled, over_power_of_two
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, finite_wave_ratio, flux_scattering, mask_power_wave, power_wave_ratio,
+    beta_beside, modal_waves, mode_impedance, power_wave_defined, power_wave_pair, finite_wave_ratio, flux_reflection, flux_scattering, mask_power_wave, power_wave_ratio,
     warn_power_waves,
 )
 from rfx.measurement.record_end import echo_delay_bound
@@ -73,8 +71,7 @@ def s21_phase_residual_deg_rms(
     Defined for an EMPTY or matched guide between the two reference planes:
     a device between them adds its own transmission phase to ``angle(S21)``,
     and this number then measures the device against ``-beta*L``, not the
-    port. It also needs the modal phase intact -- ``normalize=True`` divides
-    the reference run's propagation phase out of S21 and is refused upstream.
+    port. The reference assumes constant axial pitch and intact propagation phase.
 
     The discretization witness for the waveguide port. On the empty
     matched WR-90 guide the |S11| magnitude near cutoff carries a
@@ -164,7 +161,8 @@ def _waveguide_s21_phase_residual(s_params, freqs, reference_planes, cfgs,
     Post-solve and report-only: no gate, no tolerance, no effect on any
     returned number. Silent (and ``None``) whenever the residual is not
     defined — a non-two-port result, a traced AD run, two ports on different
-    axes or with different discrete cutoffs, or a fully masked band. All
+    axes or with different discrete cutoffs, a varying axial pitch, or a fully
+    masked band. All
     normalization lanes retain propagation phase and report the residual.
 
     Scope of the claim: a port witness only for an EMPTY or matched guide
@@ -187,6 +185,9 @@ def _waveguide_s21_phase_residual(s_params, freqs, reference_planes, cfgs,
     axes = {str(getattr(c, "normal_axis", "") or "") for c in cfgs}
     if len(axes) != 1:
         meta["reason"] = f"ports on different normal axes {sorted(axes)}"
+        return None, meta
+    if any(getattr(c, "h_offsets", ()) for c in cfgs) or propagation_pitch(cfgs[0]) != propagation_pitch(cfgs[1]):
+        meta["reason"] = "The S21 phase residual needs constant axial pitch. Use a uniform guide for this check."
         return None, meta
     fc = [float(c.f_cutoff) for c in cfgs]
     if fc[0] <= 0.0 or abs(fc[1] - fc[0]) > 1e-9 * fc[0]:
@@ -226,19 +227,10 @@ def _extract_global_waves(
     cfg: WaveguidePortConfig,
     voltage_dft: jnp.ndarray,
     current_dft: jnp.ndarray,
+    plane: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Return global (+x/-x) modal waves from colocated modal V/I spectra."""
-    z_mode = _compute_mode_impedance(
-        cfg.freqs,
-        cfg.f_cutoff,
-        cfg.mode_type,
-        medium=cfg.medium,
-        dt=cfg.dt,
-        dx=propagation_pitch(cfg),
-    )
-    forward = 0.5 * (voltage_dft + z_mode * current_dft)
-    backward = 0.5 * (voltage_dft - z_mode * current_dft)
-    return forward, backward
+    """Return global (+x/-x) modal waves from the modal V/I spectra of one plane, by default the reference plane."""
+    return modal_waves(cfg, voltage_dft, current_dft, cfg.ref_x if plane is None else plane)
 
 
 def _rect_dft(time_series: jnp.ndarray, freqs: jnp.ndarray, dt: float,
@@ -251,6 +243,7 @@ def _extract_global_waves_from_time_series(
     cfg: WaveguidePortConfig,
     voltage_t: jnp.ndarray,
     current_t: jnp.ndarray,
+    plane: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Post-scan: rect-DFT the time series, then run the standard wave decomp.
 
@@ -262,13 +255,14 @@ def _extract_global_waves_from_time_series(
     n_valid = cfg.n_steps_recorded
     voltage_dft = _rect_dft(voltage_t, cfg.freqs, cfg.dt, n_valid)
     current_dft = _rect_dft(current_t, cfg.freqs, cfg.dt, n_valid, 'H')
-    return _extract_global_waves(cfg, voltage_dft, current_dft)
+    return _extract_global_waves(cfg, voltage_dft, current_dft, plane)
 
 
 def _extract_port_waves(
     cfg: WaveguidePortConfig,
     voltage_dft: jnp.ndarray,
     current_dft: jnp.ndarray,
+    plane: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Return port-local (incident, outgoing) waves.
 
@@ -276,7 +270,7 @@ def _extract_port_waves(
     forward wave and outgoing is the local backward wave. For a negative
     direction port, the mapping is reversed.
     """
-    forward, backward = _extract_global_waves(cfg, voltage_dft, current_dft)
+    forward, backward = _extract_global_waves(cfg, voltage_dft, current_dft, plane)
     if cfg.direction.startswith("+"):
         return forward, backward
     return backward, forward
@@ -286,10 +280,11 @@ def _extract_port_waves_from_time_series(
     cfg: WaveguidePortConfig,
     voltage_t: jnp.ndarray,
     current_t: jnp.ndarray,
+    plane: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Time-series variant of ``_extract_port_waves`` (post-scan rect DFT)."""
     forward, backward = _extract_global_waves_from_time_series(
-        cfg, voltage_t, current_t
+        cfg, voltage_t, current_t, plane
     )
     if cfg.direction.startswith("+"):
         return forward, backward
@@ -439,7 +434,6 @@ def _extract_waveguide_sparams(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Extract S entries, optionally suppressing an already emitted cutoff notice."""
     require_probe_medium(cfg)
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=propagation_pitch(cfg), medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     explicit = (
         v_ref_dft is not None and i_ref_dft is not None
@@ -447,16 +441,17 @@ def _extract_waveguide_sparams(
     )
     if explicit:
         a_ref, b_ref = _extract_port_waves(cfg, v_ref_dft, i_ref_dft)
-        a_probe, b_probe = _extract_port_waves(cfg, v_probe_dft, i_probe_dft)
+        a_probe, b_probe = _extract_port_waves(cfg, v_probe_dft, i_probe_dft, cfg.probe_x)
     else:
         a_ref, b_ref = _extract_port_waves_from_time_series(
             cfg, cfg.v_ref_t, cfg.i_ref_t,
         )
         a_probe, b_probe = _extract_port_waves_from_time_series(
-            cfg, cfg.v_probe_t, cfg.i_probe_t,
+            cfg, cfg.v_probe_t, cfg.i_probe_t, cfg.probe_x,
         )
-    a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta, ref_shift, step_sign)
-    a_probe, b_probe = _shift_modal_waves(a_probe, b_probe, beta, probe_shift, step_sign)
+    a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
+    a_probe, b_probe = _shift_modal_waves(
+        a_probe, b_probe, beta_beside(cfg, cfg.probe_x, probe_shift), probe_shift, step_sign)
     if warn_cutoff:
         warn_power_waves([cfg])
     s11 = power_wave_ratio(b_ref, a_ref, cfg, cfg)
@@ -508,12 +503,11 @@ def extract_waveguide_port_waves(
 
 def _port_waves(cfg, *, ref_shift=0.0):
     """The two waves of every bin; at a bin without a wave the numbers have no meaning and the caller masks them."""
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=propagation_pitch(cfg), medium=cfg.medium)
     step_sign = 1 if cfg.direction.startswith("+") else -1
     a_ref, b_ref = _extract_port_waves_from_time_series(
         cfg, cfg.v_ref_t, cfg.i_ref_t,
     )
-    return _shift_modal_waves(a_ref, b_ref, beta, ref_shift, step_sign)
+    return _shift_modal_waves(a_ref, b_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
 
 
 def _s_matrix_dtypes(field_dtype, port_cfgs):
@@ -537,6 +531,12 @@ def _s_matrix_port_waves(cfg, *, ref_shift):
     return tuple(wave.astype(complex_dtype) for wave in waves)
 
 
+def _between_modes(receiving, driving, defined):
+    """Ratio of two modes' voltage waves times this is their power-wave ratio; 1 where not ``defined``."""
+    zi, zj = mode_impedance(receiving), mode_impedance(driving)
+    return jnp.sqrt(finite_wave_ratio(zj, zi, defined) + jnp.where(defined, 0, 1))
+
+
 def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
     """Raw power-wave column (receiving port, frequency), on the JAX tape."""
     a_drive, _b_drive = _s_matrix_port_waves(
@@ -553,12 +553,7 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
         defined = power_wave_pair(cfg, drive_cfg)
         ratio = finite_wave_ratio(b_recv, a_drive, defined)
         if cfg.medium != drive_cfg.medium:
-            zi = _compute_mode_impedance(cfg.freqs, cfg.f_cutoff, cfg.mode_type,
-                                         medium=cfg.medium, dt=cfg.dt, dx=propagation_pitch(cfg))
-            zj = _compute_mode_impedance(drive_cfg.freqs, drive_cfg.f_cutoff, drive_cfg.mode_type,
-                                         medium=drive_cfg.medium, dt=drive_cfg.dt, dx=propagation_pitch(drive_cfg))
-            ratio = ratio * jnp.sqrt(finite_wave_ratio(zj, zi, defined) +
-                                     jnp.where(defined, 0, 1))
+            ratio = ratio * _between_modes(cfg, drive_cfg, defined)
         col_slices.append(mask_power_wave(ratio, defined))
     return jnp.stack(col_slices, axis=0)
 
@@ -679,7 +674,11 @@ def extract_waveguide_s_matrix(
         if return_settling:
             from rfx.measurement.record_readers import waveguide_s_reader
             value, detail = settling_db_from_port_records(
-                final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=final_cfgs)), freq_max=getattr(grid, "freq_max", None),
+                final_cfgs, drive_index=drive_idx,
+                echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=final_cfgs)),
+                freq_max=getattr(grid, "freq_max", None),
                 return_detail=True, names=S_MATRIX_RECORDS, reader=waveguide_s_reader(final_cfgs, drive_idx))
             settling_runs.append(value)
             if settling_details is not None:
@@ -692,6 +691,26 @@ def extract_waveguide_s_matrix(
     if return_settling:
         return s_matrix, np.asarray(settling_runs, dtype=float)
     return s_matrix
+
+
+def _paired_column_settling(
+    device, reference, *, drive_index, device_echo_bound, reference_echo_bound, freq_max, port_of=None,
+):
+    """Judge the device column and only the reference port used to normalize it."""
+    from rfx.sparams._record_selection import _combine_rows
+
+    _, device_detail = settling_db_from_port_records(
+        device, drive_index=drive_index, names=S_MATRIX_RECORDS, echo_bound=device_echo_bound,
+        freq_max=freq_max, return_detail=True)
+    _, reference_detail = settling_db_from_port_records(
+        reference, drive_index=drive_index, reference_only=True, names=S_MATRIX_RECORDS, port_of=port_of,
+        echo_bound=reference_echo_bound, freq_max=freq_max, return_detail=True)
+    bins = np.empty(0) if is_tracer(device[0].freqs) else np.asarray(device[0].freqs)
+    column = _combine_rows([device_detail, reference_detail], bins)
+    for key in ('eligible_per_port', 'withheld_bins'):
+        if key in device_detail:
+            column[key] = device_detail[key]
+    return (float('nan') if column['db'] is None else column['db']), column
 
 
 def extract_waveguide_s_matrix_flux(
@@ -743,8 +762,8 @@ def extract_waveguide_s_matrix_flux(
 
 
     ``return_settling=True``: returns ``(S, settling_db)``;
-    the witness per drive is the WORST of the device and reference runs'
-    port records (the reference run produces the ``P_inc``/``a_inc``
+    the witness per drive covers the delivered device entries and the
+    driven reference port (the reference run produces the ``P_inc``/``a_inc``
     normalization, so its truncation corrupts the same S values). Scope:
     modal port records only — non-modal power crossing the flux plane
     enters the |S| magnitudes but is orthogonal-projected out of the
@@ -890,7 +909,7 @@ def extract_waveguide_s_matrix_flux(
 
         P_inc = scaled_flux(ref_final_mons[drive_idx])
 
-        a_inc_ref, _ = _s_matrix_port_waves(
+        a_inc_ref, b_own_ref = _s_matrix_port_waves(
             ref_final_cfgs[drive_idx], ref_shift=ref_shifts[drive_idx]
         )
 
@@ -925,16 +944,18 @@ def extract_waveguide_s_matrix_flux(
                     f"device port resolved {dev_cfg.medium}; a reference run must share its port's medium "
                     "(fill the reference guide like the device's port section)")
         if return_settling:
-            _sd_dev, _detail_dev = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS)
-            _sd_ref, _detail_ref = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_mat_drive, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS)
-            settling_runs.append(
-                float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
-                else max(_sd_dev, _sd_ref))
+            value, detail = _paired_column_settling(
+                dev_final_cfgs, ref_final_cfgs, drive_index=drive_idx,
+                device_echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=dev_final_cfgs)),
+                reference_echo_bound=echo_delay_bound(
+                    grid, materials=ref_mat_drive, debye=ref_debye, lorentz=ref_lorentz,
+                    waveguide_ports=ref_final_cfgs),
+                freq_max=getattr(grid, "freq_max", None))
+            settling_runs.append(value)
             if settling_details is not None:
-                from rfx.sparams._tail_witness import combine_witness_details
-                settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
+                settling_details.append(detail)
 
         col_entries = []
         for recv_idx, dev_cfg in enumerate(dev_final_cfgs):
@@ -944,10 +965,10 @@ def extract_waveguide_s_matrix_flux(
             defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_idx])
             P_num = scaled_flux(dev_final_mons[recv_idx])
             if recv_idx == drive_idx:
-                P_num = P_inc.minus(P_num)
-            mag = P_num.root_over(P_inc)
-
-            col_entries.append(flux_scattering(mag, b_recv_dev, a_inc_ref, defined))
+                col_entries.append(flux_reflection(
+                    P_inc.minus(P_num).over(P_inc), b_recv_dev - b_own_ref, a_inc_ref, defined))
+            else:
+                col_entries.append(flux_scattering(P_num.root_over(P_inc), b_recv_dev, a_inc_ref, defined))
 
         s_columns.append(jnp.stack(col_entries, axis=0))
 
@@ -1189,16 +1210,18 @@ def extract_waveguide_s_params_normalized(
                 "waveguide S-matrix extraction expected one final config per port"
             )
         if return_settling:
-            _sd_dev, _detail_dev = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS)
-            _sd_ref, _detail_ref = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS)
-            settling_runs.append(
-                float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
-                else max(_sd_dev, _sd_ref))
+            value, detail = _paired_column_settling(
+                dev_final_cfgs, ref_final_cfgs, drive_index=drive_idx,
+                device_echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=dev_final_cfgs)),
+                reference_echo_bound=echo_delay_bound(
+                    grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz,
+                    waveguide_ports=ref_final_cfgs),
+                freq_max=getattr(grid, "freq_max", None))
+            settling_runs.append(value)
             if settling_details is not None:
-                from rfx.sparams._tail_witness import combine_witness_details
-                settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
+                settling_details.append(detail)
 
         b_out_dev = []
         for recv_idx, cfg in enumerate(dev_final_cfgs):
@@ -1341,16 +1364,20 @@ def extract_multimode_s_matrix(
             field_dtype=field_dtype,
         )
         final_cfgs = result.waveguide_ports or ()
-        if settling_details is not None:
-            from rfx.measurement.record_readers import waveguide_s_reader
-            _, detail = settling_db_from_port_records(
-                final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True, names=S_MATRIX_RECORDS,
-                reader=waveguide_s_reader(final_cfgs, drive_flat_idx))
-            settling_details.append(detail)
         if len(final_cfgs) != n_total:
             raise RuntimeError(
                 f"Expected {n_total} final waveguide configs, got {len(final_cfgs)}"
             )
+        if settling_details is not None:
+            from rfx.measurement.record_readers import waveguide_s_reader
+            _, detail = settling_db_from_port_records(
+                final_cfgs, drive_index=drive_flat_idx,
+                echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=final_cfgs)),
+                freq_max=getattr(grid, "freq_max", None), return_detail=True, names=S_MATRIX_RECORDS,
+                reader=waveguide_s_reader(final_cfgs, drive_flat_idx))
+            settling_details.append(detail)
 
         a_drive, _ = _s_matrix_port_waves(
             final_cfgs[drive_flat_idx],
@@ -1490,6 +1517,7 @@ def extract_multimode_s_matrix_flux(
     flat_ref_shifts: list[float] = []
     for port_idx, mode_cfgs in enumerate(port_mode_cfgs):
         flat_ref_shifts.extend([float(ref_shifts[port_idx])] * len(mode_cfgs))
+    port_of = [port_idx for port_idx, mode_cfgs in enumerate(port_mode_cfgs) for _ in mode_cfgs]
 
     def _reset_cfg(cfg: WaveguidePortConfig, drive_enabled: bool) -> WaveguidePortConfig:
         zeros_t = jnp.zeros_like(cfg.v_probe_t, dtype=record_dtype)
@@ -1561,15 +1589,19 @@ def extract_multimode_s_matrix_flux(
             **common_run_kw,
         )
         dev_final_cfgs = dev_result.waveguide_ports or ()
-        if settling_details is not None:
-            from rfx.sparams._tail_witness import combine_witness_details
-            _, ref_detail = settling_db_from_port_records(
-                ref_final_cfgs, echo_bound=(echo_delay_bound(grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz, waveguide_ports=ref_final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True, names=S_MATRIX_RECORDS)
-            _, dev_detail = settling_db_from_port_records(
-                dev_final_cfgs, echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(grid, materials=materials, debye=debye, lorentz=lorentz, waveguide_ports=dev_final_cfgs)), freq_max=getattr(grid, 'freq_max', None), return_detail=True, names=S_MATRIX_RECORDS)
-            settling_details.append(combine_witness_details(dev_detail, ref_detail))
         if len(dev_final_cfgs) != n_total:
             raise RuntimeError("multimode flux extraction expected one final config per channel")
+        if settling_details is not None:
+            _, detail = _paired_column_settling(
+                dev_final_cfgs, ref_final_cfgs, drive_index=drive_flat_idx, port_of=port_of,
+                device_echo_bound=(echo_bound if echo_bound is not None else echo_delay_bound(
+                    grid, materials=materials, debye=debye, lorentz=lorentz,
+                    waveguide_ports=dev_final_cfgs)),
+                reference_echo_bound=echo_delay_bound(
+                    grid, materials=ref_materials, debye=ref_debye, lorentz=ref_lorentz,
+                    waveguide_ports=ref_final_cfgs),
+                freq_max=getattr(grid, "freq_max", None))
+            settling_details.append(detail)
 
         F_dev = [_modal_net_power(cfg) for cfg in dev_final_cfgs]
 
@@ -1578,11 +1610,18 @@ def extract_multimode_s_matrix_flux(
                 dev_cfg, ref_shift=flat_ref_shifts[recv_idx]
             )
             defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_flat_idx])
-            if recv_idx == drive_flat_idx:
-                mag = F_ref[recv_idx].minus(F_dev[recv_idx], xp=np).root_over(P_inc, xp=np)
+            if port_of[recv_idx] == port_of[drive_flat_idx]:
+                _, b_recv_ref = _s_matrix_port_waves(
+                    ref_final_cfgs[recv_idx], ref_shift=flat_ref_shifts[recv_idx]
+                )
+                change = np.array(b_recv_dev) - np.array(b_recv_ref)
+                if recv_idx != drive_flat_idx:
+                    change = change * np.array(_between_modes(dev_cfg, ref_final_cfgs[drive_flat_idx], defined))
+                entry = flux_reflection(F_ref[recv_idx].minus(F_dev[recv_idx], xp=np).over(P_inc, xp=np),
+                                        change, a_inc_ref, np.asarray(defined), xp=np)
             else:
-                mag = F_dev[recv_idx].root_over(P_inc, xp=np)
-
-            s_matrix[recv_idx, drive_flat_idx, :] = flux_scattering(mag, np.array(b_recv_dev), a_inc_ref, np.asarray(defined), xp=np)
+                entry = flux_scattering(F_dev[recv_idx].root_over(P_inc, xp=np), np.array(b_recv_dev),
+                                        a_inc_ref, np.asarray(defined), xp=np)
+            s_matrix[recv_idx, drive_flat_idx, :] = entry
 
     return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map

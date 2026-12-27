@@ -215,7 +215,7 @@ class ThinConductor:
             raise NotImplementedError(
                 "OrientedBox is a volume; axis-aligned thin-conductor sheets are not implemented")
         if (self.surface_impedance_f0 is not None or
-                (not is_tracer(self.sigma_bulk) and self.sigma_bulk >= _PEC_SIGMA_THRESHOLD)):
+                (not is_tracer(self.sigma_bulk) and self.is_pec)):
             if is_tracer(self.eps_r) or self.eps_r != 1:
                 raise RfxRefusal(
                     f"add_thin_conductor sheet in PEC / surface-impedance mode: eps_r={self.eps_r!r} "
@@ -232,18 +232,10 @@ class ThinConductor:
         ``sigma_bulk`` a legal differentiable DoF in f0 mode. Pinned by
         tests/unit/materials/test_thin_conductor.py (is_pec-order pin).
         """
-        from rfx.core.jax_utils import is_tracer
+        from rfx._traced_inputs import declared_as_pec
         if self.surface_impedance_f0 is not None:
             return False
-        if is_tracer(self.sigma_bulk):
-            try:
-                return bool(self.sigma_bulk >= _PEC_SIGMA_THRESHOLD)
-            except jax.errors.TracerBoolConversionError as exc:
-                raise RfxRefusal(
-                    'sigma_bulk: the PEC/lossy class cannot be decided for an '
-                    'abstract value; keep sigma_bulk concrete or differentiate '
-                    'without jit.') from exc
-        return self.sigma_bulk >= _PEC_SIGMA_THRESHOLD
+        return declared_as_pec(self.sigma_bulk, _PEC_SIGMA_THRESHOLD, None, sheet=True)
 
     @property
     def r_s_leontovich(self):

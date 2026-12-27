@@ -21476,6 +21476,8 @@
     "tests/unit/autodiff/test_adjoint_farfield_admission.py::test_ntff_only_bad_bins[bins5]": 0.0014,
     "tests/unit/autodiff/test_coax_end_to_end_ad.py::test_coax_eps_scale_unity_matches_concrete_path": 19.0,
     "tests/unit/autodiff/test_coax_two_port_ad.py::test_coax_band_mean_s21_sq_reduction_is_correct": 0.1,
+    "tests/unit/autodiff/test_coax_two_port_ad.py::test_coax_two_port_eps_scale_unity_matches_concrete_path": 143.0,
+    "tests/unit/autodiff/test_coax_two_port_ad.py::test_compute_coaxial_two_port_ad_grad_finite_and_fd_consistent": 171.0,
     "tests/unit/autodiff/test_coax_two_port_ad.py::test_compute_coaxial_two_port_has_a_traced_input_channel": 0.0013,
     "tests/unit/autodiff/test_coax_two_port_ad.py::test_traced_input_param_predicate_has_a_positive_control": 0.0018,
     "tests/unit/autodiff/test_conductivity_gradient_record.py::test_a_result_without_a_grid_does_not_fail_the_solve": 0.0015,

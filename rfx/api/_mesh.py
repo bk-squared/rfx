@@ -137,15 +137,17 @@ class _MeshMixin:
         resolution_succeeded = False
         try:
             resolved = self._resolve_conductor_z(config, inputs, resolved)
+            state["_mesh_resolution"] = (inputs, resolved)
+            pitch, cpw = self._mesh_notice(config, resolved)
             resolution_succeeded = True
         finally:
             if not resolution_succeeded:
                 state.pop("_mesh_resolution", None)
                 self._clear_resolution_inspection()
-        state["_mesh_resolution"] = (inputs, resolved)
+        detail = ("phase resolution unknown on a traced profile" if cpw is None else
+                  f"phase resolution bound {cpw:.2f} cells/λ at widest cell")
         warnings.warn(
-            f"Auto mesh: dx={resolved['_dx'] * 1e3:.3f}mm "
-            f"({config.cells_per_wavelength * config.dx / resolved['_dx']:.0f} cells/λ)"
+            f"Auto mesh: dx={pitch * 1e3:.3f}mm ({detail})"
             + (f", non-uniform z ({len(resolved['_dz_profile'])} cells)"
                if resolved["_dz_profile"] is not None else "")
             + ". Set dx= explicitly to suppress.",
@@ -162,6 +164,29 @@ class _MeshMixin:
                     f"dz={np.min(profile)*1e3:.3f}–{np.max(profile)*1e3:.3f} mm")
             warnings.warn(message, AutoMeshWarning, stacklevel=user_stacklevel())
         return resolved
+
+    def _mesh_notice(self, config, resolved):
+        """Include the wall and period fit of axes without a supplied profile."""
+        from rfx.boundaries.depths import simulation_face_depths
+        from rfx.core.jax_utils import is_tracer
+        from rfx.errors import ConfigurationWarning
+        from rfx.grid import _periodic_resolution, axis_kinds, fitted_walls
+
+        profiles = {a: resolved[f"_d{a}_profile"] for a in "xyz"}
+        pitch = resolved["_dx"]
+        if any(is_tracer(p) for p in profiles.values()):
+            return pitch, None
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConfigurationWarning)
+            kinds = axis_kinds(simulation_face_depths(self))
+            is_2d = self._mode.startswith("2d")
+            implicit = [a for a in ("xy" if is_2d else "xyz") if profiles[a] is None]
+            periodic = "".join(a for a in implicit if kinds[a] == "periodic")
+            walls = fitted_walls(kinds, self._boundary_spec.conformal_faces(), is_2d)
+            pitch = _periodic_resolution(
+                resolved["_domain"], periodic, pitch, automatic=True,
+                wall_axes="".join(a for a in implicit if a in walls))
+        return pitch, config.resolution(*(pitch if p is None else p for p in profiles.values()))
 
     def _clear_resolution_inspection(self):
         """Release products whose grid belonged to an earlier resolution."""
@@ -268,30 +293,22 @@ class _MeshMixin:
 
     def _auto_configure_mesh(self):
         """Compute the host-side auto-mesh proposal; _resolve_mesh owns it."""
-        from rfx.auto_config import auto_configure
-        from rfx.materials.library import MATERIAL_LIBRARY
+        from rfx._traced_inputs import planned_sheet_value
+        from rfx.auto_config import _configure
 
         geometry_pairs = [
             (entry.shape, entry.material_name)
             for entry in self._geometry
         ]
-        materials_dict = {}
-        for name, spec in self._materials.items():
-            materials_dict[name] = {
-                "eps_r": spec.eps_r,
-                "sigma": spec.sigma,
-            }
-        for entry in self._geometry:
-            mname = entry.material_name
-            if mname not in materials_dict and mname in MATERIAL_LIBRARY:
-                materials_dict[mname] = MATERIAL_LIBRARY[mname]
-
+        materials_dict = dict(self._materials)
         for i, tc in enumerate(self._thin_conductors):
             tc_mat = f"__thin_conductor_{i}__"
-            materials_dict[tc_mat] = {"eps_r": tc.eps_r, "sigma": tc.sigma_bulk}
+            materials_dict[tc_mat] = {"eps_r": planned_sheet_value("eps_r", tc.eps_r),
+                                      "sigma": planned_sheet_value("sigma_bulk", tc.sigma_bulk),
+                                      "surface_only": True}
             geometry_pairs.append((tc.shape, tc_mat))
 
-        config = auto_configure(
+        config = _configure(
             geometry=geometry_pairs,
             freq_range=(self._freq_max / 10, self._freq_max),
             materials=materials_dict,
@@ -300,7 +317,7 @@ class _MeshMixin:
             dt_override=(self._dt_pin if all(self._declared_mesh[key] is None
                          for key in ("_dx_profile", "_dy_profile", "_dz_profile")) else None),
             thin_conductors=self._thin_conductors,
-            snap=self._snap,
+            plan_sheets=False,
         )
 
         return config

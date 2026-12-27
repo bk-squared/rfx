@@ -36,7 +36,7 @@ class CoaxMetal:
 def coax_port_metal(sim, root):
     """Build coax metal and declared pin-to-shell shorts without writing sim or root."""
     from rfx.boundaries.pec import realized_pec_edge_masks
-    from rfx.model.coax_port import coax_contact_edges, coax_port_stage, radial_mask
+    from rfx.model.coax_port import coax_contact_edges, coax_port_stage, named_contact_edges, radial_mask
     from rfx.model.conductors import coax_metal_union
 
     staged, layout, line, bore, edge_bore, cells, edges = coax_port_stage(
@@ -52,12 +52,7 @@ def coax_port_metal(sim, root):
     from rfx.geometry.composite import labels_by_id
     names = labels_by_id(sim)
     shorts = []
-    for key, owned_cells, sheet, wire, shape in root.assembly_entries:
-        if not any(key == id(ref.entry) for ref in port.terminates):
-            continue
-        owned = realized_pec_edge_masks(owned_cells,
-            sheets=() if sheet is None else (sheet,),
-            wires=() if wire is None else (wire,), periodic=root.periodic)
+    for key, _, owned in named_contact_edges(root, port):
         if (any(np.any(e & p) for e, p in zip(owned, pin_edges))
                 and any(np.any(e & s) for e, s in zip(owned, shell_edges))):
             shorts.append(names[key])

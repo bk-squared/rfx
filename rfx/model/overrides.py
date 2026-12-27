@@ -143,3 +143,23 @@ def apply_material_overrides(materials, *, eps_override=None,
                               grid_kind=type(grid).__name__, debye_spec=debye[0] if debye else None,
                               in_program=in_program)
     return out
+
+
+def with_design_region(materials, design_box):
+    """The cells of the whole grid with the permittivity of a design region written in."""
+    if design_box is None:
+        return materials
+    window = tuple(slice(*design_box.bounds[2 * d:2 * d + 2]) for d in range(3))
+    cells = jnp.asarray(materials.eps_r)
+    return materials._replace(components=None, eps_r=cells.at[window].set(design_box.eps_r.astype(cells.dtype)))
+
+
+def design_edge_permittivity(materials, grid, spec, background):
+    """Patch the step's write window with its directional permittivity, held edges included."""
+    from rfx.model.materials import _design_box_diagonal_coeffs
+
+    bounds, eps, _ = _design_box_diagonal_coeffs(
+        spec.bounds, spec.eps_r, None, materials, grid.dt, grid.shape, spec.held_edges,
+        grid=grid, builder=None)
+    window = tuple(slice(lo, hi) for lo, hi in zip(bounds[::2], bounds[1::2]))
+    return tuple(bg.at[window].set(e) for bg, e in zip(background, eps))

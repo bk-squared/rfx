@@ -1077,7 +1077,7 @@ def test_s4_reader_closed_pole_tail(frame):
     if waveguide:
         from rfx.model.waveguide_modes import PortMedium
         cfg = SimpleNamespace(freqs=bins, f_cutoff=0., mode_type='TE', medium=PortMedium(),
-                              dt=dt, dx=0., direction='+x')
+                              dt=dt, dx=0., direction='+x', ref_x=0)
         from rfx.core.yee import MU_0, EPS_0
         zero_cutoff_impedance = np.sqrt(MU_0 / EPS_0)
         reader = waveguide_s_reader([cfg], 0)
@@ -1384,7 +1384,7 @@ def test_s4_entry_windows_disagree(scales, status):
         return dataclasses.replace(model, c=model.c*scales[len(starts) - 1])
 
     actual = record_end_error([('x', x), ('y', -.75*x)], dt, 0, bins,
-        identification=dataclasses.replace(_IDENTIFICATION, identify=identify), freq_max=12e9,
+        identification=dataclasses.replace(_IDENTIFICATION, identify=identify, thinned=None), freq_max=12e9,
         scale_groups={'x': 'E', 'y': 'E'},
         reader={'entries': {'Q': ({'x': 1., 'y': 1.},)},
                 'sampling': {'x': ('E', 1.), 'y': ('E', 1.)}})

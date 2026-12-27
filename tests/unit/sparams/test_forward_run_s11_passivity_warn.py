@@ -137,7 +137,7 @@ def test_run_judges_the_columns_of_every_port_it_scanned():
         sim.add(Box((0.0, 0.0, 0.0), (0.03, 0.024, 0.004)), material="d")
         for x, y, driven in ((0.008, 0.009, True), (0.020, 0.015, second_driven)):
             sim.add_port((x, y, 0.0), "ez", extent=0.004, impedance=50.0, radius=1e-4, excite=driven,
-                         waveform=GaussianPulse(f0=6e9, bandwidth=1.0))
+                         waveform=GaussianPulse(f0=5e9, bandwidth=0.8) if driven else None)
         return sim
 
     options = dict(n_steps=2098, s_param_freqs=np.linspace(3e9, 9e9, 25))

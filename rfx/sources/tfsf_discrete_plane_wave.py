@@ -214,8 +214,6 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
     info = incidence(theta_deg, phi_deg, direction, polarization, direction_tol_deg, max_component)
     m = np.asarray(info["m"], dtype=np.int64)
     norm = float(np.linalg.norm(m))
-    if norm != 1.:
-        amplitude *= norm
     shape = (nx, ny, nz)
     bounds = box_bounds(shape, cpml_layers, tfsf_margin, face_pads=face_pads)
     projections = YEE_OFFSETS @ m
@@ -227,6 +225,7 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
     radius = int(np.max(np.abs(m)))
     source_p = min_p - (3 * radius + 3)
     windows, q1, sigma = (), 0.0, 0
+    from rfx.sources.launch_amplitude import lattice_drive, line_drive
     if info["m"] == (1, 0, 0):
         source_p = bounds.x_lo - (AUX_N_MARGIN_1D - AUX_SRC_OFFSET_1D)
     elif info["m"] == (-1, 0, 0):
@@ -234,6 +233,8 @@ def init_plane_wave(nx, dx, dt, *, ny, nz, cpml_layers=0, tfsf_margin=3,
     else:
         q1, sigma = launch_window_width(info["m"])
         source_p -= 4 * sigma
+    amplitude *= (lattice_drive(waveform, f0, dt, dx, m, q1) if sigma
+                  else line_drive(waveform, f0, dt, dx))
     source_n = np.rint(source_p - fractions[:3]).astype(np.int64)
     delays = (source_n + fractions[:3] - source_p) * (dx / np.linalg.norm(m)) / (299792458.0 * dt)
     if sigma:
@@ -577,10 +578,17 @@ def add_tfsf_source(
     (TE) or ``p`` (TM), and in xz for ``ey`` (TE). The 3D uniform
     xy TM wave has Ex, Ey and Hz. At zero angle ``p`` uses the ordinary
     Ey line and its default differentiated Gaussian. At oblique incidence
-    amplitude scales the magnetic sheet in vacuum impedance units.
+    ``amplitude`` is the size of the whole E vector.
 
     Parameters
     ----------
+    amplitude : float
+        Scale of the incident E field in V/m. A ``continuous_wave`` or
+        ``modulated_gaussian`` is calibrated at its travelling carrier
+        ``f0``. The differentiated Gaussian and a ``CustomWaveform`` use
+        the long-wave limit. On a uniform axial line their frequency
+        response has an extra factor ``1/cos(k*dx/2)``. A broadband
+        pulse peak also depends on dispersion.
     closed_box : bool
         Use a finite six-face total-field box with CPML on all six
         faces, uniform 3D Yee with cubic cells only. Normal or oblique
@@ -618,9 +626,9 @@ def add_tfsf_source(
         crossval comparisons.
 
         A ``CustomWaveform`` may supply a fixed, JAX-compatible real
-        scalar function of time, multiplied by ``amplitude``. It is
-        added to the auxiliary E node at ``t=n*dt``; it is not the
-        launched E amplitude. Normal incidence only; use a fixed
+        scalar function of time. The launched E is ``amplitude`` times it,
+        exact for long waves and high by ``1/cos(k*dx/2)`` otherwise
+        (1.2 % at 20 cells per wavelength). Normal incidence only; use a fixed
         record length (``until_decay`` has no source-off contract).
         These source inputs support ``forward`` and its internal
         checkpoints, including external JAX transformations through

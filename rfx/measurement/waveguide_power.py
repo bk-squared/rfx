@@ -11,7 +11,62 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import RfxWarning
 from rfx.core.jax_utils import is_tracer
 from rfx.core.scale import wave_ratio
-from rfx.model.waveguide_modes import port_dispersion
+from rfx.model.waveguide_modes import _compute_beta, _compute_mode_impedance, guided_dispersion, guided_wave_travels
+from rfx.model.waveguide_planes import h_offsets, h_weights, longest_cell
+
+
+def beta_beside(cfg, plane, shift):
+    """The mode's phase constant on the cell beside E node ``plane`` on the side of ``shift``."""
+    down, up = h_offsets(cfg, plane)
+    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=2 * (up if shift > 0 else down))
+    return jnp.where(power_wave_defined(cfg), beta, 0.)
+
+
+def mode_impedance(cfg):
+    """The mode's wave impedance, which is the same on every cell that carries the mode."""
+    return _compute_mode_impedance(
+        cfg.freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=longest_cell(cfg))
+
+
+def current_samples(cfg, plane, freqs):
+    """Half-cell phasors and their interpolated current, with the cosine resolved at the mesh edge."""
+    def phase(half):
+        dispersion = guided_dispersion(freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=2 * half)
+        angle = dispersion.beta.real * half
+        cosine = dispersion.half_cos if dispersion.half_cos is not None else jnp.cos(angle)
+        return cosine + 1j * jnp.sin(angle)
+
+    below, above = h_weights(cfg, plane)
+    down, up = map(phase, h_offsets(cfg, plane))
+    return down, up, below * down + above * jnp.conj(up)
+
+
+def averaged_current(cfg, plane):
+    """What the mean of the two H planes beside E node ``plane`` reads of a wave going up the guide.
+
+    In units of that wave's current at the node: cos(beta dx / 2) on equal cells.
+    A wave going down reads minus the conjugate. Without a time step the
+    impedance is that of the continuum, and so is this factor: 1.
+    """
+    if not is_tracer(cfg.dt) and cfg.dt <= 0.0:
+        return jnp.ones(jnp.shape(cfg.freqs), jnp.result_type(float, 1j))
+    _, _, factor = current_samples(cfg, plane, cfg.freqs)
+    return jnp.where(power_wave_defined(cfg), factor, 1.)
+
+
+def modal_waves(cfg, voltage, current, plane):
+    """The waves going up and down the guide at E node ``plane``, from the spectra recorded there.
+
+    Each is the wave's voltage times the root of what the averaged current
+    reads of it, so that |wave|^2 / Z is its power on cells of any size: of
+    two planes with the same power, the one on longer cells has the larger voltage.
+    """
+    factor = averaged_current(cfg, plane)
+    defined = power_wave_defined(cfg)
+    voltage = jnp.where(defined, voltage, 0.)
+    drop = jnp.where(defined, current, 0.) * jnp.where(defined, mode_impedance(cfg), 1.)
+    both = 2 * jnp.sqrt(factor.real)
+    return (jnp.conj(factor) * voltage + drop) / both, (factor * voltage - drop) / both
 
 
 def driven_waveguide_indices(ports, *, amplitude_field="amplitude"):
@@ -26,8 +81,8 @@ class WaveguideCutoffWarning(RfxWarning):
 
 
 def power_wave_defined(cfg):
-    """Only a travelling mode carries a power wave."""
-    return port_dispersion(cfg).travels
+    """A mode carries a power wave above its cutoff on this time step and where the longest cell it crosses carries it."""
+    return guided_wave_travels(cfg.freqs, cfg.f_cutoff, medium=cfg.medium, dt=cfg.dt, dx=longest_cell(cfg))
 
 
 def power_wave_pair(receiving, driving):
@@ -49,7 +104,7 @@ def wave_launched(incident, defined, *, xp=jnp):
 
 
 def flux_scattering(magnitude, outgoing, incident, defined, *, xp=jnp):
-    """A magnitude from power fluxes with the phase of ``outgoing / incident``.
+    """A transmitted entry: a magnitude from power fluxes with the phase of ``outgoing / incident``.
 
     NaN where no incident wave was measured, on every mesh. An outgoing wave of
     zero has no phase and takes 0.
@@ -58,6 +113,27 @@ def flux_scattering(magnitude, outgoing, incident, defined, *, xp=jnp):
     present = wave_launched(incident, defined, xp=xp) & xp.isfinite(ratio) & xp.isfinite(magnitude)
     phase = xp.angle(xp.where(present & (xp.abs(ratio) > 0), ratio, 1))
     return mask_power_wave(xp.where(present, magnitude, 0) * xp.exp(1j * phase), present, xp=xp)
+
+
+REFLECTION_FROM_POWER = 0.03
+
+
+def flux_reflection(power, change, incident, defined, *, xp=jnp):
+    """A reflected entry: the size from the power, the phase from ``change / incident``.
+
+    ``change`` is the wave leaving the driven port less the one of the
+    reference run, which holds the port's own reflection; ``power`` is the
+    reflected over the incident power. A power near zero carries neither a
+    slope nor digits, so well below ``REFLECTION_FROM_POWER`` in ``|S|`` the
+    size is that of the wave as well. Size and phase stay one complex product:
+    formed apart, S has no slope at an exact match.
+    """
+    wave = finite_wave_ratio(change, incident, defined, xp=xp)
+    present = wave_launched(incident, defined, xp=xp) & xp.isfinite(wave) & xp.isfinite(power)
+    wave, power = xp.where(present, wave, 0), xp.abs(xp.where(present, power, 0))
+    size2 = wave.real ** 2 + wave.imag ** 2
+    floor = REFLECTION_FROM_POWER ** 4
+    return mask_power_wave(wave * xp.sqrt((floor + size2 * power) / (size2 ** 2 + floor)), present, xp=xp)
 
 
 def power_wave_ratio(numerator, denominator, receiving, driving, *, xp=jnp):

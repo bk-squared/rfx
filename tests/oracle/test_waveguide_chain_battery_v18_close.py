@@ -1,6 +1,6 @@
 """WR-90 chain battery: live cells, plane rotation, AD-vs-FD and shift-sign control.
 
-Live cells use the record of 2026-12-26 (README, "Live cell reference"); the shift-sign falsifier
+Live cells use the record of 2026-12-27 (README, "Live cell reference"); the shift-sign falsifier
 uses the enforced schema-4 realized-PEC / forward2 artifact. The live
 AD-vs-FD leg and cross-backend tolerance were moved unchanged from the
 original battery. Historical artifacts and pre-declarations remain in place.
@@ -37,8 +37,8 @@ def _measure_cell(dut: str, rung: str, lane, num_periods: float = F.NUM_PERIODS)
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "tests" / "fixtures" / "waveguide_chain_battery" / "fixture_v18_close.json"
-LIVE_CELLS_FIXTURE = FIXTURE.with_name("fixture_live_cells_20261226.json")
-LIVE_CELLS_SHA256 = "eead27526ca936a8c4bd63bc3e969174fca2b38b909b4db6fe6d952365c67cff"
+LIVE_CELLS_FIXTURE = FIXTURE.with_name("fixture_live_cells_20261227.json")
+LIVE_CELLS_SHA256 = "89434ebe3ae533820f5f5d00793ef567b4e9e1179bfd631ac11e450a10755de0"
 
 
 @pytest.fixture(scope="module")

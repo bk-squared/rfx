@@ -132,6 +132,7 @@ def run_until_decay_reference(
     lumped_rlc = lumped_rlc or []
     mag_sources = mag_sources or []
     _setup = _build_step_setup(
+        n_steps=max_steps,
         grid=grid,
         materials=materials,
         boundary=boundary,

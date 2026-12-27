@@ -151,7 +151,8 @@ def probe_record_info(time_series, entries, internal_indices=(),
 
 
 def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
-                                  source_end_index=None, dt=None, freqs=None, freq_max=None):
+                                  source_end_index=None, dt=None, freqs=None, freq_max=None,
+                                  closing_bound=None):
     """Return (dB or None, provenance) using the canonical record arithmetic.
 
     None provenance selects all columns with unknown component labels; an
@@ -227,7 +228,7 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
     worst, detail = settling_db_from_named_records(
         selected, return_detail=True, dt=dt, freqs=freqs, freq_max=freq_max,
         source_end_index=source_end_index, rounding_groups=groups,
-        scale_groups=scale_groups)
+        scale_groups=scale_groups, closing_bound=closing_bound)
     per_record = detail["per_record_db"]
     finite = {name: value for name, value in per_record.items() if np.isfinite(value)}
     qualifier = "" if independent else SOURCE_DOMINATED_QUALIFIER

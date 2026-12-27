@@ -58,6 +58,7 @@ from rfx.api._refplane_checks import _refplane_conductor_mask, _refplane_reject_
 
 
 
+from rfx._traced_inputs import admit_traced_inputs
 from rfx.api._dispatch import _DispatchPlan
 
 from rfx.api._dispatch import (
@@ -547,6 +548,7 @@ class _ExecuteMixin:
         no whole-domain device allocation is necessary. Forward ignores
         alignment-pad values, and their returned gradients are zero.
         """
+        admit_traced_inputs("Simulation.distributed_override_layout", locals())
         from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
         from rfx.runners.distributed_nu import build_sharded_nu_grid
 
@@ -567,6 +569,7 @@ class _ExecuteMixin:
         host, construct shards directly using ``distributed_override_layout``.
         On multiple processes each caller supplies the same concrete array.
         """
+        admit_traced_inputs("Simulation.shard_distributed_override", locals())
         _, sharding = self.distributed_override_layout(devices)
         host = np.asarray(array)
         expected = self._build_nonuniform_grid().shape
@@ -1330,6 +1333,8 @@ class _ExecuteMixin:
             )
 
         admit_forward_entry(self, _call_args)
+        from rfx.runners._admission import guard_mask_tangent
+        pec_mask_override = guard_mask_tangent(pec_mask_override)
         if port_s11_freqs is not None or (ringdown is not None and ringdown.probe_freqs is None):
             self._validate_forward_sparameter_request(isolated=ringdown is None)
         _line_stub_scope = _line_stub_admit(self, port_s11_freqs)
@@ -1792,7 +1797,6 @@ class _ExecuteMixin:
         -------
         Result
         """
-        from rfx._traced_inputs import admit_traced_inputs
         admit_traced_inputs("Simulation.run", locals())
         self._resolve_field_dtype()
         admit_traced_run(self, until_decay, decay_max_steps, radiated_flux_box, conformal_pec)

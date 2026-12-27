@@ -70,6 +70,8 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
         lane='fwd_nonuniform' if lane == 'fwd_distributed_nu' else 'run_nonuniform',
         s_param_freqs=s_param_freqs, msl=True, msl_drawn_eps=drawn_eps, n_warmup=n_warmup)
     materials, conductors = ports.materials, ports.conductors
+    from rfx.sources.wire_radius import refuse_radius_poles
+    refuse_radius_poles(materials, debye_spec, lorentz_spec, lane="a graded run on several devices")
     from rfx.model.materials import with_sheet_law
     sheet = conductors.sheet_context(conductors.pec_edges)
     drive_model = with_sheet_law(drive_model, sheet, grid)
@@ -151,19 +153,6 @@ def assemble(sim, grid, materials, conductors, cells, sheets, wires, *,
 
 
 def refuse_unsupported_distributed_features(sim, **kwargs):
-    """Reuse common refusals with the graded lane's passive-port admission.
-
-    This validation-only view retains every port's geometry and load. The
-    original declaration, including excite=False, goes to model assembly.
-    Uniform callers use the original guard without a view.
-    """
-    from copy import copy
-    from dataclasses import replace
+    """Use the same feature checks on the declared ports of both meshes."""
     from rfx.runners.distributed_v2 import refuse_unsupported_distributed_features as refuse
-    if sim._uses_nonuniform_mesh and any(p.impedance > 0 and not p.excite for p in sim._ports):
-        view = copy(sim)
-        view._ports = [replace(p, excite=True) if p.impedance > 0 and not p.excite else p
-                       for p in sim._ports]
-        refuse(view, **kwargs)
-    else:
-        refuse(sim, **kwargs)
+    refuse(sim, **kwargs)

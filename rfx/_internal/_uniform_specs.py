@@ -431,6 +431,7 @@ class _StepContext:
     kerr_strength: Any = None
     kerr_scale: Any = None
     kerr_falling: Any = None
+    recompute_kerr: bool = False
     ntff: Any = None
     use_current_moments: bool = False
     current_moments: Any = None

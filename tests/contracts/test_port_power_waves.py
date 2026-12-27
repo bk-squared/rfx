@@ -272,3 +272,19 @@ def test_waveguide_drive_must_survive_float16():
         for entry in (sim.run, sim.forward):
             with pytest.raises(ValueError, match=f"{part}.*rounds to zero in float16"):
                 entry(n_steps=220, skip_preflight=True)
+
+
+@pytest.mark.parametrize("tables", [True, False])
+def test_the_waveguide_drive_check_reads_the_steps_that_run(tables):
+    from rfx.stepping.waveguide_source import guard_waveguide_drive
+
+    sim = rfx.Simulation(freq_max=25e9, domain=(.022, .016, .008), dx=.001,
+                         boundary=dict(x="cpml", y="pec", z="pec"), cpml_layers=5)
+    sim.add_waveguide_port(.005, name="src", f0=20e9, freqs=np.array([20e9]), amplitude=2e-5, probe_offset=8)
+    result = sim.run(n_steps=300, skip_preflight=True)
+    cfg, grid = result.waveguide_ports["src"], result.grid
+    if not tables:
+        cfg = cfg._replace(e_inc_table=cfg.e_inc_table[:1], h_inc_table=cfg.h_inc_table[:1])
+    guard_waveguide_drive(cfg, grid.dt, grid.dx, grid.dx, 300)
+    with pytest.raises(ValueError, match="rounds to zero in float16"):
+        guard_waveguide_drive(cfg, grid.dt, grid.dx, grid.dx, 8)

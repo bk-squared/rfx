@@ -570,6 +570,7 @@ def run_until_decay(
     if isinstance(materials, list):
         materials = materials.pop()
     _setup = _build_step_setup(
+        n_steps=max_steps,
         measurement=measurement,
         grid=grid,
         materials=materials,

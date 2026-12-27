@@ -897,7 +897,7 @@ def edge_aware_profiles(
     if by_rule:
         return _rule_profiles(drawings, sheets, edge_planes, edge_solids, float(dx),
                               float(max_ratio), pin, blocks, normal_cell, equal_normal_cells)
-    from rfx._edge_profile_search import _axis_call, _complete_refusal
+    from rfx._edge_profile_search import _axis_call, _defer_refusal
     from rfx.errors import EdgeAwareProfileRefusal
 
     out = {}
@@ -911,11 +911,16 @@ def edge_aware_profiles(
         except EdgeAwareProfileRefusal as exc:
             if blocks:
                 if not exc.args:
-                    exc.args = (f"Axis {a} cannot close runs {exc.blocked_runs!r} "
-                                f"for uniform blocks {blocks!r}",)
+                    description = repr(blocks)
+
+                    def explain(error):
+                        error.args = (f"Axis {error.axis} cannot close runs {error.blocked_runs!r} "
+                                      f"for uniform blocks {description}",)
+
+                    exc._advice = explain
                 raise
-            raise _complete_refusal(exc, drawings, float(dx), float(max_ratio),
-                                    boundary_cell, edge_offset) from None
+            raise _defer_refusal(exc, drawings, float(dx), float(max_ratio),
+                                 boundary_cell, edge_offset) from None
         out[f"d{a}_profile"] = prof.cells
     return out
 

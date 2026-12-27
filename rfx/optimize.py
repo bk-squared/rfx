@@ -164,10 +164,12 @@ def _adam_update(
 
 def _run_optimizer(
     opt, fun, x0, bounds, *, n_iters, m=0, jacobian="rev", jit,
-    verbose=False, it_count=None, keep_iterates=False, name="optimize",
+    verbose=False, it_count=None, keep_iterates=False, name="optimize", point_map=None,
 ):
     """Run one start, returning x, f0 history, optional iterates and solve counts.
 
+    With point_map, record the physical input alongside each objective value.
+    The optimizer and its gradients stay in the original coordinates.
     Solve counts measure mathematical solves including non-finite evaluations, excluding tracing and retries.
     """
     n_iters = operator.index(n_iters)
@@ -175,15 +177,25 @@ def _run_optimizer(
         raise ValueError('Bounds require an optimizer with native_box=True')
     if m < 0:
         raise ValueError("m must be nonnegative")
+
+    def mapped_objective(x):
+        point = point_map(x)
+        return fun(point), point
+
+    objective = fun if point_map is None else mapped_objective
     if m == 0:
-        evaluate = _value_and_grad_with_fallback(fun, jit, name)
+        if point_map is None:
+            evaluate = _value_and_grad_with_fallback(fun, jit, name)
+        else:
+            evaluate = _jit_with_fallback(jax.value_and_grad(objective, has_aux=True), jit, name)
     else:
         if jacobian not in ("rev", "fwd"):
             raise ValueError("jacobian must be 'rev' or 'fwd'")
 
         def with_values(x):
-            values = fun(x)
-            return values, values
+            result = objective(x)
+            values = result if point_map is None else result[0]
+            return values, result
 
         transform = jax.jacrev if jacobian == "rev" else jax.jacfwd
         evaluate = _jit_with_fallback(transform(with_values, has_aux=True), jit, name)
@@ -192,7 +204,7 @@ def _run_optimizer(
     latent = state.x
     last_good = latent
     loss_history: list[float] = []
-    latents: list | None = [] if keep_iterates else None
+    iterates: list | None = [] if keep_iterates else None
     solves = {"forward": 0, "reverse": 0, "forward_mode": 0}
     value_only = None
     it = 0
@@ -203,19 +215,17 @@ def _run_optimizer(
         latent = req.x
         if not req.need_grad:
             if value_only is None:
-                value_only = _jit_with_fallback(fun, jit, name)
-            values = value_only(req.x)
-            loss, cons_values = (values, None) if m == 0 else (values[0], values[1:])
+                value_only = _jit_with_fallback(objective, jit, name)
+            result = value_only(req.x)
             grad = cons_grads = None
             solves["forward"] += 1
         elif m == 0:
-            loss, grad = evaluate(req.x)
-            cons_values = cons_grads = None
+            result, grad = evaluate(req.x)
+            cons_grads = None
             solves["forward"] += 1
             solves["reverse"] += 1
         else:
-            jac, values = evaluate(req.x)
-            loss, cons_values = values[0], values[1:]
+            jac, result = evaluate(req.x)
             grad, cons_grads = jac[0], jac[1:]
             if jacobian == "rev":
                 solves["forward"] += 1
@@ -223,7 +233,11 @@ def _run_optimizer(
             else:
                 solves["forward_mode"] += req.x.size
 
+        values, point = (result, latent) if point_map is None else result
+        loss, cons_values = (values, None) if m == 0 else (values[0], values[1:])
         finite = bool(jnp.isfinite(loss))
+        if point_map is not None:
+            finite = finite and bool(jnp.all(jnp.isfinite(point)))
         if req.need_grad:
             finite = finite and bool(jnp.all(jnp.isfinite(grad)))
         if m > 0:
@@ -253,8 +267,8 @@ def _run_optimizer(
             it_count[0] = it + 1
         loss_val = float(loss)
         loss_history.append(loss_val)
-        if latents is not None:
-            latents.append(latent)
+        if iterates is not None:
+            iterates.append(point)
 
         state = opt.tell(state, req, loss, grad, cons_values, cons_grads)
         latent = state.x
@@ -263,7 +277,7 @@ def _run_optimizer(
             print(f"  iter {it:4d}  loss = {loss_val:.6e}")
         it += 1
 
-    return latent, loss_history, latents, solves
+    return latent, loss_history, iterates, solves
 
 
 def _adam_multistart(

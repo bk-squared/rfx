@@ -90,15 +90,21 @@ def edge_chi3(chi3, *, grid, periodic):
     return edge_mean_components(chi3, periodic, high_wall=unpadded_high_walls(grid))
 
 
+def has_falling_edges(chi3):
+    """The negative branch is needed unless all realized cells are known nonnegative."""
+    from rfx.core.jax_utils import is_tracer
+    chi3 = jax.lax.stop_gradient(chi3)
+    return is_tracer(chi3) or bool(np.any(np.asarray(chi3) < 0))
+
+
 def falling_edges(chi3, *, grid, periodic):
     """The edges that touch a cell of negative chi3, for each E component; None where the run is known to have none.
 
     ``jax.grad`` and ``jax.jvp`` alone leave the sign of chi3 readable; ``jax.jit`` and ``jax.vmap`` hide it.
     """
-    from rfx.core.jax_utils import is_tracer
-    chi3 = jax.lax.stop_gradient(chi3)
-    if not is_tracer(chi3) and not np.any(np.asarray(chi3) < 0):
+    if not has_falling_edges(chi3):
         return None
+    chi3 = jax.lax.stop_gradient(chi3)
     return tuple(v < 0 for v in edge_chi3(jnp.minimum(chi3, 0.0), grid=grid, periodic=periodic))
 
 

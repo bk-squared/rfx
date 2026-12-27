@@ -41,23 +41,24 @@ def _e_coefficient(cfg, dt, dx):
     return dt / (EPS_0 * cfg.medium.eps_r * dx)
 
 
-def guard_waveguide_drive(cfg, dt, dx_h, dx_e):
-    """The E and the H correction each keep a peak that half precision can hold: without one of them the port
-    sends its wave both ways."""
+def guard_waveguide_drive(cfg, dt, dx_h, dx_e, n_steps):
+    """The E and the H correction each keep a peak that half precision can hold over the steps that run: without
+    one of them the port sends its wave both ways."""
     from rfx.api._source_semantics import guard_float16_peak
     from rfx.core.jax_utils import is_tracer
 
     def peak(a):
         return jnp.max(jnp.abs(a))
 
+    steps = max(1, int(n_steps))
     electric = jnp.maximum(peak(cfg.ey_profile), peak(cfg.ez_profile))
     if cfg.e_inc_table.size > 1:
-        h = _h_coefficient(cfg, dt, dx_h) * (cfg.src_amp * peak(cfg.e_inc_table)) * electric
+        h = _h_coefficient(cfg, dt, dx_h) * (cfg.src_amp * peak(cfg.e_inc_table[:steps])) * electric
     if cfg.h_inc_table.size > 1:
         magnetic = jnp.maximum(peak(cfg.hy_profile), peak(cfg.hz_profile))
-        e = _e_coefficient(cfg, dt, dx_e) * (cfg.src_amp * peak(cfg.h_inc_table)) * magnetic
+        e = _e_coefficient(cfg, dt, dx_e) * (cfg.src_amp * peak(cfg.h_inc_table[:steps])) * magnetic
     else:
-        times = jnp.arange(max(1, cfg.dft_total_steps), dtype=jnp.float32) * dt
+        times = jnp.arange(steps, dtype=jnp.float32) * dt
         e = peak(_soft_pulse(cfg, times)) * electric
     name, driven = f"waveguide port {cfg.port_name!r}", cfg.src_amp != 0.
     tokens = [guard_float16_peak(jnp.abs(e), name, driven=driven)]

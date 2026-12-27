@@ -78,19 +78,25 @@ def test_multiple_shells_only_warn_for_real_gaps(tmp_path):
     assert "void along x" in str(issue)
 
 
-@pytest.mark.parametrize("centre, closed", [(10.0, True), (10.2, False), (10.25, False)])
-def test_stl_slot_at_nominal_cell_width(tmp_path, centre, closed):
+@pytest.mark.parametrize("centre, half, closed", [
+    (10., .2, False), (10., .19995, True), (10.2, .2, False), (10.25, .2, False)])
+def test_stl_slot_at_nominal_cell_width(tmp_path, centre, half, closed):
+    """A one-cell slot survives STL rounding. A 50 nm inward move can close it."""
     def slab(a, b):
         mesh = trimesh.creation.box(extents=(b - a, 12, 2))
         mesh.apply_translation(((a + b) / 2, 10, 10))
         return mesh
 
-    part = trimesh.util.concatenate([slab(4, centre - 0.2), slab(centre + 0.2, 16)])
+    part = trimesh.util.concatenate([slab(4, centre - half), slab(centre + half, 16)])
     path = tmp_path / "slot.stl"
     part.export(str(path))
     sim = Simulation(domain=(0.020,) * 3, dx=0.0004, freq_max=20e9,
                      boundary="pec", snap="declared")
-    sim.add(MeshShape.from_file(str(path), scale=1e-3), material="pec")
+    solid = MeshShape.from_file(str(path), scale=1e-3)
+    sim.add(solid, material="pec")
+    if centre == 10.:
+        cells = solid.mask_on_coords([.0098, .0102], [.0098], [.0098])
+        assert cells[:, 0, 0].tolist() == [closed, True]
     issues = sim.preflight().by_code("mesh_import_underresolved")
     if closed:
         issue, = issues

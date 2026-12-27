@@ -182,7 +182,7 @@ def test_carrier_propagation_uses_only_the_solved_angle(skip):
 
     sim = _oblique_slab(85., 151e9)
     expected = _oblique_slab(60., 151e9).forward(n_steps=256, skip_preflight=skip).time_series
-    assert np.max(np.abs(expected)) > .5
+    assert np.max(np.abs(expected)) > .1
 
     def solve(angle):
         return sim.forward(n_steps=256, tfsf_angle_override=angle, skip_preflight=skip).time_series

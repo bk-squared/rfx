@@ -45,9 +45,13 @@ def _traced_coordinates(sim):
     from rfx.geometry.box_content import is_exact_box
     from rfx.geometry.smoothing import _shape_parameters
     from rfx.model.materials import assembled_as_pec
-    entries = [e for e in getattr(sim, "_geometry", ()) if not assembled_as_pec(sim, e)]
-    names = dict.fromkeys(e.material_name for e in entries
-                          if any(is_tracer(p) for p in _shape_parameters(e.shape)))
+    placed = getattr(sim, "_geometry", ())
+    traced = {e.material_name for e in placed if any(is_tracer(p) for p in _shape_parameters(e.shape))}
+    if traced.intersection(_traced_materials(sim, "sigma")):
+        from rfx._traced_inputs import SIGMA_ROUTES
+        raise RfxUnsupported(f"{TRACED_SIGMA_GEOMETRY} {SIGMA_ROUTES}")
+    entries = [e for e in placed if not assembled_as_pec(sim, e)]
+    names = dict.fromkeys(e.material_name for e in entries if e.material_name in traced)
     return list(names), any(is_exact_box(e.shape) for e in entries)
 
 

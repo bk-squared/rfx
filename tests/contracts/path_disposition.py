@@ -542,7 +542,7 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
             run_nonuniform=carries(),
             run_subgridded=carries("inside the refined slab"),
 
-            run_distributed=refuses("excite=False refused (#1241)", raises="(passive port) is not supported"),
+            run_distributed=carries("passive lumped load in the main record, isolated drive for S"),
             fwd_uniform=carries(),
             fwd_nonuniform=carries(),
             fwd_distributed_nu=DIST_FWD_PORTS,

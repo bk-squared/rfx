@@ -97,8 +97,8 @@ def pullback_step_bytes(sim, *, design, design_box, shape, steps=(16, 32)):
 
     An element solved on its own edge keeps a few numbers per step. An R or C
     added into the material arrays makes the whole array traced, and each
-    step then keeps full fields. A Kerr material keeps several more full
-    arrays, because its update is not linear in the fields. The pullbacks of
+    step then keeps full fields. A Kerr material keeps its inputs for each step
+    (:func:`kerr_pullback_bytes` gives what one recomputed update holds). The pullbacks of
     two short records are traced, never run; what grows with the record is
     the per-step tape.
     """
@@ -123,8 +123,28 @@ def pullback_step_bytes(sim, *, design, design_box, shape, steps=(16, 32)):
         raise ADMemoryUnavailable(f"AD memory per-step tape could not be read: {error}") from error
 
 
+def kerr_pullback_bytes(shape, *, falling):
+    """Bytes the backward pass holds while it recomputes one Kerr update, once per program and not per step."""
+    from rfx.core.yee import FDTDState
+    from rfx.stepping.kerr import kerr_step
+    cell = jax.ShapeDtypeStruct(shape, jnp.float32)
+    edge = jax.ShapeDtypeStruct(shape, bool)
+    fields = (cell,) * 3
+    geometry = dict(periodic=(False,) * 3, high_wall=(False,) * 3, shape=shape)
+
+    def pullback(e, stored, strength, chi3, falling):
+        def update(e, stored, strength):
+            state = FDTDState(*e, *e, step=0)
+            state, kept = kerr_step(state, stored, chi3, strength, falling=falling, **geometry)
+            return (state.ex, state.ey, state.ez), kept
+        return jax.vjp(update, e, stored, strength)[1]
+
+    held = jax.eval_shape(pullback, fields, fields, fields, cell, (edge,) * 3 if falling else None)
+    return sum(math.prod(leaf.shape) * leaf.dtype.itemsize for leaf in jax.tree_util.tree_leaves(held))
+
+
 def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
-               checkpoint_every, checkpoint_segments, n_warmup, replay_tables=None):
+               checkpoint_every, checkpoint_segments, n_warmup, replay_tables=None, kerr_branches=None):
     """Trace the requested forward with abstract overrides, without executing it."""
     try:
         if grid is None:
@@ -140,7 +160,17 @@ def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
                 replay_tables.extend(replay_table_accounting(result))
             return result.time_series, result.ntff_data
 
-        traced = jax.make_jaxpr(forward)(*inputs)
+        from rfx.stepping.kerr import has_falling_edges
+        from rfx.stepping.staging import _intercept
+
+        def observe(stepper, args, kwargs):
+            chi3 = kwargs.get("kerr_chi3")
+            if kerr_branches is not None and chi3 is not None:
+                kerr_branches.append(has_falling_edges(chi3))
+            return stepper(*args, **kwargs)
+
+        with _intercept(observe):
+            traced = jax.make_jaxpr(forward)(*inputs)
         from rfx.model.graded_grid import NonUniformGrid
         from rfx.stepping.vector_pad import planned_extents
         extents = {tuple(grid.shape), planned_extents(tuple(grid.shape), sim._periodic_flags(),

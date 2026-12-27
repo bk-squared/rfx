@@ -48,9 +48,10 @@ from typing import NamedTuple
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.boundaries.cpml import CPMLParams, _cpml_profile
+from rfx.boundaries.cpml import CPMLParams, PEAK_SHIFT, _cpml_profile
 from rfx.core.yee import EPS_0, MU_0
 from rfx.sources._tfsf_bounds import axis_nodes
+from rfx.sources.launch_amplitude import CARRIER_WAVEFORMS, line_drive, require_carrier
 from rfx.sources.tfsf import TFSFState, update_tfsf_1d_h, update_tfsf_1d_e
 
 _METHOD_B_SOURCE_PAD_CELLS = 60
@@ -120,7 +121,7 @@ def _launch_distance(ix, iy, dx, ct, st, y_sum):
     return (ix * ct + transverse * abs(st)) * dx
 
 
-def _k_numerical(omega, theta, dt, dx):
+def _k_numerical(omega, theta, dt, dx, *, carrier=None):
     """2D Yee numerical wavenumber |k| at angle theta (kx=|k|cosθ, ky=|k|sinθ):
     (sin(ω dt/2)/(c dt))^2 = (sin(kx dx/2)/dx)^2 + (sin(ky dy/2)/dy)^2."""
     rhs = (np.sin(omega * dt / 2.0) / (C0 * dt)) ** 2
@@ -129,6 +130,11 @@ def _k_numerical(omega, theta, dt, dx):
     def f(k):
         return (np.sin(k * ct * dx / 2.0) / dx) ** 2 + (np.sin(k * st * dx / 2.0) / dx) ** 2 - rhs
     lo, hi = 1e-3, np.pi / dx * 0.999
+    if carrier is not None:
+        edge = np.pi / max(abs(ct), abs(st))
+        maximum = np.sin(ct * edge / 2) ** 2 + np.sin(st * edge / 2) ** 2
+        require_carrier(carrier, dt, dx, maximum=maximum, angle=np.degrees(theta))
+        hi = edge / dx
     for _ in range(200):
         m = 0.5 * (lo + hi)
         lo, hi = (lo, m) if f(lo) * f(m) <= 0 else (m, hi)
@@ -180,6 +186,7 @@ def init_tfsf_methodB(
     polarization: str = "ez",
     direction: str = "+x",
     theta_deg: float = 0.0,
+    peak_shift: float = PEAK_SHIFT,
     dtype,
 ) -> tuple[MethodBConfig, MethodBState]:
     """Build the Method-B config + zero 1D-aux state (open-domain oblique TFSF).
@@ -227,7 +234,7 @@ def init_tfsf_methodB(
             f"nx={nx}, ny={ny}, cpml_layers={cpml_layers}, tfsf_margin={tfsf_margin}"
         )
 
-    k_num = _k_numerical(omega, theta, dt, dx)
+    k_num = _k_numerical(omega, theta, dt, dx, carrier=f0 if waveform in CARRIER_WAVEFORMS else None)
     d_aux = float(_dx_aux_matched(omega, k_num, dt))
 
     n_cpml_1d = 20
@@ -236,7 +243,7 @@ def init_tfsf_methodB(
     n_aux = int(d_max / d_aux) + 2 * n_src_pad + 4
     src_off = n_src_pad
 
-    profile_options = dict(R_asymptotic=np.exp(-1.6 * n_cpml_1d))
+    profile_options = dict(R_asymptotic=np.exp(-1.6 * n_cpml_1d), alpha_max=peak_shift)
     electric = _cpml_profile(n_cpml_1d, dt, d_aux, dtype=jnp.promote_types(jnp.float32, dtype), **profile_options)
     magnetic_lo = _cpml_profile(
         n_cpml_1d, dt, d_aux, dtype=jnp.promote_types(jnp.float32, dtype), sample_offset=0.5, **profile_options)
@@ -278,7 +285,7 @@ def init_tfsf_methodB(
         c_cpml=jnp.asarray(electric.c, dtype=fdtype),
         magnetic_lo=magnetic_lo, magnetic_hi=magnetic_hi,
         src_idx=int(src_off),
-        src_amp=float(amplitude),
+        src_amp=float(amplitude) * line_drive(waveform, f0, dt, d_aux),
         src_t0=float(src_t0),
         src_tau=float(src_tau),
         src_fcen=float(f0),

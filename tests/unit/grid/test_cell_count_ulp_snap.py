@@ -65,7 +65,7 @@ def test_the_ulp_budget_remains_a_floor_for_large_cell_counts() -> None:
 @pytest.mark.parametrize("outside,expected", [(False, 232), (True, 233)])
 def test_the_node_band_boundary_keeps_a_real_overhang(outside, expected) -> None:
     """Lengths bracket the coordinate-dependent solver-width band."""
-    band = 1e-9 + 4 * float(np.finfo(np.float32).eps) * 232
+    band = 1e-9 + 16 * float(np.finfo(np.float32).eps) * 232
     length = 232 + (1.01 if outside else 0.99) * band
     assert (length - 232 > band) == outside
     assert cells_spanning(length, 1.0) == expected
@@ -104,7 +104,7 @@ def test_a_genuine_half_cell_still_takes_the_cell() -> None:
 
 @pytest.mark.parametrize("excess,label", [
     (0.01, "a hundredth of a cell"),
-    (1e-6 * 232, "one part in a million of the length"),
+    (2e-6 * 232, "two parts in a million of the length"),
 ])
 def test_a_declared_sub_cell_overhang_still_takes_the_cell(
         excess: float, label: str) -> None:

@@ -19,10 +19,10 @@ TEST_DT = 1.7e-12
 
 POLICIES = {
     'pole_mask': (False, False),
-    'debye_ca': (1., 1.), 'debye_cb': ('dt/eps0', 'dt/eps0'),
-    'debye_cc': ('1/eps0', '1/eps0'), 'debye_alpha': (0., 0.),
+    'debye_loss': (0., 0.), 'debye_cb': ('dt/eps0', 'dt/eps0'),
+    'debye_cc': ('1/eps0', '1/eps0'), 'debye_relax': (1., 1.),
     'debye_beta': (0., 0.), 'debye_state': (0., 0.),
-    'lorentz_ca': (1., 1.), 'lorentz_cb': ('dt/eps0', 'dt/eps0'),
+    'lorentz_loss': (0., 0.), 'lorentz_cb': ('dt/eps0', 'dt/eps0'),
     'lorentz_cc': ('1/eps0', '1/eps0'), 'lorentz_damping': (1., 1.),
     'lorentz_restoring': (1., 1.), 'lorentz_c': (0., 0.), 'lorentz_state': (0., 0.),
     'eps_r': (1., 1.), 'mu_r': (1., 1.), 'sigma': (0., 0.),

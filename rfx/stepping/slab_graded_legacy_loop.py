@@ -127,6 +127,8 @@ def run_graded_legacy_slab_loop(
             inv_dx_sharded, inv_dy_rep, inv_dz_rep = spacings[:3]
             _has_db = use_debye
             _has_lr = use_lorentz
+            db_box = db_st_in.box if _has_db else None
+            lr_box = lr_st_in.box if _has_lr else None
 
 
             db_in_count = 0
@@ -202,13 +204,13 @@ def run_graded_legacy_slab_loop(
 
                 if _has_db:
                     from rfx.materials.debye import DebyeCoeffs, DebyeState
-                    d_ca = args[idx]
+                    d_loss = args[idx]
                     idx += 1
                     d_cb = args[idx]
                     idx += 1
                     d_cc = args[idx]
                     idx += 1
-                    d_alpha = args[idx]
+                    d_relax = args[idx]
                     idx += 1
                     d_beta = args[idx]
                     idx += 1
@@ -220,10 +222,10 @@ def run_graded_legacy_slab_loop(
                     idx += 1
                     db_local = (
                         slab_dispersion_coeffs(
-                            DebyeCoeffs(ca=d_ca, cb=d_cb, cc=d_cc,
-                                        alpha=d_alpha, beta=d_beta),
+                            DebyeCoeffs(loss=d_loss, cb=d_cb, cc=d_cc,
+                                        relax=d_relax, beta=d_beta),
                             means, dt, nx_per, nx_real, rank=rank),
-                        DebyeState(px=d_px, py=d_py, pz=d_pz),
+                        DebyeState(px=d_px, py=d_py, pz=d_pz, box=db_box),
                     )
                 else:
                     db_local = None
@@ -232,7 +234,7 @@ def run_graded_legacy_slab_loop(
                     from rfx.materials.lorentz import (
                         LorentzCoeffs, LorentzState,
                     )
-                    l_ca = args[idx]
+                    l_loss = args[idx]
                     idx += 1
                     l_cb = args[idx]
                     idx += 1
@@ -258,12 +260,12 @@ def run_graded_legacy_slab_loop(
                     idx += 1
                     lr_local = (
                         slab_dispersion_coeffs(
-                            LorentzCoeffs(ca=l_ca, cb=l_cb, cc=l_cc,
+                            LorentzCoeffs(loss=l_loss, cb=l_cb, cc=l_cc,
                                           damping=l_damping, restoring=l_restoring, c=l_c),
                             means, dt, nx_per, nx_real, rank=rank),
                         LorentzState(px=l_px, py=l_py, pz=l_pz,
                                      vx=l_vx, vy=l_vy,
-                                     vz=l_vz),
+                                     vz=l_vz, box=lr_box),
                     )
                 else:
                     lr_local = None
@@ -304,13 +306,13 @@ def run_graded_legacy_slab_loop(
             ]
             if _has_db:
                 call_args.extend([
-                    debye_coeffs.ca, debye_coeffs.cb, debye_coeffs.cc,
-                    debye_coeffs.alpha, debye_coeffs.beta,
+                    debye_coeffs.loss, debye_coeffs.cb, debye_coeffs.cc,
+                    debye_coeffs.relax, debye_coeffs.beta,
                     db_st_in.px, db_st_in.py, db_st_in.pz,
                 ])
             if _has_lr:
                 call_args.extend([
-                    lorentz_coeffs.ca, lorentz_coeffs.cb, lorentz_coeffs.cc,
+                    lorentz_coeffs.loss, lorentz_coeffs.cb, lorentz_coeffs.cc,
                     lorentz_coeffs.damping, lorentz_coeffs.restoring, lorentz_coeffs.c,
                     lr_st_in.px, lr_st_in.py, lr_st_in.pz,
                     lr_st_in.vx, lr_st_in.vy, lr_st_in.vz,
@@ -333,7 +335,7 @@ def run_graded_legacy_slab_loop(
             if _has_db:
                 from rfx.materials.debye import DebyeState
                 new_db_st = DebyeState(
-                    px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2],
+                    px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2], box=db_box,
                 )
                 ridx += 3
             if _has_lr:
@@ -341,7 +343,7 @@ def run_graded_legacy_slab_loop(
                 new_lr_st = LorentzState(
                     px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2],
                     vx=results[ridx + 3], vy=results[ridx + 4],
-                    vz=results[ridx + 5],
+                    vz=results[ridx + 5], box=lr_box,
                 )
                 ridx += 6
 

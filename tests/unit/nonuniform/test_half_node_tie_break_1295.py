@@ -79,7 +79,7 @@ def _tie_lower(line, x, cell):
     dist = np.abs(np.asarray(line, dtype=np.float64) - float(x))
     k = int(np.argmin(dist))
     band = 1e-9 * cell + min(
-        4 * float(np.finfo(np.float32).eps) * abs(float(x)), .5e-3 * cell)
+        16 * float(np.finfo(np.float32).eps) * abs(float(x)), .5e-3 * cell)
     if k >= 1 and abs(dist[k - 1] - dist[k]) <= band:
         return k - 1, True
     return k, bool(k + 1 < dist.size and abs(dist[k + 1] - dist[k]) <= band)

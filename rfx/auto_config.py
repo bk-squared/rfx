@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from rfx.materials.thin_conductor import ThinConductor
 
-from rfx.errors import ConfigurationWarning
+from rfx.errors import ConfigurationWarning, RfxRefusal
 import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
@@ -35,6 +35,7 @@ import numpy as np
 
 from rfx.boundaries.spec import declared_name
 from rfx.core.yee import EPS_0
+from rfx.materials.library import MATERIAL_LIBRARY
 
 if TYPE_CHECKING:
     from rfx.api import Simulation
@@ -155,12 +156,14 @@ def analyze_features(geometry: list, materials: dict, pec_threshold: float = 1e6
     from rfx.geometry.csg import Box
     thin_shapes = {id(getattr(tc, "shape", tc)) for tc in thin_conductors or ()}
 
-    for geometry_index, (shape, mat_name) in enumerate(geometry):
+    from rfx.model.volume_order import visible_geometry
+    materials = {**MATERIAL_LIBRARY, **materials}
+    for geometry_index, shape, mat_name, metal in visible_geometry(geometry, materials, pec_threshold):
         mat = materials.get(mat_name, {})
         sigma = mat.get("sigma", 0.0) if isinstance(mat, dict) else getattr(mat, "sigma", 0.0)
         eps_r = mat.get("eps_r", 1.0) if isinstance(mat, dict) else getattr(mat, "eps_r", 1.0)
 
-        if sigma >= pec_threshold:
+        if metal:
             has_pec = True
         else:
             max_eps_r = max(max_eps_r, eps_r)
@@ -187,9 +190,9 @@ def analyze_features(geometry: list, materials: dict, pec_threshold: float = 1e6
 
         z_lo, z_hi = min(c1[2], c2[2]), max(c1[2], c2[2])
         z_thickness = z_hi - z_lo
-        if z_thickness > 1e-12 and sigma < pec_threshold:
+        if z_thickness > 1e-12 and not metal:
             z_features.append((z_lo, z_hi, eps_r))
-        if sigma >= pec_threshold and id(shape) not in thin_shapes:
+        if metal and id(shape) not in thin_shapes:
             if isinstance(shape, Box) and all(d > 0 for d in dims):
                 z_conductor_planes.extend((z_lo, z_hi))
                 z_conductors.append((shape, False, f"geometry[{geometry_index}]"))
@@ -252,6 +255,7 @@ class SimConfig:
     z_rebuild_reason: tuple | None = None
     z_merges: tuple = ()
     z_rebuild_inputs: tuple = ()
+    phase_index_bound: float | None = 1.
 
     @property
     def grid_shape(self) -> tuple[int, int, int]:
@@ -300,10 +304,15 @@ class SimConfig:
         return _auto_memory_mb(nx * ny * nz, self.cpml_layers)
 
     @property
-    def cells_per_wavelength(self) -> float:
-        f_max = self.freq_range[1]
-        lambda_min = C0 / f_max
-        return lambda_min / self.dx
+    def cells_per_wavelength(self) -> float | None:
+        return self.resolution(self.dx, self.dx, self.dz_profile if self.dz_profile is not None else self.dx)
+
+    def resolution(self, *widths) -> float | None:
+        """Conservative phase resolution on the widest realized interval."""
+        if self.phase_index_bound is None:
+            return None
+        widest = max(float(np.max(axis)) for axis in widths)
+        return C0 / self.freq_range[1] / self.phase_index_bound / widest
 
     @property
     def sim_time_ns(self) -> float:
@@ -327,9 +336,11 @@ class SimConfig:
         return kwargs
 
     def summary(self) -> str:
+        cpw = self.cells_per_wavelength
+        resolution = "phase resolution unknown" if cpw is None else f"{cpw:.2f} cells/λ_min"
         lines = [
             f"SimConfig (accuracy={self.accuracy!r}):",
-            f"  dx = {self.dx*1e3:.3f} mm ({self.cells_per_wavelength:.0f} cells/λ_min)",
+            f"  dx = {self.dx*1e3:.3f} mm ({resolution})",
             f"  domain = {self.domain[0]*1e3:.1f} × {self.domain[1]*1e3:.1f} × {self.domain[2]*1e3:.1f} mm",
             f"  offset = {self.offset[0]*1e3:.3f} × {self.offset[1]*1e3:.3f} × {self.offset[2]*1e3:.3f} mm",
             f"  absorber budget = {self.cpml_layers} layers (boundary={self.boundary})",
@@ -406,9 +417,10 @@ def auto_configure(
         cutoff=3 envelope (``6*tau`` at bw=0.8) is used, bitwise-identical
         to the previous hardcode.
     thin_conductors : iterable of ThinConductor
-        Declared sheets. Their planes (and any zero-thickness PEC box in
-        ``geometry``) become z FEATURES: the non-uniform z profile puts a
-        mesh line on each, so a sheet is realized where it was declared.
+        Each declared z-normal sheet or zero-thickness PEC Box gets a z
+        node in the returned plan. An off-grid sheet can require grading
+        even without a thin dielectric. If two planes cannot be retained
+        separately, choose a finer dx_override or supply a custom profile.
 
     domain : (Lx, Ly, Lz) or None
         Keep these positive extents and the drawn coordinates. Without a
@@ -419,8 +431,26 @@ def auto_configure(
     -------
     SimConfig with all derived parameters.
     """
-    if materials is None:
-        materials = {}
+    return _configure(
+        geometry, freq_range, materials, accuracy, boundary=boundary,
+        dx_override=dx_override, margin_override=margin_override,
+        n_steps_override=n_steps_override, max_memory_mb=max_memory_mb,
+        waveform=waveform, thin_conductors=thin_conductors, domain=domain,
+        dt_override=dt_override, plan_sheets=True)
+
+
+def _configure(
+    geometry, freq_range, materials=None, accuracy="standard", *,
+    boundary="cpml", dx_override=None, margin_override=None, n_steps_override=None,
+    max_memory_mb=None, waveform=None, thin_conductors=(), domain=None,
+    dt_override=None, plan_sheets: bool,
+) -> SimConfig:
+    """Build either a final plan or the initial proposal judged on Simulation's grid."""
+    from rfx._traced_inputs import refuse_traced_auto_material
+    materials = {**MATERIAL_LIBRARY, **(materials or {})}
+    if dx_override is None:
+        for name in dict.fromkeys(name for _, name in geometry):
+            refuse_traced_auto_material(name, materials.get(name, {}))
     boundary = declared_name(boundary)
 
     f_min, f_max = freq_range
@@ -459,8 +489,15 @@ def auto_configure(
             "margins. Add geometry for accurate auto-configuration."
         )
 
-    lambda_min_medium = lambda_min / math.sqrt(features.max_eps_r)
-    dx_wavelength = lambda_min_medium / preset["cpw"]
+    from rfx.model.phase_resolution import geometry_bound
+    try:
+        phase_index = geometry_bound(geometry, materials, f_max)
+    except RfxRefusal as exc:
+        if dx_override is None:
+            raise
+        warnings.append(f"Phase resolution unknown at dx_override={dx_override:g} m. {exc}")
+        phase_index = None
+    dx_wavelength = lambda_min / phase_index / preset["cpw"] if phase_index is not None else dx_override
 
     if _empty_geometry:
         dx = _round_dx(lambda_min / 10)
@@ -475,7 +512,7 @@ def auto_configure(
 
     needs_nonuniform_z = False
     if features.z_features:
-        dx_wave_rounded = _round_dx(dx_wavelength)
+        dx_wave_rounded = _round_dx(dx_wavelength) if phase_index is not None else dx_override
         for z_lo, z_hi, _ in features.z_features:
             z_thick = z_hi - z_lo
             if z_thick > 0 and z_thick / dx_wave_rounded < 4:
@@ -499,6 +536,14 @@ def auto_configure(
 
     bbox_lo, bbox_hi = features.bbox
     declared_domain = None if domain is None else tuple(domain)
+    requested = features.z_sheet_planes if plan_sheets else ()
+    if requested and not np.all(np.isfinite(requested)):
+        raise RfxRefusal("auto_configure requires finite z sheet planes in metres")
+    if requested and declared_domain is None:
+        lo, hi = requested[0], requested[-1]
+        if lo < bbox_lo[2] - margin or hi > bbox_hi[2] + margin:
+            bbox_lo = (*bbox_lo[:2], min(bbox_lo[2], lo))
+            bbox_hi = (*bbox_hi[:2], max(bbox_hi[2], hi))
     if declared_domain is not None and (
             len(declared_domain) != 3 or any(d <= 0 for d in declared_domain)):
         raise ValueError(f"domain dimensions must be positive, got {domain}")
@@ -512,6 +557,9 @@ def auto_configure(
                   if hi + offset[2] > 0 and lo + offset[2] < domain[2]]
     sheet_planes = [z + offset[2] for z in features.z_sheet_planes
                     if 0 <= z + offset[2] <= domain[2]]
+    if requested and len(sheet_planes) != len(requested):
+        raise RfxRefusal("auto_configure found a z sheet plane outside the declared "
+                         "domain. Enlarge the domain or move the sheet inside it.")
 
     conductor_planes = [z + offset[2] for z in features.z_conductor_planes
                         if 0 <= z + offset[2] <= domain[2]]
@@ -519,7 +567,13 @@ def auto_configure(
     def resolved_z(column):
         profile = (_make_dz_profile(z_features, column, dx, sheet_planes=sheet_planes)
                    if needs_nonuniform_z else None)
-        return profile, None, ()
+        if requested:
+            proposed = _sheet_plan_z(profile, z_features, column, dx, sheet_planes)
+            if proposed is not None and dt_override is not None:
+                raise RfxRefusal("auto_configure needs a graded z mesh for a sheet plane. "
+                                 "Remove dt_override or choose a pitch that hits the plane.")
+            profile = proposed
+        return _checked_profile(profile, dx), None, ()
 
     min_cpml_thickness = preset["pml_frac"] * lambda_max
     min_cpml_cells = int(np.ceil(min_cpml_thickness / dx))
@@ -558,6 +612,9 @@ def auto_configure(
             )
 
     dz_profile, z_rebuild_reason, z_merges = resolved_z(domain[2])
+    if dx_override is None and dx > dx_wavelength and max_memory_mb is not None:
+        warnings.append(f"Memory budget reduces phase resolution below {preset['cpw']} cells/λ. "
+                        "Raise max_memory_mb to meet the requested accuracy.")
     if dz_profile is not None:
         warnings.append(
             f"Non-uniform z mesh enabled: {len(dz_profile)} cells, "
@@ -603,6 +660,7 @@ def auto_configure(
         source_info = "CPML boundary: J-source with Cb/dV normalization (Meep convention)"
 
     return SimConfig(
+        phase_index_bound=phase_index,
         z_rebuild_reason=z_rebuild_reason, z_merges=tuple(z_merges),
         z_rebuild_inputs=(z_features, conductor_planes, features.z_conductors),
         dx=dx,
@@ -679,6 +737,18 @@ _FEATURE_CELL_QUOTIENT_TOL = 1e-9
 _MIN_THIRDS_SUBCELL_M = 1e-7
 
 
+def _checked_profile(profile, limit):
+    """Reject any grading that invalidates the interval width bound."""
+    if profile is not None and float(np.max(profile)) > limit * (1 + 1.e-9):
+        raise RfxRefusal(f"Grading produced a cell wider than {limit:g} m. Supply an explicit dz_profile.")
+    return profile
+
+
+def _interval_count(length, target, limit):
+    """Keep a rounded subdivision only when each interval respects the pitch."""
+    return max(1, round(length / target), math.ceil(length / limit - _FEATURE_CELL_QUOTIENT_TOL))
+
+
 def _uniform_run(length: float, dx: float, cuts=()) -> list[float]:
     """Fill ``length`` with near-``dx`` cells, putting an EDGE at each cut.
 
@@ -710,7 +780,7 @@ def _uniform_run(length: float, dx: float, cuts=()) -> list[float]:
     cells: list[float] = []
     for a, b in zip(edges[:-1], edges[1:]):
         seg = b - a
-        n = max(1, int(round(seg / dx)))
+        n = _interval_count(seg, dx, dx)
         cells.extend([seg / n] * n)
     return cells
 
@@ -754,7 +824,7 @@ def _make_dz_profile(
     """
     sheet_pts = sorted(float(z) for z in (sheet_planes or ()))
     if not z_features:
-        n = max(1, int(round(domain_z / dx)))
+        n = _interval_count(domain_z, dx, dx)
         if not sheet_pts:
             return np.full(n, domain_z / n)
         return np.asarray(_uniform_run(domain_z, dx, sheet_pts), dtype=float)
@@ -1023,6 +1093,44 @@ def _round_dx(dx: float) -> float:
 _CONDUCTOR_THIRDS_FLOOR_FRACTION = .25
 
 
+def _sheet_plan_z(profile, features, column, dx, planes):
+    """Keep an exact proposal, otherwise retain each plane in the band builder."""
+    tol = 1e-12
+    targets = np.asarray(sorted(set(planes)), dtype=float)
+
+    def placed(widths):
+        if widths is None:
+            index = np.rint(targets / dx)
+            nearest = index * dx
+        else:
+            nodes = np.r_[0., np.cumsum(widths, dtype=float)]
+            right = np.minimum(nodes.searchsorted(targets), len(nodes) - 1)
+            left = np.maximum(right - 1, 0)
+            index = np.where(abs(targets - nodes[left]) < abs(targets - nodes[right]),
+                             left, right)
+            nearest = nodes[index]
+        return bool(np.all(abs(targets - nearest) <= tol)
+                    and np.unique(index).size == targets.size)
+
+    if placed(profile):
+        return profile
+    try:
+        rebuilt, merges = _conductor_dz_profile(features, column, dx, 4, targets)
+    except (ValueError, RuntimeError) as exc:
+        raise RfxRefusal(
+            f"auto_configure could not grade z at the sheet planes. {exc} "
+            "Choose a finer dx_override or supply an explicit dz_profile to Simulation."
+        ) from exc
+    if not placed(rebuilt):
+        conflict = next(((p, q) for p, q in merges if abs(p - q) > tol), None)
+        detail = (f"The quarter-cell rule would merge z={conflict[0]:.12g} m "
+                  f"into z={conflict[1]:.12g} m. " if conflict else "")
+        raise RfxRefusal(
+            "auto_configure could not retain distinct z sheet planes. " + detail +
+            "Choose a finer dx_override or supply an explicit dz_profile to Simulation.")
+    return rebuilt
+
+
 def _conductor_dz_profile(z_features, domain_z, dx, min_cells, conductor_planes,
                            thin_intervals=()):
     """Split runs and blocks; a thin midpoint may merge onto its own face."""
@@ -1062,7 +1170,7 @@ def _conductor_dz_profile(z_features, domain_z, dx, min_cells, conductor_planes,
         dz = span/n
         pieces = [lo] + [p for p in retained if lo < p < hi] + [hi]
         lengths = [b-a for a, b in zip(pieces[:-1], pieces[1:])]
-        counts = [max(1, int(round(t/dz))) for t in lengths]
+        counts = [_interval_count(t, dz, dx) for t in lengths]
         counts[int(np.argmax(lengths))] += max(0, min_cells - sum(counts))
         outer.append(len(cells))
         for a, b, count in zip(pieces[:-1], pieces[1:], counts):
@@ -1083,4 +1191,4 @@ def _conductor_dz_profile(z_features, domain_z, dx, min_cells, conductor_planes,
     profile = _band_smooth_post_thirds(
         post, feature_bounds, block_meta, split_flags, dx, min_cells,
         max_ratio=1.3, free_planes=retained, thirds_floors=floors)
-    return profile, merges
+    return _checked_profile(profile, dx), merges

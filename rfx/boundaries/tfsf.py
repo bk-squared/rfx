@@ -313,11 +313,54 @@ def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=No
     return axes
 
 
+class _PeriodicCut(RfxRefusal):
+    """A partial NTFF aperture omits material at a periodic seam."""
+
+
+def _require_periods(grid, box, periodic, materials, updates, cfg=None):
+    """Each seam outside the measured aperture must be vacuum on both sides."""
+    from rfx._traced_check import traced_check
+    from rfx.measurement.farfield import _StripAperture
+    from rfx.sources.tfsf import is_tfsf_methodB
+
+    strip = (isinstance(box, _StripAperture) and is_tfsf_methodB(cfg)
+             and (box.k_lo, box.k_hi) == _StripAperture.bounds(grid.shape[2]))
+    implicit = _wrapped_axes(cfg) if cfg is not None else ""
+    axes = [d for d, wraps in enumerate(periodic)
+            if (wraps or "xyz"[d] in getattr(grid, "periodic_axes", "") or "xyz"[d] in implicit)
+            and grid.shape[d] > 1 and not box.spans_period(d, grid.shape[d])
+            and not (d == 2 and strip)]
+    if not axes:
+        return
+    operands = realized_operands(grid, materials, updates, ())
+    cuts, metadata = [], []
+    for d in axes:
+        for face in (slice(0, 1), slice(-1, None)):
+            region = [slice(None)] * 3
+            region[d] = face
+            for record, cut in operands_at(operands, lambda _: region):
+                cuts.append(cut)
+                metadata.append(("xyz"[d], record.label, record.name, record.vacuum))
+
+    def check(*values):
+        for value, (axis, label, name, vacuum) in zip(values, metadata):
+            expected = np.eye(3) if vacuum == "identity" else vacuum
+            if not np.all(np.asarray(value) == expected):
+                raise _PeriodicCut(
+                    f"NTFF box: {label} ({name}) reaches the periodic seam along {axis}. "
+                    f"Span the whole period along {axis} from 0 to the end of the cell, "
+                    "or move the material inside the box. On a hand-built Grid, name the periodic "
+                    "axes with Grid(periodic_axes=...).")
+
+    traced_check("NTFF box", "periodic seam", check, *cuts, ordered=True)
+
+
 def admit_simulation(sim, *, root=None, materials=None, material_overrides=()):
     """Dispatch and preflight use the production rasterization, never shapes."""
     from rfx.sources.drive_modes import admit_declared_drives
     admit_declared_drives(sim)
-    if sim._tfsf is None or sim._tfsf.closed_box:
+    periodic_box = sim._ntff is not None and bool(sim._periodic_axes)
+    if not periodic_box and (sim._tfsf is None or sim._tfsf.closed_box):
         return ()
     import jax
     from rfx.boundaries.model import collect_requirements
@@ -342,19 +385,55 @@ def admit_simulation(sim, *, root=None, materials=None, material_overrides=()):
         if replacements:
             values["materials"] = values["materials"]._replace(**replacements)
         values.update(pec_edge_masks=root.pec_edges, sheet_impedance=root.sheet_impedance)
-        return check_arrays(sim._tfsf, root.grid, values,
-                            nonuniform=sim._uses_nonuniform_mesh,
-                            localized=tuple((name, getattr(sim, name, ())) for name in
-                                            ("_ports", "_lumped_rlc", "_waveguide_ports",
-                                             "_msl_ports", "_coaxial_ports", "_floquet_ports")),
-                            requirements=collect_requirements(sim),
-                            records=grid_face_depths(root.grid, spec=sim._boundary_spec))
+        axes = ()
+        if sim._tfsf is not None and not sim._tfsf.closed_box:
+            axes = check_arrays(sim._tfsf, root.grid, values,
+                                nonuniform=sim._uses_nonuniform_mesh,
+                                localized=tuple((name, getattr(sim, name, ())) for name in
+                                                ("_ports", "_lumped_rlc", "_waveguide_ports",
+                                                 "_msl_ports", "_coaxial_ports", "_floquet_ports")),
+                                requirements=collect_requirements(sim),
+                                records=grid_face_depths(root.grid, spec=sim._boundary_spec))
+            _refuse_far_field_of_a_slab(sim, axes)
+        if periodic_box:
+            from rfx.measurement.farfield import make_ntff_box
+            from rfx.sources.tfsf import is_oblique
+            if sim._tfsf is None or not is_oblique(sim._tfsf.angle_deg) or _open_oblique_method_b(sim._tfsf):
+                box = make_ntff_box(root.grid, *sim._ntff)
+                _require_periods(root.grid, box, sim._periodic_flags(), values["materials"], dict(
+                    debye_spec=values["debye"], lorentz_spec=values["lorentz"],
+                    pec_mask=values["pec_mask"], pec_edge_masks=root.pec_edges,
+                    kerr_chi3=values.get("kerr_chi3"), sheet_impedance=root.sheet_context(root.pec_edges)))
+    return axes
+
+
+def _refuse_far_field_of_a_slab(sim, axes):
+    """What passed ``check_arrays`` is uniform along ``axes``: an endless body, which has no pattern of its own."""
+    from rfx.sources.tfsf import is_oblique
+    bloch = is_oblique(sim._tfsf.angle_deg) and not _open_oblique_method_b(sim._tfsf)
+    if not axes or sim._ntff is None or bloch:
+        return
+    faces = ", ".join(f"{axis}_{side}" for axis in axes for side in ("lo", "hi"))
+    declared = " and ".join(f"{axis}='periodic'" for axis in axes)
+    raise RfxRefusal(
+        f"add_ntff_box with an open plane wave: the scene is uniform between {faces}, so the wave meets a body that "
+        f"is endless along {' and '.join(axes)}. Its far field is not that of one finite body, and a directivity or "
+        "RCS read from it would change with the size of the domain or the number of angles. Read transmission and "
+        "reflection with add_flux_monitor or add_dft_plane_probe; declare the "
+        f"boundary with {declared} for an array of cells, whose lobes the far field then holds; or use "
+        "closed_box=True on a uniform mesh for one finite body.")
 
 
 def report(sim, issues, *, root=None, material_overrides=()):
     from rfx.sources.tfsf import is_oblique
+    from rfx.sources.launch_amplitude import check_declared_carrier
     from rfx.preflight._common import PreflightIssue
-    axes = admit_simulation(sim, root=root, material_overrides=material_overrides)
+    check_declared_carrier(sim, root)
+    try:
+        axes = admit_simulation(sim, root=root, material_overrides=material_overrides)
+    except _PeriodicCut as exc:
+        issues.append(PreflightIssue(str(exc), severity="error"))
+        return
     if (not sim._uses_nonuniform_mesh and sim._tfsf is not None
             and not sim._tfsf.closed_box and is_oblique(sim._tfsf.angle_deg)):
         grid = root.grid if root is not None else sim._build_realized_grid()
@@ -505,6 +584,8 @@ def admit_setup(*, grid, tfsf, materials, waveguide_ports, ntff, updates,
                                    design_box=updates.get("design_box"))
     from rfx.sources.drive_modes import admit_surface_drives
     admit_surface_drives(grid, tfsf, waveguide_ports)
+    if ntff is not None:
+        _require_periods(grid, ntff, periodic, materials, updates, tfsf[0] if tfsf is not None else None)
     if tfsf is None:
         return waveguide_ports
     cfg = tfsf[0]

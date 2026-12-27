@@ -62,10 +62,6 @@ FD_STEPS = (0.2, 0.1, 0.05)    # Delta eps_r of a whole block
 FD_JUDGED_STEP = 0.1
 FD_REL_BAR = 0.05              # |AD - FD| / |FD| at the judged step
 FD_JUDGE_FRACTION = 0.1        # judged where |FD| >= this x the largest |FD| of the six
-# Blocks: (name, x cells, y cells) as inclusive cell-index offsets from the
-# patch centre NODE (I, J) at h/4; every block spans the full substrate
-# thickness.  The patch covers cells I-25 .. I+24 along x (the resonant length)
-# and J-31 .. J+30 along y.  Cell i spans nodes i .. i+1.
 BLOCKS = (
     ("edge_minus_x", (-25, -23), (-1, 1)),   # inside the patch, at the -x radiating edge
     ("edge_plus_x", (22, 24), (-1, 1)),      # inside the patch, at the +x radiating edge
@@ -93,8 +89,6 @@ def load_patch_module(name: str = "_showcase_rt5880_patch"):
     if SMOKE:
         # a record far too short for physics: only the code path is exercised
         mod.NUM_PERIODS = 0.25
-        mod.SETTLING_DB = float("inf")
-        mod.PASSIVITY_EXCESS_BAR = float("inf")
     return mod
 
 
@@ -117,15 +111,16 @@ class Board:
 
     def __init__(self, mod, dx: float, *, precision_patch=None):
         self.mod = mod
-        self.dx = dx
         self.sim = mod.build(dx)
         self.g = mod.assert_realized(self.sim, dx)
-        self.grid = self.sim._build_grid()
+        self.grid = self.sim._build_realized_grid()
+        record = self.sim.realized_geometry()
         self.pad = (self.grid.pad_x_lo, self.grid.pad_y_lo, self.grid.pad_z_lo)
         p = self.g["patch"]
         (i0, i1), (j0, j1) = p["cols"], p["rows"]
-        assert (i0 + i1) % 2 == 0 and (j0 + j1) % 2 == 0, (p["cols"], p["rows"])
-        self.I, self.J = (i0 + i1) // 2, (j0 + j1) // 2       # patch centre node
+        self.I = self.grid.index_of(0, mod.FRAME.cx)
+        self.J = self.grid.index_of(1, mod.FRAME.cy)
+        assert (i0, i1, j0, j1) == (self.I - 25, self.I + 25, self.J - 31, self.J + 31)
         self.patch_cells_x = (i0, i1 - 1)                      # cells under the patch
         self.patch_cells_y = (j0, j1 - 1)
         self.k_ground, self.k_patch = self.g["ground_plane_k"], self.g["patch_plane_k"]
@@ -133,15 +128,14 @@ class Board:
         n_sub = self.k_patch - self.k_ground
         assert n_sub == N_PER_H, n_sub
         # the laminate's cells, from the assembled material (the realized board)
-        mats = self.sim._assemble_materials(self.grid, pec_sheets=[], pec_wires=[])[0]
-        self.eps = np.asarray(mats.eps_r)
+        self.eps = np.asarray(record.materials.eps_r)
         k_mid = self.k_ground + n_sub // 2
         on = np.abs(self.eps[:, :, k_mid] - mod.EPS_R) < 1e-6
         xi, yj = np.flatnonzero(on.any(axis=1)), np.flatnonzero(on.any(axis=0))
         self.lam_cells_x = (int(xi.min()), int(xi.max()))
         self.lam_cells_y = (int(yj.min()), int(yj.max()))
         m = MARGIN_H * N_PER_H
-        n_int = [int(round(L / dx)) for L in mod.FRAME.domain[:2]]
+        n_int = [axis.n_cells for axis in record.domain[:2]]
         self.boxes = {
             "patch": (self.patch_cells_x, self.patch_cells_y, self.sub_cells_z),
             "design": ((max(self.patch_cells_x[0] - m, self.lam_cells_x[0]),
@@ -163,8 +157,12 @@ class Board:
         """Metre corners a quarter cell inside each end cell's lower node, so
         each corner resolves to its cell (never to a tie)."""
         (ia, ib), (ja, jb), (ka, kb) = self.boxes[name]
-        lo = tuple((c - p + 0.25) * self.dx for c, p in zip((ia, ja, ka), self.pad))
-        hi = tuple((c - p + 0.25) * self.dx for c, p in zip((ib, jb, kb), self.pad))
+
+        def corner(indices):
+            return tuple(float(line[c] + 0.25 * (line[c + 1] - line[c]))
+                         for line, c in zip((self.xs, self.ys, self.zs), indices))
+
+        lo, hi = corner((ia, ja, ka)), corner((ib, jb, kb))
         want = (ia, ib + 1, ja, jb + 1, ka, kb + 1)
         got = tuple(self.sim._design_box_bounds_from_corners(self.grid, (lo, hi)))
         assert got == want, (name, got, want)
@@ -192,10 +190,8 @@ class Board:
             "cells_x": [ia, ib], "cells_y": [ja, jb],
             "cells_z": list(self.sub_cells_z),
             "n_cells": (ib - ia + 1) * (jb - ja + 1) * N_PER_H,
-            "x_m_from_patch_centre": [float(self.xs[ia] - self.xs[self.I]),
-                                      float(self.xs[ib + 1] - self.xs[self.I])],
-            "y_m_from_patch_centre": [float(self.ys[ja] - self.ys[self.J]),
-                                      float(self.ys[jb + 1] - self.ys[self.J])],
+            "x_m_from_patch_centre": [float(self.xs[k] - self.mod.FRAME.cx) for k in (ia, ib + 1)],
+            "y_m_from_patch_centre": [float(self.ys[k] - self.mod.FRAME.cy) for k in (ja, jb + 1)],
             "footprint_m": [float(self.xs[ib + 1] - self.xs[ia]),
                             float(self.ys[jb + 1] - self.ys[ja])],
             "eps_r_background": sorted({float(v) for v in np.round(
@@ -265,10 +261,10 @@ def stage_main(out: Path) -> None:
     dx = mod.H_SUB / N_PER_H
     board = Board(mod, dx)
     num_periods = float(mod.NUM_PERIODS)
-    n_steps = int(board.grid.num_timesteps(num_periods=num_periods))
+    n_steps = board.g["n_steps"]
     wall = {}
     _log(f"board h/{N_PER_H}: grid {board.g['grid_shape']} ({board.g['n_cells']} cells), "
-         f"{n_steps} steps, patch centre node ({board.I}, {board.J}), boxes "
+         f"{n_steps} steps, node nearest patch centre ({board.I}, {board.J}), boxes "
          + ", ".join(f"{k} {board.describe_box(k)['shape']}" for k in board.boxes))
 
     model = {
@@ -295,7 +291,7 @@ def stage_main(out: Path) -> None:
     # ---- (a) baseline: the module's own run_rung, then forward() on the same board
     _log("(a) baseline run_rung at h/4")
     t0 = time.perf_counter()
-    base = mod.run_rung(dx)
+    base = mod._record_rung(dx)[1] if SMOKE else mod.run_rung(dx)
     wall["baseline_run_rung_s"] = time.perf_counter() - t0
     freqs = np.asarray(base["freqs_hz"], dtype=float)
     s11 = np.asarray(base["s11"], dtype=complex)
@@ -562,7 +558,7 @@ def stage_x64fd(out: Path) -> None:
     board = Board(mod, dx)
     assert board.sim._precision == "float64"
     f_t = _load_json(out / "f_t.json")["f_t_hz"]
-    n_steps = int(board.grid.num_timesteps(num_periods=float(mod.NUM_PERIODS)))
+    n_steps = board.g["n_steps"]
     eps_bg = jnp.asarray(board.background("design"), dtype=jnp.float64)
     J = make_objective(board, "design", f_t, n_steps=n_steps)
     t0 = time.perf_counter()
@@ -596,7 +592,7 @@ def stage_timing(out: Path, box: str, mode: str) -> None:
     dx = mod.H_SUB / N_PER_H
     board = Board(mod, dx)
     f_t = _load_json(out / "f_t.json")["f_t_hz"]
-    n_steps = int(board.grid.num_timesteps(num_periods=float(mod.NUM_PERIODS)))
+    n_steps = board.g["n_steps"]
     eps_bg = jnp.asarray(board.background(box))
     J = make_objective(board, box, f_t, n_steps=n_steps)
     fn = jax.jit(J if mode == "forward" else jax.value_and_grad(J))

@@ -39,7 +39,8 @@ class WaveguideSMatrixResult(NamedTuple):
     port witness. It is REPORTED, never gated — nothing in the library compares it
     with a threshold. ``None`` when the residual is not defined: a result that
     is not a single-mode two-port, a traced AD run, two ports with different
-    discrete cutoffs or on different axes, a band whose every bin fell
+    discrete cutoffs or on different axes, a varying axial pitch, or a band
+    whose every bin fell
     below the weak-signal phase mask
     (``rfx.api._sparams.WAVEGUIDE_PHASE_MAG_FLOOR``). All normalization
     lanes retain propagation phase and report this residual.

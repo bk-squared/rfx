@@ -8,6 +8,7 @@ from rfx.boundaries.cpml import (  # noqa: F401
 )
 from rfx.boundaries.model import (  # noqa: F401
     Features,
+    peak_shift_record,
     refresh_boundary_model,
     require_floquet_lateral_faces,
     resolve_kinds,
@@ -41,6 +42,7 @@ __all__ = [
     "Features",
     "legacy_spec",
     "normalize_boundary",
+    "peak_shift_record",
     "refresh_boundary_model",
     "refuse_waveguide_pmc",
     "require_floquet_lateral_faces",

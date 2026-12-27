@@ -347,20 +347,6 @@
   {
    "anchor": [
     [
-     "VALID_GAP = 19.5e-3",
-     "domain=(DOMAIN, DOMAIN, DOMAIN),"
-    ]
-   ],
-   "code": "thin_absorber",
-   "disposition": "intended",
-   "reason": "The built grid has these declared absorbing faces and realized layer counts: x_lo=6, x_hi=6, y_lo=6, y_hi=6, z_lo=6, z_hi=6. Issue #1272 intentionally adds a depth advisory for this unchanged construction. The row records the expected diagnostic; it makes no claim that the example's absorber meets a reflection-accuracy target.",
-   "ref": "examples/tutorials/antenna_farfield_pattern.py:54-72 | https://github.com/bk-squared/rfx/issues/1272",
-   "rows": 1,
-   "variant": "examples/tutorials/antenna_farfield_pattern.py::build_simulation::default"
-  },
-  {
-   "anchor": [
-    [
      "def make_sim() -> Simulation:",
      ")"
     ]
@@ -459,6 +445,20 @@
   {
    "anchor": [
     [
+     "freq_max=10.0e9,",
+     "cpml_layers=4,"
+    ]
+   ],
+   "code": "absorber_low_frequency",
+   "disposition": "intended",
+   "reason": "The tutorial builds this guide to show how its ports are declared and never solves it. Its 4 layers return 6.5 % of a wave at 8 GHz, the only frequency its ports read, so a reader who runs an S-matrix here must follow the advice and add layers.",
+   "ref": "examples/tutorials/ports_and_sparams_101.py:198-202 | https://github.com/bk-squared/rfx/issues/3744",
+   "rows": 1,
+   "variant": "examples/tutorials/ports_and_sparams_101.py::build_waveguide_ports::default"
+  },
+  {
+   "anchor": [
+    [
      "def build_simulation() -> Simulation:",
      "waveform=GaussianPulse(f0=F0, bandwidth=0.8),"
     ]
@@ -507,7 +507,7 @@
    "code": "tfsf_transverse_periodic",
    "disposition": "intended",
    "reason": "The realized transverse material arrays are invariant; PR3a retains the padded periodic wrap and reports the faces solved periodically.",
-   "ref": "rfx/boundaries/tfsf.py:354-360",
+   "ref": "rfx/boundaries/tfsf.py:427-439",
    "rows": 1,
    "variant": "examples/inverse_design/field_observable_shielding.py::_build_sim::default"
   },
@@ -521,7 +521,7 @@
    "code": "tfsf_transverse_periodic",
    "disposition": "intended",
    "reason": "The realized transverse material arrays are invariant; PR3a retains the padded periodic wrap and reports the faces solved periodically.",
-   "ref": "rfx/boundaries/tfsf.py:354-360",
+   "ref": "rfx/boundaries/tfsf.py:427-439",
    "rows": 1,
    "variant": "examples/tutorials/slab_rt_flux_monitor.py::build_sim::with_slab=False"
   },
@@ -535,7 +535,7 @@
    "code": "tfsf_transverse_periodic",
    "disposition": "intended",
    "reason": "The realized transverse material arrays are invariant; PR3a retains the padded periodic wrap and reports the faces solved periodically.",
-   "ref": "rfx/boundaries/tfsf.py:354-360",
+   "ref": "rfx/boundaries/tfsf.py:427-439",
    "rows": 1,
    "variant": "examples/tutorials/slab_rt_flux_monitor.py::build_sim::with_slab=True"
   },
@@ -668,6 +668,20 @@
    "disposition": "intended",
    "reason": "true positive on the substrate; strip and ports silent. y: realized 36 cells (0.008325 m), declared 36.7567567568 cells (0.0085 m).",
    "ref": "examples/tutorials/ports_and_sparams_101.py:110-117,146-149",
+   "rows": 1,
+   "variant": "examples/tutorials/ports_and_sparams_101.py::build_microstrip_ports::default"
+  },
+  {
+   "anchor": [
+    [
+     "freq_max=6.0e9,",
+     "cpml_layers=3,"
+    ]
+   ],
+   "code": "absorber_low_frequency",
+   "disposition": "intended",
+   "reason": "The tutorial builds this line to show how its ports are declared and never solves it. Its 3 layers return 53 % of a wave at 600 MHz, the low end of the default S-matrix band, so a reader who runs an S-matrix here must follow the advice and add layers.",
+   "ref": "examples/tutorials/ports_and_sparams_101.py:134-140 | https://github.com/bk-squared/rfx/issues/3744",
    "rows": 1,
    "variant": "examples/tutorials/ports_and_sparams_101.py::build_microstrip_ports::default"
   },

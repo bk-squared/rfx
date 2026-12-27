@@ -65,7 +65,7 @@ def _inside(shape, axes):
         return sum(x*x for x in offsets) <= shape.radius**2
     ax = 'xyz'.index(shape.axis)
     return (sum(x*x for a, x in enumerate(offsets) if a != ax) <= shape.radius**2
-            ) & (np.abs(offsets[ax]) <= shape.height/2)
+            ) & (np.abs(offsets[ax]) <= shape.height/2 + 1e-9)
 
 
 def _sim(shape, *, poles=False):

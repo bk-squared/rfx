@@ -172,10 +172,9 @@ def minimize(
     -------
     MinimizeResult
         x is the evaluated iterate, one update before the point optimize
-        returns. Under jit=True, x and x_history are the evaluated iterates
-        mapped outside the compiled function, and can differ from the points
-        fun received by one unit in the last place; fun is the value at the
-        received point. history holds finite objectives (the unscaled
+        returns. Each x_history row holds the physical coordinates passed
+        to fun in the same evaluation as the corresponding history entry,
+        including under JIT. history holds finite objectives (the unscaled
         maximum for worst_case); x_history has shape (k, n). x, fun, history,
         x_history and best_iterate cover iterates only; neither rejected nor
         accepting GCMMA trials are iterates. nfev counts every evaluation,
@@ -338,8 +337,8 @@ def minimize(
             raise RfxRefusal("worst_case fun entries at x0 must be finite and nonnegative with a positive maximum")
         scale = float(np.max(values))
 
-    def objective(point):
-        values = fun(physical(point))
+    def objective(x):
+        values = fun(x)
         if worst_case:
             return jnp.concatenate((jnp.zeros(1, dtype=values.dtype), values / scale))
         if jnp.shape(values) != ():
@@ -356,7 +355,7 @@ def minimize(
     _, history, visited, solves = _run_optimizer(
         opt, objective, start, (0.0, 1.0) if opt.native_box else None,
         n_iters=n_iters, m=m, jacobian=mode, jit=jit,
-        keep_iterates=True, name="minimize",
+        keep_iterates=True, name="minimize", point_map=physical if box is not None else None,
     )
     if worst_case and isinstance(opt, _RecordingMMA):
         history = opt.history
@@ -372,7 +371,7 @@ def minimize(
     else:
         per_iterate = int(start.size) if mode == "fwd" else m + 2
         solves_history = [per_iterate * (i + 1) for i in range(len(history))]
-    x_history = jnp.stack([physical(point) for point in visited]) if visited else jnp.empty((0, start.size), dtype=dtype)
+    x_history = jnp.stack(visited) if visited else jnp.empty((0, start.size), dtype=dtype)
     index = int(np.argmin(history)) if best_iterate and history else -1
     return MinimizeResult(
         x=x_history[index] if history else physical(start),

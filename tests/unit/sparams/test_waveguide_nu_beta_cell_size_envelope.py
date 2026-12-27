@@ -1,8 +1,8 @@
 """Replay gate for the NU waveguide boundary-vs-local-cell beta table.
 
-The nonuniform waveguide S-matrix lane evaluates beta for the reference-plane
-shift at the grid's BOUNDARY cell (``NonUniformGrid.dx``), not the cell the
-plane sits in. the waveguide nu beta cell size envelope investigation
+The nonuniform waveguide S-matrix lane evaluates beta on the cells beside each
+plane. Until #3856 it took the grid's BOUNDARY cell (``NonUniformGrid.dx``);
+this table is the size of that error. The waveguide nu beta cell size envelope investigation
 evaluates the production ``_compute_beta`` / ``_compute_mode_impedance`` at
 both cell sizes of the committed NU AD fixture (1.5 mm boundary, 0.75 mm
 fine) over 8--12 GHz and writes

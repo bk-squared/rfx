@@ -33,10 +33,11 @@ def measure_normal_incident_spectrum(
 
     with k~ the grid wavenumber (sin(w dt / 2) = S sin(k~ dx / 2)). At the
     uniform-grid default S = 0.99/sqrt(3) = 0.5716 that is 0.875 (-1.16 dB)
-    before the cos term, -1.14 dB at 40 cells per wavelength. sigma goes as
-    |E_scat / E_inc|^2 and E_scat follows the launched wave, so an RCS
-    normalized by the waveform itself is low by that same number of dB,
-    1.14 dB at 40 cells per wavelength.
+    before the cos term. ``cfg.src_amp`` holds the inverse factor
+    (``rfx/sources/launch_amplitude.py``), so the launched wave has the declared
+    amplitude for long waves, or at the carrier. What remains is the cos term
+    over the rest of the band, 1.2 % at 20 cells per wavelength, and sigma goes
+    as |E_scat / E_inc|^2, so an RCS divides by this measured spectrum.
 
     This replays the auxiliary line standalone from a fresh zero state (the
     caller's ``state`` is only a shape/dtype template and is never mutated) for

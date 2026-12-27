@@ -118,7 +118,7 @@ _BASE_MIXED_REFUSAL = (
 
 
 @pytest.mark.parametrize("distributed", [False, True])
-def test_mixed_refusal_matches_baseline(distributed):
+def test_mixed_refusal_matches_baseline(distributed, before_step):
     sim = _model("mixed")
     options = dict(n_steps=8, compute_s_params=True, s_param_freqs=FREQS,
                    skip_preflight=True)

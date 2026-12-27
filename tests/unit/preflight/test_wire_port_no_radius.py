@@ -203,3 +203,18 @@ def test_remedy_finest_mesh_radius_is_admitted_on_the_whole_ladder():
         assert build_port(meshes[0], old_radius).mu_r_wire is not None
         with pytest.raises(ValueError, match="exceeds the supported bound"):
             build_port(meshes[1], old_radius)
+
+
+def test_a_prepared_graded_run_names_the_port_pulse_centre():
+    from rfx.resumable import prepare
+
+    sim = Simulation(freq_max=15e9, domain=(6 * MM,) * 3, dx=MM, boundary="pec",
+                     dz_profile=np.array([.9, 1.1, 1., 1., 1., 1.]) * MM)
+    sim.add_port((3 * MM, 3 * MM, 2 * MM), "ez", extent=2 * MM, waveform=GaussianPulse(f0=3e9, bandwidth=0.8))
+    sim.add_probe((4 * MM,) * 3, "ez")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        prepare(sim, total_steps=20)
+    texts = [str(w.message) for w in caught if "dX per mesh halving" in str(w.message)]
+    assert texts
+    assert all("f_c = 3GHz (the port's pulse centre f0)" in text for text in texts)

@@ -31,8 +31,8 @@ def test_s_is_bit_identical_when_the_fitted_beta_is_wrong(monkeypatch):
     real = _wd._estimate_beta
 
     def off_by_a_fifth(*args, **kwargs):
-        beta, railed = real(*args, **kwargs)
-        return 1.2 * beta, railed
+        beta, *judgements = real(*args, **kwargs)
+        return 1.2 * beta, *judgements
 
     monkeypatch.setattr(_wd, "_estimate_beta", off_by_a_fifth)
     s_bad, beta_bad = _solve()

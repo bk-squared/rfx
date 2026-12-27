@@ -245,6 +245,14 @@ def prepare_loop(
     del materials
     step_fn = setup.step_fn
     carry_init = setup.carry_init
+    if debye is not None or lorentz is not None:
+        from rfx.stepping.pole_support import scan_factors
+        inv = setup.invariants
+        from rfx.stepping.absorber import scan_absorber
+        ctx = setup.step_fn_inv.context
+        factors = scan_factors(inv["debye_coeffs"], inv["lorentz_coeffs"], carry_init, ctx.dt)
+        faces = scan_absorber(ctx, inv, carry_init, ctx.cpml_grid)
+        step_fn = partial(setup.step_fn_inv, invariants={**inv, **factors, **faces})
     init_plane_records(carry_init, dft_planes, record_dft, n_steps)
     init_graded_records(carry_init, n_steps, setup)
     src_waveforms = setup.src_waveforms
@@ -518,7 +526,7 @@ def run_nonuniform_until_decay(
     measurement_grid = grid._replace(dt=field_time_step(grid.dt, field_dtype))
     side_step = (lambda c, xs, inv: _stop_side_step(c, xs, inv)[0], lambda n: one_step_xs(n, src_waveforms), inv_args)
     energy_stop, energy = make_decay_stop(
-        measurement_grid, materials, dt=measurement_grid.dt, thr=decay_by, min_steps=min_steps, interval=check_interval,
+        measurement_grid, materials, design_box=design_box, dt=measurement_grid.dt, thr=decay_by, min_steps=min_steps, interval=check_interval,
         rlc_metas=rlc_metas,
         consecutive=decay_energy_consecutive, n_end=n_end, criterion=not use_flux_stop, echo_bound=echo_bound, debye=debye, lorentz=lorentz,
         rows=True, max_steps=max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf, absorbing=bool(absorbing),
@@ -526,8 +534,9 @@ def run_nonuniform_until_decay(
     stop_rule = energy_stop
     if use_flux_stop:
         power_ahead = make_power_ahead(flux_power, side_step, check_interval, max_steps)
+        from rfx.model.overrides import with_design_region
         stop_rule = make_field_decay_stop(
-            measurement_grid, materials=materials, dt=measurement_grid.dt,
+            measurement_grid, materials=with_design_region(materials, design_box), dt=measurement_grid.dt,
             thr=decay_by, min_steps=min_steps, interval=check_interval,
             max_steps=max_steps, consecutive=decay_energy_consecutive,
             env_checks=flux_env_checks, n_end=n_end, sources=sources, mag_sources=mag_sources,

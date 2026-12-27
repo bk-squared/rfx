@@ -138,6 +138,7 @@ def test_multi_device_s_request_shared_refusal(declaration, compute_s_params, er
 ASSEMBLY_ROWS = (
     ('B-cpml', 'multi-device-uniform'),
     ('P-lumped', 'multi-device-uniform'),
+    ('P-lumped2', 'multi-device-uniform'),
     ('P-wire-driven', 'multi-device-uniform'),
     ('P-wire', 'multi-device-uniform'),
     ('P-coax', 'graded'),
@@ -353,6 +354,7 @@ FIELD_ROWS = (
     ('P-floquet', 'uniform'),
     ('P-lumped', 'graded'),
     ('P-lumped', 'multi-device-uniform'),
+    ('P-lumped2', 'multi-device-uniform'),
     ('P-lumped', 'uniform'),
     ('P-lumped2', 'graded'),
     ('P-lumped2', 'uniform'),
@@ -425,6 +427,7 @@ ADMISSION_ROWS = (
     ('O-ntff', 'multi-device-uniform'),
     ('O-vector', 'multi-device-uniform'),
     ('P-lumped', 'multi-device-uniform'),
+    ('P-lumped2', 'multi-device-uniform'),
     ('P-msl', 'multi-device-graded'),
     ('P-msl', 'multi-device-uniform'),
     ('P-wire', 'graded'),
@@ -461,7 +464,6 @@ BOTH_REFUSE_ROWS = tuple((declaration, path)
     ('P-coax', 'multi-device-graded'),
     ('P-coax', 'multi-device-uniform'),
     ('P-floquet', 'multi-device-uniform'),
-    ('P-lumped2', 'multi-device-uniform'),
     ('P-waveguide', 'multi-device-graded'),
     ('P-waveguide', 'multi-device-uniform'),
     ('P-waveguide-2mode', 'graded'),
@@ -508,7 +510,7 @@ OPEN_CAUSE_REFUSALS = {
 def uses_port_s_pair(declaration, path, direction):
     return (direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven',
                                                  'P-wire-radius-smooth')
-            and path in ('uniform', 'graded'))
+            and (path in ('uniform', 'graded') or (path == 'multi-device-uniform' and declaration == 'P-lumped2')))
 
 
 def parameters(rows, level, *, slow=False):
@@ -783,7 +785,8 @@ ALWAYS_ON_FIELDS = tuple(row for row in FIELD_ROWS if row[0] in ('B-cpml', 'C-co
     ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('O-dft', 'uniform'), ('O-ntff', 'uniform'), ('O-cm', 'uniform'), ('P-msl', 'uniform'),
-    ('B-closed', 'uniform'), ('P-lumped', 'multi-device-uniform'), ('P-lumped2', 'uniform')) or any(
+    ('B-closed', 'uniform'), ('P-lumped', 'multi-device-uniform'), ('P-lumped2', 'uniform'),
+    ('P-lumped2', 'multi-device-uniform')) or any(
     (d, p, level) == (*row, 'L2') for d, p, level, ident, reason in KNOWN_ROWS))
 
 

@@ -339,10 +339,10 @@ def test_low_level_realized_tensor_matches_high_level_probe_record(kind, monkeyp
 
 
 @pytest.mark.parametrize("kind,pol,angle,digest", [
-    ('plain', 'ez', 30, '5c0b0fa223c360448be858d0298a30f4bb0e6a645b9f947433fea5d850e30f27'),
-    ('plain', 'ey', 30, '5c0b0fa223c360448be858d0298a30f4bb0e6a645b9f947433fea5d850e30f27'),
-    ('diagonal', 'ez', 0, 'a537be2179a2fd5d1f44280478427dea6ab14625e2a7b463df98021cc56c64b8'),
-    ('debye', 'ez', 0, 'f09bc39f1e0095e1e585cdfe5dd05e4afa593b5c8cad3c5547022f0b93b73efe'),
+    ('plain', 'ez', 30, '3bb4e7deb3cc8ad85c75d39ef4042a0e6bfa68bc764b8700cd5eeddc3e0959dc'),
+    ('plain', 'ey', 30, '3bb4e7deb3cc8ad85c75d39ef4042a0e6bfa68bc764b8700cd5eeddc3e0959dc'),
+    ('diagonal', 'ez', 0, '9ed3469ad51041c68780ac298ed5df23b3a3f753ca9f58e6a3ffcbeeb194a553'),
+    ('debye', 'ez', 0, 'ae6de2c1230951fc973596184087654cdaaaefadbad7e866fcb101c8c1b0e2ac'),
 ])
 def test_supported_probe_record_bytes_unchanged(kind, pol, angle, digest):
     """Hash every byte of the complete float32 record, including its settled tail."""

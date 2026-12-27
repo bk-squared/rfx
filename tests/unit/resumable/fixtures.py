@@ -31,10 +31,13 @@ def model(*, graded=False, driven=True, wire=False, streaming=False, poles=False
     if poles:
         from rfx.materials.debye import DebyePole
         from rfx.materials.lorentz import lorentz_pole
-        sim.add_material("debye", eps_r=2.0, debye_poles=[DebyePole(delta_eps=0.4, tau=1e-11)])
-        sim.add_material("lorentz", eps_r=2.0, lorentz_poles=[lorentz_pole(delta_eps=0.3, omega_0=2 * np.pi * 4e9, delta=1e9)])
-        sim.add(Box((9 * MM, 9 * MM, 8 * MM), (11 * MM, 13 * MM, 10 * MM)), material="debye")
-        sim.add(Box((14 * MM, 9 * MM, 8 * MM), (16 * MM, 13 * MM, 10 * MM)), material="lorentz")
+        if poles in (True, "debye"):
+            sim.add_material("debye", eps_r=2.0, debye_poles=[DebyePole(delta_eps=0.4, tau=1e-11)])
+            sim.add(Box((9 * MM, 9 * MM, 8 * MM), (11 * MM, 13 * MM, 10 * MM)), material="debye")
+        if poles in (True, "lorentz"):
+            sim.add_material("lorentz", eps_r=2.0,
+                             lorentz_poles=[lorentz_pole(delta_eps=0.3, omega_0=2 * np.pi * 4e9, delta=1e9)])
+            sim.add(Box((14 * MM, 9 * MM, 8 * MM), (16 * MM, 13 * MM, 10 * MM)), material="lorentz")
     if streaming:
         sim.add_dft_plane_probe(axis="x", coordinate=14 * MM, component="ez", freqs=FREQUENCIES, name="plane")
         sim.add_flux_monitor(axis="x", coordinate=14 * MM, freqs=FREQUENCIES, name="flux")
