@@ -246,7 +246,8 @@ def refuse_slab_cells(materials, grid, layout, mesh, dt=None):
     Shard readback caches device wrappers on its source, so a concrete array is
     read from a temporary copy and the caller's materials keep no such cache.
     """
-    from rfx.model.pole_stability import _concrete, refuse_subluminal_cells
+    from rfx.model.pole_stability import CellCourantRefusal, _concrete, refuse_subluminal_cells
+    failures = []
     for rank, (lo, hi) in enumerate(layout.owned):
         if lo == hi or mesh.devices.flat[rank].process_index != jax.process_index():
             continue
@@ -280,8 +281,13 @@ def refuse_slab_cells(materials, grid, layout, mesh, dt=None):
 
         cells = SimpleNamespace(eps_r=jax.tree.map(own, materials.eps_r),
                                 mu_r=jax.tree.map(own, materials.mu_r))
-        refuse_subluminal_cells(cells, grid, dt, x_range=(lo, hi),
-                                in_program=mesh.size < 2)
+        try:
+            refuse_subluminal_cells(cells, grid, dt, x_range=(lo, hi),
+                                    in_program=mesh.size < 2)
+        except CellCourantRefusal as exc:
+            failures.append(exc)
+    if failures:
+        raise failures[0].join(failures)
 
 
 def _publish_materials(products, layout, mesh, device):
@@ -418,7 +424,11 @@ def _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family):
 
 
 def _pole_slab_record(record, summary, masks, inputs, mesh, view):
-    """Keep the rank summary small and read owned material tiles only on refinement."""
+    """Keep the rank summary small and read owned material tiles only on refinement.
+
+    ``read`` runs a mesh computation, which a host check inside a compiled run
+    would wait for without end; ``read.cells`` gives such a check its operands.
+    """
     from rfx.model.pole_hosts import Hosts
     from rfx.model.pole_stability import _concrete, _eager_batch_members, _refuse_traced_out_of_program
     from rfx.stepping.rank import mesh_ranks
@@ -440,6 +450,11 @@ def _pole_slab_record(record, summary, masks, inputs, mesh, view):
             return members[member]
         return values
 
+    def cells():
+        return tuple(value if value is None or not np.ndim(value) else view.own(value, axis=1)[view.rank]
+                     for value in (inputs.eps_r, inputs.sigma, 1. if inputs.mu_r is None else inputs.mu_r))
+
+    setattr(read, 'cells', cells)
     shape = (view.x1 - view.x0, *inputs.eps_r.shape[2:])
     selected = np.ones(shape, dtype=bool)
     for bit, mask in enumerate(masks):

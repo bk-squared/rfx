@@ -6,10 +6,12 @@ Any uncertain decision uses co-located materials, poles and curl budgets.
 """
 from __future__ import annotations
 
+import functools
+
 from rfx.errors import RfxRefusal
 from rfx.model.pole_hosts import Hosts, actual_rows, passive_cover
 
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -204,6 +206,32 @@ def _live_minimum(xp, values, grid, periodic, magnetic):
     return xp.minimum(xp.minimum(parts[0], parts[1]), parts[2])
 
 
+class CellCourantRefusal(RfxRefusal):
+    """Cells whose own Courant limit is below the time step, whole model or one slab."""
+
+    def __init__(self, count, low, step, stable, bounds, *, graded, conservative):
+        self.found = (count, low, step, stable, bounds)
+        self.form = dict(graded=graded, conservative=conservative)
+        remedy = (f"pass dt={stable:.16g}" if graded else
+                  f"declare a dx_profile/dy_profile/dz_profile so that dt={stable:.16g} can be passed")
+        if conservative:
+            remedy = "conservative on this path; raise eps_r or mu_r to 1"
+        spans = ', '.join(f"{'xyz'[axis]}=[{lo:.16g}, {hi:.16g}] m" for axis, (lo, hi) in enumerate(bounds))
+        super().__init__(
+            f"cell Courant limit: {count} cells; bounds {spans}; "
+            f"(eps_r*mu_r)_min = {low:.16g}; dt = {step:.16g} s; "
+            f"largest stable step = {stable:.16g} s; dt/stable = {step/stable:.9g}. "
+            f"To run: {remedy}; or raise eps_r / eps_inf / mu_r to 1.")
+
+    def join(self, failures):
+        """One refusal for the slabs of one model, as a single device words it."""
+        counts, lows, steps, stables, bounds = zip(
+            *(f.found for f in failures if isinstance(f, CellCourantRefusal)))
+        return CellCourantRefusal(
+            sum(counts), min(lows), steps[0], min(stables),
+            [(min(lo for lo, _ in axis), max(hi for _, hi in axis)) for axis in zip(*bounds)], **self.form)
+
+
 def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=None,
                            design_box=None, stencil_order=2, in_program=True,
                            x_range=None, origin=None, conservative=None, subgridded=False):
@@ -219,9 +247,9 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
     ``'conformal'`` for the cut-cell floor's unmeasured material margin.
     The largest stable step comes from the tightest failing cell, because a
     union's smallest epsilon and smallest width may belong to different cells.
-    Traced values are not judged out of program, which keeps multi-device
-    ``jit(grad)`` running until checks can run there, nor where no host callback
-    can run, which keeps those compiled runs running.
+    Traced values of a multi-device run are judged before its first step, by
+    ``device_checks``. They are not judged where no host callback can run,
+    which keeps those compiled runs running.
     """
     import jax
     from rfx._traced_check import traced_check
@@ -295,20 +323,14 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
             return
         low = float(np.min(product[failed]))
         stable = float(np.sqrt(np.min(product[failed] / local[failed])))
-        bounds: list[str] = []
+        bounds = []
         for axis in range(product.ndim):
             occupied = np.any(failed, axis=tuple(a for a in range(product.ndim) if a != axis))
             lo, hi = positions[axis] if axis < len(positions) else (np.zeros(1), np.zeros(1))
-            bounds.append(f"{'xyz'[axis]}=[{np.min(lo[occupied]):.16g}, {np.max(hi[occupied]):.16g}] m")
-        remedy = (f"pass dt={stable:.16g}" if type(grid).__name__ == 'NonUniformGrid' else
-                  f"declare a dx_profile/dy_profile/dz_profile so that dt={stable:.16g} can be passed")
-        if conservative is not None or subgridded:
-            remedy = "conservative on this path; raise eps_r or mu_r to 1"
-        raise RfxRefusal(
-            f"cell Courant limit: {count} cells; bounds {', '.join(bounds)}; "
-            f"(eps_r*mu_r)_min = {low:.16g}; dt = {float(step):.16g} s; "
-            f"largest stable step = {stable:.16g} s; dt/stable = {float(step)/stable:.9g}. "
-            f"To run: {remedy}; or raise eps_r / eps_inf / mu_r to 1.")
+            bounds.append((float(np.min(lo[occupied])), float(np.max(hi[occupied]))))
+        raise CellCourantRefusal(count, low, float(step), stable, bounds,
+                                 graded=type(grid).__name__ == 'NonUniformGrid',
+                                 conservative=conservative is not None or subgridded)
 
     def cell_courant_maybe(eps, mu, box_eps, step, *widths):
         """Delta covers operand-dtype rounding so every host-failed cell remains a possible refusal."""
@@ -360,7 +382,9 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
         for member in members:
             check(*jax.tree.unflatten(tree, member))
         return
-    if not in_program and any(_is_abstract(v) for v in leaves):
+    from rfx.model.device_checks import collecting
+    deferred = not in_program and collecting()
+    if not in_program and not deferred and any(_is_abstract(v) for v in leaves):
         return
     if any(_is_abstract(v) for v in leaves) and _host_checks_unavailable():
         return
@@ -369,6 +393,9 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
 
         maybe = cell_courant_maybe(*operands)
         n = jnp.sum(maybe)
+        if deferred:
+            traced_check('cell Courant limit', 'time-step stability', check, *operands, ordered=True, when=n > 0)
+            return
 
         def host_branch():
             traced_check('cell Courant limit', 'time-step stability', check, *operands, ordered=True)
@@ -614,15 +641,17 @@ def _passive_debye(record):
 
 
 def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, component=None):
-    """Judge concrete values; stage checks only in single-device programs.
+    """Judge concrete values now and traced values when the program runs.
 
     Out of program (multi-device) the members of an eager ``jax.vmap`` are judged
-    one by one; any other traced value is refused: it cannot be judged there.
+    one by one. Any other traced value is judged on the host before the first step,
+    each slab's cells by themselves, or refused where ``device_checks`` is not open.
     Cells whose step is above their Courant limit without any pole are left to
     ``refuse_subluminal_cells`` at step setup.
     """
     import jax
     from rfx._traced_check import traced_check
+    from rfx.model.device_checks import ask, collecting
 
     if budget is None:
         return
@@ -639,14 +668,27 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
         if not hosts:
             yield evaluate(component, eps, low, high, step, bound, mu, int(count), corners, poles, debye)
             return
-        if passive_cover(eps, mu, low, high, poles, debye, step, bound):
-            upper_x = 4.0 * step**2 * bound / mu
-            if max(largest_growth(eps, s, poles, step, upper_x, debye=debye)
-                   for s in (low, high)) <= 1.0 + ROOT_TOLERANCE:
-                return
+        if covered(eps, low, high, step, bound, mu, poles, debye):
+            return
         for e, sigma, m, b, n, active, positions in actual_rows(
                 hosts, sizes, periodic, bound, poles, corners, readers, member, debye, step):
             yield evaluate(component, e, sigma, sigma, step, b, m, n, positions, active, debye)
+
+    def covered(eps, low, high, step, bound, mu, poles, debye):
+        """Whether the extremes of the whole set already prove every cell stable."""
+        if not passive_cover(eps, mu, low, high, poles, debye, step, bound):
+            return False
+        upper_x = 4.0 * step**2 * bound / mu
+        return max(largest_growth(eps, s, poles, step, upper_x, debye=debye)
+                   for s in (low, high)) <= 1.0 + ROOT_TOLERANCE
+
+    def uncovered(eps, low, high, step, bound, mu, count, *parameters, n_lorentz):
+        if not int(count):
+            return False
+        poles = np.asarray(parameters[:3 * n_lorentz], dtype=np.float64).reshape(-1, 3)
+        debye = np.asarray(parameters[3 * n_lorentz:], dtype=np.float64).reshape(-1, 2)
+        eps, low, high, step, bound, mu = map(float, (eps, low, high, step, bound, mu))
+        return not covered(eps, low, high, step, bound, mu, poles, debye)
 
     def evaluate(component, eps, low, high, step, budget, mu, count, corners, pole_values, debye):
         if not (np.all(np.isfinite([eps, low, high, step, mu, budget]))
@@ -703,35 +745,68 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
                 record.count, record.map_corners, record.hosts, widths,
                 *(_concrete(v) for p in record.poles + record.debye for v in p))
         args = jax.tree.map(_concrete, args)
-        if not in_program and not record.poles and _passive_debye(record) and any(
+        if not in_program and not collecting() and not record.poles and _passive_debye(record) and any(
                 _is_abstract(v) for v in jax.tree.leaves(args)):
             continue
         inputs.append(args)
         metadata.append((len(record.poles), record.readers, record.component or component))
 
-    def check(*sets, member=None):
-        """Report the tightest failed host across all tiles, components and pole patterns."""
-        failed = [failure for args, (n, readers, axis) in zip(sets, metadata, strict=True)
-                  for failure in failures(*args, n_lorentz=n, readers=readers, member=member, component=axis)
-                  if failure is not None]
+    def refusal(failed):
+        """The tightest failed host, with the cells of equal hosts in all tiles and slabs counted together."""
+        equal: dict = {}
+        for growth, host in failed:
+            *cell, count, corners, pole_values, debye = host
+            key = (*cell, pole_values.tobytes(), debye.tobytes())
+            if key in equal:
+                count += equal[key][1][-4]
+                corners = equal[key][1][-3]
+            equal[key] = growth, (*cell, count, corners, pole_values, debye)
         tightest = worst = None
-        for growth, host in sorted(failed, key=lambda failure: -failure[0]):
+        for growth, host in sorted(equal.values(), key=lambda failure: -failure[0]):
             stable = stable_step(tightest, *host)
             if stable is not None and (tightest is None or stable < tightest):
                 tightest, worst = stable, (growth, stable, *host)
                 if not stable:
                     break
-        if worst is not None:
-            raise ValueError(message(*worst))
+        if worst is None:
+            return None
+        error: Any = ValueError(message(*worst))
+        error.failed = failed
+        error.join = lambda errors: refusal([f for e in errors if getattr(e, 'judge', None) is refusal for f in e.failed])
+        error.judge = refusal
+        return error
+
+    def check(*sets, member=None, metadata=metadata):
+        """Report the tightest failed host across all tiles, components and pole patterns."""
+        error = refusal([failure for args, (n, readers, axis) in zip(sets, metadata, strict=True)
+                         for failure in failures(*args, n_lorentz=n, readers=readers, member=member, component=axis)
+                         if failure is not None])
+        if error is not None:
+            raise error
+
+    def check_each_slab():
+        """Give every slab's cells to their own check, and only where the extremes leave a doubt."""
+        for args, (n, readers, axis) in zip(inputs, metadata, strict=True):
+            doubt = ask(functools.partial(uncovered, n_lorentz=n), *args[:7], *args[10:])
+            for host, reader in zip(args[8], readers, strict=True):
+                eps, sigma, mu = map(_concrete, reader.cells())
+                host = host._replace(eps=eps, sigma=sigma, mu=mu)
+                traced_check("Lorentz/Drude poles", "time-step stability",
+                             functools.partial(check, metadata=[(n, (), axis)]),
+                             (*args[:8], (host,), *args[9:]), ordered=True, when=doubt)
 
     leaves, tree = jax.tree.flatten(inputs)
     if not in_program and any(_is_abstract(v) for v in leaves):
         members = _eager_batch_members(leaves)
-        if members is None:
+        if members is not None:
+            for index, member in enumerate(members):
+                check(*jax.tree.unflatten(tree, member), member=index)
+            return
+        if not collecting():
             _refuse_traced_out_of_program()
-        for index, member in enumerate(members):
-            check(*jax.tree.unflatten(tree, member), member=index)
-        return
+        if all(readers for _, readers, _ in metadata):
+            check_each_slab()
+            return
     traced_check("Lorentz/Drude poles", "time-step stability", check, *inputs, ordered=True)
 
 
@@ -839,6 +914,7 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
     """
     if lorentz is None:
         return
+    from rfx.model.device_checks import collecting
     from rfx._traced_check import traced_check
     from rfx.materials.debye import per_component
     from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -940,6 +1016,6 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
     import jax
     operands = (grid.dt, tuple(cells(a) for a in axes), lc, dc, mu_r)
     operands = jax.tree.map(_concrete, operands)
-    if not in_program and any(_is_abstract(v) for v in jax.tree.leaves(operands)):
+    if not in_program and not collecting() and any(_is_abstract(v) for v in jax.tree.leaves(operands)):
         _refuse_traced_out_of_program()
     traced_check("prebuilt Lorentz coefficients", "time-step stability", check, *operands, ordered=True)

@@ -369,8 +369,8 @@ def _declaration_setup_at_trace_time(entry=None, *, run=False):
                     or kwargs.get("until_identified", False) is not False
                     or self._refinement is not None):
                 return entry(self, *args, **kwargs)
-        from rfx.model.profile_checks import profile_checks
-        with profile_checks(self, distributed):
+        from rfx.model.device_checks import device_checks
+        with device_checks(distributed):
             if _setup_evaluated_at_trace_time(distributed=distributed):
                 from rfx.core.jax_utils import declaration_setup
                 with declaration_setup():

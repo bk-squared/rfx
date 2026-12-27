@@ -21,7 +21,6 @@ import pytest
 
 from rfx import Box, DebyePole, GaussianPulse, LorentzPole, PolylineWire, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
-from rfx.errors import RfxRefusal
 from rfx.grid import Grid
 
 pytestmark = pytest.mark.distributed
@@ -30,11 +29,6 @@ KINDS = ('pec_box', 'cpml_box', 'lumped_port', 'debye', 'lorentz',
          'thin_film', 'thin_pec_wire', 'epsilon_box')
 PROFILE = np.array([1.] * 7 + [.9, 1.1, .95, 1.05, .9, 1.1, 1.05, .95]
                    + [1.] * 9) * .001
-TRACED_POLE = (
-    "cannot judge Lorentz/Drude time-step stability: this multi-device run's material values or "
-    "cell sizes are traced by an outer jax.jit (or a nested jax.vmap), and a check cannot be raised "
-    "from inside a multi-device program. Call it without jax.jit (jax.grad, jax.jvp and one "
-    "jax.vmap alone keep concrete values and are judged), or run on one device.")
 
 
 def scene(kind, mesh, *, eps_r=3., amplitude=None):
@@ -358,15 +352,14 @@ def test_unstable_lorentz_same_refusal(mesh, entry):
 
 
 @pytest.mark.parametrize('mesh', ['uniform', 'graded'])
-def test_traced_lorentz_refusal(mesh, before_step):
-    """A traced Lorentz medium must be refused before the distributed forward loop."""
+def test_traced_lorentz_medium_is_solved(mesh):
+    """A traced stable medium gives the record of the same concrete medium."""
     def invoke(eps_r):
         sim = scene('lorentz', mesh, eps_r=eps_r)
         return call_sim(sim, 'forward', jax.devices('cpu')[:2]).time_series
-    with pytest.raises(RfxRefusal) as failure:
-        jax.jit(invoke)(jnp.float32(3.))
-    assert str(failure.value) == TRACED_POLE
-    record(dict(kind='traced_lorentz', mesh=mesh, message=str(failure.value), status='refused'))
+    traced, concrete = np.asarray(jax.jit(invoke)(jnp.float32(3.))), np.asarray(invoke(3.))
+    assert np.any(concrete)
+    assert np.max(np.abs(traced - concrete)) <= 1e-4 * np.max(np.abs(concrete))
 
 
 @pytest.mark.parametrize('entry', ['forward', 'run'])

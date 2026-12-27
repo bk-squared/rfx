@@ -1,0 +1,9 @@
+### Fixed — a bad traced value on several devices is refused as on one device (#2755)
+
+- Inside `jax.jit`, `run(devices=...)` and `forward(distributed=True)` now check the cell Courant limit. A block of
+  `eps_r=0.2` returned NaN without a message.
+- A body smaller than a cell raises its message inside `jax.jit`. It ended the Python process.
+- A Drude or Lorentz medium with traced values, or a Debye medium with a traced strength, runs on several devices
+  inside `jax.jit`. An unstable one raises the message of one device. Each was refused before, stable or not.
+- The Courant message counts the cells of all devices and gives the time step that is stable for all of them. It named
+  only the first device that failed.
