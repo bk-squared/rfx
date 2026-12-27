@@ -1,4 +1,4 @@
-### Fixed — A several-device run no longer keeps whole final fields, a second set of starting fields or unread material arrays on each GPU (#1855)
+### Fixed — A several-device run no longer keeps whole final fields, a second set of starting fields or unread material arrays on each GPU (#PR)
 
 When the x cells do not divide by the number of devices, `run(devices=...)`
 joins the six final fields in host memory and returns them on the CPU device.
