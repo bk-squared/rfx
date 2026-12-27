@@ -3,6 +3,8 @@
 import jax
 import numpy as np
 
+from rfx.backend import host_cpu_device
+
 
 def gather_final_field(sharded_arr, n_devices, nx_local, ghost, pad_x, nx):
     """Return one whole final field without a whole copy on every device.
@@ -30,7 +32,7 @@ def gather_final_field(sharded_arr, n_devices, nx_local, ghost, pad_x, nx):
             for size, shard in slabs.values()):
         return on_devices()
     try:
-        host = jax.local_devices(backend="cpu")[0]
+        host = host_cpu_device()
     except RuntimeError:
         return on_devices()
     owned = nx_local - 2 * ghost
