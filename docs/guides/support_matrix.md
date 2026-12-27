@@ -1277,6 +1277,16 @@ opening the shorter record was refused and the doubled one qualified, on a
 uniform mesh and on one graded across the opening. These measurements do not
 validate arbitrary scenes or bound unidentified modes.
 
+**Cost, and what it means for power and directivity.** On a 37 x 37 x 37 cell
+scene with one bin, on four CPU cores, time per step rose by 7 to 9 % for one
+direction, 35 % for eight and 48 % for 64. The far-field call, 0.3 s without
+the witness, took 1.3, 4.2 and 19 s for 1, 8 and 64 directions after 2048 steps,
+and 6 and 28 s for 1 and 8 directions after 6144 steps. The run was refused
+before its first step for 64 directions at 6144 steps, and at both lengths for a
+full 37 x 48 angular grid. Power and directivity are judged only when every
+angle of the output grid is declared, so on a fine angular grid they have no
+verdict: declare the directions you read and take the E verdicts there.
+
 A Gaussian pulse drove a short z-directed current element in vacuum.
 At 7 GHz we normalized |Eθ| to its value at θ = 90° and compared it
 with sin θ from 10° to 170° in 5° steps at φ = 0.2 rad. For uniform
