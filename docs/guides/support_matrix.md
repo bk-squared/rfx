@@ -1237,7 +1237,7 @@ synthetic exact-tail and named-refusal cases have regression coverage in
 `tests/unit/farfield/test_ntff_tail_witness.py`.
 
 Each E direction receives its own verdict. Power and directivity require the
-full angular grid. Revision 15 bounds the tail of the identified in-band model,
+full angular grid. The witness bounds the tail of the identified in-band model,
 conditional on the structure being passive once the source is off. Growing poles
 are clamped unless the record needs their growth: the largest per-channel rise
 in relative fit error must stay within tau_fit = 1e-2, individually and jointly.
