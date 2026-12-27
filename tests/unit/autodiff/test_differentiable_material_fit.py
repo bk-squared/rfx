@@ -348,19 +348,6 @@ def _i580_factory():
     return factory
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#1260: with the Debye coefficients on the edge mean the loss landscape of "
-    "this fixture changed and Adam from the 2x start settles in an eps_inf/tau "
-    "compensation valley instead of the truth, which is still the minimum (loss "
-    "0, gradient 0). The gradient is right: AD vs central FD (h 0.01, log "
-    "params [eps_inf, de, tau]) at the start -7.30e-5/7.49e-4/-2.13e-5 vs "
-    "-7.24e-5/7.50e-4/-2.11e-5, at the stall 5.2e-7/1.32e-6/-5e-8 vs "
-    "5.4e-7/1.38e-6/-9e-8. 100 iterations: dx 1.5 mm eps_inf 2.52, de 2.90, "
-    "tau 163 ps (main 2.00, 2.99, 49.9 ps); dx 0.75 mm eps_inf 2.40, de 2.94, "
-    "tau 150 ps (main 2.09, 2.81, 51.7 ps). At the stall the phase matches and "
-    "|S| is 4.5-9 % off, yet the loss is 1.1e-6: the loss weighs the magnitude "
-    "by raw |S|^2 (|S| ~ 0.01). A loss-weighting question for the material-fit "
-    "owner (#1324), not a physics value; bars unchanged."))
 def test_recover_debye_reference_mode_public_entry():
     """#580 acceptance: a known (eps_inf, lossy Debye pole) is recovered
     through the public differentiable_material_fit entry under

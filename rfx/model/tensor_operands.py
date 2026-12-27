@@ -191,14 +191,22 @@ def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_give
     where the cell values stay: no loss, one medium in the whole domain, or a
     conductivity the caller supplied per cell (``sigma_given``).
     """
-    from rfx.geometry._lossy_edges import lossy_edges, scale_couplings
     from rfx.geometry.cross_section import section_entries
+    from rfx.model.materials import assembled_as_pec
+
+    sigmas = tuple(sim._resolve_material(entry.material_name).sigma
+                   for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry))
+    return dielectric_edges(sim, grid, materials, shape_eps_pairs, sigmas, smoothing, sigma_given=sigma_given)
+
+
+def dielectric_edges(sim, grid, materials, shape_eps_pairs, sigmas, smoothing, *, sigma_given=False):
+    """Build edges for already classified dielectric bodies with their conductivities."""
+    from rfx.geometry._lossy_edges import lossy_edges, scale_couplings
     from rfx.geometry.node_tensor import SmoothedEps, compute_node_tensor_eps
     from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
     from rfx.core.jax_utils import is_tracer
     from rfx.model.graded_grid import NonUniformGrid
     from rfx.model.loss_fade import cell_conductivity, faded, law_share, strong_media
-    from rfx.model.materials import assembled_as_pec
     from rfx.model.smoothing_admission import TRACED_SIGMA_GEOMETRY
 
     full = smoothing == "full_tensor"
@@ -208,14 +216,12 @@ def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_give
     def build(pairs, samples=None, keys=None):
         if full:
             return compute_node_tensor_eps(grid, pairs, background_eps=1.0, samples=samples, keys=keys,
-                                           nominal_h_max=nominal_h_max, field_dtype=dtype)
+                                           nominal_h_max=nominal_h_max, field_dtype=dtype, matrices=False)
         smooth = compute_smoothed_eps_nonuniform if isinstance(grid, NonUniformGrid) else compute_smoothed_eps
         result = smooth(grid, pairs, background_eps=1.0, samples=samples, keys=keys,
                         nominal_h_max=nominal_h_max, dtype=dtype)
         return SmoothedEps(result, None) if samples is None else [SmoothedEps(e, None, s) for e, s in result]
 
-    sigmas = tuple(sim._resolve_material(entry.material_name).sigma
-                   for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry))
     if sigma_given or _constant_conductivity(grid, shape_eps_pairs, sigmas):
         edges = build(shape_eps_pairs)
         return edges if full else edges.diagonal

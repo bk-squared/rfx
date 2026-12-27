@@ -2,6 +2,51 @@
   "preflight": {
     "issues": [
       {
+        "code": "mesh_resolution",
+        "loc": null,
+        "numbers": [
+          9.1,
+          4.0,
+          4.37,
+          7.5,
+          1.0,
+          15.0,
+          1.0
+        ],
+        "severity": "warning",
+        "source": "_validate_mesh_quality"
+      },
+      {
+        "code": "mesh_resolution",
+        "loc": null,
+        "numbers": [
+          9.1,
+          4.0,
+          4.37,
+          7.5,
+          1.0,
+          15.0,
+          1.0
+        ],
+        "severity": "warning",
+        "source": "_validate_mesh_quality"
+      },
+      {
+        "code": "mesh_resolution",
+        "loc": null,
+        "numbers": [
+          9.1,
+          4.0,
+          4.37,
+          7.5,
+          1.0,
+          15.0,
+          1.0
+        ],
+        "severity": "warning",
+        "source": "_validate_mesh_quality"
+      },
+      {
         "code": "no_sources",
         "loc": null,
         "numbers": [],
@@ -22,7 +67,7 @@
       }
     ],
     "n_errors": 0,
-    "n_issues": 2,
+    "n_issues": 5,
     "ok": true
   }
 }

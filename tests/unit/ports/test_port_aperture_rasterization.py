@@ -250,30 +250,6 @@ def test_sub_aperture_guide_is_measured_from_the_pec_walls():
     )
 
 
-def test_explicit_range_is_not_labelled_a_none_range():
-    """The '#729 site 2' note describes the ``value_range is None`` branch
-    of _range_to_slice. It must be keyed on that branch, not inferred from
-    a width comparison."""
-    explicit = _build(dx=2e-3, domain=(0.10, _A_WR90, _B_WR90),
-                      y_range=(0.0, _A_WR90), z_range=(0.0, _B_WR90),
-                      freqs=jnp.asarray([9e9]), f0=9e9)
-    snaps = [str(i) for i in _issues(explicit)
-             if getattr(i, "code", None) == "port_aperture_snap"]
-    assert snaps
-    assert not any("no explicit range" in s for s in snaps), (
-        f"this port declares y_range/z_range explicitly; got {snaps!r}"
-    )
-
-    default = _build(dx=2e-3, domain=(0.10, _A_WR90, _B_WR90),
-                     freqs=jnp.asarray([9e9]), f0=9e9)
-    snaps = [str(i) for i in _issues(default)
-             if getattr(i, "code", None) == "port_aperture_snap"]
-    assert snaps and all("no explicit range" in s for s in snaps), (
-        f"this port leaves both transverse ranges unset -- the note belongs "
-        f"here; got {snaps!r}"
-    )
-
-
 def test_aperture_can_snap_above_the_declared_width():
     """_range_to_slice's explicit branch ROUNDS to the nearest node, so the
     rasterized span lands above the declared width as readily as below.
@@ -364,30 +340,17 @@ def test_discrete_profile_row_quotes_the_built_cutoff_and_the_realized_aperture(
     )
 
 
-def test_analytic_profile_row_says_the_cutoff_comes_from_the_declared_width():
-    """#1101, the other path: ``mode_profile="analytic"`` really does read
-    ``cutoff_frequency(port.a, port.b, m, n)``, and with no explicit range
-    ``port.a`` IS the declared width. The pre-#1101 sentence was right here,
-    so the row keeps saying so -- and quotes the same three numbers, so a
-    reader can tell the two paths apart without rebuilding the port."""
+def test_analytic_profile_reads_the_width_between_the_solved_walls():
+    """The port, its cutoff and the preflight row use the realized width, not the drawn one."""
     sim = _snap_sim("analytic")
     grid, cfg = _built_cfg(sim)
-    declared_analytic = cutoff_frequency(_A_WR90, _B_WR90, 1, 0)
-    assert _ghz(cfg.f_cutoff) == _ghz(declared_analytic), (
-        "with no explicit range the analytic profile's cutoff IS the "
-        f"declared width's: built {_ghz(cfg.f_cutoff)} GHz vs "
-        f"{_ghz(declared_analytic)} GHz"
-    )
+    a, b = (float((n - 1) * grid.dx) for n in (grid.ny, grid.nz))
+    drawn, solved = cutoff_frequency(_A_WR90, _B_WR90, 1, 0), cutoff_frequency(a, b, 1, 0)
+    assert _ghz(drawn) != _ghz(solved) == _ghz(cfg.f_cutoff)
     for row in _snap_rows(sim):
-        assert "mode_profile='analytic'" in row, (
-            f"the row must name the profile whose behaviour it describes; "
-            f"got {row!r}"
-        )
-        assert "declared" in row and "REALIZED aperture" not in row, (
-            f"on the analytic profile the cutoff does NOT come from the "
-            f"realized aperture; got {row!r}"
-        )
-        assert f"f_cutoff = {_ghz(cfg.f_cutoff)} GHz" in row, row
+        assert "mode_profile='analytic'" in row and "between the walls the run solves" in row, row
+        assert f"f_cutoff = {_ghz(solved)} GHz" in row, row
+        assert f"the declared width would give {_ghz(drawn)} GHz" in row, row
 
 
 def test_the_two_profiles_do_not_get_the_same_cutoff_sentence():
@@ -514,12 +477,10 @@ def test_a_builder_failure_falls_back_to_the_analytic_realized_value(monkeypatch
 def test_a_port_with_one_unrasterizable_axis_asserts_nothing_about_the_cutoff():
     """The other fallback. With one transverse axis rejected by the compiler
     there is no (a, b) pair, so the row keeps the half it can measure and
-    says nothing about the cutoff. Live on a committed shape: WR-90 declared
-    at dx = 1 mm with EXPLICIT ranges — y rasterizes to 23.000 mm, wider than
-    the 22.860 mm domain, which ``_range_to_slice`` rejects, while z still
-    snaps 10.160 -> 10.000 mm."""
+    says nothing about the cutoff: a y range of 0.4 mm holds no 1 mm cell,
+    while z still snaps 10.160 -> 10.000 mm."""
     sim = _build(dx=1e-3, domain=(0.10, _A_WR90, _B_WR90),
-                 y_range=(0.0, _A_WR90), z_range=(0.0, _B_WR90),
+                 y_range=(0.0, 0.4e-3), z_range=(0.0, _B_WR90),
                  freqs=jnp.asarray([9e9]), f0=9e9)
     codes = _codes(sim)
     assert "port_aperture_unrasterizable" in codes, codes
@@ -773,6 +734,7 @@ _CASES = [
      (0.010, 0.030), (0.0, 0.020)),
     ("wr90_roundup_dx1_y_only", 1e-3, (0.10, 0.030, 0.010),
      (0.0, _A_WR90), None),
+    ("no_cell_dx1", 1e-3, (0.10, 0.030, 0.010), (0.0, 0.4e-3), None),
 ]
 
 _TABLE = {
@@ -802,11 +764,9 @@ def test_every_port_pair_is_classified(case):
     for ax in "yz":
         ai = "xyz".index(ax)
         rng = getattr(entry, f"{ax}_range")
-        n_axis = (grid.nx, grid.ny, grid.nz)[ai]
         declared = float(rng[1] - rng[0]) if rng is not None else float(sim._domain[ai])
         try:
-            slc, _ = sim._range_to_slice(
-                rng, sim._domain[ai], grid.dx, n_axis, grid.axis_pads[ai])
+            slc, _ = sim._waveguide_axis_slice(entry, grid, ax)
         except ValueError:
             rasterized = None
         else:

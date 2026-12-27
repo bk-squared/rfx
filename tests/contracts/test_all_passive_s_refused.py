@@ -190,7 +190,7 @@ def test_graded_multi_device_default_and_explicit(wire, monkeypatch):
             n_steps=64, skip_preflight=True, devices=devices)
     assert result.s_params is None and result.sparam_time_records
     assert sum("do not support plain sources" in str(w.message)
-               for w in caught) == int(wire)
+               for w in caught) == 1
     assert not any("Lumped/wire S needs a driven port" in str(w.message) for w in caught)
     monkeypatch.setattr(jax.lax, "scan", _before_step)
     monkeypatch.setattr(jax.lax, "while_loop", _before_step)

@@ -359,6 +359,8 @@ def test_material_leaf_classification_is_complete():
         names = cls._fields if hasattr(cls, '_fields') else [
             f.name for f in fields(cls) if not f.metadata.get('static')]
         for name in names:
+            if cls is ComponentDispersion and name == 'box':
+                continue
             if name in nonspatial or name == 'cells_view':
                 continue
             path = prefix + '.' + name

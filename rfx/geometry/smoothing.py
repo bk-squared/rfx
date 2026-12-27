@@ -925,9 +925,9 @@ def warn_curved_high_contrast(pairs, background_eps=1.0, *, contrast=10.0, sim=N
             return None
         return v if v > 0 else None
 
+    from rfx.model.materials import assembled_as_pec
     conductors = set() if sim is None else {
-        id(e.shape) for e in sim._geometry
-        if sim._resolve_material(e.material_name).sigma >= sim._PEC_SIGMA_THRESHOLD}
+        id(e.shape) for e in sim._geometry if assembled_as_pec(sim, e)}
     pairs = [(s_, e) for s_, e in pairs if id(getattr(s_, "declared", s_)) not in conductors]
     others = [v for v in (value(e) for _, e in pairs) if v is not None] + [float(background_eps)]
     curved = []

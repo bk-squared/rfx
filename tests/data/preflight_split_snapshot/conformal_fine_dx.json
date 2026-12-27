@@ -43,7 +43,7 @@
         "numbers": [
           1.0,
           10.0,
-          6.552
+          6.554
         ],
         "severity": "warning",
         "source": "_check_waveguide_port_evanescent"

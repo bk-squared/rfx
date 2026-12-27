@@ -754,3 +754,37 @@ def test_uncovered_staged_input_refused(monkeypatch, before_scan, control):
     monkeypatch.setattr(preparation, "_stage", inject)
     with pytest.raises(rs.UnsupportedLaneError, match=control):
         rs.prepare(model(), total_steps=TOTAL_STEPS)
+
+
+@pytest.mark.parametrize("kind", ["field", "current", "port"])
+def test_graded_resume_keeps_prepared_samples(kind):
+    from rfx import Simulation
+
+    sim = Simulation(freq_max=15e9, domain=(.005,) * 3, dx=.001, boundary="pec",
+                     cpml_layers=0, dz_profile=np.array([.0009, .0011] + [.001] * 3))
+    gain = [1.]
+
+    def source(t):
+        return gain[0] * jnp.ones_like(t)
+
+    if kind == "port":
+        sim.add_port((.002,) * 3, "ez", extent=.002, impedance=50., waveform=source)
+    else:
+        sim.add_source((.002,) * 3, "ez", amplitude_kind=kind, waveform=source)
+    sim.add_probe((.002,) * 3, "ez")
+    options = dict(checkpoint=False, skip_preflight=True)
+    expected = np.asarray(sim.forward(n_steps=4, **options).time_series)
+    prepared = rs.prepare(sim, total_steps=4, **options)
+    state, _ = rs.advance(prepared, None, rs.initialize(prepared), 2)
+    for gain[0] in (1., 2.):
+        _, chunk = rs.advance(prepared, None, state, 2)
+        np.testing.assert_array_equal(chunk.outputs, expected[2:])
+
+
+def test_graded_preparation_keeps_the_unresolved_pulse_advisory():
+    from rfx import GaussianPulse
+
+    sim = model(graded=True, driven=False)
+    sim.add_source((.012, .011, .009), "ez", waveform=GaussianPulse(f0=1e11, bandwidth=1.))
+    with pytest.warns(UserWarning, match="pulse unresolved"):
+        rs.prepare(sim, total_steps=4, checkpoint=False)

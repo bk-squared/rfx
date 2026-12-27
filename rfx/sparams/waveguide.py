@@ -27,10 +27,11 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, flux_scattering, warn_power_waves,
+    power_wave_defined, power_wave_pair, flux_reflection, flux_scattering, warn_power_waves,
 )
 from rfx.measurement.waveguide_s import (
     assemble_normalized_waveguide_column,
+    _paired_column_settling,
     _waveguide_s21_phase_residual,
 )
 from rfx.sources.waveguide_port import (
@@ -764,11 +765,8 @@ def _compute_waveguide_s_matrix_nu(
     if self._interface_eps == "dual_average":
         raise ValueError("interface_eps='dual_average' is not supported on the S-parameter NU lane")
     from rfx.runners.nonuniform import run_nonuniform_path
-    from rfx.measurement.settling import S_MATRIX_RECORDS, settling_db_from_port_records
     from rfx.measurement.waveguide_s import _port_waves
-    from rfx.sources.waveguide_port import (
-        waveguide_plane_positions,
-    )
+    from rfx.sources.waveguide_port import waveguide_plane_positions
 
     _flux_mode = (normalize == "flux")
     if not normalize:
@@ -870,17 +868,13 @@ def _compute_waveguide_s_matrix_nu(
                 "port on both device and reference runs"
             )
 
-        _sd_dev, _detail_dev = settling_db_from_port_records(
+        value, detail = _paired_column_settling(
             [dev_wg[e.name] for e in original_entries],
-            echo_bound=dev_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, names=S_MATRIX_RECORDS)
-        _sd_ref, _detail_ref = settling_db_from_port_records(
             [ref_wg[e.name] for e in original_entries],
-            echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max, return_detail=True, names=S_MATRIX_RECORDS)
-        settling_runs.append(
-            float("nan") if (np.isnan(_sd_dev) or np.isnan(_sd_ref))
-            else max(_sd_dev, _sd_ref))
-        from rfx.sparams._tail_witness import combine_witness_details
-        settling_details.append(combine_witness_details(_detail_dev, _detail_ref))
+            drive_index=drive_idx, device_echo_bound=dev_result.settling_echo_bound,
+            reference_echo_bound=ref_result.settling_echo_bound, freq_max=self._freq_max)
+        settling_runs.append(value)
+        settling_details.append(detail)
 
         if ref_shifts is None:
             shifts = []
@@ -894,7 +888,7 @@ def _compute_waveguide_s_matrix_nu(
             final_cfgs = [dev_wg[e.name] for e in original_entries]
 
         drive_name = original_entries[drive_idx].name
-        a_inc_ref, _ = _port_waves(
+        a_inc_ref, b_own_ref = _port_waves(
             ref_wg[drive_name], ref_shift=ref_shifts[drive_idx],
         )
 
@@ -915,9 +909,12 @@ def _compute_waveguide_s_matrix_nu(
                     dev_wg[recv_name], ref_shift=ref_shifts[recv_idx],
                 )
                 defined = power_wave_pair(dev_wg[recv_name], ref_wg[drive_name])
-                P_num = P_inc.minus(F_dev[drive_idx]) if recv_idx == drive_idx else F_dev[recv_idx]
-                mag = P_num.root_over(P_inc)
-                recv_col.append(flux_scattering(mag, b_recv_dev, a_inc_ref, defined))
+                if recv_idx == drive_idx:
+                    recv_col.append(flux_reflection(
+                        P_inc.minus(F_dev[drive_idx]).over(P_inc), b_recv_dev - b_own_ref, a_inc_ref, defined))
+                else:
+                    recv_col.append(flux_scattering(
+                        F_dev[recv_idx].root_over(P_inc), b_recv_dev, a_inc_ref, defined))
             s_columns.append(recv_col)
             continue
 

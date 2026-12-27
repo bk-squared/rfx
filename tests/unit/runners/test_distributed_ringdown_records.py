@@ -145,10 +145,13 @@ def test_identification_reaches_every_replica():
     window = jax.device_put(samples, layout)
     outputs = host_poles(lambda _: poles, window, len(poles), dt, BINS)
     phase = dt * (poles[None, :] - 2j * np.pi * BINS.astype(np.float64)[:, None])
-    for output, expected in zip(outputs, (poles, np.ones(2), STATUS_OK, phase, 2), strict=True):
+    for output in jax.tree.leaves(outputs):
         assert {s.device for s in output.addressable_shards} == set(devices)
         for shard in output.addressable_shards:
-            np.testing.assert_allclose(shard.data, expected, rtol=1e-6, atol=1e-12)
+            np.testing.assert_array_equal(shard.data, np.asarray(output))
+    kept, mask, status, phases, count = outputs
+    for output, expected in ((kept, poles), (mask, np.ones(2)), (status, STATUS_OK), (phases.tail_arg, phase), (count, 2)):
+        np.testing.assert_allclose(output, expected, rtol=1e-6, atol=1e-12)
 
 
 @pytest.mark.parametrize('device_count', [2, 3])

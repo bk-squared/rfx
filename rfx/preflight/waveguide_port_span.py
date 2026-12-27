@@ -5,6 +5,7 @@ Probe planes and post-processing reference_plane shifts are not this interval.
 """
 from __future__ import annotations
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 import numpy as np
@@ -64,7 +65,8 @@ def _medium_at(sim, point, axis):
             medium = _material_medium(sim, g.material_name)
         else:
             medium = ("shape", i)
-        if pec is _VACUUM and sim._resolve_material(g.material_name).sigma >= sim._PEC_SIGMA_THRESHOLD:
+        if pec is _VACUUM and declared_as_pec(
+                sim._resolve_material(g.material_name).sigma, sim._PEC_SIGMA_THRESHOLD, g.material_name):
             pec = medium if medium == ("shape", i) else "PEC"
     return medium if pec is _VACUUM else pec
 

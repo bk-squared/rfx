@@ -37,7 +37,7 @@ def test_the_wave_split_stamps_the_recorded_current_as_h(monkeypatch):
     voltage, current = (rng.normal(size=N).astype(np.float32) for _ in range(2))
     seen = {}
     monkeypatch.setattr(_wg_move_waveguide_s, "_extract_global_waves",
-                        lambda cfg, v, i: seen.update(v=v, i=i) or (v, i))
+                        lambda cfg, v, i, plane: seen.update(v=v, i=i) or (v, i))
     cfg = SimpleNamespace(freqs=jnp.asarray(FREQS, jnp.float32), dt=DT, n_steps_recorded=N)
     _wg_move_waveguide_s._extract_global_waves_from_time_series(
         cfg, jnp.asarray(voltage), jnp.asarray(current))

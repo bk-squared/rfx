@@ -186,8 +186,7 @@ def mesh_arrays(delta, mode, *, nominal=True, adjacent=False, order='ADC',
         return membership
     if mode == 'full_tensor':
         result = smoothed_eps(sim, grid, None, pairs, 'full_tensor')
-        arrays = {'diagonal': jnp.stack(result.diagonal), 'xi': jnp.stack(result.nodes.xi),
-                  'triplets': result.nodes.triplets}
+        arrays = {'diagonal': jnp.stack(result.diagonal), 'cross': jnp.stack(result.nodes.cross)}
     else:
         arrays = {'diagonal': jnp.stack(smoothing.compute_smoothed_eps_nonuniform(
             grid, pairs, nominal_h_max=maximum, dtype='float32'))}

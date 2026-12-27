@@ -121,16 +121,12 @@ def test_device_material_arrays_match_base(lane, monkeypatch):
             {f"aniso_eps.diagonal.{a}": (shape, "float32") for a in range(3)}
         )
         expected.update(
-            {f"aniso_eps.nodes.xi.{a}": (shape, "float32") for a in range(6)}
-        )
-        expected.update(
             {
                 f"aniso_eps.nodes.{n}.{a}": (shape, "bool")
                 for n in ("bulk", "active")
                 for a in range(3)
             }
         )
-        expected["aniso_eps.nodes.triplets"] = ((8, *shape, 3, 3), "float32")
         expected.update(
             {
                 f"aniso_eps.nodes.cross.{a}": ((2, 2, *shape), "float32")

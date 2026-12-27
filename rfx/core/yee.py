@@ -455,7 +455,50 @@ def _pec4_difference(field, axis, *, forward):
     return jnp.moveaxis(jnp.concatenate(parts, axis=0), 0, axis)
 
 
-def _diff_fwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None):
+def _metal4_difference(field, axis, free, *, wrap, forward):
+    """Fourth-order difference on lines that metal inside the box cuts.
+
+    ``free`` is 1 on an E edge in free space, 0 on metal and between them where
+    the metal is partial. With D the second-order difference, E is read through
+    D (1 + free D'D / 24) and H through its exact negative transpose. No product
+    of the two crosses an edge where ``free`` is 0, so a closed sheet separates
+    its sides. On an empty line these are the wide stencil and the wall rows of
+    ``_pec4_difference``.
+    """
+    rows, open_edge = jnp.moveaxis(field, axis, 0), jnp.moveaxis(free, axis, 0)
+    if wrap:
+        def up(e):
+            return jnp.roll(e, -1, 0) - e
+
+        def down(h):
+            return h - jnp.roll(h, 1, 0)
+    else:
+        if rows.shape[0] < 2:
+            return jnp.zeros_like(field)
+        open_edge = open_edge.at[0].set(0).at[-1].set(0)
+
+        def up(e):
+            return jnp.concatenate((e[1:] - e[:-1], jnp.zeros_like(e[:1])), axis=0)
+
+        def down(h):
+            return jnp.concatenate((h[:1], h[1:-1] - h[:-2], -h[-2:-1]), axis=0)
+    if forward:
+        first = up(rows)
+        out = first + _C4_FAR * up(open_edge * down(first))
+    else:
+        first = down(rows)
+        out = first + _C4_FAR * down(up(open_edge * first))
+    return jnp.moveaxis(out, 0, axis)
+
+
+def _cut_by_metal(boundary, periodic, axis):
+    """Whether ``axis`` wraps, for the lines that metal inside the box cuts."""
+    if not periodic[axis] and not _pec_pair(boundary, axis):
+        raise NotImplementedError("stencil_order=4 beside metal needs a periodic axis or a PEC wall at each end")
+    return periodic[axis]
+
+
+def _diff_fwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, free=None):
     """Forward staggered first difference (f[i+1]-f[i] family), at i+1/2; the
     caller divides by dx. order=2 is byte-identical to ``_shift_fwd(arr)-arr``
     when ``bloch is None``.
@@ -473,6 +516,8 @@ def _diff_fwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None):
                 nxt = nxt * bloch[axis]
             return nxt - arr
         return _shift_fwd(arr, axis) - arr
+    if free is not None:
+        return _metal4_difference(arr, axis, free, wrap=_cut_by_metal(boundary, periodic, axis), forward=True)
     if periodic[axis]:
         near = jnp.roll(arr, -1, axis) - arr
         far = jnp.roll(arr, -2, axis) - jnp.roll(arr, 1, axis)
@@ -489,7 +534,7 @@ def _require_pmc_stencil(order, boundary):
         raise NotImplementedError("PMC magnetic image: far neighbors require stencil_order=2")
 
 
-def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=None, owned=None):
+def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=None, owned=None, free=None):
     """Backward staggered first difference (f[i]-f[i-1] family), at i-1/2; the
     caller divides by dx. order=2 is byte-identical to ``arr-_shift_bwd(arr)``
     when ``bloch is None``.
@@ -500,9 +545,11 @@ def _diff_bwd_o(arr, axis, periodic, order, bloch=None, *, boundary=None, frame=
     if boundary is not None:
         periodic = boundary.periodic
     _require_pmc_stencil(order, boundary)
-    if order == 4 and _pec_pair(boundary, axis):
+    if order == 4 and (free is not None or _pec_pair(boundary, axis)):
         if frame is not None or owned is not None:
             raise NotImplementedError("stencil_order=4 between PEC walls needs the whole axis in one array")
+        if free is not None:
+            return _metal4_difference(arr, axis, free, wrap=_cut_by_metal(boundary, periodic, axis), forward=False)
         return _pec4_difference(arr, axis, forward=False)
     back = h_neighbor(arr, axis, periodic=periodic, boundary=boundary, frame=frame, owned=owned)
     if order == 2:
@@ -598,8 +645,11 @@ def _hy_x_difference(hy):
 def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
            stencil_order: int = 2, bloch: tuple | None = None, *,
            boundary=None, scale_after=False, inv_spacing=None, frame=None, owned=None,
-           wide_lorentz_drive=False):
+           wide_lorentz_drive=False, free=None):
     """The uniform E-update curl, with the realized terminal boundary.
+
+    ``free`` holds, for ``stencil_order=4``, the open share of each E edge of a
+    model with metal inside the box; see ``_metal4_difference``.
 
     ``scale_after`` preserves ADE's subtraction-before-division arithmetic;
     ``dx=None`` preserves baked coefficients (which already contain 1/dx).
@@ -611,9 +661,11 @@ def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
         periodic = boundary.periodic
 
     def component(ha, a, hb, b):
+        edge = None if free is None else free[3 - a - b]
+
         def backward(h):
             return _diff_bwd_o(h, a, periodic, stencil_order, bloch, boundary=boundary,
-                               frame=None if frame is None else frame.get("xyz"[a]), owned=owned)
+                               frame=None if frame is None else frame.get("xyz"[a]), owned=owned, free=edge)
 
         if (wide_lorentz_drive and a == 0 and stencil_order == 2 and not periodic[a]
                 and not (boundary and boundary.pmc_faces)
@@ -622,7 +674,7 @@ def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
         else:
             da = backward(ha)
         db = _diff_bwd_o(hb, b, periodic, stencil_order, bloch, boundary=boundary,
-                         frame=None if frame is None else frame.get("xyz"[b]), owned=owned)
+                         frame=None if frame is None else frame.get("xyz"[b]), owned=owned, free=edge)
         if inv_spacing is not None:
             return da * inv_spacing[a] - db * inv_spacing[b]
         if dx is None:

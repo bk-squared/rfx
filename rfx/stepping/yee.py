@@ -27,7 +27,8 @@ def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
              stencil_order: int = 2,
              bloch: tuple | None = None, *, high_wall: tuple[bool, bool, bool],
              magnetic_factors=(None, None, None),
-             h_row_factors=(None, None, None), bloch_operand=None, boundary=None) -> FDTDState:
+             h_row_factors=(None, None, None), bloch_operand=None, boundary=None,
+             free=(None, None, None)) -> FDTDState:
     """Magnetic field half-step update (Faraday's law).
 
     H^{n+1/2} = H^{n-1/2} - (dt / μ) * curl(E^n)
@@ -39,6 +40,7 @@ def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
     stencil_order: 2 (default, byte-identical) or 4 (Fang (2,4) wide stencil).
         Between the PEC walls named by ``boundary`` it reads their images; a
         non-periodic axis without that keeps second-order rows at its ends.
+    free: with order 4 and metal inside the box, the open share of each E edge.
     bloch: None (default, real path, byte-identical) or a length-3 tuple of
         per-axis complex phases ``exp(-j·k_axis·dx)`` for the oblique-periodic
         Bloch field-transformation.  When set, the fields must be a
@@ -77,16 +79,16 @@ def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
         (ch_x, ch_y, ch_z), h_row_factors)
 
     curl_x = (
-        _diff_fwd_o(ez, 1, periodic, so, bloch, boundary=boundary) / dx
-        - _diff_fwd_o(ey, 2, periodic, so, bloch, boundary=boundary) / dx
+        _diff_fwd_o(ez, 1, periodic, so, bloch, boundary=boundary, free=free[2]) / dx
+        - _diff_fwd_o(ey, 2, periodic, so, bloch, boundary=boundary, free=free[1]) / dx
     )
     curl_y = (
-        _diff_fwd_o(ex, 2, periodic, so, bloch, boundary=boundary) / dx
-        - _diff_fwd_o(ez, 0, periodic, so, bloch, boundary=boundary) / dx
+        _diff_fwd_o(ex, 2, periodic, so, bloch, boundary=boundary, free=free[0]) / dx
+        - _diff_fwd_o(ez, 0, periodic, so, bloch, boundary=boundary, free=free[2]) / dx
     )
     curl_z = (
-        _diff_fwd_o(ey, 0, periodic, so, bloch, boundary=boundary) / dx
-        - _diff_fwd_o(ex, 1, periodic, so, bloch, boundary=boundary) / dx
+        _diff_fwd_o(ey, 0, periodic, so, bloch, boundary=boundary, free=free[1]) / dx
+        - _diff_fwd_o(ex, 1, periodic, so, bloch, boundary=boundary, free=free[0]) / dx
     )
 
     hx = (state.hx.astype(_cdtype) - ch_x * curl_x).astype(_fdtype)
@@ -115,10 +117,10 @@ def _update_e_box_small_loss(state: FDTDState, prev: FDTDState, box: tuple,
                  periodic: tuple = (False, False, False),
                  stencil_order: int = 2,
                  bloch: tuple | None = None,
-                 inv_d: tuple | None = None, *, boundary=None, frame=None) -> FDTDState:
+                 inv_d: tuple | None = None, *, boundary=None, frame=None, free=None) -> FDTDState:
     """Redo a private a/Cb box with the canonical small-loss grouping."""
     return _update_e_box_diagonal(state, prev, box, a, cb, dx, periodic,
-        stencil_order, bloch, inv_d, boundary=boundary, frame=frame, small_loss=True)
+        stencil_order, bloch, inv_d, boundary=boundary, frame=frame, small_loss=True, free=free)
 
 
 def _update_e_box_diagonal(state: FDTDState, prev: FDTDState, box: tuple,
@@ -126,7 +128,8 @@ def _update_e_box_diagonal(state: FDTDState, prev: FDTDState, box: tuple,
                  periodic: tuple = (False, False, False),
                  stencil_order: int = 2,
                  bloch: tuple | None = None,
-                 inv_d: tuple | None = None, *, boundary=None, frame=None, small_loss=False) -> FDTDState:
+                 inv_d: tuple | None = None, *, boundary=None, frame=None, small_loss=False,
+                 free=None) -> FDTDState:
     """Redo a box with the explicitly selected diagonal representation.
 
     ``prev`` is the state BEFORE the grid-wide E update of this timestep. It
@@ -186,7 +189,7 @@ def _update_e_box_diagonal(state: FDTDState, prev: FDTDState, box: tuple,
         curl_x, curl_y, curl_z = curl_h(
             prev.hx.astype(_cdtype), prev.hy.astype(_cdtype),
             prev.hz.astype(_cdtype), dx, periodic, stencil_order, bloch,
-            boundary=boundary, frame=frame)
+            boundary=boundary, frame=frame, free=free)
     else:
         curl_x, curl_y, curl_z = curl_h_nu(
             prev.hx.astype(_cdtype), prev.hy.astype(_cdtype),
@@ -221,7 +224,7 @@ def update_e(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
              periodic: tuple = (False, False, False),
              stencil_order: int = 2,
              bloch: tuple | None = None, *, boundary=None, high_wall: tuple[bool, bool, bool],
-             frame=None, owned=None, bloch_operand=None) -> FDTDState:
+             frame=None, owned=None, bloch_operand=None, free=None) -> FDTDState:
     """Electric field full-step update (Ampere's law).
 
     For lossy media with conductivity σ:
@@ -240,6 +243,7 @@ def update_e(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
     stencil_order: 2 (default, byte-identical) or 4 (Fang (2,4) wide stencil).
         Between the PEC walls named by ``boundary`` it reads their images; a
         non-periodic axis without that keeps second-order rows at its ends.
+    free: with order 4 and metal inside the box, the open share of each E edge.
     bloch: None (default, real path, byte-identical) or a length-3 tuple of
         per-axis complex phases ``exp(-j·k_axis·dx)`` for the oblique-periodic
         Bloch field-transformation; requires stencil_order=2 and complex
@@ -267,7 +271,7 @@ def update_e(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
         materials, dt, periodic, high_wall=high_wall)
 
     curl_x, curl_y, curl_z = curl_h(hx, hy, hz, dx, periodic, so, bloch,
-                                  boundary=boundary, frame=frame, owned=owned)
+                                  boundary=boundary, frame=frame, owned=owned, free=free)
 
     ex = (state.ex.astype(_cdtype) - (a_x * state.ex.astype(_cdtype) - cb_x * curl_x)).astype(_fdtype)
     ey = (state.ey.astype(_cdtype) - (a_y * state.ey.astype(_cdtype) - cb_y * curl_y)).astype(_fdtype)

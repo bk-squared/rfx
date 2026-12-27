@@ -209,12 +209,17 @@ def sparam_loss(
 ) -> jnp.ndarray:
     """Weighted MSE loss between simulated and measured S-parameters.
 
+    The magnitude error of each measured curve (one entry over frequency) is
+    taken relative to the curve's own peak, the largest |s_meas| over
+    frequency. A 5 % error counts the same in a curve at 0.01 and in one at 1.
+    A curve measured as zero everywhere keeps the absolute error.
+
     Parameters
     ----------
     s_sim, s_meas : (..., n_freqs) complex arrays
         S-parameter arrays (any leading shape, typically (n_ports, n_ports, n_freqs)).
     weight_mag : float
-        Weight on magnitude error.
+        Weight on the relative magnitude error.
     weight_phase : float
         Weight on phase error (wrapped to [-pi, pi]). Zero disables phase
         even at a spectral null, where the phase derivative is undefined.
@@ -223,15 +228,27 @@ def sparam_loss(
     -------
     Scalar loss value.
     """
+    return _curve_loss(s_sim, s_meas, weight_mag, weight_phase, True)
+
+
+def _curve_loss(s_sim, s_meas, weight_mag, weight_phase, measured):
+    """Only observed bins set each peak and enter the two means."""
+    s_sim = jnp.where(measured, s_sim, 0)
+    s_meas = jnp.where(measured, s_meas, 0)
     mag_sim = jnp.abs(s_sim)
     mag_meas = jnp.abs(s_meas)
-    mag_loss = jnp.mean((mag_sim - mag_meas) ** 2)
+    peak = jnp.max(mag_meas, axis=-1, keepdims=True)
+    mag_loss = jnp.mean(((mag_sim - mag_meas) / jnp.where(peak > 0, peak, 1.0)) ** 2)
 
     if isinstance(weight_phase, (int, float)) and weight_phase == 0:
         return weight_mag * mag_loss
-    phase_sim = jnp.angle(jnp.where(weight_phase == 0, jnp.ones_like(s_sim), s_sim))
-    phase_meas = jnp.angle(jnp.where(weight_phase == 0, jnp.ones_like(s_meas), s_meas))
-    phase_diff = phase_sim - phase_meas
+    omit = jnp.logical_not(measured) | (weight_phase == 0)
+
+    def phase(s):
+        (scaled,), _ = over_power_of_two(jnp.where(omit, jnp.ones_like(s), s), axis=())
+        return jnp.angle(scaled)
+
+    phase_diff = phase(s_sim) - phase(s_meas)
     phase_diff = jnp.arctan2(jnp.sin(phase_diff), jnp.cos(phase_diff))
     phase_loss = jnp.mean(phase_diff ** 2)
 
@@ -340,11 +357,10 @@ def _normalize_probe_spectra(
 
 def _loss_where_measured(s_sim, s_meas, weight_mag, weight_phase):
     """:func:`sparam_loss` as a mean over the entries that have a value."""
-    measured = jnp.isfinite(s_sim)
-    return sparam_loss(
-        jnp.where(measured, s_sim, 1), jnp.where(measured, s_meas, 1),
-        weight_mag=weight_mag, weight_phase=weight_phase,
-    ) * (measured.size / jnp.maximum(measured.sum(), 1))
+    measured = jnp.isfinite(s_sim) & jnp.isfinite(s_meas)
+    loss = _curve_loss(s_sim, s_meas, weight_mag, weight_phase, measured)
+    return loss * (measured.size / jnp.maximum(measured.sum(), 1))
+
 
 
 def _frequencies_without_reference(s_sim, freqs, normalization):
@@ -460,7 +476,9 @@ def differentiable_material_fit(
         If None, a frequency-band-based default is used. Initial eps_inf below
         1 is refused; Adam updates project eps_inf to at least 1.
     weight_mag, weight_phase : float
-        Weights for magnitude and phase in the S-parameter loss.
+        Weights for magnitude and phase in the S-parameter loss
+        (:func:`sparam_loss`); the magnitude error is relative to each
+        measured curve's peak.
     checkpoint : bool
         Use ``jax.checkpoint`` in the FDTD loop (recommended).
     verbose : bool

@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 import rfx
-import rfx._minimize as implementation
 import rfx.optimizers as optimizers
 from rfx.optimize import _run_optimizer
 from rfx.optimizers import _Adam
@@ -40,16 +39,24 @@ def test_adam_matches_loop(bounded, jit):
             raw = lo + (hi - lo) * jax.nn.sigmoid(point)
             return raw + jax.lax.stop_gradient(jnp.clip(raw, lo, hi) - raw)
 
-    _, history, visited, solves = _run_optimizer(
-        _Adam(0.01), lambda point: fun(physical(point)), start, None,
+    seen = []
+
+    def reference(point):
+        x = physical(point)
+        jax.debug.callback(lambda value: seen.append(np.asarray(value).copy()), x)
+        return fun(x)
+
+    _, history, _, solves = _run_optimizer(
+        _Adam(0.01), reference, start, None,
         n_iters=6, jit=jit, keep_iterates=True,
     )
+    jax.effects_barrier()
     result = rfx.minimize(fun, x0, bounds=bounds, n_iters=6, jit=jit)
     assert isinstance(result, rfx.MinimizeResult)
     assert {"minimize", "MinimizeResult", "MMASubproblemCapWarning"} <= set(rfx.__all__)
     np.testing.assert_array_equal(result.history, history)
-    np.testing.assert_array_equal(result.x_history, jnp.stack([physical(p) for p in visited]))
-    np.testing.assert_array_equal(result.x, physical(visited[-1]))
+    np.testing.assert_array_equal(result.x_history, np.stack(seen))
+    np.testing.assert_array_equal(result.x, seen[-1])
     assert result.solves == solves == dict(forward=6, reverse=6, forward_mode=0)
     assert result.jacobian == "value_and_grad"
     assert result.method == "adam" and result.scale is None and result.setup_forwards == 0
@@ -312,25 +319,22 @@ def test_jacobian_rule_and_solves(n, m, mode):
     assert result.nfev == 2 and result.setup_forwards == 1
 
 
-def test_box_map_preserves_endpoint_gradient(monkeypatch):
+@pytest.mark.parametrize("jit", [False, True])
+def test_box_map_preserves_endpoint_gradient(monkeypatch, jit):
     observed = []
-    original = implementation._run_optimizer
+    original = optimizers._ProjectedAdam.tell
 
-    def inspect_map(opt, fun, x0, bounds, **kwargs):
-        assert kwargs["name"] == "minimize"
-        for p in (0.0, 1.0):
-            point = jnp.full(2, p, dtype=jnp.float32)
-            observed.append((p, jax.grad(fun)(point)))
-        return original(opt, fun, x0, bounds, **kwargs)
+    def record(opt, state, request, value, grad, cons_values, cons_grads):
+        observed.append(grad)
+        return original(opt, state, request, value, grad, cons_values, cons_grads)
 
-    monkeypatch.setattr(implementation, "_run_optimizer", inspect_map)
-    rfx.minimize(lambda x: jnp.sum(x**2), [0, 0], bounds=[(-1, 0.7)] * 2,
-                 method="projected_adam", n_iters=1, jit=False)
+    monkeypatch.setattr(optimizers._ProjectedAdam, "tell", record)
+    endpoints = [-1., .7]
+    rfx.minimize(lambda x: jnp.sum(x**2), endpoints, bounds=[(-1, 0.7)] * 2,
+                 method="projected_adam", n_iters=1, jit=jit)
     width = np.float32(0.7) - np.float32(-1)
-    for p, derivative in observed:
-        x = np.float32(-1) if p == 0 else np.float32(0.7)
-        expected = np.full(2, width * np.float32(2) * x, dtype=np.float32)
-        np.testing.assert_allclose(derivative, expected, rtol=1e-7, atol=0)
+    expected = width * np.float32(2) * np.asarray(endpoints, dtype=np.float32)
+    np.testing.assert_allclose(observed, [expected], rtol=1e-7, atol=0)
 
 
 @pytest.mark.parametrize("method", ["adam", "projected_adam", "mma", "gcmma"])
@@ -353,7 +357,7 @@ def test_host_reading_objective(method, jit):
     np.testing.assert_allclose(result.fun, fun(result.x), rtol=1e-6)
 
 
-@pytest.mark.parametrize("method", ["adam", "projected_adam", "mma"])
+@pytest.mark.parametrize("method", ["adam", "projected_adam", "mma", "gcmma"])
 @pytest.mark.parametrize("jit", [False, True])
 def test_evaluated_points_equal_history(method, jit):
     seen = []
@@ -363,21 +367,69 @@ def test_evaluated_points_equal_history(method, jit):
         jax.debug.callback(lambda value: seen.append(np.asarray(value).copy()), x)
         return jnp.sum((x - target) ** 2)
 
-    options = {} if method == "mma" else dict(lr=0.5 if method == "adam" else 0.1)
+    options = {} if method in ("mma", "gcmma") else dict(lr=0.5 if method == "adam" else 0.1)
     result = rfx.minimize(fun, [0.1, 0.2, 0.3],
                           bounds=[(-0.3, 0.7), (-1.1, 0.9), (0.01, 2.0)],
                           method=method, n_iters=40, jit=jit, **options)
     jax.effects_barrier()
+    assert len(seen) == result.nfev
     points = np.stack(seen)
+    if method == "gcmma":
+        forward_counts = np.asarray(result.solves_history) - np.arange(1, 41)
+        points = points[forward_counts - 1]
     history = np.asarray(result.x_history)
     assert points.shape == history.shape == (40, 3)
     assert points.dtype == history.dtype == np.float32
-    difference = np.abs(points.astype(np.float64) - history.astype(np.float64))
-    if jit:
-        assert np.all(difference <= np.spacing(np.abs(history))), difference
-    else:
-        np.testing.assert_array_equal(
-            points.view(np.uint32), history.view(np.uint32),
-            err_msg=f"max absolute difference: {difference.max():.17g}",
-        )
+    np.testing.assert_array_equal(points.view(np.uint32), history.view(np.uint32))
     np.testing.assert_array_equal(np.asarray(result.x).view(np.uint32), history[-1].view(np.uint32))
+
+
+@pytest.mark.parametrize("method", ["adam", "projected_adam", "mma", "gcmma"])
+@pytest.mark.parametrize("jit", [False, True])
+def test_cancellation_replays_without_observing_the_compiled_input(method, jit):
+    def power(x):
+        return ((x[0] - 30e-9) / 30e-9) ** 2
+
+    with jax.enable_x64(False):
+        steps = 3 if method == "projected_adam" else 1
+        result = rfx.minimize(power, [0.], method=method, bounds=[(-1., 2.)],
+                              n_iters=steps, jit=jit, best_iterate=steps > 1)
+        assert result.nfev == len(result.history) == steps
+        assert result.solves == dict(forward=steps, reverse=steps, forward_mode=0)
+        replay = [float(power(x)) for x in result.x_history]
+        np.testing.assert_allclose(result.history, replay, rtol=1e-6, atol=0.)
+        np.testing.assert_allclose(result.fun, float(power(result.x)), rtol=1e-6, atol=0.)
+        np.testing.assert_array_equal(result.x, result.x_history[np.argmin(replay)])
+
+
+def test_nonfinite_stop_keeps_the_last_evaluated_cancellation_pair():
+    def power(x):
+        residual = ((x[0] - 30e-9) / 30e-9) ** 2
+        return jnp.where(jnp.abs(x[0]) < .001, residual, jnp.nan)
+
+    with jax.enable_x64(False), pytest.warns(rfx.AccuracyWarning, match="non-finite"):
+        result = rfx.minimize(power, [0.], method="projected_adam", bounds=[(-1., 2.)],
+                              n_iters=3, jit=True)
+    assert result.stopped_nonfinite and result.nfev == 2
+    assert result.x_history.shape == (1, 1) and len(result.history) == 1
+    np.testing.assert_array_equal(result.x, result.x_history[0])
+    np.testing.assert_allclose(result.fun, float(power(result.x)), rtol=1e-6, atol=0.)
+
+
+@pytest.mark.parametrize("n,mode", [(1, "forward"), (7, "reverse")])
+def test_worst_case_records_only_differentiated_inputs(n, mode):
+    seen = []
+    start = [0., .001, .01, .05, .2, .4, .5][:n]
+
+    def powers(x):
+        jax.debug.callback(lambda value: seen.append(np.asarray(value).copy()), x)
+        return jnp.sum((x - .1) ** 2) + jnp.array([1., 2.])
+
+    result = rfx.minimize(powers, start, bounds=[(-1., 2.)] * n, method="mma",
+                          worst_case=True, n_iters=3, jit=True)
+    jax.effects_barrier()
+    assert result.jacobian == mode
+    assert result.setup_forwards == 1 and result.nfev == 3
+    np.testing.assert_array_equal(result.x_history, np.stack(seen[1:]))
+    replay = np.sum((np.asarray(result.x_history) - .1) ** 2, axis=1) + 2.
+    np.testing.assert_allclose(result.history, replay, rtol=1e-6, atol=0.)

@@ -46,9 +46,7 @@ def guide(t, normalize, *, whole=False):
 
 
 @pytest.mark.parametrize("normalize,t,whole", [
-    (False, .3, False), (False, 0., False), ("flux", .3, False),
-    pytest.param("flux", 0., False,
-                 marks=pytest.mark.xfail(strict=True, reason="bk-squared/rfx#3747")),
+    (False, .3, False), (False, 0., False), ("flux", .3, False), ("flux", 0., False),
     pytest.param(False, 0., True,
                  marks=pytest.mark.xfail(strict=True, reason="bk-squared/rfx#3243")),
 ], ids=["raw-insert", "raw-empty", "flux-insert", "flux-empty", "raw-filled-guide"])

@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from scipy.special import hankel2
 
-from rfx import Box, DebyePole, GaussianPulse, LorentzPole, Simulation
+from rfx import Box, GaussianPulse, Simulation
 from rfx.boundaries.spec import BoundarySpec
 from rfx.core.yee import component_h_materials, init_materials, init_state, precompute_coeffs, update_he_fast
 from rfx.stepping.yee import update_e, update_h, update_h_fast, update_h_nu
@@ -221,20 +221,6 @@ def test_shared_h_owner_all_axes_and_x64(axis):
         baked = update_he_fast(state, coeffs)
         for a, b in zip(full[:6], baked[:6]):
             np.testing.assert_allclose(a, b, rtol=3e-7, atol=1e-12)
-
-
-@pytest.mark.parametrize("lane", ["uniform", "nonuniform"])
-@pytest.mark.parametrize("kind", ["debye", "lorentz"])
-def test_radius_refuses_dispersive_stencil_before_step(lane, kind, monkeypatch):
-    sim = _plates(.5e-3, lane)
-    poles = (dict(debye_poles=[DebyePole(delta_eps=1., tau=1e-11)]) if kind == "debye"
-             else dict(lorentz_poles=[LorentzPole(omega_0=2*np.pi*20e9,
-                                                 delta=1e9, kappa=(2*np.pi*20e9)**2)]))
-    sim.add_material("dispersive", eps_r=2., **poles)
-    sim.add(Box((.0035, .0035, .0005), (.004, .004, .001)), material="dispersive")
-    monkeypatch.setattr(jax.lax, "scan", lambda *a, **k: pytest.fail("stepped before refusal"))
-    with pytest.raises(NotImplementedError, match=r"port\[0\].*stencil cell.*ε∞/4"):
-        sim.run(n_steps=1, skip_preflight=True)
 
 
 @pytest.mark.parametrize("entry", ["subgridded"])

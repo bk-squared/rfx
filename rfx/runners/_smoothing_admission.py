@@ -100,10 +100,9 @@ def refuse_smoothing_overrides(*, subpixel_smoothing, eps_override=None, sigma_o
             "subpixel_smoothing builds the permittivity tensor from declared shapes; "
             "eps_override would not reach the solve. Omit smoothing or eps_override.")
     if subpixel_smoothing == "full_tensor" and sigma_override is not None:
+        from rfx._traced_inputs import SIGMA_ROUTES
         raise RfxUnsupported(
-            "subpixel_smoothing='full_tensor' cannot combine with sigma_override: "
-            "a cell array has no material fill fractions. Declare sigma on each material "
-            "or omit full_tensor smoothing.")
+            f"full_tensor needs fill fractions absent from sigma_override. {SIGMA_ROUTES}")
     if pec_occupancy is not None or design_occupancy is not None:
         raise RfxUnsupported(
             "subpixel_smoothing cannot combine with pec_occupancy / design_occupancy: "

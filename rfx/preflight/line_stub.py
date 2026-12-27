@@ -1,6 +1,7 @@
 """Band-scoped admission for open signal tails behind line ports."""
 from __future__ import annotations
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._subjects import SubjectMessage, finding_subjects
 from rfx.errors import RfxRefusal
 
@@ -68,7 +69,7 @@ def _permittivity(sim, port, point, grid, coords, cache, axis=None):
                      for nodes, x in zip(coords[:3], p)) for p in points]
     for entry in sim._geometry:
         material = sim._resolve_material(entry.material_name)
-        if material.sigma >= sim._PEC_SIGMA_THRESHOLD:
+        if declared_as_pec(material.sigma, sim._PEC_SIGMA_THRESHOLD, entry.material_name):
             continue
         key = ('dielectric', id(entry))
         if key not in cache:

@@ -468,17 +468,18 @@ def _resolution_basis_from_config(
 ) -> list[dict[str, Any]]:
     features = analyze_features(geometry, materials)
     lambda_min = C0 / config.freq_range[1]
-    lambda_medium = lambda_min / float(np.sqrt(features.max_eps_r))
+    bound = config.phase_index_bound
+    lambda_medium = lambda_min / bound if bound is not None else None
     rows = [
         {
             "source": "auto_configure",
             "kind": "wavelength",
-            "status": "ok",
-            "message": "Cell size derived from highest frequency and maximum eps_r.",
+            "status": "ok" if bound is not None else "unknown",
+            "message": "Band phase resolution at the widest cell." if bound is not None else "Phase bound unavailable.",
             "lambda_min": lambda_min,
             "max_eps_r": float(features.max_eps_r),
             "lambda_min_medium": lambda_medium,
-            "cells_per_wavelength": float(config.cells_per_wavelength),
+            "cells_per_wavelength": config.cells_per_wavelength,
         }
     ]
     if geometry:

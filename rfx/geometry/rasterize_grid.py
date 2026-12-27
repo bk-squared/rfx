@@ -17,13 +17,15 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx._traced_refusal import TracedStructureRefusal
-from rfx._internal._grid_metric import NODE_TIE_REL, node_tie_tol
+from rfx._internal._grid_metric import node_tie_tol
 from rfx.core.yee import MaterialArrays
 from rfx.geometry.cell_table.nodes import _axis_node_positions, _uniform_axis_nodes
 from rfx.geometry.csg import Box, Cylinder, Sphere, declared_bounds
 from rfx.geometry.coverage import (
+    cell_sampler,
     box_axis_volume as _box_axis_volume, cell_volume_coverage, sheet_edge_coverage,
 )
 from rfx.geometry._pole_keying import (
@@ -394,7 +396,7 @@ def _sample_material_cells(shape, coords: GridCoords, centres: GridCoords, *,
 
 
         return jnp.zeros(centres.shape, dtype=bool)
-    if cell_sizes is None and isinstance(shape, (Box, Via)):
+    if cell_sizes is None and (isinstance(shape, (Box, Via)) or cell_sampler(shape) is not None):
         cell_sizes = (cell_sizes_from_nonuniform_grid(grid) if hasattr(grid, 'dx_arr')
                       else cell_sizes_from_uniform_grid(grid) if grid is not None
                       else tuple(axis_cell_sizes(n) for n in coords[:3]))
@@ -1176,13 +1178,14 @@ def rasterize_geometry(
 
     for entry_index, entry in enumerate(geometry_entries):
         mat = material_resolver(entry.material_name)
-        refuse = mat.sigma < pec_sigma_threshold and (not sub_region or _inside_cells(entry.shape, centres, cell_sizes))
+        metal = declared_as_pec(mat.sigma, pec_sigma_threshold, entry.material_name)
+        refuse = not metal and (not sub_region or _inside_cells(entry.shape, centres, cell_sizes))
         mask = _material_cell_mask(entry.shape, coords, centres,
                                    grid=grid if getattr(grid, 'periodic_axes', '') else None,
                                    cell_sizes=cell_sizes, domain_faces=domain_faces,
                                    name=entry.material_name, refuse_empty=refuse)
 
-        if mat.sigma >= pec_sigma_threshold:
+        if metal:
             cells, sheet, wire = classify_pec_entry(
                 entry.shape, coords, centres, cell_sizes,
                 name=entry.material_name, part=getattr(entry, "part", None), grid=grid,
@@ -1222,7 +1225,7 @@ def rasterize_geometry(
             _clear_pole_masks(debye_masks_by_pole, mask)
             _clear_pole_masks(lorentz_masks_by_pole, mask)
 
-        if geometry_masks is not None and mat.sigma < pec_sigma_threshold:
+        if geometry_masks is not None and not metal:
             declared_entry = (entry if pole_geometry_entries is None
                               else pole_geometry_entries[entry_index])
             geometry_masks.append((id(declared_entry), mask))
@@ -1238,7 +1241,7 @@ def rasterize_geometry(
                                             grid=grid if getattr(grid, 'periodic_axes', '') else None,
                                             cell_sizes=cell_sizes, domain_faces=domain_faces,
                                             name=entry.material_name, refuse_empty=refuse)
-            if mat.sigma >= pec_sigma_threshold and cells is not None:
+            if metal and cells is not None:
                 pole_mask = pec_volume_cell_mask(declared, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
 
         if mat.debye_poles:

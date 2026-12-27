@@ -120,6 +120,12 @@ def _read_absorber_parameters():
 _ABSORBER_PARAMETERS = _read_absorber_parameters()
 
 
+def peak_shift_record(freq_max):
+    """The ``alpha_max`` entry of a model whose band lowers it, else nothing."""
+    shift = cpml.band_peak_shift(freq_max)
+    return () if shift == cpml.PEAK_SHIFT else (("alpha_max", shift),)
+
+
 def resolve_kinds(spec, *, mode: str, features: Features) -> BoundaryModel:
     """Read the declaration and collect requirements without rewriting faces.
 

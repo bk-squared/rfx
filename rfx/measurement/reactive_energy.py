@@ -15,6 +15,13 @@ def dot(a, b):
     return a * b if not jnp.iscomplexobj(a) else jnp.real(jnp.conj(a) * b)
 
 
+def _cells(volume, rows):
+    """Cell volumes on ``rows``; an axis of one size keeps its single entry."""
+    if jnp.ndim(volume) != 3:
+        return volume
+    return volume[tuple(row if n > 1 else slice(None) for row, n in zip(rows, volume.shape))]
+
+
 def _component(values, axis):
     return values[axis] if isinstance(values, tuple) else values
 
@@ -39,29 +46,43 @@ def _lorentz(e, p, v, damping, restoring, c):
     return _divide_active(kinetic + potential, c / EPS_0) + dot(e, v)
 
 
+def _pole_rows(box, region):
+    """The rows of ``region`` that hold poles: in the field arrays, in the stored polarization and in the region."""
+    if box is None:
+        return region, region, (slice(None),) * 3
+    rows = []
+    for part, (lo, hi), n in zip(region, box.bounds, box.domain_shape, strict=True):
+        first, last, _ = part.indices(n)
+        low = max(first, lo)
+        rows.append((low, max(low, min(last, hi)), lo, first))
+    return (tuple(slice(low, high) for low, high, _, _ in rows),
+            tuple(slice(low - lo, high - lo) for low, high, lo, _ in rows),
+            tuple(slice(low - first, high - first) for low, high, _, first in rows))
+
+
 def pole_energy(carry, debye, lorentz, region, volume, e_axes):
     """Integrate on the same E control volumes and interior as the field term."""
     total = 0
-    sl = (slice(None), *region)
     for axis in e_axes:
         name = "xyz"[axis]
         dv = wide(volume[0][axis]) if isinstance(volume, tuple) else volume
         if debye is not None:
-            p = wide(getattr(carry["debye"], "p" + name)[sl]) / EPS_0
-            alpha = wide(debye.alpha[sl])
-            beta = wide(debye.beta[axis][sl]) / EPS_0
-            density = _divide_active((1 - alpha) * dot(p, p), 2 * beta)
-            total += jnp.sum(density * dv)
+            state = carry["debye"]
+            fields, stored, inside = _pole_rows(state.box, region)
+            p = wide(getattr(state, "p" + name)[(slice(None), *stored)]) / EPS_0
+            relax = wide(debye.relax[(slice(None), *fields)])
+            beta = wide(debye.beta[axis][(slice(None), *fields)]) / EPS_0
+            density = _divide_active(relax * dot(p, p), 2 * beta)
+            total += jnp.sum(density * _cells(dv, inside))
         if lorentz is not None:
             state = carry["lorentz"]
-            e = wide(getattr(carry["fdtd"], "e" + name)[region])
-            p = wide(getattr(state, "p" + name)[sl]) / EPS_0
-            v = wide(getattr(state, "v" + name)[sl]) / EPS_0
-            density = _lorentz(e, p, v,
-                               wide(_component(lorentz.damping, axis)[sl]),
-                               wide(_component(lorentz.restoring, axis)[sl]),
-                               wide(lorentz.c[axis][sl]))
-            total += jnp.sum(density * dv)
+            fields, stored, inside = _pole_rows(state.box, region)
+            e = wide(getattr(carry["fdtd"], "e" + name)[fields])
+            p = wide(getattr(state, "p" + name)[(slice(None), *stored)]) / EPS_0
+            v = wide(getattr(state, "v" + name)[(slice(None), *stored)]) / EPS_0
+            damping, restoring, c = (wide(value[(slice(None), *fields)]) for value in (
+                _component(lorentz.damping, axis), _component(lorentz.restoring, axis), lorentz.c[axis]))
+            total += jnp.sum(_lorentz(e, p, v, damping, restoring, c) * _cells(dv, inside))
     return total
 
 

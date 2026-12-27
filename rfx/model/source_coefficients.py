@@ -193,10 +193,8 @@ def field_source_samples(waveform, n_steps, dt, *, dtype):
 def current_source_samples(grid, waveform_fn, n_steps, *, dtype):
     """The current moment ``I(t)`` in A·m at the ``n_steps`` step times
     ``t = coefficient_dtype(n)*dt``, promoted by dt, before ``Cb/dV`` normalisation."""
-    from rfx.sources._sampling import concrete_waveform_eval
-    with concrete_waveform_eval(waveform_fn, grid.dt):
-        times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
-        return jax.vmap(waveform_fn)(times)
+    from rfx.sources.port_drive import drive_samples
+    return drive_samples(waveform_fn, grid.dt, n_steps, dtype)
 
 
 def current_source_cb(eps_r_c, sigma_c, dt):

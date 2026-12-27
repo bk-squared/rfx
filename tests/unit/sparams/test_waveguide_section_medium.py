@@ -602,8 +602,9 @@ def test_filled_overlap_decomposition_and_probe_guard():
     beta=2/cfg.dx*np.arcsin(cfg.dx/2*np.sqrt((np.sin(omega*cfg.dt/2)/(c*cfg.dt/2))**2-kc**2))
     z=1.25663706212e-6*cfg.dx*np.sin(omega*cfg.dt/2)/(cfg.dt*np.sin(beta*cfg.dx/2))
     phase=np.exp(-1j*beta*.04)
-    acc=SimpleNamespace(p1_ref_dft=jnp.ones_like(cfg.freqs)*2,p2_ref_dft=jnp.asarray(2/z),
-                        p1_probe_dft=jnp.asarray(2*phase),p2_probe_dft=jnp.asarray(2*phase/z))
+    averaged=2*np.cos(beta*cfg.dx/2)/z
+    acc=SimpleNamespace(p1_ref_dft=jnp.ones_like(cfg.freqs)*2,p2_ref_dft=jnp.asarray(averaged),
+                        p1_probe_dft=jnp.asarray(2*phase),p2_probe_dft=jnp.asarray(averaged*phase))
     s11,s21=extract_waveguide_sparams_overlap(acc,cfg,ref_shift=.003)
     np.testing.assert_allclose(s11,0,atol=2e-6)
     np.testing.assert_allclose(s21,np.exp(-1j*beta*.037),atol=2e-6)

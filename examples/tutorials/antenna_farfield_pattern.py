@@ -12,10 +12,9 @@ and saves an E-plane cut: a PNG to look at, and the same cut's samples as a
 CSV written by ``rfx.export_radiation_pattern``.
 
 The moved box puts every face 19.5 mm from the source, beyond half a wavelength
-and seven cells inside the CPML-free region, so only the six-layer absorber
-advisory should remain. The full ``preflight()`` also catches a conductor
-crossing a monitor face, which ``run()``'s automatic advisory tier does not
-check.
+and seven cells inside the CPML-free region, so no advisory should remain. The
+full ``preflight()`` also catches a conductor crossing a monitor face, which
+``run()``'s automatic advisory tier does not check.
 
 Run as::
 
@@ -46,7 +45,7 @@ F0 = 8.0e9
 FREQ_MAX = 10.0e9
 DOMAIN = 60.0e-3
 DX = 1.5e-3
-CPML_LAYERS = 6
+CPML_LAYERS = 8
 N_STEPS = 1040
 
 CENTER = (DOMAIN / 2.0,) * 3
@@ -146,7 +145,7 @@ def main() -> None:
         freqs=[F0],
     )
     corrected_report = sim.preflight()
-    if any(issue.code != "thin_absorber" for issue in corrected_report):
+    if list(corrected_report):
         raise RuntimeError("Corrected far-field setup still has preflight advisories")
 
     print(

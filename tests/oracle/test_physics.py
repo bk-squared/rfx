@@ -97,13 +97,15 @@ def test_mesh_convergence_2nd_order():
     """PEC cavity resonance error decreases with mesh refinement.
 
     Run at three resolutions (4mm, 2mm, 1mm). Finer meshes should
-    give smaller frequency error (2nd-order Yee scheme).
+    give smaller frequency error (2nd-order Yee scheme). The Hann window
+    keeps the other cavity modes from moving the peak by more than the error.
     """
     CAVITY_A, CAVITY_B, CAVITY_D = 0.1, 0.1, 0.05
     F_ANALYTICAL = (C0 / 2.0) * np.sqrt((1 / CAVITY_A)**2 + (1 / CAVITY_B)**2)
 
     resolutions = [0.004, 0.002, 0.001]
     errors = []
+    peaks_resolved = []
 
     for dx_val in resolutions:
         grid = Grid(freq_max=5e9, domain=(CAVITY_A, CAVITY_B, CAVITY_D),
@@ -132,7 +134,20 @@ def test_mesh_convergence_2nd_order():
             state = state._replace(ez=ez)
             ts[n] = float(state.ez[probe_i, probe_j, probe_k])
 
-        f_peak = _fft_peak_freq(ts, dt, F_ANALYTICAL * 0.5, F_ANALYTICAL * 1.5)
+        nfft = 16 * len(ts)
+        spectrum = np.abs(np.fft.rfft(ts * np.hanning(len(ts)), n=nfft))
+        freqs = np.fft.rfftfreq(nfft, d=dt)
+        band = (freqs > 0.5 * F_ANALYTICAL) & (freqs < 1.5 * F_ANALYTICAL)
+        peak = np.argmax(spectrum * band)
+        f_peak = freqs[peak]
+        if 0 < peak < len(spectrum) - 1:
+            left, center, right = spectrum[peak - 1:peak + 2]
+            peaks_resolved.append(center >= max(left, right))
+            curvature = left - 2 * center + right
+            if abs(curvature) > 1e-30:
+                offset = 0.5 * (left - right) / curvature
+                f_peak += offset * (freqs[1] - freqs[0])
+        print(f"  dx={dx*1000:.0f}mm: f={f_peak:.6f} Hz")
         err = abs(f_peak - F_ANALYTICAL) / F_ANALYTICAL
         errors.append(err)
 
@@ -143,8 +158,8 @@ def test_mesh_convergence_2nd_order():
     ratio = errors[0] / max(errors[2], 1e-15)
     print(f"  Ratio (4mm/1mm): {ratio:.2f} (expect ~16 for 2nd order)")
 
-    assert errors[2] < errors[0], \
-        f"1mm mesh ({errors[2]*100:.4f}%) not better than 4mm ({errors[0]*100:.4f}%)"
+    assert peaks_resolved == [True] * 3, f"In-band maxima that are spectral peaks: {peaks_resolved}"
+    assert errors[0] > errors[1] > errors[2], f"TM110 errors at 4, 2, 1 mm: {errors}"
     assert errors[2] < 0.005, f"Finest mesh error {errors[2]*100:.3f}% exceeds 0.5%"
     assert ratio > 1.0, f"No convergence: ratio {ratio:.2f}"
 

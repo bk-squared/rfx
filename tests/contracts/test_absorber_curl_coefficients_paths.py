@@ -4,6 +4,7 @@ Pole owners on the graded distributed lane observe legacy (production reaches
 it only with PMC); test_distributed_cpml_curl_operand.py pins the shipped
 wrapped route's coefficient byte-equal.
 """
+from functools import partial
 import importlib.util
 import json
 
@@ -35,6 +36,20 @@ def observe_faces(monkeypatch, sim, lane, face, *, expected_layout=None):
     module = graded if 'graded' in lane else uniform
     if 'graded' in lane:
         _select_legacy_poles_cpml(monkeypatch)
+    class FaceReads(dict):
+        """Name the component and face whose operands the absorber reads next."""
+
+        def __init__(self, component, faces):
+            super().__init__(faces)
+            self.component = component
+
+        def __getitem__(self, name):
+            context['read'] = self.component, name
+            return super().__getitem__(name)
+
+    def keep(component, rank, array):
+        observed[int(rank), component] = np.asarray(array).copy()
+
     original_step = module.apply_cpml_e
     original_coefficient = coefficients.corrected_coefficient
 
@@ -50,6 +65,9 @@ def observe_faces(monkeypatch, sim, lane, face, *, expected_layout=None):
         window[axis] = slice(lo, lo + depth) if face.endswith('lo') else slice(hi - depth, hi)
         context.update(rank=jax.numpy.where(kwargs['owned']['x_lo'], 0, 1),
                        component=0, window=tuple(window))
+        curl = kwargs.get('e_curl_coeff')
+        if isinstance(curl, uniform.FaceCurl):
+            kwargs['e_curl_coeff'] = uniform.FaceCurl(*(FaceReads(c, faces) for c, faces in enumerate(curl)))
         try:
             return original_step(*args, **kwargs)
         finally:
@@ -57,13 +75,15 @@ def observe_faces(monkeypatch, sim, lane, face, *, expected_layout=None):
 
     def coefficient(*args, **kwargs):
         out = original_coefficient(*args, **kwargs)
-        if context:
+        if 'read' in context:
+            c, name = context.pop('read')
+            if name == face and c in components:
+                jax.debug.callback(partial(keep, c), context['rank'], out)
+        elif context:
             c = context['component']
             context['component'] += 1
             if c in components:
-                def save(rank, array, component=c):
-                    observed[int(rank), component] = np.asarray(array).copy()
-                jax.debug.callback(save, context['rank'], out[context['window']])
+                jax.debug.callback(partial(keep, c), context['rank'], out[context['window']])
         return out
 
     monkeypatch.setattr(module, 'apply_cpml_e', step)

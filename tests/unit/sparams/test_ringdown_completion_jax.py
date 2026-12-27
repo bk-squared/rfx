@@ -337,6 +337,7 @@ def test_the_host_sees_the_window_bit_for_bit(x64):
     assert np.abs(np.exp(np.asarray(s)[2:] * DT)) == pytest.approx(0.5, rel=1e-5)
     want = (np.asarray(s)[None, :].astype(np.complex128) * DT
             - 2j * np.pi * FREQS[:3, None] * DT)
+    tail_arg = getattr(tail_arg, "tail_arg", tail_arg)
     assert np.asarray(tail_arg).shape == (3, 4)
     assert np.max(np.abs(np.asarray(tail_arg) - want)) < 1e-6 * np.max(np.abs(want))
 

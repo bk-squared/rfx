@@ -189,7 +189,7 @@ def yee_volumes(grid, region):
     return e, h
 
 
-def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
+def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True, design_box=None,
                     periodic=(False, False, False), debye=None, lorentz=None, rlc_metas=()):
     """``measure(carry, count) -> float``: W at the chunk boundary ``count``.
 
@@ -220,6 +220,9 @@ def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
     axes = field_axes(grid)
     from rfx.model.materials import kernel_materials
     eps = edge_permittivity(materials, dispersive=debye is not None or lorentz is not None)
+    if design_box is not None:
+        from rfx.model.overrides import design_edge_permittivity
+        eps = design_edge_permittivity(materials, grid, design_box, eps)
     arrays, rebuild = split_loop_invariants(dict(materials=kernel_materials(materials, epsilon=False), eps=eps),
                                             (grid.nx, grid.ny, grid.nz))
     if graded:
@@ -475,7 +478,7 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
                     sources=(), mag_sources=(), tfsf=None, waveguide_ports=(),
                     periodic=(False, False, False),
                     echo_bound: Mapping[str, float | str | None] | None = None,
-                    debye=None, lorentz=None, dt=None):
+                    debye=None, lorentz=None, dt=None, design_box=None):
     """The rule and its W measurement for one loop.
 
     ``criterion``: the energy criterion is this run's stop rule (no flux
@@ -499,9 +502,11 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
     rule = DecayStop(thr, min_steps, interval, consecutive, n_end, enabled)
     if enabled:
         rule.n_d = known_drive_ready_step(waveguide_ports, interval)
-        rule.echo_bound = _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz)
+        from rfx.model.overrides import with_design_region
+        rule.echo_bound = _decay_echo_bound(
+            grid, with_design_region(materials, design_box), waveguide_ports, echo_bound, debye, lorentz)
         rule.dt = float(grid.dt if dt is None else dt)
-    measure = (boundary_energy(grid, materials, side_step, dx=dx,
+    measure = (boundary_energy(grid, materials, side_step, dx=dx, design_box=design_box,
                                absorbing=absorbing, periodic=periodic,
                                debye=debye, lorentz=lorentz, rlc_metas=rlc_metas)
                if n_end is not None else None)

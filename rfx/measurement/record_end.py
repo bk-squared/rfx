@@ -36,10 +36,10 @@ from rfx._internal._precision import resolve_coefficient_dtype
 
 import numpy as np
 
-TRACED = "cannot judge: traced"
+from rfx.measurement._drive_reach import _COMPONENT_AXIS, TRACED, _node_reach, _plane_reach, _points_reach, _record_points
+
 TRACED_WAVEFORM = "cannot judge: traced waveform"
 STILL_ON = "cannot judge: {source} still injecting at the record end"
-_COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 
 ECHO_BOUND_FACTOR = 2.05
 """Minimum longest round trips inside an identification window."""
@@ -223,7 +223,10 @@ def _drive_samples(waveform, n_steps, dt):
     import jax
     import jax.numpy as jnp
     from rfx.core.jax_utils import is_tracer
+    from rfx.sources.port_drive import PreparedDrive
 
+    if isinstance(waveform, PreparedDrive):
+        return waveform.samples
     if not callable(waveform):
         return waveform
     if dt is None or is_tracer(dt) or not np.isfinite(dt) or dt <= 0:
@@ -494,61 +497,11 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
                 drives.append((f"coaxial port[{index}] {kind}", waveform, _points_reach([np.asarray(point)])))
 
 
-def _record_points(records, grid):
-    """Physical points of the named records (extents add their far end), None
-    when one has no position, TRACED when a realized node is on a traced mesh."""
-    from rfx.core.jax_utils import is_tracer
-
-    points = []
-    for record in records:
-        if hasattr(record, "position"):
-            if record.position is None:
-                return None
-            point = np.asarray(record.position, dtype=float)
-            points.append(point)
-            if getattr(record, "extent", None):
-                end = point.copy()
-                end[_COMPONENT_AXIS[record.component]] += record.extent
-                points.append(end)
-            continue
-        values = ([grid.node_of(axis, getattr(record, index)) for axis, index in zip("xyz", "ijk")]
-                  if all(hasattr(record, index) for index in "ijk") else list(record))
-        if any(is_tracer(value) for value in values):
-            return TRACED
-        points.append(np.asarray(values, dtype=float))
-    return points
-
-
-def _node(grid, entry):
-    return np.array([grid.node_of(axis, getattr(entry, index))
-                     for axis, index in zip("xyz", "ijk")])
-
-
-def _node_reach(grid, src):
-    from rfx.model.floquet_source import FloquetSheet
-    if isinstance(src, FloquetSheet):
-        return _plane_reach(src.plane_axis, grid.node_of(src.plane_axis, src.normal_index))
-
-    def reach(points):
-        start = (_node(grid, src) if hasattr(src, "i")
-                 else np.array([grid.node_of(axis, src[n]) for n, axis in enumerate("xyz")]))
-        return max(float(np.linalg.norm(start - p)) for p in points)
-    return reach
-
-
-def _points_reach(starts):
-    return lambda points: max(float(np.linalg.norm(start - p))
-                              for start in starts for p in points)
-
-
-def _plane_reach(axis, coordinate):
-    return lambda points: max(abs(float(p[axis]) - coordinate) for p in points)
-
-
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from typing import Callable, NamedTuple
-from rfx.measurement.ringdown_resolution import (_group_growing_poles, _group_undamped_poles, entries_with_ended_columns,
-                                                  in_window_shares, pole_classes, undamped_rows)
+from rfx.measurement.ringdown_resolution import (_group_growing_poles, _group_undamped_poles, _pole_contributions,
+                                                  entries_with_ended_columns, pole_classes, undamped_rows)
 
 _ROUNDING_ONLY_EPS_MULTIPLE = 2e4
 _ROUNDING_TAIL_EPS_MULTIPLE = 2.4e3
@@ -631,66 +584,7 @@ class IdentificationOps:
     RingdownPole: Callable
     _fit_residue_domain: Callable | None = None
     memory_bound: Callable | None = None
-
-
-def _pole_contributions(model, series, bins, denominator, record_s, *, identification: IdentificationOps, growth=None, growing_poles=None):
-    """Return per-bin maxima and collect above-bar growing poles when requested."""
-    from rfx.measurement.ringdown_tail import plain_dft
-
-    judge_growing_poles = identification.judge_growing_poles
-    _static_pole = identification._static_pole
-    _fit_residues = identification._fit_residues
-    RingdownPole = identification.RingdownPole
-
-    window = series[model.n_ref:model.n_ref + model.n_window]
-    indices = {'discarded growing': [], 'non-decaying sinusoidal': []}
-    for k in range(len(model.s)):
-        pole = model.pole(k)
-        if _static_pole(pole, record_s, 1e-6):
-            continue
-        if abs(model.s[k].real * model.dt) < 1e-12:
-            indices['non-decaying sinusoidal'].append(k)
-    for k, pole_s in enumerate(model.s_growing):
-        pole = RingdownPole(float(pole_s.imag / (2*np.pi)), 0.,
-                            float(-pole_s.real), float(abs(np.exp(pole_s*model.dt))), 0.)
-        if not _static_pole(pole, record_s, 1e-6):
-            indices['discarded growing'].append(k)
-    joint = None
-    if indices['discarded growing']:
-        joint_s = np.concatenate([model.s, model.s_growing])
-        if model.coefficient_record is not None:
-            joint = model.coefficient_record.raw[model.coefficient_record.role == 1]
-        else:
-            joint = _fit_residues(window, joint_s, model.dt,
-                                  column_reference=True)[len(model.s):]
-    time = np.arange(len(window)) * model.dt
-    if growth is None:
-        growth = judge_growing_poles(model, round(record_s / model.dt), bins, denominator)
-    values = {"kept non-static growing": growth.growing_share_per_bin}
-
-    def collect(pole_s, max_share, rule):
-        if growing_poles is not None and max_share > 1e-2:
-            rate = float(pole_s.real * model.dt)
-            growing_poles.append(dict(
-                frequency_hz=float(pole_s.imag / (2 * np.pi)),
-                growth_per_step=rate, e_folding_steps=1 / rate,
-                max_share=float(max_share), rule=rule))
-
-    for rule, selected in indices.items():
-        value = np.zeros(len(bins))
-        if rule == 'non-decaying sinusoidal':
-            if selected:
-                value = np.max(in_window_shares(model, selected, bins, denominator), axis=(1, 2))
-            values[rule] = value
-            continue
-        for k in selected:
-            samples = np.exp((time - time[-1]) * model.s_growing[k])[:, None] * joint[k]
-            with np.errstate(divide='ignore', invalid='ignore'):
-                ratio = np.abs(plain_dft(samples, model.dt, bins)) / denominator
-            collect(model.s_growing[k], np.max(ratio), rule)
-            value = np.maximum(value, np.max(ratio, axis=1))
-        values[rule] = value
-    return values
+    thinned: Callable | None = None
 
 
 class TailShareWitness(NamedTuple):
@@ -722,7 +616,7 @@ class TailShareWitness(NamedTuple):
 def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
                        scale_groups=None, _channel_labels=None, _tails=None,
-                       _window_starts=None, _screen, _identity):
+                       _window_starts=None, _modal_read=None, _screen, _identity):
     """Judge per-bin pole tails by agreement between two source-free windows.
 
     ``rounding_groups`` names co-located same-kind records whose peaks share
@@ -736,7 +630,6 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
     that verdict.
     sensitivities are judged by a separate witness
     """
-    from dataclasses import replace
 
     from rfx.core.jax_utils import is_tracer
     from rfx.measurement.ringdown_tail import plain_dft, tail_dft
@@ -871,7 +764,10 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
             for columns in columns_by_key.values():
                 group_scale[:, columns] = raw_dft[:, columns].max(axis=1)[:, None]
             dropped = raw_dft < _MINUS_40_DB_AMPLITUDE * group_scale
-            kept_count += np.sum(~dropped, axis=1)
+            eligible = (np.column_stack([_modal_read.bins[name] for name in channel_names])
+                        if _modal_read is not None else True)
+            dropped &= eligible
+            kept_count += np.sum(eligible & ~dropped, axis=1)
             for k in range(len(bins)):
                 dropped_names[k].extend(channel_names[c] for c in np.flatnonzero(dropped[k]))
 
@@ -885,11 +781,12 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                 from rfx.measurement.ringdown_joint import expand_model_channels
                 model = expand_model_channels(model, active, y.shape[1])
                 _screen.observe(model, centered[lo:hi], bins, channel_names, scale, identification._fit_residues)
-                unmasked = np.where(active, denom, np.inf)
+                unmasked = np.where(active & eligible, denom, np.inf)
                 return model, centered, np.where(dropped, np.inf, unmasked), unmasked
 
             main, main_series, main_denom, main_horizon = identify_window(start, n)
             other, other_series, other_denom, other_horizon = identify_window(check_start, check_stop)
+            modal_windows = []
             for model, series, window_denom, horizon_denom in (
                     (main, main_series, main_denom, main_horizon),
                     (other, other_series, other_denom, other_horizon)):
@@ -903,7 +800,15 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                     reasons.append(f"{label}: growing-pole judge {growth_status.status}: {growth_status.reason}")
                 undamped_poles.extend(undamped_rows(
                     model, n * dt, channel_names, growth_status.unresolved_tail_bound, _static_pole))
-                for rule, value in _pole_contributions(model, series, bins, window_denom, n*dt, identification=identification, growth=growth, growing_poles=growing_poles).items():
+                observe = None
+                if _modal_read is not None:
+                    observe, evidence = _modal_read.window(
+                        channel_names, np.isfinite(horizon_denom).any(axis=0),
+                        y, scale, columns_by_key, dt)
+                    modal_windows.append(evidence)
+                for rule, value in _pole_contributions(
+                        model, series, bins, window_denom, n*dt, identification=identification,
+                        growth=growth, growing_poles=growing_poles, observe=observe).items():
                     contributions[rule] = np.maximum(contributions.get(rule, np.zeros(len(bins))), value)
                     if rule == "kept non-static growing":
                         continue
@@ -912,6 +817,9 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                         reasons.append(
                             f"{label}: {rule} pole at read bin {bins[k]:.12g} Hz; "
                             f"identification-window term DFT / whole-record DFT = {value[k]:.12g} {comparison}")
+            if _modal_read is not None:
+                _modal_read.match(*modal_windows)
+
             def resolved_nonstatic(model):
                 classes = pole_classes(model)
                 keep = np.array([classes[k] != 0 and not _static_pole(model.pole(k), n*dt, 1e-6)
@@ -924,18 +832,19 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
             if _tails is not None:
                 for col, channel in enumerate(channel_names):
                     _tails[channel] = (tail[:, col] * scale[col], alt[:, col] * scale[col])
+            scored = eligible & ~dropped
             with np.errstate(divide="ignore", invalid="ignore"):
                 per_channel = np.abs(tail) / main_denom
                 other_channel = np.abs(alt) / other_denom
                 err_channel = np.abs(tail - alt) / np.minimum(main_denom, other_denom)
-            per_channel = np.where(dropped, 0., per_channel)
-            other_channel = np.where(dropped, 0., other_channel)
-            err_channel = np.where(dropped, 0., err_channel)
+            per_channel = np.where(scored, per_channel, 0.)
+            other_channel = np.where(scored, other_channel, 0.)
+            err_channel = np.where(scored, err_channel, 0.)
             if not np.isfinite(per_channel).all() or not np.isfinite(err_channel).all() or not np.isfinite(other_channel).all():
                 reasons.append(f"{label}: non-finite tail or zero in-record DFT")
                 continue
             if _identity:
-                _screen.check_channels(channel_names, dropped, drive_share, raw_dft,
+                _screen.check_channels(channel_names, ~scored, drive_share, raw_dft,
                                        tail, alt, scale, _MINUS_40_DB_AMPLITUDE)
             share = np.maximum(share, per_channel.max(axis=1))
             error = np.maximum(error, err_channel.max(axis=1))
@@ -948,7 +857,7 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                         continue
                     columns = slice(offset, offset + array.shape[1])
                     peak = np.max(per_channel[:, columns])
-                    if np.any(~dropped[:, columns]) and not np.any(uncertain[:, columns]):
+                    if np.any(scored[:, columns]) and not np.any(uncertain[:, columns]):
                         _record_results[name] = float(20*np.log10(max(peak, np.finfo(float).tiny)))
                     offset += array.shape[1]
             if np.any(uncertain):
@@ -1001,7 +910,8 @@ def settling_verdict(settling_db) -> str:
 
 def record_end_error(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max,
                      rounding_groups=None, _record_results=None, known_drives=None,
-                     n_record=None, scale_groups=None, _channel_labels=None, reader=None):
+                     n_record=None, scale_groups=None, _channel_labels=None, reader=None,
+                     _modal_read=None, closing_bound=None):
     """One record-end rule, with an identity or linear/ratio quantity reader.
 
     Reader entries contain one linear operand, or (b, a) for a ratio. Each
@@ -1015,20 +925,46 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     preserving the host record's double precision without another E/H phase
     formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
+    Where the plan thins no window although a factor fits, a thinned reading comes
+    first. It stands when it fails, or when ``closing_bound``, the late-echo bound,
+    refuses every pass; otherwise the full windows decide.
     """
     from rfx.measurement.ringdown_residual import check_residual
 
     records = tuple(records)
     drives = known_drives if known_drives is None or isinstance(known_drives, ValueError) else tuple(known_drives)
 
-    def attempt(limit, screen):
-        return _record_end_attempt(
-            records, dt, source_end, freqs, identification=identification, freq_max=limit,
+    def attempt(limit, screen, operations=identification):
+        earlier = _modal_read.restart() if _modal_read is not None else None
+        result = _record_end_attempt(
+            records, dt, source_end, freqs, identification=operations, freq_max=limit,
             rounding_groups=rounding_groups, _record_results=_record_results,
             known_drives=drives, n_record=n_record, scale_groups=scale_groups,
-            _channel_labels=_channel_labels, reader=reader, screen=screen)
+            _channel_labels=_channel_labels, reader=reader, screen=screen, _modal_read=_modal_read)
+        if earlier and screen.refused:
+            _modal_read.repeated = earlier
+        return result
 
+    if identification.thinned is not None:
+        reading = identification.thinned(identification.identify)
+        operations = replace(identification, identify=reading.identify)
+        result = check_residual(partial(attempt, operations=operations), freq_max, _record_results)
+        if not reading.changed or not (reading.refused or _full_windows_decide(result, closing_bound, dt)):
+            return result
+        if _record_results is not None:
+            _record_results.clear()
     return check_residual(attempt, freq_max, _record_results)
+
+
+def _full_windows_decide(result, bound, dt):
+    from rfx.core.jax_utils import is_tracer
+
+    if bound is not None and is_tracer(bound.get('tau_max')):
+        bound = None
+    _, row = with_echo_bound(result.db, result._asdict(), bound, dt)
+    if row.get('echo_bound_refused'):
+        return False
+    return {row['status'], *(row.get('status_per_entry') or {}).values()} != {'fail'}
 
 
 _channel_tail_witness = record_end_error
@@ -1036,7 +972,7 @@ _channel_tail_witness = record_end_error
 
 def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_max,
                         rounding_groups, _record_results, known_drives, n_record,
-                        scale_groups, _channel_labels, reader, screen):
+                        scale_groups, _channel_labels, reader, screen, _modal_read):
     from rfx.core.jax_utils import is_tracer
     from rfx.sparams._settling_groups import column_metadata
     from rfx.measurement.dft import host_stamp
@@ -1050,7 +986,8 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
         rounding_groups=rounding_groups if reader is None else None,
         _record_results=_record_results, known_drives=known_drives,
         n_record=n_record, scale_groups=scale_groups, _channel_labels=_channel_labels,
-        _tails=tails, _window_starts=windows, _screen=screen, _identity=reader is None)
+        _tails=tails, _window_starts=windows, _modal_read=_modal_read, _screen=screen,
+        _identity=reader is None)
     result = result._replace(tails_per_channel={k: v[0] for k, v in tails.items()},
                              second_tails_per_channel={k: v[1] for k, v in tails.items()},
                              window_starts=windows)
@@ -1099,23 +1036,25 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
     for entry, operands in entries_with_ended_columns(reader, bins, dt, spectra, aligned_tails, sigma).items():
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
         extra: dict[str, np.ndarray] = {}
-        for weights in operands:
-            q = sum(w * spectra[name] for name, w in weights.items())
-            numerator = sum(abs(w) * abs(aligned_tails[name][0])
+        read = reader.get('entry_bins', {}).get(entry, slice(None))
+        for operand in operands:
+            weights = {name: w[read] if np.ndim(w) else w for name, w in operand.items()}
+            q = sum(w * spectra[name][read] for name, w in weights.items())
+            numerator = sum(abs(w) * abs(aligned_tails[name][0][read])
                             for name, w in weights.items() if name not in skip)
-            alternate = sum(abs(w) * abs(aligned_tails[name][1])
+            alternate = sum(abs(w) * abs(aligned_tails[name][1][read])
                             for name, w in weights.items() if name not in skip)
             with np.errstate(divide='ignore', invalid='ignore'):
                 for name, w in weights.items():
                     if name in screen.amount and name not in skip:
-                        term = np.where(np.asarray(w) != 0, abs(w) * residual[name] / abs(q), 0.)
-                        extra[name] = extra.get(name, 0.) + term
-                error += numerator / abs(q)
-                other += alternate / abs(q)
-                kappa += sum(abs(w) * abs(spectra[name]) for name, w in weights.items()) / abs(q)
-                floor += sum(abs(w) * sigma[name] for name, w in weights.items()) / abs(q)
-        error += kappa * drive
-        other += kappa * drive
+                        term = np.where(np.asarray(w) != 0, abs(w) * residual[name][read] / abs(q), 0.)
+                        extra.setdefault(name, np.zeros(bins.size))[read] += term
+                error[read] += numerator / abs(q)
+                other[read] += alternate / abs(q)
+                kappa[read] += sum(abs(w) * abs(spectra[name][read]) for name, w in weights.items()) / abs(q)
+                floor[read] += sum(abs(w) * sigma[name] for name, w in weights.items()) / abs(q)
+        error[read] += kappa[read] * drive[read]
+        other[read] += kappa[read] * drive[read]
         errors[entry], kappas[entry], floors[entry] = error, kappa, floor
         second_errors[entry] = other
         entry_reason = ''

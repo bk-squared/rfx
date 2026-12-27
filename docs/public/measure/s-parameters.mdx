@@ -133,6 +133,44 @@ Two rules for this measurement:
   out in the run with the object. `until_decay=` stops each run at its own
   step, so the two records would differ in length.
 
+### At one angle of incidence
+
+A tilted plane wave on a periodic cell keeps its transverse momentum, not its
+angle: at frequency f the wave runs at `asin(sin(angle_deg) * f0 / f)`. Only the
+bin at `f0` lies at `angle_deg`. For R and T at a fixed angle, set `f0` to the
+frequency you want and read that bin alone. A curve of N points takes N pairs of
+runs of a cell a few mesh cells wide.
+
+```python
+def panel_run(f0, angle, polarization, with_panel):
+    s = Simulation(freq_max=14e9, domain=(0.07, 4e-3, 4e-3), dx=1e-3, cpml_layers=20,
+                   boundary=dict(x="cpml", y="periodic", z="periodic"))
+    if with_panel:
+        s.add_material("panel", eps_r=2.2, sigma=1e-3)
+        s.add(Box((0.03, 0, 0), (0.04, 4e-3, 4e-3)), material="panel")
+    s.add_tfsf_source(f0=f0, bandwidth=0.05, polarization=polarization, angle_deg=angle)
+    s.add_flux_monitor(axis="x", coordinate=0.02, freqs=[f0], name="refl")
+    s.add_flux_monitor(axis="x", coordinate=0.05, freqs=[f0], name="trans")
+    return s.run(n_steps=7000).flux_monitors
+
+def panel_r_t(f0, angle, polarization):        # "ez" is TE, "p" is TM
+    ref, dut = (panel_run(f0, angle, polarization, k) for k in (False, True))
+    reflected = subtract_flux_monitors(dut["refl"], ref["refl"])
+    return (-float(flux_spectrum(reflected)[0] / flux_spectrum(ref["refl"])[0]),
+            float(flux_spectrum(dut["trans"])[0] / flux_spectrum(ref["trans"])[0]))
+
+print("TE", panel_r_t(8e9, 30.0, "ez"), "TM", panel_r_t(8e9, 30.0, "p"))
+```
+
+Keep the bandwidth small. The pulse must hold little power near `f0 * sin(angle_deg)`,
+where the wave runs along the panel and dies out slowly. A finer mesh needs
+more steps for the same record: twice as many at half the cell size.
+
+This panel was checked against the closed form at 30° and 60°, TE and TM, from 8 to
+13 GHz. With 1 mm cells the error of R and of T is at most 0.008 of the incident
+power, and it falls about four times when the cells are halved. The wave tilts in
+the xy plane; other tilt planes are not available.
+
 `add_flux_monitor(size=, center=)` limits the monitor to a finite rectangle;
 the [flux regions guide](https://github.com/bk-squared/rfx/blob/main/docs/guides/flux_regions.md)
 explains how that rectangle lands on the grid.
@@ -188,7 +226,7 @@ only that calculator gives S-parameters for it:
 |---|---|---|
 | lumped `add_port(...)` (one cell) | `run(compute_s_params=True)` | `result.s_params`, `result.freqs` |
 | wire `add_port(..., extent=...)` | `run(compute_s_params=True)` | `result.s_params`, `result.freqs` |
-| lumped or wire, inside `jax.grad` | `forward(port_s11_freqs=...)` | the port S-matrix in `ForwardResult.s_params`; columns of ports not driven are NaN |
+| lumped or wire, inside `jax.grad` | `forward(port_s11_freqs=...)` | the port S-matrix in `ForwardResult.s_params`; every column on a graded mesh; on a uniform mesh the driven port's column, the others NaN |
 | microstrip `add_msl_port(...)` | `compute_msl_s_matrix()` | `MSLSMatrixResult` (`.S`, `.freqs`, `.reliable`, …) |
 | rectangular waveguide `add_waveguide_port(...)` | `compute_waveguide_s_matrix()` | `WaveguideSMatrixResult` (`.s_params`, `.freqs`, …) |
 | coaxial `add_coaxial_port(...)` | `compute_coaxial_line_reflection()` (one-port) or `compute_coaxial_two_port()` | their own result objects |
@@ -233,14 +271,23 @@ every column is filled. Use `s_param_freqs=` to choose the frequencies.
 On a graded mesh over several devices, set `n_steps` to the length you want and
 omit `s_param_n_steps`, or set both equal; another length is refused.
 
-`forward(port_s11_freqs=...)` reads only the one record it runs, so it fills
-only the column of the port driven in it; the other columns are NaN, and a
-record with two or more driven ports is refused (each entry would be a sum
-over the drives). Drive one port per call, with the others passive
-(`excite=False`). S11 is `s_params[0, 0]`, S21 `s_params[1, 0]`.
+What `forward(port_s11_freqs=...)` fills depends on the mesh. On a graded mesh
+with two or more ports it drives each port in turn, passive ports included, and
+fills every column, on one device or several. On a uniform mesh it reads only
+the one record it runs: it fills the column of the port driven in it, the other
+columns are NaN, and a record with two or more driven ports is refused (each
+entry would be a sum over the drives). There, drive one port per call, with the
+others passive (`excite=False`). S11 is `s_params[0, 0]`, S21 `s_params[1, 0]`.
+
+`forward(ringdown=...)` also reads one record, and takes wire ports only. On a
+graded mesh it fills the driven port's column; on a uniform mesh it accepts a
+single wire port.
+
+Put lumped and wire ports in one model only on a graded mesh. On a uniform mesh
+`run()` refuses to form S, and `forward()` fills only the driven port's column.
 
 When every port is passive, a request that reads one record
-(`forward(port_s11_freqs=...)`, or `run()` with a single wire port) has no S
+(`forward(port_s11_freqs=...)` on a uniform mesh or with a single port, or `run()` with a single wire port) has no S
 to give: an explicit request is refused, and a default one warns and returns
 no S. The per-port V, I and V_ref spectra stay available in
 `lumped_port_sparams` / `wire_port_sparams` from `run(compute_s_params=False)`.

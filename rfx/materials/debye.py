@@ -19,6 +19,9 @@ The E update becomes (including conductivity σ):
     Cb    = dt / γ
     Cc_p  = (1 - α_p) / γ
 
+The update stores ``loss = 1 - Ca`` and ``relax_p = 1 - α_p``, not the factors: next to 1 float32
+holds them only in steps of 6e-8.
+
 Every quantity that depends on the material is built PER E COMPONENT:
 an E component lies on an edge shared by four cells, and its constitutive
 parameters are the tangential (arithmetic) mean over those cells -- ε_∞ and σ
@@ -68,25 +71,34 @@ class DebyePole(NamedTuple):
     tau: float
 
 
+def _polarization(coeffs, c, p, old, new, box):
+    from rfx.stepping.pole_support import local_factor, region
+
+    s = region(box)
+    beta = per_component(coeffs.beta, "beta")[c]
+    return p + (local_factor(beta, box) * (new[s][None] + old[s][None])
+                - local_factor(coeffs.relax, box) * p)
+
+
 def debye_e_component(coeffs: DebyeCoeffs, c: int, e_old, curl, p,
-                      fdtype=None, pdtype=None):
+                      fdtype=None, pdtype=None, box=None):
     """One E component's Debye step: ``(E^{n+1}, P^{n+1})`` for component
     ``c`` (0, 1, 2) with its own coefficients.
 
-        E^{n+1} = Ca_c·E^n + Cb_c·curl + Σ_p Cc_{p,c}·P_p^n
-        P_p^{n+1} = α_p·P_p^n + β_{p,c}·(E^{n+1} + E^n)
+        E^{n+1} = E^n + (Cb_c·curl + Σ_p Cc_{p,c}·P_p^n - loss_c·E^n)
+        P_p^{n+1} = P_p^n + (β_{p,c}·(E^{n+1} + E^n) - relax_p·P_p^n)
 
     ``fdtype`` / ``pdtype``: the carry dtypes to narrow back to;
     ``None`` leaves the result as computed (the distributed slab bodies).
     """
-    ca = per_component(coeffs.ca, "ca")[c]
+    loss = per_component(coeffs.loss, "loss")[c]
     cb = per_component(coeffs.cb, "cb")[c]
     cc = per_component(coeffs.cc, "cc")[c]
-    beta = per_component(coeffs.beta, "beta")[c]
-    e_new = ca * e_old + cb * curl + jnp.sum(cc * p, axis=0)
+    from rfx.stepping.pole_support import correction
+    e_new = e_old + (cb * curl + correction(cc, p, box, e_old.shape) - loss * e_old)
     if fdtype is not None:
         e_new = e_new.astype(fdtype)
-    p_new = coeffs.alpha * p + beta * (e_new[None] + e_old[None])
+    p_new = _polarization(coeffs, c, p, e_old, e_new, box)
     if pdtype is not None:
         p_new = p_new.astype(pdtype)
     return e_new, p_new
@@ -102,10 +114,11 @@ def close_debye_polarization(coeffs: DebyeCoeffs, p_old: DebyeState, before, aft
     current source leaves is too small.
     """
     return DebyeState(*(
-        (coeffs.alpha * p + per_component(coeffs.beta, "beta")[c] * (new[None] + old[None]))
+        _polarization(coeffs, c, p, old, new, p_old.box)
         .astype(jnp.promote_types(p.dtype, new.dtype))
         for c, (p, old, new) in enumerate(zip(
-            (p_old.px, p_old.py, p_old.pz), (before.ex, before.ey, before.ez), (after.ex, after.ey, after.ez)))))
+            (p_old.px, p_old.py, p_old.pz), (before.ex, before.ey, before.ez), (after.ex, after.ey, after.ez)))),
+        box=p_old.box)
 
 
 _LAZY_EXPORTS = {

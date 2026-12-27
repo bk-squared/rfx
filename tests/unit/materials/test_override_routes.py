@@ -180,7 +180,10 @@ _WIRE_MAIN = {'eps_override': {'eps_update': [[1.84375, 1.90625, 1.875, 1.875, 1
                                           ("sigma_override", "sigma"),
                                           ("mu_r_override", "mu_r")])
 def test_wire_radius_background_dependence_matches_main(keyword, field):
-    """Around the wire, mu is the harmonic value of the face times the factor of the uniform background."""
+    """Around the wire, mu is the harmonic value of the face times the factor of the uniform background.
+
+    The four edges beside the pin also hold a quarter of its conductivity, as they do of its permittivity.
+    """
     sim, grid = _model("uniform", wire=True)
     cells = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[0]
     idx = np.indices(grid.shape)
@@ -190,7 +193,13 @@ def test_wire_radius_background_dependence_matches_main(keyword, field):
     points = [(5, 4, 2), (4, 4, 2), (6, 4, 2), (5, 3, 2), (5, 5, 2)]
     for name, expected in _WIRE_MAIN[keyword].items():
         actual = np.asarray([[v[p] for p in points] for v in getattr(realized, name)])
-        np.testing.assert_array_equal(actual, np.asarray(expected, np.float32))
+        expected = np.asarray(expected)
+        if name == "sigma_update":
+            port = 80.
+            expected[2, 1:] += (expected[2, 0] - port) / 4
+            np.testing.assert_allclose(actual, expected, atol=3e-6, rtol=0)
+        else:
+            np.testing.assert_array_equal(actual, np.asarray(expected, np.float32))
 
 
 @pytest.mark.parametrize("keyword,operand", [("eps_override", "eps_update"),

@@ -168,9 +168,9 @@ def test_pole_storage_uses_electric_volumes_and_real_complex_work():
         r = jnp.full(shape, .3)
         d = jnp.full(shape, .1)
         carry = dict(fdtd=SimpleNamespace(ez=e),
-                     debye=SimpleNamespace(pz=p * EPS_0),
-                     lorentz=SimpleNamespace(pz=p * EPS_0, vz=v * EPS_0))
-        debye = SimpleNamespace(alpha=r, beta=(None, None, c))
+                     debye=SimpleNamespace(pz=p * EPS_0, box=None),
+                     lorentz=SimpleNamespace(pz=p * EPS_0, vz=v * EPS_0, box=None))
+        debye = SimpleNamespace(relax=1 - r, beta=(None, None, c))
         lorentz = SimpleNamespace(damping=(None, None, d), restoring=r, c=(None, None, c))
         dv = jnp.array([3., 4.]).reshape(2, 1, 1)
         w = pole_energy(carry, debye, lorentz, region, ((None, None, dv), None), (2,))

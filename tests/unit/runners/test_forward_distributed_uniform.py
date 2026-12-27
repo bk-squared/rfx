@@ -319,10 +319,8 @@ def test_requested_port_fields_match_one_device_forward(family):
     assert isinstance(actual.settling_witness, dict)
 
 
-def test_multi_port_s_requests_are_refused_on_this_path():
-    """Two excited ports in one record: both entries refuse S with the same words
-    (#1660's isolated-drive rule). A passive second port, which one-device forward()
-    takes, is refused here by the multi-device lane's passive-port refusal."""
+def test_multi_port_forward_requires_one_drive():
+    """Both uniform paths read the driven column and leave other columns unmeasured."""
     from tests.contracts.run_forward_census import build_p_lumped
 
     def port_scene(excite_second):
@@ -339,9 +337,13 @@ def test_multi_port_s_requests_are_refused_on_this_path():
         messages.append(str(caught.value))
     assert messages[0] == messages[1]
 
-    with pytest.raises(NotImplementedError, match="passive port"):
-        port_scene(False).forward(n_steps=150, distributed=True, devices=devices(),
-                                  port_s11_freqs=freqs, skip_preflight=True)
+    actual = port_scene(False).forward(n_steps=150, distributed=True, devices=devices(),
+                                       port_s11_freqs=freqs, skip_preflight=True)
+    reference = port_scene(False).forward(n_steps=150, checkpoint=False,
+                                          port_s11_freqs=freqs, skip_preflight=True)
+    assert np.isfinite(actual.s_params[:, 0]).all() and np.isnan(actual.s_params[:, 1]).all()
+    peak = np.max(np.abs(reference.s_params[:, 0]))
+    np.testing.assert_allclose(actual.s_params[:, 0], reference.s_params[:, 0], rtol=0, atol=1e-4 * peak)
 
 
 def test_gradient_of_port_s_refused_in_plain_words():

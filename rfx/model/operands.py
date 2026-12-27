@@ -85,6 +85,7 @@ OPERANDS = {
         ("sigma_update", 0, "component conductivity", (OperandKind.SIGMA,)),
         ("mu_update", 1, "component permeability", (OperandKind.MU,)),
         ("sheet", None, "surface-impedance sheet, checked through sheet_impedance", ()))},
+    "materials.components.debye.coefficients.0": (1, "Debye pole medium", frozenset({OperandKind.DEBYE})),
     **{f"materials.components.lorentz.coefficients.{index}":
        (1, "Drude/Lorentz pole medium", frozenset({OperandKind.LORENTZ, OperandKind.DRUDE}))
        for index in (0, 1)},
@@ -193,7 +194,10 @@ def node_tensor_operands(nodes, *, periodic=(False, False, False)):
 
 def _leaves(value, name, *, periodic=(False, False, False)):
     from rfx.geometry.node_tensor import NodeTensor
+    from rfx.model.pole_support import PoleBox
 
+    if isinstance(value, PoleBox):
+        return
     if isinstance(value, NodeTensor):
         value = node_tensor_operands(value, periodic=periodic)
     if value is None:
@@ -254,8 +258,8 @@ def realized_operands(grid, materials, updates, localized) -> tuple[OperandRecor
             continue
         if vacuum == "poles":
             coeffs = value[0]
-            names = ("alpha", "beta") if name == "debye" else ("damping", "restoring", "c")
-            value = {key: (jax.tree.map(lambda leaf: leaf - 1, getattr(coeffs, key)) if key in ("damping", "restoring")
+            names = ("relax", "beta") if name == "debye" else ("damping", "restoring", "c")
+            value = {key: (jax.tree.map(lambda leaf: leaf - 1, getattr(coeffs, key)) if key in ("damping", "restoring", "relax")
                            else getattr(coeffs, key)) for key in names}
             vacuum = 0
         elif vacuum == "sheet":

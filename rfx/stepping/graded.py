@@ -290,6 +290,7 @@ def make_graded_step(
                                          ctx.cpml_grid, ctx.cpml_axes_eff,
                                          materials=frame.materials, e_loss=frame.invariants["e_loss"],
                                          inv_eps_r_update=frame._cpml_inv_eps_r,
+                                         e_curl_coeff=frame.invariants.get("cpml_face_curl"),
                                          boundary=ctx.curl_boundary, debye=frame.debye_coeffs, lorentz=frame.lorentz_coeffs)
         if ctx.use_sheet_impedance:
             from rfx.stepping.conductors import added_e, sheet_takes_added
@@ -425,9 +426,9 @@ def make_graded_step(
         if ctx.use_cpml:
             new_carry["cpml"] = frame.cpml_new
         if ctx.use_debye:
-            from rfx.stepping.graded_setup import _polarization_alpha
+            from rfx.stepping.graded_setup import _polarization_relax
             coeffs = frame.debye_coeffs if ctx.use_lorentz else frame.debye_coeffs._replace(
-                alpha=_polarization_alpha(frame.debye_coeffs, frame.carry["debye"].px))
+                relax=_polarization_relax(frame.debye_coeffs, frame.carry["debye"].px))
             new_carry["debye"] = close_debye_polarization(
                 coeffs, frame.carry["debye"], frame.carry["fdtd"], frame.st)
         if ctx.use_lorentz and frame.lorentz_new is not None:

@@ -91,6 +91,7 @@ class NonUniformGrid(NamedTuple):
     pmc_faces: frozenset[str] = frozenset()
     boundary_depths: tuple[FaceDepth, ...] | None = None
     wrapped_axes: str = ""
+    freq_max: float | None = None
 
     @property
     def step_periodic(self) -> tuple[bool, bool, bool]:

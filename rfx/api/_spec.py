@@ -1125,7 +1125,7 @@ class CoaxialLineReflectionResult(NamedTuple):
     ``recurrence_residual`` gates single-TEM validity per frequency (0 = clean).
     ``annulus_cells=(outer-inner)/dx`` below ~3.5 degrades high-frequency reflection.
     ``status`` is ``"passed"``, ``"under_resolved"`` (coarse annulus), or
-    ``"contaminated"`` (recurrence gate exceeded at any frequency).
+    ``"contaminated"`` (recurrence gate exceeded, or no wave found, at any frequency).
     ``settling_db`` and ``settling_witness`` judge all plane voltages and the probe against the two-port's -40 dB bar.
     The ``eps_scale`` path returns nan and an undetermined witness.
     """

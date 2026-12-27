@@ -3,7 +3,7 @@
 import numpy as np
 
 
-def coax_extraction_status(annulus_cells, recurrence_residual=None, *, traced: bool) -> str:
+def coax_extraction_status(annulus_cells, recurrence_residual=None, *, traced: bool, s_params=None) -> str:
     """Classify geometry resolution and, on concrete paths, fit cleanliness.
 
     On a traced path the recurrence-residual check is not evaluated: a Python
@@ -14,6 +14,8 @@ def coax_extraction_status(annulus_cells, recurrence_residual=None, *, traced: b
         return "under_resolved"
     if traced:
         return "differentiable"
-    if float(np.max(recurrence_residual)) > 0.1:
+    if s_params is not None and not np.isfinite(s_params).all():
+        return "contaminated"
+    if not np.all(np.asarray(recurrence_residual) <= 0.1):
         return "contaminated"
     return "passed"

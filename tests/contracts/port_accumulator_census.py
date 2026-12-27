@@ -34,8 +34,6 @@ DELEGATED = {
 }
 ALGEBRA = {
     ('rfx/measurement/probes.py', 'extract_s11_normalised'): 1,
-    ('rfx/measurement/waveguide_modal.py', '_overlap_to_waves'): 1,
-    ('rfx/measurement/waveguide_s.py', '_extract_global_waves'): 1,
 }
 
 

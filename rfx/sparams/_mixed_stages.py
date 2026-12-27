@@ -359,8 +359,9 @@ def _prepare_mixed_drive(
     GaussianPulse, _dc, _register_msl_h_planes, declaration_variant, entries, fam, freqs_arr,
     h_stencils, jnp, loc, observers, probe_xs, run_idx, self,
 ):
+    from rfx.sources.port_drive import isolated_port
     run_ports = [
-        _dc.replace(pe, excite=calculator_drive(fam == "lw" and k == loc, excite=pe.excite))
+        isolated_port(pe, fam == "lw" and k == loc, self._freq_max)
         for k, pe in enumerate(self._ports)
     ]
     run_msl = []

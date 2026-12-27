@@ -1,12 +1,13 @@
 """Admission of the explicit Lorentz update on realized cell pole patterns.
 
 The state is (e, h, p_1, v_1, ...), with polarization in eps0 units and
-v the per-step polarization increment. Cell patterns use their lowest epsilon and
-both conductivity extrema, including Debye polarizations in the same cells.
+v the per-step polarization increment. Extrema can certify a passive set.
+Any uncertain decision uses co-located materials, poles and curl budgets.
 """
 from __future__ import annotations
 
 from rfx.errors import RfxRefusal
+from rfx.model.pole_hosts import Hosts, actual_rows, passive_cover
 
 from typing import NamedTuple
 
@@ -84,9 +85,10 @@ class CourantBudget(float):
     1 mm cells beside 0.25 mm cells is bounded up to the 1 mm limit).
     """
 
-    def __new__(cls, cells):
+    def __new__(cls, cells, periodic=(False, False, False)):
         self = super().__new__(cls, C0 * C0 * sum(1.0 / float(np.min(c)) ** 2 for c in cells))
         self.cells = tuple(np.asarray(c, dtype=np.float64) for c in cells)
+        self.periodic = periodic
         return self
 
     def local(self, selected):
@@ -97,9 +99,9 @@ class CourantBudget(float):
     def local_axes(self, occupied_per_axis):
         """Budget of global axis projections, including one neighbour."""
         if any(_is_abstract(v) for v in occupied_per_axis):
-            return _ArrayBudget(self.cells).local_axes(occupied_per_axis)
+            return _ArrayBudget(self.cells, self.periodic).local_axes(occupied_per_axis)
         total = 0.0
-        for occupied, sizes in zip(occupied_per_axis, self.cells):
+        for axis, (occupied, sizes) in enumerate(zip(occupied_per_axis, self.cells)):
             occupied = np.asarray(_concrete(occupied), dtype=bool)
             if sizes.size == occupied.size - 1:
                 sizes = np.append(sizes, sizes[-1])
@@ -108,6 +110,9 @@ class CourantBudget(float):
             near = occupied.copy()
             near[1:] |= occupied[:-1]
             near[:-1] |= occupied[1:]
+            if self.periodic[axis]:
+                near[0] |= occupied[-1]
+                near[-1] |= occupied[0]
             total += 1.0 / float(np.min(sizes[near])) ** 2
         return C0 * C0 * total
 
@@ -115,13 +120,14 @@ class CourantBudget(float):
 class _ArrayBudget:
     """Local metric reductions when the cell spine or occupancy is abstract."""
 
-    def __init__(self, cells):
+    def __init__(self, cells, periodic=(False, False, False)):
         self.cells = cells
+        self.periodic = periodic
 
     def local_axes(self, occupied_per_axis):
         import jax.numpy as jnp
         total = 0.
-        for occupied, sizes in zip(occupied_per_axis, self.cells):
+        for axis, (occupied, sizes) in enumerate(zip(occupied_per_axis, self.cells)):
             occupied, sizes = jnp.asarray(occupied), jnp.atleast_1d(sizes)
             if sizes.size == occupied.size - 1:
                 sizes = jnp.concatenate((sizes, sizes[-1:]))
@@ -129,6 +135,8 @@ class _ArrayBudget:
                 raise ValueError("pole stability: occupied axes and cell sizes do not align")
             near = occupied | jnp.concatenate((occupied[1:], jnp.array([False])))
             near |= jnp.concatenate((jnp.array([False]), occupied[:-1]))
+            if self.periodic[axis]:
+                near = occupied | jnp.roll(occupied, 1) | jnp.roll(occupied, -1)
             total += 1. / jnp.min(jnp.where(near, sizes, jnp.inf)) ** 2
         return C0 * C0 * total
 
@@ -144,9 +152,10 @@ def courant_budget(grid):
     if not callable(getattr(grid, "cells", None)):
         return None
     cells = tuple(_concrete(grid.cells(a)) for a in axes)
+    periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
     if any(_is_abstract(c) for c in cells):
-        return _ArrayBudget(cells)
-    return CourantBudget([_cells(grid, a) for a in axes])
+        return _ArrayBudget(cells, periodic)
+    return CourantBudget([_cells(grid, a) for a in axes], periodic)
 
 
 def _cells(grid, axis):
@@ -366,6 +375,9 @@ class PoleSetExtremes(NamedTuple):
     debye: tuple = ()
     map_corners: tuple = ()
     mu_low: object = 1.
+    hosts: tuple = ()
+    readers: tuple = ()
+    component: str | None = None
 
 
 def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
@@ -429,7 +441,7 @@ def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
     sigma = values[1]
     xs = np if not (abstract_masks or is_tracer(sigma)
                     or not getattr(sigma, "is_fully_addressable", True)) else xp
-    records = []
+    records: list = []
     for index, (pattern, count) in enumerate(zip(patterns, counts)):
         if not np.any(pattern):
             continue
@@ -444,10 +456,12 @@ def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
         from rfx.materials.pole_map import SampledPoleMap, pattern_corner
         chosen_list: list = []
         map_corners = []
+        mapped = []
         for p, present in zip(lp, pattern):
             if not present:
                 continue
             if isinstance(p, SampledPoleMap):
+                mapped.append((p.delta, _concrete(p.kappa), p.centres))
                 p, position = pattern_corner(p, selected, xp)
                 map_corners.append((len(chosen_list), position))
             chosen_list.append(p)
@@ -465,8 +479,12 @@ def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
             if not abstract_masks:
                 global_x[view.x0:view.x1] = occupied[0]
             occupied = (global_x,) + occupied[1:]
+        host = Hosts(selected, materials.eps_r, materials.sigma, mu,
+                     0 if view is None else view.x0, shape[0] if view is None else view.nx,
+                     tuple(mapped))
         records.append(PoleSetExtremes(int(unique_codes[index]), chosen, eps_low,
-                                      sigma_low, sigma_high, count, occupied, debye, tuple(map_corners), mu_low))
+                                      sigma_low, sigma_high, count, occupied, debye,
+                                      tuple(map_corners), mu_low, (host,)))
     return tuple(records)
 
 
@@ -487,6 +505,8 @@ def combine_pole_extremes(records_from_all_slabs):
                       previous.count, record.count, *previous.occupied, *record.occupied)
             xp = jnp if any(is_tracer(v) for v in values) else np
             combined[record.code] = previous._replace(
+                hosts=previous.hosts + record.hosts,
+                readers=previous.readers + record.readers,
                 mu_low=xp.minimum(previous.mu_low, record.mu_low),
                 eps_low=xp.minimum(previous.eps_low, record.eps_low),
                 sigma_low=xp.minimum(previous.sigma_low, record.sigma_low),
@@ -558,67 +578,118 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
     Cells whose step is above their Courant limit without any pole are left to
     ``refuse_subluminal_cells`` at step setup.
     """
+    import jax
     from rfx._traced_check import traced_check
 
     if budget is None:
         return
+    widths = getattr(budget, "cells", ())
+    periodic = getattr(budget, "periodic", (False, False, False))
+
+    def failures(eps, low, high, step, bound, mu, count, corners, hosts, sizes, *parameters,
+                 n_lorentz, readers, member, component):
+        if not int(count):
+            return
+        poles = np.asarray(parameters[:3 * n_lorentz], dtype=np.float64).reshape(-1, 3)
+        debye = np.asarray(parameters[3 * n_lorentz:], dtype=np.float64).reshape(-1, 2)
+        eps, low, high, step, bound, mu = map(float, (eps, low, high, step, bound, mu))
+        if not hosts:
+            yield evaluate(component, eps, low, high, step, bound, mu, int(count), corners, poles, debye)
+            return
+        if passive_cover(eps, mu, low, high, poles, debye, step, bound):
+            upper_x = 4.0 * step**2 * bound / mu
+            if max(largest_growth(eps, s, poles, step, upper_x, debye=debye)
+                   for s in (low, high)) <= 1.0 + ROOT_TOLERANCE:
+                return
+        for e, sigma, m, b, n, active, positions in actual_rows(
+                hosts, sizes, periodic, bound, poles, corners, readers, member, debye, step):
+            yield evaluate(component, e, sigma, sigma, step, b, m, n, positions, active, debye)
+
+    def evaluate(component, eps, low, high, step, budget, mu, count, corners, pole_values, debye):
+        if not (np.all(np.isfinite([eps, low, high, step, mu, budget]))
+                and np.all(np.isfinite(pole_values)) and np.all(np.isfinite(debye))
+                and eps > 0 and mu > 0):
+            raise RfxRefusal("cannot judge pole stability on invalid material or cell data")
+        budget /= float(mu)
+        if eps * mu < 1. and step * step * budget > eps * (1.0 + ROOT_TOLERANCE):
+            return
+        growth = max(largest_growth(eps, s, pole_values, step, 4.0 * step * step * budget, debye=debye)
+                     for s in (low, high))
+        if growth <= 1.0 + ROOT_TOLERANCE:
+            return
+        return growth, (component, eps, low, high, step, budget, count, corners, pole_values, debye)
+
+    def stable_step(tightest, component, eps, low, high, step, budget, count, corners, pole_values, debye):
+        """The largest stable step of a failed host, or None where a tighter host already covers it."""
+        sigmas = tuple(dict.fromkeys((low, high)))
+        if tightest is not None and max(largest_growth(
+                eps, s, pole_values, tightest, 4.0 * tightest * tightest * budget, debye=debye)
+                for s in sigmas) <= 1.0 + ROOT_TOLERANCE:
+            return None
+        limits = [largest_stable_step(eps, s, pole_values, step, budget, debye=debye) for s in sigmas]
+        return 0. if any(v is None for v in limits) else min(limits)
+
+    def message(growth, stable, component, eps, low, high, step, budget, count, corners, pole_values, debye):
+        if not stable:
+            limit = "no stable step found"
+            remedy = "use finer cells; or raise eps_inf"
+        else:
+            limit = (f"largest stable step for this set is {stable} s; "
+                     f"dt/stable = {step / stable:.6g}")
+            remedy = (f"pass dt={stable}" if grid_kind == "NonUniformGrid" else
+                      "use finer cells, or declare a dz_profile/dx_profile/dy_profile "
+                      f"so that dt={stable} can be passed") + "; or raise eps_inf"
+        names = ", ".join(f"(omega_0={w:.6g}, delta={d:.6g}, kappa={k:.6g})"
+                          for w, d, k in pole_values)
+        if corners:
+            names += "; " + ", ".join(
+                f"LorentzPoleMap corner {int(i)} at {tuple(float(x) for x in position)} m"
+                for i, position in corners)
+        label = "Lorentz/Drude poles"
+        if component is not None:
+            label = f"CellComponents E{component} " + (label if len(pole_values) else "Debye poles")
+        return (
+            f"{label} {names} on {count} cells, eps_low={eps:.6g}, "
+            f"sigma_low={low:.6g}, sigma_high={high:.6g}: unstable at this model's time step "
+            f"dt = {step:.6g} s; growth per step = {growth:.9g}; {limit}. To run: {remedy}.")
+
+    inputs, metadata = [], []
     for record in records:
         local = budget.local_axes(record.occupied) if hasattr(budget, "local_axes") else float(budget)
-
-        def check(eps, low, high, step, budget, mu, count, corners, *parameters, n_lorentz=len(record.poles)):
-            pole_values = np.asarray(parameters[:3 * n_lorentz], dtype=np.float64).reshape(-1, 3)
-            debye = np.asarray(parameters[3 * n_lorentz:], dtype=np.float64).reshape(-1, 2)
-            eps, low, high, step = map(float, (eps, low, high, step))
-            count, budget = int(count), float(budget)
-            budget /= float(mu)
-            if not count:
-                return
-            if not (np.all(np.isfinite([eps, low, high, step])) and np.all(np.isfinite(pole_values)) and eps > 0):
-                return
-            if step * step * budget > eps * (1.0 + ROOT_TOLERANCE):
-                return
-            growth = max(largest_growth(eps, s, pole_values, step, 4.0 * step * step * budget, debye=debye)
-                         for s in (low, high))
-            if growth <= 1.0 + ROOT_TOLERANCE:
-                return
-            limits = [largest_stable_step(eps, s, pole_values, step, budget, debye=debye) for s in (low, high)]
-            stable = None if any(v is None for v in limits) else min(limits)
-            if stable is None:
-                limit = "no stable step found"
-                remedy = "use finer cells; or raise eps_inf"
-            else:
-                limit = (f"largest stable step for this set is {stable:.16g} s; "
-                         f"dt/stable = {step / stable:.6g}")
-                remedy = (f"pass dt={stable:.16g}" if grid_kind == "NonUniformGrid" else
-                          "use finer cells, or declare a dz_profile/dx_profile/dy_profile "
-                          f"so that dt={stable:.16g} can be passed") + "; or raise eps_inf"
-            names = ", ".join(f"(omega_0={w:.6g}, delta={d:.6g}, kappa={k:.6g})"
-                              for w, d, k in pole_values)
-            if corners:
-                names += "; " + ", ".join(
-                    f"LorentzPoleMap corner {int(i)} kappa_max at {tuple(float(x) for x in position)} m"
-                    for i, position in corners)
-            label = "Lorentz/Drude poles"
-            if component is not None:
-                label = f"CellComponents E{component} " + (label if n_lorentz else "Debye poles")
-            raise ValueError(
-                f"{label} {names} on {count} cells, eps_low={eps:.6g}, "
-                f"sigma_low={low:.6g}, sigma_high={high:.6g}: unstable at this model's time step "
-                f"dt = {step:.6g} s; growth per step = {growth:.9g}; {limit}. To run: {remedy}.")
-
-        args = (record.eps_low, record.sigma_low, record.sigma_high, dt, local, record.mu_low, record.count, record.map_corners,
-                *(v for p in record.poles + record.debye for v in p))
-        args = tuple(_concrete(v) for v in args)
-        if not in_program and any(_is_abstract(v) for v in args):
-            if not record.poles and _passive_debye(record):
-                continue
-            members = _eager_batch_members(args)
-            if members is None:
-                _refuse_traced_out_of_program()
-            for member in members:
-                check(*member)
+        args = (record.eps_low, record.sigma_low, record.sigma_high, dt, local, record.mu_low,
+                record.count, record.map_corners, record.hosts, widths,
+                *(_concrete(v) for p in record.poles + record.debye for v in p))
+        args = jax.tree.map(_concrete, args)
+        if not in_program and not record.poles and _passive_debye(record) and any(
+                _is_abstract(v) for v in jax.tree.leaves(args)):
             continue
-        traced_check("Lorentz/Drude poles", "time-step stability", check, *args, ordered=True)
+        inputs.append(args)
+        metadata.append((len(record.poles), record.readers, record.component or component))
+
+    def check(*sets, member=None):
+        """Report the tightest failed host across all tiles, components and pole patterns."""
+        failed = [failure for args, (n, readers, axis) in zip(sets, metadata, strict=True)
+                  for failure in failures(*args, n_lorentz=n, readers=readers, member=member, component=axis)
+                  if failure is not None]
+        tightest = worst = None
+        for growth, host in sorted(failed, key=lambda failure: -failure[0]):
+            stable = stable_step(tightest, *host)
+            if stable is not None and (tightest is None or stable < tightest):
+                tightest, worst = stable, (growth, stable, *host)
+                if not stable:
+                    break
+        if worst is not None:
+            raise ValueError(message(*worst))
+
+    leaves, tree = jax.tree.flatten(inputs)
+    if not in_program and any(_is_abstract(v) for v in leaves):
+        members = _eager_batch_members(leaves)
+        if members is None:
+            _refuse_traced_out_of_program()
+        for index, member in enumerate(members):
+            check(*jax.tree.unflatten(tree, member), member=index)
+        return
+    traced_check("Lorentz/Drude poles", "time-step stability", check, *inputs, ordered=True)
 
 
 def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, debye_spec=None,
@@ -628,12 +699,14 @@ def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, deb
         return
     from rfx.core.yee import electric_cells
     if any(getattr(materials, f, None) is not None for f in ("eps_r_cells_xyz", "sigma_cells_xyz")):
+        records = []
         for axis in range(3):
             pair = materials._replace(eps_r=electric_cells(materials, "eps_r", axis),
                                       sigma=electric_cells(materials, "sigma", axis),
                                       eps_r_cells_xyz=None, sigma_cells_xyz=None)
-            judge_pole_sets(pole_set_extremes(pair, lorentz_spec, debye_spec=debye_spec),
-                            dt, budget, grid_kind=grid_kind, in_program=in_program, component="xyz"[axis])
+            records.extend(r._replace(component="xyz"[axis]) for r in
+                           pole_set_extremes(pair, lorentz_spec, debye_spec=debye_spec))
+        judge_pole_sets(records, dt, budget, grid_kind=grid_kind, in_program=in_program)
         return
     judge_pole_sets(pole_set_extremes(materials, lorentz_spec, debye_spec=debye_spec),
                     dt, budget, grid_kind=grid_kind, in_program=in_program)
@@ -704,10 +777,10 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
                          in_program=True, mu_r=None):
     """Judge prebuilt component ADE terms, without assuming their source spec.
 
-    Invert the coefficients actually used: gamma=1/cc, eps=(1+ca)gamma/2,
-    sigma=(1-ca)gamma/dt; 1+delta dt=2/(1-b), w0^2 dt^2=2-a(1+delta dt),
+    Invert the coefficients actually used: gamma=1/cc, eps=(1-loss/2)gamma,
+    sigma=loss*gamma/dt; 1+delta dt=2/(1-b), w0^2 dt^2=2-a(1+delta dt),
     kappa=c(1+delta dt)/(eps0 dt^2). Debye tau and delta_eps follow from
-    alpha and beta by the same inversion. Undo backward edge means with the
+    relax and beta by the same inversion. Undo backward edge means with the
     run's periodic flags, check their round trip, then group pole parameters, reducing
     eps/sigma over their occupied cells and neighbours, never a global surrogate.
     """
@@ -728,16 +801,19 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
 
     def check(step, widths, coeffs, debye_coeffs, mu):
         step = float(step)
-        budget = CourantBudget(widths)
+        from rfx.core.yee import _material_wall_view, _walls_off_periodic
+        budget = CourantBudget(widths, periodic)
+        if mu is not None and np.ndim(mu):
+            mu = _material_wall_view(np.asarray(mu), _walls_off_periodic(high_wall, periodic), array_module=np)
         groups = {}
         for component in range(3):
-            ca = np.asarray(per_component(coeffs.ca, "ca")[component])
+            loss = np.asarray(per_component(coeffs.loss, "loss")[component])
             cc = np.asarray(per_component(coeffs.cc, "cc")[component])
-            precision = max(np.finfo(ca.dtype).eps, np.finfo(cc.dtype).eps)
-            ca = ca.astype(np.float64)
+            precision = max(np.finfo(loss.dtype).eps, np.finfo(cc.dtype).eps)
+            loss = loss.astype(np.float64)
             damping, restoring = np.asarray(coeffs.damping), np.asarray(coeffs.restoring)
             c = np.asarray(per_component(coeffs.c, "c")[component])
-            shape, n = ca.shape, damping.shape[0]
+            shape, n = loss.shape, damping.shape[0]
             def unaverage(values, *, positive=False):
                 return _unaverage_prebuilt(values, component, periodic, precision, positive=positive, high_wall=high_wall)
 
@@ -759,16 +835,16 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
                 return _check_prebuilt_cells(result, values, component, periodic, precision, high_wall=high_wall)
 
             with np.errstate(divide="ignore", invalid="ignore"):
-                eps = unaverage((1. + ca) / (2. * cc * EPS_0), positive=True)
-                sigma = unaverage((1. - ca) / (cc * step))
+                eps = unaverage((2. - loss) / (2. * cc * EPS_0), positive=True)
+                sigma = unaverage(loss / (cc * step))
             cell_c = np.stack([pole_cells(v) for v in c])
             columns = [v.reshape(-1) for terms in (damping, restoring, cell_c) for v in terms]
-            nd = 0 if debye_coeffs is None else debye_coeffs.alpha.shape[0]
+            nd = 0 if debye_coeffs is None else debye_coeffs.relax.shape[0]
             if nd:
                 beta = per_component(debye_coeffs.beta, "beta")[component]
                 cell_beta = np.stack([pole_cells(v) for v in beta])
                 columns.extend(np.asarray(v).reshape(-1) for terms in
-                               (debye_coeffs.alpha, cell_beta) for v in terms)
+                               (debye_coeffs.relax, cell_beta) for v in terms)
             rows, inverse = np.unique(np.stack(columns, axis=1), axis=0, return_inverse=True)
             for index, row in enumerate(rows):
                 dv, rv, cv = row[:3 * n].reshape(3, n)
@@ -783,26 +859,29 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
                 selected = (inverse == index).reshape(shape)
                 dp = ()
                 if nd:
-                    alpha, beta = row[3 * n:].reshape(2, nd)
+                    relax, beta = row[3 * n:].reshape(2, nd)
                     present = beta != 0.
-                    dp = tuple(zip(2. * beta[present] / (EPS_0 * (1. - alpha[present])),
-                                   step * (1. + alpha[present]) / (2. * (1. - alpha[present]))))
+                    dp = tuple(zip(2. * beta[present] / (EPS_0 * relax[present]),
+                                   step * (2. - relax[present]) / (2. * relax[present])))
                 if not np.all(np.isfinite([v for p in poles + dp for v in p])):
                     raise ValueError("cannot judge prebuilt Lorentz coefficients: non-finite recovered pole parameters")
                 key = (poles, dp)
                 low, sig_low, sig_high = np.min(eps[selected]), np.min(sigma[selected]), np.max(sigma[selected])
+                host = Hosts(selected, eps, sigma, 1. if mu is None else mu, 0, shape[0])
                 if key in groups:
-                    previous, e, lo, hi = groups[key]
-                    groups[key] = (previous | selected, min(e, low), min(lo, sig_low), max(hi, sig_high))
+                    previous, e, lo, hi, hosts = groups[key]
+                    groups[key] = (previous | selected, min(e, low), min(lo, sig_low),
+                                   max(hi, sig_high), hosts + (host,))
                 else:
-                    groups[key] = (selected, low, sig_low, sig_high)
+                    groups[key] = (selected, low, sig_low, sig_high, (host,))
         records = []
-        for code, ((poles, dp), (selected, eps, low, high)) in enumerate(groups.items()):
+        for code, ((poles, dp), (selected, eps, low, high, hosts)) in enumerate(groups.items()):
             occupied = tuple(np.any(selected, axis=tuple(a for a in range(3) if a != axis))
                              for axis in range(3))
             records.append(PoleSetExtremes(code, poles, eps, low, high,
                                           np.count_nonzero(selected), occupied, dp,
-                                          mu_low=1. if mu is None else np.min(np.broadcast_to(mu, selected.shape)[selected])))
+                                          mu_low=1. if mu is None else np.min(np.broadcast_to(mu, selected.shape)[selected]),
+                                          hosts=hosts))
         judge_pole_sets(records, step, budget, grid_kind=type(grid).__name__, in_program=in_program)
 
     import jax

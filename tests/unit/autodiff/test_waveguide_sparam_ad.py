@@ -147,16 +147,8 @@ def test_wg_smatrix_assembly_ad_traceable(normalize):
 
 
 def test_wg_smatrix_upstream_builder_tape_break_documented():
-    """Document the known pre-existing tape break in add_waveguide_port.
-
-    rfx/api/__init__.py ~line 1405:
-        freqs_np = np.asarray(freqs_arr, dtype=float)
-
-    This breaks the tape when freqs is a *traced* jax value (e.g. when
-    differentiating through the sim construction). It is NOT fixed by WI-2
-    (assembly only). This test confirms the break still exists so that a
-    future fix is not silently masked.
-    """
+    """Frequency bins of a waveguide port are host values: a traced one is refused by name at the declaration."""
+    from rfx._traced_inputs import TracedStaticInput
     from rfx import Simulation
     from rfx.boundaries.spec import BoundarySpec, Boundary
 
@@ -186,16 +178,5 @@ def test_wg_smatrix_upstream_builder_tape_break_documented():
             res = sim.compute_waveguide_s_matrix(num_periods=4, normalize=False)
         return jnp.sum(jnp.abs(res.s_params) ** 2).real
 
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(TracedStaticInput, match=r"add_waveguide_port\(freqs=\.\.\.\)"):
         jax.grad(build_and_run)(jnp.array(1.0))
-
-    assert "TracerArrayConversionError" in type(exc_info.value).__name__ or \
-           "TracerArrayConversionError" in str(exc_info.value), (
-        f"Expected TracerArrayConversionError from upstream builder tape break, "
-        f"got: {type(exc_info.value).__name__}: {exc_info.value}"
-    )
-    print(
-        "\n[documented] Upstream builder tape break confirmed at "
-        "rfx/api/__init__.py (~line 1405): np.asarray(freqs_arr, dtype=float). "
-        "Fix target: WI-3 or similar port-builder AD work item."
-    )

@@ -564,7 +564,7 @@ def test_rank_refusal_keeps_record_end_undetermined_outcome(monkeypatch):
     n = 8192
     y, _, _ = _case((n, 0., 137.3, 1.))
     monkeypatch.setattr(rd, '_identification_plan',
-                        lambda length, *args: ((5,), (length+4)//5-20))
+                        lambda length, *args, **options: ((5,), (length+4)//5-20))
     duplicate = np.repeat(np.exp(PRIMARY[:1]*5*DT), 2)
     monkeypatch.setattr(rd, '_pencil', Mock(return_value=(duplicate, 2, np.empty(0), 0, np.ones(2))))
     calls = _real_spy(monkeypatch)

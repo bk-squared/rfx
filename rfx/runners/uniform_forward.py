@@ -4,12 +4,11 @@ from __future__ import annotations
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 from rfx._internal._precision import resolve_coefficient_dtype
-from rfx.measurement.calculator_drive import calculator_drive
+from rfx.sources.port_drive import isolated_port
 
 from rfx.errors import RfxUnsupported
 
 from rfx.api._spec import ForwardResult
-from rfx.sources.sources import GaussianPulse
 from rfx.grid import Grid
 from rfx.core.yee import MaterialArrays
 from rfx.model import conductors as _conductors
@@ -247,11 +246,6 @@ def _forward_from_materials(
 
     _sparam_port_idx = -1
 
-    def _excite_this_port(pe) -> bool:
-        if _sparam_drive_idx is None:
-            return pe.excite
-        return calculator_drive(_sparam_port_idx == _sparam_drive_idx, excite=pe.excite)
-
     frozen_drive_requests = []
     for _port_index, pe in enumerate(self._ports):
         if pe.is_soft_source:
@@ -266,11 +260,10 @@ def _forward_from_materials(
 
         _sparam_port_idx += 1
 
-        _drive_this_port = _excite_this_port(pe)
-        _drive_waveform = pe.waveform
-        if _drive_this_port and _drive_waveform is None:
-            _drive_waveform = GaussianPulse(
-                f0=self._freq_max / 2, bandwidth=0.8)
+        drive = (pe if _sparam_drive_idx is None else
+                 isolated_port(pe, _sparam_port_idx == _sparam_drive_idx, self._freq_max))
+        _drive_this_port = drive.excite
+        _drive_waveform = drive.waveform
 
         _drive_source = None
         if _drive_this_port and _s11_freqs_arr is not None and preparation is None:

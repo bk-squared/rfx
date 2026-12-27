@@ -38,6 +38,7 @@ from dataclasses import fields, is_dataclass, replace
 from types import SimpleNamespace
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
@@ -79,8 +80,6 @@ LANE_WORDS = {
     "fwd_distributed": "forward(distributed=True)",
     "fwd_distributed_nu": "forward(distributed=True)",
 }
-
-_PEC_SIGMA = 1e6
 
 SLAB_OWNER_ONLY_H_WRITERS = ("closed_box_tfsf",)
 
@@ -133,21 +132,18 @@ def _setting(attr: str, arg: str) -> Callable:
     return active
 
 
-def _is_pec(sigma) -> bool:
-    return not is_tracer(sigma) and float(sigma) >= _PEC_SIGMA
-
-
 def _placed(sim):
     """The materials the geometry places, PEC excluded."""
+    from rfx.model.materials import assembled_as_pec
     for entry in sim._geometry:
-        material = sim._resolve_material(entry.material_name)
-        if not _is_pec(material.sigma):
-            yield material
+        if not assembled_as_pec(sim, entry):
+            yield sim._resolve_material(entry.material_name)
 
 
 def _pec_shapes(sim):
+    from rfx.model.materials import assembled_as_pec
     for entry in sim._geometry:
-        if _is_pec(sim._resolve_material(entry.material_name).sigma):
+        if assembled_as_pec(sim, entry):
             yield entry.shape
 
 
@@ -215,7 +211,7 @@ def _lorentz_like(pole, *, drude: bool) -> bool:
 def _thin(conductor) -> str:
     if conductor.surface_impedance_f0 is not None:
         return "surface_impedance"
-    return "pec_sheet" if _is_pec(conductor.sigma_bulk) else "lossy_sheet"
+    return "pec_sheet" if conductor.is_pec else "lossy_sheet"
 
 
 def _soft(port) -> bool:
@@ -475,7 +471,7 @@ _ADMITTED_ON: dict[Row, frozenset] = {
     ("_ports", "source"): _OTHER_RUNNERS,
     ("_ports", "amplitude_kind"): _OTHER_RUNNERS,
     ("_ports", "lumped_port"): _OTHER_RUNNERS,
-    ("_ports", "passive_port"): _OTHER_RUNNERS - {"run_distributed"},
+    ("_ports", "passive_port"): _OTHER_RUNNERS,
     ("_ports", "wire_port"): _OTHER_RUNNERS,
     ("_msl_ports", "msl_port"): _NO_SHEETS | {"run_distributed"},
     ("_waveguide_ports", "waveguide_port"): _NO_SHEETS - {"fwd_distributed"},
@@ -1319,14 +1315,7 @@ def default_run_forms_s(sim, *, devices=None):
     if (not ports or sim._refinement is not None
             or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"])):
         return False
-    if devices is not None and len(devices) > 1:
-        if sim._uses_nonuniform_mesh and len(ports) == 1 and not ports[0].excite:
-            return False
-    elif len(ports) == 1 and ports[0].extent is not None and not ports[0].excite:
-        return False
-    if not sim._uses_nonuniform_mesh or any(p.extent is not None for p in ports):
-        return True
-    return sum(p.excite for p in ports) == 1
+    return len(ports) > 1 or ports[0].excite or ports[0].extent is None
 
 
 def s_drive_inventory(sim):
@@ -1394,23 +1383,16 @@ def require_isolated_s_drive(sim, *, implicit=False, fields_only=False):
     raise ValueError(message)
 
 
-def graded_lumped_default_s(sim):
-    """Graded run() with no S argument forms lumped S when one record can.
+def graded_lumped_default_s(sim, *, devices=None):
+    """Graded run() with no S argument forms the S of an all-lumped port set.
 
-    Only for an all-lumped port set, with exactly one driven port, no plain
-    source or 0-ohm port; otherwise the run returns
-    fields with S=None (two driven ports also warn, as forward() does; with no
-    driven port there is no incident wave to form S from). A port
-    set with a wire port keeps the wire default. Foreign drives must still
-    satisfy the one-record admission rule.
+    A plain source leaves S out. A set with a wire port keeps the wire default.
     """
     ports = [p for p in sim._ports if p.is_port]
     if (not ports or any(p.extent is not None for p in ports)
-            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"])
-            or not any(p.excite for p in ports)):
+            or any(p.is_soft_source for p in _declared_drive_groups(sim)["_ports"])):
         return False
-    isolated = require_isolated_s_drive(sim, implicit=True)
-    return isolated and default_run_forms_s(sim)
+    return default_run_forms_s(sim, devices=devices)
 
 
 def refuse_plain_sources_s_matrix(sim, *, main_record=False, implicit=False):
@@ -1459,10 +1441,7 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
     default_requested = (
         compute_s_params is None
         and sim._refinement is None
-
-        and any(pe.is_port
-                and (not sim._uses_nonuniform_mesh or pe.extent is not None
-                     or getattr(pe, "excite", True)) for pe in sim._ports)
+        and any(pe.is_port for pe in sim._ports)
     )
     if compute_s_params is False or not (requested or default_requested):
         return compute_s_params
@@ -1470,15 +1449,14 @@ def resolve_plain_source_s_request(sim, compute_s_params, *, requested, devices=
     _main_record = (
         _one_device and sim._refinement is None
         and not _s_matrix_ports(sim))
-    if (not _one_device and sim._uses_nonuniform_mesh and not graded_port_matrix(sim)
-            and any(p.is_port and not getattr(p, "excite", True) for p in _declared_drive_groups(sim)["_ports"])):
-        reason = ("A passive port's S column needs a drive of its own: graded run() drives each "
-                  "port in turn on one device; on several devices it reads S from one record. ")
+    if (not _one_device and sim._uses_nonuniform_mesh and not graded_run_scan(sim)
+            and any(p.is_port and not p.excite for p in sim._ports)):
+        reason = ("A passive port's S column needs a drive of its own. A single wire port "
+                  "uses the main record, which has no drive when excite=False. ")
         if compute_s_params is None and not requested:
-            _warn_implicit_s(reason + "Run on one device for every column; returning no S-parameters.")
+            _warn_implicit_s(reason + "Set excite=True for S11; returning no S-parameters.")
             return False
-        raise NotImplementedError(reason + "Run on one device (omit devices=), or call "
-                                  "run(compute_s_params=False) for fields only.")
+        raise NotImplementedError(reason + "Set excite=True or pass compute_s_params=False.")
     if not refuse_plain_sources_s_matrix(
             sim, main_record=_main_record,
             implicit=compute_s_params is None and not requested):
@@ -1538,6 +1516,12 @@ def graded_port_matrix(sim):
     return sim._uses_nonuniform_mesh and sum(p.is_port for p in sim._ports) > 1
 
 
+def graded_run_scan(sim):
+    """A single passive lumped port also needs an isolated run for S11."""
+    return graded_port_matrix(sim) or any(
+        p.is_port and p.extent is None and not p.excite for p in sim._ports)
+
+
 def admit_forward_s_matrix(sim, *, isolated=True):
     """Check explicit forward S requests before dispatch or stepping."""
     from rfx.preflight._msl_probe_rules import admit_msl_auto_probes
@@ -1553,10 +1537,20 @@ def admit_forward_s_matrix(sim, *, isolated=True):
         require_isolated_s_drive(sim)
 
 
+def require_uniform_scan_family(sim):
+    if _ports(sim, extent=True) and _ports(sim, extent=False):
+        raise NotImplementedError(
+            "compute_lumped_wire_s_matrix_via_scan: mixed lumped + wire port "
+            "sets are not supported in Stage 1 (the off-diagonal wave-"
+            "decomposition conventions differ).  Use a homogeneous all-lumped "
+            "or all-wire port set."
+        )
+
+
 def admit_run_s_matrix(sim, *, compute_s_params=None, conformal_pec=None,
                        distributed=False, subpixel_smoothing=False):
     """Check the requested scan extraction before run() starts its field solve."""
-    uses_scan = (graded_port_matrix(sim) if distributed and sim._uses_nonuniform_mesh else
+    uses_scan = (graded_run_scan(sim) if distributed and sim._uses_nonuniform_mesh else
                  any(p.is_port for p in _declared_drive_groups(sim)["_ports"]) if distributed else _s_matrix_ports(sim))
     if compute_s_params is not False:
         refuse_plain_sources_s_matrix(sim, main_record=not uses_scan)
@@ -1566,6 +1560,7 @@ def admit_run_s_matrix(sim, *, compute_s_params=None, conformal_pec=None,
             require_isolated_s_drive(sim)
     if compute_s_params is False or not uses_scan or (distributed and sim._uses_nonuniform_mesh):
         return
+    require_uniform_scan_family(sim)
     try:
         admit(sim, "s_matrix_scan", run_args={"conformal_pec": conformal_pec,
                                                "subpixel_smoothing": subpixel_smoothing})
@@ -1625,6 +1620,32 @@ def _no_shape_tangent_jvp(primals, tangents):
         "(with subpixel_smoothing only in a closed PEC domain).")
 
 
+@jax.custom_jvp
+def _no_mask_tangent(mask):
+    """Preserve jit/vmap values while refusing differentiation of a metal mask."""
+    return mask
+
+
+@_no_mask_tangent.defjvp
+def _no_mask_tangent_jvp(primals, tangents):
+    if not is_tracer(tangents[0]) and not np.asarray(tangents[0]).any():
+        return primals[0], tangents[0]
+    raise RfxUnsupported(
+        "A gradient with respect to forward(pec_mask_override=...) is not supported: the mask "
+        "says for each cell whether it is metal, so the result is a step function of its entries "
+        "and the gradient would be zero. Differentiate a conductor density through "
+        "pec_occupancy_override or design_occupancy_override. jax.jit and jax.vmap over the "
+        "mask are supported. Inside jax.jit or jax.vmap a zero tangent for the mask cannot be told from another: "
+        "leave the mask out of the arguments of jax.jvp.")
+
+
+def guard_mask_tangent(mask):
+    """Refuse a derivative that a number-valued metal mask carries; its value passes unchanged."""
+    if is_tracer(mask) and jnp.issubdtype(mask.dtype, jnp.inexact):
+        return _no_mask_tangent(mask)
+    return mask
+
+
 def refuse_conformal_occupancy_overrides(sim, pec_occupancy, design_occupancy):
     """Forward cannot combine occupancy overrides with conformal shape operands."""
     if not (_conformal_requested(sim, {}) and sim._has_pec_to_conform()):
@@ -1652,8 +1673,9 @@ def _refuse_traced_conformal_shapes(sim, conformal=None):
     if not (sim._boundary_spec.conformal_faces() if conformal is None else conformal):
         return
     from rfx.geometry.rasterize_grid import refuse_traced_conformal_shape
+    from rfx.model.materials import assembled_as_pec
     for entry in sim._geometry:
-        if sim._resolve_material(entry.material_name).sigma >= sim._PEC_SIGMA_THRESHOLD:
+        if assembled_as_pec(sim, entry):
             refuse_traced_conformal_shape(entry.shape)
 
 

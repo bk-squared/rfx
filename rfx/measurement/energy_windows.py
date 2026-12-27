@@ -11,6 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.core.jax_utils import traced_or_nonzero
 from rfx.core.yee import EPS_0, MU_0
 from rfx.errors import RfxUnsupported
@@ -112,7 +113,7 @@ def _validate_label(sim, label):
             material = sim._resolve_material(label)
         except KeyError as error:
             raise ValueError(f"energy_windows unknown loss label {label!r}") from error
-        pec = material.sigma >= sim._PEC_SIGMA_THRESHOLD
+        pec = declared_as_pec(material.sigma, sim._PEC_SIGMA_THRESHOLD, label)
         if not pec and not any(g.material_name == label for g in sim._geometry):
             raise ValueError(f"energy_windows unplaced loss label {label!r}")
         if material.sigma == 0:

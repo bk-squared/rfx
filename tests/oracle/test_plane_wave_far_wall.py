@@ -1,4 +1,5 @@
 """A plane wave reaches the PEC or PMC wall declared at the end of its travel."""
+import jax
 import numpy as np
 import pytest
 
@@ -56,16 +57,19 @@ def delayed(series, dt, delay):
 @pytest.mark.parametrize("entry", ["run", "forward"])
 @pytest.mark.parametrize("graded", [False, True])
 def test_mirrored_plane_wave_at_centre(entry, graded):
+    """In float64: float32 rounding alone reaches 4 to 19 ULP of the peak, by the amplitude of the source."""
     profile = np.array([1, 1, .8, .8, 1] + [1]*20 + [1, .8, .8, 1, 1]) * .001 if graded else None
     length = .0292 if graded else .030
     sides = dict(y="pmc", z="pec") if graded else dict(y="periodic", z="periodic")
     records = []
     for direction in ("+x", "-x"):
-        sim = Simulation(15e9, (length, .006, .006), dx=.001, cpml_layers=8, dx_profile=profile,
-                         boundary=BoundarySpec(x="cpml", **sides))
-        sim.add_tfsf_source(f0=8e9, bandwidth=.8, margin=3, direction=direction)
-        sim.add_probe((length / 2, .003, .003), "ez")
-        records.append(np.asarray(getattr(sim, entry)(n_steps=220).time_series))
+        with jax.enable_x64(True):
+            sim = Simulation(15e9, (length, .006, .006), dx=.001, cpml_layers=8, dx_profile=profile,
+                             precision="float64", boundary=BoundarySpec(x="cpml", **sides))
+            sim.add_tfsf_source(f0=8e9, bandwidth=.8, margin=3, direction=direction)
+            sim.add_probe((length / 2, .003, .003), "ez")
+            records.append(np.asarray(getattr(sim, entry)(n_steps=220).time_series))
+    assert records[0].dtype == np.float64
     peak = np.float32(np.max(np.abs(records[0])))
     assert peak > 0
     np.testing.assert_allclose(records[1], records[0], atol=9 * np.spacing(peak), rtol=0)

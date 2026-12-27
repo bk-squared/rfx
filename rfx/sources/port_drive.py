@@ -9,6 +9,18 @@ from rfx.model.materials import e_update_coefficient_at, electric_grid_kwargs
 from rfx.sources._sampling import concrete_waveform_eval
 
 
+def isolated_port(port, selected, freq_max):
+    """A passive load has no drive waveform. Its S column uses the default pulse."""
+    from rfx.measurement.calculator_drive import calculator_drive
+    from rfx.sources.sources import GaussianPulse
+
+    driven = calculator_drive(selected, excite=port.excite)
+    waveform = port.waveform if port.excite else None
+    if driven and waveform is None:
+        waveform = GaussianPulse(f0=freq_max / 2, bandwidth=0.8)
+    return dataclasses.replace(port, excite=driven, waveform=waveform)
+
+
 def stamped_drive(port, cell):
     """The ``(sigma_port, unit_field)`` the port's setup stamped at ``cell``.
 
@@ -26,8 +38,20 @@ def stamped_drive(port, cell):
             "built") from None
 
 
+@dataclasses.dataclass(frozen=True, eq=False)
+class PreparedDrive:
+    """Keep the declaration for preflight and the unscaled samples for each restart."""
+
+    declaration: object
+    samples: jax.Array
+
+
 def drive_samples(excitation, dt, n_steps, dtype):
     """The port's open-circuit source voltage ``w(n dt)``, as the run applies it."""
+    if isinstance(excitation, PreparedDrive):
+        if excitation.samples.shape != (n_steps,):
+            raise ValueError("Prepared drive length differs from the request. Prepare the new duration.")
+        return excitation.samples
     with concrete_waveform_eval(excitation, dt):
         times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * dt
         return jax.vmap(excitation)(times)

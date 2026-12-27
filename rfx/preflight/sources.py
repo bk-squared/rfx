@@ -248,12 +248,15 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
         return None
 
     from rfx._declarations import drive_groups
+    from rfx.sources.port_drive import PreparedDrive
     pending = []
     for group, entries in drive_groups(self):
         for entry in entries:
             if group in ("_ports", "_msl_ports"):
                 kind = "source/port" if group == "_ports" else "MSL port"
                 wf = getattr(entry, "waveform", None)
+                if isinstance(wf, PreparedDrive):
+                    wf = wf.declaration
             elif group == "_coaxial_ports":
                 kind, wf = "coaxial port", getattr(entry, "excitation", None)
             elif group == "_waveguide_ports":

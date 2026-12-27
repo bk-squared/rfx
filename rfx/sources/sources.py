@@ -13,6 +13,7 @@ import math
 
 import jax.numpy as jnp
 
+from rfx.core.jax_utils import is_tracer
 from rfx.grid import Grid
 from rfx.core.yee import EPS_0
 from rfx.model.lumped_stamp import (
@@ -392,6 +393,10 @@ class CWSource:
 
     def envelope(self, t: float) -> float:
         """The onset ramp, from 0 to 1, that multiplies the sine."""
+        if is_tracer(self.ramp_steps):
+            ramped = self.ramp_steps > 0
+            progress = jnp.clip(t * self.f0 / jnp.where(ramped, self.ramp_steps, 1), 0.0, 1.0)
+            return jnp.where(ramped, 0.5 * (1.0 - jnp.cos(jnp.pi * progress)), 1.0)
         if self.ramp_steps <= 0:
             return 1.0
         n_cycles = t * self.f0

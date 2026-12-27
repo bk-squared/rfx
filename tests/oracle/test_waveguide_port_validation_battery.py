@@ -535,7 +535,7 @@ def test_below_cutoff_z_mode_no_nan():
     cfg = _MinCfg(freqs, f_cutoff, "TE")
     V = jnp.asarray([1.0 + 0j, 1.0 + 0j, 1.0 + 0j], dtype=jnp.complex64)
     I = jnp.asarray([0.01 + 0j, 0.01 + 0j, 0.01 + 0j], dtype=jnp.complex64)
-    fwd, bwd = _extract_global_waves(cfg, V, I)
+    fwd, bwd = _extract_global_waves(cfg, V, I, plane=1)
     fwd_np = np.asarray(fwd)
     bwd_np = np.asarray(bwd)
     assert not np.any(np.isnan(fwd_np)), (

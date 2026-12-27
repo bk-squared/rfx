@@ -106,6 +106,7 @@ from rfx.auto_config import simulation_auto  # noqa: E402
 from rfx.sources.tfsf_discrete_plane_wave import _bloch_cutoff_level_db  # noqa: E402,F401
 
 
+from rfx._traced_inputs import refuse_hidden_choice  # noqa: E402
 from rfx.api._validators import (  # noqa: E402
     _admit_declaration,
     _require_integral_param,
@@ -293,6 +294,7 @@ class Simulation(
         pec_occupancy_model: str = "edge_keep",
         **_removed_kwargs,
     ):
+        _admit_declaration("Simulation.__init__", locals())
         if "pec_faces" in _removed_kwargs:
             raise TypeError(
                 "Simulation(pec_faces=...) was removed; use BoundarySpec PEC faces "
@@ -391,11 +393,12 @@ class Simulation(
         else:
             self._boundary_spec = self._build_spec_from_legacy()
 
-        from rfx.boundaries import Features, resolve_kinds
+        from rfx.boundaries import Features, peak_shift_record, resolve_kinds
         self._boundary_model = resolve_kinds(
             self._boundary_spec, mode=mode,
             features=Features(layers=cpml_layers,
-                              absorber_parameters=(("kappa_max", cpml_kappa_max),),
+                              absorber_parameters=(("kappa_max", cpml_kappa_max),
+                                                   *peak_shift_record(freq_max)),
                               explicit_faces=_explicit_spec, origin=_boundary_origin,
                               face_origins=(),
                               domain=domain),
@@ -452,6 +455,7 @@ class Simulation(
             centered/two-interface integration lane but remains a research-only
             contract until its public runner wiring and waveform gates pass.
         """
+        _admit_declaration("Simulation.add_refinement", locals())
         if self._refinement is not None:
             raise ValueError("Only one refinement region is supported")
         if validation not in {"production", "research", "off"}:
@@ -925,6 +929,7 @@ class Simulation(
         is electromagnetically a half-space — but it is a real limit for
         anything whose loss budget IS the conductor, e.g. resonator Q.
         """
+        _admit_declaration("Simulation.add_thin_conductor", locals())
         from rfx.model import admit_thin_conductor
         tc = admit_thin_conductor(
             shape, sigma_bulk=sigma_bulk, thickness=thickness, eps_r=eps_r,
@@ -1243,6 +1248,7 @@ class Simulation(
             if no such dielectric is found it falls back to 1.0, which is
             conservative (largest ``lam_min_eff`` → largest offset).
         """
+        _admit_declaration("Simulation.add_msl_port", locals())
         from rfx.sources.msl_port import msl_axis_roles as _msl_axis_roles
         _msl_axis_roles(direction)
         if width <= 0:
@@ -1364,6 +1370,8 @@ class Simulation(
         path is used, specify at least two non-zero components.
         """
         _admit_declaration("Simulation.add_lumped_rlc", locals())
+        refuse_hidden_choice("add_lumped_rlc", "which elements the model holds",
+                             "forward(rlc_values_override=)", R=R, L=L, C=C)
         if topology not in ("series", "parallel"):
             raise ValueError(f"topology must be 'series' or 'parallel', got {topology!r}")
         if R < 0 or L < 0 or C < 0:

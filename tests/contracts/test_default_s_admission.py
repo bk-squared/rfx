@@ -123,13 +123,11 @@ def test_waveguide_microstrip_inventory_only_before_step(before_step, entry, opt
 
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-@pytest.mark.parametrize("case,uniform_s,graded_s", [
-    ("lumped", True, True), ("wire", True, True),
-    ("passive_lumped", True, False), ("passive_wire", False, False),
-    ("receiver", True, True), ("two_lumped", True, False),
-    ("two_wire", True, True), ("plain_source", False, False),
+@pytest.mark.parametrize("case,expected", [
+    ("lumped", True), ("wire", True), ("passive_lumped", True), ("passive_wire", False),
+    ("receiver", True), ("two_lumped", True), ("two_wire", True), ("plain_source", False),
 ])
-def test_default_prediction_matches_runner(graded, case, uniform_s, graded_s):
+def test_default_prediction_matches_runner(graded, case, expected):
     sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
                      boundary="pec", **({"dz_profile": np.full(8, .001)} if graded else {}))
     wire = "wire" in case
@@ -142,7 +140,6 @@ def test_default_prediction_matches_runner(graded, case, uniform_s, graded_s):
                      **({"extent": .002} if wire else {}))
     if case == "plain_source":
         sim.add_source((.006, .004, .003), "ez")
-    expected = graded_s if graded else uniform_s
     assert default_run_forms_s(sim) is expected
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -331,11 +328,9 @@ def test_graded_forward_default_mixed_drives_return_no_s(wire):
         assert not any("returning no S-parameters" in message for message in messages)
 
 
-def test_graded_run_default_two_lumped_and_microstrip_returns_no_s():
-    sim = _scene(True, "microstrip", wire=False)
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_default_run_two_lumped_and_microstrip_names_the_calculators(before_step, graded):
+    sim = _scene(graded, "microstrip", wire=False)
     sim.add_port((.003, .0015, 0.), "ez", impedance=50., excite=True)
-    with pytest.warns(UserWarning, match="returning no S-parameters"):
-        result = sim.run(n_steps=1, skip_preflight=True)
-    assert result.s_params is None
-    assert not result.lumped_port_sparams
-    assert not result.wire_port_sparams
+    with pytest.raises(NotImplementedError, match="single result schema"):
+        sim.run(n_steps=1, skip_preflight=True)

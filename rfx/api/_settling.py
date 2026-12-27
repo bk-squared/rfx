@@ -20,7 +20,9 @@ def run_settling_witness(self, result):
     if not isinstance(result, ForwardResult) and hasattr(result, "_replace"):
         read = result._replace(wire_port_sparams=None, lumped_port_sparams=None)
     bins = result_read_bins(read)
-    dt = getattr(result, "dt", None) or getattr(getattr(result, "grid", None), "dt", None)
+    dt = getattr(result, "dt", None)
+    if dt is None:
+        dt = getattr(getattr(result, "grid", None), "dt", None)
     from rfx.sparams._record_selection import prior_drive_rows
     rows = prior_drive_rows(result, bins, prior)
     db, detail = build_settling_witness(

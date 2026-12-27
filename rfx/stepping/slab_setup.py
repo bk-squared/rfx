@@ -383,10 +383,12 @@ def _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family):
     from rfx.stepping.rank import rank_shard_map, mesh_ranks
 
     high_wall = unpadded_high_walls(grid)
+    from rfx.model.pole_support import mask_support
+    box = mask_support(grid.shape, masks, high_wall=high_wall)
     masks = jax.tree.map(lambda a: cut(a, layout, 'pole_mask', mesh=mesh), masks)
     coeffs, state = stage_slab_pole_coeffs(
         poles, masks, dt, family, mesh, layout.nx_per_rank, layout.nx,
-        grid.shape, high_wall=high_wall)
+        grid.shape, high_wall=high_wall, box=box)
 
     def finish(coeffs, cells, *, rank):
         """Producer input windows include one extra low row beyond the step's one-ghost slab."""
@@ -400,6 +402,40 @@ def _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family):
     finish = jax.jit(rank_shard_map(finish, mesh=mesh,
         in_specs=(P('x'), specs), out_specs=P('x'), check_rep=False))
     return finish(mesh_ranks(mesh), coeffs, inputs), state
+
+
+def _pole_slab_record(record, summary, masks, inputs, mesh, view):
+    """Keep the rank summary small and read owned material tiles only on refinement."""
+    from rfx.model.pole_hosts import Hosts
+    from rfx.model.pole_stability import _concrete, _eager_batch_members, _refuse_traced_out_of_program
+    from rfx.stepping.rank import mesh_ranks
+
+    def read(start, stop, member):
+        def tile(value):
+            if value is None or not np.ndim(value):
+                value = jnp.full_like(inputs.eps_r, 1. if value is None else value)
+            rows = view.own(value, axis=1)
+            return rows.reshape((rows.shape[0], -1))[:, start:stop]
+
+        pages = tuple(tile(a) for a in (inputs.eps_r, inputs.sigma, inputs.mu_r))
+        values = _owner_records_map(mesh, view.rank)(mesh_ranks(mesh), pages)
+        values = tuple(_concrete(v) for v in values)
+        if any(isinstance(v, jax.core.Tracer) for v in values):
+            members = _eager_batch_members(values)
+            if member is None or members is None:
+                _refuse_traced_out_of_program()
+            return members[member]
+        return values
+
+    shape = (view.x1 - view.x0, *inputs.eps_r.shape[2:])
+    selected = np.ones(shape, dtype=bool)
+    for bit, mask in enumerate(masks):
+        present = True if mask is None else view.own(mask)
+        selected = selected & (present == bool(record.code & (1 << bit)))
+    host = Hosts(selected, None, None, None, view.x0, view.nx)
+    eps, low, high, count, occupied, mu = summary
+    return record._replace(eps_low=eps, sigma_low=low, sigma_high=high, count=count,
+                           occupied=occupied, mu_low=mu, hosts=(host,), readers=(read,))
 
 
 def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_spec=None,
@@ -445,17 +481,18 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
             def extrema(cells):
                 found = pole_set_extremes(cells, (poles, lm), view=owned_view, debye_spec=local_debye)
                 if not metadata:
-                    metadata.extend(found)
+                    metadata.extend(r._replace(hosts=()) for r in found)
                 return tuple((r.eps_low, r.sigma_low, r.sigma_high, r.count, r.occupied, r.mu_low) for r in found)
             values = jax.checkpoint(jax.vmap(extrema))(inputs)
             values = _owner_records_map(mesh, view.rank)(mesh_ranks(mesh), values)
-            records.append(tuple(r._replace(eps_low=v[0], sigma_low=v[1], sigma_high=v[2], count=v[3], occupied=v[4], mu_low=v[5])
+            local_masks_all = lm + ([] if local_debye is None else local_debye[1])
+            records.append(tuple(_pole_slab_record(r, v, local_masks_all, inputs, mesh, owned_view)
                                  for r, v in zip(metadata, values)))
         judge_pole_sets(combine_pole_extremes(records), dt, courant_budget(grid),
                         grid_kind=type(grid).__name__, in_program=mesh.devices.size < 2)
     if uniform:
         return _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family)
-    spatial = ('ca', 'cb') if family == 'debye' else ('ca', 'cb', 'cc')
+    spatial = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
     model_grid = _host_arrays(grid) if device is not None else grid
     def local(cells, index, masks, widths):
         view = (None if index is None else
@@ -488,8 +525,13 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
             lambda a: product_rows(a, layout, mesh, family + '_' + name,
                 dt=dt, pole_rows=name not in spatial), value)
             for name, value in zip(coeffs._fields, coeffs)))
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.pole_support import mask_support
+    from rfx.stepping.slab import slab_box
+    box = mask_support(grid.shape, masks, high_wall=unpadded_high_walls(grid))
     state = zero_pole_state(DebyeState if family == 'debye' else LorentzState,
-        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state')
+        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state',
+        box=slab_box(box, layout))
     return coeffs, state
 
 
@@ -539,11 +581,11 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
     sheet_impedance = None if sheet_impedance is None else sheet_step_masks(sheet_impedance)
     bundles = [debye, lorentz]
     for i, bundle in enumerate(bundles):
-        if bundle is not None and bundle[0].ca is None:
+        if bundle is not None and bundle[0].loss is None:
             from rfx.materials.debye import debye_e_coeffs
             from rfx.materials.lorentz import lorentz_e_coeffs
             coeffs, state = bundle
-            fields = ('alpha', 'beta') if i == 0 else ('damping', 'restoring', 'c')
+            fields = ('relax', 'beta') if i == 0 else ('damping', 'restoring', 'c')
             terms = [getattr(coeffs, name) for name in fields]
             def local(eps, sigma, *terms):
                 return (debye_e_coeffs if i == 0 else lorentz_e_coeffs)((eps, sigma), grid.dt, *terms)

@@ -149,6 +149,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/_internal/_grid_metric.py",
+      "function": "surface_tie_tol",
+      "kind": "difference"
+    },
+    {
       "file": "rfx/antenna.py",
       "function": "antenna_bandwidth",
       "kind": "roll/diff"
@@ -333,6 +338,31 @@
     {
       "file": "rfx/core/yee.py",
       "function": "_material_bwd_neighbour",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference.down",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference.down",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference.up",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference.up",
       "kind": "roll/diff"
     },
     {
@@ -700,6 +730,16 @@
     {
       "file": "rfx/model/operands.py",
       "function": "node_tensor_operands",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/pole_hosts.py",
+      "function": "_near",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/pole_stability.py",
+      "function": "_ArrayBudget.local_axes",
       "kind": "roll/diff"
     },
     {
@@ -1116,6 +1156,11 @@
     {
       "file": "rfx/stepping/uniform.py",
       "function": "make_uniform_step.h_boundary",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/stepping/uniform.py",
+      "function": "make_uniform_step.open_edges",
       "kind": "boundary"
     },
     {

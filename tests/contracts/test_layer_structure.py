@@ -99,7 +99,7 @@ def test_phase_body_and_bound_call_control(tmp_path, generated):
     target = CLEAN
     for rule in ("M", "G"):
         assert target not in generated["files"][SIM][rule]
-    observed = mutate(tmp_path, SIM, target, body_from("rfx/measurement/dft.py", "_traced_unit"))
+    observed = mutate(tmp_path, SIM, target, body_from("rfx/measurement/dft.py", "half_step_current_phase"))
     assert_new_hit(generated, SIM, ["M", "G"], target, observed)
     name = "rfx.measurement.dft:phase"
     assert name not in generated["files"][SIM]["I"]

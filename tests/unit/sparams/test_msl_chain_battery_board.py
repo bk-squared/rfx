@@ -1,6 +1,10 @@
 """The battery solves the drawn board before either DUT takes a time step."""
 
+import copy
+import json
+
 import numpy as np
+import pytest
 
 from tests import _chain_battery_drift as drift
 
@@ -34,3 +38,25 @@ def test_battery_board_is_solved_as_drawn():
             assert geo["seam"] is None
         profiles.append(geo["profiles"])
     assert profiles[0] == profiles[1]
+
+
+@pytest.mark.parametrize("dut", ["notch", "thru"])
+def test_the_stored_board_is_the_one_built_today(dut):
+    """The drift lock solves only on a GPU; a board that no longer matches its record is found here."""
+    driver = drift.load_driver("tests/_msl_chain_battery.py")
+    stored = json.loads((drift.REPO / "tests/fixtures/msl_chain_battery/fixture.json").read_text())
+    entry = stored["solves"][f"{dut}_100um"]
+    live = driver.assert_realized(driver.build_sim(100e-6, dut, drive=entry["drive"]), 100e-6, dut)
+    assert not driver.board_differences(entry["realized"], live, 100e-6)
+    changes = {"a trace edge by 0.1 cell": lambda b: b["free_edges_m"]["trace_y"].__setitem__(0, 0.00299),
+               "the trace's end by 1 nm": lambda b: b["solved_bounds_m"]["trace"]["x"].__setitem__(1, 0.026 + 1e-9),
+               "the sheet plane by 1 nm": lambda b: b["solved_bounds_m"]["trace"]["z"].__setitem__(0, 0.0003 + 1e-9),
+               "one cell more": lambda b: b.update(n_cells=b["n_cells"] + 1),
+               "a time step 0.1 % shorter": lambda b: b.update(dt_s=0.999 * b["dt_s"])}
+    if dut == "notch":
+        joined = live["solved_bounds_m"]["stub"]["y"][0] + 1e-9
+        changes["the stub's joined end by 1 nm"] = lambda b: b["solved_bounds_m"]["stub"]["y"].__setitem__(0, joined)
+    for name, change in changes.items():
+        other = copy.deepcopy(live)
+        change(other)
+        assert driver.board_differences(entry["realized"], other, 100e-6), name

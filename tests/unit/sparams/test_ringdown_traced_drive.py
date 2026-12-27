@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from rfx import GaussianPulse
+from rfx._traced_inputs import TracedStaticInput
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.ringdown import RingdownForward, RingdownRun, RingdownSpec, RingdownStop
 from tests.unit.sparams.test_ringdown_run import PULSE, _open_box, _wire
@@ -74,7 +75,9 @@ def test_traced_bins_name_the_entry_and_argument(entry, argument, graded):
             sim.forward(**options, **{argument: bins})
         return jnp.sum(bins)
 
-    with pytest.raises(jax.errors.ConcretizationTypeError) as caught:
+    refusal, named = ((TracedStaticInput, "Simulation.run(s_param_freqs=...)") if entry == "run" else
+                      (jax.errors.ConcretizationTypeError, "forward(ringdown=...)"))
+    with pytest.raises(refusal) as caught:
         jax.jit(objective)(jnp.array([13e9]))
-    assert f"{entry}(ringdown=...)" in str(caught.value)
+    assert named in str(caught.value)
     assert argument in str(caught.value)

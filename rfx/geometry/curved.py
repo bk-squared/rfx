@@ -41,6 +41,8 @@ class CurvedPatch:
     """
 
     def __init__(self, *, center, length, width, radius, axis="x"):
+        from rfx._traced_inputs import admit_traced_inputs
+        admit_traced_inputs("CurvedPatch", locals())
         self.center = center
         self.length = length
         self.width = width

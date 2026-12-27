@@ -288,20 +288,22 @@ def test_e15_traced_background(kind):
 
 
 def test_e16_traced_wire():
+    from rfx._internal._grid_metric import surface_tie_tol
     from rfx.model.wire_mask import polyline_tube_mask
     coords = (np.linspace(0, .024, 25),)*3
-    radius = .003088688805814657
+    limit = .003088688805814657
+    radius = limit - surface_tie_tol(float(np.max(np.abs(POINTS))) + limit, *coords)
     exact = wire_distance(POINTS, coords)
     mutated = wire_distance(POINTS, coords, mutated=True)
     node = (19, 13, 16)
-    assert (exact[node] <= radius**2) != (mutated[node] <= radius**2)
-    select = np.abs(exact-radius**2) > 20*U*radius**2
+    assert (exact[node] <= limit**2) != (mutated[node] <= limit**2)
+    select = np.abs(exact-limit**2) > 20*U*limit**2
     select[node] = True
     print('E16 compared', select.sum(), 'excluded', select.size-select.sum())
     assert select.mean() >= .9
     actual = jax.jit(lambda x, y, z: polyline_tube_mask(POINTS, radius, x, y, z))(
         *(jnp.asarray(v, jnp.float64) for v in coords))
-    np.testing.assert_array_equal(np.asarray(actual)[select], (exact <= radius**2)[select])
+    np.testing.assert_array_equal(np.asarray(actual)[select], (exact <= limit**2)[select])
 
 
 def test_float32_kottke_wide_eps_override():
