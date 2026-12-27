@@ -605,7 +605,6 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     del conductors, base_materials, drawn_eps
 
     from rfx.runners._distributed_records import SlabRecords
-    from rfx.measurement.prepared import finish_measurement
     n_prb = len(probes)
     from rfx.stepping.slab_wrap_uniform import run_wrapped_uniform
     tfsf = None
@@ -624,9 +623,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         freqs=declared_read_bins(sim, port_freqs if compute_s_params else None), debye=debye_spec, lorentz=lorentz_spec)
     del echo_materials
     del materials, pec_edges, pec_mask, pec_shapes, debye_spec, lorentz_spec
-    finish_measurement(stepping_product)
     records = SlabRecords(sim, grid, nx_per, mesh, jnp.float32, n_steps, snapshot, overrides=overrides,
-                          plan=getattr(stepping_product._prepared_solve, 'measurement', None))
+                          product=stepping_product)
     final_carry, probe_ts, final_state_sharded, records = prepared_step.advance(
         stepping_product, run_wrapped_uniform, sources, probes, layout, mesh, records,
         _operand_layout="wrapped_uniform_slab", n_steps=n_steps,

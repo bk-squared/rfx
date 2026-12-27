@@ -258,12 +258,10 @@ def execute_from_materials(
             component=pe.component,
         ))
 
-    from rfx.measurement.prepared import finish_measurement
     from rfx.runners._distributed_records import SlabRecords
-    finish_measurement(stepping_product)
     records = SlabRecords(self, grid, sharded_grid.nx_per_rank, mesh,
                           sharded_materials.eps_r.dtype, n_steps, snapshot,
-                          plan=getattr(stepping_product._prepared_solve, 'measurement', None))
+                          product=stepping_product)
     _require_wrapped_records(records, sharded_grid.step_kind)
 
     prepared_step.stage(stepping_product, grid=sharded_grid, materials=sharded_materials, pec_edges=sharded_pec_mask)

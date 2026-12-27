@@ -92,41 +92,61 @@ def below_floor_runs(plain, changed, mask):
     return runs
 
 
-def plane_scene(kind, path, cells=0):
-    """The census scene with its x plane declared ``cells`` nodes further along x."""
+def plane_scene(kind, path, there=False):
+    """Two planes and a probe; ``there`` moves every plane by one node and changes region and frequencies."""
     sim = base_scene(path)
     grid = sim._build_nonuniform_grid() if path.endswith('graded') else sim._build_grid()
-    index = int(field_index(grid, (.020, 0., 0.), 'ez')[0]) + cells
-    add = sim.add_dft_plane_probe if kind == 'dft_plane' else sim.add_flux_monitor
-    extra = dict(component='ez') if kind == 'dft_plane' else {}
-    return add(axis='x', coordinate=float(grid.node_of(0, index)), freqs=np.array([10e9]), name='census', **extra)
+    freqs = np.array([9e9, 12e9]) if there else np.array([8e9, 10e9])
+    for number, (axis, at) in enumerate((('x', (.020, 0., 0.)), ('y', (0., .010, 0.)))):
+        index = int(field_index(grid, at, 'ez')[number]) + there
+        options = dict(axis=axis, coordinate=float(grid.node_of(number, index)), freqs=freqs, name=axis)
+        if kind == 'dft_plane':
+            sim.add_dft_plane_probe(component='ez', region=(2 + there, 9 + there, 1, 6), **options)
+        else:
+            sim.add_flux_monitor(**options)
+    if kind == 'dft_plane':
+        sim._time_recorded_dft_planes = {'y'}
+    return sim
 
 
 @pytest.mark.parametrize('path', PATHS)
 @pytest.mark.parametrize('kind', KINDS[2:4])
 @pytest.mark.parametrize('n', (2, 3))
 def test_a_plane_record_follows_the_plan(path, kind, n, report):
-    """A plan whose plane lies one node further gives the record of a plane declared there."""
-    options = dict(distributed=True, devices=devices(n), n_steps=60, skip_preflight=True)
-    plain = columns(plane_scene(kind, path).forward(**options), kind)
-    declared = columns(plane_scene(kind, path, 1).forward(**options), kind)
+    """Under the plan of other planes, the record is the one those planes give when declared."""
+    def read(sim):
+        result = sim.run(devices=devices(n), n_steps=60, skip_preflight=True)
+        found = columns(result, kind)
+        if kind == 'dft_plane':
+            found.update({f'dft_time_records/{name}': np.asarray(a) for name, a in result.dft_time_records.items()})
+            assert set(result.dft_time_records) == {'y'}
+        return found, np.asarray(result.time_series)
+
+    plain, probe = read(plane_scene(kind, path))
+    declared, _ = read(plane_scene(kind, path, True))
     original = prepared.build_measurement_plan
 
     def moved(sim, grid, **kwargs):
-        there = original(plane_scene(kind, path, 1), grid, **kwargs)
+        there = {o.id: o for o in original(plane_scene(kind, path, True), grid, **kwargs).owners}
         plan = original(sim, grid, **kwargs)
-        return replace(plan, owners=tuple(
-            next(o for o in there.owners if o.id == owner.id) if owner.kind == kind else owner
-            for owner in plan.owners))
+        return replace(plan, owners=tuple(there[o.id] if o.kind == kind else o for o in plan.owners))
 
     with patch.object(prepared, 'build_measurement_plan', moved):
-        followed = columns(plane_scene(kind, path).forward(**options), kind)
+        followed, probe_followed = read(plane_scene(kind, path))
     assert plain and plain.keys() == followed.keys() == declared.keys()
-    differs = [name for name in plain if plain[name].tobytes() != declared[name].tobytes()]
-    assert differs, 'the two planes hold the same record'
+    assert all(plain[name].tobytes() != declared[name].tobytes() for name in plain), 'the planes hold one record'
     measured = all(followed[name].tobytes() == declared[name].tobytes() for name in plain)
-    report('R3-moved', path=path, kind=kind, n=n, counted=measured, differs=differs)
+    report('R3-moved', path=path, kind=kind, n=n, counted=measured, columns=sorted(plain))
+    assert probe_followed.tobytes() == probe.tobytes()
     assert measured == (kind in json.loads(BASELINE.read_text())[path])
+
+
+@pytest.mark.parametrize('path', PATHS)
+@pytest.mark.parametrize('region', [(5, 3, 1, 4), (1, 5, 4, 2), (1, 99, 1, 5)])
+def test_a_region_outside_its_plane_is_refused_by_name(path, region):
+    sim = base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, component='ez', region=region, name='p')
+    with pytest.raises(ValueError, match='DFT plane region .* is outside transverse shape'):
+        sim.run(devices=devices(2), n_steps=4, skip_preflight=True)
 
 
 @pytest.mark.parametrize('path', PATHS)

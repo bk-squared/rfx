@@ -420,7 +420,7 @@ def _host_arrays(value):
 
 
 class SlabRecords:
-    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None, plan=None):
+    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None, product=None):
         from rfx.measurement.setup import build_planes
         from rfx.measurement.flux_weights import build_flux_monitor_cfgs
         from rfx.current_moments import monitor_for_simulation
@@ -444,6 +444,11 @@ class SlabRecords:
         flux = _host_arrays(flux)
         if any(m.axis == 0 and m.index == 0 for m in flux):
             raise NotImplementedError("x-normal flux at global x index 0 is not supported on the distributed path; use one device")
+        plan = None
+        if product is not None:
+            from rfx.measurement.prepared import finish_measurement
+            finish_measurement(product)
+            plan = getattr(product._prepared_solve, "measurement", None)
         plane_meta, flux_meta = (
             (accumulators.plane_metadata(planes), accumulators.flux_metadata(flux, window=True)) if plan is None else
             accumulators.plan_accumulator_meta(plan, field_dtype, grid=grid, dft_planes=planes, flux_monitors=flux))
