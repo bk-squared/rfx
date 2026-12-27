@@ -2,6 +2,7 @@
 
 CODE_SCOPE = {
     'absorber_budget_exceeds_axis': 'model',
+    'absorber_low_frequency': 'place',
     'absorber_overlap': 'object',
     'absorber_point_refused': 'object',
     'absorber_proximity': 'object',

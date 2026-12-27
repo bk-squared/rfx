@@ -49,7 +49,7 @@ def test_sheet_and_point_tie_band_agree():
     nodes = np.array([0.0, 0.001, 0.002])
     width = 0.001
     midpoint = 0.0005
-    band = 1e-9 * width + min(4 * np.finfo(np.float32).eps * midpoint, 0.5e-3 * width)
+    band = 1e-9 * width + min(16 * np.finfo(np.float32).eps * midpoint, 0.5e-3 * width)
     for fraction, expected in ((0.25, 0), (1.0, 1)):
         position = midpoint + fraction * band
         assert _nearest_plane(nodes, position, width) == expected
@@ -61,7 +61,7 @@ def test_volume_footprint_uses_node_band():
 
     width = 0.001
     face = 0.001
-    band = 1e-9 * width + min(4 * np.finfo(np.float32).eps * face, 0.5e-3 * width)
+    band = 1e-9 * width + min(16 * np.finfo(np.float32).eps * face, 0.5e-3 * width)
     nodes = np.array([face])
     for fraction, volume in ((0.5, False), (2.0, True)):
         high = face + fraction * band

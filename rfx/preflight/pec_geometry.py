@@ -60,6 +60,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._not_judged import not_judged
 
 from rfx.model.realization_verdict import legacy_mismatch, legacy_table_ready, replay_legacy_findings
@@ -315,8 +316,7 @@ def _validate_cfg_campaign_statics(self, _w) -> None:
     """
     try:
         has_conductor = any(
-            self._resolve_material(e.material_name).sigma
-            >= self._PEC_SIGMA_THRESHOLD
+            declared_as_pec(self._resolve_material(e.material_name).sigma, self._PEC_SIGMA_THRESHOLD, e.material_name)
             for e in self._geometry
         ) or bool(self._thin_conductors)
     except KeyError:
@@ -1185,8 +1185,7 @@ def _validate_cfg_sheet_cavity_thickness(self, _w, ctx) -> None:
     nonbox_diel = sum(
         1 for g in self._geometry
         if not isinstance(g.shape, Box)
-        and self._resolve_material(g.material_name).sigma
-        < self._PEC_SIGMA_THRESHOLD)
+        and not declared_as_pec(self._resolve_material(g.material_name).sigma, self._PEC_SIGMA_THRESHOLD, g.material_name))
 
     results = []
     electrical_objects: list[object] = []
@@ -1255,7 +1254,7 @@ def _validate_cfg_sheet_cavity_thickness(self, _w, ctx) -> None:
                 diel_objects = []
                 for g in self._geometry:
                     mat = self._resolve_material(g.material_name)
-                    if mat.sigma >= self._PEC_SIGMA_THRESHOLD:
+                    if declared_as_pec(mat.sigma, self._PEC_SIGMA_THRESHOLD, g.material_name):
                         continue
                     blo, bhi = _sorted_box_corners(g.shape)
                     if blo is None:

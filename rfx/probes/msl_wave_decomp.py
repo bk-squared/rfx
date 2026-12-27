@@ -34,7 +34,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.core.scale import Scaled, over_power_of_two, times_power_of_two, wave_ratio
-from rfx.measurement.msl_waves import _lstsq_alpha_gamma, _msl_fit_conditioning, two_waves_seen
+from rfx.measurement.msl_waves import _lstsq_alpha_gamma, _msl_fit_conditioning, _sum_of_squares, two_waves_seen
 from rfx.measurement.phasors import exp_j
 
 
@@ -444,26 +444,66 @@ def _i_from_plane(fr, plane_name: str, p: MSLPlaneProbeSet) -> jnp.ndarray:
 
 _BETA_SCAN_NODES = 41
 _BETA_SCAN_FRAC = 0.35
+_BETA_SCAN_HALVINGS = 5
+_BETA_STEP_PHASE = 0.1
+_SAME_FIT = 1e-2
+
+
+def _scan_stride(x, beta0):
+    """The step of the scan in units of its finest one, and whether that finest one is short enough.
+
+    The squared residual turns over within about one radian of line phase over the probes, so a step moves that
+    phase by ``_BETA_STEP_PHASE`` at most. The step is halved as often as this asks for and never exceeds the one
+    of ``_BETA_SCAN_NODES``.
+    """
+    span = jnp.max(x) - jnp.min(x)
+    phase = 2 * _BETA_SCAN_FRAC / (_BETA_SCAN_NODES - 1) * jnp.abs(beta0) * span
+    halvings = jnp.ceil(jnp.log2(jnp.maximum(phase / _BETA_STEP_PHASE, 1.)))
+    halvings = jnp.where(jnp.isfinite(halvings), halvings, 0.)
+    resolved = halvings <= _BETA_SCAN_HALVINGS
+    return 2 ** (_BETA_SCAN_HALVINGS - jnp.minimum(halvings, _BETA_SCAN_HALVINGS).astype(int)), resolved
+
+
+def _both_assignments_fit(x, trials, errors, limit):
+    """Compare the best residual for each assignment of the two wave columns.
+
+    Match each trial to the first acceptable fit by the larger absolute column
+    correlation. The determinant below is a quarter of the difference of the
+    squared correlations for direct and exchanged matches. It avoids subtracting
+    nearly equal correlations when the planes are close to half waves apart.
+    """
+    phase = trials[:, None] * x
+    c, s = jnp.cos(phase), jnp.sin(phase)
+    ref = jnp.argmax(errors <= limit)
+    direct = (c @ c[ref]) * (s @ s[ref])
+    exchanged = (c @ s[ref]) * (s @ c[ref])
+    same = direct >= exchanged
+    best = jnp.min(jnp.where(same, errors, jnp.inf))
+    other = jnp.min(jnp.where(same, jnp.inf, errors))
+    return (best <= limit) & (other <= limit)
 
 
 def _estimate_beta(
     v: jnp.ndarray, x: jnp.ndarray, beta0: jnp.ndarray
-) -> tuple[jnp.ndarray, jnp.ndarray]:
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """Robust β estimate: residual scan around the analytic guess + refine.
 
     Stage (a) of the N-probe extractor.  ``beta0`` is the analytic
     Hammerstad-Jensen guess ``ω·√ε_eff/c``; the scan brackets it by
-    ``±_BETA_SCAN_FRAC`` and the minimum-residual node is refined by a
-    3-point parabola through the squared residual.  Fully JAX-traceable: the grid size
-    is a static Python int and all reductions use ``jnp``.
+    ``±_BETA_SCAN_FRAC``. Every local minimum of the squared residual on the
+    scan's nodes is refined by a 3-point parabola, and the refined value that
+    fits best is taken: over a long span of probes a node beside a wrong
+    minimum can fit better than the nodes beside the right one.
+    Fully JAX-traceable: the grid size is a static Python int and all
+    reductions use ``jnp``.
 
     Returns
     -------
     beta : scalar complex
         The refined β estimate.
     railed : scalar bool
-        True when the scan FAILED TO BRACKET the optimum — the raw
-        argmin sits at either edge node of the ±``_BETA_SCAN_FRAC``
+        True when the scan FAILED TO BRACKET the optimum — the best fit
+        sits at either edge node of the ±``_BETA_SCAN_FRAC``
         window, or the refined β lands within half a grid step of a
         window limit.  A railed β (and the Z0 derived from it) is the
         window limit, not a measurement: the true optimum lies at or
@@ -471,6 +511,9 @@ def _estimate_beta(
         mismatch large enough to push the true β outside ±35% used to
         be returned silently pinned at ``0.974·rail``).  Pure edge
         conditions — no tunable threshold.
+    single : scalar bool
+        False if both direction assignments fit within ``_SAME_FIT`` of the voltage norm, if another minimum
+        at least one radian away over the span fits that well, or if the finest step cannot resolve the span.
 
     On the normalized probe vector, a parabola second difference with
     ``|denom|`` at most 1e-20 means the squared-residual curve is flat to noise.
@@ -478,7 +521,8 @@ def _estimate_beta(
     beta0 = jnp.real(beta0)
     lo = beta0 * (1.0 - _BETA_SCAN_FRAC)
     hi = beta0 * (1.0 + _BETA_SCAN_FRAC)
-    grid = jnp.linspace(lo, hi, _BETA_SCAN_NODES)
+    finest = (_BETA_SCAN_NODES - 1) * 2 ** _BETA_SCAN_HALVINGS
+    grid = jnp.linspace(lo, hi, finest + 1)
 
     v_scale = jnp.max(jnp.abs(v))
     v_n = v / jnp.where(v_scale > 0.0, v_scale, 1.0)
@@ -487,35 +531,46 @@ def _estimate_beta(
         _, _, r = _lstsq_alpha_gamma(v_n, x, b.astype(jnp.complex64))
         return r
 
-    resids = jax.vmap(_resid)(grid)
-    k_raw = jnp.argmin(resids)
-    k = jnp.clip(k_raw, 1, _BETA_SCAN_NODES - 2)
-    b_lo, b_mid, _ = grid[k - 1], grid[k], grid[k + 1]
-    r_lo, r_mid, r_hi = resids[k - 1], resids[k], resids[k + 1]
-    denom = (r_lo - 2.0 * r_mid + r_hi)
-    num = 0.5 * (r_lo - r_hi)
-    ok = jnp.abs(denom) > 1e-20
-    safe_denom = jnp.where(ok, denom, 1.0)
-    frac = jnp.where(ok, num / safe_denom, 0.0)
-    frac = jnp.clip(frac, -1.0, 1.0)
-    step = b_mid - b_lo
-    beta = (b_mid + frac * step).astype(jnp.complex64)
-    half = 0.5 * (grid[1] - grid[0])
+    def _refined(b_lo, b_mid, r_lo, r_mid, r_hi):
+        denom = (r_lo - 2.0 * r_mid + r_hi)
+        num = 0.5 * (r_lo - r_hi)
+        ok = jnp.abs(denom) > 1e-20
+        safe_denom = jnp.where(ok, denom, 1.0)
+        frac = jnp.where(ok, num / safe_denom, 0.0)
+        return b_mid + jnp.clip(frac, -1.0, 1.0) * (b_mid - b_lo)
+
+    stride, resolved = _scan_stride(x, jax.lax.stop_gradient(beta0))
+    fixed, start = jax.lax.stop_gradient((grid, v_n))
+    resids = jax.vmap(lambda b: _lstsq_alpha_gamma(start, x, b.astype(jnp.complex64))[2])(fixed)
+    node = jnp.arange(finest + 1)
+    below, above = jnp.maximum(node - stride, 0), jnp.minimum(node + stride, finest)
+    edge = (node == 0) | (node == finest)
+    lowest = (node % stride == 0) & (resids <= resids[below]) & (resids <= resids[above])
+    refined = jnp.where(edge, fixed, _refined(fixed[below], fixed, resids[below], resids, resids[above]))
+    fits = jax.vmap(lambda b: _lstsq_alpha_gamma(start, x, b.astype(jnp.complex64))[2])(refined)
+    limit = _SAME_FIT ** 2 * _sum_of_squares(start)
+    exchanged = _both_assignments_fit(
+        x, jnp.concatenate((fixed, refined)), jnp.concatenate((resids, jnp.where(lowest, fits, jnp.inf))), limit)
+    fits = jnp.where(lowest, jnp.minimum(fits, resids), jnp.inf)
+    k_raw = jnp.argmin(fits)
+    elsewhere = jnp.abs(fixed - fixed[k_raw]) * (jnp.max(x) - jnp.min(x)) >= 1.
+    single = resolved & ~exchanged & ~jnp.any(elsewhere & (fits <= limit))
+    k = jnp.clip(k_raw, stride, finest - stride)
+    b_lo, b_mid = grid[k - stride], grid[k]
+    beta = _refined(b_lo, b_mid, *(_resid(grid[n]) for n in (k - stride, k, k + stride))).astype(jnp.complex64)
+    half = 0.5 * (grid[stride] - grid[0])
     beta_r = jnp.real(beta)
     railed = (
         (k_raw <= 0)
-        | (k_raw >= _BETA_SCAN_NODES - 1)
+        | (k_raw >= finest)
         | (beta_r <= grid[0] + half)
         | (beta_r >= grid[-1] - half)
     )
-    return beta, railed
+    return beta, railed, single
 
 
-def _indistinguishable_samples(v, x, beta=None):
-    """Planes a whole number of half waves apart repeat the first sample up to sign.
-
-    Even planes are judged for any wave number, uneven ones for the ``beta`` that was fitted.
-    """
+def _indistinguishable_samples(v, x):
+    """Even planes a whole number of half waves apart repeat the first sample up to sign, for any wave number."""
     tolerance = 2 * jnp.finfo(v.dtype).eps * jnp.max(jnp.abs(v))
     round_off = 4 * jnp.finfo(x.dtype).eps * jnp.max(jnp.abs(x))
     span = x - x[0]
@@ -524,9 +579,6 @@ def _indistinguishable_samples(v, x, beta=None):
         return (jnp.all(jnp.abs(span - halves * half_wave) <= round_off)
                 & jnp.all(jnp.abs(v - jnp.where(halves % 2 == 1, -v[0], v[0])) <= tolerance))
 
-    if beta is not None:
-        halves = jnp.round(jnp.real(beta) * span / jnp.pi)
-        return repeats(halves, jnp.sum(halves * span) / jnp.maximum(jnp.sum(halves**2), 1))
     n = jnp.arange(x.size)
     step = span[-1] / (x.size - 1)
     return repeats(n, step) | repeats(2 * n, step / 2)
@@ -568,8 +620,11 @@ def extract_msl_nprobe(
     -------
     dict with keys
         ``s11``   : (n_freqs,) complex — γ/α at the probe-0 reference plane. NaN, like ``z0``,
-                     ``alpha`` and ``gamma``, where the probes stand a whole number of half
-                     waves apart: their voltages then hold no split into two directions.
+                     ``alpha`` and ``gamma``, where the probes stand so close to a whole
+                     number of half waves apart that a second answer, with the two directions
+                     exchanged, lies inside the ±35 % scan of β as well; where another β
+                     in that scan fits the voltages within 1 %; and where the probes span
+                     more line phase than the scan resolves (about 180 rad).
         ``z0``    : (n_freqs,) complex — (α − γ)/I1; NaN where no current was measured.
         ``alpha`` : (n_freqs,) complex — forward wave amplitude at x=0.
         ``gamma`` : (n_freqs,) complex — backward wave amplitude at x=0.
@@ -601,8 +656,8 @@ def extract_msl_nprobe(
     referenced to probe 0 — identical to the 3-probe extractor's
     convention.
 
-    Zero voltage on uniform planes with nonzero current can be a standing-wave
-    node at every probe. A frequency with no voltage or current has amplitudes 0, ``s11`` and
+    Zero voltage with nonzero current can be a standing-wave node at every probe:
+    all four are NaN. A frequency with no voltage and no current has amplitudes 0, ``s11`` and
     ``z0`` NaN and ``beta_railed`` True, and gives no other frequency a derivative.
     """
     v = jnp.asarray(v)
@@ -622,13 +677,13 @@ def extract_msl_nprobe(
         finite = jnp.isfinite(v_row).all()
         recorded = finite & (v_row != 0).any()
         ambiguous = _indistinguishable_samples(v_row, positions)
-        absent = jnp.where(finite & ((current == 0) | ~ambiguous), 0., jnp.nan)
+        absent = jnp.where(finite & (current == 0), 0., jnp.nan)
         guess = jnp.real(b0)
         wave = exp_j(-jax.lax.stop_gradient(guess) * x, xp=jnp).astype(v_row.dtype)
         v_row = jnp.where(recorded, v_row, wave)
-        beta, railed = _estimate_beta(v_row, x, b0)
+        beta, railed, single = _estimate_beta(v_row, x, b0)
         alpha, gamma, squared = _lstsq_alpha_gamma(v_row, x, beta)
-        seen = two_waves_seen(x, beta) & ~ambiguous & ~_indistinguishable_samples(v_row, positions, beta)
+        seen = single & two_waves_seen(x, beta) & ~ambiguous
         alpha, gamma = (jnp.where(seen, a, jnp.nan) for a in (alpha, gamma))
         inexact = squared > 0
         residual = jnp.where(inexact, jnp.sqrt(jnp.where(inexact, squared, 1)), 0)

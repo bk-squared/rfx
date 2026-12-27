@@ -31,20 +31,34 @@ def box_axis_volume(centres, lo: float, hi: float, cell_widths, domain_face=None
     return half_open_volume_mask(c, lo, hi, cell_widths)
 
 
+def cell_sampler(shape):
+    """The sampler that also reads cell widths, or None where a subclass draws its own ``mask_on_coords``."""
+    kind = type(shape)
+    owner = next((k for k in kind.__mro__ if "_mask_on_cells" in vars(k)), None)
+    if owner is None or getattr(kind, "mask_on_coords", None) is not getattr(owner, "mask_on_coords", None):
+        return None
+    return shape._mask_on_cells
+
+
 def cell_volume_coverage(shape, grid, *, centres, cell_sizes, domain_faces=None):
     """CELL occupancy of a PEC VOLUME (§1.1): centre-sampled.
 
     Box: the shared half-open window and on-lattice band per axis, using
     the primal ``cell_sizes`` at each centre. The Box's own node sampler
     carries a thin-sheet branch that must never decide a PEC volume.
-    Sphere / Cylinder / any other shape: the centre
-    lies inside the shape (``mask_on_coords`` on the centre coordinates).
+    Other volumes receive the same primal widths, including periodic
+    images. Custom coordinate-only samplers receive cell centres.
     """
     from rfx.geometry.rasterize_grid import GridCoords, volume_domain_faces
 
     if domain_faces is None:
         domain_faces = volume_domain_faces(grid)
     faces = domain_faces if domain_faces is not None else (None,) * 3
+    sampler = cell_sampler(shape)
+    if sampler is not None:
+        from rfx._internal._periodic import periodic_mask
+        return jnp.asarray(periodic_mask(
+            grid, shape, centres[:3], sample=lambda *lines: sampler(lines, cell_sizes)))
     if getattr(grid, 'periodic_axes', ''):
         from rfx._internal._periodic import periodic_mask
         if getattr(shape, 'corner_lo', None) is None or getattr(shape, 'corner_hi', None) is None:

@@ -10,6 +10,10 @@ look right".
 
 This module is that witness for preflight.
 
+SNAPSHOT CHANGE, 2026-12-26 (#3093). ``conformal_fine_dx`` reports a TE10 cutoff of 6.554 GHz, was 6.552 GHz: the
+check now names the cutoff on the time step of the run, sin(pi f dt) / dt = c k_c / 2, as the run does. Only that number
+is regenerated.
+
 SNAPSHOT CHANGE, 2026-12-26 (#1373). ``conformal_fine_dx`` reports a TE10 cutoff of 6.552 GHz, was 6.512 GHz. The
 guide is 22.86 mm wide on 23 cells of 1 mm with conformal walls: the port now takes the cutoff of the free width (6.557
 GHz in closed form) instead of that of 23 whole cells, in the check as in the run. Only that number is regenerated.
@@ -79,6 +83,10 @@ Three of them touch a neighbour on part of a free end, or at its corners. That e
 and its offset marked an estimate. It is now the rule's, with the same 0.354 cell, so each of these three texts gains
 the token of the cell ratio, in both messages.
 
+SNAPSHOT CHANGE, 2026-12-26 (#3744). Five cases gain one absorber_low_frequency warning each and nothing else: their
+absorber returns more than 1 % of the lowest frequency they read. msl_x_clearance, msl_y_clearance, ntff_pec_overlap
+and ntff_pec_overlap_full have 8 layers; ntff_small_ground_plane has 4.
+
 Structured snapshot policy
 --------------------------
 Pin report codes, locations, counts, severity, source and emission order.
@@ -100,6 +108,10 @@ SNAPSHOT CHANGE, 2026-12-26 (#3259). waveguide_setup_thru and waveguide_layout_n
 velocity of the port follows the mesh and the time step, as the run does, instead of the continuous guide. At 6.75 GHz
 over a 6.555 GHz cutoff it reads 0.23822 c, was 0.23859 c, so the round trip reads 4.268 ns, was 4.261 ns. No finding
 appears or leaves.
+
+SNAPSHOT CHANGE, 2026-12-26, wavelength with poles. dispersive_pole_at_face gains one mesh_resolution warning per axis:
+the wavelength in a material now counts its poles. Beside the slab's resonance at 3 GHz the shortest wavelength is
+9.15 mm, 9.1 cells of 1 mm, and 15 are needed.
 
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change
 to those structured observables; each updated case skips visibly.

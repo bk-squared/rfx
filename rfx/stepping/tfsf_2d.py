@@ -82,7 +82,7 @@ def _update_h_tmxy(cfg, st, dx, dt):
     dex = pairs.sub(_tmxy_rotate(ex, cfg, dx, -1), ex)
     dey, (lo, hi) = _tmxy_absorb(dey, (lo, hi), (cfg.magnetic_lo, cfg.magnetic_hi), cfg.n_cpml)
     hz = pairs.add(hz, pairs.mul(pairs.sub(dex, dey), pairs.constant(dt / MU_0 / dx)))
-    drive = cfg.sheet[jnp.minimum(st.step, len(cfg.sheet) - 1)]
+    drive = cfg.src_amp * cfg.sheet[jnp.minimum(st.step, len(cfg.sheet) - 1)]
     sheet = jnp.zeros_like(hz[0]).at[cfg.src_x].set(jnp.stack([drive.real, drive.imag]))
     hz = pairs.add(hz, (sheet, jnp.zeros_like(sheet)))
     return _tmxy_state(st, [ey, ex, hz, *electric, lo, hi])
@@ -283,9 +283,9 @@ def _apply_cpml_e(cfg, st, dhy_dx, ez, coeff_e):
 
 
 def _magnetic_sheet(cfg, dt):
-    """Magnetic drive at the half steps, evaluated in float64 and rounded once."""
+    """Magnetic drive at the half steps for ``src_amp`` = 1, evaluated in float64 and rounded once."""
     last = int(np.ceil((cfg.src_t0 + 12.0 * cfg.src_tau) / dt))
     delay = (np.arange(last + 1) + 0.5) * dt - cfg.src_t0
     pulse = np.exp(-2j * np.pi * cfg.src_fcen * delay - (delay / cfg.src_tau) ** 2)
     pulse[-1] = 0.0
-    return jnp.asarray(cfg.direction_sign * cfg.src_amp * (EPS_0 / MU_0) ** 0.5 * pulse, jnp.complex64)
+    return jnp.asarray(cfg.direction_sign * (EPS_0 / MU_0) ** 0.5 * pulse, jnp.complex64)

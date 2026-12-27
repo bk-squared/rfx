@@ -307,11 +307,9 @@ Scalar component values enter the gradient through `rlc_values_override`, keyed
 by the 0-based order of the `add_lumped_rlc` calls. Keys you leave out keep the
 registered value. This works on the uniform, single-device `forward()` path.
 
-**Put an inductor or a series element at least one cell away from the port.** On
-the edge of a driven port its fields are wrong
-([known limitation](https://github.com/bk-squared/rfx/issues/3697)), and so are
-S11 and the gradient. A lone resistor or capacitor may stand on the port's edge.
-S11 counts it in parallel with the port.
+**Where the element stands decides what S11 measures.** On the port's own edge
+the element is counted in S11, in parallel with the port. To make it the load at
+the end of a line, put it there, away from the port's edge.
 
 ```python
 dx = 1.5e-3

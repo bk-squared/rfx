@@ -7,8 +7,9 @@ ports, with a 12 mm open stub at the midpoint, solved as drawn on edge-aware
 graded x and y cells. The stub is a quarter wavelength long near 3.71 GHz, where
 it shorts the line: |S21| falls to a transmission zero and the power reflects.
 
-No other test reads the fixture, so no CI test judges its ladder or its 25 um
-column power; this lock is the check that the code still produces the 100 um
+The one other test that reads the fixture compares its 100 um board and solves
+nothing, so no CI test judges its ladder or its 25 um column power; this lock is
+the check that the code still produces the 100 um
 rung's numbers. On that rung the stored record puts the notch at 3.698 GHz,
 0.35 % below the quarter-wave closed form's 3.711 GHz. The closed form omits the
 open-end extension, so that figure places the notch and does not grade it. This
@@ -118,7 +119,7 @@ def _solve_live(fixture, driver, key: str, dut: str):
 
     sim = driver.build_sim(dx, dut, drive=entry["drive"], snap="strict")
     live_geometry = driver.assert_realized(sim, dx, dut)
-    moved = drift.realized_differences(entry["realized"], live_geometry)
+    moved = driver.board_differences(entry["realized"], live_geometry, dx)
     assert not moved, drift.stale_record(
         FAMILY, key, ["the board built today is not the recorded board: "
                       + "; ".join(moved)], REMEASURE)

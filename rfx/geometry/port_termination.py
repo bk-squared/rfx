@@ -16,8 +16,9 @@ class ConductorReference:
 
 
 def conductor_entries(sim):
+    from rfx.model.materials import assembled_as_pec
     for entry in sim._geometry:
-        if sim._resolve_material(entry.material_name).sigma >= sim._PEC_SIGMA_THRESHOLD:
+        if assembled_as_pec(sim, entry):
             yield ConductorReference("_geometry", entry), entry
     for entry in sim._thin_conductors:
         yield ConductorReference("_thin_conductors", entry), entry

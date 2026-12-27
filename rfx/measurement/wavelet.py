@@ -9,25 +9,33 @@ from rfx._internal._precision import HIGHEST
 from rfx._traced_check import traced_check
 from rfx.core.jax_utils import complex_solve
 from rfx.errors import RfxRefusal
-from rfx.measurement.dft import accumulate
+from rfx.measurement.dft import accumulate, phase
 
 
-def _wavelet_basis(freqs, dt, length, n):
-    """Compact discrete derivative: telescoping sum has no deposited DC."""
+def _wavelet_basis(freqs, dt, length, n, dtype=None):
+    """Compact discrete derivative: telescoping sum has no deposited DC.
+
+    ``n`` is a whole step. The carrier is the DFT's own fixed-point phase, so
+    the pulse and the spectra read from it keep one clock at every step.
+    ``dtype`` is the real working precision, by default that of ``freqs``.
+    """
+    real = jnp.dtype(dtype or freqs.dtype)
+    cdtype = jnp.result_type(real, jnp.complex64)
+    n = jnp.asarray(n, jnp.int32)
+
     def primitive(k):
         envelope = jnp.where((k >= 0) & (k < length - 1),
-                            jnp.sin(jnp.pi * (k + 1) / length)**4, 0.)
-        return envelope[..., None] * jnp.exp(
-            2j * jnp.pi * ((k + 1) * dt)[..., None] * freqs)
+                             jnp.sin(jnp.pi * (k + 1).astype(real) / length)**4, 0.)
+        return envelope[..., None] * jnp.conj(phase(k, freqs, dt, dtype=cdtype)) / dt
     return primitive(n) - primitive(n - 1)
 
 
-def _wavelet_coefficients(freqs, dt, length, target):
+def _wavelet_coefficients(freqs, dt, length, target, dtype=None):
     """Solve for a real compact wavelet, preserving silent spatial columns."""
-    t = (jnp.arange(length, dtype=freqs.dtype) + 1) * dt
-    carrier = jnp.exp(2j * jnp.pi * t[:, None] * freqs)
-    basis = _wavelet_basis(freqs, dt, length, jnp.arange(length, dtype=freqs.dtype))
-    transform = jnp.conj(carrier).T * dt
+    real = jnp.dtype(dtype or freqs.dtype)
+    steps = jnp.arange(length, dtype=jnp.int32)
+    basis = _wavelet_basis(freqs, dt, length, steps, real)
+    transform = phase(steps, freqs, dt, dtype=jnp.result_type(real, jnp.complex64)).T
     a = jnp.matmul(transform, basis, precision=HIGHEST)
     b = jnp.matmul(transform, jnp.conj(basis), precision=HIGHEST)
     flat = target.reshape((len(freqs), -1))
@@ -50,21 +58,22 @@ def _wavelet_matches(target, actual, tolerance):
             & jnp.all(error <= tolerance * peak))
 
 
-def _checked_wavelet_coefficients(freqs, dt, length, targets):
+def _checked_wavelet_coefficients(freqs, dt, length, targets, dtype=None):
     """Check the injected real pulses at all bins, including zero targets.
 
     Magnetic targets already include their half-step phase. Stream both
     kinds at the E stamp, retaining only two spectra per source.
     """
-    weights = tuple(_wavelet_coefficients(freqs, dt, length, t) for t in targets)
-    double = freqs.dtype == jnp.float64
+    real = jnp.dtype(dtype or freqs.dtype)
+    weights = tuple(_wavelet_coefficients(freqs, dt, length, t, real) for t in targets)
+    double = real == jnp.float64
     cdtype = jnp.complex128 if double else jnp.complex64
     tolerance = 1e-12 if double else 1e-4
     zeros = tuple(jnp.zeros(t.shape, cdtype) for t in targets)
 
     def sample(n, accumulators):
-        basis = _wavelet_basis(freqs, dt, length, jnp.asarray(n, freqs.dtype))
-        return tuple(accumulate(acc, _wavelet_sample(basis, w).astype(freqs.dtype),
+        basis = _wavelet_basis(freqs, dt, length, n, real)
+        return tuple(accumulate(acc, _wavelet_sample(basis, w).astype(real),
                                 n, freqs, dt, kind="E")
                      for acc, w in zip(accumulators, weights))
 

@@ -203,7 +203,7 @@ def _dispersion_cases(dtype):
         "init_debye": debye_coeffs,
         "init_lorentz": lorentz_coeffs,
         "debye_e_coeffs": lambda e, s: debye.debye_e_coeffs(
-            components(e, s), dt, dc.alpha, dc.beta),
+            components(e, s), dt, dc.relax, dc.beta),
         "lorentz_e_coeffs": lambda e, s: lorentz.lorentz_e_coeffs(
             components(e, s), dt, lc.damping, lc.restoring, lc.c),
         "mixed_e_component_coeffs": mixed,

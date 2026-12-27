@@ -36,6 +36,17 @@ def test_matched_series_load(compiled):
     _close(loss(1., .5), .25 + .25 * (np.pi / 4) ** 2)
 
 
+def test_a_magnitude_error_counts_the_same_in_a_weak_curve():
+    """#1324: 5 % off in a curve at 0.02 weighs as much as in one at 1."""
+    curve = jnp.array([1., .5, .25], dtype=jnp.complex64)
+    for level in (1., .02, 1e-25):
+        np.testing.assert_allclose(rfx.sparam_loss(1.05 * level * curve, level * curve),
+                                   .05**2 * (1 + .25 + .0625) / 3, rtol=1e-5)
+    both = jnp.stack((curve, .02 * curve))
+    np.testing.assert_allclose(rfx.sparam_loss(both.at[1].multiply(1.05), both),
+                               .05**2 * (1 + .25 + .0625) / 6, rtol=1e-5)
+
+
 @pytest.mark.parametrize("mode", ["per_probe_max", "reshape", "reference_probe"])
 def test_ratio_response_and_drive_derivatives(mode):
     def loss(p, log_drive, peak):
@@ -58,9 +69,9 @@ def test_ratio_response_and_drive_derivatives(mode):
     peaks = jnp.array([1., 1.14e-19, 1.08e-19, 1.09504e-20, 2e-30], dtype=jnp.float32)
     for fn in (jax.vmap(check), jax.jit(jax.vmap(check))):
         value, dp, forward, da = fn(peaks)
-        _close(value, 29 / 225)
-        _close(dp, 7 / 45)
-        _close(forward, 7 / 45)
+        _close(value, 29 / 225 / .8**2)
+        _close(dp, 7 / 45 / .8**2)
+        _close(forward, 7 / 45 / .8**2)
         _close(da, 0.)
 
 
@@ -186,6 +197,20 @@ def test_the_bins_without_a_reference_are_named():
     s[1, 1] = np.nan
     with pytest.raises(RfxRefusal, match=r"port\(s\) \[1\]"):
         _frequencies_without_reference(s, np.array([1e9, 2e9, 3e9]), "reference_probe")
+
+
+@pytest.mark.parametrize("level", [1., .02, 1.e-20])
+def test_missing_reference_does_not_set_the_peak(level):
+    from rfx.differentiable_material_fit import _loss_where_measured
+
+    def loss(gain):
+        raw = jnp.asarray([[level * gain, level], [1., 0.]], jnp.complex64)
+        proxy = _normalize_probe_spectra(raw, 1, (1, 1, 2), normalization="reference_probe", reference_probe=1)
+        return _loss_where_measured(proxy, jnp.array([[[level, 10.]]]), 1., .1)
+
+    for evaluate in (jax.value_and_grad(loss), jax.jit(jax.value_and_grad(jax.checkpoint(loss)))):
+        value, tangent = evaluate(1.05)
+        np.testing.assert_allclose([value, tangent], [.0025, .1], rtol=1.e-5)
 
 
 def test_a_frequency_without_a_reference_costs_nothing():

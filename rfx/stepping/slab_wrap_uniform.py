@@ -307,6 +307,18 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
         weights = owned_values(local_materials.edge_keep, mesh, nodes, ranks=mesh_ranks(mesh))
         waves = weight_drive_columns(place(waves, replicated), jnp.sum(weights, axis=0), source_meta)
     inputs, carry = split(inputs, carry, layout, mesh, waveforms=waves, dt=grid.dt, staged=True)
+    if use_cpml and lorentz is not None and debye is None:
+        from rfx.boundaries.cpml import face_curl
+        from rfx.stepping.slab_update import cpml_slab_frame
+
+        def local_faces(inv, loss):
+            frame = cpml_slab_frame(inv[0].shape, layout.ghost_width, layout.pad_x)
+            return face_curl(grid, inv[0], inv, (*loss, False), ctx.curl_boundary, frame)
+
+        inputs['cpml_face_curl'] = jax.shard_map(
+            local_faces, mesh=mesh, in_specs=(P('x'), P('x')), out_specs=P('x'),
+            check_vma=False)(inputs['cpml_inv_eps_r'], inputs['e_loss'])
+        inputs['cpml_inv_eps_r'] = inputs['e_loss'] = None
     if rlc_metas:
         from rfx.stepping.slab_lumped import initial
         carry['rlc_states'] = initial(rlc_metas, layout, mesh, jnp.float32)

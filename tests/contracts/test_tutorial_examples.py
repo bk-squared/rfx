@@ -105,10 +105,10 @@ def test_antenna_farfield_pattern_tutorial_runs():
 
     assert "Close-box advisory observed: True" in output
     assert "Corrected face spacing:" in output
-    assert _reported_absorber_layers(output) == {
-        (face, 6) for face in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
-    }
-    _assert_only_absorber_reports(output.split("Corrected face spacing:", 1)[1], 1)
+    corrected = output.split("Close-box advisory observed: True", 1)[1]
+    reports = [line for line in corrected.splitlines() if "[PREFLIGHT] " in line]
+    assert reports
+    assert all("[PREFLIGHT] All checks passed" in line for line in reports), reports
     match = re.search(r"Peak directivity:\s*([^\s]+)\s*dBi", output)
     assert match is not None
     peak_directivity_dbi = float(match.group(1))

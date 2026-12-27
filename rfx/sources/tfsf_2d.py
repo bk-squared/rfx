@@ -52,10 +52,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.boundaries.cpml import CPMLParams, _cpml_profile
+from rfx.boundaries.cpml import CPMLParams, PEAK_SHIFT, _cpml_profile
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, component_h_materials
-from rfx.errors import RfxRefusal
 from rfx.sources._tfsf_bounds import axis_nodes
+from rfx.sources.launch_amplitude import carrier_drive
 
 
 AUX_N_CPML = 200
@@ -92,8 +92,9 @@ class TFSF2DConfig(NamedTuple):
     """Configuration for 2D auxiliary grid TFSF.
 
     ``n2y`` counts y samples for TMz, z samples for TEz and one for TMxy.
-    ``sheet`` is the TMxy magnetic drive per step, amplitude and sign included,
-    up to where the Gaussian is zero in float32.
+    ``sheet`` is the TMxy magnetic drive per step for ``src_amp`` = 1, sign included,
+    up to where the Gaussian is zero in float32. ``amplitude`` is the launched
+    ``|E|`` declared; ``src_amp`` is the drive that launches it at this angle.
     """
     x_lo: int
     x_hi: int
@@ -128,6 +129,8 @@ class TFSF2DConfig(NamedTuple):
     magnetic_hi: CPMLParams
     far_wall: str = ""
     sheet: Any = ()
+    amplitude: float = 1.0
+    dt: float = 0.0
 
 
 def init_tfsf_2d(
@@ -152,6 +155,7 @@ def init_tfsf_2d(
     aux_cpml_kappa_max: float | None = None,
     aux_cpml_r_asymptotic: float | None = None,
     far_wall: str = "",
+    peak_shift: float = PEAK_SHIFT,
 ) -> tuple[TFSF2DConfig, TFSF2DState]:
     """Initialize 2D auxiliary grid for oblique-incidence TFSF.
 
@@ -174,14 +178,14 @@ def init_tfsf_2d(
     return _build_bloch(nx, ny, dx, dt, nz=nz, cpml_layers=cpml_layers, face_pads=face_pads,
                         tfsf_margin=tfsf_margin, f0=f0, bandwidth=bandwidth, amplitude=amplitude,
                         polarization=polarization, direction=direction, theta_deg=theta_deg,
-                        waveform=waveform, far_wall=far_wall, aux_n_cpml=aux_n_cpml,
+                        waveform=waveform, far_wall=far_wall, peak_shift=peak_shift, aux_n_cpml=aux_n_cpml,
                         aux_cpml_order=aux_cpml_order, aux_cpml_kappa_max=aux_cpml_kappa_max,
                         aux_cpml_r_asymptotic=aux_cpml_r_asymptotic)
 
 
 def _build_bloch(nx, ny, dx, dt, *, nz, cpml_layers, face_pads, tfsf_margin, f0,
                  bandwidth, amplitude, polarization, direction, theta_deg, waveform,
-                 far_wall, angle_override=None, aux_n_cpml=None, aux_cpml_order=None,
+                 far_wall, peak_shift=PEAK_SHIFT, angle_override=None, aux_n_cpml=None, aux_cpml_order=None,
                  aux_cpml_kappa_max=None, aux_cpml_r_asymptotic=None):
     """The declaration selects the auxiliary grid. Only the stepped angle sets propagation."""
     from rfx.sources.tfsf import pulse_timing, resolve_waveform, slab_bounds
@@ -230,6 +234,7 @@ def _build_bloch(nx, ny, dx, dt, *, nz, cpml_layers, face_pads, tfsf_margin, f0,
         kappa_max=AUX_CPML_KAPPA_MAX if aux_cpml_kappa_max is None else float(aux_cpml_kappa_max),
         R_asymptotic=(AUX_CPML_R_ASYMPTOTIC if aux_cpml_r_asymptotic is None
                       else float(aux_cpml_r_asymptotic)),
+        alpha_max=peak_shift,
     )
     prof = _cpml_profile(n_cpml_2d, dt, dx, dtype=jnp.float32, **profile_options)
     magnetic_lo = _cpml_profile(
@@ -257,12 +262,16 @@ def _build_bloch(nx, ny, dx, dt, *, nz, cpml_layers, face_pads, tfsf_margin, f0,
     theta, cos_theta, sin_theta, k_transverse = oblique_angle_fields(
         float(theta_deg), f0, direction_sign, np)
 
+    launch = float(carrier_drive(f0, float(dt), float(dx), float(k_transverse) * dx / 2))
+
     config = TFSF2DConfig(
         x_lo=x_lo, x_hi=x_hi,
         n2x=n2x, n2y=n2y,
         i0_x=i0_x, i0_y=i0_y,
         src_x=src_x,
-        src_amp=float(amplitude),
+        src_amp=float(amplitude) * launch,
+        amplitude=float(amplitude),
+        dt=float(dt),
         src_t0=float(t0),
         src_tau=float(tau),
         src_fcen=float(f0),
@@ -555,20 +564,13 @@ def require_travelling_carrier(theta_deg, f0, dx, dt):
     """Refuse a carrier for which the mesh has no travelling plane wave at this angle."""
     from rfx._traced_check import traced_check
 
-    if not 0.0 < f0 * dt < 0.5:
-        raise RfxRefusal(
-            f"Bloch TF/SF: f0={f0 / 1e9:.12g} GHz must be positive and below the temporal Nyquist "
-            f"frequency of {0.5 / dt / 1e9:.12g} GHz for dt={dt:.12g} s. Use smaller cells or a lower f0.")
+    from rfx.sources.launch_amplitude import require_carrier
     c0 = 1.0 / np.sqrt(EPS_0 * MU_0)
 
     def check_angle(angle):
         angle = float(angle)
         across = np.pi * f0 * dx * abs(np.sin(np.radians(angle))) / c0
-        along = (dx * np.sin(np.pi * f0 * dt) / (c0 * dt)) ** 2 - np.sin(across) ** 2
-        if across >= np.pi / 2 or not 0.0 < along < 1.0:
-            raise RfxRefusal(
-                f"Bloch TF/SF: at {f0 / 1e9:g} GHz and {angle:g} degrees the mesh carries no travelling plane wave "
-                f"({c0 / f0 / dx:.2g} cells per wavelength); use smaller cells or a lower f0")
+        require_carrier(f0, dt, dx, angle=angle, across=across)
 
     traced_check("tfsf_angle_override", "travelling carrier", check_angle, theta_deg)
 
@@ -580,7 +582,8 @@ def with_angle(cfg, theta_deg):
         theta_deg = float(theta_deg)
     theta, cosine, sine, transverse = oblique_angle_fields(
         theta_deg, cfg.src_fcen, cfg.direction_sign, xp)
+    drive = cfg.amplitude * carrier_drive(cfg.src_fcen, cfg.dt, cfg.dx_1d, transverse * cfg.dx_1d / 2, xp)
     if xp is np:
-        theta, cosine, sine, transverse = map(float, (theta, cosine, sine, transverse))
+        theta, cosine, sine, transverse, drive = map(float, (theta, cosine, sine, transverse, drive))
     return cfg._replace(theta=theta, cos_theta=cosine, sin_theta=sine,
-                        k_transverse=transverse)
+                        k_transverse=transverse, src_amp=drive)

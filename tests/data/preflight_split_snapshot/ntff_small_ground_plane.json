@@ -159,6 +159,21 @@
         "source": "_validate_cfg_thin_absorber"
       },
       {
+        "code": "absorber_low_frequency",
+        "loc": "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi",
+        "numbers": [
+          10.0,
+          2.4,
+          4.0,
+          5.0,
+          7.0,
+          1.0,
+          1.5
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_absorber_band"
+      },
+      {
         "code": "ntff_near_field",
         "loc": null,
         "numbers": [
@@ -259,7 +274,7 @@
       }
     ],
     "n_errors": 0,
-    "n_issues": 12,
+    "n_issues": 13,
     "ok": true
   }
 }

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, Simulation
-from rfx._internal._grid_metric import NODE_TIE_REL, half_open_volume_mask
+from rfx._internal._grid_metric import half_open_volume_mask
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.geometry.rasterize_grid import (
     _box_axis_volume, _material_cell_mask, cell_centres_from_nodes,
@@ -180,7 +180,7 @@ def test_graded_centre_band_uses_primal_width_not_neighbour_spacing():
 
     def band(face, cells):
         return 1e-9 * cells + np.minimum(
-            4 * float(np.finfo(np.float32).eps) * abs(face), .5e-3 * cells)
+            16 * float(np.finfo(np.float32).eps) * abs(face), .5e-3 * cells)
 
     primal, neighbour = band(centres, widths), band(centres, neighbours)
     offsets = .5 * (primal + neighbour)
@@ -196,8 +196,8 @@ def test_graded_centre_band_uses_primal_width_not_neighbour_spacing():
 
 
 @pytest.mark.parametrize("shift", [
-    -.5, -2 * (1e-9 + 4 * float(np.finfo(np.float32).eps) * (FIRST + 7)),
-    2 * (1e-9 + 4 * float(np.finfo(np.float32).eps) * (FIRST + 7)), .5,
+    -.5, -2 * (1e-9 + 16 * float(np.finfo(np.float32).eps) * (FIRST + 7)),
+    2 * (1e-9 + 16 * float(np.finfo(np.float32).eps) * (FIRST + 7)), .5,
 ])
 def test_samples_outside_the_band_keep_exact_membership(shift):
     dx = DXS[0]

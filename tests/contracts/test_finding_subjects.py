@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 111
+    assert len(CODE_SCOPE) == 112
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 82, 'place': 2, 'model': 25, 'mixed': 2}
+        'object': 82, 'place': 3, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -128,7 +128,8 @@ SCENES = {
                                'absorber_proximity': [('port[0]',)]},
     'absorber_probe_proximity': {'absorber_proximity': [('probe[0]',), ('port[0]',)],
                                  'realization': [('domain',)]},
-    'dispersive_pole_at_face': {'dispersive_pole_at_absorber_face': [('geometry[0]',)]},
+    'dispersive_pole_at_face': {'mesh_resolution': [('geometry[0]',)] * 3,
+                                'dispersive_pole_at_absorber_face': [('geometry[0]',)]},
     'geometry_in_cpml': {'geometry_in_absorber': [('geometry[0]',)], 'lossless_q': [('geometry[0]',)]},
     'guards_box_alumina': {'lossless_q': [('geometry[0]',)], 'realization': [('geometry[0]',)]},
     'guards_lossless_q': {'lossless_q': [('geometry[0]',)], 'realization': [('geometry[0]',)]},
@@ -335,8 +336,8 @@ def test_unrasterizable_aperture_public_calls_raise(scene, monkeypatch):
     if scene == 'wr90-aperture':
         from tests.unit.ports.test_port_aperture_rasterization import _build
         sim = _build(dx=.001, domain=(.10, .02286, .01016),
-                     y_range=(0., .02286), z_range=(0., .01016), freqs=np.array([9e9]), f0=9e9)
-        error, match = ValueError, 'resolves to an invalid physical aperture span'
+                     y_range=(0., .0004), z_range=(0., .01016), freqs=np.array([9e9]), f0=9e9)
+        error, match = ValueError, 'does not resolve to a valid aperture'
         code, expected = 'port_aperture_unrasterizable', [('waveguide_port[0]',)]
     else:
         from dataclasses import replace
@@ -585,10 +586,11 @@ def test_thickness_subjects():
 
 def test_half_node_subjects():
     from rfx import Box
-    from tests.unit.preflight.test_half_node_split import _sim
+    from tests.unit.preflight.test_half_node_split import _sim, split_pair
+    h, end = split_pair(.0035, .95e-9)
     sim = _sim('uniform', dom=(.02, .019, .013))
-    sim.add(Box((.005, .005, .0035), (.015, .014, .0035)), material='pec')
-    sim.add_port((.010, .009, 0.), component='ez', extent=.0035 + .95e-9)
+    sim.add(Box((.005, .005, h), (.015, .014, h)), material='pec')
+    sim.add_port((.010, .009, 0.), component='ez', extent=end)
     report = sim.preflight()
     check_report(sim, report)
     assert [i.subjects for i in report.by_code('half_node_split')] == [('geometry[0]', 'port[0]')]
@@ -777,7 +779,7 @@ def test_waveguide_subjects(kind):
     else:
         from tests.unit.ports.test_port_aperture_rasterization import _build
         sim = _build(dx=.001, domain=(.10, .02286, .01016),
-                     y_range=(0., .02286), z_range=(0., .01016), freqs=np.array([9e9]), f0=9e9)
+                     y_range=(0., .0004), z_range=(0., .01016), freqs=np.array([9e9]), f0=9e9)
         code, expected = 'port_aperture_unrasterizable', [('waveguide_port[0]',)]
     if kind == 'aperture':
         report = sim.preflight()
@@ -954,11 +956,12 @@ def test_thickness_nearest_dielectric_is_second():
 
 def test_half_node_skips_internal_probe():
     from rfx import Box
-    from tests.unit.preflight.test_half_node_split import _sim
+    from tests.unit.preflight.test_half_node_split import _sim, split_pair
+    h, end = split_pair(.0035, .95e-9)
     sim = _sim('uniform', dom=(.02, .019, .013))
-    sim.add(Box((.005, .005, .0035), (.015, .014, .0035)), material='pec')
+    sim.add(Box((.005, .005, h), (.015, .014, h)), material='pec')
     for x in (.012, .013):
-        sim.add_probe((x, .009, .0035 + .95e-9), 'ex')
+        sim.add_probe((x, .009, end), 'ex')
     sim._internal_probe_indices = {0}
     report = sim.preflight(check_ntff=False)
     check_report(sim, report)
@@ -967,11 +970,12 @@ def test_half_node_skips_internal_probe():
 
 def test_half_node_user_probe_at_internal_position():
     from rfx import Box
-    from tests.unit.preflight.test_half_node_split import _sim
+    from tests.unit.preflight.test_half_node_split import _sim, split_pair
+    h, end = split_pair(.0035, .95e-9)
     sim = _sim('uniform', dom=(.02, .019, .013))
-    sim.add(Box((.005, .005, .0035), (.015, .014, .0035)), material='pec')
+    sim.add(Box((.005, .005, h), (.015, .014, h)), material='pec')
     for _ in range(2):
-        sim.add_probe((.012, .009, .0035 + .95e-9), 'ex')
+        sim.add_probe((.012, .009, end), 'ex')
     sim._internal_probe_indices = {0}
     report = sim.preflight(check_ntff=False)
     check_report(sim, report)

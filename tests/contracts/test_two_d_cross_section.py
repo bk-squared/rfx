@@ -9,6 +9,9 @@ import numpy as np
 import pytest
 
 from rfx import Box, Cylinder, OrientedBox, Simulation, Sphere
+from rfx.geometry import node_tensor
+
+_node_tensor = node_tensor.compute_node_tensor_eps
 
 
 class _Captured(Exception):
@@ -39,6 +42,9 @@ def _capture(monkeypatch, shape, mode, entry, path):
         raise _Captured
 
     monkeypatch.setattr("rfx.stepping.prepared.advance", stop)
+    if path in ("node", "full"):
+        monkeypatch.setattr(node_tensor, "compute_node_tensor_eps",
+                            lambda *args, **kw: _node_tensor(*args, **{**kw, "matrices": True}))
     smoothing = {"off": False, "kottke": True, "node": "full_tensor",
                  "full": "full_tensor", "kottke_pec": "kottke_pec"}[path]
     with pytest.raises(_Captured):

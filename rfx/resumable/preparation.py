@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from operator import index
 from typing import Any
@@ -272,6 +272,11 @@ def _check_loop_options(lane, arguments):
             raise UnsupportedLaneError(f"{lane} segments do not support {name}")
 
 
+def _step_program(jaxpr):
+    """The operand shapes and operations of a step, without its operand values."""
+    return ([(v.aval.shape, v.aval.dtype) for v in jaxpr.constvars], [e.primitive.name for e in jaxpr.eqns])
+
+
 @dataclass(frozen=True)
 class PreparedSegment:
     """Static model identity and pretraced, pure operand recipes."""
@@ -345,6 +350,16 @@ def prepare(
     options = {**kwargs, "n_steps": total_steps}
     with jax.ensure_compile_time_eval():
         sim = deepcopy(sim)
+    declared_ports = sim._ports
+    if sim._dz_profile is not None and declared_ports:
+        from rfx._internal._precision import resolve_coefficient_dtype, resolve_field_dtype
+        from rfx.sources._sampling import field_time_step
+        from rfx.sources.port_drive import PreparedDrive, drive_samples
+        dt = field_time_step(sim._build_nonuniform_grid().dt, resolve_field_dtype(sim._precision))
+        dtype = resolve_coefficient_dtype(sim._precision)
+        sim._ports = [
+            replace(port, waveform=PreparedDrive(port.waveform, drive_samples(port.waveform, dt, total_steps, dtype)))
+            for port in declared_ports]
     lane, arguments, loop = _stage(sim, entry, options, defaults)
     _check_loop_options(lane, arguments)
     if lane == "uniform" and defaults and (arguments["debye"] is not None or arguments["lorentz"] is not None):
@@ -371,21 +386,25 @@ def prepare(
                   "parameter_structure": structure(defaults),
                   "model_declarations": {"materials": getattr(sim, "_materials", {}),
                                          "geometry": getattr(sim, "_geometry", ())},
-                  "port_declarations": getattr(sim, "_ports", ()),
+                  "port_declarations": declared_ports,
                   "coaxial_port_declarations": getattr(sim, "_coaxial_ports", ()),
                   "msl_port_declarations": getattr(sim, "_msl_ports", ()),
                   "waveguide_port_declarations": getattr(sim, "_waveguide_ports", ())}
     binding = digest(descriptor, opaque=opaque)
     kernels: list[tuple] = []
 
-    def operand_recipe(params):
+    def stage_operands(params):
         actual_lane, _, local = _stage(sim, entry, options, params)
         if actual_lane != lane:
             raise UnsupportedLaneError("dynamic parameters changed lane")
         x0 = jax.tree_util.tree_map(lambda a: a[0], local.xs)
         kernel, shapes = jax.make_jaxpr(local.step_fn, return_shape=True)(local.carry_init, x0)
+        return kernel, shapes, (tuple(kernel.consts), local.carry_init, local.xs)
+
+    def operand_recipe(params):
+        kernel, shapes, operands = stage_operands(params)
         kernels.append((kernel.jaxpr, jax.tree_util.tree_structure(shapes), shapes[1]))
-        return tuple(kernel.consts), local.carry_init, local.xs
+        return operands
 
     recipe, recipe_shape = jax.make_jaxpr(operand_recipe, return_shape=True)(defaults)
     live = {v for v in recipe.jaxpr.outvars if not isinstance(v, jax_core.Literal)}
@@ -399,17 +418,22 @@ def prepare(
     if len(kernels) != 1:
         raise BindingMismatchError("operand recipe must stage exactly one step kernel")
 
-    def bind(params):
+    def replay_recipe(params):
         values = jax.core.eval_jaxpr(recipe.jaxpr, recipe.consts, *jax.tree_util.tree_leaves(params))
         return jax.tree_util.tree_unflatten(recipe_tree, values)
+
+    def repeat_setup(params):
+        """Take the operands from the ordinary set-up, whose pole coefficients a replayed recipe rounds differently."""
+        kernel, _, operands = stage_operands(params)
+        if _step_program(kernel.jaxpr) != _step_program(kernels[0][0]):
+            raise BindingMismatchError("parameters changed the prepared step program")
+        return operands
+
+    bind = repeat_setup if lane == "graded" else replay_recipe
 
     def bind_step(params):
         consts, _, xs = bind(params)
         return consts, xs
-
-    if lane == "graded":
-        bind = jax.jit(bind)
-        bind_step = jax.jit(bind_step)
 
     _, initial_full, _ = bind(defaults)
     initial, records = split(initial_full)

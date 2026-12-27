@@ -8,10 +8,10 @@ watertightness is enforced; and a MeshShape plugs into Simulation.add like any o
 import numpy as np
 import pytest
 
-trimesh = pytest.importorskip("trimesh", reason="optional 'cad' extra (trimesh) not installed")
-
 from rfx.geometry.mesh_import import MeshShape
 from rfx.geometry.csg import Sphere
+
+trimesh = pytest.importorskip("trimesh", reason="optional 'cad' extra (trimesh) not installed")
 
 
 def _coords(lo, hi, dx):
@@ -491,7 +491,7 @@ def test_scanline_b3_grid2_and_mac_timing():
 
 @pytest.mark.parametrize("original_rounding", [False, True])
 def test_scanline_b6_tetrahedron_edge_and_vertex_after_nudge(original_rounding):
-    """Reassociating the nudge expression moves the lower x face one ULP above the sample."""
+    """A lower face within 1 pm takes the origin in either arithmetic order."""
     from fractions import Fraction as F
 
     length = .004
@@ -510,22 +510,14 @@ def test_scanline_b6_tetrahedron_edge_and_vertex_after_nudge(original_rounding):
     lo = list(map(F, vertices[0]))
     spans = [F(vertices[k + 1, k]) - lo[k] for k in range(3)]
     expected = []
+    assert np.all((0. < vertices[0]) & (vertices[0] < 1e-12))
     for point in points + _scanline_nudge():
-        local = [F(point[k]) - lo[k] for k in range(3)]
+        local = [F(max(point[k], vertices[0, k])) - lo[k] if point[k] > 0
+                 else F(point[k]) - lo[k] for k in range(3)]
         expected.append(all(t >= 0 for t in local)
                         and sum(t / span for t, span in zip(local, spans)) < 1)
     expected = np.array(expected).reshape((6,) * 3)
     actual = np.asarray(MeshShape(mesh).mask_on_coords(*coords))
-    if original_rounding:
-        old, _ = _legacy_comparison(mesh, coords)
-        previous_local = points + shift - vertices[0]
-        previous = (np.all(previous_local >= 0, axis=1)
-                    & (previous_local.sum(axis=1) < length)).reshape((6,) * 3)
-        for index in np.argwhere(previous != expected):
-            cell = tuple(index)
-            print("B6 original correction", [float(coords[k][i]) for k, i in enumerate(index)],
-                  "closed_form", bool(expected[cell]), "old", bool(old[cell]),
-                  "new", bool(actual[cell]))
     np.testing.assert_array_equal(actual, expected)
 
 

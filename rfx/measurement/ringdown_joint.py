@@ -95,12 +95,12 @@ def identify_completion_poles(series, dt, n_start, n_stop, *, n_record, freq_max
 
 
 def identify(series, dt, n_start, n_stop, *, freq_max, guard=.9,
-             sv_rel=1e-6, unit_tol=1e-6, svd='full', context):
+             sv_rel=1e-6, unit_tol=1e-6, svd='full', thin=False, context):
     """Fit both objectives once on J; D1 keeps the old kept-only completion."""
     rd = context
 
     found = rd._extract_identification(series, dt, n_start, n_stop,
-        freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol, svd=svd)
+        freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol, svd=svd, **({'thin': True} if thin else {}))
     win, retained, factors, D, dt, freq_max, n_start, extracted = found
     s, complete, role, dropped = extracted_joint(found, guard, len(series), unit_tol, context=rd)
     nk = int(np.sum(role == 0))

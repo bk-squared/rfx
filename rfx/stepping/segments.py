@@ -158,6 +158,7 @@ def prepare_uniform(
     lengths = admit_uniform_checkpoint_every(
         checkpoint_every, checkpoint_segments=checkpoint_segments, gradient=gradient,
         snapshot=snapshot, report_every=report_every, stop_fn=stop_fn)
+    nested = bool(lengths) and bool(active_levels(n_steps, lengths))
     cpml_axes = resolve_cpml_axes(grid, cpml_axes)
     sources = sources or []
     probes = probes or []
@@ -177,6 +178,7 @@ def prepare_uniform(
     if isinstance(materials, list):
         materials = materials.pop()
     _setup = _build_step_setup(
+        n_steps=n_steps,
         measurement=measurement,
         grid=grid,
         materials=materials,
@@ -287,9 +289,12 @@ def prepare_uniform(
         mon_idx=None,
         snapshot_extractor=_take_snapshot if snap_in_body else None,
         pad_plan=_pad,
+        recompute_kerr=not (checkpoint and checkpoint_segments is None and not nested),
     )
-    _core_step = (make_core_step(_step_ctx) if measurement is None else make_core_step(
-        _step_ctx, measurement=measurement, dtype=carry_init["fdtd"].ex.dtype))
+    options = {} if measurement is None else dict(measurement=measurement, dtype=carry_init["fdtd"].ex.dtype)
+    if _step_ctx.use_debye or _step_ctx.use_lorentz:
+        options["pole_states"] = carry_init
+    _core_step = make_core_step(_step_ctx, **options)
     from rfx.model.materials import kernel_context
     if gradient != "adjoint":
         _step_ctx = kernel_context(_step_ctx)
@@ -413,7 +418,7 @@ def prepare_uniform(
         trace_probes=(_step_ctx.materials, pec_mask, pec_edge_masks, pec_occupancy,
                       kerr_chi3, debye, lorentz, tfsf),
         gradient=gradient, checkpoint=checkpoint, checkpoint_segments=checkpoint_segments,
-        checkpoint_every=checkpoint_every if lengths and active_levels(n_steps, lengths) else None,
+        checkpoint_every=checkpoint_every if nested else None,
         report_every=report_every, report_label=report_label,
         stop_fn=stop_fn, stop_interval=stop_interval,
         snapshot=snapshot, snap_interval=snap_interval, snap_components=snap_components,

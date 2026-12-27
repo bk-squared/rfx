@@ -78,6 +78,11 @@ class NTFFBox(NamedTuple):
         """Readable name of the face-cell layout: face_centre or node."""
         return "face_centre" if self.face_centre else "node"
 
+    def spans_period(self, axis, size):
+        """A periodic aperture includes the two seam planes at indices 0 and size."""
+        bounds = ((self.i_lo, self.i_hi), (self.j_lo, self.j_hi), (self.k_lo, self.k_hi))
+        return self.whole_period[axis] and bounds[axis] == (0, size)
+
     @classmethod
     def from_grid(cls, grid, *, i_lo, i_hi, j_lo, j_hi, k_lo, k_hi, freqs,
                   collocation: str = "face_centre"):
@@ -109,6 +114,17 @@ class NTFFBox(NamedTuple):
         if collocation == "face_centre":
             return with_face_centre_collocation(box, grid)
         return box
+
+
+class _StripAperture(NTFFBox):
+    """A prescribed effective height for a z-invariant Method B RCS target."""
+
+    __slots__ = ()
+
+    @staticmethod
+    def bounds(nz):
+        """The two-cell effective height used by oblique compute_rcs."""
+        return nz // 2 - 1, nz // 2 + 1
 
 
 class NTFFData(NamedTuple):
@@ -331,7 +347,7 @@ def _face_centre_margin_failures(box: NTFFBox, counts):
     bounds = ((box.i_lo, box.i_hi), (box.j_lo, box.j_hi), (box.k_lo, box.k_hi))
     bad = []
     for axis, ((lo, hi), n) in enumerate(zip(bounds, counts)):
-        if box.whole_period[axis] and lo == 0 and hi == n:
+        if box.spans_period(axis, n):
             continue
         if lo < 1 or hi > n - 1 or hi <= lo:
             bad.append((axis, int(lo), int(hi), int(n)))

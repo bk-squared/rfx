@@ -7,11 +7,10 @@ import pytest
 
 from rfx import Box, Cylinder, GaussianPulse, Simulation, Sphere
 from rfx.errors import RfxUnsupported
-from rfx.geometry.smoothing import smoothed_shape_pairs
 from rfx.model.materials import with_components
-from rfx.model.tensor_operands import TensorOperands, smoothed_eps
+from rfx.model.tensor_operands import TensorOperands
 from rfx.stepping import prepared
-from tests._lossy_edge_scenes import cells_of
+from tests._lossy_edge_scenes import cells_of, fixed_dielectrics
 
 
 OPTIONS = dict(subpixel_smoothing="full_tensor", skip_preflight=True)
@@ -56,8 +55,7 @@ def run_edges(monkeypatch):
 def operands(sim, cells):
     """The volume conductivity and permittivity of the edges, as the solve attaches them."""
     grid = sim._build_realized_grid()
-    pairs, _ = smoothed_shape_pairs(sim, grid)
-    edges = smoothed_eps(sim, grid, cells, pairs, "full_tensor")
+    edges = fixed_dielectrics(sim, grid, cells, "full_tensor")
     c = with_components(cells, grid, periodic=(False,) * 3, tensor=TensorOperands.of(edges)).components
     return c.sigma, c.tensor.eps
 
@@ -175,6 +173,17 @@ def test_traced_conductivity_needs_fixed_geometry():
 
     with pytest.raises(RfxUnsupported, match="traced conductivity .*traced shape coordinate"):
         jax.jit(solve)(0.00375, 0.25)
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_hidden_conductivity_explains_transform_and_smoothing_together(override):
+    def solve(sigma):
+        sim = slab(False, 0.25 if override else sigma)
+        values = {"sigma_override": jnp.full((9, 9, 9), sigma)} if override else {}
+        return sim.forward(n_steps=1, **OPTIONS, **values).time_series
+
+    with pytest.raises(RfxUnsupported, match="full_tensor.*eager jax.jvp.*jax.jit.*sigma_override=.*without full_tensor"):
+        jax.jit(solve)(0.25)
 
 
 def probe(graded, sigma):

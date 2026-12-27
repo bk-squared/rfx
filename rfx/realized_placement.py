@@ -162,11 +162,11 @@ def unrepresented(rows, why):
 
 
 def cells_per_wavelength(sim, sizes, domain, materials, pec_mask):
-    """Interior cells per shortest wavelength at ``freq_max``, vacuum and medium.
+    """Conservative band resolution using the widest interior cell.
 
-    The cell is the largest interior (non-absorber) cell edge over the three
-    axes; the medium uses the largest volume eps_r*mu_r over interior cells
-    outside the PEC mask. ``medium`` is None when materials are traced.
+    Include occupied static eps*mu and the declared phase envelope.
+    Provably overwritten volumes do not contribute to the envelope.
+    The max_eps_mu field remains the observed static product.
     """
     from rfx.realized_geometry import CellsPerWavelength
     from rfx.core.jax_utils import is_tracer
@@ -193,9 +193,14 @@ def cells_per_wavelength(sim, sizes, domain, materials, pec_mask):
                     else ~np.asarray(pec_mask, bool)[region])
             if keep.any():
                 eps_mu = float(product[keep].max())
-                medium = float(C0 / (f * np.sqrt(eps_mu)) / cell)
+                from rfx.model.phase_resolution import geometry_bound
+                declared = {e.material_name: sim._resolve_material(e.material_name)
+                            for e in sim._geometry}
+                bound = geometry_bound(((e.shape, e.material_name) for e in sim._geometry),
+                                       declared, f, sim._PEC_SIGMA_THRESHOLD)
+                medium = float(C0 / (f * max(bound, np.sqrt(eps_mu))) / cell)
     except (TimeoutError,): raise
     except Exception as exc:  # noqa: BLE001
-        medium = eps_mu = None
+        medium = None
         error = _error(exc)
     return CellsPerWavelength(vacuum, medium, cell, f, eps_mu, error)

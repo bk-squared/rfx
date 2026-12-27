@@ -212,11 +212,13 @@ def test_nonuniform_run_refuses_the_same_placement():
     index lookup rather than a restated formula.
     """
     from rfx import Simulation
-    from rfx.runners.nonuniform import build_nonuniform_grid, pos_to_nu_index
+    from rfx.runners.nonuniform import pos_to_nu_index
 
-    dz = np.array([0.4e-3] * 4 + [0.5e-3] * 5)
+    dz = np.full(9, 0.5e-3)
     domain = (0.08, 0.006, float(np.sum(dz)))
-    grid = build_nonuniform_grid(8e9, domain, 0.001, 8, dz, dtype="float32")
+    sides = dict(x="cpml", y="periodic", z="periodic")
+    declared = dict(freq_max=8e9, domain=domain, boundary=sides, cpml_layers=8, dx=0.001, dz_profile=dz)
+    grid = Simulation(**declared).freeze_mesh()
     cfg, _ = init_tfsf(nx=grid.nx, dx=grid.dx, dt=grid.dt, cpml_layers=8,
                        tfsf_margin=3, f0=4e9, bandwidth=0.5,
                        polarization="ez", direction="+x", dtype='float32')
@@ -228,8 +230,7 @@ def test_nonuniform_run_refuses_the_same_placement():
                 return float(p)
         raise AssertionError(f"no x position maps to index {index}")
 
-    sim = Simulation(freq_max=8e9, domain=domain, boundary="cpml",
-                     cpml_layers=8, dx=0.001, dz_profile=dz)
+    sim = Simulation(**declared)
     sim.add_tfsf_source(f0=4e9, bandwidth=0.5, amplitude=1.0, margin=3,
                         polarization="ez", direction="+x")
     sim.add_ntff_box(corner_lo=(x_position_of(x_lo - 1), 0.002, 0.0015),

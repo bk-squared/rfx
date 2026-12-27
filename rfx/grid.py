@@ -233,6 +233,8 @@ class Grid:
     ):
         """N nonperiodic cells carry N + 1 nodes. A conformal high wall can
         cut the last cell before the last node."""
+        from rfx._traced_inputs import admit_traced_inputs
+        admit_traced_inputs("Grid", locals())
         if mode not in ("3d", "2d_tmz", "2d_tez"):
             raise ValueError(f"mode must be '3d', '2d_tmz', or '2d_tez', got {mode!r}")
         invalid_axes = sorted(set(cpml_axes) - set("xyz"))

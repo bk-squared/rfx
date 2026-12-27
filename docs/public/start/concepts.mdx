@@ -27,8 +27,10 @@ you will see:
   the nearest grid node, up to half a cell away on each axis, and a probe's
   field component sits a further half cell from that node on the Yee grid.
 
-**Cell size.** The cell must resolve the shortest wavelength *inside the
-material*, λ_eff = c / (f_max √ε_r). Aim for at least 15–20 cells per λ_eff for
+**Cell size.** For a non-dispersive lossless medium the phase wavelength is
+c / (f √(ε_r μ_r)). With loss and poles the mesh uses a conservative bound on
+the shortest phase wavelength over the band, including interior resonances.
+Aim for at least 15–20 cells per wavelength for
 propagation, and more for anything phase-sensitive. Preflight warns when a
 dielectric has fewer than 15, or fewer than 20 when the model has waveguide
 ports or flux monitors. The thinnest feature that matters also needs a

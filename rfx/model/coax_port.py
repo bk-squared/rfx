@@ -34,9 +34,63 @@ def _traced_metal(root):
     return any(is_tracer(a) for a in (root.pec_cells, *(root.pec_edges or ())))
 
 
-def clear_coax_bore(root, bore, layout, *, edge_bore=None):
-    """Clear user cells and already realized edges before the stamp's union."""
+def named_contact_edges(root, port):
+    """Return the same declared conductors for the contact check and the bore cut."""
+    from rfx.boundaries.pec import realized_pec_edge_masks
+    keys = {id(ref.entry) for ref in port.terminates}
+    for key, cells, sheet, wire, _ in root.assembly_entries:
+        if key in keys:
+            yield key, cells, realized_pec_edge_masks(
+                cells, sheets=() if sheet is None else (sheet,),
+                wires=() if wire is None else (wire,), periodic=root.periodic)
+
+
+def reference_face_edges(grid, root, port, layout, named):
+    """Transverse edges that metal in front of the line owns on the reference node.
+
+    The bore ends at that node, so they are the device's, not the line's. They
+    belong to the cells just outside the line. A named sheet or filament
+    keeps its transverse edges there unless a pin passes through the bore.
+    """
+    from rfx.boundaries.pec import realized_pec_edge_masks
+    shape, ref = root.grid.shape, layout.reference_index
+    node, front = np.zeros(shape, bool), np.zeros(shape, bool)
+    node[:, :, ref] = True
+    front[:, :, ref - 1 if port.face == 'top' else ref] = True
+    owned = []
+    if root.pec_cells is not None:
+        owned.append(realized_pec_edge_masks(root.pec_cells.astype(bool) & front, periodic=root.periodic))
+    contacts = [edges for cells, edges in named if cells is None]
+    if coax_pin_cells(port.pin_length, grid.dx) == 0:
+        owned.extend(contacts)
+    elif contacts:
+        from rfx._traced_check import traced_check
+        traced_check("add_coaxial_port()", "sheet or wire across the bore on the reference plane",
+                     lambda edges: _refuse_contact_across_bore(grid, port, layout, edges, root.periodic), contacts)
+    keep = [np.zeros(shape, bool) for _ in range(3)]
+    for edges in owned:
+        for axis in (0, 1):
+            keep[axis] = keep[axis] | (edges[axis] & node)
+    return tuple(keep)
+
+
+def _refuse_contact_across_bore(grid, port, layout, contacts, periodic):
+    pin = coax_contact_edges(grid, port, layout, periodic=periodic)
+    aperture = coax_interior_edges(radial_mask(grid, port, port.outer_radius))
+    ref = layout.reference_index
+    if any(np.any(np.asarray(edges[axis], bool)[:, :, ref] & aperture[axis] & ~pin[axis][:, :, ref])
+           for edges in contacts for axis in (0, 1)):
+        raise RfxUnsupported(
+            'add_coaxial_port(): a sheet or wire named in terminates= lies on the reference plane across the bore, '
+            f'and pin_length={port.pin_length} passes through it. A ground plane there is not a pin contact: '
+            'leave it out of terminates= and the port opens its hole. For a short at the reference plane, use pin_length=0')
+
+
+def clear_coax_bore(root, bore, layout, *, edge_bore=None, keep=None):
+    """Clear user cells and already realized edges before the stamp's union, except the edges in ``keep``."""
     edge_bore = (bore,) * 3 if edge_bore is None else edge_bore
+    if keep is not None:
+        edge_bore = tuple(mask & ~kept for mask, kept in zip(edge_bore, keep))
     if _traced_metal(root):
         return replace(root,
             pec_cells=None if root.pec_cells is None else root.pec_cells.astype(bool) & ~bore,
@@ -91,15 +145,9 @@ def coax_contact_edges(grid, port, layout, *, periodic):
     return edges
 
 
-def refuse_front_metal(grid, root, port, layout):
+def refuse_front_metal(grid, root, port, layout, named):
     """In front of the reference node the port owns only the pin's span to its tip node; metal there shorts the pin unnamed or covers the aperture, and metal beyond the tip is the device's load."""
     from rfx._traced_check import traced_check
-    from rfx.boundaries.pec import realized_pec_edge_masks
-    named = []
-    for key, cells, sheet, wire, shape in root.assembly_entries:
-        if any(key == id(ref.entry) for ref in port.terminates):
-            named.append((cells, realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
-                wires=() if wire is None else (wire,), periodic=root.periodic)))
     grid = feed_mesh(grid, port)
     shape, periodic = root.grid.shape, root.periodic
 
@@ -211,8 +259,10 @@ def coax_port_stage(sim, grid, materials, root, *, n_steps):
         mask[:, :, span] = inside[:, :, None]
     from rfx.model.coax_admission import refuse_bore_materials
     refuse_bore_materials(sim, root, materials, bore, edge_bore, getattr(grid, 'grid', None))
-    refuse_front_metal(grid, root, port, layout)
-    root = clear_coax_bore(root, bore, layout, edge_bore=edge_bore)
+    named = [(cells, edges) for _, cells, edges in named_contact_edges(root, port)]
+    refuse_front_metal(grid, root, port, layout, named)
+    root = clear_coax_bore(root, bore, layout, edge_bore=edge_bore,
+                           keep=reference_face_edges(grid, root, port, layout, named))
     from rfx.model.terminal_readback import refuse_terminal_source_preparation
     refuse_terminal_source_preparation(sim, "coax annular-load and source preparation")
     layout, line = _build_line_on(grid, materials, port, absorber_pads=pads,

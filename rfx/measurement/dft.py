@@ -13,9 +13,10 @@ a compiled loop holds two words per bin and a sweep over dt or frequencies
 accumulates neither memory nor compilations.
 
 Traced frequencies or dt (a mesh or a bin list as a design variable): the
-phase is evaluated in the trace, exp(-j 2 pi f (n + offset) dt), with the
-same stamps and differentiable in both. Its float32 phase error grows with
-the step index, as the arithmetic before S2 M2 did (known difference).
+same fixed-point words are formed in the trace, so the phase is that of the
+traced number itself and does not drift either. In single precision the
+product f dt of the two 24-bit numbers is formed in integers without
+rounding. The derivative is that of exp(-j 2 pi f (n + offset) dt).
 """
 from functools import partial
 
@@ -138,11 +139,98 @@ def _unit(step, words, dtype):
     return (cosine - 1j * sine).astype(dtype)
 
 
-def _traced_unit(step, freqs, dt, offset, dtype):
+def _bits(x, shift):
+    """uint32 ``x * 2**shift``, zero where every bit leaves the word."""
+    left = jnp.where(shift < 32, x << jnp.clip(shift, 0, 31).astype(jnp.uint32), jnp.uint32(0))
+    right = jnp.where(shift > -32, x >> jnp.clip(-shift, 0, 31).astype(jnp.uint32), jnp.uint32(0))
+    return jnp.where(shift >= 0, left, right)
+
+
+def _product_turns(a, b):
+    """``a * b`` modulo one in 64-bit fixed point, from two float32 arrays.
+
+    Each factor is a 24-bit integer times a power of two, so the 48-bit
+    product is exact; bits below 2**-64 are dropped.
+    """
+    (ma, ea), (mb, eb) = jnp.frexp(a), jnp.frexp(b)
+    x, y = (jnp.abs(jnp.ldexp(m, 24)).astype(jnp.uint32) for m in (ma, mb))
+    shift = ea + eb + 16
+    low, high = x * y, _high_product(x, y)
+    low, high = (_bits(low, shift) | _bits(high, shift + 32),
+                 _bits(high, shift) | _bits(low, shift - 32))
+    flip = (ma < 0) != (mb < 0)
+    return (jnp.where(flip, ~high + (low == 0).astype(jnp.uint32), high),
+            jnp.where(flip, ~low + jnp.uint32(1), low))
+
+
+def _parts(value):
+    """Keep a concrete operand's low word before JAX narrows its high word."""
+    if jax.config.x64_enabled:
+        return (jnp.asarray(value, jnp.float64),)
+    if _traced(value):
+        return (jnp.asarray(value, jnp.float32),)
+    exact = np.asarray(value, np.float64)
+    high = exact.astype(np.float32)
+    return jnp.asarray(high), jnp.asarray(exact - high, jnp.float32)
+
+
+def _traced_words(bins, times, offset):
+    """Fixed point turns from the available words of both operands."""
+    freqs, dt = bins[0], times[0]
+    if jax.config.x64_enabled:
+        turns = freqs.astype(jnp.float64) * jnp.asarray(dt, jnp.float64)
+
+        def fixed(turns):
+            scaled = jnp.mod(turns, 1.0) * 2.0 ** 32
+            high = jnp.floor(scaled)
+            return jnp.mod(high, 2.0 ** 32).astype(jnp.uint32), jnp.floor((scaled - high) * 2.0 ** 32).astype(jnp.uint32)
+
+        return jnp.stack([*fixed(turns), *fixed(turns * offset)])
+
+    def product(scale):
+        products = (_product_turns(f, t * scale) for f in bins for t in times)
+        high, low = next(products)
+        for more_high, more_low in products:
+            low = low + more_low
+            high = high + more_high + (low < more_low).astype(jnp.uint32)
+        return high, low
+
+    return jnp.stack([*product(1.), *product(jnp.asarray(offset, jnp.float32))])
+
+
+def _phase_inputs(freqs, dt, offset):
+    """Prepare phase words before either the replay jit or a streaming step."""
+    if not _traced(freqs, dt, offset):
+        frequencies = np.asarray(freqs, dtype=np.float64).ravel()
+        return jnp.asarray(_words(frequencies, float(dt), offset)), None
+    bins = tuple(jnp.ravel(f) for f in _parts(freqs))
+    times = _parts(dt)
+    words = _traced_words(*jax.lax.stop_gradient((bins, times, offset)))
+    return words, bins[0]
+
+
+@partial(jax.custom_jvp, nondiff_argnums=(5,))
+def _phase_of(step, freqs, dt, offset, words, dtype):
+    unit = _unit(step, words, dtype)
+    return jnp.where(jnp.isfinite(freqs * dt * offset), unit, jnp.nan)
+
+
+@_phase_of.defjvp
+def _phase_of_jvp(dtype, primals, tangents):
+    step, freqs, dt, offset, words = primals
+    _, dfreqs, ddt, doffset, _ = tangents
+    unit = _phase_of(step, freqs, dt, offset, words, dtype)
+    slot = step.astype(jnp.finfo(dtype).dtype) + offset
+    turns = slot[..., None] * (dfreqs * dt + freqs * ddt) + freqs * dt * doffset
+    return unit, (-2j * jnp.pi * turns * unit).astype(dtype)
+
+
+def _traced_unit(step, words, freqs, dt, offset, dtype):
+    if freqs is None:
+        return _unit(step, words, dtype)
     real = jnp.finfo(dtype).dtype
-    time = (jnp.asarray(step, dtype=real) + jnp.asarray(offset, dtype=real)) * jnp.asarray(dt, dtype=real)
-    angle = 2.0 * jnp.pi * jnp.ravel(jnp.asarray(freqs)).astype(real) * time[..., None]
-    return jnp.exp(-1j * angle).astype(dtype)
+    freqs, dt, offset = (jnp.asarray(v, dtype=real) for v in (freqs, dt, offset))
+    return _phase_of(jnp.asarray(step, jnp.int32), freqs, dt, offset, words, dtype)
 
 
 def host_stamp(freqs, dt, kinds):
@@ -157,17 +245,15 @@ def phase(step, freqs, dt, kind='E', *, dtype=None, time_shift=0.):
 
     ``time_shift`` is in steps; it supports explicitly staged channels and
     clock mutations. No caller applies an additional H half-step factor.
-    Concrete ``freqs`` and ``dt`` use the fixed-point phase; a traced one is
-    evaluated in the trace (module docstring).
+    The phase is in fixed point; its words come from the host, or from the
+    trace where ``freqs`` or ``dt`` is traced (module docstring).
     """
     kind = _kind(kind)
     dtype = np.dtype(dtype or (np.complex128 if jax.config.x64_enabled else np.complex64))
     offset = _offset(kind, time_shift)
     real = jnp.finfo(dtype).dtype
-    if _traced(freqs, dt, time_shift):
-        return _traced_unit(step, freqs, dt, offset, dtype) * jnp.asarray(dt, dtype=real)
-    frequencies = np.asarray(freqs, dtype=np.float64).ravel()
-    return _unit(step, _words(frequencies, float(dt), offset), dtype) * jnp.asarray(dt, dtype=real)
+    words, bins = _phase_inputs(freqs, dt, offset)
+    return _traced_unit(step, words, bins, dt, offset, dtype) * jnp.asarray(dt, dtype=real)
 
 
 def compensated_add(total, compensation, term):
@@ -211,18 +297,15 @@ def transform(records, freqs, dt, kind='E', *, n_valid=None,
     offset = float(_offset(_kind(kind), time_shift))
     dtype = np.dtype(jnp.result_type(records.dtype, jnp.complex64))
     limit = len(records) if n_valid is None else n_valid
-    if _traced(freqs, dt):
-        return _replay(records, jnp.ravel(jnp.asarray(freqs)), dt, limit,
-                       traced=True, offset=offset, window=window, alpha=alpha)
-    frequencies = np.asarray(freqs, dtype=np.float64).ravel()
-    return _replay(records, jnp.asarray(_words(frequencies, float(dt), offset)),
+    words, bins = _phase_inputs(freqs, dt, offset)
+    return _replay(records, (words, bins) if bins is not None else words,
                    jnp.asarray(dt, dtype=jnp.finfo(dtype).dtype), limit,
-                   traced=False, offset=offset, window=window, alpha=alpha)
+                   traced=bins is not None, offset=offset, window=window, alpha=alpha)
 
 
 @partial(jax.jit, static_argnames=('traced', 'offset', 'window', 'alpha'))
 def _replay(records, spectrum, dt, limit, *, traced, offset, window, alpha):
-    """``spectrum`` is the channel's fixed-point words, or the bins when ``traced``.
+    """The spectrum holds fixed-point phase words. Bins supply the derivative.
 
     The record is summed in blocks of ``_BLOCK`` steps, one matrix product
     per block, blocks added in order. The weights are the streaming
@@ -232,6 +315,7 @@ def _replay(records, spectrum, dt, limit, *, traced, offset, window, alpha):
     """
     dtype = jnp.result_type(records.dtype, jnp.complex64)
     real = jnp.finfo(dtype).dtype
+    spectrum, bins = spectrum if traced else (spectrum, None)
     length = records.shape[0]
     blocks = -(-length // _BLOCK)
     flat = jnp.pad(records.reshape(length, -1), ((0, blocks * _BLOCK - length), (0, 0)))
@@ -241,10 +325,7 @@ def _replay(records, spectrum, dt, limit, *, traced, offset, window, alpha):
     def body(acc, item):
         n, block = item
         block = jnp.where(((n < limit) & (n < length))[:, None], block, 0)
-        if traced:
-            unit = _traced_unit(n, spectrum, dt, offset, dtype)
-        else:
-            unit = _unit(n, spectrum, dtype)
+        unit = _traced_unit(n, spectrum, bins, dt, offset, dtype)
         weight = unit * jnp.asarray(dt, dtype=real)
         weight *= jnp.broadcast_to(dft_window_weight(n, length, window, alpha), n.shape)[:, None]
         term = jnp.einsum('nf,nm->fm', weight, block.astype(dtype),

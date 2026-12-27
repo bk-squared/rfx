@@ -7,6 +7,7 @@ import warnings
 import jax
 import jax.numpy as jnp
 import jax.scipy.linalg
+import numpy as np
 
 from rfx.backend import backend_class
 
@@ -16,6 +17,13 @@ def is_tracer(x: object) -> bool:
     Use before any host-side coercion (float(), np.array(), etc.).
     """
     return isinstance(x, jax.core.Tracer)
+
+
+def host_value(x):
+    """A concrete value outside JAX, so that arithmetic on it is not staged in a compiled call; a traced one as it is."""
+    if is_tracer(x):
+        return x
+    return float(x) if np.ndim(x) == 0 else np.asarray(x)
 
 
 def traced_or_nonzero(x) -> bool:

@@ -1,128 +1,54 @@
-"""The RT/Duroid 5880 probe-fed patch antenna — cross-validated against openEMS.
+"""RT/Duroid 5880 probe-fed patch against the frozen openEMS Stage B record.
 
-A 39.7 × 49.25 mm rectangular patch sits on 3.175 mm of RT/Duroid 5880 (εr 2.2,
-tanδ 0.001) over a 55.6 × 65.1 mm ground, fed by a 50 Ω probe from the ground
-to the patch 8.73125 mm off centre along the resonant length.  The patch and
-the ground form an open cavity whose TM010 mode resonates in the record's
-window (``RESONANCE_BAND_HZ``): the cavity's length plus the fringing field at
-its two radiating edges sets the frequency, and radiation through those edges
-loads it, so the probe sees a matched |S11| dip there.  The fringing extension has no closed form accurate
-to 1 %, so rfx's |S11| curve is compared with frozen openEMS results instead of
-with an analytic expression.
+Both drawings have a 39.70 × 49.25 mm PEC sheet over a 55.6 × 65.1 mm ground
+and 3.175 mm of εr 2.2 laminate (tanδ 0.001 at 2.4 GHz). A 50 Ω probe spans
+the sheets at (−8.73125, 0) mm from centre. Stage A is a separate tutorial.
+All three Stage B meshes bracket each patch edge 1/3 cell inside and 2/3
+outside. The thirds rule gives the drawn patch. The record does not measure
+the electrical edge. The ground edges are on mesh lines.
 
-The boards
-----------
-The metal, the substrate and the probe are the same in both solvers; the box
-around them is not.
+rfx uses h/4, h/8 and h/12 in z. The graded x/y targets are h/4, h/8 and
+h/11, leaving room to fit the last intervals without going below h/12.
+Each free edge lies EDGE_OFFSET (0.35) of its outside cell beyond the last node.
+Where the substrate ends at a ground edge, the sheet takes precedence and
+the laminate ends on the last ground node. The probe lies on pinned lines.
+The box has 10.3 and 11.9 mm lateral clearances, 9.525 mm below the ground,
+15.875 mm above the patch and 19.05 mm CPML outside each face. A separate
+h/4 comparison uses the record's larger box for diagnosis.
 
-* the openEMS record — the ground centred at the origin, absorbing PML_8 on all
-  six faces with their inner faces at x ±88, y ±93 and z −40 / +90 mm
-  (``meta.stages.*.geometry_realized.pml``);
-* rfx here — the patch centred at (``PATCH_CENTRE_X_M``, ``PATCH_CENTRE_Y_M``),
-  the declared domain 24·h × 28·h in plane and centred on it (``X_CLEARANCE_M``
-  and ``Y_CLEARANCE_M`` clear of the ground's edges), 9.525 mm below the ground
-  and 15.875 mm above the patch, with a 19.05 mm deep CPML OUTSIDE that domain on
-  every face (rfx grid convention): 24, 48 and 72 cells on the three rungs,
-  the same absorber in metres.
+The 120 periods at 4 GHz cover 30 ns. For a design loaded Q of 20 the
+amplitude lifetime Q/(π f) is at most 3.28 ns in the resonance window.
+This allows eight lifetimes after a 3 ns drive allowance. Every read bin
+must pass the identification check and the 1e-2 tail/record DFT limit.
 
-rfx does not run its ladder in the record's 176 × 186 × 130 mm box: at h/12
-it would hold about 230 M cells before the absorber.  What the box does to
-the resonance was measured on the retired 40 × 50 mm board at h/4 (the
-comment above ``AIR_H``): it moved with the absorber's depth and with the air
-added, and had not levelled.  The reference-box run solves the coarsest rung
-once more with the declared domain's faces on the record's own
-absorber inner faces (x ±88, y ±93, z −40 / +90 mm about the ground's centre,
-read from the record and snapped to the nearest h/4 node) and the ladder's
-absorber depth outside them, and reports how far the resonance and |S11| move
-against the ladder box; nothing is judged on it.
+The probe of both solvers is a filament on one line of cell edges. Such a
+filament is a round wire whose radius follows the cells around it: 124 µm
+in stage_b_fine and 156, 78 and 57 µm on the three rfx meshes. Its series
+reactance therefore grows by 6.4 Ω per halving of the cell at 2.33 GHz, and
+|S11| as solved approaches that of no fixed wire on either solver. |S11| is
+judged on one wire: rfx's impedance is moved from its own radius to that of
+stage_b_fine by the leading term of a thin wire's reactance,
+tests/_lattice_filament.py. rfx's radius comes from the realized lines; the
+openEMS record holds the lines beside its port, and the next ones follow its
+generator's 1.2 mm rule. Nothing is fitted. An error of rfx with exactly this
+dependence on frequency and cell size would not be seen. |S11| as solved is
+reported.
 
-Reference (``reference/``, provenance in ``reference/PROVENANCE.md``):
-
-* ``openems_patch.json`` — openEMS 0.37.0, FDTD, VESSL run 369367264675 (the board on the rfx lattice).
-  openEMS's own ``Simple_Patch_Antenna`` tutorial is reproduced first as the
-  reproduce gate (``stage_a``; a DIFFERENT patch on a different substrate,
-  never compared with this board): 2.43303 GHz against the 2.430 GHz its
-  documentation plots.  Then this board on three meshes, the substrate carrying
-  4, 6 and 8 cells: ``stage_b_coarse``, ``stage_b_mid``, ``stage_b_fine``.
-  901 points, 1.6–3.4 GHz, complex S11 and the port's own Zin on every bin.
-  **JUDGED against ``stage_b_fine``**; the coarse and mid rungs are the
-  record's own mesh statement.  The mesh refinement near the patch edges is not
-  a uniform √2 ladder (the record's metal-edge cells go 0.60 → 0.42 → 0.30 mm
-  but the cells either side of them do not scale alike), so the record's own
-  steps are printed and never extrapolated.
-
-The ladder
-----------
-dx = h_sub/n puts both substrate faces — the ground sheet and the patch sheet —
-on node planes on every rung (issue #723).  In plane, a PEC sheet realizes the
-nodes inside its drawn footprint and the substrate, a volume, whole cells, so
-the two realize different edges, and an edge that falls between nodes
-realizes a different length on each h/n.  The board therefore puts every edge
-just outside a node common to h/4, h/8 and h/12 (the patch
-centre is a node): the patch covers node columns 39.6875 mm and rows
-49.2125 mm apart and the ground 55.5625 × 65.0875 mm on all three rungs, and
-the substrate one cell more than the ground's node span along x and along y.
-``assert_realized`` holds each rung to exactly that, and the probe to its
-node, and refuses a rung that realizes anything else, the way the Sheen
-low-pass filter's test refuses a rung whose two feeds realize different
-widths.  The rungs that pass are h/4, h/8 and h/12 (793.75, 396.875 and
-264.583 µm).
-
-The thresholds are the v2 accuracy bar (1 % in frequency, 2 dB in magnitude)
-and the three rules shared with the MSL notch filter: the mesh statement (the last two rungs within 1 %), the deep-null
-exclusion (a bin where either curve is below −20 dB is judged by position only)
-and the ring-down witness (−40 dB, the repo's rule); and the further rules: a ladder step within 0.1 % is flat, not a direction,
-and this case judges resonance frequency and input resistance.  The shared constants are in
-``tests/crossval/_v2_judging.py``, the rest below, each with its source.  No
-threshold is derived from a run, and this case commits no record of a run.
-
-What is judged: the TM010 resonance frequency
-f0 within 1 % (``FREQ_BAR``), and the input RESISTANCE there,
-|R_rfx − R_ref| / R_ref within 2 % (``RESISTANCE_BAR``).  f0 is where Re(Zin)
-peaks (after #715's request for a
-port-independent resonant frequency): near the mode the port sees
-Zin ≈ jX_probe + R / (1 + jQ(f/f0 − f0/f)), so the Re(Zin) maximum sits at f0
-at height R whatever the probe's series reactance, while the |S11| minimum
-moves with it.  Both curves go through one estimator, ``refined_remax`` in
-``tests/crossval/_v2_judging.py``: the largest Re(Zin) bin in the record's
-window, the vertex of the parabola through it and its neighbours, R the
-parabola's value there, X Im(Zin) interpolated at the vertex; the mesh
-statement runs on the same f0 along the ladder.  REPORTED, not judged: the
-|S11| minimum's frequency and depth, X(f0), the −10 dB band edges, and |S11|
-aligned and as solved.  The reason, which the test prints: neither solver
-declares a probe radius, so each solver's feed cell sets the probe's series
-reactance; the input reactance at resonance differs, and it sets the dip's
-depth and width.
-
-How to run it
--------------
-The ladder is marked ``gpu`` and ``slow``, so the PR lane never collects it::
-
-    pytest tests/crossval/rt5880_patch -m gpu
-
-Set ``RFX_CROSSVAL_FIG_DIR`` to keep the |S11| figure somewhere durable;
-without it the figure goes under pytest's ``tmp_path``.  Set
-``RFX_RT5880_PATCH_RUNGS`` to a comma-separated list of cell sizes in metres
-(e.g. ``RFX_RT5880_PATCH_RUNGS=793.75e-6``) to run part of the ladder — the
-mesh statement and the comparison then apply to the rungs given, which is a
-diagnostic, not the case's verdict.  Unset, the full ladder runs.
-
-The fast tests carry no mark: they build the structure (in the ladder's box
-at h/4 and h/8, and every rung from h/4 to h/12 in a build-only box just
-around the board; the ladder's own h/12 board is checked by
-``assert_realized`` inside the ladder, before it is solved) and read the
-reference file, and never step the FDTD.
-An earlier measurement on the retired 40 × 50 mm board at h/4 (CPU): 60 periods of freq_max
-(0.25 ns per period) met the −40 dB rule with margin and moved the resonance and its depth by
-nothing that matters against the doubled record.
+The three meshes must converge in f0 (Re Zin maximum), R(f0) and dip
+position. Against stage_b_fine the frequency bar is 1 %, the resistance
+bar 2 % and the f0-aligned |S11| bar 2 dB over the common sweep. Bins
+below −20 dB on either curve count by position only. Partial ladders and
+the reference-box comparison give no verdict. No figure is committed from a run.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import time
+import warnings
 from pathlib import Path
 from typing import NamedTuple
 
@@ -131,7 +57,12 @@ import pytest
 
 from rfx import Box, GaussianPulse, PolylineWire, Simulation
 from rfx.boundaries.spec import BoundarySpec
+from rfx.grid import cells_spanning
+from rfx.measurement.record_end import settling_verdict
+from rfx.mesh_edges import EDGE_OFFSET, edge_aware_profiles, solved_sheet_span
+from rfx.stepping.step_count import steps_for_periods
 
+from tests._lattice_filament import filament_radius, on_wire
 from tests._realized_geometry import _node_line, realized
 from tests.crossval._v2_judging import (
     CONVERGED,
@@ -157,9 +88,6 @@ L_PATCH = 39.7e-3
 W_PATCH = 49.25e-3
 GP_X = 55.6e-3
 GP_Y = 65.1e-3
-_Q = H_SUB / 4
-PATCH_NODE_SPAN_M = (2 * 25 * _Q, 2 * 31 * _Q)
-GROUND_NODE_SPAN_M = (2 * 35 * _Q, 2 * 41 * _Q)
 SPAN_REALIZED_TOL_M = 1e-9
 FEED_OFFSET_X = -8.73125e-3
 PROBE_REALIZED_TOL_M = 1e-9
@@ -168,41 +96,24 @@ F_EXCITE_HZ = 2.4e9
 EXCITE_BANDWIDTH = 1.0
 FREQ_MAX_HZ = 4.0e9
 
-AIR_H = 0
 CPML_THICKNESS_H = 6
 
 
 class Frame(NamedTuple):
-    """Where the board sits in the box, for ``air_h`` h of extra air."""
-    air_h: int
     cx: float
     cy: float
     z_ground: float
     z_patch: float
     domain: tuple
-    label: str = ""
-    cpml_cells: int = 0
+    label: str = "ladder box"
 
 
-def frame(air_h: int = AIR_H) -> Frame:
-    cx = (12 + air_h) * H_SUB
-    cy = (14 + air_h) * H_SUB
-    z_ground = (3 + air_h) * H_SUB
-    return Frame(air_h, cx, cy, z_ground, z_ground + H_SUB,
-                 (2 * cx, 2 * cy, (9 + 2 * air_h) * H_SUB))
+FRAME = Frame(12 * H_SUB, 14 * H_SUB, 3 * H_SUB, 4 * H_SUB,
+              (24 * H_SUB, 28 * H_SUB, 9 * H_SUB))
 
 
 def reference_box_frame(dx: float, rec: dict) -> Frame:
-    """The openEMS record's own box around this board, at ``dx``.
-
-    The record lays its absorber's inner faces at fixed positions about the
-    ground's centre on every rung (``meta.stages.<rung>.geometry_realized.pml.
-    faces``: x ±88, y ±93, z −40 / +90 mm).  Here the declared domain's faces
-    go there, each snapped to the nearest node of ``dx`` counted from the
-    ground's centre and from the ground plane, so that centre and both substrate
-    faces stay on nodes and the board realizes exactly as on the ladder's rung;
-    the CPML is the ladder's, ``CPML_THICKNESS_H``·h outside the domain.
-    """
+    """The record's inner absorber faces to the nearest h/4, with rfx's CPML outside."""
     stages = rec["meta"]["stages"]
     faces = [stages[n]["geometry_realized"]["pml"]["faces"]
              for n in OPENEMS_MESH_STATEMENT_STAGES + (OPENEMS_JUDGED_STAGE,)]
@@ -215,39 +126,16 @@ def reference_box_frame(dx: float, rec: dict) -> Frame:
     def cells(mm: float) -> int:
         return int(round(abs(mm) * 1e-3 / dx))
 
-    nx_lo, nx_hi = cells(f["x"]["inner_face_lo_mm"]), cells(f["x"]["inner_face_hi_mm"])
-    ny_lo, ny_hi = cells(f["y"]["inner_face_lo_mm"]), cells(f["y"]["inner_face_hi_mm"])
-    nz_lo, nz_hi = cells(f["z"]["inner_face_lo_mm"]), cells(f["z"]["inner_face_hi_mm"])
-    z_ground = nz_lo * dx
-    return Frame(-1, nx_lo * dx, ny_lo * dx, z_ground, z_ground + H_SUB,
-                 ((nx_lo + nx_hi) * dx, (ny_lo + ny_hi) * dx, (nz_lo + nz_hi) * dx),
-                 label=(f"the openEMS record's box: faces x −{nx_lo*dx*1e3:.3f} / "
-                        f"+{nx_hi*dx*1e3:.3f}, y −{ny_lo*dx*1e3:.3f} / "
-                        f"+{ny_hi*dx*1e3:.3f}, z −{nz_lo*dx*1e3:.3f} / "
-                        f"+{nz_hi*dx*1e3:.3f} mm about the ground's centre (record: "
-                        f"x {f['x']['inner_face_lo_mm']:+.0f} / "
-                        f"{f['x']['inner_face_hi_mm']:+.0f}, y "
-                        f"{f['y']['inner_face_lo_mm']:+.0f} / "
-                        f"{f['y']['inner_face_hi_mm']:+.0f}, z "
-                        f"{f['z']['inner_face_lo_mm']:+.0f} / "
-                        f"{f['z']['inner_face_hi_mm']:+.0f} mm)"))
+    x, y, z = [(cells(f[a][keys[0]]), cells(f[a][keys[1]])) for a in "xyz"]
+    return Frame(x[0] * dx, y[0] * dx, z[0] * dx, z[0] * dx + H_SUB,
+                 tuple(sum(pair) * dx for pair in (x, y, z)), "openEMS box")
 
 
-FRAME = frame(AIR_H)
-PATCH_CENTRE_X_M = FRAME.cx
-PATCH_CENTRE_Y_M = FRAME.cy
-GROUND_Z_M = FRAME.z_ground
-PATCH_Z_M = FRAME.z_patch
 DOMAIN_X_M, DOMAIN_Y_M, DOMAIN_Z_M = FRAME.domain
-X_CLEARANCE_M = PATCH_CENTRE_X_M - GP_X / 2
-Y_CLEARANCE_M = PATCH_CENTRE_Y_M - GP_Y / 2
-BELOW_GROUND_M = GROUND_Z_M
-ABOVE_PATCH_M = DOMAIN_Z_M - PATCH_Z_M
-
-BUILD_CHECK_FRAME = Frame(-2, 10 * H_SUB, 12 * H_SUB, H_SUB, 2 * H_SUB,
-                          (20 * H_SUB, 24 * H_SUB, 3 * H_SUB),
-                          label="a build-only box just around the board",
-                          cpml_cells=8)
+X_CLEARANCE_M = FRAME.cx - GP_X / 2
+Y_CLEARANCE_M = FRAME.cy - GP_Y / 2
+BELOW_GROUND_M = FRAME.z_ground
+ABOVE_PATCH_M = DOMAIN_Z_M - FRAME.z_patch
 
 
 def cpml_layers(dx: float) -> int:
@@ -272,11 +160,10 @@ F_TM010_TL_MODEL_HZ = 2433373588.639094
 RESONANCE_BAND_HZ = (0.80 * F_TM010_TL_MODEL_HZ, 1.20 * F_TM010_TL_MODEL_HZ)
 MINUS10_DB = -10.0
 
-NUM_PERIODS = 60.0
+NUM_PERIODS = 120.0
 
 WITNESS_PROBE_OFFSET_M = (15.0e-3, 5.0e-3, H_SUB / 2)
 
-SETTLING_DB = -40.0
 PASSIVITY_EXCESS_BAR = 0.01
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -286,30 +173,15 @@ OPENEMS_JUDGED_STAGE = "stage_b_fine"
 OPENEMS_MESH_STATEMENT_STAGES = ("stage_b_coarse", "stage_b_mid")
 
 
-def _sim(dx: float, fr: Frame = FRAME) -> Simulation:
-    """The box, the boundary and the lossy substrate material — shared by
-    every builder."""
-    sim = Simulation(snap="declared",
-        freq_max=FREQ_MAX_HZ,
-        domain=fr.domain,
-        dx=dx,
-        cpml_layers=fr.cpml_cells or cpml_layers(dx),
-        boundary=BoundarySpec.uniform("cpml"),
-    )
-    sim.add_material("rt5880", eps_r=EPS_R, sigma=SIGMA_SUB)
-    return sim
-
-
 def _ground_box(fr: Frame = FRAME, z: float | None = None) -> Box:
     z = fr.z_ground if z is None else z
     return Box((fr.cx - GP_X / 2, fr.cy - GP_Y / 2, z),
                (fr.cx + GP_X / 2, fr.cy + GP_Y / 2, z))
 
 
-def _substrate_box(fr: Frame = FRAME, footprint: tuple | None = None) -> Box:
-    fx, fy = (GP_X, GP_Y) if footprint is None else footprint
-    return Box((fr.cx - fx / 2, fr.cy - fy / 2, fr.z_ground),
-               (fr.cx + fx / 2, fr.cy + fy / 2, fr.z_patch))
+def _substrate_box(fr: Frame = FRAME) -> Box:
+    ground = _ground_box(fr)
+    return Box(ground.corner_lo, (*ground.corner_hi[:2], fr.z_patch))
 
 
 def _patch_box(fr: Frame = FRAME, *, x_hi_trim: float = 0.0,
@@ -321,12 +193,6 @@ def _patch_box(fr: Frame = FRAME, *, x_hi_trim: float = 0.0,
 
 def _add_probe_and_witness(sim: Simulation, fr: Frame = FRAME, *,
                            extent: float = H_SUB, feed_offset: float | None = None) -> None:
-    """The 50 Ω probe from the ground sheet to the patch sheet, and the
-    ring-down witness probe.  ``feed_offset`` (default ``FEED_OFFSET_X``) is
-    only moved by the mutation test.
-
-    A source-dominated record measures the pulse turning off, not the ring-down.
-    """
     feed_offset = FEED_OFFSET_X if feed_offset is None else feed_offset
     sim.add_port(position=(fr.cx + feed_offset, fr.cy, fr.z_ground), component="ez",
                  impedance=PORT_IMPEDANCE_OHM, extent=extent,
@@ -335,569 +201,177 @@ def _add_probe_and_witness(sim: Simulation, fr: Frame = FRAME, *,
     sim.add_probe(position=(fr.cx + ox, fr.cy + oy, fr.z_ground + oz), component="ez")
 
 
-def build(dx: float, fr: Frame = FRAME) -> Simulation:
-    """The reference structure on a uniform ``dx`` mesh.
+def _edge_aware(dx: float, fr: Frame = FRAME, edge_offset: float = EDGE_OFFSET) -> dict:
+    """Both metal outlines take priority over coincident laminate faces."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        profiles = edge_aware_profiles(
+            fr.domain, max(dx, H_SUB / 11), axes="xy", boundary_cell=dx,
+            min_cell=H_SUB / 12, edge_offset=edge_offset,
+            sheets=[_ground_box(fr), _patch_box(fr)], solids=[_substrate_box(fr)],
+            faces={"x": [fr.cx + FEED_OFFSET_X], "y": [fr.cy]})
+    profiles["dz_profile"] = np.full(cells_spanning(fr.domain[2], dx), dx)
+    return profiles
 
-    The ground and the patch are zero-thickness PEC SHEETS on the substrate's
-    two faces (both z corners equal — a Box drawn ``h -> h + dx`` would be a
-    one-cell VOLUME with a wall on each face, #931 §1.3); the openEMS record
-    draws both with zero thickness too.  The substrate is the lossy laminate
-    over the ground's footprint.  The probe is a wire port from the ground
-    sheet's plane to the patch sheet's, the span openEMS's lumped port has.
-    ``fr`` places the board in the box; only the reference-box run passes
-    anything but the default.
-    """
-    sim = _sim(dx, fr)
-    sim.add(_ground_box(fr), material="pec")
-    sim.add(_substrate_box(fr), material="rt5880")
-    sim.add(_patch_box(fr), material="pec")
-    _add_probe_and_witness(sim, fr)
+
+def build(dx: float, fr: Frame = FRAME, *, uniform=False, edge_offset=EDGE_OFFSET,
+          ground=None, substrate=None, patch=None, extent=H_SUB, feed_offset=None,
+          short=False) -> Simulation:
+    """The nominal drawing sets the mesh even for a mutated board."""
+    profiles = {} if uniform else _edge_aware(dx, fr, edge_offset)
+    sim = Simulation(freq_max=FREQ_MAX_HZ, domain=fr.domain, dx=dx,
+                     cpml_layers=cpml_layers(dx), boundary=BoundarySpec.uniform("cpml"),
+                     **profiles)
+    sim.add_material("rt5880", eps_r=EPS_R, sigma=SIGMA_SUB)
+    sim.add(ground if ground is not None else _ground_box(fr), material="pec")
+    sim.add(substrate if substrate is not None else _substrate_box(fr), material="rt5880")
+    sim.add(patch if patch is not None else _patch_box(fr), material="pec")
+    if short:
+        xy = (fr.cx + FEED_OFFSET_X, fr.cy)
+        sim.add(PolylineWire(points=((*xy, fr.z_ground), (*xy, fr.z_patch)), radius=0.),
+                material="pec")
+    _add_probe_and_witness(sim, fr, extent=extent, feed_offset=feed_offset)
     return sim
 
 
-def _build_patch_as_volume(dx: float) -> Simulation:
-    """Same board, but the patch drawn as a one-cell thick VOLUME.
-
-    Only the mutation test builds it: it is the defect ``assert_realized``
-    exists to refuse (a wall on each face of the slab, one plane more than the
-    zero-thickness patch the record solves).
-    """
-    sim = _sim(dx)
-    sim.add(_ground_box(), material="pec")
-    sim.add(_substrate_box(), material="rt5880")
-    sim.add(_patch_box(extra_thickness=dx), material="pec")
-    _add_probe_and_witness(sim)
-    return sim
-
-
-def _build_ground_one_plane_low(dx: float) -> Simulation:
-    """The ground sheet drawn one node plane below the substrate floor.
-
-    The pre-#931 build of this board put its ground wall exactly there, and the
-    cavity it solved was a vacuum cell thicker than the laminate: the resonance
-    read 6 % high (the retired script's #740 history).  Only the mutation test
-    builds it.
-    """
-    sim = _sim(dx)
-    sim.add(_ground_box(z=FRAME.z_ground - dx), material="pec")
-    sim.add(_substrate_box(), material="rt5880")
-    sim.add(_patch_box(), material="pec")
-    _add_probe_and_witness(sim)
-    return sim
-
-
-def _build_feed_one_cell_short(dx: float) -> Simulation:
-    """The probe drawn one cell short of the patch.
-
-    A probe that stops a cell below the patch couples to it through a gap
-    capacitance instead of touching it: the retired script's floating post
-    (#920), whose |S11| dip filled in to −0.32 dB.  Only the mutation test
-    builds it.
-    """
-    sim = _sim(dx)
-    sim.add(_ground_box(), material="pec")
-    sim.add(_substrate_box(), material="rt5880")
-    sim.add(_patch_box(), material="pec")
-    _add_probe_and_witness(sim, extent=H_SUB - dx)
-    return sim
-
-
-def _build_patch_one_cell_short(dx: float) -> Simulation:
-    """The patch drawn one cell shorter along its resonant length (its +x
-    radiating edge pulled in by dx).  Only the mutation test builds it."""
-    sim = _sim(dx)
-    sim.add(_ground_box(), material="pec")
-    sim.add(_substrate_box(), material="rt5880")
-    sim.add(_patch_box(x_hi_trim=dx), material="pec")
-    _add_probe_and_witness(sim)
-    return sim
-
-
-def _build_substrate_on_the_knife_edge(dx: float) -> Simulation:
-    """Draw the high faces below the last ground-cell centres, losing a cell."""
-    sim = _sim(dx)
-    sim.add(_ground_box(), material="pec")
-    substrate = _substrate_box(footprint=GROUND_NODE_SPAN_M)
-    margin = dx * 1e-3
-    hi = tuple(substrate.corner_hi[a] - dx / 2 - margin for a in (0, 1))
-    sim.add(Box(substrate.corner_lo, (*hi, substrate.corner_hi[2])), material="rt5880")
-    sim.add(_patch_box(), material="pec")
-    _add_probe_and_witness(sim)
-    return sim
-
-
-def _build_ground_and_substrate_shifted_one_cell(dx: float) -> Simulation:
-    """The ground and the substrate drawn one cell to +x of the patch.  Only
-    the mutation test builds it: every span holds, but the board is not
-    centred under the patch."""
-    sim = _sim(dx)
-    shifted = FRAME._replace(cx=FRAME.cx + dx)
-    sim.add(_ground_box(shifted), material="pec")
-    sim.add(_substrate_box(shifted), material="rt5880")
-    sim.add(_patch_box(), material="pec")
-    _add_probe_and_witness(sim)
-    return sim
-
-
-def _build_substrate_shifted_one_cell(dx: float) -> Simulation:
-    """The substrate alone drawn one cell to +y of the ground and the patch.
-    Only the mutation test builds it: its cell count holds, its position does
-    not."""
-    sim = _sim(dx)
-    sim.add(_ground_box(), material="pec")
-    sim.add(_substrate_box(FRAME._replace(cy=FRAME.cy + dx)), material="rt5880")
-    sim.add(_patch_box(), material="pec")
-    _add_probe_and_witness(sim)
-    return sim
-
-
-def _build_probe_at_the_retired_offset(dx: float) -> Simulation:
-    """The probe drawn at the retired script's −9.0 mm.  Only the mutation test
-    builds it: at h/8 that is another node (−23 cells, −9.12813 mm) than the
-    declared −8.73125 mm (−22); at h/4 both snap to the same node."""
-    sim = _sim(dx)
-    sim.add(_ground_box(), material="pec")
-    sim.add(_substrate_box(), material="rt5880")
-    sim.add(_patch_box(), material="pec")
-    _add_probe_and_witness(sim, feed_offset=-9.0e-3)
-    return sim
-
-
-def _build_probe_shorted_by_a_wire(dx: float) -> Simulation:
-    """A PEC wire drawn along the probe, from the ground sheet to the patch
-    sheet: every edge the port drives is then a PEC edge, and the port drives a
-    short instead of a gap.  Only the mutation test builds it."""
-    sim = _sim(dx)
-    sim.add(_ground_box(), material="pec")
-    sim.add(_substrate_box(), material="rt5880")
-    sim.add(_patch_box(), material="pec")
-    px, py = FRAME.cx + FEED_OFFSET_X, FRAME.cy
-    sim.add(PolylineWire(points=((px, py, FRAME.z_ground), (px, py, FRAME.z_patch)),
-                         radius=0.), material="pec")
-    _add_probe_and_witness(sim)
-    return sim
-
-
-def _span(fp: np.ndarray, xs: np.ndarray, ys: np.ndarray, dx: float) -> dict:
-    idx = np.where(fp)
-    i0, i1 = int(idx[0].min()), int(idx[0].max())
-    j0, j1 = int(idx[1].min()), int(idx[1].max())
-    return {
-        "cols": (i0, i1), "rows": (j0, j1),
-        "n_cols": i1 - i0 + 1, "n_rows": j1 - j0 + 1,
-        "x_m": (float(xs[i0]), float(xs[i1])),
-        "y_m": (float(ys[j0]), float(ys[j1])),
-        "x_node_span_m": float(xs[i1] - xs[i0]),
-        "y_node_span_m": float(ys[j1] - ys[j0]),
-        "x_strip_m": (i1 - i0 + 1) * dx,
-        "y_strip_m": (j1 - j0 + 1) * dx,
-        "centre_m": (0.5 * float(xs[i0] + xs[i1]), 0.5 * float(ys[j0] + ys[j1])),
-    }
-
-
-def realized_geometry(sim: Simulation) -> dict:
-    """What the lattice built, read from the product's own realization owner.
-
-    ``tests/_realized_geometry.realized`` assembles the simulation without a
-    time step and hands back the realized PEC edge masks and the declared sheet
-    footprints; the wall planes come from ``rfx.boundaries.pec.
-    realized_wall_planes``, the probe's driven edges from the port runner's own
-    ``_wire_port_cells`` and the substrate from the assembled material arrays.
-    Every number here is the solver's, not a rule re-derived in the test.
-
-    A zero-thickness sheet IS its set of tangential edges, and *n* footprint
-    node columns carry *n* − 1 edges.  Every span is therefore reported twice:
-    ``*_node_span_m`` = (n − 1)·dx is the geometric extent between the
-    outermost nodes, ``*_strip_m`` = n·dx the width a quasi-TEM formula takes.
-    """
-    assert (
-        abs(float(np.float32(EPS_R)) - EPS_R) < 1e-6 < abs(EPS_R - 1.0)
-    ), (
-        'permittivity tolerance must exceed float32 rounding and stay below the vacuum-laminate step')
-    from rfx.boundaries.pec import edge_is_pec, realized_wall_planes
-    from rfx.sources.sources import WirePort, _wire_port_cells
-
-    rz = realized(sim)
-    grid = rz.grid
-    xs, ys, zs = (_node_line(grid, a) for a in (0, 1, 2))
-    dx = float(xs[1] - xs[0])
-    periodic = sim._periodic_flags()
-
-    planes = [int(p) for p in realized_wall_planes(rz.edge_masks, 2)]
-    n_volume_cells = 0 if rz.pec_mask is None else int(np.asarray(rz.pec_mask).sum())
-    z_sheets = [sp for sp in rz.sheets if int(sp.normal_axis) == 2]
-
-    out: dict = {
-        "wall_planes": planes,
-        "wall_planes_z_m": [float(zs[k]) for k in planes],
-        "n_wall_planes": len(planes),
-        "n_declared_sheets": len(rz.sheets),
-        "n_z_sheets": len(z_sheets),
-        "n_volume_cells": n_volume_cells,
-        "dx_m": dx,
-        "grid_shape": tuple(int(n) for n in (xs.size, ys.size, zs.size)),
-        "n_cells": int(xs.size * ys.size * zs.size),
-        "n_ports": len(getattr(sim, "_ports", []) or []),
-    }
-
-    mats = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[0]
-    eps = np.asarray(mats.eps_r, dtype=float)
-    out["distinct_eps_r"] = sorted(float(v) for v in np.unique(np.round(eps, 6)))
-
-    ports = list(getattr(sim, "_ports", []) or [])
-    if len(ports) == 1 and ports[0].extent is not None:
-        pe = ports[0]
-        end = (pe.position[0], pe.position[1], pe.position[2] + pe.extent)
-        cells = _wire_port_cells(grid, WirePort(start=tuple(pe.position), end=end,
-                                                component=pe.component,
-                                                impedance=pe.impedance))
-        i, j = int(cells[0][0]), int(cells[0][1])
-        k0, k1 = int(cells[0][2]), int(cells[-1][2]) + 1
-        column_planes = [int(p) for p in realized_wall_planes(
-            rz.edge_masks, 2, ij=(i, j), periodic=periodic)]
-        live = [not edge_is_pec(rz.edge_masks, pe.component, *c) for c in cells]
-        col_eps = eps[i, j, :]
-        sub = np.flatnonzero(np.abs(col_eps - EPS_R) < 1e-6)
-        out.update(
-            probe_component=pe.component,
-            probe_impedance_ohm=float(pe.impedance),
-            probe_column=(i, j),
-            probe_x_m=float(xs[i]), probe_y_m=float(ys[j]),
-            probe_nodes=(k0, k1),
-            probe_z_m=(float(zs[k0]), float(zs[k1])),
-            probe_n_edges=len(cells),
-            probe_n_live_edges=int(sum(live)),
-            probe_column_wall_planes=column_planes,
-            substrate_cells=int(sub.size),
-            substrate_cells_k=(int(sub.min()), int(sub.max())) if sub.size else None,
-            substrate_contiguous=bool(sub.size) and int(sub.max() - sub.min() + 1) == int(sub.size),
-        )
-
-    if len(z_sheets) != 2:
-        return out
-    spans = [(_span(np.asarray(sp.footprint), xs, ys, dx), int(sp.plane)) for sp in z_sheets]
-    spans.sort(key=lambda t: t[0]["n_cols"] * t[0]["n_rows"], reverse=True)
-    (ground, k_ground), (patch, k_patch) = spans
-    out.update(
-        ground=ground, patch=patch,
-        ground_plane_k=k_ground, patch_plane_k=k_patch,
-        ground_plane_z_m=float(zs[k_ground]), patch_plane_z_m=float(zs[k_patch]),
-        cells_between_sheets=k_patch - k_ground,
-    )
-    if "probe_x_m" in out:
-        out["probe_offset_from_patch_centre_m"] = (
-            out["probe_x_m"] - patch["centre_m"][0],
-            out["probe_y_m"] - patch["centre_m"][1])
-    from rfx.mesh_edges import EDGE_OFFSET
-    out["edge_offset_cells"] = float(EDGE_OFFSET)
-    out["patch_x_solved_m"] = patch["x_node_span_m"] + 2 * EDGE_OFFSET * dx
-    out["patch_y_solved_m"] = patch["y_node_span_m"] + 2 * EDGE_OFFSET * dx
-    i_c = int(np.argmin(np.abs(xs - patch["centre_m"][0])))
-    j_c = int(np.argmin(np.abs(ys - patch["centre_m"][1])))
-    k_c = (k_ground + k_patch) // 2
-    on = np.abs(eps - EPS_R) < 1e-6
-    out["substrate_x_cells"] = int(on[:, j_c, k_c].sum())
-    out["substrate_y_cells"] = int(on[i_c, :, k_c].sum())
-    out["substrate_x_m"] = out["substrate_x_cells"] * dx
-    out["substrate_y_m"] = out["substrate_y_cells"] * dx
-    xi = np.flatnonzero(on[:, j_c, k_c])
-    yj = np.flatnonzero(on[i_c, :, k_c])
-    out["substrate_x_nodes_from_centre"] = (
-        (int(xi.min()) - i_c, int(xi.max()) - i_c) if xi.size else None)
-    out["substrate_y_nodes_from_centre"] = (
-        (int(yj.min()) - j_c, int(yj.max()) - j_c) if yj.size else None)
-    out["substrate_x_faces_m"] = (float(xs[xi.min()]), float(xs[xi.max() + 1])) if xi.size else None
-    out["substrate_y_faces_m"] = (float(ys[yj.min()]), float(ys[yj.max() + 1])) if yj.size else None
-    return out
+def _sheet(sheet, lines, box, fr):
+    spans = [solved_sheet_span(sheet.footprint, a, lines[a], box.corner_lo[a],
+                               box.corner_hi[a], fr.domain[a], edge_offset=EDGE_OFFSET)
+             for a in (0, 1)]
+    return dict(cols=(spans[0].i0, spans[0].i1), rows=(spans[1].i0, spans[1].i1),
+                centre_m=tuple((s.lo + s.hi) / 2 for s in spans),
+                solved_m=tuple(s.hi - s.lo for s in spans))
 
 
 def assert_realized(sim: Simulation, dx: float, fr: Frame = FRAME) -> dict:
-    """Refuse to solve unless the lattice built the declared board.
+    """Two PEC sheets bound the laminate and every driven edge is live."""
+    rz = realized(sim)
+    record = sim.realized_geometry()
+    grid = rz.grid
+    lines = tuple(_node_line(grid, a) for a in range(3))
+    xs, ys, zs = lines
+    sheets = sorted(rz.sheets, key=lambda sp: sp.plane)
+    assert len(sheets) == 2 and all(sp.normal_axis == 2 for sp in sheets), "two PEC sheets"
+    assert rz.pec_mask is None or not np.any(rz.pec_mask), "unexpected PEC volume"
+    kg, kp = (int(sp.plane) for sp in sheets)
+    assert rz.wall_planes(2) == [kg, kp], "unexpected wall planes"
+    assert abs(zs[kg] - fr.z_ground) < 1e-12, "ground sheet's wall plane"
+    assert abs(zs[kp] - fr.z_patch) < 1e-12, "patch sheet's wall plane"
+    assert kp - kg == round(H_SUB / dx)
+    ground = _sheet(sheets[0], lines, _ground_box(fr), fr)
+    patch = _sheet(sheets[1], lines, _patch_box(fr), fr)
+    for name, sheet, drawn in (("patch", patch, (L_PATCH, W_PATCH)),
+                               ("ground", ground, (GP_X, GP_Y))):
+        np.testing.assert_allclose(sheet["solved_m"], drawn, atol=SPAN_REALIZED_TOL_M,
+                                   rtol=0, err_msg=f"solved {name} dimensions")
+        np.testing.assert_allclose(sheet["centre_m"], (fr.cx, fr.cy), atol=1e-9,
+                                   rtol=0, err_msg=f"solved {name} centre")
 
-    Runs before every rung, with no time step.  Raises with the measured
-    numbers; the caller prints the dict either way.
-    """
-    return check_realized(realized_geometry(sim), dx, fr)
+    i0, i1 = ground["cols"]
+    j0, j1 = ground["rows"]
+    eps = np.asarray(record.materials.eps_r)
+    laminate = eps[i0:i1, j0:j1, kg:kp]
+    assert np.all(np.round(laminate.astype(float), 6) == EPS_R), "incomplete substrate over ground"
+    assert np.count_nonzero(eps != 1.0) == laminate.size, "substrate outside the ground footprint"
+
+    assert len(record.ports) == 1
+    port = record.ports[0]
+    assert port.kind == "wire" and port.component == "ez"
+    assert port.edges, "probe shorted by PEC"
+    i, j, _ = port.edges[0]
+    assert port.edges == tuple((i, j, k) for k in range(kg, kp)), "probe must span the sheets"
+    assert rz.wall_planes(2, ij=(i, j)) == [kg, kp], "probe contacts"
+    offset = (xs[i] - patch["centre_m"][0], ys[j] - patch["centre_m"][1])
+    np.testing.assert_allclose(offset, (FEED_OFFSET_X, 0.), atol=PROBE_REALIZED_TOL_M,
+                               rtol=0, err_msg="probe offset")
+    assert sim._ports[0].impedance == PORT_IMPEDANCE_OHM
+    (witness,) = record.probes
+    assert witness.index[:2] != (i, j)
+    assert abs(zs[witness.index[2]] - fr.z_ground - H_SUB / 2) < 1e-12
+
+    depth = CPML_THICKNESS_H * H_SUB
+    for axis, line, length in zip(record.domain, lines, fr.domain):
+        assert abs(axis.length_m - length) < 1e-12
+        assert axis.padding == (cpml_layers(dx),) * 2
+        np.testing.assert_allclose((line[0], line[-1]), (-depth, length + depth),
+                                   rtol=0, atol=1e-12)
+    assert np.allclose(np.diff(zs), dx, rtol=0, atol=1e-12)
+    smallest = min(float(np.min(np.diff(line))) for line in lines)
+    assert smallest >= H_SUB / 12 - 1e-15
+    cells = tuple(n - 1 for n in grid.shape)
+    return dict(grid_shape=grid.shape, n_cells=math.prod(cells), min_cell_m=smallest,
+                physical_cells=cells,
+                dt_s=grid.dt, n_steps=steps_for_periods(grid.dt, FREQ_MAX_HZ, NUM_PERIODS),
+                ground=ground, patch=patch, ground_plane_k=kg, patch_plane_k=kp,
+                patch_x_solved_m=patch["solved_m"][0], patch_y_solved_m=patch["solved_m"][1],
+                substrate_cells=kp - kg, substrate_m=(xs[i1] - xs[i0], ys[j1] - ys[j0]),
+                probe_radius_m=filament_radius(np.diff(xs[i - 3:i + 4]), np.diff(ys[j - 3:j + 4])),
+                probe_offset_from_patch_centre_m=offset, probe_impedance_ohm=sim._ports[0].impedance)
 
 
-def check_realized(g: dict, dx: float, fr: Frame = FRAME) -> dict:
-    """The checks ``assert_realized`` runs, on an already measured board.
-
-    In an earlier measurement, one cell of laminate at a board edge moved R(f0) by 1.37 % at
-    h/4, so a shifted ground or substrate is a different antenna even when every span holds.
-    """
-    n_sub = int(round(H_SUB / dx))
-
-    if g["n_z_sheets"] != 2 or g["n_wall_planes"] != 2:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the conductors realize {g['n_z_sheets']} "
-            f"z-normal sheet(s) and tangential wall planes along z at "
-            f"{g['wall_planes']} (z = "
-            f"{[round(z*1e3, 5) for z in g['wall_planes_z_m']]} mm), not two sheets "
-            "on two planes. The ground and the patch are declared as "
-            "zero-thickness SHEETS on the substrate's two faces; a third wall "
-            "plane is what a one-cell VOLUME realizes (#931 §1.3), a wall the "
-            "openEMS record's zero-thickness metal has no counterpart for.")
-    if g["n_volume_cells"] != 0:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: {g['n_volume_cells']} PEC VOLUME cell(s) were "
-            "realized; this board declares sheets only.")
-    for name, got, declared in (("ground", g["ground_plane_z_m"], fr.z_ground),
-                                ("patch", g["patch_plane_z_m"], fr.z_patch)):
-        if abs(got - declared) >= 1e-12:
-            raise AssertionError(
-                f"dx={dx*1e6:.2f}µm: the {name} sheet's wall plane is at "
-                f"z={got*1e3:.5f} mm, {abs(got-declared)*1e6:.3f} µm off the "
-                f"declared substrate {'floor' if name == 'ground' else 'top'} "
-                f"{declared*1e3:.5f} mm. A ground a plane below the laminate "
-                "leaves a vacuum layer inside the cavity (the retired script's "
-                "#740 build read 6 % high for exactly this).")
-
-    if g["cells_between_sheets"] != n_sub:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: {g['cells_between_sheets']} cells lie between the "
-            f"ground plane k={g['ground_plane_k']} and the patch plane "
-            f"k={g['patch_plane_k']}; h/dx is {n_sub}.")
-    if g.get("substrate_cells") != n_sub or not g.get("substrate_contiguous"):
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the laminate is {g.get('substrate_cells')} "
-            f"cell(s) thick at the probe column (cells k={g.get('substrate_cells_k')}, "
-            f"contiguous={g.get('substrate_contiguous')}); h/dx is {n_sub}.")
-    if g["distinct_eps_r"] != sorted({1.0, EPS_R}):
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the assembly wrote permittivities "
-            f"{g['distinct_eps_r']}, not only vacuum and the laminate's {EPS_R}. "
-            "A sheet owns no cell and writes no material (#931 §1.3).")
-
-    for name, got, declared in (
-        ("patch x (resonant length)", g["patch"]["x_strip_m"], L_PATCH),
-        ("patch y (radiating width)", g["patch"]["y_strip_m"], W_PATCH),
-        ("ground x", g["ground"]["x_strip_m"], GP_X),
-        ("ground y", g["ground"]["y_strip_m"], GP_Y),
-    ):
-        if abs(got - declared) > dx:
-            raise AssertionError(
-                f"dx={dx*1e6:.2f}µm: the {name} realizes a {got*1e3:.4f} mm strip, "
-                f"more than one cell from the declared {declared*1e3:.3f} mm.")
-
-    held = (("the patch's node span along x (the resonant length)",
-             g["patch"]["x_node_span_m"], PATCH_NODE_SPAN_M[0]),
-            ("the patch's node span along y (the radiating width)",
-             g["patch"]["y_node_span_m"], PATCH_NODE_SPAN_M[1]),
-            ("the ground's node span along x", g["ground"]["x_node_span_m"],
-             GROUND_NODE_SPAN_M[0]),
-            ("the ground's node span along y", g["ground"]["y_node_span_m"],
-             GROUND_NODE_SPAN_M[1]),
-            ("the substrate's cells along x times dx", g["substrate_x_m"],
-             GROUND_NODE_SPAN_M[0]),
-            ("the substrate's cells along y times dx", g["substrate_y_m"],
-             GROUND_NODE_SPAN_M[1]))
-    for name, got, want in held:
-        if abs(got - want) > SPAN_REALIZED_TOL_M:
-            raise AssertionError(
-                f"dx={dx*1e6:.2f}µm: {name} is {got*1e3:.6f} mm; the board holds "
-                f"{want*1e3:.6f} mm on every rung ({100*(got-want)/want:+.4f} %). "
-                "Every edge is declared just outside a node common to h/4, h/8 and "
-                "h/12; a rung that realizes another span solves a different "
-                "antenna, and a ladder through it would put that change into the "
-                "mesh trend.")
-    cx, cy = g["patch"]["centre_m"]
-    if abs(cx - fr.cx) > 1e-9 or abs(cy - fr.cy) > 1e-9:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the realized patch is centred at "
-            f"({cx*1e3:.4f}, {cy*1e3:.4f}) mm, not at the declared "
-            f"({fr.cx*1e3:.4f}, {fr.cy*1e3:.4f}) mm; the "
-            "probe's offset from the patch centre is then not the declared one.")
-    gx, gy = g["ground"]["centre_m"]
-    if abs(gx - cx) > 1e-9 or abs(gy - cy) > 1e-9:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the realized ground is centred at "
-            f"({gx*1e3:.4f}, {gy*1e3:.4f}) mm and the patch at "
-            f"({cx*1e3:.4f}, {cy*1e3:.4f}) mm; the board holds the ground centred "
-            "under the patch.")
-    for axis in ("x", "y"):
-        rng = g[f"substrate_{axis}_nodes_from_centre"]
-        n = g[f"substrate_{axis}_cells"]
-        faces = g[f"substrate_{axis}_faces_m"]
-        centre = cx if axis == "x" else cy
-        if (faces is None or abs((faces[0] + faces[1]) / 2 - centre) > SPAN_REALIZED_TOL_M
-                or abs(faces[1] - faces[0] - n * dx) > SPAN_REALIZED_TOL_M):
-            raise AssertionError(
-                f"dx={dx*1e6:.2f}µm: the substrate's cells along {axis} run from "
-                f"node {None if rng is None else rng[0]} to "
-                f"{None if rng is None else rng[1]} about the patch centre node "
-                f"({n} laminate cells on that line); the board holds a contiguous "
-                "laminate centred under the patch.")
-
-    if g["n_ports"] != 1 or g.get("probe_component") != "ez":
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: {g['n_ports']} port(s) registered; this board "
-            "has one z-directed wire port.")
-    k0, k1 = g["probe_nodes"]
-    contacts = (k0 == g["ground_plane_k"] and k0 in g["probe_column_wall_planes"],
-                k1 == g["patch_plane_k"] and k1 in g["probe_column_wall_planes"])
-    if not all(contacts):
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the probe's driven edges run from node k={k0} "
-            f"(z={g['probe_z_m'][0]*1e3:.5f} mm) to k={k1} "
-            f"(z={g['probe_z_m'][1]*1e3:.5f} mm) at column {g['probe_column']}, "
-            f"where the realized wall planes are {g['probe_column_wall_planes']}; "
-            f"the ground sheet is at k={g['ground_plane_k']} and the patch sheet "
-            f"at k={g['patch_plane_k']}. The probe does not reach "
-            + ("the ground sheet" if not contacts[0] else "the patch sheet")
-            + ": an end that stops short couples through a gap capacitance "
-              "instead of touching the metal (the retired script's floating "
-              "post, #920), and openEMS's lumped port spans ground to patch.")
-    if g["probe_n_live_edges"] == 0:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: every one of the probe's {g['probe_n_edges']} "
-            "driven edges is a PEC edge; contact with two wall planes inside one "
-            "metal body is not a driven gap.")
-    ox, oy = g["probe_offset_from_patch_centre_m"]
-    if abs(ox - FEED_OFFSET_X) > PROBE_REALIZED_TOL_M or abs(oy) > PROBE_REALIZED_TOL_M:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the probe realizes ({ox*1e3:.6f}, {oy*1e3:.6f}) mm "
-            f"from the patch centre; declared ({FEED_OFFSET_X*1e3:.6f}, 0) mm "
-            f"(tolerance {PROBE_REALIZED_TOL_M*1e9:.0f} nm). The probe is declared "
-            "on a node of every rung so that the ladder solves one antenna: the "
-            "input resistance at resonance follows the probe's distance from the "
-            "patch centre, and a probe that snaps to a different node per rung "
-            "puts that change into the mesh trend.")
+def _checked_board(sim, dx, fr=FRAME):
+    g = assert_realized(sim, dx, fr)
+    print(f"  {fr.label} h/{round(H_SUB/dx)}: {g['physical_cells']} cells with CPML, "
+          f"{g['n_cells']} total, grid {g['grid_shape']} ({math.prod(g['grid_shape'])} sites), "
+          f"minimum {g['min_cell_m']*1e6:.6f} µm, dt {g['dt_s']*1e12:.7f} ps, "
+          f"{g['n_steps']} steps")
+    for name, sizes in (("solved patch", g["patch"]["solved_m"]),
+                        ("solved ground", g["ground"]["solved_m"]),
+                        ("laminate", g["substrate_m"])):
+        print(f"  {name} {sizes[0]*1e3:.6f} × {sizes[1]*1e3:.6f} mm")
+    print(f"  the probe's filament stands for a wire of radius {g['probe_radius_m']*1e6:.2f} µm")
+    print(f"  preflight at h/{round(H_SUB/dx)}")
+    report = sim.preflight()
+    assert report.ok, report.errors
+    g["n_preflight"] = len(report)
     return g
 
 
-def _print_realized(g: dict, dx: float) -> None:
-    print(f"  realized at dx = {dx*1e6:.3f} µm:")
-    print(f"    grid {g['grid_shape']}  cells {g['n_cells']}  "
-          f"substrate {g.get('substrate_cells')} cells (h/dx = {H_SUB/dx:.3f}); "
-          f"permittivities written {g['distinct_eps_r']}")
-    print(f"    wall planes along z {g['wall_planes']} at z = "
-          f"{[round(z*1e3, 5) for z in g['wall_planes_z_m']]} mm; z-normal sheets "
-          f"{g['n_z_sheets']}; PEC volume cells {g['n_volume_cells']}")
-    for name, key, dec_x, dec_y in (("patch ", "patch", L_PATCH, W_PATCH),
-                                    ("ground", "ground", GP_X, GP_Y)):
-        s = g.get(key)
-        if s is None:
-            continue
-        print(f"    {name}: plane k={g[f'{key}_plane_k']} "
-              f"z={g[f'{key}_plane_z_m']*1e3:.5f} mm; cols {s['cols']} n={s['n_cols']}, "
-              f"rows {s['rows']} n={s['n_rows']}")
-        print(f"            x node span {s['x_node_span_m']*1e3:9.4f} mm, strip "
-              f"{s['x_strip_m']*1e3:9.4f} mm (declared {dec_x*1e3:.3f}); y node span "
-              f"{s['y_node_span_m']*1e3:9.4f} mm, strip {s['y_strip_m']*1e3:9.4f} mm "
-              f"(declared {dec_y*1e3:.3f}); centre ({s['centre_m'][0]*1e3:.4f}, "
-              f"{s['centre_m'][1]*1e3:.4f}) mm")
-    if "substrate_x_cells" in g:
-        print(f"    substrate through the patch centre: {g['substrate_x_cells']} × "
-              f"{g['substrate_y_cells']} cells = {g['substrate_x_m']*1e3:.6f} × "
-              f"{g['substrate_y_m']*1e3:.6f} mm")
-    if "patch_x_solved_m" in g:
-        print(f"    patch as rfx's EDGE_OFFSET model solves it "
-              f"({g['edge_offset_cells']:.2f} cell past each edge node; reported): "
-              f"{g['patch_x_solved_m']*1e3:.4f} × {g['patch_y_solved_m']*1e3:.4f} mm "
-              f"({100*(g['patch_x_solved_m']-L_PATCH)/L_PATCH:+.3f} % × "
-              f"{100*(g['patch_y_solved_m']-W_PATCH)/W_PATCH:+.3f} %)")
-    if "probe_nodes" in g:
-        off = g.get("probe_offset_from_patch_centre_m", (float("nan"),) * 2)
-        print(f"    probe: column {g['probe_column']}, nodes {g['probe_nodes']} "
-              f"(z {g['probe_z_m'][0]*1e3:.5f} -> {g['probe_z_m'][1]*1e3:.5f} mm), "
-              f"{g['probe_n_live_edges']}/{g['probe_n_edges']} live edges, wall planes "
-              f"on its column {g['probe_column_wall_planes']}; offset from the patch "
-              f"centre ({off[0]*1e3:+.4f}, {off[1]*1e3:+.4f}) mm (declared "
-              f"{FEED_OFFSET_X*1e3:+.5f}, 0)")
+def _check_settling(result):
+    """All S bins have an identified tail at most −40 dB relative to the record."""
+    w = result.settling_witness or {}
+    assert w.get("status") == "pass", (w.get("status"), w.get("reason"))
+    assert not w.get("source_dominated"), w.get("qualifier")
+    assert settling_verdict(result.settling_db) == "pass", result.settling_db
+    assert w.get("status_per_entry") and set(w["status_per_entry"].values()) == {"pass"}
+    np.testing.assert_array_equal(w["freqs_hz"], result.freqs)
+    for key in ("share_per_bin", "error_per_bin", "record_end_error_per_bin"):
+        values = np.asarray(w[key])
+        assert values.shape == FREQS_HZ.shape and np.isfinite(values).all(), key
+        print(f"  {key} maximum {values.max():.6g} at {w['freqs_hz'][values.argmax()]/1e9:.6f} GHz")
+        assert np.all((values >= 0) & (values <= 1e-2)), key
 
 
-def run_rung(dx: float, fr: Frame = FRAME) -> dict:
-    """Preflight, solve, and hand back |S11| with its two witnesses.
-
-    The S11 extraction is ``Simulation.run(compute_s_params=True)`` on the one
-    wire port ``add_port(component="ez", extent=H_SUB)`` — the retired script's
-    feed.  A wire port is a lumped 50 Ω port whose gap spans the probe from the
-    ground sheet to the patch sheet, which is what openEMS's ``AddLumpedPort``
-    spans in the record; for a single wire port ``run()`` reads the whole-gap
-    voltage and the port current from the same record
-    (``rfx/runners/uniform.py``, the single-wire path through
-    ``driven_port_reflection``), the V/I definition the record's ``CalcPort``
-    uses.  ``compute_s_matrix()`` has no lumped/wire lane by design
-    (``rfx/sparams/dispatch.py`` raises and points at ``run()``).
-    """
+def _record_rung(dx: float, fr: Frame = FRAME):
+    """Raw samples on the reference frequency grid carry no accuracy verdict."""
     import jax.numpy as jnp
 
     sim = build(dx, fr)
-    g = assert_realized(sim, dx, fr)
-    print(f"  box {fr.domain[0]*1e3:.3f} × {fr.domain[1]*1e3:.3f} × "
-          f"{fr.domain[2]*1e3:.3f} mm (declared domain, "
-          + (fr.label if fr.label else f"{fr.air_h}·h of air added")
-          + f"; {cpml_layers(dx)} CPML cells = {cpml_layers(dx)*dx*1e3:.3f} mm "
-          "outside it on every face)")
-    _print_realized(g, dx)
-
-    print(f"  preflight at dx = {dx*1e6:.3f} µm:")
-    report = sim.preflight()
-    print(f"    {len(report)} finding(s)")
-    for i, line in enumerate(report):
-        print(f"    [{i}] {line}")
-
-    grid = sim._build_grid()
-    n_steps = grid.num_timesteps(num_periods=NUM_PERIODS)
+    g = _checked_board(sim, dx, fr)
+    freqs = jnp.asarray(FREQS_HZ)
     t0 = time.perf_counter()
-    res = sim.run(num_periods=NUM_PERIODS, compute_s_params=True,
-                  s_param_freqs=jnp.asarray(FREQS_HZ))
+    res = sim.run(n_steps=g["n_steps"], compute_s_params=True, s_param_freqs=freqs)
     wall_s = time.perf_counter() - t0
+    np.testing.assert_array_equal(res.freqs, freqs)
+    s11 = np.asarray(res.s_params[0, 0, :], dtype=complex)
+    return res, dict(dx_m=dx, freqs_hz=FREQS_HZ, s11=s11, settling_db=res.settling_db,
+                     settling_witness=res.settling_witness, wall_s=wall_s, n_steps=g["n_steps"],
+                     dt_s=g["dt_s"], n_cells=g["n_cells"], grid_shape=g["grid_shape"],
+                     n_preflight=g["n_preflight"], realized=g)
 
-    s = np.asarray(res.s_params)
-    s11 = np.asarray(s[0, 0, :], dtype=complex)
-    freqs = np.asarray(FREQS_HZ, dtype=float)
-    settling = res.settling_db
-    witness = res.settling_witness or {}
-    mag = np.abs(s11)
 
-    out = dict(dx_m=dx, freqs_hz=freqs, s11=s11, settling_db=settling,
-               settling_witness=witness, wall_s=wall_s, n_steps=int(n_steps),
-               dt_s=float(grid.dt), n_cells=g["n_cells"], grid_shape=g["grid_shape"],
-               realized=g, n_preflight=len(report))
-
-    print(f"  wall time {wall_s:.1f} s, {g['n_cells']} cells, {n_steps} steps "
-          f"(dt {grid.dt*1e12:.4f} ps, record {n_steps*grid.dt*1e9:.3f} ns), "
-          f"num_periods={NUM_PERIODS}, n_freqs={N_FREQS}")
-    print(f"  ring-down settling: {settling} dB ({witness.get('status')}, "
-          f"worst record {witness.get('worst_record')}, source-dominated "
-          f"{witness.get('source_dominated')})")
-    print(f"  max |S11| over {SWEEP_HZ[0]/1e9:.1f}–{SWEEP_HZ[1]/1e9:.1f} GHz: "
-          f"{float(mag.max()):.5f} at {freqs[int(np.argmax(mag))]/1e9:.4f} GHz")
-
-    if settling is None:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the result carries no settling witness "
-            f"({witness.get('reason')}); the ring-down cannot be judged and no S "
-            "value may be quoted.")
-    if witness.get("source_dominated"):
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: the settling record is source-dominated "
-            f"({witness.get('qualifier')}); it measures the drive turning off, not "
-            "the ring-down.")
-    if float(settling) > SETTLING_DB:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: ring-down settling {float(settling):.2f} dB is "
-            f"above {SETTLING_DB:.0f} dB. The record ended before the patch rang "
-            "down, so this rung's S11 is truncation-suspect. Raise NUM_PERIODS; do "
-            "not compare it.")
-    excess = float(mag.max()) - 1.0
-    if excess > PASSIVITY_EXCESS_BAR:
-        raise AssertionError(
-            f"dx={dx*1e6:.2f}µm: |S11| reaches {float(mag.max()):.5f} at "
-            f"{freqs[int(np.argmax(mag))]/1e9:.4f} GHz, {excess:.4f} above one (bar "
-            f"{PASSIVITY_EXCESS_BAR}). A passive one-port cannot reflect more power "
-            "than it receives, so this is a measurement artefact; do not compare "
-            "this rung.")
-    return out
+def run_rung(dx: float, fr: Frame = FRAME) -> dict:
+    """Only passive, settled records enter either comparison."""
+    result, rung = _record_rung(dx, fr)
+    _check_settling(result)
+    peak = np.abs(rung["s11"]).max()
+    print(f"  {rung['wall_s']:.1f} s, settling {result.settling_db:.2f} dB, max |S11| {peak:.5f}")
+    assert peak - 1.0 <= PASSIVITY_EXCESS_BAR, f"passivity violation: max |S11| {peak}"
+    return rung
 
 
 def _load_spectral_features():
-    """The repository's one estimator module,
-    ``validation/crossval/comparators/spectral_features.py`` — the module that
-    exists so the cases and the reference producers cannot drift apart.  Loaded
-    by path because ``validation/`` is not a package; it imports numpy only."""
+    """The case and the reference use the same spectral estimators."""
     import importlib.util
 
     path = _REPO_ROOT / "validation" / "crossval" / "comparators" / "spectral_features.py"
@@ -917,17 +391,7 @@ def zin_from_s11(s11) -> np.ndarray:
 
 
 def resonance(freqs_hz, s11_mag, zin) -> dict:
-    """The |S11| minimum inside ``RESONANCE_BAND_HZ`` and what goes with it —
-    the openEMS record's own rules (its maker's ``_one_port_features``).
-
-    * frequency and depth: the shared ``refined_extremum`` on log|S11|, the
-      deepest bin in the window and the vertex of the parabola through it and
-      its two neighbours;
-    * −10 dB band: the shared ``band_at_level``, both edges linearly
-      interpolated in dB between the bracketing bins;
-    * Zin at the resonance: Re and Im linearly interpolated between the
-      bracketing bins at the refined frequency.
-    """
+    """The dip, −10 dB band and interpolated Zin follow the frozen record's estimators."""
     f = np.asarray(freqs_hz, dtype=float)
     mag = np.asarray(s11_mag, dtype=float)
     z = np.asarray(zin, dtype=complex)
@@ -969,27 +433,15 @@ def _stage_curve(stage: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return f, mag, zin
 
 
-def _compare(label: str, rung: dict, stage: dict) -> dict:
-    """The two judged quantities and the reported ones.
+def _record_probe_radius(meta: dict) -> float:
+    """The wire that the openEMS port stands for: the record's lines beside it, then its generator's 1.2 mm cells."""
+    lines, cell = meta["edge_table_realized"], 1.2 * meta["resolution_factor"]
+    x, y = ([cell, *np.diff(lines[f"port {a}"]), cell] for a in "xy")
+    return filament_radius(x, y) * 1e-3
 
-    Judged, by ``input_resistance`` in ``tests/crossval/_v2_judging.py``: f0
-    (the Re(Zin) peak, ``refined_remax``) and R at it, each located on its own
-    curve by the same estimator over ``RESONANCE_BAND_HZ``.
 
-    Reported: the |S11| minimum's frequency and depth and the −10 dB band
-    (``resonance()``, the record's own dip rules), X(f0), and ΔdB of rfx −
-    reference at every bin of the record where BOTH curves are above the
-    deep-null level, taken twice by ``aligned_magnitude``: on the two axes as
-    solved (the two grids are the same 901 bins, so nothing is interpolated)
-    and with rfx's axis scaled by f0_ref / f0_rfx.  Rule R-b
-    judges the magnitude after aligning the JUDGED feature; the judged
-    feature is f0 now, so the alignment is on f0, but R-b's 2 dB judgement
-    does not apply to this case: this case judges f0 and R only and reports the magnitude.
-
-    The deep-null exclusion is two-sided on purpose: a bin where one curve is
-    in its dip and the other is not is the two dips sitting at different
-    frequencies; counting it as a magnitude error would score one offset
-    twice."""
+def _compare(label: str, rung: dict, stage: dict, probe_radius: float) -> dict:
+    """The shared magnitude comparison aligns the two Re(Zin) maxima, with one probe wire in both solvers."""
     ref_f, ref_mag, ref_zin = _stage_curve(stage)
     ours_f = np.asarray(rung["freqs_hz"], dtype=float)
     assert ours_f.shape == ref_f.shape and np.allclose(ours_f, ref_f, rtol=0, atol=1.0), (
@@ -999,18 +451,27 @@ def _compare(label: str, rung: dict, stage: dict) -> dict:
     our_res = rung["resonance"]
     zr = input_resistance(ref_f, ref_zin, ours_f, zin_from_s11(rung["s11"]),
                           RESONANCE_BAND_HZ)
-    m = aligned_magnitude(ref_f, ref_db, ours_f, _db(np.abs(rung["s11"])),
-                          zr["ref"]["f0_hz"], zr["ours"]["f0_hz"], SWEEP_HZ,
-                          floor_db=DEEP_NULL_DB)
-    solved, aligned = m["unaligned"], m["aligned"]
+    zin = on_wire(zin_from_s11(rung["s11"]), ours_f, H_SUB,
+                  rung["realized"]["probe_radius_m"], probe_radius)
+    one_wire = np.abs((zin - PORT_IMPEDANCE_OHM) / (zin + PORT_IMPEDANCE_OHM))
+    solved, own_wire, aligned = (
+        aligned_magnitude(ref_f, ref_db, ours_f, _db(mag), zr["ref"]["f0_hz"],
+                          zr["ours"]["f0_hz"], SWEEP_HZ, floor_db=DEEP_NULL_DB)[key]
+        for mag, key in ((np.abs(rung["s11"]), "unaligned"), (np.abs(rung["s11"]), "aligned"),
+                         (one_wire, "aligned")))
     return dict(
+        one_wire_db=_db(one_wire),
+        probe_radius_m=(rung["realized"]["probe_radius_m"], probe_radius),
+        x_on_wire_ohm=float(np.interp(zr["ours"]["f0_hz"], ours_f, zin.imag)),
+        own_wire_max_abs_delta_db=own_wire["max_abs_delta_db"],
+        own_wire_worst_f_ghz=own_wire["f_at_max_hz"] / 1e9,
         resistance=zr, f0_pct=zr["f0_pct"],
         label=label, f_hz=ref_f, ref_db=ref_db, ours_db=solved["ours_db"],
         delta_db=solved["delta_db"], compared=solved["compared"],
         n_bins=int(ref_f.size), n_compared=solved["n_compared"],
         max_abs_delta_db=solved["max_abs_delta_db"],
         worst_index=solved["worst_index"],
-        scale=m["scale"],
+        scale=zr["ref"]["f0_hz"] / zr["ours"]["f0_hz"],
         aligned_ours_db=aligned["ours_db"], aligned_delta_db=aligned["delta_db"],
         aligned_compared=aligned["compared"],
         aligned_n_compared=aligned["n_compared"],
@@ -1023,13 +484,6 @@ def _compare(label: str, rung: dict, stage: dict) -> dict:
 
 
 _MAX_TABLE_ROWS = 90
-
-
-REPORTED_REASON = (
-    "neither solver declares a probe radius, so each solver's feed cell sets "
-    "the probe's series reactance; the input reactance at resonance differs "
-    "(rfx {x_ours:+.2f} Ω vs openEMS {x_ref:+.2f} Ω), which sets the dip depth "
-    "and width")
 
 
 def _print_comparison(c: dict) -> None:
@@ -1046,10 +500,10 @@ def _print_comparison(c: dict) -> None:
           f"{z['r_ours_ohm']:.3f} Ω vs reference {z['r_ref_ohm']:.3f} Ω -> "
           f"{100.0*(z['r_ours_ohm']-z['r_ref_ohm'])/z['r_ref_ohm']:+.3f} % "
           f"(|Δ| {z['rel']*100:.3f} %)")
-    print("    REPORTED, not judged — "
-          + REPORTED_REASON.format(x_ours=z["x_ours_ohm"], x_ref=z["x_ref_ohm"]) + ":")
-    print(f"    X(f0) (reported): rfx {z['x_ours_ohm']:+.2f} Ω vs {z['x_ref_ohm']:+.2f} Ω")
-    print(f"    |S11| minimum (reported): rfx {o['f']/1e9:.5f} GHz vs {r['f']/1e9:.5f} "
+    own, wire = (1e6 * a for a in c["probe_radius_m"])
+    print(f"    X(f0) (reported): rfx {z['x_ours_ohm']:+.2f} Ω on its own wire of {own:.1f} µm, "
+          f"{c['x_on_wire_ohm']:+.2f} Ω on the reference's {wire:.1f} µm vs {z['x_ref_ohm']:+.2f} Ω")
+    print(f"    |S11| minimum (position judged): rfx {o['f']/1e9:.5f} GHz vs {r['f']/1e9:.5f} "
           f"GHz -> {c['res_pct']:+.3f} %; depth rfx {o['depth_db']:.2f} dB vs "
           f"{r['depth_db']:.2f} dB")
     print(f"    −10 dB band edges (reported): rfx {o['f_lo_10db']/1e9:.4f} – "
@@ -1061,7 +515,9 @@ def _print_comparison(c: dict) -> None:
           f"{DEEP_NULL_DB:.0f} dB); max |ΔdB| = {c['max_abs_delta_db']:.3f} dB"
           + (f" at {c['f_hz'][c['worst_index']]/1e9:.4f} GHz"
              if c["worst_index"] >= 0 else ""))
-    print(f"    |S11| aligned (reported; rfx frequency axis × {c['scale']:.6f}, so "
+    print(f"    |S11| aligned, each solver on its own wire (reported): max |ΔdB| = "
+          f"{c['own_wire_max_abs_delta_db']:.3f} dB at {c['own_wire_worst_f_ghz']:.4f} GHz")
+    print(f"    |S11| aligned, one wire (bar {MAG_BAR_DB:g} dB; rfx frequency axis × {c['scale']:.6f}, so "
           f"the two f0 coincide): dB compared at {c['aligned_n_compared']} of the "
           f"{c['n_bins']}; max |ΔdB| = {c['aligned_max_abs_delta_db']:.3f} dB at "
           f"{c['aligned_worst_f_ghz']:.4f} GHz")
@@ -1097,18 +553,9 @@ def _rungs() -> tuple[float, ...]:
 
 
 def _reference_box_run(base: dict, dx: float, rec: dict) -> dict:
-    """Solve the same board at ``dx`` in the openEMS record's own box
-    (``reference_box_frame``) and report how far its resonance and |S11| move
-    against the ladder box's run at the same ``dx``.
-
-    A witness on rfx's own record, not a comparison with the reference: rfx's
-    ladder solves this board in a smaller box than the openEMS record does
-    (see the box constants), and this measures, on the ladder's own code, what
-    solving it in the record's box instead does to the observable.  REPORTED,
-    not judged — no bar has been set for it.
-    """
+    """The larger box has the same CPML depth and contributes no verdict."""
     fr = reference_box_frame(dx, rec)
-    print(f"\n  --- the openEMS record's box at dx = {dx*1e6:.3f} µm ---")
+    print(f"\n  --- the openEMS record's box at dz = {dx*1e6:.3f} µm ---")
     print(f"  the same board in {fr.label}; box {fr.domain[0]*1e3:.3f} × "
           f"{fr.domain[1]*1e3:.3f} × {fr.domain[2]*1e3:.3f} mm instead of the "
           f"ladder's {DOMAIN_X_M*1e3:.3f} × {DOMAIN_Y_M*1e3:.3f} × "
@@ -1164,9 +611,9 @@ def test_rt5880_patch_matches_the_openems_reference(tmp_path):
     rungs = _rungs()
     print(f"\nThe RT/Duroid 5880 probe-fed patch — ladder "
           f"{[f'{d*1e6:.3f}µm' for d in rungs]}")
-    print(f"  board: {L_PATCH*1e3:.1f} × {W_PATCH*1e3:.1f} mm patch on "
+    print(f"  board: {L_PATCH*1e3:.2f} × {W_PATCH*1e3:.2f} mm patch on "
           f"{H_SUB*1e3:.3f} mm εr {EPS_R} tanδ {TAN_DELTA} (σ {SIGMA_SUB:.5e} S/m) over a "
-          f"{GP_X*1e3:.0f} × {GP_Y*1e3:.0f} mm ground; 50 Ω probe "
+          f"{GP_X*1e3:.1f} × {GP_Y*1e3:.1f} mm ground; 50 Ω probe "
           f"{FEED_OFFSET_X*1e3:+.5f} mm from the patch centre along x; box "
           f"{DOMAIN_X_M*1e3:.3f} × {DOMAIN_Y_M*1e3:.3f} × {DOMAIN_Z_M*1e3:.3f} mm "
           f"(ground edges {X_CLEARANCE_M*1e3:.3f} / {Y_CLEARANCE_M*1e3:.3f} mm clear "
@@ -1180,7 +627,7 @@ def test_rt5880_patch_matches_the_openems_reference(tmp_path):
 
     results = []
     for dx in rungs:
-        print(f"\n=== rung dx = {dx*1e6:.3f} µm ===")
+        print(f"\n=== rung dz = {dx*1e6:.3f} µm ===")
         r = run_rung(dx)
         zin = zin_from_s11(r["s11"])
         r["resonance"] = res = resonance(r["freqs_hz"], np.abs(r["s11"]), zin)
@@ -1193,7 +640,7 @@ def test_rt5880_patch_matches_the_openems_reference(tmp_path):
               f"R {rm['r_ohm']:.3f} Ω, X {rm['x_ohm']:+.3f} Ω, flags {rm['flags']}; "
               f"half-grid estimates {[round(v/1e9, 6) for v in hg['f0_even_odd_hz']]} GHz "
               f"({hg['spread_bins']:.3f} bin apart, reported)")
-        print(f"  |S11| minimum (reported) {res['f']/1e9:.6f} GHz (bin "
+        print(f"  |S11| minimum (position judged) {res['f']/1e9:.6f} GHz (bin "
               f"{res['bin_f']/1e9:.5f}, sub-bin shift {res['sub_bin_shift']:+.3f}), "
               f"depth {res['depth_db']:.3f} dB, −10 dB band {res['bw_10db']/1e6:.2f} MHz "
               f"({res['f_lo_10db']/1e9:.5f} – {res['f_hi_10db']/1e9:.5f} GHz), Zin "
@@ -1207,9 +654,9 @@ def test_rt5880_patch_matches_the_openems_reference(tmp_path):
 
     resonances = [r["remax"]["f0_hz"] for r in results]
     print("\n  mesh statement — f0 (the Re(Zin) peak) along the rfx ladder; the "
-          "|S11| minimum beside it, reported:")
+          "|S11| minimum beside it:")
     for r in results:
-        print(f"    dx {r['dx_m']*1e6:8.3f} µm  f0 {r['remax']['f0_hz']/1e9:.6f} GHz  "
+        print(f"    dz {r['dx_m']*1e6:8.3f} µm  f0 {r['remax']['f0_hz']/1e9:.6f} GHz  "
               f"R {r['remax']['r_ohm']:7.3f} Ω  X {r['remax']['x_ohm']:+7.3f} Ω  "
               f"|S11| min {r['resonance']['f']/1e9:.6f} GHz "
               f"{r['resonance']['depth_db']:7.2f} dB  {r['n_cells']} cells  "
@@ -1230,6 +677,8 @@ def test_rt5880_patch_matches_the_openems_reference(tmp_path):
 
     r_values = [r["remax"]["r_ohm"] for r in results]
     rung_labels = [f"{r['dx_m']*1e6:.3f}µm" for r in results]
+    dip_stmt = mesh_statement([r["resonance"]["f"] for r in results], rung_labels)
+    print(f"  |S11| minimum: {dip_stmt['verdict']} — {dip_stmt['reason']}")
     r_stmt = mesh_statement(r_values, rung_labels, flat_step=RESISTANCE_BAR / 10.0,
                             agreement=RESISTANCE_BAR, unit=("Ω", 1.0, 3))
     r_stmt_freq_bars = mesh_statement(r_values, rung_labels, unit=("Ω", 1.0, 3))
@@ -1263,18 +712,23 @@ def test_rt5880_patch_matches_the_openems_reference(tmp_path):
     partial = tuple(rungs) != LADDER_M
 
     finest = results[-1]
+    comparisons = [_compare(f"openEMS {OPENEMS_JUDGED_STAGE}", r, judged_stage,
+                            _record_probe_radius(stages[OPENEMS_JUDGED_STAGE])) for r in results]
+    for rung, c in zip(results, comparisons):
+        print(f"  h/{round(H_SUB/rung['dx_m'])} against {OPENEMS_JUDGED_STAGE}: "
+              f"dip shift {c['res_pct']:+.3f} %, max aligned |ΔdB| on one wire "
+              f"{c['aligned_max_abs_delta_db']:.3f} over {c['aligned_n_compared']} bins "
+              f"(each on its own wire {c['own_wire_max_abs_delta_db']:.3f})")
     print("\n  openEMS (judged)")
-    fine = _compare(
-        f"openEMS {OPENEMS_JUDGED_STAGE} ({stages[OPENEMS_JUDGED_STAGE]['mesh_realized']['substrate_z_cells_realized']}"
-        " substrate cells) — JUDGED", finest, judged_stage)
+    fine = comparisons[-1]
     _print_comparison(fine)
     for name in OPENEMS_MESH_STATEMENT_STAGES:
         _print_comparison(_compare(
             f"openEMS {name} ({stages[name]['mesh_realized']['substrate_z_cells_realized']}"
             " substrate cells) — the reference's own mesh statement, reported",
-            finest, openems[name]))
+            finest, openems[name], _record_probe_radius(stages[name])))
 
-    fig_path = _write_figure(results, openems, tmp_path, ref_box)
+    fig_path = _write_figure(results, comparisons, openems, tmp_path)
     print(f"\n  figure: {fig_path}")
     print(f"  the openEMS record's box at {ref_box['dx_m']*1e6:.3f} µm: f0 "
           f"{ref_box['f0_hz']/1e9:.6f} GHz, {ref_box['f0_shift_pct']:+.3f} %, R "
@@ -1293,52 +747,22 @@ def test_rt5880_patch_matches_the_openems_reference(tmp_path):
             "convergence trend, so the distances above are a diagnostic and this "
             "run states no verdict.")
 
-    assert mesh_stmt["verdict"] == CONVERGED, (
-        "the uniform mesh is "
-        f"not shown to converge — {mesh_stmt['reason']}. The finest rung's f0 "
-        f"sits {fine['f0_pct']:+.3f} % from the openEMS record's "
-        f"{fine['resistance']['ref']['f0_hz']/1e9:.6f} GHz and its input "
-        f"resistance there {fine['resistance']['rel']*100:.3f} % from the record's "
-        f"({fine['resistance']['r_ours_ohm']:.3f} vs "
-        f"{fine['resistance']['r_ref_ohm']:.3f} Ω). The comparison above is "
-        "reported, not judged.")
+    for statement in (mesh_stmt, r_stmt, dip_stmt):
+        assert statement["verdict"] == CONVERGED, statement["reason"]
+    assert abs(fine["f0_pct"]) < FREQ_BAR * 100, f"f0 shift {fine['f0_pct']:+.3f} %"
+    assert abs(fine["res_pct"]) < FREQ_BAR * 100, f"|S11| dip shift {fine['res_pct']:+.3f} %"
     zr = fine["resistance"]
-    assert abs(fine["f0_pct"]) < FREQ_BAR * 100.0, (
-        f"the resonance f0 (the Re(Zin) peak) sits {fine['f0_pct']:+.3f} % from the "
-        f"openEMS record's {zr['ref']['f0_hz']/1e9:.6f} GHz (bar "
-        f"{FREQ_BAR*100:.0f} %); rfx reads {zr['ours']['f0_hz']/1e9:.6f} GHz on the "
-        f"{finest['dx_m']*1e6:.3f} µm mesh.")
-    assert r_stmt["verdict"] == CONVERGED, (
-        "f0 converges and is judged "
-        f"({fine['f0_pct']:+.3f} %, bar {FREQ_BAR*100:.0f} %), but the input "
-        f"resistance R(f0) is not shown to converge along the ladder — "
-        f"{r_stmt['reason']}. The finest rung's R is {zr['r_ours_ohm']:.3f} Ω "
-        f"against the record's {zr['r_ref_ohm']:.3f} Ω ({zr['rel']*100:.3f} %), "
-        "reported, not judged.")
-    assert zr["passed"], (
-        f"the input resistance at f0 differs by {zr['rel']*100:.3f} % "
-        f"(bar {zr['bar']*100:g} %): rfx R {zr['r_ours_ohm']:.3f} Ω at "
-        f"{zr['ours']['f0_hz']/1e9:.6f} GHz vs the openEMS record's "
-        f"{zr['r_ref_ohm']:.3f} Ω at {zr['ref']['f0_hz']/1e9:.6f} GHz, each at its "
-        "own Re(Zin) peak.")
-    reason = REPORTED_REASON.format(x_ours=zr["x_ours_ohm"], x_ref=zr["x_ref_ohm"])
-    print(f"\n  judged: f0 (the Re(Zin) peak) {fine['f0_pct']:+.3f} % from the openEMS "
-          f"record (bar {FREQ_BAR*100:.0f} %); R(f0) {zr['r_ours_ohm']:.3f} vs "
-          f"{zr['r_ref_ohm']:.3f} Ω, {zr['rel']*100:.3f} % "
-          f"(bar {RESISTANCE_BAR*100:.0f} %); both ladders converged")
-    print(f"  reported, not judged — {reason}: X(f0) {zr['x_ours_ohm']:+.2f} vs "
-          f"{zr['x_ref_ohm']:+.2f} Ω; |S11| minimum {fine['res_pct']:+.3f} % "
-          f"({fine['our_res']['f']/1e9:.5f} vs {fine['ref_res']['f']/1e9:.5f} GHz), "
-          f"depth {fine['our_res']['depth_db']:.2f} vs "
-          f"{fine['ref_res']['depth_db']:.2f} dB; −10 dB band "
-          f"{fine['our_res']['f_lo_10db']/1e9:.4f}–{fine['our_res']['f_hi_10db']/1e9:.4f}"
-          f" vs {fine['ref_res']['f_lo_10db']/1e9:.4f}–"
-          f"{fine['ref_res']['f_hi_10db']/1e9:.4f} GHz; |S11| aligned max |ΔdB| "
-          f"{fine['aligned_max_abs_delta_db']:.3f} dB, as solved "
-          f"{fine['max_abs_delta_db']:.3f} dB")
+    assert zr["passed"], f"R(f0) differs by {zr['rel']*100:.3f} %"
+    for rung, c in zip(results, comparisons):
+        assert c["aligned_n_compared"] > 0
+        assert c["aligned_max_abs_delta_db"] <= MAG_BAR_DB, (
+            f"h/{round(H_SUB/rung['dx_m'])}: aligned |S11| on one probe wire differs by "
+            f"{c['aligned_max_abs_delta_db']:.3f} dB at {c['aligned_worst_f_ghz']:.6f} GHz")
+        assert c["x_on_wire_ohm"] * c["resistance"]["x_ref_ohm"] > 0, "the reactance has the other sign"
 
 
-def _write_figure(results, openems, tmp_path, ref_box=None) -> Path:
+def _write_figure(results, comparisons, openems, tmp_path) -> Path:
+    """Left: |S11| as solved, each mesh with its own probe wire. Right: every curve on the wire of the judged record."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -1348,175 +772,64 @@ def _write_figure(results, openems, tmp_path, ref_box=None) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "rt5880_patch.png"
 
-    stages = openems["meta"]["stages"]
-    fig, ax = plt.subplots(figsize=(7.4, 4.4))
-    for r in results:
-        ax.plot(np.asarray(r["freqs_hz"]) / 1e9, r["s11_db"], "--", lw=1.3, zorder=3,
-                label=f"rfx dx {r['dx_m']*1e6:.2f} µm")
-    if ref_box is not None:
-        ax.plot(np.asarray(results[0]["freqs_hz"]) / 1e9, _db(np.abs(ref_box["s11"])), ":",
-                lw=1.5, zorder=3, color="tab:purple",
-                label=f"rfx dx {ref_box['dx_m']*1e6:.2f} µm in the openEMS record's box "
-                      "(reported)")
-    for name, alpha in zip(OPENEMS_MESH_STATEMENT_STAGES, (0.35, 0.55)):
-        ax.plot(openems[name]["freqs_ghz"], _db(openems[name]["s11_mag"]), "-",
-                lw=2.2, alpha=alpha, color="tab:green",
-                label=f"openEMS {name} "
-                      f"({stages[name]['mesh_realized']['substrate_z_cells_realized']} "
-                      "substrate cells)")
-    ax.plot(openems[OPENEMS_JUDGED_STAGE]["freqs_ghz"],
-            _db(openems[OPENEMS_JUDGED_STAGE]["s11_mag"]), "-", lw=1.0, color="k",
-            label=f"openEMS {OPENEMS_JUDGED_STAGE} "
-                  f"({stages[OPENEMS_JUDGED_STAGE]['mesh_realized']['substrate_z_cells_realized']}"
-                  " substrate cells) — JUDGED")
-    ax.axhline(DEEP_NULL_DB, color="0.6", lw=0.6, ls=":")
-    ax.set_xlim(SWEEP_HZ[0] / 1e9, SWEEP_HZ[1] / 1e9)
-    ax.set_xlabel("frequency (GHz)")
-    ax.set_ylabel("|S11| (dB)")
-    ax.grid(True, alpha=0.3)
-    ax.legend(fontsize=7)
+    stage = openems[OPENEMS_JUDGED_STAGE]
+    fig, axes = plt.subplots(1, 2, figsize=(9.6, 3.9), sharex=True, sharey=True)
+    for ax, title in zip(axes, ("each mesh with its own probe wire", "one probe wire in all")):
+        ax.plot(stage["freqs_ghz"], _db(stage["s11_mag"]), "-", lw=2.4, color="0.65",
+                label="openEMS, finest mesh")
+        ax.set(title=title, xlabel="Frequency (GHz), as solved", xlim=(2.2, 2.5), ylim=(-26, 1))
+        ax.grid(True, alpha=0.3)
+    for style, r, c in zip((":", "--", "-"), results, comparisons):
+        f = np.asarray(r["freqs_hz"]) / 1e9
+        for ax, curve in zip(axes, (r["s11_db"], c["one_wire_db"])):
+            ax.plot(f, curve, style, lw=1.2, color="tab:blue",
+                    label=f"rfx, {round(H_SUB / r['dx_m'])} cells in the board")
+    axes[0].set_ylabel("|S11| (dB)")
+    axes[1].legend(fontsize=8, loc="lower left")
     fig.tight_layout()
-    fig.savefig(path, dpi=130)
+    fig.savefig(path, dpi=150)
     plt.close(fig)
     return path
 
 
-CANDIDATE_RUNGS_N = tuple(range(4, 13))
-FAST_LADDER_M = LADDER_M[:2]
-_SAME_BOARD_KEYS = (("patch", "x_node_span_m"), ("patch", "y_node_span_m"),
-                    ("ground", "x_node_span_m"), ("ground", "y_node_span_m"),
-                    ("substrate_x_cells",), ("substrate_y_cells",),
-                    ("probe_offset_from_patch_centre_m",))
-
-
-def _board_of(g: dict) -> tuple:
-    out = []
-    for key in _SAME_BOARD_KEYS:
-        v = g
-        for k in key:
-            v = v[k]
-        out.extend(v if isinstance(v, tuple) else (v,))
-    return tuple(float(v) for v in out)
-
-
 def test_the_lattice_builds_the_declared_board_on_every_rung():
-    """Build-time only: every rung of the ladder realizes the declared board,
-    and every other h/n from h/4 to h/12 is refused for realizing another one.
-    All candidates are built in the build-only box; h/4 and h/8 are also built
-    in the ladder's box, and the two boxes must realize the same board there.
-    The ring-down witness reads Ez halfway up the substrate under the patch near its +x radiating edge, where the TM010 field is strong."""
-    assert (
-        all(round(WITNESS_PROBE_OFFSET_M[0] / d) != round(FEED_OFFSET_X / d) or
-        round(WITNESS_PROBE_OFFSET_M[1] / d) != 0 for d in LADDER_M)
-    ), (
-        'ring-down witness must occupy a different cell from the drive on every rung')
-    assert all(abs(H_SUB / 2 / d - round(H_SUB / 2 / d)) < 1e-9 for d in LADDER_M), (
-        'the witness height h/2 must be a whole number of cells on every rung')
-    fr = BUILD_CHECK_FRAME
-    print(f"\n  declared board: patch {L_PATCH*1e3:.2f} × {W_PATCH*1e3:.2f} mm centred "
-          f"at ({PATCH_CENTRE_X_M*1e3:.3f}, {PATCH_CENTRE_Y_M*1e3:.3f}) mm, ground "
-          f"{GP_X*1e3:.2f} × {GP_Y*1e3:.2f} mm on z = {GROUND_Z_M*1e3:.3f} mm, patch on "
-          f"z = {PATCH_Z_M*1e3:.3f} mm, probe {FEED_OFFSET_X*1e3:+.5f} mm along x; box "
-          f"{DOMAIN_X_M*1e3:.3f} × {DOMAIN_Y_M*1e3:.3f} × {DOMAIN_Z_M*1e3:.3f} mm")
-    accepted, built = [], {}
-    for n in CANDIDATE_RUNGS_N:
-        dx = H_SUB / n
-        g = realized_geometry(build(dx, fr))
-        built[n] = g
-        try:
-            check_realized(g, dx, fr)
-        except AssertionError as exc:
-            verdict = f"refused — {str(exc)[:110]}..."
-        else:
-            verdict = "accepted"
-            accepted.append(n)
-        print(f"  h/{n:<2d} {dx*1e6:8.3f} µm: patch node span "
-              f"{g['patch']['x_node_span_m']*1e3:.4f} × "
-              f"{g['patch']['y_node_span_m']*1e3:.4f} mm, ground "
-              f"{g['ground']['x_node_span_m']*1e3:.4f} × "
-              f"{g['ground']['y_node_span_m']*1e3:.4f} mm, substrate "
-              f"{g['substrate_x_cells']} × {g['substrate_y_cells']} cells, probe "
-              f"{g['probe_offset_from_patch_centre_m'][0]*1e3:+.4f} mm — {verdict}")
-    ladder_n = tuple(int(round(H_SUB / d)) for d in LADDER_M)
-    assert tuple(accepted) == ladder_n, (
-        f"the rungs assert_realized accepts among h/{CANDIDATE_RUNGS_N[0]} … "
-        f"h/{CANDIDATE_RUNGS_N[-1]} are {accepted}, not the ladder's {ladder_n}")
-
-    for dx in FAST_LADDER_M:
-        g = assert_realized(build(dx), dx)
-        _print_realized(g, dx)
-        n = int(round(H_SUB / dx))
-        assert _board_of(g) == pytest.approx(_board_of(built[n]), abs=1e-12), (
-            f"h/{n}: the ladder's box and the build-only box realize different "
-            f"boards: {_board_of(g)} against {_board_of(built[n])}")
-
-
-def test_a_board_off_the_common_nodes_is_refused(monkeypatch):
-    """The case declared with the retired 50 mm width (``W_PATCH`` = 50 mm),
-    built on the three rungs of the ladder in the build-only box.  Its radiating
-    edges fall between the common nodes, so a finer rung covers other node rows
-    than a coarser one, and the ladder refuses it before any rung is solved."""
-    import sys
-    monkeypatch.setattr(sys.modules[__name__], "W_PATCH", 50.0e-3)
-    fr = BUILD_CHECK_FRAME
-    verdicts = {}
+    """Every rung places both sheets and the probe and passes preflight."""
     for dx in LADDER_M:
-        n = int(round(H_SUB / dx))
-        g = realized_geometry(build(dx, fr))
-        try:
-            check_realized(g, dx, fr)
-        except AssertionError as exc:
-            verdicts[n] = str(exc)
-        else:
-            verdicts[n] = "accepted"
-        print(f"\n  W = 50 mm at h/{n}: patch node span "
-              f"{g['patch']['x_node_span_m']*1e3:.4f} × "
-              f"{g['patch']['y_node_span_m']*1e3:.4f} mm — {verdicts[n]}")
-    refused = [n for n, v in verdicts.items() if v != "accepted"]
-    assert refused, "a 50 mm wide patch passed every rung of the ladder"
-    assert all("the patch's node span along y" in verdicts[n] for n in refused), verdicts
+        _checked_board(build(dx), dx)
 
 
 def test_assert_realized_catches_each_mutation():
-    """Each defect ``assert_realized`` exists for, drawn on the coarsest rung
-    through the builder's own helpers, is refused with the check that names it.
-    A defect that survives the coarsest mesh survives every finer one."""
+    """Incorrect metal edges, stack, registration or probe contact invalidate the board."""
     dx = DX_COARSEST_M
+    shifted = FRAME._replace(cx=FRAME.cx + dx)
+    slab = _substrate_box()
+    trimmed = Box(slab.corner_lo, (slab.corner_hi[0] - dx, *slab.corner_hi[1:]))
     cases = (
-        ("patch drawn as a one-cell volume", _build_patch_as_volume,
-         "tangential wall planes along z"),
-        ("ground drawn one node plane below the substrate floor",
-         _build_ground_one_plane_low, "ground sheet's wall plane"),
-        ("probe drawn one cell short of the patch", _build_feed_one_cell_short,
-         "does not reach the patch sheet"),
-        ("patch drawn one cell short along its resonant length",
-         _build_patch_one_cell_short, "the board holds"),
-        ("substrate drawn exactly on the ground's outermost nodes (the knife edge)",
-         _build_substrate_on_the_knife_edge, "the substrate's cells along"),
-        ("a PEC wire drawn along the probe, ground to patch",
-         _build_probe_shorted_by_a_wire, "is a PEC edge"),
-        ("ground and substrate drawn one cell to +x of the patch",
-         _build_ground_and_substrate_shifted_one_cell, "the ground centred under the patch"),
-        ("substrate alone drawn one cell to +y",
-         _build_substrate_shifted_one_cell, "a contiguous laminate centred under the patch"),
+        (dict(uniform=True), "solved patch dimensions"),
+        (dict(edge_offset=0.0), "solved patch dimensions"),
+        (dict(patch=_patch_box(extra_thickness=dx)), "two PEC sheets"),
+        (dict(ground=_ground_box(z=FRAME.z_ground - dx)), "ground sheet's wall plane"),
+        (dict(extent=H_SUB - dx), "probe must span"),
+        (dict(patch=_patch_box(x_hi_trim=dx)), "solved patch dimensions"),
+        (dict(substrate=trimmed), "incomplete substrate"),
+        (dict(short=True), "probe shorted"),
+        (dict(ground=_ground_box(shifted), substrate=_substrate_box(shifted)), "solved ground"),
+        (dict(substrate=_substrate_box(FRAME._replace(cy=FRAME.cy + dx))), "substrate"),
     )
-    for label, builder, expected in cases:
-        with pytest.raises(AssertionError) as caught:
-            assert_realized(builder(dx), dx)
-        print(f"\n  {label}: {caught.value}")
-        assert expected in str(caught.value), (label, str(caught.value))
+    for mutation, message in cases:
+        with pytest.raises(AssertionError, match=message):
+            assert_realized(build(dx, **mutation), dx)
+
+
+def test_a_probe_off_its_declared_node_is_refused():
+    """The old −9 mm feed occupies another column at h/8."""
+    dx = LADDER_M[1]
+    with pytest.raises(AssertionError, match="probe offset"):
+        assert_realized(build(dx, feed_offset=-9e-3), dx)
 
 
 def _record_board(rec: dict, stage: str) -> dict:
-    """The board one Stage B rung of the openEMS record solved, in metres,
-    siemens per metre and ohms, read from the record's own fields and from
-    nothing in this file: the substrate from ``plan_estimate.stand_in``
-    (``materials.sub`` epsilon and kappa, and the excitation's f0, at which the
-    maker turned tanδ into kappa), the port from ``stand_in.ports``, the patch
-    edges from ``geometry_realized.patch_edges``, the probe from
-    ``geometry_realized.feed``, and the ground edges and the two metal planes
-    from ``line_check``.  The record's frame has the ground centred at the
-    origin; offsets are taken from the record's own patch centre."""
+    """The Stage B drawing, materials, feed and absorber in the record's frame."""
     st = rec["meta"]["stages"][stage]
     stand_in = st["plan_estimate"]["stand_in"]
     mm = stand_in["unit"]
@@ -1524,6 +837,7 @@ def _record_board(rec: dict, stage: str) -> dict:
     (port,) = stand_in["ports"]
     edges = st["geometry_realized"]["patch_edges"]
     rows = {r["what"]: r for r in st["line_check"]["rows"]}
+    assert all(rows[f"ground {axis}{side} edge"]["exact"] for axis in "xy" for side in "+-")
     f0 = float(stand_in["excite"][0])
     x_lo, x_hi = (edges[k]["declared_mm"] * mm for k in ("patch_x_lo", "patch_x_hi"))
     y_lo, y_hi = (edges[k]["declared_mm"] * mm for k in ("patch_y_lo", "patch_y_hi"))
@@ -1554,38 +868,19 @@ def _record_board(rec: dict, stage: str) -> dict:
     }
 
 
-def test_a_probe_off_its_declared_node_is_refused():
-    """The declared probe is a node of every rung, and the realized probe is
-    held to it within 1 nm.  Drawn at the retired −9.0 mm on the h/8 rung the
-    probe snaps to −9.12813 mm, and the rung is refused; every ladder rung
-    realizes the declared −8.73125 mm exactly (checked by
-    ``test_the_lattice_builds_the_declared_board_on_every_rung`` on h/4 and h/8
-    and by the ladder itself on h/12)."""
-    dx = LADDER_M[1]
-    for k, d in enumerate(LADDER_M):
-        cells = FEED_OFFSET_X / d
-        assert abs(cells - round(cells)) < 1e-9, (d, cells)
-        assert round(cells) == (-11, -22, -33)[k]
-    with pytest.raises(AssertionError) as caught:
-        assert_realized(_build_probe_at_the_retired_offset(dx), dx)
-    print(f"\n  probe drawn at -9.0 mm at h/8: {caught.value}")
-    assert "the probe realizes (-9.128125" in str(caught.value)
-
-
 def test_the_board_is_the_openems_record_s_board():
-    """The constants rfx builds this board from, held against the board the
-    openEMS record solved, read from the record's own fields on every Stage B
-    rung (``_record_board``): εr, tanδ (and the conductivity it becomes at the
-    record's f0), the substrate thickness, the patch and the ground, the
-    probe's offset from the patch centre and its span, and the port
-    resistance.  Then the h/4 board rfx actually builds (``realized_geometry``)
-    against the record directly, and the reference-box frame's faces against
-    the record's absorber faces.  Without this test a constant could drift from
-    the record and every other test here would still pass: they compare the
-    realized board with this file's own constants."""
+    """Each frozen Stage B mesh brackets the same drawn board."""
     rec = _load(_OPENEMS_JSON)
     for stage in OPENEMS_MESH_STATEMENT_STAGES + (OPENEMS_JUDGED_STAGE,):
         b = _record_board(rec, stage)
+        mesh = rec["meta"]["stages"][stage]
+        for key, edge in mesh["geometry_realized"]["patch_edges"].items():
+            axis, side = key.split("_")[1:]
+            sign = 1 if side == "hi" else -1
+            lines = mesh["edge_table_realized"][f"patch {axis}{'+' if sign > 0 else '-'}"]
+            distances = sign * (np.asarray(lines) - edge["declared_mm"])
+            inside, outside = -max(distances[distances < 0]), min(distances[distances > 0])
+            assert inside / (inside + outside) == pytest.approx(1 / 3, abs=1e-12)
         print(f"\n  {stage}: εr {b['eps_r']}, kappa {b['kappa']:.6e} S/m at f0 "
               f"{b['f0_hz']/1e9:.2f} GHz (tanδ {b['tan_delta']:.6g}), h "
               f"{b['h']*1e3:.3f} mm, patch {b['l_patch']*1e3:.3f} × "
@@ -1614,24 +909,14 @@ def test_the_board_is_the_openems_record_s_board():
 
     b = _record_board(rec, OPENEMS_JUDGED_STAGE)
     dx = DX_COARSEST_M
-    g = realized_geometry(build(dx))
-    ox, oy = g["probe_offset_from_patch_centre_m"]
-    print(f"  rfx at h/4: patch strip {g['patch']['x_strip_m']*1e3:.4f} × "
-          f"{g['patch']['y_strip_m']*1e3:.4f} mm, ground strip "
-          f"{g['ground']['x_strip_m']*1e3:.4f} × {g['ground']['y_strip_m']*1e3:.4f} mm, "
-          f"probe ({ox*1e3:+.4f}, {oy*1e3:+.4f}) mm, {g['substrate_cells']} substrate "
-          f"cells, port {g['probe_impedance_ohm']:.1f} Ω, permittivities "
-          f"{g['distinct_eps_r']}")
+    g = assert_realized(build(dx), dx)
     assert g["probe_impedance_ohm"] == b["port_r"]
-    assert g["distinct_eps_r"] == sorted({1.0, round(b["eps_r"], 6)})
     assert g["substrate_cells"] * dx == pytest.approx(b["h"], abs=1e-12)
-    for got, want in ((g["patch"]["x_strip_m"], b["l_patch"]),
-                      (g["patch"]["y_strip_m"], b["w_patch"]),
-                      (g["ground"]["x_strip_m"], b["gp_x"]),
-                      (g["ground"]["y_strip_m"], b["gp_y"])):
-        assert abs(got - want) <= dx, (got, want)
-    assert abs(ox - b["feed_offset"][0]) <= 0.5 * dx + 1e-12, (ox, b["feed_offset"])
-    assert abs(oy - b["feed_offset"][1]) <= 1e-12, (oy, b["feed_offset"])
+    for name, want in (("patch", (b["l_patch"], b["w_patch"])),
+                       ("ground", (b["gp_x"], b["gp_y"]))):
+        assert g[name]["solved_m"] == pytest.approx(want, abs=SPAN_REALIZED_TOL_M)
+    assert g["probe_offset_from_patch_centre_m"] == pytest.approx(
+        b["feed_offset"], abs=PROBE_REALIZED_TOL_M)
 
     fr = reference_box_frame(dx, rec)
     faces = b["absorber_faces_mm"]
@@ -1647,16 +932,7 @@ def test_the_board_is_the_openems_record_s_board():
 
 
 def test_the_reference_file_is_what_the_provenance_says():
-    """The frozen openEMS record loads and carries the tool, the run, the
-    reproduce gate, the three rungs, the band and the grid PROVENANCE.md states;
-    every rung is passive over its band; and the shared estimators reproduce the
-    resonance, depth, −10 dB band and Zin the record froze.  Those numbers were
-    computed from the record's own arrays with the same rules by its maker, so
-    this is a regression pin of the estimators on frozen values (to 1 kHz), not
-    an independent check of them and not of rfx.
-
-    A passive one-port cannot reflect more power than it receives.
-    """
+    """The frozen reference, reproduce gate and spectral estimators retain their pins."""
     rec = _load(_OPENEMS_JSON)
     meta = rec["meta"]
 
@@ -1666,9 +942,8 @@ def test_the_reference_file_is_what_the_provenance_says():
     assert rec["run_id"] == "369367264675"
     assert meta["rfx_commit"] == "be0a84a9629914d8d0a3d3ece7a9f2f0b67f607b"
     assert meta["rfx_openems_commit"] == "5b423bdfe0c84064cf9028167bb759007c33b182"
-    assert meta["rfx_openems_image"] == (
-        "ghcr.io/bk-squared/rfx-openems@sha256:"
-        "ea8df42dbf1bdcbc93479cfe0618c33695dc5266363b4873d392d10f813264ff")
+    assert hashlib.sha256(meta["rfx_openems_image"].encode()).hexdigest() == (
+        "19d1f92291b72172fd9a5e47d4ff1f60305f19fefd08866cef763457b8e455ba")
     assert meta["record_complete"] is True
     assert meta["stages_completed"] == ["stage_a", "stage_b_coarse", "stage_b_mid",
                                         "stage_b_fine"]

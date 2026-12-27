@@ -80,6 +80,7 @@ from rfx.preflight._not_judged import current_check, is_tracer_error, not_judged
 
 from rfx.preflight._subjects import finding_subjects, runway_region
 from rfx.preflight._mesh_import import warn_lost_mesh_features
+from rfx.preflight._bulk_index import bulk_index
 from rfx.preflight._cell_spans import _local_cell, _resolution_cells
 
 import math
@@ -190,10 +191,12 @@ def _validate_mesh_quality(self) -> None:
     else:
         min_dz = dx
 
+    from rfx.model.volume_order import visible_geometry
     realized_cells: list = []
-    for entry in self._geometry:
-        shape = entry.shape
-        mat_name = entry.material_name
+    materials = {e.material_name: self._resolve_material(e.material_name) for e in self._geometry}
+    pairs = ((e.shape, e.material_name) for e in self._geometry)
+    for i, shape, mat_name, is_pec in visible_geometry(pairs, materials, self._PEC_SIGMA_THRESHOLD):
+        entry = self._geometry[i]
 
         if isinstance(shape, MeshShape) and not self._periodic_axes and self._mode == "3d":
             warn_lost_mesh_features(self, entry, _realized_cell_samples(self, realized_cells)[0])
@@ -236,9 +239,10 @@ def _validate_mesh_quality(self) -> None:
         cells_per_axis = [_resolution_cells(c1[i], c2[i], cell) for i, cell in enumerate(cell_sizes)]
         is_thin_along_some_axis = min(cells_per_axis) < 3
 
+        mat = materials[mat_name]
+        n_bound = None if is_pec else bulk_index(self, mat, entry, dims, cell_sizes, _w)
+
         for axis, (dim, cell) in enumerate(zip(dims, cell_sizes)):
-            mat = self._resolve_material(mat_name)
-            is_pec = mat.sigma >= self._PEC_SIGMA_THRESHOLD
             axis_name = "xyz"[axis]
             if dim <= 0:
                 if is_pec:
@@ -305,10 +309,12 @@ def _validate_mesh_quality(self) -> None:
                             stacklevel=3,
                         )
                 else:
+                    if n_bound is None:
+                        continue
+                    lam_eff = C0 / self._freq_max / n_bound
                     eps_r = float(mat.eps_r) if mat.eps_r else 1.0
-                    lam_eff = (
-                        C0 / self._freq_max / math.sqrt(max(eps_r, 1.0))
-                    )
+                    index = "" if math.isclose(n_bound, math.sqrt(max(eps_r, 1.0)), rel_tol=1e-3) else (
+                        f", index up to {n_bound:.3g} with mu_r, poles and sigma")
                     cells_per_lam = lam_eff / cell
                     sparam_active = bool(
                         self._waveguide_ports
@@ -329,7 +335,7 @@ def _validate_mesh_quality(self) -> None:
                             PreflightWarning(
                                 f"dielectric '{mat_name}' on {axis_name}: "
                                 f"{cells_per_lam:.1f} cells per λ_eff "
-                                f"(eps_r={eps_r:.2f}, freq_max="
+                                f"(eps_r={eps_r:.2f}{index}, freq_max="
                                 f"{_fmt_freq(self._freq_max)}, "
                                 f"dx={_fmt_len(cell)}). Need ≥"
                                 f"{threshold:.0f} cells/λ_eff for "

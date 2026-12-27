@@ -436,9 +436,11 @@ def test_wire_port_jvp_with_carry_and_time_buffer_comparisons(tmp_path, graded):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("graded", [True], ids=["graded-poles-jvp-primal-tangent"])
-def test_dispersive_jvp_auxiliaries(tmp_path, graded):
-    sim, parameters, direction, request = parameterized_model(graded, poles=True)
+@pytest.mark.parametrize("graded,poles", [(True, True), (True, "debye"), (True, "lorentz")],
+                         ids=["graded-poles-jvp-primal-tangent", "graded-debye-jvp-primal-tangent",
+                              "graded-lorentz-jvp-primal-tangent"])
+def test_dispersive_jvp_auxiliaries(tmp_path, graded, poles):
+    sim, parameters, direction, request = parameterized_model(graded, poles=poles)
     options = {"checkpoint": False, **request}
     prepared = rs.prepare(sim, total_steps=TOTAL_STEPS, parameters=parameters, **options)
     boundaries = []
@@ -454,7 +456,7 @@ def test_dispersive_jvp_auxiliaries(tmp_path, graded):
         for expected, current, pieces in ((primal, state, chunks), (derivative, tangent, dots)):
             outputs = _joined(pieces, "outputs")
             observers.bits(expected, ((current.carry, _joined(pieces, "records")), outputs if graded else outputs[0]))
-    for key in ("debye", "lorentz"):
+    for key in ("debye", "lorentz") if poles is True else (poles,):
         assert _nonzero(tangent.carry[key]), key
     _loaded_jvp(tmp_path, sim, prepared, options, parameters, direction)
 

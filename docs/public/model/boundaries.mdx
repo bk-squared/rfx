@@ -93,7 +93,10 @@ absorber's depth is extra memory, not lost space.
 What an absorber needs from the model:
 
 - **Depth.** `cpml_layers` defaults to 16. The CPML reflects less with more
-  layers (see Accuracy). Preflight warns below 8 layers (`thin_absorber`).
+  layers (see Accuracy). Preflight warns below 8 layers (`thin_absorber`),
+  and when a face returns more than 1 % of the lowest frequency you read
+  (`absorber_low_frequency`). Set `freq_max` to your band: below 1 GHz the
+  absorber follows it.
 - **Room.** Keep shapes inside the domain: a shape that reaches past the
   domain edge enters the absorber (`geometry_in_absorber`). Preflight also
   warns when a probe, source or port is within two cells of the absorber

@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.measurement._block_plan import block_plan
+from rfx.measurement.dft import _unit
 from rfx._internal._precision import HIGHEST
 from rfx.core.jax_utils import complex_solve_triangular
 
@@ -24,7 +25,21 @@ def _block_plan(length, width, dtype):
     return block_plan(length, width, _BLOCK_TARGET_BYTES, jnp.dtype(dtype).itemsize)
 
 
-def _rows(s, dt, start, size, length, mask):
+def step_exponential(s, time, steps, turns):
+    """``exp(s time)`` at ``time = steps dt``, with the phase taken from whole steps.
+
+    ``turns`` ``(4, K)`` holds ``-Im(s) dt / 2 pi`` modulo one, the DFT kernel's
+    per-step words, prepared by the host in float64; ``steps`` has the shape of
+    ``time s``. The error of the phase then does not grow with the step. None
+    keeps the working-precision product.
+    """
+    if turns is None:
+        return jnp.exp(time * s)
+    unit = jax.vmap(lambda n, w: _unit(n, w[:, None], s.dtype)[..., 0], (-1, -1), -1)
+    return jnp.exp(time * s.real) * unit(jnp.broadcast_to(steps, jnp.broadcast_shapes(steps.shape, s.shape)), turns)
+
+
+def _rows(s, dt, start, size, length, mask, turns=None):
     """Reproduce _basis's window-relative working-precision times, including padding."""
     from rfx.ringdown._jax import working_dtypes
 
@@ -32,7 +47,7 @@ def _rows(s, dt, start, size, length, mask):
     indices = start + jnp.arange(size)
     t = indices.astype(rdt) * dt
     valid = indices < length
-    basis = jnp.exp(t[:, None] * s[None, :]) * mask[None, :]
+    basis = step_exponential(s, t[:, None], indices[:, None], turns) * mask[None, :]
     basis = jnp.where(valid[:, None], basis, 0)
     return basis, t[:, None] * basis
 
@@ -41,13 +56,13 @@ def _tri(r, b, *, adjoint=False):
     return complex_solve_triangular(jnp.conj(r).T if adjoint else r, b, lower=adjoint)
 
 
-def _norms(s, dt, mask, plan):
+def _norms(s, dt, mask, plan, turns=None):
     size = max(stop - start for start, stop in plan)
     k = s.size
 
     def body(carry, window):
         start, stop = window
-        b, tb = _rows(s, dt, start, size, stop, mask)
+        b, tb = _rows(s, dt, start, size, stop, mask, turns)
         return (carry[0] + jnp.sum(jnp.abs(b)**2, axis=0),
                 carry[1] + jnp.sum(jnp.abs(tb)**2, axis=0)), None
 
@@ -55,34 +70,76 @@ def _norms(s, dt, mask, plan):
     return tuple(jnp.where(mask > 0, jnp.sqrt(v), 1) for v in sums)
 
 
-def _factor(y, s, dt, mask, plan):
+def _tree_factor(rows, initial, plan):
+    """Triangular factor of ``initial`` over all blocks, joined in equal pairs.
+
+    ``rows(start, stop)`` builds one padded block. Stacking each block under the
+    factor of everything before it adds thousands of small products to one
+    large one, and in float32 they round away; here a block is factored alone
+    and only factors of equally many blocks are joined. The scan carries one
+    factor per level, ``log2`` of the block count, and no row history. Also
+    returns whether every factor was finite; the factors carried on are safe.
+    """
+    width = len(initial)
+    levels = len(plan).bit_length()
+
+    def triangle(*parts):
+        with jax.default_matmul_precision("highest"):
+            r = jnp.linalg.qr(jnp.concatenate(parts), mode="r")
+        return _filtered_safe(r), jnp.all(jnp.isfinite(r))
+
+    def body(carry, window):
+        stack, index, finite = carry
+        start, stop = window
+        block = rows(start, stop)
+        short = jnp.zeros((max(0, width - len(block)), width), block.dtype)
+        r, good = triangle(block, short)
+
+        def join(state):
+            level, r, good = state
+            r, joined = triangle(stack[level], r)
+            return level + 1, r, good & joined
+
+        level, r, good = jax.lax.while_loop(
+            lambda state: (index >> state[0]) & 1 == 1, join, (0, r, good))
+        return (stack.at[level].set(r), index + 1, finite & good), None
+
+    (stack, _, finite), _ = jax.lax.scan(
+        body, (jnp.zeros((levels, width, width), initial.dtype), 0, jnp.asarray(True)),
+        jnp.asarray(plan).reshape(-1, 2))
+    r = initial
+    for level in range(levels):
+        if len(plan) >> level & 1:
+            r, good = triangle(r, stack[level])
+            finite = finite & good
+    return r, finite
+
+
+def _factor(y, s, dt, mask, plan, turns=None):
     """Factor exactly the balanced real-row boundaries used by the products scan."""
     size = max(stop - start for start, stop in plan)
     length, channels = y.shape
     k = s.size
     width = 2 * k + channels
-    nb, nt = _norms(s, dt, mask, plan)
+    nb, nt = _norms(s, dt, mask, plan, turns)
     initial = jnp.zeros((width, width), s.dtype)
     unit = jnp.diag(1 - mask)
     initial = initial.at[:k, :k].set(unit)
     initial = initial.at[k:2*k, k:2*k].set(unit)
     padded = jnp.pad(y, ((0, max(start + size for start, stop in plan) - length), (0, 0)))
 
-    def body(r, window):
-        start, stop = window
-        b, tb = _rows(s, dt, start, size, stop, mask)
+    def rows(start, stop):
+        b, tb = _rows(s, dt, start, size, stop, mask, turns)
         yw = jax.lax.dynamic_slice(padded, (start, 0), (size, channels))
         yw = jnp.where((start + jnp.arange(size) < stop)[:, None], yw, 0)
-        rows = jnp.concatenate((b / nb, tb / nt, yw), axis=1)
-        with jax.default_matmul_precision("highest"):
-            r = jnp.linalg.qr(jnp.concatenate((r, rows)), mode="r")
-        return r, None
+        return jnp.concatenate((b / nb, tb / nt, yw), axis=1)
 
-    r, _ = jax.lax.scan(body, initial, jnp.asarray(plan).reshape(-1, 2))
+    r, finite = _tree_factor(rows, initial, plan)
+    r = jnp.where(finite, r, jnp.nan)
     return r[:k, :k], r[:k, k:2*k], r[:k, 2*k:], r[k:2*k, k:2*k], r[k:2*k, 2*k:], nb, nt
 
 
-def _products(y, s, dt, mask, nb, nt, plan):
+def _products(y, s, dt, mask, nb, nt, plan, turns=None):
     """Checkpoint each rebuilt basis block, including in transposed linear products."""
     length, channels = y.shape
     size = max(stop - start for start, stop in plan)
@@ -91,7 +148,7 @@ def _products(y, s, dt, mask, nb, nt, plan):
     @jax.checkpoint
     def body(carry, window):
         start, stop = window
-        b, tb = _rows(s, dt, start, size, stop, mask)
+        b, tb = _rows(s, dt, start, size, stop, mask, turns)
         yw = jax.lax.dynamic_slice(padded, (start, 0), (size, channels))
         yw = jnp.where((start + jnp.arange(size) < stop)[:, None], yw, 0)
         return (carry[0] + jnp.matmul(jnp.conj(b / nb).T, yw, precision=HIGHEST),
@@ -101,35 +158,35 @@ def _products(y, s, dt, mask, nb, nt, plan):
     return jax.lax.scan(body, (zero, zero), jnp.asarray(plan).reshape(-1, 2))[0]
 
 
-def _project(y, s, dt, mask, blocks, plan):
+def _project(y, s, dt, mask, blocks, plan, turns=None):
     r11, r12, _r13, r22, _r23, nb, nt = blocks
-    bh, th = _products(y, s, dt, mask, nb, nt, plan)
+    bh, th = _products(y, s, dt, mask, nb, nt, plan, turns)
     q1 = _tri(r11, bh, adjoint=True)
     q2 = _tri(r22, th - jnp.matmul(jnp.conj(r12).T, q1, precision=HIGHEST), adjoint=True)
     return q1, q2
 
 
 @partial(jax.custom_jvp, nondiff_argnums=(7,))
-def _refit(y, s, s0, dt, mask, blocks, c0, plan):
+def _refit(y, s, s0, dt, mask, blocks, c0, plan, turns=None):
     """Refit at s == s0 in value, without differentiating QR or basis exponentials."""
     return c0
 
 
 @_refit.defjvp
 def _refit_jvp(plan, primals, tangents):
-    y, s, s0, dt, mask, blocks, c0 = primals
+    y, s, s0, dt, mask, blocks, c0, turns = primals
     dy, ds = tangents[:2]
     r11, r12, _r13, r22, r23, nb, nt = blocks
-    q1, _ = _project(dy, s0, dt, mask, blocks, plan)
+    q1, _ = _project(dy, s0, dt, mask, blocks, plan, turns)
     rhs = q1 - jnp.matmul(r12, (nt * ds)[:, None] * c0, precision=HIGHEST)
     residual = jnp.matmul(jnp.conj(r22).T, r23, precision=HIGHEST)
     correction = (jnp.conj(ds) * nt / nb)[:, None] * residual
     dc = (_tri(r11, rhs) + _tri(r11, _tri(r11, correction, adjoint=True))) / nb[:, None]
-    return _refit(*primals, plan), dc * mask[:, None]
+    return _refit(*primals[:7], plan, turns), dc * mask[:, None]
 
 
 def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
-               return_bounded=False, guard=None):
+               return_bounded=False, guard=None, turns=None, guard_turns=None):
     """Return poles, residues, initial residues and the zero pole step for one window.
 
     The private byte target is read while tracing; existing jitted functions
@@ -139,14 +196,16 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
     ``pole_step(q2, ghat, weights, mask)`` is the caller's frozen pole step,
     applied to the compressed window ``Q2^H Y`` and the frozen ``Ghat``.
     Opting into guard data for D>1 pairs the usual result with a separate
-    derivative status.
+    derivative status. ``turns`` and ``guard_turns`` are the host's phase
+    words of ``s0`` and of the guard poles (:func:`step_exponential`).
     """
     if factors:
+        clock = {} if turns is None else {'turns': turns, 'guard_turns': guard_turns}
         return _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles,
-                             return_bounded=return_bounded, guard=guard)
+                             return_bounded=return_bounded, guard=guard, **clock)
     frozen_y, frozen_s = jax.lax.stop_gradient(y), jax.lax.stop_gradient(s0)
     plan = _block_plan(y.shape[0], 2 * s0.size + y.shape[1], s0.dtype)
-    blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, _factor(frozen_y, frozen_s, dt, mask, plan))
+    blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, _factor(frozen_y, frozen_s, dt, mask, plan, turns))
     r11, _r12, r13, r22, _r23, nb, nt = blocks
     c0 = jax.lax.stop_gradient(_tri(r11, r13) / nb[:, None] * mask[:, None])
     weights = jax.lax.stop_gradient(1 / jnp.sqrt(jnp.mean(jnp.abs(y)**2, axis=0))).astype(s0.dtype)
@@ -155,10 +214,10 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
     if constant_poles:
         ds = jnp.zeros_like(s0)
     else:
-        _, q2 = _project(y, frozen_s, dt, mask, blocks, plan)
+        _, q2 = _project(y, frozen_s, dt, mask, blocks, plan, turns)
         ds = pole_step(q2, ghat, weights, mask)
     s = s0 + ds
-    c = _refit(y, s, frozen_s, dt, mask, blocks, c0, plan)
+    c = _refit(y, s, frozen_s, dt, mask, blocks, c0, plan, turns)
     return s, c, c0, ds
 
 
@@ -186,7 +245,7 @@ def _filtered_data(y, factors):
     return y
 
 
-def _filtered_geometry(s, dt, length, factors):
+def _filtered_geometry(s, dt, length, factors, turns=None):
     """Bounded analytic F(V) and original-clock F(tV) coordinates.
 
     Let D=product(q), delta=sum(10q*previous_D), m=retained rows.
@@ -199,6 +258,7 @@ def _filtered_geometry(s, dt, length, factors):
     and E=F(tV)*exp(-s*original_reference), so E's row factor includes
     original_reference as well as the derivative of the bounded gain.
     This retains small finite gains without a floor or reciprocal gain.
+    ``turns``, when given, is appended to the tuple for the rows.
     """
     from scipy.signal import firwin
 
@@ -207,9 +267,10 @@ def _filtered_geometry(s, dt, length, factors):
     stride, delta, m = 1, 0, length
     for q in factors:
         taps = jnp.asarray(firwin(20*q+1, 1./q, window='hamming'), s.real.dtype)
-        lag = jnp.arange(20*q+1, dtype=s.real.dtype)
-        times = jnp.where(growing[None, :], -lag[:, None], (20*q-lag)[:, None])*(stride*dt)
-        values = jnp.exp(times*s[None, :])*taps[:, None]
+        lag = jnp.arange(20*q+1)
+        lags = jnp.where(growing[None, :], -lag[:, None], (20*q-lag)[:, None])
+        times = lags.astype(s.real.dtype)*(stride*dt)
+        values = step_exponential(s, times, lags*stride, turns)*taps[:, None]
         stage = jnp.sum(values, axis=0)
         d_stage = jnp.sum(times*values, axis=0)
         gain, derivative = gain*stage, derivative*stage+gain*d_stage
@@ -217,22 +278,26 @@ def _filtered_geometry(s, dt, length, factors):
         stride *= q
         m = (m+q-1)//q-20
     shift = jnp.where(growing, (2*delta+(m-1)*stride-(length-1))*dt, 0)
-    displacement = jnp.exp(s*shift)
+    displacement = step_exponential(
+        s, shift, jnp.where(growing, 2*delta+(m-1)*stride-(length-1), 0), turns)
     derivative = (derivative+shift*gain)*displacement
     gain = gain*displacement
     retained_reference = jnp.where(growing, (m-1)*stride*dt, 0)
     original_reference = jnp.where(growing, (length-1)*dt, 0)
-    return gain, derivative, stride, m, retained_reference, original_reference
+    geometry = gain, derivative, stride, m, retained_reference, original_reference
+    return geometry if turns is None else (*geometry, turns)
 
 
 def _filtered_rows(s, dt, mask, geometry, start, size, stop):
     """Recompute bounded B and original-clock E on the same real boundaries."""
-    gain, derivative, stride, _m, retained_reference, original_reference = geometry
+    gain, derivative, stride, m, retained_reference, original_reference = geometry[:6]
+    turns = geometry[6] if len(geometry) > 6 else None
     index = start+jnp.arange(size)
     valid = (index < stop)[:, None] & (mask > 0)[None, :]
     time = index[:, None]*(stride*dt)-retained_reference[None, :]
     time = jnp.where(valid, time, 0)
-    value = jnp.exp(time*s[None, :])
+    steps = index[:, None]*stride-jnp.where(retained_reference > 0, (m-1)*stride, 0)[None, :]
+    value = step_exponential(s, time, jnp.where(valid, steps, 0), turns)
     return (jnp.where(valid, value*gain, 0),
             jnp.where(valid, value*(derivative+(time+original_reference)*gain), 0))
 
@@ -279,20 +344,14 @@ def _filtered_factor(b, s, dt, mask, geometry, plan):
     initial = initial.at[:k, :k].set(units).at[k:2*k, k:2*k].set(units)
     padded = jnp.pad(b, ((0, max(start+size for start, stop in plan)-len(b)), (0, 0)))
 
-    @jax.checkpoint
-    def factor(carry, window):
-        r, finite = carry
-        start, stop = window
+    def rows(start, stop):
         basis, derivative = _filtered_rows(s, dt, mask, geometry, start, size, stop)
         v = jax.lax.dynamic_slice(padded, (start, 0), (size, channels))
         v = jnp.where((start+jnp.arange(size) < stop)[:, None], v, 0)
-        rows = jnp.concatenate((_filtered_safe(basis)/nb, _filtered_safe(derivative)/nt, v), axis=1)
-        with jax.default_matmul_precision('highest'):
-            triangle = jnp.linalg.qr(jnp.concatenate((r, rows)), mode='r')
-        return (_filtered_safe(triangle), finite & jnp.all(jnp.isfinite(triangle))), None
+        return jnp.concatenate((_filtered_safe(basis)/nb, _filtered_safe(derivative)/nt, v), axis=1)
 
-    (r, qr_finite), _ = jax.lax.scan(
-        factor, (initial, row_finite), jnp.asarray(plan).reshape(-1, 2))
+    r, factored = _tree_factor(rows, initial, plan)
+    qr_finite = row_finite & factored
     blocks = (r[:k, :k], r[:k, k:2*k], r[:k, 2*k:],
               r[k:2*k, k:2*k], r[k:2*k, 2*k:], nb, nt)
     return blocks, nb0, nt0, qr_finite
@@ -449,7 +508,7 @@ def _guarded_step_jvp(primals, tangents):
 
 
 def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False, *,
-                    guard=None, length=None, factors=()):
+                    guard=None, length=None, factors=(), guard_turns=None):
     """Refit with the original blocks, moving only the original joint poles."""
     from rfx.ringdown._jax import (
         STATUS_GUARD_CAPACITY, STATUS_GUARD_NONFINITE, STATUS_GUARD_RANK,
@@ -465,7 +524,8 @@ def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False, 
             poles = jax.lax.stop_gradient(jnp.where(guard_mask > 0, s_guard, s))
             active = ((mask > 0) | (guard_mask > 0)).astype(mask.dtype)
             safe = _filtered_safe(poles)
-            raw = _filtered_geometry(safe, dt, length, factors)
+            clock = () if guard_turns is None else (jnp.where(guard_mask > 0, guard_turns, geometry[6]),)
+            raw = _filtered_geometry(safe, dt, length, factors, *clock)
             finite = (jnp.all(jnp.isfinite(poles)) & jnp.all(jnp.isfinite(raw[0]))
                       & jnp.all(jnp.isfinite(raw[1])))
             geom = (_filtered_safe(raw[0]), _filtered_safe(raw[1]), *raw[2:])
@@ -486,7 +546,7 @@ def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False, 
 
 
 def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, *,
-                  return_bounded=False, guard=None):
+                  return_bounded=False, guard=None, turns=None, guard_turns=None):
     """Common F(y), F(V), F(tV) objective at the original window reference.
 
     The pole step is zero in value. Its first derivative is the frozen
@@ -504,17 +564,22 @@ def _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles, *,
     raw_b = _filtered_data(_filtered_safe(y), factors)
     filtered_finite = jnp.all(jnp.isfinite(freeze(raw_b)))
     b = _filtered_safe(raw_b)
-    raw_geometry = _filtered_geometry(safe_s, dt, len(y), factors)
+    raw_geometry = _filtered_geometry(safe_s, dt, len(y), factors, *(() if turns is None else (turns,)))
     gain_finite = jnp.all(jnp.isfinite(raw_geometry[0])) & jnp.all(jnp.isfinite(raw_geometry[1]))
     geometry = (_filtered_safe(raw_geometry[0]), _filtered_safe(raw_geometry[1]), *raw_geometry[2:])
-    options = {} if guard is None else dict(guard=guard, length=len(y), factors=factors)
+    options = {} if guard is None else dict(guard=guard, length=len(y), factors=factors, guard_turns=guard_turns)
     result = _filtered_solve(b, safe_s, dt, mask, geometry, pole_step, constant_poles, **options)
     if guard is not None:
         result, derivative_status = result
     moved, c, c0, ds, status = result
     bounded = c
     reference = geometry[5]
-    c, c0 = c*jnp.exp(-moved*reference)[:, None], c0*jnp.exp(-safe_s*reference)[:, None]
+    if turns is None:
+        transport, transport0 = jnp.exp(-moved*reference), jnp.exp(-safe_s*reference)
+    else:
+        transport0 = step_exponential(safe_s, -reference, jnp.where(reference > 0, 1-len(y), 0), turns)
+        transport = transport0*jnp.exp(-(moved-freeze(moved))*reference)
+    c, c0 = c*transport[:, None], c0*transport0[:, None]
     transport_finite = jnp.all(jnp.isfinite(c)) & jnp.all(jnp.isfinite(c0))
     finite = input_finite & filtered_finite & gain_finite & transport_finite
     status = jnp.where(finite, status, STATUS_TRACED_FIT_NONFINITE).astype(jnp.int32)

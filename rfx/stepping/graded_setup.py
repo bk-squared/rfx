@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Any, Callable, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Protocol, cast
 
 import jax
 import jax.numpy as jnp
@@ -99,16 +99,16 @@ def _curl_h_nu(state, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owne
                      wide_lorentz_drive=wide_lorentz_drive)
 
 
-def _polarization_alpha(coeffs, p):
+def _polarization_relax(coeffs, p):
     """Keep a weak Debye decay at the precision of its graded update.
 
-    Slab placement can strengthen a weak float64 alpha. The coupling
-    (1 - alpha) / gamma was built before placement, so an explicitly
-    wide alpha already has wide cc. Keep that precision and wide P.
+    Slab placement can strengthen a weak float64 share. The coupling
+    relax / gamma was built before placement, so an explicitly
+    wide share already has wide cc. Keep that precision and wide P.
     """
     if p.dtype == jnp.float32 and coeffs.cc[0].dtype == jnp.float32:
-        return coeffs.alpha.astype(p.dtype)
-    return coeffs.alpha
+        return coeffs.relax.astype(p.dtype)
+    return coeffs.relax
 
 
 def _update_e_nu_dispersive(
@@ -149,109 +149,30 @@ def _update_e_nu_dispersive(
         polarisation update uses pre-exchange E values.  See the ADE
         Ordering Contract documented in ``run_nonuniform_distributed``.
     """
-    from rfx.materials.debye import DebyeState, debye_e_component, per_component
-    from rfx.materials.lorentz import LorentzState
+    from rfx.materials.debye import per_component
+    from rfx.stepping.pole_support import update_e_box_fields
 
     wide_lorentz_drive = (
         lorentz is not None and debye is None and state.ez.dtype == jnp.float32
         and per_component(lorentz[0].c, "c")[2].dtype == jnp.float64
     )
-    curl_x, curl_y, curl_z = _curl_h_nu(
+    curls = _curl_h_nu(
         state, inv_dx, inv_dy, inv_dz, boundary=boundary, frame=frame, owned=owned,
         wide_lorentz_drive=wide_lorentz_drive)
-    if e_old is not None:
-        ex_old, ey_old, ez_old = e_old
-    else:
-        ex_old, ey_old, ez_old = state.ex, state.ey, state.ez
-
-    _fdtype = state.ex.dtype
-
-    from rfx.materials.lorentz import (
-        lorentz_e_component, lorentz_p_component, mixed_e_component_coeffs,
-    )
-    e_old3 = (ex_old, ey_old, ez_old)
-    curls = (curl_x, curl_y, curl_z)
-
     if debye is not None and lorentz is None:
-        debye_coeffs, debye_state = debye
-        _pdtype = jnp.promote_types(debye_state.px.dtype, _fdtype)
-        p_d = (debye_state.px, debye_state.py, debye_state.pz)
-        debye_coeffs = debye_coeffs._replace(alpha=_polarization_alpha(debye_coeffs, debye_state.px))
-        out = [debye_e_component(debye_coeffs, c, e_old3[c], curls[c], p_d[c],
-                                 _fdtype, _pdtype) for c in range(3)]
-        (ex_new, px_new), (ey_new, py_new), (ez_new, pz_new) = out
+        coeffs, polarization = debye
+        debye = (coeffs._replace(relax=_polarization_relax(coeffs, polarization.px)), polarization)
+    return update_e_box_fields(state, curls, dt, debye, lorentz, e_old=e_old, graded=True)
 
-        new_fdtd = state._replace(ex=ex_new, ey=ey_new, ez=ez_new,
-                                  step=state.step + 1)
-        new_debye = DebyeState(px=px_new, py=py_new, pz=pz_new)
-        return new_fdtd, new_debye, None
 
-    if lorentz is not None and debye is None:
-        lorentz_coeffs, lor_state = lorentz
-        _pdtype = jnp.promote_types(lor_state.px.dtype, _fdtype)
-        p_l = (lor_state.px, lor_state.py, lor_state.pz)
-        v_l = (lor_state.vx, lor_state.vy, lor_state.vz)
+if TYPE_CHECKING:
+    from rfx.stepping.graded import GradedStepContext
 
-        (px_new, vx_new), (py_new, vy_new), (pz_new, vz_new) = (
-            lorentz_p_component(lorentz_coeffs, c, e_old3[c], p_l[c],
-                                v_l[c], _pdtype) for c in range(3))
 
-        dpx = jnp.sum(vx_new, axis=0)
-        dpy = jnp.sum(vy_new, axis=0)
-        dpz = jnp.sum(vz_new, axis=0)
+class _GradedStep(Protocol):
+    context: GradedStepContext
 
-        ex_new = lorentz_e_component(lorentz_coeffs, 0, ex_old, curl_x, dpx,
-                                     _fdtype)
-        ey_new = lorentz_e_component(lorentz_coeffs, 1, ey_old, curl_y, dpy,
-                                     _fdtype)
-        ez_new = lorentz_e_component(lorentz_coeffs, 2, ez_old, curl_z, dpz,
-                                     _fdtype)
-
-        new_fdtd = state._replace(ex=ex_new, ey=ey_new, ez=ez_new,
-                                  step=state.step + 1)
-        new_lor = LorentzState(
-            px=px_new, py=py_new, pz=pz_new,
-            vx=vx_new, vy=vy_new, vz=vz_new,
-        )
-        return new_fdtd, None, new_lor
-
-    debye_coeffs, debye_state = debye
-    lorentz_coeffs, lor_state = lorentz
-    _dpdtype = jnp.promote_types(debye_state.px.dtype, _fdtype)
-    _lpdtype = jnp.promote_types(lor_state.px.dtype, _fdtype)
-
-    p_l = (lor_state.px, lor_state.py, lor_state.pz)
-    v_l = (lor_state.vx, lor_state.vy, lor_state.vz)
-    p_d = (debye_state.px, debye_state.py, debye_state.pz)
-    pv_l_new = tuple(
-        lorentz_p_component(lorentz_coeffs, c, e_old3[c], p_l[c], v_l[c],
-                            _lpdtype) for c in range(3))
-    p_l_new, v_l_new = zip(*pv_l_new)
-    px_l_new, py_l_new, pz_l_new = p_l_new
-
-    e_new, p_d_new = [], []
-    for c in range(3):
-        dp_l = jnp.sum(v_l_new[c], axis=0)
-        ca, cb, cc_debye, cc_lorentz = mixed_e_component_coeffs(
-            debye_coeffs, lorentz_coeffs, c, dt)
-        e_c = (ca * e_old3[c] + cb * curls[c]
-               + jnp.sum(cc_debye * p_d[c], axis=0)
-               - cc_lorentz * dp_l).astype(_fdtype)
-        e_new.append(e_c)
-        beta_c = per_component(debye_coeffs.beta, "beta")[c]
-        p_d_new.append((debye_coeffs.alpha * p_d[c]
-                        + beta_c * (e_c[None] + e_old3[c][None])
-                        ).astype(_dpdtype))
-    ex_new, ey_new, ez_new = e_new
-
-    new_fdtd = state._replace(ex=ex_new, ey=ey_new, ez=ez_new,
-                              step=state.step + 1)
-    new_debye = DebyeState(px=p_d_new[0], py=p_d_new[1], pz=p_d_new[2])
-    new_lor = LorentzState(
-        px=px_l_new, py=py_l_new, pz=pz_l_new,
-        vx=v_l_new[0], vy=v_l_new[1], vz=v_l_new[2],
-    )
-    return new_fdtd, new_debye, new_lor
+    def __call__(self, carry, xs, invariants): ...
 
 
 class _NUScanSetup(NamedTuple):
@@ -273,7 +194,7 @@ class _NUScanSetup(NamedTuple):
     them into the program as grid-sized constants.
     """
     step_fn: Callable
-    step_fn_inv: object
+    step_fn_inv: _GradedStep
     invariants: dict
     carry_init: dict
     src_waveforms: jnp.ndarray
@@ -376,7 +297,6 @@ def _build_nu_scan(
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
         materials, lane="non-uniform Yee with design-box updates",
-        debye=debye, lorentz=lorentz,
         unsupported=design_box is not None)
     sources = sources or []
     if _realized.ACTIVE is not None:
@@ -587,7 +507,7 @@ def _build_nu_scan(
         waveguide_port_metrics = field_operands(waveguide_port_metrics, field_dtype)
         if field_dtype == jnp.float16:
             from rfx.stepping.waveguide_source import guard_waveguide_drive
-            waveguide_meta = tuple(guard_waveguide_drive(cfg, dt, *metrics)
+            waveguide_meta = tuple(guard_waveguide_drive(cfg, dt, *metrics, n_steps)
                                    for cfg, metrics in zip(waveguide_ports, waveguide_port_metrics))
     else:
         waveguide_meta = ()

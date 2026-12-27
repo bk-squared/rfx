@@ -41,9 +41,10 @@ from typing import Any, NamedTuple
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.boundaries.cpml import CPMLParams, _cpml_profile
+from rfx.boundaries.cpml import CPMLParams, PEAK_SHIFT, _cpml_profile, band_peak_shift
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, component_h_materials
 from rfx.sources._tfsf_bounds import axis_nodes, grid_pads
+from rfx.sources.launch_amplitude import line_drive
 from rfx.sources.sources import CustomWaveform
 
 
@@ -314,7 +315,7 @@ def init_tfsf(
     *, n_steps: int | None = None, theta_deg: float = 0.0, phi_deg: float = 0.0,
     direction_tol_deg: float = 0.1, max_component: int = 100,
     x_cells=None,
-    far_wall: str = "",
+    far_wall: str = "", peak_shift: float = PEAK_SHIFT,
     face_pads=None,
     dtype,
 ) -> tuple:
@@ -459,6 +460,7 @@ def init_tfsf(
             direction=direction,
             theta_deg=angle_deg,
             waveform=waveform,
+            peak_shift=peak_shift,
         dtype=dtype)
     if is_oblique(angle_deg):
         from rfx.sources.tfsf_2d import init_tfsf_2d
@@ -482,6 +484,7 @@ def init_tfsf(
             aux_cpml_kappa_max=aux_cpml_kappa_max,
             aux_cpml_r_asymptotic=aux_cpml_r_asymptotic,
             far_wall=far_wall,
+            peak_shift=peak_shift,
         )
     if nx <= 0:
         raise ValueError(f"nx must be positive, got {nx}")
@@ -536,6 +539,7 @@ def init_tfsf(
         kappa_max=_kappa_1d,
         R_asymptotic=(AUX_CPML_R_ASYMPTOTIC_1D if aux_cpml_r_asymptotic is None
                       else float(aux_cpml_r_asymptotic)),
+        alpha_max=peak_shift,
     )
     _prof = _cpml_profile(n_cpml_1d, dt, float(primal_widths[0]), dtype=jnp.promote_types(jnp.float32, dtype), **profile_options)
     _prof_hi = _cpml_profile(n_cpml_1d, dt, float(primal_widths[-1]), dtype=jnp.promote_types(jnp.float32, dtype), **profile_options)
@@ -570,7 +574,8 @@ def init_tfsf(
         n_cpml=n_cpml_1d,
         b_cpml=jnp.array(b_prof, dtype=fdtype),
         c_cpml=jnp.array(c_prof, dtype=fdtype),
-        src_amp=float(amplitude),
+        src_amp=float(amplitude) * line_drive(waveform, f0, dt, float(dual_widths[src_idx]),
+                                               widest=float(np.max(mapped))),
         src_t0=float(t0),
         src_tau=float(tau),
         src_fcen=float(f0),
@@ -682,7 +687,8 @@ def _realize_tfsf(entry, grid, freq_max, *, angle_override, dtype, n_steps=None,
         f0=entry.f0 if entry.f0 is not None else freq_max / 2,
         bandwidth=entry.bandwidth, amplitude=entry.amplitude,
         polarization=entry.polarization, direction=entry.direction,
-        waveform=entry.waveform, far_wall=declared_far_wall(entry, grid))
+        waveform=entry.waveform, far_wall=declared_far_wall(entry, grid),
+        peak_shift=band_peak_shift(freq_max))
     if angle_override is not None:
         from rfx.sources.tfsf_2d import _build_bloch
         return _build_bloch(grid.nx, dx=dx, dt=grid.dt, theta_deg=entry.angle_deg,

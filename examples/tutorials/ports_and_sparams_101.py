@@ -97,10 +97,10 @@ def build_microstrip_ports() -> Simulation:
     General preflight reports ``line_stub_behind_port`` for both short feeds
     and ``msl_port_geometry`` for the automatic probe-offset interval solve,
     which is skipped on the graded propagation axis; the MSL S-parameter
-    preflight reports all checks passed. The three-layer absorber, the
-    zero-thickness conductors and the substrate realization also give
-    advisories. The tutorial only builds this setup; it does not quote a
-    settled microstrip S-matrix.
+    preflight reports all checks passed. The three-layer absorber, its return
+    at the lowest frequency, the zero-thickness conductors and the substrate
+    realization also give advisories. The tutorial only builds this setup; it
+    does not quote a settled microstrip S-matrix.
     """
     from rfx.mesh_edges import edge_aware_profiles
 

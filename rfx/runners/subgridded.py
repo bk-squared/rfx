@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from rfx.measurement.calculator_drive import calculator_drive
+from rfx.sources.port_drive import isolated_port
 from rfx._warning_origin import user_stacklevel
 
 from rfx._internal._grid_metric import field_index
 from rfx._internal._grid_metric import nearest_uniform_index
-
-from dataclasses import replace
 
 import numpy as np
 from rfx._internal import _realized
@@ -760,15 +758,6 @@ def run_subgridded_path(
             "subgrid compute_s_params requires at least one "
             "add_port(..., impedance>0) entry"
         )
-    missing_waveform_ports = [
-        idx for idx, pe in enumerate(port_entries) if pe.waveform is None
-    ]
-    if missing_waveform_ports:
-        raise ValueError(
-            "subgrid compute_s_params needs a waveform on every impedance "
-            "port so each port can be driven in turn; missing waveform for "
-            f"port index(es) {missing_waveform_ports}"
-        )
 
     freqs = (
         jnp.asarray(s_param_freqs, dtype=jnp.float32)
@@ -784,7 +773,7 @@ def run_subgridded_path(
     try:
         for driven in range(n_ports):
             sim._ports = [
-                replace(pe, excite=calculator_drive(idx == driven, excite=pe.excite))
+                isolated_port(pe, idx == driven, sim._freq_max)
                 for idx, pe in enumerate(port_entries)
             ]
             column_result = _run_subgridded_once(

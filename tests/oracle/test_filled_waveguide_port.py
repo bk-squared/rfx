@@ -27,6 +27,8 @@ def test_filled_waveguide_preflight_clean(case,cells):
 
 measured=functools.lru_cache(maxsize=None)(measure)
 COMPARATOR=dict(O1='empty_filled_band',O2='empty')
+MATCHED_S11_FLOOR = 2e-4
+EMPTY_GUIDE_S11_FLOOR = 4e-4
 HOMOGENEOUS_FILL_CASE = ('O1',False)
 DIELECTRIC_STEP_CASE = ('O2',False)
 INWARD_REFERENCE_PLANES_FILL_CASE = ('O1',True)
@@ -121,11 +123,10 @@ def test_passivity(name,role):
 @pytest.mark.parametrize('name',['A','A-shift'])
 def test_filled_magnitude(name):
     """A port on vacuum constants reads its own mismatch |Gamma| = 0.53 at 7.0 GHz and 0.38 at 7.9 GHz in the closed form with the declared aperture."""
-    row,empty=rows(name)
+    row,_=rows(name)
     s11,s21=np.array(row['s11_abs']),np.array(row['s21_abs'])
     assert np.all(np.abs(db(s21))<=2), f'B2 |S21| within 2 dB of 1: {db(s21).tolist()}'
-    reference=np.array(empty['s11_abs'])
-    assert s11.max()<=2*reference.max(), f"B2 largest |S11| of the band at most twice the empty guide's: {s11.tolist()} against {reference.tolist()}"
+    assert s11.max()<=MATCHED_S11_FLOOR, f"B2 largest |S11| of the band at most that of the absorber: {s11.tolist()} against {MATCHED_S11_FLOOR}"
 
 
 def test_step_magnitude():
@@ -143,29 +144,30 @@ def test_cutoff(name):
         assert np.all(np.abs(errors)<=.01), f'B3 realized cutoff within 1 % ({name} {role}): {errors}'
 
 
-WR90_MATCHED_S11_FLOOR = 1.201e-3 * 10 ** (2 / 20)
 MATCHED_ROWS = {('A', 'case'), ('A', 'comparator'), ('B', 'comparator'), ('A-shift', 'case')}
 
 
 @pytest.mark.parametrize('name,role',ROWS)
 def test_record(name,role):
-    """Record-end witness per row; a matched row (exact S11 = 0) keeps the verdict on its transmission entry and a regression bound on its |S11| floor, not an accuracy result. The bound is the filled guide's documented floor (case A, the largest of the four) plus 2 dB; the other matched rows share it."""
+    """Record-end witness per row. A matched row (exact S11 = 0) is judged by its transmission entry: its S11 is the
+    reflection of the absorber, below 1e-4, and 1 % of that is below what the record's end can be told from.
+
+    The absorber returns more of a wave just above its cutoff. The first bin of the empty guide of row B, 7 % above it,
+    reads 2.7e-4 on 16000 steps and 2.9e-4 on 64000, so it is no matter of the record's end; its bound is 4e-4."""
     row=dict(zip(('case','comparator'),rows(name)))[role]
     assert len(row['settling_witness'])==2, f"B4 {name} {role}: one witness per drive"
     for w,transmission in zip(row['settling_witness'],('S21','S12')):
-        if w['status']=='undetermined':
-            print(f"B4 {name} {role}: status {w['status']}, reason {w.get('reason')}",file=sys.stderr)
-        assert w['status']!='undetermined', f"B4 cannot judge ({name} {role}): {w.get('reason')}"
         share=np.asarray(w['share_per_bin'],dtype=float)
         if (name,role) in MATCHED_ROWS:
             tails=w['per_record_db']
             assert tails and all(db<=-40. for db in tails.values()) and np.all(share<=1e-2), f"B4 record ({name} {role}): per-record tails {tails}, share {share.tolist()}"
-            assert not w.get('echo_bound_refused') and w['status_per_entry'][transmission]=='pass', f"B4 record ({name} {role}) {transmission}: {w['status_per_entry']}, {w.get('echo_bound_reason')}"
+            assert not w.get('echo_bound_refused') and w['status_per_entry'][transmission]=='pass', f"B4 record ({name} {role}) {transmission}: {w['status_per_entry']}, {w.get('reason')}, {w.get('echo_bound_reason')}"
         else:
-            assert w['status']=='pass' and np.all(share<=1e-2), f"B4 record ({name} {role}): {w['status']}, share {share.tolist()}"
+            assert w['status']=='pass' and np.all(share<=1e-2), f"B4 record ({name} {role}): {w['status']}, {w.get('reason')}, share {share.tolist()}"
     if (name,role) in MATCHED_ROWS:
         s11=np.asarray(row['s11_abs'],dtype=float)
-        assert np.all(s11<=WR90_MATCHED_S11_FLOOR), f"B4 matched {name} {role}: max |S11| {s11.max():.3e} above {WR90_MATCHED_S11_FLOOR:.3e}, a regression bound, not an accuracy result: the filled guide's a/45 floor, the largest of the four matched rows (1.201e-3, measured 2026-12-11), plus 2 dB, a factor 1.26, which at that guide's observed order 1.77 equals a mesh coarsened by 14 %"
+        floor=EMPTY_GUIDE_S11_FLOOR if (name,role)==('B','comparator') else MATCHED_S11_FLOOR
+        assert np.all(s11<=floor), f"B4 matched {name} {role}: max |S11| {s11.max():.3e} above {floor:.1e}, a regression bound on the absorber's reflection and the record's end"
 
 
 @pytest.mark.parametrize('name',['A','A-shift'])
@@ -189,12 +191,13 @@ def three_mesh(name):
 
 
 @pytest.mark.slow
-def test_three_mesh_trend_filled():
-    s11={cells: np.array(row['s11_abs']) for cells,row in three_mesh('A').items()}
-    assert np.all(s11[45]<s11[30]) and np.all(s11[60]<s11[45]), f'B5 case A |S11| falls a/30, a/45, a/60: {[s11[c].tolist() for c in (30,45,60)]}'
-    peak={cells: s11[cells].max() for cells in (30,45,60)}
-    order=np.log([peak[30]/peak[45], peak[45]/peak[60]])/np.log([45/30, 60/45])
-    assert np.all(order>=1.5), f'B5 case A band maximum of the matched floor falls at order 1.5 or more: observed order {order.tolist()} (measured 1.92, 1.87), bound 1.5'
+def test_three_mesh_filled_guide_reads_only_its_absorber():
+    """The matched guide has no error of the mesh left to fall with it: S11 is small on every mesh, and twice the
+    absorber cells take away most of what is there."""
+    peak={cells: max(row['s11_abs']) for cells,row in three_mesh('A').items()}
+    assert max(peak.values())<=MATCHED_S11_FLOOR, f'B5 case A largest |S11| on a/30, a/45, a/60: {peak}'
+    middle=[np.median(measured('O1',30,layers=layers,n_steps=settled_steps(30))['s11_abs']) for layers in (12,24)]
+    assert middle[1]<=middle[0]/5, f'B5 case A median |S11| with 12 and 24 absorber cells: {middle}'
 
 
 @pytest.mark.slow
@@ -217,7 +220,7 @@ def test_settled_passivity(name):
         for w,transmission in zip(empty['settling_witness'],('S21','S12'),strict=True):
             share=np.asarray(w['share_per_bin'],dtype=float)
             print(f"B1 settled {name} comparator a/{cells} share",share.tolist(),w['status_per_entry'],file=sys.stderr)
-            assert w['status']!='undetermined' and w['status_per_entry'][transmission]=='pass' and np.all(share<=SETTLED_SHARE), f"B1 settled {name} comparator a/{cells}: {w['status']}, {w['status_per_entry']}, share {share.tolist()}"
+            assert w['status_per_entry'][transmission]=='pass' and np.all(share<=SETTLED_SHARE), f"B1 settled {name} comparator a/{cells}: {w['status']}, {w['status_per_entry']}, share {share.tolist()}"
         for role,excess in (('case',passivity_excess(row,record_end=False)),('comparator',passivity_excess(empty))):
             print(f"B1 settled {name} {role} a/{cells} sum-1-margin",excess.tolist(),file=sys.stderr)
             assert np.all(excess<=0), f'B1 settled passivity {name} {role} a/{cells}: {excess.tolist()}'

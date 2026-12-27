@@ -150,8 +150,11 @@ def decimation_plan(n_samples: int, dt: float, freq_max: float) -> tuple:
     return tuple(int(q) for q in factors), int(kept)
 
 
-def _identification_plan(n_window, dt, freq_max, n_channels):
-    """Keep accepted plans; try capacity-preserving plans only after refusal."""
+def _identification_plan(n_window, dt, freq_max, n_channels, *, thin=False):
+    """Keep accepted plans; try capacity-preserving plans only after refusal.
+
+    ``thin`` asks for the largest such factor also where the accepted plan thins nothing.
+    """
     from rfx import ringdown as rd
 
     default = decimation_plan(n_window, dt, freq_max)
@@ -160,7 +163,8 @@ def _identification_plan(n_window, dt, freq_max, n_channels):
     try:
         _check_identification_memory(
             n_window, (default[1], n_channels), bound=bound, pencil_parameter=parameter)
-        return default
+        if default[0] or not thin:
+            return default
     except IdentificationMemoryRefused:
         pass
     if not (1.0 / dt > DECIMATION_GUARD * freq_max):

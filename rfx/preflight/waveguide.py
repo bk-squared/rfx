@@ -64,7 +64,9 @@ from rfx.model.terminal_readback import refuse_terminal_source_preparation
 from rfx.model.waveguide_modes import at_temporal_limit, port_dispersion, port_light_speed
 from rfx.stepping.step_count import steps_for_periods, uniform_drive_grid, uniform_step_dt
 import math
+import warnings
 
+from jax import ensure_compile_time_eval
 import jax.numpy as jnp
 import numpy as np
 
@@ -108,7 +110,6 @@ def resolve_waveguide_port_freqs(sim, entry):
 
 def resolve_shared_waveguide_port_freqs(sim, *, route):
     """Resolve declarations for a lane whose port configs share float32 bins."""
-    from jax import ensure_compile_time_eval
 
     if not sim._waveguide_ports:
         return None
@@ -133,12 +134,12 @@ def resolve_shared_waveguide_port_freqs(sim, *, route):
 
 
 def _waveguide_source_freqs(sim, entry):
-    """The bins the waveguide source builder uses on this mesh."""
+    """The bins the waveguide source builder uses, in their original dtype."""
     if any(getattr(sim, a, None) is not None
            for a in ("_dx_profile", "_dy_profile", "_dz_profile")):
-        return np.asarray(resolve_shared_waveguide_port_freqs(
-            sim, route="graded preflight for run()/forward()"), dtype=float)
-    return np.asarray(resolve_waveguide_port_freqs(sim, entry), dtype=float)
+        return resolve_shared_waveguide_port_freqs(
+            sim, route="graded preflight for run()/forward()")
+    return resolve_waveguide_port_freqs(sim, entry)
 
 
 def _waveguide_grid(sim):
@@ -374,7 +375,6 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
         overrides = {}
         for name, value in (("eps_override", eps_override), ("sigma_override", sigma_override), ("mu_r_override", mu_r_override)):
             if is_tracer(value):
-                import warnings
                 warnings.warn("Waveguide preflight reads drawn geometry; traced section overrides are judged at setup.", AccuracyWarning,
                               stacklevel=2)
             elif value is not None:
@@ -407,7 +407,6 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
 
 
 def _preflight_entry_config(sim, entry, *, grid=None):
-    import warnings
     grid = _waveguide_grid(sim) if grid is None else grid
     freqs = resolve_waveguide_port_freqs(sim, entry)
     refuse_terminal_source_preparation(sim, 'waveguide preflight source preparation')
@@ -471,10 +470,9 @@ def _preflight_section_medium(sim, entry):
 def _waveguide_port_cutoff_reading(sim, entry, grid, spans):
     """What ONE waveguide port's cutoff is actually built from, measured.
 
-    The solve builds its mode template and cutoff from the declared width
-    only on ``mode_profile="analytic"``, which takes
-    ``cutoff_frequency(port.a, port.b, m, n)`` from the span
-    :meth:`_range_to_slice` REPORTS. On the default ``"discrete"`` profile
+    On ``mode_profile="analytic"`` the solve takes
+    ``cutoff_frequency(port.a, port.b, m, n)`` of the width between the walls
+    it solves. On the default ``"discrete"`` profile
     ``init_waveguide_port`` sets ``f_c = kc_num * C0 / (2*pi)`` from the
     discrete eigenvalue of the aperture's own CELL widths. Measured
     build-only on
@@ -523,7 +521,6 @@ def _waveguide_port_cutoff_reading(sim, entry, grid, spans):
     the builder on the user's behalf, and the run itself will raise them
     again for real when it builds the same port.
     """
-    import warnings as _w
     from rfx.sources.waveguide_port import cutoff_frequency
 
     normal = entry.direction[1]
@@ -547,8 +544,8 @@ def _waveguide_port_cutoff_reading(sim, entry, grid, spans):
         skipped = "budget"
     else:
         try:
-            with _w.catch_warnings():
-                _w.simplefilter("ignore")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
                 built = _preflight_entry_config(sim, entry, grid=grid)
             cfg = built if hasattr(built, "f_cutoff") else (
                 built[0] if built else None)
@@ -615,8 +612,7 @@ def _waveguide_cutoff_clause(reading, axis_name, rec, mode_profile) -> str:
 
     Written once, for both profiles, so the two can never describe the same
     build differently. ``mode_profile="discrete"`` (the API default) names
-    the REALIZED aperture; ``"analytic"`` names the width
-    :meth:`_range_to_slice` reports.
+    the cells of the REALIZED aperture; ``"analytic"`` names its width.
 
     The discrete solve reads the declared widths nowhere: mode (m, n) is the
     product of the m-th and the n-th eigenvector of the realized cells.
@@ -643,8 +639,8 @@ def _waveguide_cutoff_clause(reading, axis_name, rec, mode_profile) -> str:
     if mode_profile == "analytic":
         source = (f"with mode_profile='analytic' the solve builds its "
                   f"{label} mode template and cutoff from the "
-                  f"{rec['aperture'] * 1e3:.4f} mm width _range_to_slice "
-                  f"reports for this axis")
+                  f"{rec['aperture'] * 1e3:.4f} mm between the walls the "
+                  f"run solves on this axis")
     else:
         source = (f"with mode_profile='discrete' (the default) the solve "
                   f"builds its {label} mode template and cutoff from the "
@@ -715,7 +711,6 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
     ``tests/unit/api/test_api.py``, ``tests/unit/runners/test_distributed.py``) and nothing
     snapped there.
     """
-    import warnings as _w
 
     for port_index, entry in enumerate(self._waveguide_ports):
         spans = self._port_transverse_spans(entry, grid, realized)
@@ -728,7 +723,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
                        if d_axis == float(host_cells(grid, "x")[0])
                        else f"d{axis_name}={d_axis * 1e3:.4f} mm")
             if rec["aperture"] is None:
-                _w.warn(
+                warnings.warn(
                     PreflightWarning(
                         f"Waveguide port '{entry.name}': declared "
                         f"{axis_name}-width {declared * 1e3:.4f} mm does "
@@ -755,15 +750,6 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
                     if f.code == "port_aperture_snap" and f.loc == f"waveguide_port[{port_index}]"), None)
                 if verdict is None or axis_name not in verdict._realization_axes:
                     verdict = None
-            note = (
-                ""
-                if rec["explicit"] or rec["aperture"] == rasterized else
-                " This axis has no explicit range: the None-range "
-                "branch of _range_to_slice reports the declared domain "
-                "rather than the rasterized span its own explicit "
-                "branch computes (declared/rasterized span mismat"
-                "ch)."
-            )
             if reading is None:
                 reading = _waveguide_port_cutoff_reading(
                     self, entry, grid, spans)
@@ -774,7 +760,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
             else:
                 cutoff_clause = _waveguide_cutoff_clause(
                     reading, axis_name, rec, entry.mode_profile)
-            _w.warn(
+            warnings.warn(
                 PreflightWarning(
                     f"Waveguide port '{entry.name}': declared "
                     f"{axis_name}-width {declared * 1e3:.4f} mm is not "
@@ -784,7 +770,7 @@ def _check_waveguide_port_aperture_snap(self, grid, realized) -> None:
                     f"{cutoff_clause}. Cutoffs, |S| "
                     f"references, and any analytic comparison computed "
                     f"from {declared * 1e3:.4f} mm describe a structure "
-                    f"this run does not solve.{note} Choose dx so it "
+                    f"this run does not solve. Choose dx so it "
                     f"divides the declared width, or declare the width "
                     f"the grid can represent.",
                     **finding_subjects(self, objects=(entry,)),
@@ -816,13 +802,14 @@ def _emit_waveguide_port_cutoff_findings(
     which higher-order modes exist. ``guide_label`` is the
     human-readable provenance of the latter.
     """
-    import warnings as _w
     from dataclasses import replace
 
     from rfx.model.waveguide_modes import solve_rectangular_modes
     refuse_terminal_source_preparation(self, 'waveguide preflight source preparation')
     m0, n0 = entry.mode
     mode_type = entry.mode_type
+    f_arr = _waveguide_source_freqs(self, entry)
+    f_min = float(np.asarray(f_arr).min())
     try:
         if grid is None:
             grid = _waveguide_grid(self)
@@ -840,19 +827,26 @@ def _emit_waveguide_port_cutoff_findings(
         if entry.mode_profile == "discrete" and math.prod(cells.values()) > WAVEGUIDE_PREFLIGHT_DISCRETE_CELL_BUDGET:
             speed = port_light_speed(_preflight_section_medium(self, entry))
             fc_excited = (speed / 2.0) * math.sqrt((m0 / a_ap) ** 2 + (n0 / b_ap) ** 2)
+            fc_read = fc_excited
+            warn_minimum = f_min <= fc_excited
             aperture = "declared" if self._uses_nonuniform_mesh else "realized"
             cutoff_basis = (f"analytic cutoff of the {aperture} aperture; "
                             "discrete cell budget exceeded")
         else:
             cfg = _preflight_entry_config(
-                self, replace(entry, n_modes=1, mode=(m0, n0), mode_type=mode_type), grid=grid)
+                self, replace(entry, n_modes=1, mode=(m0, n0), mode_type=mode_type, freqs=f_arr), grid=grid)
             speed = port_light_speed(cfg.medium)
-            fc_excited = float(cfg.f_cutoff)
+            fc_read = fc_excited = float(cfg.f_cutoff)
+            with ensure_compile_time_eval():
+                dispersion = port_dispersion(cfg)
+                warn_minimum = bool(np.any(~np.asarray(dispersion.travels) & ~np.asarray(dispersion.at_mesh_limit)))
+            if not is_tracer(cfg.dt) and 0 < math.pi * float(cfg.dt) * fc_excited < 1:
+                fc_read = math.asin(math.pi * float(cfg.dt) * fc_excited) / (math.pi * float(cfg.dt))
             cutoff_basis = f"builder {entry.mode_profile} cutoff"
     except ValueError:
         return
     except RuntimeError as exc:
-        _w.warn(f"Waveguide preflight could not build the driven mode ({exc!r}); "
+        warnings.warn(f"Waveguide preflight could not build the driven mode ({exc!r}); "
                 "cutoff checks are unchecked for this port.", AccuracyWarning, stacklevel=2)
         return
 
@@ -862,11 +856,9 @@ def _emit_waveguide_port_cutoff_findings(
     def _fc_gd(m, n, _a=a_gd, _b=b_gd):
         return (speed / 2.0) * math.sqrt((m / _a) ** 2 + (n / _b) ** 2)
 
-    f_arr = _waveguide_source_freqs(self, entry)
-    f_min = float(f_arr.min())
     f0_resolved = self._resolve_waveguide_f0(entry, f_arr)
     if f0_resolved <= fc_excited:
-        _w.warn(
+        warnings.warn(
             PreflightWarning(
                 f"Waveguide port '{entry.name}': source center "
                 f"f0={f0_resolved / 1e9:.3f} GHz is at or below the "
@@ -883,15 +875,16 @@ def _emit_waveguide_port_cutoff_findings(
             ),
             stacklevel=4,
         )
-    if f_min is not None and f_min <= fc_excited:
-        _w.warn(
+    if warn_minimum:
+        at_step = " at this time step" if fc_read != fc_excited else ""
+        warnings.warn(
             PreflightWarning(
                 f"Waveguide port '{entry.name}': minimum measurement "
                 f"frequency {f_min / 1e9:.3f} GHz is at or below the "
                 f"{mode_type}{m0}{n0} cutoff "
-                f"fc={fc_excited / 1e9:.3f} GHz ({cutoff_basis}). Below-cutoff bins "
-                f"produce junk S-parameters and NaN gradients under "
-                f"jax.grad. Restrict freqs to f > fc.",
+                f"fc={fc_read / 1e9:.3f} GHz{at_step} ({cutoff_basis}). "
+                f"At or below cutoff this mode carries no power wave, so "
+                f"S entries involving it are NaN. Restrict freqs to f > fc.",
                 **finding_subjects(self, objects=(entry,)),
                 code="port_freqs_below_cutoff",
                 source="_check_waveguide_port_evanescent",
@@ -941,7 +934,7 @@ def _emit_waveguide_port_cutoff_findings(
             f"or increase port-to-obstacle distance.")
     else:
         return
-    _w.warn(PreflightWarning(message, **finding_subjects(self, objects=(entry,)),
+    warnings.warn(PreflightWarning(message, **finding_subjects(self, objects=(entry,)),
                              code="port_evanescent", source="_check_waveguide_port_evanescent"),
             stacklevel=4)
 

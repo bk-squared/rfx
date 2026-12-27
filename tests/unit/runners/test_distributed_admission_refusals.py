@@ -1,6 +1,6 @@
 """Refuse the input classes the distributed lanes would drop or get wrong.
 
-Periodic/Bloch boundaries, reference-plane and passive ports, surface monitors
+Periodic/Bloch boundaries, reference-plane ports, surface monitors
 (flux, DFT planes), Kerr materials, subgridding.
 
 Exercise the public dispatch and the shard_map runner entry with two CPU
@@ -265,14 +265,20 @@ def test_reference_plane_wire_port_is_refused(entry):
 
 @pytest.mark.parametrize("entry", ENTRIES)
 @pytest.mark.parametrize("waveform", ("explicit", "default"))
-def test_passive_port_is_refused(entry, waveform):
+def test_passive_lumped_load_is_not_driven(entry, waveform):
     """A passive 50 ohm port has no applied excitation, including waveform=None."""
     port = {"impedance": 50.0, "excite": False}
     if waveform == "explicit":
         port["waveform"] = GaussianPulse(f0=7.5e9, bandwidth=0.8)
     sim = _build(entry=entry, port=port)
     assert (sim._ports[0].waveform is None) == (waveform == "default")
-    _assert_refused(sim, entry, "excite=False", "drive the port", "waveform=None")
+    result = _run(sim, entry, compute_s_params=False)
+    assert not np.any(result.time_series)
+    assert not np.any(result.sparam_time_records[0].samples)
+    assert result.s_params is None
+    meta, spectra = result.lumped_port_sparams[0]
+    assert not meta.excite and meta.source is None
+    assert all(channel.shape == (50,) and not np.any(channel) for channel in spectra)
 
 
 @pytest.mark.parametrize("entry", ENTRIES)

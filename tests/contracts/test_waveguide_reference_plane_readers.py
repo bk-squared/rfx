@@ -63,10 +63,11 @@ def test_a_medium_at_the_unused_probe_plane_does_not_stop_a_gradient(graded):
 
 
 def test_the_settling_verdict_of_a_matrix_reads_the_reference_planes_only():
+    """The run with the structure is read at both ports, the empty guide at the driven one, whose incident wave it gives."""
     result = guide().compute_waveguide_s_matrix(normalize="flux", n_steps=2000)
-    for drive in result.settling_witness:
-        for run in drive["runs"]:
-            assert set(run["per_record_db"]) == {f"port{k}/{name}" for k in range(2) for name in ("v_ref_t", "i_ref_t")}
+    for driven, drive in enumerate(result.settling_witness):
+        for run, ports in zip(drive["runs"], ((0, 1), (driven,)), strict=True):
+            assert set(run["per_record_db"]) == {f"port{k}/{name}" for k in ports for name in ("v_ref_t", "i_ref_t")}
 
 
 def test_the_clearance_message_knows_the_medium_and_sees_a_dielectric():

@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Union
 
+from rfx._traced_inputs import admit_traced_inputs
 from rfx.errors import RfxRefusal
 
 BOUNDARY_TOKENS = ("cpml", "upml", "pec", "pmc", "periodic")
@@ -83,6 +84,7 @@ class Boundary:
     conformal: bool = False
 
     def __post_init__(self):
+        admit_traced_inputs("Boundary", {"lo_thickness": self.lo_thickness, "hi_thickness": self.hi_thickness})
         if isinstance(self.conformal, str):
             raise ValueError(f'Boundary(conformal={self.conformal!r}) is unsupported; '
                              'declare conformal_pec="cut_cell_floor" at run level')

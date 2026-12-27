@@ -269,3 +269,14 @@ def test_phase_mask_is_absolute_at_different_band_peaks():
         _, meta = _residual(s21)
         assert meta['masked_bins'] == 1
         assert meta['n_bins'] == FREQS.size - 1
+
+
+@pytest.mark.parametrize("side", [0, 1])
+def test_phase_residual_requires_constant_axial_pitch(side):
+    from rfx.measurement.waveguide_s import _waveguide_s21_phase_residual
+
+    cfgs = _fake_cfgs()
+    cfgs[side].h_offsets = ((DX_M / 2, DX_M), (DX_M, DX_M))
+    rms, meta = _waveguide_s21_phase_residual(
+        _two_port(np.ones_like(FREQS)), FREQS, _planes(), cfgs)
+    assert rms is None and "constant axial pitch" in meta["reason"]

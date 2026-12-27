@@ -4,6 +4,7 @@ from typing import Any, Self, TYPE_CHECKING
 from collections.abc import Iterable
 
 import jax
+from rfx._traced_inputs import admit_traced_inputs
 from rfx.geometry.composite import drawn_entry, is_shape_of
 from rfx.geometry.csg import Shape
 
@@ -30,10 +31,14 @@ class _WallLossMixin:
         or ``faces``, a subset of the six PEC domain face names. Surface
         resistance is sqrt(pi*f0*mu0/sigma_bulk); reactance is not modelled.
         Uniform and graded run()/forward() support staircase solids.
+        Where metal solids overlap, the one added last owns the cells, as with
+        other materials: a lossy solid added after the metal it lies in keeps
+        its loss. A lossy solid with no surface left is refused.
         Loss is evaluated on the grid faces. On curved or slanted walls
         it stays too large on any mesh, about 1.2 times for a round rod.
         Check loss or Q against a reference for the same mode before use.
         """
+        admit_traced_inputs("Simulation.add_wall_loss", locals())
         if (shape is None) == (faces is None):
             raise RfxRefusal("add_wall_loss requires exactly one of shape or faces")
         for name, value in (("sigma_bulk", sigma_bulk), ("f0", f0)):
@@ -104,6 +109,7 @@ class _WallLossMixin:
         ``eps_r`` must stay at 1; the sheet uses its cells' permittivity.
         Declare surrounding dielectric with ``add(..., material=...)``.
         """
+        admit_traced_inputs("Simulation.add_pinned_sheet", locals())
         from rfx.materials.thin_conductor import PinnedSheet
         self._pinned_sheets.append(PinnedSheet(
             normal_axis=normal_axis, plane_index=plane_index,

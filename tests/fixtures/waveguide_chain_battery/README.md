@@ -51,7 +51,7 @@ finishes, then assembled). `fixture.json` is read by
 `tests/oracle/test_waveguide_chain_battery_closure.py` and
 `tests/unit/sparams/test_waveguide_reciprocity_advisory.py`; the schema-4
 `fixture_931_…` file (through `tests/_waveguide_chain_battery_enforcement.py`) and
-`fixture_live_cells_20261226.json` by `tests/oracle/test_waveguide_chain_battery_v18_close.py`;
+`fixture_live_cells_20261227.json` by `tests/oracle/test_waveguide_chain_battery_v18_close.py`;
 `fixture_v18_close.json`, `fixture_guide_cell_aperture.json` and `fixture_1012_…` are records no test
 reads. The former schema-1
 and schema-2 replay modules are no longer in this tree. Each run's pre-declaration
@@ -64,26 +64,27 @@ replay: `tests/_waveguide_chain_battery_gates.py`.
 
 ## Live cell reference
 
-`fixture_live_cells_20261226.json` is the reference for the CPU and GPU live **cell** comparisons. A
-waveguide port now launches through both planes of its magnetic step and reads each mode on the points where
-the field components lie, so every cell moved and all 18 were measured again. All 18 are closer to the
-closed form than the record they replace. Largest |S − closed form| over the band, previous → new:
+`fixture_live_cells_20261227.json` is the reference for the CPU and GPU live **cell** comparisons. The port
+splits its waves at the measurement plane, where the magnetic field is the mean of two samples half a cell away;
+that mean now counts as cos(βΔx/2) of the wave (rfx#3851). All 18 cells were measured again. Largest
+|S − closed form| over the band, previous → new:
 
 | Case, normalization | coarse (9 cells) | mid (18 cells) | fine (36 cells) |
 |---|---|---|---|
-| empty guide, false | 0.0962 → 0.0933 | 0.0237 → 0.0228 | 0.0059 → 0.0057 |
-| empty guide, flux | 0.0960 → 0.0933 | 0.0237 → 0.0228 | 0.0059 → 0.0057 |
-| PEC short, false | 0.1194 → 0.1017 | 0.0310 → 0.0253 | 0.0079 → 0.0063 |
-| PEC short, flux | 0.0985 → 0.0929 | 0.0250 → 0.0230 | 0.0063 → 0.0057 |
-| slab, false | 0.2866 → 0.2812 | 0.0607 → 0.0570 | 0.0149 → 0.0138 |
-| slab, flux | 0.2791 → 0.2771 | 0.0581 → 0.0555 | 0.0141 → 0.0134 |
+| empty guide, false | 0.0933 → 0.0933 | 0.0228 → 0.0228 | 0.0057 → 0.0057 |
+| empty guide, flux | 0.0933 → 0.0933 | 0.0228 → 0.0228 | 0.0057 → 0.0057 |
+| PEC short, false | 0.1017 → 0.0875 | 0.0253 → 0.0214 | 0.0063 → 0.0053 |
+| PEC short, flux | 0.0929 → 0.0875 | 0.0230 → 0.0214 | 0.0057 → 0.0053 |
+| slab, false | 0.2812 → 0.2771 | 0.0570 → 0.0549 | 0.0138 → 0.0131 |
+| slab, flux | 0.2771 → 0.2771 | 0.0555 → 0.0549 | 0.0134 → 0.0131 |
 
-What remains falls about with the square of the cell. The closed forms use the
-continuous phase constant for every case; `cell_provenance` holds them, with the largest difference between
-the new and the previous cell. Geometry, meshes, time steps, record length and preflight codes are unchanged.
-The cells were measured on a Mac CPU; a Linux CPU run of the same tree differs from the previous record by
-the same amounts on the 12 coarse and mid cells. A null `settling_db` is a record witness that returned NaN
-(cannot judge). SHA-256: `eead27526ca936a8c4bd63bc3e969174fca2b38b909b4db6fe6d952365c67cff`.
+In the empty guide the largest |S11| with `normalize=False` falls from 0.0166, 0.0041 and 0.0010 to 9e-6, 7e-7 and
+8e-7; its largest entry above is S21, whose phase follows the mesh. What remains falls about with the square of the
+cell. The closed forms use the continuous phase constant for every case; `cell_provenance` holds them, with the
+largest difference between the new and the previous cell. Geometry, meshes, time steps, record length and preflight
+codes are unchanged. The cells were measured on a Mac CPU. The previous record, `fixture_live_cells_20261226.json`, is
+in the history of the repository. A null `settling_db` is a record witness that returned NaN (cannot judge).
+SHA-256: `89434ebe3ae533820f5f5d00793ef567b4e9e1179bfd631ac11e450a10755de0`.
 
 ## #1012 live cell record (no longer read)
 

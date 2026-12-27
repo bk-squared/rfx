@@ -512,8 +512,8 @@ class CoaxialLineReflection(NamedTuple):
     ``gamma`` is the matrix-pencil estimate of the complex propagation constant
     (rad/m, with a positive imaginary part = phase constant beta). ``reflection``
     is the complex reflection coefficient Gamma at ``reference_plane_m``.
-    ``recurrence_residual`` is the single-TEM-mode cleanliness gate (0 = a clean
-    two-wave field; >~0.1 flags multi-mode/under-resolved contamination).
+    ``recurrence_residual`` is the single-TEM-mode cleanliness gate. It is
+    NaN without distinct waves and zero for an exact travelling sequence.
     ``fit_residual`` is the relative two-wave least-squares residual.
     """
 
@@ -598,6 +598,20 @@ def _coax_endpoint(v, negative, lossy):
     return d, propagating & (jnp.abs(d * (d + 2)) > 8 * jnp.finfo(v.dtype).eps)
 
 
+def _recurrence_residual(v, p, den, propagating_ok, xp):
+    """The misfit of the two neighbours of a plane, relative to their fitted sum or, where that is larger, to the plane's own voltage.
+
+    A quarter wavelength apart on a lossless line the fitted sum vanishes and measures nothing.
+    Without two distinct waves a recurrence cannot certify a TEM fit.
+    """
+    error = v[:-2] + v[2:] - p * v[1:-1]
+    scale = xp.maximum(xp.abs(p), 1.) ** 2 * den
+    valid = propagating_ok & (scale > 0)
+    ratio = xp.sum(xp.abs(error) ** 2) / xp.where(valid, scale, 1.)
+    residual = xp.where(ratio == 0., 0., xp.sqrt(xp.where(ratio == 0., 1., ratio)))
+    return xp.where(valid, residual, xp.nan)
+
+
 def _coaxial_line_reflection_jnp(
     z, plane_voltages, *, reference_plane_m, D, z0, load_below, lossy=False, _bin_ok=True
 ) -> CoaxialLineReflection:
@@ -631,10 +645,7 @@ def _coaxial_line_reflection_jnp(
 
     gamma = jax.lax.cond(near, endpoint_phase, _coax_acosh, safe_h) / D
     gamma = jnp.where(jnp.imag(gamma) < 0.0, jnp.conj(gamma), gamma)
-    rec_den = jnp.abs(p) ** 2 * den
-    rec_arg = jnp.sum(jnp.abs((Vm + Vp) - p * Vc) ** 2) / jnp.where(rec_den > 0, rec_den, 1.)
-    rec_ok = rec_arg > 0.0
-    rec_resid = jnp.where(rec_ok, jnp.sqrt(jnp.where(rec_ok, rec_arg, 1.0)), 0.0)
+    rec_resid = _recurrence_residual(V, p, den, prop_ok, jnp)
 
     zc = jnp.asarray(z) - z0
     Phi = jnp.stack([jnp.exp(+gamma * zc), jnp.exp(-gamma * zc)], axis=1)
@@ -661,7 +672,7 @@ def _coaxial_line_reflection_jnp(
     return CoaxialLineReflection(
         gamma=jnp.where(prop_ok, gamma, jnp.nan + 1j * jnp.nan),
         reflection=reflection,
-        recurrence_residual=jnp.where(rec_den > 0, rec_resid, jnp.nan),
+        recurrence_residual=rec_resid,
         fit_residual=jnp.where(prop_ok, fit_resid, jnp.nan),
         forward_amp=jnp.where(prop_ok, v_inc * scale, jnp.nan + 1j * jnp.nan),
         backward_amp=jnp.where(prop_ok, v_ref * scale, jnp.nan + 1j * jnp.nan),
@@ -758,8 +769,7 @@ def coaxial_line_reflection_from_plane_voltages(
     gamma = np.arccosh(safe_h) / D
     if np.imag(gamma) < 0.0:
         gamma = np.conj(gamma)
-    rec_den = np.abs(p) ** 2 * den
-    rec_resid = float(np.sqrt(np.sum(np.abs((Vm + Vp) - p * Vc) ** 2) / rec_den)) if rec_den > 0 else np.nan
+    rec_resid = float(_recurrence_residual(V, p, den, prop_ok, np))
 
     Phi = np.stack([np.exp(+gamma * (z - z0)), np.exp(-gamma * (z - z0))], axis=1)
     AB, *_ = np.linalg.lstsq(Phi, V, rcond=None)

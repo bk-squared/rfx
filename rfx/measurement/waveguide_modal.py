@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from typing import NamedTuple
 import jax.numpy as jnp
-import numpy as np
 from rfx.core.jax_utils import is_tracer
 from rfx.model.waveguide_modes import (
     WaveguidePortConfig,
     component_areas,
-    _compute_beta,
     _compute_mode_impedance,
-    port_dispersion, propagation_pitch,
+    port_dispersion,
 )
+from rfx.measurement.waveguide_power import current_samples
 from rfx.model.waveguide_planes import h_weights
 from rfx.measurement.waveguide_s import (
     _shift_modal_waves,
@@ -93,24 +92,26 @@ def overlap_modal_amplitude(
     is traced.
     """
     freq = cfg.src_fcen if freq is None else freq
-    freqs = jnp.asarray([freq])
-    dispersion = port_dispersion(cfg, freqs)
+    freqs = jnp.asarray([freq], dtype=jnp.result_type(cfg.freqs, jnp.float32))
+    dispersion = port_dispersion(cfg, freqs, plane=x_idx)
     travels = dispersion.travels[0]
     if not is_tracer(travels) and not travels:
         reason = ("at or above the mesh propagation limit" if dispersion.at_mesh_limit[0] else
                   f"not above the mode's cutoff of {float(cfg.f_cutoff):g} Hz")
         raise ValueError(
-            f"overlap_modal_amplitude: freq={float(freq):g} Hz is {reason}, so no wave of this mode travels.")
-    pitch = dispersion.pitch
-    half = jnp.real(dispersion.beta[0]) * pitch / 2
+            f"overlap_modal_amplitude: freq={float(freq):g} Hz is {reason}, so no wave of this mode travels. "
+            "Choose a frequency in the propagation band or refine the axial mesh.")
+    down, up, mean = current_samples(cfg, x_idx, freqs)
+    down, up, mean = down[0]**2, up[0]**2, mean[0].real
     z_mode = jnp.real(_compute_mode_impedance(
-        freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=pitch, dispersion=dispersion)[0])
+        freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=dispersion.pitch, dispersion=dispersion)[0])
     voltage = modal_voltage(state, cfg, x_idx, dx)
-    late = z_mode / jnp.cos(half) * modal_current(state, cfg, x_idx, dx)
-    slope = modal_voltage(state, cfg, x_idx + 1, dx) - modal_voltage(state, cfg, x_idx - 1, dx)
-    turn = jnp.pi * freq * cfg.dt
-    along = jnp.where(travels, jnp.sin(2 * half), 1.)
-    current = (late - jnp.sin(turn) * slope / (2 * along)) / jnp.cos(turn)
+    late = jnp.where(travels, z_mode, 0.) / jnp.where(travels, mean, 1.) * modal_current(state, cfg, x_idx, dx)
+    slope = (modal_voltage(state, cfg, x_idx + 1, dx) - modal_voltage(state, cfg, x_idx - 1, dx)
+             - voltage * (up.real - down.real))
+    turn = jnp.where(travels, jnp.pi * freqs[0] * cfg.dt, 0.)
+    along = jnp.where(travels, up.imag + down.imag, 1.)
+    current = (late - jnp.sin(turn) * slope / along) / jnp.cos(turn)
     scale = 2.0 * mode_self_overlap(cfg, dx)
     forward, backward = (voltage + current) / scale, (voltage - current) / scale
     return jnp.where(travels, forward, jnp.nan), jnp.where(travels, backward, jnp.nan)
@@ -205,21 +206,18 @@ def update_overlap_dft(
 def _overlap_to_waves(
     p1_dft: jnp.ndarray,
     p2_dft: jnp.ndarray,
-    z_mode: jnp.ndarray,
+    cfg: WaveguidePortConfig,
+    plane: int,
     c_stored: float,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Convert overlap cross-product DFTs to forward/backward modal amplitudes.
+    """Convert the overlap cross-product DFTs of one plane to forward/backward modal amplitudes.
 
-    a_fwd(f) = 0.5 * (P1(f) + Z_mode(f) * P2(f)) / C_stored
-    a_bwd(f) = 0.5 * (P1(f) - Z_mode(f) * P2(f)) / C_stored
-
-    The Z_mode scaling compensates for the stored h_mode profiles being
-    un-normalized by impedance (h_stored = Z_mode * H_mode_physical).
+    The voltage waves of ``modal_waves`` over the self-overlap C_stored of the mode.
     """
+    from rfx.measurement.waveguide_power import modal_waves
     safe_c = max(abs(c_stored), 1e-30)
-    a_fwd = 0.5 * (p1_dft + z_mode * p2_dft) / safe_c
-    a_bwd = 0.5 * (p1_dft - z_mode * p2_dft) / safe_c
-    return a_fwd, a_bwd
+    a_fwd, a_bwd = modal_waves(cfg, p1_dft, p2_dft, plane)
+    return a_fwd / safe_c, a_bwd / safe_c
 
 
 def extract_waveguide_sparams_overlap(
@@ -251,26 +249,17 @@ def extract_waveguide_sparams_overlap(
         S-parameters at the (optionally shifted) planes.
     """
     from rfx.measurement.waveguide_s import require_probe_medium
-    from rfx.measurement.waveguide_power import power_wave_ratio, warn_power_waves
+    from rfx.measurement.waveguide_power import beta_beside, power_wave_ratio, warn_power_waves
     require_probe_medium(cfg)
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=propagation_pitch(cfg), medium=cfg.medium)
-    z_mode = _compute_mode_impedance(
-        cfg.freqs,
-        cfg.f_cutoff,
-        cfg.mode_type,
-        medium=cfg.medium,
-        dt=cfg.dt,
-        dx=propagation_pitch(cfg),
-    )
     c_stored = mode_self_overlap(cfg, cfg.dx)
     p2_ref = acc.p2_ref_dft
     p2_probe = acc.p2_probe_dft
 
     fwd_ref, bwd_ref = _overlap_to_waves(
-        acc.p1_ref_dft, p2_ref, z_mode, c_stored
+        acc.p1_ref_dft, p2_ref, cfg, cfg.ref_x, c_stored
     )
     fwd_probe, bwd_probe = _overlap_to_waves(
-        acc.p1_probe_dft, p2_probe, z_mode, c_stored
+        acc.p1_probe_dft, p2_probe, cfg, cfg.probe_x, c_stored
     )
 
     if cfg.direction.startswith("+"):
@@ -281,11 +270,12 @@ def extract_waveguide_sparams_overlap(
         a_inc_probe = bwd_probe
 
     step_sign = 1 if cfg.direction.startswith("+") else -1
-    a_inc_ref, a_out_ref = _shift_modal_waves(a_inc_ref, a_out_ref, beta, ref_shift, step_sign)
+    a_inc_ref, a_out_ref = _shift_modal_waves(
+        a_inc_ref, a_out_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
     a_inc_probe, _ = _shift_modal_waves(
         a_inc_probe,
         jnp.zeros_like(a_inc_probe),
-        beta,
+        beta_beside(cfg, cfg.probe_x, probe_shift),
         probe_shift,
         step_sign,
     )

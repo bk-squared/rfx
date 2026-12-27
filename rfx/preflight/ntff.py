@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from rfx.preflight._subjects import finding_subjects
@@ -177,8 +178,7 @@ def _validate_ntff_inverse_design(
 
     try:
         has_pec_geom = any(
-            self._resolve_material(e.material_name).sigma
-            >= self._PEC_SIGMA_THRESHOLD
+            declared_as_pec(self._resolve_material(e.material_name).sigma, self._PEC_SIGMA_THRESHOLD, e.material_name)
             for e in self._geometry)
     except KeyError:
         has_pec_geom = False

@@ -65,10 +65,11 @@ def adjoint_wavelet_sources(ctx, electric, magnetic, freqs, length, dtype):
     """Prepare the E and H injections under one spectral accuracy check."""
     targets = [t for _, _, t in electric]
     if magnetic:
-        half_step = jnp.exp(-1j * jnp.pi * freqs * ctx.dt)
+        half_step = jnp.asarray(np.exp(-1j * np.pi * np.asarray(freqs, np.float64) * ctx.dt),
+                                jnp.result_type(dtype, jnp.complex64))
         targets.extend(t * half_step.reshape((-1,) + (1,) * (t.ndim - 1))
                        for _, _, t in magnetic)
-    coefficients = _checked_wavelet_coefficients(freqs, ctx.dt, length, targets)
+    coefficients = _checked_wavelet_coefficients(freqs, ctx.dt, length, targets, dtype)
     electric_weights = [(name, slot, w)
                         for (name, slot, _), w in zip(electric, coefficients)]
     mu = (ctx.materials.components.mu_update if ctx.materials.components is not None
@@ -81,7 +82,7 @@ def adjoint_wavelet_sources(ctx, electric, magnetic, freqs, length, dtype):
         weights.append((name, slot, w, db))
 
     def inject(frame):
-        basis = _wavelet_basis(freqs, ctx.dt, length, frame.step_idx.astype(dtype))
+        basis = _wavelet_basis(freqs, ctx.dt, length, frame.step_idx, dtype)
         for name, slot, w, db in weights:
             value = _wavelet_sample(basis, w)
             increment = -db * value

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, TYPE_CHECKING
 
 from rfx.measurement.plane_records import update_plane_records
@@ -188,7 +189,7 @@ def make_uniform_step(
                 high_wall=high_wall, stencil_order=ctx.stencil_order, **bloch_args,
                 boundary=ctx.curl_boundary if ctx.stencil_order == 4 else None,
                 magnetic_factors=invariants["magnetic_factors"],
-                h_row_factors=invariants["h_row_factors"])
+                h_row_factors=invariants["h_row_factors"], **({} if metal is None else dict(free=metal)))
 
     def h_boundary(frame: UniformFrame):
         """Correct incident H, absorb outgoing H, and damp conductor cells."""
@@ -255,6 +256,7 @@ def make_uniform_step(
                 stencil_order=ctx.stencil_order,
                 **bloch_args,
                 boundary=ctx.curl_boundary,
+                free=metal,
                 **face_args,
             )
 
@@ -266,6 +268,7 @@ def make_uniform_step(
                     stencil_order=ctx.stencil_order,
                     bloch=ctx.bloch,
                     boundary=ctx.curl_boundary,
+                    free=metal,
                     **pad_frame,
                 )
 
@@ -290,7 +293,7 @@ def make_uniform_step(
                     materials=materials,
                     inv_eps_r_update=cpml_inv_eps_r,
                     e_loss=in_loop_loss(invariants["e_loss"], dt),
-                    e_curl_coeff=dispersive_curl(
+                    e_curl_coeff=invariants.get("cpml_face_curl") or dispersive_curl(
                         ctx.debye_coeffs if ctx.use_debye else None,
                         ctx.lorentz_coeffs if ctx.use_lorentz else None, dt),
                     boundary=ctx.curl_boundary)
@@ -305,6 +308,24 @@ def make_uniform_step(
         if ctx.use_design_occupancy:
             st = apply_pec_occupancy_box(st, given, ctx.design_occupancy.write, ctx.design_occupancy.keep)
         return st
+
+    def open_edges():
+        """The share of each E edge that metal inside the box leaves open, for the wide curls."""
+        if ctx.stencil_order != 4 or not (ctx.use_pec_edges or ctx.use_pec_occupancy
+                                          or ctx.use_design_occupancy or ctx.use_sheet_impedance):
+            return None
+        kept = (*(materials.edge_keep if ctx.use_pec_occupancy else ()),
+                *(ctx.design_occupancy.keep if ctx.use_design_occupancy else ()))
+        one = jnp.ones(grid.shape, jnp.result_type(jnp.float32, *kept))
+        st = partly_metal(FDTDState(one, one, one, None, None, None, None))
+        if ctx.use_pec_edges:
+            st = pec_walls.apply_pec_edges(st, ctx.pec_edge_masks)
+        if ctx.use_sheet_impedance:
+            st = pec_walls.apply_pec_edges(
+                st, tuple(getattr(ctx.sheet_impedance, "mask_e" + a) for a in "xyz"))
+        return st.ex, st.ey, st.ez
+
+    metal = open_edges()
 
     def pec(frame: UniformFrame):
         """Enforce frozen cells, realized edges and occupancy before sheets."""
@@ -335,7 +356,7 @@ def make_uniform_step(
                 _curls = _curl_h(
                     frame.st.hx.astype(_scd), frame.st.hy.astype(_scd),
                     frame.st.hz.astype(_scd), dx, periodic,
-                    ctx.stencil_order, ctx.bloch, boundary=ctx.curl_boundary)
+                    ctx.stencil_order, ctx.bloch, boundary=ctx.curl_boundary, free=metal)
                 frame.st = _apply_sheet_e(
                     frame.st, frame.e_prev_sheet, _curls, ctx.sheet_impedance,
                     _sheet_coeffs, frame.e_added)
@@ -375,6 +396,9 @@ def make_uniform_step(
         from rfx.stepping.kerr import kerr_step
         kerr_geometry = dict(periodic=periodic, high_wall=high_wall, shape=grid.shape, scale=ctx.kerr_scale,
                              falling=ctx.kerr_falling)
+        kerr_law = partial(kerr_step, **kerr_geometry)
+        if ctx.recompute_kerr:
+            kerr_law = jax.checkpoint(kerr_law, prevent_cse=False)
 
     def kerr(frame: UniformFrame):
         """The Kerr law for the field as it stands, with the displacement of the last step. An edge that is partly metal
@@ -383,7 +407,7 @@ def make_uniform_step(
         if ctx.use_pec_occupancy or ctx.use_design_occupancy:
             scaled = partly_metal(frame.st._replace(ex=stored[0], ey=stored[1], ez=stored[2]))
             stored = (scaled.ex, scaled.ey, scaled.ez)
-        return kerr_step(frame.st, stored, ctx.kerr_chi3, ctx.kerr_strength, **kerr_geometry)
+        return kerr_law(frame.st, stored, ctx.kerr_chi3, ctx.kerr_strength)
 
     def sources(frame: UniformFrame):
         """Inject the electric drives into E, then solve the lumped elements: an element's voltage holds the field

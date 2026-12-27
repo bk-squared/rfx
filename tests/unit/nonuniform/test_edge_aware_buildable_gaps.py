@@ -1,12 +1,16 @@
 """The strip/absorber gap set follows closed-form ratio bounds, not helper output."""
 
+import copy
+import pickle
 import re
+import traceback
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 
 from rfx import Box, Simulation
-from rfx.errors import RfxRefusal
+from rfx.errors import EdgeAwareProfileRefusal, RfxRefusal
 from rfx.mesh_edges import EDGE_OFFSET, SheetEdge, edge_aware_profile, edge_aware_profiles
 
 
@@ -165,6 +169,52 @@ def test_the_strip_absorber_gaps_follow_the_ratio_rule(c, axes):
     _check_preflight(c, printed_profiles)
 
 
+def _refused_strip():
+    strip = Box((2.0, 0.0, 1.0), (3.0, 3.0, 1.0))
+    return edge_aware_profiles((3.0, 3.0, 2.0), 1.0, sheets=[strip], axes="x")
+
+
+def test_lazy_refusal_solves_only_the_requested_advice_once():
+    from rfx import _edge_profile_search as search
+
+    with (
+        patch.object(search, "_solve", wraps=search._solve) as solve,
+        patch.object(search, "_find_route", wraps=search._find_route) as route,
+    ):
+        with pytest.raises(EdgeAwareProfileRefusal) as caught:
+            _refused_strip()
+        refusal = caught.value
+        assert refusal.axis == "x"
+        assert solve.call_count == route.call_count == 0
+        assert refusal.diagnostic_kind == "local"
+        assert len(refusal.blocked_runs) == 2
+        assert solve.call_count > 0 and route.call_count == 0
+        assert str(refusal) == (
+            "edge-aware axis x cannot close under the cell rule.\nAxis x:\n"
+            "[0.0, 2.0] m, gap=2.0 m (2 dx): this gap closes for no cell sizes at its ends; "
+            "it closes at nearest_below=1.64999 m and nearest_above=2.15385 m.\n"
+            "[2.0, 3.0] m, gap=1.0 m (1 dx): this gap closes for no cell sizes at its ends; "
+            "it closes at nearest_below=none m and nearest_above=1.26924 m.\n"
+            "Rule: max_ratio=1.3, edge_offset=0.35, end cells=1.0, dx ceiling=1.0 m "
+            "(pinned ends exempt), dx/10 floor=0.1 m.\n"
+            "No dx' builds group axes='x' down to dx/2; move the drawing to one of the named nearest gaps.")
+        calls = solve.call_count
+        assert refusal.route_dx is refusal.route_boundary_cell is None
+        assert refusal.args == (str(refusal),)
+        assert route.call_count == 1 and solve.call_count == calls
+
+
+@pytest.mark.parametrize("read", [
+    lambda e: e.args[0], repr, lambda e: "".join(traceback.format_exception(e)),
+    lambda e: str(copy.copy(e)), lambda e: str(copy.deepcopy(e)),
+    lambda e: str(pickle.loads(pickle.dumps(e))),
+])
+def test_lazy_refusal_exposes_the_message_on_first_read(read):
+    with pytest.raises(EdgeAwareProfileRefusal) as caught:
+        _refused_strip()
+    assert "nearest_above=2.15385 m" in read(caught.value)
+
+
 def test_an_x_oriented_strip_has_no_route_with_pinned_x_ends():
     domain, strip, slab = _drawing(2.0)
     swap = lambda point: (point[1], point[0], point[2])
@@ -286,7 +336,6 @@ def test_the_cell_ceiling_is_preserved_before_any_search_lp(monkeypatch, max_rat
 
 def test_a_single_axis_route_prints_its_own_call_and_a_building_float(monkeypatch):
     from rfx import _edge_profile_search as search
-    from rfx.errors import EdgeAwareProfileRefusal
 
     route = 0.92857123456789
     checked = []

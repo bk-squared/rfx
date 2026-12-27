@@ -150,8 +150,8 @@ def compute_rcs_jax(
         :func:`rfx.measurement.incident.measure_normal_incident_spectrum`
         (``cfg, state, n_steps, freqs, dt``) on the same ``init_tfsf`` config the run
         uses — the incident the grid carries, as ``compute_rcs`` does. The source
-        waveform's own DFT (``_incident_spectrum_amplitude``) is about 1.1 dB larger
-        than that incident and makes σ low by the same 1.1 dB.
+        waveform's own DFT (``_incident_spectrum_amplitude``) omits the mesh and
+        waveform dependence of the launch response.
 
     Returns
     -------

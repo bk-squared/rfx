@@ -152,6 +152,7 @@ def test_default_run_forms_lumped_s_as_an_explicit_request():
 
 @pytest.mark.parametrize('case', ['two_driven', 'plain_source', 'periodic', 'all_passive'])
 def test_default_run_never_refuses_for_s_it_was_not_asked_for(case):
+    """One device drives each port in turn, so two driven or only passive ports give S as well."""
     sim = scene('two_driven' if case == 'two_driven' else 'lumped')
     if case == 'all_passive':
         sim._ports[0] = replace(sim._ports[0], excite=False)
@@ -165,18 +166,34 @@ def test_default_run_never_refuses_for_s_it_was_not_asked_for(case):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         result = sim.run(n_steps=32, skip_preflight=True)
-    if case == 'periodic':
-        assert np.asarray(result.s_params).shape == (1, 1, 50)
-        assert np.isfinite(np.asarray(result.s_params)).all()
-    else:
+    if case == 'plain_source':
         assert result.s_params is None
-    isolated = [w for w in caught if 'isolated drive' in str(w.message)]
-    assert bool(isolated) == (case == 'two_driven')
+    else:
+        ports = 2 if case == 'two_driven' else 1
+        assert np.asarray(result.s_params).shape == (ports, ports, 50)
+        assert np.isfinite(np.asarray(result.s_params)).all()
+    assert not [w for w in caught if 'isolated drive' in str(w.message)]
     plain = [w for w in caught if 'do not support plain sources' in str(w.message)]
     assert bool(plain) == (case == 'plain_source')
     if case == 'two_driven':
-        s = scene('two_driven').run(n_steps=32, skip_preflight=True, compute_s_params=True).s_params
-        assert np.isfinite(np.asarray(s)).all()
+        same_bits(result.s_params, scene('two_driven').run(
+            n_steps=32, skip_preflight=True, compute_s_params=True).s_params)
+
+
+@pytest.mark.distributed
+@pytest.mark.parametrize('excite', [(True, True), (True, False), (False, False)])
+def test_distributed_default_run_forms_the_s_of_one_device(excite):
+    devices = jax.devices('cpu')
+    if len(devices) < 2:
+        pytest.skip('requires two virtual CPU devices')
+    results = []
+    for options in ({}, {'devices': devices[:2]}):
+        sim = scene('two_driven')
+        sim._ports[:] = [replace(port, excite=on) for port, on in zip(sim._ports, excite, strict=True)]
+        results.append(sim.run(n_steps=32, skip_preflight=True, **options))
+    one, multi = (np.asarray(result.s_params) for result in results)
+    assert one.shape == (2, 2, 50)
+    np.testing.assert_allclose(multi, one, rtol=0, atol=1e-4 * np.max(np.abs(one)))
 
 
 @pytest.mark.distributed

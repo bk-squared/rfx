@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from rfx._internal._precision import resolve_coefficient_dtype
-from rfx.core.jax_utils import is_tracer
 
 import math
 
@@ -74,18 +73,19 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
                                for d in range(3))
     else:
         shape = tuple(grid.shape) if grid is not None else ()
-    from rfx.api._ad_carry import pullback_step_bytes, read_carry
-    replay_tables = []
+    from rfx.api._ad_carry import kerr_pullback_bytes, pullback_step_bytes, read_carry
+    replay_tables, kerr_branches = [], []
     saved, excluded, carry_warnings = read_carry(sim, grid, n_steps, design_box=design_box, design=design,
         shape=shape, checkpoint=checkpoint, checkpoint_every=checkpoint_every,
-        checkpoint_segments=checkpoint_segments, n_warmup=n_warmup, replay_tables=replay_tables)
+        checkpoint_segments=checkpoint_segments, n_warmup=n_warmup, replay_tables=replay_tables,
+        kerr_branches=kerr_branches)
     carry = sum(x["bytes"] for x in saved)
     resident = face_record_resident_bytes(sim, grid, n_steps, checkpoint=checkpoint,
         checkpoint_every=checkpoint_every, checkpoint_segments=checkpoint_segments, n_warmup=n_warmup)
     tape = carry if window is None else (6 if design == "permittivity" else 3) * window * 4
     kind = "box" if window is not None else "whole-grid"
     recomputed = checkpoint and not segmented
-    kerr = not recomputed and any(is_tracer(m.chi3) or m.chi3 != 0 for m in sim._materials.values())
+    kerr = bool(kerr_branches) and not recomputed
     step = (pullback_step_bytes(sim, design=design, design_box=design_box, shape=shape)
             if design == "loads" or kerr else 0)
     if design == "loads":
@@ -106,6 +106,8 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
     if kerr:
         tape = max(tape, step)
         fixed += max(step - carry, 0)
+    if kerr_branches:
+        fixed += kerr_pullback_bytes(shape, falling=any(kerr_branches))
     return dict(saved=saved, excluded_linear=excluded, carry_warnings=carry_warnings,
                 replay_table_bytes=sum(size for _, size in replay_tables),
                 replay_table_bytes_by_kind=tuple(replay_tables),

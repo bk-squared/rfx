@@ -151,7 +151,7 @@ def map_terms(pole, mask, dt, shape, fractions, *, periodic, high_wall, cell_siz
     if si_tracer and _pole_underflow_check_enabled():
         k = pole_underflow_guard(k, (ks,), scalar=False)
     strength = RelativeStrength(pole.kappa.reference, ks) if relative else (RelativeStrength(1.0, ks) if si_tracer else ks)
-    edge_xp = np if concrete and not constant_delta else jnp
+    edge_xp = np if concrete and not constant_delta and not is_tracer(pole.omega_0) else jnp
     mk = edge_xp.asarray(xp.where(occupied, k, 0.))
     kwargs = dict(periodic=periodic, high_wall=high_wall, cell_sizes=cell_sizes, array_module=edge_xp)
     weights = edge_mean_components(mk, **kwargs)

@@ -140,12 +140,12 @@ def with_empty_pieces(line, least):
                          sides=paint, bodies=())
 
 
-def _picked(tree, shape, index):
+def picked(tree, shape, index):
     """The samples at ``index`` of every array that ends in the sample axes; anything else as it is."""
     if isinstance(tree, dict):
-        return {key: _picked(value, shape, index) for key, value in tree.items()}
+        return {key: picked(value, shape, index) for key, value in tree.items()}
     if isinstance(tree, (tuple, list)):
-        parts = [_picked(value, shape, index) for value in tree]
+        parts = [picked(value, shape, index) for value in tree]
         return type(tree)(*parts) if hasattr(tree, "_fields") else type(tree)(parts)
     if np.ndim(tree) < len(shape):
         return tree
@@ -167,7 +167,7 @@ def sampled_tangent(law, geometry, primals, tangents, old, mask):
         size = next((n for n in SAMPLE_BLOCKS if count - start <= n), SAMPLE_BLOCKS[-1])
         rows = np.minimum(np.arange(start, start + size), count - 1)
         used = min(size, count - start)
-        fixed, values, along = _picked((geometry, primals, tangents), shape, tuple(i[rows] for i in index))
+        fixed, values, along = picked((geometry, primals, tangents), shape, tuple(i[rows] for i in index))
         block = material_tangent(np, law, fixed, values, along)
         here = (..., *(i[start:start + used] for i in index))
         for whole, part in zip(jax.tree.leaves(result), jax.tree.leaves(block), strict=True):

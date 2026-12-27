@@ -177,7 +177,7 @@ def build_nonuniform_grid(
             dt=dt, dt_min_cell=dt_min_cell, dt_caller=dt_caller,
             nominal_profiles=nominal_profiles, periodic_axes=periodic_axes, domain=tuple(map(float, domain)),
             snap=snap, wrapped_axes=wrapped_axes,
-        )
+        )._replace(freq_max=freq_max)
 
 
 def assemble_materials_nu(
@@ -588,13 +588,11 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         raise ValueError("energy_windows does not support stop_fn")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
 
-    from rfx.runners._admission import _s_matrix_ports, graded_lumped_default_s
+    from rfx.runners._admission import graded_run_scan, graded_lumped_default_s
     from rfx.measurement.port_s_contract import passive_record_diagnostic
     passive_diagnostic = passive_record_diagnostic(sim)
-    single_lumped = (len(sim._ports) == 1 and sim._ports[0].extent is None
-                     and sim._ports[0].is_port and sim._ports[0].excite)
     scan = (lane == "run_nonuniform" and not _drive_scan and compute_s_params is not False
-            and _s_matrix_ports(sim) and not single_lumped
+            and graded_run_scan(sim)
             and (compute_s_params is True or s_param_freqs is not None
                  or any(p.is_port and p.extent is not None for p in sim._ports)
                  or graded_lumped_default_s(sim)))
