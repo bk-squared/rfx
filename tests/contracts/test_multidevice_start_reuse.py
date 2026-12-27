@@ -14,7 +14,8 @@ def model(graded, boundary='cpml'):
     extra = {'cpml_layers': 4} if boundary == 'cpml' else {}
     if graded:
         extra['dz_profile'] = np.r_[np.full(8, DX), np.full(8, .8 * DX), np.full(8, DX)]
-    sim = Simulation(freq_max=10e9, domain=(.024, .016, None if graded else .02), dx=DX, boundary=boundary,
+    height = float(np.sum(extra['dz_profile'])) if graded else .02
+    sim = Simulation(freq_max=10e9, domain=(.024, .016, height), dx=DX, boundary=boundary,
                      precision='float32', **extra)
     centre = (.012, .008, .008)
     sim.add_source(centre, 'ez', amplitude_kind='current', waveform=GaussianPulse(f0=5e9, bandwidth=.8))
