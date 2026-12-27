@@ -551,7 +551,7 @@ error message tells you to do; the last names the test that pins the refusal.
 
 ## S-parameters
 
-`run()` computes the port S-matrix by default where its path supports it (pass `compute_s_params=False` to skip it; on the graded mesh, lumped-port S comes from a drive scan with `compute_s_params=True`, and by default only when every port is lumped and one is driven); `forward()` computes it only when `port_s11_freqs` is given.
+`run()` computes the port S-matrix by default where its path supports it (pass `compute_s_params=False` to skip it; lumped ports give the full matrix by default on uniform and graded meshes, whatever number of them is driven); `forward()` computes it only when `port_s11_freqs` is given.
 
 This part answers three questions for each public primitive: does it define a
 port impedance and a reference plane, which calculator computes its

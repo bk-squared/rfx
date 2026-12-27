@@ -83,9 +83,8 @@ reference run at the driven port, so reflection and transmission share the
 declared planes. S21 keeps the one-way grid dispersion between the planes, as
 with `normalize=False`. For an insertion ratio, divide S21 by S21 of the same
 guide without the device, at the same planes. `normalize=True` cannot be
-differentiated; `False` and `"flux"` can. With `"flux"` the slope of S11 reads 0 at
-an exact match, so do not start an optimization from an empty guide with it (see
-[Known limitations](/rfx/support/known-limitations/)).
+differentiated; `False` and `"flux"` can, also at an exact match such as an empty
+guide.
 
 With `normalize=False`, a passive strong reflector can read slightly above
 |S| = 1. Every S-matrix is checked for a largest singular value above 1.01,
