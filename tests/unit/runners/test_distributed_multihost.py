@@ -25,9 +25,9 @@ pytestmark = pytest.mark.distributed
 _FIELDS = ("ex", "ey", "ez", "hx", "hy", "hz")
 
 
-def _build_box(boundary, *, dz_profile=None):
+def _build_box(boundary, *, dz_profile=None, length=15e-3):
     sim = Simulation(
-        freq_max=15e9, domain=(15e-3, 7e-3, 7e-3), dx=1e-3,
+        freq_max=15e9, domain=(length, 7e-3, 7e-3), dx=1e-3,
         boundary=boundary, cpml_layers=2 if boundary == "cpml" else 0,
         dz_profile=dz_profile,
     )
@@ -164,30 +164,33 @@ def test_multi_process_topology_is_decided_by_devices_not_process_count(monkeypa
     gather.assert_not_called()
 
 
+@pytest.mark.parametrize("length", [15e-3, 14e-3], ids=["even", "uneven"])
 @pytest.mark.parametrize("boundary", ["pec", "cpml"])
-def test_single_and_multi_process_topologies_are_bit_identical(boundary, monkeypatch):
+def test_single_and_multi_process_topologies_are_bit_identical(boundary, length, monkeypatch):
     """Byte equality distinguishes +0 from -0."""
     devices = _cpu_devices()
-    expected = _snapshot(_build_box(boundary).run(n_steps=20, devices=devices))
+    expected = _snapshot(_build_box(boundary, length=length).run(n_steps=20, devices=devices))
     runner_jax = SimpleNamespace(**{**vars(jax), "process_index": lambda: 1})
     monkeypatch.setattr(distributed_v2, "jax", runner_jax)
     assert distributed_v2._spans_other_processes(devices)
-    actual = _snapshot(_build_box(boundary).run(n_steps=20, devices=devices))
+    actual = _snapshot(_build_box(boundary, length=length).run(n_steps=20, devices=devices))
     for name in ("trace", *_FIELDS):
         assert actual[name].dtype == expected[name].dtype
         assert actual[name].tobytes() == expected[name].tobytes(), f"{boundary} {name}"
 
 
 @pytest.mark.source_scan
+@pytest.mark.parametrize("cells", [16, 15])
 @pytest.mark.skipif(
     sys.platform != "linux",
     reason=("jax.distributed cannot start on macOS: gRPC bind [::] fails"
             if sys.platform == "darwin" else "requires Linux jax.distributed"),
 )
-def test_two_processes_return_identical_global_results(tmp_path, record_property):
+def test_two_processes_return_identical_global_results(cells, tmp_path, record_property):
     """The 1e-4 parity tolerance allows real multi-host compilation to differ from a local mesh."""
-    expected = _snapshot(_build_box("pec").run(n_steps=20, devices=_cpu_devices()))
-    assert expected["ez"].shape == (16, 8, 8)
+    length = (cells - 1) * 1e-3
+    expected = _snapshot(_build_box("pec", length=length).run(n_steps=20, devices=_cpu_devices()))
+    assert expected["ez"].shape == (cells, 8, 8)
     with socket.socket() as listener:
         listener.bind(("localhost", 0))
         address = f"localhost:{listener.getsockname()[1]}"
@@ -202,7 +205,7 @@ def test_two_processes_return_identical_global_results(tmp_path, record_property
         + inspect.getsource(_build_box)
         + "\nassert jax.process_count() == 2\n"
         "assert jax.device_count() == 2 and jax.local_device_count() == 1\n"
-        "result = _build_box('pec').run(n_steps=20, devices=jax.devices())\n"
+        f"result = _build_box('pec', length={length!r}).run(n_steps=20, devices=jax.devices())\n"
         "np.save(Path(output) / f'trace-{rank}.npy', np.asarray(result.time_series))\n"
         "np.save(Path(output) / f'ez-{rank}.npy', np.asarray(result.state.ez))\n"
         "jax.distributed.shutdown()\n"

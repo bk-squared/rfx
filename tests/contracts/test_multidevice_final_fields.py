@@ -1,5 +1,6 @@
 """Final fields of a several-device run are one copy, equal to one device."""
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -42,5 +43,21 @@ def test_final_fields_are_one_copy_equal_to_one_device(graded, count, cells):
             actual = np.asarray(getattr(several.state, family + axis))
             assert actual.shape == expected.shape
             assert np.max(np.abs(actual - expected)) <= 1e-4 * peak
-    combined = several.state.ex ** 2 + several.state.ey ** 2
-    assert combined.shape == one.state.ex.shape
+
+
+@pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
+@pytest.mark.parametrize('cells', [12, 13])
+def test_final_fields_combine_with_the_other_results(graded, cells):
+    devices = jax.devices('cpu')[:2]
+    if len(devices) < 2:
+        pytest.skip('needs 2 devices')
+
+    def read(result):
+        scaled = result.state.ez / jnp.max(jnp.abs(result.time_series))
+        energy = jax.jit(lambda state: jnp.sum(state.ex ** 2 + state.ey ** 2 + state.ez ** 2) + state.step)(result.state)
+        return np.asarray(scaled), float(energy)
+
+    (one, one_energy), (several, several_energy) = read(run(graded, None, cells)), read(run(graded, devices, cells))
+    assert np.max(np.abs(one)) > 0
+    assert np.max(np.abs(several - one)) <= 1e-4 * np.max(np.abs(one))
+    assert abs(several_energy - one_energy) <= 1e-4 * one_energy

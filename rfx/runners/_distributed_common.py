@@ -234,13 +234,15 @@ def gather_final_field(sharded_arr, n_devices, nx_local, ghost, pad_x, nx):
     An x count that the device count divides stays split over the devices.
     JAX has no uneven split, so trimming a padded field on the devices leaves
     a whole copy on each. Such a field is joined in host memory and returned
-    on the CPU device. A traced field, a field that spans processes and a
-    session without a CPU backend keep :func:`unstack_and_gather`.
+    on the CPU device, uncommitted, so that it combines with results held on
+    the run's devices. A traced field, a field gathered from several processes
+    and a session without a CPU backend keep :func:`unstack_and_gather`.
     """
     def on_devices():
         return unstack_and_gather(sharded_arr, n_devices, nx_local, ghost, pad_x, nx)
 
-    if pad_x <= 0 or isinstance(sharded_arr, jax.core.Tracer) or not sharded_arr.is_fully_addressable:
+    if (pad_x <= 0 or isinstance(sharded_arr, jax.core.Tracer) or not isinstance(sharded_arr, jax.Array)
+            or not sharded_arr.is_fully_addressable):
         return on_devices()
     slabs = {}
     for shard in sharded_arr.addressable_shards:
@@ -260,7 +262,8 @@ def gather_final_field(sharded_arr, n_devices, nx_local, ghost, pad_x, nx):
         start, stop = rank * owned, min((rank + 1) * owned, nx)
         if stop > start:
             whole[start:stop] = np.asarray(slabs[rank * nx_local][1].data)[ghost:ghost + stop - start]
-    return jax.device_put(whole, host)
+    with jax.default_device(host):
+        return jax.device_put(whole)
 
 
 

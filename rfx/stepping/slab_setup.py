@@ -369,8 +369,9 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
         widths = stage_x_widths(grid, rows, mesh)
         staged, inverse, loss = uniform_apply(local, inputs, indices, occ, widths,
                                               mesh=mesh, row_count=layout.nx_local + 1)
-    products = [kernel_materials(staged), inverse, loss]
-    del staged, inverse, loss, materials, inputs
+    kept = staged if active_terminal_preparation() is not None else kernel_materials(staged)
+    products = [kept, inverse, loss]
+    del kept, staged, inverse, loss, materials, inputs
     return _publish_materials(products, layout, mesh, device)
 
 
