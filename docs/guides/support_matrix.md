@@ -1248,14 +1248,34 @@ reported bin: full-bin convergence is not certified.
 
 Missing source-end or echo evidence, failed reproduction, required growth,
 nonseparable fits and insufficient records produce `cannot judge`. Float32
-records retain their fixed reproduction threshold. Offline evidence on one
-scene over three meshes covered the in-band short-to-long change on all three
-zero-charge pairs; all six records qualified, and all six records with the
-measured injected growing tone were refused. Smaller and slower growth tests
-refused all 54 cases, so they supply no accepted-case coverage. Aperture-cavity
-bounds covered the measured changes but no record qualified: the cavity had
-not rung down. These measurements do not validate arbitrary scenes or bound
-unidentified modes (record kept with the project).
+records retain their fixed reproduction threshold.
+
+**A passing probe does not vouch for the far field.** On a synthetic 9 x 12 mm
+patch over a grounded slab, with the probe near a node of the slowly decaying
+mode, the probe's remaining share at 6 GHz was 20 to 41 times smaller than the
+change of the broadside field when the record was doubled from 14 to 28 ns, on
+meshes of 0.75, 0.5 and 0.375 mm. Moving the box half a wavelength away from
+the structure left the ratio at 29 to 36. Declare the witness instead of moving
+the box. This is one structure and one direction.
+
+With an 8 ns record of the same patch the probe passed on all three meshes, at
+nine bins from 4 to 6 GHz, while the broadside field was still up to 2.1, 1.2
+and 1.5 % away from its value at 28 ns (over 1 % at 3, 1 and 2 bins). The
+witness answered "cannot judge" at every one of those bins and accepted 1, 1
+and 2 of the others. At 14 and 16 ns it accepted all nine bins on every mesh,
+where the field was within 0.031 % of the 28 ns value and the bound was at most
+0.86 %.
+
+At 7 GHz, the in-band bounds covered the short-to-long change for a
+three-dimensional vacuum dipole on all three meshes. All six zero-charge
+records qualified. The fit test refused all 54 distinct growing-tone
+injections. These include the six baseline cases. No growing injection was
+accepted, so coverage of an accepted growing case remains untested. In a PEC
+box with a small opening the bounds covered the measured changes and no short
+record qualified, because the box was still ringing at 7 GHz. With a wider
+opening the shorter record was refused and the doubled one qualified, on a
+uniform mesh and on one graded across the opening. These measurements do not
+validate arbitrary scenes or bound unidentified modes.
 
 A Gaussian pulse drove a short z-directed current element in vacuum.
 At 7 GHz we normalized |Eθ| to its value at θ = 90° and compared it
