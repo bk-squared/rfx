@@ -18,6 +18,12 @@ from .builders import BASE_ROWS, build, point
 from .comparison import array_peak, compare, component_peaks, container, excluded, metadata, paired_field_peaks
 
 
+def _device_pair():
+    devices = jax.local_devices()
+    assert len(devices) >= 2, 'S0 needs two local devices'
+    return devices[:2]
+
+
 @functools.lru_cache(maxsize=None)
 def solve(row, lane, graded, steps, dt, traced=True, precision=None):
     """The current-moment monitor refuses a whole-grid traced override."""
@@ -31,9 +37,7 @@ def solve(row, lane, graded, steps, dt, traced=True, precision=None):
         run = sim.forward
         kwargs['checkpoint'] = False
         if lane in ('fwd_distributed', 'fwd_distributed_nu'):
-            devices = jax.devices('cpu')
-            assert len(devices) == 2, 'S0 requires exactly two CPU devices'
-            kwargs.update(distributed=True, devices=devices)
+            kwargs.update(distributed=True, devices=_device_pair())
         if row[0] == '_ports' and row[1] in ('lumped_port', 'wire_port'):
             from .builders import FREQS
             kwargs['port_s11_freqs'] = FREQS
@@ -44,9 +48,7 @@ def solve(row, lane, graded, steps, dt, traced=True, precision=None):
             from .builders import FREQS
             kwargs['s_param_freqs'] = FREQS
         if lane in ('run_distributed', 'run_distributed_nu'):
-            devices = jax.devices('cpu')
-            assert len(devices) == 2, 'S0 requires exactly two CPU devices'
-            kwargs['devices'] = devices
+            kwargs['devices'] = _device_pair()
     objective = gradient = None
     with patch.object(_realized, 'sources', lambda grid, materials, specs, site, **kw: specs):
         with _realized.capture() as capture:
@@ -147,6 +149,19 @@ def _tree(a, b, name, kind, report, peak=None, *, paired_impedance=None):
         report['failures'].append(f'{name}: record structure differs: {type(a).__name__} vs {type(b).__name__}')
     else:
         _comparison(a, b, name, kind, report, peak)
+
+
+def _moments(a, b, name, report):
+    """Several GPUs add in another order: their Kahan carries agree to rounding of the total, and must exist."""
+    if jax.default_backend() == 'cpu':
+        _tree(a, b, name, 'accumulated', report)
+        return
+    (total_a, carry_a), (total_b, carry_b) = a, b
+    _tree(total_a, total_b, f'{name}.0', 'accumulated', report)
+    for side, carry in (('A', carry_a), ('B', carry_b)):
+        if not array_peak(carry):
+            report['failures'].append(f'{name}.1: compensation is zero on {side}')
+    _tree(carry_a, carry_b, f'{name}.1', 'step', report, array_peak(total_a, total_b))
 
 
 def _kernel_materials(capture):
@@ -269,9 +284,9 @@ def _entry_refusal(sim, cell, report):
     else:
         kwargs['compute_s_params'] = False
     if cell.refused in ('run_distributed', 'run_distributed_nu'):
-        kwargs['devices'] = jax.devices('cpu')[:2]
+        kwargs['devices'] = _device_pair()
     if cell.refused in ('fwd_distributed', 'fwd_distributed_nu'):
-        kwargs.update(distributed=True, devices=jax.devices('cpu')[:2])
+        kwargs.update(distributed=True, devices=_device_pair())
     with patch.object(sim, '_dispatch_plan', select), patch.object(jax.lax, 'scan', before_scan):
         try:
             run(**kwargs)
@@ -360,7 +375,9 @@ def _execute(cell, precision=None):
                 x, y = _paired_samples(x, y)
             elif name in ('wire_port_sparams', 'lumped_port_sparams'):
                 x, y = _port_dft(x, name), _port_dft(y, name)
-            if x is None or y is None:
+            if name == 'current_moment_data' and x is not None and y is not None:
+                _moments(x, y, name, report)
+            elif x is None or y is None:
                 _comparison(x, y, name, 'step' if name in ('time_series', 'sparam_time_records') else 'accumulated', report)
             else:
                 _tree(x, y, name, 'step' if name in ('time_series', 'sparam_time_records') else 'accumulated', report)
