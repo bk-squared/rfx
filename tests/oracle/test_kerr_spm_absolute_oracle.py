@@ -18,9 +18,8 @@ Physics: instantaneous Kerr D = ε0(ε_r E + χ³E³); for E=A cos ωt, E³=A³(
 fundamental sees ε_eff = ε_r + ¾χ³A² ⇒ Δn = (3χ³A²)/(8n0). The 3/4 is the SPM degeneracy factor.
 
 Validation (this session, CPU): the shipped D-based operator (#448) gives ratio 0.92–0.98 across
-χ³∈{0.05,0.1,0.2,0.3} (mean 0.955±0.03), domain-invariant (0.60 m→0.925, 0.45 m→0.965), while the
-pre-#448 increment operator gives 0.33 — so a gate at ratio∈[0.8,1.2] validates the D-based operator
-and rejects the increment one. The residual ~5% is Yee numerical dispersion (the χ³=0 baseline kx0
+χ³∈{0.05,0.1,0.2,0.3} (mean 0.955±0.03), domain-invariant (0.60 m→0.925, 0.45 m→0.965).
+The residual ~5% is Yee numerical dispersion (the χ³=0 baseline kx0
 itself sits +0.13% above the continuum k0).
 """
 import numpy as np
@@ -99,7 +98,7 @@ def oracle():
 
 def test_kerr_spm_absolute_magnitude(oracle):
     """The D-based operator reproduces the textbook Δk=(3/8)χ³⟨A²⟩k0 to within ±20% (measured ≈0.93,
-    residual = Yee dispersion). Excludes the increment operator (0.33) AND the pulsed artifact (0.59)."""
+    residual = Yee dispersion)."""
     r = oracle["r_dbased"]
     assert 0.80 <= r <= 1.20, (
         f"absolute SPM ratio {r:.3f} outside [0.80,1.20]: "
