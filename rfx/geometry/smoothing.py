@@ -45,10 +45,10 @@ from rfx.geometry.csg import Shape
 from rfx.geometry._smoothing_contact import ContactGrid
 from rfx.geometry._smoothing_pads import (
     _PAD_CONTINUE_CELLS, _PAD_REACH_TOL_CELLS, _axis_cells, _continue_on_traced_axes, _reaches_pad_face,
-    pad_values)
+    end_on_the_wall, pad_values)
 from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
-from rfx.geometry._smoothing_stack import bound_rounding
-from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support
+from rfx.geometry._smoothing_stack import bound_rounding, keep_end_rounding
+from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support, wall_end
 
 
 def _exterior_norm(xp, *terms):
@@ -132,8 +132,10 @@ def _sdf_cylinder(x, y, z, shape, xp=jnp, *, contact=None):
         r = xp.sqrt((y - cy)**2 + (z - cz)**2) - shape.radius
         h = xp.abs(x - cx) - shape.height / 2.0
 
+    a = "xyz".index(shape.axis)
+    if wall_end(shape) is not None:
+        h = wall_end(shape).distance(xp, (x, y, z)[a])
     if contact is not None:
-        a = "xyz".index(shape.axis)
         if a in contact.planes:
             h = contact.planes[a].distance(xp, h, (x, y, z)[a] - shape.center[a], shape.height / 2)
         if contact.wall is not None:
@@ -199,6 +201,8 @@ def _normal_cylinder(x, y, z, shape, xp=jnp, *, tie=0.0, contact=None):
     radial = [a for a in range(3) if a != axis]
     r = xp.sqrt(sum(delta[a] ** 2 for a in radial) + 1e-30)
     dh = xp.abs(delta[axis]) - shape.height / 2.0
+    if wall_end(shape) is not None:
+        dh = wall_end(shape).distance(xp, (x, y, z)[axis])
     dr = r - shape.radius
     if contact is not None:
         if axis in contact.planes:
@@ -473,16 +477,20 @@ def _continue_cylinder(shape, axis: int, side: str, target: float):
     from rfx.geometry.csg import Cylinder
     if {"x": 0, "y": 1, "z": 2}[shape.axis] != axis:
         return None
-    centre_a = float(shape.center[axis])
-    half = float(shape.height) / 2.0
-    lo, hi = centre_a - half, centre_a + half
+    end = wall_end(shape)
+    if end is not None:
+        lo, hi = end.ends()
+    else:
+        centre_a = float(shape.center[axis])
+        half = float(shape.height) / 2.0
+        lo, hi = centre_a - half, centre_a + half
     if side == "lo":
         lo = min(lo, target)
     else:
         hi = max(hi, target)
     centre = list(shape.center)
     centre[axis] = (lo + hi) / 2.0
-    return Cylinder(tuple(centre), shape.radius, hi - lo, shape.axis)
+    return keep_end_rounding(Cylinder(tuple(centre), shape.radius, hi - lo, shape.axis), shape)
 
 
 def extend_shapes_into_cpml_pad(
@@ -568,8 +576,8 @@ def extend_shapes_into_cpml_pad(
                 else:
                     edge = float(nodes[n - 1 - pad])
                     target = float(nodes[n - 1]) + _PAD_CONTINUE_CELLS * cell
-                reaches = _reaches_pad_face(bounds, axis, side, edge, cell,
-                                           declared_domain, occupied_faces)
+                reaches = _reaches_pad_face(bounds, axis, side, edge, cell, declared_domain, occupied_faces,
+                                            length=float(nodes[n - 1 - int(pads[axis][1])]))
                 if not reaches:
                     continue
                 if isinstance(current, OrientedBox):
@@ -951,14 +959,8 @@ def smoothed_shape_pairs(sim, grid):
     nothing reaches a padded face.
     """
     from rfx.model.materials import assembled_as_pec
+    from rfx.model.realization_integrals import quantities
     from rfx.geometry.cross_section import section_entries
-
-    if (getattr(sim, "_boundary", None) != "cpml"
-            or int(getattr(sim, "_cpml_layers", 0)) <= 0):
-        pairs = [(entry.shape, sim._resolve_material(entry.material_name).eps_r)
-                 for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry)]
-        return pairs, []
-
     from rfx.geometry.rasterize_grid import drawn_high_faces, volume_domain_faces
     if hasattr(grid, "dx_arr"):
         from rfx.geometry.rasterize_grid import coords_from_nonuniform_grid
@@ -967,11 +969,20 @@ def smoothed_shape_pairs(sim, grid):
         from rfx.geometry.rasterize_grid import coords_from_uniform_grid
         coords = coords_from_uniform_grid(grid)
     node_coords = (coords.x, coords.y, coords.z)
+    entries = section_entries(sim, grid)
+    if (getattr(sim, "_boundary", None) != "cpml"
+            or int(getattr(sim, "_cpml_layers", 0)) <= 0):
+        media = [(i, entry) for i, entry in enumerate(entries) if not assembled_as_pec(sim, entry)]
+        pairs = [(end_on_the_wall(entry.shape, node_coords, grid), sim._resolve_material(entry.material_name).eps_r)
+                 for _, entry in media]
+        moved = {id(shape): i for (i, entry), (shape, _) in zip(media, pairs, strict=True) if shape is not entry.shape}
+        if moved:
+            quantities(grid, create=True).setdefault("owners", {}).update(moved)
+        return pairs, []
+
     pads = ((grid.pad_x_lo, grid.pad_x_hi),
             (grid.pad_y_lo, grid.pad_y_hi),
             (grid.pad_z_lo, grid.pad_z_hi))
-
-    entries = section_entries(sim, grid)
     faces = volume_domain_faces(grid)
     out = []
     unextendable: list[UnextendableShape] = []
@@ -989,15 +1000,13 @@ def smoothed_shape_pairs(sim, grid):
                                     for u in unext)
             continue
         eps_r = mat.eps_r
-        if has_poles:
-            out.append((shape, eps_r))
-            continue
-        one, unext = extend_shapes_into_cpml_pad(
-            [(shape, eps_r)], node_coords, pads,
-            declared_domain=drawn_high_faces(grid, sim._unresolved_domain))
-        one = [(_continue_on_traced_axes(s, node_coords, pads, faces), e) for s, e in one]
+        one: list = [(end_on_the_wall(shape, node_coords, grid), eps_r)]
+        unext = []
+        if not has_poles:
+            one, unext = extend_shapes_into_cpml_pad(
+                one, node_coords, pads, declared_domain=drawn_high_faces(grid, sim._unresolved_domain))
+            one = [(_continue_on_traced_axes(s, node_coords, pads, faces), e) for s, e in one]
         out.extend(one)
-        from rfx.model.realization_integrals import quantities
         quantities(grid, create=True).setdefault("owners", {}).update({id(s): idx for s, _ in one})
         unextendable.extend(
             u._replace(shape=shape, entry_index=idx, material_name=entry.material_name,

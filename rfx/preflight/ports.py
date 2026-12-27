@@ -1002,7 +1002,8 @@ def wire_port_radius_findings(sim, grid=None) -> list[dict]:
 
 
 def _joined_wire_radii(sim, warn):
-    from rfx.model.thin_wire import _step
+    """Compare each port with the wire edges at its feed, as the solver reads the two."""
+    from rfx.model.thin_wire import _feeds, _metal, _step, incident_edges, live_feed
 
     ports = [(i, p) for i, p in enumerate(sim._ports) if p.is_port and p.component in ("ex", "ey", "ez")]
     if not ports or not any(hasattr(e.shape, "points") for e in sim._geometry):
@@ -1011,19 +1012,16 @@ def _joined_wire_radii(sim, warn):
     metal = ctx.metal() if ctx.error is None else None
     if metal is None:
         return
-    for index, port in ports:
-        axis = "xyz".index(port.component[1])
+    held = _metal(ctx.grid, metal.pec_cells, metal.sheets, metal.periodic)[1]
+    around = ctx.grid.shape, metal.periodic
+    wires, _ = incident_edges(metal.wires, held, *around)
+    for (index, port), (axis, cells, _) in zip(ports, _feeds(sim, ctx.grid, held)):
         lumped = port.extent is None
-        nodes = {tuple(field_index(ctx.grid, port.position, port.component))} if lumped else set(
-            _wire_port_realized_cells(ctx.grid, port))
-        nodes.update(_step(c, axis, 1, ctx.grid.shape, metal.periodic) for c in tuple(nodes))
-        for wire in metal.wires:
-            if bool(wire.radius) == (port.radius is not None and not lumped):
-                continue
-            if any(tuple(c) in nodes or _step(c, a, 1, ctx.grid.shape, metal.periodic) in nodes
-                   for a, mask in enumerate(wire.edges) for c in np.argwhere(np.asarray(mask))):
+        nodes = {node for cell in live_feed(axis, cells, wires) for node in (cell, _step(cell, axis, 1, *around))}
+        for radius in (r for node in nodes for r in wires.get(node, {}).values()):
+            if bool(radius) != (port.radius is not None and not lumped):
                 mismatch = ("has no radius but its PEC PolylineWire has a physical radius"
-                            if wire.radius else "has a radius but its PEC PolylineWire uses radius=0")
+                            if radius else "has a radius but its PEC PolylineWire uses radius=0")
                 remedy = ("Declare the port with extent= and radius=." if lumped else
                           "Give both the pin and the arm their physical radii.")
                 warn.warn(PreflightWarning(

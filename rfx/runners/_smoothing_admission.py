@@ -131,7 +131,8 @@ def require_concrete_magnetic_geometry(sim):
 
     for name in ("domain", "dx", "dx_profile", "dy_profile", "dz_profile"):
         if _has_tracer(getattr(sim, "_" + name)):
-            if name.endswith("_profile") and _span_axis(hosts, sim._domain, "xyz".index(name[1])):
+            if name.endswith("_profile") and _span_axis(
+                    hosts, sim._domain, "xyz".index(name[1]), getattr(sim, "_" + name)):
                 continue
             refuse(f"mesh dimension {name}")
     for entry in _media(sim, sim._geometry):
@@ -144,13 +145,13 @@ def require_concrete_magnetic_geometry(sim):
                     refuse(f"{type(shape).__name__}.{field.name} of {entry.material_name!r}")
 
 
-def _span_axis(hosts, domain, axis):
+def _span_axis(hosts, domain, axis, profile):
     """A profile cannot cut a Box that fills its axis."""
-    from rfx._internal._periodic import drawn_tol
+    from rfx._internal._grid_metric import node_tie_tol
     from rfx._traced_inputs import _has_tracer
 
     length = domain[axis]
-    tol = drawn_tol(length)
+    tol = node_tie_tol(length, length / len(profile))
     return all(isinstance(e.shape, Box) and not _has_tracer(e.shape)
                and e.shape.corner_lo[axis] <= tol and e.shape.corner_hi[axis] >= length - tol
                for e in hosts)

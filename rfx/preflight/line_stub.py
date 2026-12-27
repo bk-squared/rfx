@@ -220,7 +220,9 @@ def line_stub_findings(sim, grid=None, uninspectable=None) -> list[LineStubFindi
             port_index = (span["i_feed"] if collection == "_msl_ports" else
                           _msl_position_to_index(grid, port.position)[axis])
             plane = float(nodes[axis][port_index])
-            domain = float(sim._unresolved_domain[axis])
+            name = "xyz"[axis]
+            domain = (float(sim._unresolved_domain[axis]) if name in (getattr(grid, "periodic_axes", "") or "") else
+                      float(nodes[axis][len(nodes[axis]) - 1 - int(getattr(grid, f"pad_{name}_hi", 0))]))
             tol = 32 * np.finfo(float).eps * max(domain, abs(plane), 1e-12)
             rays = [(lower, upper)]
             if collection == "_msl_ports":

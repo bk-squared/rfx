@@ -91,9 +91,9 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
     if design == "loads":
         if step < accounting["cells"]:
             kind = "loads"
-            if not recomputed:
-                tape = step
-    if window is None and kind != "loads" and not resident and not (checkpoint and not segmented):
+        if not recomputed:
+            tape = step
+    if window is None and design != "loads" and not resident and not (checkpoint and not segmented):
         tape -= carried_closed_box_line_bytes(sim, grid, n_steps, saved)
     bounded = window is not None and checkpoint and not segmented
     if bounded:

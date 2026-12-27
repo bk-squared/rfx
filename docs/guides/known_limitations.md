@@ -276,6 +276,28 @@ declarations, by bounding intervals, and across shared faces. Three cases are ou
 - two films whose cells meet only at a diagonal corner node are not separated.
 Draw such gaps as separate declarations that do not touch anywhere along the gap's axis, at least one cell wide.
 
+### A metal `CurvedPatch` is solved one cell thick
+
+`sim.add(CurvedPatch(...), material="pec")` draws a bent sheet without thickness. The
+solver fills one cell of metal above the arc, so the space above the bend is one cell too
+low. In a closed box with a bent screen, 9 mm above the floor in the middle, the lowest
+resonance above the screen was 8.9, 4.2 and 1.9 % too high on 1, 0.5 and 0.25 mm cells, and
+the one below 2.9, 1.9 and 1.2 %. Until this is repaired, draw the arc as flat sheets on the
+nearest mesh planes and join them with an upright sheet at each step.
+
+Tracker: #3890
+
+### A sheet that touches a metal solid inside a cell leaves a slot open
+
+A flat PEC sheet covers a mesh edge when all of the edge lies in it. A solid covers a cell
+when it holds the centre. If the two meet in the second half of a cell, no metal covers
+that cell. Behind a screen drawn closed in this way, the peak field was 5.3, 5.1 and 4.1 %
+of the field without a screen on 1, 0.5 and 0.25 mm cells. Two sheets that meet at an edge
+inside cells, one flat and one upright, leave the same slot. Put the joint on a mesh node,
+or let the sheet reach one cell into the solid.
+
+Tracker: #3891
+
 ### Conductor thickness is not solved: a metal sheet has zero thickness
 
 Tracker: #1523
@@ -357,23 +379,28 @@ Metal, sheets and wires do not count as media.
 Each H component takes the arithmetic mean over its transverse rectangle and
 combines those means harmonically along its dual width. The last volume covering
 a point wins. Nonperiodic walls clip the support and periodic seams wrap it.
-Every smoothing mode treats a Box face as lying on a mesh plane when it is within
-2⁻²² of the domain length of it (3 nm at 12 mm), or within the tolerance of the cell
-sampler: 1.9e-6 of the plane's distance from the origin, at most 0.0005 of the local
-cell (15 nm at 8 mm on 1 mm cells), whatever the Box is made of. For example, on a
-1 mm mesh, `np.float32(.008)` places the face at 8 mm. A permeability that fills no
-more of a cell than a layer of 2⁻²² of the domain length along each axis would, such as a
-slit left by rounding, has no part in that cell. The share is a volume, so dividing a Box
-does not change it. Mesh-aligned Boxes keep their cell means. All other faces keep the
-supplied coordinates in float64.
+A Box face lies on a mesh plane when it is within 1.9e-6 of the domain length along that
+axis, absorbers not counted, and at most 0.0005 of the larger cell beside it: 15 nm on 1 mm
+cells in a domain of 8 mm. The band is the same at every plane of an axis with equal cells,
+at both ends of a period and where an absorber starts. So on a 1 mm mesh `np.float32(.008)`
+is a face at 8 mm, and a layer with both faces in one band is not there. A face as close to
+the declared end of the domain lies on the solved wall, except at a conformal wall, which is
+solved where it is drawn. All other faces keep the supplied
+coordinates in float64, and a layer between them counts by its thickness: 1 nm of
+`mu_r=1000` in the middle of a 1 mm cell of air raises its mean to 1.001. A share below
+2⁻³⁰ of a cell, or of the volume around an H sample, is taken as the rounding between
+Boxes that touch, and is left out. A cell cut by no more than that keeps the value at its
+centre, also where a body that small covers just the centre. A slit from mixing
+`np.float32` and Python coordinates away from the mesh planes is a cut: draw both faces
+from one number. Mesh-aligned Boxes keep their cell means.
 A directly declared volume that contains no cell centre is still refused.
 
 With a non-unit or traced permeability, keep every Box, every magnetic body and the
 mesh widths concrete. Both `run()` and `forward()` refuse a traced one before building
 the grid, including a coordinate of a separate vacuum Box. This applies under `jit`,
 `vmap`, `jvp` and `grad`. Fix the geometry or turn smoothing off. A traced dimension of
-a nonmagnetic sphere or cylinder apart from every magnetic Box is taken, and so are traced
-widths along an axis that one Box spans, where no cell holds two permeabilities.
+a nonmagnetic sphere or cylinder apart from every magnetic Box is taken. Traced widths along
+an axis are taken when each magnetic Box spans that axis and no cell holds two permeabilities.
 The usual restrictions on shape gradients still apply with smoothing off.
 
 The average needs concrete permeabilities. Where a cell holds two of them, a traced
@@ -866,10 +893,9 @@ the filament radius must be below 500 µm.
 If a exceeds the lattice radius but is below `0.5 d`, use transverse cells
 at least about 5.04 radii wide or refine until `a ≥ 0.5 d` on every leg.
 At and above that threshold rfx draws a volume, which must cover cell centres.
-A bent wire cannot mix volume and filament legs. A filament goes on without a leg
-that snaps to one mesh node when a is at least half the smallest cell there. For a
-thinner one, drop the redundant vertex or refine along the leg until the mesh
-separates the two.
+A bent wire cannot mix volume and filament legs. Successive filament vertices
+must land on distinct mesh nodes. Drop a redundant vertex or refine along
+the leg until the mesh separates them.
 
 In 2.3.1 a short axial cell selected volume sampling.
 Only the transverse widths now decide. On 1 × 1 × 0.25 mm cells, a z-directed
@@ -886,6 +912,12 @@ end, both neighbouring axial cells must be at least half as long as the widest
 transverse cell. When either filament has a physical radius, keep their nodes
 at least two cells apart unless they meet at a node or share a feed. This includes
 a neighbour with `radius=0`. Declare sheet and volume contacts as geometry.
+Where a wire's mesh edges lie in a PEC solid, on its surface, on a sheet or on an electric
+wall, they are part of that metal: the radius has no effect there, and it acts from the
+node where the wire leaves the metal. A wire drawn less than half a cell beside a face can
+snap onto it. Draw it at least a cell away if it is to be a separate wire. A thin wire is
+perfect metal, as every body of 1e6 S/m or more: the conductivity, poles and `chi3` of its
+material are not used.
 The radius correction requires static local geometry and second-order 3-D Yee.
 It excludes `pec_mask_override` and all `pec_occupancy_override` models, conformal
 metal, ADI, subgridding and fourth-order stencils. Smoothing requires uncoupled

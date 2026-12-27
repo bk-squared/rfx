@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from rfx._internal._grid_metric import node_tie_tol
+
 _PAD_REACH_TOL_CELLS = 1e-6
 _PAD_CONTINUE_CELLS = 2.0
 
@@ -30,14 +32,19 @@ def _axis_cells(nodes) -> tuple[float, float]:
 
 
 def _reaches_pad_face(bounds, axis, side, edge, cell, declared_domain,
-                      occupied_faces=None):
+                      occupied_faces=None, length=0.):
+    """Whether a drawn face reaches the absorber that starts at ``edge``.
+
+    ``length`` is the last interior plane of the axis. The averages take a face within ``node_tie_tol`` of it as lying
+    on a plane, so a shape that ends as close to the absorber is continued into it, and a layer thinner than that
+    is not there.
+    """
     from rfx.core.jax_utils import is_tracer
     lo, hi = bounds
     if is_tracer(lo[axis]) or is_tracer(hi[axis]):
         raise NotImplementedError(TRACED_SHAPE_PAD_MESSAGE)
-    reaches = ((float(lo[axis]) <= edge + _PAD_REACH_TOL_CELLS*cell
-                if side == "lo" else
-                float(hi[axis]) >= edge - _PAD_REACH_TOL_CELLS*cell)
+    tol = max(_PAD_REACH_TOL_CELLS * cell, node_tie_tol(length, cell))
+    reaches = ((float(lo[axis]) <= edge + tol if side == "lo" else float(hi[axis]) >= edge - tol)
                if occupied_faces is None else (axis, side) in occupied_faces)
     if declared_domain is not None and axis < len(declared_domain):
         from rfx.grid import CELL_COUNT_ULP_BUDGET
@@ -45,7 +52,51 @@ def _reaches_pad_face(bounds, axis, side, edge, cell, declared_domain,
         slack = CELL_COUNT_ULP_BUDGET * np.finfo(float).eps * max(cell, abs(face))
         reaches = reaches or (float(lo[axis]) <= face+slack if side == "lo"
                               else float(hi[axis]) >= face-slack)
-    return reaches
+    return reaches and (occupied_faces is not None or float(hi[axis]) - float(lo[axis]) > tol)
+
+
+def end_on_the_wall(shape, node_coords, grid):
+    """Move the end of a Box or a Cylinder that is drawn on the declared high face to the solved wall.
+
+    The two differ where the declared length is no whole number of cells. The body's cells reach the wall
+    (:func:`rfx.geometry.coverage.end_at_the_wall`), so its averages do too. A conformal wall is solved where it is
+    drawn, and a layer that ends there but is thinner than the band is not there.
+    """
+    from dataclasses import replace
+
+    import jax.numpy as jnp
+
+    from rfx.core.jax_utils import is_tracer
+    from rfx.geometry._smoothing_stack import keep_end_rounding
+    from rfx.geometry._smoothing_support import concrete_number, end_rod_at_wall
+    from rfx.geometry.csg import Box, Cylinder
+    from rfx.geometry.rasterize_grid import volume_domain_faces
+
+    conformal = getattr(grid, "conformal_wall_ends", ())
+    for axis, (nodes, face) in enumerate(zip(node_coords, volume_domain_faces(grid) or ())):
+        rod = isinstance(shape, Cylinder) and "xyz".index(shape.axis) == axis
+        if face is None or "xyz"[axis] in conformal or is_tracer(nodes) or not (rod or isinstance(shape, Box)):
+            continue
+        declared, wall = map(float, face)
+        if wall - declared <= 32 * np.finfo(float).eps * wall:
+            continue
+        if rod:
+            center, half = concrete_number(shape.center[axis]), concrete_number(shape.height) / 2
+            lo, hi = center - half, center + half
+        else:
+            lo, hi = concrete_number(shape.corner_lo[axis]), concrete_number(shape.corner_hi[axis])
+        band = node_tie_tol(declared, _axis_cells(nodes)[1])
+        ends_there = (abs(hi - declared) <= band) & (hi - lo > band)
+        traced = is_tracer(ends_there)
+        if not traced and not ends_there:
+            continue
+        if rod:
+            shape = keep_end_rounding(end_rod_at_wall(shape, wall, ends_there), shape)
+        else:
+            corner = list(shape.corner_hi)
+            corner[axis] = jnp.where(ends_there, wall, hi) if traced else wall
+            shape = replace(shape, corner_hi=tuple(corner))
+    return shape
 
 
 def _continue_on_traced_axes(shape, node_coords, pads, faces):
@@ -58,7 +109,6 @@ def _continue_on_traced_axes(shape, node_coords, pads, faces):
 
     from rfx.core.jax_utils import is_tracer
     from rfx.geometry.csg import Box, Cylinder
-    from rfx.grid import CELL_COUNT_ULP_BUDGET
 
     for axis, nodes in enumerate(node_coords):
         along = isinstance(shape, Box) or isinstance(shape, Cylinder) and "xyz".index(shape.axis) == axis
@@ -69,15 +119,17 @@ def _continue_on_traced_axes(shape, node_coords, pads, faces):
         else:
             lo, hi = shape.center[axis] - shape.height / 2, shape.center[axis] + shape.height / 2
         pad_lo, pad_hi = map(int, pads[axis])
+        wall = nodes[len(nodes) - 1 - pad_hi]
         if pad_lo:
             cell = nodes[1] - nodes[0]
-            reaches = lo <= nodes[pad_lo] + _PAD_REACH_TOL_CELLS * cell
+            tie = jnp.maximum(_PAD_REACH_TOL_CELLS * cell, node_tie_tol(wall, cell))
+            reaches = (lo <= nodes[pad_lo] + tie) & (hi - lo > tie)
             lo = jnp.where(reaches, jnp.minimum(lo, nodes[0] - _PAD_CONTINUE_CELLS * cell), lo)
         if pad_hi:
-            cell, wall = nodes[-1] - nodes[-2], nodes[len(nodes) - 1 - pad_hi]
+            cell = nodes[-1] - nodes[-2]
             face = wall if faces is None or faces[axis] is None else faces[axis][0]
-            slack = CELL_COUNT_ULP_BUDGET * np.finfo(float).eps * jnp.maximum(cell, abs(face))
-            reaches = (hi >= wall - _PAD_REACH_TOL_CELLS * cell) | (hi >= face - slack)
+            tie = jnp.maximum(_PAD_REACH_TOL_CELLS * cell, node_tie_tol(wall, cell))
+            reaches = ((hi >= wall - tie) | (hi >= face - node_tie_tol(face, cell))) & (hi - lo > tie)
             hi = jnp.where(reaches, jnp.maximum(hi, nodes[-1] + _PAD_CONTINUE_CELLS * cell), hi)
         if isinstance(shape, Box):
             corners: list = [list(shape.corner_lo), list(shape.corner_hi)]

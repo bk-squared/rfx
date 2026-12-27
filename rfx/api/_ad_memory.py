@@ -231,10 +231,11 @@ class _AdMemoryMixin:
         The other choices assume a traced material array, whose tape
         keeps full fields at every step. An inductor, or two components in
         series, keeps a few numbers per step, so the run without checkpointing
-        needs the least memory. A lone R or C, or R and C in parallel, is added into the
-        material arrays and keeps full fields; the estimate reads which holds
+        needs the least memory. A lone R or C, or R and C in parallel, is added to the
+        material of its own field component and keeps whole arrays, a third of the fields
+        for each component that has one; the estimate reads which holds
         from a gradient in every R, L and C the model declares, so one lone
-        R or C brings full fields even if only another element is traced.
+        R or C brings whole arrays even if only another element is traced.
 
         The far-field transform adds at most one face-chunk phase factor under the gradient, outside this pre-solve estimate.
 

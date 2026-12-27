@@ -457,6 +457,7 @@ def _forward_from_materials(
                 conductors, _msl_cells, _msl_normal_component(mp), f"msl_port[{_msl_port_index}]",
                 port_kind="microstrip", skip_empty=True, released_edges=(mode_profile["cell_indices"] if mode_profile is not None else _msl_cells))
 
+    line_materials = None
     from rfx.api._spec import _EdgeVoltageProbeEntry
     for pe in self._probes:
         probes.append(make_probe(grid, pe.position, pe.component,

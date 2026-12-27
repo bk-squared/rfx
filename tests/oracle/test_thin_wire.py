@@ -137,6 +137,40 @@ def test_a_line_drawn_in_three_pieces():
         np.testing.assert_array_equal(a, b)
 
 
+@pytest.mark.parametrize("first", ["wire", "solid"])
+@pytest.mark.parametrize("points", [((.0032, .005, .003), (.0032, .005, .007)), LINE])
+def test_a_wire_in_or_on_a_solid_adds_nothing(points, first):
+    """The first wire snaps onto a face of the solid and the second runs inside it."""
+    def cells(wire):
+        sim = Simulation(20e9, (.01,)*3, dx=.001, boundary="pec")
+        drawn = [Box((.003, .003, .002), (.007, .007, .008))]
+        if wire:
+            drawn.insert(0 if first == "wire" else 1, PolylineWire(points, 5e-5))
+        for shape in drawn:
+            sim.add(shape, material="pec")
+        grid = sim._build_realized_grid()
+        return _components(grid, assemble_cells(sim, grid, pec_wires=[], pec_sheets=[])[0])
+
+    alone, both = cells(False), cells(True)
+    for a, b in zip(alone.eps_update + alone.mu_update, both.eps_update + both.mu_update):
+        np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("solid", [((.003, .003, 0.), (.007, .007, .004)), ((.005, .003, 0.), (.008, .007, .004))])
+def test_the_radius_acts_from_the_node_where_the_wire_leaves_the_metal(solid):
+    def cells(low):
+        sim = Simulation(20e9, (.01,)*3, dx=.001, boundary="pec")
+        sim.add(Box(*solid), material="pec")
+        sim.add(PolylineWire(((.005, .005, low), (.005, .005, .008), (.008, .005, .008)), 5e-5), material="pec")
+        grid = sim._build_realized_grid()
+        return _components(grid, assemble_cells(sim, grid, pec_wires=[], pec_sheets=[])[0])
+
+    inside, outside = cells(.001), cells(.004)
+    assert float(outside.eps_update[0][5, 5, 6]) < .7
+    for a, b in zip(inside.eps_update + inside.mu_update, outside.eps_update + outside.mu_update):
+        np.testing.assert_array_equal(a, b)
+
+
 def test_legs_on_both_sides_of_half_a_cell():
     points = ((.005, .003, .0018), (.005, .003, .006), (.008, .003, .006))
     with pytest.raises(ValueError, match="half a cell across one leg"):

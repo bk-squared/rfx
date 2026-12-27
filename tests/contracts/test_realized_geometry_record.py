@@ -219,7 +219,7 @@ def _terminated_trace(nonuniform):
     sim.add(Box((0, 13*d, 2*d), (60.4*d, 17*d, 2*d)), material="pec")
     sim.add(Box((0, 0, 0), (60.4*d, 30*d, 0)), material="pec")
     before = sim.realized_geometry()
-    for x, direction in ((10, "+x"), (50, "-x")):
+    for x, direction in ((10, "+x"), (51, "-x")):
         sim.add_msl_port(position=(x*d, 15*d, 0), width=4*d, height=2*d,
                          direction=direction, impedance=50)
     return sim, before

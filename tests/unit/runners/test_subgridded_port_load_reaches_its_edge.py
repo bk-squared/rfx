@@ -27,7 +27,7 @@ import jax.numpy as jnp
 import pytest
 
 from rfx.core.yee import (MaterialArrays, cell_component_e_materials,
-                          init_materials)
+                          cell_totals, init_materials)
 from rfx.sources.sources import stamp_lumped_sigma
 
 DX_F = 0.25e-3
@@ -100,5 +100,5 @@ def test_the_wire_port_branch_stamps_every_live_cell():
         assert float(s) == pytest.approx(sigma_per_cell, rel=1e-6)
     total = 1.0 / sum(1.0 / sigma_per_cell for _ in cells)
     assert total == pytest.approx(1.0 / (Z0 * DX_F), rel=1e-6)
-    assert float(jnp.sum(mats.sigma)) == pytest.approx(
+    assert float(jnp.sum(cell_totals(mats, "sigma"))) == pytest.approx(
         len(cells) * sigma_per_cell, rel=1e-6)

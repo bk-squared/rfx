@@ -201,6 +201,52 @@ def test_preflight_names_a_lumped_port_on_a_wire_with_a_radius():
     assert len(messages) == 1 and "extent= and radius=" in messages[0]
 
 
+@pytest.mark.parametrize("covered", [False, True])
+def test_only_a_wire_outside_metal_is_compared_with_a_port(covered):
+    from rfx import Box, Simulation
+
+    sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared")
+    if covered:
+        sim.add(Box((.003, .003, 0.), (.009, .009, .006)), material="pec")
+    sim.add(Box((.003, .003, .007), (.009, .009, .012)), material="pec")
+    sim.add(PolylineWire(((.006, .006, .001), (.006, .006, .006)), 84e-6), material="pec")
+    sim.add_port((.006, .006, .0065), "ez", impedance=50.)
+    assert ("wire_radius_mismatch" in [issue.code for issue in sim.preflight()]) == (not covered)
+
+
+@pytest.mark.parametrize("scene,named", [
+    ("port edges in metal", False), ("a port edge on the wire", False), ("a lattice wire on the arm", False),
+    ("a lattice arm beside the port", True)])
+def test_a_port_is_compared_with_the_wire_its_live_edges_meet(scene, named):
+    from rfx import Box, Simulation
+
+    sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared")
+    held = scene in ("port edges in metal", "a port edge on the wire")
+    start = {"port edges in metal": .004, "a port edge on the wire": .003}.get(scene, .006)
+    if held:
+        sim.add(Box((.003, .003, .004), (.009, .009, .006)), material="pec")
+    sim.add(PolylineWire(((.006, .006, .001), (.006, .006, .004 if held else .006)), 84e-6), material="pec")
+    if scene == "a lattice wire on the arm":
+        sim.add(PolylineWire(((.006, .006, .005), (.006, .006, .006)), 0.), material="pec")
+    if scene == "a lattice arm beside the port":
+        sim.add(PolylineWire(((.006, .006, .006), (.009, .006, .006)), 0.), material="pec")
+    sim.add_port((.006, .006, start), "ez", extent=.008 - start, impedance=50.,
+                 radius=None if held else 84e-6)
+    assert ("wire_radius_mismatch" in [issue.code for issue in sim.preflight()]) == named
+
+
+@pytest.mark.parametrize("ends", [(.003, .009), (0., .012)])
+def test_the_report_measures_a_wire_along_its_centre_line(ends):
+    from rfx import Simulation
+
+    sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared")
+    sim.add(PolylineWire(tuple((.006, .006, z) for z in ends), 84e-6), material="pec")
+    row = sim.fidelity_report(print_report=False)[1]
+    assert row["findings"] == []
+    assert row["axes"][2]["declared_extent_um"] == pytest.approx(1e6 * (ends[1] - ends[0]))
+    assert max(max(axis["face_residual_um"]) for axis in row["axes"]) < 1e-6
+
+
 def test_a_repeated_vertex_does_not_change_the_kind_of_a_wire():
     from rfx.geometry.rasterize_grid import wire_filament_nodes
     from rfx.errors import RfxRefusal
@@ -302,23 +348,14 @@ def test_short_axial_cells_do_not_select_volume_sampling(radius, wall, reason):
     ((.0065, .0065, 0.), (.0064, .0065, 0.), (.0064, .0065, .012)),
     ((.0065, .0065, 0.), (.0065, .0065, .0001), (.0065, .0065, .012)),
     ((.0065, .0065, 0.), (.0065, .0065, .0061), (.0064, .0065, .0061), (.0064, .0065, .012))])
-def test_a_leg_on_one_node_adds_nothing_to_a_thin_wire(path):
+def test_a_thin_wire_refuses_a_leg_on_one_node(path):
     from rfx import Simulation
 
-    def solve(points):
+    for points in (path, path[::-1]):
         sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared", dz_profile=np.full(48, .00025))
         sim.add(PolylineWire(points, .15e-3), material="pec")
-        sim.add_source((.0075, .005, .003), "ex", amplitude_kind="field", waveform=lambda t: jnp.where(t == 0, 1., 0.))
-        sim.add_probe((.0075, .005, .003), "ex")
-        entity, = sim.realized_geometry().entities
-        assert (entity.kind, entity.n_cells) == ("wire", 0)
-        return sim.conductor_mask(), sim.forward(n_steps=12, skip_preflight=True).time_series
-
-    want = solve(tuple((.0064, .0065, z) for z in (0., .012)))
-    assert np.any(want[1])
-    for points in (path, path[::-1]):
-        for got, value in zip(solve(points), want):
-            np.testing.assert_array_equal(got, value)
+        with pytest.raises(ValueError, match="fall on the same node .*Drop the redundant vertex or refine"):
+            sim.forward(n_steps=2, skip_preflight=True)
 
 
 @pytest.mark.parametrize("radius,count,path", [
@@ -347,24 +384,28 @@ def test_a_volume_wire_keeps_the_cells_of_a_leg_on_one_node(radius, count, path)
     np.testing.assert_array_equal(mask(path[:2], path[1:]), whole)
 
 
-def test_a_wire_with_a_leg_on_one_node_is_no_lossy_solid():
-    from rfx import Simulation
-    from rfx.errors import RfxRefusal
-
-    sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared", dz_profile=np.full(48, .00025))
-    wire = PolylineWire(((.0065, .0065, 0.), (.0064, .0065, 0.), (.0064, .0065, .012)), .15e-3)
-    sim.add(wire, material="pec")
-    sim.add_wall_loss(shape=wire, sigma_bulk=1e3, f0=8e9)
-    with pytest.raises((RfxRefusal, NotImplementedError), match="must realize as a PEC solid, not a sheet or wire"):
-        sim.forward(n_steps=2, skip_preflight=True)
-
-
-def test_a_glass_beside_a_thin_wire_is_not_reported_as_metal():
+@pytest.mark.parametrize("radius", [0., 150e-6])
+def test_a_glass_on_a_thin_wire_is_not_reported_as_metal(radius):
     from rfx import Box, Simulation
 
     sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared", dz_profile=np.full(48, .00025))
-    sim.add(PolylineWire(((.0065, .0065, 0.), (.0064, .0065, 0.), (.0064, .0065, .012)), .15e-3), material="pec")
+    sim.add(PolylineWire(((.006, .006, 0.), (.006, .006, .012)), radius), material="pec")
     sim.add_material("glass", eps_r=3.)
-    sim.add(Box((.006, .007, 0.), (.007, .008, .00025)), material="glass")
+    sim.add(Box((.006, .006, .003), (.007, .007, .00325)), material="glass")
     kinds = {finding["kind"] for row in sim.fidelity_report(print_report=False) for finding in row.get("findings", ())}
     assert not any("no-op" in kind for kind in kinds), kinds
+
+
+@pytest.mark.parametrize("radius,realization", [(84e-6, "thin-wire self field outside other metal"),
+                                                (0., "lattice filament")])
+@pytest.mark.parametrize("low", [.005, .006])
+def test_a_wire_beside_a_solid_is_reported_by_its_edges(low, radius, realization):
+    from rfx import Box, Simulation
+
+    sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared")
+    sim.add(Box((low, low, 0.), (low + .001, low + .001, .007)), material="pec")
+    sim.add(PolylineWire(((.006, .006, 0.), (.006, .006, .012)), radius), material="pec")
+    row = sim.fidelity_report(print_report=False)[2]
+    assert (row["n_cells"], row["edge_counts"], row["realization"]) == (0, (0, 0, 12), realization)
+    assert "realized_wall_planes" not in row
+    assert not {f["kind"] for f in row["findings"]} & {"absent", "declared-lossy-realized-pec"}

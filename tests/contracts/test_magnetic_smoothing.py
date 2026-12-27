@@ -685,7 +685,7 @@ def test_low_permeability_slab_refused_before_stepping(monkeypatch, eps, mu):
 @pytest.mark.parametrize("graded", [False, True])
 @pytest.mark.parametrize("end,overhang", [
     (.008, 0.), (.008 + 1e-12, 0.), (.008 + 1e-9, 0.), (np.float32(.008000010), 0.),
-    (.008 + 2e-8, 2e-8), (.008 + 1e-7, 1e-7),
+    (.008 + 2e-8, 0.), (.008 + 3e-8, 3e-8), (.008 + 1e-7, 1e-7),
 ])
 @pytest.mark.parametrize("transform", ["plain", "jvp", "jit", "vmap"])
 def test_near_node_first_h_is_independent_of_distant_box(graded, end, overhang, transform):
@@ -921,8 +921,247 @@ def test_periodic_magnetic_overhang_at_the_seam():
         out = sim.forward(n_steps=2, checkpoint=False, skip_preflight=True, subpixel_smoothing=True)
         return -out.time_series[1, 0] * MU_0 * MM / out.dt
 
-    for pieces in [[(.007, .01000001)], [(.007, .008), (0., .00200001)], [(-.001, .00200001)]]:
-        np.testing.assert_allclose(read(pieces), 1 / (1 + 999e-5), rtol=3e-7)
+    for pieces in [[(.007, .01000002)], [(.007, .008), (0., .00200002)], [(-.001, .00200002)]]:
+        np.testing.assert_allclose(read(pieces), 1 / (1 + 999 * 2e-5), rtol=3e-7)
+
+
+@pytest.mark.parametrize("mesh,material", [
+    ("uniform", dict(mu_r=4.)), ("uniform", dict(eps_r=4.)), ("graded", dict(mu_r=4.)), ("graded", dict(eps_r=4.)),
+    ("traced", dict(eps_r=4.)),
+])
+@pytest.mark.parametrize("side", ["lo", "hi"])
+def test_a_box_that_ends_beside_an_absorber_is_continued_into_it(mesh, side, material):
+    """The support at the seam holds half a cell of the absorber."""
+    def field(gap, widths):
+        options = {} if mesh == "uniform" else dict(dx_profile=widths)
+        if mesh == "traced":
+            options.update(dt=1e-12, dt_min_cell=.0008, nominal_profiles={"x": np.full(8, MM)})
+        sim = Simulation(6e9, (.008,) * 3, dx=MM, snap="declared", boundary=BoundarySpec(x="cpml", y="pec", z="pec"),
+                         cpml_layers=8, **options)
+        sim.add_material("mag", **material)
+        lo, hi = (gap, .005) if side == "lo" else (.003, .008 - gap)
+        sim.add(Box((lo, 0., 0.), (hi, .0045, .008)), material="mag")
+        x, magnetic = 0. if side == "lo" else .008, "mu_r" in material
+        sim.add_source((x, .005 if magnetic else .004, .0045), "ez", waveform=jnp.ones_like,
+                       amplitude_kind="field" if magnetic else "current")
+        sim.add_probe((x, .0045 if magnetic else .004, .0045), "hx" if magnetic else "ez")
+        return sim.forward(n_steps=2, checkpoint=False, skip_preflight=True,
+                           subpixel_smoothing=True).time_series[:, 0]
+
+    call = jax.jit(field, static_argnums=0) if mesh == "traced" else field
+    widths = jnp.full(8, MM) if mesh == "traced" else np.full(8, MM)
+    aligned = np.asarray(call(0., widths))
+    assert np.abs(aligned).max() > 0
+    np.testing.assert_array_equal(call(1e-8, widths), aligned)
+    assert np.abs(np.asarray(call(1e-7, widths)) - aligned).max() > .1 * np.abs(aligned).max()
+
+
+@pytest.mark.parametrize("wall", ["cpml", "pec"])
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("body,material", [("box", dict(mu_r=4.)), ("box", dict(eps_r=4.)), ("rod", dict(eps_r=4.))])
+@pytest.mark.parametrize("length", [.00852, .008999988])
+def test_a_body_drawn_to_the_declared_end_reaches_the_solved_wall(length, body, material, graded, wall):
+    """The declared length is no whole number of cells, and the solved wall lies at 9 mm."""
+    def field(end):
+        options = dict(dx_profile=np.full(9, MM)) if graded else {}
+        sim = Simulation(6e9, (length, .008, .008), dx=MM, snap="declared",
+                         boundary=BoundarySpec(x=wall, y="pec", z="pec"), cpml_layers=8, **options)
+        sim.add_material("mag", **material)
+        sim.add(Box((.002, 0., 0.), (end, .0045, .008)) if body == "box" else
+                Cylinder(((.002 + end) / 2, .004, .004), .0021, end - .002, "x"), material="mag")
+        magnetic = "mu_r" in material
+        sim.add_source((.008, .005, .0045) if magnetic else (.0085, .004, .004), "ez" if magnetic else "ex",
+                       amplitude_kind="field" if magnetic else "current", waveform=lambda t: 1. * (t == 0.))
+        sim.add_probe((.0085, .0045, .004) if magnetic else (.0085, .004, .004), "hy" if magnetic else "ex")
+        sim.add_probe((.008, .0045, .0045), "hx" if magnetic else "ez")
+        grid = sim._build_realized_grid()
+        assert float(np.sum(np.asarray(grid.cells(0))[grid.pad_x_lo:][:9])) == pytest.approx(.009)
+        return np.asarray(sim.forward(n_steps=24, checkpoint=False, skip_preflight=True,
+                                      subpixel_smoothing=True).time_series)
+
+    solved = field(.009)
+    assert np.abs(solved).max(axis=0).all()
+    for end in (length, float(np.float32(length)), length - 1e-8):
+        np.testing.assert_allclose(field(end), solved, rtol=0, atol=9 * np.spacing(np.abs(solved).max()))
+
+
+def test_a_traced_rod_moves_only_where_it_ends_on_the_declared_end():
+    """The declared 8.64 mm are solved as 9 mm."""
+    sim = Simulation(6e9, (.00864, .008, .008), dx=MM, snap="declared", boundary="pec")
+    sim.add_material("glass", eps_r=4.)
+    grid = sim._build_realized_grid()
+
+    def solved(centre):
+        sim._geometry.clear()
+        sim.add(Cylinder((centre, .004, .004), .0024, .00351, "x"), material="glass")
+        rod = smoothed_shape_pairs(sim, grid)[0][0][0]
+        return rod.center[0], rod.height
+
+    inside = jnp.float32(.00375)
+    np.testing.assert_array_equal(jax.jit(solved)(inside), (inside, np.float32(.00351)))
+    end = jnp.float32(.00864 - .00351 / 2)
+    centre, height = jax.jit(solved)(end)
+    np.testing.assert_allclose((centre + height / 2, centre - height / 2), (.009, .00513), rtol=1e-6)
+
+
+def test_a_traced_rod_that_reaches_the_wall_keeps_its_other_end():
+    """Both numbers are exact in single precision; the drawn end lies 12 nm before the wall."""
+    cell = 2. ** -10
+    centre, height = 0.006590820383280516, 0.004396460484713316
+
+    def field(centre, height):
+        sim = Simulation(4e9, (0.006590820383280516 + 0.004396460484713316 / 2, 8 * cell, 8 * cell), dx=cell,
+                         snap="declared", boundary="pec")
+        sim.add_material("glass", eps_r=16.)
+        sim.add(Cylinder((centre, 4 * cell, 4 * cell), 2.4 * cell, height, "x"), material="glass")
+        point = (4 * cell, 4.5 * cell, 4 * cell)
+        sim.add_source(point, "ey", amplitude_kind="current", waveform=lambda t: jnp.where(t == 0, 1., 0.))
+        sim.add_probe(point, "ey")
+        return sim.forward(n_steps=8, subpixel_smoothing=True, skip_preflight=True, checkpoint=False).time_series
+
+    plain = np.asarray(field(centre, height))
+    assert plain.any()
+    np.testing.assert_allclose(jax.jit(field)(centre, height), plain, rtol=0,
+                               atol=9 * np.spacing(np.abs(plain).max()))
+
+
+@pytest.mark.parametrize("scene", ["joint", "axis joint", "magnetic wall", "subclass"])
+@pytest.mark.parametrize("number", [np.float32, jnp.float32])
+def test_moving_an_end_keeps_the_precision_of_the_other_numbers(scene, number):
+    """Two rods touch, and a centre lies on a wall, within the rounding of the numbers they are drawn with."""
+    class Tagged(Cylinder):
+        pass
+
+    def field(length):
+        sim = Simulation(4e9, (length, .008, .008), dx=MM, snap="declared",
+                         boundary=BoundarySpec(x="pec", y="pmc" if scene == "magnetic wall" else "pec", z="pec"))
+        sim.add_material("glass", eps_r=16.)
+        across = number(.008) if scene == "magnetic wall" else number(.0042) if scene == "joint" else .0042
+        axis = (lambda value: number(value)) if scene == "axis joint" else float
+        rod = Tagged if scene == "subclass" else Cylinder
+        sim.add(rod((axis((.0043 + length) / 2), across, .004), .0024, axis(length - .0043), "x"), material="glass")
+        if "joint" in scene:
+            sim.add(Cylinder((.00215, .0042, .004), .0024, .0043, "x"), material="glass")
+        point = (.004, .0065, .004)
+        sim.add_source(point, "ey", amplitude_kind="current", waveform=lambda t: jnp.where(t == 0, 1., 0.))
+        sim.add_probe(point, "ey")
+        return np.asarray(sim.forward(n_steps=6, subpixel_smoothing=True, skip_preflight=True,
+                                      checkpoint=False).time_series)
+
+    whole = field(.009)
+    assert whole.any()
+    np.testing.assert_allclose(field(.008999993), whole, rtol=0, atol=2e-6 * np.abs(whole).max())
+
+
+@pytest.mark.parametrize("cut,height,gap,layers", [
+    (4., 4.995, 0., 4), (2.974, 6.026, 0., 24), (9.03125, 3.75, 3e-10, 16)], ids=["touch", "thick absorber", "apart"])
+@pytest.mark.parametrize("numbers", [(float, float), (float, np.float32), (float, jnp.float32), (np.float64, np.float32)],
+                         ids=["double", "numpy", "jax", "mixed"])
+def test_a_rod_that_enters_the_absorber_touches_its_neighbour_as_drawn(cut, height, gap, layers, numbers):
+    """Two rods that touch within the rounding of their drawn numbers are one rod; rods drawn apart are two."""
+    d = 1 / 1024
+    cut, height = cut * d, height * d
+    end = cut + gap + height
+
+    def field(rods, extra=0.):
+        sim = Simulation(4e9, (end + extra, 8 * d, 8 * d), dx=d, snap="declared", cpml_layers=layers,
+                         boundary=BoundarySpec(x="cpml", y="pec", z="pec"))
+        sim.add_material("glass", eps_r=16.)
+        for centre, length in rods:
+            sim.add(Cylinder((centre, 4.2 * d, 4 * d), 2.4 * d, length, "x"), material="glass")
+        point = (round(cut / d) * d, 6.5 * d, 4 * d)
+        sim.add_source(point, "ey", amplitude_kind="current", waveform=lambda t: jnp.where(t == 0, 1., 0.))
+        sim.add_probe(point, "ey")
+        return np.asarray(sim.forward(n_steps=4, subpixel_smoothing=True, skip_preflight=True,
+                                      checkpoint=False).time_series)
+
+    centre, length = numbers[0](cut + gap + height / 2), numbers[1](height)
+    one, two = field([(end / 2, end)]), field([(cut / 2, cut), (centre, length)])
+    bar = 2e-6 * np.abs(one).max()
+    if gap:
+        assert np.abs(two - one).max() > .5 * np.abs(one).max()
+    else:
+        np.testing.assert_allclose(two, one, rtol=0, atol=bar)
+    np.testing.assert_allclose(field([(cut / 2, cut), (centre, length)], extra=4e-8), two, rtol=0, atol=bar)
+
+
+@pytest.mark.parametrize("high", ["pec", "pmc", "cpml"])
+@pytest.mark.parametrize("number", [np.float32, jnp.float32])
+def test_equal_numbers_of_another_type_give_the_same_rods(high, number):
+    """A height that single precision holds exactly; the smaller disc lies inside the larger one it touches."""
+    from rfx.boundaries.spec import Boundary
+
+    d = 1 / 1024
+    cut, height = 4.05 * d, 3.75 * d
+    assert float(number(height)) == height
+
+    def solve(kind):
+        sim = Simulation(4e9, (cut + height, 8 * d, 8 * d), dx=d, snap="declared", cpml_layers=4,
+                         boundary=BoundarySpec(x=Boundary("pec", high), y="pec", z="pec"))
+        sim.add_material("glass", eps_r=16.)
+        sim.add(Cylinder((cut / 2, 4.56 * d, 4 * d), 2 * d, cut, "x"), material="glass")
+        sim.add(Cylinder((cut + height / 2, 4.2 * d, 4 * d), 2.4 * d, kind(height), "x"), material="glass")
+        point = (4 * d, 6.5 * d, 4 * d)
+        sim.add_source(point, "ey", amplitude_kind="current", waveform=lambda t: jnp.where(t == 0, 1., 0.))
+        sim.add_probe(point, "ey")
+        found = sim.run(n_steps=4, subpixel_smoothing=True, skip_preflight=True, compute_s_params=False)
+        table = found.realized_geometry.realization_table
+        return np.asarray(found.time_series), [table.row(f"geometry[{i}]").filled_volume_m3 for i in range(2)]
+
+    field, volumes = solve(float)
+    typed, typed_volumes = solve(number)
+    assert field.any()
+    np.testing.assert_allclose(typed, field, rtol=0, atol=2e-6 * np.abs(field).max())
+    np.testing.assert_allclose(typed_volumes, volumes, rtol=1e-6)
+
+
+def test_a_conformal_wall_keeps_the_drawn_end():
+    from rfx.boundaries.spec import Boundary
+
+    sim = Simulation(6e9, (.00831, .008, .008), dx=MM, snap="declared",
+                     boundary=BoundarySpec(x=Boundary("pec", "pec", conformal=True), y="periodic", z="periodic"))
+    sim.add_material("glass", eps_r=4.)
+    sim.add(Box((.006, 0., 0.), (.00831, .008, .008)), material="glass")
+    sim.add_probe((.0075, .004, .004), "ex")
+    table = sim.run(n_steps=2, compute_s_params=False, subpixel_smoothing=True,
+                    skip_preflight=True).realized_geometry.realization_table
+    np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m[0], .00231, rtol=1e-6)
+
+
+@pytest.mark.parametrize("layers", [4, 16])
+def test_the_depth_of_the_absorber_does_not_move_the_band(layers):
+    sim = Simulation(6e9, (.012,) * 3, dx=MM, snap="declared", boundary="cpml", cpml_layers=layers)
+    sim.add_material("mag", mu_r=1000.)
+    sim.add(Box((.002, .002, .002), (.006 + 4e-8, .010, .010)), material="mag")
+    grid, _, solved = _model(sim)
+    x, y, z = (int(getattr(grid, f"pad_{a}_lo")) + 6 for a in "xyz")
+    np.testing.assert_allclose(solved.mu[2][x, y, z], 1 + 999 * 4e-5, rtol=1e-6)
+
+
+@pytest.mark.parametrize("wall", ["pec", "cpml"])
+@pytest.mark.parametrize("gap,runs", [(0., True), (1e-8, True), (3e-8, False)])
+def test_traced_widths_take_a_face_in_the_band(gap, runs, wall):
+    def field(widths, **nominal):
+        sim = Simulation(8e9, (.008,) * 3, dx=MM, boundary=BoundarySpec(x="pec", y="pec", z=wall), cpml_layers=4,
+                         snap="declared", dz_profile=widths, dt=1e-12, dt_min_cell=.0008, **nominal)
+        sim.add_material("mag", mu_r=3., eps_r=2.)
+        sim.add(Box((.002, 0., gap), (.006, .008, .008)), material="mag")
+        sim.add_source((.005, .0045, .004), "ey", amplitude_kind="field", waveform=jnp.ones_like)
+        sim.add_probe((.0045, .0045, .004), "hz")
+        return sim.forward(n_steps=2, skip_preflight=True, checkpoint=False, subpixel_smoothing=True).time_series[1, 0]
+
+    def traced(widths):
+        return field(widths, nominal_profiles={"z": np.full(8, MM)})
+
+    widths = jnp.full(8, MM)
+    if runs:
+        plain = np.asarray(field(np.full(8, MM)))
+        found = jax.jit(jax.value_and_grad(traced))(widths)[0], jax.vmap(traced)(widths[None])[0]
+        assert plain != 0
+        np.testing.assert_allclose(found, plain, rtol=0, atol=9 * np.spacing(np.abs(plain)))
+    else:
+        with pytest.raises(RfxUnsupported, match="traced mesh dimension dz_profile"):
+            jax.jit(traced)(widths)
 
 
 def test_tracing_unit_permeability_keeps_the_drawn_electric_face():
@@ -1067,37 +1306,96 @@ def test_sphere_before_an_aligned_magnetic_slab_in_two_pieces():
     np.testing.assert_array_equal(field(.008, .009000004, .010), whole)
 
 
-@pytest.mark.parametrize("gap", [1e-9, 4e-9])
-@pytest.mark.parametrize("pieces", [1, 2])
-def test_a_slit_at_the_seam_is_one_face_below_the_band(gap, pieces):
-    """A vacuum that spans the period but for a slit, whole or in two pieces, leaves the same permeability."""
+def _smoothed_mu(sim):
     from rfx.geometry._smoothing_refusal import admitted_magnetic_cut
     from rfx.geometry.magnetic_smoothing import smoothed_mu
     from rfx.geometry.smoothing import smoothed_shape_pairs
 
+    grid = sim._build_realized_grid()
+    cut = admitted_magnetic_cut(sim, grid, smoothed_shape_pairs(sim, grid)[0], True, False, None)
+    return np.asarray(smoothed_mu(cut, (jnp.ones(grid.shape),) * 3, jnp.float32))
+
+
+@pytest.mark.parametrize("gap", [1e-9, 4e-9])
+@pytest.mark.parametrize("low", [2.25, 2.5000013])
+@pytest.mark.parametrize("pieces", [1, 2])
+def test_a_slit_across_the_seam_counts_as_drawn(gap, low, pieces):
+    """A vacuum that spans the period but for a slit leaves one permeability, whole or in two pieces."""
     side = 8 * MM
     sim = Simulation(8e9, (side,) * 3, dx=MM, snap="declared", boundary=dict(x="periodic", y="pec", z="pec"))
     sim.add_material("mag", mu_r=1000.)
     sim.add(Box((0.,) * 3, (side,) * 3), material="mag")
-    ends = (.00225, .01025 - gap) if pieces == 1 else (.00225, .006, .01025 - gap)
-    for low, high in zip(ends, ends[1:]):
-        sim.add(Box((low, 0., 0.), (high, side, side)), material="air")
-    grid = sim._build_realized_grid()
-    cut = admitted_magnetic_cut(sim, grid, smoothed_shape_pairs(sim, grid)[0], True, False, None)
-    if gap < 3 * 2.**-22 * side:
-        assert cut is None
-        return
-    mean = np.asarray(smoothed_mu(cut, (jnp.ones(grid.shape),) * 3, jnp.float32)[2])[2, 4, 4]
-    np.testing.assert_allclose(mean, 1. + 999. * gap / MM, rtol=2e-7)
+    end = low * MM + side - gap
+    ends = (low * MM, end) if pieces == 1 else (low * MM, .006, end)
+    for left, right in zip(ends, ends[1:]):
+        sim.add(Box((left, 0., 0.), (right, side, side)), material="air")
+    np.testing.assert_allclose(_smoothed_mu(sim)[2][2, 4, 4], 1. + 999. * gap / MM, rtol=2e-7)
+
+
+@pytest.mark.parametrize("cells", [1, 4, 7])
+@pytest.mark.parametrize("gap", [1e-9, 1e-8, 5e-8])
+def test_a_face_beside_a_plane_counts_alike_at_every_plane(gap, cells):
+    """A slit in a periodic slab keeps its effect when the drawing moves by whole cells, across the seam too."""
+    from rfx.geometry._smoothing_refusal import admitted_magnetic_cut
+
+    side = 8 * MM
+
+    def values(move):
+        sim = Simulation(8e9, (side,) * 3, dx=MM, snap="declared", boundary=dict(x="periodic", y="pec", z="pec"))
+        sim.add_material("mag", mu_r=1000.)
+        for low in (0, 4):
+            sim.add(Box((((low + move) * MM), 0., 0.), ((low + move + 4) * MM - gap, side, side)), material="mag")
+        grid = sim._build_realized_grid()
+        cut = admitted_magnetic_cut(sim, grid, smoothed_shape_pairs(sim, grid)[0], True, False, None)
+        assert (cut is None) == (gap < 1.5e-8)
+        return None if cut is None else _smoothed_mu(sim)[0][:8, 4, 4]
+
+    drawn, moved = values(0), values(cells)
+    if drawn is not None:
+        np.testing.assert_allclose(np.roll(drawn, cells), moved, rtol=1e-6)
+        np.testing.assert_allclose(drawn[0], drawn[4], rtol=1e-6)
+        assert drawn[0] < 960.
+
+
+@pytest.mark.parametrize("mu,mode", [(.5, True), (3., "kottke_pec")])
+def test_an_aligned_slab_in_pieces_of_two_periods_is_not_cut(mu, mode):
+    """The pieces meet at a cell centre, where the shift leaves a gap of rounding between them."""
+    def field(*pieces):
+        sim = Simulation(8e9, (8 * MM,) * 3, dx=MM, snap="declared", boundary=dict(x="periodic", y="pec", z="pec"))
+        sim.add_material("slab", mu_r=mu, eps_r=3.)
+        for low, high in pieces:
+            sim.add(Box((low * MM, 0., 4 * MM), (high * MM, 8 * MM, 7 * MM)), material="slab")
+        sim.add_source((.006, .0045, .006), "ey", amplitude_kind="field", waveform=jnp.ones_like)
+        sim.add_probe((.0055, .0045, .006), "hz")
+        return sim.forward(n_steps=2, checkpoint=False, skip_preflight=True, subpixel_smoothing=mode).time_series
+
+    whole = field((2, 7))
+    assert whole[1, 0]
+    for shift in (0, 16):
+        np.testing.assert_array_equal(field((2, 5.5), (5.5 + shift, 7 + shift)), whole)
+
+
+@pytest.mark.parametrize("left,right", [(1.499999, 1.500004), (2.5000043, 2.5000053)])
+def test_a_traced_box_elsewhere_leaves_a_thin_layer_alone(left, right):
+    def field(mu):
+        sim = Simulation(8e9, (8 * MM,) * 3, dx=MM, snap="declared", boundary="pec")
+        sim.add_material("mag", mu_r=1000.)
+        sim.add_material("far", mu_r=mu)
+        for low, high, name in ((0, 8, "mag"), (0, left, "air"), (right, 8, "air"), (6, 8, "far")):
+            sim.add(Box((low * MM, 0., 0.), (high * MM, 8 * MM, 8 * MM)), material=name)
+        cell = int(left)
+        sim.add_source(((cell + 1) * MM, .0045, .004), "ey", amplitude_kind="field", waveform=jnp.ones_like)
+        sim.add_probe(((cell + .5) * MM, .0045, .004), "hz")
+        return sim.forward(n_steps=2, checkpoint=False, skip_preflight=True, subpixel_smoothing=True).time_series[1, 0]
+
+    plain = field(3.)
+    np.testing.assert_allclose(plain, -.0015172041 / (1. + 999. * (right - left)), rtol=1e-6)
+    assert jax.jit(field)(3.) == plain
 
 
 @pytest.mark.parametrize("low", [2.25, 2.4999985])
 def test_boxes_elsewhere_do_not_close_a_thin_layer(low):
     """A 6 nm layer keeps its permeability, also at a cell centre, however the boxes away from it are divided."""
-    from rfx.geometry._smoothing_refusal import admitted_magnetic_cut
-    from rfx.geometry.magnetic_smoothing import smoothed_mu
-    from rfx.geometry.smoothing import smoothed_shape_pairs
-
     def values(split):
         sim = Simulation(8e9, (8 * MM,) * 3, dx=MM, snap="declared", boundary="pec")
         sim.add_material("mag", mu_r=1000.)
@@ -1112,9 +1410,7 @@ def test_boxes_elsewhere_do_not_close_a_thin_layer(low):
             ends = (0, low + 1.5e-6 * (row + 1), 8) if split else (0, 8)
             for x0, x1 in zip(ends, ends[1:]):
                 paint(x0, x1, row, row + 1)
-        grid = sim._build_realized_grid()
-        cut = admitted_magnetic_cut(sim, grid, smoothed_shape_pairs(sim, grid)[0], True, False, None)
-        return np.asarray(smoothed_mu(cut, (jnp.ones(grid.shape),) * 3, jnp.float32))
+        return _smoothed_mu(sim)
 
     whole = values(False)
     np.testing.assert_array_equal(values(True), whole)

@@ -239,11 +239,12 @@ def derivatives(point, n, devices, *, checkpoint=True, jit=True, precision='floa
     values, pull, rd = jax.vjp(call, p, has_aux=True)
     passed(rd, forward=True)
     basis = jnp.eye(values.size, dtype=values.dtype).reshape(-1, *values.shape)
-    reverse = np.stack([np.asarray(pull(c)[0]) for c in basis]).reshape(2, len(BINS), len(p)).transpose(0, 2, 1)
+    reverse = np.asarray(jax.vmap(pull)(basis)[0]).reshape(2, len(BINS), len(p)).transpose(0, 2, 1)
     del pull
-    primal, push = jax.linearize(lambda x: call(x)[0], p)
+    primal, forward = jax.vmap(lambda v: jax.jvp(lambda x: call(x)[0], (p,), (v,)), out_axes=(None, 1))(
+        jnp.eye(len(p), dtype=p.dtype))
     compare(values, primal, whole=True)
-    forward = np.stack([np.asarray(push(v)) for v in jnp.eye(len(p), dtype=p.dtype)], axis=1)
+    forward = np.asarray(forward)
     assert reverse.shape == forward.shape == (2, 8, 3)
     assert np.isfinite(reverse).all() and np.isfinite(forward).all() and np.isfinite(values).all()
     assert np.all(np.max(np.abs(reverse), axis=1) > 0)
@@ -269,9 +270,9 @@ def test_profile_record_matches_one_device(offset, count):
         tail_parity(one_tails[entry], tails[entry])
 
 
-@pytest.mark.parametrize('jit', [False, True], ids=['eager', 'jit'])
+@pytest.mark.parametrize('jit', [pytest.param(False, marks=pytest.mark.slow), True], ids=['eager', 'jit'])
 @pytest.mark.parametrize('count', [2, 3])
-@pytest.mark.parametrize('offset', POINTS)
+@pytest.mark.parametrize('offset', [POINTS[0], pytest.param(POINTS[1], marks=pytest.mark.slow)])
 def test_profile_gradient_witness(offset, count, jit):
     """The same traced request on one and several devices, each with its own witness.
 
@@ -293,7 +294,7 @@ def test_profile_gradient_witness(offset, count, jit):
             compare(one[mode][window], several[mode][window], whole=True)
 
 
-@pytest.mark.parametrize('offset', POINTS)
+@pytest.mark.parametrize('offset', [POINTS[0], pytest.param(POINTS[1], marks=pytest.mark.slow)])
 def test_profile_forward_and_reverse_gradients_agree(offset):
     """Forward and checkpointed reverse derivatives, in the precision that resolves the bar."""
     with enable_x64(True):

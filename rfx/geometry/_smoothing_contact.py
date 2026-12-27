@@ -18,6 +18,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
+from rfx.geometry._smoothing_support import wall_end
 from rfx.geometry.csg import Box, Cylinder
 
 
@@ -232,6 +233,9 @@ class ContactGrid:
             center = tuple(map(_coordinate, shape.center))
             radius = _coordinate(shape.radius)
             low, high = Cylinder(center, radius, _coordinate(shape.height), shape.axis).bounding_box()
+            if wall_end(shape) is not None:
+                low, high = (tuple(end if a == axis else v for a, v in enumerate(corner)) for corner, end in
+                             zip((low, high), wall_end(shape).ends(_coordinate), strict=True))
             b, c = (a for a in range(3) if a != axis)
             x, y = (self._local(a, self._line(a, component == a, image[a])) for a in (b, c))
             cx, cy = center[b], center[c]

@@ -68,6 +68,15 @@ def _covers_box(shape, other, grid):
                for a in range(2 if getattr(grid, "is_2d", False) else 3))
 
 
+def _drawn_on_traced_axes(box, drawn):
+    """Take back the drawn ends where traced widths decided whether the Box is continued into the absorber."""
+    from rfx.geometry.csg import Box
+
+    lo, hi = (tuple(b if is_tracer(a) else a for a, b in zip(*sides))
+              for sides in ((box.corner_lo, drawn.corner_lo), (box.corner_hi, drawn.corner_hi)))
+    return Box(lo, hi)
+
+
 def _media(sim, entries):
     from rfx.model.materials import assembled_as_pec
 
@@ -114,7 +123,7 @@ def admitted_magnetic_cut(sim, grid, pairs, mode, conformal, mu_r_override):
     hosts: dict = {}
     for i, entry in enumerate(entries):
         if is_exact_box(entry.shape):
-            boxes[i] = pairs[i][0], values[i]
+            boxes[i] = _drawn_on_traced_axes(pairs[i][0], entry.shape), values[i]
             hosts = {j: box for j, box in hosts.items() if not _covers_box(entry.shape, box, grid)}
             if _magnetic(values[i]):
                 hosts[i] = entry.shape

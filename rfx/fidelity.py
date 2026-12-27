@@ -286,22 +286,24 @@ def _report_entity_axes(
 def _report_entity_material(
     eps, geometry, item, mask, mat_name, pec_mask, sigma_arr, table_rows,
 ):
+    wire = geometry.kind == "wire"
     pec_frac_self = float(np.mean(pec_mask[mask]))
-    realized_conductor = pec_frac_self > 0.5
+    realized_conductor = wire or pec_frac_self > 0.5
     declared_sigma = float(item["material"].get("sigma", 0.0) or 0.0)
     if realized_conductor and mat_name != "pec" and declared_sigma >= 1e6:
         item["findings"].append(dict(
             kind="declared-lossy-realized-pec",
             detail=f"declared as material '{mat_name}' with sigma "
                    f"{item['material'].get('sigma', 0.0):.4g} S/m, but "
-                   f"{100 * pec_frac_self:.0f}% of its cells are realized "
+                   + ("its edges are realized " if wire else
+                      f"{100 * pec_frac_self:.0f}% of its cells are realized ") +
                    "as PEC — the solve has a LOSSLESS perfect conductor, "
                    "not the declared finite conductivity",
             remedy="if conductor loss matters, use the surface-impedance "
                    "path (add_thin_conductor(..., surface_impedance_f0=) "
                    "or the sheet operator); if not, declare 'pec' so the "
                    "model states what it solves"))
-    if realized_conductor:
+    if realized_conductor and not wire:
         item["realized_wall_planes"] = {
             _axis_names()[a]: dict(planes=list(planes),
                                   planes_um=[v * 1e6 for v in table_rows[geometry.label].wall_positions_m[a]])
@@ -317,7 +319,7 @@ def _report_entity_material(
                 f"one-cell PEC volume (thin along {aname}): electric "
                 "walls on BOTH bounding node planes, interior shorted; "
                 + THICK_METAL_EDGES)
-    else:
+    elif not wire:
         m = item["material"]
         if m["kind"] == "dielectric":
             inside = eps[mask]
@@ -510,8 +512,10 @@ def fidelity_report(sim, print_report: bool = True):
                     declared_hi=tuple(float(v) for v in hi),
                     n_cells=row.occupancy_count, findings=[])
         if geometry.kind == "wire":
-            item.update(radius_m=float(entry.shape.radius), edge_counts=geometry.edge_counts,
-                        realization="thin-wire self field" if entry.shape.radius else "lattice filament")
+            item.update(n_cells=geometry.n_cells, radius_m=float(entry.shape.radius),
+                        edge_counts=geometry.edge_counts,
+                        realization="thin-wire self field outside other metal" if entry.shape.radius else
+                        "lattice filament")
         area_sheet = row.model == "solved sheet edges" and not boxlike
         if area_sheet:
             item.update(declared_area_m2=row.declared_area_m2,
@@ -538,7 +542,7 @@ def fidelity_report(sim, print_report: bool = True):
         if sheet_fp is not None:
             item["n_cells"] = 0
             item["n_sheet_nodes"] = row.occupancy_count
-        if item["n_cells"] == 0 and sheet_fp is None:
+        if item["n_cells"] == 0 and sheet_fp is None and not (geometry.kind == "wire" and any(geometry.edge_counts)):
             item["findings"].append(dict(
                 kind="absent",
                 detail="rasterizes to ZERO cells — this entity does not exist "
@@ -667,7 +671,7 @@ def fidelity_report(sim, print_report: bool = True):
                             "that conductor is still possible"),
                     remedy="fix that conductor's shape so it rasterizes, "
                            "then re-run fidelity_report"))
-        if pec_assembled:
+        if pec_assembled and geometry.kind != "wire":
             if sheet_fp is None:
                 pec_before |= mask
                 pec_cells_by_entity[i] = np.flatnonzero(mask)
@@ -676,6 +680,9 @@ def fidelity_report(sim, print_report: bool = True):
                 pec_faces_by_entity[i] = (
                     normal, _sheet_contact_faces_flat(sheet_fp, normal))
         pad_hit = []
+        ends = [length if name in (getattr(grid, "periodic_axes", "") or "") else
+                float(nodes[a][len(nodes[a]) - 1 - getattr(grid, f"pad_{name}_hi")])
+                for a, (name, length) in enumerate(zip("xyz", domain))]
         for a in range(3):
             idx = np.where(mask.any(axis=tuple(x for x in range(3) if x != a)))[0]
             drawn_in_pad = (
@@ -685,7 +692,7 @@ def fidelity_report(sim, print_report: bool = True):
             if len(idx) and (drawn_in_pad
                              or nodes[a][idx.min()] < -1e-12
                              or nodes[a][idx.max() + (row.record_axes[a].cell_range is not None)]
-                             > domain[a] + 1e-12):
+                             > ends[a] + 1e-12):
                 pad_hit.append(_axis_names()[a])
         if pad_hit:
             item["findings"].append(dict(
@@ -871,6 +878,8 @@ def _print(report):
                   + ", ".join(it["continued_faces"]))
         if "n_sheet_nodes" in it:
             print(f"    sheet nodes: {it['n_sheet_nodes']} (owns no cell)")
+        elif "edge_counts" in it:
+            print(f"    edges along x, y, z: {', '.join(map(str, it['edge_counts']))} (owns no cell)")
         elif "n_cells" in it:
             print(f"    cells: {it['n_cells']}")
         for ax in it.get("axes", []):

@@ -167,7 +167,7 @@ def test_traced_mask_pattern_cap(n_poles, transform):
         jax.block_until_ready(result)
 
     if n_poles == 9 and transform in ("jit", "vmap"):
-        with pytest.raises(ValueError, match=r"9 poles or sets of poles that fill different cells, with cell occupancy traced"):
+        with pytest.raises(ValueError, match="9 distinct poles, with cell occupancy traced"):
             call()
     else:
         call()

@@ -23,8 +23,7 @@ from rfx._traced_inputs import declared_as_pec
 from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx.core.yee import (
     MaterialArrays, add_film, add_lumped_eps,
-    component_h_materials, edge_averaged_materials, edge_mean_components, entered_permeability,
-    lumped_components, electric_cells, CellComponents,
+    component_h_materials, edge_averaged_materials, edge_mean_components, lumped_components, electric_cells,
 )
 from rfx.geometry.csg import Box, PolylineWire, _grid_coords
 from rfx.geometry.cross_section import realize_sections
@@ -98,7 +97,8 @@ def assemble_cells(
         the original declaration's identity through conductor continuation.
     on_volume_stamp : callable or None
         Observe each background write in order as ``(material_name, mask)``.
-        PEC leaves the background untouched. A sweep can therefore track
+        PEC leaves every background array untouched, its own poles
+        and ``chi3`` included. A sweep can therefore track
         the last writer without retaining a full grid for every shape.
     pec_sheets, pec_wires : list or None
         Out-parameters (same pattern as ``sheet_specs``) so the
@@ -202,26 +202,14 @@ def assemble_cells(
 
     _check_pad_fill = (check_declared_span and not nonuniform and include_cpml_pad_extension
                        and sim._boundary == "cpml" and sim._cpml_layers > 0)
-    from rfx.boundaries.pec import SheetFootprint
     from rfx.geometry.smoothing import UnextendableShape, continued_conductor_shape, warn_unextendable_shapes
     conductor_findings: list[UnextendableShape] = []
 
     sections = realize_sections(sim._geometry, grid)
-    for declared_entry, section in zip(sim._geometry, sections, strict=True):
-        entry = section
+    for declared_entry, entry in zip(sim._geometry, sections, strict=True):
         mat = sim._resolve_material(entry.material_name)
-        metal = declared_as_pec(mat.sigma, sim._PEC_SIGMA_THRESHOLD, entry.material_name)
-        if nonuniform and metal:
-            entry = replace(section, shape=continued_conductor_shape(
-                sim, grid, section.shape, entry=section, unextendable=conductor_findings))
-        mask = None
-        if not metal or not isinstance(entry.shape, PolylineWire) or traced_or_nonzero(mat.chi3):
-            mask = _material_cell_mask(entry.shape, _coords, _centres,
-                                       grid=sampling_grid, cell_sizes=_cell_sizes, domain_faces=domain_faces,
-                                       name=entry.material_name, refuse_empty=not metal)
-
-        if metal:
-            solved_shape = entry.shape if nonuniform else continued_conductor_shape(
+        if declared_as_pec(mat.sigma, sim._PEC_SIGMA_THRESHOLD, entry.material_name):
+            solved_shape = continued_conductor_shape(
                 sim, grid, entry.shape, entry=entry, unextendable=conductor_findings)
             with contact_context():
                 cells, sheet, wire = classify_pec_entry(
@@ -234,54 +222,40 @@ def assemble_cells(
                 with contact_context():
                     pec_mask = pec_mask | cells
                 has_pec_cells = True
-                mask = cells
             elif sheet is not None:
                 _pec_sheets.append(sheet)
-                if not nonuniform:
-                    mask = sheet.footprint
             else:
                 _pec_wires.append(wire)
             if wire is None or not wire.radius:
                 pec_shapes.append(solved_shape)
-        else:
-            if _check_pad_fill and not is_tracer(mask):
-                assert_declared_span_is_filled(
-                    entry.material_name, entry.shape, mask, grid,
-                    drawn_high_faces(grid, sim._unresolved_domain),
-                    record=pad_fill_findings)
-            eps_r = jnp.where(mask, mat.eps_r, eps_r)
-            sigma = jnp.where(mask, mat.sigma, sigma)
-            mu_r = jnp.where(mask, mat.mu_r, mu_r)
-            if on_volume_stamp is not None:
-                on_volume_stamp(entry.material_name, mask)
-            if has_kerr:
-                chi3_arr = jnp.where(mask, 0.0, chi3_arr)
-            _clear_pole_masks(debye_masks_by_pole, mask)
-            _clear_pole_masks(lorentz_masks_by_pole, mask)
+            continue
 
-        if geometry_masks is not None and not metal:
+        mask = _material_cell_mask(entry.shape, _coords, _centres,
+                                   grid=sampling_grid, cell_sizes=_cell_sizes, domain_faces=domain_faces,
+                                   name=entry.material_name)
+        if _check_pad_fill and not is_tracer(mask):
+            assert_declared_span_is_filled(
+                entry.material_name, entry.shape, mask, grid,
+                drawn_high_faces(grid, sim._unresolved_domain),
+                record=pad_fill_findings)
+        eps_r = jnp.where(mask, mat.eps_r, eps_r)
+        sigma = jnp.where(mask, mat.sigma, sigma)
+        mu_r = jnp.where(mask, mat.mu_r, mu_r)
+        if on_volume_stamp is not None:
+            on_volume_stamp(entry.material_name, mask)
+        if has_kerr:
+            chi3_arr = jnp.where(mask, 0.0, chi3_arr)
+        _clear_pole_masks(debye_masks_by_pole, mask)
+        _clear_pole_masks(lorentz_masks_by_pole, mask)
+
+        if geometry_masks is not None:
             geometry_masks.append((id(declared_entry), mask))
 
         if traced_or_nonzero(mat.chi3):
-            if isinstance(mask, SheetFootprint):
-                index = mask.plane_index
-                chi3_arr = chi3_arr.at[index].set(
-                    jnp.where(mask.plane_view, mat.chi3, chi3_arr[index]))
-            else:
-                chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
+            chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
             has_kerr = True
-
-        pole_mask = mask
-        if mat.debye_poles or mat.lorentz_poles:
-            pole_mask = _material_cell_mask(section.shape, _coords, _centres,
-                                            grid=sampling_grid, cell_sizes=_cell_sizes, domain_faces=domain_faces,
-                                            name=entry.material_name, refuse_empty=not metal)
-            if metal and cells is not None:
-                from rfx.geometry.rasterize_grid import pec_volume_cell_mask
-                pole_mask = pec_volume_cell_mask(section.shape, _centres, _cell_sizes, grid=sampling_grid, domain_faces=domain_faces)
-
-        accumulate_poles(debye_masks_by_pole, mat.debye_poles, pole_mask)
-        accumulate_poles(lorentz_masks_by_pole, mat.lorentz_poles, pole_mask)
+        accumulate_poles(debye_masks_by_pole, mat.debye_poles, mask)
+        accumulate_poles(lorentz_masks_by_pole, mat.lorentz_poles, mask)
 
     if nonuniform:
         with contact_context():

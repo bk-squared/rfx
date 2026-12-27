@@ -229,11 +229,14 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
             texts.append(f"Debye tau={float(pole.tau):.3g}s")
         return texts, risk
 
+    from rfx.model.materials import assembled_as_pec
     hits: list[tuple[int, str, str, str, bool]] = []
     for idx, entry in enumerate(self._geometry):
         try:
             mat = self._resolve_material(entry.material_name)
         except KeyError:
+            continue
+        if assembled_as_pec(self, entry):
             continue
         pole_txts, risk = _classify_poles(mat, entry)
         if not pole_txts:

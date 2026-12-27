@@ -834,7 +834,7 @@
     },
     {
       "file": "rfx/model/thin_wire.py",
-      "function": "_metal_nodes",
+      "function": "_metal",
       "kind": "roll/diff"
     },
     {

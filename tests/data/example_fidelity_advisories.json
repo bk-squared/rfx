@@ -197,7 +197,7 @@
    "anchor": [],
    "code": "line_stub_behind_port",
    "disposition": "intended",
-   "reason": "The tuning validation keeps its existing through-line and historical readings under #1512. Ports at x=1.6 and 31.6 mm leave realized tails of 1.651 and 1.524 mm, with quarter-wave frequencies 25.1897 and 27.1529 GHz at eps_eff=2.869386 on the effective lengths (open-end extension 0.105 mm). These lie outside the refusal interval for 0..9 GHz (and the 6 GHz target). The builder has no notch branch yet; both advisories describe the through-line tails and are deliberately retained without changing geometry.",
+   "reason": "The tuning validation keeps its existing through-line and historical readings under #1512. Ports at x=1.6 and 31.6 mm leave realized tails of 1.651 mm each, with a quarter-wave frequency of 25.1897 GHz at eps_eff=2.869386 on the effective lengths (open-end extension 0.105 mm). These lie outside the refusal interval for 0..9 GHz (and the 6 GHz target). The builder has no notch branch yet; both advisories describe the through-line tails and are deliberately retained without changing geometry.",
    "ref": "https://github.com/bk-squared/rfx/issues/1512",
    "rows": 2,
    "variant": "validation/tmtt_paper/msl_stub_notch_tuning.py::build_sim::f_target"

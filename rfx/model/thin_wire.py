@@ -58,17 +58,38 @@ def _feeds(sim, grid, metal_edges):
         axis = "xyz".index(port.component[1])
         cells = (wire_port_realized_cells(grid, port) if port.extent is not None else
                  [field_index(grid, port.position, port.component)])
-        cells = tuple(tuple(c) for c in cells if not metal_edges or not metal_edges[axis][tuple(c)])
+        cells = tuple(tuple(c) for c in cells if not metal_edges[axis][tuple(c)])
         yield axis, cells, port.radius
     for load in sim._lumped_rlc:
         cell = tuple(field_index(grid, load.position, load.component))
         yield "xyz".index(load.component[1]), (cell,), None
 
 
-def _network(wires, ports, shape, periodic):
-    """The incident edges of every wire node with the largest radius drawn on each."""
+def incident_edges(wires, metal_edges, shape, periodic):
+    """The edges of every wire node with the largest radius drawn on each, and the wires drawn there.
+
+    An edge in or on other metal is part of that metal: the wire adds nothing to the field around it.
+    """
     incident: dict = defaultdict(dict)
     owners = defaultdict(set)
+    for index, wire in enumerate(wires):
+        for axis, mask in enumerate(wire.edges):
+            for cell in map(tuple, np.argwhere(np.asarray(mask) & ~metal_edges[axis])):
+                for node in (cell, _step(cell, axis, 1, shape, periodic)):
+                    edge = axis, cell
+                    incident[node][edge] = max(incident[node].get(edge, 0), wire.radius)
+                    owners[node].add(index)
+    return incident, owners
+
+
+def live_feed(axis, cells, incident):
+    """The cells of a port whose edge no wire lies on."""
+    return [cell for cell in cells if (axis, cell) not in incident.get(cell, {})]
+
+
+def _network(wires, ports, metal_edges, shape, periodic):
+    """The incident edges of every wire node, the nodes of the ports and the edges that keep their storage."""
+    incident, owners = incident_edges(wires, metal_edges, shape, periodic)
     groups = list(range(len(wires)))
 
     def group(index):
@@ -81,19 +102,10 @@ def _network(wires, ports, shape, periodic):
         for index in rest:
             groups[group(index)] = group(first)
 
-    for index, wire in enumerate(wires):
-        for axis, mask in enumerate(wire.edges):
-            for cell in map(tuple, np.argwhere(np.asarray(mask))):
-                for node in (cell, _step(cell, axis, 1, shape, periodic)):
-                    edge = axis, cell
-                    incident[node][edge] = max(incident[node].get(edge, 0), wire.radius)
-                    owners[node].add(index)
     port_nodes, protected = set(), set()
     for axis, cells, radius in ports:
         nodes: set = set()
-        for cell in cells:
-            if (axis, cell) in incident.get(cell, {}):
-                continue
+        for cell in live_feed(axis, cells, incident):
             nodes.update((cell, _step(cell, axis, 1, shape, periodic)))
             protected.add((axis, cell))
             if radius is not None:
@@ -117,31 +129,27 @@ def _network(wires, ports, shape, periodic):
     return incident, port_nodes, protected
 
 
-def _metal_nodes(grid, cells, sheets, periodic):
-    from rfx.boundaries.pec import realized_pec_edge_masks, resolve_wall_faces
+def _metal(grid, cells, sheets, periodic):
+    """The nodes and the edges of the electric walls, the solids and the sheets."""
+    from rfx.boundaries.pec import realized_pec_edge_masks, resolve_wall_faces, wall_edge_masks
 
     walls, _ = resolve_wall_faces(grid, periodic)
-    mask = np.zeros(grid.shape, bool)
-    for face in walls:
-        plane: list = [slice(None)] * 3
-        plane["xyz".index(face[0])] = 0 if face.endswith("lo") else -1
-        mask[tuple(plane)] = True
-    edges: tuple = ()
+    edges = [np.array(edge) for edge in wall_edge_masks(grid.shape, walls)]
     if cells is not None or sheets:
         with jax.ensure_compile_time_eval():
-            edges = realized_pec_edge_masks(cells, sheets=sheets, periodic=periodic)
-        for axis, part in enumerate(edges):
-            if isinstance(part, jax.core.Tracer):
-                raise NotImplementedError("PEC PolylineWire radius needs static sheet and volume contacts")
-            edges_here = np.asarray(part)
-            mask |= edges_here
-            upper = np.roll(edges_here, 1, axis=axis)
-            if not periodic[axis]:
-                plane = [slice(None)] * 3
-                plane[axis] = 0
-                upper[tuple(plane)] = False
-            mask |= upper
-    return mask, tuple(np.asarray(edge) for edge in edges)
+            drawn = realized_pec_edge_masks(cells, sheets=sheets, periodic=periodic)
+        if any(isinstance(part, jax.core.Tracer) for part in drawn):
+            raise NotImplementedError("PEC PolylineWire radius needs static sheet and volume contacts")
+        edges = [edge | np.asarray(part) for edge, part in zip(edges, drawn)]
+    nodes = np.zeros(grid.shape, bool)
+    for axis, edge in enumerate(edges):
+        upper = np.roll(edge, 1, axis=axis)
+        if not periodic[axis]:
+            plane: list = [slice(None)] * 3
+            plane[axis] = 0
+            upper[tuple(plane)] = False
+        nodes |= edge | upper
+    return nodes, edges
 
 
 def _arrays(values, shape, neutral, dtype):
@@ -193,8 +201,9 @@ def build_wire_factors(sim, grid, sizes, wires, cells, sheets, dtype):
         sizes = wire_widths(grid)
     shape = grid.shape
     periodic = tuple(a in grid.periodic_axes for a in "xyz")
-    metal, metal_edges = _metal_nodes(grid, cells, sheets, periodic)
-    incident, port_nodes, protected = _network(wires, _feeds(sim, grid, metal_edges), shape, periodic)
+    metal, metal_edges = _metal(grid, cells, sheets, periodic)
+    incident, port_nodes, protected = _network(
+        wires, _feeds(sim, grid, metal_edges), metal_edges, shape, periodic)
     electric: dict = {}
     magnetic: dict = {}
     ends: set = set()
@@ -234,7 +243,7 @@ def build_wire_factors(sim, grid, sizes, wires, cells, sheets, dtype):
                         magnetic[normal, cell] = max(magnetic.get((normal, cell), 0.), factor)
                     shares[a, cell].append((half, end if node in ends else factor))
         for (axis, cell), parts in shares.items():
-            if (axis, cell) in edges or metal_edges and metal_edges[axis][cell]:
+            if (axis, cell) in edges or metal_edges[axis][cell]:
                 continue
             if (axis, cell) in protected:
                 electric[axis, cell] = 1.

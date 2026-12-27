@@ -962,18 +962,6 @@ def wire_filament_nodes(points, radius, node_axes, cell_sizes, *, grid=None):
     return nodes
 
 
-def _without_legs_on_one_node(radius, nodes, cell_sizes):
-    """The path of a thin wire without the legs that snap to one node, which the other legs pass anyway.
-
-    From half the smallest cell at the node on. A smaller radius leaves the vertices in the path, which refuses them.
-    """
-    path = [nodes[0]]
-    for node, after in zip(nodes, nodes[1:]):
-        if node != after or radius < .5 * min(float(d[min(i, len(d) - 1)]) for d, i in zip(cell_sizes, node)):
-            path.append(after)
-    return path
-
-
 def _static_wire_min_cell(points, node_axes, cell_sizes):
     """Local radius cutoff from host metrics, without reading traced nodes.
 
@@ -1097,8 +1085,6 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     if pts is not None and radius is not None and not wire_traced:
         nodes = wire_filament_nodes(pts, radius, node_axes, wire_sizes, grid=grid)
         if nodes is not None:
-            if radius:
-                nodes = _without_legs_on_one_node(radius, nodes, wire_sizes)
             if radius and nominal_grid is not None and hasattr(nominal_grid, "is_traced"):
                 from rfx.model.graded_admission import refuse_window_cells
                 for t, axis in enumerate("xyz"):
@@ -1297,7 +1283,6 @@ def rasterize_geometry(
             if cells is not None:
                 has_pec_cells = True
                 pec_mask = pec_mask | cells
-                mask = cells
             elif sheet is not None:
                 if sheets is None:
                     raise ValueError(
@@ -1312,20 +1297,16 @@ def rasterize_geometry(
                         "refusing to drop it silently.")
                 wires.append(wire)
             pec_shapes.append(entry.shape)
-        else:
-            eps_r = jnp.where(mask, mat.eps_r, eps_r)
-            sigma = jnp.where(mask, mat.sigma, sigma)
-            mu_r = jnp.where(mask, mat.mu_r, mu_r)
+            continue
+        eps_r = jnp.where(mask, mat.eps_r, eps_r)
+        sigma = jnp.where(mask, mat.sigma, sigma)
+        mu_r = jnp.where(mask, mat.mu_r, mu_r)
+        if has_kerr:
+            chi3_arr = jnp.where(mask, 0.0, chi3_arr)
+        _clear_pole_masks(debye_masks_by_pole, mask)
+        _clear_pole_masks(lorentz_masks_by_pole, mask)
 
-
-
-
-            if has_kerr:
-                chi3_arr = jnp.where(mask, 0.0, chi3_arr)
-            _clear_pole_masks(debye_masks_by_pole, mask)
-            _clear_pole_masks(lorentz_masks_by_pole, mask)
-
-        if geometry_masks is not None and not metal:
+        if geometry_masks is not None:
             declared_entry = (entry if pole_geometry_entries is None
                               else pole_geometry_entries[entry_index])
             geometry_masks.append((id(declared_entry), mask))
@@ -1341,8 +1322,6 @@ def rasterize_geometry(
                                             grid=grid if getattr(grid, 'periodic_axes', '') else None,
                                             cell_sizes=cell_sizes, domain_faces=domain_faces,
                                             name=entry.material_name, refuse_empty=refuse)
-            if metal and cells is not None:
-                pole_mask = pec_volume_cell_mask(declared, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
 
         accumulate_poles(debye_masks_by_pole, mat.debye_poles, pole_mask)
         accumulate_poles(lorentz_masks_by_pole, mat.lorentz_poles, pole_mask)

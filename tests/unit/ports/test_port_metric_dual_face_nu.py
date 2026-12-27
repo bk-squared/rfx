@@ -36,7 +36,7 @@ import jax.numpy as jnp
 import jax
 import pytest
 
-from rfx.core.yee import EPS_0
+from rfx.core.yee import EPS_0, cell_totals
 from rfx.grid import Grid
 from rfx.lumped import LumpedRLCSpec, build_rlc_meta, setup_rlc_materials
 from rfx.nonuniform import make_nonuniform_grid
@@ -132,7 +132,7 @@ def test_rlc_parallel_resistor_realizes_its_ohms_on_a_graded_mesh(component, nod
     assert tuple(_resolve_position_to_index(grid, pos)) == idx
 
     out = setup_rlc_materials(grid, spec, _mats(grid))
-    g_r = _realized_conductance(grid, out.sigma, idx, component) * R
+    g_r = _realized_conductance(grid, cell_totals(out, "sigma"), idx, component) * R
     assert g_r == pytest.approx(1.0, rel=2e-6), (
         f"{NODE_KINDS[node]} node {idx}, {component}: realized G*R={g_r!r} "
         f"(realized R = {R / g_r} ohm for a nominal {R} ohm)"
@@ -151,7 +151,7 @@ def test_rlc_resistor_gate_sees_a_mixed_node_too():
         spec = LumpedRLCSpec(R=R, L=0.0, C=0.0, topology="parallel",
                              position=pos, component=component)
         out = setup_rlc_materials(grid, spec, _mats(grid))
-        g_r = _realized_conductance(grid, out.sigma, idx, component) * R
+        g_r = _realized_conductance(grid, cell_totals(out, "sigma"), idx, component) * R
         assert g_r == pytest.approx(1.0, rel=2e-6), (component, g_r)
 
 
@@ -207,7 +207,7 @@ def test_capacitance_fold_is_wrong_on_an_anisotropic_UNIFORM_grid(component):
     spec = LumpedRLCSpec(R=0.0, L=0.0, C=C, topology="parallel",
                          position=pos, component=component)
     out = setup_rlc_materials(grid, spec, _mats(grid))
-    ratio = _realized_capacitance(grid, out.eps_r, idx, component) / C
+    ratio = _realized_capacitance(grid, cell_totals(out, "eps_r"), idx, component) / C
     assert ratio == pytest.approx(1.0, rel=2e-6), (component, ratio)
 
 
@@ -222,7 +222,7 @@ def test_capacitance_fold_on_a_graded_mesh(component, node):
     spec = LumpedRLCSpec(R=0.0, L=0.0, C=C, topology="parallel",
                          position=pos, component=component)
     out = setup_rlc_materials(grid, spec, _mats(grid))
-    ratio = _realized_capacitance(grid, out.eps_r, idx, component) / C
+    ratio = _realized_capacitance(grid, cell_totals(out, "eps_r"), idx, component) / C
     assert ratio == pytest.approx(1.0, rel=2e-6), (
         f"{NODE_KINDS[node]} node {idx}, {component}: C_realized/C = {ratio}")
 
@@ -239,10 +239,10 @@ def test_traced_rlc_setup_folds_the_same_numbers_as_the_concrete_one():
     concrete = setup_rlc_materials(grid, spec, _mats(grid))
     traced = jax.jit(lambda m: setup_rlc_materials(grid, spec, m))(_mats(grid))
     idx = (node, node, node)
-    assert float(traced.sigma[idx]) == pytest.approx(
-        float(concrete.sigma[idx]), rel=1e-6)
-    assert float(traced.eps_r[idx]) == pytest.approx(
-        float(concrete.eps_r[idx]), rel=1e-6)
+    assert float(cell_totals(traced, "sigma")[idx]) == pytest.approx(
+        float(cell_totals(concrete, "sigma")[idx]), rel=1e-6)
+    assert float(cell_totals(traced, "eps_r")[idx]) == pytest.approx(
+        float(cell_totals(concrete, "eps_r")[idx]), rel=1e-6)
 
 
 def _msl_realized_admittance(grid, sigma, span):
@@ -286,7 +286,7 @@ def test_msl_uniform_termination_realizes_1_over_z0(feed_node):
     assert span["i_feed"] == feed_node
     assert span["w_hi"] > span["w_lo"] and span["n_hi"] > span["n_lo"]
     out = setup_msl_port(grid, port, _mats(grid))
-    y_z0 = _msl_realized_admittance(grid, out.sigma, span) * Z0
+    y_z0 = _msl_realized_admittance(grid, cell_totals(out, "sigma"), span) * Z0
     assert y_z0 == pytest.approx(1.0, rel=2e-6), (
         f"feed on a {NODE_KINDS[feed_node]} node: Y*Z0 = {y_z0}")
 
@@ -340,7 +340,7 @@ def test_msl_eigenmode_termination_dissipates_v_squared_over_z0(feed_node):
         duals = _oracle_duals(grid, cell)
         d_norm = _oracle_primal(grid, cell)[2]
         ez = ez_profile[cell[1] - j_lo, cell[2] - k_lo]
-        power += float(out.sigma[cell]) * ez * ez * d_norm * duals[0] * duals[1]
+        power += float(cell_totals(out, "sigma")[cell]) * ez * ez * d_norm * duals[0] * duals[1]
     assert power * Z0 == pytest.approx(1.0, rel=2e-6), (
         f"feed on a {NODE_KINDS[feed_node]} node: P*Z0 = {power * Z0}")
 
@@ -382,7 +382,7 @@ def test_uniform_grid_capacitance_fold_is_byte_identical_to_the_pre_691_form():
         spec = LumpedRLCSpec(R=0.0, L=0.0, C=C, topology="parallel",
                              position=(1e-3, 1e-3, 1e-3), component=component)
         out = setup_rlc_materials(grid, spec, _mats(grid))
-        assert np.float32(out.eps_r[idx]) == old_form
+        assert np.float32(cell_totals(out, "eps_r")[idx]) == old_form
 
 
 MSL_DX_PROF = np.array([0.2 * MM] * 4 + [0.4 * MM] * 6 + [0.2 * MM] * 4)
@@ -485,7 +485,7 @@ def test_msl_eigenmode_realizes_z0_end_to_end_on_a_graded_substrate(z_ratio):
         duals = _oracle_duals(grid, cell)
         d_norm = _oracle_primal(grid, cell)[2]
         e = ez[cell[1] - j_lo, cell[2] - k_lo]
-        power += float(out.sigma[cell]) * e * e * d_norm * duals[0] * duals[1]
+        power += float(cell_totals(out, "sigma")[cell]) * e * e * d_norm * duals[0] * duals[1]
 
     z_realized = v_port * v_port / power
     assert z_realized == pytest.approx(float(port.impedance), rel=1e-6), (
@@ -816,7 +816,7 @@ def test_msl_uniform_load_each_graded_cell_has_declared_conductance():
         z_lo=_node_position(z_profile, 2), z_hi=_node_position(z_profile, 5),
         direction="+x", impedance=50.,
     )
-    sigma = np.asarray(setup_msl_port(grid, port, _mats(grid)).sigma)
+    sigma = np.asarray(cell_totals(setup_msl_port(grid, port, _mats(grid)), "sigma"))
     conductances = []
     for j in range(3, 7):
         column = []
