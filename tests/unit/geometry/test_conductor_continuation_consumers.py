@@ -189,14 +189,17 @@ def test_unsupported_conductor_warns_once_per_run(smoothing, conformal):
     assert len(messages) == 1
 
 
-def test_zero_extent_dielectric_still_continues_along_its_normal():
+def test_zero_extent_dielectric_on_the_domain_face_is_not_continued():
+    """No run has such a layer: its volume is refused, and the averages leave the absorber as it is."""
     from rfx.geometry.smoothing import smoothed_shape_pairs
     sim = _sim()
     sim.add_material("dielectric", eps_r=4.)
-    sim.add(Box((0., 2., 2.), (0., 6., 6.)), material="dielectric")
-    pairs, _ = smoothed_shape_pairs(sim, sim._build_grid())
-    assert pairs[0][0].corner_lo == (-4., 2., 2.)
-    assert pairs[0][0].corner_hi == (0., 6., 6.)
+    sheet = Box((0., 2., 2.), (0., 6., 6.))
+    sim.add(sheet, material="dielectric")
+    grid = sim._build_grid()
+    assert smoothed_shape_pairs(sim, grid)[0][0][0] == sheet
+    with pytest.raises(ValueError, match="ZERO cells"):
+        sim._assemble_materials(grid)
 
 
 def test_shift_probe_uses_realized_fractional_face_trimmed_to_interior():

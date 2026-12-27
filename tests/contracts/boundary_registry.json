@@ -467,12 +467,12 @@
     },
     {
       "file": "rfx/geometry/magnetic_smoothing.py",
-      "function": "_beside",
+      "function": "_axes",
       "kind": "roll/diff"
     },
     {
       "file": "rfx/geometry/magnetic_smoothing.py",
-      "function": "_on_planes",
+      "function": "_beside",
       "kind": "roll/diff"
     },
     {
