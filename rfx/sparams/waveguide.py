@@ -413,6 +413,9 @@ def compute_waveguide_s_matrix(
     _waveguide_stages._validate_waveguide_materials(
         conformal_pec, debye_spec, eps_override, lorentz_spec, pec_shapes, self, subpixel_smoothing,
     )
+    if conformal_pec and subpixel_smoothing != "kottke_pec":
+        from rfx.model.contact_cells import extend_to_contact
+        base_materials = extend_to_contact(base_materials, grid, self, pec_shapes)
     from rfx.model.overrides import apply_material_overrides
     materials = apply_material_overrides(base_materials, eps_override=eps_override,
                                          sigma_override=sigma_override, keep_lumped=True)
@@ -460,7 +463,7 @@ def compute_waveguide_s_matrix(
         from rfx.geometry.smoothing import refuse_pmc_smoothing
         refuse_pmc_smoothing(self, grid)
     from rfx.model.tensor_operands import (
-        form_tensor_operands, finish_tensor_operands, finish_conformal_mu, form_reference_operands,
+        form_tensor_operands, finish_tensor_operands, finish_conformal_materials, form_reference_operands,
     )
     aniso_eps, aniso_inv_eps, conformal_weights, _unextendable, conformal_areas = form_tensor_operands(
         self, grid, materials, subpixel_smoothing=subpixel_smoothing,
@@ -483,7 +486,7 @@ def compute_waveguide_s_matrix(
         _wg_warnings.for_call(skip_info=skip_preflight), freqs=freqs, num_periods=num_periods,
         grid=grid, cfgs=device_cfgs, n_steps=int(n_steps),
     )
-    materials = finish_conformal_mu(materials, conformal_areas)
+    materials = finish_conformal_materials(materials, conformal_areas, conformal_weights)
     aniso_eps = finish_tensor_operands(materials, aniso_eps, conformal_weights)
     _wg_pec_edge_masks, _wg_geometry_pec_edges, _wg_sheet_ctx, aniso_inv_eps = _waveguide_stages._prepare_waveguide_conductors(
         conductors, subpixel_smoothing, conformal_weights, aniso_inv_eps,
@@ -813,15 +816,9 @@ def _compute_waveguide_s_matrix_nu(
     warn_power_waves(medium_cfgs)
     reference = _empty_waveguide_reference(self, _reference_medium(medium_cfgs, normalize))
 
-    port_freqs = entries[0].freqs
-    if port_freqs is None:
-        port_freqs = jnp.linspace(
-            self._freq_max / 10, self._freq_max, entries[0].n_freqs,
-        )
+    port_freqs = resolve_waveguide_port_freqs(self, entries[0])
     for entry in entries[1:]:
-        other = entry.freqs if entry.freqs is not None else jnp.linspace(
-            self._freq_max / 10, self._freq_max, entry.n_freqs,
-        )
+        other = resolve_waveguide_port_freqs(self, entry)
         if other.shape != port_freqs.shape or not np.allclose(
             np.asarray(other), np.asarray(port_freqs)
         ):

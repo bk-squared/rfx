@@ -42,11 +42,11 @@ def test_metal_plates_carry_the_wave_of_the_open_medium():
 
 
 def test_a_conformal_plate_inside_a_cell_carries_the_wave_of_the_open_medium():
-    """The upper plate leaves 0.6 of the last row free; that row's array holds the field times 0.6."""
+    """The upper plate leaves 0.6 of the last row free; a probe there reads the field all the same."""
     open_medium = _plate_line("periodic")
     line = _plate_line(Boundary(lo="pec", hi="pec", conformal=True), height=3.6 * MM)
     peak = np.abs(open_medium).max()
-    np.testing.assert_allclose(line, open_medium * [1., 1., 1., .6], rtol=0, atol=1e-5 * peak)
+    np.testing.assert_allclose(line, open_medium, rtol=0, atol=1e-5 * peak)
 
 
 def _slab(place, high="cpml", length=60 * MM, chi3=.3, both=False):

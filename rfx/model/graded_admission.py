@@ -33,30 +33,61 @@ DISTRIBUTED_GRADING_LIMIT = 5.0
 DISTRIBUTED_GRADING_CAUTION = 3.0
 
 
-def concrete_distributed_x_cells(grid):
-    """Admit host-owned slab metrics before any NumPy conversion or stepping."""
+def distributed_metrics_traced(grid):
+    """Detect a live slab metric before selecting a host or JAX path."""
     names = ("dx_arr", "dy_arr", "dz", "inv_dx", "inv_dx_h", "inv_dy",
              "inv_dy_h", "inv_dz", "inv_dz_h", "dt")
-    if any(is_tracer(getattr(grid, name, None)) for name in names):
+    return any(is_tracer(getattr(grid, name, None)) for name in names)
+
+
+def concrete_distributed_x_cells(grid):
+    """Admit host-owned slab metrics before any NumPy conversion or stepping."""
+    if distributed_metrics_traced(grid):
         raise TracedStructureRefusal(TRACED_DISTRIBUTED_MESH_REFUSAL)
     return np.asarray(grid.dx_arr, dtype=np.float64)
 
 
-def admit_distributed_grading(profiles):
-    """Admit the declared cell-size profiles of a graded multi-device solve.
+def _admit_traced_distributed_mesh(sim, devices, profiles):
+    """Require static slab ownership and the grid builder's concrete time-step inputs."""
+    if sim is None or any(value is None or is_tracer(value)
+                          for value in (sim._dt_pin, sim._dt_min_cell)):
+        raise TracedStructureRefusal(
+            TRACED_DISTRIBUTED_MESH_REFUSAL
+            + " To differentiate cell widths, pin concrete dt= and dt_min_cell=.")
+    if is_tracer(sim._cpml_layers) or any(
+            profile.ndim != 1 or not isinstance(profile.shape[0], (int, np.integer))
+            or profile.shape[0] < 1 for profile in profiles if is_tracer(profile)):
+        raise TracedStructureRefusal(
+            "A traced graded mesh requires fixed cell and padding counts for slab ownership.")
+    from rfx.runners.distributed_v2 import _spans_other_processes
+    from rfx.stepping.slab_wrap import select_step
+    selected = jax.devices() if devices is None else devices
+    if (_spans_other_processes(selected)
+            or select_step(pmc=bool(sim._boundary_spec.pmc_faces())) != "wrapped"):
+        raise TracedStructureRefusal(
+            "A traced graded mesh requires the wrapped step and devices from one JAX "
+            "process. Use a concrete mesh or run on one device.")
 
-    ``profiles`` is ``(dx_profile, dy_profile, dz_profile)``. A profile that
-    holds a JAX tracer is refused with :class:`TracedStructureRefusal` before
-    any host read. Otherwise the grading ratio is the largest max/min over the
-    given non-empty profiles with a positive minimum (1.0 when none): above
-    :data:`DISTRIBUTED_GRADING_LIMIT` it raises ``ValueError``, above
-    :data:`DISTRIBUTED_GRADING_CAUTION` it warns with ``AccuracyWarning``.
-    ``forward(distributed=True)`` and ``run(devices=...)`` both call it, with
-    or without preflight. Returns the ratio.
+
+def admit_distributed_grading(profiles, *, sim=None, devices=None):
+    """Apply the same per-axis ratio limits before both distributed entries step.
+
+    Return the maximum ratio for concrete profiles. A traced profile uses the
+    live widths in the shared pre-step checks and has no host ratio at dispatch.
     """
     if any(is_tracer(leaf) for profile in profiles
            for leaf in jax.tree_util.tree_leaves(profile)):
-        raise TracedStructureRefusal(TRACED_DISTRIBUTED_MESH_REFUSAL)
+        _admit_traced_distributed_mesh(sim, devices, profiles)
+        from rfx._traced_check import traced_check
+
+        def check(*live):
+            for axis, cells in zip(_AXES, live):
+                if cells is not None and not np.all(np.isfinite(np.asarray(cells))):
+                    raise ValueError(f"d{axis}_profile must contain finite cell widths.")
+            admit_distributed_grading(live)
+
+        traced_check("graded mesh", "grading ratio", check, *profiles)
+        return None
     ratio = 1.0
     for profile in profiles:
         if profile is not None and len(profile) > 0:

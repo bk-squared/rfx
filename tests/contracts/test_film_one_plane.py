@@ -396,6 +396,7 @@ SIGMA_READS = {
     ('rfx/model/loss_fade.py', 'law_share', 'edges'): (1, 'smoothed edge sigma: which edges hold each very lossy medium; not assembled cells'),
     ('rfx/model/tensor_operands.py', 'TensorOperands.of', 'eps'): (1, 'SmoothedEps edge sigma carried as volume_sigma until attach_tensor replaces the component sigma'),
     ('rfx/model/tensor_operands.py', 'smoothed_eps', 'sim._resolve_material(entry.material_name)'): (1, 'declared material returned by _resolve_material: each smoothed shape sigma handed to the edge builders; not assembled cells'),
+    ('rfx/model/tensor_operands.py', 'finish_conformal_materials', 'components'): (1, 'the realized bulk edge sigma divided by the open length of a cut edge; film and lumped sigma stay as they are'),
     ('rfx/model/tensor_operands.py', '_edge_conductivity', 'components'): (1, 'passing on: the realized cell-average sigma, kept on edges cut by conformal metal'),
     ('rfx/model/tensor_operands.py', 'step_tensor', 'materials.components'): (1, 'identity check that the component sigma is the attached full-tensor volume sigma; compared, never assembled into a coefficient'),
     ('rfx/model/electric_metrics.py', 'slab_e_component_materials', 'materials'): (1, 'slicing/passing on: replicated x-low view into edge mean'),

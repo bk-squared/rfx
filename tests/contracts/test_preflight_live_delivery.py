@@ -568,6 +568,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/sparams/_coax_msl_stages.py', '_prepare_coax_msl_ladder', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/_mixed_checks.py', '_warn_refused_mixed_entries', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/_mixed_checks.py', '_warn_partial_nonpassive', 1, 'non-preflight runtime warning'),
+    ('rfx/sparams/_mixed_checks.py', '_warn_dependent_msl_drives', 2, 'non-preflight runtime warning'),
     ('rfx/sparams/_mixed_stages.py', '_check_mixed_ladder', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/_mixed_stages.py', '_fit_mixed_impedance', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/_msl_stages.py', '_check_msl_extraction', 2, 'non-preflight runtime warning'),

@@ -339,27 +339,64 @@ def register_msl_plane_probes(
 
 
 def realized_trace_planes_on_column(pec_edge_masks, normal_idx, ij, k_from,
-                                    periodic=(False, False, False)):
-    """Lowest and highest realized PEC wall plane on one column, at or
-    above ``k_from`` along ``normal_idx``.
+                                    periodic=(False, False, False), *, line=0, magnetic=()):
+    """Lowest and highest node plane of the first trace above the substrate on one column.
 
-    Replaces the ``pec_mask`` CELL scan every MSL trace detector used.  A
-    volume trace answers with its LOWER wall plane and its far face; a
-    sheet trace answers with its single plane.  ``(None, None)`` when the
-    column carries no realized PEC above ``k_from``.  ``periodic`` is the
-    run's periodic-axis flags, forwarded so a column on the seam node of a periodic
-    in-plane axis finds its backward incident edge.
+    The trace is the conductor that metal joins in the section across ``line``: a volume, a sheet, or a tube with an
+    empty inside. A plane above it on the column belongs to it too where metal above the trace joins them, there or at
+    another place along the line. A cover is left out: metal below the trace joins it, or it reaches an electric edge
+    of the section or the space below the trace. The faces ``magnetic`` (``"y_lo"``, ...) are no such edge, since the
+    strip's own mirror image goes on behind them.
     """
     from rfx.boundaries.pec import realized_wall_planes
     from rfx.core.jax_utils import is_tracer
     if pec_edge_masks is None or any(is_tracer(mask) for mask in pec_edge_masks):
         return None, None
-    planes = [k for k in realized_wall_planes(
+    planes = [int(k) for k in realized_wall_planes(
         pec_edge_masks, normal_idx, ij=ij, periodic=periodic)
         if k >= int(k_from)]
     if not planes:
         return None, None
-    return int(min(planes)), int(max(planes))
+    import numpy as np
+    from rfx.probes.refplane import _plane_section
+    at = dict(zip((a for a in range(3) if a != normal_idx), map(int, ij)))
+    width = 3 - normal_idx - line
+    with jax.ensure_compile_time_eval():
+        edges = [np.asarray(mask, dtype=bool) for mask in pec_edge_masks]
+    label = _plane_section(edges, at[line], (line, width, normal_idx), periodic).label
+    names = [label[at[width], k] for k in planes]
+    trace = {names[0]}
+    if any(name not in trace for name in names):
+        low = planes[0]
+        rising = [np.moveaxis(edge, normal_idx, 2)[:, :, low:].copy() for edge in edges]
+        order = [a for a in range(3) if a != normal_idx] + [normal_idx]
+        whole = _conductors([rising[a] for a in order], (*(periodic[a] for a in order[:2]), False))
+        whole = np.moveaxis(whole, order.index(line), 0)[at[line]]
+        joined = np.unique(whole[label[:, low:] == names[0]])
+        for name, k in zip(names, planes):
+            body = label == name
+            edge = [np.take(body, end, axis=n) for n, a in enumerate((width, normal_idx)) if not periodic[a]
+                    for end, side in ((0, "lo"), (-1, "hi")) if f"{'xyz'[a]}_{side}" not in magnetic]
+            if whole[at[width], k - low] in joined and not body[:, :low].any() and not any(e.any() for e in edge):
+                trace.add(name)
+    return planes[0], max(k for name, k in zip(names, planes) if name in trace)
+
+
+def _conductors(edges, periodic):
+    """Label the nodes that metal edges join; a node without metal is alone."""
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    node = np.arange(edges[0].size).reshape(edges[0].shape)
+    pairs = []
+    for axis, edge in enumerate(edges):
+        edge = edge.copy()
+        if not periodic[axis]:
+            np.moveaxis(edge, axis, 0)[-1] = False
+        pairs.append((node[edge], np.roll(node, -1, axis=axis)[edge]))
+    start, end = (np.concatenate(side) for side in zip(*pairs))
+    graph = coo_matrix((np.ones(start.size, dtype=bool), (start, end)), shape=(node.size,) * 2)
+    return connected_components(graph, directed=False)[1].reshape(node.shape)
 
 
 def _realized_trace_planes(sim, grid, span, j_centre):
@@ -382,7 +419,8 @@ def _realized_trace_planes(sim, grid, span, j_centre):
         for c in range(3) if c != span["normal_idx"]
     )
     return realized_trace_planes_on_column(
-        masks, span["normal_idx"], ij, span["n_hi"], periodic=_periodic)
+        masks, span["normal_idx"], ij, span["n_hi"], periodic=_periodic, line=span["prop_idx"],
+        magnetic=getattr(grid, "pmc_faces", None) or ())
 
 
 def _v_from_plane(fr, plane_name: str, p: MSLPlaneProbeSet) -> jnp.ndarray:
@@ -395,7 +433,8 @@ def _v_from_plane(fr, plane_name: str, p: MSLPlaneProbeSet) -> jnp.ndarray:
     it cannot re-drift from production.
     """
     from rfx.api._sparams import msl_modal_voltage
-    plane = fr.dft_planes[plane_name].accumulator
+    from rfx.measurement.cut_fields import edge_voltage_plane
+    plane = edge_voltage_plane(fr.dft_planes[plane_name])
     return msl_modal_voltage(
         plane, j_centre=p.j_centre, k_lo=p.k_lo, k_hi=p.k_hi,
         dz_arr=p.dz_arr, dtype=plane.dtype,

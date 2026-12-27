@@ -21,6 +21,7 @@ from rfx._traced_inputs import declared_as_pec
 from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx._internal._grid_metric import node_tie_tol
+from rfx._internal._periodic import drawn_tol
 from rfx.core.yee import MaterialArrays
 from rfx.geometry.cell_table.nodes import _axis_node_positions, _uniform_axis_nodes
 from rfx.geometry.csg import Box, Cylinder, Sphere, declared_bounds
@@ -675,7 +676,8 @@ def _sheet_drawn_bounds(lo, hi, normal, cell_sizes, *, grid=None, xp=np):
         width = float(np.min(cell_sizes[t])) if xp is np else jnp.min(jnp.asarray(cell_sizes[t]))
         entry = (lo[t], hi[t], 1e-6 * width)
         if 'xyz'[t] in getattr(grid, 'periodic_axes', ''):
-            return (*entry, float(grid.domain[t]))
+            period = float(grid.domain[t])
+            return (lo[t], hi[t], drawn_tol(period), period)
         return (*entry, math.fsum(cell_sizes[t])) if xp is np else entry
 
     return tuple(bounds(t) for t in range(3))
@@ -945,8 +947,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     """Classify one PEC geometry entry (``sim.add(shape, material=pec)``).
 
     Returns ``(cell_mask, sheet, wire)`` with exactly one of the three set:
-    a centre-sampled VOLUME cell mask, a :class:`SheetSpec`, or a
-    :class:`WireSpec` (§1.5 / §1.4).  Refusals (all ``ValueError``):
+    a centre-sampled VOLUME cell mask, a :class:`SheetSpec`, or a :class:`WireSpec` (§1.5 / §1.4).  Refusals (all ``ValueError``):
 
     * Box with two or three zero-extent axes (a line / a point);
     * Box with ``0 < extent < one local cell`` along any axis — a Box is a
@@ -1163,7 +1164,7 @@ def rasterize_geometry(
     mu_r = jnp.ones(shape, dtype=jnp.float32)
     chi3_arr = jnp.zeros(shape, dtype=jnp.float32)
     pec_mask = jnp.zeros(shape, dtype=jnp.bool_)
-    pec_shapes = []
+    pec_shapes: list = []
     has_pec_cells = False
     has_kerr = False
     if cell_sizes is None:
@@ -1200,9 +1201,8 @@ def rasterize_geometry(
             elif sheet is not None:
                 if sheets is None:
                     raise ValueError(
-                        "PEC sheet declared by a zero-thickness Box, but this "
-                        "lane collects no sheets (rasterize_geometry(sheets=None)); "
-                        "refusing to drop it silently.")
+                        "PEC sheet declared, but this lane collects no sheets "
+                        "(rasterize_geometry(sheets=None)); refusing to drop it silently.")
                 sheets.append(sheet)
             else:
                 if wires is None:

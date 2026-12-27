@@ -1628,7 +1628,7 @@ _SCHEMA_ENTRY_REGISTRIES = [
     ("excitations.floquet_ports", "_FLOQUET_PORT_FIELDS"),
     ("excitations.lumped_rlc", "_LUMPED_RLC_FIELDS"),
     ("excitations.tfsf", "_TFSF_FIELDS"),
-    ("observables.probes", "_PROBE_FIELDS"),
+    ("observables.probes", "_PROBE_DOCUMENT_FIELDS"),
     ("observables.dft_planes", "_DFT_PLANE_DOCUMENT_FIELDS"),
     ("observables.flux_monitors", "_FLUX_MONITOR_FIELDS"),
     ("observables.ntff", "_NTFF_FIELDS"),
@@ -1645,7 +1645,7 @@ def test_schema_entry_fields_match_the_emitter_registry(
 
     Runs without ``jsonschema``: it compares the schema document's own
     ``required`` / ``properties`` against the exporter's field registries.
-    Older documents omit radius and the absorber opt-in keyword.
+    Older documents omit radius and the absorber opt-in keyword; only a port meter's probe names its edge voltage.
     """
     from rfx.interop import _design
 
@@ -1655,6 +1655,8 @@ def test_schema_entry_fields_match_the_emitter_registry(
     optional = {"radius"} if path == "excitations.lumped_ports" else set()
     if path in {"excitations.soft_sources", "excitations.lumped_ports", "observables.probes"}:
         optional.add("allow_in_absorber")
+    if path == "observables.probes":
+        optional.add("edge_voltage")
     if path == "excitations.coaxial_ports":
         optional.update({"freq_min", "layout_tolerance"})
     if path == "excitations.waveguide_ports":

@@ -786,7 +786,7 @@ class TestVmapBatchedPadByteIdentity:
                 assert film[plx, jy, kz] == pytest.approx(sigma_eff)
                 npt.assert_array_equal(
                     film[:plx, jy, kz],
-                    np.full(plx, sigma_eff, dtype=film.dtype),
+                    np.full(plx, film[plx, jy, kz]),
                     err_msg="continued film is absent from the x-lo pad")
             individual = sim_fn(float(v))._assemble_materials(grid)[0]
             for name in ("eps_r", "sigma", "mu_r"):

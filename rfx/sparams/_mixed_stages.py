@@ -228,7 +228,7 @@ def _prepare_mixed_anchors(
         i_feed_p = _msl_yz_cells(grid, msl_ports[p_idx])[0][0]
         _k_lo_tr, _k_hi_tr = _trace_planes_mx(
             _mx_pec_edge_masks, 2, (i_feed_p, meta["j_centre"]),
-            meta["k_top"], periodic=self._periodic_flags())
+            meta["k_top"], periodic=self._periodic_flags(), magnetic=self._boundary_spec.pmc_faces())
         if _k_lo_tr is None:
             raise RuntimeError(
                 "compute_mixed_s_matrix: no realized PEC trace "
@@ -295,7 +295,7 @@ def _check_mixed_flux(
 
 def _prepare_mixed_observers(
     declaration_variant, entries, freqs_arr, grid, jnp, lw_entries, magnitude_channel,
-    probe_xs, self,
+    probe_xs, self, line_windows,
 ):
     """Lumped/wire flux-face signs denote outward normals of the five-face box closed by the PEC z-low ground."""
     observers = declaration_variant(
@@ -321,7 +321,7 @@ def _prepare_mixed_observers(
     )
 
     flux_faces_lw: list[list[tuple[str, float]]] = []
-    flux_names_msl: list[str] = []
+    flux_names_msl: list[tuple[str, ...]] = []
     if magnitude_channel == "flux":
         _m = 3.0 * float(grid.dx)
         for p, pe in enumerate(lw_entries):
@@ -345,13 +345,15 @@ def _prepare_mixed_observers(
                 )
                 faces.append((nm, sgn))
             flux_faces_lw.append(faces)
-        for p, pxs in enumerate(probe_xs):
-            nm = f"_mixed_flux_msl{p}"
-            observers.add_flux_monitor(
-                axis="x", coordinate=float(pxs[0]),
-                freqs=jnp.asarray(freqs_arr), name=nm,
-            )
-            flux_names_msl.append(nm)
+        for p, (pxs, windows) in enumerate(zip(probe_xs, line_windows, strict=True)):
+            pieces = {f"_mixed_flux_msl{p}" + (f"_{n}" if n else ""): window
+                      for n, window in enumerate(windows or [{}])}
+            for nm, window in pieces.items():
+                observers.add_flux_monitor(
+                    axis="x", coordinate=float(pxs[0]),
+                    freqs=jnp.asarray(freqs_arr), name=nm, **window,
+                )
+            flux_names_msl.append(tuple(pieces))
     return observers, _witness_base, _witness_total, flux_faces_lw, flux_names_msl
 
 
@@ -453,9 +455,29 @@ def _run_mixed_drive(
             for nm, sgn in faces:
                 acc = acc + sgn * flux_spectrum(fmon[nm], exact_f64=True)
             box_lw[run_idx, p, :] = acc
-        for p, nm in enumerate(flux_names_msl):
-            plane_msl[run_idx, p, :] = flux_spectrum(fmon[nm], exact_f64=True)
+        for p, pieces in enumerate(flux_names_msl):
+            plane_msl[run_idx, p, :] = sum(flux_spectrum(fmon[nm], exact_f64=True) for nm in pieces)
     return _diagnostics, raw, planes, v_lw, i_lw, box_lw, plane_msl
+
+
+def _single_line_fluxes(flux_runs, weights, box_lw, plane_msl, flux_faces_lw, flux_names_msl, drive_plan):
+    """The powers of a wave on one microstrip line alone, in place of those of each microstrip drive.
+
+    ``flux_runs`` holds the surface fields of every microstrip drive in port
+    order. A power is quadratic in the field, so the fields are summed first.
+    """
+    from rfx.measurement.sparam_assembly import _combined_flux, _msl_drive_runs
+    box, plane = box_lw.copy(), plane_msl.copy()
+
+    def power(name, line):
+        return _combined_flux([run[name] for run in flux_runs], weights[:, line])
+
+    for line, run in enumerate(_msl_drive_runs(drive_plan)):
+        for p, faces in enumerate(flux_faces_lw):
+            box[run, p] = sum(sign * power(name, line) for name, sign in faces)
+        for p, pieces in enumerate(flux_names_msl):
+            plane[run, p] = sum(power(name, line) for name in pieces)
+    return box, plane
 
 
 def _score_mixed_record(
@@ -478,7 +500,8 @@ def _score_mixed_record(
                 grid=grid, sim=variant)
             from rfx.measurement.port_time import recorded_values
             from rfx.sparams._tail_witness import msl_time_channels
-            _plane_records = raw.get("dft_time_records")
+            from rfx.measurement.cut_fields import edge_voltage_records
+            _plane_records = edge_voltage_records(raw.get("dft_time_records") or {}, raw.get("dft_planes"))
             _channels = msl_time_channels(
                 _plane_records,
                 [[name + f"_ez{q}" for q in range(len(probe_xs[p]))]

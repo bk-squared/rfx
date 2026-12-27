@@ -69,10 +69,15 @@ def _rule(grid, port, freq_max, tolerance, spacing, eps_scale, low, high, behind
     rule = coax_plane_rule(**args)
     count = _minimum(spacing, rule.spacing_cells, 'probe_spacing_cells')
     if spacing is not None:
+        from rfx.model.waveguide_modes import PortMedium, guided_dispersion
+        wave = guided_dispersion(np.float64(freq_max), 0., medium=PortMedium(eps_r=eps_r),
+                                 dt=float(grid.dt), dx=dz, _table=True)
+        largest = int(np.ceil(np.pi / (float(wave.beta.real) * dz)) - 1)
+        if count > largest:
+            raise RfxRefusal(f'coaxial line: probe_spacing_cells must be at most {largest} at freq_max '
+                             f'{freq_max / 1e9:.6g} GHz; at {count} the planes stand half a wavelength of the mesh '
+                             'or more apart, and the fit exchanges the incident and the reflected wave')
         phase_cell = 2 * np.pi * freq_max * np.sqrt(eps_r) / C0 * dz
-        if count * phase_cell >= np.pi:
-            largest = int(np.ceil(np.pi / phase_cell) - 1)
-            raise RfxRefusal(f'coaxial line: probe_spacing_cells must be at most {largest}; phase step is at or above pi')
         rule = coax_plane_rule(**dict(args, kappa=count * phase_cell))
     return rule
 

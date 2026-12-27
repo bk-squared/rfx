@@ -15,18 +15,15 @@ Method (conventions anchored by the closed-box flux measurement above):
 
 * Plane V = vertical-E GAP line integral at an integer Yee plane N cells
   outboard (into the DUT) along the line axis — over the port's
-  component-axis cell range TRIMMED to the cells not PEC-masked at the
-  plane column.  Measured witness (A/B vs point probes): the
-  in-trace Ez edge of a one-cell-thick PEC trace is NOT zeroed by the
-  staircase mask convention and carries ~0.21 of the gap field, so an
-  untrimmed port-extent integral mis-scales V by ~0.89 (which cancels in
-  S but corrupts the reported Zc; measured 47.9-48.6 ohm with
-  the 2-cell gap integral).
+  component-axis edges that no metal shorts at the plane column.
 * Plane I = average of the two adjacent Ampere loops around the signal
   trace at the half-planes (plane -/+ dx/2), centring I on the V plane
-  (2nd-order de-stagger).  Loop legs sit half a cell outside the PEC
-  trace bounding box (right-hand rule: positive current along the
-  +line-axis direction).
+  (2nd-order de-stagger).  Loop legs sit half a cell outside the outermost
+  nodes of the trace (right-hand rule: positive current along the
+  +line-axis direction).  Of the conductors at the two ends of the gap the
+  return is the one that reaches the outside of the cross-section, or the
+  wider one where neither does; V keeps the polarity of the port, so the
+  current of a trace at the lower end is reversed.
 * The shared DFT kernel stamps H-derived current at the Yee half-step,
   applying ``exp(+j*omega*dt/2)`` relative to E exactly once.  Comparator anchor: this
   collapses the receive-cell Ohm-law phase from +0.008..+0.018 to ~0
@@ -117,6 +114,7 @@ class WireRefPlaneSpec(NamedTuple):
     v_span_hi: int
     freqs: object
     impedance: float
+    current_sign: int = 1
 
 
 def _tri(by_axis: dict) -> tuple:
@@ -124,51 +122,90 @@ def _tri(by_axis: dict) -> tuple:
     return (by_axis[0], by_axis[1], by_axis[2])
 
 
-def _trace_bbox_at_plane(pec2d: np.ndarray, seed_uv: tuple[int, int]):
-    """Bounding box of the signal-trace PEC connected component in a slice.
+class _Section(NamedTuple):
+    """Conductors of one cross-section: a label for each node (0 for none) and the labels that reach the outside."""
+    label: np.ndarray
+    outside: frozenset
 
-    ``pec2d`` is the (nu, nv) boolean PEC cross-section at the reference
-    plane; ``seed_uv`` is the transverse cell of the port's extent END
-    (which sits in/at the trace conductor).  If the seed cell itself is
-    not PEC, the nearest PEC cell (Euclidean) seeds the component.
-    4-connected BFS; returns (u_lo, u_hi, v_lo, v_hi) inclusive.
+
+def _plane_section(edges, plane, axes, periodic):
+    """The conductors that the metal ``edges`` form on node ``plane`` of the line axis ``axes[0]``.
+
+    Two nodes belong to one conductor where a metal edge of the plane joins them. A node that only edges along the
+    line touch, as on a thin wire, is a conductor of its own.
     """
-    nu, nv = pec2d.shape
-    su, sv = seed_uv
-    if not (0 <= su < nu and 0 <= sv < nv):
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    line, *across = axes
+    order = (line, *across)
+    on = [np.transpose(np.asarray(edges[c], dtype=bool), order) for c in order]
+    shape = on[0].shape[1:]
+    node = np.arange(shape[0] * shape[1]).reshape(shape)
+    metal = on[0][plane] | on[0][plane - 1]
+    pairs = []
+    for axis, edge in enumerate((on[1][plane], on[2][plane])):
+        edge = edge.copy()
+        if not periodic[across[axis]]:
+            edge[(slice(None),) * axis + (-1,)] = False
+        pairs.append((node[edge], np.roll(node, -1, axis=axis)[edge]))
+        metal = metal | edge | np.roll(edge, 1, axis=axis)
+    start, end = (np.concatenate(side) for side in zip(*pairs))
+    _, label = connected_components(coo_matrix((np.ones(start.size), (start, end)), shape=(node.size,) * 2))
+    label = np.where(metal, label.reshape(shape) + 1, 0)
+    outside = set()
+    for axis in range(2):
+        rows = np.moveaxis(label, axis, 0)
+        if periodic[across[axis]]:
+            outside |= {int(n) for n in np.unique(label) if (rows == n).any(axis=1).all()}
+        else:
+            outside |= {int(n) for n in np.unique(rows[[0, -1]])}
+    return _Section(label, frozenset(outside - {0}))
+
+
+def _signal_box(section, low, high, third, *, gap_is_u):
+    """``((u0, u1, v0, v1), current sign)``: the end nodes of the signal conductor at one end of the gap low..high.
+
+    The other end is the return: the conductor that reaches the outside of the cross-section or, where neither
+    does, the wider one.
+    """
+    def named(index):
+        return int(section.label[(index, third) if gap_is_u else (third, index)])
+
+    def box(name):
+        u, v = np.nonzero(section.label == name)
+        return int(u.min()), int(u.max()), int(v.min()), int(v.max())
+
+    def width(name):
+        found = box(name)
+        return found[3] - found[2] if gap_is_u else found[1] - found[0]
+
+    lower, upper = named(low), named(high)
+    if not section.label.any():
         raise ValueError(
-            f"reference-plane seed cell {seed_uv} outside the grid slice "
-            f"({nu}x{nv})")
-    if not pec2d[su, sv]:
-        cand = np.argwhere(pec2d)
-        if cand.size == 0:
-            raise ValueError(
-                "reference_plane_cells: no conductor found in the "
-                "reference-plane cross-section — the plane V/I method "
-                "requires a conducting signal trace (uniform transmission "
-                "line) at the plane. Check the port direction and N, and "
-                "check that the caller passed the full conductor footprint "
-                "(an f0 surface-impedance sheet is in neither "
-                "`pec_mask` nor `materials.sigma`; a PEC sheet owns "
-                "no cell and is not in `pec_mask` either).")
-        d2 = (cand[:, 0] - su) ** 2 + (cand[:, 1] - sv) ** 2
-        su, sv = (int(x) for x in cand[int(np.argmin(d2))])
-    seen = np.zeros_like(pec2d, dtype=bool)
-    stack = [(su, sv)]
-    seen[su, sv] = True
-    u_lo = u_hi = su
-    v_lo = v_hi = sv
-    while stack:
-        u, v = stack.pop()
-        u_lo, u_hi = min(u_lo, u), max(u_hi, u)
-        v_lo, v_hi = min(v_lo, v), max(v_hi, v)
-        for du, dv in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            uu, vv = u + du, v + dv
-            if 0 <= uu < nu and 0 <= vv < nv and pec2d[uu, vv] \
-                    and not seen[uu, vv]:
-                seen[uu, vv] = True
-                stack.append((uu, vv))
-    return u_lo, u_hi, v_lo, v_hi
+            "reference_plane_cells: no conductor found in the reference-plane cross-section — the plane V/I method "
+            "needs a signal conductor and its return at the plane. Check the port direction and N.")
+    if not lower and not upper:
+        at = np.argwhere(section.label)
+        seed = (high, third) if gap_is_u else (third, high)
+        upper = int(section.label[tuple(at[np.argmin(((at - seed) ** 2).sum(axis=1))])])
+    if lower and lower == upper:
+        raise ValueError(
+            "reference_plane_cells: both ends of the port's gap stand on one conductor in the reference-plane "
+            "cross-section, so there is no signal conductor with a return. Move the port, or reduce N.")
+    if not lower or not upper:
+        below = not upper
+    elif (lower in section.outside) != (upper in section.outside):
+        below = upper in section.outside
+    else:
+        below = width(lower) < width(upper)
+    signal, other = (lower, upper) if below else (upper, lower)
+    if not other and signal in section.outside:
+        raise ValueError(
+            "reference_plane_cells: no conductor found in the reference-plane cross-section that can carry the "
+            "signal — the only metal at the port's gap there reaches the edge of the domain, so it is the return. "
+            "Check the port direction and N.")
+    return box(signal), -1 if below else 1
 
 
 def build_wire_refplane_specs(
@@ -181,7 +218,8 @@ def build_wire_refplane_specs(
     n_cells: int,
     freqs,
     port_index: int,
-    pec_mask,
+    edges,
+    periodic=(False, False, False),
 ) -> tuple:
     """Build the two per-port :class:`WireRefPlaneSpec` entries.
 
@@ -199,15 +237,11 @@ def build_wire_refplane_specs(
     n_cells : int
         N — the reference-plane offset in cells; the second (Zc) plane
         registers at 2N.
-    pec_mask : array-like of bool
-        The CONDUCTOR footprint BEFORE port-cell clearing (the trace
-        conductor must be present at the plane cross-sections). Despite
-        the historical parameter name this is not required to be the bare
-        ``pec_mask``: pass the full footprint from
-        :meth:`rfx.Simulation.conductor_mask` /
-        :func:`rfx.materials.thin_conductor.conductor_footprint` so a
-        ``surface_impedance_f0`` trace — invisible to ``pec_mask`` and to
-        ``materials.sigma``  — is seen.
+    edges : (ex, ey, ez) arrays of bool
+        Every edge that conducts: drawn PEC, the metal walls of the domain and
+        the surface-impedance sheets (``rfx.measurement.port_span.conducting_edges``),
+        before the port clears its own.
+    periodic : (bool, bool, bool)
 
     Returns
     -------
@@ -218,32 +252,14 @@ def build_wire_refplane_specs(
     ------
     ValueError
         On geometry that cannot support the method: plane out of bounds,
-        no PEC trace at a plane, or a NON-uniform line (the PEC trace
-        cross-section bounding boxes at the two planes differ — the
-        two-plane Zc invariant requires a uniform line between them).
-
-    The trace component is seeded at the port extent's end node, one index
-    above the last driven edge, since ``_wire_port_cells`` is half-open in
-    edges.
+        no signal conductor at a plane, or a NON-uniform line (its extents
+        at the two planes differ — the two-plane Zc invariant requires a
+        uniform line between them).
     """
     if direction is None or direction not in ("+x", "-x", "+y", "-y"):
         raise ValueError(
             "reference_plane_cells requires an explicit port "
             f"direction ('+x'/'-x'/'+y'/'-y'), got {direction!r}")
-    if pec_mask is None:
-        raise ValueError(
-            "reference_plane_cells: the simulation has no conductor at the "
-            "reference planes — the plane V/I method requires a conducting "
-            "signal trace (uniform transmission line). Note: the "
-            "caller must hand this the FULL conductor footprint "
-            "(`Simulation.conductor_mask()` / "
-            "`rfx.materials.thin_conductor.conductor_footprint`), not the "
-            "bare `pec_mask`: with the sheet operator a surface_impedance_f0 sheet is a "
-            "node-thin operator that appears in NEITHER `pec_mask` NOR "
-            "`materials.sigma`, and under the lattice ownership contract a PEC SHEET owns no cell "
-            "either, so a sheet-traced board handed a bare `pec_mask` "
-            "reaches this line reading 'no metal' on a perfectly healthy "
-            "model.")
     n_cells = int(n_cells)
     if n_cells < 1:
         raise ValueError(f"reference_plane_cells must be >= 1, got {n_cells}")
@@ -271,12 +287,8 @@ def build_wire_refplane_specs(
     hu_component = _H_OF_AXIS[u_axis]
     hv_component = _H_OF_AXIS[v_axis]
 
-    pec3d = np.asarray(pec_mask, dtype=bool)
-    shape = pec3d.shape
-
-    _end = list(max(cells, key=lambda c: c[comp_axis]))
-    _end[comp_axis] = min(e_hi, shape[comp_axis] - 1)
-    end_cell = tuple(_end)
+    shorted = np.asarray(edges[comp_axis], dtype=bool)
+    shape = shorted.shape
 
     specs = []
     bboxes = []
@@ -288,40 +300,36 @@ def build_wire_refplane_specs(
                 f"along axis {line_axis}) is outside the grid "
                 f"(n={shape[line_axis]}; the dual Ampere loops need "
                 "plane_index-1 >= 0). Reduce N or move the port.")
-        sl = np.take(pec3d, plane_index, axis=line_axis)
-        rem = [a for a in (0, 1, 2) if a != line_axis]
-        pos = {a: rem.index(a) for a in rem}
-        pec2d = np.transpose(sl, (pos[u_axis], pos[v_axis]))
-        seed_uv = (end_cell[u_axis], end_cell[v_axis])
-        u_lo, u_hi, v_lo, v_hi = _trace_bbox_at_plane(pec2d, seed_uv)
-        bboxes.append((u_lo, u_hi, v_lo, v_hi))
+        column = {line_axis: plane_index, third_axis: third_index}
         gap = [c for c in range(e_lo, e_hi)
-               if not pec3d[_tri({line_axis: plane_index,
-                                  comp_axis: c,
-                                  third_axis: third_index})]]
+               if not shorted[_tri({**column, comp_axis: c})]]
         if not gap:
             raise ValueError(
-                "reference_plane_cells: every port-extent cell at the "
-                f"reference plane (index {plane_index}) is inside PEC — "
+                "reference_plane_cells: every port-extent edge at the "
+                f"reference plane (index {plane_index}) is shorted by PEC — "
                 "no gap for the V line integral.")
         if gap[-1] - gap[0] + 1 != len(gap):
             raise ValueError(
-                "reference_plane_cells: the non-PEC gap cells at the "
+                "reference_plane_cells: the live gap edges at the "
                 f"reference plane are not contiguous ({gap}) — the gap-V "
                 "line integral is ill-defined for this geometry.")
         gap_lo, gap_hi = gap[0], gap[-1] + 1
-        u_lo_leg, u_hi_leg = u_lo - 1, u_hi + 1
-        v_lo_leg, v_hi_leg = v_lo - 1, v_hi + 1
-        u_span_lo, u_span_hi = u_lo, u_hi + 2
-        v_span_lo, v_span_hi = v_lo, v_hi + 2
+        section = _plane_section(edges, plane_index, (line_axis, u_axis, v_axis), periodic)
+        (u_lo, u_hi, v_lo, v_hi), current_sign = _signal_box(
+            section, gap_lo, gap_hi % shape[comp_axis], third_index, gap_is_u=comp_axis == u_axis)
+        bboxes.append((u_lo, u_hi, v_lo, v_hi, current_sign))
+        u_lo_leg, u_hi_leg = u_lo - 1, u_hi
+        v_lo_leg, v_hi_leg = v_lo - 1, v_hi
+        u_span_lo, u_span_hi = u_lo, u_hi + 1
+        v_span_lo, v_span_hi = v_lo, v_hi + 1
         nu, nv = shape[u_axis], shape[v_axis]
-        if u_lo_leg < 0 or u_hi_leg >= nu or v_lo_leg < 0 or v_hi_leg >= nv \
-                or u_span_hi > nu or v_span_hi > nv:
+        last = tuple(n - (0 if periodic[a] else 1) for n, a in ((nu, u_axis), (nv, v_axis)))
+        if u_lo_leg < 0 or u_hi_leg >= last[0] or v_lo_leg < 0 or v_hi_leg >= last[1]:
             raise ValueError(
                 "reference_plane_cells: the Ampere loop around the trace "
-                f"bbox u[{u_lo},{u_hi}] v[{v_lo},{v_hi}] leaves the grid "
+                f"nodes u[{u_lo},{u_hi}] v[{v_lo},{v_hi}] leaves the grid "
                 f"({nu}x{nv} transverse) — the trace touches the domain "
-                "boundary at the reference plane.")
+                "boundary or the seam of a periodic axis at the reference plane.")
         specs.append(WireRefPlaneSpec(
             port_index=int(port_index),
             plane_slot=slot,
@@ -348,10 +356,11 @@ def build_wire_refplane_specs(
             v_span_hi=int(v_span_hi),
             freqs=freqs,
             impedance=float(impedance),
+            current_sign=current_sign,
         ))
     if bboxes[0] != bboxes[1]:
         raise ValueError(
-            "reference_plane_cells: the PEC trace cross-section differs "
+            "reference_plane_cells: the trace cross-section differs "
             f"between the two planes (bbox {bboxes[0]} at N={n_cells} vs "
             f"{bboxes[1]} at 2N={2*n_cells}) — the two-plane Zc invariant "
             "requires a UNIFORM line spanning both planes. Reduce N or "
@@ -369,7 +378,7 @@ def wire_refplane_step_vi(st, spec: WireRefPlaneSpec, dx):
     buys over port-cell sampling.
 
     V = -sum(E over the gap cells) * dx (FDTD sign, potential of the
-    trace relative to the return).  I_minus / I_plus are the Ampere-loop
+    upper end of the port relative to the lower).  I_minus / I_plus are the Ampere-loop
     line integrals around the trace at the half-planes plane -/+ dx/2;
     the caller averages them. The shared DFT kernel supplies the physical
     H timestamp before extraction.
@@ -391,7 +400,7 @@ def wire_refplane_step_vi(st, spec: WireRefPlaneSpec, dx):
                 - jnp.sum(hv[_tri({a: ah, u: spec.u_lo_leg, v: v_span})]))
         s_hu = (jnp.sum(hu[_tri({a: ah, v: spec.v_hi_leg, u: u_span})])
                 - jnp.sum(hu[_tri({a: ah, v: spec.v_lo_leg, u: u_span})]))
-        return (s_hv - s_hu) * dx
+        return spec.current_sign * (s_hv - s_hu) * dx
 
     return v_plane, _loop(spec.plane_index - 1), _loop(spec.plane_index)
 
@@ -525,6 +534,7 @@ def decompose_wire_s_matrix_with_reference_planes(
         zc = {}
         beta = {}
         for p in opted:
+            d_sep = int(plane_offsets[p]) * float(dx)
             i1 = refplane_centered_current(
                 plane_im[p, p, 0], plane_ip[p, p, 0], freqs, dt)
             i2 = refplane_centered_current(
@@ -550,7 +560,6 @@ def decompose_wire_s_matrix_with_reference_planes(
                     AccuracyWarning, stacklevel=user_stacklevel())
             out1, in1 = refplane_split(v1, i1, zc[p], outboard_signs[p])
             out2, in2 = refplane_split(v2, i2, zc[p], outboard_signs[p])
-            d_sep = int(plane_offsets[p]) * float(dx)
             beta[p] = refplane_beta(out1, out2, d_sep)
             _bd = np.abs(beta[p]) * d_sep
             if np.any(beta[p] <= 0.0) or np.any(

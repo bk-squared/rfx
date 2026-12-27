@@ -129,6 +129,21 @@ def refuse_hidden_choice(method, choice, route, **values):
                 ) from None
 
 
+def eager_number(owner, name, value, reason):
+    """The plain number behind an eager derivative; a value jax.jit or jax.vmap hides is refused by name."""
+    from jax import lax
+    from jax.errors import ConcretizationTypeError
+
+    if not is_tracer(value):
+        return value
+    try:
+        return float(lax.stop_gradient(value))
+    except ConcretizationTypeError:
+        raise TracedStaticInput(
+            f"{owner}({name}=...) received a value traced by jax.jit or jax.vmap. {reason}; pass a Python number."
+        ) from None
+
+
 SIGMA_ROUTES = (
     "For full_tensor use eager jax.jvp/grad on declared dielectric sigma. "
     "For jax.jit/vmap/remat fix dx= and sigma and use "

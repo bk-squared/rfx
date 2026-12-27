@@ -17,7 +17,6 @@ from rfx._internal import _grid_metric
 from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
 from rfx.model import occupancy as _occupancy
 from rfx.api._refplane_checks import (
-    _refplane_conductor_mask,
     _refplane_reject_msl_ladder_in_plane_zone,
     _refplane_reject_planes_off_the_uniform_line,
 )
@@ -27,6 +26,17 @@ import jax.numpy as jnp
 import numpy as np
 from rfx.api._forward_result import pack_uniform_forward_result
 from rfx._diagnostic_transport import result_with_diagnostics
+
+
+def declared_to_contact(self, grid, materials, pec_shapes, conformal_pec, subpixel_smoothing):
+    """The declared medium completed at cut metal faces, which an override then replaces."""
+    from rfx.boundaries.features import solve_wall_grid
+    from rfx.model.contact_cells import extend_to_contact
+    from rfx.runners._admission import admit_conformal_floor
+    conformal = admit_conformal_floor(self, "fwd_uniform", conformal_pec, grid=grid)
+    if not conformal or subpixel_smoothing == "kottke_pec":
+        return materials
+    return extend_to_contact(materials, solve_wall_grid(self, grid, conformal), self, pec_shapes)
 
 
 @_declaration_setup_at_trace_time
@@ -110,7 +120,7 @@ def _forward_from_materials(
     from rfx.preflight.waveguide import resolve_shared_waveguide_port_freqs
     wg_freqs = resolve_shared_waveguide_port_freqs(self, route="uniform forward()")
     from rfx.model.tensor_operands import (
-        refuse_tensor_conflicts, form_tensor_operands, finish_tensor_operands, finish_conformal_mu)
+        refuse_tensor_conflicts, form_tensor_operands, finish_tensor_operands, finish_conformal_materials)
     from rfx.runners._admission import admit_conformal_floor
     from rfx.boundaries.features import solve_wall_grid
     _conformal = admit_conformal_floor(self, "fwd_uniform", conformal_pec, grid=grid)
@@ -148,6 +158,9 @@ def _forward_from_materials(
 
     if _setup_inputs is not None:
         materials = _setup_inputs.pop()
+    else:
+        materials = declared_to_contact(self, grid, materials, pec_shapes, conformal_pec, subpixel_smoothing)
+    line_materials = materials
 
     rlc_metas = None
     preparation = getattr(self, "_terminal_preparation", None)
@@ -310,6 +323,7 @@ def _forward_from_materials(
                     and _s11_freqs_arr is not None
                     and _sparam_drive_idx is not None
                     and wp_cells):
+                from rfx.measurement.port_span import conducting_edges, refuse_uneven_wire_line
                 from rfx.probes.refplane import build_wire_refplane_specs
                 _axis_of = {"x": 0, "y": 1, "z": 2}
                 _l_ax = _axis_of[pe.direction[1]]
@@ -351,11 +365,14 @@ def _forward_from_materials(
                     n_cells=int(pe.reference_plane_cells),
                     freqs=_s11_freqs_arr,
                     port_index=_sparam_port_idx,
-                    pec_mask=_refplane_conductor_mask(
-                        pec_mask, sheet_impedance, pec_sheets),
+                    edges=conducting_edges(grid, _msl_geometry_edges, periodic_bool, sheet_impedance),
+                    periodic=periodic_bool,
                 )
                 _refplane_reject_planes_off_the_uniform_line(
                     grid, pe, _plane_specs, line_axis=_l_ax)
+                refuse_uneven_wire_line(
+                    self, pe, _plane_specs, grid, line_materials, cells=wp_cells, debye=debye_spec,
+                    lorentz=lorentz_spec, edges=_msl_geometry_edges, sheets=sheet_impedance)
                 wire_refplane_specs.extend(_plane_specs)
             continue
 
@@ -440,8 +457,10 @@ def _forward_from_materials(
                 conductors, _msl_cells, _msl_normal_component(mp), f"msl_port[{_msl_port_index}]",
                 port_kind="microstrip", skip_empty=True, released_edges=(mode_profile["cell_indices"] if mode_profile is not None else _msl_cells))
 
+    from rfx.api._spec import _EdgeVoltageProbeEntry
     for pe in self._probes:
-        probes.append(make_probe(grid, pe.position, pe.component))
+        probes.append(make_probe(grid, pe.position, pe.component,
+                                 edge_voltage=isinstance(pe, _EdgeVoltageProbeEntry)))
 
     if not probes and self._ports:
         for pe in self._ports:
@@ -449,13 +468,14 @@ def _forward_from_materials(
 
     from rfx.measurement.identification import read_ringdown_probes
     for pe in read_ringdown_probes(self._probes, "runners/uniform_forward.py"):
-        probes.append(make_probe(grid, pe.position, pe.component))
+        probes.append(make_probe(grid, pe.position, pe.component,
+                                 edge_voltage=isinstance(pe, _EdgeVoltageProbeEntry)))
 
     from rfx.model.materials import with_components
     materials = with_components(materials, grid, periodic=periodic_bool,
         debye_spec=debye_spec, lorentz_spec=lorentz_spec,
         field_dtype=self._resolve_field_dtype() or jnp.float32)
-    materials = finish_conformal_mu(materials, conformal_areas)
+    materials = finish_conformal_materials(materials, conformal_areas, conformal_weights)
     aniso_eps = finish_tensor_operands(materials, aniso_eps, conformal_weights)
     _, debye, lorentz = self._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec,
@@ -515,14 +535,14 @@ def _forward_from_materials(
     from rfx.runners.uniform import assemble_wall_loss
     drive_sheet = assemble_wall_loss(self, conductors, sheet_impedance, lane=lane or "fwd_uniform")
     from rfx.model.materials import with_sheet_law
-    from rfx.model.source_coefficients import resolve_run_sources
-    sources = resolve_run_sources(sources, materials, drive_sheet)
-
     if self._floquet_ports:
         from rfx.floquet import floquet_port_source
         for fpe in self._floquet_ports:
             refuse_terminal_source_preparation(self, "Floquet source preparation")
             sources.append(floquet_port_source(drive_grid, fpe, self._freq_max, self._domain, n_steps, dtype=resolve_coefficient_dtype(self._precision))[1])
+
+    from rfx.model.source_coefficients import resolve_run_sources
+    sources = resolve_run_sources(sources, materials, drive_sheet)
 
     if self._lumped_rlc:
         from rfx.lumped import build_rlc_meta

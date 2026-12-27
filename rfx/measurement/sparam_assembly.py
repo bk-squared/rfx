@@ -120,7 +120,10 @@ def msl_solve_s_from_waves(wave_a, wave_b):
         ``A[j, d] = a_j`` during drive ``d``,  ``B[j, d] = b_j`` likewise
         ``S = B · A⁻¹``
 
-    Returns ``(S, cond_a)`` with ``S`` shaped ``(n_ports, n_ports, n_freqs)``
+    ``wave_b`` may hold more rows than there are drives: a port that ends in its
+    own resistor receives and sends no wave, so it adds a row and no column.
+
+    Returns ``(S, cond_a)`` with ``S`` shaped ``(n_receivers, n_ports, n_freqs)``
     indexed ``[receiver, driven, freq]``, and ``cond_a`` the per-frequency
     condition number of ``A`` with each incident column at unit infinity norm
     (``None`` under tracing). A frequency whose drives were not measured, or are
@@ -160,7 +163,7 @@ def msl_solve_s_from_waves(wave_a, wave_b):
     ], axis=-2)
     B = jnp.stack([
         jnp.stack([wave_b[d][j] for d in range(n_ports)], axis=-1)
-        for j in range(n_ports)
+        for j in range(len(wave_b[0]))
     ], axis=-2)
     (A, B), _ = over_power_of_two(A, B, axis=-2)
 
@@ -256,6 +259,49 @@ def _project_passive(S):
                 jax.device_put(correction, S[0, 0, :].sharding))
 
 
+def _msl_drive_runs(drive_plan):
+    """The run that drives each microstrip port, in port order."""
+    runs = {loc: run for run, (fam, loc) in enumerate(drive_plan) if fam == "msl"}
+    return [runs[loc] for loc in range(len(runs))]
+
+
+def _msl_incident_waves(v0_msl, i_msl, z0_hj_msl, drive_plan):
+    """The waves ``[drive][line]`` that the microstrip lines bring into the structure, both in port order."""
+    roots = [2.0 * np.sqrt(max(float(z), 1e-12)) for z in z0_hj_msl]
+    return [[(v0_msl[run, p] + z0_hj_msl[p] * i_msl[run, p]) / roots[p] for p in range(len(roots))]
+            for run in _msl_drive_runs(drive_plan)]
+
+
+def _single_line_drives(v0_msl, i_msl, z0_hj_msl, drive_plan):
+    """``(weights [drive, line, freq], condition [freq])`` that sum the microstrip drives to a wave on one line alone.
+
+    The fields of all drives summed with column ``j`` are those of a wave that
+    enters on line ``j`` while every other line receives and sends none back
+    into the structure. A column keeps one free factor, set so that its largest
+    weight is 1. The weights are the inverse of the matrix that S is solved
+    with, by the same solver, so both are NaN at the same bins; ``condition`` is
+    that solver's.
+    """
+    waves = _msl_incident_waves(v0_msl, i_msl, z0_hj_msl, drive_plan)
+    one = np.repeat(np.eye(len(waves), dtype=np.complex128)[..., None], np.shape(waves[0][0])[-1], axis=-1)
+    inverse, condition = msl_solve_s_from_waves(waves, one)
+    inverse = np.asarray(inverse, dtype=np.complex128)
+    return inverse / np.max(np.abs(inverse), axis=0, keepdims=True), condition
+
+
+def _combined_flux(monitors, weights):
+    """Power through one surface of the weighted sum of several runs' fields: ``weights[run, freq]``."""
+    from rfx.measurement.probes import flux_spectrum
+
+    def total(name):
+        return sum(w.reshape((-1,) + (1,) * (np.ndim(getattr(m, name)) - 1))
+                   * np.asarray(getattr(m, name), dtype=np.complex128)
+                   for m, w in zip(monitors, np.asarray(weights)))
+
+    return flux_spectrum(monitors[0]._replace(
+        **{name: total(name) for name in ("e1_dft", "e2_dft", "h1_dft", "h2_dft")}), exact_f64=True)
+
+
 def _assemble_mixed_power_wave_s(
     v_lw, v0_msl, i_msl,
     z0_lw, z0_hj_msl,
@@ -267,38 +313,14 @@ def _assemble_mixed_power_wave_s(
     Lumped/wire-driven columns and their power witnesses are refused.
     MSL-driven waves retain the recorded-phasor algebra below.
 
-    .. warning::
-
-       SINGLE-RATIO ASSEMBLY, deliberately not changed here.
-       This assembly forms ``S[i, j] = b_i / a_j`` per drive — the
-       single-ratio rule the pure-MSL lane replaced with the multi-drive
-       solve ``S = B·A⁻¹``. That much is still true of the code below.
-
-       the i517 mixed solve vs ratio measurement investigation and its JSON refute the claim that the
-       passive port's echo contaminates the driven-MSL diagonal and propagates into the DEFAULT flux channel via
-       ``P_inc = P_net / (1 - |S_jj|^2)``. The mixed lane's passive side is a
-       lumped/wire port CELL, and that cell is structurally one-phasor: its
-       ``b/a`` is the resistor-law constant ``s1 = -0.60000`` (to 5.8e-4 at
-       ``n_live = 4``), and both shipped extraction candidates are the same
-       identity paired oppositely, so no non-degenerate ``(a, b)`` pair
-       exists at the port cell under any shipped formula. The apparent
-       MSL-diagonal jump under the solve (0.03 -> 0.72) is the echo
-       correction ``-S10·γ`` applied at a passive port where it does not
-       belong, acting on two quantities based on near-field-dominated port-cell wave definitions
-       (``|S10·γ|/|S11m|`` = 19.0-38.1×; closed form matches the solve to
-       1.8e-7). Substituting the solved diagonal makes the flux channel
-       WORSE, not better: reciprocity 10.53 % shipped -> 23.29 % solved,
-       and assembling the whole mixed lane by the solve moves the shipped
-       flux witness 9.80 % -> 9.85 % — no physical
-       gain. Extending the solve here is therefore inert, not blocked.
-
-       The lane's reciprocity residual (9-10 %) remains unexplained: neither mixed-lane
-       diagonal has an independent same-run check on main, and the declared
-       next measurement is reference-plane-split waves
-       (``rfx/probes/refplane.py``, ``add_port(reference_plane_cells=N)``)
-       — a different measurement LOCATION, where ``a_passive != 0``
-       genuinely — not another port-cell derivation. Lane remains fenced
-       experimental with a running reciprocity witness.
+    With two or more microstrip ports the waves of all lines in all microstrip
+    drives are solved together, ``S = B A^-1``, as ``compute_msl_s_matrix`` does.
+    An undriven line sends part of the wave that reaches it back into the
+    structure, and ``b_i / a_j`` counts what that echo causes as ``S_ij``. An
+    undriven lumped/wire port ends in its own resistor and sends no wave at its
+    own reference impedance, so it adds a row to ``B`` and no column. With one
+    microstrip port the solve is the plain ratio. Drives that are not
+    independent at a bin leave NaN there.
 
     Wave conventions:
 
@@ -314,7 +336,7 @@ def _assemble_mixed_power_wave_s(
     drop the ``sqrt(Re Z0)`` Kurokawa factor, which cancels only for
     equal-impedance ports. Mixed families have unequal Z0 by
     construction, so every wave above is divided by ``sqrt(Z0_ref)`` of
-    its own port BEFORE forming ``S[i, j] = b_i / a_j``: reciprocity
+    its own port BEFORE forming S: reciprocity
     ``S21 == S12`` of a reciprocal structure then holds and is the
     committed internal falsifier for this normalization.
 
@@ -365,15 +387,20 @@ def _assemble_mixed_power_wave_s(
             2.0 * sq_msl[p]
         )
 
+    msl_runs = _msl_drive_runs(drive_plan)
+    if n_msl > 1:
+        solved, _ = msl_solve_s_from_waves(
+            _msl_incident_waves(v0_msl, i_msl, z0_hj_msl, drive_plan),
+            [[_b_lw_passive(run, i) for i in range(n_lw)] + [_b_msl(run, p) for p in range(n_msl)]
+             for run in msl_runs])
+        S = S.at[:, n_lw:, :].set(solved.astype(cdt))
     for run, (fam, loc) in enumerate(drive_plan):
         if fam == "lw":
             S = S.at[:, loc, :].set(jnp.nan)
             s21_power[:, loc, :] = np.nan
-        else:
+        elif n_msl == 1:
             col = n_lw + loc
-            a = (v0_msl[run, loc] + z0_hj_msl[loc] * i_msl[run, loc]) / (
-                2.0 * sq_msl[loc]
-            )
+            a = _msl_incident_waves(v0_msl, i_msl, z0_hj_msl, drive_plan)[0][0]
             for ri in range(n_lw):
                 S = S.at[ri, col, :].set(
                     wave_ratio(_b_lw_passive(run, ri), a).astype(cdt)

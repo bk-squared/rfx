@@ -155,8 +155,8 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         assert names == tuple(p.name for p in _parameters(fn, drop_first=True))
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
     assert len(covered) == 659
-    assert counts["static"] == 217
-    assert counts["undecided"] == 261
+    assert counts["static"] == 214
+    assert counts["undecided"] == 264
     assert state_counts() == {state: counts[state] for state in (
         "traceable", "value_only", "static", "undecided", "no_number", "forwards", "refused")}
 
@@ -387,14 +387,23 @@ STATIC_CASES += tuple(
     (f'Simulation.{method}', name, shape, f'Simulation.{method}({name}=')
     for method, name, shape in MEASURED_ON_THE_HOST)
 STATIC_CASES += tuple(('Boundary', name, 'scalar', f'Boundary({name}=') for name in ('lo_thickness', 'hi_thickness'))
+STATIC_CASES += (
+    ('Grid', 'domain', 'tuple', 'Grid(domain='), ('Grid', 'cpml_layers', 'scalar', 'Grid(cpml_layers='),
+    ('Grid', 'face_layers', 'pair', 'Grid(face_layers='),
+)
 STATIC_CASES += tuple(
-    (owner, name, shape, f'{owner}({name}=') for owner, name, shape in (
+    (owner, name, shape, f'{name}=') for owner, name, shape in (
         ('Via', 'center', 'pair'), ('Via', 'drill_radius', 'scalar'), ('Via', 'pad_radius', 'scalar'), ('Via', 'layers', 'pair'),
         ('CurvedPatch', 'center', 'tuple'), ('CurvedPatch', 'length', 'scalar'), ('CurvedPatch', 'width', 'scalar'),
         ('CurvedPatch', 'radius', 'scalar'), ('CurvedPatch', 'axis', 'scalar'), ('PolylineWire', 'points', 'corners'),
-        ('Grid', 'freq_max', 'scalar'), ('Grid', 'domain', 'tuple'), ('Grid', 'dx', 'scalar'), ('Grid', 'cpml_layers', 'scalar'),
-        ('Grid', 'kappa_max', 'scalar'), ('Grid', 'face_layers', 'pair'),
         ('Simulation.add_thin_conductor', 'shape', 'box'), ('Simulation.add_wall_loss', 'shape', 'box')))
+
+
+ADDED_SHAPES = {
+    'Via': dict(center=(0., 0.), drill_radius=.5, pad_radius=2., layers=[(0., 1.)]),
+    'CurvedPatch': dict(center=(0., 0., 0.), length=1., width=1., radius=2., axis='x'),
+    'PolylineWire': dict(points=((0., 0., 0.), (1., 0., 0.)), radius=.1),
+}
 
 
 def test_t3_cells_cover_every_static_row():
@@ -418,6 +427,9 @@ def test_t3_static_refuses_before_body(owner, parameter, shape, message, transfo
     original_objects = vars(sim).copy()
     original_contents = deepcopy(vars(sim))
     target = getattr(sim, owner.split(".")[1]) if owner.startswith("Simulation.") else VALUE_CLASSES[owner]
+    if owner in ADDED_SHAPES:
+        def added(**kwargs):
+            return sim.add(VALUE_CLASSES[owner](**{**ADDED_SHAPES[owner], **kwargs}), material="existing")
 
     def call(t):
         value = {
@@ -428,7 +440,10 @@ def test_t3_static_refuses_before_body(owner, parameter, shape, message, transfo
             "region": (t, 0, 1, 1),
             "scalar": t,
         }[shape]
-        target(**_sentinel_arguments(target, parameter, value))
+        if owner in ADDED_SHAPES:
+            added(**{parameter: value})
+        else:
+            target(**_sentinel_arguments(target, parameter, value))
         return t * 0
 
     with pytest.raises(TracedStaticInput) as caught:

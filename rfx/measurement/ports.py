@@ -258,7 +258,8 @@ def build_msl_owners(sim, grid, *, frequencies, pec_edges=_UNSET):
         column = tuple(span['i_feed'] if a == span['prop_idx'] else span['w_centre']
                        for a in range(3) if a != span['normal_idx'])
         trace = realized_trace_planes_on_column(edges, span['normal_idx'], column,
-                                                span['n_hi'], periodic=sim._periodic_flags())
+                                                span['n_hi'], periodic=sim._periodic_flags(), line=span['prop_idx'],
+                                                magnetic=sim._boundary_spec.pmc_faces())
         if trace[0] is None:
             raise ValueError(f'MSL port {i} has no realized PEC trace for measurement')
         indices = tuple(int(_msl_position_to_index(grid, msl_physical_point(

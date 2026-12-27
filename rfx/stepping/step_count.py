@@ -36,4 +36,12 @@ def steps_for_periods(dt: float, freq_max: float, num_periods: float) -> int:
     This is the only place this rule may be written, enforced by
     test_no_inline_step_count_outside_the_rule.
     """
-    return int(np.ceil(float(num_periods) * (1.0 / float(freq_max)) / float(dt)))
+    from jax.errors import ConcretizationTypeError
+    try:
+        dt = float(dt)
+    except ConcretizationTypeError:
+        from rfx._traced_inputs import TracedStaticInput
+        raise TracedStaticInput(
+            "The number of time steps follows the time step, and the time step is traced here "
+            "(a traced cell width moves it). Pass n_steps=.") from None
+    return int(np.ceil(float(num_periods) * (1.0 / float(freq_max)) / dt))

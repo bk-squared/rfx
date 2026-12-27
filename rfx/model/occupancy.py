@@ -338,10 +338,15 @@ def layout_edge_indices(grid, sheet, tangent):
     return axes[tangent], tuple(indices)
 
 
-def with_graded_edge_keep(materials, occupancy, layout, *, grid, sources,
-                          waveguide_ports, dtype, sheet_edge_masks, periodic,
-                          cells=None, sheets=(), wires=(), element_edges=()):
-    """Fold the layout switch into the cell keep.
+def with_graded_edge_keep(materials, occupancy, layout, **geometry):
+    """The materials of :func:`graded_edge_operands`, for a reader that writes no wall voltage."""
+    return graded_edge_operands(materials, occupancy, layout, None, **geometry)[0]
+
+
+def graded_edge_operands(materials, occupancy, layout, sheet_operator, *, grid, sources,
+                         waveguide_ports, dtype, sheet_edge_masks, periodic,
+                         cells=None, sheets=(), wires=(), element_edges=()):
+    """Fold the layout switch into the cell keep and into the lossy wall's write mask.
 
     Full-period node 0 and node N rows address the same physical edges.
     Concrete rows must agree; traced rows multiply their keep factors,
@@ -350,20 +355,23 @@ def with_graded_edge_keep(materials, occupancy, layout, *, grid, sources,
     materials = with_edge_keep(materials, occupancy, dtype=dtype,
                               sheet_edge_masks=sheet_edge_masks, periodic=periodic)
     if not layout:
-        return materials
+        return materials, sheet_operator
     from rfx.model.conductors import refuse_layout_drives
+    from rfx.model.wall_loss import WallOperator
+    wall = sheet_operator if isinstance(sheet_operator, WallOperator) else None
     edge_sets = [(index, sheet, tangent, *layout_edge_indices(grid, sheet, tangent), values)
                  for index, sheet, pair in layout for tangent, values in enumerate(pair)]
     refuse_degenerate_layout(layout, grid)
     admit_periodic_layout(layout, grid)
-    refuse_layout_seams(layout, grid, cells, sheets, wires, periodic)
+    refuse_layout_seams(layout, grid, cells, sheets, wires, periodic, wall=wall)
     refuse_layout_drives(edge_sets, sources, waveguide_ports)
     keep = list(materials.edge_keep if materials.edge_keep is not None else
                 (jnp.ones(grid.shape, dtype=dtype),) * 3)
     edge_sets = release_layout_elements(edge_sets, element_edges)
     for _index, _sheet, _tangent, axis, indices, values in edge_sets:
         keep[axis] = keep[axis].at[indices].multiply(1 - values.astype(keep[axis].dtype))
-    return materials._replace(edge_keep=tuple(keep))
+    return (materials._replace(edge_keep=tuple(keep)),
+            sheet_operator if wall is None else wall.screen_layout(edge_sets))
 
 
 def release_layout_elements(edge_sets, element_edges):
@@ -398,12 +406,13 @@ def release_layout_elements(edge_sets, element_edges):
     return released
 
 
-def refuse_layout_seams(layout, grid, cells, sheets, wires, periodic):
+def refuse_layout_seams(layout, grid, cells, sheets, wires, periodic, *, wall=None):
     """Reject declared cross-sheet edges that no layout array can address.
 
     Compare the production masks: full(C, F+A, W) minus fixed(C, F, W)
     and each addressed sheet's own mask. Only static declarations are read;
-    the layout values do not participate in admission.
+    the layout values do not participate in admission. A solid's edge that
+    the lossy ``wall`` writes is not held by the solid, so it is not covered.
     """
     import numpy as np
     from rfx.core.jax_utils import is_tracer
@@ -415,6 +424,10 @@ def refuse_layout_seams(layout, grid, cells, sheets, wires, periodic):
         full = realized_pec_edge_masks(cells, sheets=sheets + specs, wires=wires, periodic=periodic)
         covered = [np.asarray(mask).copy() for mask in
                    realized_pec_edge_masks(cells, sheets=sheets, wires=wires, periodic=periodic)]
+        if wall is not None:
+            full = realized_pec_edge_masks(None, sheets=sheets + specs, wires=wires, periodic=periodic)
+            for held, written in zip(covered, (wall.mask_ex, wall.mask_ey, wall.mask_ez)):
+                held &= ~np.asarray(written)
         for spec in specs:
             own = realized_pec_edge_masks(None, sheets=(spec,), periodic=periodic)
             for axis in range(3):

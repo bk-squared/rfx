@@ -19,6 +19,17 @@ def is_tracer(x: object) -> bool:
     return isinstance(x, jax.core.Tracer)
 
 
+@jax.custom_jvp
+def rounded_value(x):
+    """Round this intermediate at its own precision before the next operation; its derivative is that of ``x``."""
+    return jnp.copysign(jnp.abs(x), x)
+
+
+@rounded_value.defjvp
+def _rounded_value_jvp(primals, tangents):
+    return rounded_value(*primals), tangents[0]
+
+
 def host_value(x):
     """A concrete value outside JAX, so that arithmetic on it is not staged in a compiled call; a traced one as it is."""
     if is_tracer(x):

@@ -341,7 +341,8 @@ def test_a6_paths(path):
         sim = board_scene(d)
         if path == "distributed_nu":
             from rfx.runners.distributed_nu import build_sharded_nu_grid
-            build_sharded_nu_grid(sim._build_nonuniform_grid(), 2)
+            grid = sim._build_nonuniform_grid()
+            return build_sharded_nu_grid(grid, 2).inv_dx_global[:grid.nx]
         elif path == "uniform":
             sim._require_uniform_mesh("traced conductor test")
         elif path == "subgridded":
@@ -353,9 +354,15 @@ def test_a6_paths(path):
         return d
     if path == "nonuniform":
         equal_arrays(jax.jvp(go, (jnp.float32(0),), (jnp.float32(1),))[0], arrays(board_scene(0.)))
+    elif path == "distributed_nu":
+        def reference(d):
+            return board_scene(d)._build_nonuniform_grid().inv_dx
+        args = ((jnp.float32(0),), (jnp.float32(1),))
+        for actual, expected in zip(jax.jvp(go, *args), jax.jvp(reference, *args), strict=True):
+            np.testing.assert_array_equal(actual, expected)
     else:
-        error = TracedStructureRefusal if path == "distributed_nu" else NotImplementedError
-        match = {"distributed_nu": "traced mesh metrics", "uniform": "non-uniform mesh",
+        error = NotImplementedError
+        match = {"uniform": "non-uniform mesh",
                  "subgridded": "subgridding on a non-uniform mesh"}[path]
         with pytest.raises(error, match=match):
             jax.jvp(go, (jnp.float32(0),), (jnp.float32(1),))

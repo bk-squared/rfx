@@ -193,10 +193,7 @@ def _pec_kind(sim, shape, lattice) -> str:
 def _pec(kind: str) -> Callable:
     def active(sim) -> bool:
         shapes = list(_pec_shapes(sim))
-        if not shapes:
-            return False
-        wires = any(getattr(shape, "points", None) is not None for shape in shapes)
-        lattice = _wire_lattice(sim) if wires else None
+        lattice = _wire_lattice(sim) if any(getattr(s, "points", None) is not None for s in shapes) else None
         return any(_pec_kind(sim, shape, lattice) == kind for shape in shapes)
     return active
 
@@ -521,6 +518,7 @@ _DISTRIBUTED_NU_ROWS = frozenset({
     ('_domain', ''),
     ('_dt_min_cell', ''),
     ('_dt_pin', ''),
+    ('_nominal_profiles', ''),
     ('_dx', ''),
     ('_dx_profile', 'graded'),
     ('_dy_profile', 'graded'),
@@ -1640,10 +1638,12 @@ def _no_mask_tangent_jvp(primals, tangents):
 
 
 def guard_mask_tangent(mask):
-    """Refuse a derivative that a number-valued metal mask carries; its value passes unchanged."""
+    """Read a metal mask as yes or no per cell; refuse a derivative that its numbers carry."""
+    if mask is None:
+        return None
     if is_tracer(mask) and jnp.issubdtype(mask.dtype, jnp.inexact):
-        return _no_mask_tangent(mask)
-    return mask
+        mask = _no_mask_tangent(mask)
+    return mask if mask.dtype == bool else mask.astype(bool)
 
 
 def refuse_conformal_occupancy_overrides(sim, pec_occupancy, design_occupancy):

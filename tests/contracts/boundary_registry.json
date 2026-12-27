@@ -521,6 +521,16 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/sheet_width.py",
+      "function": "sheet_drawn_cells",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/sheet_width.py",
+      "function": "sheet_drawn_cells",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/smoothing.py",
       "function": "_cell_width_pairs",
       "kind": "roll/diff"
@@ -533,6 +543,16 @@
     {
       "file": "rfx/geometry/triplet_tensor.py",
       "function": "fractions",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/materials/thin_conductor.py",
+      "function": "_in_rows_that_conduct",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/materials/thin_conductor.py",
+      "function": "_in_rows_that_conduct.beside",
       "kind": "roll/diff"
     },
     {
@@ -632,6 +652,21 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/measurement/port_span.py",
+      "function": "_rows",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/port_span.py",
+      "function": "chambers",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/port_span.py",
+      "function": "connected",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/measurement/probes.py",
       "function": "_ampere_loop",
       "kind": "neighbour",
@@ -703,6 +738,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/model/contact_cells.py",
+      "function": "_filled_layers",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/model/electric_metrics.py",
       "function": "_slab_x_lo_view",
       "kind": "boundary"
@@ -710,6 +750,11 @@
     {
       "file": "rfx/model/film_edges.py",
       "function": "_fed_in_part",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/film_geometry.py",
+      "function": "_pieces_on_line",
       "kind": "roll/diff"
     },
     {
@@ -833,6 +878,16 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/probes/msl_wave_decomp.py",
+      "function": "_conductors",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/probes/refplane.py",
+      "function": "_plane_section",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/realized_geometry.py",
       "function": "_build_record",
       "kind": "roll/diff"
@@ -856,6 +911,21 @@
       "file": "rfx/runners/distributed_v2.py",
       "function": "_init_cpml_sharded",
       "kind": "boundary"
+    },
+    {
+      "file": "rfx/sparams/_line_surfaces.py",
+      "function": "_extent",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/sparams/_line_surfaces.py",
+      "function": "_rectangles",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/sparams/_line_surfaces.py",
+      "function": "power_windows",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/stepping/absorber.py",

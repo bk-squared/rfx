@@ -263,6 +263,7 @@ def _range_to_slice_nu(grid, axis, value_range):
     return (lo_idx, hi_idx), actual_span
 
 
+@jax.ensure_compile_time_eval()
 def _build_waveguide_port_config_nu(sim, entry, grid: NonUniformGrid,
                                      freqs: jnp.ndarray, n_steps: int, *, field_dtype=None):
     """NU-aware waveguide port config builder.

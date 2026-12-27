@@ -127,6 +127,7 @@ from rfx.api._spec import (
     _GeometryEntry,
     _MSLPortEntry,
     _PortEntry,
+    _EdgeVoltageProbeEntry,
     _ProbeEntry,
     _TFSFEntry,
     _WaveguidePortEntry,
@@ -387,6 +388,7 @@ _PROBE_FIELDS: dict[str, _F] = {
     "position": _vec(3),
     "component": _STR,
 }
+_PROBE_DOCUMENT_FIELDS: dict[str, _F] = {**_PROBE_FIELDS, "edge_voltage": _BOOL}
 
 _THIN_CONDUCTOR_FIELDS: dict[str, _F] = {
     "shape": _SHAPE,
@@ -555,6 +557,13 @@ def _dump_list(
         for index, entry in enumerate(entries)
     ]
 
+
+def _dump_probes(probes):
+    """The probes, a port meter's marked as reading the edge voltage instead of the field."""
+    plain = _dump_list([_ProbeEntry(**vars(p)) if isinstance(p, _EdgeVoltageProbeEntry) else p for p in probes],
+                       _PROBE_FIELDS, _ProbeEntry, what="_probes")
+    return [{**entry, "edge_voltage": True} if isinstance(p, _EdgeVoltageProbeEntry) else entry
+            for p, entry in zip(probes, plain)]
 
 
 _OPTIONAL_SOLVER_DEFAULTS = {"snap": "strict", "pec_occupancy_model": "edge_keep"}
@@ -1223,9 +1232,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
             ),
         },
         "observables": {
-            "probes": _dump_list(
-                sim._probes, _PROBE_FIELDS, _ProbeEntry, what="_probes"
-            ),
+            "probes": _dump_probes(sim._probes),
             "dft_planes": _dump_dft_planes(sim),
             "flux_monitors": _dump_list(
                 sim._flux_monitors,
@@ -1620,11 +1627,13 @@ def simulation_from_design(document: Any) -> Any:
         _entry_list(observables, "probes", what="observables")
     ):
         values = _load_entry(
-            payload, _PROBE_FIELDS, what=f"observables.probes[{index}]",
-            defaults={"allow_in_absorber": False},
+            payload, _PROBE_DOCUMENT_FIELDS, what=f"observables.probes[{index}]",
+            defaults={"allow_in_absorber": False, "edge_voltage": False},
         )
         sim.add_probe(values["position"], values["component"],
                       allow_in_absorber=values["allow_in_absorber"])
+        if values["edge_voltage"]:
+            sim._probes[-1] = _EdgeVoltageProbeEntry(**vars(sim._probes[-1]))
 
     for index, payload in enumerate(
         _entry_list(observables, "dft_planes", what="observables")

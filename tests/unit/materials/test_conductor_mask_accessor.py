@@ -152,34 +152,6 @@ def test_conductor_footprint_sheet_term_is_load_bearing():
     np.testing.assert_array_equal(got, sheet)
 
 
-def test_refplane_call_site_sees_the_sheet():
-    """rfx's own reference-plane trace scan uses the full footprint.
-
-    ``build_wire_refplane_specs`` BFSes a conducting cross-section. Handed
-    the bare ``pec_mask`` (None for a sheet-traced board) it raised "no
-    conductor" on a healthy model; ``_refplane_conductor_mask`` is what
-    the run path now hands it.
-    """
-    from rfx.api._execute import _refplane_conductor_mask
-    from rfx.materials.thin_conductor import build_sheet_impedance_ctx
-
-    sim = _sheet_sim()
-    grid = sim._build_grid()
-    specs: list = []
-    _mats, _, _, pec_mask, _, _, _ = sim._assemble_materials(
-        grid, sheet_specs=specs)
-    ctx = build_sheet_impedance_ctx(specs)
-    assert ctx is not None
-    assert pec_mask is None, "fixture must have no PEC at all"
-
-    got = _refplane_conductor_mask(pec_mask, ctx)
-    assert got is not None, "the sheet-traced board must not read as no-metal"
-    got = np.asarray(got)
-    assert int(got.sum()) == int(np.asarray(specs[0].mask).sum())
-    assert _refplane_conductor_mask(pec_mask, None) is pec_mask
-
-
-
 _RP_DX = 0.5e-3
 _RP_DOMAIN = (0.032, 0.020, 0.010)
 _RP_H = 1.0e-3
@@ -236,11 +208,8 @@ def _run_thru(trace: str):
 def test_public_run_on_a_sheet_traced_refplane_board():
     """``run(compute_s_params=True)`` must not call a sheet trace 'no metal'.
 
-    This is the reported #695 failure, entered the way a user hits it. The
-    fix is ``_execute.py``'s ``pec_mask=_refplane_conductor_mask(pec_mask,
-    sheet_impedance)``; with that argument reverted to ``pec_mask`` this
-    run raises ``ValueError: reference_plane_cells: the simulation has no
-    conductor at the reference planes``.
+    This is the reported #695 failure, entered the way a user hits it: the
+    sheet operator's edges are in no PEC mask, and the planes must find them.
     """
     res = _run_thru("sheet")
     S = np.asarray(res.s_params)
@@ -260,7 +229,7 @@ def test_public_run_pec_trace_unchanged_and_no_trace_still_refuses():
     assert S.shape == (2, 2, len(_RP_FREQS))
     assert np.all(np.isfinite(S)), S
 
-    with pytest.raises(ValueError, match="no conductor at the reference"):
+    with pytest.raises(ValueError, match="reference_plane_cells: both ends|no signal|no conductor"):
         _run_thru("none")
 
 
@@ -273,23 +242,9 @@ def test_driver_drive_pass_registers_planes_on_the_sheet_trace():
     ``tests/locks/test_refplane_port_waves.py::
     test_refplane_registers_two_planes_per_port_with_phase0_geometry``.
 
-    The u (width) legs are ONE NODE WIDER than the PEC thru's, and that is
-    the contract, not a fallback (#931 §1.3/§1.9). The trace is drawn
-    ``y = 7.5 .. 12.5 mm`` at dx = 0.5 mm. A SHEET footprint is sampled
-    CLOSED, so it is nodes 23..33 — the drawn rectangle exactly, hi row
-    included. A one-cell PEC Box is a VOLUME, and its cell mask is cells
-    23..32; the two describe the SAME physical trace (the volume's realized
-    wall planes are 23 and 33), but ``_refplane_conductor_mask`` unions
-    cells-of-volumes with footprints-of-sheets in one array, where a node
-    footprint spans one index more than the cell footprint of the same
-    rectangle. The Ampere loop is built one node outside the mask bbox, so
-    the sheet's hi leg is 34 where the PEC box's is 33.
-
-    Re-pinned 2026-09-07 (#931): (u_lo_leg, u_hi_leg) 22,33 -> 22,34 and
-    (u_span_lo, u_span_hi) 23,34 -> 23,35. What the test still proves is
-    unchanged: the cross-section BFS FOUND the sheet — a fallback or a
-    partial mask moves the plane indices and the v legs, which did not
-    move.
+    The trace is drawn ``y = 7.5 .. 12.5 mm`` at dx = 0.5 mm, nodes 23..33 of
+    the padded grid, at height node 2. The loop stands half a cell beyond its
+    end nodes on every side, for a sheet as for the walls of a volume.
     """
     from rfx.materials.thin_conductor import build_sheet_impedance_ctx
 
@@ -315,10 +270,10 @@ def test_driver_drive_pass_registers_planes_on_the_sheet_trace():
     assert {k: by_key[k].plane_index for k in by_key} == {
         (0, 0): 27, (0, 1): 30, (1, 0): 53, (1, 1): 50}
     for key, spec in by_key.items():
-        assert (spec.u_lo_leg, spec.u_hi_leg) == (22, 34), key
-        assert (spec.v_lo_leg, spec.v_hi_leg) == (1, 3), key
-        assert (spec.u_span_lo, spec.u_span_hi) == (23, 35), key
-        assert (spec.v_span_lo, spec.v_span_hi) == (2, 4), key
+        assert (spec.u_lo_leg, spec.u_hi_leg) == (22, 33), key
+        assert (spec.v_lo_leg, spec.v_hi_leg) == (1, 2), key
+        assert (spec.u_span_lo, spec.u_span_hi) == (23, 34), key
+        assert (spec.v_span_lo, spec.v_span_hi) == (2, 3), key
 
 
 

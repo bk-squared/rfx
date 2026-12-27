@@ -1,4 +1,5 @@
 """Material realization and slab inputs for the canonical graded step."""
+from dataclasses import replace
 from functools import lru_cache
 from types import SimpleNamespace
 from typing import Any
@@ -19,15 +20,26 @@ from rfx.stepping.slab_view import (UniformSlabView, uniform_slab_rows, uniform_
                                    uniform_from_cut, stack_and_place, product_rows, slab_views, device_rows)
 
 
+def replicate_live_metrics(grid, mesh):
+    """Give every mesh computation one copy of a traced metric.
+
+    A transfer returns its cotangent to the source device, while a metric read
+    directly by a mesh computation returns one on the mesh. The two cannot be
+    added, so all readers take the replicated copy.
+    """
+    live = {name: place(value, NamedSharding(mesh, P()))
+            for name, value in zip(grid._fields, grid) if isinstance(value, jax.core.Tracer)}
+    return grid._replace(**live) if live else grid
+
+
 def stage_x_widths(grid, rows, mesh):
     if hasattr(grid, 'dx_arr'):
-        widths = (np.asarray(grid.dx_f64, dtype=grid.dx_arr.dtype)
-                  if isinstance(grid.dx_arr, jax.core.Tracer) and grid.dx_f64 is not None
-                  else np.asarray(grid.dx_arr))
+        widths = grid.dx_arr if isinstance(grid.dx_arr, jax.core.Tracer) else np.asarray(grid.dx_arr)
     else:
         widths = np.full(grid.shape[0], grid.dx, dtype=np.float32)
     if widths.shape[0] == grid.shape[0] - 1:
-        widths = np.concatenate((widths, widths[-1:]))
+        xp = jnp if isinstance(widths, jax.core.Tracer) else np
+        widths = xp.concatenate((widths, widths[-1:]))
     return stack_and_place(widths, rows, mesh)
 
 
@@ -344,7 +356,7 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
     refuse_slab_cells(materials, grid, layout, mesh)
     device = None
     if not uniform:
-        device, _ = _material_host_device(materials, occupancy, _material_inputs, mesh=mesh)
+        device, _ = _material_host_device(materials, occupancy, _material_inputs, grid, mesh=mesh)
     inputs = input_materials(materials, layout, mesh)
     occ = uniform_from_cut(occupancy, layout, mesh, outside=0)
     model_grid = _host_arrays(grid) if device is not None else grid
@@ -448,7 +460,7 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
     from rfx.core.yee import ade_state_dtype
     if spec is None:
         return None
-    device, _ = _material_host_device(materials, spec, debye_spec, mesh=mesh)
+    device, _ = _material_host_device(materials, spec, debye_spec, grid, mesh=mesh)
     poles, masks = spec
     if device is None:
         poles = jax.tree.map(lambda a: place(a, NamedSharding(mesh, P()))
@@ -572,7 +584,7 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
         sheet_impedance, grid, resolve_cpml_axes(grid))
     sheet_impedance = cut_sheets(sheet_impedance, layout, mesh)
     pole_inputs = (None if debye is None else debye[0], None if lorentz is None else lorentz[0])
-    device, reason = _material_host_device(materials, occupancy, pole_inputs, mesh=mesh)
+    device, reason = _material_host_device(materials, occupancy, pole_inputs, grid, mesh=mesh)
     staged, inverse, loss = realize_materials(materials, grid, layout, mesh, occupancy,
         cpml=cpml and (debye is not None or lorentz is not None),
         debye=debye is not None, lorentz=lorentz is not None, _material_inputs=pole_inputs)
@@ -669,6 +681,13 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
         carry['cpml'] = initial['cpml']  # type: ignore[misc, valid-type]
         if cpml_state is not None:
             carry['cpml'] = import_state(cpml_state, psi, layout, native=True)
+    dynamic = {key: getattr(ctx, key) for key in ('inv_dy', 'inv_dy_h', 'inv_dz', 'inv_dz_h', 'cpml_spacings')
+               if any(isinstance(v, jax.core.Tracer) for v in jax.tree.leaves(getattr(ctx, key, None)))}
+    if dynamic:
+        inv['mesh_metrics'] = jax.tree.map(
+            lambda a: place(jnp.broadcast_to(a, (layout.n_devices,) + jnp.shape(a)),
+                            NamedSharding(mesh, P('x'))), dynamic)
+        ctx = replace(ctx, **dict.fromkeys(dynamic))
     step: Any = make_graded_step(ctx)
     step.port_owners = tables['port_owners']
     return SimpleNamespace(invariants=inv, carry_init=carry, src_waveforms=waves,

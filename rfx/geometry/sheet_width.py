@@ -6,7 +6,7 @@ import numpy as np
 
 from rfx._internal._grid_metric import node_tie_tol
 from rfx.core.jax_utils import is_tracer
-from rfx.geometry.coverage import sheet_edge_coverage
+from rfx.geometry.coverage import sheet_edge_coverage, spans_period
 from rfx.geometry.csg import Box
 
 
@@ -40,7 +40,7 @@ def _axis_weights(nodes, cells, occupied, lo, hi, period, rectangle):
         free_lo, free_hi = indices > 0, indices < x.size - 1
         left, right = xp.where(free_lo, left, 0.), xp.where(free_hi, right, 0.)
     else:
-        free_lo = free_hi = hi - lo < period - node_tie_tol(period, xp.min(right), x.dtype)
+        free_lo = free_hi = xp.logical_not(spans_period(lo, hi, period))
     dual = .5 * (left + right)
 
     def rim(face, distance, free):
@@ -63,7 +63,7 @@ def _axis_weights(nodes, cells, occupied, lo, hi, period, rectangle):
 
 
 def sheet_row_weights(shape, normal, coords, sizes, mask, grid):
-    """Return one dimensionless width vector per transverse axis and its two rims."""
+    """Return one dimensionless width vector per transverse axis, and its two rims."""
     from rfx.materials.thin_conductor import sheet_bounds
 
     lo, hi = sheet_bounds(shape)
@@ -77,3 +77,38 @@ def sheet_row_weights(shape, normal, coords, sizes, mask, grid):
         weights[t], rims[t] = _axis_weights(
             nodes, sizes[t], occupied, lo[t], hi[t], period, rectangle)
     return tuple(weights), tuple(rims)
+
+
+def _drawn_length(lo, hi, start, end, period, xp):
+    """Length of each interval ``[start, end]`` that the drawn interval ``[lo, hi]`` covers, with its images."""
+    from rfx.boundaries.pec import nearest_images
+    shifts = xp.zeros((1, 1))
+    if period is not None:
+        shifts = nearest_images(lo, hi, .5 * (start + end), period, xp)[0]
+        shifts = xp.concatenate((shifts[:1] - period, shifts))
+    inside = xp.minimum(end, hi + shifts) - xp.maximum(start, lo + shifts)
+    return xp.minimum(xp.sum(xp.maximum(inside, 0.), axis=0), end - start)
+
+
+def sheet_drawn_cells(shape, normal, coords, sizes, grid):
+    """Return, per tangential axis, what the drawn Box covers of the cells; None for another shape.
+
+    The first result is the part of each edge along the axis. The second holds, for the lower and the upper half of
+    each cell, the weight that its drawn width has in the row at the cell's lower node and in the row at its upper one.
+    """
+    shares: list = [None] * 3
+    halves: list = [None] * 3
+    for c, nodes in enumerate(coords[:3]):
+        if not isinstance(shape, Box) or c == normal or len(nodes) < 2:
+            continue
+        lo, hi = shape.corner_lo[c], shape.corner_hi[c]
+        xp = jnp if any(is_tracer(v) for v in (nodes, sizes[c], lo, hi)) else np
+        x, width = xp.asarray(nodes), xp.asarray(sizes[c])
+        period = float(grid.domain[c]) if 'xyz'[c] in getattr(grid, 'periodic_axes', '') else None
+        shares[c] = _drawn_length(lo, hi, x, x + width, period, xp) / width
+        inside = width if period is not None else xp.where(xp.arange(x.size) < x.size - 1, width, 0.)
+        dual = .5 * (inside + xp.roll(inside, 1))
+        middle = x + .5 * inside
+        halves[c] = tuple((length / dual, length / xp.roll(dual, -1)) for length in (
+            _drawn_length(lo, hi, x, middle, period, xp), _drawn_length(lo, hi, middle, x + inside, period, xp)))
+    return tuple(shares), tuple(halves)

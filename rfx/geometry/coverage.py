@@ -103,6 +103,13 @@ def box_axis_sheet_edges(nodes, lo, hi):
             (right <= hi + node_tie_tol(hi, width, nodes.dtype)))
 
 
+def spans_period(lo, hi, period):
+    """Whether a drawn span closes on itself, so that its two ends open no edge."""
+    from rfx._internal._periodic import drawn_tol
+    lo, hi = (v if is_tracer(v) else float(v) for v in (lo, hi))
+    return hi - lo >= period - drawn_tol(period)
+
+
 def edge_endpoints(edges, xp=np):
     """Return the union of the endpoints of adjacent axis segments."""
     return xp.pad(edges, (0, 1)) | xp.pad(edges, (1, 0))
@@ -161,6 +168,10 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
             for k in offsets:
                 selected = selected | box_axis_sheet_nodes(
                     shifted(t, k), shape.corner_lo[t], shape.corner_hi[t])
+            if "xyz"[t] in periodic:
+                around = spans_period(shape.corner_lo[t], shape.corner_hi[t], float(grid.domain[t]))
+                covered, selected = covered | around, selected | around
+                edges[-1] = covered
             node_masks.append(selected)
         eu, ev = edges
         nu, nv = node_masks

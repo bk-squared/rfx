@@ -105,7 +105,8 @@ def resolve_waveguide_port_freqs(sim, entry):
     """
     if entry.freqs is not None:
         return entry.freqs
-    return jnp.linspace(sim._freq_max / 10, sim._freq_max, entry.n_freqs)
+    with ensure_compile_time_eval():
+        return jnp.linspace(sim._freq_max / 10, sim._freq_max, entry.n_freqs)
 
 
 def resolve_shared_waveguide_port_freqs(sim, *, route):

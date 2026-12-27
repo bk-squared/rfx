@@ -152,6 +152,9 @@ def run_uniform(
         conductors, base_materials, pec_mask = _setup_inputs
         _setup_inputs.clear()
     materials = base_materials
+    if conformal_pec and subpixel_smoothing != "kottke_pec":
+        from rfx.model.contact_cells import extend_to_contact
+        materials = extend_to_contact(materials, grid, sim, pec_shapes)
 
     preparation = getattr(sim, "_terminal_preparation", None)
     for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
@@ -160,7 +163,7 @@ def run_uniform(
                if preparation is not None else {}))
 
     use_kottke_pec = (subpixel_smoothing == "kottke_pec")
-    from rfx.model.tensor_operands import form_tensor_operands, finish_tensor_operands, finish_conformal_mu
+    from rfx.model.tensor_operands import form_tensor_operands, finish_tensor_operands, finish_conformal_materials
     aniso_eps, aniso_inv_eps, conformal_weights, _unextendable, conformal_areas = form_tensor_operands(
         sim, grid, materials, subpixel_smoothing=subpixel_smoothing,
         conformal=conformal_pec, conformal_min_weight=conformal_min_weight,
@@ -432,9 +435,11 @@ def run_uniform(
                 released_edges=(mode_profile["cell_indices"] if mode_profile is not None else list(_msl_yz_cells(grid, mp))))
             pec_edge_masks = conductors.pec_edges
 
+    from rfx.api._spec import _EdgeVoltageProbeEntry
     from rfx.measurement.identification import read_ringdown_probes
     for pe in (*sim._probes, *read_ringdown_probes(sim._probes, "runners/uniform.py")):
-        probes.append(_simulation.make_probe(grid, pe.position, pe.component))
+        probes.append(_simulation.make_probe(grid, pe.position, pe.component,
+                                             edge_voltage=isinstance(pe, _EdgeVoltageProbeEntry)))
 
     from rfx.measurement.setup import build_planes
     dft_planes.extend(build_planes(sim, grid, sizing_n))
@@ -483,7 +488,7 @@ def run_uniform(
         periodic=_simulation.resolve_periodic(grid, periodic),
         debye_spec=debye_spec, lorentz_spec=lorentz_spec,
         field_dtype=field_dtype if field_dtype is not None else jnp.float32)
-    materials = finish_conformal_mu(materials, conformal_areas)
+    materials = finish_conformal_materials(materials, conformal_areas, conformal_weights)
     del conformal_areas
     aniso_eps = finish_tensor_operands(materials, aniso_eps, conformal_weights)
     from rfx.model.tensor_operands import attach_run_tensor

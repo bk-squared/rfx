@@ -121,6 +121,11 @@ def _seam_reach(grid):
     return None if largest is None else 3 * largest
 
 
+def drawn_tol(length):
+    """Metre band of a drawn end on an axis of ``length``: 2.4e-7 of it, four roundings of a float32 at its far end."""
+    return 2.**-22 * length
+
+
 def seamless(grid, shapes):
     """Extend each Box and axial Cylinder that spans a whole period past both ends of the cell.
 
@@ -135,13 +140,15 @@ def seamless(grid, shapes):
     if reach is None:
         return list(shapes)
 
-    def spans(axis, start, end):
+    def spans(axis, start, end, extent=None):
         if "xyz"[axis] not in grid.periodic_axes or any(map(is_tracer, (start, end, grid.domain[axis]))):
             return None
         length = float(grid.domain[axis])
         margin = length + 2 * reach
-        return None if float(end) - float(start) < length * (1 - 1e-9) else (
-            min(float(start), -margin), max(float(end), length + margin))
+        start, end = float(start), float(end)
+        extent = end - start if extent is None else float(extent)
+        return None if extent < length - drawn_tol(length) else (
+            min(start, -margin), max(end, length + margin))
 
     def extended(shape):
         if type(shape) is Box:
@@ -154,11 +161,12 @@ def seamless(grid, shapes):
             return replace(shape, corner_lo=(lo[0], lo[1], lo[2]), corner_hi=(hi[0], hi[1], hi[2])) if changed else shape
         if type(shape) is Cylinder and not is_tracer(shape.height):
             axis = "xyz".index(shape.axis)
-            centre = shape.center[axis]
+            centre, half = shape.center[axis], float(shape.height) / 2
             if is_tracer(centre) and not is_tracer(grid.domain[axis]):
-                middle = float(grid.domain[axis]) / 2
-                centre = middle if float(shape.height) >= 2 * middle * (1 - 1e-9) else centre
-            ends = spans(axis, centre - shape.height / 2, centre + shape.height / 2)
+                length = float(grid.domain[axis])
+                centre = length / 2 if float(shape.height) >= length - drawn_tol(length) else centre
+            centre = centre if is_tracer(centre) else float(centre)
+            ends = spans(axis, centre - half, centre + half, shape.height)
             if ends is not None:
                 centres = list(shape.center)
                 centres[axis] = (ends[0] + ends[1]) / 2
@@ -172,6 +180,70 @@ def seamless(grid, shapes):
         if new is not old and id(old) in owners:
             owners[id(new)] = owners[id(old)]
             store.setdefault("seamless", []).append(new)
+    return result
+
+
+def joined_rods(grid, shapes):
+    """``(body to realize, whether pieces joined)`` per shape: an axial Cylinder gives the rod it belongs to.
+
+    Pieces of one axis and radius that meet end to end, also through a period, share an end face inside the
+    metal, which is no surface. Each pair that touches is judged by itself, and a rod is a chain of such pairs, so
+    neither the order of declaration nor a further piece elsewhere decides what joins. Ends, axes and radii are
+    compared within :func:`drawn_tol`, so a drawn gap below it closes. A shape that joins no other stays as
+    ``seamless`` returns it.
+    """
+    from dataclasses import replace
+    from rfx.core.jax_utils import is_tracer
+    from rfx.geometry.csg import Cylinder
+    result = [(seamless(grid, [s])[0] if isinstance(s, Cylinder) else s, False) for s in shapes]
+    rods = []
+    periodic = getattr(grid, "periodic_axes", "")
+    for index, shape in enumerate(shapes):
+        if type(shape) is Cylinder and not any(map(is_tracer, (*shape.center, shape.radius, shape.height))):
+            centre, radius, height = [float(v) for v in shape.center], float(shape.radius), float(shape.height)
+            axis = "xyz".index(shape.axis)
+            if height > 0 and radius > 0:
+                rods.append((axis, centre, radius, centre[axis] - height / 2, centre[axis] + height / 2, index))
+
+    def coaxial(p, q):
+        def apart(a):
+            d, length = abs(p[1][a] - q[1][a]), float(grid.domain[a])
+            d = abs(d - round(d / length) * length) if "xyz"[a] in periodic else d
+            return d > drawn_tol(length)
+        return p[0] == q[0] and all(
+            abs(p[2] - q[2]) <= drawn_tol(grid.domain[a]) and not apart(a) for a in range(3) if a != p[0])
+
+    def touching(p, q):
+        """The periods that move ``q`` so that it meets ``p``, or None."""
+        if not coaxial(p, q):
+            return None
+        axis, length = p[0], float(grid.domain[p[0]])
+        tol = drawn_tol(length)
+        first = math.ceil((p[3] - q[4] - tol) / length) if "xyz"[axis] in periodic else 0
+        return first if q[3] + first * length - p[4] <= tol and p[3] - q[4] - first * length <= tol else None
+
+    rods.sort(key=lambda r: (r[0], r[3], r[4], r[2], r[1]))
+    while rods:
+        chain, reached = [(rods.pop(0), 0)], 0
+        while reached < len(chain):
+            piece, moved = chain[reached]
+            reached += 1
+            for other in list(rods):
+                periods = touching(piece, other)
+                if periods is not None:
+                    rods.remove(other)
+                    chain.append((other, moved + periods))
+        if len(chain) == 1:
+            continue
+        axis = chain[0][0][0]
+        length = float(grid.domain[axis])
+        lo = min(p[3] + n * length for p, n in chain)
+        hi = max(p[4] + n * length for p, n in chain)
+        for piece, _ in chain:
+            centres = list(shapes[piece[5]].center)
+            centres[axis] = (lo + hi) / 2
+            rod = replace(shapes[piece[5]], center=tuple(centres), height=hi - lo)
+            result[piece[5]] = (seamless(grid, [rod])[0], True)
     return result
 
 

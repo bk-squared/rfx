@@ -9,7 +9,9 @@ also run under a scan tripwire; the no-step assertion is outside strict-xfail
 classification. Internal assembly errors are retained as findings, not accepted
 as feature-naming refusals. Distributed TFSF/waveguide cells test the explicit
 lane admission gate: their public API intentionally falls back to one device,
-so forcing that public dispatcher is not a refusal test.
+so forcing that public dispatcher is not a refusal test. `nominal_profiles` needs
+a traced mesh, which an eager builder cannot hold: a pair whose lanes both admit
+it is compared by `tests/contracts/test_multidevice_graded_profile.py` instead.
 
 The base is an asymmetric CPML box, dielectric block, soft source and two
 probes. `dx = 1/1024 m`; box lengths are `(10.3, 7.2, 6.4) * dx`, x-low/high

@@ -18,7 +18,7 @@ MODE_ESTIMATE_HZ = 299792458. / (2. * math.sqrt(12.)) * math.sqrt(
     (1. / .010)**2 + (1. / .008)**2)
 
 
-def scene(path, *, user=True, ntff=False, two_wire=False, main_drive=0, precision='float32'):
+def scene(path, *, user=True, ntff=False, two_wire=False, main_drive=0, precision='float32', profile=None):
     if CANDIDATE not in CANDIDATES:
         raise ValueError(f'unknown ringdown candidate {CANDIDATE}')
     widths = [np.array([.9, 1.1] * 12) * 1e-3,
@@ -30,7 +30,8 @@ def scene(path, *, user=True, ntff=False, two_wire=False, main_drive=0, precisio
         axis[[0, -1]] = 1e-3
     sim = Simulation(freq_max=25e9, domain=tuple(float(a.sum()) for a in widths),
         dx=1e-3, boundary='cpml', cpml_layers=6, precision=precision,
-        **({} if path == 'uniform' else dict(zip(('dx_profile', 'dy_profile', 'dz_profile'), widths))))
+        **(profile if profile is not None else
+           {} if path == 'uniform' else dict(zip(('dx_profile', 'dy_profile', 'dz_profile'), widths))))
     if CANDIDATE in (1, 2):
         if not two_wire:
             sim.add_material('resonator', eps_r=12.)
@@ -69,6 +70,14 @@ def scene(path, *, user=True, ntff=False, two_wire=False, main_drive=0, precisio
         sim._ports = [replace(port, excite=i == main_drive)
                       for i, port in enumerate(sim._ports)]
     grid = sim._build_grid() if path == 'uniform' else sim._build_nonuniform_grid()
+    if profile is not None:
+        import jax
+        with jax.ensure_compile_time_eval():
+            _, _, spec, keys, seams = scene('graded')
+        for (pos, component), (_, index) in zip(spec.identification_probes, keys, strict=True):
+            assert tuple(field_index(grid, pos, component)) == index
+        sim.add_probe(*spec.identification_probes[0])
+        return sim, grid, spec, keys, seams
     cell = tuple(field_index(grid, (.011, .009, .004), 'ez'))
     seams = sorted({k * math.ceil(grid.nx / n) for n in (2, 3) for k in range(1, n)})
     keys = sorted({(component, (x, cell[1], cell[2]))
@@ -97,11 +106,14 @@ def scene(path, *, user=True, ntff=False, two_wire=False, main_drive=0, precisio
 
 @lru_cache(None)
 def _record_length(candidate, path, two_wire=False):
+    return size_record(*scene(path, two_wire=two_wire)[:3], path=path, two_wire=two_wire)
+
+
+def size_record(sim, grid, spec, *, path="graded", two_wire=False):
     from rfx.measurement.record_end import source_end_step, echo_delay_bound, ECHO_BOUND_FACTOR
     from rfx.sources._sampling import field_time_step
     from rfx.ringdown import decimation_plan, _check_run_identification_memory
 
-    sim, grid, spec, _, _ = scene(path, two_wire=two_wire)
     dt = field_time_step(grid.dt, sim._precision)
     waveforms = [p.waveform if p.waveform is not None else
                  GaussianPulse(f0=sim._freq_max / 2, bandwidth=.8) for p in sim._ports]

@@ -85,6 +85,9 @@ class CourantBudget(float):
     1 mm cells beside 0.25 mm cells is bounded up to the 1 mm limit).
     """
 
+    cells: tuple
+    periodic: tuple
+
     def __new__(cls, cells, periodic=(False, False, False)):
         self = super().__new__(cls, C0 * C0 * sum(1.0 / float(np.min(c)) ** 2 for c in cells))
         self.cells = tuple(np.asarray(c, dtype=np.float64) for c in cells)
