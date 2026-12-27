@@ -322,7 +322,7 @@ def test_forward_does_not_gather_final_state(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("forward gathered the final fields")
 
-    monkeypatch.setattr(nu, "unstack_and_gather", forbidden)
+    monkeypatch.setattr(nu, "gather_final_field", forbidden)
     sim = _model()
     eps = sim.shard_distributed_override(_host_inputs(sim)[0])
     assert np.isfinite(_trace(sim, eps)).all()

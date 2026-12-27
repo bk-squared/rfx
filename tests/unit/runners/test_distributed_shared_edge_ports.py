@@ -77,7 +77,7 @@ def _compare_shared_ports():
         kw = dict(n_steps=12, skip_preflight=True, compute_s_params=False)
         reference = sim.run(**kw)
         actual = sim.run(devices=devices, **kw)
-        assert len(actual.state.ez.devices()) == 2, actual.state.ez.devices()
+        assert len(actual.time_series.devices()) == 2, actual.time_series.devices()
         pairs = [(reference.time_series, actual.time_series)]
         pairs += [(getattr(reference.state, c), getattr(actual.state, c))
                   for c in ("ex", "ey", "ez", "hx", "hy", "hz")]
@@ -106,7 +106,7 @@ def _compare_shared_ports():
         kw = dict(n_steps=4, skip_preflight=True, compute_s_params=False)
         one = float(np.asarray(sim.run(**kw).time_series)[0, 0])
         two_run = sim.run(devices=devices, **kw)
-        assert len(two_run.state.ez.devices()) == 2
+        assert len(two_run.time_series.devices()) == 2
         two = float(np.asarray(two_run.time_series)[0, 0])
         assert abs(two - one) <= 3e-7 * abs(one), (source_first, one, two)
         firsts[source_first] = two
