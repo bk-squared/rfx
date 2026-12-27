@@ -426,11 +426,11 @@ class SlabRecords:
         from rfx.current_moments import monitor_for_simulation
         self.layouts: dict[str, Any] = {}
         self.sim, self.grid = sim, grid
-        self.ntff_box = None
+        box = None
         if sim._ntff is not None:
-            from rfx.farfield import make_ntff_box
-            self.ntff_box = make_ntff_box(grid, *sim._ntff)
-            self.layouts["ntff"] = SlabNTFF(self.ntff_box, grid.shape, nx_per, mesh, field_dtype)
+            from rfx.farfield import make_ntff_box, _require_face_centre_margin
+            box = make_ntff_box(grid, *sim._ntff)
+            _require_face_centre_margin(box, grid.shape)
         planes = build_planes(sim, grid, n_steps)
         flux = build_flux_monitor_cfgs(sim, grid, n_steps)
         monitor = monitor_for_simulation(sim, grid, sim._periodic_flags(), overrides=overrides)
@@ -449,6 +449,14 @@ class SlabRecords:
             from rfx.measurement.prepared import finish_measurement
             finish_measurement(product)
             plan = getattr(product._prepared_solve, "measurement", None)
+        if plan is not None:
+            declared = (box, monitor)
+            with jax.ensure_compile_time_eval():
+                box, monitor = accumulators.plan_monitor_objects(plan, grid)
+            accumulators.validate_monitor_presence((box, monitor), declared)
+        self.ntff_box = box
+        if box is not None:
+            self.layouts["ntff"] = SlabNTFF(box, grid.shape, nx_per, mesh, field_dtype)
         plane_meta, flux_meta = (
             (accumulators.plane_metadata(planes), accumulators.flux_metadata(flux, window=True)) if plan is None else
             accumulators.plan_accumulator_meta(plan, field_dtype, grid=grid, dft_planes=planes, flux_monitors=flux))

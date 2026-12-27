@@ -92,11 +92,17 @@ def below_floor_runs(plain, changed, mask):
     return runs
 
 
-def plane_scene(kind, path, there=False):
-    """Two planes and a probe; ``there`` moves every plane by one node and changes region and frequencies."""
+def monitor_scene(kind, path, there=False):
+    """One kind of record and a probe; ``there`` moves it by one node and changes region and frequencies."""
     sim = base_scene(path)
     grid = sim._build_nonuniform_grid() if path.endswith('graded') else sim._build_grid()
     freqs = np.array([9e9, 12e9]) if there else np.array([8e9, 10e9])
+    if kind in KINDS[4:]:
+        low, high = (tuple([float(grid.node_of(a, int(field_index(grid, at, 'ez')[a]) + (there and a < 2))) for a in range(3)])
+                     for at in ((.006, .004, .004), (.025, .016, .007)))
+        if kind == 'ntff':
+            return sim.add_ntff_box(low, high, freqs=freqs)
+        return sim.add_current_moment_monitor(low, high, .001, freqs)
     for number, (axis, at) in enumerate((('x', (.020, 0., 0.)), ('y', (0., .010, 0.)))):
         index = int(field_index(grid, at, 'ez')[number]) + there
         options = dict(axis=axis, coordinate=float(grid.node_of(number, index)), freqs=freqs, name=axis)
@@ -110,10 +116,10 @@ def plane_scene(kind, path, there=False):
 
 
 @pytest.mark.parametrize('path', PATHS)
-@pytest.mark.parametrize('kind', KINDS[2:4])
+@pytest.mark.parametrize('kind', KINDS[2:])
 @pytest.mark.parametrize('n', (2, 3))
-def test_a_plane_record_follows_the_plan(path, kind, n, report):
-    """Under the plan of other planes, the record is the one those planes give when declared."""
+def test_a_record_follows_the_plan(path, kind, n, report):
+    """Under the plan of another monitor, the record is the one that monitor gives when declared."""
     def read(sim):
         result = sim.run(devices=devices(n), n_steps=60, skip_preflight=True)
         found = columns(result, kind)
@@ -122,19 +128,19 @@ def test_a_plane_record_follows_the_plan(path, kind, n, report):
             assert set(result.dft_time_records) == {'y'}
         return found, np.asarray(result.time_series)
 
-    plain, probe = read(plane_scene(kind, path))
-    declared, _ = read(plane_scene(kind, path, True))
+    plain, probe = read(monitor_scene(kind, path))
+    declared, _ = read(monitor_scene(kind, path, True))
     original = prepared.build_measurement_plan
 
     def moved(sim, grid, **kwargs):
-        there = {o.id: o for o in original(plane_scene(kind, path, True), grid, **kwargs).owners}
+        there = {o.id: o for o in original(monitor_scene(kind, path, True), grid, **kwargs).owners}
         plan = original(sim, grid, **kwargs)
-        return replace(plan, owners=tuple(there[o.id] if o.kind == kind else o for o in plan.owners))
+        return replace(plan, owners=tuple(there[o.id] if o.kind in OWNER_KINDS[kind] else o for o in plan.owners))
 
     with patch.object(prepared, 'build_measurement_plan', moved):
-        followed, probe_followed = read(plane_scene(kind, path))
+        followed, probe_followed = read(monitor_scene(kind, path))
     assert plain and plain.keys() == followed.keys() == declared.keys()
-    assert all(plain[name].tobytes() != declared[name].tobytes() for name in plain), 'the planes hold one record'
+    assert all(plain[name].tobytes() != declared[name].tobytes() for name in plain), 'the two monitors hold one record'
     measured = all(followed[name].tobytes() == declared[name].tobytes() for name in plain)
     report('R3-moved', path=path, kind=kind, n=n, counted=measured, columns=sorted(plain))
     assert probe_followed.tobytes() == probe.tobytes()
@@ -150,21 +156,15 @@ def test_a_reversed_region_is_refused_by_name(path, region):
 
 
 @pytest.mark.parametrize('path', PATHS)
-@pytest.mark.parametrize('kind', [
-    pytest.param(kind, marks=pytest.mark.slow) if kind not in KINDS[:2] else kind
-    for kind in KINDS if kind not in KINDS[2:4]
-])
+@pytest.mark.parametrize('kind', KINDS[:2])
 def test_measurement_plan_multidevice_counter(path, kind, report):
     baseline = json.loads(BASELINE.read_text())
     assert set(baseline) == set(PATHS)
     assert all(set(kinds) <= set(KINDS) for kinds in baseline.values())
-    selected = ('P-lumped', 'P-wire-driven') if kind in KINDS[:2] else ({
-        'ntff': 'O-ntff', 'current_moments': 'O-cm',
-    }[kind],)
     counted = []
-    for declaration in selected:
+    for declaration in ('P-lumped', 'P-wire-driven'):
         builder = BUILDERS[declaration]
-        plain_sim = scene(builder, path)[0] if kind in KINDS[:2] else builder(path)
+        plain_sim = scene(builder, path)[0]
         plain = plain_sim.forward(distributed=True, devices=devices(2), n_steps=60, skip_preflight=True)
         patched_nodes = []
         original = prepared.build_measurement_plan
@@ -181,7 +181,7 @@ def test_measurement_plan_multidevice_counter(path, kind, report):
                 owners.append(owner)
             return replace(plan, owners=tuple(owners))
 
-        changed_sim = scene(builder, path)[0] if kind in KINDS[:2] else builder(path)
+        changed_sim = scene(builder, path)[0]
         with patch.object(prepared, 'build_measurement_plan', scaled):
             changed = changed_sim.forward(distributed=True, devices=devices(2), n_steps=60, skip_preflight=True)
         assert patched_nodes, (path, kind, 'no plan node weights patched')
