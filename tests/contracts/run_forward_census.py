@@ -587,14 +587,15 @@ class CaptureFailure(RuntimeError):
     """A measurement failed (distinct from a product admission refusal)."""
 
 
-def invoke(sim, entry, path, n_steps, entry_options=None):
+def invoke(sim, entry, path, n_steps, entry_options=None, *, platform='cpu'):
     kwargs = {'n_steps': n_steps, 'skip_preflight': True}
     if entry == 'forward':
         kwargs['checkpoint'] = False
     if path.startswith('multi-device'):
-        devices = jax.devices('cpu')
-        if len(devices) < 2:
+        devices = jax.local_devices(backend=platform)
+        if len(devices) < 2 and platform == 'cpu':
             pytest.skip('Need >=2 JAX devices. Set XLA_FLAGS=--xla_force_host_platform_device_count=2 before importing jax.')
+        assert len(devices) >= 2 and all(d.platform == platform for d in devices[:2])
         kwargs['devices'] = devices[:2]
         if entry == 'forward':
             kwargs['distributed'] = True
@@ -756,21 +757,21 @@ def observables(result):
     return {'arrays': found, 'raises': raises}
 
 
-def run_l2(builder, entry, path, n_steps=150, *, entry_options=None):
+def run_l2(builder, entry, path, n_steps=150, *, entry_options=None, platform='cpu'):
     """Admission covers only the entry call; collection happens after both calls."""
     try:
         sim = builder(path)
     except Exception as exc:
         return {'outcome': 'not_called', 'construction': exception_record(exc)}
     try:
-        result = invoke(sim, entry, path, n_steps, entry_options)
+        result = invoke(sim, entry, path, n_steps, entry_options, platform=platform)
     except Exception as exc:
         return exception_record(exc)
     return {'outcome': 'admitted', 'result': result}
 
 
 def equal_request_pair(declaration, path, direction, *, level=None, n_steps=150,
-                       entry_options=None, seams=SEAMS):
+                       entry_options=None, seams=SEAMS, platform='cpu'):
     """The same S request on both entries: (a) S requested, (b) none.
 
     (a) P-wire explicitly requests S on run; its contaminated default now
@@ -792,7 +793,7 @@ def equal_request_pair(declaration, path, direction, *, level=None, n_steps=150,
             return capture(BUILDERS[declaration], entry, path, level,
                            n_steps=n_steps, entry_options=requested, seams=seams)
         return run_l2(BUILDERS[declaration], entry, path, n_steps=n_steps,
-                      entry_options=requested)
+                      entry_options=requested, platform=platform)
     run_options = options
     if direction == 'a' and declaration == 'P-wire':
         sim = BUILDERS[declaration](path)
@@ -945,25 +946,25 @@ def port_drive_witness_leaves(sim, run, forward):
     return tuple(leaves)
 
 
-def port_s_pair(declaration, path, *, n_steps=150, entry_options=None):
+def port_s_pair(declaration, path, *, n_steps=150, entry_options=None, platform='cpu'):
     """Equal bin requests; run is the independent reference for measured columns.
     Only uniform forward leaves passive columns unmeasured."""
     options = dict(entry_options or {})
     sim = BUILDERS[declaration](path)
     RUN_ONLY_PORT_COLUMNS = tuple(k for k, port in enumerate(
         pe for pe in sim._ports if pe.impedance != 0) if not port.excite)
-    run = invoke(sim, 'run', path, n_steps, options)
+    run = invoke(sim, 'run', path, n_steps, options, platform=platform)
     if run.s_params is None:
         freqs = np.array([2e9, 5e9, 8e9])
         explicit = invoke(sim, 'run', path, n_steps,
-                          dict(options, compute_s_params=True, s_param_freqs=freqs))
+                          dict(options, compute_s_params=True, s_param_freqs=freqs), platform=platform)
         forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                         dict(options, port_s11_freqs=freqs))
+                         dict(options, port_s11_freqs=freqs), platform=platform)
         np.testing.assert_array_equal(explicit.s_params, forward.s_params)
         assert np.asarray(explicit.s_params).tobytes() == np.asarray(forward.s_params).tobytes()
         return None
     forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                     dict(options, port_s11_freqs=np.asarray(run.freqs)))
+                     dict(options, port_s11_freqs=np.asarray(run.freqs)), platform=platform)
     expected, actual = np.asarray(run.s_params), np.asarray(forward.s_params)
     assert actual.shape == expected.shape
     np.testing.assert_array_equal(forward.freqs, run.freqs)

@@ -83,7 +83,7 @@ def test_spacing_override_recomputes_full_rule():
         reference=grid.pad_z_lo+4,freq_max=4.5e9,layout_tolerance=1e-2,probe_spacing_cells=16)
     assert end.rule.spacing_cells==16
     assert end.rule.start_cells!=49
-    with pytest.raises(RfxRefusal,match='at most 45.*at or above pi'):
+    with pytest.raises(RfxRefusal,match='at most 45.*at 46 the planes stand half a wavelength'):
         calculator_end(grid,sim._coaxial_ports[0],face='top',cap=grid.shape[2]-grid.pad_z_hi-2,
             reference=grid.pad_z_lo+4,freq_max=4.5e9,layout_tolerance=1e-2,probe_spacing_cells=46)
 

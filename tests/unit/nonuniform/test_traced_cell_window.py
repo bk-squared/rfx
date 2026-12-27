@@ -152,9 +152,9 @@ def test_vmap_grad_carries_window():
     np.testing.assert_array_equal(actual, expected)
 
 
-@pytest.mark.parametrize("lane", ["run_distributed_nu", "fwd_distributed_nu",
-                                  "vmap_sweep_batched"])
-def test_nominal_profile_keeps_lane_refusal(lane):
+@pytest.mark.parametrize("lane, admitted", [("run_distributed_nu", True), ("fwd_distributed_nu", True),
+                                            ("vmap_sweep_batched", False)])
+def test_nominal_profile_keeps_lane_refusal(lane, admitted):
     from rfx import Simulation
     from rfx.runners._admission import admit
 
@@ -163,8 +163,11 @@ def test_nominal_profile_keeps_lane_refusal(lane):
                          cpml_layers=2, dx_profile=profile,
                          nominal_profiles={"x": NominalProfile(CELLS, WINDOW)})
         assert isinstance(sim._nominal_profiles["x"], NominalProfile)
-        with pytest.raises(NotImplementedError, match="nominal_profiles="):
+        if admitted:
             admit(sim, lane)
+        else:
+            with pytest.raises(NotImplementedError, match="nominal_profiles="):
+                admit(sim, lane)
         return jnp.sum(profile)
 
     jax.grad(objective)(jnp.asarray(CELLS))

@@ -79,6 +79,10 @@ including frequencies, indices, windows and area weights) remain exact.
 The named `NTFF_KAHAN_RESIDUALS` list excludes `c_x_lo`, `c_x_hi`,
 `c_y_lo`, `c_y_hi`, `c_z_lo`, `c_z_hi`: these are internal Kahan carries, never
 read by the far-field transform (`rfx/farfield.py:127`).
+`current_moment_data` is (total, Kahan carry), and users read only the total.
+On CPU both leaves keep the accumulated bar on their own scale. On GPUs the
+total keeps it; the carry must be nonzero on both sides and agree to 9 ULP of
+the total, because several GPUs add the same terms in another order.
 Missing shared channels fail. Live canaries detect a disabled `compare`,
 `_comparison`, or `_tree`, including traversal through a dict containing a list.
 Known numeric discrepancies retain a same-bar fingerprint so a further change
