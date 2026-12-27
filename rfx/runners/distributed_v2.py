@@ -90,7 +90,7 @@ from rfx.runners._distributed_common import (  # noqa: F401
     slab_e_materials_shmap,
     stage_dispersion_slabs,
     split_array_x,
-    unstack_and_gather,
+    gather_final_field,
 )
 
 
@@ -641,7 +641,7 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         )
 
     def _unstack_and_gather(sharded_arr):
-        return unstack_and_gather(
+        return gather_final_field(
             sharded_arr, n_devices, nx_local, ghost, pad_x, nx,
         )
 

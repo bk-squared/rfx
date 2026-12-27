@@ -252,21 +252,41 @@ def wrap(step, layout, mesh, *, table, port_table=None):
 
 def reduce(records, state, layout, *, gather=True):
     """Records arrive summed over devices in wrap; retain only owned field rows."""
-    from rfx.runners._distributed_common import unstack_and_gather
+    from rfx.stepping.slab_gather import gather_final_field
     fields = None
     if gather:
-        fields = state._replace(**{name: unstack_and_gather(getattr(state, name),
+        fields = state._replace(**{name: gather_final_field(getattr(state, name),
             layout.n_devices, layout.nx_local, layout.ghost_width, layout.pad_x, layout.nx)
             for name in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz')})
     return records, fields
 
 
 def run_steps(carry, invariants, waves, ranks, advance, *, n_steps, n_warmup, checkpoint_every,
-              compile_loop=jax.jit, scan_loop=jax.lax.scan):
-    """Drive canonical slab steps, including warmup and checkpoint segments."""
+              compile_loop=jax.jit, scan_loop=jax.lax.scan, owned_start=False):
+    """Drive canonical slab steps, including warmup and checkpoint segments.
+
+    ``owned_start`` lets an untraced loop write into the starting E, H and absorber
+    arrays, which are deleted. Pass it only where each of them has its own buffers
+    and no caller keeps one. The graded path starts all six fields from one array.
+    """
     check_map_count()
+    from rfx.core.jax_utils import _REGION
+    owned = {}
+    if owned_start:
+        if _REGION.get() is None and not any(
+                isinstance(a, jax.core.Tracer) for a in jax.tree.leaves((carry, invariants, waves, ranks))):
+            compile_loop = partial(compile_loop, donate_argnums=(4,))
+        owned = {'fields': tuple(carry['fdtd'][:6]), 'psi': carry.get('cpml')}
+        carry = {key: value for key, value in carry.items() if key != 'cpml'}
+        carry['fdtd'] = carry['fdtd']._replace(**dict.fromkeys(carry['fdtd']._fields[:6]))
+
     @compile_loop
-    def run_fn(carry, invariants, waves, ranks):
+    def run_fn(carry, invariants, waves, ranks, owned):
+        if owned:
+            state = carry['fdtd']
+            carry = dict(carry, fdtd=state._replace(**dict(zip(state._fields[:6], owned['fields']))))
+            if owned['psi'] is not None:
+                carry['cpml'] = owned['psi']
         step = partial(advance, invariants=invariants, ranks=ranks)
         xs = (jnp.arange(n_steps, dtype=jnp.int32), waves)
         warm = None
@@ -280,7 +300,7 @@ def run_steps(carry, invariants, waves, ranks, advance, *, n_steps, n_warmup, ch
         return carry, records
 
     from rfx.stepping.sharded import recorded_sharded_call
-    return recorded_sharded_call(run_fn, carry, invariants, waves, ranks)
+    return recorded_sharded_call(run_fn, carry, invariants, waves, ranks, owned)
 
 
 def validate_scan_controls(n_steps, n_warmup, checkpoint_every, *, path="slab_wrap"):

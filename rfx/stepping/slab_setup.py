@@ -369,8 +369,9 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
         widths = stage_x_widths(grid, rows, mesh)
         staged, inverse, loss = uniform_apply(local, inputs, indices, occ, widths,
                                               mesh=mesh, row_count=layout.nx_local + 1)
-    products = [staged, inverse, loss]
-    del staged, inverse, loss, materials, inputs
+    kept = staged if active_terminal_preparation() is not None else kernel_materials(staged)
+    products = [kept, inverse, loss]
+    del kept, staged, inverse, loss, materials, inputs
     return _publish_materials(products, layout, mesh, device)
 
 
@@ -613,6 +614,8 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
         tuple(None if c is None else c[1] for c in sheet_coeffs))
     waves = slab_drive_columns(staged, debye, lorentz, sources, material_drive,
                                grid.dt, layout, mesh, n_steps, sheet=sheet_law)
+    kernel = kernel_materials(staged, electric=not (debye or lorentz))
+    del staged
     faces = None if cpml else {f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')}
     (use_cpml, params, psi, cpml_grid, axes, curl_boundary, pec_faces, pmc_faces, use_pmc) = nonuniform_boundaries(
         grid, resolve_cpml_axes(grid, None if cpml else ''), faces, frozenset())
@@ -637,7 +640,7 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
         inv_dx_h=cut(grid.inv_dx_h, layout, 'inv_dx_h', mesh=mesh), dx_arr=cut(grid.dx_arr, layout, 'width', mesh=mesh),
         drives=drive_layout([(s.i, s.j, s.k, s.component) for s in sources], waves.dtype),
         probe_table=tables['probe_table'],
-        materials=kernel_materials(staged, electric=not (debye or lorentz)), pec_edge_masks=pec_mask,
+        materials=kernel, pec_edge_masks=pec_mask,
         pec_occupancy=(product_rows(occupancy, layout, mesh, 'pec_occupancy')
                        if occupancy is not None and occupancy.ndim == 4 else occupancy), pec_static_edge_masks=None, cpml_inv_eps_r=inverse, e_loss=loss,
         debye_coeffs=None if debye is None else debye[0], lorentz_coeffs=None if lorentz is None else lorentz[0],
