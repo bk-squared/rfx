@@ -587,14 +587,15 @@ class CaptureFailure(RuntimeError):
     """A measurement failed (distinct from a product admission refusal)."""
 
 
-def invoke(sim, entry, path, n_steps, entry_options=None):
+def invoke(sim, entry, path, n_steps, entry_options=None, *, platform='cpu'):
     kwargs = {'n_steps': n_steps, 'skip_preflight': True}
     if entry == 'forward':
         kwargs['checkpoint'] = False
     if path.startswith('multi-device'):
-        devices = jax.devices('cpu')
-        if len(devices) < 2:
+        devices = jax.local_devices(backend=platform)
+        if len(devices) < 2 and platform == 'cpu':
             pytest.skip('Need >=2 JAX devices. Set XLA_FLAGS=--xla_force_host_platform_device_count=2 before importing jax.')
+        assert len(devices) >= 2 and all(d.platform == platform for d in devices[:2])
         kwargs['devices'] = devices[:2]
         if entry == 'forward':
             kwargs['distributed'] = True
@@ -756,21 +757,21 @@ def observables(result):
     return {'arrays': found, 'raises': raises}
 
 
-def run_l2(builder, entry, path, n_steps=150, *, entry_options=None):
+def run_l2(builder, entry, path, n_steps=150, *, entry_options=None, platform='cpu'):
     """Admission covers only the entry call; collection happens after both calls."""
     try:
         sim = builder(path)
     except Exception as exc:
         return {'outcome': 'not_called', 'construction': exception_record(exc)}
     try:
-        result = invoke(sim, entry, path, n_steps, entry_options)
+        result = invoke(sim, entry, path, n_steps, entry_options, platform=platform)
     except Exception as exc:
         return exception_record(exc)
     return {'outcome': 'admitted', 'result': result}
 
 
 def equal_request_pair(declaration, path, direction, *, level=None, n_steps=150,
-                       entry_options=None, seams=SEAMS):
+                       entry_options=None, seams=SEAMS, platform='cpu'):
     """The same S request on both entries: (a) S requested, (b) none.
 
     (a) P-wire explicitly requests S on run; its contaminated default now
@@ -792,7 +793,7 @@ def equal_request_pair(declaration, path, direction, *, level=None, n_steps=150,
             return capture(BUILDERS[declaration], entry, path, level,
                            n_steps=n_steps, entry_options=requested, seams=seams)
         return run_l2(BUILDERS[declaration], entry, path, n_steps=n_steps,
-                      entry_options=requested)
+                      entry_options=requested, platform=platform)
     run_options = options
     if direction == 'a' and declaration == 'P-wire':
         sim = BUILDERS[declaration](path)

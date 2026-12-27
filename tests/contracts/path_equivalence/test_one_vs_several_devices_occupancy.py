@@ -1,11 +1,10 @@
 """One device against several on the graded closed box, with and without occupancy.
 
-Without an occupancy input one, two and three devices give identical bits in
-every probe sample: that invariant is pinned bitwise. With an occupancy input
-the lanes differ by compile-context rounding around the occupancy stage (a
-multiply by exactly 1 already changes how each lane's E update rounds next to
-the source).
-That cell is judged on the cross-trace bars: 9
+Without an occupancy input the lanes differ by the rounding of the step inside
+``shard_map``. With one they also differ by compile-context rounding around the
+occupancy stage (a multiply by exactly 1 already changes how each lane's E
+update rounds next to the source).
+Both cases are judged on the cross-trace bars: 9
 float32 ULP of the family peak per step, 1e-4 on what a result reads.
 Expected values come from the one-device run; no rfx comparison helper.
 """
@@ -122,6 +121,10 @@ ROWS = ['U-0.2', 'D-random']
 
 @pytest.mark.parametrize('devices', DEVICES)
 def test_no_occupancy_one_vs_several_within_cross_trace_bars(runs, devices):
+    check_no_occupancy(runs, devices)
+
+
+def check_no_occupancy(runs, devices):
     """No occupancy input: paired family peaks and accumulated probe DFTs.
 
     multi-device results on occupancy-free graded scenes are no longer bit-identical to one device since W1 (1-2 float32 units): the wrapped single-device step rounds differently inside shard_map with bit-equal operands (S3-SLAB-WRAP-DECLARE 2026-10-13)
@@ -145,6 +148,10 @@ def test_no_occupancy_one_vs_several_within_cross_trace_bars(runs, devices):
 @pytest.mark.parametrize('devices', DEVICES)
 @pytest.mark.parametrize('row', ROWS)
 def test_occupancy_one_vs_several_within_cross_trace_bars(runs, row, devices, record_property):
+    check_occupancy(runs, row, devices, record_property)
+
+
+def check_occupancy(runs, row, devices, record_property):
     """Cause: compile-context rounding around the occupancy stage (record above)."""
     several, dt_several = record(runs, row, devices)
     one, dt = record(runs, row, 1)
@@ -176,6 +183,10 @@ def test_occupancy_one_vs_several_within_cross_trace_bars(runs, row, devices, re
 @pytest.mark.parametrize('devices', DEVICES)
 @pytest.mark.parametrize('row', ROWS)
 def test_occupancy_gradient_one_vs_several(runs, row, devices, record_property):
+    check_occupancy_gradient(runs, row, devices, record_property)
+
+
+def check_occupancy_gradient(runs, row, devices, record_property):
     several = gradient(runs, row, devices)
     one = gradient(runs, row, 1)
     peak = float(np.max(np.abs(one)))
