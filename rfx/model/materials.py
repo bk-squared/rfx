@@ -235,11 +235,11 @@ def assemble_cells(
                     pec_mask = pec_mask | cells
                 has_pec_cells = True
                 mask = cells
-            if sheet is not None:
+            elif sheet is not None:
                 _pec_sheets.append(sheet)
                 if not nonuniform:
                     mask = sheet.footprint
-            if wire is not None:
+            else:
                 _pec_wires.append(wire)
             if wire is None or not wire.radius:
                 pec_shapes.append(solved_shape)

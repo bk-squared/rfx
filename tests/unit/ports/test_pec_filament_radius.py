@@ -299,32 +299,32 @@ def test_short_axial_cells_do_not_select_volume_sampling(radius, wall, reason):
 
 
 @pytest.mark.parametrize("path", [
-    ((.0065, .0065, .0031), (.0064, .0065, .0031), (.0064, .0065, .012)),
-    ((.0065, .0065, .003), (.0065, .0065, .0031), (.0065, .0065, .012)),
+    ((.0065, .0065, 0.), (.0064, .0065, 0.), (.0064, .0065, .012)),
+    ((.0065, .0065, 0.), (.0065, .0065, .0001), (.0065, .0065, .012)),
     ((.0065, .0065, 0.), (.0065, .0065, .0061), (.0064, .0065, .0061), (.0064, .0065, .012))])
-def test_thin_wire_with_a_leg_on_one_node_solves_as_its_legs(path):
+def test_a_leg_on_one_node_adds_nothing_to_a_thin_wire(path):
     from rfx import Simulation
 
-    def solve(*legs):
+    def solve(points):
         sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared", dz_profile=np.full(48, .00025))
-        for leg in legs:
-            sim.add(PolylineWire(leg, .15e-3), material="pec")
+        sim.add(PolylineWire(points, .15e-3), material="pec")
         sim.add_source((.0075, .005, .003), "ex", amplitude_kind="field", waveform=lambda t: jnp.where(t == 0, 1., 0.))
         sim.add_probe((.0075, .005, .003), "ex")
+        entity, = sim.realized_geometry().entities
+        assert (entity.kind, entity.n_cells) == ("wire", 0)
         return sim.conductor_mask(), sim.forward(n_steps=12, skip_preflight=True).time_series
 
-    want = solve(*zip(path, path[1:]))
+    want = solve(tuple((.0064, .0065, z) for z in (0., .012)))
     assert np.any(want[1])
-    for whole in (path, path[::-1]):
-        for got, value in zip(solve(whole), want):
+    for points in (path, path[::-1]):
+        for got, value in zip(solve(points), want):
             np.testing.assert_array_equal(got, value)
 
 
 @pytest.mark.parametrize("radius,count,path", [
     (150e-6, 5, ((.0065, .0065, .003), (.0065, .0065, .0031), (.0095, .0065, .0031))),
-    (300e-6, 12, ((.0065, .0065, .003), (.0065, .0065, .0031), (.0095, .0065, .0031))),
-    (150e-6, 37, ((.0065, .0065, .0031), (.0064, .0065, .0031), (.0064, .0065, .012)))])
-def test_collapsed_leg_keeps_its_volume_at_a_bend(radius, count, path):
+    (300e-6, 12, ((.0065, .0065, .003), (.0065, .0065, .0031), (.0095, .0065, .0031)))])
+def test_a_volume_wire_keeps_the_cells_of_a_leg_on_one_node(radius, count, path):
     """The report and a refused source name the wire that owns each metal edge, in one path as in two."""
     from rfx import Simulation
     from rfx.errors import RfxRefusal
@@ -347,58 +347,24 @@ def test_collapsed_leg_keeps_its_volume_at_a_bend(radius, count, path):
     np.testing.assert_array_equal(mask(path[:2], path[1:]), whole)
 
 
-def test_a_leg_on_one_node_is_metal_that_a_later_lossy_solid_takes_over():
-    """The cells of such a leg belong to whatever solid is drawn last on them, in one path as in two."""
-    from rfx import Box, Simulation
-    from rfx.model.wall_loss import build_wall_operator
-
-    path = ((.0065, .0065, .0031), (.0064, .0065, .0031), (.0064, .0065, .012))
-
-    def solve(*legs):
-        sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared", dz_profile=np.full(48, .00025))
-        for leg in legs:
-            sim.add(PolylineWire(leg, .15e-3), material="pec")
-        plate = Box((.006, .006, .003), (.008, .007, .00325))
-        sim.add(plate, material="pec")
-        sim.add_wall_loss(shape=plate, sigma_bulk=1e3, f0=8e9)
-        sim.add_source((.0065, .006, .00275), "ex", amplitude_kind="field", waveform=lambda t: jnp.where(t == 0, 1., 0.))
-        sim.add_probe((.0065, .006, .003), "ex")
-        model = sim._assemble_realized(sim._build_realized_grid(), nonuniform=True)
-        lossy = build_wall_operator(sim, model, None, lane="forward")
-        return ([int(m.sum()) for m in (lossy.mask_ex, lossy.mask_ey, lossy.mask_ez)],
-                np.asarray(sim.forward(n_steps=12, skip_preflight=True, checkpoint=False).time_series[:, 0]))
-
-    (kept, whole), (want, parts) = solve(path), solve(path[:2], path[1:])
-    assert kept == want and sum(kept) > 0
-    assert whole[1] != 0.
-    np.testing.assert_array_equal(whole, parts)
-
-
 def test_a_wire_with_a_leg_on_one_node_is_no_lossy_solid():
     from rfx import Simulation
     from rfx.errors import RfxRefusal
 
     sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared", dz_profile=np.full(48, .00025))
-    wire = PolylineWire(((.0065, .0065, .0031), (.0064, .0065, .0031), (.0064, .0065, .012)), .15e-3)
+    wire = PolylineWire(((.0065, .0065, 0.), (.0064, .0065, 0.), (.0064, .0065, .012)), .15e-3)
     sim.add(wire, material="pec")
     sim.add_wall_loss(shape=wire, sigma_bulk=1e3, f0=8e9)
     with pytest.raises((RfxRefusal, NotImplementedError), match="must realize as a PEC solid, not a sheet or wire"):
         sim.forward(n_steps=2, skip_preflight=True)
 
 
-def test_reports_count_the_metal_cell_of_a_leg_on_one_node():
-    from rfx import Simulation
+def test_a_glass_beside_a_thin_wire_is_not_reported_as_metal():
+    from rfx import Box, Simulation
 
-    path = ((.0065, .0065, .0031), (.0064, .0065, .0031), (.0064, .0065, .012))
-
-    def drawn(*legs):
-        sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared", dz_profile=np.full(48, .00025))
-        for leg in legs:
-            sim.add(PolylineWire(leg, .15e-3), material="pec")
-        return sim
-
-    whole, legs = drawn(path), drawn(path[:2], path[1:])
-    cells = [sum(e.n_cells for e in sim.realized_geometry().entities) for sim in (whole, legs)]
-    assert cells == [1, 1]
-    codes = [{finding.code for finding in sim.preflight()} for sim in (whole, legs)]
-    assert all("pec_box_one_cell" in found for found in codes)
+    sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="pec", snap="declared", dz_profile=np.full(48, .00025))
+    sim.add(PolylineWire(((.0065, .0065, 0.), (.0064, .0065, 0.), (.0064, .0065, .012)), .15e-3), material="pec")
+    sim.add_material("glass", eps_r=3.)
+    sim.add(Box((.006, .007, 0.), (.007, .008, .00025)), material="glass")
+    kinds = {finding["kind"] for row in sim.fidelity_report(print_report=False) for finding in row.get("findings", ())}
+    assert not any("no-op" in kind for kind in kinds), kinds

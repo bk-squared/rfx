@@ -914,7 +914,7 @@ def wire_vertex_nodes(points, node_axes, cell_sizes, *, grid=None):
 def wire_filament_nodes(points, radius, node_axes, cell_sizes, *, grid=None):
     """Classify by the smaller transverse dual width at each segment that spans an edge.
 
-    A segment snapped to one node counts only where every segment is, see ``_legs_on_one_node`` for the others.
+    A segment snapped to one node counts only where every segment is.
     """
     if is_tracer(radius):
         raise NotImplementedError("PEC PolylineWire: a traced radius is not supported")
@@ -962,21 +962,16 @@ def wire_filament_nodes(points, radius, node_axes, cell_sizes, *, grid=None):
     return nodes
 
 
-def _legs_on_one_node(shape, radius, nodes, cell_sizes, cell_mask):
-    """The path of a thin wire without the legs that snap to one node, and the cells of these legs.
+def _without_legs_on_one_node(radius, nodes, cell_sizes):
+    """The path of a thin wire without the legs that snap to one node, which the other legs pass anyway.
 
-    Such a leg is what it is when drawn alone: a volume from half the smallest cell at its node. A smaller radius
-    leaves its vertices in the path, which refuses them.
+    From half the smallest cell at the node on. A smaller radius leaves the vertices in the path, which refuses them.
     """
-    from dataclasses import replace
-    path, cells, radius = [nodes[0]], None, float(radius)
-    for p, q, node, after in zip(shape.points, shape.points[1:], nodes, nodes[1:]):
-        if node == after and radius >= .5 * min(float(d[min(i, len(d) - 1)]) for d, i in zip(cell_sizes, node)):
-            leg = cell_mask(replace(shape, points=(p, q)))
-            cells = leg if cells is None else cells | leg
-        else:
+    path = [nodes[0]]
+    for node, after in zip(nodes, nodes[1:]):
+        if node != after or radius < .5 * min(float(d[min(i, len(d) - 1)]) for d, i in zip(cell_sizes, node)):
             path.append(after)
-    return path, cells
+    return path
 
 
 def _static_wire_min_cell(points, node_axes, cell_sizes):
@@ -1023,9 +1018,8 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                        sub_region=False, nominal_grid=None):
     """Classify one PEC geometry entry (``sim.add(shape, material=pec)``).
 
-    Returns ``(cell_mask, sheet, wire)``: a centre-sampled VOLUME cell mask, a :class:`SheetSpec` or a
-    :class:`WireSpec` (§1.5 / §1.4). One of the three is set, except for a thin wire with legs on one node,
-    which also returns the cells of those legs.  Refusals (all ``ValueError``):
+    Returns ``(cell_mask, sheet, wire)`` with exactly one of the three set:
+    a centre-sampled VOLUME cell mask, a :class:`SheetSpec`, or a :class:`WireSpec` (§1.5 / §1.4).  Refusals (all ``ValueError``):
 
     * Box with two or three zero-extent axes (a line / a point);
     * Box with ``0 < extent < one local cell`` along any axis — a Box is a
@@ -1103,10 +1097,8 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     if pts is not None and radius is not None and not wire_traced:
         nodes = wire_filament_nodes(pts, radius, node_axes, wire_sizes, grid=grid)
         if nodes is not None:
-            dots = None
             if radius:
-                nodes, dots = _legs_on_one_node(shape, radius, nodes, wire_sizes, lambda leg: pec_volume_cell_mask(
-                    leg, centres, cell_sizes, grid=grid, domain_faces=domain_faces))
+                nodes = _without_legs_on_one_node(radius, nodes, wire_sizes)
             if radius and nominal_grid is not None and hasattr(nominal_grid, "is_traced"):
                 from rfx.model.graded_admission import refuse_window_cells
                 for t, axis in enumerate("xyz"):
@@ -1142,7 +1134,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
             else:
                 with jax.ensure_compile_time_eval():
                     edges = wire_path_edge_masks(nodes, coords.shape)
-            return dots, None, WireSpec(edges=edges, name=name, radius=float(radius))
+            return None, None, WireSpec(edges=edges, name=name, radius=float(radius))
     elif not traced:
 
 
@@ -1306,13 +1298,13 @@ def rasterize_geometry(
                 has_pec_cells = True
                 pec_mask = pec_mask | cells
                 mask = cells
-            if sheet is not None:
+            elif sheet is not None:
                 if sheets is None:
                     raise ValueError(
                         "PEC sheet declared, but this lane collects no sheets "
                         "(rasterize_geometry(sheets=None)); refusing to drop it silently.")
                 sheets.append(sheet)
-            if wire is not None:
+            else:
                 if wires is None:
                     raise ValueError(
                         "PEC PolylineWire filament declared, but this lane "

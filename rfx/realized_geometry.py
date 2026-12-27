@@ -313,13 +313,6 @@ from rfx.model.realization_transport import register_metadata
 register_metadata(RealizedGeometry)
 
 
-def _cell_count(entry, mask, kind):
-    """The cells of a medium or a volume of metal; of a wire those of its legs on one node."""
-    if kind == "wire":
-        return 0 if entry.cells is None else int(entry.cells.sum())
-    return 0 if mask is None or kind == "sheet" else int(mask.sum())
-
-
 def _readonly(value):
     if isinstance(value, SparsePlaneMask):
         return value
@@ -427,7 +420,7 @@ def _build_record(sim, ctx, *, compact=False):
         elif sheet is not None:
             mask = (SparsePlaneMask.from_footprint(sheet.footprint)
                     if isinstance(sheet.footprint, SheetFootprint) else np.asarray(sheet.footprint, dtype=bool))
-        elif e.kind == "volume":
+        elif e.cells is not None:
             mask = e.cells
         elif e.kind == "wire":
             mask = np.logical_or.reduce(raw_edges)
@@ -545,7 +538,8 @@ def _build_record(sim, ctx, *, compact=False):
         from rfx.model.conductors import f0_edge_note
         entities.append(EntityGeometry(
             label, name, kind, tuple(axes),
-            _cell_count(e, mask, kind), plane, walls, None if compact or mask is None else _readonly(mask), edges,
+            int(mask.sum()) if mask is not None and kind not in ("sheet", "wire") else 0,
+            plane, walls, None if compact or mask is None else _readonly(mask), edges,
             refused_tc.get(tc_index, None if e is None else e.error), None if compact else _freeze(sheet),
             None if bounds is None else tuple(tuple(float(v) for v in b) for b in bounds[:2]),
             continued, mask_error, "diagnostic" if kind == "refused" else "solved",

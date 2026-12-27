@@ -629,11 +629,12 @@ def _declared_conductor_lattice(sim, grid, shape, coords):
                      if e.shape is shape), None)
         cells, sheet, wire = classify_pec_entry(
             shape, coords, centres, sizes, name=material_name, grid=grid)
+        if cells is not None:
+            return [(np.asarray(cells), (True, True, True))]
         if sheet is not None:
             return [(sheet.footprint, (False, False, False))]
-        volume = [] if cells is None else [(np.asarray(cells), (True, True, True))]
-        return volume + [(np.asarray(mask), tuple(a == component for a in range(3)))
-                         for component, mask in enumerate(() if wire is None else wire.edges)]
+        return [(np.asarray(mask), tuple(a == component for a in range(3)))
+                for component, mask in enumerate(wire.edges)]
 
 
 def _conductor_section(mask, index, axis):

@@ -38,13 +38,6 @@ def as_plain(x):
     return rounded_value(jax.lax.optimization_barrier(x)) if is_tracer(x) else x
 
 
-def plain_quotient(x, y):
-    """``x / y`` by a division, also where a compiler would multiply by the reciprocal of a constant ``y``."""
-    if not is_tracer(x):
-        return as_plain(x / y)
-    return as_plain(x / jax.lax.optimization_barrier(jnp.asarray(y, dtype=None if is_tracer(y) else jnp.result_type(x, y))))
-
-
 def host_value(x):
     """A concrete value outside JAX, so that arithmetic on it is not staged in a compiled call; a traced one as it is."""
     if is_tracer(x):

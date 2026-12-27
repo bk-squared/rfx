@@ -183,11 +183,12 @@ def test_wire_courant_with_remote_magnetic_cut(entry):
     import jax
     import jax.numpy as jnp
     from rfx import Box
+    from rfx.errors import RfxUnsupported
 
-    def record(mu):
+    def record(mu, face=.0072):
         sim = Simulation(40e9, (.012,) * 3, dx=.001, boundary="pec")
         sim.add_material("core", mu_r=mu)
-        sim.add(Box((.0072, .001, .001), (.011,) * 3), material="core")
+        sim.add(Box((face, .001, .001), (.011,) * 3), material="core")
         sim.add(PolylineWire(((.004, .004, .002), (.004, .004, .010)), 50e-6), material="pec")
         pos = (.004, .0045, .004)
         sim.add_source(pos, "ey", amplitude_kind="field", waveform=lambda t: jnp.where(t < 1e-13, 1., 0.))
@@ -195,6 +196,8 @@ def test_wire_courant_with_remote_magnetic_cut(entry):
         return solve(sim, entry, n_steps=16, subpixel_smoothing=True).time_series
 
     assert np.isfinite(record(4.)).all()
-    primal, tangent = jax.jvp(record, (jnp.float32(1.),), (jnp.float32(0.),))
-    _equal(primal, record(1.))
+    with pytest.raises(RfxUnsupported, match="mu_r of Box 'core' is traced"):
+        jax.jvp(record, (jnp.float32(4.),), (jnp.float32(0.),))
+    primal, tangent = jax.jvp(lambda mu: record(mu, .007), (jnp.float32(4.),), (jnp.float32(0.),))
+    _equal(primal, record(4., .007))
     np.testing.assert_array_equal(tangent, 0.)

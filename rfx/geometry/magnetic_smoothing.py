@@ -61,18 +61,13 @@ def _axes(grid):
     return axes
 
 
-def _settled(faces, axis):
-    """One number for faces within the band in which a drawn period closes, and the mesh plane for those the cell
-    sampler sees on it. The same band closes a gap at the seam, however the bodies beside it are divided."""
-    values, where = np.unique(faces, return_inverse=True)
-    first = np.append(True, np.diff(values) > drawn_tol(axis.length))
-    values = values[first][np.cumsum(first) - 1]
-    nearest = np.abs(values[:, None] - axis.planes).argmin(axis=1)
+def _on_planes(faces, axis):
+    """The mesh plane for a face that the cell sampler, or the band of a closed period, sees on it."""
+    nearest = np.abs(faces[..., None] - axis.planes).argmin(axis=-1)
     widths = np.diff(axis.planes)
     plane = axis.planes[nearest]
     band = node_tie_tol(plane, widths[np.minimum(nearest, len(widths) - 1)])
-    near = np.abs(values - plane) <= np.maximum(band, drawn_tol(axis.length))
-    return np.where(near, plane, values)[where.reshape(faces.shape)]
+    return np.where(np.abs(faces - plane) <= np.maximum(band, drawn_tol(axis.length)), plane, faces)
 
 
 def _bodies(grid, axes, pairs):
@@ -88,7 +83,7 @@ def _bodies(grid, axes, pairs):
         if a == 2 and getattr(grid, "is_2d", False):
             faces[:, 0, a], faces[:, 1, a] = -np.inf, np.inf
         else:
-            faces[..., a] = _settled(faces[..., a], axis)
+            faces[..., a] = _on_planes(faces[..., a], axis)
     return [_Body(number, low, high) for number, (low, high) in zip(numbers, faces)]
 
 
@@ -191,15 +186,32 @@ def _batches(lines, bodies, flat, shape, step=16384):
             yield part, active, np.unravel_index(part, shape)
 
 
-def _means(lines, bodies, flat, shape, order, values):
-    """For each batch of supports: arithmetic means across the first axis of ``order`` in series along it."""
+def _means(axes, lines, bodies, flat, shape, order, values):
+    """For each batch of supports: arithmetic means across the first axis of ``order`` in series along it.
+
+    A permeability whose share of the support is not above that of a slab as thin as the band of a closed period is
+    not there. The share is a volume, so it does not depend on how the bodies are divided.
+    """
     for part, active, indices in _batches(lines, bodies, flat, shape):
         axial, area = _weights(lines, indices, active, order, len(values))
-        held = ((axial[..., None] > 0) & (area > 0)).any(axis=1)
-        across = np.where(axial > 0, (area * values).sum(axis=-1), 1.)
-        mean = 1 / (axial / across).sum(axis=-1)
-        yield part, held, np.clip(mean, np.where(held, values, np.inf).min(axis=-1),
-                                  np.where(held, values, -np.inf).max(axis=-1))
+        least = sum(drawn_tol(axis.length) / (right - left)[i] for axis, (left, right), i in zip(axes, lines, indices))
+        held = np.einsum("ni,nim->nm", axial, area) > least[:, None]
+        area = np.where(held[:, None], area, 0.)
+        filled = area.sum(axis=-1)
+        axial = np.where(filled > 0, axial, 0.)
+        across = np.where(filled > 0, (area * values).sum(axis=-1), 1.) / np.where(filled > 0, filled, 1.)
+        mean = axial.sum(axis=-1) / (axial / across).sum(axis=-1)
+        yield part, active, indices, held, np.clip(mean, np.where(held, values, np.inf).min(axis=-1),
+                                                   np.where(held, values, -np.inf).max(axis=-1))
+
+
+def _seen(lines, active, indices, held):
+    """Whether the cell sampler takes the centre of each cell for a permeability that the cell holds."""
+    centre = [(left[i] + right[i]) / 2 for (left, right), i in zip(lines, indices)]
+    painter = np.zeros(len(held), np.int32)
+    for body in active:
+        painter[np.all([(x >= lo) & (x < hi) for x, lo, hi in zip(centre, body.low, body.high)], axis=0)] = body.number
+    return held[np.arange(len(held)), painter]
 
 
 def _beside(cells, c, size):
@@ -213,7 +225,7 @@ def magnetic_cut(grid, pairs):
     """Average the concrete permeabilities of Boxes over the H supports beside each cell that holds two of them.
 
     ``None`` without such a cell. Bodies of one permeability are one medium, however they are drawn, and a traced
-    permeability is one of its own.
+    permeability is one of its own. A cell whose centre lies in a layer too thin to count takes the value around it.
     """
     number: dict = {medium_key(1.): 0}
     values = [1.]
@@ -226,9 +238,10 @@ def magnetic_cut(grid, pairs):
     lines = [_support(axis, False) for axis in axes]
     _, cut = _classify(lines, bodies)
     mixed = np.zeros(len(mu), dtype=bool)
-    for part, held, _ in _means(lines, bodies, np.flatnonzero(cut), cut.shape, (0, 1, 2), mu):
+    concrete = not any(is_tracer(value) for _, value in pairs) and not any(axis.traced for axis in axes)
+    for part, active, indices, held, _ in _means(axes, lines, bodies, np.flatnonzero(cut), cut.shape, (0, 1, 2), mu):
         several = held.sum(axis=1) > 1
-        cut.reshape(-1)[part] = several
+        cut.reshape(-1)[part] = several | (concrete & ~_seen(lines, active, indices, held))
         mixed |= held[several].any(axis=0)
     if not cut.any():
         return None
@@ -240,8 +253,8 @@ def magnetic_cut(grid, pairs):
         lines = [_support(axis, a == c) for a, axis in enumerate(axes)]
         beside = _beside(cut, c, len(lines[c][0]))
         mean = np.ones(beside.shape)
-        for part, held, value in _means(lines, bodies, np.flatnonzero(beside), beside.shape,
-                                        (c, (c + 1) % 3, (c + 2) % 3), mu):
+        for part, _, _, held, value in _means(axes, lines, bodies, np.flatnonzero(beside), beside.shape,
+                                              (c, (c + 1) % 3, (c + 2) % 3), mu):
             mean.reshape(-1)[part] = value
             around |= held.any(axis=0)
         means.append((beside, mean))

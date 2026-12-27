@@ -430,7 +430,9 @@ def _validate_cfg_pec_realization(self, _w, ctx) -> None:
                 source="_validate_cfg_pec_realization"))
 
     one_cell = []
-    for e in filter(None, (entry.solid() for entry in ctx.interior_pec_entries())):
+    for e in ctx.interior_pec_entries():
+        if e.kind != "volume":
+            continue
         thin_axes = []
         for a in range(3):
             if shape[a] == 1:
@@ -679,7 +681,9 @@ def _validate_cfg_pec_face_short_of_domain_wall(self, _w, ctx) -> None:
     realized_depths = self._preflight_face_layers()
     shape = tuple(ctx.grid.shape)
     rows = []
-    for e in filter(None, (entry.solid() for entry in ctx.interior_pec_entries())):
+    for e in ctx.interior_pec_entries():
+        if e.kind != "volume":
+            continue
         edges = e.edges(ctx.periodic, shape)
         for a in range(3):
             if ctx.periodic[a] or shape[a] < 3:

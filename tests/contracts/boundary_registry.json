@@ -472,17 +472,12 @@
     },
     {
       "file": "rfx/geometry/magnetic_smoothing.py",
+      "function": "_on_planes",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/magnetic_smoothing.py",
       "function": "_parts",
-      "kind": "roll/diff"
-    },
-    {
-      "file": "rfx/geometry/magnetic_smoothing.py",
-      "function": "_settled",
-      "kind": "roll/diff"
-    },
-    {
-      "file": "rfx/geometry/magnetic_smoothing.py",
-      "function": "_settled",
       "kind": "roll/diff"
     },
     {

@@ -35,7 +35,7 @@ def context_from_conductors(sim, conductors, *, grid=None, include_pinned_sheets
                 classify_pec_entry, centres_from_nonuniform_grid, pec_volume_cell_mask)
             centres = centres_from_nonuniform_grid(grid, coords)
             try:
-                if wire is None:
+                if cells is not None:
                     cells = pec_volume_cell_mask(shape, centres, ctx.spacings, grid=grid)
                 else:
                     cells, sheet, wire = classify_pec_entry(
@@ -63,8 +63,7 @@ def context_from_conductors(sim, conductors, *, grid=None, include_pinned_sheets
                 ctx.omitted_pec_products.append(f'{label} ({type(entry.shape).__name__})')
                 continue
             cells, sheet, wire = products_on_host
-            kind = ('wire' if wire is not None else 'volume' if cells is not None else 'sheet' if sheet is not None
-                    else 'lossy')
+            kind = 'volume' if cells is not None else 'sheet' if sheet is not None else 'wire' if wire is not None else 'lossy'
             section = sections[i].shape if prefix == "geometry" else entry.shape
             bounds = _shape_bounds(section)
             ctx._entries.append(_EntryRealization(label=label,

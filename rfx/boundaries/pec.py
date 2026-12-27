@@ -835,7 +835,7 @@ def realized_pec_edge_masks(cell_mask: jax.Array | np.ndarray | None, sheets: It
     sheets : iterable of :class:`SheetSpec`
         PEC sheets (``add_thin_conductor`` with PEC conductivity).
     wires : iterable of :class:`WireSpec`
-        PEC filaments, each with the metal cells of its legs on one node.
+        PEC filaments.
     periodic : (bool, bool, bool)
         The run's per-axis periodic flags.  Callers on a periodic
         lane MUST pass their own; the default is the non-periodic

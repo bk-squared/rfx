@@ -490,8 +490,7 @@ def _validate_thin_metal_on_nu_mesh(self) -> None:
         if d.size < 3:
             continue
         for e in ctx.interior_pec_entries():
-            e = e.solid() if e.kind == "wire" else e
-            if e is None:
+            if e.kind == "wire":
                 continue
             planes = e.wall_planes(axis_idx, ctx.periodic, shape)
             if not planes:

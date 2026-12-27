@@ -361,18 +361,19 @@ Every smoothing mode treats a Box face as lying on a mesh plane when it is withi
 2⁻²² of the domain length of it (3 nm at 12 mm), or within the tolerance of the cell
 sampler: 1.9e-6 of the plane's distance from the origin, at most 0.0005 of the local
 cell (15 nm at 8 mm on 1 mm cells), whatever the Box is made of. For example, on a
-1 mm mesh, `np.float32(.008)` places the face at 8 mm. Two faces of Boxes within
-2⁻²² of the domain length of each other are one face, so a thinner slit or overlap,
-also at a periodic seam or a magnetic wall, is not averaged. Mesh-aligned Boxes keep
-their cell means. All other faces keep the supplied coordinates in float64.
+1 mm mesh, `np.float32(.008)` places the face at 8 mm. A permeability that fills no
+more of a cell than a layer of 2⁻²² of the domain length along each axis would, such as a
+slit left by rounding, has no part in that cell. The share is a volume, so dividing a Box
+does not change it. Mesh-aligned Boxes keep their cell means. All other faces keep the
+supplied coordinates in float64.
 A directly declared volume that contains no cell centre is still refused.
 
 With a non-unit or traced permeability, keep every Box, every magnetic body and the
 mesh widths concrete. Both `run()` and `forward()` refuse a traced one before building
 the grid, including a coordinate of a separate vacuum Box. This applies under `jit`,
 `vmap`, `jvp` and `grad`. Fix the geometry or turn smoothing off. A traced dimension of
-a nonmagnetic sphere or cylinder apart from every magnetic Box, and traced widths along
-an axis that the magnetic bodies fill, are taken.
+a nonmagnetic sphere or cylinder apart from every magnetic Box is taken, and so are traced
+widths along an axis that one Box spans, where no cell holds two permeabilities.
 The usual restrictions on shape gradients still apply with smoothing off.
 
 The average needs concrete permeabilities. Where a cell holds two of them, a traced
@@ -865,9 +866,10 @@ the filament radius must be below 500 µm.
 If a exceeds the lattice radius but is below `0.5 d`, use transverse cells
 at least about 5.04 radii wide or refine until `a ≥ 0.5 d` on every leg.
 At and above that threshold rfx draws a volume, which must cover cell centres.
-A bent wire cannot mix volume and filament legs. Successive filament vertices
-must land on distinct mesh nodes. Drop a redundant vertex or refine along
-the leg until the mesh separates them.
+A bent wire cannot mix volume and filament legs. A filament goes on without a leg
+that snaps to one mesh node when a is at least half the smallest cell there. For a
+thinner one, drop the redundant vertex or refine along the leg until the mesh
+separates the two.
 
 In 2.3.1 a short axial cell selected volume sampling.
 Only the transverse widths now decide. On 1 × 1 × 0.25 mm cells, a z-directed

@@ -1084,8 +1084,38 @@ def test_a_slit_at_the_seam_is_one_face_below_the_band(gap, pieces):
         sim.add(Box((low, 0., 0.), (high, side, side)), material="air")
     grid = sim._build_realized_grid()
     cut = admitted_magnetic_cut(sim, grid, smoothed_shape_pairs(sim, grid)[0], True, False, None)
-    if gap < 2.**-22 * side:
+    if gap < 3 * 2.**-22 * side:
         assert cut is None
         return
     mean = np.asarray(smoothed_mu(cut, (jnp.ones(grid.shape),) * 3, jnp.float32)[2])[2, 4, 4]
     np.testing.assert_allclose(mean, 1. + 999. * gap / MM, rtol=2e-7)
+
+
+@pytest.mark.parametrize("low", [2.25, 2.4999985])
+def test_boxes_elsewhere_do_not_close_a_thin_layer(low):
+    """A 6 nm layer keeps its permeability, also at a cell centre, however the boxes away from it are divided."""
+    from rfx.geometry._smoothing_refusal import admitted_magnetic_cut
+    from rfx.geometry.magnetic_smoothing import smoothed_mu
+    from rfx.geometry.smoothing import smoothed_shape_pairs
+
+    def values(split):
+        sim = Simulation(8e9, (8 * MM,) * 3, dx=MM, snap="declared", boundary="pec")
+        sim.add_material("mag", mu_r=1000.)
+
+        def paint(x0, x1, y0, y1, material="air"):
+            sim.add(Box((x0 * MM, y0 * MM, 0.), (x1 * MM, y1 * MM, 8 * MM)), material=material)
+
+        paint(0, 8, 0, 8, "mag")
+        paint(0, low, 3, 8)
+        paint(low + 6e-6, 8, 3, 8)
+        for row in range(3):
+            ends = (0, low + 1.5e-6 * (row + 1), 8) if split else (0, 8)
+            for x0, x1 in zip(ends, ends[1:]):
+                paint(x0, x1, row, row + 1)
+        grid = sim._build_realized_grid()
+        cut = admitted_magnetic_cut(sim, grid, smoothed_shape_pairs(sim, grid)[0], True, False, None)
+        return np.asarray(smoothed_mu(cut, (jnp.ones(grid.shape),) * 3, jnp.float32))
+
+    whole = values(False)
+    np.testing.assert_array_equal(values(True), whole)
+    np.testing.assert_allclose(whole[2][2, 5, 4], 1. + 999. * 6e-6, rtol=2e-6)

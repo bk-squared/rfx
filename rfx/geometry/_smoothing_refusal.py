@@ -129,7 +129,7 @@ def admitted_magnetic_cut(sim, grid, pairs, mode, conformal, mu_r_override):
     if cut.means is None:
         raise RfxUnsupported("Magnetic cuts need concrete mesh widths. Use subpixel_smoothing=False.")
     number = {i: cut.number[medium_key(values[i])] for i in boxes}
-    host = next(i for i in boxes if number[i] in cut.mixed and _magnetic(values[i]))
+    host = next((i for i in boxes if number[i] in cut.mixed and _magnetic(values[i])), next(iter(hosts), 0))
     piece = next((i for i in boxes if number[i] in cut.mixed and number[i] != number[host]), host)
     nonbox = _first_nonbox(_media(sim, sim._geometry))
     if nonbox is not None:
