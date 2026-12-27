@@ -148,6 +148,8 @@ def _box(boundary, lane, case, n_dev, waveform=WAVEFORM):
               boundary=boundary, cpml_layers=4 if boundary == "cpml" else 0)
     if lane == "fwd":
         kw["dx_profile"] = np.full(lx, 1e-3)
+    if case == "sheet":
+        kw["snap"] = "declared"
     sim = Simulation(**kw)
     sim.add_source(_mm(4, 6, 6), "ez", waveform=waveform, amplitude_kind="current")
     sim.add_probe(_mm(8, 6, 6), "ez")

@@ -115,6 +115,8 @@ def _preflight_impl_body(
         try:
             from rfx.model.thin_conductors import warn_dc_films
             judge_or_report("warn_dc_films", lambda: warn_dc_films(self, warnings), issues)
+            from rfx.preflight.wall_staircase import warn_wall_staircase
+            judge_or_report("warn_wall_staircase", lambda: warn_wall_staircase(self, warnings), issues)
             if check_resolution:
                 judge_or_report("_validate_mesh_quality", self._validate_mesh_quality, issues)
             judge_or_report("_validate_simulation_config", self._validate_simulation_config, issues)

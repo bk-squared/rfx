@@ -61,5 +61,10 @@ body:
         - "lane:research"
         - "lane:performance"
         - "lane:conductors"
+        - "lane:layers"
+        - "lane:materials"
+        - "lane:results"
+        - "lane:records"
+        - "lane:design-tools"
     validations:
       required: true

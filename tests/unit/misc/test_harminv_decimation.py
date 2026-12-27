@@ -138,7 +138,7 @@ def test_reported_duration_matches_samples_actually_passed_to_svd(
     """The single-channel Hankel matrix has M=N-L rows and L columns."""
     import importlib
     module = importlib.import_module("rfx.harminv")
-    decimate_original, svd_original = module.scipy_decimate, np.linalg.svd
+    decimate_original, svd_original = module._band_decimate, np.linalg.svd
     observed_factors, observed_shapes = [], []
 
     def decimate_spy(signal, factor, **kwargs):
@@ -149,7 +149,7 @@ def test_reported_duration_matches_samples_actually_passed_to_svd(
         observed_shapes.append(matrix.shape)
         return svd_original(matrix, **kwargs)
 
-    monkeypatch.setattr(module, "scipy_decimate", decimate_spy)
+    monkeypatch.setattr(module, "_band_decimate", decimate_spy)
     monkeypatch.setattr(np.linalg, "svd", svd_spy)
     dt = 1 / (128 * 1e9)
     t = np.arange(n) * dt

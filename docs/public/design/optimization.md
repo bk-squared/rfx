@@ -22,8 +22,9 @@ the background (and how this relates to adjoint solvers), see
 | a custom loss, several kinds of variable, or your own optimizer | `jax.grad` over `sim.forward(...)` |
 | tune a lumped R, L or C value | `forward(rlc_values_override=...)` |
 
-The examples use coarse 2 mm meshes and a few hundred steps so the page runs in
-under a minute on a CPU. A real design uses a mesh that resolves the geometry,
+The examples use coarse 2 mm meshes, a six-layer absorber that preflight reports
+as thin, and a few hundred steps, so the page runs in under a minute on a CPU. A
+real design uses a mesh that resolves the geometry,
 runs long enough to capture the response you optimize, and ends with a
 verification run of the final design.
 
@@ -32,6 +33,29 @@ verification run of the final design.
 `optimize()` runs an Adam loop over the permittivity inside a `DesignRegion`.
 The region is a box in metres plus an `eps_range`; the optimizer works on an
 unbounded latent variable that a sigmoid maps into that range.
+
+With a cone radius of at least half a cell, `topology_optimize()` excludes
+the storage plane at an unpadded high wall. For example, a 12 mm wide PEC
+cavity with 1 mm spacing has 12 material cells across its width. A filtered
+region from 0 to 12 mm uses indices 0 through 11. Use that width in
+`init_density` and expect it in the returned arrays. A region confined to
+the wall raises an error. The same rule applies when `min_feature_size`
+sets the diameter. Unfiltered designs keep their previous shape.
+
+`progressive_optimize()` transfers the latent at physical cell centres
+on each axis, including on graded meshes. For example, a region from
+4 to 10 mm includes seven cells at 1 mm spacing and thirteen at 0.5 mm.
+The centres run from 4.5 to 10.5 mm and from 4.25 to 10.25 mm, respectively.
+The first new cell takes the old left endpoint value. The other new cells
+use the chosen interpolation method at their own positions. Linear is the
+default. Nearest selects the higher centre on a tie. Cubic uses Hermite
+interpolation with slopes computed from the neighbouring centres.
+
+The returned arrays keep their inclusive sizes. For the full PEC cavity
+above, refinement from 1 mm to 0.5 mm gives widths of 13 and 25. Only the
+12 old material cells supply values to the 24 new ones. The new wall slot
+copies the nearest inside value. Each stage in a multistage schedule
+must include at least one material cell on every axis.
 
 This toy model puts a dielectric region between a source and a probe and
 maximizes the energy that reaches the probe:
@@ -65,12 +89,12 @@ print("eps range in the design:",
 
 <figure data-rfx="media">
   <img src="/rfx/design/assets/optimization/structure.png" loading="lazy" alt="Section through an open domain surrounded by an absorber, with a rectangular design region between the source and the probe." />
-  <figcaption>The model cut at y = 14 mm: <code>corner_lo</code> and <code>corner_hi</code> are each rounded to the nearest grid node, and on each axis the region also takes in the cell just beyond the rounded <code>corner_hi</code>, so the region declared as 20 × 14 × 14 mm is solved as 11 × 8 × 8 cells of 2 mm, which is 22 × 16 × 16 mm. The absorber has six layers on every face, and preflight warns that this is thin.</figcaption>
+  <figcaption>Model cut at y = 14 mm. Red dashes: the region as declared, 20 × 14 × 14 mm. Green: the region as solved, 22 × 16 × 16 mm, because each corner is rounded to a node and the cell beyond the upper corner is included. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/design/assets/optimization/loss.png" loading="lazy" alt="The loss plotted as five points against the number of updates: it is −3.10×10¹¹ before the first update and falls to −5.10×10¹¹ after the fourth." />
-  <figcaption>The five values of <code>result.loss_history</code> from this run on a single mesh: entry n is minus the sum of the squared probe samples for the design after n updates, with n from 0 to 4. The returned <code>eps_design</code> has had a fifth update, and the history does not contain its loss.</figcaption>
+  <img src="/rfx/design/assets/optimization/loss.png" loading="lazy" alt="Left: the permittivity of the designed cells, cell by cell. Right: the energy at the probe after each update, rising to 1.65 times its starting value after four." />
+  <figcaption>(a) Permittivity the run returns, in the cells around y = 15 mm. (b) Energy at the probe after each update, over its starting value: 1.65 times after four. The returned design has had a fifth update, whose energy the history does not contain.</figcaption>
 </figure>
 
 `result` is an `OptimizeResult` with `eps_design` (the permittivity in the
@@ -89,7 +113,7 @@ nothing is left.
 | `jit` | default `None`: compile the loss and gradient once and reuse them in every iteration, on one device (`distributed=True` stays uncompiled). Much faster on real models. See the caveats below. |
 | `checkpoint_segments` | segmented checkpointing on a uniform mesh, for about `sqrt(n_steps)` memory at about 2x compute. Must divide `n_steps`. See [Reduce Memory Use](/rfx/run/memory-and-speed/). |
 | `checkpoint_every` | the non-uniform-mesh counterpart (a chunk size in steps). |
-| `n_starts=N`, `seed` | `N` restarts from random latents; returns the best one. Helps only on a multimodal loss. |
+| `n_starts=N`, `seed` | The first start uses your initial latent. The rest use the seed. With multiple starts, the default ranks final designs with one extra forward per eligible start. This can compile a separate function. The scores stay out of `loss_history`. |
 | `best_iterate=True` | return the lowest-loss iterate visited, not the last one. |
 | `step_clamp=value` | cap the L2 norm of each Adam step, to stop overshoot past a sharp minimum. |
 | `port_s11_freqs` | accumulate port S11 inside the loop, for the exact S11 objective below. |
@@ -124,7 +148,7 @@ read only what `forward()` provides:
 |---|---|---|
 | `minimize_reflected_energy(port_probe_idx=0, late_fraction=0.5)` | probe time series | late-time energy / early-time energy at the port probe (an S11 proxy) |
 | `maximize_transmitted_energy(output_probe_idx=-1)` | probe time series | negated energy at an output probe (an S21 proxy) |
-| `minimize_s11_at_freq_wave_decomp(target_freq, port_idx=0)` | `forward(port_s11_freqs=...)` | exact \|S11\|² of a lumped port from its V/I waves |
+| `minimize_s11_at_freq_wave_decomp(target_freq, port_idx=0)` | `forward(port_s11_freqs=...)` | \|S11\|² of a lumped port, as in `s_params` |
 | `maximize_directivity(theta_target, phi_target)` | NTFF box data | directivity toward one direction |
 
 `minimize_s11_at_freq_wave_decomp` lives in `rfx.optimize_objectives`. Pass
@@ -182,6 +206,10 @@ obj_s21 = maximize_s21(freqs=jnp.linspace(4e9, 6e9, 20))
 obj_z = target_impedance(freq=5e9, z_target=50.0)
 obj_bw = maximize_bandwidth(f_center=5e9, f_bw=2e9, s11_threshold=-10)
 ```
+
+`target_impedance` converts S11 with the impedance the first port was declared
+with. A result without port records, such as one from a coaxial port, needs that
+impedance as `z0=`.
 
 An objective is only as good as the S-parameter extraction behind it. Check the
 port's status in the
@@ -249,7 +277,7 @@ print("box gradient shape:", g_box.shape)
 `design_box` also accepts a `DesignRegion`. The box must not reach into the
 CPML or contain a source, port, lumped element or surface-impedance sheet, and
 it does not combine with dispersive (Debye/Lorentz) or Kerr materials,
-subpixel smoothing, UPML, `stencil_order=4`, or the other whole-grid overrides.
+subpixel smoothing, `stencil_order=4`, or the other whole-grid overrides.
 Those cases raise an error; use `eps_override` for them. The one exception is
 a lumped or wire feed port: pass `design_box_holds_ports=True` and the port's
 edges keep the drawn materials and load (their gradient is zero) while the
@@ -279,10 +307,9 @@ Scalar component values enter the gradient through `rlc_values_override`, keyed
 by the 0-based order of the `add_lumped_rlc` calls. Keys you leave out keep the
 registered value. This works on the uniform, single-device `forward()` path.
 
-**Put the element one cell away from the port, not on the port cell.** A port
-reads S11 from the voltage and current at its own cell. An element inside that
-cell is in parallel with the source, not in the network the port measures, so
-S11 barely sees it and its gradient is numerical noise.
+**Where the element stands decides what S11 measures.** On the port's own edge
+the element is counted in S11, in parallel with the port. To make it the load at
+the end of a line, put it there, away from the port's edge.
 
 ```python
 dx = 1.5e-3
@@ -310,6 +337,9 @@ print(f"|S11|^2 = {float(value):.4f}, AD dL/dR = {float(dloss_dR):.3e}, "
       f"FD dL/dR = {float(fd):.3e}")
 ```
 
+For the memory of such a gradient, plan with `design="loads"`
+([memory and speed](/rfx/run/memory-and-speed/#a-gradient-in-lumped-values-alone)).
+
 The gradient is taken at the value the element was registered with. Check that
 the loss and gradient are finite at every value you evaluate, as the `assert`
 does, and keep an optimizer's R inside a physical range (for example, optimize
@@ -335,6 +365,10 @@ design region.
 - `worst_case=True`, with `method="mma"` only: `fun` returns a vector of
   nonnegative quantities, for example \|S11\|² at several frequencies as linear
   power (not dB), and MMA minimizes its largest entry.
+  Each entry is divided by the largest entry at the starting point.
+  The host solver lowers its barrier to `1e-12` in these units unless it
+  reaches a solver cap. Very deep suppression can still run into this
+  fixed tolerance. Inspect the history and replay the returned point.
 - `n_iters`: the number of iterates at which the gradient is evaluated. There
   is no convergence test; read `history`.
 - `best_iterate=True` returns the finite iterate with the lowest objective

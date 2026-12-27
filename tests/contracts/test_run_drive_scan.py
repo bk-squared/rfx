@@ -5,8 +5,9 @@ block whose faces sit between cell faces; port 1 is 0.3 mm from the block. run()
 drives each port in turn (compute_lumped_wire_s_matrix_via_scan), so the passive
 port's column is measured, and the scanned matrix of this passive structure is
 reciprocal. Subpixel smoothing reaches every drive: it moves S22 most (the port
-next to the block face), and run()'s driven column equals forward()'s with the
-same smoothing, bit for bit.
+next to the block face). Both calls record the same spectra; run() divides them in
+double precision and forward() in single, so their driven columns agree within 9
+single-precision roundings of the largest S.
 """
 import warnings
 
@@ -56,4 +57,5 @@ def test_smoothing_reaches_every_drive(mesh):
         warnings.simplefilter('ignore')
         forward = np.asarray(_box(mesh).forward(n_steps=300, skip_preflight=True, port_s11_freqs=FREQS,
                                                 subpixel_smoothing=True).s_params)
-    assert on[:, 0].tobytes() == forward[:, 0].tobytes()
+    bar = 9 * np.finfo(np.float32).eps * np.abs(forward[:, 0]).max()
+    assert np.abs(on[:, 0] - forward[:, 0]).max() <= bar

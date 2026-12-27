@@ -39,7 +39,3 @@ The manifest names solver commit `a9054338` only if the loaded solver files
 match it. Otherwise that field is `null`; the script never silently labels a
 changed solver as the original one. The recorded generator SHA-256 identifies
 the rendering and model recipe. The original gallery runs used JAX 0.6.2 on CPU.
-
-Published walkthroughs: [boundary reflection](https://remilab.ai/rfx/examples/teaching/boundary-reflection/),
-[cavity standing wave](https://remilab.ai/rfx/examples/teaching/cavity-standing-wave/), and
-[dielectric interface](https://remilab.ai/rfx/examples/teaching/dielectric-interface/).

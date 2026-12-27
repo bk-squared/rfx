@@ -11,6 +11,7 @@ import numpy as np
 
 
 _SETTLING_RECORD_NAMES = ("v_probe_t", "v_ref_t", "i_probe_t", "i_ref_t")
+S_MATRIX_RECORDS = ("v_ref_t", "i_ref_t")
 _LONE_PROBE_NOTE = (
     " (no other component of its field (E or H) is recorded at its cell: a probe on a field null "
     "holds only rounding and cannot be judged alone; record the co-located "
@@ -24,12 +25,14 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
                                    rounding_groups=None, _warn_stacklevel=2,
                                    known_drives=None, n_record=None,
                                    scale_groups=None, _channel_labels=None, reader=None,
+                                   _modal_read=None, closing_bound=None,
                                    echo_bound: Mapping[str, float | str | None] | None = None):
     """Adapt the per-bin pole-tail value witness to legacy dB report fields.
 
     ``rounding_groups`` maps record names to co-located same-kind groups
     compared for rounding-only peaks.
     ``scale_groups`` maps names to same-quantity keys (or per-column keys).
+    ``closing_bound`` is an echo bound the caller applies to the returned row itself.
     sensitivities are judged by a separate witness
     """
     from rfx.sparams._tail_witness import tail_share_witness
@@ -39,10 +42,13 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
     result = tail_share_witness(named, dt, source_end_index, freqs, freq_max=freq_max,
                                 rounding_groups=rounding_groups,
                                 scale_groups=scale_groups, _channel_labels=_channel_labels,
-                                known_drives=known_drives, n_record=n_record,
+                                known_drives=known_drives, n_record=n_record, _modal_read=_modal_read,
+                                closing_bound=closing_bound if echo_bound is None else echo_bound,
                                 _record_results=per_record if return_detail else None, reader=reader)
     from rfx.measurement.record_end import with_echo_bound
     db, detail = with_echo_bound(result.db, result._asdict(), echo_bound, dt)
+    if _modal_read is not None:
+        db, detail = _modal_read.apply(db, detail)
     if not return_detail:
         return db
     finite = {name: value for name, value in per_record.items() if np.isfinite(value)}
@@ -54,10 +60,17 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
 
 def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
                                    return_detail: bool = False, reader=None,
-                                   echo_bound: Mapping[str, float | str | None] | None = None):
-    """Per-bin pole-tail value witness over the four modal records per port.
+                                   drive_index=None, reference_only=False, _result_axis=False, port_of=None,
+                                   echo_bound: Mapping[str, float | str | None] | None = None,
+                                   names=_SETTLING_RECORD_NAMES):
+    """Judge reference planes and each driven port's own transmission probe.
 
-    sensitivities are judged by a separate witness
+    An S-matrix reads only :data:`S_MATRIX_RECORDS` of ``names``. The auxiliary plane is left out of
+    its verdict: a stronger record there would hide the reference records as too weak to count.
+
+    A matrix column reads only reference planes. Its normalization run
+    contributes the modes of the driven physical port. Timing uses every plane.
+    Sensitivities are judged by a separate witness.
     """
     from rfx.core.jax_utils import is_tracer
     from rfx.measurement.modal import recorded as _recorded
@@ -65,13 +78,18 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
     from rfx.model.waveguide_modes import incident_tables_uncut
 
     final_cfgs = tuple(final_cfgs)
+    names = tuple(names)
     named = [
         (f"port{port_index}/{name}", _recorded(cfg, name))
         for port_index, cfg in enumerate(final_cfgs)
-        for name in _SETTLING_RECORD_NAMES
+        for name in names
     ]
     n_record = len(named[0][1]) if named else 0
-    timing_fields = ("e_inc_table", "src_amp", "source_x_m", "reference_x_m", "probe_x_m", "dt")
+    positions = tuple(field for field, records in (
+        ("reference_x_m", ("v_ref_t", "i_ref_t")),
+        ("probe_x_m", ("v_probe_t", "i_probe_t")),
+    ) if any(name in names for name in records))
+    timing_fields = ("e_inc_table", "src_amp", "source_x_m", "dt", *positions)
     timing_available = all(
         hasattr(cfg, name) and not is_tracer(getattr(cfg, name))
         for cfg in final_cfgs for name in timing_fields)
@@ -81,9 +99,9 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
         axis = "xyz".index(axes.pop())
         planes = []
         for other in final_cfgs:
-            for x in (other.reference_x_m, other.probe_x_m):
+            for field in positions:
                 point = np.zeros(3)
-                point[axis] = float(x)
+                point[axis] = float(getattr(other, field))
                 planes.append(point)
         source_end = injection_end(n_record, final_cfgs[0].dt, records=planes,
                                    waveguide_ports=final_cfgs)
@@ -95,16 +113,54 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
     bins = freqs if freqs is not None else (
         getattr(final_cfgs[0], "freqs", None) if final_cfgs else None)
     if freq_max is None and bins is not None and not is_tracer(bins):
-        freq_max = float(np.max(bins)) if np.size(bins) else None
-    return settling_db_from_named_records(
+        freq_max = float(np.max(np.asarray(bins))) if np.size(bins) else None
+    from rfx.measurement.settling_bins import (
+        ModalRead, aligned_detail, select_reader, undriven_reference_rounding, waveguide_read_masks)
+    from jax import ensure_compile_time_eval
+    with ensure_compile_time_eval():
+        selection = waveguide_read_masks(final_cfgs, bins, drive_index, reference_only, _result_axis, port_of)
+    modal_read, rounding = None, ()
+    if selection is not None:
+        masks, own = selection
+        selected = np.logical_or.reduce(list(masks.values()))
+        channel_bins = {name: masks[name.split('/')[0]][selected] for name, _ in named}
+        named = [(name, y) for name, y in named if channel_bins[name].any()
+                 and (name.endswith('_ref_t') or name.split('/')[0] in own)]
+        bins = np.asarray(bins).reshape(-1)[selected]
+        if not _result_axis:
+            bins = bins.astype(np.asarray(final_cfgs[0].freqs).dtype)
+        if reference_only and reader is None and named:
+            with ensure_compile_time_eval():
+                rounding = undriven_reference_rounding(
+                    named, final_cfgs, drive_index, channel_bins, bins, float(final_cfgs[0].dt))
+            named = [(name, y) for name, y in named if name not in {row['name'] for row in rounding}]
+        reader = select_reader(reader, selected, channel_bins)
+        modal_read = ModalRead(channel_bins, {
+            f"port{i}/{name}": float(cfg.f_cutoff)
+            for i, cfg in enumerate(final_cfgs) for name in _SETTLING_RECORD_NAMES})
+    result = settling_db_from_named_records(
         named, source_end_index=source_end,
         scale_groups={name: f"{name.split('/')[0]}/{name.split('/')[1][0]}"
                       for name, _ in named},
         dt=getattr(final_cfgs[0], "dt", None) if final_cfgs else None,
         freqs=bins, freq_max=freq_max, record_noun="port records",
         known_drives=known_drives if isinstance(known_drives, ValueError) else (known_drives or None),
-        n_record=n_record,
+        n_record=n_record, _modal_read=modal_read,
         return_detail=return_detail, _warn_stacklevel=3, reader=reader, echo_bound=echo_bound)
+    if selection is None:
+        return result
+    if not return_detail:
+        return result if selected.any() else None
+    db, detail = result
+    detail = aligned_detail(detail, selected)
+    detail['skipped_records'] += rounding
+    detail['eligible_per_port'] = masks
+    detail['withheld_bins'] = {port: np.flatnonzero(~mask).tolist()
+                               for port, mask in masks.items() if not mask.all()}
+    if not selected.any():
+        return None, {**detail, 'selection': 'withheld', 'status': 'absent', 'db': None,
+                      'worst_freq_hz': None, 'reason': 'no waveguide S entry is delivered'}
+    return db, detail
 
 
 def warn_postrun_energy_witness(
@@ -149,7 +205,7 @@ def warn_postrun_energy_witness(
             isinstance(getattr(source, "waveform", None), GaussianPulse)
             for source in (*sim._ports, *sim._msl_ports)
         )
-        open_boundary = sim._boundary_spec.absorber_type in ("cpml", "upml")
+        open_boundary = sim._boundary_spec.absorber_type == "cpml"
         has_s = (getattr(result, 's_params', None) is not None
                  or bool(getattr(result, 'waveguide_sparams', None)))
         if (open_boundary and pulsed and fixed_num_periods and until_decay is None
@@ -185,15 +241,25 @@ def warn_postrun_energy_witness(
 
 
 
+def drive_end_index(sim, result):
+    """Record sample after the last drive; the record's length when a drive goes on, None when unknown."""
+    from rfx.api._settling import settling_source_end
+    end, _, rows = settling_source_end(sim, result, return_detail=True)
+    if end is None and any(kind == "still_on" for _, kind, _ in rows):
+        end = result.time_series.shape[0]
+    return end
+
+
 def attach_run_settling_witness(sim, result, *, n_steps=None,
                                  num_periods=None, context="run"):
     """Attach the value witness and warn for requested spectral outputs."""
     from rfx.api._spec import ForwardResult
 
-    from rfx.measurement.coverage import accumulator_coverage, warn_uncovered, with_coverage
+    from rfx.measurement.coverage import accumulator_coverage, warn_uncovered, warn_windowed_flux, with_coverage
     forward_result = isinstance(result, ForwardResult)
     if not forward_result and (not hasattr(result, "_replace") or not hasattr(result, "settling_witness")):
         return result
+    result = warn_windowed_flux(sim, result, n_steps=n_steps)
     coverage = accumulator_coverage(result, sim=sim, n_steps=n_steps)
     from rfx.measurement.record_end import with_echo_bound
     from rfx.sparams._tail_witness import result_read_bins
@@ -203,37 +269,32 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
                      reason='cannot judge: runner supplied no realized echo bound')
     result = result._replace(settling_echo_bound=bound)
     if forward_result:
+        from rfx.api._settling import settling_source_end
         from rfx.core.jax_utils import is_tracer
+        from rfx.measurement.record_end import TRACED_WAVEFORM
         from rfx.sparams._record_selection import s_read_records
+        port_end = sim._settling_source_end(
+            result, records=sim._ports if s_read_records(result) else None)
+        probe_end, reason, _ = settling_source_end(sim, result, return_detail=True)
+        if reason.startswith(TRACED_WAVEFORM):
+            import warnings
+            from rfx.diagnostic_records import Diagnostic
+            warnings.warn(f"settling witness {reason}", AccuracyWarning, stacklevel=user_stacklevel())
+            diagnostic = Diagnostic("settling.traced_waveform", "warning", None, reason, {})
+            result = result._replace(diagnostics=(*result.diagnostics, diagnostic))
         result = result._replace(
             settling_probe_info=sim._settling_probe_selection(result),
             settling_freq_max=sim._freq_max,
             settling_echo_bound=bound,
             settling_accumulator_end_index=coverage.max_end(),
             settling_coverage=coverage,
-            settling_source_end_index=sim._settling_source_end(
-                result, records=sim._ports if s_read_records(result) else None),
-            settling_probe_source_end_index=sim._settling_source_end(result))
+            settling_source_end_index=port_end,
+            settling_probe_source_end_index=probe_end)
         if is_tracer(result.time_series) or is_tracer(bound.get('tau_max')):
             return result
-    from rfx.measurement import decay_stop_first
-    settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result))
-    tail_status = witness["status"]
-    settling_db, witness = with_coverage(settling_db, witness, coverage)
-    settling_db, witness = with_echo_bound(settling_db, witness, bound,
-                                          getattr(result, 'dt', None) or getattr(result.grid, 'dt', None))
-    groups = witness.get("groups") if isinstance(witness, dict) else None
-    if not forward_result:
-        witness = {key: value for key, value in witness.items() if key != 'groups'}
-        result = result._replace(settling_db=settling_db,
-                                 settling_witness=witness, settling_echo_bound=bound)
-    if getattr(sim, "_internal_probe_indices", None):
-        return result
-    if tail_status in {"pass", "absent"} and warn_uncovered(witness):
-        return result
-
+    else:
+        result = result._replace(source_end_index=drive_end_index(sim, result))
     from types import SimpleNamespace
-    from rfx.api._sparams import _warn_if_ringdown_truncated
     from rfx.sparams._record_selection import field_outputs_read
 
     has_s = (getattr(result, 's_params', None) is not None
@@ -245,6 +306,28 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
     outputs_read = set(declared) | set(field_outputs_read(result))
     if has_s:
         outputs_read.add("S-parameters")
+    if (forward_result and not outputs_read
+            and all(row["verdict"] == "covered" for row in coverage.rows())):
+        return result
+    from rfx.measurement import decay_stop_first
+    settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result))
+    tail_status = witness["status"]
+    settling_db, witness = with_coverage(settling_db, witness, coverage)
+    dt = getattr(result, 'dt', None)
+    settling_db, witness = with_echo_bound(settling_db, witness, bound,
+                                          getattr(result.grid, 'dt', None) if dt is None else dt)
+    groups = witness.get("groups") if isinstance(witness, dict) else None
+    if not forward_result:
+        witness = {key: value for key, value in witness.items() if key != 'groups'}
+        result = result._replace(settling_db=settling_db,
+                                 settling_witness=witness, settling_echo_bound=bound)
+    if getattr(sim, "_internal_probe_indices", None):
+        return result
+    if tail_status in {"pass", "absent"} and warn_uncovered(witness):
+        return result
+
+    from rfx.api._sparams import _warn_if_ringdown_truncated
+
     if not outputs_read:
         return result
     every_output = (("S-parameters",) if has_s else ()) + tuple(
@@ -266,6 +349,8 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
     groups = _warning_groups(result, witness, every_output, groups)
     s_untagged = has_s and not any("S-parameters" in g.get("reads", ()) for g in groups)
     for row in groups:
+        if row.get('selection') == 'withheld':
+            continue
         reads = tuple(row.get("reads", ())) or declared
         if s_untagged:
             reads = ("S-parameters",) + reads
@@ -281,14 +366,17 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             bin_label = (f"worst bin {worst:.9g} Hz"
                          if worst is not None and np.isfinite(worst)
                          else "worst bin undetermined")
-            shares = np.asarray(row.get("share_per_bin", ()))
+            from rfx.measurement.settling_bins import eligible_values
+            shares = eligible_values(row, 'share_per_bin')
             peak = float(np.max(shares)) if shares.size else float("nan")
-            errors = np.asarray(row.get('record_end_error_per_bin', ()))
-            kappas = np.asarray(row.get('kappa_per_bin', ()))
+            errors = eligible_values(row, 'record_end_error_per_bin')
+            kappas = eligible_values(row, 'kappa_per_bin')
             quantity = (f", e_Q {np.max(errors):.9g}, kappa_Q {np.max(kappas):.9g}"
                         if errors.size and kappas.size else "")
             reason = row.get("reason") or ""
-            warning_witness = {**row, "reason": reason if row.get('echo_bound_refused') or "rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES" in reason else f"share {peak:.9g}"}
+            explain = (row.get('echo_bound_refused') or row.get('modal_growth_only')
+                       or "rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES" in reason)
+            warning_witness = {**row, "reason": reason if explain else f"share {peak:.9g}"}
             _warn_if_ringdown_truncated(
                 [np.nan if row.get('db') is None else row['db']], (), witnesses=[warning_witness],
                 n_steps=realized_n_steps,
@@ -312,11 +400,12 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             )
         elif status in {'undetermined', 'absent'}:
             import warnings
+            detail = ("The echo check withheld a settling pass." if row.get("echo_bound_refused")
+                      else "settling_db is None, which is not a pass.")
             warnings.warn(
                 f"no ring-down settling witness on this {operation}: "
                 f"{row['reason']}. This {operation} requests {names}, "
-                "so its truncation is unguarded; "
-                "settling_db is None, which is not a pass." + sentence, AccuracyWarning,
+                f"so its truncation is unguarded. {detail}{sentence}", AccuracyWarning,
                 stacklevel=user_stacklevel(),
             )
         elif row.get("source_dominated"):

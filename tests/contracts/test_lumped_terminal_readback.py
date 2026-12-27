@@ -330,8 +330,7 @@ def test_periodic_seam_uses_physical_endpoint_and_equivalence():
     sim.add_port((.014, .008, .008), 'ex', impedance=50., waveform=Unsampled())
     sim.add(PolylineWire(((0., .004, .008), (0., .012, .008)), radius=0), material='pec')
     sim.add(PolylineWire(((.014, .004, .008), (.014, .012, .008)), radius=0), material='pec')
-    with pytest.raises(NotImplementedError, match='periodic axes'):
-        sim.port_terminal_readback()
+    assert sim.port_terminal_readback().ports == sim.port_terminal_readback(execution='forward').ports
     port = sim.port_terminal_readback(execution='forward').ports[0]
     assert port.lower.node_index == [7, 4, 4]
     assert port.upper.node_index == [8, 4, 4]
@@ -375,18 +374,6 @@ def test_excited_subgrid_keeps_source_unsampled_before_unavailable_return():
     assert port.load.own_sigma_s_per_m == 20.
     assert port.edge_state == port.load.application_state == 'unavailable'
     assert port.lower.node_index is port.upper.node_index is None
-
-
-@pytest.mark.parametrize('execution', ['run', 'forward'])
-def test_explicit_upml_boundary_spec_names_unavailable_edge_operator(execution):
-    from rfx.boundaries.spec import BoundarySpec
-    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
-                     boundary=BoundarySpec(x='upml', y='upml', z='upml'), cpml_layers=2)
-    sim.add_port((.008,) * 3, 'ez', impedance=50., waveform=Unsampled())
-    port = sim.port_terminal_readback(execution=execution).ports[0]
-    assert port.load.own_sigma_s_per_m == 10.
-    assert port.edge_state == port.load.application_state == 'unavailable'
-    assert 'UPML final E operator is not attributed' in port.unavailable_reasons
 
 
 @pytest.mark.parametrize('execution', ['run', 'forward'])
@@ -573,6 +560,25 @@ def test_drude_pole_is_a_finite_conductivity_contact_operator():
     assert any('Drude finite-conductivity' in reason for reason in lower.unavailable_reasons)
 
 
+@pytest.mark.parametrize("execution", ["run", "forward"])
+@pytest.mark.parametrize("self_rooted", [False, True])
+def test_readback_leaves_retained_geometry_uncopied(monkeypatch, execution, self_rooted):
+    from rfx._declarations import declaration_at_dx
+
+    sim = scene()
+    if self_rooted:
+        sim = declaration_at_dx(sim, caller="terminal readback")
+    expected = sim.port_terminal_readback(execution=execution)
+    retained = sim.realized_geometry()
+
+    def reject_copy(memo):
+        raise AssertionError("readback copied the retained geometry")
+
+    monkeypatch.setitem(vars(retained), "__deepcopy__", reject_copy)
+    assert asdict(sim.port_terminal_readback(execution=execution)) == asdict(expected)
+    assert sim.realized_geometry() is retained
+
+
 def test_readback_shares_a_locked_unsampled_waveform_and_isolates_simulation():
     waveform = Unsampled()
     waveform.lock = Lock()
@@ -635,15 +641,6 @@ def test_subgrid_unavailable_report_omits_nonfinite_conductance_and_resistance(
         assert load.own_conductance_s is None
     assert load.own_resistance_ohm is None
     json.dumps(asdict(report), allow_nan=False)
-
-
-def test_zero_layer_upml_does_not_replace_the_e_row():
-    sim = Simulation(freq_max=10e9, domain=(.016,) * 3, dx=.002,
-                     boundary='upml', cpml_layers=0)
-    sim.add_port((.008,) * 3, 'ez', excite=False)
-    port = sim.port_terminal_readback().ports[0]
-    assert port.edge_state == 'active'
-    assert port.load.application_state == 'applied'
 
 
 @pytest.mark.parametrize('declaration', ['wall_loss', 'pinned_sheet', 'msl_port'])

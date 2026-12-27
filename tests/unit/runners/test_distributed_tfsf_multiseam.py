@@ -160,15 +160,15 @@ def build_s1(count, *, steps=400):
     for position in ((.013, .017, .011), (.024, .012, .019), (.001, .030, .025)):
         sim.add_vector_probe(position)
     freqs = np.linspace(5e9, 10e9, 9)
-    sim.add_ntff_box((.002, .003, .002), (.035, .033, .030), freqs=freqs)
-    scene = describe(sim, "S1", count, steps, 50, (10, 39),
+    sim.add_ntff_box((.002, .003, .002), (.037, .033, .031), freqs=freqs)
+    scene = describe(sim, "S1", count, steps, 50, (10, 41),
                      {2: [25], 3: [17, 34], 4: [13, 26, 39]}[count], freqs)
     meta = scene.metadata
     assert scene.grid.shape == (50, 46, 43), meta
     assert scene.grid.cpml_layers == 6, meta
     assert meta["cpml_face_depths"] == [list(v) for v in depths], meta
-    assert meta["box_rows_xyz"] == [[10, 39], [10, 35], [10, 32]], meta
-    assert meta["ntff_rows"] == [[8, 41], [7, 37], [7, 35]], meta
+    assert meta["box_rows_xyz"] == [[10, 41], [8, 35], [9, 34]], meta
+    assert meta["ntff_rows"] == [[8, 43], [7, 37], [7, 36]], meta
     assert meta["pad_x"] == {2: 0, 3: 1, 4: 2}[count], meta
     assert meta["physical_rows_per_rank"][-1] == {2: 25, 3: 16, 4: 11}[count], meta
     scatterer_rows = {name: [list(scene.grid.position_to_index(p)) for p in pair]

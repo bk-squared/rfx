@@ -246,9 +246,10 @@ def test_tfsf_full_plane_covers_the_runtime_period():
     owner = next(o for o in plan.owners if o.id == 'flux_plane:0')
     for channel in owner.channels[:2]:
         np.testing.assert_allclose(sum(n.area for n in channel.nodes), period*.001, rtol=2e-7)
-    graded = Simulation(20e9, (.032, .010, .001), dx=.001, cpml_layers=4,
-                        boundary='cpml', mode='2d_tmz', dy_profile=np.full(10, .001))
-    graded.add_tfsf_source(f0=10e9, margin=3)
-    assert monitor_periodic_flags(graded, graded._build_realized_grid()) == (False, False, False)
+    for boundary, wrapped in (('cpml', (False, True, True)), (BoundarySpec.uniform('cpml'), (False,) * 3)):
+        graded = Simulation(20e9, (.032, .010, .001), dx=.001, cpml_layers=4,
+                            boundary=boundary, mode='2d_tmz', dy_profile=np.full(10, .001))
+        graded.add_tfsf_source(f0=10e9, margin=3)
+        assert monitor_periodic_flags(graded, graded._build_realized_grid()) == wrapped
     _record('tfsf-period', dict(full=full_flux.tolist(), finite=finite_flux.tolist(),
                               period=period, window=window))

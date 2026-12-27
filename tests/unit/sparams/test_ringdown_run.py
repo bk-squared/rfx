@@ -605,7 +605,7 @@ def test_the_passivity_witness_reads_the_plain_record_too():
     plain = float(np.max(np.abs(np.asarray(r.s_params)[0, 0])))
     assert plain > 1.0 + 1e-3, plain
     assert f"{plain:.6g}" in w.note and "non-passive without the completion" in w.note
-    completed = float(np.max(np.abs(r.ringdown.s_params[0, 0])))
+    completed = float(np.max(np.abs(r.ringdown.s_params[0, 0].astype(np.complex128))))
     assert w.ok and w.value == pytest.approx(completed, rel=1e-12), (w, completed)
     assert completed <= w.bar, (completed, w.bar)
     assert rep.ok, rep.summary()
@@ -655,9 +655,10 @@ def test_the_passivity_witness_fails_a_non_passive_completion(monkeypatch):
     assert plain <= 1.0 + 1e-3, plain
     assert not w.ok and w.value == pytest.approx(1.010, rel=1e-6), (w.value, w.bar)
     assert w.value == pytest.approx(
-        float(np.max(np.abs(r.ringdown.s_params[0, 0]))), rel=1e-12)
+        float(np.max(np.abs(r.ringdown.s_params[0, 0].astype(np.complex128)))), rel=1e-12)
     assert not rep.ok
-    assert f"{plain:.6g}" in w.note
+    noted = float(w.note.split("max |S_kk| = ")[1].split()[0].rstrip(",;"))
+    assert noted == pytest.approx(plain, abs=1.1e-6), w.note
     assert "non-passive without the completion" not in w.note
     assert [x.name for x in rep.witnesses if x.judged and not x.ok] == ["passivity"]
 
@@ -709,9 +710,10 @@ def test_a_failed_identification_returns_the_run_uncompleted(monkeypatch):
         assert np.array_equal(np.asarray(getattr(plain, f)), np.asarray(getattr(r, f)))
 
 
-def _open_box():
+def _open_box(graded=False):
     return Simulation(freq_max=20.0e9, domain=(12 * MM, 11 * MM, 5 * MM),
-                      dx=1.0 * MM, boundary="cpml", cpml_layers=4)
+                      dx=1.0 * MM, boundary="cpml", cpml_layers=4,
+                      dz_profile=np.full(5, MM) if graded else None)
 
 
 def _wire(sim, **kw):
@@ -720,11 +722,20 @@ def _wire(sim, **kw):
     return sim
 
 
-def _case_lumped():
-    sim = _open_box()
+def _case_lumped(graded=False):
+    sim = _open_box(graded=graded)
     sim.add_port(position=(4 * MM, 4 * MM, 2 * MM), component="ez", impedance=50.0,
                  waveform=PULSE)
     return sim, {}
+
+
+@pytest.mark.parametrize("entry", ["run", "forward"])
+def test_graded_lumped_ringdown_refused(entry, before_step):
+    """The wire completion refuses a one-cell lumped port on a graded mesh."""
+    sim, _ = _case_lumped(graded=True)
+    request = {"compute_s_params": True} if entry == "run" else {"port_s11_freqs": FREQS}
+    with pytest.raises(NotImplementedError, match=rf"{entry}\(ringdown=.*one-cell lumped port"):
+        getattr(sim, entry)(n_steps=400, skip_preflight=True, ringdown=RingdownSpec(), **request)
 
 
 def _case_msl():
@@ -771,10 +782,6 @@ def _case_kerr():
     sim.add_material("kerr", eps_r=2.0, chi3=1e-18)
     sim.add(Box((6 * MM, 6 * MM, 1 * MM), (9 * MM, 9 * MM, 3 * MM)), material="kerr")
     return sim, {}
-
-
-def _case_devices():
-    return _wire(_open_box()), {"devices": list(jax.devices()) * 2}
 
 
 def _case_source_on():
@@ -833,7 +840,6 @@ def _case_not_a_spec():
     (_case_floquet, "periodic axes|Floquet"),
     (_case_tfsf_cw, "measured for the closed-box plane wave"),
     (_case_kerr, "Kerr"),
-    (_case_devices, "distributed"),
     (_case_source_on, "still on inside the identification window"),
     (_case_no_wire_port, "needs a wire port"),
     (_case_no_driven_port, "needs a driven wire port"),
@@ -901,3 +907,22 @@ def test_w0_relative_error_uses_each_reference_array_peak():
     assert rd._relative_at_peak(rebuilt, reference) == pytest.approx(expected)
     assert rd._relative_at_peak(10 * rebuilt, 10 * reference) == pytest.approx(expected)
     assert np.isinf(rd._relative_at_peak([1.0], [0.0]))
+
+
+def test_cancelled_drive_bin_leaves_the_other_ringdown_bin_measurable():
+    import jax.numpy as jnp
+    from rfx.grid import C0
+
+    dt = 2.**-39
+    h = dt * C0 * np.sqrt(3) / .99
+    sim = Simulation(domain=(8*h, 6*h, 4*h), dx=h, freq_max=28e9, boundary="pec")
+    sim.add_port((4*h, 3*h, h), "ez", impedance=50., extent=h,
+                 waveform=lambda t: jnp.where((t == 0) | (t == 64*dt), 1., 0.))
+    result = sim.run(n_steps=480, skip_preflight=True, s_param_freqs=np.array([2.**31, 2.**32]),
+                     ringdown=RingdownSpec(witness_tol=.01))
+    rd_result = result.ringdown
+    assert rd_result.report.ok, rd_result.report.failure
+    np.testing.assert_allclose(rd_result.s_params[0, 0, 0], .999296 - .023269j, atol=2e-6)
+    assert np.isnan(rd_result.s_params[0, 0, 1])
+    for name in ("W0", "W1", "W2", "WE", "passivity"):
+        assert np.isfinite(rd_result.report.witness(name).value)

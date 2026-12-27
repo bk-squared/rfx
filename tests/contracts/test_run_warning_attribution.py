@@ -6,11 +6,13 @@ import warnings
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 
 from rfx import Box, Simulation
 from rfx._warning_origin import user_stacklevel
-from rfx.measurement.decay import DecayStop
+from rfx.errors import AccuracyWarning
+from rfx.measurement.decay import DCNotEvaluated, DecayStop
 
 
 def _sim(*, boundary="cpml", waveform=None, amplitude_kind="current", **kwargs):
@@ -96,6 +98,25 @@ def test_run_warning_origin(monkeypatch, case, text):
         warnings.simplefilter("always")
         sim.run(**kwargs)
     _assert_origin(caught, text)
+
+
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_failed_dc_check_names_each_run_site(monkeypatch, graded):
+    profile = np.array([.0009, .0011, .001] * 2) if graded else None
+    sim = _sim(waveform=jnp.ones_like, dz_profile=profile)
+    row = DCNotEvaluated("source[0]", "test pulse", "RuntimeError: waveform failed")
+    monkeypatch.setattr("rfx.measurement.decay.dc_census", lambda *a, **k: [row])
+    kwargs = dict(n_steps=1, compute_s_params=False, skip_preflight=True, until_decay=.001,
+                  decay_min_steps=0, decay_max_steps=1, decay_check_interval=1)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")
+        first = inspect.currentframe().f_lineno + 1
+        sim.run(**kwargs)
+        second = inspect.currentframe().f_lineno + 1
+        sim.run(**kwargs)
+    failed = [w for w in caught if str(w.message).startswith("soft source at source[0]:")]
+    assert [(w.filename, w.lineno) for w in failed] == [(__file__, first), (__file__, second)]
+    assert all(w.category is AccuracyWarning and row.error in str(w.message) for w in failed)
 
 
 @pytest.mark.parametrize("entry", ["run", "forward", "jit-lambda", "jit-partial"])

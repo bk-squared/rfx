@@ -1,5 +1,5 @@
 """Lossy subsets of realized opaque PEC faces; no geometry is released."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import jax.numpy as jnp
@@ -8,6 +8,7 @@ import numpy as np
 from rfx.boundaries.pec import realized_pec_edge_masks, wall_edge_masks, _shift
 from rfx.core.yee import MU_0
 from rfx.errors import RfxRefusal
+from rfx.geometry.composite import drawn_entry
 from rfx.model.graded_grid import e_node_dual_spacings
 
 
@@ -26,10 +27,63 @@ class WallOperator:
     mask_ez: object
     sigma_sheet: object
     wall_faces: frozenset
-    end_ex: object = None
-    end_ey: object = None
-    end_ez: object = None
-    component_sigma: bool = True
+    footprint: object = None
+    inner_h: tuple | None = None
+
+
+HELD_PERMEABILITY = 1e15
+
+
+def hold_inner_field(materials, operator):
+    """Keep the magnetic field at zero between two metal cells of a lossy solid.
+
+    The solid's surface E is not zero, so an ordinary H update would let a field into its first cell.
+    That field is an inductance mu0 * (cell width) in parallel with the surface resistance: the loss would
+    fall as the metal's cells shrink, and vanish when they are thin against Rs / (omega * mu0).
+    """
+    held = getattr(operator, "inner_h", None)
+    if held is None:
+        return materials
+    components = materials.components
+    return materials._replace(components=replace(components, mu_update=tuple(
+        jnp.where(h, jnp.asarray(HELD_PERMEABILITY, jnp.result_type(m)), m)
+        for h, m in zip(held, components.mu_update))))
+
+
+def _outer_row_share(face, axis, widths, periodic, unpadded):
+    """Share of an E row's width that the face covers: 1 inside the face, half a cell's worth on its outer row."""
+    def at(array, index):
+        where = [slice(None)] * 3
+        where[axis] = index
+        return tuple(where)
+    ahead, behind = face.copy(), _shift(face, axis, periodic, +1, xp=np)
+    w_ahead = jnp.asarray(widths)
+    w_behind = jnp.roll(w_ahead, 1)
+    if not periodic[axis]:
+        w_behind = w_behind.at[0].set(w_ahead[0])
+        if unpadded[0]:
+            behind[at(behind, 0)] = face[at(face, 0)]
+        if unpadded[1]:
+            ahead[at(ahead, -1)] = behind[at(behind, -1)]
+    extent = [1, 1, 1]
+    extent[axis] = face.shape[axis]
+    w_ahead, w_behind = w_ahead.reshape(extent), w_behind.reshape(extent)
+    return jnp.where(ahead & behind, 1.0, (w_ahead * ahead + w_behind * behind) / (w_ahead + w_behind))
+
+
+def _open_at_ports(held, port_edges, periodic):
+    """The four magnetic faces around an edge that a lumped port opens stay free, as inside a perfect metal."""
+    for _, component, index in port_edges:
+        c = "xyz".index(component[1])
+        for a in range(3):
+            if a == c or not component.startswith("e"):
+                continue
+            behind = list(index)
+            behind[3 - a - c] -= 1
+            held[a][tuple(index)] = False
+            if behind[3 - a - c] >= 0 or periodic[3 - a - c]:
+                held[a][tuple(behind)] = False
+    return held
 
 
 def refuse_wall_loss(sim, lane, reason="the wall operator is not joined to this lane"):
@@ -42,8 +96,6 @@ def admit_wall_loss(sim, lane, *, smoothing=False, conformal=False):
     if not getattr(sim, "_wall_losses", ()):
         return
     from rfx.core.jax_utils import is_tracer
-    if sim._boundary == "upml":
-        refuse_wall_loss(sim, lane, "UPML replaces the E update")
     if smoothing or conformal or sim._boundary_spec.conformal_faces():
         refuse_wall_loss(sim, lane, "Kottke / conformal_pec realized solids are unsupported")
     if any(is_tracer(getattr(sim, key, None)) for key in ("_dx", "_dx_profile", "_dy_profile", "_dz_profile")):
@@ -91,6 +143,29 @@ def _empty(shape):
     return tuple(np.zeros(shape, dtype=bool) for _ in range(3))
 
 
+def _solids_as_drawn(records, lossy, shape, periodic, with_images):
+    """The cells each metal solid keeps, all metal cells, and the edges that perfect metal holds.
+
+    A later solid takes the cells it shares with an earlier one, as one material does from another. An edge that
+    a perfect solid, a sheet or a wire also carries stays perfect: it shorts the lossy one beside it.
+    """
+    metal, seen = np.zeros(shape, dtype=bool), {}
+    for key, (cells, _, _) in reversed(records.items()):
+        if cells is not None:
+            cells = np.asarray(cells, dtype=bool)
+            seen[key], metal = with_images(cells & ~metal), metal | cells
+    perfect = list(_empty(shape))
+    for key, (_, sheet, wire) in records.items():
+        cells = None if key in lossy else seen.get(key)
+        if cells is None and (key in lossy or sheet is None and wire is None):
+            continue
+        edges = realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
+                                        wires=() if wire is None else (wire,), periodic=periodic)
+        if edges is not None:
+            perfect = [p | np.asarray(q) for p, q in zip(perfect, edges)]
+    return seen, with_images(metal), perfect
+
+
 def build_wall_operator(sim, root, film, *, lane):
     """Read production ownership, sum each face's G/full curl spacing."""
     entries = getattr(sim, "_wall_losses", ())
@@ -107,20 +182,42 @@ def build_wall_operator(sim, root, film, *, lane):
     masks = list(_empty(shape))
     widths = [e_node_dual_spacings(grid.cells(axis)) for axis in "xyz"]
     records = {key: (cells, sheet, wire) for key, cells, sheet, wire, _ in root.assembly_entries}
-    for entry in entries:
+    mirrors = sim._boundary_spec.pmc_faces()
+
+    def with_images(cells):
+        """Behind a high magnetic wall the ghost cells hold the image of the last cells."""
+        cells = np.array(cells)
+        for d, axis in enumerate("xyz"):
+            if f"{axis}_hi" in mirrors and shape[d] > 1:
+                ghost: list = [slice(None)] * 3
+                last: list = [slice(None)] * 3
+                ghost[d], last[d] = -1, -2
+                cells[tuple(ghost)] = cells[tuple(last)]
+        return cells
+
+    def behind(cells, d):
+        """The cell behind each node; behind a low magnetic wall it is the image of the first cell."""
+        shifted = _shift(cells, d, periodic, +1, xp=np)
+        if f"{'xyz'[d]}_lo" in mirrors:
+            rim: list = [slice(None)] * 3
+            rim[d] = 0
+            shifted[tuple(rim)] = cells[tuple(rim)]
+        return shifted
+
+    lossy = [{id(e) for e in sim._geometry if drawn_entry(e).shape is entry.shape} if entry.shape is not None else set()
+             for entry in entries]
+    if any(lossy):
+        seen, metal, perfect = _solids_as_drawn(records, set().union(*lossy), shape, periodic, with_images)
+    for entry, keys in zip(entries, lossy):
         conductance = 1 / jnp.sqrt(jnp.pi * entry.f0 * MU_0 / entry.sigma_bulk)
-        candidates = []
+        candidates, kept = [], 0
         if entry.faces:
             for face in entry.faces:
-                candidates.append(("xyz".index(face[0]), wall_edge_masks(shape, (face,)), body))
+                candidates.append(("xyz".index(face[0]), wall_edge_masks(shape, (face,)), body, [1.0] * 3))
         else:
-            keys = [id(e) for e in sim._geometry if e.shape is entry.shape]
-            own = np.zeros(shape, dtype=bool)
-            for key in keys:
-                cells, sheet, wire = records[key]
-                if cells is None:
-                    refuse_wall_loss(sim, lane, "shape must realize as a PEC solid, not a sheet or wire")
-                own |= np.asarray(cells)
+            if any(records[key][0] is None for key in keys):
+                refuse_wall_loss(sim, lane, "shape must realize as a PEC solid, not a sheet or wire")
+            own = np.any([seen[key] for key in keys], axis=0)
             for a, axis in enumerate("xyz"):
                 for side in ("lo", "hi"):
                     pad = getattr(grid, f"pad_{axis}_{side}")
@@ -129,23 +226,20 @@ def build_wall_operator(sim, root, film, *, lane):
                     if pad and own[tuple(sl)].any():
                         refuse_wall_loss(sim, lane, "lossy PEC solid enters a CPML pad")
             own_edges = realized_pec_edge_masks(own, periodic=periodic)
-            other = list(_empty(shape))
-            for key, (cells, sheet, wire) in records.items():
-                if key in keys or (cells is None and sheet is None and wire is None):
-                    continue
-                edges = realized_pec_edge_masks(cells, sheets=() if sheet is None else (sheet,),
-                                               wires=() if wire is None else (wire,), periodic=periodic)
-                if edges is not None:
-                    other = [p | np.asarray(q) for p, q in zip(other, edges)]
             for a in range(3):
                 face_edges = list(_empty(shape))
+                share = [1.0] * 3
+                facet = (metal ^ behind(metal, a)) & (own | behind(own, a))
                 for c in range(3):
                     if c == a:
                         continue
                     b = 3 - a - c
-                    plus = own | _shift(own, b, periodic, +1, xp=np)
-                    minus = _shift(plus, a, periodic, +1, xp=np)
-                    face_edges[c] = np.asarray(own_edges[c]) & np.asarray(body[c]) & (plus ^ minus)
+                    share[c] = _outer_row_share(
+                        facet, b, grid.cells(b), periodic,
+                        [getattr(grid, f"pad_{'xyz'[b]}_{side}") == 0 for side in ("lo", "hi")])
+                    plus = metal | behind(metal, b)
+                    face_edges[c] = (np.asarray(own_edges[c]) & np.asarray(body[c]) & (plus ^ behind(plus, a))
+                                     & (facet | behind(facet, b)))
                     for d in range(3):
                         if not periodic[d]:
                             sl = [slice(None)] * 3
@@ -154,8 +248,8 @@ def build_wall_operator(sim, root, film, *, lane):
                                 face_edges[c][tuple(sl)] = False
                     for face in all_faces:
                         face_edges[c] &= ~wall_edge_masks(shape, (face,))[c]
-                candidates.append((a, face_edges, other))
-        for a, edge_set, blocked in candidates:
+                candidates.append((a, face_edges, perfect, share))
+        for a, edge_set, blocked, share in candidates:
             extent = [1, 1, 1]
             extent[a] = shape[a]
             density = conductance / widths[a].reshape(extent)
@@ -176,23 +270,39 @@ def build_wall_operator(sim, root, film, *, lane):
                             sl[d] = slice(0, pad) if side == "lo" else slice(shape[d] - pad, None)
                             if pad and selected[tuple(sl)].any():
                                 refuse_wall_loss(sim, lane, "lossy PEC domain face enters a CPML pad")
+                kept += int(selected.sum())
                 masks[c] |= selected
-                sigma[c] = sigma[c] + jnp.where(selected, density, 0)
+                sigma[c] = sigma[c] + jnp.where(selected, density * share[c], 0)
+        if not kept:
+            named = " and ".join(entry.faces) or f"the {type(entry.shape).__name__} given as shape"
+            raise RfxRefusal(
+                f"add_wall_loss: {named} keeps no lossy surface: other metal drawn later, a sheet, a wire or a domain "
+                "wall lies on all of it, and the loss would vanish without a word. Draw the lossy solid after the "
+                "metal it lies in, or cut that metal away where the lossy solid is")
     for poles in root.assembly[1:3]:
         if poles is not None:
             for pole_mask in poles[1]:
                 occupied = realized_pec_edge_masks(np.asarray(pole_mask) != 0, periodic=periodic)
                 if any(np.any(m & np.asarray(p)) for m, p in zip(masks, occupied)):
                     refuse_wall_loss(sim, lane, "dispersive Debye/Lorentz/Drude overlap at a lossy face")
-    ends = (None, None, None)
+    inner = None
+    if any(not entry.faces for entry in entries):
+        solids = np.zeros(shape, dtype=bool)
+        for cells, _, _ in records.values():
+            if cells is not None:
+                solids |= np.asarray(cells)
+        solids = with_images(solids & np.asarray(root.pec_cells, dtype=bool))
+        inner = tuple(jnp.asarray(held) for held in _open_at_ports(
+            [solids & behind(solids, axis) for axis in range(3)], root.released_port_edges, periodic))
     if film is not None:
-        ends = (film.end_ex, film.end_ey, film.end_ez)
         for c, m in enumerate((film.mask_ex, film.mask_ey, film.mask_ez)):
             masks[c] |= np.asarray(m)
-            sigma[c] = sigma[c] + jnp.where(m, film.sigma_sheet, 0)
+            if film.sigma_sheet[c] is not None:
+                sigma[c] = sigma[c] + film.sigma_sheet[c]
     return WallOperator(mask_ex=jnp.asarray(masks[0]), mask_ey=jnp.asarray(masks[1]),
                         mask_ez=jnp.asarray(masks[2]), sigma_sheet=jnp.stack(sigma),
-                        wall_faces=faces, end_ex=ends[0], end_ey=ends[1], end_ez=ends[2])
+                        wall_faces=faces, footprint=None if film is None else film.footprint,
+                        inner_h=inner)
 
 
 def refuse_wall_and_f0_sheets(sim, lane):

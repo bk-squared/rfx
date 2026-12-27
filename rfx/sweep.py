@@ -167,7 +167,8 @@ def parametric_sweep(
     param_name : str
         Human-readable name of the parameter being swept (used for labels).
     param_values : array-like
-        1-D sequence of parameter values to sweep over.
+        1-D sequence of parameter values to sweep over. The sweep takes a
+        copy so reusing the input array cannot relabel completed cases.
     n_steps : int or None
         If given, passed as ``n_steps`` to each ``sim.run()``.
     until_decay : float or None
@@ -180,7 +181,7 @@ def parametric_sweep(
     SweepResult
         Container with ``.results``, ``.param_values``, and ``.param_name``.
     Sweep simulations must be structurally identical for the first simulation's preflight to cover every iteration."""
-    param_values = np.asarray(param_values).ravel()
+    param_values = np.array(param_values, copy=True, order="C").ravel()
     if len(param_values) == 0:
         raise ValueError("param_values must not be empty")
 

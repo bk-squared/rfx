@@ -27,9 +27,16 @@ to grade a mesh at all, see [Non-Uniform Mesh](/rfx/model/domain-mesh/).
 - `accuracy`: `"draft"` (10 cells per wavelength), `"standard"` (20) or
   `"high"` (40). The thinnest feature can force a finer cell than that.
 - `max_memory_mb`: coarsen `dx` until the estimated memory fits.
-- `thin_conductors`: declared sheets. Each sheet's plane becomes a z mesh
-  line, so the sheet lands where you drew it.
-- A thin z feature makes the plan grade z and return a `dz_profile`.
+- `thin_conductors`: each z-normal sheet gets a mesh line at its drawn
+  height plus `offset[2]`. The same applies to zero-thickness horizontal
+  PEC boxes in `geometry`. This controls height only. Check in-plane edges
+  separately.
+- A thin z feature or a sheet between existing nodes can produce a
+  `dz_profile`. Keep it when constructing the simulation. A sheet already
+  on a uniform line does not by itself require grading. If the planner
+  would merge distinct heights within a quarter of the local cell, use a
+  smaller `dx_override` or pass an explicit profile to `Simulation`.
+  Keep all sheet heights inside an explicitly supplied `domain`.
 
 `plan_mesh` wraps `auto_configure` and adds a serializable record of what it
 chose. Prefer it, except for `thin_conductors` and `waveform`, which only
@@ -65,6 +72,12 @@ column. Sources and probes on the board need the same translation.
 `to_dict()`, `to_json()` or `to_markdown()`. Values rfx could not determine are
 `None`, not missing. `artifact_root` only records intended output paths; it
 writes nothing.
+
+Read `plan.absorber["physical_thickness_by_face"]` for the thickness in metres
+on each of `x_lo`, `x_hi`, `y_lo`, `y_hi`, `z_lo` and `z_hi`. Disabled faces
+report zero. The axis value in `plan.absorber["physical_thickness"]` is the
+thinnest active side, or zero when both sides are disabled. For example,
+16 layers at a 0.5 mm profile endpoint span 8 mm on that face.
 
 `to_sim_kwargs()` gives the constructor arguments only. It does not add your
 geometry or move it into the new domain. Add each shape translated by

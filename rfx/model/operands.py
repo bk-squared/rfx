@@ -42,7 +42,7 @@ OPERANDS = {
         "subpixel_smoothing",
         "wire_port_sparams", "lumped_port_sparams", "wire_refplane_sparams",
         "wire_ports", "s_param_freqs", "pec_faces", "pmc_faces", "emit_time_series",
-        "rlc_states", "measurement")},
+        "rlc_states", "measurement", "gradient")},
     "materials": ("leaves", "material", frozenset()),
     "debye": ("poles", "Debye pole medium", frozenset({OperandKind.DEBYE})),
     "lorentz": ("poles", "Drude/Lorentz pole medium", frozenset({OperandKind.LORENTZ, OperandKind.DRUDE})),
@@ -67,6 +67,8 @@ OPERANDS = {
         ("eps_r", 1, "permittivity", (OperandKind.EPS,)),
         ("sigma", 0, "conductivity", (OperandKind.SIGMA,)),
         ("mu_r", 1, "permeability", (OperandKind.MU,)),
+        ("eps_r_cells_xyz.*", 1, "cell permittivity", (OperandKind.EPS,)),
+        ("sigma_cells_xyz.*", 0, "cell conductivity", (OperandKind.SIGMA,)),
         ("sigma_lumped.*", 0, "lumped conductivity", (OperandKind.PORT_STAMP, OperandKind.RLC)),
         ("eps_r_lumped.*", 0, "lumped permittivity", (OperandKind.PORT_STAMP, OperandKind.RLC)),
         ("mu_r_wire.*", 0, "wire permeability", (OperandKind.PEC_WIRE,)),
@@ -82,8 +84,8 @@ OPERANDS = {
         ("eps_update", 1, "component permittivity", (OperandKind.EPS,)),
         ("sigma_update", 0, "component conductivity", (OperandKind.SIGMA,)),
         ("mu_update", 1, "component permeability", (OperandKind.MU,)),
-        ("upml_eps", 1, "component permittivity", (OperandKind.EPS,)),
-        ("upml_sigma", 0, "component conductivity", (OperandKind.SIGMA,)))},
+        ("sheet", None, "surface-impedance sheet, checked through sheet_impedance", ()))},
+    "materials.components.debye.coefficients.0": (1, "Debye pole medium", frozenset({OperandKind.DEBYE})),
     **{f"materials.components.lorentz.coefficients.{index}":
        (1, "Drude/Lorentz pole medium", frozenset({OperandKind.LORENTZ, OperandKind.DRUDE}))
        for index in (0, 1)},
@@ -94,6 +96,7 @@ OPERANDS = {
     **{f"materials.components.tensor.{name}.*": (1, "tensor permittivity", frozenset({kind}))
        for name, kind in (("eps", OperandKind.EPS), ("inv_eps", OperandKind.EPS),
                           ("conformal_weights", OperandKind.PEC_VOLUME))},
+    "materials.components.tensor.volume_sigma.*": (0, "tensor conductivity", frozenset({OperandKind.SIGMA})),
     **{f"materials.components.tensor.node_smoothing.{name}*": (value, "node tensor", frozenset(kinds))
        for name, value, kinds in (("xi", "symmetric_identity", (OperandKind.EPS,)),
                                   ("triplets", "identity", (OperandKind.EPS,)),
@@ -122,9 +125,9 @@ COMPONENTS = {
             "sigma_lumped", "eps_r_lumped", "edge_keep", "sigma_film")),
         *(f"materials.components.{name}" for name in (
             "eps", "sigma", "eps_update", "sigma_update",
-            "eps_lumped", "sigma_lumped", "upml_eps", "upml_sigma")),
+            "eps_lumped", "sigma_lumped")),
         *(f"materials.components.tensor.{name}" for name in (
-            "eps", "inv_eps", "conformal_weights")),
+            "eps", "inv_eps", "conformal_weights", "volume_sigma")),
         *(f"materials.components.tensor.node_smoothing.{name}" for name in (
             "bulk", "pec_keep")))},
     **{f"materials.components.tensor.node_smoothing.masked_cross.{direction}.{pair}.{sa}.{sb}":
@@ -191,7 +194,10 @@ def node_tensor_operands(nodes, *, periodic=(False, False, False)):
 
 def _leaves(value, name, *, periodic=(False, False, False)):
     from rfx.geometry.node_tensor import NodeTensor
+    from rfx.model.pole_support import PoleBox
 
+    if isinstance(value, PoleBox):
+        return
     if isinstance(value, NodeTensor):
         value = node_tensor_operands(value, periodic=periodic)
     if value is None:
@@ -252,8 +258,8 @@ def realized_operands(grid, materials, updates, localized) -> tuple[OperandRecor
             continue
         if vacuum == "poles":
             coeffs = value[0]
-            names = ("alpha", "beta") if name == "debye" else ("damping", "restoring", "c")
-            value = {key: (jax.tree.map(lambda leaf: leaf - 1, getattr(coeffs, key)) if key in ("damping", "restoring")
+            names = ("relax", "beta") if name == "debye" else ("damping", "restoring", "c")
+            value = {key: (jax.tree.map(lambda leaf: leaf - 1, getattr(coeffs, key)) if key in ("damping", "restoring", "relax")
                            else getattr(coeffs, key)) for key in names}
             vacuum = 0
         elif vacuum == "sheet":

@@ -6,8 +6,7 @@
       "status": "supported",
       "boundaries": [
         "pec",
-        "cpml",
-        "upml"
+        "cpml"
       ],
       "sources": [
         "point_current",
@@ -51,10 +50,6 @@
           "status": "unsupported",
           "limits": "hard_fail"
         },
-        "upml_absorber": {
-          "status": "unsupported",
-          "limits": "hard_fail — the non-uniform runner implements CPML only; boundary='upml' used to be accepted and silently run CPML (issue #680)"
-        },
         "ntff": {
           "status": "limited",
           "limits": "limited to the benchmarked short-dipole directivity case; other sources and geometries need separate validation"
@@ -65,7 +60,7 @@
         },
         "tfsf": {
           "status": "experimental",
-          "limits": "default pulse DG (normal, closed box, method B), MG (oblique Bloch); explicit DG on oblique Bloch refused; method B honours pulse and bandwidth; every modulated Gaussian peaks at 5 tau; supported (run, forward) on one device for normal +/-x incidence with a fixed, uniform x axis; experimental accuracy scope; oblique and +/-z incidence hard_fail; an open plane wave refuses finite transverse structures on both meshes; finite scatterers (closed_box=True) and arrays (explicit periodic boundaries) require the uniform mesh"
+          "limits": "default pulse DG (normal, closed box, method B), MG (oblique Bloch); explicit DG on oblique Bloch refused; method B honours pulse and bandwidth; every modulated Gaussian peaks at 5 tau; supported (run, forward) on one device for normal +/-x incidence with fixed x cells; experimental accuracy scope; oblique and +/-z incidence hard_fail; an open plane wave refuses finite transverse structures on both meshes; finite scatterers (closed_box=True) require the uniform mesh; arrays run with y and z both declared periodic and equal cells along them"
         },
         "waveguide_port": {
           "status": "experimental",
@@ -77,7 +72,7 @@
         },
         "lumped_port_sparameters": {
           "status": "limited",
-          "limits": "single-device forward(port_s11_freqs=...) returns the requested bins for lumped and wire ports; not a general full-matrix result; distributed forward refuses explicit port frequencies"
+          "limits": "forward(port_s11_freqs=...) returns the requested bins for lumped and wire ports, every column with one drive per port, on one device or several"
         },
         "msl_s_matrix": {
           "status": "experimental",

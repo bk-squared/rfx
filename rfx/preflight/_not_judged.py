@@ -32,6 +32,7 @@ CONTAINER_METHODS = {
     "_current_moments": "add_current_moment_monitor",
     "_dft_planes": "add_dft_plane_probe",
     "_flux_monitors": "add_flux_monitor",
+    "_energy_windows": "add_energy_windows",
     "_waveguide_ports": "add_waveguide_port",
     "_msl_ports": "add_msl_port",
     "_msl_auto_offset_min": "add_msl_port",

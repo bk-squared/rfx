@@ -46,7 +46,7 @@ def _build(items, monkeypatch, n=12, planar=False):
     real = NT.compute_node_tensor_eps
 
     def spy(grid, shapes, background_eps=1.0, **kw):
-        got["eps"] = real(grid, shapes, background_eps, **kw)
+        got["eps"] = real(grid, shapes, background_eps, **(kw | dict(matrices=True)))
         raise _Stop
 
     with monkeypatch.context() as m:

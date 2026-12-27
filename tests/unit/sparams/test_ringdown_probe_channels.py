@@ -168,7 +168,6 @@ def admission_model():
     ("no_drive", "nothing drives the model", RfxRefusal),
     ("no_waveform", "nothing drives the model", RfxRefusal),
     ("tfsf", "measured for the closed-box plane wave", RfxUnsupported),
-    ("distributed", "distributed lane", RfxUnsupported),
     ("subgrid", "subgridded lane", RfxUnsupported),
     ("periodic", "periodic axes", RfxUnsupported),
     ("kerr", "Kerr", RfxUnsupported),
@@ -190,8 +189,6 @@ def test_t3_admission_rows(row, words, error):
         sim._ports[0].waveform = None
     elif row == "tfsf":
         sim._tfsf = SimpleNamespace(waveform="gaussian", closed_box=False)
-    elif row == "distributed":
-        kw["devices"] = [0, 1]
     elif row == "subgrid":
         sim._refinement = object()
     elif row == "periodic":
@@ -292,13 +289,9 @@ def test_t4b_report_formula_and_not_formed(monkeypatch):
     assert f._accs == () and f._s_plain is None
 
 
-@pytest.mark.parametrize("distributed, emit, words", [
-    (True, True, "distributed=True"), (False, False, "emit_time_series=False"),
-])
-def test_t3_forward_record_requirements(distributed, emit, words):
-    """Physical anchor: host identification needs a recorded single-device field window."""
-    with pytest.raises((RfxUnsupported, RfxRefusal), match=words):
-        rd.refuse_forward_request(admission_model(), spec(), distributed=distributed, emit_time_series=emit)
+def test_t3_forward_record_requirements():
+    with pytest.raises(RfxRefusal, match="emit_time_series=False"):
+        rd.refuse_forward_request(admission_model(), spec(), distributed=False, emit_time_series=False)
 
 
 def test_probe_bins_above_freq_max_use_one_reference(monkeypatch):

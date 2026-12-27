@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import fields, is_dataclass, replace
 from itertools import product
 import hashlib
@@ -212,8 +212,6 @@ class _Preparation:
                        for face in faces for a in ['xyz'.index(face[0])] if a != axis)
             tensor = getattr(components, 'tensor', None)
             reasons = []
-            if self.sim._boundary == "upml" and grid.cpml_layers > 0:
-                reasons.append("UPML final E operator is not attributed")
             if tensor is not None and any(getattr(tensor, name, None) is not None
                                           for name in ('eps', 'inv_eps', 'conformal_weights', 'node_smoothing')):
                 reasons.append('tensor/conformal E operator')
@@ -405,7 +403,8 @@ def _graph(sim, root, *, global_graph):
         targets.update(canonical(node) for node, on_spine in zip((lower, upper), valid)
                        if on_spine)
     unavailable: dict[tuple[int, ...], list[str]] = {}
-    for index, declaration in enumerate(sim._geometry):
+    from rfx.geometry.composite import entry_labels
+    for label, declaration in zip(entry_labels(sim), sim._geometry):
         mask = root.geometry_masks.get(id(declaration))
         if mask is None:
             continue
@@ -413,7 +412,7 @@ def _graph(sim, root, *, global_graph):
         drude = any(pole.omega_0 == 0.0 for pole in material.lorentz_poles or ())
         if drude or material.sigma > 0:
             operator = 'Drude finite-conductivity' if drude else 'finite-conductivity'
-            reason = f'geometry[{index}]: {operator} contact operator'
+            reason = f'{label}: {operator} contact operator'
             for node in _lossy_volume_contacts(mask, targets, periodic):
                 unavailable.setdefault(node, []).append(reason)
     owners: dict[tuple[int, ...], set[str]] = {}
@@ -696,13 +695,15 @@ def port_terminal_readback(
     structural = (self._dx_profile, self._dy_profile, self._dz_profile, self._ports)
     if traced_structure(structural):
         raise TracedStructureRefusal("port_terminal_readback requires concrete mesh and ports")
-    reader = deepcopy(self, _waveform_memo(self))
+    from rfx._declarations import release_inspection
+    reader = copy(self)
     for key in tuple(vars(reader)):
         if any(token in key for token in ('cache', '_pf_', '_realized_geometry', '_coax_geometry', '_realization_')):
             reader.__dict__.pop(key, None)
-    reader._pf_campaign_ctx = None
-    reader._realized_geometry_record = None
-    reader._coax_geometry = None
+    release_inspection(reader)
+    memo = _waveform_memo(self)
+    memo[id(self)] = reader
+    reader.__dict__ = deepcopy(vars(reader), memo)
     request = _Preparation(reader, execution, devices, graph)
     reader._terminal_preparation = request
     kwargs: dict[str, Any] = {} if devices is None else {'devices': devices}

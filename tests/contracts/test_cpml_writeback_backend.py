@@ -59,7 +59,7 @@ def test_backend_choice_is_python_at_trace_time(monkeypatch, backend, form):
     monkeypatch.setattr(jax, "default_backend", lambda: backend)
     assert _cpml_slab.writeback_form() == form
     traced = jax.make_jaxpr(lambda s: apply_cpml_e(
-        s, params, psi, grid, materials=materials, faces=("x_lo",)))(state)
+        s, params, psi, grid, inv_eps_r_update=(1 / materials.eps_r,) * 3, faces=("x_lo",)))(state)
     names = _primitives(traced)
     assert ("dynamic_update_slice" in names) == (form == "slab"), names
     assert ("select_n" in names) == (form == "padded"), names

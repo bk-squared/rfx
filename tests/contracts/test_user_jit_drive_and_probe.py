@@ -67,6 +67,9 @@ for _path in ('uniform', 'graded', 'multi-graded'):
         ROWS.append(_row(_path, _kind, 'forward', eps=True,
                          always=_path == 'multi-graded' and _kind == 'lumped'))
 
+for _kind in ('point', 'msl'):
+    ROWS.append(_row('multi-uniform', _kind, 'forward', eps=True, always=True))
+
 ROWS = [row for row in ROWS if row.id != 'multi-uniform-tfsf-closed-forward']
 
 assert not (XFAILS.keys() - {row.id for row in ROWS}), (
@@ -99,7 +102,7 @@ def _scene(path, kind, *, refusal=False, debye=False):
         mesh = {'dz_profile': DZ_MSL} if graded else {}
     if tfsf:
         domain, dx = (32.3e-3, 30.4e-3, 28.6e-3), 2e-3
-        if path == 'uniform' and kind == 'tfsf-open':
+        if kind == 'tfsf-open':
             domain = (32.3e-3, 32e-3, 30e-3)
         mesh = {'dx_profile': np.r_[np.full(7, 2.), 1.8, 2.2,
                                    2.3, np.full(6, 2.)] * 1e-3} if graded else {}
@@ -334,8 +337,6 @@ for _path in ('multi-uniform', 'multi-graded'):
     for _kind, _fragment in (('waveguide', 'waveguide'), ('msl-eigenmode', 'magnetic-source channel')):
         for _entry in ('run', 'forward'):
             REFUSALS.append((_path, _kind, _entry, False, False, NotImplementedError, _fragment))
-REFUSALS.extend(('multi-uniform', kind, 'forward', True, False, NotImplementedError,
-                 'eps_override') for kind in ('point', 'msl'))
 for _entry in ('run', 'forward'):
     REFUSALS.extend([
         ('graded', 'tfsf-oblique', _entry, False, False, ValueError, 'TFSF oblique incidence'),

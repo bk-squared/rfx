@@ -7,7 +7,7 @@ Two implementations:
 
 1. ``apply_kerr_update`` — modifies eps_r per timestep (legacy).
 2. ``apply_kerr_ade`` (in ``rfx.stepping.kerr``, re-exported here) — ADE polarisation-current correction applied
-   directly to the E-field after the standard linear update.  This is
+   directly to the E-field, after everything a step adds to it.  This is
    the recommended approach for integration into the ``jax.lax.scan``
    time loop because it avoids mutating material arrays.
 
@@ -19,8 +19,15 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import jax.numpy as jnp
+import numpy as np
 
 from rfx.core.yee import EPS_0
+from rfx.errors import RfxRefusal
+
+
+def refuse_complex_chi3(chi3, name="chi3"):
+    if np.iscomplexobj(chi3):
+        raise RfxRefusal(f"{name} is complex. The Kerr law takes a real chi3.")
 
 
 class KerrMaterial(NamedTuple):
@@ -35,10 +42,6 @@ class KerrMaterial(NamedTuple):
     """
     eps_r_linear: float
     chi3: float
-
-
-
-_KERR_FIXED_POINT_ITERS = 4
 
 
 

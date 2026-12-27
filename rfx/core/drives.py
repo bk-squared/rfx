@@ -1,7 +1,19 @@
 """Realized source tables and component-grouped soft-source injection."""
 from typing import NamedTuple
 
+import jax.numpy as jnp
 import numpy as np
+
+from rfx.core.jax_utils import is_tracer
+
+
+def mode_field_axes(mode):
+    """Electric and magnetic axes shared by drive admission and energy reads."""
+    if mode == "2d_tmz":
+        return (2,), (0, 1)
+    if mode == "2d_tez":
+        return (0, 1), (2,)
+    return (0, 1, 2), (0, 1, 2)
 
 
 class Drives(NamedTuple):
@@ -33,12 +45,16 @@ class StepDrives(NamedTuple):
     magnetic: Drives
 
 
-def drive_layout(meta, dtype, *, electric_only_path=None):
+def drive_layout(meta, dtype, *, electric_only_path=None, carried=()):
     """Static, host-side injection layout; never retains a waveform table.
 
     Scan bodies close over this layout and receive samples as scan arguments.
     NumPy indices/coefficients avoid capturing arrays pinned to one device in
     multi-process runners. ``Drives.waves`` is only populated by the assembler.
+
+    ``carried`` adds nodes that a source of ``meta`` also drives: rows
+    ``(source, component, cells, share)``, ``share`` the field per unit of the source's own
+    (:func:`rfx.stepping.lumped.coupled_drive_columns`).
     """
     nodes, coef, wave_id, owner = {}, {}, {}, {}
     for component in dict.fromkeys(s[3] for s in meta):
@@ -51,6 +67,16 @@ def drive_layout(meta, dtype, *, electric_only_path=None):
         coef[component] = np.ones(len(ids), dtype=dtype)
         wave_id[component] = np.asarray(ids, dtype=np.int32)
         owner[component] = np.asarray(ids, dtype=np.int32)
+    for source, component, cells, share in carried:
+        ids = np.full(len(cells), source, dtype=np.int32)
+        none = np.zeros(0, dtype=np.int32)
+        old = nodes.get(component, (none,) * 3)
+        nodes[component] = tuple(np.concatenate([old[axis], np.asarray(cells, dtype=np.int32)[:, axis]]) for axis in range(3))
+        before = coef.get(component, np.ones(0, dtype=dtype))
+        coef[component] = (jnp if is_tracer(share) or is_tracer(before) else np).concatenate(
+            [before, share.astype(dtype)])
+        for table in (wave_id, owner):
+            table[component] = np.concatenate([table.get(component, none), ids])
     return Drives(nodes, coef, wave_id, None, owner)
 
 

@@ -80,7 +80,7 @@ def stack_and_place(array, rows, mesh, *, outside="replicate"):
     if outside != "replicate":
         mask = rows.outside.reshape(rows.outside.shape + (1,) * (array.ndim - 1))
         stacked = xp.where(mask, xp.asarray(outside, dtype=array.dtype), stacked)
-    return place(jnp.asarray(stacked), NamedSharding(mesh, P('x')))
+    return place(stacked, NamedSharding(mesh, P('x')))
 
 
 def uniform_from_owned(array, layout, mesh, *, outside='replicate'):

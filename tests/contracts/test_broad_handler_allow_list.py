@@ -9,8 +9,8 @@ import pytest
 
 
 ALLOW_LIST = (
-    ('rfx/ringdown/_jax.py', 'host_poles', 'recorded in status (STATUS_FAILED)'),
     ('rfx/api/_ad_carry.py', 'read_carry', 're-raises with context'),
+    ('rfx/api/_ad_carry.py', 'pullback_step_bytes', 're-raises with context'),
     ('rfx/api/_ad_carry.py', 'linear_accumulators', 'recorded in warnings'),
     ('rfx/api/_ad_memory.py', '_ad_memory_static_accounting', 'recorded in grid_source'),
     ('rfx/api/_ad_memory.py', 'estimate_ad_memory', 'recorded in warning'),
@@ -48,6 +48,7 @@ ALLOW_LIST = (
     ('rfx/diagnostics.py', '_check_smoke', 'recorded in report.lines'),
     ('rfx/diagnostics.py', '_check_core_deps', 'recorded in report.lines'),
     ('rfx/diagnostics.py', '_check_optional_extras', 'recorded in report.lines'),
+    ('rfx/errors.py', '_resolve', 're-raises; the next reader computes the text again'),
     ('rfx/fidelity.py', 'fidelity_report', 'recorded in findings.exception / findings.detail'),
     ('rfx/geometry/smoothing.py', 'compute_smoothed_eps_nonuniform', 're-raises with context'),
     ('rfx/measurement/decay.py', 'dc_census', 'open user waveform; recorded in DCNotEvaluated.error; timeout propagates'),
@@ -63,6 +64,7 @@ ALLOW_LIST = (
     ('rfx/preflight/msl_reflector.py', 'msl_nearest_downstream_reflector', 'recorded in unevaluated'),
     ('rfx/preflight/msl_reflector.py', 'msl_nearest_downstream_reflector', 'recorded in unevaluated'),
     ('rfx/preflight/waveguide.py', '_waveguide_setup_planes', 'recorded in waveguide_setup_audit_skipped'),
+    ('rfx/sparams/_tail_witness.py', 'identify', 're-raises; records that the thinned record was refused'),
     ('rfx/sparams/waveguide.py', 'compute_waveguide_s_matrix', 'recorded in the UNCHECKED AccuracyWarning'),
     ('rfx/preflight/waveguide.py', '_waveguide_port_cutoff_reading', 'recorded in build_error'),
     ('rfx/profiling.py', 'profile_forward', 'recorded in cells'),
@@ -76,6 +78,8 @@ ALLOW_LIST = (
     ('rfx/realized_placement.py', '_probes', 'recorded in ProbeGeometry.error'),
     ('rfx/ringdown/__init__.py', '_judge_record', 'recorded in note'),
     ('rfx/ringdown/__init__.py', '_error_witnesses', 'recorded in RingdownWitness.note'),
+    ('rfx/ringdown/_identification_record.py', '_host_identify', 'recorded in capture.status and re-raised'),
+    ('rfx/ringdown/_jax.py', '_host_poles_callback', 'recorded in status (STATUS_FAILED)'),
     ('rfx/ringdown/_probe_channels.py', '_error_witnesses', 'recorded in RingdownWitness.note'),
     ('rfx/stepping/rank.py', '_staged_by_enclosing_program', 'fails closed: a probe failure refuses the run'),
     ('rfx/surrogate.py', 'export_geometry_sdf', 're-raises with context'),

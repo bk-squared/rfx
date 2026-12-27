@@ -158,7 +158,7 @@ rfx/
   simulation.py      compiled uniform-grid time loop
   runners/           uniform, non-uniform and multi-device runners
   core/              Yee update equations
-  boundaries/        CPML, UPML, PEC and PMC handling
+  boundaries/        CPML, PEC and PMC handling
   sources/           waveforms, plane waves, waveguide and coaxial ports
   sparams/           S-parameter extraction for each port family
   geometry/          shapes, CAD mesh import, rasterization

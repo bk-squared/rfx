@@ -145,14 +145,16 @@ def _stamp_lumped(materials, cell, value, component, total_name, record_name):
     i, j, k = (int(c) for c in cell)
     axis = lumped_axis(component)
     total = getattr(materials, total_name)
+    cells = getattr(materials, total_name + "_cells_xyz", None)
     parts = list(lumped_components(getattr(materials, record_name, None)))
     own = parts[axis]
     if own is None:
-        own = jnp.zeros_like(total)
+        own = jnp.zeros_like(total if cells is None else cells[axis])
     parts[axis] = own.at[i, j, k].add(value)
-    return materials._replace(**{
-        total_name: total.at[i, j, k].add(value),
-        record_name: tuple(parts)})
+    updates = {record_name: tuple(parts)}
+    if cells is None:
+        updates[total_name] = total.at[i, j, k].add(value)
+    return materials._replace(**updates)
 
 
 def stamp_lumped_sigma(materials, cell, value, component):
@@ -161,7 +163,8 @@ def stamp_lumped_sigma(materials, cell, value, component):
     ``component`` (``"ex"``, ``"ey"`` or ``"ez"``) is the edge the element
     sits on: the edge that starts at ``cell``'s node along that axis.
 
-    The stamp goes into ``materials.sigma`` as before -- a reader that wants
+    With component cells only the edge record receives the stamp.
+    With one array the stamp goes into ``materials.sigma`` as before -- a reader that wants
     the total conductivity at the cell still finds it there -- and into
     component ``component`` of ``materials.sigma_lumped``, which the E update
     removes before averaging over the edge's four cells and adds back at this
@@ -389,15 +392,11 @@ def setup_wire_port(grid, port, materials, pec_edge_masks=None, *, radius_sim=No
     port._drive_stamps.clear()
 
     if port.radius is not None:
-        from rfx.sources.wire_radius import stamp_wire_radius, require_radius_pole_clearance
-        if radius_sim is not None:
-            require_radius_pole_clearance(
-                radius_sim, grid, port.component,
-                [c for c, live in zip(cells, live_flags) if live], port=radius_port)
+        from rfx.sources.wire_radius import stamp_wire_radius
         materials = stamp_wire_radius(
             grid, materials, port.component, port.radius,
             [c for c, live in zip(cells, live_flags) if live],
-            pole_clearance=radius_sim is not None)
+            port=radius_port)
     for cell, live in zip(cells, live_flags):
         if not live:
             continue

@@ -236,11 +236,10 @@ def _run_s(axis, lane, monkeypatch, *, crop: bool, seen: list):
     The returned ``loops`` list carries, per ``msl_loop_current`` call, the
     Ampere-loop window the extractor selected and the shape of the plane it
     selected it from — the index-level record the witness below gates on.
-    Complete spy records without chaining spies between solves require the unpatched loop-current original captured at import, both eager and deferred plane-probe import sites patched, and the extractor's loop-current home module patched.
+    Complete spy records without chaining spies between solves require the unpatched loop-current original captured at import, the plane-probe home module patched, and the extractor's loop-current home module patched.
     """
     import warnings
     import rfx.probes.probes as _pp
-    import rfx.runners.uniform as _ru
     import rfx.sources.msl_port as _mp
     import rfx.sparams._msl_stages as _stages
 
@@ -271,7 +270,6 @@ def _run_s(axis, lane, monkeypatch, *, crop: bool, seen: list):
         return real_loop(hy_plane, hz_plane, **k)
 
     monkeypatch.setattr(_pp, "init_dft_plane_probe", spy)
-    monkeypatch.setattr(_ru, "init_dft_plane_probe", spy)
     monkeypatch.setattr(_stages, "_prepare_msl_drive", prepare_drive)
     monkeypatch.setattr(_mp, "msl_loop_current", loop_spy)
     sim = _thru_sim(axis, lane)

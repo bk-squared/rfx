@@ -29,6 +29,7 @@ CALLS = {
     "add_vector_probe": ((POINT,), {}),
     "add_dft_plane_probe": ((), {"axis": "z", "coordinate": 0.005, "region": (2, 4, 2, 4)}),
     "add_flux_monitor": ((), {"axis": "z", "coordinate": 0.005}),
+    "add_energy_windows": (("energy", [(0, 2, None)]), {}),
     "add_ntff_box": (((0.002,)*3, (0.008,)*3), {}),
     "add_current_moment_monitor": (((0.002,)*3, (0.008,)*3, 0.002, np.array([1e9])), {}),
     "add_refinement": (((0.003, 0.007),), {"ratio": 2, "validation": "research"}),

@@ -1,5 +1,6 @@
 """Completion of field-probe channels on their physical leapfrog clocks."""
 from dataclasses import replace
+from functools import partial
 import math
 from types import SimpleNamespace
 import warnings
@@ -182,7 +183,7 @@ def finish_probe_run(plan, result, n_user):
     if np.shape(full) != (plan.n_steps, n_user + n_int):
         raise RuntimeError(f"run(ringdown=...): unexpected probe series shape {np.shape(full)}")
     stripped = _user_geometry(result._replace(time_series=full[:, :n_user]), n_user, n_int)
-    spectra, report, nc = plan._host_report(result, np.asarray(full), n_user)
+    spectra, report, nc = rd._finish_host(plan, result, np.asarray(full), n_user)
     if nc is not None:
         if nc.name == 'echo_bound':
             spectra = np.full((len(plan.bins), len(plan._identification_columns())),
@@ -192,14 +193,8 @@ def finish_probe_run(plan, result, n_user):
             f"ring-down completion not produced -- {nc.name} failed: {nc.message} "
             f"Result.ringdown.probe_spectra is {value_note}; every other output of this run is as without ringdown=.",
             AccuracyWarning, stacklevel=user_stacklevel())
-    elif not report.ok:
-        failed = ", ".join(f"{w.name} {w.value:.3e} (bar {w.bar:.3e})"
-                           + (f" -- {w.note}" if w.note else "")
-                           for w in report.witnesses if w.judged and not w.ok)
-        warnings.warn(
-            f"ring-down completion: witness failed -- {failed}; Result.ringdown.probe_spectra "
-            "is not supported by its own check (see Result.ringdown.report).",
-            AccuracyWarning, stacklevel=user_stacklevel())
+    else:
+        report._warn_failed_witnesses("Result", "probe_spectra")
     return stripped._replace(ringdown=rd.RingdownResult(
         s_params=None, freqs=plan.bins, report=report, probe_spectra=spectra))
 
@@ -224,7 +219,7 @@ def forward_probe_report(ctx, res):
 
 
 def traced_probe_completion(plan, result, channels):
-    """Complete the raw probe columns; failures poison values and derivatives."""
+    """Complete the raw probe columns, retaining derivative-only guard refusals."""
     import jax.numpy as jnp
     from rfx.ringdown import _jax as rj
     from rfx.ringdown._forward_context import report_context
@@ -237,7 +232,8 @@ def traced_probe_completion(plan, result, channels):
     consistency = jnp.asarray(jnp.nan, dtype=jnp.real(channels).dtype)
     try:
         plan._check_solver_step(result)
-    except rd._NotCompleted:
+    except rd._NotCompleted as exc:
+        rd._forward_recipe(ctx, channels, failure=exc.message)
         nan = jnp.sum(channels) * jnp.nan
         spectra = jnp.broadcast_to(nan, (len(bins), len(plan.identification_keys))).astype(cdt)
         pole_nan = jnp.reshape(nan, (1,)).astype(cdt)
@@ -248,27 +244,33 @@ def traced_probe_completion(plan, result, channels):
             jnp.full(2, -1, jnp.int32), jnp.zeros(2, jnp.int32), ctx,
             poles=pole_nan, poles_long=pole_nan, pole_mask=mask, pole_mask_long=mask,
             probe_spectra=spectra, probe_spectra_long=spectra, cells=cells)
-    Y = channels[:, np.asarray(plan._identification_columns())].astype(rdt)
+    columns = plan._identification_columns()
+    Y = channels[:, np.asarray(columns)].astype(rdt)
     dt, n, spec = float(result.grid.dt), plan.n_steps, plan.spec
     ref_hz = probe_reference(plan)
 
-    def identify_window(window):
+    rd._forward_recipe(ctx, channels, dt=dt, raw=Y, columns=columns,
+                       arguments=rd._identify_kwargs(spec, ref_hz), callee=rd.identify)
+
+    def identify_window(window, n_record=n):
         require_field(plan, window)
         return rd._identify_completion_poles(
-            window, dt, 0, window.shape[0], n_record=n, freq_max=ref_hz,
-            guard=spec.guard, sv_rel=spec.sv_rel, unit_tol=spec.unit_tol)
+            window, dt, 0, window.shape[0], n_record=n_record, **rd._identify_kwargs(spec, ref_hz))
 
     stamp = jnp.asarray(probe_stamp(plan, dt), dtype=cdt)
     plain = plain_dft(Y, dt, bins)
-    out, status, counts, budgets, poles, masks, records = [], [], [], [], [], [], []
-    for n0 in (plan.n_start, plan.n_long):
-        factors, _retained = rd._identification_plan(n - n0, dt, ref_hz, Y.shape[1])
-        k_max = min(rd.static_pole_bound(n - n0, Y.shape[1], dt, ref_hz), rd.TRACED_POLE_BUDGET)
-        s0, mask, st, tail_arg, count = rj.host_poles(
-            identify_window if n0 == plan.n_start else rd._witness_identification(identify_window),
-            Y[n0:], k_max, dt, bins)
-        spectra, aux = rj.completion(Y, dt, bins, n0, s0, mask.astype(rdt),
-                                     tail_arg, plain=plain, return_aux=True, factors=factors)
+    out, status, counts, budgets, poles, masks, records, digests = [], [], [], [], [], [], [], []
+    derivative_status = []
+    for n0, n1 in ((plan.n_start, n), (plan.n_long, plan.n_long_stop)):
+        factors, _retained = rd._identification_plan(n1 - n0, dt, ref_hz, Y.shape[1])
+        k_max = min(rd.static_pole_bound(n1 - n0, Y.shape[1], dt, ref_hz), rd.TRACED_POLE_BUDGET)
+        s0, mask, st, tail_arg, count, *guard, digest = rj._host_poles_with_digest(
+            identify_window if n1 == n else rd._witness_identification(partial(identify_window, n_record=n1)),
+            Y[n0:n1], k_max, dt, bins, guard=True)
+        spectra, aux = rj.completion(Y[:n1], dt, bins, n0, s0, mask.astype(rdt),
+                                     tail_arg, plain=plain if n1 == n else plain_dft(Y[:n1], dt, bins),
+                                     return_aux=True, factors=factors, guard=guard)
+        derivative_status.append(aux.get("derivative_status", jnp.int32(rj.STATUS_OK)))
         st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
         factor = jnp.where(st == rj.STATUS_OK, 1.0, jnp.nan).astype(rdt)
         out.append(normalized(plan, spectra * stamp * factor, cdt))
@@ -278,12 +280,15 @@ def traced_probe_completion(plan, result, channels):
         status.append(st)
         counts.append(count)
         budgets.append(k_max)
+        digests.append(digest)
     from rfx.ringdown._echo import forward_closing_factor
     closing = forward_closing_factor(plan, dt, result.settling_echo_bound, dtype=rdt)
     out = [value * closing for value in out]
     return rd.RingdownForwardResult(
         None, None, jnp.asarray(bins, dtype=rdt), channels, (), None,
-        jnp.stack(status), consistency, jnp.stack(counts), jnp.asarray(budgets), ctx,
+        jnp.stack(status), consistency, jnp.stack(counts), jnp.asarray(budgets), rd._DerivativeReportContext(ctx),
         poles=poles[0], poles_long=poles[1], pole_mask=masks[0], pole_mask_long=masks[1],
         probe_spectra=out[0], probe_spectra_long=out[1], cells=cells,
-        echo_index=result.settling_echo_bound, coefficient_records=tuple(records))
+        echo_index=result.settling_echo_bound,
+        coefficient_records=rj._WindowRecords(records, jnp.stack(derivative_status))
+    )._with_window_digests(digests)

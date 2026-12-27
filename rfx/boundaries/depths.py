@@ -56,7 +56,7 @@ def resolve_face_depths(spec=None, *, budget: int, absorbing_axes="xyz",
                 f"face_layers[{name!r}]={depth} must be an integer between "
                 f"0 and cpml_layers={budget} (the allocation budget)."
             )
-        kind = Kind.ABSORBER if token in ("cpml", "upml") else Kind(token.upper())
+        kind = Kind.ABSORBER if token == "cpml" else Kind(token.upper())
         if name in pec_faces:
             kind = Kind.PEC
         elif name in pmc_faces:
@@ -109,7 +109,7 @@ def simulation_face_depths(sim):
 
 
 def has_positive_cpml_faces(spec, budget):
-    """The coax lane requires CPML, not UPML, on all six nonzero faces."""
+    """The coax lane requires CPML on all six nonzero faces."""
     return (all(token == "cpml" for _, _, token in spec.faces())
             and all(face.realized > 0 for face in resolve_face_depths(spec, budget=budget)))
 

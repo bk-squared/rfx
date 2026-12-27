@@ -144,7 +144,6 @@ SWEPT_PREFIXES: tuple[str, ...] = (
     "rfx/boundaries/setup.py",
     "rfx/boundaries/spec.py",
     "rfx/boundaries/tfsf.py",
-    "rfx/boundaries/upml.py",
     "rfx/boundaries/waveguide_edges.py",
     "rfx/checkpoint.py",
     "rfx/cli.py",

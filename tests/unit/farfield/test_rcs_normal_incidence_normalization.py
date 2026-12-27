@@ -149,7 +149,7 @@ def test_the_aux_line_launches_the_soft_source_closed_form():
                   f"closed-form error = {error_db:.12g} dB")
         assert np.all(np.abs(ratio_db - 20.0 * np.log10(expected)) <= TOL_DB), (
             res_per_lambda, np.round(ratio_db, 4), np.round(20 * np.log10(expected), 4))
-        assert np.all(ratio_db < -0.9), ratio_db
+        np.testing.assert_allclose(cfg.src_amp, 2.0 * s, rtol=1e-6)
 
 
 @pytest.mark.parametrize("polarization", ["ez", "ey"])

@@ -10,6 +10,8 @@ from rfx.io import save_simulation_dataset
 
 from .loader import execution_to_run_kwargs, simulation_from_dict
 
+_RUN_LENGTHS = ("n_steps", "num_periods", "until_decay")
+
 
 def run_and_save(yaml_path, output, **run_kwargs):
     """Build a simulation from YAML, run it, and save the dataset.
@@ -24,6 +26,9 @@ def run_and_save(yaml_path, output, **run_kwargs):
     **run_kwargs
         Override / supplement the ``execution`` block in the YAML. Anything
         passed here wins over the file's ``execution`` values.
+        A run length (``n_steps``, ``num_periods`` or ``until_decay``) replaces
+        every length in the file: ``n_steps``, ``num_periods`` and
+        ``s_param_n_steps``.
 
     Returns
     -------
@@ -42,6 +47,9 @@ def run_and_save(yaml_path, output, **run_kwargs):
     sim = simulation_from_dict(cfg)
 
     merged_kwargs = execution_to_run_kwargs(cfg.get("execution"))
+    if any(run_kwargs.get(name) is not None for name in _RUN_LENGTHS):
+        for name in ("n_steps", "num_periods", "s_param_n_steps"):
+            merged_kwargs.pop(name, None)
     merged_kwargs.update(run_kwargs)
 
     result = sim.run(**merged_kwargs)

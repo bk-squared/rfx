@@ -24,7 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from collections.abc import Iterable, Sequence
 
-from changed_paths import is_code_path, is_test_file, normalize
+from changed_paths import is_code_path, is_pytest_file, is_test_file, normalize
 
 
 def _candidates(tree: ast.AST) -> set[tuple[str, bool]]:
@@ -148,7 +148,7 @@ def select_tests(paths: Iterable[str], root: Path) -> list[str]:
         if propagated <= matched:
             break
         matched.update(propagated)
-    return sorted(file for file in matched if entries[file][2])
+    return sorted(file for file in matched if is_pytest_file(file))
 
 
 def _dynamic_existence_check(tree: ast.AST) -> bool:
@@ -263,7 +263,7 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
     selected = []
     for name in inventory:
         file = root / name
-        if not (file.name.startswith("test_") or file.name.endswith("_test.py")):
+        if not is_pytest_file(name):
             continue
         if name in readers and targets.isdisjoint(readers[name]):
             if all(matches(path, blob) for path, blob in dependencies[name].items()):
@@ -283,9 +283,10 @@ def select_contracts(paths: Iterable[str], root: Path) -> list[str] | None:
 def _test_sources(root: Path, head: str | None):
     """Read the requested revision in one batch, including tests outside contracts."""
     if not head:
-        for file in (root / "tests").rglob("test_*.py"):
-            if file.is_file():
-                yield file.relative_to(root).as_posix(), file.read_bytes()
+        for file in (root / "tests").rglob("*.py"):
+            name = file.relative_to(root).as_posix()
+            if is_pytest_file(name) and file.is_file():
+                yield name, file.read_bytes()
         return
     tree = subprocess.check_output(["git", "ls-tree", "-r", "-z", head, "--", "tests/"], cwd=root)
     entries = []
@@ -294,7 +295,7 @@ def _test_sources(root: Path, head: str | None):
             meta, raw_path = record.split(b"\t", 1)
             path = raw_path.decode()
             _, kind, oid = meta.split()
-            if kind == b"blob" and is_test_file(path):
+            if kind == b"blob" and is_pytest_file(path):
                 entries.append((path, oid))
     objects = io.BytesIO(subprocess.check_output(
         ["git", "cat-file", "--batch"], cwd=root, input=b"".join(oid + b"\n" for _, oid in entries),

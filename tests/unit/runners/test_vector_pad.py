@@ -763,3 +763,25 @@ def test_one_step_from_one_state_and_realized_operands(name, target, pad, monkey
         f'H {scale["h"]:.4e} probes {scale["probes"]:.4e}\n')
     assert_bars(f'one step {label}', by_length)
     jax.clear_caches()
+
+
+@pytest.mark.parametrize("target", ["aligned", "aligned_slow"])
+def test_padded_mixed_poles_with_spatial_damping_match_unpadded(target):
+    from rfx import drude_pole_map
+
+    def run(mode):
+        sim = Simulation(freq_max=15e9, domain=(.011, .010, .008), dx=.001, boundary="pec", cpml_layers=0)
+        pole = drude_pole_map(2 * np.pi * 4e9, lambda x, y, z: 1e9 * (1 + x))
+        sim.add_material("block", eps_r=2., debye_poles=[DebyePole(1., 1e-11)], lorentz_poles=[pole])
+        sim.add(Box((.002,) * 3, (.006,) * 3), material="block")
+        sim.add_source((.003,) * 3, "ez", waveform=PULSE, amplitude_kind="field")
+        sim.add_probe((.004,) * 3, "ez")
+        with vector_pad.force_pad(mode), vector_pad.record_plans() as plans:
+            result = sim.forward(n_steps=32, skip_preflight=True, checkpoint=False)
+        if mode != "off":
+            assert_padded(plans, mode)
+        return np.asarray(result.time_series)
+
+    reference = run("off")
+    assert np.max(abs(reference)) > 0
+    np.testing.assert_allclose(run(target), reference, rtol=0, atol=9 * np.spacing(np.max(abs(reference))))

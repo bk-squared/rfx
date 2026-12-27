@@ -127,18 +127,6 @@
             {"name": "lens-page-values.json", "url": "https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/lens-page-values.json", "bytes": 856219, "sha256": "0f52e00c44e4fe9ebc059f24149f8ad61955d25d29b71bcee2e1672f49bface9"},
             {"name": "result.json", "url": "https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/result.json", "bytes": 10389, "sha256": "d433daef8a17c843a1c6abd88811465f626ab2bdefc8eea72c869eda0b805598"}
           ]
-        },
-        {
-          "folder": "grin-lens-fan",
-          "base_url": "https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens-fan/",
-          "rfx_commit": "120868e624ff7504741d970a4440d643ba8d0df2",
-          "manifest_url": "https://remilab.cnu.ac.kr/share/cd6e343367e3/manifest.json",
-          "question": "Fan beam (flat over ±30° in one plane, narrow in the other)",
-          "result_json": "https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens-fan/result.json",
-          "files": [
-            {"name": "iterations.npz", "url": "https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens-fan/iterations.npz", "bytes": 16458366, "sha256": "8b45b86d2ea36f25dcb3c80399dc009342eb389b67a16bf9fd62cdbfe4d50d91"},
-            {"name": "result.json", "url": "https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens-fan/result.json", "bytes": 11567, "sha256": "b023125ec957314c2d56349c29b581273d382839c0949e45ebc1f9c2f75e7cb1"}
-          ]
         }
       ],
       "headlines": [

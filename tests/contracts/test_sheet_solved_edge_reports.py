@@ -1,20 +1,21 @@
 """A PEC sheet's in-plane size is reported where the solve puts its edges (#1375).
 
-A PEC sheet's in-plane edge is solved ``rfx.mesh_edges.EDGE_OFFSET`` (0.35)
-of the OUTSIDE cell beyond its last covered node.  So a sheet whose last node
-sits 0.35 cell inside the drawn edge (``edge_aware_profiles``) is solved at
-its drawn size, and a sheet with a node ON each drawn edge is solved 0.35
-cell too long at each end.  The reports must say the same, from one model
+A PEC sheet's in-plane edge is solved ``1/4*sqrt(h_t^2 + h_n^2)`` beyond its
+last covered node, with ``h_t`` the OUTSIDE cell and ``h_n`` the cell normal to
+the sheet (1 mm here).  So a sheet whose last node sits that far inside the
+drawn edge (``edge_aware_profiles(normal_cell=...)``) is solved at its drawn
+size, and a sheet with a node ON each drawn edge is solved that much too long
+at each end.  The reports must say the same, from one model
 (``rfx.mesh_edges.solved_sheet_span``): preflight's ``sheet_effective_size``
 fires only for the second board; the off-lattice census
 (``off_lattice_design_edges``) and ``fidelity_report`` measure each in-plane
 face as |solved edge - drawn edge|, so both are silent on the first board and
-read 0.35 x the outside cell on the second, and for every sheet face the
+read the rule at the outside cell on the second, and for every sheet face the
 census residual equals the fidelity report's.  Before #1375 both measured each
 face against its nearest node: they called the registered sheet 0.35 cell off
 and the on-node sheet exact, the opposite of what is solved.  A third board
-has two strips of the right solved length, each shifted 0.35 cell away from
-the gap between them (drawn gap 0.6 mm, solved gap 1.3 mm): sheet_effective_size cannot see it,
+has two strips of the right solved length, each shifted 0.354 cell away from
+the gap between them (drawn gap 0.6 mm, solved gap 1.29 mm): sheet_effective_size cannot see it,
 so the census must.
 
 Asymmetric on purpose: the sheet is not centred, and on the on-node board the
@@ -34,7 +35,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, Simulation
-from rfx.mesh_edges import EDGE_OFFSET, edge_aware_profiles
+from rfx.mesh_edges import edge_aware_profiles
 
 MM = 1e-3
 DX = 1e-3
@@ -49,6 +50,11 @@ ON_NODE_Y = np.array([1, 1, 1, 0.5, 0.6] + [0.55] * 10
 OUTSIDE = {"x": (0.7e-3, 0.8e-3), "y": (0.6e-3, 0.9e-3)}
 DRAWN = {"x": (X_LO, X_HI), "y": (Y_LO, Y_HI)}
 TOL_UM = 1e-6 * DX * 1e6
+
+
+def _past(cell):
+    """How far past its last node an edge is solved, with 1 mm cells in z."""
+    return 0.25 * np.hypot(cell, DX)
 
 
 def _sheet():
@@ -119,7 +125,7 @@ def _assert_census_is_the_fidelity_residual(issues, items):
 
 
 def test_registered_sheet_reports_its_drawn_size():
-    profiles = edge_aware_profiles(DOMAIN, DX, sheets=[_sheet()], axes="xy")
+    profiles = edge_aware_profiles(DOMAIN, DX, sheets=[_sheet()], axes="xy", normal_cell=DX)
     issues, items = _reports(_board(profiles))
     codes = [d["code"] for d in issues]
     assert "sheet_effective_size" not in codes, codes
@@ -139,7 +145,7 @@ def test_registered_sheet_reports_its_drawn_size():
 def test_sheet_continued_into_cpml_reports_only_the_free_end_residual():
     """The -1 mm end continues into CPML; compare it with the 0 mm domain face.
 
-    The free end covers node 8 mm and is solved at 8.35 mm, 50 um beyond
+    The free end covers node 8 mm and is solved at 8.354 mm, 54 um beyond
     its drawn 8.3 mm end. Removing the census's domain clamp reads 1 mm.
     """
     sim = Simulation(freq_max=10e9, domain=DOMAIN, dx=DX, boundary="cpml",
@@ -150,10 +156,10 @@ def test_sheet_continued_into_cpml_reports_only_the_free_end_residual():
     (item,) = items
     axis = _axes(item)["x"]
     assert np.allclose(axis["declared_um"], (0.0, 8300.0), rtol=0.0, atol=TOL_UM)
-    assert np.allclose(axis["realized_um"], (0.0, 8350.0), rtol=0.0, atol=TOL_UM)
-    assert np.allclose(axis["face_residual_um"], (0.0, 50.0), rtol=0.0, atol=TOL_UM)
+    assert np.allclose(axis["realized_um"], (0.0, 8353.5534), rtol=0.0, atol=TOL_UM)
+    assert np.allclose(axis["face_residual_um"], (0.0, 53.5534), rtol=0.0, atol=TOL_UM)
     rows = _census_rows(issues)
-    assert rows[("thin_conductor[0]", "x")] == pytest.approx(50.0, rel=1e-3), rows
+    assert rows[("thin_conductor[0]", "x")] == pytest.approx(53.5534, rel=1e-3), rows
     _assert_census_is_the_fidelity_residual(issues, items)
 
 
@@ -166,27 +172,27 @@ def test_on_node_sheet_reports_the_solved_overhang():
     axes = _axes(item)
     for a, (lo, hi) in DRAWN.items():
         c_lo, c_hi = OUTSIDE[a]
-        want = ((lo - EDGE_OFFSET * c_lo) * 1e6, (hi + EDGE_OFFSET * c_hi) * 1e6)
+        want = ((lo - _past(c_lo)) * 1e6, (hi + _past(c_hi)) * 1e6)
         got = axes[a]["realized_um"]
         assert np.allclose(got, want, rtol=0.0, atol=TOL_UM), (
             f"{a}: realized {got} um, solved edges {want} um")
         assert np.allclose(axes[a]["face_residual_um"],
-                           (EDGE_OFFSET * c_lo * 1e6, EDGE_OFFSET * c_hi * 1e6),
+                           (_past(c_lo) * 1e6, _past(c_hi) * 1e6),
                            rtol=0.0, atol=TOL_UM), axes[a]["face_residual_um"]
     kinds = sorted((f["kind"], f["axis"]) for f in item["findings"])
     assert kinds == [("off-lattice-face", "x"), ("off-lattice-face", "y")], kinds
     rows = _census_rows(issues)
     assert rows == pytest.approx({
-        ("thin_conductor[0]", "x"): EDGE_OFFSET * 0.8e-3 * 1e6,
-        ("thin_conductor[0]", "y"): EDGE_OFFSET * 0.9e-3 * 1e6}, rel=1e-3), rows
+        ("thin_conductor[0]", "x"): _past(0.8e-3) * 1e6,
+        ("thin_conductor[0]", "y"): _past(0.9e-3) * 1e6}, rel=1e-3), rows
     _assert_census_is_the_fidelity_residual(issues, items)
 
 
 def test_shifted_strips_of_the_right_size_are_reported():
     """Two strips drawn 2.0-6.7 and 7.3-12.0 mm on 1 mm cells.  Each covers
-    nodes 2-6 or 8-12 and is solved 4.7 mm long, its drawn length, so
-    sheet_effective_size is silent on x; but each is shifted 0.35 mm
-    away from the other, and the gap is solved 1.3 mm instead of 0.6."""
+    nodes 2-6 or 8-12 and is solved 4.707 mm long, its drawn length, so
+    sheet_effective_size is silent on x; but each is shifted 0.354 mm
+    away from the other, and the gap is solved 1.29 mm instead of 0.6."""
     sim = Simulation(freq_max=10e9, domain=(16 * MM, 8 * MM, 6 * MM), dx=MM,
                      snap="declared",
                      boundary="pec")
@@ -196,10 +202,10 @@ def test_shifted_strips_of_the_right_size_are_reported():
     ses = [d["message"] for d in issues if d["code"] == "sheet_effective_size"]
     assert all(" x: drawn" not in m.split(". OBSERVED")[0] for m in ses), ses
     rows = _census_rows(issues)
-    assert rows.get(("thin_conductor[0]", "x")) == pytest.approx(350.0, rel=1e-3), rows
-    assert rows.get(("thin_conductor[1]", "x")) == pytest.approx(350.0, rel=1e-3), rows
+    assert rows.get(("thin_conductor[0]", "x")) == pytest.approx(353.5534, rel=1e-3), rows
+    assert rows.get(("thin_conductor[1]", "x")) == pytest.approx(353.5534, rel=1e-3), rows
     xs = sorted(_axes(it)["x"]["realized_um"] for it in items)
-    assert np.allclose(xs, [(1650.0, 6350.0), (7650.0, 12350.0)],
+    assert np.allclose(xs, [(1646.4466, 6353.5534), (7646.4466, 12353.5534)],
                        rtol=0.0, atol=TOL_UM), xs
     _assert_census_is_the_fidelity_residual(issues, items)
 

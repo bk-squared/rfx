@@ -1,12 +1,14 @@
 """Mixed calculators refuse traced inputs before consuming declarations."""
 
+import re
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from rfx import Box, Simulation
-from rfx._traced_inputs import NonDifferentiableEntry, refuse_mixed_traced_entry
+from rfx._traced_inputs import NonDifferentiableEntry, TracedStaticInput, refuse_mixed_traced_entry
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.geometry.curved import CurvedPatch
 from rfx.sources.sources import GaussianPulse
@@ -17,37 +19,30 @@ WIDTH = 600e-6
 DX = H_SUB / 3.0
 
 
-def undecided(case, nominal, name, row):
-    return pytest.param(
-        case, nominal, name,
-        marks=pytest.mark.xfail(strict=True, reason=f"#2755: traced-input table row {row}"),
-        id=case,
-    )
-
-
 CASES = (
-    undecided("i:material_eps_r", 3.66, "material 'sub' eps_r", "Simulation.add_material.eps_r / Simulation.add_msl_port.eps_r_sub"),
+    ("i:material_eps_r", 3.66, "material 'sub' eps_r"),
     ("ii:pec_corner_x", 0.0, "shape 2 (Box) corner_lo"),
     ("iii:material_eps_r_explicit_anchor", 3.66, "material 'sub' eps_r"),
     ("iii:material_sigma", 0.0, "material 'sub' sigma"),
     ("iii:material_mu_r", 1.0, "material 'sub' mu_r"),
     ("iii:material_chi3", 0.0, "material 'sub' chi3"),
-    undecided("iii:lumped_impedance", 50.0, "port '1' impedance", "Simulation.add_port.impedance"),
-    undecided("iii:msl_impedance", 50.0, "port 'msl_0' impedance", "Simulation.add_msl_port.impedance"),
-    undecided("iii:msl_eps_r_sub", 3.66, "port 'msl_0' eps_r_sub", "Simulation.add_msl_port.eps_r_sub"),
-    undecided("iii:msl_width", WIDTH, "port 'msl_0' width", "Simulation.add_msl_port.width"),
-    undecided("iii:msl_height", H_SUB, "port 'msl_0' height", "Simulation.add_msl_port.height"),
-    undecided("iii:msl_position_x", 5.5e-3, "port 'msl_0' position", "Simulation.add_msl_port.position"),
     ("iii:frequency_scale", 1.0, "freqs"),
     ("iii:msl_waveform_f0", 2.5e9, "port 'msl_0' waveform f0"),
     ("iv:traced_mesh:x", 1.1, "dx_profile"),
     ("iv:traced_mesh:y", 1.1, "dy_profile"),
     ("iv:traced_mesh:z", 1.1, "dz_profile"),
     ("review:thin_conductor_thickness", 35e-6, "thin conductor 1 thickness"),
-    ("review:pinned_sheet_thickness", 35e-6, "pinned sheet 1 thickness"),
     ("review:lumped_waveform_f0", 2.5e9, "port '1' waveform f0"),
-    ("review:pinned_dt", 1e-13, "dt"),
-    ("review:non_dataclass_shape", 1e-3, "shape 3 (CurvedPatch) center"),
+)
+REFUSED_AT_THE_DECLARATION = (
+    ("iii:lumped_impedance", 50.0, "Simulation.add_port.impedance"),
+    ("iii:msl_impedance", 50.0, "Simulation.add_msl_port.impedance"),
+    ("iii:msl_eps_r_sub", 3.66, "Simulation.add_msl_port.eps_r_sub"),
+    ("iii:msl_width", WIDTH, "Simulation.add_msl_port.width"),
+    ("iii:msl_height", H_SUB, "Simulation.add_msl_port.height"),
+    ("iii:msl_position_x", 5.5e-3, "Simulation.add_msl_port.position"),
+    ("review:pinned_sheet_thickness", 35e-6, "Simulation.add_pinned_sheet.thickness"),
+    ("review:pinned_dt", 1e-13, "Simulation.__init__.dt"),
 )
 
 
@@ -161,6 +156,20 @@ def test_mixed_traced_entry_refusal(case, nominal, name, transform):
     assert "microstrip-only" in message
     assert "forward()" in message
     assert "lumped ports" in message
+
+
+@pytest.mark.parametrize("case,nominal,row", REFUSED_AT_THE_DECLARATION)
+@pytest.mark.parametrize("transform", (jax.grad, lambda fn: lambda x: jax.jvp(fn, (x,), (x,))), ids=("grad", "jvp"))
+def test_a_mixed_model_refuses_at_the_declaration(case, nominal, row, transform):
+    owner, _, parameter = row.rpartition(".")
+    with pytest.raises(TracedStaticInput, match=re.escape(f"{owner}({parameter}=")):
+        transform(lambda value: objective(value, case))(jnp.asarray(nominal))
+
+
+@pytest.mark.parametrize("transform", (jax.grad, lambda fn: lambda x: jax.jvp(fn, (x,), (x,))), ids=("grad", "jvp"))
+def test_a_traced_curved_patch_is_refused_before_the_solve(transform):
+    with pytest.raises(TracedStaticInput, match=r"CurvedPatch\(center=|Simulation\.add\(shape\.center="):
+        transform(lambda value: objective(value, "review:non_dataclass_shape"))(jnp.asarray(1e-3))
 
 
 def test_concrete_non_dataclass_shape_entry():

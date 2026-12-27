@@ -10,7 +10,7 @@ from rfx.boundaries.spec import Boundary, BoundarySpec
 
 
 U = 2.0**-13
-EDGE_OFFSET = 0.35
+EDGE_OFFSET = 0.25 * 2**0.5
 
 
 def _findings(sim, diagnostic_id):
@@ -97,10 +97,10 @@ def test_pin3_solved_edge_warns_when_last_node_clears_threshold(reverse):
     cells = [U] + [1.25 * U] * 14 + [U]
     sim = _board(cells, reverse=reverse)
     node_distance = sum(cells[:2])
-    solved_distance = node_distance - EDGE_OFFSET * cells[1]
+    solved_distance = node_distance - 0.25 * math.hypot(cells[1], U)
     threshold = max((2.2 / 3) * (3 * U), 2.2 * cells[0])
     assert node_distance == 2.25 * U
-    assert solved_distance == 1.8125 * U
+    assert solved_distance == pytest.approx(1.8498 * U, rel=1e-4)
     assert solved_distance < threshold <= node_distance
     hits = _findings(sim, "msl.lateral_clearance")
     assert len(hits) == 1

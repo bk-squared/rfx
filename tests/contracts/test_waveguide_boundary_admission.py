@@ -68,6 +68,14 @@ def test_explicit_absorber_is_refused_at_dispatch(skip, method, boundary):
         "declare boundary={'x': 'cpml', 'y': 'pec', 'z': 'pec'} (absorber on the port axis).")
 
 
+def test_waveguide_matrix_refuses_transverse_absorbers(before_step):
+    """The calculator requires PEC walls even with preflight disabled."""
+    sim = guide("cpml")
+    sim.add_waveguide_port(.03, direction="-x", f0=8e9, probe_offset=2, ref_offset=1)
+    with pytest.raises(ValueError, match="full-aperture waveguide requires PEC on y_hi, y_lo, z_hi, z_lo"):
+        sim.compute_waveguide_s_matrix(n_steps=2, skip_preflight=True)
+
+
 @pytest.mark.parametrize("skip", [False, True])
 def test_refusal_declaration_preserves_port_axis_depths(skip):
     import ast

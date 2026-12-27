@@ -11,13 +11,14 @@ import jax
 class SReadPorts:
     """Static ids of ports whose same-run accumulators formed returned S."""
     ids: tuple[str, ...] = ()
+    drives: tuple = ()
 
     def tree_flatten(self):
-        return (), self.ids
+        return self.drives, self.ids
 
     @classmethod
     def tree_unflatten(cls, ids, leaves):
-        return cls(ids)
+        return cls(ids, tuple(leaves))
 
 
 def read_ids(records, kind=None):
@@ -27,10 +28,9 @@ def read_ids(records, kind=None):
 
 def finish_forward(result):
     """Publish the ids selected by uniform forward's accumulator branch."""
-    from rfx.measurement.port_s_contract import uniform_record_pairs
-    pairs = uniform_record_pairs(result)
-    kind = 'coax' if result.coax_port_metadata else 'wire' if pairs is result.wire_port_sparams else 'lumped'
-    selected = read_ids(result.sparam_time_records, kind) if result.s_params is not None else SReadPorts()
+    kinds = ('coax',) if result.coax_port_metadata else ('wire', 'lumped')
+    selected = (SReadPorts(tuple(r.id for r in result.sparam_time_records or () if r.kind in kinds))
+                if result.s_params is not None else SReadPorts())
     return result._replace(sparam_read_ids=selected)
 
 
@@ -41,9 +41,8 @@ def s_read_records(result):
         return ()
     records = tuple(r for r in getattr(result, 'sparam_time_records', None) or () if r.id in ids.ids)
     if hasattr(getattr(result, 'grid', None), 'dx_arr'):
-        from dataclasses import replace
-        records = tuple(replace(r, channels=r.channels[:-1], samples=r.samples[..., :-1])
-                        if r.channels[-1:] == ('V_ref',) else r for r in records)
+        from rfx.measurement.time_records import _without_v_ref
+        records = _without_v_ref(records)
     return records
 
 
@@ -53,6 +52,62 @@ def record_selection_detail(result):
     return {'scored_port_record_ids': scored,
             'skipped_port_records': [{'id': r.id, 'reason': 'S not read'}
                                      for r in records if r.id not in scored]}
+
+
+def prior_drive_rows(result, bins, prior=None):
+    """Score the isolated drives only on concrete reads, including after jit.
+
+    Each drive is judged at ``result.freqs``; its per-frequency values are
+    placed on ``bins`` by frequency, never by position or count.
+    """
+    import numpy as np
+    from rfx.measurement.record_readers import port_s_reader
+    from rfx.sparams._tail_witness import port_record_witness
+
+    drives = getattr(getattr(result, 'sparam_read_ids', None), 'drives', ())
+    if drives:
+        scores = []
+        for records, metadata, end, echo in drives:
+            reader = port_s_reader(records, metadata, whole_port=True)
+            scores.append(port_record_witness(
+                records, result.dt, end, np.asarray(result.freqs, dtype=float),
+                freq_max=result.settling_freq_max, reader=reader, echo_bound=echo))
+        prior = drive_summary(scores)
+    rows = []
+    if prior:
+        judged = getattr(result, "freqs", None)
+        prior_bins = bins if judged is None else np.asarray(judged, dtype=float).reshape(-1)
+        if not np.array_equal(prior_bins, bins):
+            index = {value: i for i, value in enumerate(bins.tolist())}
+            places = np.array([index[value] for value in prior_bins.tolist()], dtype=int)
+            aligned: dict = {}
+            for key in ('share_per_bin', 'error_per_bin', 'drive_share_per_bin',
+                        'record_end_error_per_bin', 'kappa_per_bin', 'record_end_floor_per_bin'):
+                if key not in ('share_per_bin', 'error_per_bin') and not len(prior.get(key, ())):
+                    aligned[key] = ()
+                    continue
+                values = np.zeros(bins.size)
+                if len(prior.get(key, ())):
+                    np.maximum.at(values, places, prior[key])
+                aligned[key] = values
+            for key in ('record_end_error_per_entry', 'record_end_error_second_per_entry',
+                        'tails_per_channel', 'second_tails_per_channel'):
+                if prior.get(key):
+                    aligned[key] = {}
+                    for name, samples in prior[key].items():
+                        values = np.zeros(bins.size, dtype=np.asarray(samples).dtype)
+                        values[places] = samples
+                        aligned[key][name] = values
+            prior = {**prior, **aligned}
+        rows.append(prior)
+    return rows
+
+
+def drive_summary(scores):
+    import numpy as np
+    missing = [score for score in scores if not np.isfinite(score[0])]
+    db, detail = missing[0] if missing else max(scores, key=lambda score: score[0])
+    return {**detail, "db": db, "per_drive": [row for _, row in scores]}
 
 
 def forward_settling_witness(result):
@@ -74,11 +129,15 @@ def forward_settling_witness(result):
         source_end=(result.settling_probe_source_end_index
                     if result.settling_probe_source_end_index is not None
                     else result.settling_source_end_index),
-        port_source_end=result.settling_source_end_index, warn=False)
+        port_source_end=result.settling_source_end_index, warn=False,
+        prior_rows=prior_drive_rows(result, bins))
     from rfx.measurement.coverage import AccumulatorCoverage, with_coverage
     from rfx.measurement.record_end import with_echo_bound
     db, witness = with_coverage(db, witness, result.settling_coverage or AccumulatorCoverage())
     db, witness = with_echo_bound(db, witness, result.settling_echo_bound, result.dt)
+    for diagnostic in result.diagnostics:
+        if diagnostic.code == "settling.traced_waveform":
+            witness = {**witness, "reason": diagnostic.message}
     return db, {key: value for key, value in witness.items() if key != 'groups'}
 
 
@@ -91,7 +150,8 @@ def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
     """
     import numpy as np
     from rfx.probes.settling import probe_record_settling_witness
-    from rfx.sparams._tail_witness import port_record_witness
+    from rfx.sparams._tail_witness import port_record_witness, result_read_bins
+    from rfx.measurement.settling_bins import aligned_detail
     from rfx.measurement.settling import settling_db_from_port_records
 
     rows = [{**row, 'reads': ('S-parameters',)} for row in prior_rows]
@@ -109,16 +169,22 @@ def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
             reader=result_port_s_reader(result, records),
             echo_bound=getattr(result, 'settling_echo_bound', None))
         rows.append({**detail, 'reads': ('S-parameters',)})
+    field_reads = field_outputs_read(result)
+    field_bins = bins
     if getattr(result, 'waveguide_ports', None):
         db, detail = settling_db_from_port_records(
-            result.waveguide_ports.values(), freqs=bins,
+            result.waveguide_ports.values(), freqs=bins, _result_axis=True,
             freq_max=freq_max, return_detail=True,
             echo_bound=getattr(result, 'settling_echo_bound', None))
         rows.append({**detail, 'reads': ('S-parameters',)})
+        if field_reads:
+            field_bins = result_read_bins(result, fields_only=True)
     probe_db, probe_detail = probe_record_settling_witness(
         getattr(result, 'time_series', None), probe_info, warn=warn,
-        source_end_index=source_end, dt=dt, freqs=bins, freq_max=freq_max)
-    field_reads = field_outputs_read(result)
+        source_end_index=source_end, dt=dt, freqs=field_bins, freq_max=freq_max,
+        closing_bound=getattr(result, 'settling_echo_bound', None))
+    if field_bins is not bins:
+        probe_detail = aligned_detail(probe_detail, np.isin(bins, field_bins))
     probe_detail = {**probe_detail, 'reads': field_reads}
     if probe_info or (probe_info is None and probe_detail.get("status") != "absent"):
         db = probe_db
@@ -133,7 +199,7 @@ def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
     if not rows:
         return probe_db, {**probe_detail, 'groups': [probe_detail],
                           **record_selection_detail(result)}
-    detail = _combine_rows(rows, bins)
+    detail = {**_combine_rows(rows, bins), 'freqs_hz': bins}
     if len(rows) > 1:
         db = detail['db']
     by_reads: dict[tuple, list] = {}
@@ -152,26 +218,42 @@ def _combine_rows(rows, bins):
     from rfx.sparams._tail_witness import combine_witness_details
 
     detail = combine_witness_details(*rows) if len(rows) > 1 else rows[0]
-    if len(rows) > 1 and bins.size:
-        shares = np.maximum.reduce([row['share_per_bin'] for row in rows])
-        errors = np.maximum.reduce([row['error_per_bin'] for row in rows])
-        winning = np.argmax([row['share_per_bin'] for row in rows], axis=0)
-        drive_shares = np.array([row['drive_share_per_bin']
-                                 if len(row.get('drive_share_per_bin', ())) else np.zeros(bins.size)
-                                 for row in rows])[winning, np.arange(bins.size)]
+    if len(rows) == 1:
+        return detail
+
+    def maximum(members, key):
+        valid = np.array([row.get('eligible_per_bin', np.ones(len(row[key]), bool))
+                          for row in members])
+        active = valid.any(axis=0)
+        values = np.where(valid, [row[key] for row in members], -np.inf)
+        return np.where(active, values.max(axis=0), 0.), active, values.argmax(axis=0)
+
+    def worst(values, active):
+        if not active.any() or detail.get('modal_growth_only'):
+            return None
+        if np.any(values) or detail['status'] in {'pass', 'fail'}:
+            return float(bins[np.argmax(np.where(active, values, -np.inf))])
+        return float('nan')
+
+    if bins.size:
+        shares, active, winning = maximum(rows, 'share_per_bin')
+        errors = maximum(rows, 'error_per_bin')[0]
+        drives = np.array([row['drive_share_per_bin']
+                           if len(row.get('drive_share_per_bin', ())) else np.zeros(bins.size)
+                           for row in rows])
+        drive_shares = np.where(active, drives[winning, np.arange(bins.size)], 0.)
         detail = {**detail, 'share_per_bin': shares, 'error_per_bin': errors,
                   'drive_share_per_bin': (drive_shares if any(
                       len(row.get('drive_share_per_bin', ())) for row in rows) else ()),
-                  'worst_freq_hz': (float(bins[np.argmax(shares)])
-                                    if np.any(shares) or detail['status'] == 'pass'
-                                    else float('nan'))}
+                  'worst_freq_hz': worst(shares, active)}
+        if any('eligible_per_bin' in row for row in rows):
+            detail['eligible_per_bin'] = active
     quantity_rows = [row for row in rows if len(row.get('record_end_error_per_bin', ()))]
     if quantity_rows:
-        quantity = np.maximum.reduce([row['record_end_error_per_bin'] for row in quantity_rows])
+        quantity, valid, _ = maximum(quantity_rows, 'record_end_error_per_bin')
         detail = {**detail, 'record_end_error_per_bin': quantity,
-                  'kappa_per_bin': np.maximum.reduce([row['kappa_per_bin'] for row in quantity_rows]),
-                  'record_end_floor_per_bin': np.maximum.reduce([
-                      row['record_end_floor_per_bin'] for row in quantity_rows]),
+                  'kappa_per_bin': maximum(quantity_rows, 'kappa_per_bin')[0],
+                  'record_end_floor_per_bin': maximum(quantity_rows, 'record_end_floor_per_bin')[0],
                   'status_per_entry': {key: value for row in quantity_rows
                                        for key, value in row['status_per_entry'].items()},
                   'record_end_error_per_entry': {key: value for row in quantity_rows
@@ -179,7 +261,7 @@ def _combine_rows(rows, bins):
                   'record_end_error_second_per_entry': {key: value for row in quantity_rows
                                                 for key, value in (row.get('record_end_error_second_per_entry') or {}).items()}}
         if bins.size and detail['status'] in {'pass', 'fail'}:
-            detail['worst_freq_hz'] = float(bins[np.argmax(quantity)])
+            detail['worst_freq_hz'] = worst(quantity, valid)
     return detail
 
 

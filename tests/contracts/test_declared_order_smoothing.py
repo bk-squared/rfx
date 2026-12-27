@@ -108,8 +108,8 @@ def test_join_uses_latest_member_and_unknown_bounds():
     shapes = [a, d, c, unknown, a]
     groups = smoothing._medium_groups(shapes, grid)
     assert list(groups) == [(0, 4.), (1, 10.2), (2, 2.), (3, 4.)]
-    assert [[shapes.index((s, eps)) for s in group] for eps, group in groups.values()] == [
-        [0, 2], [1], [3], [0]]
+    drawn = [(eps, groups.pieces.get(key, group)) for key, (eps, group) in groups.items()]
+    assert [[shapes.index((s, eps)) for s in group] for eps, group in drawn] == [[0, 2], [1], [3], [0]]
 
 
 def test_periodic_images_and_axis_lengths():
@@ -162,8 +162,7 @@ def test_join_window_checks_every_later_painted_group(path, mode):
 def mesh_arrays(delta, mode, *, nominal=True, adjacent=False, order='ADC',
                 nearby=False, membership_only=False, windowed=False):
     """Centres and bounds clear the realized and nominal plane sets by >= 0.03 mm."""
-    from types import SimpleNamespace
-    from rfx.model.tensor_operands import full_tensor_eps, smoothing_nominal_h_max
+    from rfx.model.tensor_operands import smoothed_eps, smoothing_nominal_h_max
     profile = np.array([.001] * 4 + [.0008, .0012] * 2 + [.001] * 4)
     traced = isinstance(delta, jax.core.Tracer)
     widths = jnp.asarray(profile).at[4].add(delta).at[5].add(-delta) if traced else profile
@@ -186,9 +185,8 @@ def mesh_arrays(delta, mode, *, nominal=True, adjacent=False, order='ADC',
     if membership_only:
         return membership
     if mode == 'full_tensor':
-        result = full_tensor_eps(sim, grid, SimpleNamespace(eps_r=jnp.ones((), jnp.float32)), pairs)
-        arrays = {'diagonal': jnp.stack(result.diagonal), 'xi': jnp.stack(result.nodes.xi),
-                  'triplets': result.nodes.triplets}
+        result = smoothed_eps(sim, grid, None, pairs, 'full_tensor')
+        arrays = {'diagonal': jnp.stack(result.diagonal), 'cross': jnp.stack(result.nodes.cross)}
     else:
         arrays = {'diagonal': jnp.stack(smoothing.compute_smoothed_eps_nonuniform(
             grid, pairs, nominal_h_max=maximum, dtype='float32'))}
@@ -231,6 +229,22 @@ def test_traced_mesh_without_nominal_names_entries():
         jax.jit(lambda d: mesh_arrays(d, True, nominal=False))(0.)
     groups, _ = jax.jit(lambda d: mesh_arrays(d, True, nominal=False, adjacent=True))(0.)
     np.testing.assert_array_equal(groups, [0, 0])
+
+
+def test_forward_traced_mesh_requires_nominal_for_join(before_step):
+    """Joining two regions across another medium needs the traced mesh's nominal widths."""
+    def forward(delta):
+        widths = jnp.full(12, .001).at[4].add(delta).at[5].add(-delta)
+        sim = Simulation(freq_max=20e9, domain=(.012,) * 3, dx=.001, boundary='pec',
+                         dz_profile=widths, dt=.2 * .001 / 299792458., dt_min_cell=.0005)
+        sim.add_material('low', eps_r=4.)
+        sim.add_material('high', eps_r=10.2)
+        for shape, eps in b1_shapes():
+            sim.add(shape, material='low' if eps == 4. else 'high')
+        return sim.forward(n_steps=2, skip_preflight=True, subpixel_smoothing=True).time_series
+
+    with pytest.raises(RfxUnsupported, match=r'nominal_profiles.*entries 1 .* and 2 '):
+        jax.jit(forward)(0.)
 
 
 def test_periodic_grouping_on_both_sides_of_reach():

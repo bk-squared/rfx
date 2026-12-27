@@ -25,7 +25,7 @@ def _sim(*, graded=False):
         widths[8:11] *= [1.125, 1.25, 1.125]
         profiles = {f"d{axis}_profile": widths.copy() for axis in "xyz"}
         domain = (20.5 * U,) * 3
-    sim = Simulation(domain=domain, freq_max=1e9, dx=U,
+    sim = Simulation(domain=domain, freq_max=10e9, dx=U,
                      cpml_layers=8, boundary="cpml", **profiles)
     sim.add_source((5 * U,) * 3, "ez", amplitude_kind="current")
     return sim
@@ -128,7 +128,7 @@ def test_clamping_is_an_advisory_with_metres_and_strict_compatibility(graded, mo
 @pytest.mark.parametrize("nonuniform", [False, True])
 def test_decimal_boundary_roundoff_is_distinct_from_physical_overflow(overflow, nonuniform):
     profiles = {f"d{axis}_profile": np.full(20, .001) for axis in "xyz"} if nonuniform else {}
-    sim = Simulation(domain=(.020,) * 3, freq_max=1e9, dx=.001,
+    sim = Simulation(domain=(.020,) * 3, freq_max=10e9, dx=.001,
                      cpml_layers=8, boundary="cpml", **profiles)
     sim.add_source((.005,) * 3, "ez", amplitude_kind="current")
     lo, hi = .015, .020 + overflow

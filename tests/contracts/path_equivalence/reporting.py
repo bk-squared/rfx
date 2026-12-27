@@ -59,7 +59,7 @@ def group(failure):
         return 'port_samples'
     if failure.startswith(('lumped_port_sparams', 'wire_port_sparams', 's_params')):
         return 'port_dft'
-    if failure.startswith(('dft_planes', 'flux_monitors', 'ntff_data', 'current_moment_data')):
+    if failure.startswith(('energy_windows', 'dft_planes', 'flux_monitors', 'ntff_data', 'current_moment_data')):
         return 'observers'
     return 'execution'
 

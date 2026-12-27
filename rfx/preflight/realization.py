@@ -64,6 +64,8 @@ edge here reds most of the corpus rather than one line of one report.
 
 from __future__ import annotations
 
+from rfx._declarations import release_inspection as release_inspection
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from contextlib import contextmanager
@@ -390,7 +392,8 @@ class _CampaignStaticsContext:
     def _build(self) -> None:
         sim = self.sim
         profiles = (sim._dx_profile, sim._dy_profile, sim._dz_profile)
-        if is_tracer(sim._dx):
+        if is_tracer(sim._dx) or (sim._coaxial_ports and not sim._msl_ports
+                                  and any(is_tracer(p) for p in profiles)):
             self.error = "traced-mesh"
             return
         from rfx.geometry.rasterize_grid import (
@@ -404,6 +407,12 @@ class _CampaignStaticsContext:
                 self.lane = "nonuniform"
                 grid = sim._build_nonuniform_grid()
                 if any(p is not None and is_tracer(p) for p in profiles):
+                    if getattr(sim, "_msl_ports", ()) and any(
+                        grid.is_traced(axis) and axis in (grid.traced_cells or {})
+                        for axis in "xyz"
+                    ):
+                        self.error = "traced-mesh"
+                        return
                     from rfx._traced_inputs import nominal_geometry_grid
                     grid = nominal_geometry_grid(grid)
                 self.coords = coords_from_nonuniform_grid(grid)
@@ -481,7 +490,7 @@ class _CampaignStaticsContext:
     def metal(self):
         """Build metal once per context without writing the simulation or root.
 
-        Return the product for no coax port, a nonuniform lane, no root,
+        Return the product for no coax port, no root,
         an existing coax stamp, traced cell or edge arrays, or RfxRefusal
         from the stage. Catch only RfxRefusal; other exceptions propagate.
         """
@@ -491,7 +500,7 @@ class _CampaignStaticsContext:
         from rfx.model.coax_metal import coax_port_metal
         root = self.realized()
         metal = root
-        if (self.sim._coaxial_ports and self.lane == "uniform" and root is not None
+        if (self.sim._coaxial_ports and self.lane in ("uniform", "nonuniform") and root is not None
                 and not any(stage.stage == 'coax stamp' for stage in root.provenance)
                 and not any(is_tracer(array) for array in
                             jax.tree_util.tree_leaves((root.pec_cells, root.pec_edges)))):
@@ -591,17 +600,17 @@ class _CampaignStaticsContext:
                     return mid, (k, k + 1)
             return mid, None
 
+        from rfx.geometry.composite import drawn_entry, entry_labels
         from rfx.geometry.cross_section import section_entries
         sections = section_entries(sim, self.grid)
-        for i, entry in enumerate(sim._geometry):
-            section = sections[i].shape
+        for label, entry, sectioned in zip(entry_labels(sim), sim._geometry, sections):
+            section = sectioned.shape
             try:
                 mat = sim._resolve_material(entry.material_name)
             except KeyError:
                 continue
-            if mat.sigma < sim._PEC_SIGMA_THRESHOLD:
+            if not declared_as_pec(mat.sigma, sim._PEC_SIGMA_THRESHOLD, entry.material_name):
                 continue
-            label = f"geometry[{i}]"
             lo, hi = _bounds(section)
             try:
                 if id(entry) in products:
@@ -611,7 +620,7 @@ class _CampaignStaticsContext:
                         sim, self.grid, section, entry=entry)
                     cells, sheet, wire = classify_pec_entry(
                         solved, cast(GridCoords, self.coords), cast(GridCoords, self.centres), self.cell_sizes,
-                        name=entry.material_name, grid=self.grid)
+                        name=entry.material_name, part=getattr(entry, "part", None), grid=self.grid)
             except self._NARROW_EXCS as exc:
                 from rfx.model.conductor_planes import merged_plane_remedy
                 merge_text = merged_plane_remedy(label, (lo, hi) if lo is not None else None,
@@ -621,24 +630,24 @@ class _CampaignStaticsContext:
                 if merge_text:
                     error += " " + merge_text
                 out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=entry.shape,
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="refused",
                     error=error,
                     lo=lo, hi=hi))
                 continue
             if cells is not None:
                 out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=entry.shape,
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="volume", cells=cells, lo=lo, hi=hi, solved_shape=solved))
             elif sheet is not None:
                 mid, tie = _tie(sheet, lo, hi)
                 out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=entry.shape,
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="sheet", sheet=sheet, lo=lo, hi=hi, solved_shape=solved,
                     declared_mid=mid, tie_planes=tie))
             else:
                 out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=entry.shape,
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="wire", wire=wire, lo=lo, hi=hi))
         for i, tc in enumerate(getattr(sim, "_thin_conductors", ())):
             label = f"thin_conductor[{i}]"
@@ -846,13 +855,6 @@ def context_from_conductors(sim, conductors):
     return prepared_context(sim, conductors)
 
 
-def release_inspection(sim):
-    """Release the model-owned inspection products."""
-    sim._pf_campaign_ctx = None
-    sim._realized_geometry_record = None
-    sim._coax_geometry = None
-
-
 def clear_inspection_cache(self) -> None:
     """Release this model's cached inspection products.
 
@@ -956,7 +958,8 @@ _validate_cfg_assembly.__qualname__ = "_PreflightMixin._validate_cfg_assembly"
 
 def realization_node_inputs(sim, record, grid, *, active_axes):
     """Retain the declared bounds and interior node lines for the judge."""
-    declarations = {f'geometry[{i}]': e.shape for i, e in enumerate(sim._geometry)}
+    from rfx.geometry.composite import entry_labels
+    declarations = {label: e.shape for label, e in zip(entry_labels(sim), sim._geometry)}
     declarations.update({f'thin_conductor[{i}]': e.shape for i, e in enumerate(sim._thin_conductors)})
     bounds = {label: (None if (b := _shape_bounds(shape)) is None else
                       tuple(tuple(float(v) for v in side) for side in b[:2]))

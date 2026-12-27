@@ -114,8 +114,8 @@ def test_run_calculator_owner_availability(mesh, forward, row, kind):
     from tests.contracts.measurement_oracles import judge_metadata
     lane = ('fwd_' if forward else 'run_')+('uniform' if mesh == 'uniform' else 'nonuniform')
     sim = build(row, lane, graded=mesh == 'graded')
-    if kind == 'coax':
-        with pytest.raises(NotImplementedError, match='y-lo absorber leaves.*needs at least 1 wall cell' if mesh == 'uniform' else 'add_coaxial_port.*is not carried'):
+    if kind == 'coax' and mesh == 'graded':
+        with pytest.raises(NotImplementedError, match='add_coaxial_port.*need equal cells'):
             setup(sim, forward)
         actual = {}
     else:

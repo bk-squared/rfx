@@ -103,8 +103,8 @@ class _CompileMixin:
         """
         if self._boundary_spec.conformal_faces():
             return True
-        if any(self._resolve_material(e.material_name).sigma
-               >= self._PEC_SIGMA_THRESHOLD for e in self._geometry):
+        from rfx.model.materials import assembled_as_pec
+        if any(assembled_as_pec(self, e) for e in self._geometry):
             return True
         return any(getattr(tc, "is_pec", False)
                    for tc in (getattr(self, "_thin_conductors", ()) or ()))
@@ -357,6 +357,21 @@ class _CompileMixin:
             )
         return (lo_idx, hi_idx), actual_span
 
+    def _waveguide_axis_slice(self, entry, grid, axis):
+        """Nodes of a port's aperture on one axis, and its width between the walls the run solves."""
+        i = "xyz".index(axis)
+        requested, inside = getattr(entry, f"{axis}_range"), grid.interior[i]
+        node = grid.node_of(axis, inside.stop - 1)
+        nodes, width = self._range_to_slice(requested, node, grid.dx, grid.shape[i],
+                                            grid.axis_pads[i], getattr(grid, f"pad_{axis}_hi"))
+        if nodes[1] < inside.stop:
+            return nodes, width
+        wall = grid.conformal_wall_ends.get(axis, node)
+        if requested is None:
+            drawn = self._domain[i]
+            return nodes, drawn if abs(wall - drawn) <= 1e-9 * grid.dx else wall
+        return nodes, width if wall == node else width - (node - wall)
+
     def _default_waveguide_f0(self, freqs) -> float:
         """Default waveguide source center = center of the requested DFT band.
 
@@ -409,15 +424,8 @@ class _CompileMixin:
                 f"{normal_axis}-domain after grid snapping; reduce ref_offset/probe_offset, "
                 "flip direction, or move x_position inward"
             )
-        if normal_axis == "x":
-            u_slice, a_span = self._range_to_slice(entry.y_range, self._domain[1], grid.dx, grid.ny, grid.axis_pads[1], grid.pad_y_hi)
-            v_slice, b_span = self._range_to_slice(entry.z_range, self._domain[2], grid.dx, grid.nz, grid.axis_pads[2], grid.pad_z_hi)
-        elif normal_axis == "y":
-            u_slice, a_span = self._range_to_slice(entry.x_range, self._domain[0], grid.dx, grid.nx, grid.axis_pads[0], grid.pad_x_hi)
-            v_slice, b_span = self._range_to_slice(entry.z_range, self._domain[2], grid.dx, grid.nz, grid.axis_pads[2], grid.pad_z_hi)
-        else:
-            u_slice, a_span = self._range_to_slice(entry.x_range, self._domain[0], grid.dx, grid.nx, grid.axis_pads[0], grid.pad_x_hi)
-            v_slice, b_span = self._range_to_slice(entry.y_range, self._domain[1], grid.dx, grid.ny, grid.axis_pads[1], grid.pad_y_hi)
+        (u_slice, a_span), (v_slice, b_span) = (
+            self._waveguide_axis_slice(entry, grid, axis) for axis in "xyz" if axis != normal_axis)
         u_slice, v_slice = _node_span_to_cell_span(u_slice), _node_span_to_cell_span(v_slice)
         port = WaveguidePort(
             x_index=x_index,
@@ -432,6 +440,7 @@ class _CompileMixin:
             normal_axis=normal_axis,
             u_slice=u_slice,
             v_slice=v_slice,
+            incident_table_tol=entry.incident_table_tol,
         )
         if entry.n_modes > 1:
             cfgs = init_multimode_waveguide_port(
@@ -477,6 +486,7 @@ class _CompileMixin:
         from rfx.runners.nonuniform import build_nonuniform_grid
         from rfx._internal._precision import resolve_field_dtype
         from rfx.boundaries.depths import resolve_face_depths
+        from rfx.boundaries.tfsf import graded_wrapped_axes
         periodic = self._periodic_axes or ""
         if cpml_axes is None:
             cpml_axes = "".join(a for a in "xyz" if a not in periodic)
@@ -501,6 +511,7 @@ class _CompileMixin:
             nominal_profiles=getattr(self, "_nominal_profiles", None),
             automatic=self._declared_mesh["_dx"] is None,
             snap=getattr(self, "_snap", "strict"),
+            wrapped_axes=graded_wrapped_axes(self),
         )
         from rfx.boundaries.features import judge_wall_axes
         judge_wall_axes(self, grid, boundary_depths=depths)

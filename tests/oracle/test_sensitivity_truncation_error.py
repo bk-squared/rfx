@@ -88,6 +88,20 @@ def test_vectorized_float32(xp):
     assert sensitivity_truncation_error(2.0, d).dtype == xp.float32
 
 
+@pytest.mark.parametrize("evaluate", [
+    lambda x, d: sensitivity_truncation_error(x, d),
+    lambda x, d: sensitivity_truncation_error(jnp.asarray(x), jnp.asarray(d)),
+    lambda x, d: jax.jit(sensitivity_truncation_error)(x, d),
+], ids=["numpy", "jax", "jax-jit"])
+def test_half_precision_matches_quadrature(evaluate):
+    x = np.array([15.3984375, 17.5, 16, 2], dtype=np.float16)
+    d = np.array([3500, 3000, 4500, 0], dtype=np.float16)
+    actual = evaluate(x, d)
+    assert actual.dtype == np.float16
+    np.testing.assert_allclose(np.asarray(actual, np.float64),
+                               [0.01106849, 0.00131827, 0.00810253, 0.4060058497], rtol=2**-10, atol=0)
+
+
 @pytest.mark.parametrize("xp", [np, jnp], ids=["numpy", "jax"])
 def test_concrete_array_refusals(xp):
     with pytest.raises(ValueError):

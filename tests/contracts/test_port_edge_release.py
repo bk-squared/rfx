@@ -283,11 +283,11 @@ def test_c5_result_gradient(lane,kind):
 
 
 def test_c6_coax_refusal(monkeypatch):
-    sim=Simulation(freq_max=10e9,domain=(.016,.016,.012),dx=.001,boundary='cpml',cpml_layers=4)
+    sim=Simulation(freq_max=10e9,domain=(.016,.016,.012),dx=.0005,boundary='cpml',cpml_layers=4)
     sim.add_coaxial_port((.008,.008,0.),face='bottom',pin_length=.005)
     import rfx.simulation as kernel
     monkeypatch.setattr(kernel,'run',lambda *a,**k:pytest.fail('stepped'))
-    with pytest.raises(NotImplementedError,match=r'add_coaxial_port\(\): domain too short; needs at least 50 line cells; lengthen the line by'):
+    with pytest.raises(NotImplementedError,match=r'add_coaxial_port\(\): domain too short; needs at least \d+ line cells; lengthen the line by'):
         sim.forward(pec_occupancy_override=jnp.zeros(sim._build_grid().shape),n_steps=2,skip_preflight=True)
 
 
@@ -312,7 +312,7 @@ def test_c6_graded_distributed_port_occupancy(monkeypatch,kind):
                     distributed=True,devices=jax.devices(),skip_preflight=True)
 
 
-@pytest.mark.parametrize('refusal',['distributed','subgrid','run'])
+@pytest.mark.parametrize('refusal',['subgrid','run'])
 def test_c6_other_refusals(monkeypatch,refusal):
     sim,grid,_,_=model('uniform','ez')
     import rfx.simulation as kernel
@@ -321,9 +321,6 @@ def test_c6_other_refusals(monkeypatch,refusal):
     if refusal=='run':
         with pytest.raises(TypeError,match="unexpected keyword argument 'pec_occupancy_override'"):
             sim.run(**kwargs)
-    elif refusal=='distributed':
-        with pytest.raises(NotImplementedError,match="takes none of forward\\(\\)'s override or design arguments"):
-            sim.forward(distributed=True,**kwargs)
     else:
         sim.add_refinement(z_range=(.003,.007),ratio=2)
         with pytest.raises(NotImplementedError,match='refinement|subgrid'):
@@ -462,7 +459,7 @@ def waveguide_model(lane='uniform'):
         sim.add_waveguide_port(direction='+x', x_position=.01,
                                y_range=(.004, .026) if partial else (0., 11 * .002),
                                z_range=(.004, .014) if partial else (0., 5 * .002), n_modes=1)
-        sim.add_probe(position=(.03, .01143, .00508), component='ey')
+        sim.add_probe(position=(.03, .01143, .00508), component='ez')
         if partial:
             for lo, hi in (
                 ((0., .002, .002), (.05, .004, .016)),

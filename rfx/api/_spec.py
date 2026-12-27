@@ -467,14 +467,7 @@ class ADCompiledMemoryCertificate(NamedTuple):
         return json.dumps(self.to_dict(), **options)
 
 
-from rfx.api._result_health import _nonfinite_fields
-
-
-_NONFINITE_CAUSE_HINT = (
-    "the FDTD likely diverged. Common causes: dt above CFL, conformal=True "
-    "at fine dx (a known NaN), "
-    "PEC inside the CPML region, or a sub-cell PEC feature."
-)
+from rfx.api._result_health import _nonfinite_cause, _nonfinite_fields
 
 
 def _warn_if_nonfinite_result(result, *, context: str) -> None:
@@ -488,7 +481,7 @@ def _warn_if_nonfinite_result(result, *, context: str) -> None:
     import warnings as _w
 
     _w.warn(
-        f"[{context}] result contains non-finite values in {detail} — {_NONFINITE_CAUSE_HINT}",
+        f"[{context}] result contains non-finite values in {detail} — {_nonfinite_cause(result)}",
         AccuracyWarning, stacklevel=user_stacklevel(),
     )
 
@@ -524,6 +517,8 @@ class Result(NamedTuple):
         NTFF box specification (needed for ``compute_far_field``).
     dft_planes : dict[str, DFTPlaneProbe] or None
         Frequency-domain plane probes keyed by name.
+    energy_windows : dict or None
+        Weighted stored energy and component losses keyed by observer name.
     waveguide_ports : dict[str, WaveguidePortConfig] or None
         Final accumulated waveguide-port configs keyed by name.
     waveguide_sparams : dict[str, WaveguideSParamResult] or None
@@ -541,6 +536,13 @@ class Result(NamedTuple):
     settling_witness : dict or None
         Status, reason, per-bin tail shares and identification errors, and
         selected-record provenance for the value witness.
+    drive_fields : tuple
+        Completed NTFF surfaces and incident waves from each lumped or wire S
+        column in matrix order, empty without a box or port S. The main
+        ``ntff_data`` continues to use the declared excitations.
+    source_end_index : int or None
+        Record sample after which every drive has ended at the farthest probe;
+        the record's length when a drive has not ended, None when unknown.
     In ``snapshot_axes`` and ``state``, E samples are at integer steps of ``dt`` and H samples are half a step behind.
     """
     state: object
@@ -572,7 +574,10 @@ class Result(NamedTuple):
     sparam_read_ids: object = None
     dft_time_records: object = None
     settling_echo_bound: object = None
+    energy_windows: dict | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
+    drive_fields: tuple = ()
+    source_end_index: int | None = None
 
     def find_resonances(self, freq_range=None, probe_idx=0,
                          source_decay_time=None, bandpass=None,
@@ -584,9 +589,9 @@ class Result(NamedTuple):
         freq_range : (f_min, f_max) in Hz, or None to use stored range
         probe_idx : which probe to analyze
         source_decay_time : float or None
-            Time (s) after which source has decayed. If None, auto-
-            computed as 2×(3/π/f_center/bandwidth) — skips the Gaussian
-            excitation region for clean ring-down analysis.
+            Time (s) after which source has decayed. If None, the window
+            starts at 2×(3/π/f_center/bandwidth) or at ``source_end_index``,
+            whichever is later, so a drive of small bandwidth is skipped too.
             Explicit times must be nonnegative. The window starts at
             ``ceil(source_decay_time / dt)``; zero uses the whole record.
         bandpass : bool or None
@@ -597,9 +602,8 @@ class Result(NamedTuple):
             waveform exposes ``t0`` (``GaussianPulse`` /
             ``ModulatedGaussian``: ``t0 = cutoff*tau``), the auto window
             starts at ``2*t0`` so a longer-onset pulse (e.g.
-            ``cutoff=4.5`` → ``9*tau``) is fully skipped. Without a
-            waveform the historical cutoff=3 envelope (``2*(3*tau)``) is
-            used, bitwise-identical to the previous hardcode.
+            ``cutoff=4.5`` → ``9*tau``) is fully skipped. With a waveform
+            ``source_end_index`` is not read.
 
         Returns
         -------
@@ -638,10 +642,13 @@ class Result(NamedTuple):
                 DeprecationWarning, stacklevel=2,
             )
 
+        first_sample = 0
         if source_decay_time is None:
             source_decay_time = _auto_source_decay_time(fr, waveform)
+            if waveform is None and self.source_end_index is not None:
+                first_sample = self.source_end_index
 
-        return _ring_down_modes(ts, self.dt, fr[0], fr[1], source_decay_time)
+        return _ring_down_modes(ts, self.dt, fr[0], fr[1], source_decay_time, first_sample=first_sample)
 
     def assert_finite(self, *, raise_on_nonfinite: bool = False) -> bool:
         """Check that the result's observables contain no NaN/Inf.
@@ -665,7 +672,7 @@ class Result(NamedTuple):
         detail = ", ".join(f"{n} ({c} value(s))" for n, c in bad)
         msg = (
             f"Result contains non-finite values in {detail} — "
-            f"{_NONFINITE_CAUSE_HINT}"
+            f"{_nonfinite_cause(self)}"
         )
         if raise_on_nonfinite:
             raise ValueError(msg)
@@ -951,6 +958,7 @@ class ForwardResult(NamedTuple):
     settling_echo_bound: object = None
     snapshots: object = None
     snapshot_axes: object = None
+    energy_windows: dict | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
 
 
@@ -1085,6 +1093,7 @@ class _WaveguidePortEntry:
     n_modes: int = 1
     waveform: str = "modulated_gaussian"
     mode_profile: str = "analytic"
+    incident_table_tol: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1116,7 +1125,7 @@ class CoaxialLineReflectionResult(NamedTuple):
     ``recurrence_residual`` gates single-TEM validity per frequency (0 = clean).
     ``annulus_cells=(outer-inner)/dx`` below ~3.5 degrades high-frequency reflection.
     ``status`` is ``"passed"``, ``"under_resolved"`` (coarse annulus), or
-    ``"contaminated"`` (recurrence gate exceeded at any frequency).
+    ``"contaminated"`` (recurrence gate exceeded, or no wave found, at any frequency).
     ``settling_db`` and ``settling_witness`` judge all plane voltages and the probe against the two-port's -40 dB bar.
     The ``eps_scale`` path returns nan and an undetermined witness.
     """
@@ -1435,16 +1444,17 @@ class MSLSMatrixResult(MSLFeedPlaneFields):
     assembly : str, optional
         Which rule produced ``S`` — ``"multi_drive_solve"`` (normal:
         ``S = B·A⁻¹`` over all drives) or
-        ``"single_ratio_fallback"``. The fallback is taken when the solve
-        returns non-finite entries on a degenerate drive system; it is the
-        SUPERSEDED per-column rule ``S[j, d] = b_j / a_d``, which reports a
+        ``"single_ratio_fallback"``. The fallback is taken at each frequency
+        where the drives are degenerate and the solve has no finite answer;
+        ``cond_a`` is at least 1e300 there, and the other frequencies keep the
+        solve. It is the SUPERSEDED per-column rule ``S[j, d] = b_j / a_d``, which reports a
         passive port's echo as the driven port's own reflection whenever
         that port is not matched. Read the Returns section of
         :func:`rfx.sparams.msl.compute_msl_s_matrix` before trusting a
         fallback result. ``None`` while tracing.
     cond_a : (n_freqs,) float, optional
         Per-frequency condition number of the power-wave drive matrix ``A``
-        (one common row scale cancels from this condition number). Bounds
+        with each incident column at unit infinity norm. Bounds
         DEGENERACY of the drive system only — it is **not** a reliability
         or accuracy score, and a low value does not certify the result
         (same contract as the coax lane's
@@ -1456,9 +1466,9 @@ class MSLSMatrixResult(MSLFeedPlaneFields):
         scan failed to bracket its residual optimum at bin *k* — the raw
         argmin sat at an edge node of the ±35% window around the analytic
         Hammerstad-Jensen guess, or the refined β landed within half a
-        grid step of a window limit.  ``Z0[p, k]`` (and ``beta[k]`` for
-        ``p = 0``) at such a bin is the scan-window limit, NOT a
-        measurement — do not quote it. Fitted Z0/beta do not enter S11/S21,
+        grid step of a window limit. The mask is also True if the probes
+        cannot distinguish the waves. Do not quote fitted Z0 or beta at
+        those bins. Fitted Z0/beta do not enter S11/S21,
         which use the analytic Z0 anchor and measured V/I. This separation
         does not certify the V/I or reference impedance: shared record
         contamination can affect both the fit and S. The
@@ -1558,8 +1568,8 @@ class MixedSMatrixResult(MSLFeedPlaneFields):
         own driven run, same criterion as
         :attr:`MSLSMatrixResult.beta_railed`.  In this lane
         the N-probe fit is DIAGNOSTIC ONLY (the |Zc| deviation warning);
-        a True bin means that diagnostic's β/|Zc| are the scan-window
-        limit, not a measurement. Fitted beta/Z0 do not enter S, but
+        a True bin means the fit reached a scan limit or could not
+        distinguish the waves. Fitted beta/Z0 do not enter S, but
         this does not certify their shared measured V/I.
     fit_span_phase : (n_msl, n_freqs) float, optional
         The line's phase across the probes at that bin, the quantity the

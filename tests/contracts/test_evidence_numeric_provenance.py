@@ -297,10 +297,6 @@ CLASSIFIED_DOC_DIRS = ("docs/public/**/*.mdx",)
 CLASSIFICATION: dict[str, str] = {
     "docs/public/api/generated/index.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/api/machine-readable.mdx": NO_ARTIFACT_REFERENCE,
-    "docs/public/examples/teaching/boundary-reflection.mdx": NO_ARTIFACT_REFERENCE,
-    "docs/public/examples/teaching/cavity-standing-wave.mdx": NO_ARTIFACT_REFERENCE,
-    "docs/public/examples/teaching/dielectric-interface.mdx": NO_ARTIFACT_REFERENCE,
-    "docs/public/guide/first-run.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/api/functions.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/api/geometry-materials.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/api/index.mdx": NO_ARTIFACT_REFERENCE,
@@ -316,7 +312,6 @@ CLASSIFICATION: dict[str, str] = {
     "docs/public/project/deprecation-policy.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/project/structure.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/start/concepts.mdx": NO_ARTIFACT_REFERENCE,
-    "docs/public/examples/first-patch.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/start/install.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/model/materials.mdx": NO_ARTIFACT_REFERENCE,
     "docs/public/run/memory-and-speed.mdx": NO_ARTIFACT_REFERENCE,

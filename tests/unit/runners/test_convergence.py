@@ -175,6 +175,52 @@ def test_convergence_summary():
     assert "2.00" in text
 
 
+def _study(metrics, dx=(4e-3, 2e-3, 1e-3)):
+    """A study whose run at each cell size returns the given metric."""
+    class Fixed:
+        def __init__(self, value):
+            self.value = value
+
+        def run(self, **_):
+            return self.value
+
+    table = dict(zip(dx, metrics))
+    return convergence_study(lambda h: Fixed(table[h]), dx, float)
+
+
+@pytest.mark.parametrize("metrics, reason", [
+    ((1.0, 2.0, 1.5), "turns back"),
+    ((1.0, 1.1, 2.0), "or not at all"),
+    ((1.0, 2.0, 2.75), "more slowly than order 0.5"),
+    ((1.0, 2.0, 2.0001), "too small for any order"),
+    ((1.0, float("nan"), 1.2), "not finite"),
+])
+def test_report_gives_the_reason_where_the_meshes_show_no_limit(metrics, reason):
+    """Neither the table nor either figure names an extrapolated value or an order."""
+    pytest.importorskip("matplotlib").use("Agg")
+    import matplotlib.pyplot as plt
+
+    study = _study(metrics)
+    text = study.summary()
+    assert "Extrapolated value : none" in text and reason in text and "order  :" not in text
+    assert text.splitlines()[-3].endswith("0.0000%")
+    one = plt.subplots()[1]
+    study.plot(ax=one)
+    both = study.plot().axes
+    for axes in (one, both[0]):
+        labels = [entry.get_text() for entry in axes.get_legend().get_texts()]
+        assert any(reason in label for label in labels) and not any("Extrapolated" in label for label in labels)
+    assert both[1].get_legend() is None and "finest mesh" in both[1].get_ylabel()
+    plt.close("all")
+
+
+def test_report_names_an_order_that_was_not_measured():
+    measured = _study([5.0 + h**2 for h in (4e-3, 2e-3, 1e-3)]).summary()
+    assert "Extrapolated value : 5\n" in measured and measured.endswith("Convergence order  : 2.00")
+    assert _study((1.0, 2.0), (2e-3, 1e-3)).summary().endswith("2.00 (assumed: two meshes)")
+    assert "agree to rounding" in _study((1.0, 2.0, 2.0)).summary()
+
+
 def test_convergence_too_few_dx_raises():
     """Passing fewer than 2 dx values should raise ValueError."""
     with pytest.raises(ValueError, match="at least 2"):

@@ -1,10 +1,10 @@
-"""Unsupported periodic combinations refuse on both graded public entries."""
+"""Periodic boundary admission on both graded public entries."""
 import jax
 import numpy as np
 import pytest
 
 from rfx import Simulation
-from rfx.boundaries.spec import BoundarySpec
+from rfx.boundaries.spec import Boundary, BoundarySpec
 from tests.unit.boundaries.graded_periodic_cases import simulation
 
 
@@ -34,15 +34,44 @@ def test_nonconstant_periodic_profile_refuses(entry, skip_preflight, axis):
 
 @pytest.mark.parametrize("entry", ["run", "forward"])
 @pytest.mark.parametrize("skip_preflight", [False, True])
-@pytest.mark.parametrize("domain", [(.020, .003, .005), (.020, .028, .021)],
-                         ids=["broadside", "induced-wrap-3d"])
-def test_plane_wave_with_periodic_graded_mesh_refuses(entry, skip_preflight, domain):
-    sim = Simulation(20e9, domain, dx=.001, cpml_layers=8,
-                     boundary=BoundarySpec(x="cpml", y="periodic", z="periodic"),
-                     dx_profile=np.full(round(domain[0] / .001), .001))
+@pytest.mark.parametrize("axis", ["y", "z"])
+def test_plane_wave_with_one_periodic_side_axis_on_graded_mesh_refuses(entry, skip_preflight, axis):
+    sides = {a: "periodic" if a == axis else "cpml" for a in "yz"}
+    sim = Simulation(20e9, (.020, .028, .028), dx=.001, cpml_layers=8, boundary=BoundarySpec(x="cpml", **sides),
+                     dx_profile=np.full(20, .001))
     sim.add_tfsf_source(f0=10e9, margin=3)
-    with pytest.raises(NotImplementedError, match="plane wave.*periodic.*'yz'.*use the uniform mesh"):
+    with pytest.raises(NotImplementedError, match=f"plane wave with only '{axis}' periodic.*both y and z periodic"):
         getattr(sim, entry)(n_steps=1, skip_preflight=skip_preflight)
+
+
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("direction,ends", [("+x", ("pec", "cpml")), ("-x", ("cpml", "pmc"))])
+def test_a_wall_the_plane_wave_never_meets_refuses(entry, direction, ends):
+    sim = Simulation(20e9, (.030, .004, .004), dx=.001, cpml_layers=6, dx_profile=np.full(30, .001),
+                     boundary=BoundarySpec(x=Boundary(*ends), y="periodic", z="periodic"))
+    sim.add_tfsf_source(f0=10e9, margin=3, direction=direction)
+    with pytest.raises(ValueError, match="CPML on the source side"):
+        getattr(sim, entry)(n_steps=1, skip_preflight=True)
+
+
+@pytest.mark.parametrize("entry", ["run", "forward"])
+@pytest.mark.parametrize("direction,ends,bounds", [
+    ("+x", ("cpml", "pec"), (9, 36)), ("-x", ("pmc", "cpml"), (0, 27)),
+])
+def test_periodic_plane_wave_reaches_far_wall(entry, direction, ends, bounds):
+    def record(profile):
+        sim = Simulation(15e9, (.030, .006, .006), dx=.001, cpml_layers=6, dx_profile=profile,
+                         boundary=BoundarySpec(x=Boundary(*ends), y="periodic", z="periodic"))
+        sim.add_tfsf_source(f0=8e9, bandwidth=.8, margin=3, direction=direction)
+        sim.add_probe((.015, .003, .003), "ez")
+        trace = np.asarray(getattr(sim, entry)(n_steps=220).time_series)
+        assert sim.tfsf_box_indices() == {"x": bounds}
+        return trace
+
+    uniform = record(None)
+    peak = np.float32(np.max(np.abs(uniform)))
+    assert peak > 0
+    np.testing.assert_allclose(record(np.full(30, .001)), uniform, atol=9 * np.spacing(peak), rtol=0)
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
 from math import ceil, log
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.optimize import linprog
@@ -15,6 +16,9 @@ from scipy.sparse.csgraph import structural_rank
 from scipy.sparse.linalg import lsqr
 
 from rfx.errors import EdgeAwareProfileRefusal
+
+if TYPE_CHECKING:
+    from rfx.mesh_edges import _UniformBlock
 
 
 _FLOOR = 0.1
@@ -41,6 +45,7 @@ class _Event:
     pin: float | None = None
     edge: int | None = None
     drawn: float | None = None
+    block: _UniformBlock | None = None
 
     @property
     def face(self):
@@ -105,16 +110,31 @@ def _bounds(event, floor):
     return (event.pin, event.pin) if event.pin is not None else (floor, _CEILING)
 
 
-def _events(lo, hi, dx, faces, edges, boundary_cell, edge_offset):
+def _events(lo, hi, dx, faces, edges, boundary_cell, edge_offset, blocks=()):
+    """Represent a uniform run by one pinned width at its midpoint.
+
+    Each neighbouring length equation consumes half the run. The two
+    seam ratios see its actual cell width. Repetition adds no variation
+    and adds a constant to every path cost.
+    """
     pin = None if boundary_cell is None else boundary_cell / dx
-    events = [_Event(0.0, right=float(pin is not None), pin=pin, drawn=lo)]
+    first = None if blocks and blocks[0].lo == lo else pin
+    last = None if blocks and blocks[-1].hi == hi else pin
+    events = [_Event(0.0, right=float(first is not None), pin=first, drawn=lo)]
     events.extend(_Event((face - lo) / dx, drawn=float(face))
-                  for face in sorted(set(faces)) if lo < face < hi)
+                  for face in sorted(set(faces)) if lo < face < hi
+                  and not any(block.covers(face) for block in blocks))
+    for block in blocks:
+        half = block.count / 2
+        mid = block.lo + half * block.cell
+        events.append(_Event((mid - lo) / dx, half, half, block.cell / dx,
+                             drawn=mid, block=block))
     for index, edge in enumerate(edges):
         left = edge_offset if edge.metal_side == -1 else 1.0 - edge_offset
         events.append(_Event((edge.position - lo) / dx, left, 1.0 - left,
                              edge=index, drawn=float(edge.position)))
-    events.append(_Event((hi - lo) / dx, left=float(pin is not None), pin=pin, drawn=hi))
+    events.append(_Event((hi - lo) / dx, left=float(last is not None),
+                         pin=last, drawn=hi))
     def order(event):
         side = -1 if event.edge is not None and event.left == 1.0 else 0
         if event.edge is not None and event.left == 0.0:
@@ -190,6 +210,60 @@ def _project(left, right, state, count, floor, ratio):
                   state.cost + count + int(not right.face), state, count)
 
 
+@dataclass(frozen=True)
+class _RunBounds:
+    low: float
+    high: float
+    minimum_span: float
+    slack: float
+
+
+def _projection_guard(count):
+    """Allow ten primal feasibility tolerances per width before bypassing HiGHS."""
+    return (count + 2) * 10 * _OPTIONS["primal_feasibility_tolerance"]
+
+
+def _envelope(left, right, state, count, floor, ratio):
+    """Intersect the span bounds for each split between a left prefix and a right ratio ramp."""
+    gap = right.position - left.position
+    low, high = state.low, state.high
+    if low < floor or 0 < left.right <= 1e-9 or 0 < right.left <= 1e-9:
+        return _RunBounds(low, high, 0.0, 0.0)
+    shortest, longest = left.right * low, left.right * high
+    prefixes = [(0.0, 0.0), (shortest, longest)]
+    for _ in range(count):
+        low = max(floor, low / ratio)
+        high = min(_CEILING, high * ratio)
+        if low > high:
+            return _RunBounds(low, high, 0.0, high - low)
+        shortest += low
+        longest += high
+        prefixes.append((shortest, longest))
+
+    step = 1.0 if right.face else ratio
+    lower, upper = _bounds(right, floor)
+    lower, upper = max(lower, low / step), min(upper, high * step)
+    if lower > upper:
+        return _RunBounds(lower, upper, 0.0, upper - lower)
+    end_low, end_high = lower, upper
+    minimum, maximum = 0.0, float("inf")
+    down = up = right.left
+    growth = step
+    for i, (shortest, longest) in enumerate(reversed(prefixes)):
+        minimum = max(minimum, shortest + down * end_low)
+        maximum = min(maximum, longest + up * end_high)
+        if down:
+            upper = min(upper, (gap - shortest) / down)
+            lower = max(lower, (gap - longest) / up)
+        if growth * end_low >= max(_CEILING, state.high) and end_high <= growth * min(floor, state.low):
+            break
+        weight = left.right if i == count else 1.0
+        down += weight / growth
+        up += weight * growth
+        growth *= ratio
+    return _RunBounds(lower, upper, minimum, min(gap - minimum, maximum - gap))
+
+
 def _union(states, costs):
     if costs:
         kept: list[_State] = []
@@ -207,18 +281,32 @@ def _union(states, costs):
     return merged
 
 
-def _forward(events, floor, ratio, *, costs=False):
+def _forward(events, floor, ratio, *, costs=False, exact=False):
     low, high = _bounds(events[0], floor)
     if low < floor or high < low:
         return [[] for _ in events]
     stages = [[_State(low, high, int(not events[0].face))]]
     for left, right in zip(events, events[1:]):
         projected = []
+        bottom, top = _bounds(right, floor)
+        full_cost = float("inf")
         for state in stages[-1]:
             for count in _count_window(left, right, state, floor, ratio):
-                interval = _project(left, right, state, count, floor, ratio)
+                if state.cost + count + int(not right.face) >= full_cost:
+                    break
+                bounds = _envelope(left, right, state, count, floor, ratio)
+                guard = _projection_guard(count)
+                if bounds.slack < -guard:
+                    continue
+                if costs or exact or bounds.low > bounds.high or bounds.slack <= guard:
+                    interval = _project(left, right, state, count, floor, ratio)
+                else:
+                    interval = _State(bounds.low, bounds.high)
                 if interval is not None:
                     projected.append(interval)
+                    if interval.low == bottom and interval.high == top:
+                        full_cost = interval.cost if costs else 0
+                        break
         stages.append(_union(projected, costs))
     return stages
 
@@ -307,24 +395,63 @@ def _whole_axis(events, counts, floor, ratio):
     return exact[:cell_count], edge_indices
 
 
-def _search_cells(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset, *, feasible_only=False):
-    """Return normalized cells and edge indices, or None for an empty feasible set."""
+def _expand_blocks(cells, indices, events, counts):
+    """Expand each pinned variable directly in metres, preserving its bits."""
+    repeats = np.ones(cells.size, dtype=int)
+    index = int(not events[0].face)
+    for event, count in zip(events[1:], counts):
+        index += count
+        if event.block is not None:
+            cells[index] = event.block.cell
+            repeats[index] = event.block.count
+        index += int(not event.face)
+    starts = np.cumsum(repeats) - repeats
+    return np.repeat(cells, repeats), {k: int(starts[i]) for k, i in indices.items()}
+
+
+def _search_cells(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset, *,
+                  feasible_only=False, blocks=()):
+    """Return cells in metres and edge indices, or None for an empty feasible set."""
     _check_ceiling(lo, hi, dx, boundary_cell)
-    events = _events(lo, hi, dx, faces, edges, boundary_cell, edge_offset)
+    events = _events(lo, hi, dx, faces, edges, boundary_cell, edge_offset, blocks)
+    if blocks:
+        axis = _REQUEST.get()[0]
+        for block in blocks:
+            if (boundary_cell is not None and block.cell != boundary_cell
+                    and (block.lo == lo or block.hi == hi)):
+                end = events[0] if block.lo == lo else events[-1]
+                raise _block_refusal(axis, block, end, end,
+                                     f"boundary_cell={boundary_cell!r}")
+        for i, event in enumerate(events):
+            if event.pin is not None and event.pin < _FLOOR:
+                block = event.block or (blocks[0] if i == 0 else blocks[-1])
+                j = max(0, i - 1)
+                raise _block_refusal(axis, block, events[j], events[j + 1],
+                                     f"the dx/10 search floor of {dx / 10!r} m")
+    extra = sum(block.count - 1 for block in blocks)
     minimum = int(not events[0].face) + sum(
         _count_window(left, right, _State(*_bounds(left, _FLOOR)), _FLOOR, ratio).start
         + int(not right.face) for left, right in zip(events, events[1:])
     )
-    _check_ceiling(lo, hi, dx, boundary_cell, minimum=minimum)
+    _check_ceiling(lo, hi, dx, boundary_cell, minimum=minimum + extra)
     forward = _forward(events, _FLOOR, ratio)
     backward = _backward(events, _FLOOR, ratio)
     if bool(forward[-1]) != bool(backward[0]):
         raise RuntimeError("forward and mirrored backward feasibility disagree")
+    if blocks and not forward[-1]:
+        i = next(i for i, stage in enumerate(forward) if not stage)
+        left, right = events[i - 1:i + 1]
+        block = left.block or right.block or min(
+            blocks, key=lambda u: min(abs(u.hi - left.drawn), abs(u.lo - right.drawn)))
+        raise _block_refusal(axis, block, left, right,
+                             f"max_ratio={ratio}, dx={dx}, edge_offset={edge_offset}")
     if not forward[-1]:
         return None
     if feasible_only:
         return True
     low, high = _FLOOR, min(_CEILING, (hi - lo) / dx)
+    if blocks:
+        high = min(high, *(e.pin for e in events if e.pin is not None))
     while high - low > 1e-6:
         middle = (low + high) / 2.0
         if _forward(events, middle, ratio)[-1]:
@@ -335,29 +462,35 @@ def _search_cells(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset, *
     if not final:
         raise RuntimeError(f"edge-aware final interval set is empty: drawing={(lo, hi, faces, edges)!r}")
     state = min(final, key=lambda item: item.cost)
-    _check_ceiling(lo, hi, dx, boundary_cell, minimum=state.cost)
+    _check_ceiling(lo, hi, dx, boundary_cell, minimum=state.cost + extra)
     counts = []
     while state.parent is not None:
         counts.append(state.count)
         state = state.parent
-    cells, edge_indices = _whole_axis(events, list(reversed(counts)), low, ratio)
-    return cells, edge_indices
+    counts.reverse()
+    cells, edge_indices = _whole_axis(events, counts, low, ratio)
+    if blocks:
+        return _expand_blocks(cells * dx, edge_indices, events, counts)
+    return cells * dx, edge_indices
 
 
-def _search_profile(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset, *, axis="unspecified"):
+def _search_profile(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset, *,
+                    axis="unspecified", blocks=()):
     from rfx.mesh_edges import EdgeAwareProfile
 
     drawing = f"[{lo!r}, {hi!r}], faces={faces!r}, sheet_edges={edges!r}, dx={dx!r}"
     try:
-        found = _search_cells(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset)
+        found = _search_cells(lo, hi, dx, faces, edges, ratio, boundary_cell,
+                              edge_offset, blocks=blocks)
         if found is None:
             return None
-        normalized, indices = found
-        cells = np.asarray(normalized * dx, dtype=np.float64)
+        cells, indices = found
+        cells = np.asarray(cells, dtype=np.float64)
         if boundary_cell is not None:
             cells[0] = cells[-1] = boundary_cell
         nodes = lo + np.concatenate(([0.0], np.cumsum(cells)))
         tol = 1e-9 * dx
+        face_tol = max(tol, 1e-12) if blocks else tol
         allowed = np.full(cells.size, _CEILING * dx)
         if boundary_cell is not None:
             allowed[0] = allowed[-1] = max(dx, boundary_cell)
@@ -367,7 +500,7 @@ def _search_profile(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset,
             and np.all(cells[1:] <= ratio * cells[:-1] * (1.0 + 1e-9))
             and np.all(cells[:-1] <= ratio * cells[1:] * (1.0 + 1e-9))
             and abs(nodes[-1] - hi) <= tol
-            and all(np.min(np.abs(nodes - face)) <= tol for face in faces)
+            and all(np.min(np.abs(nodes - face)) <= face_tol for face in faces)
         )
         ends, edge_cells = [], []
         for index, edge in enumerate(edges):
@@ -448,7 +581,7 @@ def _find_route(drawings, dx, ratio, boundary_cell, edge_offset, *, pins_x=False
 
 
 def _gap_intervals(left, right, states, ratio):
-    """Project run length with its neighbouring sizes free inside their intervals."""
+    """Keep the exact intervals that can bracket the drawn length."""
     if (left.pin is not None and left.pin < _FLOOR) or (right.pin is not None and right.pin < _FLOOR):
         return []
     largest = max(0.0, right.position - left.position)
@@ -456,8 +589,15 @@ def _gap_intervals(left, right, states, ratio):
     ramp = ceil(log(cap / _WINDOW_FLOOR) / log(ratio))
     last = ceil(largest / cap) + 2 * ramp + 2
     intervals = []
+    above = float("inf")
     for state in states:
         for count in range(last + 1):
+            if count * _FLOOR > above + 1e-9:
+                break
+            if above < float("inf"):
+                envelope = _envelope(left, right, state, count, _FLOOR, ratio)
+                if envelope.minimum_span > above + _projection_guard(count):
+                    continue
             inequalities, limits, equalities, targets, bounds, span = _run_problem(
                 left, right, state, count, _FLOOR, ratio, length=False,
             )
@@ -471,23 +611,38 @@ def _gap_intervals(left, right, states, ratio):
             maximum = float("inf") if high.status == 3 else float(span @ _exact_vertex(
                 high, inequalities, limits, equalities, targets, bounds,
             ))
-            intervals.append(_State(float(span @ minimum), maximum))
+            start = float(span @ minimum)
+            if start > largest:
+                above = min(above, start)
+            intervals.append(_State(start, maximum))
     return _union(intervals, False)
+
+
+def _gap_fits(left, right, state, ratio):
+    if state.low < _FLOOR or _bounds(right, _FLOOR)[0] < _FLOOR:
+        return False
+    for count in _count_window(left, right, state, _FLOOR, ratio):
+        bounds = _envelope(left, right, state, count, _FLOOR, ratio)
+        if bounds.low <= bounds.high and bounds.slack > _projection_guard(count):
+            return True
+    return False
 
 
 def _diagnose(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset):
     events = _events(lo, hi, dx, faces, edges, boundary_cell, edge_offset)
-    forward = _forward(events, _FLOOR, ratio)
-    _backward(events, _FLOOR, ratio)
     blocked = []
     for index, (left, right) in enumerate(zip(events, events[1:])):
-        intervals = _gap_intervals(left, right, [_State(*_bounds(left, _FLOOR))], ratio)
         gap = right.position - left.position
+        state = _State(*_bounds(left, _FLOOR))
+        if _gap_fits(left, right, state, ratio):
+            continue
+        intervals = _gap_intervals(left, right, [state], ratio)
         if not any(interval.low - 1e-10 <= gap <= interval.high + 1e-10 for interval in intervals):
             blocked.append((index, intervals))
     kind = "local"
     if not blocked:
         kind = "forward"
+        forward = _forward(events, _FLOOR, ratio, exact=True)
         index = next(i for i in range(len(events) - 1) if forward[i] and not forward[i + 1])
         blocked = [(index, _gap_intervals(events[index], events[index + 1], forward[index], ratio))]
     runs = []
@@ -608,22 +763,62 @@ def _complete_refusal(refusal, drawings, dx, ratio, boundary_cell, edge_offset, 
     return refusal
 
 
-def _fallback(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset):
+def _defer_refusal(refusal, drawings, dx, ratio, boundary_cell, edge_offset, *, single=False):
+    refusal._route_follows_dx = boundary_cell is None
+    refusal._advice = lambda exc: _complete_refusal(
+        exc, drawings, dx, ratio, boundary_cell, edge_offset, single=single)
+    return refusal
+
+
+def _block_refusal(axis, block, left, right, reason):
+    """Name the physical gap, excluding the pinned block's own length."""
+    def describe(event):
+        if event.block is not None:
+            return str(event.block)
+        if event.edge is not None:
+            return f"sheet edge at {event.drawn!r} m"
+        if event.pin is not None:
+            return f"boundary_cell at {event.drawn!r} m"
+        return f"face at {event.drawn!r} m"
+
+    a = left.block.hi if left.block else left.drawn
+    b = right.block.lo if right.block else right.drawn
+    neighbours = [describe(e) for e in (left, right) if e.block != block]
+    conflict = " and ".join(dict.fromkeys(neighbours))
+    refusal = EdgeAwareProfileRefusal(
+        f"Axis {axis} cannot keep {block} whole. "
+        f"Conflict with {conflict} under {reason}.")
+    refusal.axis = axis
+    refusal.diagnostic_kind = "forward"
+    refusal.blocked_runs = [dict(lo=a, hi=b, gap=b - a,
+                                 nearest_below=None, nearest_above=None)]
+    refusal.route_dx = refusal.route_boundary_cell = None
+    return refusal
+
+
+def _fallback(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset, *,
+              blocks=()):
     axis, defer_route = _REQUEST.get()
-    profile = _search_profile(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset, axis=axis)
+    profile = _search_profile(lo, hi, dx, faces, edges, ratio, boundary_cell,
+                              edge_offset, axis=axis, blocks=blocks)
     if profile is not None:
         return profile
-    try:
-        kind, runs = _diagnose(lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset)
-    except RuntimeError as exc:
-        raise RuntimeError(f"edge-aware diagnostic internal error on axis {axis}, drawing="
-                           f"{(lo, hi, faces, edges)!r}: {exc}") from exc
+
+    def diagnose(error):
+        try:
+            error.diagnostic_kind, error.blocked_runs = _diagnose(
+                lo, hi, dx, faces, edges, ratio, boundary_cell, edge_offset)
+        except RuntimeError as exc:
+            raise RuntimeError(f"edge-aware diagnostic internal error on axis {axis}, drawing="
+                               f"{(lo, hi, faces, edges)!r}: {exc}") from exc
+
     refusal = EdgeAwareProfileRefusal()
-    refusal.axis, refusal.diagnostic_kind, refusal.blocked_runs = axis, kind, runs
+    refusal.axis = axis
+    refusal._diagnostic = diagnose
     refusal.route_dx = refusal.route_boundary_cell = None
     refusal._rule = (dx, ratio, boundary_cell, edge_offset)
     refusal._route_follows_dx = False
     if not defer_route:
-        _complete_refusal(refusal, [(axis, lo, hi, faces, edges)], dx, ratio,
-                          boundary_cell, edge_offset, single=True)
+        _defer_refusal(refusal, [(axis, lo, hi, faces, edges)], dx, ratio,
+                       boundary_cell, edge_offset, single=True)
     raise refusal

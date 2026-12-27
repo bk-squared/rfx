@@ -70,7 +70,7 @@ def _reported_absorber_layers(output: str) -> set[tuple[str, int]]:
     return {
         (face, int(depth))
         for face, depth in re.findall(
-            r"face ([xyz]_(?:lo|hi)) is declared (?:cpml|upml) with (\d+) layers",
+            r"face ([xyz]_(?:lo|hi)) is declared cpml with (\d+) layers",
             output,
         )
     }
@@ -105,10 +105,10 @@ def test_antenna_farfield_pattern_tutorial_runs():
 
     assert "Close-box advisory observed: True" in output
     assert "Corrected face spacing:" in output
-    assert _reported_absorber_layers(output) == {
-        (face, 6) for face in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")
-    }
-    _assert_only_absorber_reports(output.split("Corrected face spacing:", 1)[1], 1)
+    corrected = output.split("Close-box advisory observed: True", 1)[1]
+    reports = [line for line in corrected.splitlines() if "[PREFLIGHT] " in line]
+    assert reports
+    assert all("[PREFLIGHT] All checks passed" in line for line in reports), reports
     match = re.search(r"Peak directivity:\s*([^\s]+)\s*dBi", output)
     assert match is not None
     peak_directivity_dbi = float(match.group(1))
@@ -150,7 +150,7 @@ def test_ports_and_sparams_101_tutorial_runs():
     ) in output
     assert "Waveguide port setup ready: True" in output
     assert "record_shorter_than_far_boundary_round_trip" in output
-    assert "port_index_mirror_known_e_plane_offset" in output
+    assert "port_index_mirror" not in output
     assert "Coax source detected: True" in output
     assert "Coaxial port setup ready: True" in output
 

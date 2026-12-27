@@ -101,6 +101,7 @@ def cases():
         "_lumped_rlc": call(lambda s: s.add_lumped_rlc((.010, .008, .006), "ez", R=50.)),
         "_probes": call(lambda s: s.add_probe((.012, .010, .008), "ex")),
         "_dft_planes": call(lambda s: s.add_dft_plane_probe(axis="z", coordinate=.006, n_freqs=5)),
+        "_energy_windows": call(lambda s: s.add_energy_windows("w", [(0, 2, None)])),
         "_flux_monitors": call(lambda s: s.add_flux_monitor(axis="x", coordinate=.010, n_freqs=5)),
         "_materials": call(lambda s: s.add_material("contract_material", eps_r=3.)),
         "_dx_profile": kw("dx_profile", PX, classification="REFUSED", public="dx_profile="),
@@ -112,7 +113,7 @@ def cases():
         "_boundary": kw("boundary", "pec"),
         "_boundary_spec": kw("boundary", BoundarySpec(x="cpml", y="cpml", z=Boundary(lo="cpml", hi="cpml", lo_thickness=4))),
         "_boundary_explicit": kw("boundary", "cpml"),
-        "_boundary_scalar_spec": kw("boundary", "upml"),
+        "_boundary_scalar_spec": kw("boundary", "pec"),
         "_pec_faces": kw("boundary", BoundarySpec(x="cpml", y="cpml", z=Boundary(lo="pec", hi="cpml"))),
         "_periodic_axes": kw("boundary", BoundarySpec(x="periodic", y="cpml", z="cpml")),
         "_cpml_layers": kw("cpml_layers", 12),
@@ -188,6 +189,7 @@ def test_t1_declaration_at_both_factors(name):
 
 
 STATE_RULES = {
+    "_realization_kernel_view": "removed",
     "_realization_early_outcomes": "removed",
     "_pf_campaign_ctx": "released",
     "_realized_geometry_record": "released",
@@ -286,7 +288,7 @@ def test_t4_refusal_precedes_study(monkeypatch, name):
 RESET_NAMES = {
     "_geometry", "_thin_conductors", "_pinned_sheets", "_wall_losses", "_ports",
     "_waveguide_ports", "_msl_ports", "_coaxial_ports", "_floquet_ports", "_lumped_rlc",
-    "_probes", "_dft_planes", "_flux_monitors", "_materials", "_refinement", "_tfsf",
+    "_probes", "_dft_planes", "_flux_monitors", "_energy_windows", "_materials", "_refinement", "_tfsf",
     "_ntff", "_ntff_witness", "_current_moments", "_dft_plane_regions", "_time_recorded_dft_planes",
     "_internal_probe_indices",
     "_msl_auto_offset_min", "_msl_auto_probe_spacing", "_msl_auto_probe_lengths",
@@ -417,14 +419,15 @@ def test_t6_reported_planes_keep_factor_one_metres(factor, direction, preset):
     if preset in {"reference", "both"}:
         options["reference_plane"] = .030
     if preset == "both":
-        options["probe_plane"] = .040
+        options.update(zip(("reference_plane", "probe_plane"), (.030, .040) if direction == "+x" else (.040, .030)))
     sim = plane_guide(direction, **options)
     entry = sim._waveguide_ports[0]
     key = declarations.declaration_key(sim)
     original = built_reported(sim)
     literal = {("+x", "default"): (.01016, .02286), ("+x", "measured"): (.01397, .02286),
                ("-x", "default"): (.05080, .03810), ("-x", "measured"): (.04699, .03810)}
-    expected = literal.get((direction, preset), (.030, .040 if preset == "both" else .02286 if direction == "+x" else .03810))
+    expected = literal.get((direction, preset), (options.get("reference_plane"), options.get(
+        "probe_plane", .02286 if direction == "+x" else .03810)))
     assert original[:2] == pytest.approx(expected, abs=1e-12, rel=0)
     variant = declarations.declaration_at_dx(sim, factor, caller="contract")
     actual = built_reported(variant)

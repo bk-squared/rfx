@@ -48,12 +48,16 @@ import math
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
+
+from tests._x64_compat import enable_x64
 
 from rfx.grid import Grid
 from rfx.boundaries.cpml import init_cpml, apply_cpml_h, apply_cpml_e
 from rfx.core.yee import init_state, init_materials, EPS_0, MU_0
 from rfx.stepping.yee import update_e, update_h
 from rfx.floquet import (
+    FloquetDFTAccumulator,
     init_floquet_dft,
     extract_floquet_modes,
     compute_floquet_s_params,
@@ -411,3 +415,97 @@ def test_extract_floquet_modes_grad_finite():
         f"jax.grad through extract_floquet_modes is non-finite: {grad}"
     )
     assert abs(grad) > 1e-6, f"grad unexpectedly ~0: {grad}"
+
+
+def _te_plane(a, b=0.0):
+    ex = (a + b)[:, None, None]
+    hy = (a - b)[:, None, None] / math.sqrt(MU_0 / EPS_0)
+    zero = jnp.zeros_like(ex)
+    return FloquetDFTAccumulator(ex, zero, zero, hy)
+
+
+def _te_ratios(inc, ref, trans):
+    freqs = 3e9 + jnp.arange(inc.e_tang1_dft.shape[0]) * 1e9
+    s = compute_floquet_s_params(inc, ref, trans, .001, .001, .001, freqs)
+    return jnp.stack((s["S11"], s["S21"]))
+
+
+@pytest.mark.parametrize("double", [False, True])
+def test_complex_floquet_ratios_follow_their_own_forward_waves(double):
+    with enable_x64(double):
+        dtype = jnp.complex128 if double else jnp.complex64
+        atol = 1e-12 if double else 2e-6
+        u = jnp.array([1, -1, 2.0**-106, 1j * 2.0**-106], dtype=dtype)
+
+        def read(scale):
+            d = (1 + .5j) * scale
+            n = (.375 + .5j) * scale
+            return _te_ratios(_te_plane(2 * d), _te_plane(d, n), _te_plane(n))
+
+        expected = np.tile([[.5 + .25j], [.25 + .125j]], (1, len(u)))
+        primal, tangent = jax.jvp(read, (u,), ((1 + 1j) * u,))
+        mapped = jax.vmap(lambda x: read(x[None])[:, 0], out_axes=1)
+        for out in (read(u), jax.jit(read)(u), mapped(u), jax.checkpoint(read)(u), primal):
+            assert out.dtype == dtype
+            np.testing.assert_allclose(out, expected, rtol=0, atol=atol)
+        np.testing.assert_allclose(tangent, 0, rtol=0, atol=atol)
+
+        real = np.float64 if double else np.float32
+        tau = real(1e-30)
+        v = 1j * jnp.array([np.nextafter(tau, real(0)), tau, np.nextafter(tau, real(1)),
+                            2.0**-110], dtype=dtype)
+        node = _te_plane(v, v)
+        modes = extract_floquet_modes(node, .001, .001, .001, jnp.arange(1, 5) * 1e9)
+        np.testing.assert_allclose(modes["S"][0], 1, rtol=0, atol=atol)
+        np.testing.assert_allclose(modes["forward_amplitude"], v, rtol=0, atol=0)
+        np.testing.assert_allclose(modes["backward_amplitude"], v, rtol=0, atol=0)
+        np.testing.assert_allclose(_te_ratios(node, node, _te_plane(.5j * v, .5j * v)),
+                                   np.tile([[1], [.5j]], (1, len(v))), rtol=0, atol=atol)
+
+
+def test_floquet_invalidity_is_local_to_the_ratio_and_frequency():
+    a = jnp.ones(6, dtype=jnp.complex64)
+    inc = _te_plane(a.at[1].set(0).at[4].set(jnp.inf))
+    ref = _te_plane(a.at[0].set(0).at[3].set(jnp.nan))
+    eta = jnp.sqrt(MU_0 / EPS_0)
+    ref = ref._replace(e_tang1_dft=ref.e_tang1_dft.at[5].set(-eta),
+                       h_tang2_dft=ref.h_tang2_dft.at[5].set(1))
+    trans = _te_plane(a.at[2].set(0).at[3].set(jnp.nan))
+    r, t = _te_ratios(inc, ref, trans)
+    assert np.isnan(np.asarray(r)[[0, 3, 5]]).all()
+    assert np.isnan(np.asarray(t)[[1, 3, 4]]).all()
+    np.testing.assert_allclose(np.asarray(r)[[1, 2, 4]], 0, atol=2e-6)
+    np.testing.assert_allclose(np.asarray(t)[[0, 2, 5]], [1, 0, 1], atol=2e-6)
+
+    checker = jnp.array([[[1., -1.], [-1., 1.]]], dtype=jnp.complex64)
+    empty = init_floquet_dft(1, (2, 2))._replace(e_tang1_dft=checker)
+    out = compute_floquet_s_params(empty, empty, None, .001, .002, .002, jnp.array([3e9]))
+    assert np.isnan(out["S11"][0]) and "S21" not in out
+    assert out["tail_status"] == "cannot judge"
+
+
+@pytest.mark.parametrize("double", [False, True])
+def test_floquet_sheet_derivatives_with_unused_dark_bin(double):
+    with enable_x64(double):
+        dtype = jnp.complex128 if double else jnp.complex64
+        atol = 1e-12 if double else 2e-6
+        a = jnp.array([1., 1.e-31j, 1.e-32j, 0.], dtype=dtype)
+
+        def sheet(x):
+            r = -1 / (1 + 2 * x)
+            ref = _te_plane(a, a * r)
+            return _te_ratios(ref, ref, _te_plane(a * (1 + r)))[:, :3]
+
+        def components(x):
+            s = sheet(x)
+            return jnp.stack((s.real, s.imag))
+
+        derivative = jax.jit(jax.jacrev(components))
+        for resistance, r, slope in ((.5, -.5, .5), (1., -1/3, 2/9), (0., -1., 2.)):
+            x = jnp.asarray(resistance)
+            y, dy = jax.jvp(sheet, (x,), (jnp.ones_like(x),))
+            np.testing.assert_allclose(y, np.tile([[r], [1 + r]], (1, 3)), rtol=0, atol=atol)
+            np.testing.assert_allclose(dy, slope, rtol=0, atol=atol)
+            gradient = derivative(x)
+            np.testing.assert_allclose(gradient[0], slope, rtol=0, atol=atol)
+            np.testing.assert_allclose(gradient[1], 0, rtol=0, atol=atol)

@@ -51,6 +51,8 @@ KERNEL_CALLERS = {
     "rfx/runners/uniform.py:run_uniform": "internal to run_uniform",
     "rfx/probes/sparam_driver.py:compute_lumped_wire_s_matrix_via_scan": "s_matrix_scan",
     "rfx/probes/sparam_driver.py:_distributed_lumped_accumulators": "internal to run_distributed",
+    "rfx/probes/sparam_driver.py:_graded_scan": "internal to s_matrix_scan",
+    "rfx/runners/_forward_matrix.py:solve_forward": "internal to fwd_nonuniform, fwd_distributed_nu",
     "rfx/sparams/_mixed_stages.py:_run_mixed_drive": "mixed_s_matrix",
     "rfx/topology.py:topology_optimize": "topology_optimize",
     "rfx/sparams/waveguide.py:_compute_waveguide_s_matrix_nu": "waveguide_s_matrix",
@@ -109,7 +111,7 @@ _FIELD_UPDATES = {
     "update_e", "update_h", "update_e_nu", "update_h_nu", "update_he_fast",
     "update_e_fast", "update_h_fast", "update_e_aniso", "update_e_aniso_inv",
     "update_e_nu_aniso", "_update_e_local", "_update_h_local",
-    "_update_e_local_nu", "_update_h_local_nu",
+    "_update_e_local_nu", "_update_e_local_nu_small_loss", "_update_h_local_nu",
 }
 
 

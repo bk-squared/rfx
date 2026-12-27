@@ -261,6 +261,11 @@ def compute_coaxial_line_reflection(
             "dut_impedance is used only with termination='matched'; remove "
             "it for short or open terminations."
         )
+    if termination == "short" and dut_offset_cells < 1:
+        raise RfxRefusal(
+            f"compute_coaxial_line_reflection(termination='short'): dut_offset_cells={dut_offset_cells} "
+            "puts the short inside the absorber; use dut_offset_cells >= 1"
+        )
     probe_count_12(probe_count)
     if len(self._coaxial_ports) != 1:
         raise ValueError(
@@ -307,7 +312,7 @@ def compute_coaxial_line_reflection(
         """Keep DUT stamps in the calculator before source profile construction."""
         if termination == "short":
             materials, short_cells = stamp_coaxial_short_plane(
-                grid, materials, center_xy=center_xy, z_index=z_dut, outer_radius=b,
+                grid, materials, center_xy=center_xy, z_index=z_dut - 1, outer_radius=b,
             )
             pec_cells = pec_cells | short_cells
         elif termination == "matched":
@@ -433,7 +438,7 @@ def compute_coaxial_line_reflection(
             G = out.reflection
             z0_num[fi] = R_dut * (1.0 - G) / (1.0 + G)
 
-    status = coax_extraction_status(annulus_cells, rec_resid, traced=False)
+    status = coax_extraction_status(annulus_cells, rec_resid, traced=False, s_params=s11)
 
     warn_if_singular_value_exceeds_one(s11, freqs, extractor="compute_coaxial_line_reflection")
     completed = CoaxialLineReflectionResult(
@@ -902,17 +907,13 @@ def compute_coaxial_two_port(
         cond_warn=float(cond_warn), _prefer_jnp=_traced_eps,
     )
 
-    if _traced_eps:
-        status = coax_extraction_status(annulus_cells, traced=True)
-    else:
-        status = coax_extraction_status(annulus_cells, rec_resid, traced=False)
-
     reference_planes = np.asarray([ref_top_m, ref_bot_m], dtype=float)
     s_params, line_impedances = coax_two_port_line_waves(
         s_params, grid, eps_scale, (spec_top.z_tem_ohm, spec_bot.z_tem_ohm),
         center_xy=center_xy, pin_radius=a, outer_radius=b, ladders=(probes_top, probes_bot))
     reference_impedances = np.full(2, float(port.impedance))
     s_params = renormalize_power_waves(s_params, line_impedances, reference_impedances)
+    status = coax_extraction_status(annulus_cells, rec_resid, traced=_traced_eps, s_params=s_params)
     result_obj = CoaxialTwoPortResult(
         s_params=s_params,
         freqs=np.asarray(freqs, dtype=float),
@@ -1401,6 +1402,7 @@ def compute_coax_msl_transition(
             from rfx.sources.waveguide_port import settling_db_from_named_records
             source_end = injection_end(len(ts), grid.dt, records=witness_probes, grid=grid,
                                        sources=sources, mag_sources=mag_sources)
+            from rfx.measurement.port_time import recorded_values
             _plane_records = getattr(result, "dft_time_records", None)
             if _plane_records and len(_plane_records) == len(xs_sorted):
                 _plane_records = (None,) * n_coax_planes + tuple(_plane_records)
@@ -1409,7 +1411,7 @@ def compute_coax_msl_transition(
                          for pi in range(len(probes_coax))] if voltages is not None else []
             if _plane_records:
                 _channels.extend((f"msl/plane{pi}/V", np.asarray(msl_modal_voltage(
-                    _plane_records[n_coax_planes+pi], j_centre=j_centre_msl,
+                    recorded_values(_plane_records[n_coax_planes+pi]), j_centre=j_centre_msl,
                     k_lo=k_lo_msl, k_hi=k_trace_lo, dz_arr=dz_arr, dtype=_complex_dtype)))
                     for pi in range(len(xs_sorted)))
             if _channels:

@@ -102,16 +102,16 @@ def s_matrix(delta, n_steps):
 
 def test_flux_ratio_tiny_reference_power_has_finite_quotient_derivative():
     """The 1/9 oracle is the analytic derivative of (2+d)/(3+d) at zero, independent of scale."""
-    from rfx.sparams.waveguide import _flux_power_ratio
+    from rfx.core.scale import wave_ratio
 
     def ratio(delta):
-        return _flux_power_ratio((2.0 + delta) * jnp.float32(1e-24),
-                                 (3.0 + delta) * jnp.float32(1e-24))
+        return wave_ratio((2.0 + delta) * jnp.float32(1e-24),
+                          (3.0 + delta) * jnp.float32(1e-24))
 
     for transform in (jax.jacfwd, jax.grad):
         assert float(transform(ratio)(0.0)) == pytest.approx(1 / 9, rel=1e-6)
     numerator, denominator = jnp.float32(2e-24), jnp.float32(3e-24)
-    assert np.asarray(_flux_power_ratio(numerator, denominator)).tobytes() == np.asarray(
+    assert np.asarray(wave_ratio(numerator, denominator)).tobytes() == np.asarray(
         numerator / denominator).tobytes()
 
 

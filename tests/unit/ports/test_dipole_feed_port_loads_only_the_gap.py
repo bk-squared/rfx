@@ -86,10 +86,8 @@ def _assert_realized(sim, n_arm):
     assert (i, j) == ((nx - 1) // 2, (ny - 1) // 2) and nx % 2 == 1
 
 
-@pytest.mark.parametrize("boundary", ["cpml", "upml"])
-def test_the_feed_tip_radial_field_is_the_same_on_the_loaded_and_free_sides(boundary):
-    """UPML replaces the whole E update with its own coefficients, so it is a separate lane for the port's load."""
-    sim, names, n_arm = _dipole(boundary)
+def test_the_feed_tip_radial_field_is_the_same_on_the_loaded_and_free_sides():
+    sim, names, n_arm = _dipole("cpml")
     _assert_realized(sim, n_arm)
     res = sim.run(n_steps=N_STEPS, skip_preflight=True, compute_s_params=False)
     ts = dict(zip(names, np.asarray(res.time_series).T))
@@ -109,11 +107,10 @@ def test_the_feed_tip_radial_field_is_the_same_on_the_loaded_and_free_sides(boun
             f"the gap (#1236: that edge was pinned to ~0.09 of its mirror).")
 
 
-@pytest.mark.parametrize("boundary", ["cpml", "upml"])
-def test_the_same_dipole_refuses_a_declared_filament_radius(boundary, monkeypatch):
+def test_the_same_dipole_refuses_a_declared_filament_radius(monkeypatch):
     import jax
 
-    sim, _, _ = _dipole(boundary, radius_ratio=.1)
+    sim, _, _ = _dipole("cpml", radius_ratio=.1)
     monkeypatch.setattr(jax.lax, "scan", lambda *a, **k: pytest.fail("stepped"))
     with pytest.raises(ValueError, match="resolve the wire as a volume"):
         sim.run(n_steps=1, skip_preflight=True, compute_s_params=False)

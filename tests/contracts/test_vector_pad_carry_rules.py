@@ -24,6 +24,7 @@ RULES = {
     'cpml': ('padded', ''),
     'debye': ('padded', ''),
     'lorentz': ('padded', ''),
+    'kerr': ('padded', ''),
     'ntff': ('pass', ''),
     'current_moments': ('pass', ''),
     'dft_planes': ('pass', ''),
@@ -37,6 +38,7 @@ RULES = {
     'sparam_time_records': ('pass', ''),
     'coax_sparam_accs': ('pass', ''),
     'coax_time_records': ('pass', ''),
+    'energy_windows': ('pass', ''),
     'tfsf': ('refused', 'TFSF plane-wave source'),
     'wire_sparams': ('unpadded path',
                      'graded_accumulators: graded_setup._build_nu_scan; slab_ports.setup_ports'),
@@ -45,7 +47,7 @@ RULES = {
 
 def carry_keys():
     paths = [ROOT / 'rfx/stepping' / name for name in
-             ('uniform.py', 'uniform_loop.py', 'vmap_scan.py')]
+             ('uniform.py', 'uniform_loop.py', 'segments.py', 'vmap_scan.py')]
     paths += sorted((ROOT / 'rfx/measurement').rglob('*.py'))
     trees = [ast.parse(p.read_text()) for p in paths]
     functions = {}
@@ -90,7 +92,7 @@ def test_vector_pad_carry_rules():
     found = carry_keys()
     print(f'VECTOR PAD CARRY KEYS {sorted(found)}', file=sys.stderr)
     assert found == RULES.keys(), (found - RULES.keys(), RULES.keys() - found)
-    flags = dict(use_upml=False, use_tfsf=True, bloch=None, use_waveguide_ports=False,
+    flags = dict(use_tfsf=True, bloch=None, use_waveguide_ports=False,
                  use_sheet_impedance=False, use_design_occupancy=False,
                  materials=SimpleNamespace(components=SimpleNamespace(tensor=None)))
     refused = vector_pad.uniform_unsupported(flags, stencil_order=2, field_dtype=np.float32)
@@ -112,6 +114,7 @@ INVARIANT_RULES = {
     'magnetic_factors': ('padded', ''),
     'h_row_factors': ('padded', ''),
     'cpml_inv_eps_r': ('padded', ''),
+    'cpml_face_curl': ('after pad', 'prepare_uniform_poles'),
     'sheet_coeffs': ('refuses', 'surface-impedance sheets'),
     'e_loss': ('padded', ''),
     'conformal_zero_masks': ('padded', ''),
@@ -120,6 +123,8 @@ INVARIANT_RULES = {
     'waveguide_table': ('pass', ''),
     'coax_table': ('pass', ''),
     'coax_freqs': ('pass', ''),
+    'curl_dx': ('unpadded path',
+                'slab_wrap_uniform.wrap_uniform supplies the local CPU divisor only on unpadded slabs'),
     'owns_x': ('unpadded path',
                'slab_setup.finish and slab_wrap.split; make_uniform_step refuses a padded slab step'),
     'cpml_x': ('unpadded path',

@@ -18,6 +18,7 @@ probe in open space, on a coarse 2 mm mesh so each check runs in seconds. The
 design variable `eps0` is passed as `eps_override`, which replaces the
 permittivity of every cell, so the solved model is εr 4 everywhere and the
 block differs from its surroundings only by its conductivity, σ = 0.01 S/m.
+Preflight warns that the six-layer absorber is thin.
 
 ```python
 import jax
@@ -42,11 +43,6 @@ def objective(eps_r, n_steps=200):
     out = sim.forward(eps_override=eps_r, n_steps=n_steps)
     return jnp.sum(out.time_series ** 2)
 ```
-
-<figure data-rfx="media">
-  <img src="/rfx/guide/assets/gradient-behavior/structure.png" loading="lazy" alt="Section in which one medium of εr = 4 fills the domain and the absorber around it; a square conductive region lies in the middle, with one cell inside it outlined as the checked cell." />
-  <figcaption>The model as solved, cut at y = 25 mm through the checked cell: because <code>eps_override</code> sets εr = 4 in every cell, absorber included, the slab differs from its surroundings only by σ = 0.01 S/m. The slab, declared from y = 19 to 31 mm, is built from 18 to 30 mm, and preflight warns that the six-layer absorber is thin.</figcaption>
-</figure>
 
 ### 1. Autodiff against finite differences
 
@@ -153,8 +149,15 @@ How long the run must be, in decay times of the slowest mode, is on
 One device, on a uniform or graded mesh, also accepts `precision="float64"` once
 JAX x64 is enabled (enabling x64 alone does not switch the fields to float64).
 A uniform mesh on one device also accepts
-`precision="mixed"` (float16 field storage, float32 accumulators). Mixed
-precision with CPML has a higher absorber residual, so do not use it for
+`precision="mixed"` (float16 field storage, float32 accumulators) for
+ordinary runs and forward-mode derivatives (`jax.jvp`). Reverse mode
+through float16 fields raises `RfxUnsupported`. In reverse, the time
+step in a DFT weight can round to zero at the field storage boundary,
+and a magnetic field sensitivity can overflow even for a finite loss.
+Use `precision="float32"` for `jax.grad` and reverse-mode optimization.
+Scaling the loss cannot reliably avoid both failures.
+
+Mixed precision with CPML has a higher absorber residual, so do not use it for
 low-reflection or S-parameter observables near that floor. Several devices
 and subgridding refuse both non-default modes; a graded mesh refuses mixed.
 

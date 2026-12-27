@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from rfx.api import Simulation
 
 from rfx.errors import AccuracyWarning, ConfigurationWarning
-from rfx.stepping.step_count import steps_for_periods
+from rfx.stepping.step_count import steps_for_periods, uniform_steps_for_periods
 from rfx._internal._precision import resolve_field_dtype
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx._traced_inputs import NotJudgedTraced
@@ -99,18 +99,27 @@ def _value_and_grad_with_fallback(fn: Callable, jit: bool, caller: str):
     return _jit_with_fallback(jax.value_and_grad(fn), jit, caller)
 
 
-def _jit_with_fallback(eager: Callable, jit: bool, caller: str):
+@dataclass
+class _TraceFallback:
+    """One host-read decision for gradient and endpoint evaluations."""
+    use_eager: bool = False
+
+
+def _jit_with_fallback(eager: Callable, jit: bool, caller: str, *, fallback=None):
     """Use the same first-call host-read fallback for either AD transform."""
     if not jit:
         return eager
+    if fallback is None:
+        fallback = _TraceFallback()
     compiled = jax.jit(eager)
     first_call = True
-    active = compiled
 
     def evaluate(*args, **kwargs):
-        nonlocal first_call, active
+        nonlocal first_call
+        if fallback.use_eager:
+            return eager(*args, **kwargs)
         if not first_call:
-            return active(*args, **kwargs)
+            return compiled(*args, **kwargs)
         first_call = False
         try:
             return compiled(*args, **kwargs)
@@ -120,7 +129,7 @@ def _jit_with_fallback(eager: Callable, jit: bool, caller: str):
                 jax.errors.TracerArrayConversionError,
                 jax.errors.TracerBoolConversionError,
                 jax.errors.TracerIntegerConversionError) as exc:
-            active = eager
+            fallback.use_eager = True
             warnings.warn(
                 f"{caller}: {type(exc).__name__}: {str(exc).splitlines()[0]}; "
                 "the objective reads a traced value on the host; "
@@ -155,10 +164,12 @@ def _adam_update(
 
 def _run_optimizer(
     opt, fun, x0, bounds, *, n_iters, m=0, jacobian="rev", jit,
-    verbose=False, it_count=None, keep_iterates=False, name="optimize",
+    verbose=False, it_count=None, keep_iterates=False, name="optimize", point_map=None,
 ):
     """Run one start, returning x, f0 history, optional iterates and solve counts.
 
+    With point_map, record the physical input alongside each objective value.
+    The optimizer and its gradients stay in the original coordinates.
     Solve counts measure mathematical solves including non-finite evaluations, excluding tracing and retries.
     """
     n_iters = operator.index(n_iters)
@@ -166,15 +177,25 @@ def _run_optimizer(
         raise ValueError('Bounds require an optimizer with native_box=True')
     if m < 0:
         raise ValueError("m must be nonnegative")
+
+    def mapped_objective(x):
+        point = point_map(x)
+        return fun(point), point
+
+    objective = fun if point_map is None else mapped_objective
     if m == 0:
-        evaluate = _value_and_grad_with_fallback(fun, jit, name)
+        if point_map is None:
+            evaluate = _value_and_grad_with_fallback(fun, jit, name)
+        else:
+            evaluate = _jit_with_fallback(jax.value_and_grad(objective, has_aux=True), jit, name)
     else:
         if jacobian not in ("rev", "fwd"):
             raise ValueError("jacobian must be 'rev' or 'fwd'")
 
         def with_values(x):
-            values = fun(x)
-            return values, values
+            result = objective(x)
+            values = result if point_map is None else result[0]
+            return values, result
 
         transform = jax.jacrev if jacobian == "rev" else jax.jacfwd
         evaluate = _jit_with_fallback(transform(with_values, has_aux=True), jit, name)
@@ -183,7 +204,7 @@ def _run_optimizer(
     latent = state.x
     last_good = latent
     loss_history: list[float] = []
-    latents: list | None = [] if keep_iterates else None
+    iterates: list | None = [] if keep_iterates else None
     solves = {"forward": 0, "reverse": 0, "forward_mode": 0}
     value_only = None
     it = 0
@@ -194,19 +215,17 @@ def _run_optimizer(
         latent = req.x
         if not req.need_grad:
             if value_only is None:
-                value_only = _jit_with_fallback(fun, jit, name)
-            values = value_only(req.x)
-            loss, cons_values = (values, None) if m == 0 else (values[0], values[1:])
+                value_only = _jit_with_fallback(objective, jit, name)
+            result = value_only(req.x)
             grad = cons_grads = None
             solves["forward"] += 1
         elif m == 0:
-            loss, grad = evaluate(req.x)
-            cons_values = cons_grads = None
+            result, grad = evaluate(req.x)
+            cons_grads = None
             solves["forward"] += 1
             solves["reverse"] += 1
         else:
-            jac, values = evaluate(req.x)
-            loss, cons_values = values[0], values[1:]
+            jac, result = evaluate(req.x)
             grad, cons_grads = jac[0], jac[1:]
             if jacobian == "rev":
                 solves["forward"] += 1
@@ -214,7 +233,11 @@ def _run_optimizer(
             else:
                 solves["forward_mode"] += req.x.size
 
+        values, point = (result, latent) if point_map is None else result
+        loss, cons_values = (values, None) if m == 0 else (values[0], values[1:])
         finite = bool(jnp.isfinite(loss))
+        if point_map is not None:
+            finite = finite and bool(jnp.all(jnp.isfinite(point)))
         if req.need_grad:
             finite = finite and bool(jnp.all(jnp.isfinite(grad)))
         if m > 0:
@@ -244,8 +267,8 @@ def _run_optimizer(
             it_count[0] = it + 1
         loss_val = float(loss)
         loss_history.append(loss_val)
-        if latents is not None:
-            latents.append(latent)
+        if iterates is not None:
+            iterates.append(point)
 
         state = opt.tell(state, req, loss, grad, cons_values, cons_grads)
         latent = state.x
@@ -254,7 +277,7 @@ def _run_optimizer(
             print(f"  iter {it:4d}  loss = {loss_val:.6e}")
         it += 1
 
-    return latent, loss_history, latents, solves
+    return latent, loss_history, iterates, solves
 
 
 def _adam_multistart(
@@ -327,16 +350,20 @@ def _adam_multistart(
     Raises
     ------
     RuntimeError
-        Only for MULTI-start (``len(latent_inits) > 1``) when EVERY start
-        produced a non-finite loss at every iterate — fail-closed rather
-        than returning a NaN optimum.  A single start preserves the legacy
+        Only for multiple starts when no eligible design has finite loss.
+        A single start preserves the legacy
         fail-soft contract (warn + return the last finite design).
     """
     if step_clamp is not None and step_clamp <= 0:
         raise ValueError(f"optimize: step_clamp must be > 0, got {step_clamp}")
 
+    fallback = _TraceFallback()
+    endpoint = None
+    if len(latent_inits) > 1 and not best_iterate:
+        endpoint = _jit_with_fallback(cost_fn, jit, "optimize", fallback=fallback)
     cost_fn = _PreparedScalarObjective(
-        cost_fn, _value_and_grad_with_fallback(cost_fn, jit, "optimize"),
+        cost_fn, _jit_with_fallback(jax.value_and_grad(cost_fn), jit, "optimize",
+                                   fallback=fallback),
     )
 
     def _run_one(init_lat):
@@ -351,6 +378,9 @@ def _adam_multistart(
                 best_i = int(np.argmin(np.asarray(loss_history)))
                 ret_latent = latents[best_i]
                 score = loss_history[best_i]
+            elif endpoint is not None:
+                ret_latent = latent
+                score = float(endpoint(latent)) if bool(jnp.all(jnp.isfinite(latent))) else None
             else:
                 ret_latent = latent
                 score = loss_history[-1]
@@ -378,6 +408,8 @@ def _adam_multistart(
     if len(latent_inits) == 1:
         lh, rl, _sc = results[0]
         return rl, lh, all_histories, 0
+    if any(all_histories):
+        raise RuntimeError("optimize multi-start: no finite final design and loss.")
     raise RuntimeError(
         f"optimize multi-start: all {len(latent_inits)} starts produced a "
         "non-finite loss at every iterate; no usable optimum."
@@ -472,9 +504,9 @@ def optimize(
         ``n_starts=1`` is byte-identical to before this parameter existed);
         starts 1..N-1 draw i.i.d. standard-normal latents from ``seed``.
         The best restart by final loss (or best-visited loss when
-        ``best_iterate=True``) is returned.  Promoted from the MSL
-        open-stub multimodal example; the surface must be
-        multimodal for extra starts to help.
+        ``best_iterate=True``) is returned. With multiple starts, scoring
+        final designs adds one forward per eligible start and can compile
+        a separate value-only function. Scores stay out of loss_history.
     best_iterate : bool
         If True, return the lowest-loss iterate visited during the run
         rather than the final iterate (default False = final iterate =
@@ -531,8 +563,6 @@ def optimize(
     )
     if is_nonuniform:
         grid = sim._build_nonuniform_grid()
-        from rfx._internal._periodic import interval_indices
-        lo_idx, hi_idx = map(list, interval_indices(grid, region.corner_lo, region.corner_hi))
         from rfx.materials.thin_conductor import refuse_f0_sheets as _refuse_f0
         from rfx.model.wall_loss import refuse_wall_loss
         refuse_wall_loss(sim, "optimize() non-uniform design")
@@ -544,40 +574,34 @@ def optimize(
         _n_steps_auto = steps_for_periods(grid.dt, sim._freq_max, num_periods)
     else:
         grid = sim._build_grid()
-        from rfx._internal._periodic import interval_indices
-        lo_idx, hi_idx = map(list, interval_indices(grid, region.corner_lo, region.corner_hi))
         from rfx.materials.thin_conductor import refuse_f0_sheets as _refuse_f0
         from rfx.model.wall_loss import refuse_wall_loss
         refuse_wall_loss(sim, "optimize() design")
         _refuse_f0(sim._thin_conductors, "optimize() design")
-        _opt_sheets: list = []
-        _opt_wires: list = []
+        _opt_sheets, _opt_wires = [], []
         base_materials, _, _, base_pec_mask, _, _, _ = sim._assemble_materials(
             grid, pec_sheets=_opt_sheets, pec_wires=_opt_wires)
-        _n_steps_auto = grid.num_timesteps(num_periods=num_periods)
+        _n_steps_auto = uniform_steps_for_periods(grid, sim._stencil_order, num_periods)
 
-    pads_lo = (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo)
-    pads_hi = (grid.pad_x_hi, grid.pad_y_hi, grid.pad_z_hi)
-    dims = (grid.nx, grid.ny, grid.nz)
-    for d in range(3):
-        lo_idx[d] = max(lo_idx[d], pads_lo[d])
-        hi_idx[d] = min(hi_idx[d], dims[d] - 1 - pads_hi[d])
-    lo_idx = tuple(lo_idx)
-    hi_idx = tuple(hi_idx)
-
-    design_shape = tuple(hi_idx[d] - lo_idx[d] + 1 for d in range(3))
-    if any(s <= 0 for s in design_shape):
+    from rfx._internal._axis_frame import box_index, solved_nodes
+    from rfx._internal._periodic import interval_indices
+    lo_idx, hi_idx = interval_indices(grid, region.corner_lo, region.corner_hi)
+    region_nodes = solved_nodes(grid, lo_idx, hi_idx)
+    design_window = box_index(region_nodes, grid.shape)
+    design_shape = tuple(map(len, region_nodes))
+    if not all(design_shape):
         raise ValueError(
             f"Design region is empty after clamping to interior "
             f"(lo_idx={lo_idx}, hi_idx={hi_idx}). Ensure the design "
             f"region does not lie entirely within the CPML boundary."
         )
 
-    if init_latent is None:
-        init_latent = jnp.zeros(design_shape, dtype=jnp.float32)
-
-    eps_min, eps_max = region.eps_range
     base_eps_r = base_materials.eps_r
+    dtype = base_eps_r.dtype if init_latent is None else jnp.result_type(base_eps_r, init_latent)
+    init_latent = (jnp.zeros(design_shape, dtype=dtype) if init_latent is None
+                   else jnp.asarray(init_latent, dtype=dtype))
+    base_eps_r = base_eps_r.astype(dtype)
+    eps_min, eps_max = jnp.asarray(region.eps_range, dtype=dtype)
     _n_steps = n_steps if n_steps is not None else _n_steps_auto
 
     it_count = [0]
@@ -586,9 +610,7 @@ def optimize(
         """Forward pass: latent -> eps_override -> sim.forward() -> objective."""
         eps_design = _latent_to_eps(lat, eps_min, eps_max)
 
-        si, sj, sk = lo_idx
-        ei, ej, ek = hi_idx
-        eps_override = base_eps_r.at[si:ei+1, sj:ej+1, sk:ek+1].set(eps_design)
+        eps_override = base_eps_r.at[design_window].set(eps_design)
 
         if verbose and it_count[0] == 0:
             cells = grid.nx * grid.ny * grid.nz
@@ -619,7 +641,7 @@ def optimize(
     if n_starts > 1:
         keys = jax.random.split(jax.random.PRNGKey(seed), n_starts - 1)
         latent_inits.extend(
-            jax.random.normal(k, design_shape, dtype=jnp.float32) for k in keys
+            jax.random.normal(k, design_shape, dtype=dtype) for k in keys
         )
 
     best_latent, loss_history, _all_histories, _best_start = _adam_multistart(
@@ -801,14 +823,6 @@ class ProgressiveOptimizeResult:
     stage_boundaries: list[int]
 
 
-def _resize_latent(latent: jnp.ndarray, new_shape: tuple[int, int, int],
-                   method: str = "linear") -> jnp.ndarray:
-    """Resize a 3D latent tensor to ``new_shape`` via ``jax.image.resize``."""
-    if tuple(latent.shape) == tuple(new_shape):
-        return latent
-    return jax.image.resize(latent, shape=tuple(new_shape), method=method)
-
-
 def progressive_optimize(
     sim_factory: Callable[[float], Simulation],
     region: DesignRegion,
@@ -865,19 +879,20 @@ def progressive_optimize(
 
     Notes
     -----
-    The design variable basis is the per-stage latent (not a stage-
-    independent per-wavelength grid). ``jax.image.resize`` bridges
-    stages, which is adequate when the mesh refinement is modest.
-    For dramatic resolution jumps, consider a dedicated per-wavelength
-    basis.
+    Each stage transfers its latent to the next grid's physical material
+    cell centres. Outside the previous range the closest endpoint is
+    held constant. High-wall storage takes the nearest inside value
+    after interpolation and never contributes to a later stage.
     """
     if not schedule:
         raise ValueError("progressive_optimize: schedule must be non-empty")
 
+    from rfx.model.design_transfer import design_centres, transfer_latent
+
     stage_results: list[OptimizeResult] = []
     loss_history: list[float] = []
     stage_boundaries: list[int] = [0]
-    current_latent = init_latent
+    previous_centres = None
 
     for stage_idx, stage in enumerate(schedule):
         if verbose:
@@ -896,33 +911,25 @@ def progressive_optimize(
         grid = (sim._build_nonuniform_grid()
                 if is_nonuniform else sim._build_grid())
 
-        if is_nonuniform:
-            from rfx._internal._periodic import interval_indices
-            lo_idx, hi_idx = map(list, interval_indices(grid, region.corner_lo, region.corner_hi))
-        else:
-            from rfx._internal._periodic import interval_indices
-            lo_idx, hi_idx = map(list, interval_indices(grid, region.corner_lo, region.corner_hi))
-
-        pads_lo = (grid.pad_x_lo, grid.pad_y_lo, grid.pad_z_lo)
-        pads_hi = (grid.pad_x_hi, grid.pad_y_hi, grid.pad_z_hi)
-        dims = (grid.nx, grid.ny, grid.nz)
-        for d in range(3):
-            lo_idx[d] = max(lo_idx[d], pads_lo[d])
-            hi_idx[d] = min(hi_idx[d], dims[d] - 1 - pads_hi[d])
-        stage_shape = tuple(hi_idx[d] - lo_idx[d] + 1 for d in range(3))
-        if any(s <= 0 for s in stage_shape):
+        from rfx._internal._axis_frame import solved_nodes
+        from rfx._internal._periodic import interval_indices
+        region_nodes = solved_nodes(grid, *interval_indices(grid, region.corner_lo, region.corner_hi))
+        stage_shape = tuple(map(len, region_nodes))
+        if not all(stage_shape):
             raise ValueError(
                 f"progressive_optimize stage {stage_idx}: design region "
                 f"collapses after CPML clamping at dx={stage.dx}"
             )
 
-        if current_latent is None:
-            stage_init = None
+        centres = design_centres(grid, [r.start for r in region_nodes], stage_shape) if len(schedule) > 1 else None
+        if previous_centres is None:
+            stage_init = init_latent
+            if stage_init is not None and stage_init.shape != stage_shape:
+                stage_init = jax.image.resize(stage_init, shape=stage_shape, method=interp_method)
         else:
-            stage_init = _resize_latent(
-                current_latent, stage_shape, method=interp_method,
-            ).astype(jnp.float32)
-
+            stage_init = transfer_latent(
+                stage_results[-1].latent, previous_centres, centres, stage_shape, interp_method,
+            )
         stage_result = optimize(
             sim, region, objective,
             n_iters=stage.n_iters,
@@ -942,7 +949,7 @@ def progressive_optimize(
         stage_results.append(stage_result)
         loss_history.extend(stage_result.loss_history)
         stage_boundaries.append(stage_boundaries[-1] + len(stage_result.loss_history))
-        current_latent = stage_result.latent
+        previous_centres = centres
 
     return ProgressiveOptimizeResult(
         stages=stage_results,

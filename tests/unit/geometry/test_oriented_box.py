@@ -226,9 +226,14 @@ def test_geometric_conductor_continuation_is_explicitly_refused():
         sim._assemble_materials(sim._build_grid())
 
 
-@pytest.mark.parametrize("operator,graded", [("smooth", False), ("smooth", True),
-                                            ("inverse", False), ("conformal", False)])
-def test_public_runner_refuses_unimplemented_geometry_operator_before_stepping(operator, graded):
+@pytest.mark.parametrize("entry,operator,graded", [
+    ("run", "smooth", False), ("run", "smooth", True),
+    ("run", "inverse", False), ("run", "conformal", False),
+    ("forward", "smooth", False), ("forward", "smooth", True),
+])
+def test_public_runner_refuses_unimplemented_geometry_operator_before_stepping(
+        entry, operator, graded, before_step):
+    """The public solvers must refuse unsupported OrientedBox operators before stepping."""
     sim = _sim(**({"dz_profile": np.full(50, DX)} if graded else {}))
     if operator == "conformal":
         sim = Simulation(freq_max=6e9, domain=DOMAIN, dx=DX, cpml_layers=PAD)
@@ -236,4 +241,4 @@ def test_public_runner_refuses_unimplemented_geometry_operator_before_stepping(o
     options = ({"conformal_pec": True} if operator == "conformal" else
                {"subpixel_smoothing": "kottke_pec" if operator == "inverse" else True})
     with pytest.raises(NotImplementedError, match="OrientedBox"):
-        sim.run(n_steps=1, skip_preflight=True, **options)
+        getattr(sim, entry)(n_steps=1, skip_preflight=True, **options)

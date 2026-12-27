@@ -48,8 +48,10 @@ from typing import NamedTuple
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.boundaries.cpml import CPMLParams, _cpml_profile
+from rfx.boundaries.cpml import CPMLParams, PEAK_SHIFT, _cpml_profile
 from rfx.core.yee import EPS_0, MU_0
+from rfx.sources._tfsf_bounds import axis_nodes
+from rfx.sources.launch_amplitude import CARRIER_WAVEFORMS, line_drive, require_carrier
 from rfx.sources.tfsf import TFSFState, update_tfsf_1d_h, update_tfsf_1d_e
 
 _METHOD_B_SOURCE_PAD_CELLS = 60
@@ -68,7 +70,7 @@ class MethodBConfig(NamedTuple):
     and the 24 gather-table arrays are ``jnp`` (built once at init).
 
     Each gather triple is (base int32, w0 and w1 in the coefficient dtype);
-    base is clipped to [0, n_aux-2] so base+1 is always in range.
+    both taps lie strictly after the launch and before the upper absorber.
 
     Gather fields named ``<face>_e_<part>`` read electric nodes for magnetic corrections, while fields named ``<face>_h_<part>`` read magnetic half-nodes for electric corrections.
     """
@@ -108,9 +110,18 @@ class MethodBConfig(NamedTuple):
     ylo_h_base: jnp.ndarray; ylo_h_w0: jnp.ndarray; ylo_h_w1: jnp.ndarray
     yhi_h_base: jnp.ndarray; yhi_h_w0: jnp.ndarray; yhi_h_w1: jnp.ndarray
 
+    def launch_distance(self, ix, iy, dx):
+        """Signed-angle projection measured from the auxiliary launch, in metres."""
+        return _launch_distance(ix, iy, dx, self.cos_theta, self.sin_theta, self.y_lo + self.y_hi)
 
 
-def _k_numerical(omega, theta, dt, dx):
+def _launch_distance(ix, iy, dx, ct, st, y_sum):
+    """Preserve the projection at the TF/SF centre when reflecting the tilt."""
+    transverse = y_sum - iy if st < 0.0 else iy
+    return (ix * ct + transverse * abs(st)) * dx
+
+
+def _k_numerical(omega, theta, dt, dx, *, carrier=None):
     """2D Yee numerical wavenumber |k| at angle theta (kx=|k|cosθ, ky=|k|sinθ):
     (sin(ω dt/2)/(c dt))^2 = (sin(kx dx/2)/dx)^2 + (sin(ky dy/2)/dy)^2."""
     rhs = (np.sin(omega * dt / 2.0) / (C0 * dt)) ** 2
@@ -119,6 +130,11 @@ def _k_numerical(omega, theta, dt, dx):
     def f(k):
         return (np.sin(k * ct * dx / 2.0) / dx) ** 2 + (np.sin(k * st * dx / 2.0) / dx) ** 2 - rhs
     lo, hi = 1e-3, np.pi / dx * 0.999
+    if carrier is not None:
+        edge = np.pi / max(abs(ct), abs(st))
+        maximum = np.sin(ct * edge / 2) ** 2 + np.sin(st * edge / 2) ** 2
+        require_carrier(carrier, dt, dx, maximum=maximum, angle=np.degrees(theta))
+        hi = edge / dx
     for _ in range(200):
         m = 0.5 * (lo + hi)
         lo, hi = (lo, m) if f(lo) * f(m) <= 0 else (m, hi)
@@ -139,18 +155,15 @@ def _dx_aux_matched(omega, k_num, dt):
     return 0.5 * (lo + hi)
 
 
-def _gather_table(idx: np.ndarray, n_aux: int, *, dtype):
-    """Build (base, w0, w1) linear-interp gather triple from float indices.
-
-    Matches the prototype's per-step ``interp``: floor -> fractional weight from
-    the UNCLIPPED floor -> clip base to [0, n_aux-2] (so base+1 <= n_aux-1).
-    Runs in numpy at init; int32 indices and run-typed weights cross into jnp.
-    """
+def _gather_table(idx: np.ndarray, src_idx: int, pad_start: int, *, dtype):
+    """Require both linear interpolation taps on the forward uniform line."""
     dtype = jnp.promote_types(jnp.float32, dtype)
     fl = np.floor(idx)
+    if not np.all((fl > src_idx) & (fl + 1 < pad_start) & (fl < np.iinfo(np.int32).max)):
+        raise ValueError("Method B needs both interpolation taps after the launch and before the auxiliary CPML")
     w1 = (idx - fl).astype(dtype)
     w0 = (1.0 - w1).astype(dtype)
-    base = np.clip(fl.astype(np.int32), 0, n_aux - 2)
+    base = fl.astype(np.int32)
     return (jnp.asarray(base, dtype=jnp.int32),
             jnp.asarray(w0, dtype=dtype),
             jnp.asarray(w1, dtype=dtype))
@@ -164,6 +177,7 @@ def init_tfsf_methodB(
     *,
     nz: int | None = None,
     cpml_layers: int = 10,
+    face_pads=None,
     tfsf_margin: int = 10,
     f0: float = 5e9,
     bandwidth: float = 0.5,
@@ -172,12 +186,13 @@ def init_tfsf_methodB(
     polarization: str = "ez",
     direction: str = "+x",
     theta_deg: float = 0.0,
+    peak_shift: float = PEAK_SHIFT,
     dtype,
 ) -> tuple[MethodBConfig, MethodBState]:
     """Build the Method-B config + zero 1D-aux state (open-domain oblique TFSF).
 
-    Box offset ``off = cpml_layers + tfsf_margin`` (prototype used 20 = 10+10).
-    Box spans x in ``[off, nx-off)`` and y in ``[off, ny-off)``.  ``d_aux`` is
+    The inclusive rectangle is inset by tfsf_margin from each physical face.
+    Gather terms include the adjacent outside edges. ``d_aux`` is
     the dispersion-matched 1D cell size along k̂ at ``ω = 2π f0``.
 
     Source timing follows ``pulse_timing`` for the declared Gaussian pulse.
@@ -210,9 +225,8 @@ def init_tfsf_methodB(
     st = float(np.sin(theta))
     omega = 2.0 * np.pi * f0
 
-    off = int(cpml_layers + tfsf_margin)
-    x_lo, x_hi = off, nx - off
-    y_lo, y_hi = off, ny - off
+    x_lo, x_hi = axis_nodes("x", nx, tfsf_margin, cpml_layers, face_pads)
+    y_lo, y_hi = axis_nodes("y", ny, tfsf_margin, cpml_layers, face_pads)
     if x_lo <= 0 or x_hi >= nx - 1 or y_lo <= 0 or y_hi >= ny - 1 \
             or x_lo >= x_hi or y_lo >= y_hi:
         raise ValueError(
@@ -220,16 +234,16 @@ def init_tfsf_methodB(
             f"nx={nx}, ny={ny}, cpml_layers={cpml_layers}, tfsf_margin={tfsf_margin}"
         )
 
-    k_num = _k_numerical(omega, theta, dt, dx)
+    k_num = _k_numerical(omega, theta, dt, dx, carrier=f0 if waveform in CARRIER_WAVEFORMS else None)
     d_aux = float(_dx_aux_matched(omega, k_num, dt))
 
     n_cpml_1d = 20
     n_src_pad = _METHOD_B_SOURCE_PAD_CELLS
-    d_max = (nx * ct + ny * st) * dx
+    d_max = (nx * ct + ny * abs(st)) * dx
     n_aux = int(d_max / d_aux) + 2 * n_src_pad + 4
     src_off = n_src_pad
 
-    profile_options = dict(R_asymptotic=np.exp(-1.6 * n_cpml_1d))
+    profile_options = dict(R_asymptotic=np.exp(-1.6 * n_cpml_1d), alpha_max=peak_shift)
     electric = _cpml_profile(n_cpml_1d, dt, d_aux, dtype=jnp.promote_types(jnp.float32, dtype), **profile_options)
     magnetic_lo = _cpml_profile(
         n_cpml_1d, dt, d_aux, dtype=jnp.promote_types(jnp.float32, dtype), sample_offset=0.5, **profile_options)
@@ -239,7 +253,7 @@ def init_tfsf_methodB(
     src_tau, src_t0 = pulse_timing(waveform, f0, bandwidth)
 
     def idx_E(ix, iy):
-        return ((ix * ct + iy * st) * dx) / d_aux + src_off
+        return _launch_distance(ix, iy, dx, ct, st, y_lo + y_hi) / d_aux + src_off
 
     def idx_H(ix, iy):
         return idx_E(ix, iy) - 0.5
@@ -247,15 +261,18 @@ def init_tfsf_methodB(
     iy_face = np.arange(y_lo, y_hi + 1)
     ix_face = np.arange(x_lo, x_hi + 1)
 
-    xlo_e = _gather_table(idx_E(x_lo,       iy_face), n_aux, dtype=dtype)
-    xhi_e = _gather_table(idx_E(x_hi + 1,   iy_face), n_aux, dtype=dtype)
-    ylo_e = _gather_table(idx_E(ix_face,    y_lo),    n_aux, dtype=dtype)
-    yhi_e = _gather_table(idx_E(ix_face,    y_hi + 1), n_aux, dtype=dtype)
+    def gather(idx):
+        return _gather_table(idx, src_off, n_aux - n_cpml_1d, dtype=dtype)
 
-    xlo_h = _gather_table(idx_H(x_lo - 0.5, iy_face), n_aux, dtype=dtype)
-    xhi_h = _gather_table(idx_H(x_hi + 0.5, iy_face), n_aux, dtype=dtype)
-    ylo_h = _gather_table(idx_H(ix_face,    y_lo - 0.5), n_aux, dtype=dtype)
-    yhi_h = _gather_table(idx_H(ix_face,    y_hi + 0.5), n_aux, dtype=dtype)
+    xlo_e = gather(idx_E(x_lo, iy_face))
+    xhi_e = gather(idx_E(x_hi + 1, iy_face))
+    ylo_e = gather(idx_E(ix_face, y_lo))
+    yhi_e = gather(idx_E(ix_face, y_hi + 1))
+
+    xlo_h = gather(idx_H(x_lo - 0.5, iy_face))
+    xhi_h = gather(idx_H(x_hi + 0.5, iy_face))
+    ylo_h = gather(idx_H(ix_face, y_lo - 0.5))
+    yhi_h = gather(idx_H(ix_face, y_hi + 0.5))
 
     fdtype = jnp.promote_types(jnp.result_type(float, dt), dtype)
     cfg = MethodBConfig(
@@ -268,7 +285,7 @@ def init_tfsf_methodB(
         c_cpml=jnp.asarray(electric.c, dtype=fdtype),
         magnetic_lo=magnetic_lo, magnetic_hi=magnetic_hi,
         src_idx=int(src_off),
-        src_amp=float(amplitude),
+        src_amp=float(amplitude) * line_drive(waveform, f0, dt, d_aux),
         src_t0=float(src_t0),
         src_tau=float(src_tau),
         src_fcen=float(f0),

@@ -42,7 +42,7 @@ BOX_LO = (.0143, .0072, .0033)
 BOX_HI = (.0197, .0138, .0086)
 
 MEASUREMENT_ROOTS = {
-    'time_series', 'dft_planes', 'dft_time_records', 'flux_monitors',
+    'time_series', 'dft_planes', 'dft_time_records', 'flux_monitors', 'energy_windows',
     'ntff_data', 'ntff_box', 's_params', 'freqs', 'freqs_hz',
     'lumped_port_sparams', 'wire_port_sparams', 'sparam_time_records',
     'waveguide_ports', 'waveguide_sparams', 'waveguide_port_flux',
@@ -79,10 +79,6 @@ def build_b_pmcone(path):
 
 def build_b_periodic(path):
     return base_scene(path, boundary=BoundarySpec(x='cpml', y='periodic', z='cpml'))
-
-
-def build_b_upml(path):
-    return base_scene(path, boundary='upml')
 
 
 def build_b_asym(path):
@@ -161,6 +157,17 @@ def build_p_wire_driven(path):
     return base_scene(path, source=False).add_port(SOURCE, 'ez', impedance=50., extent=.003)
 
 
+def build_p_wire_radius_smooth(path):
+    """A driven radius port beside a smoothed εr 4 Box whose faces stay off its stencil.
+
+    The port spans the two equal 0.6 mm z cells of the graded profile.
+    """
+    sim = base_scene(path, source=False)
+    sim.add_material('box', eps_r=4.)
+    sim.add(Box(BOX_LO, BOX_HI), material='box')
+    return sim.add_port((.011, .009, .0057), 'ez', impedance=50., extent=.0012, radius=1e-4)
+
+
 def build_p_wire_refplane(path):
     """One opted-in port isolates the per-cell versus whole-port S frame."""
     if path != 'uniform':
@@ -189,11 +196,10 @@ def build_p_wire_refplane(path):
 
 
 def build_p_coax(path):
-    """Uniform entries carry the coax line; graded and distributed entries refuse it."""
-    if path == 'uniform':
-        return base_scene(path, domain=(.030, .020, .080), source=False).add_coaxial_port(
-            (.006, .006, .004), face='top', pin_length=0.)
-    return base_scene(path, source=False).add_coaxial_port((.006, .006, .008), face='bottom', pin_length=.004)
+    """The axis passes through a cell centre, so the pin fills one 1 mm cell. Several devices refuse the port."""
+    mesh = {'dx_profile': 1e-3 * np.r_[np.ones(20), np.full(4, 1.25), np.ones(5)]} if 'graded' in path else {}
+    return base_scene(domain=(.030, .020, .080), source=False, **mesh).add_coaxial_port(
+        (.0065, .0065, .004), face='top', pin_length=0.)
 
 
 def build_p_msl(path):
@@ -311,7 +317,8 @@ def build_c_sheet(path):
 
 def build_c_film(path):
     z = .0042 if 'graded' in path else .004
-    return base_scene(path).add_thin_conductor(Box((.014, .006, z), (.020, .014, z)), sigma_bulk=1e5)
+    return base_scene(path, snap='declared').add_thin_conductor(
+        Box((.014, .006, z), (.020, .014, z)), sigma_bulk=1e5)
 
 
 def build_c_wire(path):
@@ -355,6 +362,11 @@ def build_o_dft(path):
     return base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
 
 
+def build_o_energy(path):
+    return build_m_lossy(path).add_energy_windows(
+        'periods', [(0, 8, None), (4, 18, np.arange(14))], loss=('box',))
+
+
 def build_o_flux(path):
     return base_scene(path).add_flux_monitor(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
 
@@ -375,7 +387,7 @@ def build_o_cm(path):
 BUILDERS = {
     'B-cpml': build_b_cpml, 'B-pecsides': build_b_pecsides,
     'B-pmcpair': build_b_pmcpair, 'B-pmcone': build_b_pmcone,
-    'B-periodic': build_b_periodic, 'B-upml': build_b_upml,
+    'B-periodic': build_b_periodic,
     'B-asym': build_b_asym, 'B-closed': build_b_closed,
     'S-field': build_s_field, 'S-polarized': build_s_polarized,
     'PW-A': build_pw_a, 'PW-B': build_pw_b, 'PW-oblique': build_pw_oblique,
@@ -390,6 +402,7 @@ BUILDERS = {
     'PW-closed': build_pw_closed, 'P-lumped': build_p_lumped,
     'P-lumped2': build_p_lumped2, 'P-wire': build_p_wire,
     'P-wire-driven': build_p_wire_driven,
+    'P-wire-radius-smooth': build_p_wire_radius_smooth,
     'P-wire-refplane': build_p_wire_refplane,
     'P-coax': build_p_coax, 'P-msl': build_p_msl,
     'P-waveguide': build_p_waveguide, 'P-waveguide-2mode': build_p_waveguide_2mode,
@@ -404,7 +417,7 @@ BUILDERS = {
     'C-full-tensor': build_c_full_tensor,
     'C-conformal': build_c_conformal, 'P-conformal': build_p_conformal,
     'R-rlc': build_r_rlc, 'O-dft': build_o_dft, 'O-flux': build_o_flux,
-    'O-ntff': build_o_ntff, 'O-vector': build_o_vector, 'O-cm': build_o_cm,
+    'O-energy': build_o_energy, 'O-ntff': build_o_ntff, 'O-vector': build_o_vector, 'O-cm': build_o_cm,
 }
 
 
@@ -487,6 +500,9 @@ def freeze(value, _active=None):
             attributes = vars(value)
         except TypeError:
             return 'UNFROZEN:' + type(value).__name__
+        if isinstance(value, Simulation) and '_realization_kernel_view' in attributes:
+            attributes = attributes.copy()
+            del attributes['_realization_kernel_view']
         return {'class': type(value).__name__, 'vars': freeze(attributes, active)}
     finally:
         active.remove(id(value))
@@ -929,35 +945,36 @@ def port_drive_witness_leaves(sim, run, forward):
     return tuple(leaves)
 
 
-def port_s_pair(declaration, path, *, n_steps=150):
+def port_s_pair(declaration, path, *, n_steps=150, entry_options=None):
     """Equal bin requests; run is the independent reference for measured columns.
-    Independent drive solves make columns of non-excited ports run-only."""
+    Only uniform forward leaves passive columns unmeasured."""
+    options = dict(entry_options or {})
     sim = BUILDERS[declaration](path)
     RUN_ONLY_PORT_COLUMNS = tuple(k for k, port in enumerate(
         pe for pe in sim._ports if pe.impedance != 0) if not port.excite)
-    if path == 'multi-device-graded' and RUN_ONLY_PORT_COLUMNS:
-        with pytest.raises(NotImplementedError, match='needs a drive of its own'):
-            invoke(sim, 'run', path, n_steps, dict(compute_s_params=True))
-        return {'run': {'outcome': 'refused'}, 'forward': {'outcome': 'not compared'}}
-    run = invoke(sim, 'run', path, n_steps)
+    run = invoke(sim, 'run', path, n_steps, options)
     if run.s_params is None:
         freqs = np.array([2e9, 5e9, 8e9])
         explicit = invoke(sim, 'run', path, n_steps,
-                          dict(compute_s_params=True, s_param_freqs=freqs))
+                          dict(options, compute_s_params=True, s_param_freqs=freqs))
         forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                         dict(port_s11_freqs=freqs))
+                         dict(options, port_s11_freqs=freqs))
         np.testing.assert_array_equal(explicit.s_params, forward.s_params)
         assert np.asarray(explicit.s_params).tobytes() == np.asarray(forward.s_params).tobytes()
         return None
     forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                     dict(port_s11_freqs=np.asarray(run.freqs)))
+                     dict(options, port_s11_freqs=np.asarray(run.freqs)))
     expected, actual = np.asarray(run.s_params), np.asarray(forward.s_params)
     assert actual.shape == expected.shape
     np.testing.assert_array_equal(forward.freqs, run.freqs)
-    np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=0,
-                               atol=1e-4 * np.max(np.abs(expected)))
-    for column in RUN_ONLY_PORT_COLUMNS:
-        assert np.isnan(actual[:, column]).all()
+    if 'graded' in path:
+        assert np.isfinite(expected).all() and np.isfinite(actual).all()
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
+    else:
+        np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=0,
+                                   atol=1e-4 * np.max(np.abs(expected)))
+        for column in RUN_ONLY_PORT_COLUMNS:
+            assert np.isnan(actual[:, column]).all()
     return {'run': {'outcome': 'admitted', 'result': run},
             'forward': {'outcome': 'admitted', 'result': forward}}
 

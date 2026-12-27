@@ -17,6 +17,7 @@ from rfx.core import yee
 from rfx.materials.debye import DebyePole, init_debye
 from rfx.materials.lorentz import LorentzPole, init_lorentz
 from rfx.model import materials as model
+from rfx.sources.wire_radius import _RadiusContours
 
 
 def assert_tree_equal(left, right):
@@ -34,7 +35,7 @@ def test_realized_volume_stamps_poles_and_metric(periodic, graded):
                               1 + a / 13,
                               sigma_lumped=(None, 2 * stamp, None),
                               eps_r_lumped=(stamp, None, None),
-                              mu_r_wire=(None, None, stamp))
+                              mu_r_wire=_RadiusContours((None, None, stamp)))
     grid = SimpleNamespace(dx_arr=jnp.array([.9, 1.1, .8]),
                            dy_arr=jnp.array([.7, 1.3]),
                            dz=jnp.array([1., 1.1, .9, 1.2]), shape=shape, dt=1e-12) if graded else None
@@ -50,7 +51,6 @@ def test_realized_volume_stamps_poles_and_metric(periodic, graded):
         cells, periodic, cell_sizes=widths, high_wall=unpadded_high_walls(grid)))
     assert_tree_equal(result.eps, yee.edge_mean_components(cells.eps_r - stamp, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
     assert_tree_equal(result.sigma, yee.edge_mean_components(cells.sigma - 2 * stamp, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
-    assert_tree_equal((result.upml_eps, result.upml_sigma), yee.cell_owned_component_materials(cells))
     dw = (yee.edge_mean_components((a > 20).astype(jnp.float32), periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)),)
     lw = (yee.edge_mean_components((a < 30).astype(jnp.float32), periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)),)
     if graded:
@@ -251,19 +251,6 @@ def test_two_dimensional_forward_resolves_realization_periodic_flags(mode):
     run = sim.run(n_steps=3, skip_preflight=True, compute_s_params=False)
     forward = sim.forward(n_steps=3, skip_preflight=True)
     np.testing.assert_array_equal(run.time_series, forward.time_series)
-    jax.clear_caches()
-
-
-def test_upml_reuses_explicit_kernel_periodic_flags():
-    from rfx.boundaries.upml import init_upml
-    sim = Simulation(freq_max=8e9, domain=(.006, .005, .007), dx=.001,
-                     boundary="upml", cpml_layers=2)
-    grid = sim._build_grid()
-    periodic = (True, False, False)
-    materials = model.with_components(sim._assemble_materials(grid)[0], grid,
-                                     periodic=periodic)
-    coeffs = init_upml(grid, materials, periodic=periodic)
-    jax.block_until_ready(coeffs)
     jax.clear_caches()
 
 

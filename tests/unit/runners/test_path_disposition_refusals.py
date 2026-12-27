@@ -44,7 +44,7 @@ _COVERED_ELSEWHERE = {
     },
     "waveguide_s_matrix": _SETTINGS | {
         "_stencil_order", _KERR, "_ports/source", _MSL, _COAX, _FLOQUET, _SLAB,
-        "_boundary/upml", _PMC,
+        _PMC,
     },
     "material_fit": _SETTINGS | {
         "_precision", "_stencil_order", _KERR, _SHEET, "_ports/source",
@@ -179,6 +179,8 @@ def _model(attr, feature, path):
         sim._periodic_axes = "y"
     elif attr == "_refinement":
         sim.add_refinement(z_range=(.004, .008), ratio=2)
+    elif attr == "_energy_windows":
+        sim.add_energy_windows("w", [(1, 3, None)])
     return sim
 
 

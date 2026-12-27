@@ -29,19 +29,20 @@ def test_default_lorentz_poles_have_stated_strength_and_quality():
 
 
 @pytest.mark.filterwarnings("error:scatter inputs have incompatible types:FutureWarning")
-def test_reference_normalization_floors_small_spectra_and_preserves_phase():
+def test_reference_normalization_divides_small_spectra_and_preserves_phase():
     """Float32 probe records yield complex64 spectra even with x64 enabled."""
     import jax
 
-    floor = 1e-30
+    small = 1e-30
     with jax.enable_x64(True):
-        raw = jnp.asarray([[floor, floor, 1 + 1j, 0],
-                           [0.5 * floor, 2j * floor, 1j, 0]], dtype=jnp.complex64)
+        raw = jnp.asarray([[small, small, 1 + 1j, 0],
+                           [0.5 * small, 2j * small, 1j, 0]], dtype=jnp.complex64)
         result = _normalize_probe_spectra(
             raw, 1, (1, 1, 4), normalization="reference_probe", reference_probe=1
         )
         assert result.dtype == jnp.complex64
-        np.testing.assert_allclose(np.asarray(result)[0, 0], [1, -0.5j, 1 - 1j, 0], rtol=1e-6)
+        np.testing.assert_allclose(np.asarray(result)[0, 0, :3], [2, -0.5j, 1 - 1j], rtol=1e-6)
+        assert np.isnan(np.asarray(result)[0, 0, 3])
 
 
 def _synthetic_raw(seed=7, n_probes=3, n_freqs=8):

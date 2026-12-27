@@ -36,11 +36,3 @@ def require_driven_record_s(excited, *, implicit=False):
         _warn_implicit_s(PASSIVE_RECORD_S_MESSAGE + "; returning no S-parameters.")
         return False
     raise ValueError(PASSIVE_RECORD_S_MESSAGE)
-
-
-def uniform_record_pairs(result):
-    """Select the existing uniform port family that actually has a drive."""
-    pairs = result.lumped_port_sparams
-    if not pairs or not any(meta.excite for meta, _ in pairs):
-        pairs = result.wire_port_sparams or pairs
-    return pairs

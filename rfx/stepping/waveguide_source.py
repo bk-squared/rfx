@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
+from rfx._internal._axis_frame import Direction
 from rfx.core.yee import EPS_0, MU_0
 from rfx.model.waveguide_modes import (
     WaveguidePortConfig,
@@ -21,36 +22,73 @@ def _plane_indexer(cfg: WaveguidePortConfig, plane_index: int | None = None):
     raise ValueError(f"normal_axis must be 'x', 'y', or 'z', got {cfg.normal_axis!r}")
 
 
+def _soft_pulse(cfg, t):
+    tt = t - cfg.src_t0
+    arg = tt / cfg.src_tau
+    if cfg.waveform == "modulated_gaussian":
+        value = cfg.src_amp * jnp.cos(2.0 * jnp.pi * cfg.src_fcen * tt) * jnp.exp(-(arg ** 2))
+        return jnp.where(jnp.abs(tt) > cfg.src_t0, 0.0, value)
+    return cfg.src_amp * (-2.0 * arg) * jnp.exp(-(arg ** 2))
+
+
+def _h_coefficient(cfg, dt, dx):
+    from rfx.core.yee import MaterialArrays, component_h_materials
+    mu_abs = component_h_materials(MaterialArrays(None, None, cfg.medium.mu_r), high_wall=(False, False, False))[0] * MU_0
+    return dt / (mu_abs * dx)
+
+
+def _e_coefficient(cfg, dt, dx):
+    return dt / (EPS_0 * cfg.medium.eps_r * dx)
+
+
+def guard_waveguide_drive(cfg, dt, dx_h, dx_e, n_steps):
+    """The E and the H correction each keep a peak that half precision can hold over the steps that run: without
+    one of them the port sends its wave both ways."""
+    from rfx.api._source_semantics import guard_float16_peak
+    from rfx.core.jax_utils import is_tracer
+
+    def peak(a):
+        return jnp.max(jnp.abs(a))
+
+    steps = max(1, int(n_steps))
+    electric = jnp.maximum(peak(cfg.ey_profile), peak(cfg.ez_profile))
+    if cfg.e_inc_table.size > 1:
+        h = _h_coefficient(cfg, dt, dx_h) * (cfg.src_amp * peak(cfg.e_inc_table[:steps])) * electric
+    if cfg.h_inc_table.size > 1:
+        magnetic = jnp.maximum(peak(cfg.hy_profile), peak(cfg.hz_profile))
+        e = _e_coefficient(cfg, dt, dx_e) * (cfg.src_amp * peak(cfg.h_inc_table[:steps])) * magnetic
+    else:
+        times = jnp.arange(steps, dtype=jnp.float32) * dt
+        e = peak(_soft_pulse(cfg, times)) * electric
+    name, driven = f"waveguide port {cfg.port_name!r}", cfg.src_amp != 0.
+    tokens = [guard_float16_peak(jnp.abs(e), name, driven=driven)]
+    if cfg.e_inc_table.size > 1:
+        tokens.append(guard_float16_peak(jnp.abs(h), f"{name} (magnetic field)", driven=driven))
+    return cfg._replace(src_amp=cfg.src_amp + sum(tokens)) if any(map(is_tracer, tokens)) else cfg
+
+
 def inject_waveguide_port(state, cfg: WaveguidePortConfig,
                           t: float, dt: float, dx: float):
     """Legacy soft-E source (superseded by TFSF-style pair in scan body).
 
     Retained for backwards compatibility — direct callers still get a soft
-    E source. The simulation scan body no longer invokes this function;
-    it now uses ``apply_waveguide_port_h`` and ``apply_waveguide_port_e``
-    together, which form a one-sided TFSF boundary and launch a
-    unidirectional mode wave (no spurious backward emission).
+    E source. The paired update also uses this pulse when there is no
+    usable incident table. With a full table it uses the TFSF correction.
 
     Dispatches on ``cfg.waveform`` so a user who built the port with
     ``waveform="modulated_gaussian"`` sees a consistent pulse shape
     whether they call this helper manually or rely on the scan-body pair.
     """
-    arg = (t - cfg.src_t0) / cfg.src_tau
-    if cfg.waveform == "modulated_gaussian":
-        tt = t - cfg.src_t0
-        src_val = cfg.src_amp * jnp.cos(
-            2.0 * jnp.pi * cfg.src_fcen * tt
-        ) * jnp.exp(-(arg ** 2))
-        src_val = jnp.where(jnp.abs(tt) > cfg.src_t0, 0.0, src_val)
-    else:
-        src_val = cfg.src_amp * (-2.0 * arg) * jnp.exp(-(arg ** 2))
+    src_val = _soft_pulse(cfg, t)
 
     field_u = getattr(state, cfg.e_u_component)
     field_v = getattr(state, cfg.e_v_component)
     indexer = _plane_indexer(cfg)
 
-    field_u = field_u.at[indexer].add(src_val * cfg.ey_profile)
-    field_v = field_v.at[indexer].add(src_val * cfg.ez_profile)
+    updated_u = field_u[indexer] + src_val * cfg.ey_profile
+    updated_v = field_v[indexer] + src_val * cfg.ez_profile
+    field_u = field_u.at[indexer].set(updated_u.astype(field_u.dtype))
+    field_v = field_v.at[indexer].set(updated_v.astype(field_v.dtype))
 
     return state._replace(**{cfg.e_u_component: field_u, cfg.e_v_component: field_v})
 
@@ -79,16 +117,11 @@ def apply_waveguide_port_h(state, cfg: WaveguidePortConfig,
     safe_step = jnp.clip(jnp.asarray(step, dtype=jnp.int32),
                          0, table_size - 1)
     src_val = cfg.src_amp * table[safe_step]
-    from rfx.core.yee import MaterialArrays, component_h_materials
-    mu_abs = component_h_materials(MaterialArrays(None, None, cfg.medium.mu_r), high_wall=(False, False, False))[0] * MU_0
-    coeff = dt / (mu_abs * dx)
+    coeff = _h_coefficient(cfg, dt, dx)
 
-    if cfg.direction.startswith("+"):
-        h_plane_index = cfg.x_index - 1
-        sign = -1.0
-    else:
-        h_plane_index = cfg.x_index
-        sign = +1.0
+    direction = Direction.parse(cfg.direction)
+    _, h_plane_index = direction.launch_planes(cfg.x_index)
+    sign = -float(direction.sign * direction.handedness)
 
     indexer_h = _plane_indexer(cfg, h_plane_index)
 
@@ -116,41 +149,25 @@ def apply_waveguide_port_e(state, cfg: WaveguidePortConfig,
 
     Same pattern as ``apply_tfsf_e`` in ``rfx/sources/tfsf.py``. Call AFTER
     ``update_e``, along with the paired ``apply_waveguide_port_h``.
+
+    The magnetic templates are stored for power along the positive axis, so
+    along y both corrections carry the handedness of the transverse order.
     """
-    coeff = dt / (EPS_0 * cfg.medium.eps_r * dx)
+    coeff = _e_coefficient(cfg, dt, dx)
 
     table = cfg.h_inc_table
     table_size = table.shape[0]
     if table_size <= 1:
-        t = jnp.asarray(step, dtype=cfg.ey_profile.dtype) * dt
-        arg = (t - cfg.src_t0) / cfg.src_tau
-        if cfg.waveform == "modulated_gaussian":
-            tt = t - cfg.src_t0
-            src_val = cfg.src_amp * jnp.cos(
-                2.0 * jnp.pi * cfg.src_fcen * tt
-            ) * jnp.exp(-(arg ** 2))
-            src_val = jnp.where(jnp.abs(tt) > cfg.src_t0, 0.0, src_val)
-        else:
-            src_val = cfg.src_amp * (-2.0 * arg) * jnp.exp(-(arg ** 2))
-        field_u = getattr(state, cfg.e_u_component)
-        field_v = getattr(state, cfg.e_v_component)
-        indexer = _plane_indexer(cfg)
-        field_u = field_u.at[indexer].add(src_val * cfg.ey_profile)
-        field_v = field_v.at[indexer].add(src_val * cfg.ez_profile)
-        return state._replace(**{
-            cfg.e_u_component: field_u,
-            cfg.e_v_component: field_v,
-        })
+        clock_dtype = jnp.promote_types(cfg.ey_profile.dtype, jnp.float32)
+        t = jnp.asarray(step, dtype=clock_dtype) * dt
+        return inject_waveguide_port(state, cfg, t, dt, dx)
 
     safe_step = jnp.clip(jnp.asarray(step, dtype=jnp.int32), 0, table_size - 1)
     h_inc_scalar = cfg.src_amp * table[safe_step]
 
-    if cfg.direction.startswith("+"):
-        e_plane_index = cfg.x_index
-        sign = -1.0
-    else:
-        e_plane_index = cfg.x_index + 1
-        sign = -1.0
+    direction = Direction.parse(cfg.direction)
+    e_plane_index, _ = direction.launch_planes(cfg.x_index)
+    sign = -float(direction.handedness)
 
     indexer_e = _plane_indexer(cfg, e_plane_index)
 

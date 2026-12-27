@@ -23,7 +23,7 @@ def _minimum(value, minimum, name):
     return int(value)
 
 
-def _permittivity(grid, port, eps_scale, low, high, cap):
+def _permittivity(grid, port, eps_scale, low, high, behind):
     from rfx.measurement.msl_planes import readable_values
     if eps_scale is None:
         return PTFE_EPS_R
@@ -37,20 +37,22 @@ def _permittivity(grid, port, eps_scale, low, high, cap):
             values = np.broadcast_to(values, grid.shape)
         except ValueError as error:
             raise RfxRefusal('coaxial line: eps_scale must be scalar or grid-shaped') from error
-        x = (np.arange(grid.shape[0]) - grid.pad_x_lo) * grid.dx - port.position[0]
-        y = (np.arange(grid.shape[1]) - grid.pad_y_lo) * grid.dx - port.position[1]
-        r2 = x[:, None] ** 2 + y[None, :] ** 2
-        fill = (r2 > port.pin_radius ** 2) & (r2 <= port.outer_radius ** 2)
-        fill = np.broadcast_to(fill[:, :, None], (grid.shape[0], grid.shape[1], high - low + 1)).copy()
-        if low <= cap <= high:
-            fill[:, :, cap - low] = False
+        from rfx.model.coax_stamp import coax_cross_section
+        fill = (coax_cross_section(grid, port.position[:2], port.outer_radius)
+                & ~coax_cross_section(grid, port.position[:2], port.pin_radius))
+        wall = values[:, :, behind][fill]
         values = values[:, :, low:high + 1][fill]
+    else:
+        wall = values
     if values.size == 0 or not np.all(np.isfinite(values)) or np.any(values <= 0) or not np.all(values == values.flat[0]):
         raise RfxUnsupported('coaxial line: spatially non-uniform or nonpositive eps_scale on coax line cells; pass a uniform positive eps_scale')
+    if not (np.all(wall == 1) or np.all(wall == values.flat[0])):
+        raise RfxUnsupported('coaxial line: eps_scale on the cells behind the feed resistor changes the capacitance '
+                             'its load is matched to; leave it 1 there or give it the value of the line')
     return PTFE_EPS_R * float(values.flat[0])
 
 
-def _rule(grid, port, freq_max, tolerance, spacing, eps_scale, low, high, cap):
+def _rule(grid, port, freq_max, tolerance, spacing, eps_scale, low, high, behind):
     if not grid.is_constant(2):
         raise RfxUnsupported('coaxial line: non-uniform z cells are unsupported')
     declared = port.layout_tolerance
@@ -60,7 +62,7 @@ def _rule(grid, port, freq_max, tolerance, spacing, eps_scale, low, high, cap):
         raise RfxRefusal(f'coaxial line: layout_tolerance={tolerance!r} differs from the port declaration {declared!r}; '
                          'declare it once on add_coaxial_port')
     dz = float(grid.dx)
-    eps_r = _permittivity(grid, port, eps_scale, low, high, cap)
+    eps_r = _permittivity(grid, port, eps_scale, low, high, behind)
     args = dict(inner_radius=port.pin_radius, outer_radius=port.outer_radius,
         eps_r=eps_r, dz=dz, freq_max=freq_max, freq_min=port.freq_min,
         kappa=layout_kappa(tolerance), tolerance=tolerance)
@@ -93,14 +95,21 @@ class CalculatorLayout:
 def calculator_end(grid, port, *, face, cap, freq_max, layout_tolerance,
                    probe_count=None, probe_start_cells=None, probe_spacing_cells=None,
                    eps_scale=None, reference=None, opposite=None):
-    """Resolve a reference-origin reflection ladder or a source-origin end ladder."""
+    """Resolve a reference-origin reflection ladder or a source-origin end ladder.
+
+    eps_scale is read from the first cell in front of the feed resistor. Of the
+    magnetic wall behind it only the first cell counts, whose permittivity the
+    resistor's own edges read.
+    """
     probe_count_12(probe_count)
     direction = -1 if face == 'top' else 1
-    low, high = sorted((cap, reference if reference is not None else cap + direction))
-    rule = _rule(grid, port, freq_max, layout_tolerance, probe_spacing_cells, eps_scale, low, high, cap)
     setback = coax_shield_gap_cells(port.outer_radius, grid.dx) + 1
     source = coax_source_node(cap, face, grid.pad_z_lo, setback=setback)
     feed = cap + direction * (1 + setback)
+    first = feed if direction > 0 else feed - 1
+    behind = first - direction
+    low, high = sorted((first, reference if reference is not None else first))
+    rule = _rule(grid, port, freq_max, layout_tolerance, probe_spacing_cells, eps_scale, low, high, behind)
     start = _minimum(probe_start_cells, rule.start_cells if reference is not None else rule.clearance_cells, 'probe_start_cells')
     if reference is not None:
         planes = tuple(reference - direction * (start + k * rule.spacing_cells) for k in range(12))
@@ -112,8 +121,8 @@ def calculator_end(grid, port, *, face, cap, freq_max, layout_tolerance,
             _shortfall(rule.start_cells - direction * (opposite - planes[-1]), grid.dx)
     if reference is None:
         inner = planes[-1] + direction * rule.start_cells
-        low, high = sorted((cap, inner))
-        _permittivity(grid, port, eps_scale, low, high, cap)
+        low, high = sorted((first, inner))
+        _permittivity(grid, port, eps_scale, low, high, behind)
     return CalculatorLayout(cap, feed, source, tuple(sorted(planes)), rule)
 
 

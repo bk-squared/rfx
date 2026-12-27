@@ -98,6 +98,18 @@ def test_export_wall_loss_refusal(export, message, tmp_path):
     assert str(error.value) == message
 
 
+def test_export_energy_windows_refusal():
+    from rfx.interop._design import design_to_dict
+    from rfx.interop._errors import UnsupportedDesignFeature
+    from tests.contracts.test_declaration_registry import declare, model
+    sim = model()
+    declare(sim, 'add_energy_windows')
+    with pytest.raises(UnsupportedDesignFeature) as error:
+        design_to_dict(sim)
+    assert type(error.value) is UnsupportedDesignFeature
+    assert str(error.value) == 'add_energy_windows is not carried by the design document'
+
+
 def test_design_time_recorded_plane_refusal():
     from rfx.interop._design import design_to_dict
     from rfx.interop._errors import UnsupportedDesignFeature

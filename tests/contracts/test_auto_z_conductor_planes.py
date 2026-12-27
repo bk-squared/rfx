@@ -300,3 +300,16 @@ def test_b23_mesh_resolution_avoids_dense_sheet_footprint():
     n = round(.003 / resolved['_dx']) + 1
     assert n**3 >= 32 * 2**20
     assert peak < n**3 / 16
+
+
+@pytest.mark.parametrize("entry", ["Ru", "Fu", "Fg", "R2u", "F2u", "R2g", "F2g"])
+def test_auto_xy_refusal_before_step(entry, before_step):
+    """A z profile cannot align the off-lattice x face of an automatic mesh."""
+    from tests.admission import solve
+
+    graded = entry.endswith("g")
+    sim = Simulation(28e9, (.008,)*3, boundary="pec")
+    sim.add(Box((.00272, .002, .002), (.006, .006, .0052 if graded else .006)), material="pec")
+    assert sim._uses_nonuniform_mesh == graded
+    with pytest.raises(RfxRefusal, match=r'edge_aware_profiles.*axes="xyz"'):
+        solve(sim, entry, skip_preflight=False)

@@ -153,13 +153,7 @@ def is_test_file(path: str) -> bool:
 
 def test_only_changed(paths: Iterable[str]) -> bool:
     targets = [path for path in paths if path]
-    if any(path != normalize(path) for path in targets):
-        return False
-    if any(path.startswith("scripts/") and path.endswith(".py") for path in targets):
-        return False
-    return any(is_test_file(path) for path in targets) and all(
-        is_test_file(path) or not is_code_path(path) for path in targets
-    )
+    return bool(targets) and all(path == normalize(path) and is_test_file(path) for path in targets)
 
 
 def code_changed(paths: Iterable[str]) -> bool:

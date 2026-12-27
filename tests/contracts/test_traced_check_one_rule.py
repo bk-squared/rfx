@@ -148,7 +148,7 @@ def _check_operands(site, *, invalid):
     if site == "graded node index":
         return (np.int32(invalid), not invalid)
     if site == "pole stability":
-        return (1.0, 0.0, 0.0, 1.0 if invalid else 0.1, 0.0, 1.0, 1, (), 0.0, 0.0, 9.0)
+        return ((1.0, 0.0, 0.0, 1.0 if invalid else 0.1, 0.0, 1.0, 1, (), (), (), 0.0, 0.0, 9.0),)
     if site == "sheet film overlap":
         return (np.array([invalid]),)
     if site in ("TFSF box", "TFSF slab"):
@@ -503,7 +503,7 @@ def test_ringdown_refused_at_forward_admission(monkeypatch, no_callbacks, graded
 
 
 def _forward_scene(feature):
-    kwargs = {"dy_profile": np.full(8, 0.001)} if feature == "graded" else {}
+    kwargs = {"dy_profile": np.full(8, 0.001), "snap": "declared"} if feature == "graded" else {}
     boundary = (
         BoundarySpec(x="periodic", y="pec", z="pec") if feature == "periodic" else "pec"
     )
@@ -538,7 +538,7 @@ def _forward_scene(feature):
             surface_impedance_f0=5e9,
         )
         sim.add_thin_conductor(
-            Box((0.001, 0.002, 0.006), (0.003, 0.004, 0.006)),
+            Box(((1 - .35) * .001, (2 - .35) * .001, .006), ((3 + .35) * .001, (4 + .35) * .001, .006)),
             sigma_bulk=1e4,
             thickness=1e-5,
         )

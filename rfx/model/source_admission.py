@@ -240,10 +240,8 @@ def _owners(sim, conductors, component, cell):
     declared shapes again or assemble a second material product.
     """
     from rfx.boundaries.pec import realized_pec_edge_masks
-    labels = {id(entry): f'{prefix}[{i}]'
-              for collection, prefix in ((sim._geometry, 'geometry'),
-                                          (sim._thin_conductors, 'thin_conductor'))
-              for i, entry in enumerate(collection)}
+    from rfx.geometry.composite import labels_by_id
+    labels = labels_by_id(sim)
     offsets = ((("xyz".index(component[1]), 0, 0, 0),)
                if component.startswith('e') else _H_LOOP[component])
     products = [(labels[key], cells, sheet, wire)

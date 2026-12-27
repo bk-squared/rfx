@@ -16,7 +16,13 @@ the TE10 wave into any other mode. The specification is a mask: |S11| ≤ −15 
 waveguide S-matrix.
 
 <figure data-rfx="media">
-  <img src="https://remilab.cnu.ac.kr/share/f1abd0bff18d/waveguide-filter/waveguide_filter_site.png" alt="A printed insert in a cut-open WR-90 guide at iteration 39 of 400: each cell is more opaque where its permittivity is higher and coloured by how the mask violation would change with more permittivity (red helps, blue hurts); beside it the worst stopband |S21| of −23.6 dB on the design mesh (a/36), |S11| and |S21| against the mask with the start and the final design, and the worst stopband |S21| over the iterations" />
+  <img src="/rfx/showcase/assets/waveguide-filter/structure.png" loading="lazy" alt="Cut along a rectangular waveguide with 32 thin slabs in it, two of them dark green and two medium green; a cross section with the electric field; a bar chart of the permittivity of each slab" />
+  <figcaption>Designed insert in the WR-90 guide, to scale except the wall thickness. (a) Cut along the guide, seen from above. A darker pixel has a higher permittivity. The S-parameters are read at the two dashed planes. (b) Cross section: every pixel fills the guide. The arrows show the electric field of the incident wave. (c) Relative permittivity of the 32 pixels after the last iteration. Positions count from the inner edge of the absorber at the left end of the model.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/showcase/assets/waveguide-filter/response.png" loading="lazy" alt="Two plots of |S11| and |S21| from 8.2 to 12.4 GHz. At the start |S21| is near 0 dB everywhere. In the design |S21| is near 0 dB from 9.9 to 10.6 GHz and falls below −25 dB in both stop bands" />
+  <figcaption>|S11| and |S21| of (a) the uniform start on the design mesh (a/36) and (b) the designed insert on the finest mesh (a/72). The specification keeps |S11| out of the dark grey area and |S21| out of the light grey ones. In (a) both enter their areas, in (b) neither does.</figcaption>
 </figure>
 
 <div data-rfx="tiles">
@@ -37,16 +43,30 @@ waveguide S-matrix.
 
 The descent starts from the insert filled uniformly with εr = 1.5, which passes the whole
 band. Over 400 iterations it grows two high-permittivity slabs and lower steps near the
-ends and between them, a stepped-impedance filter along the guide. The descent runs on
-a mesh of a/36 (0.635 mm), where the final design's worst stopband |S21| is −25.2 dB,
-as the picture and the loop show. Solved again without
+ends and between them, a stepped-impedance filter along the guide. By
+iteration 50 the two highest slabs and the two lower ones near the ends are in place, but
+their permittivity still changes, from 8.3 to 8.7 and from 3.8 to 4.7. The largest stopband
+|S21| passes −24 dB near iteration 30, while |S11| is still at −7 dB. It is back at −21.3 dB
+at iteration 51 and then falls to −25.2 dB. On the design mesh both limits are met from
+iteration 245 on.
+
+<figure data-rfx="media">
+  <img src="/rfx/showcase/assets/waveguide-filter/descent.png" loading="lazy" alt="Left: a map of permittivity along the guide against iteration; two bright and two medium bands appear within the first 50 iterations. Right: the largest |S21| in the stop bands falls from 0 to below −25 dB and the largest |S11| in the pass band settles near −17 dB" />
+  <figcaption>How the design develops, on the design mesh. (a) Relative permittivity along the guide at every iteration. (b) Largest |S11| over 10.0–10.6 GHz and largest |S21| over the two stop bands. |S21| crosses its limit at iteration 245 and ends 0.2 dB below it.</figcaption>
+</figure>
+
+The descent runs on a mesh of a/36 (0.635 mm). Solved again without
 the optimiser on meshes of a/36, a/54 and a/72 (0.635, 0.423 and 0.318 mm), the response
 stays inside the mask on all three. On the finest mesh the worst passband |S11| is
 −16.6 dB and the worst stopband |S21| is −25.5 dB, 0.5 dB inside the mask.
 
-<figure data-rfx="media">
-  <img src="https://remilab.cnu.ac.kr/share/f1abd0bff18d/waveguide-filter/filter_mesh.png" loading="lazy" alt="|S11| and |S21| of the designed insert on the three meshes, with the mask" />
-</figure>
+| Mesh | Cell | Largest \|S11\|, 10.0–10.6 GHz | Largest \|S21\|, stop bands |
+|---|---|---|---|
+| a/36 (design) | 0.635 mm | −16.85 dB | −25.21 dB |
+| a/54 | 0.423 mm | −16.70 dB | −25.46 dB |
+| a/72 | 0.318 mm | −16.64 dB | −25.55 dB |
+
+Over 8.2–12.4 GHz |S21| changes by at most 0.42 dB from a/36 to a/54 and by at most 0.15 dB from a/54 to a/72.
 
 ## How it was checked
 
@@ -55,7 +75,7 @@ The checks below and their thresholds were fixed before any run.
 - **Gradient against central differences** at the start: 4.8×10⁻³, 2.3×10⁻³ and
   9×10⁻⁵ on the three judged pixels.
 - **Gradient against a 1.5× longer simulation time**: 1.6×10⁻⁶ at the start,
-  9.3×10⁻⁴ at the final design, and below 2×10⁻³ at every iterate the loop shows.
+  9.3×10⁻⁴ at the final design, and below 2×10⁻³ at each of the 105 iterates checked along the descent.
 - **End of the simulation**: the response still arriving after the simulation ends
   would change every frequency value read by less than 1 % in amplitude (−40 dB),
   for both drives, on every mesh. rfx calls this check settling; CST's time-domain
@@ -65,7 +85,7 @@ The checks below and their thresholds were fixed before any run.
 - **Three meshes**: from a/36 to a/54 to a/72 the worst passband |S11| moves 0.15 then
   0.06 dB and the worst stopband |S21| 0.25 then 0.09 dB.
 
-<p data-rfx="note">Computed with rfx main 9ed83eb8 (2026-10-05); the numbers will be recomputed after rfx 2.0. The walls are perfect conductors and the insert is lossless, so the filter has no insertion loss here.</p>
+<p data-rfx="note">Designed with rfx main 9ed83eb8 (2026-10-05). The final design, solved again with rfx 2.0.0 on the three meshes, gives the same values to every digit shown here. The walls are perfect conductors and the insert is lossless, so the filter has no insertion loss here.</p>
 
 ## Downloads
 

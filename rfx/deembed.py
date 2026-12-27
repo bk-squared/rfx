@@ -25,6 +25,7 @@ import numpy as np
 from rfx.measurement.phasors import exp_j
 
 _C0 = 299_792_458.0
+_HALF_WAVE = 1e-6
 
 
 def deembed_port_extension(
@@ -93,24 +94,26 @@ def deembed_port_extension(
 def deembed_thru(
     s_measured: np.ndarray,
     s_thru: np.ndarray,
+    s_launch: np.ndarray | None = None,
 ) -> np.ndarray:
     """De-embed a DUT using a thru-line measurement (TRL-lite).
 
-    Assumes a symmetric two-port fixture: the thru standard captures the
-    combined effect of both fixture halves in cascade.  The fixture
-    half-network is extracted from the thru, inverted, and removed from
-    each side of the measured DUT.
+    The thru standard is both fixture halves in cascade. Alone it fixes one
+    launch only when the right half repeats the left one, or mirrors a launch
+    that reads the same from both ends (S11 = S22): the fixture half is then
+    the matrix root of the thru. A mirrored launch that reads differently
+    from its two ends, or two different launches, need ``s_launch``, the
+    left launch by itself. The right half follows from it and the thru.
 
     This is a simplified single-thru calibration; for full TRL accuracy,
     reflect and line standards would also be needed.
 
-    The algorithm:
+    The equal half is the one whose S12 and S21 differ in phase by less than
+    90 degrees. A launch beyond that, as a ferrite phase shifter can be, needs
+    ``s_launch``.
 
-    1. Convert the thru S-matrix to a transfer (T) matrix.
-    2. Take the matrix square root to get the fixture half T-matrix.
-    3. Invert the fixture half.
-    4. Cascade: T_dut = T_fix_inv @ T_meas @ T_fix_inv.
-    5. Convert back to S-parameters.
+    The launches are taken off in S, port 1 first. No transfer matrix is
+    formed: its entries grow with 1/S21, and a lossy launch would cost digits.
 
     Parameters
     ----------
@@ -118,6 +121,9 @@ def deembed_thru(
         Measured S-parameters of the DUT including fixture.
     s_thru : ndarray, shape (2, 2, n_freqs)
         Measured S-parameters of the thru standard (fixture back-to-back).
+    s_launch : ndarray, shape (2, 2, n_freqs), optional
+        S-parameters of the left launch alone, port 2 towards the DUT, with
+        the same reference impedance as the other two.
 
     Returns
     -------
@@ -127,7 +133,10 @@ def deembed_thru(
     Raises
     ------
     ValueError
-        If inputs are not 2-port matrices or have mismatched frequency counts.
+        If inputs are not 2-port matrices or have mismatched frequency counts,
+        if a launch lets nothing through in one direction, or if the thru alone
+        is a half wave without reflection, which launches of any reflection
+        can form. The message names the frequency indices.
     """
     s_measured = np.asarray(s_measured, dtype=np.complex128)
     s_thru = np.asarray(s_thru, dtype=np.complex128)
@@ -142,86 +151,55 @@ def deembed_thru(
             f"s_thru has {s_thru.shape[2]}"
         )
 
-    n_freqs = s_measured.shape[2]
-    s_dut = np.empty_like(s_measured)
-
-    for fi in range(n_freqs):
-        t_meas = _s_to_t(s_measured[:, :, fi])
-        t_thru = _s_to_t(s_thru[:, :, fi])
-
-        t_fix_half = _matrix_sqrt_2x2(t_thru)
-
-        t_fix_inv = np.linalg.inv(t_fix_half)
-
-        t_dut = t_fix_inv @ t_meas @ t_fix_inv
-
-        s_dut[:, :, fi] = _t_to_s(t_dut)
-
-    return s_dut
+    if s_launch is None:
+        left = right = _equal_half(s_thru)
+    else:
+        left = np.asarray(s_launch, dtype=np.complex128)
+        if left.shape != s_thru.shape:
+            raise ValueError(f"s_launch must have the shape of s_thru, {s_thru.shape}, not {left.shape}")
+        _refuse(_blocks(left), "the left launch lets nothing through in one direction")
+        right = _behind(left, s_thru)
+    return _between(s_measured, left, right)
 
 
-def _s_to_t(s: np.ndarray) -> np.ndarray:
-    """Convert a 2x2 S-matrix to a transfer (T) matrix.
-
-    T-matrix definition (wave-transfer / chain-scattering):
-        [b1]   [T11  T12] [a2]
-        [a1] = [T21  T22] [b2]
-
-    Conversion:
-        T11 = -(S11*S22 - S12*S21) / S21
-        T12 =  S11 / S21
-        T21 = -S22 / S21
-        T22 =  1 / S21
-    """
-    s11, s12, s21, s22 = s[0, 0], s[0, 1], s[1, 0], s[1, 1]
-    det_s = s11 * s22 - s12 * s21
-    t = np.array([
-        [-det_s / s21, s11 / s21],
-        [-s22 / s21, 1.0 / s21],
-    ], dtype=np.complex128)
-    return t
+def _between(whole: np.ndarray, left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    """S of the device in ``whole`` = left launch, device, right launch, each with port 2 to the next."""
+    for side, launch in (("left", left), ("right", right)):
+        _refuse(_blocks(launch), f"the {side} launch lets nothing through in one direction")
+    return _turned(_behind(_turned(right), _turned(_behind(left, whole))))
 
 
-def _t_to_s(t: np.ndarray) -> np.ndarray:
-    """Convert a 2x2 transfer (T) matrix back to an S-matrix.
-
-    Inverse of ``_s_to_t``:
-        S11 =  T12 / T22
-        S12 =  (T11*T22 - T12*T21) / T22
-        S21 =  1 / T22
-        S22 = -T21 / T22
-    """
-    t11, t12, t21, t22 = t[0, 0], t[0, 1], t[1, 0], t[1, 1]
-    det_t = t11 * t22 - t12 * t21
-    s = np.array([
-        [t12 / t22, det_t / t22],
-        [1.0 / t22, -t21 / t22],
-    ], dtype=np.complex128)
-    return s
+def _turned(s: np.ndarray) -> np.ndarray:
+    return s[::-1, ::-1]
 
 
-def _matrix_sqrt_2x2(m: np.ndarray) -> np.ndarray:
-    """Compute a matrix square root of a 2x2 matrix.
+def _behind(launch: np.ndarray, whole: np.ndarray) -> np.ndarray:
+    """S of the 2-port behind ``launch``, where ``whole`` is the two in cascade."""
+    step = whole[0, 0] - launch[0, 0]
+    scale = launch[0, 1] * launch[1, 0] + launch[1, 1] * step
+    return np.array([[step, whole[0, 1] * launch[1, 0]],
+                     [whole[1, 0] * launch[0, 1], scale * whole[1, 1] - launch[1, 1] * whole[0, 1] * whole[1, 0]]]) / scale
 
-    Uses the Cayley-Hamilton closed-form: for a 2x2 matrix M,
-        sqrt(M) = (M + sqrt(det(M)) * I) / s
-    where s = sqrt(trace(M) + 2*sqrt(det(M))).
 
-    Chooses the principal branch (positive real part of s).
-    """
-    det_m = np.linalg.det(m)
-    sqrt_det = np.sqrt(det_m)
-    tr = np.trace(m)
+def _blocks(launch: np.ndarray) -> np.ndarray:
+    return np.abs(launch[0, 1] * launch[1, 0]) <= np.finfo(float).eps
 
-    s = np.sqrt(tr + 2.0 * sqrt_det)
 
-    if abs(s) < 1e-30:
-        eigvals, eigvecs = np.linalg.eig(m)
-        sqrt_m = eigvecs @ np.diag(np.sqrt(eigvals)) @ np.linalg.inv(eigvecs)
-        return sqrt_m
+def _refuse(bad: np.ndarray, why: str) -> None:
+    if bad.any():
+        raise ValueError(f"{why} at frequency indices {np.flatnonzero(bad).tolist()}: the device cannot be recovered there")
 
-    sqrt_m = (m + sqrt_det * np.eye(2, dtype=np.complex128)) / s
-    return sqrt_m
+
+def _equal_half(s_thru: np.ndarray) -> np.ndarray:
+    """S of the launch that gives ``s_thru`` when it follows itself."""
+    s12, s21 = s_thru[0, 1], s_thru[1, 0]
+    _refuse(s12 * s21 == 0, "the thru lets nothing through in one direction")
+    ratio = np.sqrt(s12 / s21)
+    turn = 1 + ratio * s21
+    _refuse(np.abs(turn) < _HALF_WAVE,
+            "the thru is a half wave without reflection, which does not fix its launch; pass s_launch")
+    half21 = np.sqrt(s21 * (turn**2 - s_thru[0, 0] * s_thru[1, 1])) / turn
+    return np.array([[s_thru[0, 0] / turn, ratio * half21], [half21, s_thru[1, 1] / turn]])
 
 
 def deembed_series_impedance(
@@ -279,21 +257,9 @@ def deembed_series_impedance(
         raise ValueError(
             f"series_z has shape {series_z.shape}, expected (2, {n_freqs})")
 
-    s_dut = np.empty_like(s_matrix)
-    for fi in range(n_freqs):
-        t_meas = _s_to_t(s_matrix[:, :, fi])
-        t_dut = t_meas
-        inv_posts = []
-        for p in range(2):
-            z = series_z[p, fi]
-            denom = z + 2.0 * z0
-            s_post = np.array(
-                [[z / denom, 2.0 * z0 / denom],
-                 [2.0 * z0 / denom, z / denom]], dtype=np.complex128)
-            inv_posts.append(np.linalg.inv(_s_to_t(s_post)))
-        t_dut = inv_posts[0] @ t_meas @ inv_posts[1]
-        s_dut[:, :, fi] = _t_to_s(t_dut)
-    return s_dut
+    total = series_z + 2.0 * z0
+    posts = np.array([[series_z / total, 2.0 * z0 / total], [2.0 * z0 / total, series_z / total]])
+    return _between(s_matrix, posts[:, :, 0], posts[:, :, 1])
 
 
 def deembed_series_inductance(
@@ -386,23 +352,9 @@ def deembed_line_segment(
     if np.any(segs[:, 0] <= 0.0):
         raise ValueError("segment characteristic impedances must be > 0")
 
-    s_dut = np.empty_like(s_matrix)
-    omega = 2.0 * np.pi * freqs
-    for fi in range(n_freqs):
-        t_meas = _s_to_t(s_matrix[:, :, fi])
-        inv_segs = []
-        for p in range(2):
-            zc_seg, tau_seg = segs[p]
-            th = omega[fi] * tau_seg
-            a = np.cos(th)
-            b = 1j * zc_seg * np.sin(th)
-            c = 1j * np.sin(th) / zc_seg
-            delta = a + b / z0 + c * z0 + a
-            s_seg = np.array(
-                [[(a + b / z0 - c * z0 - a) / delta, 2.0 / delta],
-                 [2.0 / delta, (-a + b / z0 - c * z0 + a) / delta]],
-                dtype=np.complex128)
-            inv_segs.append(np.linalg.inv(_s_to_t(s_seg)))
-        t_dut = inv_segs[0] @ t_meas @ inv_segs[1]
-        s_dut[:, :, fi] = _t_to_s(t_dut)
-    return s_dut
+    zc, tau = segs.T[..., None]
+    th = 2.0 * np.pi * freqs * tau
+    b, c = 1j * zc * np.sin(th) / z0, 1j * np.sin(th) / zc * z0
+    total = 2.0 * np.cos(th) + b + c
+    lines = np.array([[(b - c) / total, 2.0 / total], [2.0 / total, (b - c) / total]])
+    return _between(s_matrix, lines[:, :, 0], lines[:, :, 1])

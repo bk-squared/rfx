@@ -47,6 +47,28 @@ def test_raw_inverse_entry_uses_cell_sigma_with_update_epsilon():
         np.asarray(expected * np.asarray(new_psi.psi_ez_xlo), np.float32), maxulp=2)
 
 
+def _absorbed(materials, **kwargs):
+    """The correction of Ez below x_lo for a unit stored psi."""
+    grid = Grid(freq_max=20e9, domain=(0.01,) * 3, dx=1e-3, cpml_layers=2)
+    params, psi = init_cpml(grid)
+    psi = psi._replace(psi_ez_xlo=jnp.ones_like(psi.psi_ez_xlo))
+    out, _ = apply_cpml_e(init_state(grid.shape), params, psi, grid, materials=materials(grid.shape),
+                          faces=('x_lo',), **{name: part(grid.shape) for name, part in kwargs.items()})
+    return np.asarray(out.ez)
+
+
+def test_an_inverse_permittivity_leaves_the_conductivity_of_the_edge():
+    """Sigma steps from 10 to 0 S/m at one row, and the edges on that row hold 5."""
+    step = lambda shape: init_materials(shape)._replace(sigma=jnp.zeros(shape).at[:, :6].set(10.0))
+    ones = lambda shape: (jnp.ones(shape),) * 3
+    np.testing.assert_allclose(_absorbed(step, inv_eps_r_update=ones), _absorbed(step), rtol=1e-6)
+
+
+def test_materials_without_a_conductivity_are_lossless():
+    given = lambda sigma: lambda shape: init_materials(shape)._replace(sigma=sigma(shape))
+    np.testing.assert_array_equal(_absorbed(given(lambda shape: None)), _absorbed(given(jnp.zeros)))
+
+
 def test_zero_loss_retains_inverse_material_precision():
     from tests._x64_compat import enable_x64
     with enable_x64():

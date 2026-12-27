@@ -53,16 +53,16 @@ def prepare_film_footprints(conductors, grid):
     return geometry
 
 
-def check_film_area(shape, grid, film, *, snap, emit=True):
+def check_film_area(shape, grid, film, *, snap, emit=True, ohms=None):
     from rfx.model.thin_conductors import _check_dc_area, admit_dc_film
     if film.realized_area is not None:
         if hasattr(grid, "_axis_store") and any(grid.is_traced(a) for a in range(3)):
             from rfx._traced_inputs import nominal_geometry_grid
             grid = nominal_geometry_grid(grid)
         _check_dc_area(shape, grid, film.normal, film.realized_area,
-                       film.declared_area, snap=snap, emit=emit)
+                       film.declared_area, snap=snap, emit=emit, ohms=ohms, mask=film.mask)
     else:
-        admit_dc_film(shape, grid, snap=snap, emit=emit)
+        admit_dc_film(shape, grid, snap=snap, emit=emit, ohms=ohms)
 
 
 def diagnostic_film_footprints(sim, grid):

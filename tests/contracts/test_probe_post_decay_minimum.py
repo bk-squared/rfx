@@ -77,11 +77,11 @@ def test_exact_post_decay_suffix_reaches_estimator(
         assert (dt, f_min, f_max) == (_DT, *_BAND)
         return sentinel
 
-    monkeypatch.setattr(_module, "matrix_pencil", estimator)
+    monkeypatch.setattr(_module, "_matrix_pencil", estimator)
     assert _extract(entry, _RECORD, decay) is sentinel
     assert len(received) == 1
     assert len(received[0]) == n_post
-    assert received[0].tobytes() == (suffix - suffix.mean()).tobytes()
+    assert received[0].tobytes() == suffix.tobytes()
 
 
 @pytest.mark.parametrize("requested_periods, decay, n_post", [
@@ -100,7 +100,7 @@ def test_insufficient_suffix_refuses_identically_before_preprocessing(
         reached.append(True)
         pytest.fail("insufficient suffix reached preprocessing or estimator")
 
-    monkeypatch.setattr(_module, "matrix_pencil", forbidden)
+    monkeypatch.setattr(_module, "_matrix_pencil", forbidden)
     monkeypatch.setattr(_module, "_decimation_plan", forbidden)
     monkeypatch.setattr(_module.np, "mean", forbidden)
     messages = []
@@ -116,11 +116,11 @@ def test_insufficient_suffix_refuses_identically_before_preprocessing(
 @pytest.mark.parametrize("entry", ["probe", "alias", "result"])
 def test_zero_decay_accepts_exactly_twenty_samples(monkeypatch, entry):
     received = []
-    monkeypatch.setattr(_module, "matrix_pencil",
+    monkeypatch.setattr(_module, "_matrix_pencil",
                         lambda signal, *args, **kwargs: received.append(signal) or [])
     assert _extract(entry, _TWENTY, 0.0) == []
     assert len(received) == 1
-    assert received[0].tobytes() == (_TWENTY - _TWENTY.mean()).tobytes()
+    assert received[0].tobytes() == _TWENTY.tobytes()
 
 
 @pytest.mark.parametrize("entry", ["probe", "alias", "result"])
@@ -131,7 +131,7 @@ def test_zero_decay_accepts_exactly_twenty_samples(monkeypatch, entry):
 ])
 def test_zero_decay_short_record_refuses(monkeypatch, entry, series, n_post):
     received = []
-    monkeypatch.setattr(_module, "matrix_pencil",
+    monkeypatch.setattr(_module, "_matrix_pencil",
                         lambda *args, **kwargs: received.append(args) or [])
     with pytest.raises(ValueError) as caught:
         _extract(entry, series, 0.0)
@@ -143,7 +143,7 @@ def test_zero_decay_short_record_refuses(monkeypatch, entry, series, n_post):
 @pytest.mark.parametrize("entry", ["probe", "alias", "result"])
 def test_negative_finite_decay_is_invalid(monkeypatch, entry):
     received = []
-    monkeypatch.setattr(_module, "matrix_pencil",
+    monkeypatch.setattr(_module, "_matrix_pencil",
                         lambda *args, **kwargs: received.append(args) or [])
     with pytest.raises(ValueError) as caught:
         _extract(entry, _RECORD, -0.125)
@@ -158,7 +158,8 @@ def test_result_forwards_selector_exception_by_identity(monkeypatch):
     sentinel = ValueError("selector sentinel")
     received = []
 
-    def selector(series, dt, f_min, f_max, decay):
+    def selector(series, dt, f_min, f_max, decay, *, first_sample):
+        assert first_sample == 0
         received.append((series, dt, f_min, f_max, decay))
         raise sentinel
 
@@ -197,7 +198,7 @@ def test_quick_convergence_resonance_propagates_real_refusal(monkeypatch):
         return Declaration()
 
     monkeypatch.setattr(_declarations, "declaration_at_dx", declaration)
-    monkeypatch.setattr(_module, "matrix_pencil",
+    monkeypatch.setattr(_module, "_matrix_pencil",
                         lambda *args, **kwargs: estimator_calls.append(args) or [])
     with pytest.raises(ValueError) as caught:
         quick_convergence(sim, metric="resonance", dx_factors=[2.0, 1.0], n_steps=19)

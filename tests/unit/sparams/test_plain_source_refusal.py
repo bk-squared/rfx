@@ -5,6 +5,7 @@ import pytest
 
 from rfx import GaussianPulse, Simulation
 from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
+from tests.admission import measure, solve
 from tests.contracts.path_disposition import PLAIN_SOURCE_S_REQUEST, REFUSES
 
 
@@ -115,7 +116,7 @@ def test_subgridded_plain_source_s_request_refused(monkeypatch):
 
 
 @pytest.mark.parametrize("graded,wire", [(False, False), (False, True), (True, True)])
-def test_forward_port_s11_with_plain_source_refused(monkeypatch, graded, wire):
+def test_forward_port_s11_with_plain_source_refused(monkeypatch, graded, wire, before_step):
     path = "fwd_nonuniform" if graded else "fwd_uniform"
     assert PLAIN_SOURCE_S_REQUEST[path].kind == REFUSES
     sim = _model(wire, graded=graded)
@@ -186,3 +187,14 @@ def test_subgridded_passive_port_with_plain_source_refused(monkeypatch):
     monkeypatch.setattr(jax.lax, "while_loop", _before_step)
     with pytest.raises(NotImplementedError, match="plain sources"):
         sim.run(n_steps=4, compute_s_params=True, skip_preflight=True)
+
+
+@pytest.mark.parametrize("entry", ["S2g", "Lg", "F2u", "F2g"])
+def test_plain_source_with_port_s_refused(entry, before_step):
+    """A plain drive would contaminate the port's isolated S measurement."""
+    sim = _model(graded=entry.endswith("g"))
+    with pytest.raises(NotImplementedError, match="plain sources.*add_source.*Remove the plain source"):
+        if entry.startswith("F"):
+            solve(sim, entry, port_s11_freqs=[5e9])
+        else:
+            measure(sim, entry, freqs=[5e9], skip_preflight=True)

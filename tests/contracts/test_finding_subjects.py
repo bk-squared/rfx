@@ -17,9 +17,9 @@ OUTSIDE_GENERAL = {
     'layout_measured_from_band_low_edge': 'S-parameter layout audit only',
     'waveguide_setup_audit_skipped': 'S-parameter setup audit only',
     'record_far_boundary_band_below_cutoff': 'S-parameter record audit only',
+    'record_far_boundary_band_above_mesh_limit': 'S-parameter record audit only',
     'record_shorter_than_far_boundary_round_trip': 'S-parameter record audit only',
     'port_index_mirror_asymmetry': 'S-parameter mirror audit only',
-    'port_index_mirror_known_e_plane_offset': 'S-parameter mirror audit only',
     'port_junction_probe_clearance': 'S-parameter runtime junction audit only',
     'dc_film_traced_pair': 'runtime JAX callback, outside preflight capture',
     'waveguide_aperture_size_unchecked': 'low-level initializer warning, outside preflight capture',
@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 107
+    assert len(CODE_SCOPE) == 112
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 77, 'place': 2, 'model': 26, 'mixed': 2}
+        'object': 82, 'place': 3, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -128,23 +128,23 @@ SCENES = {
                                'absorber_proximity': [('port[0]',)]},
     'absorber_probe_proximity': {'absorber_proximity': [('probe[0]',), ('port[0]',)],
                                  'realization': [('domain',)]},
-    'dispersive_pole_at_face': {'dispersive_pole_at_absorber_face': [('geometry[0]',)]},
+    'dispersive_pole_at_face': {'mesh_resolution': [('geometry[0]',)] * 3,
+                                'dispersive_pole_at_absorber_face': [('geometry[0]',)]},
     'geometry_in_cpml': {'geometry_in_absorber': [('geometry[0]',)], 'lossless_q': [('geometry[0]',)]},
     'guards_box_alumina': {'lossless_q': [('geometry[0]',)], 'realization': [('geometry[0]',)]},
     'guards_lossless_q': {'lossless_q': [('geometry[0]',)], 'realization': [('geometry[0]',)]},
     'guards_no_sources': {},
     'guards_under_resolved_dielectric': {'mesh_resolution': [('geometry[0]',)] * 3,
                                         'realization': [('geometry[0]',)]},
-    'guards_upml_refinement': {},
     'nu_source_on_graded_node': {'source_on_graded_node': [('port[0]',)]},
-    'nu_thin_conductor_graded_node': {'thin_conductor_graded_node': [('thin_conductor[0]',)]},
+    'nu_thin_conductor_graded_node': {'thin_conductor_graded_node': [('thin_conductor[0]',)],
+                                      'sheet_effective_size': [('thin_conductor[0]',)]},
     'nu_wire_port_on_graded_node': {'wire_port_on_graded_node': [('port[0]',)] * 2,
                                    'lumped.terminal_missing_contact': [('port[0]',)]},
     'nu_grading_beyond_cap': {},
     'nu_grading_reaches_absorber': {},
     'nu_cpml_thin': {},
     'nu_tfsf_oblique': {},
-    'upml_nonuniform_lane': {},
     'absorber_budget_over_axis': {},
     'floquet_nonuniform_automesh': {},
     'subgrid_unsupported_feature': {},
@@ -213,7 +213,6 @@ SCENES = {
         'wire_port_midpoint_in_pec': [('geometry[0]', 'port[0]')],
         'pec_box_one_cell': [('geometry[0]',)], 'wire_port_no_radius': [('port[0]',)]},
     'wire_port_end_gap': {
-        'mesh_resolution': [('geometry[1]',)],
         'wire_port_end_gap_to_conductor': [('geometry[0]', 'port[0]')],
         'pec_box_one_cell': [('geometry[0]', 'geometry[1]')], 'wire_port_no_radius': [('port[0]',)]},
 }
@@ -246,6 +245,40 @@ def test_volume_sheet_edge_mismatch_subjects():
     findings = report.by_code('volume_sheet_edge_mismatch')
     assert len(findings) == 2
     assert all(i.subjects == ('geometry[0]', 'thin_conductor[0]') for i in findings)
+
+
+def test_sheet_open_at_period_subjects():
+    from tests.contracts.test_axis_extent import Plate, sheet_scene
+    sim = sheet_scene((.002, .008), "none")
+    sim.add_thin_conductor(Plate(False))
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('sheet_open_at_period')
+    assert finding.subjects == ('thin_conductor[0]',)
+
+
+def test_film_edge_loss_subjects():
+    from rfx import Cylinder, Simulation
+    sim = Simulation(4e9, (.020, .020, .010), dx=.0005, boundary='pec', snap='declared')
+    sim.add_thin_conductor(Cylinder((.010, .010, .005), .004, 0.), sigma_bulk=1 / (150 * 1e-5), thickness=1e-5)
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('film_edge_loss')
+    assert finding.subjects == ('thin_conductor[0]',)
+
+
+def test_periodic_cell_cut_subjects():
+    from rfx import Simulation
+    from rfx.boundaries.spec import BoundarySpec
+    sim = Simulation(10e9, (.018, .018, .030), dx=.0015, cpml_layers=4,
+                     boundary=BoundarySpec(x='periodic', y='periodic', z='cpml'))
+    sim.add_source((.009, .009, .015), 'ex')
+    sim.add_source((.003, .009, .015), 'ex')
+    sim.add_ntff_box((.0045, 0., .009), (.0135, .018, .021), freqs=[10e9])
+    report = sim.preflight(check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('ntff_cell_cut')
+    assert (finding.scope, finding.subjects) == ('object', ('port[1]', 'ntff'))
 
 
 def test_thin_absorber_region_one_face():
@@ -303,8 +336,8 @@ def test_unrasterizable_aperture_public_calls_raise(scene, monkeypatch):
     if scene == 'wr90-aperture':
         from tests.unit.ports.test_port_aperture_rasterization import _build
         sim = _build(dx=.001, domain=(.10, .02286, .01016),
-                     y_range=(0., .02286), z_range=(0., .01016), freqs=np.array([9e9]), f0=9e9)
-        error, match = ValueError, 'resolves to an invalid physical aperture span'
+                     y_range=(0., .0004), z_range=(0., .01016), freqs=np.array([9e9]), f0=9e9)
+        error, match = ValueError, 'does not resolve to a valid aperture'
         code, expected = 'port_aperture_unrasterizable', [('waveguide_port[0]',)]
     else:
         from dataclasses import replace
@@ -553,10 +586,11 @@ def test_thickness_subjects():
 
 def test_half_node_subjects():
     from rfx import Box
-    from tests.unit.preflight.test_half_node_split import _sim
+    from tests.unit.preflight.test_half_node_split import _sim, split_pair
+    h, end = split_pair(.0035, .95e-9)
     sim = _sim('uniform', dom=(.02, .019, .013))
-    sim.add(Box((.005, .005, .0035), (.015, .014, .0035)), material='pec')
-    sim.add_port((.010, .009, 0.), component='ez', extent=.0035 + .95e-9)
+    sim.add(Box((.005, .005, h), (.015, .014, h)), material='pec')
+    sim.add_port((.010, .009, 0.), component='ez', extent=end)
     report = sim.preflight()
     check_report(sim, report)
     assert [i.subjects for i in report.by_code('half_node_split')] == [('geometry[0]', 'port[0]')]
@@ -745,7 +779,7 @@ def test_waveguide_subjects(kind):
     else:
         from tests.unit.ports.test_port_aperture_rasterization import _build
         sim = _build(dx=.001, domain=(.10, .02286, .01016),
-                     y_range=(0., .02286), z_range=(0., .01016), freqs=np.array([9e9]), f0=9e9)
+                     y_range=(0., .0004), z_range=(0., .01016), freqs=np.array([9e9]), f0=9e9)
         code, expected = 'port_aperture_unrasterizable', [('waveguide_port[0]',)]
     if kind == 'aperture':
         report = sim.preflight()
@@ -878,6 +912,33 @@ def test_ntff_nearest_owner_is_port():
         ('warning', ('port[0]', 'ntff'))]
 
 
+def test_a_body_beyond_the_far_field_box_is_named_with_the_box():
+    from rfx import Box, Simulation
+    sim = Simulation(10e9, (.06,) * 3, dx=.002, boundary='cpml', cpml_layers=8)
+    sim.add_material('board', eps_r=2.2)
+    sim.add(Box((.02, .02, .028), (.056, .04, .032)), material='board')
+    sim.add_source((.03, .03, .04), 'ez')
+    sim.add_ntff_box((.01,) * 3, (.05,) * 3)
+    report = sim.preflight()
+    check_report(sim, report)
+    assert [(i.severity, i.subjects) for i in report.by_code('ntff_body_outside')] == [
+        ('warning', ('geometry[0]', 'ntff'))]
+
+
+def test_a_body_past_the_far_field_box_in_a_periodic_cell_is_named_with_the_box():
+    from rfx import Box, Simulation
+    sim = Simulation(10e9, (.06, .03, .03), dx=.002, cpml_layers=8,
+                     boundary={'x': 'cpml', 'y': 'periodic', 'z': 'periodic'})
+    sim.add_material('board', eps_r=2.2)
+    sim.add(Box((.028, .004, .01), (.032, .028, .02)), material='board')
+    sim.add_source((.03, .014, .014), 'ez')
+    sim.add_ntff_box((.01, .006, .0), (.05, .024, .03))
+    report = sim.preflight()
+    check_report(sim, report)
+    assert [(i.severity, i.subjects) for i in report.by_code('ntff_cell_cut')] == [
+        ('warning', ('geometry[0]', 'ntff'))]
+
+
 def test_thickness_nearest_dielectric_is_second():
     from rfx import Box, Simulation
     sim = Simulation(30e9, (.004,) * 3, dx=.0002, boundary='pec', snap='declared')
@@ -895,11 +956,12 @@ def test_thickness_nearest_dielectric_is_second():
 
 def test_half_node_skips_internal_probe():
     from rfx import Box
-    from tests.unit.preflight.test_half_node_split import _sim
+    from tests.unit.preflight.test_half_node_split import _sim, split_pair
+    h, end = split_pair(.0035, .95e-9)
     sim = _sim('uniform', dom=(.02, .019, .013))
-    sim.add(Box((.005, .005, .0035), (.015, .014, .0035)), material='pec')
+    sim.add(Box((.005, .005, h), (.015, .014, h)), material='pec')
     for x in (.012, .013):
-        sim.add_probe((x, .009, .0035 + .95e-9), 'ex')
+        sim.add_probe((x, .009, end), 'ex')
     sim._internal_probe_indices = {0}
     report = sim.preflight(check_ntff=False)
     check_report(sim, report)
@@ -908,11 +970,12 @@ def test_half_node_skips_internal_probe():
 
 def test_half_node_user_probe_at_internal_position():
     from rfx import Box
-    from tests.unit.preflight.test_half_node_split import _sim
+    from tests.unit.preflight.test_half_node_split import _sim, split_pair
+    h, end = split_pair(.0035, .95e-9)
     sim = _sim('uniform', dom=(.02, .019, .013))
-    sim.add(Box((.005, .005, .0035), (.015, .014, .0035)), material='pec')
+    sim.add(Box((.005, .005, h), (.015, .014, h)), material='pec')
     for _ in range(2):
-        sim.add_probe((.012, .009, .0035 + .95e-9), 'ex')
+        sim.add_probe((.012, .009, end), 'ex')
     sim._internal_probe_indices = {0}
     report = sim.preflight(check_ntff=False)
     check_report(sim, report)
@@ -957,6 +1020,14 @@ def test_undriven_subjects():
 def test_tfsf_model_scope():
     from tests.contracts.test_tfsf_boundary_admission import plane
     assert_target(plane(), 'tfsf_transverse_periodic', [()])
+    assert_target(plane(dz_profile=np.full(10, .001)), 'tfsf_transverse_periodic', [()])
+    assert_target(plane(mode="2d_tez"), 'source_mode_conflict', [()])
+
+
+def test_wall_loss_staircase_subject():
+    from rfx import Cylinder
+    from tests.contracts.test_wall_staircase_notice import CENTER, model
+    assert_target(model(Cylinder(CENTER, .003, .010)), 'wall_loss_staircase', [('geometry[0]',)])
 
 
 def test_precision_model_scope():

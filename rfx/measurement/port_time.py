@@ -4,6 +4,11 @@ from dataclasses import dataclass
 import jax
 
 
+def recorded_values(samples):
+    """The recorded numbers for a diagnostic: equal in value, without a derivative."""
+    return jax.lax.stop_gradient(samples)
+
+
 @jax.tree_util.register_pytree_node_class
 @dataclass(frozen=True, eq=False)
 class PortTimeRecord:

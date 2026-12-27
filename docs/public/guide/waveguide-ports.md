@@ -50,12 +50,12 @@ print(np.abs(S[1, 0]).round(3))   # |S21| of the empty guide: 1.0 across the ban
 
 <figure data-rfx="media">
   <img src="/rfx/guide/assets/waveguide-ports/structure.png" loading="lazy" alt="Long empty guide seen from above, with a port line across its width near each end and an absorber beyond each end." />
-  <figcaption>The guide this code builds, cut at z = 9 mm, with the ports at x = 10 and 90 mm across the whole 40 mm width. The absorber, 16 cells of 2 mm, lies only beyond the two x ends, and the code declares the four side faces PEC.</figcaption>
+  <figcaption>Guide this code builds, cut at z = 9 mm. Blue: the two port planes, with their inward directions. The absorber lies only beyond the two ends. Thick lines are metal (PEC) walls. Dimensions are in millimeters.</figcaption>
 </figure>
 
 <figure data-rfx="media">
-  <img src="/rfx/guide/assets/waveguide-ports/s21.png" loading="lazy" alt="Seven markers of S21 magnitude from 5 to 6.5 GHz, all at 1.0 on an axis that runs from 0 to 1.1." />
-  <figcaption>|S21| at the seven frequencies of this run, on a single 2 mm mesh with <code>normalize="flux"</code>. The largest of the seven values is 1.000001.</figcaption>
+  <img src="/rfx/guide/assets/waveguide-ports/s21.png" loading="lazy" alt="Left: the phase of S21 from 5 to 6.5 GHz, rfx's points on the closed-form line. Right: the size of Ez across the guide, on a half sine that is zero at both walls." />
+  <figcaption>Empty 40 × 20 mm guide between two ports 80 mm apart. (a) Phase of S21 over the TE10 value −βL. (b) Magnitude of Ez across the guide at 6 GHz over sin(πy/a). 2 mm cells. The code above prints only |S21|; these two curves were computed separately.</figcaption>
 </figure>
 
 The first argument is the port plane's coordinate along its normal axis, the
@@ -76,14 +76,16 @@ see the same grid.
 |---|---|---|---|
 | `False` (default) | one per port | nothing; magnitudes carry a few-percent Yee impedance error | \|S11\| of strong reflectors (shorts, high-Q loads) on a uniform mesh |
 | `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed. Not for \|S11\| of strong reflectors (use `False`). |
-| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use; recommended on a graded mesh (`normalize=False` is refused there) |
+| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use; recommended on a graded mesh (`normalize=False` is refused there). Power and phase are both read at the reference plane, `ref_offset` cells inside the port |
 
 `normalize=True` divides every entry by the incident wave of an empty-guide
 reference run at the driven port, so reflection and transmission share the
 declared planes. S21 keeps the one-way grid dispersion between the planes, as
 with `normalize=False`. For an insertion ratio, divide S21 by S21 of the same
 guide without the device, at the same planes. `normalize=True` cannot be
-differentiated; `False` and `"flux"` can.
+differentiated; `False` and `"flux"` can. With `"flux"` the slope of S11 reads 0 at
+an exact match, so do not start an optimization from an empty guide with it (see
+[Known limitations](/rfx/support/known-limitations/)).
 
 With `normalize=False`, a passive strong reflector can read slightly above
 |S| = 1. Every S-matrix is checked for a largest singular value above 1.01,
@@ -225,11 +227,11 @@ junction = tee.compute_waveguide_s_matrix(
 ```
 
 The references are necessary but not sufficient. This compact example still
-gives a non-physical matrix, and rfx warns about probe clearance and absorber
-depth. A physical junction S-matrix also needs:
+gives a non-physical matrix, and rfx warns about reference-plane clearance and
+absorber depth. A physical junction S-matrix also needs:
 
-- each probe plane at least 5 decay lengths of the next higher mode away from
-  the junction;
+- each reference plane at least 5 decay lengths of the next higher mode away
+  from the junction;
 - at least 8 graded absorber cells on each port's axis;
 - a converged mesh.
 
@@ -257,14 +259,39 @@ differentiation with `normalize=False` or `"flux"`, single-mode only. On a
 graded mesh, `normalize="flux"` also differentiates S with respect to the widths
 of a declared window of x cells, `nominal_profiles={"x": NominalProfile(cells,
 traced_cells=(i0, i1))}`: the window's cells grow and the air cells after it
-shrink by the same total, so both port planes stay fixed. Traced y or z widths,
-a window touching a port's planes or the absorber, a window whose total width
-changes, a time step that follows the traced widths (pin it with `dt=` and
-`dt_min_cell=`), and `run()` or `forward()` with a waveguide port on a traced mesh are
-refused. For
-long runs under `jax.grad`, `checkpoint_segments=K` trades compute for memory.
-On a uniform mesh `K` must divide the number of time steps exactly; on a
-graded mesh it is a target segment count.
+shrink by the same total, so both port planes stay fixed. Pin the time step
+with `dt=` and `dt_min_cell=`. This calculator refuses traced y or z widths,
+a window touching a port's planes or the absorber, and any change in the
+window's total width. For long runs under `jax.grad`, `checkpoint_segments=K`
+trades compute for memory. On a uniform mesh `K` must divide the number of
+time steps exactly. On a graded mesh it is a target segment count.
+
+### Moving a guide across the mesh
+
+To differentiate a reflection with respect to transverse position, use
+`forward(n_steps=...)` on a graded mesh with one device and read
+`result.waveguide_sparams[name].s11`. Use `run()` with concrete widths for
+the reference reflection and its energy check. To move a z-normal
+guide along y, declare `nominal_profiles={"y": NominalProfile(cells,
+traced_cells=((i0, i1), (j0, j1)))}` with `NominalProfile` from `rfx.model`.
+The half-open ranges count interior cells before padding. In `dy_profile`, add
+`d / (i1 - i0)` to each width in the first range and subtract
+`d / (j1 - j0)` from each width in the second. Differentiate with respect
+to the displacement `d` in metres. The solver checks the combined width at
+the evaluation point. Your two width changes must also cancel in the tangent.
+
+Use one traced axis transverse to every guide. The two windows must straddle
+every aperture, leaving at least one fixed cell between each aperture edge
+and its window. Keep the first and last interior cells fixed. Pin the walls
+with `add_pinned_sheet` so they move with the aperture. Other features on
+the moving nodes will move too. Keep the load interfaces outside that region
+to isolate feed motion.
+
+Pin the step with `dt=` and `dt_min_cell=` and use a fixed record length.
+Set the nominal widths to the current profile at each operating point.
+Keep port coordinates concrete and check that the snapped aperture nodes
+stay the same. Compare the derivative with a longer record before using it.
+The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md) reports the measured WR340 errors.
 
 ## Limits
 

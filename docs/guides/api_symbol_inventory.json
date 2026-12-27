@@ -58,6 +58,9 @@
     "CWSource": {
       "kind": "class"
     },
+    "CellComponents": {
+      "kind": "class"
+    },
     "CoaxialPlaneSourceSpec": {
       "kind": "class"
     },
@@ -190,6 +193,9 @@
     "NonUniformGrid": {
       "kind": "class"
     },
+    "OpenStubResonance": {
+      "kind": "class"
+    },
     "OptimizeResult": {
       "kind": "class"
     },
@@ -281,6 +287,9 @@
       "kind": "class"
     },
     "SinSquaredPulse": {
+      "kind": "class"
+    },
+    "SlabCoefficients": {
       "kind": "class"
     },
     "SnapshotAxes": {
@@ -713,6 +722,15 @@
         "e_inc_amplitude"
       ]
     },
+    "constant_loss_tangent": {
+      "kind": "function",
+      "params": [
+        "eps_r",
+        "tan_delta",
+        "f_ref",
+        "band"
+      ]
+    },
     "convergence_study": {
       "kind": "function",
       "params": [
@@ -747,7 +765,8 @@
       "kind": "function",
       "params": [
         "s_measured",
-        "s_thru"
+        "s_thru",
+        "s_launch"
       ]
     },
     "density_to_eps": {
@@ -1177,7 +1196,8 @@
         "staggered_area",
         "node_coords",
         "periodic_axes",
-        "normal_h_weights"
+        "normal_h_weights",
+        "image"
       ]
     },
     "init_multimode_waveguide_port": {
@@ -1197,7 +1217,6 @@
         "waveform",
         "mode_profile",
         "grid",
-        "h_offset",
         "field_dtype"
       ]
     },
@@ -1217,7 +1236,6 @@
         "waveform",
         "mode_profile",
         "grid",
-        "h_offset",
         "field_dtype",
         "medium"
       ]
@@ -1383,7 +1401,8 @@
         "periodic_axes",
         "domain",
         "boundary_depths",
-        "snap"
+        "snap",
+        "wrapped_axes"
       ]
     },
     "make_ntff_box": {
@@ -1496,6 +1515,14 @@
         "eps_r"
       ]
     },
+    "microstrip_open_end_extension": {
+      "kind": "function",
+      "params": [
+        "width",
+        "height",
+        "eps_r"
+      ]
+    },
     "microstrip_width": {
       "kind": "function",
       "params": [
@@ -1548,6 +1575,17 @@
         "freqs",
         "port_names",
         "source"
+      ]
+    },
+    "open_stub_resonances": {
+      "kind": "function",
+      "params": [
+        "length",
+        "width",
+        "height",
+        "eps_r",
+        "through_width",
+        "count"
       ]
     },
     "optimize": {
@@ -1772,6 +1810,13 @@
         "ff"
       ]
     },
+    "port_power": {
+      "kind": "function",
+      "params": [
+        "sim",
+        "port"
+      ]
+    },
     "progressive_optimize": {
       "kind": "function",
       "params": [
@@ -1798,7 +1843,8 @@
         "dx_factors",
         "n_steps",
         "until_decay",
-        "run_kwargs"
+        "run_kwargs",
+        "resonance_band"
       ]
     },
     "radiation_pattern": {
@@ -1874,6 +1920,8 @@
         "diagonal_frame",
         "reference_plane_offsets_m",
         "propagation_constants",
+        "drive_source_voltages",
+        "dt_s",
         "source"
       ]
     },
@@ -1911,6 +1959,7 @@
         "checkpoint",
         "gradient",
         "checkpoint_segments",
+        "checkpoint_every",
         "aniso_eps",
         "aniso_inv_eps",
         "aniso_inv_eps_smooth",
@@ -1939,6 +1988,7 @@
         "stop_interval",
         "record_dft",
         "port_record_specs",
+        "energy_plan",
         "measurement"
       ]
     },
@@ -1973,6 +2023,7 @@
         "pec_occupancy",
         "pinned_sheet_layout",
         "sources",
+        "mag_sources",
         "probes",
         "wire_ports",
         "s_param_freqs",
@@ -1998,6 +2049,8 @@
         "sheet_impedance",
         "design_box",
         "record_dft",
+        "energy_plan",
+        "progress",
         "measurement",
         "field_dtype"
       ]
@@ -2145,7 +2198,8 @@
         "driven_port_indices",
         "production_smatrix",
         "reference_plane_offsets_m",
-        "propagation_constants"
+        "propagation_constants",
+        "drive_source_voltages"
       ]
     },
     "save_screenshot": {
@@ -2209,6 +2263,24 @@
         "epsilons",
         "minimize",
         "atol"
+      ]
+    },
+    "sheet_current": {
+      "kind": "function",
+      "params": [
+        "sim",
+        "sheet",
+        "freqs"
+      ]
+    },
+    "slab_coefficients": {
+      "kind": "function",
+      "params": [
+        "sample",
+        "reference",
+        "transmitted",
+        "reflected",
+        "faces"
       ]
     },
     "smooth_grading": {
@@ -2283,7 +2355,8 @@
       "kind": "function",
       "params": [
         "freq",
-        "z_target"
+        "z_target",
+        "z0"
       ]
     },
     "topology_optimize": {
@@ -2507,6 +2580,11 @@
       "name",
       "region"
     ],
+    "add_energy_windows": [
+      "name",
+      "windows",
+      "loss"
+    ],
     "add_floquet_port": [
       "position",
       "axis",
@@ -2676,7 +2754,8 @@
       "name",
       "n_modes",
       "waveform",
-      "mode_profile"
+      "mode_profile",
+      "incident_table_tol"
     ],
     "artifact_report": [
       "result",

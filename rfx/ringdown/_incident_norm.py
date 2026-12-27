@@ -16,10 +16,10 @@ record on the host, before the run. No gradient flows into I_c. A bin where
 
 Only transverse E channels (ey, ez) are divided, at normal incidence along x.
 I_c is the incident E along e_hat for both: an ey and an ez channel on the
-same x plane share one divisor. With ``polarization="s"`` or ``"p"`` at
-``phi_deg != 0`` (theta 0), e_hat = (0, -sin phi, cos phi), so in an empty
-box the quotient of an ez channel is cos phi and that of an ey channel
--sin phi, not 1.
+same x plane share one divisor. At ``phi_deg != 0`` (theta 0) e_hat is
+(0, -sin phi, cos phi) for ``polarization="s"`` and (0, cos phi, sin phi) for
+``"p"``, so in an empty box the quotients of an ey and an ez channel are these
+two components.
 """
 import numpy as np
 

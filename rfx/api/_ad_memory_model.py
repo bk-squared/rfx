@@ -11,7 +11,7 @@ from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.model.design_box import design_box_bounds, design_box_window
 
 
-AD_MEMORY_C0_PER_CELL = {"whole-grid": 320, "box": 192}
+AD_MEMORY_C0_PER_CELL = {"whole-grid": 320, "box": 192, "loads": 144}
 
 AD_MEMORY_WORKING_CARRIES = 6.5
 
@@ -38,8 +38,15 @@ def box_observation_residual_bytes(excluded):
 def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmented,
                     distributed=False, n_steps=1, checkpoint_every=None, checkpoint_segments=None, n_warmup=0):
     """Resolve the shared window, then read the requested forward carry."""
-    if design not in ("permittivity", "occupancy"):
-        raise ValueError("design must be 'permittivity' or 'occupancy'")
+    if design not in ("permittivity", "occupancy", "loads"):
+        raise ValueError("design must be 'permittivity', 'occupancy' or 'loads'")
+    if design == "loads":
+        if design_box is not None:
+            raise ValueError("design='loads' takes no design_box: the traced values are the R, L and C of add_lumped_rlc")
+        if not sim._lumped_rlc:
+            raise ValueError("design='loads' needs at least one add_lumped_rlc element")
+        if distributed or accounting["grid_kind"] == "nonuniform":
+            raise NotImplementedError("design='loads' requires a uniform mesh on one device, where forward takes rlc_values_override")
     if not isinstance(checkpoint, bool):
         raise ValueError("checkpoint must be a bool")
     if sim._precision != "float32":
@@ -66,16 +73,27 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
                                for d in range(3))
     else:
         shape = tuple(grid.shape) if grid is not None else ()
-    from rfx.api._ad_carry import read_carry
-    replay_tables = []
+    from rfx.api._ad_carry import kerr_pullback_bytes, pullback_step_bytes, read_carry
+    replay_tables, kerr_branches = [], []
     saved, excluded, carry_warnings = read_carry(sim, grid, n_steps, design_box=design_box, design=design,
         shape=shape, checkpoint=checkpoint, checkpoint_every=checkpoint_every,
-        checkpoint_segments=checkpoint_segments, n_warmup=n_warmup, replay_tables=replay_tables)
+        checkpoint_segments=checkpoint_segments, n_warmup=n_warmup, replay_tables=replay_tables,
+        kerr_branches=kerr_branches)
     carry = sum(x["bytes"] for x in saved)
     resident = face_record_resident_bytes(sim, grid, n_steps, checkpoint=checkpoint,
         checkpoint_every=checkpoint_every, checkpoint_segments=checkpoint_segments, n_warmup=n_warmup)
     tape = carry if window is None else (6 if design == "permittivity" else 3) * window * 4
-    if window is None and not resident and not (checkpoint and not segmented):
+    kind = "box" if window is not None else "whole-grid"
+    recomputed = checkpoint and not segmented
+    kerr = bool(kerr_branches) and not recomputed
+    step = (pullback_step_bytes(sim, design=design, design_box=design_box, shape=shape)
+            if design == "loads" or kerr else 0)
+    if design == "loads":
+        if step < accounting["cells"]:
+            kind = "loads"
+            if not recomputed:
+                tape = step
+    if window is None and kind != "loads" and not resident and not (checkpoint and not segmented):
         tape -= carried_closed_box_line_bytes(sim, grid, n_steps, saved)
     bounded = window is not None and checkpoint and not segmented
     if bounded:
@@ -84,6 +102,12 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
         tape += box_observation_residual_bytes(excluded)
         if not resident:
             resident += carried_closed_box_line_bytes(sim, grid, n_steps, saved)
+    fixed = AD_MEMORY_C0_PER_CELL[kind] * accounting["cells"]
+    if kerr:
+        tape = max(tape, step)
+        fixed += max(step - carry, 0)
+    if kerr_branches:
+        fixed += kerr_pullback_bytes(shape, falling=any(kerr_branches))
     return dict(saved=saved, excluded_linear=excluded, carry_warnings=carry_warnings,
                 replay_table_bytes=sum(size for _, size in replay_tables),
                 replay_table_bytes_by_kind=tuple(replay_tables),
@@ -92,7 +116,7 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
                 resident_bytes=resident,
                 tape_step_bytes=tape, tape_window_cells=window,
                 design_box_bounds=bounds, tape_is_bound=bounded,
-                c0_bytes=AD_MEMORY_C0_PER_CELL["box" if window is not None else "whole-grid"] * accounting["cells"])
+                c0_bytes=fixed)
 
 
 def carried_closed_box_line_bytes(sim, grid, n_steps, saved):

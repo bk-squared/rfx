@@ -3,8 +3,13 @@
 These entries unpack the solve-owned operands. Metadata holds a weak reference
 back to this product; no reporting assembly participates in stepping.
 """
+from collections.abc import Callable
+from contextvars import ContextVar
 from copy import copy
 from dataclasses import fields
+
+
+_STEP_HOOK: ContextVar[Callable | None] = ContextVar("_step_hook", default=None)
 
 
 def stage(product, *, grid=None, materials=None, **updates):
@@ -48,6 +53,11 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
             refuse_terminal_source_preparation(observer.sim, 'an invocation without one-cell lumped ports')
     operands = list(args)
     layout = _operand_layout
+    observe_energy = kwargs.pop("_observe_energy", True) and getattr(
+        getattr(getattr(product, "_prepared_solve", None), "sim", None), "_energy_windows", ())
+    if observe_energy and layout != "grid":
+        from rfx.errors import RfxUnsupported
+        raise RfxUnsupported(f"energy_windows does not support the {layout!r} scan layout")
     plan = getattr(getattr(product, "_prepared_solve", None), "measurement", None)
     attached = plan is not None and plan.path != "run_subgridded"
     if attached and layout in ("grid", "wrapped_uniform_slab", "graded_slab"):
@@ -62,6 +72,9 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
             from rfx.measurement.accumulators import validate_flux_prefix
             validate_flux_prefix(product._prepared_solve.sim, product.grid, plan,
                                  kwargs.get("flux_monitors") or ())
+        if observe_energy:
+            from rfx.measurement.energy_windows import prepare
+            kwargs["energy_plan"] = prepare(product._prepared_solve.sim, product)
         from rfx.model.source_admission import LumpedRLCInputs
         admissions = [value for value in (*operands, *kwargs.values())
                       if isinstance(value, LumpedRLCInputs)]
@@ -80,7 +93,27 @@ def advance(product, stepper, *args, _operand_layout="grid", **kwargs):
         operands[:3] = product.grid, product.materials, product.pec_edges
     elif layout == "disjoint":
         operands[1] = product.kernel_context[0]
-    if observer is not None:
-        with active_terminal_scope(observer):
-            return stepper(*operands, **kwargs)
-    return stepper(*operands, **kwargs)
+
+    def invoke():
+        hook = _STEP_HOOK.get()
+        if hook is not None:
+            return hook(stepper, tuple(operands), kwargs)
+        if observer is not None:
+            with active_terminal_scope(observer):
+                return stepper(*operands, **kwargs)
+        return stepper(*operands, **kwargs)
+
+    if layout != "grid":
+        return invoke()
+    from rfx.model.host_assembly import commit_to_device, target_device_scope
+    probe_kwargs = {k: v for k, v in kwargs.items() if k != "measurement"}
+    with target_device_scope(operands, probe_kwargs) as target:
+        if target is not None:
+            for idx, value in enumerate(operands):
+                if idx == 1 and isinstance(value, list) and len(value) == 1:
+                    value[0] = commit_to_device(value[0], target)
+                else:
+                    operands[idx] = commit_to_device(value, target)
+            for key in probe_kwargs:
+                kwargs[key] = commit_to_device(kwargs[key], target)
+        return invoke()

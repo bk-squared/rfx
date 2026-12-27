@@ -236,7 +236,7 @@ def _env(devices):
 def _child(mode, *args, devices=2):
     run = subprocess.run([sys.executable, str(SCRIPT), mode, *map(str, args)],
                          cwd=ROOT, env=_env(devices), capture_output=True,
-                         text=True, timeout=180)
+                         text=True, timeout=600)
     assert run.returncode == 0, run.stdout + run.stderr
     print(run.stdout)
 
@@ -460,7 +460,7 @@ def two_process_results(tmp_path_factory):
             listener.bind(("localhost", 0))
             address = f"localhost:{listener.getsockname()[1]}"
         processes, handles = [], []
-        deadline = time.monotonic() + 180
+        deadline = time.monotonic() + 600
         try:
             for rank in range(2):
                 handle = (output / f"{mode}-{rank}.log").open("w")

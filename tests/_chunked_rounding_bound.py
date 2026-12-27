@@ -49,18 +49,22 @@ def capture_operands(build, radius):
         active.append({name: symbolic(value) for name, value in row.items()})
         return original(xp, normal, lengths, areas, eps1, eps2, fallback)
 
+    calls = []
+
     def trace(frame, event, arg):
-        if frame.f_code is node.compute_node_tensor_eps.__code__:
+        if frame.f_code is node._assemble_edges.__code__:
             if event == 'return':
-                for key in ('midpoint', 'mid_bulk', 'pad', 'periodic'):
-                    assembly[key] = frame.f_locals[key]
-                assembly['weights'] = None
+                calls.append((arg, {key: frame.f_locals[key]
+                                    for key in ('midpoint', 'mid_bulk', 'pad', 'periodic')}
+                              | {'weights': frame.f_locals['lengths']}))
             return trace
         return None
 
     def eager(r):
         result = build(r)
-        assembly['other_leaves'] = tuple(jax.tree.leaves(result))
+        assert len(calls) == 1 and calls[0][0] is result, \
+            'The witness bounds the one assembly whose result the build returns.'
+        assembly.update(calls[0][1], other_leaves=tuple(jax.tree.leaves(result)))
         return tuple(operands), assembly
 
     try:

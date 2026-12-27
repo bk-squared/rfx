@@ -53,7 +53,7 @@ def drive_cells(grid, *entry_groups, sim=None):
 
     Point sources, lumped and wire ports, and microstrip feeds use their
     registered locations. Coax cells come from the assembled source table;
-    the Floquet source uses its realized plane-centre cell. Waveguide ports
+    a Floquet sheet drives its entire periodic plane. Waveguide ports
     and TFSF are not included because their plane or volume drives require
     a membership test beyond point-cell co-location.
     """
@@ -97,7 +97,7 @@ def drive_cells(grid, *entry_groups, sim=None):
             for entry in groups["_floquet_ports"]:
                 _, spec = floquet_port_source(grid, entry, sim._freq_max, sim._domain, 1,
                                              dtype=resolve_coefficient_dtype(sim._precision))
-                cells.add((int(spec.i), int(spec.j), int(spec.k)))
+                cells.update(spec.cells(grid.shape))
     return frozenset(cells)
 
 
@@ -151,7 +151,8 @@ def probe_record_info(time_series, entries, internal_indices=(),
 
 
 def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
-                                  source_end_index=None, dt=None, freqs=None, freq_max=None):
+                                  source_end_index=None, dt=None, freqs=None, freq_max=None,
+                                  closing_bound=None):
     """Return (dB or None, provenance) using the canonical record arithmetic.
 
     None provenance selects all columns with unknown component labels; an
@@ -227,7 +228,7 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
     worst, detail = settling_db_from_named_records(
         selected, return_detail=True, dt=dt, freqs=freqs, freq_max=freq_max,
         source_end_index=source_end_index, rounding_groups=groups,
-        scale_groups=scale_groups)
+        scale_groups=scale_groups, closing_bound=closing_bound)
     per_record = detail["per_record_db"]
     finite = {name: value for name, value in per_record.items() if np.isfinite(value)}
     qualifier = "" if independent else SOURCE_DOMINATED_QUALIFIER

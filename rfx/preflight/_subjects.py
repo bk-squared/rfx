@@ -48,12 +48,14 @@ def _key(sim, obj):
         return obj.subject_label
     if hasattr(obj, "label"):
         return obj.label
+    from rfx.geometry.composite import entry_labels
     if isinstance(obj, tuple) and len(obj) == 2 and isinstance(obj[0], str) and obj[0] in _COLLECTIONS:
-        return f"{_COLLECTIONS[obj[0]]}[{obj[1]}]"
+        collection, index = obj
+        return entry_labels(sim)[index] if collection == "_geometry" else f"{_COLLECTIONS[collection]}[{index}]"
     for collection, prefix in _COLLECTIONS.items():
         for i, entry in enumerate(getattr(sim, collection, ())):
             if obj is entry or obj is getattr(entry, "shape", None):
-                return f"{prefix}[{i}]"
+                return entry_labels(sim)[i] if collection == "_geometry" else f"{prefix}[{i}]"
     for collection in ("_dft_planes", "_flux_monitors"):
         for entry in getattr(sim, collection, ()):
             if obj is entry:

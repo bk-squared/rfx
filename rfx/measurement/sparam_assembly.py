@@ -9,6 +9,7 @@ try:
 except ImportError:
     from jax.experimental import enable_x64 as _enable_x64
 from rfx.core.jax_utils import complex_solve, is_tracer
+from rfx.core.scale import over_power_of_two, wave_ratio
 from rfx.measurement.phasors import exp_j
 from rfx.model.graded_grid import NonUniformGrid
 
@@ -121,7 +122,10 @@ def msl_solve_s_from_waves(wave_a, wave_b):
 
     Returns ``(S, cond_a)`` with ``S`` shaped ``(n_ports, n_ports, n_freqs)``
     indexed ``[receiver, driven, freq]``, and ``cond_a`` the per-frequency
-    condition number of ``A`` (``None`` under tracing).
+    condition number of ``A`` with each incident column at unit infinity norm
+    (``None`` under tracing). A frequency whose drives were not measured, or are
+    dependent to the rounding of their precision, is NaN in ``S`` and 1e300 in
+    ``cond_a``, and leaves the other frequencies and their slopes alone.
 
     the superseded rule ``S[j, d] = b_j / a_d`` is the ``d``-th
     column of this only when ``a_j = 0`` at every passive port.  It is not —
@@ -140,6 +144,11 @@ def msl_solve_s_from_waves(wave_a, wave_b):
     passivity violation.  Both cases are pinned in
     ``tests/unit/sparams/test_msl_modal_voltage_and_wave_solve.py``.
 
+    The rank test always uses unit columns. Where conditioning can cost
+    half the significant digits (κ ≥ 1/√eps), solve with the same divisors
+    on A and B. Otherwise cancel the remaining factors algebraically in
+    (B D⁻¹)(A D⁻¹)⁻¹ = B A⁻¹ to preserve the power-of-two solve's bits.
+
     ``cond_a`` bounds DEGENERACY of the drive system only — it is not a
     reliability score.  Same contract as the coax lane's
     :func:`rfx.sources.coaxial_port.solve_two_port_from_wave_amplitudes`, generalised to ``n`` ports.
@@ -153,16 +162,39 @@ def msl_solve_s_from_waves(wave_a, wave_b):
         jnp.stack([wave_b[d][j] for d in range(n_ports)], axis=-1)
         for j in range(n_ports)
     ], axis=-2)
-    S_solved = jnp.swapaxes(
-        complex_solve(jnp.swapaxes(A, -1, -2), jnp.swapaxes(B, -1, -2)),
-        -1, -2,
-    )
+    (A, B), _ = over_power_of_two(A, B, axis=-2)
+
+    def solve(drives, received):
+        return jnp.swapaxes(
+            complex_solve(jnp.swapaxes(drives, -1, -2), jnp.swapaxes(received, -1, -2)), -1, -2)
+
+    def finite(matrix):
+        return jnp.isfinite(matrix).all(axis=(-2, -1), keepdims=True)
+
+    def size(matrix):
+        return jnp.sqrt(jnp.sum(matrix.real ** 2 + matrix.imag ** 2, axis=(-2, -1), keepdims=True))
+
+    fixed_a, fixed_b = jax.lax.stop_gradient((A, B))
+    solvable = finite(fixed_a) & finite(fixed_b)
+    one = jnp.eye(n_ports, dtype=A.dtype)
+    fixed_a = jnp.where(solvable, fixed_a, one)
+    norms = jnp.max(jnp.abs(fixed_a), axis=-2, keepdims=True)
+    solvable &= (norms > 0).all(axis=-1, keepdims=True)
+    fixed_a = jnp.where(solvable, fixed_a / jnp.where(norms > 0, norms, 1), one)
+    condition = size(fixed_a) * size(solve(fixed_a, jnp.broadcast_to(one, fixed_a.shape)))
+    eps = jnp.finfo(A.dtype).eps
+    solvable &= condition < 1 / (n_ports * eps)
+    divisor = jnp.where(solvable & (condition >= 1 / np.sqrt(eps)), norms, 1)
+    A = jnp.where(solvable, A, one) / divisor
+    B = jnp.where(solvable, B, 0) / divisor
+    S_solved = jnp.where(solvable, solve(A, B), jnp.nan)
     cond_a = None
     if not is_tracer(A):
         _sv = np.linalg.svd(
-            np.asarray(jax.lax.stop_gradient(A)), compute_uv=False
+            np.asarray(fixed_a), compute_uv=False
         ).astype(np.float64)
-        cond_a = np.asarray(_sv[..., 0] / np.maximum(_sv[..., -1], 1e-300))
+        cond_a = np.where(np.asarray(solvable)[..., 0, 0],
+                          _sv[..., 0] / np.maximum(_sv[..., -1], 1e-300), 1e300)
     return jnp.moveaxis(S_solved, 0, -1), cond_a
 
 
@@ -225,16 +257,15 @@ def _project_passive(S):
 
 
 def _assemble_mixed_power_wave_s(
-    v_lw, i_lw, v0_msl, i_msl,
-    z0_lw, n_live_lw, z0_hj_msl,
-    wire_mode, drive_plan,
-    v_ref_lw=None,
+    v_lw, v0_msl, i_msl,
+    z0_lw, z0_hj_msl,
+    drive_plan,
+    average=1.,
 ):
     """Assemble the mixed-family power-wave S-matrix.
 
     Lumped/wire-driven columns and their power witnesses are refused.
-    MSL-driven waves retain the recorded-phasor algebra below. The caller
-    refuses multi-cell wire receive waves after preserving their flux phase.
+    MSL-driven waves retain the recorded-phasor algebra below.
 
     .. warning::
 
@@ -269,19 +300,13 @@ def _assemble_mixed_power_wave_s(
        genuinely — not another port-cell derivation. Lane remains fenced
        experimental with a running reciprocity witness.
 
-    Wave conventions (each mirrored line-for-line from the validated
-    per-family extractors — do NOT re-derive here):
+    Wave conventions:
 
-    * lumped/wire drive wave  ``a = (-V + Z0c*I) / (2*sqrt(Z0c))`` —
-      ``decompose_s_matrix`` probes.py:913 / ``decompose_wire_s_matrix``
-      probes.py:1018, with ``Z0c = Z0/n_live`` (n_live=1 for lumped).
-    * lumped/wire passive receive ``b = (V - Z0c*I) / (2*sqrt(Z0c))`` —
-      the orthogonal receive channel, DC-falsifier-pinned
-      (probes.py:925 / :1014).
-    * lumped drive-port diagonal ``b = (-V - Z0*I) / (2*sqrt(Z0))`` —
-      byte-frozen ``extract_lumped_s11`` algebra (probes.py:920).
-    * wire drive-port diagonal ``S_ii = (Z_in - Z0)/(Z_in + Z0)`` with
-      ``Z_in = -V/I`` and the FULL Z0 (probes.py:1001-1006).
+    * lumped/wire passive receive ``b = V sqrt(c / R)``: the voltage over the
+      port's whole gap, its full resistance and the mid-step average
+      ``c = cos(pi f dt)`` (:mod:`rfx.measurement.port_waves` with no drive).
+      The port's loop current is not read: it also carries what an element
+      beside the resistor draws.
     * MSL waves ``a = (V0 + Z0_hj*I)/2``, ``b = (V0 - Z0_hj*I)/2`` — the
       OpenEMS-style V*I split at probe 0 (compute_msl_s_matrix stage S1).
 
@@ -303,15 +328,14 @@ def _assemble_mixed_power_wave_s(
 
     Parameters
     ----------
-    v_lw, i_lw : (n_runs, n_lw, n_freqs) complex
-        FDTD-sign V/I DFT phasors at each lumped/wire port per run.
+    v_lw : (n_runs, n_lw, n_freqs) complex
+        Voltage over the whole gap of each lumped/wire port per run.
     v0_msl, i_msl : (n_runs, n_msl, n_freqs) complex
         MSL probe-0 line voltage and closed-Ampere-loop current per run.
     z0_lw : (n_lw,) float — full registered port impedances.
-    n_live_lw : (n_lw,) int — wire live-cell counts (1s for lumped).
     z0_hj_msl : (n_msl,) float — analytic Hammerstad-Jensen Z0 per port.
-    wire_mode : bool — True when the lumped/wire family is wire ports.
     drive_plan : list of ("lw"|"msl", local_idx) — run order.
+    average : (n_freqs,) — the bins' ``cos(pi f dt)``.
 
     Returns
     -------
@@ -319,7 +343,6 @@ def _assemble_mixed_power_wave_s(
     s21_power : (n_msl, n_lw, n_freqs) real — |S21| power witness.
     """
     v_lw = jnp.asarray(v_lw)
-    i_lw = jnp.asarray(i_lw)
     v0_msl = jnp.asarray(v0_msl)
     i_msl = jnp.asarray(i_msl)
     n_lw = int(v_lw.shape[1])
@@ -330,16 +353,12 @@ def _assemble_mixed_power_wave_s(
     S = jnp.zeros((n_tot, n_tot, n_freqs), dtype=cdt)
     s21_power = np.zeros((n_msl, n_lw, n_freqs), dtype=np.float64)
 
-    z0c_lw = np.asarray(z0_lw, dtype=np.float64) / np.maximum(
-        np.asarray(n_live_lw, dtype=np.int64), 1
-    )
-    sq_lw = jnp.sqrt(jnp.asarray(z0c_lw))
+    receive_lw = jnp.sqrt(jnp.asarray(
+        np.asarray(average) / np.asarray(z0_lw, dtype=np.float64)[:, None]))
     sq_msl = jnp.sqrt(jnp.asarray(np.asarray(z0_hj_msl, dtype=np.float64)))
 
     def _b_lw_passive(run, i_port):
-        return (v_lw[run, i_port] - z0c_lw[i_port] * i_lw[run, i_port]) / (
-            2.0 * sq_lw[i_port]
-        )
+        return v_lw[run, i_port] * receive_lw[i_port]
 
     def _b_msl(run, p):
         return (v0_msl[run, p] - z0_hj_msl[p] * i_msl[run, p]) / (
@@ -355,14 +374,13 @@ def _assemble_mixed_power_wave_s(
             a = (v0_msl[run, loc] + z0_hj_msl[loc] * i_msl[run, loc]) / (
                 2.0 * sq_msl[loc]
             )
-            safe_a = jnp.where(jnp.abs(a) > 0, a, jnp.ones_like(a))
             for ri in range(n_lw):
                 S = S.at[ri, col, :].set(
-                    (_b_lw_passive(run, ri) / safe_a).astype(cdt)
+                    wave_ratio(_b_lw_passive(run, ri), a).astype(cdt)
                 )
             for p in range(n_msl):
                 S = S.at[n_lw + p, col, :].set(
-                    (_b_msl(run, p) / safe_a).astype(cdt)
+                    wave_ratio(_b_msl(run, p), a).astype(cdt)
                 )
     return S, s21_power
 
@@ -416,7 +434,7 @@ def _mixed_flux_magnitude_override(
         neg_power[col, :] |= p_net < 0.0
         p_inc = np.clip(p_net, 0.0, None) / np.clip(one_minus, ill_cond_floor, None)
         safe_pinc = (np.full_like(p_inc, np.nan) if col in refused_columns
-                     else np.where(p_inc > 0.0, p_inc, np.inf))
+                     else np.where(p_inc > 0.0, p_inc, np.where(p_net == 0.0, np.nan, np.inf)))
         for i in range(n_tot):
             if i == col:
                 continue
@@ -1005,6 +1023,9 @@ def _msl_power_wave_scales(reference_impedances, dtype):
     scalar, which cancels from S and cond(A). Equal-reference records keep
     exactly unit scales, while unequal ports use the same power metric.
     """
+    if any(map(is_tracer, reference_impedances)):
+        roots = jnp.sqrt(jnp.asarray(reference_impedances))
+        return (roots[0] / roots).astype(np.finfo(np.dtype(dtype)).dtype)
     refs = np.asarray(reference_impedances)
     if (refs.ndim != 1 or refs.size == 0 or np.iscomplexobj(refs)
             or not np.all(np.isfinite(refs)) or not np.all(refs > 0)):

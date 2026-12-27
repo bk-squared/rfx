@@ -103,40 +103,24 @@ def waveguide_owners(sim, grid, n_steps, nu):
 
 
 def waveguide_owner(grid, cfg, *, port_id=0, mode_id=0):
-    """Copy the config's mode reference and expand its H co-location stencil."""
+    """Copy the config's mode reference."""
+    from rfx.model.waveguide_modes import component_areas
+    from rfx.model.waveguide_planes import h_weights
     axis = 'xyz'.index(cfg.normal_axis)
     axes = [a for a in range(3) if a != axis]
-    area = np.asarray(cfg.aperture_dA)
-    if not area.size:
-        area = np.asarray(cfg.u_widths)[:, None] * np.asarray(cfg.v_widths)[None, :]
+    area_u, area_v = (np.asarray(area) for area in component_areas(cfg))
     channels = []
     for label, plane in (('probe', cfg.probe_x), ('ref', cfg.ref_x)):
-        for kind, components, profiles in (
-                ('E', (cfg.e_u_component, cfg.e_v_component), (cfg.ey_profile, cfg.ez_profile)),
-                ('H', (cfg.h_u_component, cfg.h_v_component), (cfg.hy_profile, cfg.hz_profile))):
+        below, above = h_weights(cfg, plane)
+        for kind, components, profiles, areas in (
+                ('E', (cfg.e_u_component, cfg.e_v_component), (cfg.ey_profile, cfg.ez_profile), (area_u, area_v)),
+                ('H', (cfg.h_u_component, cfg.h_v_component), (cfg.hy_profile, cfg.hz_profile), (area_v, area_u))):
             nodes = []
-            for component, profile in zip(components, profiles):
+            for component, profile, area in zip(components, profiles, areas):
                 weighted = np.asarray(profile) * area
-                if kind == 'H':
-                    for a, offset in reversed(tuple(enumerate(cfg.h_offset))):
-                        if offset == 0:
-                            continue
-                        if offset != .5:
-                            raise ValueError('unsupported waveguide H offset')
-                        bar = .25 * weighted
-                        expanded = 2.0 * bar
-                        low, high = [slice(None)]*2, [slice(None)]*2
-                        low[a], high[a] = 0, -1
-                        expanded[tuple(high)] += bar[tuple(high)]
-                        left, right = [slice(None)]*2, [slice(None)]*2
-                        left[a], right[a] = slice(None, -1), slice(1, None)
-                        expanded[tuple(right)] += bar[tuple(left)]
-                        expanded[tuple(left)] += bar[tuple(right)]
-                        expanded[tuple(low)] += bar[tuple(low)]
-                        weighted = expanded
                 for u, v in np.ndindex(weighted.shape):
                     for p, factor in (((plane, 1.0),) if kind == 'E' else
-                                      ((plane-1, .5), (plane, .5))):
+                                      ((plane-1, below), (plane, above))):
                         idx = [0, 0, 0]
                         idx[axis] = p % grid.shape[axis]
                         idx[axes[0]], idx[axes[1]] = cfg.u_lo+u, cfg.v_lo+v
@@ -150,7 +134,7 @@ def waveguide_owner(grid, cfg, *, port_id=0, mode_id=0):
         ('probe', cfg.probe_x, cfg.probe_x_m)))
     return Owner(f'waveguide_port:{port_id}:mode:{mode_id}', 'waveguide', tuple(channels),
                  _phase_values(cfg.freqs), refs, tuple(cfg.mode_indices),
-                 f'{cfg.mode_type}{tuple(cfg.mode_indices)}: config transverse profiles times aperture_dA',
+                 f'{cfg.mode_type}{tuple(cfg.mode_indices)}: config transverse profiles times their component areas',
                  ('every completed step n is written at slot n-1 with its physical leapfrog stamp',))
 
 
@@ -163,7 +147,9 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
     frame as msl_cross_section_span. No measurement convention is changed.
 
     The transverse current frame uses the right-handed orders ``(y, z)`` about +x and ``(z, x)`` about +y.
+    On a magnetic wall the contour is that of the whole strip, as in ``msl_loop_current``.
     """
+    from rfx.sources.msl_port import msl_node_widths
     from rfx.model.graded_admission import refuse_window_cells
     for a in range(3):
         refuse_window_cells(grid, a, slice(None), "waveguide ports MSL owner")
@@ -184,16 +170,24 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
     alo, ahi, blo, bhi = ((span['w_lo'], span['w_hi'], *trace_planes) if prop == 0
                           else (*trace_planes, span['w_lo'], span['w_hi']))
     sign = -1.0 if direction[0] == '+' else 1.0
+    half = span.get('half')
     nodes = []
     for p, interpolation in zip(h_stencil['h_indices'], h_stencil['weights']):
         for comp, fixed_axis, fixed, varying_axis, start, stop, s in (
                 (a, b, blo-1, a, alo, ahi, 1), (a, b, bhi, a, alo, ahi, -1),
                 (b, a, ahi, b, blo, bhi, 1), (b, a, alo-1, b, blo, bhi, -1)):
-            for q in range(start, stop+1):
+            lengths = msl_node_widths(cells[comp], start, stop)
+            if half is not None and fixed_axis == width:
+                if fixed == (span['w_lo'] - 1 if half == 'lo' else span['w_hi']):
+                    continue
+                lengths = 2.0 * lengths
+            elif half is not None:
+                lengths = msl_node_widths(cells[comp], start, stop, half)
+            for q, length in zip(range(start, stop+1), lengths):
                 idx = [0, 0, 0]
                 idx[prop], idx[fixed_axis], idx[varying_axis] = int(p), fixed, q
                 nodes.append(Node('h'+'xyz'[comp], *idx,
-                                  float(sign*s*interpolation*cells[comp][q])))
+                                  float(sign*s*interpolation*length)))
     channels.append(Channel('I', 'H', tuple(nodes), e_time_offset=offset,
                             h_time_offset=offset))
     refs = [ReferencePlane(f'probe:{i}', prop, int(p), float(grid.node_of(prop, int(p))))
@@ -217,7 +211,9 @@ def coax_owner(grid, *, port_id, plane_indices, center_xy, pin_radius, outer_rad
     reflection, two-port and transition calculators choose different planes.
     """
     from rfx.model.graded_grid import NonUniformGrid
-    if isinstance(grid, NonUniformGrid) or any(not grid.is_constant(a) for a in range(3)):
+    from rfx.model.coax_mesh import CoaxMesh
+    if not isinstance(grid, CoaxMesh) and (
+            isinstance(grid, NonUniformGrid) or any(not grid.is_constant(a) for a in range(3))):
         raise ValueError('coax calculators require a uniform grid')
     from .coax_voltage import coax_voltage_weights
     channels = tuple(Channel(f'V:{n}', 'E', tuple(Node('ex', i, j, int(p), w)
@@ -232,7 +228,7 @@ def coax_owner(grid, *, port_id, plane_indices, center_xy, pin_radius, outer_rad
     return Owner(f'coax_port:{port_id}:mode:0', 'coax', channels,
                  _phase_values(frequencies), tuple(refs),
                  mode_profile_reference='positive-x ray, whole Yee edges between realized conductor faces',
-                 known_differences=('coax voltage fit; NU refused; no H-current contour',))
+                 known_differences=('coax voltage fit; no H-current contour',))
 
 
 def build_msl_owners(sim, grid, *, frequencies, pec_edges=_UNSET):
@@ -244,7 +240,7 @@ def build_msl_owners(sim, grid, *, frequencies, pec_edges=_UNSET):
     """
     from rfx.sources.msl_port import (
         msl_port_from_entry, msl_cross_section_span, msl_probe_x_coords_n,
-        msl_h_plane_stencil, msl_physical_point, _msl_position_to_index,
+        msl_h_plane_stencil, msl_physical_point, msl_solved_width, _msl_position_to_index,
     )
     from rfx.probes.msl_wave_decomp import realized_trace_planes_on_column
     from rfx.model.graded_grid import NonUniformGrid
@@ -266,7 +262,7 @@ def build_msl_owners(sim, grid, *, frequencies, pec_edges=_UNSET):
         if trace[0] is None:
             raise ValueError(f'MSL port {i} has no realized PEC trace for measurement')
         indices = tuple(int(_msl_position_to_index(grid, msl_physical_point(
-            port.direction, p, port.y_lo, port.z_lo))[span['prop_idx']]) for p in positions)
+            port.direction, p, msl_solved_width(grid, port)[0], port.z_lo))[span['prop_idx']]) for p in positions)
         result.append(msl_owner(grid, port_id=i, direction=port.direction,
                                 voltage_indices=indices, span=span, trace_planes=trace,
                                 h_stencil=stencil, frequencies=frequencies,

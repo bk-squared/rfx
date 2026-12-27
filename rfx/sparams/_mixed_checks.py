@@ -7,47 +7,30 @@ import jax
 import numpy as np
 
 
-def _mixed_refusal_masks(n_ports, n_lw, n_live_lw, wire_mode, drive_plan):
-    """Positions refused in returned flux and wave matrices, respectively."""
+def _mixed_refusal_mask(n_ports, drive_plan):
+    """Refused positions of S and S_wave: every column driven at a lumped or wire port."""
     driven = np.zeros((n_ports, n_ports), dtype=bool)
-    receive = np.zeros_like(driven)
     for family, local in drive_plan:
         if family == "lw":
             driven[:, local] = True
-        elif wire_mode:
-            receive[:n_lw, n_lw + local] = np.asarray(n_live_lw) > 1
-    return driven, driven | receive
+    return driven
 
 
-def _warn_refused_mixed_entries(port_names, flux_mask, wave_mask, magnitude_channel):
+def _warn_refused_mixed_entries(port_names, mask):
     columns = "; ".join(
         f"S[:,{k}] (port {port_names[k]!r}, index {k})"
-        for k in np.flatnonzero(np.all(flux_mask, axis=0))
+        for k in np.flatnonzero(np.all(mask, axis=0))
     )
-    receive = ""
-    if np.any(wave_mask & ~flux_mask):
-        matrix = "S_wave" if magnitude_channel == "flux" else "S"
-        entries = ", ".join(
-            f"{matrix}[{i},{j}] ({port_names[i]!r}, index {i} <- "
-            f"{port_names[j]!r}, index {j})"
-            for i, j in np.argwhere(wave_mask & ~flux_mask)
-        )
-        receive = (
-            f" Refused receive entries {entries}: a multi-cell wire receive wave "
-            "is formed per cell and reads 1/n_live of the power; "
-            "use magnitude_channel='flux'. Flux-channel magnitudes are kept."
-        )
     warnings.warn(
         f"compute_mixed_s_matrix: refused lumped/wire-driven columns {columns} "
         "in both magnitude channels and S_wave; these entries and their "
-        "s21_power_witness are NaN. Their per-cell drive frame is invalid; "
-        "the drive will be rebuilt on the whole-port wave later. "
+        "s21_power_witness are NaN. Their drive is not yet read "
+        "from the port's own source voltage. "
         "The joint passivity projection is not formed while entries are refused: "
         "S is unprojected, S_raw=None and passivity_correction=None. "
         "There is no lumped/wire drive alternative on the mixed lane today: "
         "use the uniform run(compute_s_params=True) S driver on a model without "
-        "MSL ports, or use MSL ports only."
-        + receive,
+        "MSL ports, or use MSL ports only.",
         AccuracyWarning, stacklevel=3,
     )
 

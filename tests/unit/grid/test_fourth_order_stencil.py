@@ -4,8 +4,8 @@ option on the core ``update_e`` / ``update_h`` kernels (``rfx/core/yee.py``).
 The 4th-order
 option cuts cells-per-WAVELENGTH ~2.5x for the same dispersion error (a SMOOTH-
 PROPAGATION / electrically-large lever). Gate-2 established it gives NO benefit
-at PEC / geometric features (it reverts to 2nd order in the 1-cell boundary
-ribbon and PEC staircases at 2nd order regardless), and does NOT replace
+at geometric features (PEC staircases stay 2nd order; walls are covered by
+``tests/contracts/test_pec_fourth_order_walls.py``), and does NOT replace
 NU/subgridding for geometric multi-scale. ``stencil_order=2`` is the byte-
 identical default; this PR adds the kernel-level option only (threading through
 the Simulation API + CPML-4th + per-path fences are follow-ups).

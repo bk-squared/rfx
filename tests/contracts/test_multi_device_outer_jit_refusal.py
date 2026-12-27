@@ -50,7 +50,7 @@ def assert_refused(call):
 
 
 @pytest.mark.parametrize("case", ["forward", "grad", "no_argument", "uniform_run"])
-def test_T1_outer_jit_refused(devices, pretend_gpu, case):
+def test_T1_outer_jit_refused(devices, pretend_gpu, case, before_scan):
     """A later tracing error must not hide a regression."""
     eps, forward, objective, run = scene(devices, uniform=case == "uniform_run")
     if case == "uniform_run":
@@ -60,6 +60,24 @@ def test_T1_outer_jit_refused(devices, pretend_gpu, case):
     else:
         call = forward if case == "forward" else jax.grad(objective)
         assert_refused(lambda: jax.jit(call)(eps))
+
+
+@pytest.mark.parametrize("entry,gradient", [
+    ("R2g", False), ("F2u", False),
+    ("R2u", True), ("R2g", True), ("F2u", True),
+])
+def test_T1_source_amplitude_refused(pretend_gpu, entry, gradient, before_scan):
+    """Rank setup inside advance must refuse outer jit before scanning the slabs."""
+    from tests.admission import solve
+    from tests.contracts.test_multidevice_setup_boundary import scene as source_scene
+
+    def objective(amplitude):
+        mesh = "graded" if entry.endswith("g") else "uniform"
+        sim = source_scene("pec_box", mesh, amplitude=amplitude)
+        return jnp.sum(solve(sim, entry).time_series ** 2)
+
+    call = jax.grad(objective) if gradient else objective
+    assert_refused(lambda: jax.jit(call)(1.))
 
 
 @pytest.mark.parametrize("case", ["forward", "grad", "value_and_grad", "vmap",

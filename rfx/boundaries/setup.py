@@ -1,10 +1,10 @@
 """Boundary setup shared by the unchanged uniform and graded operators."""
 
 
-def oblique_bloch(tfsf, *, use_ntff, use_dft_planes, use_flux_monitors,
+def oblique_bloch(tfsf, *, use_ntff,
                   aniso_eps=None, aniso_inv_eps=None, conformal_weights=None,
                   aniso_inv_eps_smooth=False, subpixel_smoothing=False,
-                  node_smoothing=False, pec_present=False, use_upml=False):
+                  node_smoothing=False, pec_present=False, use_kerr=False):
     """On the oblique Bloch path, physical fields are ``Re(P * exp(-j * k_t * u))`` with ``u`` the transverse coordinate."""
     use_tfsf = tfsf is not None
     _oblique_bloch = False
@@ -13,10 +13,12 @@ def oblique_bloch(tfsf, *, use_ntff, use_dft_planes, use_flux_monitors,
         _oblique_bloch = _is_tfsf_2d_early(tfsf[0])
     if _oblique_bloch:
         from rfx.errors import RfxUnsupported
+        if use_kerr:
+            raise RfxUnsupported(
+                f"An oblique Bloch plane wave (angle_deg={tfsf[0].angle_deg}, method='bloch') cannot be "
+                "combined with a Kerr material (chi3 != 0): this run carries one complex Bloch phase, and "
+                "|E|^2 E does not keep it, so the fields would be wrong. Use normal incidence, or chi3=0.")
         clauses, routes = [], []
-        if use_upml:
-            clauses.append("the UPML absorber")
-            routes.append(", or the CPML absorber")
         if node_smoothing:
             clauses.append("off-diagonal node coupling (node_smoothing)")
             routes.append(", or no off-diagonal node coupling")
@@ -44,19 +46,12 @@ def oblique_bloch(tfsf, *, use_ntff, use_dft_planes, use_flux_monitors,
                 "does not apply the Bloch phase, so the fields would be wrong. "
                 f"Use normal incidence{route}."
             )
-        _unsupported_ob = []
         if use_ntff:
-            _unsupported_ob.append("NTFF box")
-        if use_dft_planes:
-            _unsupported_ob.append("DFT plane probe")
-        if use_flux_monitors:
-            _unsupported_ob.append("flux monitor")
-        if _unsupported_ob:
             raise NotImplementedError(
                 "Oblique (angle_deg != 0) TFSF uses the complex Bloch path; "
-                "frequency-domain monitors are not yet transform-aware on it. "
-                "Unsupported: " + ", ".join(_unsupported_ob) + ". Use field "
-                "snapshots / final state (returned as physical fields), or "
+                "the far-field transform does not apply its phase. "
+                "Unsupported: NTFF box. Use add_flux_monitor or "
+                "add_dft_plane_probe (physical fields), or "
                 "compute_rcs for open-domain oblique scattering."
             )
 
@@ -88,13 +83,16 @@ def nonuniform_boundaries(grid, cpml_axes, pec_faces, pmc_faces, *, field_dtype=
         cpml_grid = grid
         cpml_axes_eff = padded_axes(grid, cpml_axes)
 
+    wrapped = getattr(grid, "wrapped_axes", "")
+    if any(face[0] in wrapped for face in {*(pec_faces or ()), *(pmc_faces or ())}):
+        raise ValueError(f"PEC or PMC face on an axis that wraps ({wrapped!r})")
     from rfx.boundaries.pec import resolve_wall_faces as _resolve_walls
     _pec_faces_frozen, _pmc_faces_frozen = _resolve_walls(
         SimpleNamespace(pec_faces=set(pec_faces or ()), pmc_faces=set(pmc_faces or ()),
                         shape=(grid.nx, grid.ny, grid.nz)),
-        tuple(a in grid.periodic_axes for a in "xyz"), None)
+        grid.step_periodic, None)
     from rfx.core.yee import CurlBoundary
-    curl_boundary = CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, tuple(a in grid.periodic_axes for a in "xyz"))
+    curl_boundary = CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, grid.step_periodic)
     use_pmc_faces = bool(_pmc_faces_frozen)
 
     return (use_cpml, cpml_params, cpml_state_init, cpml_grid, cpml_axes_eff,

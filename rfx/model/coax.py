@@ -1,4 +1,4 @@
-"""Metadata for the coax stamp's existing node-sampled products.
+"""Metadata for the coax stamp's existing products.
 
 This module never rasterizes or changes the stamp. Radii are area-equivalent
 cross-section radii; declared radii retain the stamp's pin/bore/wall rule.
@@ -19,7 +19,7 @@ class StampedEntity:
     radii_m: tuple[float, float]
     declared_radii_m: tuple[float, float]
     provenance: str = 'coax stamp'
-    sampling: str = 'closed cylinders at nodes, owned as cells'
+    sampling: str = 'cells whose centres lie in the closed cylinder'
 
 
 def coax_stamp_entities(grid, *, center, height, a, b, outer_radius,
@@ -70,11 +70,17 @@ def stamped_geometry_entities(conductors, nodes, sizes, *, compact=False):
     """Describe captured masks using the record's cell ownership convention."""
     from rfx.boundaries.pec import realized_pec_edge_masks, realized_wall_planes
     from rfx.realized_geometry import AxisGeometry, EntityGeometry, _mask_ranges, _readonly
+    centres = [np.asarray(nodes[a])[:len(sizes[a])] + 0.5 * np.asarray(sizes[a]) for a in (0, 1)]
+    area = np.asarray(sizes[0])[:, None] * np.asarray(sizes[1])[None, :]
     result = []
     for entity in conductors.stamped_entities:
         mask = np.asarray(entity.cells)
         bounds = entity.shape.bounding_box()
         axes = []
+        weight = area * mask.any(axis=2)[:area.shape[0], :area.shape[1]]
+        built_axis = None if not weight.sum() else (
+            float((weight.sum(axis=1) * centres[0]).sum() / weight.sum()),
+            float((weight.sum(axis=0) * centres[1]).sum() / weight.sum()))
         occupied = np.where(mask)
         if occupied[0].size:
             for a, indices in enumerate(occupied):
@@ -96,5 +102,6 @@ def stamped_geometry_entities(conductors, nodes, sizes, *, compact=False):
             declared_bounds_m=bounds, edge_counts=tuple(int(np.asarray(e).sum()) for e in edges),
             edge_ranges=tuple(_mask_ranges(e) for e in edges),
             radii_m=entity.radii_m, declared_radii_m=entity.declared_radii_m,
+            axis_m=built_axis, declared_axis_m=(float(entity.shape.center[0]), float(entity.shape.center[1])),
             provenance=entity.provenance, port_id=entity.port_id, sampling=entity.sampling))
     return result

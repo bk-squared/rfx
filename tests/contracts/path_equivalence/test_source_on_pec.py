@@ -72,10 +72,10 @@ def execute(sim, path, *, entry='run', skip=True):
 
 
 @pytest.mark.parametrize('entry,path', [('run', path) for path in PATHS] +
-                         [('forward', path) for path in PATHS if path != 'distributed'])
+                         [('forward', path) for path in PATHS])
 @pytest.mark.parametrize('kind', ['volume', 'sheet', 'wire'])
 @pytest.mark.parametrize('skip', [False, True])
-def test_dead_e_source_refused(path, kind, skip, entry):
+def test_dead_e_source_refused(path, kind, skip, entry, before_step):
     sim = model(path, kind)
     with pytest.raises(ValueError, match=r'Soft source _ports\[0\]') as exc:
         execute(sim, path, entry=entry, skip=skip)

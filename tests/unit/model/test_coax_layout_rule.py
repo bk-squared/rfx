@@ -51,6 +51,22 @@ def test_reflection_refuses_nonuniform_permittivity():
             probe_count=None,probe_start_cells=None,probe_spacing_cells=None,eps_scale=scale)
 
 
+def test_the_cells_behind_the_feed_keep_the_capacitance_its_load_is_matched_to():
+    sim=scene()
+    grid=sim._build_grid()
+    def layout(scale):
+        return reflection_layout(grid,sim._coaxial_ports[0],4.5e9,dut_offset_cells=4,layout_tolerance=1e-2,
+            probe_count=None,probe_start_cells=None,probe_spacing_cells=None,eps_scale=scale)[1]
+    feed=layout(None).feed
+    scale=np.full(grid.shape,1.01)
+    layout(scale)
+    scale[:,:,feed:]=1.
+    layout(scale)
+    scale[:,:,feed]=4.
+    with pytest.raises(RfxUnsupported,match='behind the feed resistor'):
+        layout(scale)
+
+
 @pytest.mark.parametrize('dtype',[np.float32,np.float64])
 def test_requested_bins_closed_dtype_endpoints(dtype):
     refuse_bins_outside_band(np.array([1.5e9,4.5e9],dtype=dtype),1.5e9,4.5e9)

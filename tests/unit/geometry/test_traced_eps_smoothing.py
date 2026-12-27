@@ -100,6 +100,27 @@ def test_touching_traced_and_concrete_bodies_average_against_each_other():
     np.testing.assert_allclose(jac, d_expected, rtol=1e-4)
 
 
+@pytest.mark.parametrize("scale", [1., 1e-5], ids=["1-mm-cells", "10-nm-cells"])
+def test_a_flat_face_beside_a_sphere_on_cells_of_any_size(scale):
+    """The jitted edges of a sphere that a substrate cuts are those of concrete values, with a slope by eps_r."""
+    side = .008 * scale
+    sim = Simulation(freq_max=10e9 / scale, domain=(side,) * 3, dx=side / 8, boundary="pec")
+    grid = sim._build_realized_grid()
+    substrate = Box((0., 0., 0.), (side, side, .0034 * scale))
+    sphere = Sphere((.0031 * scale, .0033 * scale, .0052 * scale), .0022 * scale)
+    keys = tuple((n, n) for n in "ab")
+
+    def build(eps):
+        return jnp.stack(jax.tree.leaves(smoothing.compute_smoothed_eps(
+            grid, [(substrate, eps), (sphere, 3.)], dtype=jnp.float32, sigmas=(1., .5), keys=keys)))
+
+    concrete = np.asarray(build(2.))
+    traced, slope = jax.jvp(jax.jit(build), (2.,), (1.,))
+    np.testing.assert_allclose(traced, concrete, rtol=1e-6, atol=1e-6)
+    difference = (np.asarray(build(2.05)) - np.asarray(build(1.95))) / .1
+    np.testing.assert_allclose(slope, difference, atol=2e-3)
+
+
 def test_concrete_key_is_the_value():
     """Concrete runs keep today's grouping: the key is the float value, so two
     materials of equal eps_r are one medium and their shared face is bulk."""

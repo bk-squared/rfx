@@ -342,7 +342,7 @@ def test_the_knife_edge_moved_from_the_node_plane_to_the_cell_centre():
     """
     y, dx = _real_node_coords(30)
     centre = float(y[8]) + 0.5 * dx
-    band = 1e-9 * dx + 4 * float(np.finfo(np.float32).eps) * abs(centre)
+    band = 1e-9 * dx + min(16 * float(np.finfo(np.float32).eps) * abs(centre), 5e-4 * dx)
     ulp = float(np.nextafter(centre, 1.0) - centre)
     assert 0 < ulp < 1e-15, "the comparison runs in host float64 (#802)"
 

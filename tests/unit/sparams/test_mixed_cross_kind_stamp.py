@@ -37,11 +37,10 @@ def _capture(monkeypatch):
                              np.asarray(kw["freqs"], dtype=np.float64)))
         return settle(channels, **kw)
 
-    def assembly(v_lw, i_lw, v0_msl, i_msl, *args, **kw):
-        seen["spectra"] = tuple(np.array(a) for a in (v_lw, i_lw, v0_msl, i_msl))
-        seen["v_ref"] = np.array(kw["v_ref_lw"])
+    def assembly(v_lw, v0_msl, i_msl, *args, **kw):
+        seen["spectra"] = tuple(np.array(a) for a in (v_lw, v0_msl, i_msl))
         seen["rest"] = (args, kw)
-        out = assemble(v_lw, i_lw, v0_msl, i_msl, *args, **kw)
+        out = assemble(v_lw, v0_msl, i_msl, *args, **kw)
         seen["S"] = np.array(out[0])
         return out
 
@@ -56,21 +55,18 @@ def test_cross_kind_s_is_the_float64_dft_of_both_records_at_the_physical_stamps(
     S = seen["S"]
     assert len(seen["runs"]) == 2
     host = [np.zeros_like(a, dtype=np.complex128) for a in seen["spectra"]]
-    v_ref = np.zeros_like(seen["v_ref"], dtype=np.complex128)
     for run, (channels, dt, freqs) in enumerate(seen["runs"]):
         msl = np.asarray(channels["msl0/V_I"])
-        host[0][run, 0] = _host(channels["port:0:mode:0/V"], freqs, dt, 1.0)
-        host[1][run, 0] = _host(channels["port:0:mode:0/I"], freqs, dt, 0.5)
-        v_ref[run, 0] = _host(channels["port:0:mode:0/V_ref"], freqs, dt, 1.0)
-        host[2][run, 0] = _host(msl[:, 0], freqs, dt, 1.0)
-        host[3][run, 0] = _host(msl[:, -1], freqs, dt, 0.5)
-    for name, got, want in zip(("wire V", "wire I", "microstrip V", "microstrip I"),
+        host[0][run, 0] = _host(channels["port:0:mode:0/V_port"], freqs, dt, 1.0)
+        host[1][run, 0] = _host(msl[:, 0], freqs, dt, 1.0)
+        host[2][run, 0] = _host(msl[:, -1], freqs, dt, 0.5)
+    for name, got, want in zip(("wire gap V", "microstrip V", "microstrip I"),
                                seen["spectra"], host):
         peak = np.max(np.abs(want))
         worst = float(np.max(np.abs(got - want)) / peak)
         assert worst <= 1e-4, (name, worst)
     args, kw = seen["rest"]
-    reference, _ = assemble(*host, *args, **{**kw, "v_ref_lw": v_ref})
+    reference, _ = assemble(*host, *args, **kw)
     reference = np.asarray(reference)
     assert np.isnan(S[:, 0]).all()
     peak = np.max(np.abs(reference[:, 1]))

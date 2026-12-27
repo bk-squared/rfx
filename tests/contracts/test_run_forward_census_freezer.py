@@ -21,6 +21,22 @@ def test_equal_nested_dicts():
                    freeze({'a': [1, {'b': (None, 3)}]})) == []
 
 
+def test_simulation_capture_preserves_inputs_and_leaves_the_solved_view_in_place():
+    from types import SimpleNamespace
+    from rfx import Simulation
+
+    sim = Simulation(10e9, (.006,) * 3, dx=.001, boundary='pec')
+    view = object()
+    sim._realization_kernel_view = view
+    captured = freeze(sim)['vars']
+    assert set(captured) == set(vars(sim)) - {'_realization_kernel_view'}
+    assert sim._realization_kernel_view is view
+    other = Simulation(12e9, (.006,) * 3, dx=.001, boundary='pec')
+    assert any(d['path'] == '/_freq_max' for d in compare(captured, freeze(other)['vars']))
+    record = SimpleNamespace(_realization_kernel_view=7)
+    assert freeze(record)['vars'] == {'_realization_kernel_view': 7}
+
+
 def test_closure_change():
     def make(value):
         return lambda: value

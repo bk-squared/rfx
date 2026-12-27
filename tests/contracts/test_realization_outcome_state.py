@@ -24,9 +24,10 @@ def test_outcomes_are_consumed_and_stand_in_has_no_drawn_reference():
     grid = sim._campaign_ctx().grid
     quantities(grid, create=True)['filled'] = {0: {3: 1e-9}}
     row = RealizationRow('geometry[0]', 'material')
+    stand_in = SimpleNamespace(_geometry=(SimpleNamespace(shape=object()),))
     escaped = None
     try:
-        result, = read_rows((row,), grid, SimpleNamespace())
+        result, = read_rows((row,), grid, stand_in)
     except AttributeError as exc:
         escaped = exc
     assert escaped is None, f'stand-in geometry was required: {escaped}'

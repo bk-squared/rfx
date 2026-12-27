@@ -13,6 +13,7 @@ import math
 
 import jax.numpy as jnp
 
+from rfx.core.jax_utils import is_tracer
 from rfx.grid import Grid
 from rfx.core.yee import EPS_0
 from rfx.model.lumped_stamp import (
@@ -78,7 +79,14 @@ def charge_free_dg(t, tau, cutoff, *, _arg_timing=None):
 
 @dataclass(frozen=True)
 class GaussianPulse:
-    """Differentiated Gaussian pulse with center frequency f0, starting at t=0.
+    """Differentiated Gaussian pulse without a carrier, starting at t=0.
+
+    f0 and bandwidth act only through the pulse width tau = 1/(pi*f0*bandwidth).
+    The amplitude spectrum of the differentiated Gaussian is proportional to
+    f*exp(-(f/(f0*bandwidth))^2). It peaks at f0*bandwidth/sqrt(2), not at f0:
+    at 0.35*f0 for bandwidth 0.5, where f0 itself is 21 dB below the peak, and
+    at 0.57*f0 for bandwidth 0.8 (4 dB below). To centre the drive on f_c, use
+    ModulatedGaussian(f0=f_c), or choose f0*bandwidth = sqrt(2)*f_c.
 
     s(t) = -2 * x * exp(-x^2) - exp(-c^2) * exp(-u^2) * (2c + (4c^2 - 2) u - 4c u^2 - 4c^2 u^3)
     for t >= 0 and 0 before, with x = (t - t0)/tau, u = t/tau, c = cutoff.
@@ -97,9 +105,10 @@ class GaussianPulse:
     Parameters
     ----------
     f0 : float
-        Center frequency (Hz).
+        Frequency (Hz) that sets the pulse width together with ``bandwidth``.
+        It is not the peak of the spectrum.
     bandwidth : float
-        Fractional bandwidth (0–1). Default 0.5.
+        Dimensionless factor in the pulse width. Default 0.5.
     amplitude : float
         Scale of the pulse (V/m). Default 1.0. The differentiated Gaussian's
         extrema are +/- sqrt(2/e), about 0.858, times it.
@@ -186,8 +195,12 @@ class ModulatedGaussian:
     def t0(self) -> float:
         return self.cutoff * self.tau
 
+    def envelope(self, t: float) -> float:
+        """The unit-amplitude Gaussian that multiplies the carrier."""
+        return jnp.exp(-((t - self.t0) / self.tau) ** 2)
+
     def __call__(self, t: float) -> float:
-        envelope = jnp.exp(-((t - self.t0) / self.tau) ** 2)
+        envelope = self.envelope(t)
         carrier = jnp.sin(2.0 * jnp.pi * self.f0 * t)
         return self.amplitude * carrier * envelope
 
@@ -378,15 +391,21 @@ class CWSource:
     amplitude: float = 1.0
     ramp_steps: int = 50
 
+    def envelope(self, t: float) -> float:
+        """The onset ramp, from 0 to 1, that multiplies the sine."""
+        if is_tracer(self.ramp_steps):
+            ramped = self.ramp_steps > 0
+            progress = jnp.clip(t * self.f0 / jnp.where(ramped, self.ramp_steps, 1), 0.0, 1.0)
+            return jnp.where(ramped, 0.5 * (1.0 - jnp.cos(jnp.pi * progress)), 1.0)
+        if self.ramp_steps <= 0:
+            return 1.0
+        n_cycles = t * self.f0
+        progress = jnp.clip(n_cycles / self.ramp_steps, 0.0, 1.0)
+        return 0.5 * (1.0 - jnp.cos(jnp.pi * progress))
+
     def __call__(self, t: float) -> float:
         """Evaluate CW source at time *t* (seconds)."""
-        if self.ramp_steps <= 0:
-            envelope = 1.0
-        else:
-            n_cycles = t * self.f0
-            progress = jnp.clip(n_cycles / self.ramp_steps, 0.0, 1.0)
-            envelope = 0.5 * (1.0 - jnp.cos(jnp.pi * progress))
-        return self.amplitude * jnp.sin(2.0 * jnp.pi * self.f0 * t) * envelope
+        return self.amplitude * jnp.sin(2.0 * jnp.pi * self.f0 * t) * self.envelope(t)
 
 
 @dataclass(frozen=True)

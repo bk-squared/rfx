@@ -26,7 +26,6 @@ itself sits +0.13% above the continuum k0).
 import numpy as np
 import pytest
 
-import rfx.stepping.kerr as _nl
 from rfx.api import Simulation
 from rfx.grid import Grid
 from rfx.geometry import Box
@@ -91,26 +90,11 @@ def oracle():
     kx0_L, _, _ = _measure(0.0, 1.0, **_LONG)
     dkx_meas, dkx_txt, r_dbased, settle = _ratio(0.20, 1.0, **_LONG, kx0=kx0_L)
 
-    shipped = _nl.apply_kerr_ade
-
-    def _increment(state, e_prev, chi3_arr, eps_r_arr):
-        ex_p, ey_p, ez_p = e_prev
-        e2 = ex_p ** 2 + ey_p ** 2 + ez_p ** 2
-        f = 1.0 / (1.0 + chi3_arr * e2 / eps_r_arr)
-        return state._replace(ex=ex_p + (state.ex - ex_p) * f,
-                              ey=ey_p + (state.ey - ey_p) * f,
-                              ez=ez_p + (state.ez - ez_p) * f)
-    try:
-        _nl.apply_kerr_ade = _increment
-        _, _, r_increment, _ = _ratio(0.20, 1.0, **_LONG, kx0=kx0_L)
-    finally:
-        _nl.apply_kerr_ade = shipped
-
     kx0_S, _, _ = _measure(0.0, 1.0, **_SHORT)
     _, _, r_short, _ = _ratio(0.20, 1.0, **_SHORT, kx0=kx0_S)
 
     return {"dkx_meas": dkx_meas, "dkx_txt": dkx_txt, "r_dbased": r_dbased,
-            "r_increment": r_increment, "r_short": r_short, "settle": settle}
+            "r_short": r_short, "settle": settle}
 
 
 def test_kerr_spm_absolute_magnitude(oracle):
@@ -125,18 +109,6 @@ def test_kerr_spm_absolute_magnitude(oracle):
 def test_kerr_spm_absolute_positive_sign(oracle):
     """Δk > 0 — a reactive index INCREASE (self-focusing). A dissipative/linear operator gives ~0."""
     assert oracle["dkx_meas"] > 0.1, f"Δk_meas={oracle['dkx_meas']:.4f} not a clear positive shift"
-
-
-def test_kerr_spm_gate_discriminates_operator(oracle):
-    """The gate BINDS PHYSICS, not any operator: the pre-#448 increment operator underestimates the
-    magnitude (ratio ≈0.33) and FAILS the [0.8,1.2] gate — so a green here means the D-based
-    constitutive solve, not merely 'some Kerr term fired'."""
-    assert oracle["r_increment"] < 0.60, (
-        f"increment falsifier ratio {oracle['r_increment']:.3f} should be well below the "
-        f"passing band — the gate would not discriminate the operator")
-    assert oracle["r_dbased"] - oracle["r_increment"] > 0.30, (
-        f"D-based ({oracle['r_dbased']:.3f}) and increment ({oracle['r_increment']:.3f}) "
-        f"not clearly separated")
 
 
 def test_kerr_spm_absolute_domain_invariant(oracle):

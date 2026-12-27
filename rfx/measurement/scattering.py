@@ -22,6 +22,8 @@ def incident_vector(cfg, state, n_steps, freqs, dt, node):
     Therefore its displacement back to the primal node is -proj_c line
     nodes. The principal complex power of the adjacent-node DFT ratio
     supplies the measured per-node propagation, including record effects.
+    A component that the launch weights with zero is small but travels with
+    the same wave, so it takes the ratio of the strongest component.
     """
     from rfx.measurement.dft import transform
     from rfx.stepping.incident_line import record_incident_components
@@ -33,9 +35,9 @@ def incident_vector(cfg, state, n_steps, freqs, dt, node):
     record = record_incident_components(cfg, state, n_steps, dt, indices)
     spectra = transform(record, freqs, dt, kind="E")
     first, second = spectra[..., 0], spectra[..., 1]
-    active = jnp.asarray(cfg.incidence["e_hat"]) != 0
-    safe_first = jnp.where(active, first, 1)
-    ratio = jnp.where(active, second / safe_first, 1)
+    weights = np.abs(np.asarray(cfg.incidence["e_hat"]))
+    source = np.where(weights != 0, np.arange(3), np.argmax(weights))
+    ratio = second[..., source] / first[..., source]
     phase = ratio.astype(jnp.result_type(ratio, 1j)) ** (-jnp.asarray(cfg.projections[:3]))
     return first * phase
 
@@ -56,7 +58,9 @@ def scattering_response(
     """
     from rfx.grid import Grid
     from rfx.rcs import RCSResult, ScatteringResponse
-    from rfx.measurement.farfield import compute_far_field_jax, require_box_encloses_injected_region, C0
+    from rfx.measurement.farfield import (
+        C0, _read_faces, _require_frequency_records, compute_far_field_jax,
+        require_box_encloses_injected_region)
     from rfx.sources.tfsf import tfsf_from_declaration, tfsf_injection_planes
     from rfx._internal._precision import resolve_coefficient_dtype
 
@@ -73,6 +77,14 @@ def scattering_response(
     if sim._mode != "3d" or grid.is_2d:
         raise RfxUnsupported("scattering_response refuses 2-D mode")
     from rfx.runners._admission import DETECTORS
+    from rfx._declarations import drive_groups
+    others = ["add_source()" if name == "_ports" else f"add{name[:-1]}()"
+              for name, entries in drive_groups(sim) if entries and name != "_tfsf"]
+    if others:
+        raise RfxUnsupported(
+            "scattering_response refuses a second source beside the plane wave (" + ", ".join(others) + "): "
+            "the far field holds the field of both, and only the plane wave's part belongs to F. Repeat the solve with "
+            "the plane wave alone")
     if DETECTORS[("_materials", "kerr")](sim):
         raise RfxUnsupported("scattering_response refuses a Kerr χ³ material: F is linear scattering")
     for leaf in jax.tree_util.tree_leaves(result.ntff_data):
@@ -105,18 +117,26 @@ def scattering_response(
             if not len(matches):
                 raise ValueError(f"requested frequency {f} is not an NTFF bin")
             selected.append(int(matches[0]))
-        vector = incident_vector(cfg, state, n_steps, bins, grid.dt, node)[jnp.asarray(selected)]
+        indices = jnp.asarray(selected)
+        frequencies = jnp.asarray(bins[selected])
+        vector = incident_vector(cfg, state, n_steps, bins, grid.dt, node)[indices]
         e_hat = jnp.asarray(cfg.incidence["e_hat"])
         amplitude = vector @ e_hat
         if not np.all(np.isfinite(vector)) or not np.all(np.isfinite(amplitude)) or np.any(np.abs(amplitude) == 0):
             raise ValueError("zero or non-finite incident spectrum")
         residual = jnp.linalg.norm(vector - amplitude[:, None] * e_hat, axis=-1) / jnp.abs(amplitude)
-    ff = compute_far_field_jax(result.ntff_data, box, grid, theta, phi)
+    data = result.ntff_data
+    _require_frequency_records(data, bins)
+    if selected != list(range(len(bins))):
+        data = data._replace(
+            **{name: jnp.asarray(face)[indices] for name, face in _read_faces(data).items()},
+            **{f"c_{name}": None for name in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")})
+        box = box._replace(freqs=frequencies)
+    ff = compute_far_field_jax(data, box, grid, theta, phi)
     th, ph = jnp.meshgrid(jnp.asarray(theta), jnp.asarray(phi), indexing="ij")
     s_hat = jnp.stack((jnp.sin(th) * jnp.cos(ph), jnp.sin(th) * jnp.sin(ph), jnp.cos(th)), axis=-1)
-    frequencies = jnp.asarray(bins)[jnp.asarray(selected)]
     factor = jnp.exp(-2j * jnp.pi * frequencies[:, None, None] / C0 * (s_hat @ jnp.asarray(x0))) / amplitude[:, None, None]
-    ft, fp = ff.E_theta[jnp.asarray(selected)] * factor, ff.E_phi[jnp.asarray(selected)] * factor
+    ft, fp = ff.E_theta * factor, ff.E_phi * factor
     power = 4 * jnp.pi * (jnp.abs(ft) ** 2 + jnp.abs(fp) ** 2)
     rcs = RCSResult(frequencies, jnp.asarray(theta), jnp.asarray(phi),
                     10 * jnp.log10(jnp.maximum(power, 1e-30)), power, None)

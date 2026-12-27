@@ -49,7 +49,7 @@ def main() -> int:
     args = parser.parse_args()
     code = snippet(args.repo_root)
     changed = []
-    for rel in ("README.md", "docs/public/guide/first-run.mdx"):
+    for rel in ("README.md", "docs/public/start/first-simulation.mdx"):
         path = args.repo_root / rel
         start, end = (("{/* rfx-hello-world:start */}", "{/* rfx-hello-world:end */}")
                       if path.suffix == ".mdx" else (START, END))

@@ -16,12 +16,13 @@ Use `rfx.PortDumpMetadata` plus `save_port_vi_dump_npz(...)` to write a compact
 | `freqs_hz` | yes | Frequency grid, shape `(n_freqs,)` |
 | `voltages` | yes | Raw complex V phasors, shape `(n_driven, n_ports, n_freqs)` |
 | `currents` | yes | Raw complex I phasors, same shape as `voltages` |
-| `port_impedances_ohm` | yes | Scalar or per-port impedance vector |
+| `port_impedances_ohm` | yes | Reference per port, or one for all: finite, positive and real. The replay refuses a complex reference |
 | `port_names` | yes | Port names in S-matrix order |
 | `driven_port_indices` | yes | Which physical port was driven for each raw dump row |
 | `production_smatrix` | recommended | Production output to compare against, shape `(n_ports, n_ports, n_freqs)` |
 | `reference_plane_offsets_m` | optional | Per-port raw-plane to reported-reference-plane offset |
 | `propagation_constants` | optional | Per-port/frequency propagation constants used for reference-plane shifts |
+| `drive_source_voltages` | with `diagonal_frame="power_wave"` | Source voltage W of each drive in the sign of `voltages`, shape `(n_driven, n_freqs)` |
 
 The S-matrix convention is always:
 
@@ -31,8 +32,25 @@ S[receiver_port, driven_port, frequency_index]
 
 ## Lumped/wire replay formula
 
-The independent replay uses the power-wave split, role-selected per port to
-match the production lumped decomposer (issue #308):
+rfx's lumped and wire S-matrix is formed from the voltage over each port's
+whole gap and the source voltage of the driven port. A dump of it records
+`diagonal_frame="power_wave"`, `drive_source_voltages` and `dt_s`:
+
+```text
+c = cos(pi f dt_s)
+S[i, j, f] = 2 c (V_i / W_j) sqrt(Z_j / Z_i) - delta_ij
+```
+
+`dump.voltages` and `drive_source_voltages` carry the same sign, so the
+convention drops out. The loop currents stay in the dump and are not read:
+they leave out the port cell's displacement current and the current of an
+element on the port's edge. With `drive_source_voltages` and no frame named,
+the replay uses this one. The column of a port that was not driven is NaN.
+
+## Frames of older dumps
+
+A dump written before that frame existed replays as it was recorded, with the
+power-wave split on V and I, role-selected per port (issue #308):
 
 ```text
 a      = (V + Z0 I) / (2 sqrt(Z0))     # incident, at the driven port
@@ -50,10 +68,10 @@ is pinned empirically by the DC falsifier on the canonical 2-port thru
 ### The driven diagonal, and `diagonal_frame`
 
 The `b/a` above is the standard reflection for a pair that really is (voltage
-into the DUT, current into the DUT). rfx's own LUMPED dump is not quite that
+into the DUT, current into the DUT). rfx's own older LUMPED dump is not quite that
 pair: it stores `-V_fdtd` as its into-DUT voltage, which is right at a passive
-receive port and inconsistent at the driven one. Since 2026-09-21 a driven
-lumped port's production diagonal is the terminal reflection
+receive port and inconsistent at the driven one. From 2026-09-21 until the
+power-wave frame a driven lumped port's production diagonal was the terminal reflection
 
 ```text
 S[driven, driven, f] = (V_fdtd - Z0 I) / (V_fdtd + Z0 I)    with V_fdtd = -V
@@ -91,7 +109,10 @@ resistance and fitted Z0 cannot fill missing references in historical dumps.
 
 MSL v3 uses voltage waves and v4 uses positive-real-reference power waves.
 Replay solves the full recorded system `B = S A` for `multi_drive_solve`,
-or reproduces the declared `single_ratio_fallback`. It keeps native MSL
+or reproduces the declared `single_ratio_fallback`. A record that lists
+`single_ratio_frequency_indices` used the fallback at those frequencies only;
+an older record used it at all of them, with a floor of 1e-30 in the
+denominator. Replay keeps native MSL
 current orientation, without the lumped receiving-role transformation above.
 No reference-plane shifts are inferred. See the
 [MSL power contract](msl_power_contract.md) for formulas, compatibility,
@@ -115,9 +136,10 @@ save_port_vi_dump_npz(
     currents=i_raw,
     freqs=freqs_hz,
     port_impedances=50.0,
-    metadata=PortDumpMetadata(commit_hash="..."),
+    metadata={"commit_hash": "...", "diagonal_frame": "power_wave", "dt_s": dt},
     port_names=("in", "out"),
     production_smatrix=S_prod,
+    drive_source_voltages=w_raw,
 )
 
 dump = load_port_vi_dump_npz("port_dump.npz")

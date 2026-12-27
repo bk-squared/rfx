@@ -41,9 +41,9 @@ for row, feature in (("eps", "dielectric"), ("sigma", "lossy"), ("mu", "mu")):
             TABLE[row][lane] = Cell(note="#1303, fixed by #1326")
 
 for lane in LANES:
-    TABLE["override_drive"][lane] = (Cell() if lane in ("fwd_uniform", "fwd_nonuniform", "fwd_distributed_nu")
+    TABLE["override_drive"][lane] = (Cell() if lane in ("fwd_uniform", "fwd_nonuniform", "fwd_distributed", "fwd_distributed_nu")
                                      else Cell("not reachable",
-                                               note="P0 override fixture exercises the three Yee forward lanes"))
+                                               note="P0 override fixture exercises the four Yee forward lanes"))
     TABLE["conformal"][lane] = (Cell(note="#1373: four-cell dielectric epsilon before the 1/w scaling")
                                 if lane in ("run_uniform", "fwd_uniform") else Cell("refuses"))
     TABLE["sat"][lane] = (Cell(issue="#1373", note="per-cell SAT face epsilon")
@@ -91,5 +91,6 @@ CONSUMPTION_SITES = {"yee.E": "J4: eps_e, sigma_e",
 
 
 for _row in ROWS:
-    TABLE[_row]["fwd_distributed"] = TABLE[_row]["run_distributed"]
+    if _row != "override_drive":
+        TABLE[_row]["fwd_distributed"] = TABLE[_row]["run_distributed"]
     CONSUMPTION[_row]["fwd_distributed"] = CONSUMPTION[_row]["run_distributed"]

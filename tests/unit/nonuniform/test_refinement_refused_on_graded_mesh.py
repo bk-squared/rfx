@@ -39,6 +39,7 @@ import pytest
 
 from rfx import Box, GaussianPulse, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.errors import RfxUnsupported
 
 N_STEPS = 60
 _REFUSED = "subgridding on a non-uniform mesh"
@@ -209,7 +210,8 @@ def test_graded_waveguide_s_matrix_refuses():
 _NO_SUBGRID = "no subgridded lane"
 
 
-def test_uniform_forward_refuses():
+def test_uniform_forward_refuses(before_step):
+    """The uniform forward solver must reject a refinement before stepping."""
     with pytest.raises(NotImplementedError, match=_NO_SUBGRID) as exc:
         _quiet(lambda: _box(True, graded=False).forward(n_steps=N_STEPS))
     assert "takes effect in run(), on a uniform mesh" in str(exc.value)
@@ -306,9 +308,9 @@ def test_vmap_sequential_fallback_covers_the_duration_run_covers():
 
 def test_vmap_sequential_fallback_stacks_an_auto_meshed_sweep():
     """No refinement, no dx=: auto-meshing reads the swept permittivity, so
-    each value resolves its own cell and step count (eps_r 2 and 3 gave 105
-    and 140 steps at 2 periods). The sweep hands every copy the base model's
-    count, so the traces stack as on main instead of failing to."""
+    each value resolves its own cell and time step (eps_r 2 and 3 need 105
+    and 140 steps for 2 periods). num_periods= is refused (#1293); n_steps=
+    runs that many steps of each value's own time step, and the traces stack."""
     from rfx.vmap_sweep import vmap_material_sweep
 
     def model():
@@ -323,12 +325,19 @@ def test_vmap_sequential_fallback_stacks_an_auto_meshed_sweep():
 
     n_base = _quiet(lambda: model()._build_grid().num_timesteps(
         num_periods=2.0))
-    result = _quiet(lambda: vmap_material_sweep(model(), "eps_r", [2.0, 3.0],
-                                                num_periods=2.0))
+    with pytest.raises(RfxUnsupported, match="its own mesh and time step"):
+        _quiet(lambda: vmap_material_sweep(model(), "eps_r", [2.0, 3.0], num_periods=2.0))
+    result = _quiet(lambda: vmap_material_sweep(model(), "eps_r", [2.0, 3.0], n_steps=n_base))
     assert np.asarray(result.time_series).shape == (2, n_base, 1)
+    assert result.dt[0] > result.dt[1]
+    sim = model().add_dft_plane_probe(axis="x", coordinate=.006, component="ez", freqs=np.array([5e9]))
+    with pytest.raises(RfxUnsupported, match="DFT plane probe samples other points"):
+        _quiet(lambda: vmap_material_sweep(sim, "eps_r", [2.0, 3.0], n_steps=4))
+    same = _quiet(lambda: vmap_material_sweep(sim, "eps_r", [2.0, 2.0], n_steps=4))
+    assert len(next(iter(same.dft_planes.values()))) == 2
 
 
-def test_lumped_wire_scan_driver_refuses():
+def test_lumped_wire_scan_driver_refuses(before_step):
     """It calls the uniform forward lane directly, without forward(); the
     lane's own refusal covers it."""
     from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
@@ -367,7 +376,7 @@ def test_direct_run_uniform_refuses():
         _quiet(lambda: run_uniform(_box(True, graded=False), n_steps=8))
 
 
-def test_uniform_waveguide_s_matrix_refuses():
+def test_uniform_waveguide_s_matrix_refuses(before_step):
     """The domain lengths are whole numbers of cells of dx, so the solved domain equals the declared one."""
     sim = Simulation(
         freq_max=8e9, domain=(0.06, 8 * 3e-3, 4 * 3e-3), dx=3e-3,

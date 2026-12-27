@@ -7,31 +7,35 @@ import numpy as np
 import pytest
 
 from rfx.api import Simulation
+from rfx.errors import AccuracyWarning
 from rfx.sources.sources import GaussianPulse
 
 
-def _run(n_steps, termination="short"):
+SHORTEST_ECHO_RECORD = 2852
+
+
+def _run(n_steps, termination="short", *, probe_start_cells=None, probe_spacing_cells=None):
     sim = Simulation(
-        freq_max=10e9, domain=(0.008, 0.008, 0.030), dx=0.0004, boundary="cpml",
+        freq_max=10e9, domain=(0.008, 0.008, 0.048), dx=0.0004, boundary="cpml",
     )
     sim.add_coaxial_port(
-        (0.004, 0.004, 0.015), face="top", pin_length=0.005,
+        (0.004, 0.004, 0.024), face="top", pin_length=0.005,
         pin_radius=0.000635, outer_radius=0.002055,
         waveform=GaussianPulse(f0=5e9, bandwidth=1.2),
     )
     return sim.compute_coaxial_line_reflection(
         termination=termination, n_steps=n_steps, freqs=jnp.linspace(4e9, 6e9, 5),
+        probe_start_cells=probe_start_cells, probe_spacing_cells=probe_spacing_cells,
     )
 
 
 @pytest.mark.slow_physics
 def test_short_line_settling_after_feed_absorbs_return():
-    """A short sends the pulse back; the feed resistor absorbs it over round
-    trips of 0.263 ns. At 700 steps (0.53 ns), the reflected pulse is still on
-    the planes, so the witness must not pass and settling_db must be nan.
-    At 3000 steps (2.29 ns), it must read at most -40 dB with status "pass".
-    """
-    results = {n_steps: _run(n_steps) for n_steps in (700, 3000)}
+    """Reject the short record and require a settled return on the 48 mm line."""
+    with pytest.warns(AccuracyWarning, match=r"ring-down settling witness NOT PASSED .*n_steps=700\b"):
+        in_transit = _run(700)
+    settled = _run(3000)
+    results = {700: in_transit, 3000: settled}
     expected_channels = {f"coax/plane{k}/V" for k in range(12)} | {"probe0"}
     for n_steps, result in results.items():
         print(
@@ -41,26 +45,32 @@ def test_short_line_settling_after_feed_absorbs_return():
     for n_steps, result in results.items():
         assert set(result.settling_witness["per_record_db"]) == expected_channels, n_steps
 
-    in_transit = results[700]
-    assert in_transit.settling_witness["status"] != "pass"
-    assert np.isnan(in_transit.settling_db), in_transit.settling_db
-
-    settled = results[3000]
+    assert np.isfinite(settled.settling_db)
     assert settled.settling_db <= -40.0, settled.settling_db
     assert settled.settling_witness["status"] == "pass"
+
+    witness = in_transit.settling_witness
+    if witness["status"] == "fail":
+        assert np.isfinite(in_transit.settling_db)
+        assert in_transit.settling_db > -40.0, in_transit.settling_db
+    else:
+        assert witness["status"] == "undetermined", witness["status"]
+        assert np.isnan(in_transit.settling_db), in_transit.settling_db
+        assert witness["reason"].strip()
 
 
 @pytest.mark.slow_physics
 def test_matched_line_settling_uses_source_end():
-    """The 1,668-step matched load covers every coax plane and passes -40 dB.
+    """The shortest accepted matched record covers every channel at -40 dB.
 
-    At 1,668 steps the main window starts at 834, after the source end at
-    550, so this record checks the accepted window and channel coverage;
-    it does not exercise a source end later than the halfway window.
+    The feed's end layer has relative permeability 1 + 0.5 / 2.1, and the rule
+    takes the highest index in the model for the whole 48 mm domain, so 2.05
+    round trips take 1425.994 steps. The last 1426 steps of 2852 qualify. At
+    2851 steps, rounding the midpoint to 1426 leaves only 1425 steps.
     """
-    result = _run(1668, termination="matched")
+    result = _run(SHORTEST_ECHO_RECORD, termination="matched")
     print(
-        f"matched n_steps=1668: settling_db={result.settling_db}, "
+        f"matched n_steps={SHORTEST_ECHO_RECORD}: settling_db={result.settling_db}, "
         f"status={result.settling_witness['status']}", file=sys.stderr,
     )
     expected_channels = {f"coax/plane{k}/V" for k in range(12)} | {"probe0"}

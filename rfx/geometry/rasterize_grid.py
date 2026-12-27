@@ -17,13 +17,15 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
-from rfx.core.jax_utils import is_tracer
+from rfx._traced_inputs import declared_as_pec
+from rfx.core.jax_utils import is_tracer, traced_or_nonzero
 from rfx._traced_refusal import TracedStructureRefusal
-from rfx._internal._grid_metric import NODE_TIE_REL, node_tie_tol
+from rfx._internal._grid_metric import node_tie_tol
 from rfx.core.yee import MaterialArrays
 from rfx.geometry.cell_table.nodes import _axis_node_positions, _uniform_axis_nodes
 from rfx.geometry.csg import Box, Cylinder, Sphere, declared_bounds
 from rfx.geometry.coverage import (
+    cell_sampler,
     box_axis_volume as _box_axis_volume, cell_volume_coverage, sheet_edge_coverage,
 )
 from rfx.geometry._pole_keying import (
@@ -394,7 +396,7 @@ def _sample_material_cells(shape, coords: GridCoords, centres: GridCoords, *,
 
 
         return jnp.zeros(centres.shape, dtype=bool)
-    if cell_sizes is None and isinstance(shape, (Box, Via)):
+    if cell_sizes is None and (isinstance(shape, (Box, Via)) or cell_sampler(shape) is not None):
         cell_sizes = (cell_sizes_from_nonuniform_grid(grid) if hasattr(grid, 'dx_arr')
                       else cell_sizes_from_uniform_grid(grid) if grid is not None
                       else tuple(axis_cell_sizes(n) for n in coords[:3]))
@@ -594,69 +596,16 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
             f"grid{(' (' + lane + ' lane)') if lane else ''} at plane "
             f"{'xyz'[a]}={plane}; it would silently vanish. "
             "Widen the footprint to reach a node line or refine the mesh.")
-    end_rows = sheet_end_rows(shape, coords, a, grid=grid)
     unwrapped = None
     if shape_3 != tuple(coords.shape):
         from rfx.boundaries.pec import _fold_sheet_nodes
         unwrapped = fp
         fp = _fold_sheet_nodes(fp, coords.shape, xp=np)
     return SheetSpec(normal_axis=a, plane=plane, footprint=fp,
-                     name=name, unwrapped_footprint=unwrapped, end_rows=end_rows,
+                     name=name, unwrapped_footprint=unwrapped,
                      edge_u=coverage.edge_u, edge_v=coverage.edge_v,
                      join_by_bounds=isinstance(shape, Box),
                      drawn=_sheet_drawn_bounds(lo, hi, a, cell_sizes, grid=grid))
-
-
-def sheet_end_rows(shape, coords: GridCoords, normal_axis: int, *, grid=None):
-    """Node rows that lie ON a drawn face of a sheet, per in-plane axis.
-
-    The one marking of a finite-R_s sheet's END ROWS, for every shape and for
-    concrete and traced node lines alike. Entry ``t`` is a boolean vector over
-    the nodes of axis ``t``: True where a node coincides with the low or the
-    high DRAWN face of the shape on that axis -- the faces of its axis-aligned
-    bounding box (``sheet_bounds``) -- within the node tie band. ``None`` on
-    the normal axis, for a shape that declares no bounds, and where the two
-    faces coincide.
-
-    A face drawn BETWEEN two nodes matches no node. On a non-periodic axis
-    the first and the last node of the lattice line are a wall (or the end of
-    the absorber continuation), never an end row; on a periodic axis the seam
-    node is an ordinary node and a face on either image of it marks it.
-    Whether a marked row really is a free edge of the footprint is decided
-    from the footprint itself by the sheet operator
-    (``rfx.materials.thin_conductor.sheet_end_row_masks``), so a curved or
-    rotated outline, whose bounding-box face touches it in a point, gets no
-    end row from here.
-    """
-    from rfx.materials.thin_conductor import sheet_bounds
-    lo, hi = sheet_bounds(shape)
-    out = [None, None, None]
-    if lo is None or hi is None:
-        return tuple(out)
-    for t, nodes in enumerate((coords.x, coords.y, coords.z)):
-        if t == int(normal_axis) or float(hi[t]) == float(lo[t]):
-            continue
-        traced = is_tracer(nodes)
-        xp = jnp if traced else np
-        c = jnp.asarray(nodes) if traced else np.asarray(nodes, dtype=np.float64)
-        if c.size < 2:
-            continue
-        band = _node_tie_band(c, xp)
-        period = (float(grid.domain[t])
-                  if 'xyz'[t] in getattr(grid, 'periodic_axes', '') else None)
-        row = None
-        for face in (float(lo[t]), float(hi[t])):
-            gap = xp.abs(c - face)
-            if period:
-                gap = xp.minimum(gap % period, period - gap % period)
-            hit = gap <= band(max(abs(face), period or 0.0))
-            row = hit if row is None else row | hit
-        if not period:
-            keep = np.ones((c.size,), dtype=bool)
-            keep[[0, -1]] = False
-            row = row & keep
-        out[t] = row
-    return tuple(out)
 
 
 def refuse_vaporized_sheets(sheets, *, lane: str = "",
@@ -715,17 +664,21 @@ def _sheet_drawn_bounds(lo, hi, normal, cell_sizes, *, grid=None, xp=np):
     Summing the stored cells spans one complete index cycle, including pad
     and any closing wall node. Uniform axes therefore wrap at shape[t]*dx;
     on declared periodic grids this is exactly the physical domain length.
-    Traced graded footprints deliberately retain only three entries.
+    Traced periodic joins also need the physical length of the period.
     """
     import math
     if xp is np:
         lo, hi = tuple(min(a, b) for a, b in zip(lo, hi)), tuple(max(a, b) for a, b in zip(lo, hi))
-    return tuple(
-        None if t == normal else
-        (lo[t], hi[t], 1e-6 * (float(np.min(cell_sizes[t])) if xp is np else jnp.min(jnp.asarray(cell_sizes[t]))))
-        + (((float(grid.domain[t]) if 'xyz'[t] in getattr(grid, 'periodic_axes', '')
-             else math.fsum(cell_sizes[t])),) if xp is np else ())
-        for t in range(3))
+    def bounds(t):
+        if t == normal:
+            return None
+        width = float(np.min(cell_sizes[t])) if xp is np else jnp.min(jnp.asarray(cell_sizes[t]))
+        entry = (lo[t], hi[t], 1e-6 * width)
+        if 'xyz'[t] in getattr(grid, 'periodic_axes', ''):
+            return (*entry, float(grid.domain[t]))
+        return (*entry, math.fsum(cell_sizes[t])) if xp is np else entry
+
+    return tuple(bounds(t) for t in range(3))
 
 
 def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_sizes=None, *,
@@ -743,17 +696,24 @@ def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_siz
     sizes = cell_sizes if cell_sizes is not None else tuple(
         jnp.diff(c) if len(c) > 1 else jnp.ones(1) for c in coords[:3])
     drawn = None if lo is None else _sheet_drawn_bounds(
-        lo, hi, normal_axis, sizes, xp=jnp)
+        lo, hi, normal_axis, sizes, grid=grid, xp=jnp)
     a = int(normal_axis)
     nodes = jnp.asarray(coords[a])
     mid = 0.5 * (lo[a] + hi[a])
+    if 'xyz'[a] in getattr(grid, 'periodic_axes', '') and not (is_tracer(mid) or is_tracer(coords[a])):
+        from rfx._internal._periodic import plane_coordinate
+        mid = plane_coordinate(grid, a, mid)
     k = jnp.clip(jnp.searchsorted(nodes, mid, side="right") - 1,
                  0, max(nodes.size - 2, 0))
     width = nodes[k + 1] - nodes[k] if nodes.size > 1 else 1.0
     plane = nearest_node_index(nodes, mid, width, xp=jnp)
+    axes = list(coords[:3])
+    for t in range(3):
+        if t != a and 'xyz'[t] in getattr(grid, 'periodic_axes', ''):
+            axes[t] = jnp.append(axes[t], grid.domain[t])
     coverage = sheet_edge_coverage(
-        shape, None, normal_axis=a, plane=nodes[plane],
-        coords=coords[:3], cell_sizes=sizes)
+        shape, grid, normal_axis=a, plane=nodes[plane],
+        coords=axes, cell_sizes=sizes)
     def require_occupied(occupied):
         """Refuse an empty sheet even when its carrier coordinates are traced."""
         if not bool(occupied):
@@ -766,23 +726,14 @@ def sheet_footprint_traced(shape, coords: GridCoords, normal_axis: int, cell_siz
     view[a] = len(nodes)
     mask = (jnp.expand_dims(coverage.footprint, a)
             & (jnp.arange(len(nodes)) == plane).reshape(view))
+    unwrapped = None
+    if mask.shape != tuple(coords.shape):
+        from rfx.boundaries.pec import _fold_sheet_nodes
+        unwrapped = mask
+        mask = _fold_sheet_nodes(mask, coords.shape)
     if with_edges:
-        return mask, drawn, coverage.edge_u, coverage.edge_v
+        return mask, drawn, coverage.edge_u, coverage.edge_v, unwrapped
     return (mask, drawn) if with_drawn else mask
-
-
-def _node_tie_band(c, xp):
-    """``face -> tolerance per node`` for "this node is ON that drawn face".
-
-    Use the smaller adjacent cell and the line's dtype in the shared band.
-    Both concrete and traced lines include solver-width rounding.
-    """
-    if c.size < 2:
-        return lambda face: 0.0
-    gaps = xp.diff(c)
-    cell = xp.minimum(xp.concatenate((gaps[:1], gaps)),
-                      xp.concatenate((gaps, gaps[-1:])))
-    return lambda face: node_tie_tol(face, cell, c.dtype)
 
 
 class TracedShapeDimensionError(TracedStructureRefusal, jax.errors.ConcretizationTypeError):
@@ -833,11 +784,16 @@ def _subcell_axes(lo, hi, node_axes, cell_sizes):
     return out
 
 
-def _refuse_subcell(subcell, shape, name):
+def _refuse_subcell(subcell, shape, name, part=None):
     where = "; ".join(
         f"{'xyz'[i]} ({ext:.6g} m against a local cell of {d:.6g} m)"
         for i, ext, d in subcell)
     kind = type(shape).__name__
+    if part == "barrel":
+        raise RfxRefusal(
+            f"The barrel of PEC Via {name!r} is thinner than one cell along {where}. The barrel is a "
+            "volume, so give it at least one cell with a finer local mesh, or draw the via as a "
+            "PolylineWire with radius=0 and its pads as zero-thickness Box sheets.")
     raise RfxRefusal(
         f"PEC {kind} {name!r} is thinner than one cell along {where}: "
         f"a {kind} passed to sim.add() is a VOLUME; declare a sheet (a "
@@ -984,7 +940,7 @@ def _static_wire_min_cell(points, node_axes, cell_sizes):
 
 
 def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
-                       cell_sizes=None, *, name=None, grid=None, domain_faces=None,
+                       cell_sizes=None, *, name=None, part=None, grid=None, domain_faces=None,
                        sub_region=False, nominal_grid=None):
     """Classify one PEC geometry entry (``sim.add(shape, material=pec)``).
 
@@ -997,6 +953,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
       volume; declare a sheet (a zero-thickness Box or add_thin_conductor)
       or resolve the thickness;
     * PolylineWire with ``0 < radius < half the smallest local cell``;
+    * a ``Via``, which ``Simulation.add`` splits into its pieces;
     * any shape whose centre-sampled volume is empty (concrete only).
 
     A traced wire radius or unavailable static local lattice metrics raises
@@ -1005,6 +962,12 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     """
     from rfx.boundaries.pec import WireSpec, wire_path_edge_masks
     from rfx._internal._periodic import periodic_shape
+    from rfx.geometry.via import Via
+    if isinstance(shape, Via):
+        raise RfxRefusal(
+            f"PEC Via {name!r} reached the mesh in one piece: its barrel is a volume and its "
+            "pads are sheets. Add it with Simulation.add() after its metal is registered, or "
+            "add the shapes of via.to_shapes() one by one.")
     pts = getattr(shape, "points", None)
     radius = getattr(shape, "radius", None)
     if isinstance(shape, Sphere) and is_tracer(radius):
@@ -1039,7 +1002,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
         if not traced:
             subcell = _subcell_axes(lo, hi, node_axes, cell_sizes)
             if subcell:
-                _refuse_subcell(subcell, shape, name)
+                _refuse_subcell(subcell, shape, name, part)
         mask = pec_volume_cell_mask(shape, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
         if (not traced and (not sub_region or _inside_cells(shape, centres, cell_sizes))
                 and _volume_is_empty(shape, centres, mask, cell_sizes, grid=grid, domain_faces=domain_faces)):
@@ -1102,7 +1065,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                     f"volume. Use a concrete {fields} outside jit/vmap.")
             subcell = _subcell_axes(bb_lo, bb_hi, node_axes, cell_sizes)
             if subcell:
-                _refuse_subcell(subcell, shape, name)
+                _refuse_subcell(subcell, shape, name, part)
     mask = pec_volume_cell_mask(shape, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
     if not traced and _volume_is_empty(shape, centres, mask, cell_sizes, grid=grid, domain_faces=domain_faces):
         _refuse_zero_cells(shape, name, "PEC volume")
@@ -1215,17 +1178,18 @@ def rasterize_geometry(
 
     for entry_index, entry in enumerate(geometry_entries):
         mat = material_resolver(entry.material_name)
-        refuse = mat.sigma < pec_sigma_threshold and (not sub_region or _inside_cells(entry.shape, centres, cell_sizes))
+        metal = declared_as_pec(mat.sigma, pec_sigma_threshold, entry.material_name)
+        refuse = not metal and (not sub_region or _inside_cells(entry.shape, centres, cell_sizes))
         mask = _material_cell_mask(entry.shape, coords, centres,
                                    grid=grid if getattr(grid, 'periodic_axes', '') else None,
                                    cell_sizes=cell_sizes, domain_faces=domain_faces,
                                    name=entry.material_name, refuse_empty=refuse)
 
-        if mat.sigma >= pec_sigma_threshold:
+        if metal:
             cells, sheet, wire = classify_pec_entry(
                 entry.shape, coords, centres, cell_sizes,
-                name=entry.material_name, grid=grid, domain_faces=domain_faces,
-                sub_region=sub_region)
+                name=entry.material_name, part=getattr(entry, "part", None), grid=grid,
+                domain_faces=domain_faces, sub_region=sub_region)
             if assembly_entries is not None:
                 declared_entry = entry if pole_geometry_entries is None else pole_geometry_entries[entry_index]
                 assembly_entries.append((id(declared_entry), cells, sheet, wire, entry.shape))
@@ -1261,12 +1225,12 @@ def rasterize_geometry(
             _clear_pole_masks(debye_masks_by_pole, mask)
             _clear_pole_masks(lorentz_masks_by_pole, mask)
 
-        if geometry_masks is not None and mat.sigma < pec_sigma_threshold:
+        if geometry_masks is not None and not metal:
             declared_entry = (entry if pole_geometry_entries is None
                               else pole_geometry_entries[entry_index])
             geometry_masks.append((id(declared_entry), mask))
 
-        if mat.chi3 != 0.0:
+        if traced_or_nonzero(mat.chi3):
             chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
             has_kerr = True
 
@@ -1277,7 +1241,7 @@ def rasterize_geometry(
                                             grid=grid if getattr(grid, 'periodic_axes', '') else None,
                                             cell_sizes=cell_sizes, domain_faces=domain_faces,
                                             name=entry.material_name, refuse_empty=refuse)
-            if mat.sigma >= pec_sigma_threshold and cells is not None:
+            if metal and cells is not None:
                 pole_mask = pec_volume_cell_mask(declared, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
 
         if mat.debye_poles:
@@ -1507,9 +1471,10 @@ def extend_cpml_pad_materials(
     ply: int, phy: int,
     plz: int, phz: int,
     dispersion_pole_mask: jnp.ndarray | None = None,
+    chi3: jnp.ndarray | None = None,
 ):
     """Extend eps_r/sigma/mu_r into the CPML padding so guided modes see an
-    impedance-matched absorber, equivalent to UPML. Each CPML face copies
+    impedance-matched absorber. Each CPML face copies
     the interior-edge slice outward, as if the geometry continued beyond
     the domain.
 
@@ -1633,15 +1598,21 @@ def extend_cpml_pad_materials(
         pads would promote the lo-pad chimera copy and realize a state
         the pinned pipeline never had.
 
+    chi3 : float array or None
+        Kerr susceptibility on the same grid, continued by the same rule: a Kerr
+        body that ends on a face then meets no step from chi3 to a linear medium
+        there. A cell with ``chi3 != 0`` does not count as vacuum.
+
     Returns
     -------
-    (eps_r, sigma, mu_r)
+    (eps_r, sigma, mu_r), followed by chi3 when it is given
     """
-    arrays = [eps_r, sigma, mu_r]
+    arrays = [eps_r, sigma, mu_r] + ([] if chi3 is None else [chi3])
     poleish = dispersion_pole_mask
 
-    def _vacuum(e, s, m):
-        return (e == 1.0) & (s == 0.0) & (m == 1.0)
+    def _vacuum(e, s, m, *kerr):
+        empty = (e == 1.0) & (s == 0.0) & (m == 1.0)
+        return empty & (kerr[0] == 0.0) if kerr else empty
 
     def _extend_lo(arrays, poleish, pad_lo, lo_src, lo_dst):
         if pad_lo <= 0:
@@ -1655,11 +1626,10 @@ def extend_cpml_pad_materials(
                    outer_sl, inner_sl, dst_sl):
         if pad_hi <= 0:
             return arrays, poleish
-        e, s, m = arrays[0], arrays[1], arrays[2]
-        outer_vac = _vacuum(e[outer_sl], s[outer_sl], m[outer_sl])
+        outer_vac = _vacuum(*(a[outer_sl] for a in arrays))
         use_inner = None
         if n - pad_lo - pad_hi >= 2:
-            inner_vac = _vacuum(e[inner_sl], s[inner_sl], m[inner_sl])
+            inner_vac = _vacuum(*(a[inner_sl] for a in arrays))
             use_inner = outer_vac & (~inner_vac)
             if poleish is not None:
 
@@ -1741,8 +1711,7 @@ def extend_cpml_pad_materials(
         np.s_[:, :, nz - phz:nz],
     )
 
-    eps_r, sigma, mu_r = arrays[0], arrays[1], arrays[2]
-    return eps_r, sigma, mu_r
+    return tuple(arrays)
 
 
 def unpadded_high_walls(grid):

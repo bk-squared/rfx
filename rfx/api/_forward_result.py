@@ -6,6 +6,7 @@ def pack_nu_forward_result(
     diagnostics=(),
     time_series,
     snapshots=None,
+    energy_windows=None,
     snapshot_axes=None,
     grid,
     ntff_data=None,
@@ -26,6 +27,7 @@ def pack_nu_forward_result(
     current_moment_monitor=None,
     realized_geometry=None,
     settling_echo_bound=None,
+    coax_port_metadata=None,
 ):
     """Assemble the minimal ``ForwardResult`` for both NU forward lanes.
 
@@ -52,6 +54,7 @@ def pack_nu_forward_result(
         realized_geometry=realized_geometry,
         diagnostics=diagnostics,
         time_series=time_series,
+        energy_windows=energy_windows,
         snapshots=snapshots, snapshot_axes=snapshot_axes,
         ntff_data=ntff_data,
         ntff_box=ntff_box,
@@ -66,6 +69,7 @@ def pack_nu_forward_result(
         lumped_port_sparams=lumped_port_sparams,
         sparam_time_records=sparam_time_records,
         sparam_read_ids=sparam_read_ids,
+        coax_port_metadata=coax_port_metadata,
         dft_time_records=dft_time_records,
         dt=dt,
         current_moment_data=current_moment_data,
@@ -91,6 +95,7 @@ def pack_uniform_forward_result(sim, grid, result, *, diagnostics, s_params, fre
         realized_geometry=realized_geometry,
         diagnostics=diagnostics,
         time_series=result.time_series,
+        energy_windows=getattr(result, 'energy_windows', None),
         snapshots=result.snapshots, snapshot_axes=result.snapshot_axes,
         coax_port_metadata=coax_port_metadata,
         ntff_data=result.ntff_data,

@@ -90,8 +90,49 @@ def _build_twoport_sim(*, kind: str, left_ref=None, right_ref=None):
     return sim
 
 
+DIELECTRIC_PERIODS = 135
+PEC_SHORT_PERIODS = 90
+_GUIDE_YZ = {"dielectric": (54 * 0.75e-3, 27 * 0.75e-3), "pec_short": (DOMAIN[1], DOMAIN[2])}
+
+
+def _settled_physical_bins(result, kind: str) -> np.ndarray:
+    """Assert that both drives' settling witnesses pass on every bin read, and return those bins.
+
+    The bins read are those at or below 0.9 of the next guide mode's cutoff, below preflight's upper-mode advisory.
+    Both guides are whole numbers of cells across, so the cross-section these cutoffs use is the realized one.
+
+    A record-length study fixed the lengths. The dielectric drives' witnesses are undetermined at 40, 60 and 90
+    periods, because the record ends less than 2.05 longest round trips after the identification window starts, and
+    pass from 135. The PEC short's pass from 90; at 60 one drive fails at a 2.0e-2 tail share. From 40 to 270 periods
+    the mean |S11| and |S21| read in that band moved by at most 8e-5 and the largest column power by at most 1e-3, the
+    latter on the PEC short between 40 and 60 periods. None of these tests is an accuracy validation against a
+    reference.
+    """
+    freqs = np.asarray(result.freqs)
+    a, b = _GUIDE_YZ[kind]
+    fc_next = min(C0 / a, C0 / (2.0 * b))
+    bins = freqs <= 0.9 * fc_next
+    assert int(bins.sum()) >= 10, f"only {int(bins.sum())} bins at or below 0.9 fc_next = {fc_next / 1e9:.3f} GHz"
+    witnesses = [dict(w) for w in (result.settling_witness or ())]
+    assert len(witnesses) == 2, f"expected one settling witness per drive, got {len(witnesses)}"
+    for drive, witness in enumerate(witnesses):
+        assert witness.get("status") == "pass", (
+            f"drive {drive}: settling witness {witness.get('status')!r} ({witness.get('reason')}); the S values of "
+            "a record the witness does not pass are not a physical result"
+        )
+        share = np.asarray(witness.get("share_per_bin"), dtype=float)
+        assert share.shape == freqs.shape and bool(np.all(share[bins] <= 1e-2)), (
+            f"drive {drive}: tail share {np.max(share[bins]):.3g} above 1e-2 on a bin read"
+        )
+    return bins
+
+
 def test_normalized_twoport_empty_is_extraction_identity():
-    """Empty-guide subtraction is exact; transmission keeps propagation."""
+    """Empty-guide subtraction is exact; transmission keeps propagation.
+
+    Algebra only: the device run is the reference run, so these identities need no settled record and make no
+    physical claim.
+    """
     sim = _build_twoport_sim(kind="empty")
     result = sim.compute_waveguide_s_matrix(num_periods=40, normalize=True)
     single = sim.compute_waveguide_s_matrix(num_periods=40, normalize=False)
@@ -111,8 +152,9 @@ def test_normalized_twoport_dielectric_binds_reciprocity_and_transmission():
     Issue #395 replacement for the vacuous empty-guide contract. An eps_r=4
     slab reflects and attenuates, so the normalized S-matrix carries genuine
     reflection and sub-unity transmission that a physics regression can move.
-    Measured 2026-07-20 (num_periods=40, 20 freqs): mean|S11|=0.509,
-    mean|S21|=0.824, mean reciprocity error 0.0000.
+    Measured 2026-12-21 at 135 periods over the 12 bins at or below 6.66 GHz:
+    mean|S11| 0.6131, mean|S21| 0.7760, max column power 0.9997, mean
+    reciprocity error 9.3e-6.
 
     Passivity was NOT asserted here, on the stated grounds that ``normalize=True``
     inflates |S11| on a reflector — "column power ~1.21 on this obstacle, a
@@ -140,8 +182,9 @@ def test_normalized_twoport_dielectric_binds_reciprocity_and_transmission():
     The 1.05 maximum-column-power bound leaves margin for the float32 normalized envelope without admitting the 1.2113 an earlier thin absorber produced.
     """
     sim = _build_twoport_sim(kind="dielectric")
-    result = sim.compute_waveguide_s_matrix(num_periods=40, normalize=True)
-    s = np.asarray(result.s_params)
+    result = sim.compute_waveguide_s_matrix(num_periods=DIELECTRIC_PERIODS, normalize=True)
+    bins = _settled_physical_bins(result, "dielectric")
+    s = np.asarray(result.s_params)[:, :, bins]
 
     s11 = np.abs(s[0, 0, :])
     s21 = np.abs(s[1, 0, :])
@@ -169,10 +212,16 @@ def test_normalized_twoport_dielectric_binds_reciprocity_and_transmission():
 
 
 def test_normalized_twoport_pec_short_is_strongly_reflective():
-    """The (0.98, 1.005) mean-|S11| band and 1.05 maximum-column-power bound leave margin around the 0.9998 mean |S11| and 1.0208 maximum column power measured earlier with the 0.75-lambda_g absorber."""
+    """The (0.98, 1.005) mean-|S11| band and 1.05 maximum-column-power bound leave margin around the 0.9998 mean |S11| and 1.0208 maximum column power measured earlier with the 0.75-lambda_g absorber.
+
+    At 90 periods, over the 13 bins at or below 6.75 GHz, they read 0.9994 and 0.9992. Over the full band they reached
+    1.0031 for |S11| and 1.0062 for column power, which a lossless short cannot give. The cause in the bins above
+    6.75 GHz is not established, so those bins are not read.
+    """
     sim = _build_twoport_sim(kind="pec_short")
-    result = sim.compute_waveguide_s_matrix(num_periods=40, normalize=True)
-    s = np.asarray(result.s_params)
+    result = sim.compute_waveguide_s_matrix(num_periods=PEC_SHORT_PERIODS, normalize=True)
+    bins = _settled_physical_bins(result, "pec_short")
+    s = np.asarray(result.s_params)[:, :, bins]
     column_power = np.sum(np.abs(s) ** 2, axis=0)
     recip = np.abs(np.abs(s[1, 0, :]) - np.abs(s[0, 1, :])) / np.maximum(
         np.maximum(np.abs(s[1, 0, :]), np.abs(s[0, 1, :])),
@@ -199,6 +248,12 @@ def test_normalized_twoport_reference_plane_magnitude_invariant_on_reflecting_du
 
     Transmission uses driven-port reference incidence, retaining propagation;
     its doubled phase rotation equals the sum of the reflection rotations.
+
+    Algebra only. The two runs differ only in their reference planes, so the
+    magnitude and rotation identities held to 2.4e-7 at 40, 60 and 90 periods,
+    whatever the settling witness said. The max|S11| > 0.20 check makes sure the
+    DUT reflects, so that the identities are not vacuous; it is not a physical
+    value and needs no settled record.
     """
     base = _build_twoport_sim(kind="dielectric").compute_waveguide_s_matrix(
         num_periods=40, normalize=True

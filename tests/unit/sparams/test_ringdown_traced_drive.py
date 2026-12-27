@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from rfx import GaussianPulse
+from rfx._traced_inputs import TracedStaticInput
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.ringdown import RingdownForward, RingdownRun, RingdownSpec, RingdownStop
 from tests.unit.sparams.test_ringdown_run import PULSE, _open_box, _wire
@@ -29,18 +30,20 @@ def _call(sim, entry, **kwargs):
     return sim.run(compute_s_params=True, **options, **kwargs)
 
 
-@pytest.mark.parametrize("entry, transform, early_stop", [
-    pytest.param("forward", jax.grad, False, id="R1-forward-grad"),
-    pytest.param("forward", jax.jit, False, id="R2-forward-jit"),
-    pytest.param("run", jax.grad, False, id="R3-run-grad"),
-    pytest.param("run", jax.grad, True, id="R4-until-identified-grad"),
+@pytest.mark.parametrize("entry, transform, early_stop, graded", [
+    pytest.param("forward", jax.grad, False, False, id="R1-forward-grad"),
+    pytest.param("forward", jax.jit, False, False, id="R2-forward-jit"),
+    pytest.param("run", jax.grad, False, False, id="R3-run-grad"),
+    pytest.param("run", jax.grad, True, False, id="R4-until-identified-grad"),
+    pytest.param("forward", jax.grad, False, True, id="graded-forward-grad"),
+    pytest.param("run", jax.grad, False, True, id="graded-run-grad"),
 ])
-def test_traced_drive_refuses(entry, transform, early_stop):
+def test_traced_drive_refuses(entry, transform, early_stop, graded, before_step):
     """Physical anchor: identification needs free ringing after every drive is off."""
     def objective(amplitude):
         pulse = GaussianPulse(f0=PULSE.f0, bandwidth=PULSE.bandwidth,
                               cutoff=PULSE.cutoff, amplitude=amplitude)
-        sim = _wire(_open_box(), waveform=pulse)
+        sim = _wire(_open_box(graded=graded), waveform=pulse)
         options = {"until_identified": True} if early_stop else {}
         _call(sim, entry, **options)
         return amplitude * 0.0
@@ -72,7 +75,9 @@ def test_traced_bins_name_the_entry_and_argument(entry, argument, graded):
             sim.forward(**options, **{argument: bins})
         return jnp.sum(bins)
 
-    with pytest.raises(jax.errors.ConcretizationTypeError) as caught:
+    refusal, named = ((TracedStaticInput, "Simulation.run(s_param_freqs=...)") if entry == "run" else
+                      (jax.errors.ConcretizationTypeError, "forward(ringdown=...)"))
+    with pytest.raises(refusal) as caught:
         jax.jit(objective)(jnp.array([13e9]))
-    assert f"{entry}(ringdown=...)" in str(caught.value)
+    assert named in str(caught.value)
     assert argument in str(caught.value)

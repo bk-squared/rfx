@@ -27,6 +27,7 @@ DECLARATIONS = (
     ("_probes", "entries"),
     ("_dft_planes", "entries"),
     ("_flux_monitors", "entries"),
+    ("_energy_windows", "entries"),
     ("_materials", "mapping"),
     ("_dx_profile", "array"),
     ("_dy_profile", "array"),
@@ -72,6 +73,9 @@ DRIVE_DECLARATIONS = (
 )
 
 EXPORT_REFUSALS = {
+    "_energy_windows": {
+        "design": "add_energy_windows is not carried by the design document",
+    },
     "_wall_losses": {
         "design": "add_wall_loss is not carried by the design document",
         "scene artifact export": "add_wall_loss: scene artifact export: the wall operator is not joined to this lane; use uniform or graded run()/forward() with staircase PEC walls",
@@ -114,6 +118,7 @@ def refuse_unexported(sim, export):
             raise RfxRefusal(messages[export])
 
 NOT_DECLARATIONS = (
+    ("_realization_kernel_view", "derived: solved record of this instance only"),
     ("_realization_early_outcomes", "derived: early_outcomes feeds the realization table"),
     ("_pf_campaign_ctx", "cache"),
     ("_realized_geometry_record", "cache"),
@@ -188,11 +193,29 @@ def declaration_key(sim):
     return tuple(key)
 
 
+def release_inspection(sim):
+    """Release the model-owned inspection products."""
+    sim._pf_campaign_ctx = None
+    sim._realized_geometry_record = None
+    sim._coax_geometry = None
+
+
 def release_declaration_caches(sim):
     """Release declaration-derived products before a new declaration or solve."""
     for attr, reason in NOT_DECLARATIONS:
         if reason == "cache":
             setattr(sim, attr, None)
+
+
+def simulation_state(self):
+    """Copies and serialized declarations do not inherit a previous solve."""
+    state = object.__getstate__(self)
+    attrs = state[0] if isinstance(state, tuple) else state
+    if not isinstance(attrs, dict) or "_realization_kernel_view" not in attrs:
+        return state
+    copied = attrs.copy()
+    del copied["_realization_kernel_view"]
+    return (copied, state[1]) if isinstance(state, tuple) else copied
 
 
 def declaration_root(sim):

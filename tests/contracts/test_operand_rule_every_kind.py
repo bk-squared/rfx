@@ -66,7 +66,7 @@ MEDIUM_OUTCOMES = {
     OperandKind.EPS: None,
     OperandKind.SIGMA: r"conductivity \(materials\.sigma\)",
     OperandKind.MU: None,
-    OperandKind.DEBYE: r"Debye pole medium \(debye\.alpha\)",
+    OperandKind.DEBYE: r"Debye pole medium \(debye\.relax\)",
     OperandKind.LORENTZ: r"Drude/Lorentz pole medium \(lorentz\.damping\)",
     OperandKind.DRUDE: r"Drude/Lorentz pole medium \(lorentz\.damping\)",
     OperandKind.CHI3: r"Kerr \(chi3\) medium \(kerr_chi3\)",

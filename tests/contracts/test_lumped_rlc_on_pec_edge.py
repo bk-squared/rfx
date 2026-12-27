@@ -176,17 +176,20 @@ def test_design_metal_keeps_element_edge_free(graded, design_kind, step_hook):
     assert all(occupancy[6, j, k] == 0 for j in (5, 6) for k in (5, 6))
 
 
-def test_preflight_reports_assembly_refusal(step_hook):
+def test_preflight_reports_assembly_refusal(before_step, step_hook):
     sim = model()
     report = sim.preflight()
     findings = report.by_code('assembly_refusal')
     assert len(findings) == 1
     assert str(findings[0]) == 'The model cannot be assembled: ' + expected(sim)
     assert not report.ok
+    with pytest.raises(ValueError) as caught:
+        sim.preflight(strict=True)
+    assert expected(sim) in str(caught.value)
     assert not step_hook
 
 
-def test_distributed_v2_uses_element_refusal(step_hook):
+def test_distributed_v2_uses_element_refusal(before_step, step_hook):
     from tests.unit.runners.test_distributed_admission_refusals import _devices
     sim = model()
     with pytest.raises(RfxRefusal) as caught:

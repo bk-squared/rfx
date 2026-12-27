@@ -14,6 +14,17 @@ from rfx.geometry.smoothing import compute_smoothed_eps_nonuniform
 from rfx.nonuniform import make_nonuniform_grid
 
 
+def test_public_mask_types_accept_both_grids():
+    from typing import get_type_hints
+
+    from rfx import Cylinder, Grid, NonUniformGrid, Sphere
+
+    grids = {"Grid": Grid, "NonUniformGrid": NonUniformGrid}
+    for shape in (Box, Cylinder, Sphere, PolylineWire, CurvedPatch, Via):
+        hints = get_type_hints(shape.mask, localns=grids)
+        assert hints["grid"] == Grid | NonUniformGrid, shape.__name__
+
+
 class BoxWithoutSDF:
     def __init__(self, lo, hi):
         self.box = Box(lo, hi)

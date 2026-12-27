@@ -20,9 +20,8 @@ from rfx.runners._distributed_common import (
     split_array_x,
     gather_array_x,
     _split_state,
-    _split_materials,
 )
-from rfx.core.yee import init_state, init_materials
+from rfx.core.yee import init_state
 
 _N_DEVICES = jax.device_count()
 _N_MULTI = min(4, _N_DEVICES)
@@ -704,9 +703,10 @@ class TestExchangeInterval:
             ts_e, ts_d, atol=1e-6,
             err_msg="exchange_interval=1 differs from default")
 
-    @pytest.mark.parametrize("entry", ["public", "distributed_v2"])
+    @pytest.mark.parametrize("entry", ["public", "distributed_v2", "F2u", "R2g", "F2g"])
     @pytest.mark.parametrize("interval", [2, 4])
-    def test_interval_refused(self, monkeypatch, entry, interval):
+    def test_interval_refused(self, monkeypatch, entry, interval, before_step):
+        """A skipped halo exchange must be refused on both meshes and entries."""
         self._assert_refused(monkeypatch, entry, interval)
 
     @pytest.mark.parametrize("entry", ["public", "distributed_v2"])
@@ -717,20 +717,26 @@ class TestExchangeInterval:
     @staticmethod
     def _assert_refused(monkeypatch, entry, interval):
         from rfx.runners import distributed_v2
+        from tests.admission import two_devices
 
-        sim = Simulation(freq_max=3e9, domain=(11 * (299792458.0 / 3e9 / 20.0), 5 * (299792458.0 / 3e9 / 20.0), 5 * (299792458.0 / 3e9 / 20.0)), dx=(299792458.0 / 3e9 / 20.0), boundary="pec")
+        dx = 299792458.0 / 3e9 / 20.0
+        profile = {"dz_profile": np.full(5, dx)} if entry.endswith("g") else {}
+        sim = Simulation(freq_max=3e9, domain=(11 * dx, 5 * dx, 5 * dx),
+                         dx=dx, boundary="pec", **profile)
 
         def unexpected_work(*args, **kwargs):
             pytest.fail("exchange_interval must be checked before preflight or grid setup")
 
         monkeypatch.setattr(sim, "_auto_preflight", unexpected_work)
         monkeypatch.setattr(sim, "_build_grid", unexpected_work)
-        kwargs = dict(n_steps=1, devices=jax.devices()[:2], exchange_interval=interval)
+        kwargs = dict(n_steps=1, devices=two_devices(), exchange_interval=interval)
         with pytest.raises(ValueError) as exc:
-            if entry == "public":
-                sim.run(**kwargs)
-            else:
+            if entry == "distributed_v2":
                 distributed_v2.run_distributed(sim, **kwargs)
+            elif entry.startswith("F"):
+                sim.forward(distributed=True, **kwargs)
+            else:
+                sim.run(**kwargs)
         message = str(exc.value)
         assert f"exchange_interval={interval!r}" in message
         assert "stale neighbour" in message

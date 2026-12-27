@@ -72,9 +72,10 @@ The ideas from adjoint design still apply:
 - The result is the exact gradient of the discrete simulation you set up, not
   proof that your loss is the right RF metric.
 - By default `forward` uses `checkpoint=True`, which recomputes each step in
-  the backward pass to limit memory. For long runs, segmented checkpointing
-  (`checkpoint_segments` on a uniform mesh, `checkpoint_every` on a non-uniform
-  one) cuts memory to roughly `sqrt(n_steps)`. See
+  the backward pass to limit memory. On one device, use `checkpoint_every`
+  for a chunk length or a tuple of decreasing lengths on a uniform or
+  graded mesh. On a uniform mesh, `checkpoint_segments` accepts a segment
+  count that divides the record length. See
   [Reduce Memory Use](/rfx/run/memory-and-speed/).
 - Keep design variables out of the CPML. Gradients through absorber cells are
   not meaningful design information.
@@ -143,11 +144,6 @@ fd_grad = (loss_fn(params.at[idx].add(h))
 rel_err = abs(ad_grad[idx] - fd_grad) / max(abs(fd_grad), 1e-30)
 print(f"loss = {float(loss_fn(params)):.3e}, AD/FD relative error = {float(rel_err):.2e}")
 ```
-
-<figure data-rfx="media">
-  <img src="/rfx/design/assets/gradients/structure.png" loading="lazy" alt="Section through a PEC box filled with a medium of εr = 4. A conductive block lies between the source and the probe, and one cell inside the block is outlined as the perturbed cell." />
-  <figcaption>The model as solved, cut at y = 14 mm: <code>eps_override</code> replaces the permittivity of every cell, so the whole box has εr = 4, and the declared slab keeps only its σ = 0.01 S/m, in the hatched cells. The outlined cell, <code>idx = (10, 7, 5)</code>, is the one the finite difference perturbs.</figcaption>
-</figure>
 
 On this model the two agree to about 5 parts in a thousand. The loss is in
 arbitrary units here (a raw probe signal), so only the relative error matters.

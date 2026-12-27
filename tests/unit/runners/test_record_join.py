@@ -213,8 +213,11 @@ def test_time_plane_step_axis_chunking(monkeypatch):
         assert axis == 1 and tile[1] == shape[1]
 
 
-def test_time_plane_stop_gradient():
+def test_time_plane_gradient():
+    """The joined record keeps its derivative: each owned sample counts once, an unowned one not at all."""
     layout = layout_for('time_planes')
     carry = filled(layout)
     gradient = jax.grad(lambda x: sum(jnp.sum(a) for a in layout.assemble(x)))(carry)
-    assert all(np.count_nonzero(a) == 0 for a in gradient)
+    joined = sum(np.asarray(a).size for a in layout.assemble(carry))
+    assert all(set(np.unique(np.asarray(a))) <= {0, 1} for a in gradient)
+    assert sum(np.count_nonzero(a) for a in gradient) == joined

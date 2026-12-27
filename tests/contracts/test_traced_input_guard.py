@@ -12,9 +12,10 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from rfx import DesignRegion, GaussianPulse, NTFFWitness, Simulation, TopologyDesignRegion
+from rfx import CurvedPatch, DesignRegion, GaussianPulse, Grid, NTFFWitness, PolylineWire, Simulation, TopologyDesignRegion, Via
 from rfx._traced_input_table import ROWS
 from rfx._traced_inputs import TracedStaticInput, admit_traced_inputs, walk
+from rfx.boundaries.spec import Boundary
 from rfx.ringdown import RingdownSpec
 
 pytestmark = pytest.mark.source_scan
@@ -175,6 +176,7 @@ FRAME_CASES = (
     ("add_port", "rfx/api/__init__.py", 0),
     ("add_lumped_rlc", "rfx/api/__init__.py", 0),
     ("add_floquet_port", "rfx/api/__init__.py", 0),
+    ("add_waveguide_port", "rfx/api/__init__.py", 0),
     ("add_probe", "rfx/api/__init__.py", 0),
     ("add_vector_probe", "rfx/api/__init__.py", 0),
     ("add_dft_plane_probe", "rfx/api/__init__.py", 0),
@@ -191,21 +193,36 @@ FRAME_CASES = (
     ("compute_mixed_s_matrix", "rfx/sparams/mixed.py", 0),
     ("compute_waveguide_s_matrix", "rfx/sparams/waveguide.py", 1),
     ("add_tfsf_source", "rfx/sources/tfsf_discrete_plane_wave.py", 0),
+    ("__init__", "rfx/api/__init__.py", 0),
+    ("add_msl_port", "rfx/api/__init__.py", 0),
+    ("add_refinement", "rfx/api/__init__.py", 0),
+    ("add_thin_conductor", "rfx/api/__init__.py", 0),
+    ("add_pinned_sheet", "rfx/api/_wall_loss.py", 0),
+    ("distributed_override_layout", "rfx/api/_execute.py", 0),
+    ("shard_distributed_override", "rfx/api/_execute.py", 0),
     ("RingdownSpec", "rfx/ringdown/__init__.py", 0),
     ("NTFFWitness", "rfx/measurement/ntff_witness.py", 0),
+    ("Boundary", "rfx/boundaries/spec.py", 0),
+    ("PolylineWire", "rfx/geometry/csg.py", 0),
+    ("Via", "rfx/geometry/via.py", 0),
+    ("CurvedPatch", "rfx/geometry/curved.py", 0),
+    ("Grid", "rfx/grid.py", 0),
+    ("add_wall_loss", "rfx/api/_wall_loss.py", 0),
 )
+SPECS = {
+    "RingdownSpec": RingdownSpec().__post_init__,
+    "Boundary": Boundary("pec", "pec").__post_init__,
+    "PolylineWire": PolylineWire(((0., 0., 0.), (1., 0., 0.)), .1).__post_init__,
+    **{cls.__name__: object.__new__(cls).__init__ for cls in (Via, CurvedPatch, Grid)},
+}
 
 
 @pytest.mark.parametrize("method,source,baseline_frames", FRAME_CASES)
 def test_t9_body_warning_keeps_caller(method, source, baseline_frames):
     sim = Simulation(domain=(.01, .01, .01), dx=.001, freq_max=1e9)
-    if method == "RingdownSpec":
-        entry = RingdownSpec().__post_init__
-    elif method == "NTFFWitness":
-        entry = NTFFWitness((0,), ((.5, .5),)).__post_init__
-    else:
-        entry = getattr(sim, method)
-    kwargs = {name: None for name, parameter in inspect.signature(entry).parameters.items()
+    entry = SPECS[method] if method in SPECS else getattr(sim, method)
+    name = entry.__name__
+    kwargs = {argument: None for argument, parameter in inspect.signature(entry).parameters.items()
               if parameter.default is inspect.Parameter.empty
               and parameter.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)}
 
@@ -213,7 +230,7 @@ def test_t9_body_warning_keeps_caller(method, source, baseline_frames):
         pass
 
     def trace(frame, event, arg):
-        if event == "line" and frame.f_code.co_name == entry.__name__ and frame.f_code.co_filename.endswith(source):
+        if event == "line" and frame.f_code.co_name == name and frame.f_code.co_filename.endswith(source):
             warnings.warn("entry caller diagnostic", UserWarning, stacklevel=2 + 1 + baseline_frames)
             raise ReachedEntry
         return trace

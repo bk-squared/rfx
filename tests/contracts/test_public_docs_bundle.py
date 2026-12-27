@@ -328,7 +328,7 @@ print("hello")
 {/* intro-snippet:end */}
 """
     _, markdown = bundle.clean_markdown(
-        source, route="guide/first-run", base_url="https://remilab.ai/rfx", source_sha="a" * 40,
+        source, route="start/first-simulation", base_url="https://remilab.ai/rfx", source_sha="a" * 40,
     )
     assert "intro-snippet" not in markdown
     assert '{/*' not in markdown and '*/}' not in markdown

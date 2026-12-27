@@ -1,15 +1,11 @@
 """Reference metadata for inputs whose live geometry cannot be read on host."""
 
-from rfx._internal._precision import resolve_coefficient_dtype
 from dataclasses import fields, is_dataclass
-from weakref import WeakKeyDictionary, ref
-
-
-_kernel_views = WeakKeyDictionary()
+from weakref import ref
 
 
 def forget_kernel(sim):
-    _kernel_views.pop(sim, None)
+    vars(sim).pop("_realization_kernel_view", None)
 
 
 class _DeclaredDomain(tuple):
@@ -37,13 +33,15 @@ def remember_kernel(sim, root, record):
     if record.lane.startswith("fwd_") or any(row.traced_inputs for row in record.realization_table.rows):
         return
     store = quantities(root.grid)
-    _kernel_views[sim] = record, store.get("smoothing", 0), declaration_key(sim), store.get("conformal")
+    sim._realization_kernel_view = (
+        record, store.get("smoothing", 0), declaration_key(sim), store.get("conformal")
+    )
 
 
 def kernel_view(sim):
     """Prepare requested arrays afresh and verify the solved table's rows."""
     from rfx._declarations import declaration_key
-    cached = _kernel_views.get(sim)
+    cached = vars(sim).get("_realization_kernel_view")
     if cached is None:
         return None
     record, smoothing, key, conformal = cached
@@ -62,11 +60,12 @@ def table_traced_inputs(sim, grid):
     for axis, name in zip("xyz", ("dx_arr", "dy_arr", "dz")):
         if is_tracer(getattr(grid, name, None)):
             result.append(f"mesh.{axis}")
-    for i, entry in enumerate(sim._geometry):
+    from rfx.geometry.composite import entry_labels
+    for label, entry in zip(entry_labels(sim), sim._geometry):
         shape = entry.shape
         for f in fields(shape) if is_dataclass(shape) else ():
             if any(is_tracer(v) for v in jax.tree.leaves(getattr(shape, f.name))):
-                result.append(f"geometry[{i}].{f.name}")
+                result.append(f"{label}.{f.name}")
     return tuple(result)
 
 
@@ -120,8 +119,9 @@ def declaration_traced_inputs(sim):
     result = []
     for name, material in sim._materials.items():
         result.extend(names(f"material['{name}']", material))
-    for i, entry in enumerate(sim._geometry):
-        result.extend(names(f"geometry[{i}]", entry.shape))
+    from rfx.geometry.composite import entry_labels
+    for label, entry in zip(entry_labels(sim), sim._geometry):
+        result.extend(names(label, entry.shape))
     for collection, prefix in ((sim._thin_conductors, "thin_conductor"),
                                (sim._lumped_rlc, "lumped")):
         for i, entry in enumerate(collection):
@@ -161,22 +161,22 @@ def nominal_record(sim, conductors, lane, *, compact):
         try:
             root = realized_conductors(reference, grid, nonuniform=True)
             root = preview_port_stages(reference, root)
+            if reference._coaxial_ports:
+                from .realization_report import preview_coax_port
+                root = preview_coax_port(reference, root, lane)
         except RfxRefusal:
             return None
         from rfx.model.realization_integrals import quantities
         mode = quantities(conductors.grid).get("smoothing", 0)
         if mode:
-            from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
+            from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
+            from rfx.geometry.smoothing import smoothed_shape_pairs
             from rfx.model.realization_integrals import begin
             pairs, _ = smoothed_shape_pairs(reference, grid)
+            refuse_unsmoothable_dielectrics(pairs, reference, grid)
             begin(reference, grid, shapes=pairs)
-            if mode == 2:
-                from rfx.model.tensor_operands import full_tensor_eps
-                full_tensor_eps(reference, grid, root.materials, pairs)
-            else:
-                from rfx.model.tensor_operands import smoothing_nominal_h_max
-                compute_smoothed_eps_nonuniform(
-                    grid, pairs, nominal_h_max=smoothing_nominal_h_max(reference, grid), dtype=resolve_coefficient_dtype(reference._precision))
+            from rfx.model.tensor_operands import smoothed_eps
+            smoothed_eps(reference, grid, root.materials, pairs, "full_tensor" if mode == 2 else True)
         record = record_from_conductors(reference, root, lane=lane, compact=compact)
         if record is not None:
             object.__setattr__(record, "_quantity_grid", grid)

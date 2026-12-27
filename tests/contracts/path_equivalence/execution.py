@@ -78,7 +78,7 @@ def solve(row, lane, graded, steps, dt, traced=True, precision=None):
                 result = run(**kwargs)
             jax.block_until_ready(result.time_series)
     assert capture.lane == lane, f're-routed: requested {lane}, observed {capture.lane}'
-    assert result.time_series.shape == (steps, 2), f'probe record shape: {result.time_series.shape}'
+    assert result.time_series.shape == (steps, len(sim._probes)), f'probe record shape: {result.time_series.shape}'
     assert result.time_series.dtype == np.dtype(precision or 'float32'), f'probe dtype: {result.time_series.dtype}'
     return dict(grid=grid, geometry=geometry, result=result, capture=capture,
                 objective=objective, gradient=gradient, elapsed=time.perf_counter()-started)
@@ -194,10 +194,10 @@ def _kernel_materials(capture):
             for field in chunks[0][1]._fields}
 
 OBSERVERS = {
-    '_dft_planes': 'dft_planes', '_flux_monitors': 'flux_monitors',
+    '_energy_windows': 'energy_windows', '_dft_planes': 'dft_planes', '_flux_monitors': 'flux_monitors',
     '_ntff': 'ntff_data', '_ntff_witness': 'ntff_data', '_current_moments': 'current_moment_data',
 }
-RECORDS = ('time_series', 'sparam_time_records', 'dft_planes', 'flux_monitors',
+RECORDS = ('energy_windows', 'time_series', 'sparam_time_records', 'dft_planes', 'flux_monitors',
            'ntff_data', 'current_moment_data', 'lumped_port_sparams', 'wire_port_sparams', 's_params')
 
 
@@ -257,7 +257,7 @@ def _entry_refusal(sim, cell, report):
 
     def before_scan(*args, **kwargs):
         caller = sys._getframe(1).f_code.co_filename.replace('\\', '/')
-        if any(part in caller for part in ('rfx/stepping/uniform_loop.py', 'rfx/stepping/graded_loop.py', 'rfx/nonuniform.py', 'rfx/runners/', 'rfx/stepping/slab_', 'rfx/stepping/progress_scan.py')):
+        if any(part in caller for part in ('rfx/stepping/uniform_loop.py', 'rfx/stepping/segments.py', 'rfx/stepping/graded_loop.py', 'rfx/nonuniform.py', 'rfx/runners/', 'rfx/stepping/slab_', 'rfx/stepping/progress_scan.py')):
             report['refusal_scan_started'] = True
             raise RuntimeError('refusal reached the first kernel scan')
         return scan(*args, **kwargs)

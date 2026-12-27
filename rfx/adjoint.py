@@ -67,6 +67,7 @@ edges × components × bins, plus monitor bins and ordinary field carries.
 
 
 """
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.errors import RfxUnsupported
 from rfx.measurement.wavelet import _wavelet_basis, _wavelet_coefficients
 
@@ -74,6 +75,9 @@ from rfx.measurement.wavelet import _wavelet_basis, _wavelet_coefficients
 def admit_forward_adjoint(sim, *, distributed, ringdown, design_box, design_eps,
                           other_overrides, port_s11_freqs, design_sigma=None):
     """Refuse inputs outside the first implementation before lane dispatch."""
+    from rfx.core.yee import CellComponents
+    if any(isinstance(v, CellComponents) for v in other_overrides):
+        raise RfxUnsupported("gradient='adjoint' cannot take CellComponents. Use gradient='autodiff'.")
     if design_sigma is not None:
         raise NotImplementedError(
             "gradient='adjoint' refuses design_sigma_override: "
@@ -100,7 +104,7 @@ def admit_forward_adjoint(sim, *, distributed, ringdown, design_box, design_eps,
         reason = "TFSF sources"
     elif any(m.debye_poles or m.lorentz_poles for m in sim._materials.values()):
         reason = "Debye/Lorentz materials"
-    elif any(m.chi3 != 0 for m in sim._materials.values()):
+    elif any(traced_or_nonzero(m.chi3) for m in sim._materials.values()):
         reason = "Kerr materials"
     elif sim._current_moments is not None:
         reason = "current moments"

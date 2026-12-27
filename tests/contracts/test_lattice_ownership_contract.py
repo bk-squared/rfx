@@ -547,7 +547,7 @@ def test_zero_thickness_pec_box_via_add_is_a_sheet_declaration():
     ``sim.add`` is a SHEET — zero thickness is a statement of intent, not an
     inference — and realizes exactly what ``add_thin_conductor`` realizes for
     the same Box. This is what keeps the documented five-line patch workflow
-    and ``first-patch.mdx`` valid."""
+    and ``patch-antenna.mdx`` valid."""
     from rfx import Box, Simulation
     from rfx.boundaries.pec import realized_pec_edge_masks
 

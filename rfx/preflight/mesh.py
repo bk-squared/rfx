@@ -79,6 +79,9 @@ from __future__ import annotations
 from rfx.preflight._not_judged import current_check, is_tracer_error, not_judged
 
 from rfx.preflight._subjects import finding_subjects, runway_region
+from rfx.preflight._mesh_import import warn_lost_mesh_features
+from rfx.preflight._bulk_index import bulk_index
+from rfx.preflight._cell_spans import _local_cell, _resolution_cells
 
 import math
 
@@ -88,6 +91,7 @@ from rfx.grid import C0
 from rfx._internal._grid_metric import is_one_cell_size
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, Cylinder, Sphere
+from rfx.geometry.mesh_import import MeshShape
 
 from rfx.preflight._common import (
     _fmt_freq,
@@ -99,26 +103,6 @@ from rfx.preflight._common import (
 
 
 _THIN_SLAB_MAX_CELL_LAYERS = 2
-
-
-def _local_cell(profile, lo, hi, fallback):
-    """Coarsest cell a body spans on one axis.
-
-    ``profile`` is a per-cell size array whose cumulative sum gives node
-    positions from the padded array's origin; ``lo``/``hi`` are the body's
-    physical bounds. Returns ``fallback`` when there is no profile or the
-    span selects no cell, so callers keep their previous behaviour on a
-    uniform axis.
-    """
-    if profile is None:
-        return fallback
-    import numpy as _np
-    d = _np.asarray(profile, dtype=float)
-    edges = _np.concatenate([[0.0], _np.cumsum(d)])
-    inside = (edges[1:] > min(lo, hi)) & (edges[:-1] < max(lo, hi))
-    if not inside.any():
-        return fallback
-    return float(d[inside].max())
 
 
 def _realized_cell_samples(self, cache):
@@ -207,10 +191,15 @@ def _validate_mesh_quality(self) -> None:
     else:
         min_dz = dx
 
+    from rfx.model.volume_order import visible_geometry
     realized_cells: list = []
-    for entry in self._geometry:
-        shape = entry.shape
-        mat_name = entry.material_name
+    materials = {e.material_name: self._resolve_material(e.material_name) for e in self._geometry}
+    pairs = ((e.shape, e.material_name) for e in self._geometry)
+    for i, shape, mat_name, is_pec in visible_geometry(pairs, materials, self._PEC_SIGMA_THRESHOLD):
+        entry = self._geometry[i]
+
+        if isinstance(shape, MeshShape) and not self._periodic_axes and self._mode == "3d":
+            warn_lost_mesh_features(self, entry, _realized_cell_samples(self, realized_cells)[0])
 
         if hasattr(shape, "min_feature_size"):
             try:
@@ -247,15 +236,13 @@ def _validate_mesh_quality(self) -> None:
             _local_cell(self._dz_profile, c1[2], c2[2], min_dz),
         ]
 
-        cells_per_axis = [
-            (dim / cell) if cell > 0 else float("inf")
-            for dim, cell in zip(dims, cell_sizes)
-        ]
-        is_thin_along_some_axis = min(cells_per_axis) < 3.0
+        cells_per_axis = [_resolution_cells(c1[i], c2[i], cell) for i, cell in enumerate(cell_sizes)]
+        is_thin_along_some_axis = min(cells_per_axis) < 3
+
+        mat = materials[mat_name]
+        n_bound = None if is_pec else bulk_index(self, mat, entry, dims, cell_sizes, _w)
 
         for axis, (dim, cell) in enumerate(zip(dims, cell_sizes)):
-            mat = self._resolve_material(mat_name)
-            is_pec = mat.sigma >= self._PEC_SIGMA_THRESHOLD
             axis_name = "xyz"[axis]
             if dim <= 0:
                 if is_pec:
@@ -275,8 +262,8 @@ def _validate_mesh_quality(self) -> None:
                     ),
                     stacklevel=3,
                 )
-            elif dim < cell:
-                cells_count = dim / cell
+            elif cells_per_axis[axis] < 1:
+                cells_count = cells_per_axis[axis]
                 hint = (
                     " A PEC shape passed to sim.add() is a VOLUME "
                     "(realized with both faces and a shorted interior, "
@@ -304,10 +291,9 @@ def _validate_mesh_quality(self) -> None:
                     stacklevel=3,
                 )
             else:
-                cells = dim / cell
+                cells = cells_per_axis[axis]
                 if is_pec:
-                    if (3.0 <= cells < 5.0
-                            and not is_thin_along_some_axis):
+                    if 3 <= cells < 5 and not is_thin_along_some_axis:
                         _w.warn(
                             PreflightWarning(
                                 f"PEC '{mat_name}' {axis_name}-extent "
@@ -323,10 +309,12 @@ def _validate_mesh_quality(self) -> None:
                             stacklevel=3,
                         )
                 else:
+                    if n_bound is None:
+                        continue
+                    lam_eff = C0 / self._freq_max / n_bound
                     eps_r = float(mat.eps_r) if mat.eps_r else 1.0
-                    lam_eff = (
-                        C0 / self._freq_max / math.sqrt(max(eps_r, 1.0))
-                    )
+                    index = "" if math.isclose(n_bound, math.sqrt(max(eps_r, 1.0)), rel_tol=1e-3) else (
+                        f", index up to {n_bound:.3g} with mu_r, poles and sigma")
                     cells_per_lam = lam_eff / cell
                     sparam_active = bool(
                         self._waveguide_ports
@@ -347,7 +335,7 @@ def _validate_mesh_quality(self) -> None:
                             PreflightWarning(
                                 f"dielectric '{mat_name}' on {axis_name}: "
                                 f"{cells_per_lam:.1f} cells per λ_eff "
-                                f"(eps_r={eps_r:.2f}, freq_max="
+                                f"(eps_r={eps_r:.2f}{index}, freq_max="
                                 f"{_fmt_freq(self._freq_max)}, "
                                 f"dx={_fmt_len(cell)}). Need ≥"
                                 f"{threshold:.0f} cells/λ_eff for "
@@ -362,6 +350,9 @@ def _validate_mesh_quality(self) -> None:
 
         if isinstance(shape, (Sphere, Cylinder)):
             _warn_small_curved_body(self, entry, realized_cells, is_pec)
+            if not is_pec and not is_tracer(shape.radius):
+                from rfx.preflight.negative_permittivity import warn_curved_negative_permittivity
+                warn_curved_negative_permittivity(self, entry, mat, cell_sizes)
 
     from rfx.model.materials import assembled_as_pec
     pec_entries = [e for e in self._geometry if assembled_as_pec(self, e)]
@@ -981,9 +972,8 @@ def _validate_cfg_wire_port_on_graded_node(self, _w) -> None:
                     f"Ampere-loop axes, so the DUAL spacing "
                     f"{_fmt_len(dual)} weights BOTH that leg of the loop "
                     f"that measures I and the termination "
-                    f"conductance that realizes Z0. The "
-                    f"extracted Z_in = -V/I, and every S-parameter built "
-                    f"on it, is most mesh-sensitive here: move the port "
+                    f"conductance that realizes Z0. The S-parameters of "
+                    f"the port are most mesh-sensitive here: move the port "
                     f"onto a locally uniform node (or flatten the "
                     f"grading there) if its S-parameters are "
                     f"claims-bearing.",
@@ -1006,14 +996,14 @@ def _validate_cfg_nonuniform_limitations(
                 raise PreflightConfigError(
                     "TFSF z-directed incidence is not yet supported on "
                     "a nonuniform mesh. Axis-aligned incidence along x "
-                    "(direction='+x' or '-x') is supported only when x is uniform.",
+                    "(direction='+x' or '-x') is supported, with x uniform or graded.",
                     code="nonuniform_tfsf",
                     source="_validate_cfg_nonuniform_limitations",
                 )
             if is_oblique(self._tfsf.angle_deg):
                 raise PreflightConfigError(
                     "TFSF oblique incidence is not yet supported on "
-                    "a nonuniform mesh. Use angle_deg=0 with a uniform x axis.",
+                    "a nonuniform mesh. Use angle_deg=0, or a uniform mesh.",
                     code="nonuniform_tfsf",
                     source="_validate_cfg_nonuniform_limitations",
                 )

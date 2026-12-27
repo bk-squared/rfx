@@ -1,6 +1,6 @@
 """CPU correctness proof for the N-probe least-squares MSL extractor.
 
-Issue #80 Fix C replaces the 3-probe quadratic ``q + 1/q = (V1+V3)/V2``
+The extractor replaces the 3-probe quadratic ``q + 1/q = (V1+V3)/V2``
 (which becomes singular as ``β·Δ → 0``, driving the extracted ``|q|``
 above 1 and producing a wrong S11 resonance) with an N-probe
 least-squares wave decomposition:
@@ -21,12 +21,12 @@ correctness proof for the extractor.  Acceptance:
     inverse design — ``jnp.linalg.lstsq`` carries a native JVP rule).
 
 The full physics validation needs a GPU FDTD run and is intentionally NOT
-covered here. (Issue #80's original acceptance criterion 1 — S11 min at
-9.21 ± 0.20 GHz on the v21 RO4003C patch — is retired twice over: the |S11|
-dip is the off-resonance match point, not the resonance (issue #118), and
-9.21 GHz predates the #702 sheet-node material fix (issue #782). The
-current committed gates are tests/locks/test_patch_edgefed_s11_passivity.py and
-tests/locks/test_patch_edgefed_resonance_harminv.py.)
+covered here. An |S11| minimum near 9.21 GHz on the RO4003C patch is not a
+resonance check: the |S11| dip is the off-resonance match point, not the
+resonance, and 9.21 GHz is an analytic estimate on the design dimensions,
+not a resonance of any meshed board. The committed patch gates are
+tests/locks/test_patch_edgefed_s11_passivity.py and
+tests/locks/test_patch_edgefed_resonance_harminv.py.
 """
 
 from __future__ import annotations

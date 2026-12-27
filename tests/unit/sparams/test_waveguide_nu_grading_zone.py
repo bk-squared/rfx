@@ -2,15 +2,13 @@
 
 The NU S-matrix lane shifts each port's modal waves from the plane they were
 recorded on to the requested reference plane with one ``exp(-/+ j*beta*shift)``
-whose beta is evaluated at the grid's BOUNDARY cell (``cfg.dx`` =
-``NonUniformGrid.dx``). That is exact only when every cell between the port
+whose beta is evaluated on the cell beside the recorded plane. That is exact
+only when every cell between the port
 plane and the reference plane has one size. ``rfx.api._sparams``
 ``_assert_nu_shift_span_in_one_grading_zone`` reads the cells the span
 crosses from the grid's per-cell arrays and raises ``ValueError`` when more
 than one size appears; a span inside one uniform zone -- coarse OR fine --
-passes, and the boundary-vs-local beta difference inside a uniform fine zone
-is the documented envelope
-(``tests/fixtures/waveguide_nu_beta_cell_size_envelope.json``).
+passes.
 
 Helper-level cases build the port config the lane builds
 (``_build_waveguide_port_config_nu``) without time stepping; one end-to-end
@@ -97,7 +95,7 @@ def test_span_crossing_transition_cells_raises_positive_port():
     with pytest.raises(ValueError, match=r"along x .*crosses cells of [2-9] sizes") as exc:
         _assert_nu_shift_span_in_one_grading_zone(grid, cfg, desired, "left")
     msg = str(exc.value)
-    assert "'left'" in msg and "boundary cell (1.5000 mm)" in msg
+    assert "'left'" in msg and "cell beside the modal record plane" in msg
     assert "1.5" in msg and "0.75" in msg, msg
     axis, lo, hi, sizes = _nu_shift_span_cells(grid, cfg, desired)
     assert axis == "x" and lo == pytest.approx(0.0075, abs=1e-8) and hi == pytest.approx(0.020, abs=1e-8)
@@ -130,8 +128,7 @@ def test_span_inside_uniform_fine_block_passes_with_local_size():
     """One uniform zone is what the assertion asks for -- not the boundary size.
 
     Port and reference plane both inside the fine block: every crossed cell is
-    0.75 mm while beta is evaluated at the 1.5 mm boundary cell. That is the
-    documented arithmetic envelope, not a raise.
+    0.75 mm, and so is the cell beta is evaluated on; the boundary cell is 1.5 mm.
     """
     sim, _ = _wr90_dx_graded_sim(0.030, 0.040, 0.030)
     _add_port(sim, 0.045, "+x", 0.050, "mid")

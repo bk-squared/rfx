@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import hashlib
 from importlib import metadata as importlib_metadata
@@ -13,6 +14,7 @@ import sys
 import time
 from typing import Callable, Any
 
+import jax
 import numpy as np
 
 
@@ -72,16 +74,29 @@ class ParameterSweep:
             yield dict(zip(self._keys, [_jsonable(c) for c in combo]))
 
 
-def _jsonable(value: Any) -> Any:
+def _jsonable(value: Any, *, run_setting: bool = False) -> Any:
     """Convert common NumPy/JAX-ish values into deterministic JSON values."""
+    if run_setting and isinstance(value, jax.Array):
+        data = value
+        if jax.dtypes.issubdtype(value.dtype, jax.dtypes.prng_key):
+            data = jax.random.key_data(value)
+        host = np.asarray(jax.device_get(data))
+        return {
+            "jax_array_sha256": hashlib.sha256(host.tobytes()).hexdigest(),
+            "dtype": str(value.dtype),
+            "shape": list(value.shape),
+            "weak_type": bool(getattr(value, "weak_type", False)),
+        }
     if isinstance(value, np.generic):
         return value.item()
     if isinstance(value, np.ndarray):
         return value.tolist()
     if isinstance(value, dict):
-        return {str(k): _jsonable(value[k]) for k in sorted(value)}
+        return {
+            str(k): _jsonable(value[k], run_setting=run_setting) for k in sorted(value)
+        }
     if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
+        return [_jsonable(v, run_setting=run_setting) for v in value]
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return str(value)
@@ -147,28 +162,51 @@ def _status_counts_from_results(results: list[BatchCaseResult]) -> dict[str, int
 def _refresh_manifest_summary(manifest: dict[str, Any]) -> None:
     """Update top-level manifest summary counts in-place."""
     cases = manifest.setdefault("cases", {})
-    status_counts = _status_counts_from_records(cases)
+    stored = _status_counts_from_records(cases)
+    run = manifest.get("last_run", {})
+    visits = run.get("visits")
+    run_status = run.get("status")
+    progress_known = visits is not None or (
+        run_status != "running" and "result_status_counts" in run
+    )
+    failed_ids = []
+    if visits is not None:
+        counts: Counter[str] = Counter()
+        for visit in visits:
+            case_id = visit["case_id"]
+            record = cases.get(case_id)
+            if not isinstance(record, dict) or record.get("run_fingerprint") != run["run_fingerprint"]:
+                continue
+            status = visit["status"]
+            counts[status] += 1
+            if status == "failed":
+                failed_ids.append(case_id)
+    elif progress_known:
+        counts = Counter(run["result_status_counts"])
+    else:
+        counts = Counter()
+    if "skipped" in counts:
+        counts["completed"] += counts.pop("skipped")
+    case_count = sum(counts.values())
     expected_total = manifest.get("sweep", {}).get("total")
-    completed = status_counts.get("completed", 0)
-    failed = status_counts.get("failed", 0)
-    running = status_counts.get("running", 0)
+    if run_status in ("running", "failed") or counts["failed"]:
+        complete: bool | None = False
+    elif visits is None:
+        complete = None
+    else:
+        complete = run_status == "completed" and case_count == expected_total == counts["completed"]
     manifest["summary"] = {
-        "case_count": len(cases),
+        "case_count": case_count if progress_known else None,
+        "stored_case_count": len(cases),
+        "stored_status_counts": stored,
+        "last_run_status": run_status,
         "expected_total": expected_total,
-        "status_counts": status_counts,
-        "completed_case_count": completed,
-        "failed_case_count": failed,
-        "running_case_count": running,
-        "failed_case_ids": sorted(
-            case_id
-            for case_id, record in cases.items()
-            if isinstance(record, dict) and record.get("status") == "failed"
-        ),
-        "all_cases_completed": (
-            expected_total is not None
-            and len(cases) == expected_total
-            and completed == expected_total
-        ),
+        "status_counts": dict(sorted(counts.items())),
+        "completed_case_count": counts["completed"] if progress_known else None,
+        "failed_case_count": counts["failed"] if progress_known else None,
+        "running_case_count": counts["running"] if progress_known else None,
+        "failed_case_ids": sorted(failed_ids),
+        "all_cases_completed": complete,
     }
 
 
@@ -180,6 +218,17 @@ def summarize_batch_manifest(
     ``manifest_or_path`` may be a manifest dictionary or a path to a manifest
     JSON file.  The returned summary is detached from the input so callers can
     use it for reports without mutating the manifest.
+
+    Counts describe the latest run. Validated skips count as completed.
+    ``stored_status_counts`` covers all retained case IDs, including cases
+    outside the latest sweep. If a process is killed while ``last_run.status``
+    is ``running``, the summary stays incomplete until a new run finishes.
+
+    Manifests from 2.3.1 and earlier lack visit records. Their final result
+    counts can be displayed but cannot establish sweep membership. In that
+    case ``all_cases_completed`` is unknown (``None``) unless the run is known
+    to be incomplete. Unavailable counts are ``None`` and no failed IDs are
+    inferred from retained cases.
     """
     if isinstance(manifest_or_path, (str, Path)):
         with open(manifest_or_path) as f:
@@ -396,7 +445,7 @@ def run_batch_with_manifest(
     manifest_path = output_root / manifest_name
     manifest = _read_manifest(manifest_path)
     manifest["sweep"] = {"keys": sweep.keys, "total": sweep.total}
-    run_kwargs_json = _jsonable(run_kwargs)
+    run_kwargs_json = _jsonable(run_kwargs, run_setting=True)
     expected_run_fingerprint = _run_fingerprint(run_kwargs_json, run_fingerprint)
     manifest["run_config"] = {
         "run_kwargs": run_kwargs_json,
@@ -405,6 +454,7 @@ def run_batch_with_manifest(
     }
     if include_environment:
         manifest["environment"] = _environment_metadata()
+    visits: list[dict[str, str]] = []
     manifest["last_run"] = {
         "started_at": _utc_now(),
         "completed_at": None,
@@ -412,6 +462,7 @@ def run_batch_with_manifest(
         "resume": bool(resume),
         "run_fingerprint": expected_run_fingerprint,
         "result_status_counts": {},
+        "visits": visits,
     }
 
     returned: list[BatchCaseResult] = []
@@ -423,6 +474,8 @@ def run_batch_with_manifest(
         case_dir.mkdir(parents=True, exist_ok=True)
 
         existing = manifest["cases"].get(case_id)
+        visit = {"case_id": case_id, "status": "running"}
+        visits.append(visit)
         if (
             resume
             and isinstance(existing, dict)
@@ -434,6 +487,8 @@ def run_batch_with_manifest(
                 params_digest,
             )
         ):
+            visit["status"] = "skipped"
+            _write_manifest_atomic(manifest_path, manifest)
             returned.append(BatchCaseResult(
                 case_id=case_id,
                 params=existing.get("params", params_json),
@@ -489,6 +544,7 @@ def run_batch_with_manifest(
                 "artifact_metadata": artifact_metadata,
                 "error": None,
             })
+            visit["status"] = "completed"
             _write_manifest_atomic(manifest_path, manifest)
             returned.append(BatchCaseResult(
                 case_id=case_id,
@@ -505,7 +561,7 @@ def run_batch_with_manifest(
                 "duration_s": time.time() - start,
                 "error": f"{type(exc).__name__}: {exc}",
             })
-            _write_manifest_atomic(manifest_path, manifest)
+            visit["status"] = "failed"
             returned.append(BatchCaseResult(
                 case_id=case_id,
                 params=params_json,
@@ -515,11 +571,12 @@ def run_batch_with_manifest(
                 result=None,
                 error=record["error"],
             ))
-            manifest["last_run"].update({
-                "completed_at": _utc_now(),
-                "status": "failed",
-                "result_status_counts": _status_counts_from_results(returned),
-            })
+            if not continue_on_error:
+                manifest["last_run"].update({
+                    "completed_at": _utc_now(),
+                    "status": "failed",
+                    "result_status_counts": _status_counts_from_results(returned),
+                })
             _write_manifest_atomic(manifest_path, manifest)
             if not continue_on_error:
                 raise
@@ -567,11 +624,13 @@ class SimulationDataset:
         results : list of (params_dict, Result)
         input_keys : which param keys to use as inputs
         output_fn : callable(Result) -> 1D array of output values
+            Each vector is copied before the next call, so the callback may
+            reuse its output buffer.
         """
         X_rows, Y_rows = [], []
         for params, result in results:
             X_rows.append([params[k] for k in input_keys])
-            Y_rows.append(np.asarray(output_fn(result)).ravel())
+            Y_rows.append(np.asarray(output_fn(result)).flatten())
         return cls(
             inputs=np.array(X_rows),
             outputs=np.array(Y_rows),

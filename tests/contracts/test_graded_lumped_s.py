@@ -32,7 +32,7 @@ def lumped_pair(graded):
 @pytest.mark.parametrize('pair', [False, True], ids=['one', 'driven_passive'])
 @pytest.mark.parametrize('entry', ['forward', 'run'])
 def test_binary_constant_lumped_s(entry, pair, record_property):
-    """The comparison uses the driven column because forward() leaves the other column NaN."""
+    """Uniform forward returns only the driven column."""
     build = lumped_pair if pair else (lambda nu: constant_scene(nu, 'lumped'))
     with enable_x64(False):
         uniform, graded = [evaluate(build(nu), entry) for nu in (False, True)]
@@ -72,9 +72,7 @@ def test_equal_requests(case, default_bins):
     run = evaluate(scene(case), 'run', bins=None if default_bins else BINS)
     forward = evaluate(scene(case), 'forward', bins=np.asarray(run.freqs) if default_bins else BINS)
     same_bits(run.freqs, forward.freqs)
-    measured = ~np.isnan(np.asarray(forward.s_params)).all(axis=(0, 2))
-    assert measured.sum() == 1
-    same_bits(np.asarray(run.s_params)[:, measured], np.asarray(forward.s_params)[:, measured])
+    same_bits(run.s_params, forward.s_params)
     assert np.isfinite(np.asarray(run.s_params)).all()
     assert run.lumped_port_sparams and forward.lumped_port_sparams
     for field in ('lumped_port_sparams', 'wire_port_sparams'):
@@ -85,10 +83,9 @@ def test_equal_requests(case, default_bins):
                 same_bits(x, y)
 
 
-def test_two_driven_ports_forward_refuses_run_drives_each():
-    with pytest.raises(ValueError, match='isolated drive'):
-        evaluate(scene('two_driven'), 'forward')
+def test_two_driven_ports_match_in_both_entries():
     s = np.asarray(evaluate(scene('two_driven'), 'run').s_params)
+    same_bits(s, evaluate(scene('two_driven'), 'forward').s_params)
     assert s.shape == (2, 2, len(BINS)) and np.isfinite(s).all()
 
 
@@ -129,30 +126,16 @@ def test_distributed_run_default_bins_return_lumped_s():
 
 
 @pytest.mark.distributed
-def test_distributed_two_driven_lumped_ports_refused_before_the_solve():
+def test_distributed_two_driven_lumped_ports_match():
     devices = jax.devices('cpu')
     if len(devices) < 2:
         pytest.skip('requires two virtual CPU devices')
-    with pytest.raises(ValueError, match='isolated drive'):
-        scene('two_driven').run(n_steps=32, skip_preflight=True, compute_s_params=True,
-                                s_param_freqs=BINS, devices=devices[:2])
-
-
-@pytest.mark.parametrize('entry', ['forward', 'run'])
-def test_all_lumped_graded_record_takes_the_lumped_decomposition(entry, monkeypatch):
-    """The route is pinned because decompose_lumped_s_matrix delegates to the wire decomposition at one live cell."""
-    import rfx.probes.probes as probes
-    calls = []
-    original = probes.decompose_lumped_s_matrix
-
-    def counted(*args, **kwargs):
-        calls.append(kwargs.get('v_ref') is not None)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(probes, 'decompose_lumped_s_matrix', counted)
-    with enable_x64(False):
-        evaluate(lumped_pair(True), entry)
-    assert calls == [True] * (2 if entry == 'run' else 1)
+    one = evaluate(scene('two_driven'), 'run')
+    for entry in ('run', 'forward'):
+        multi = evaluate(scene('two_driven'), entry, devices=devices[:2])
+        assert np.isfinite(multi.s_params).all()
+        np.testing.assert_allclose(multi.s_params, one.s_params, rtol=0,
+                                   atol=1e-4 * np.max(np.abs(one.s_params)))
 
 
 def test_default_run_forms_lumped_s_as_an_explicit_request():
@@ -169,6 +152,7 @@ def test_default_run_forms_lumped_s_as_an_explicit_request():
 
 @pytest.mark.parametrize('case', ['two_driven', 'plain_source', 'periodic', 'all_passive'])
 def test_default_run_never_refuses_for_s_it_was_not_asked_for(case):
+    """One device drives each port in turn, so two driven or only passive ports give S as well."""
     sim = scene('two_driven' if case == 'two_driven' else 'lumped')
     if case == 'all_passive':
         sim._ports[0] = replace(sim._ports[0], excite=False)
@@ -182,14 +166,34 @@ def test_default_run_never_refuses_for_s_it_was_not_asked_for(case):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         result = sim.run(n_steps=32, skip_preflight=True)
-    assert result.s_params is None
-    isolated = [w for w in caught if 'isolated drive' in str(w.message)]
-    assert bool(isolated) == (case == 'two_driven')
+    if case == 'plain_source':
+        assert result.s_params is None
+    else:
+        ports = 2 if case == 'two_driven' else 1
+        assert np.asarray(result.s_params).shape == (ports, ports, 50)
+        assert np.isfinite(np.asarray(result.s_params)).all()
+    assert not [w for w in caught if 'isolated drive' in str(w.message)]
     plain = [w for w in caught if 'do not support plain sources' in str(w.message)]
     assert bool(plain) == (case == 'plain_source')
     if case == 'two_driven':
-        s = scene('two_driven').run(n_steps=32, skip_preflight=True, compute_s_params=True).s_params
-        assert np.isfinite(np.asarray(s)).all()
+        same_bits(result.s_params, scene('two_driven').run(
+            n_steps=32, skip_preflight=True, compute_s_params=True).s_params)
+
+
+@pytest.mark.distributed
+@pytest.mark.parametrize('excite', [(True, True), (True, False), (False, False)])
+def test_distributed_default_run_forms_the_s_of_one_device(excite):
+    devices = jax.devices('cpu')
+    if len(devices) < 2:
+        pytest.skip('requires two virtual CPU devices')
+    results = []
+    for options in ({}, {'devices': devices[:2]}):
+        sim = scene('two_driven')
+        sim._ports[:] = [replace(port, excite=on) for port, on in zip(sim._ports, excite, strict=True)]
+        results.append(sim.run(n_steps=32, skip_preflight=True, **options))
+    one, multi = (np.asarray(result.s_params) for result in results)
+    assert one.shape == (2, 2, 50)
+    np.testing.assert_allclose(multi, one, rtol=0, atol=1e-4 * np.max(np.abs(one)))
 
 
 @pytest.mark.distributed

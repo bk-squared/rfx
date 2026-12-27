@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from pathlib import Path
+from types import SimpleNamespace
 
 _FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures"
 
@@ -17,6 +18,7 @@ from rfx import (
     load_port_vi_dump_npz,
     replay_smatrix_from_port_vi_dump,
     replay_smatrix_from_vi_dump,
+    save_port_vi_dump_npz,
 )
 
 
@@ -92,6 +94,40 @@ def test_replay_accepts_positive_out_current_convention():
     )
 
     np.testing.assert_allclose(replayed.s_params, production, rtol=1e-12, atol=1e-12)
+
+
+def test_power_wave_dump_replays_through_the_file(tmp_path):
+    """A gap voltage and a source voltage give S = 2c V/W sqrt(Rj/Ri) - delta, with no use of the current."""
+    freqs, z0, production, _, currents = _synthetic_two_port_dump()
+    dt = 2e-12
+    average = np.cos(np.pi * freqs * dt)
+    drives = np.stack([np.exp(1j * freqs / 1e9), 2 * np.exp(-1j * freqs / 2e9)])
+    root = np.sqrt(z0)
+    delta = np.eye(2)[:, :, None]
+    voltages = np.einsum('ijf,i,j,jf->jif', production + delta, root, 1 / root, drives / (2 * average))
+    fields = dict(freqs=freqs, port_impedances=z0, diagonal_frame='power_wave',
+                  drive_source_voltages=drives, dt_s=dt)
+    direct = replay_smatrix_from_vi_dump(voltages, currents, **fields)
+    np.testing.assert_allclose(direct.s_params, production, rtol=1e-12, atol=1e-12)
+    np.testing.assert_array_equal(
+        replay_smatrix_from_vi_dump(voltages, 0 * currents, **fields).s_params, direct.s_params)
+    path = tmp_path / 'dump.npz'
+    save_port_vi_dump_npz(path, voltages=voltages, currents=currents, freqs=freqs, port_impedances=z0,
+                          drive_source_voltages=drives,
+                          metadata={'diagonal_frame': 'power_wave', 'dt_s': dt})
+    loaded = replay_smatrix_from_port_vi_dump(load_port_vi_dump_npz(path))
+    np.testing.assert_allclose(loaded.s_params, production, rtol=1e-12, atol=1e-12)
+    without_frame = {**fields, 'diagonal_frame': None}
+    np.testing.assert_array_equal(
+        replay_smatrix_from_vi_dump(voltages, currents, **without_frame).s_params, direct.s_params)
+    with pytest.raises(ValueError, match='does not read drive_source_voltages'):
+        replay_smatrix_from_vi_dump(voltages, currents, **{**fields, 'diagonal_frame': 'port_branch'})
+    second = replay_smatrix_from_vi_dump(voltages[1:], currents[1:], driven_port_indices=(1,),
+                                         **{**fields, 'drive_source_voltages': drives[1:]}).s_params
+    assert np.isnan(second[:, 0]).all()
+    np.testing.assert_array_equal(second[:, 1], direct.s_params[:, 1])
+    with pytest.raises(ValueError, match='power_wave dump needs'):
+        replay_smatrix_from_vi_dump(voltages, currents, **{**fields, 'drive_source_voltages': None})
 
 
 def test_a_dump_written_before_the_driven_diagonal_still_replays():
@@ -206,3 +242,62 @@ def test_driven_terminal_column_uses_driven_incident_and_port_shifts():
     )
     np.testing.assert_allclose(replayed.s_params[0, 0, 0], 0.5 * np.exp(0.4j))
     np.testing.assert_allclose(replayed.s_params[1, 0, 0], 0.375 * np.exp(0.8j))
+
+
+@pytest.mark.parametrize("reference", [50.0 + 30.0j, -50.0, 0.0, np.nan, np.inf])
+def test_replay_refuses_a_reference_whose_waves_do_not_carry_the_power(reference, tmp_path):
+    """At the conjugate match of 50 + 30j ohm the split would read a reflection of 0.6 where all power is absorbed."""
+    voltages, currents = np.array([[[0.5 - 0.3j]]]), np.array([[[0.01]]])
+    with pytest.raises(ValueError, match="finite positive real references"):
+        replay_smatrix_from_vi_dump(voltages, currents, port_impedances=reference)
+    with pytest.raises(ValueError, match="finite positive real references"):
+        save_port_vi_dump_npz(tmp_path / "dump.npz", voltages=voltages, currents=currents, freqs=[1e9], port_impedances=reference)
+
+
+def test_a_real_reference_stored_as_complex_replays_as_the_real_one():
+    voltages, currents = np.array([[[0.3 - 0.4j]]]), np.array([[[0.01]]])
+    as_complex = replay_smatrix_from_vi_dump(voltages, currents, port_impedances=np.array([50.0 + 0.0j]))
+    np.testing.assert_allclose(as_complex.s_params[0, 0, 0], -0.5j, atol=1e-15)
+
+
+_BIG = 1.5e308
+
+
+@pytest.mark.parametrize("ours, theirs", [
+    (0.0, np.inf), (0.0, -np.inf), (np.inf, np.inf), (0.0, np.nan), (_BIG * (1 + 1j), _BIG),
+])
+def test_comparison_fails_where_a_difference_or_its_allowance_is_not_finite(ours, theirs):
+    def record(value):
+        return SimpleNamespace(freqs=np.array([1e9, 2e9]), s_params=np.array([[[0.5, value]]], dtype=complex))
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        assert not compare_replayed_smatrix(record(ours), record(theirs)).ok
+        assert not compare_replayed_smatrix(record(theirs), record(ours)).ok
+
+
+def test_legacy_drive_does_not_override_stored_vi(tmp_path):
+    import json
+
+    path = tmp_path / "legacy.npz"
+    v = np.ones((1, 1, 1))
+    for frame in ({}, {"diagonal_frame": "port_branch"}):
+        np.savez(path, metadata_json=json.dumps({"dt_s": 1e-12, **frame}),
+                 freqs_hz=[4e9], voltages=v, currents=v/50, port_impedances_ohm=[50.],
+                 drive_source_voltages=v[:, 0], port_names=["gap"], driven_port_indices=[0])
+        dump = load_port_vi_dump_npz(path)
+        assert replay_smatrix_from_port_vi_dump(dump).s_params.item() == 0.
+
+
+def test_new_vi_dump_records_its_frame_and_version(tmp_path):
+    from rfx.validation import PortDumpMetadata
+
+    v = np.ones((1, 1, 1))
+    path = tmp_path / "new.npz"
+    for metadata, frame, value in (({"dt_s": 1e-12}, "power_wave", 2*np.cos(np.pi*.004) - 1),
+                                   (PortDumpMetadata(commit_hash="test", dt_s=1e-12), "port_branch", 0.)):
+        save_port_vi_dump_npz(path, voltages=v, currents=v/50, freqs=[4e9],
+                              drive_source_voltages=v[:, 0], metadata=metadata)
+        dump = load_port_vi_dump_npz(path)
+        assert dump.metadata["schema_version"] == 2
+        assert dump.metadata["diagonal_frame"] == frame
+        assert replay_smatrix_from_port_vi_dump(dump).s_params.item() == pytest.approx(value)

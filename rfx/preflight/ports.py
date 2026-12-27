@@ -6,6 +6,7 @@ They read the campaign's realized conductor set through the composed simulation.
 
 from __future__ import annotations
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from rfx.preflight._subjects import SubjectMessage, finding_subjects, public_probes
@@ -143,8 +144,8 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
     if not has_conductor:
         try:
             has_conductor = any(
-                self._resolve_material(e.material_name).sigma
-                >= self._PEC_SIGMA_THRESHOLD for e in self._geometry)
+                declared_as_pec(self._resolve_material(e.material_name).sigma, self._PEC_SIGMA_THRESHOLD, e.material_name)
+                for e in self._geometry)
         except KeyError:
             has_conductor = False
     if ctx.error is None and has_conductor:
@@ -629,9 +630,9 @@ def half_node_split_findings(sim, grid=None) -> list[SubjectMessage]:
     nodes go to the LOWER node (``wire_vertex_nodes``,
     ``_nearest_plane``). On the non-uniform lane a port, source or probe
     there does too (``rfx._grid_metric.nearest_node_index``). The
-    uniform lane shares that rule. On either lane, distinct
-    coordinates outside the tie band can still straddle a half node (a
-    port end at float32(3.5 mm) against a sheet at 3.5 mm).
+    uniform lane shares that rule. The lower node ends half a
+    ``node_tie_tol`` above the half node. On either lane, two coordinates
+    within the pairing window can lie on the two sides of that point.
 
     Compares, per axis, every port position (and a wire port's far end),
     source and probe with every sub-cell wire vertex and PEC sheet plane
@@ -760,7 +761,7 @@ def half_node_split_findings(sim, grid=None) -> list[SubjectMessage]:
                     0.5 * (float(lo[a]) + float(hi[a])), int(sheet.plane)))
                 continue
             sigma = sim._resolve_material(entry.material_name).sigma
-            if is_tracer(sigma) or float(sigma) < threshold:
+            if is_tracer(sigma) or not declared_as_pec(sigma, threshold, entry.material_name):
                 if is_tracer(sigma):
                     not_judged(None, "_validate_cfg_half_node_split")
                 continue
@@ -816,9 +817,9 @@ def half_node_split_findings(sim, grid=None) -> list[SubjectMessage]:
                 f"{int(idx[a])} ({_mm(node_axes[a][int(idx[a])])}), the "
                 f"conductor on node {node} ({_mm(node_axes[a][node])}). A "
                 "wire vertex or a sheet plane at a half node goes to the "
-                "lower node, as do point features. On either lane two "
-                "coordinates a float step apart that straddle the half node "
-                "split the same way. The feature sits one cell off the "
+                "lower node, as do point features, up to a small distance above "
+                "it. On either lane two coordinates on the two sides of that "
+                "distance split. The feature sits one cell off the "
                 "conductor it was drawn on and does not drive or sample it. "
                 "Move both off the half node (a quarter cell is enough).",
                 (point_owners[pkey], conductor_owners[ckey[1]])))
@@ -832,6 +833,7 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
     depends on the realized footprint, not whether a declared edge rounds.
     """
     from rfx._internal._grid_metric import node_tie_tol
+    from rfx.boundaries._plane_mask import SheetFootprint
     from rfx.geometry.rasterize_grid import (
         _local_cell, cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
         coords_from_nonuniform_grid, coords_from_uniform_grid, sheet_spec_from_shape,
@@ -882,9 +884,13 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
                    for a in tangent):
                 continue
             sheet = sheet_spec_from_shape(shape, coords, sizes, name=name, grid=grid)
-            occupied = np.nonzero(np.asarray(sheet.footprint))
+            footprint = SheetFootprint.normalize(sheet.footprint, sheet.normal_axis, sheet.plane)
+            occupied = np.nonzero(footprint.mask)
             if not occupied[0].size:
                 continue
+            span = {footprint.normal_axis: (footprint.plane, footprint.plane)}
+            span.update((a, (int(o.min()), int(o.max()))) for a, o in zip(
+                (t for t in range(3) if t != footprint.normal_axis), occupied))
             if nu:
                 from rfx.nonuniform import position_to_index
                 port_node = (position_to_index(grid, pe.position) if pe.extent is not None
@@ -892,8 +898,8 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
             else:
                 port_node = (grid.position_to_index(pe.position) if pe.extent is not None
                              else field_index(grid, pe.position, pe.component))
-            for dimension, a in enumerate(tangent):
-                first, last = int(occupied[dimension].min()), int(occupied[dimension].max())
+            for a in tangent:
+                first, last = span[a]
                 if not first <= port_node[a] <= last:
                     messages.append(SubjectMessage(
                         f"Port at {pe.position} touches trace {name!r}, but its realized "
@@ -1009,7 +1015,11 @@ def wire_port_radius_findings(sim, grid=None) -> list[dict]:
         mid = cells[len(cells) // 2]
         d = {"xyz"[t]: float(widths[t][mid[t]]) for t in range(3)
              if t != axis}
-        f0 = getattr(pe.waveform, "f0", None) if pe.excite else None
+        f0 = getattr(getattr(pe.waveform, "declaration", pe.waveform), "f0", None) if pe.excite else None
+        if is_tracer(f0):
+            name = getattr(pe, "name", None) or f"port {index} ({pe.component}) at {pe.position}"
+            not_judged(None, f"preflight_wire_port_radius for {name}")
+            continue
         if f0 is not None:
             f_c, f_c_from = float(f0), "the port's pulse centre f0"
         else:

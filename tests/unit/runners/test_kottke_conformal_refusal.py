@@ -53,9 +53,9 @@ def _scene(entry, source, *, pec=True, dt=None, precision="float32"):
     return sim
 
 
-def _invoke(entry, source, *, pec=True, smoothing="kottke_pec", conformal=True):
+def _invoke(entry, source, *, pec=True, smoothing="kottke_pec", conformal=True, n_steps=1):
     sim = _scene(entry, source, pec=pec)
-    options = dict(n_steps=1, subpixel_smoothing=smoothing)
+    options = dict(n_steps=n_steps, subpixel_smoothing=smoothing)
     if source == "K":
         options["conformal_pec"] = conformal
     if entry in ("msl", "mixed"):
@@ -182,7 +182,7 @@ def test_conformal_faces_still_refuse_without_interior_pec(entry):
     pytest.param(True, "B", id="conformal-stage1"),
 ])
 def test_waveguide_controls_run(smoothing, source):
-    result = _invoke("waveguide", source, smoothing=smoothing)
+    result = _invoke("waveguide", source, smoothing=smoothing, n_steps=200)
     assert result.s_params.shape == (2, 2, 3)
     assert np.isfinite(np.asarray(result.s_params)).all()
 
@@ -315,3 +315,19 @@ def test_waveguide_reference_fractions_follow_run_with_float64_override(monkeypa
             n_steps=4, normalize=True, eps_override=override, skip_preflight=True)
         assert np.isfinite(np.asarray(result.s_params)).all()
     assert len(captured) == 1
+
+
+@pytest.mark.parametrize("entry", ["Fg", "F2u", "R2g", "F2g", "Wu", "Wg"])
+def test_floor_requires_uniform_carrier_and_pin(entry, before_step):
+    """A graded or distributed solve cannot carry the floor, and a uniform guide needs dt."""
+    from tests.admission import solve
+
+    if entry.startswith("W"):
+        sim = _scene("waveguide_graded" if entry == "Wg" else "waveguide", "K", pec=False)
+        reason = "requires an explicit uniform pin" if entry == "Wu" else "is not implemented"
+        with pytest.raises(NotImplementedError, match=f"cut_cell_floor.*{reason}"):
+            sim.compute_waveguide_s_matrix(n_steps=1, conformal_pec="cut_cell_floor")
+    else:
+        sim = _scene("graded" if entry.endswith("g") else "run", "K", pec=False)
+        with pytest.raises(NotImplementedError, match="cut_cell_floor"):
+            solve(sim, entry, conformal_pec="cut_cell_floor")

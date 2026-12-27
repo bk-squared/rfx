@@ -720,10 +720,10 @@ class TestOffLatticeCensus:
         assert msg.count("geometry[") == 5
 
     def test_sheet_in_plane_faces_are_measured_at_the_solved_edge(self):
-        """A sheet's in-plane rim is a real design edge, solved 0.35 cell
-        beyond its last node (rfx.mesh_edges.solved_sheet_span, #1375): the
-        sheet drawn 1.3-10.3 mm covers nodes 2-10 mm and is solved
-        1.65-10.35 mm, so its worst face is 350 um off (the nearest-node
+        """A sheet's in-plane rim is a real design edge, solved 0.354 cell
+        beyond its last node on cubic cells (rfx.mesh_edges.solved_sheet_span,
+        #1375): the sheet drawn 1.3-10.3 mm covers nodes 2-10 mm and is solved
+        1.646-10.354 mm, so its worst face is 346.4 um off (the nearest-node
         reading was 300 um). Its NORMAL axis has no extent and is reported by
         sheet_plane_realized instead -- the message says so."""
         sim = Simulation(domain=(12 * MM, 8 * MM, 8 * MM), dx=1 * MM,
@@ -733,7 +733,7 @@ class TestOffLatticeCensus:
         hits = sim.preflight().by_code(OFF_LATTICE_CODE)
         assert len(hits) == 1
         msg = str(hits[0])
-        assert "(sheet) x:" in msg and "350µm" in msg
+        assert "(sheet) x:" in msg and "346.4µm" in msg
         assert "1 sheet normal axis/axes reported by sheet_plane_realized" in msg
 
 
@@ -1110,7 +1110,7 @@ def test_symmetric_metal_on_nu_is_silent():
 @pytest.mark.parametrize('lo_mm', [0, 9])
 def test_periodic_sheet_end_reports_the_unwrapped_node_span(axis, lo_mm):
     """The L node closes an interval at N; its stored node is still zero.
-    For the 9--13 mm node span, the end at L is a free edge like its mirror at 9 mm, so both get the 0.35-cell correction.
+    For the 9--13 mm node span, the end at L is a free edge like its mirror at 9 mm, so both get the edge rule's 0.354 cell.
     """
     from rfx.boundaries.spec import BoundarySpec
 
@@ -1129,15 +1129,15 @@ def test_periodic_sheet_end_reports_the_unwrapped_node_span(axis, lo_mm):
     issues = [i.to_dict() for i in sim.preflight()]
     body = sim.fidelity_report(print_report=False)[1]
     span = body['axes'][axis]
-    expected_lo_um, expected_hi_um = (8650, 13350) if lo_mm else (0, 13000)
+    expected_lo_um, expected_hi_um = (9000 - 250 * np.sqrt(2), 13000 + 250 * np.sqrt(2)) if lo_mm else (0, 13000)
     np.testing.assert_allclose(span['realized_um'], [expected_lo_um, expected_hi_um],
                                rtol=0, atol=1e-9)
     messages = '\n'.join(i['message'] for i in issues)
     assert '225.00%' not in messages
     if lo_mm:
-        assert f"{'xyz'[axis]}: drawn 4mm, nodes cover 4mm, solved as 4.7mm" in messages
+        assert f"{'xyz'[axis]}: drawn 4mm, nodes cover 4mm, solved as 4.707mm" in messages
         assert (f"(sheet) {'xyz'[axis]}: extent 4mm, worst face residual "
-                "350µm (8.75% of the extent)") in messages
+                "353.6µm (8.84% of the extent)") in messages
     after = sim._assemble_realized(grid, nonuniform=False).edges
     ex, ey, ez = [np.zeros((13, 8, 7), dtype=bool) for _ in range(3)]
     ex[lo_mm:13, 2:6, 3] = True
@@ -1197,3 +1197,34 @@ def test_congruence_parity_one_edge_tolerance(second_hole, expected_counts):
     assert counts == expected_counts
     assert bool(sim.preflight().by_code(CONGRUENCE_CODE)) == (
         abs(expected_counts[0] - expected_counts[1]) > 1)
+
+
+@pytest.mark.parametrize("pieces,solved_as_drawn", [
+    (((4, 16),), True), (((4, 9.9), (9.9, 16)), True), (((4.2, 16),), False)])
+def test_joined_sheet_end_is_not_judged_against_its_drawing(pieces, solved_as_drawn):
+    """Two strips that share a drawn edge solve as one strip; a free edge moved 0.4 cell still warns (#3637)."""
+    from rfx.mesh_edges import edge_aware_profiles
+
+    mm = 1e-3
+    domain = (20 * mm, 10 * mm, 6 * mm)
+
+    def strip(lo, hi):
+        return Box((lo * mm, 3 * mm, 2 * mm), (hi * mm, 7 * mm, 2 * mm))
+
+    sim = Simulation(domain=domain, dx=.5 * mm, freq_max=10e9, boundary="pec", cpml_layers=0, snap="declared",
+                     **edge_aware_profiles(domain, .5 * mm, sheets=[strip(4, 16)], axes="xyz"))
+    for piece in pieces:
+        sim.add(strip(*piece), material="pec")
+    sim.add_source((8 * mm, 5 * mm, 1 * mm), "ez")
+    sim.add_probe((12 * mm, 5 * mm, 1 * mm), "ez")
+    text = " ".join(str(issue) for issue in sim.preflight())
+    for wording in ("centroid shift exceeds", "sit off-lattice"):
+        assert (wording not in text) == solved_as_drawn, text
+
+
+def test_joined_sheet_end_in_a_2d_section():
+    sim = Simulation(domain=(.020, .010, .004), dx=.001, freq_max=10e9,
+                     mode="2d_tez", boundary="pec", snap="declared")
+    for lo, hi in ((.00365, .0099), (.0099, .01635)):
+        sim.add(Box((lo, .00265, 0.), (hi, .00735, 0.)), material="pec")
+    assert not [issue for issue in sim.preflight() if "centroid shift exceeds" in str(issue)]

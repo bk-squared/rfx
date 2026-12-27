@@ -303,7 +303,7 @@ def test_value_perturbed_poles_stay_distinct():
 
 def _build_traced_debye_sim(delta_eps):
     """Sim whose Debye pole carries a (possibly traced) delta_eps."""
-    sim = Simulation(freq_max=15e9, domain=(0.012, 0.012, 0.012),
+    sim = Simulation(freq_max=15e9, domain=(0.012, 0.012, 0.012), dx=5e-4,
                      boundary="pec")
     sim.add_material("m", eps_r=2.0,
                      debye_poles=[DebyePole(delta_eps=delta_eps,
@@ -363,7 +363,7 @@ def test_traced_lorentz_pole_compiles():
     imitating ``differentiable_material_fit``)."""
     def loss(log_kappa):
         kappa = jnp.exp(log_kappa)
-        sim = Simulation(freq_max=15e9, domain=(0.012, 0.012, 0.012),
+        sim = Simulation(freq_max=15e9, domain=(0.012, 0.012, 0.012), dx=5e-4,
                          boundary="pec")
         sim.add_material(
             "m", eps_r=2.0,

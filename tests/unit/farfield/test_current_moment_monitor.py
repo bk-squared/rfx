@@ -1219,8 +1219,8 @@ _ACC_UNI = ("        if ctx.use_current_moments:\n"
             "            frame.cm_new = ctx.accumulate_current_moments(\n"
             "                frame.carry[\"current_moments\"], st, frame.e_prev_slab,\n"
             "                ctx.current_moments, dt, frame.step_idx)\n")
-_RLC_UNI = ("        if ctx.use_lumped_rlc:\n"
-            "            frame.st, frame.new_rlc_states = ctx.update_rlc_elements(")
+_LAW_UNI = ("        if not ctx.use_fast_he:\n"
+            "            if ctx.use_sheet_impedance:\n")
 
 _SNAP_NU = ("        if ctx.use_current_moments:\n"
             "            frame.e_prev_slab = ctx._slab_e_snapshot(frame.st, ctx.current_moments)\n")
@@ -1229,7 +1229,8 @@ _ACC_NU = ("        frame.new_cm = None\n"
            "            frame.new_cm = ctx._accumulate_cm(\n"
            "                frame.carry[\"current_moments\"], frame.st, frame.e_prev_slab, ctx.current_moments,\n"
            "                ctx.dt, frame.step_idx)\n")
-_RLC_NU = "        frame.new_rlc_states = None"
+_LAW_NU = ("        if ctx.use_sheet_impedance:\n"
+           "            frame.st = apply_pec_faces(")
 
 
 def _runner_mutations(kind):
@@ -1243,28 +1244,27 @@ def _runner_mutations(kind):
     witness cannot see, so the closed-form check is what has to catch it.
     """
     if kind == "uniform":
-        snap, acc, rlc = _SNAP_UNI, _ACC_UNI, _RLC_UNI
+        snap, acc, law = _SNAP_UNI, _ACC_UNI, _LAW_UNI
         before_sources = [
             (acc, ""),
             ("    attachments = {", "    def moved_current_moments(frame):\n"
              "        st = frame.st\n"
              + acc + "\n    attachments = {"),
-            ("(port_specs or ctx.use_wire_refplanes) else ()),",
-             "(port_specs or ctx.use_wire_refplanes) else ())"
-             " + (moved_current_moments,),"),
+            ("((before_sources,) if port_specs else ()),",
+             "((before_sources,) if port_specs else ()) + (moved_current_moments,),"),
         ]
     else:
-        snap, acc, rlc = _SNAP_NU, _ACC_NU, _RLC_NU
+        snap, acc, law = _SNAP_NU, _ACC_NU, _LAW_NU
         before_sources = [
             (acc, ""),
-            ("    attachments = {", "    def moved_current_moments(frame):\n"
-             + acc + "\n    attachments = {"),
+            ("    attachments: dict[HookPoint, tuple] = {", "    def moved_current_moments(frame):\n"
+             + acc + "\n    attachments: dict[HookPoint, tuple] = {"),
             ("    attachments[HookPoint.AFTER_SOURCES] = () if slab else (after_sources,)",
              "    attachments[HookPoint.AFTER_SOURCES] = () if slab else (after_sources,)\n"
              "    attachments[HookPoint.BEFORE_SOURCES] = (moved_current_moments,)"),
         ]
     return {
-        "snapshot taken after the E update": [(snap, ""), (rlc, snap + rlc)],
+        "snapshot taken after the E update": [(snap, ""), (law, snap + law)],
         "snapshot taken after the source loop": [(snap, ""), (acc, snap + acc)],
         "accumulated before the source loop": before_sources,
     }
@@ -1275,7 +1275,7 @@ def _slot_case(kind, edits):
 
     Each lane's snapshot lives in prepare(); the accumulation lives in the
     AFTER_SOURCES observer. Move just their guarded blocks: snapshot to the
-    constitutive kernel before RLC, snapshot to just before accumulation, or
+    constitutive kernel, snapshot to just before accumulation, or
     accumulation to its own BEFORE_SOURCES attachment. All other observers
     and the declared sequence remain in place.
 
@@ -1646,6 +1646,35 @@ def test_refuses_a_radiator_the_slab_does_not_hold(case):
         _guard_runs(sim)
 
 
+@pytest.mark.parametrize("start, extent", [(2e-3, 12e-3), (14e-3, -12e-3)])
+def test_refuses_a_wire_port_that_leaves_the_slab_whichever_end_is_declared(start, extent):
+    """One gap from 2 to 14 mm, declared from below and from above: its lower
+    part lies outside the slab of 6 to 18 mm."""
+    sim = _guard_sim()
+    sim.add_port((12e-3, 14e-3, start), "ez", extent=extent, impedance=50.0)
+    with pytest.raises(NotImplementedError, match="outside the slab's interior"):
+        _guard_runs(sim)
+
+
+@pytest.mark.parametrize("start, extent", [(10e-3, 4e-3), (14e-3, -4e-3)])
+def test_accepts_a_wire_port_inside_the_slab_whichever_end_is_declared(start, extent):
+    sim = _guard_sim()
+    sim.add_port((12e-3, 14e-3, start), "ez", extent=extent, impedance=50.0)
+    assert _guard_runs(sim).current_moment_data is not None
+
+
+def test_a_wire_radius_needs_the_edges_beside_the_port_inside_the_slab_too():
+    """A radius loads the four edges one cell beside each driven edge."""
+    for radius in (None, 1e-4):
+        sim = _guard_sim()
+        sim.add_port((8e-3, 12e-3, 10e-3), "ez", extent=4e-3, radius=radius, impedance=50.0)
+        if radius is None:
+            assert _guard_runs(sim).current_moment_data is not None
+        else:
+            with pytest.raises(NotImplementedError, match="outside the slab's interior"):
+                _guard_runs(sim)
+
+
 def test_accepts_the_same_structures_one_cell_further_in():
     """The positive half of the guard: a dielectric block whose cells are all
     at interior indices, a conductor sheet, a port and a lumped element inside
@@ -1661,16 +1690,20 @@ def test_accepts_the_same_structures_one_cell_further_in():
     assert res.current_moment_data is not None
 
 
-def test_refuses_a_traced_whole_grid_override():
+@pytest.mark.parametrize("distributed", [False, True])
+def test_refuses_a_traced_whole_grid_override(distributed):
     """A traced ``eps_override`` could put material anywhere; a design box is
     the way to hand a design variable in (the gradient test above uses one)."""
+    if distributed and len(jax.devices()) < 2:
+        pytest.skip("needs two devices")
+    options = dict(distributed=True, devices=jax.devices()[:2]) if distributed else {}
     sim = _guard_sim()
     shape = sim._build_grid().shape
 
     def f(a):
         eps = jnp.ones(shape) + a * jnp.zeros(shape).at[12, 12, 12].set(1.0)
         return jnp.sum(sim.forward(eps_override=eps, n_steps=4,
-                                   skip_preflight=True).time_series)
+                                   skip_preflight=True, **options).time_series)
 
     with pytest.raises(NotImplementedError, match="traced whole-grid"):
         jax.grad(f)(1.0)

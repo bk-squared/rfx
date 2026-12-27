@@ -92,22 +92,22 @@ edge the ratio (28.7 + 1.38) / (29.5 + 1.38) predicts -2.59 % (derived).
 TM02 fell 0.85 % with the width going from 37.7 to 38 mm.  TM01 and TM11 left
 the list because the feed now sits on the y centre line (Rule 4).
 
-On current main (measured 2026-11-09 on 8 CPU cores, 225 periods; record kept
-with the project) this script prints:
+This script prints (measured 2026-12-25, 225 periods), with no run-end
+warning:
 
-        2.3638 GHz  Q =  44.3   TM10 on the 29.5 mm length — the design mode
-        3.7066 GHz  Q = 118.5   TM02 on the 38 mm width
-        settling -44.7 dB
+        2.3505 GHz  Q =  44.3   TM10 on the 29.5 mm length — the design mode
+        3.6905 GHz  Q = 120.5   TM02 on the 38 mm width
+        settling -43.2 dB
 
-and run() gives no run-end warning (its run-end level, the largest |field| in
-the last 5 % of the record over the record's peak, is -43.8 dB).  At 200
-periods the same code printed the same two modes, settling -40.7 dB, and run()
-warned "run ended at -39.2 dB of peak — ring-down truncated; Harminv/DFT/NTFF
-quantities may carry transient error".  The run is 225 periods for that reason:
-of 225, 250 and 300 periods it is the shortest at which run() does not warn,
-the run-end level is at least 2 dB inside the -40 dB bar (one product change
-once moved this script's settling level by 1.8 dB), and both modes print the
-same frequency and Q as a 450-period run.
+The mesh before it had the last patch nodes 0.35 cell inside the drawn edges.
+At 0.25 mm cells normal to 1 mm cells an edge is solved 0.258 cell past its
+last node, so the patch was 0.18 mm short and printed 2.3638 GHz (Q 44.3) and
+3.7066 GHz (Q 118.5).  The run length was chosen on that mesh (2026-11-09): of
+225, 250 and 300 periods, 225 is the shortest at which run() does not warn,
+the run-end level (-43.8 dB) is at least 2 dB inside the -40 dB bar (one
+product change once moved this script's settling level by 1.8 dB), and both
+modes print the same frequency and Q as a 450-period run.  At 200 periods
+run() warned "run ended at -39.2 dB of peak — ring-down truncated".
 
 The ring-down is slower than TM02's Q alone predicts (0.853 dB/ns): over the
 second half of a 450-period record the probe envelope falls 0.706 dB/ns.  A
@@ -278,7 +278,7 @@ def build_simulation(dz_profile=None) -> Simulation:
         sheets=[ground, patch], solids=[substrate],
         faces={"x": [feed_x, probe_x, n_cpml * dx, dom_x - n_cpml * dx],
                "y": [feed_y, probe_y, n_cpml * dx, dom_y - n_cpml * dx]},
-        axes="xy",
+        axes="xy", normal_cell=dz_sub,
     )
 
     sim = Simulation(

@@ -119,7 +119,7 @@ def _build_vmap_scan_fn(
         ctx = _StepContext(
             grid=grid, materials=materials, dt=dt, dx=dx, periodic=periodic,
             pec_axes=pec_axes, stencil_order=2, use_fast_he=False,
-            use_upml=False, use_cpml=use_cpml, use_tfsf=False,
+            use_cpml=use_cpml, use_tfsf=False,
             use_debye=False, use_lorentz=False, use_ntff=False,
             use_dft_planes=use_dft, use_flux_monitors=False,
             use_waveguide_ports=False, use_pec_faces=bool(pec_axes),

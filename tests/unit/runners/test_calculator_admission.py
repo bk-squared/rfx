@@ -302,25 +302,6 @@ def test_calculator_refuses_unread_setting_variant(monkeypatch, calculator, attr
     assert "does not carry" in str(caught.value)
 
 
-def waveguide_upml_case():
-    registered = _guide()
-    sim = Simulation(freq_max=registered._freq_max, domain=registered._domain,
-                     dx=registered._dx, boundary="upml", cpml_layers=4)
-    sim._waveguide_ports = list(registered._waveguide_ports)
-    return sim
-
-
-def test_waveguide_refuses_upml_before_scan(monkeypatch):
-    sim = waveguide_upml_case()
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("waveguide started lax.scan with a substituted absorber")
-
-    monkeypatch.setattr(jax.lax, "scan", forbidden)
-    with pytest.raises(NotImplementedError, match="a UPML absorber"):
-        sim.compute_waveguide_s_matrix(n_steps=4, normalize=False)
-
-
 @pytest.mark.parametrize("compute_s_params", [None, True])
 def test_run_kerr_s_matrix_refuses_before_main_scan(monkeypatch, compute_s_params):
     sim, _ = calculator_case("s_matrix_scan")

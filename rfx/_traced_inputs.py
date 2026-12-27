@@ -31,7 +31,7 @@ _REASONS = {
 _REMEDIES = {
     "S1": "to vary it, call once per value",
     "S2": "a position selects cells and has no derivative here; differentiate geometry through a design region or eps_override",
-    "S3": "the index selects a node; its gradient is zero by construction",
+    "S3": "the index moves by whole nodes, so it has no derivative",
 }
 
 
@@ -85,7 +85,8 @@ def refuse_mixed_traced_entry(sim, arguments):
     for name, material in sim._materials.items():
         for field in fields(material):
             check(f"material {name!r} {field.name}", getattr(material, field.name))
-    for index, entry in enumerate(sim._geometry, 1):
+    from rfx.geometry.composite import drawn_entries
+    for index, entry in enumerate(drawn_entries(sim), 1):
         shape = entry.shape
         names = (field.name for field in fields(shape)) if is_dataclass(shape) else (
             name for name in _value_rows(shape).get(type(shape), {}) if hasattr(shape, name)
@@ -111,6 +112,91 @@ def refuse_mixed_traced_entry(sim, arguments):
     for name in ("dx_profile", "dy_profile", "dz_profile"):
         check(name, getattr(sim, f"_{name}"))
     check("dt", sim._dt_pin)
+
+
+def refuse_hidden_choice(method, choice, route, **values):
+    """Refuse a value that picks a model when jax.jit or jax.vmap hides it; under jvp and grad it is readable."""
+    from jax.errors import ConcretizationTypeError
+
+    for name, value in values.items():
+        if is_tracer(value):
+            try:
+                bool((value > 0).any())
+            except ConcretizationTypeError:
+                raise TracedStaticInput(
+                    f"Simulation.{method}({name}=...) received a value traced by jax.jit or jax.vmap. "
+                    f"{name} decides {choice}; pass a Python number here and the traced one to {route}."
+                ) from None
+
+
+SIGMA_ROUTES = (
+    "For full_tensor use eager jax.jvp/grad on declared dielectric sigma. "
+    "For jax.jit/vmap/remat fix dx= and sigma and use "
+    "forward(sigma_override=) without full_tensor."
+)
+
+
+def declared_as_pec(sigma, threshold, name, *, sheet=False):
+    """A body at or above the PEC threshold ignores conductivity in the solve."""
+    from jax.errors import ConcretizationTypeError
+
+    if not is_tracer(sigma):
+        return float(sigma) >= threshold
+    field = "sigma_bulk" if sheet else "sigma"
+    label = ("Simulation.add_thin_conductor(sigma_bulk=...)" if sheet else
+             f"Simulation.add_material(sigma=...) for {name!r}")
+    try:
+        metal = bool(sigma >= threshold)
+    except ConcretizationTypeError:
+        if sheet:
+            raise TracedStaticInput(
+                f"{label} cannot decide the PEC/lossy class from an abstract value. "
+                "Keep sigma_bulk fixed or differentiate a lossy sheet without jit on a fixed dx= mesh."
+            ) from None
+        raise TracedStaticInput(
+            f"{label} hides the PEC choice. {SIGMA_ROUTES}"
+        ) from None
+    if metal:
+        raise TracedStaticInput(
+            f"{label} is traced at or above {threshold:g} S/m. PEC ignores {field}. "
+            f"Keep {field} fixed or differentiate a finite-loss material below the PEC threshold."
+        )
+    return False
+
+
+def refuse_traced_auto_material(name, mat):
+    """Name a material value the host planner reads: the wavelength in the material sets the cell size."""
+    for key in ("eps_r", "sigma", "mu_r", "debye_poles", "lorentz_poles"):
+        value = mat.get(key) if isinstance(mat, dict) else getattr(mat, key, None)
+        if not _has_tracer(value):
+            continue
+        source = f"Simulation.add_material({key}=...) for {name!r}"
+        if key.endswith("_poles") and isinstance(value, (list, tuple)):
+            for index, pole in enumerate(value):
+                if _has_tracer(pole):
+                    part = next((k for k in getattr(pole, "_fields", ()) if _has_tracer(getattr(pole, k))), "")
+                    source += f" at {key}[{index}]" + (f".{part}" if part else "")
+                    break
+        raise TracedStaticInput(
+            f"Auto mesh cannot use traced {source}. Set Simulation(dx=...) or "
+            "auto_configure(dx_override=...) from an untraced design."
+        )
+
+
+def planned_sheet_value(name, value):
+    """A sheet's value for the host planner, which reads its class and never a cell size from it."""
+    from jax import lax
+    from jax.errors import ConcretizationTypeError
+
+    if not is_tracer(value):
+        return value
+    try:
+        return float(lax.stop_gradient(value))
+    except ConcretizationTypeError:
+        raise TracedStaticInput(
+            f"Auto mesh cannot use Simulation.add_thin_conductor({name}=...) traced by jax.jit or jax.vmap. "
+            "Set Simulation(dx=...) from an untraced design."
+        ) from None
 
 
 def _static_parts(owner, parameter, value):

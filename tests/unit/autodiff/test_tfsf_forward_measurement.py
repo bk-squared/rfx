@@ -38,10 +38,10 @@ def test_graded_plane_wave_matches_run(slab):
 
 @pytest.mark.parametrize("angle,direction,body", [
     (20, "+x", "TFSF oblique incidence is not yet supported on a nonuniform mesh. "
-     "Use angle_deg=0 with a uniform x axis."),
+     "Use angle_deg=0, or a uniform mesh."),
     (0, "+z", "TFSF z-directed incidence is not yet supported on a nonuniform mesh. "
-     "Axis-aligned incidence along x (direction='+x' or '-x') is supported only "
-     "when x is uniform."),
+     "Axis-aligned incidence along x (direction='+x' or '-x') is supported, "
+     "with x uniform or graded."),
 ], ids=["oblique", "z-incidence"])
 def test_graded_plane_wave_refusals_match_run(angle, direction, body):
     """Public registration refuses z-directed incidence."""
@@ -102,7 +102,7 @@ def test_oblique_reconstruction_hand_computation():
         [[1+2j, 3+4j], [-2+5j, 6-7j]], dtype=jnp.complex64))
     cfg = SimpleNamespace(k_transverse=np.pi / 2, transverse_axis="y")
     grid = SimpleNamespace(shape=(1, 2, 1), cells=lambda axis: np.ones(2))
-    probes = [SimpleNamespace(j=0), SimpleNamespace(j=1)]
+    probes = [SimpleNamespace(i=0, j=j, k=0, image=(0, 0, 0)) for j in (0, 1)]
     actual = reconstruct_oblique_physical(result, cfg, grid, probes)
     np.testing.assert_allclose(actual.time_series, [[1., 4.], [-2., -7.]],
                                rtol=0., atol=1e-6)

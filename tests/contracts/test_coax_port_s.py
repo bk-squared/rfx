@@ -1,8 +1,10 @@
 """Coax port spectra against independent calculator and mirrored field witnesses."""
 from collections import deque
+from copy import deepcopy
 from datetime import datetime, timezone
 import sys
 from time import monotonic
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -68,6 +70,36 @@ def spectrum(label, left, right):
     assert np.all(errors <= 1e-4), label
 
 
+def host_copy(array):
+    return np.array(array, dtype=array.dtype, copy=True).reshape(array.shape)
+
+
+def open_observation(result, *, include_records):
+    port = 'coax_port:0:mode:0'
+    data = result.coax_port_metadata[port]
+    fields = ('voltage_node_positions_m', 'forward_voltage',
+              'plane_voltages', 'plane_positions_m', 'recurrence_residual')
+    metadata = {name: np.array(data[name], copy=True) for name in fields if name in data}
+    if 'native_gamma' in data:
+        metadata['native_gamma'] = host_copy(data['native_gamma'])
+    observation = SimpleNamespace(
+        s_params=host_copy(result.s_params),
+        coax_port_metadata={port: metadata},
+    )
+    if include_records:
+        if 'z_tem_ohm' in data:
+            metadata['z_tem_ohm'] = data['z_tem_ohm']
+        if result.sparam_time_records:
+            samples = result.sparam_time_records[0].samples
+            observation.sparam_time_records = (SimpleNamespace(samples=host_copy(samples)),)
+        witness = result.settling_witness or {}
+        if 'scored_port_record_ids' in witness:
+            observation.settling_witness = {
+                'scored_port_record_ids': deepcopy(witness['scored_port_record_ids']),
+            }
+    return observation
+
+
 @pytest.fixture(scope='module')
 def a1_results():
     with pytest.MonkeyPatch.context() as patch:
@@ -78,15 +110,19 @@ def a1_results():
              ('materials', 'pec_edge_masks', 'sources', 'mag_sources'))
     expected = scene().compute_coaxial_line_reflection(
         termination='open', n_steps=STEPS, freqs=BINS)
-    with pytest.MonkeyPatch.context() as patch:
-        stand_in = scene().run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
-    return stand_in, expected
+    result = scene().run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
+    return open_observation(result, include_records=True), deepcopy(expected)
 
 
 @pytest.fixture(scope='module')
 def open_results(a1_results):
-    result = scene().run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
-    return result, a1_results[1]
+    return a1_results
+
+
+@pytest.fixture(scope='module')
+def open_forward(open_results):
+    result = scene().forward(n_steps=STEPS, port_s11_freqs=BINS, skip_preflight=True)
+    return open_observation(result, include_records=False)
 
 
 def short_scene(legacy=False):
@@ -116,8 +152,8 @@ def closure(side, sim, captured):
     cells = np.asarray(root.pec_cells)
     shell = next(e for e in root.stamped_entities if e.entity_id.endswith('/shell'))
     outer = float(shell.declared_radii_m[1])
-    x = (np.arange(grid.shape[0]) - grid.pad_x_lo) * grid.dx - .006
-    y = (np.arange(grid.shape[1]) - grid.pad_y_lo) * grid.dx - .006
+    x = (np.arange(grid.shape[0]) - grid.pad_x_lo + 0.5) * grid.dx - .006
+    y = (np.arange(grid.shape[1]) - grid.pad_y_lo + 0.5) * grid.dx - .006
     radius = np.hypot(x[:, None], y[None, :])
     high, low, disc_low = layout.plane_indices[0], grid.pad_z_lo, grid.pad_z_lo + 3
     seeds = np.argwhere((radius > port.pin_radius) & (radius <= port.outer_radius)
@@ -207,9 +243,9 @@ def test_open_native_and_renormalization(open_results, a1_results):
     assert result.settling_witness['scored_port_record_ids'] == ['coax_port:0:mode:0']
 
 
-def test_forward_against_run(open_results):
+def test_forward_against_run(open_results, open_forward):
     result, _ = open_results
-    actual = scene().forward(n_steps=STEPS, port_s11_freqs=BINS, skip_preflight=True)
+    actual = open_forward
     for output in (result, actual):
         assert output.s_params.dtype == np.dtype('complex64')
         assert output.coax_port_metadata['coax_port:0:mode:0']['native_gamma'].dtype == np.dtype('complex64')
@@ -218,9 +254,9 @@ def test_forward_against_run(open_results):
     assert error <= 1e-4
 
 
-def test_wave_metadata(open_results):
+def test_wave_metadata(open_results, open_forward):
     result, _ = open_results
-    actual = scene().forward(n_steps=STEPS, port_s11_freqs=BINS, skip_preflight=True)
+    actual = open_forward
     metadata = [output.coax_port_metadata['coax_port:0:mode:0'] for output in (result, actual)]
     nodes = [np.asarray(data['voltage_node_positions_m']) for data in metadata]
     np.testing.assert_array_equal(*nodes)
@@ -306,7 +342,7 @@ def _drawn_short(monkeypatch):
     from rfx.sources.coaxial_port import stamp_coaxial_short_plane
     from tests.contracts.test_coax_port_model_and_drive import Captured
     sim = scene()
-    disc = Cylinder(center=(.00625, .00625, .00175), radius=.003055,
+    disc = Cylinder(center=(.006, .006, .00175), radius=.003055,
                     height=.0005, axis='z')
     sim.add(disc, material='pec')
     port = sim._coaxial_ports[0]
@@ -332,14 +368,17 @@ def _drawn_short(monkeypatch):
         with pytest.raises(Captured):
             scene().compute_coaxial_line_reflection(termination='short', n_steps=3, freqs=BINS)
     short_layer = recorded['short_layer']
-    assert drawn_layer == short_layer - 1, f'drawn short on layer {drawn_layer}, calculator short on layer {short_layer}: both must touch the reference node from either side'
-    actual_cells = np.asarray(root.pec_cells)[:, :, drawn_layer]
-    expected_cells = recorded['cells'][:, :, short_layer]
-    report('B2 short compared layers', dict(run=drawn_layer, calculator=short_layer,
-           run_cells=int(actual_cells.sum()), calculator_cells=int(expected_cells.sum())))
-    difference = actual_cells ^ expected_cells
-    report('B2 short realized cell difference', np.argwhere(difference).tolist())
-    assert not difference.any(), f'short geometries differ at {np.count_nonzero(difference)} cells'
+    assert drawn_layer == short_layer, f'drawn short on layer {drawn_layer}, calculator short on layer {short_layer}: both must end at the reference node'
+    from rfx.boundaries.pec import realized_pec_edge_masks
+    node = root.coax_bore_release.layout.reference_index
+    drawn = actual['pec_edge_masks']
+    calculator = realized_pec_edge_masks(recorded['cells'], periodic=root.periodic)
+    for axis in (0, 1):
+        surface, expected = (np.asarray(edges[axis])[:, :, node] for edges in (drawn, calculator))
+        report('B2 short surface', dict(axis='xy'[axis], node=node, run_edges=int(surface.sum()),
+               calculator_edges=int(expected.sum()), differ=np.argwhere(surface ^ expected).tolist()))
+        assert expected.any()
+        np.testing.assert_array_equal(surface, expected)
     assert actual['sources']
     return sim
 
@@ -348,9 +387,9 @@ def test_short_cells(monkeypatch):
     _drawn_short(monkeypatch)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#3264: run() reads a short drawn against the reference plane one cell behind it and the line calculator one cell in front, so native Γ differ by 0.24-0.36 at 4-6 GHz")
 def test_short_native(monkeypatch):
     sim = _drawn_short(monkeypatch)
     result = sim.run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
     expected = scene().compute_coaxial_line_reflection(termination='short', n_steps=STEPS, freqs=BINS)
     check_native(result, expected)
+    np.testing.assert_allclose(expected.s11, -1., atol=2e-3)

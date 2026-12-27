@@ -97,7 +97,8 @@ def test_record_ids_follow_simulation_port_numbers(graded, entry, reads_s):
     kwargs = {'compute_s_params': False} if entry == 'run' else (
         {'port_s11_freqs': np.array([2e9])} if reads_s else {})
     if entry == 'forward' and reads_s:
-        with pytest.raises(ValueError, match='needs a driven port.*lumped_port_sparams'):
+        with pytest.raises(ValueError, match='do not support plain sources' if graded
+                           else 'needs a driven port.*lumped_port_sparams'):
             sim.forward(n_steps=16, skip_preflight=True, **kwargs)
         kwargs = {}
     with warnings.catch_warnings():

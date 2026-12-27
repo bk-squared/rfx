@@ -150,6 +150,14 @@ def init(pole, grid, mask):
     return init_lorentz([pole], init_materials(grid.shape), grid.dt, mask=mask, grid=grid)
 
 
+def assert_rig_pole_layout(state, poles):
+    """The rig fills cells 2..10. Incident transverse edges reach index 11."""
+    assert state.box.bounds == ((2, 12),) * 3
+    leaves = jax.tree.leaves(state)
+    assert len(leaves) == 6
+    assert all(v.shape == (poles, 10, 10, 10) for v in leaves)
+
+
 def hand_mean(values, grid, comp, cell):
     """Four incident primal areas, with independent NumPy weight construction."""
     trans = [a for a in range(3) if a != comp]
@@ -178,7 +186,7 @@ def test_p1_constant_coefficients(graded, callables):
         assert a.dtype == e.dtype
         np.testing.assert_array_equal(a, e)
         assert np.asarray(a).tobytes() == np.asarray(e).tobytes()
-    assert all(v.shape == (1,) + grid.shape for v in state)
+    assert_rig_pole_layout(state, 1)
 
 
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
@@ -311,13 +319,13 @@ def test_p3_one_state_identity_and_layout():
     coeffs, state = init(pole, grid, mask)
     assert not isinstance(coeffs.damping, tuple)
     assert not isinstance(coeffs.restoring, tuple)
-    assert all(v.shape == (1,) + grid.shape for v in state), [v.shape for v in state]
+    assert_rig_pole_layout(state, 1)
     values = np.unique(np.broadcast_to(profile(*xyz), grid.shape)[mask])
     from rfx.materials.lorentz import LorentzPole
     masks = [(np.broadcast_to(profile(*xyz), grid.shape) == value) & mask for value in values]
     _, staircase = init_lorentz([LorentzPole(0., 1e9, v) for v in values], init_materials(grid.shape),
                                 grid.dt, mask=masks, grid=grid)
-    assert all(v.shape == (len(values),) + grid.shape for v in staircase)
+    assert_rig_pole_layout(staircase, len(values))
     from rfx.geometry._pole_keying import _accumulate_pole_mask, _spec_from_pole_masks
     entries = {}
     _accumulate_pole_mask(entries, pole, jnp.asarray(mask))
@@ -447,3 +455,24 @@ def test_exterior_increment_convention(graded, scene_name, vary_delta):
                            exterior_c_nonzero=int(np.count_nonzero(c[exterior]))))
     record(f'A7-exterior-{scene_name}-{graded}-{vary_delta}',
            dict(exterior_cells=int(exterior.sum()), components=counts))
+
+
+@pytest.mark.parametrize("traced", [False, True])
+@pytest.mark.parametrize("far", [2e9, 1e12, 1e14, 1e16])
+def test_a_distant_damping_leaves_the_local_coefficients(far, traced):
+    """Edges in the thin part of a map keep their own damping in single precision, whatever a denser layer declares."""
+    from rfx.materials.pole_map import SampledPoleMap, map_terms
+    from rfx.materials.relative_strength import RelativeStrength
+
+    shape, near, dt = (8, 3, 3), 1e9, 1e-11
+    delta, density = np.full(shape, near, np.float32), np.full(shape, .25, np.float32)
+    delta[5:], density[5:] = far, 1.
+
+    def damping(density):
+        pole = SampledPoleMap(0., delta, RelativeStrength(WP**2, density), (None,) * 3, None)
+        return map_terms(pole, None, dt, shape, None, periodic=(False,) * 3, high_wall=(False,) * 3, cell_sizes=None)[0]
+
+    found = (jax.jit(damping) if traced else damping)(jnp.asarray(density) if traced else density)
+    expected = 2 * near * dt / (1 + near * dt)
+    for component in found:
+        np.testing.assert_allclose(np.asarray(component)[:5], expected, rtol=3e-7)

@@ -49,7 +49,7 @@
           "format": "hdf5",
           "written_by": "rfx.io.save_simulation_dataset",
           "named_by": "the --output argument of rfx run (the file's own header uses thru.h5)",
-          "contains": "group input: the Simulation settings (freq_max, domain, boundary, dx, grid shape, dt); group output: the probe time series, and s_params with freqs when S-parameters were computed (the execution block asks for 81 points from 2 to 10 GHz)",
+          "contains": "group input: the Simulation settings (freq_max, domain, boundary, dx, grid shape, dt) and the design document as JSON text (design); group output: the probe time series, and s_params with freqs when S-parameters were computed (the execution block asks for 81 points from 2 to 10 GHz)",
           "units": {"freq_max, freqs": "Hz", "domain, dx": "m", "dt": "s", "s_params": "dimensionless (complex)", "time_series": "the probe's E-field component, V/m, level set by the port drive"}
         }
       ]
@@ -186,7 +186,7 @@
           "format": "json",
           "written_by": "Simulation.export_artifact_bundle",
           "named_by": "rfx.artifacts.export_artifact_bundle",
-          "contains": "the legacy geometry index (rfx.export_geometry_json): bounding boxes and scalar material constants; it cannot be read back into a model",
+          "contains": "the legacy geometry index (rfx.export_geometry_json): bounding boxes and scalar material constants, which cannot be read back into a model, and the design document (design), which can",
           "units": {"lengths": "m", "freq_max": "Hz", "sigma": "S/m"}
         },
         {

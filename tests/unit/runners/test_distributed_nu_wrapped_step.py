@@ -462,15 +462,14 @@ def test_pole_one_slab_invariants(name, monkeypatch):
         coeffs = expected.invariants[family + '_coeffs']
         if coeffs is None:
             continue
-        spatial_fields = ('ca', 'cb') if family == 'debye' else ('ca', 'cb', 'cc')
+        spatial_fields = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
         for field in coeffs._fields:
             value = getattr(actual[family + '_coeffs'], field)
             if field not in spatial_fields:
                 value = jax.tree.map(lambda a: a[:, owned], value)
             assert_same_tree(getattr(coeffs, field), value, family + '.' + field,
                              owned=owned if field in spatial_fields else None)
-        assert_same_tree(expected.carry_init[family],
-                         jax.tree.map(lambda a: a[:, owned], carry[family]), family + '.state')
+        assert_one_slab_poles(expected.carry_init[family], carry[family], family)
         from rfx.stepping.slab import vacuum_dispersion_values
         vacuum = vacuum_dispersion_values(coeffs, expected.step_fn_inv.context.dt)
         for devices in (2, 3):
@@ -486,9 +485,16 @@ def test_pole_one_slab_invariants(name, monkeypatch):
                     if field not in spatial_fields:
                         a = a.transpose(0, 2, 1, 3, 4)
                     assert np.all(a[outside] == np.asarray(vacuum[field], a.dtype)), field
+            outside = outside[:, cut_state.box.slices[0]]
             for a in jax.tree.leaves(cut_state):
                 assert np.all(np.asarray(a).transpose(0, 2, 1, 3, 4)[outside] == 0)
     assert_same_tree(expected.carry_init['fdtd'], carry['fdtd'], 'fdtd', owned=owned)
+
+
+def assert_one_slab_poles(whole, local, family):
+    lo, hi = whole.box.bounds[0]
+    assert local.box.bounds == ((lo + 1, hi + 1),) + whole.box.bounds[1:]
+    assert_same_tree(whole, local._replace(box=whole.box), family + '.state')
 
 
 def pole_law(one, several):
@@ -651,14 +657,14 @@ def test_cpml_one_slab_invariants(name, monkeypatch):
             coeffs = inv[family + '_coeffs']
             if coeffs is None:
                 continue
-            spatial = ('ca', 'cb') if family == 'debye' else ('ca', 'cb', 'cc')
+            spatial = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
             for field in coeffs._fields:
                 value = getattr(actual[family + '_coeffs'], field)
                 if field not in spatial:
                     value = jax.tree.map(lambda a: a[:, owned], value)
                 assert_same_tree(getattr(coeffs, field), value, family + '.' + field,
                                  owned=owned if field in spatial else None)
-            assert_same_tree(initial[family], jax.tree.map(lambda a: a[:, owned], carry[family]), family)
+            assert_one_slab_poles(initial[family], carry[family], family)
         tables = {key: inv[key] for key in ('drives', 'probe_table')}
         check_one_slab_cut(expected._replace(invariants=tables), actual, layout)
         assert_same_tree(initial['fdtd'], carry['fdtd'], 'fdtd', owned=owned)

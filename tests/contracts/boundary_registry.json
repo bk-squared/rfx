@@ -1,14 +1,6 @@
 {
   "counted_functions": [
     {
-      "file": "rfx/boundaries/upml.py",
-      "function": "apply_upml_e"
-    },
-    {
-      "file": "rfx/boundaries/upml.py",
-      "function": "apply_upml_h"
-    },
-    {
       "file": "rfx/core/yee.py",
       "function": "curl_h"
     },
@@ -94,6 +86,10 @@
     },
     {
       "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss"
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
       "function": "_update_e_local_with_dispersion"
     },
     {
@@ -143,8 +139,28 @@
   ],
   "sites": [
     {
+      "file": "rfx/_internal/_axis_frame.py",
+      "function": "circular_run",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/_internal/_axis_frame.py",
+      "function": "drawn_run",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/_internal/_grid_metric.py",
+      "function": "surface_tie_tol",
+      "kind": "difference"
+    },
+    {
       "file": "rfx/antenna.py",
       "function": "antenna_bandwidth",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/antenna.py",
+      "function": "half_power_beamwidth",
       "kind": "roll/diff"
     },
     {
@@ -268,25 +284,8 @@
       "kind": "boundary"
     },
     {
-      "file": "rfx/boundaries/upml.py",
-      "function": "apply_upml_h",
-      "kind": "difference",
-      "count": 6
-    },
-    {
-      "file": "rfx/boundaries/upml.py",
-      "function": "apply_upml_h",
-      "kind": "neighbour",
-      "count": 6
-    },
-    {
-      "file": "rfx/boundaries/upml.py",
-      "function": "apply_upml_h.fwd",
-      "kind": "neighbour"
-    },
-    {
-      "file": "rfx/boundaries/upml.py",
-      "function": "apply_upml_h.fwd",
+      "file": "rfx/core/node_tensor.py",
+      "function": "load_couplings",
       "kind": "roll/diff"
     },
     {
@@ -333,8 +332,43 @@
     },
     {
       "file": "rfx/core/yee.py",
+      "function": "_hy_x_difference",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/yee.py",
       "function": "_material_bwd_neighbour",
       "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference.down",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference.down",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference.up",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_metal4_difference.up",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "_pec4_difference",
+      "kind": "difference"
     },
     {
       "file": "rfx/core/yee.py",
@@ -346,6 +380,11 @@
       "function": "curl_h.component",
       "kind": "neighbour",
       "count": 2
+    },
+    {
+      "file": "rfx/core/yee.py",
+      "function": "curl_h.component.backward",
+      "kind": "neighbour"
     },
     {
       "file": "rfx/core/yee.py",
@@ -382,6 +421,21 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/_lossy_edges.py",
+      "function": "scale_couplings",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/_mesh_scanline.py",
+      "function": "_separated",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/geometry/_mesh_scanline.py",
+      "function": "_separated",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/_smoothing_slabs.py",
       "function": "Slabs._record",
       "kind": "roll/diff"
@@ -398,12 +452,22 @@
     },
     {
       "file": "rfx/geometry/coverage.py",
+      "function": "_judged_fringe",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/coverage.py",
       "function": "box_axis_sheet_nodes",
       "kind": "roll/diff"
     },
     {
       "file": "rfx/geometry/csg.py",
       "function": "Box._axis_masks_on_coords._axis_mask",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/mesh_import.py",
+      "function": "MeshShape._unsampled_intervals",
       "kind": "roll/diff"
     },
     {
@@ -438,11 +502,6 @@
     },
     {
       "file": "rfx/geometry/rasterize_grid.py",
-      "function": "_node_tie_band",
-      "kind": "roll/diff"
-    },
-    {
-      "file": "rfx/geometry/rasterize_grid.py",
       "function": "axis_cell_sizes",
       "kind": "roll/diff"
     },
@@ -454,6 +513,11 @@
     {
       "file": "rfx/geometry/rasterize_grid.py",
       "function": "sheet_footprint_traced",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/sheet_width.py",
+      "function": "_axis_weights",
       "kind": "roll/diff"
     },
     {
@@ -488,6 +552,11 @@
     },
     {
       "file": "rfx/measurement/coax_records.py",
+      "function": "_coaxial_plane_vi",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/coax_records.py",
       "function": "_validate_monotone_axis",
       "kind": "roll/diff"
     },
@@ -510,6 +579,26 @@
       "file": "rfx/measurement/current_moments.py",
       "function": "slab_curl_h",
       "kind": "difference"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._ahead",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._x_face",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._y_face",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/measurement/farfield.py",
+      "function": "accumulate_ntff._z_face",
+      "kind": "neighbour"
     },
     {
       "file": "rfx/measurement/flux_weights.py",
@@ -569,6 +658,21 @@
       "kind": "boundary"
     },
     {
+      "file": "rfx/measurement/sheet_current.py",
+      "function": "_widths",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/slab.py",
+      "function": "_air_phase",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/measurement/slab.py",
+      "function": "slab_coefficients",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/mesh_edges.py",
       "function": "_build",
       "kind": "difference"
@@ -589,11 +693,6 @@
       "kind": "roll/diff"
     },
     {
-      "file": "rfx/model/conductors.py",
-      "function": "_f0_solved_bounds",
-      "kind": "roll/diff"
-    },
-    {
       "file": "rfx/model/conformal_rules.py",
       "function": "conformal_b_floor",
       "kind": "roll/diff"
@@ -607,6 +706,11 @@
       "file": "rfx/model/electric_metrics.py",
       "function": "_slab_x_lo_view",
       "kind": "boundary"
+    },
+    {
+      "file": "rfx/model/film_edges.py",
+      "function": "_fed_in_part",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/model/graded_grid.py",
@@ -626,6 +730,16 @@
     {
       "file": "rfx/model/operands.py",
       "function": "node_tensor_operands",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/pole_hosts.py",
+      "function": "_near",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/pole_stability.py",
+      "function": "_ArrayBudget.local_axes",
       "kind": "roll/diff"
     },
     {
@@ -649,9 +763,29 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/model/sheet_surroundings.py",
+      "function": "SheetSurroundings.__init__",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/wall_loss.py",
+      "function": "_outer_row_share",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/model/wall_loss.py",
+      "function": "_outer_row_share",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/model/waveguide_mode_solver.py",
-      "function": "_cell_centred_gradient",
-      "kind": "difference"
+      "function": "_node_derivative",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/waveguide_modes.py",
+      "function": "_discrete_tm_mode_profiles",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/model/wire_mask.py",
@@ -661,6 +795,11 @@
     {
       "file": "rfx/preflight/mesh.py",
       "function": "_validate_cfg_graded_box_rasterization",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/preflight/negative_permittivity.py",
+      "function": "warn_curved_negative_permittivity",
       "kind": "roll/diff"
     },
     {
@@ -836,6 +975,23 @@
     },
     {
       "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss",
+      "kind": "difference",
+      "count": 6
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss",
+      "kind": "neighbour",
+      "count": 6
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
+      "function": "_update_e_local_nu_small_loss.backward",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/stepping/slab_update.py",
       "function": "_update_e_local_with_dispersion",
       "kind": "difference",
       "count": 6
@@ -999,17 +1155,17 @@
     },
     {
       "file": "rfx/stepping/uniform.py",
-      "function": "make_uniform_step.e_update",
-      "kind": "boundary"
-    },
-    {
-      "file": "rfx/stepping/uniform.py",
       "function": "make_uniform_step.h_boundary",
       "kind": "boundary"
     },
     {
       "file": "rfx/stepping/uniform.py",
-      "function": "make_uniform_step.h_update",
+      "function": "make_uniform_step.open_edges",
+      "kind": "boundary"
+    },
+    {
+      "file": "rfx/stepping/uniform.py",
+      "function": "make_uniform_step.partly_metal",
       "kind": "boundary"
     },
     {

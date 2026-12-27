@@ -1048,6 +1048,18 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
             materials = materials._replace(
                 **{k: jnp.asarray(v) for k, v in replace.items()})
 
+        traced = [name for name in ("eps_r", "sigma", "mu_r")
+                  if is_tracer(getattr(materials, name))]
+        if is_tracer(kerr):
+            traced.append("chi3")
+        if traced:
+            raise RfxUnsupported(
+                "the current-moment monitor needs to know where the model "
+                f"carries current, and a traced {', '.join(traced)} of a "
+                "declared material or shape does not say which cells do. Hand "
+                "the design variable in through forward(design_box=..., "
+                "design_eps_override=...) instead: the box is checked "
+                "against the slab.")
         mu = np.asarray(materials.mu_r)
         if np.any(mu != 1.0):
             idx = tuple(int(v[0]) for v in np.nonzero(mu != 1.0))
@@ -1098,6 +1110,10 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
             for mask in (poles[1] if poles is not None else ()):
                 check(_cells_to_edges(np.asarray(mask) != 0, periodic, high_wall=high_wall),
                       "a dispersive (Debye/Lorentz) material")
+        if is_tracer(kerr):
+            raise RfxUnsupported(
+                "the current-moment monitor needs a concrete chi3: while it is traced, rfx cannot tell whether the Kerr "
+                "material lies inside the monitor's slab.")
         if kerr is not None and np.any(np.asarray(kerr) != 0):
             check(_cells_to_edges(np.asarray(kerr) != 0, periodic, high_wall=high_wall),
                   "a Kerr material")
@@ -1106,31 +1122,23 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                           ("design_region", "a topology design region")):
             box = ov.get(key)
             if box is not None:
-                i0, i1, j0, j1, k0, k1 = (int(v) for v in box.bounds)
                 region = np.zeros(tuple(int(v) for v in grid.shape), bool)
-                region[i0:i1, j0:j1, k0:k1] = True
+                for bounds in getattr(box, "pieces", None) or (box.bounds,):
+                    i0, i1, j0, j1, k0, k1 = (int(v) for v in bounds)
+                    region[i0:i1, j0:j1, k0:k1] = True
                 check(_cells_to_edges(region, periodic, high_wall=high_wall), what)
 
-    if nonuniform:
-        from rfx.model.graded_grid import position_to_index as _index
-    else:
-        def _index(g, pos):
-            return g.position_to_index(pos)
+    from rfx.sources.sources import _wire_port_cells, wire_port_from_entry
     fed = [np.zeros(tuple(int(v) for v in grid.shape), bool) for _ in range(3)]
     for pe in list(getattr(sim, "_ports", ()) or ()):
         c = "xyz".index(str(pe.component)[-1])
-        start = (_index(grid, tuple(pe.position)) if pe.extent is not None else
-                 field_index(grid, tuple(pe.position), pe.component))
-        stop = start
-        if getattr(pe, "extent", None) is not None:
-            end = list(pe.position)
-            end[c] = end[c] + float(pe.extent)
-            from rfx._internal._periodic import interval_indices
-            start, stop = interval_indices(grid, tuple(pe.position), tuple(end))
-        idx = list(start)
-        for n in range(start[c], max(stop[c], start[c] + 1)):
-            idx[c] = n
-            fed[c][tuple(idx)] = True
+        driven = (_wire_port_cells(grid, wire_port_from_entry(pe)) if pe.extent is not None else
+                  [field_index(grid, tuple(pe.position), pe.component)])
+        if pe.extent is not None and pe.radius is not None:
+            driven = driven + [tuple(v + s * (a == t) for a, v in enumerate(edge))
+                               for edge in driven for t in range(3) if t != c for s in (-1, 1)]
+        for edge in driven:
+            fed[c][tuple(edge)] = True
     for spec_rlc in list(getattr(sim, "_lumped_rlc", ()) or ()):
         c = "xyz".index(str(spec_rlc.component)[-1])
         fed[c][tuple(field_index(grid, tuple(spec_rlc.position), spec_rlc.component))] = True
@@ -1173,7 +1181,7 @@ def _msl_port_edges(grid, pe, eps_r):
         eps_r_sub = float(pe.eps_r_sub)
     else:
         span = msl_cross_section_span(grid, port)
-        centre = msl_cell(pe.direction, span["i_feed"], span["w_centre"],
+        centre = msl_cell(pe.direction, span["i_feed"], span["w_substrate"],
                           (span["n_lo"] + span["n_hi"]) // 2)
         eps_r_sub = float(np.asarray(eps_r)[centre])
     prof = compute_msl_mode_profile(grid, port, eps_r_sub)

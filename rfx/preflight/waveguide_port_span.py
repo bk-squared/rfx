@@ -5,6 +5,7 @@ Probe planes and post-processing reference_plane shifts are not this interval.
 """
 from __future__ import annotations
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 import numpy as np
@@ -64,7 +65,8 @@ def _medium_at(sim, point, axis):
             medium = _material_medium(sim, g.material_name)
         else:
             medium = ("shape", i)
-        if pec is _VACUUM and sim._resolve_material(g.material_name).sigma >= sim._PEC_SIGMA_THRESHOLD:
+        if pec is _VACUUM and declared_as_pec(
+                sim._resolve_material(g.material_name).sigma, sim._PEC_SIGMA_THRESHOLD, g.material_name):
             pec = medium if medium == ("shape", i) else "PEC"
     return medium if pec is _VACUUM else pec
 
@@ -121,10 +123,11 @@ def _built(grid, axis, x):
 
 
 def _objects(sim, grid, axis):
-    for i, g in enumerate(sim._geometry):
+    from rfx.geometry.composite import entry_labels
+    for label, g in zip(entry_labels(sim), sim._geometry):
         bounds = _bounds(g.shape)
         if bounds is not None:
-            yield f"{g.material_name} (geometry[{i}])", bounds, True, g
+            yield f"{g.material_name} ({label})", bounds, True, g
     for i, sheet in enumerate(sim._thin_conductors):
         bounds = _bounds(sheet.shape)
         if bounds is not None and abs(bounds[1][axis] - bounds[0][axis]) <= 1e-9:
@@ -148,6 +151,10 @@ def _validate_cfg_waveguide_port_span(self, _w):
             self._geometry or self._thin_conductors or self._pinned_sheets):
         return
     grid = self._build_realized_grid()
+    if hasattr(grid, "is_traced") and any(
+            grid.is_traced(a) for e in self._waveguide_ports for a in "xyz" if a != e.direction[1]):
+        from rfx._traced_inputs import nominal_geometry_grid
+        grid = nominal_geometry_grid(grid)
     tol = 1e-6
     for p, entry in enumerate(self._waveguide_ports):
         axis = "xyz".index(entry.direction[1])

@@ -9,12 +9,14 @@ import jax.numpy as jnp
 from rfx.core.yee import init_materials
 from rfx.materials.lorentz import LorentzCoeffs, drude_pole, init_lorentz, mark_judged, pole_sets_judged
 from rfx.simulation import run
+from tests.admission import forbid_steps
 from tests.unit.materials.test_pole_stability_admission import _box
 
 
 @pytest.mark.parametrize("graded", [False, True])
 @pytest.mark.parametrize("decay", [False, True])
-def test_prebuilt_lorentz_is_judged(graded, decay):
+def test_prebuilt_lorentz_is_judged(graded, decay, monkeypatch):
+    """Only the stable prebuilt medium may enter the field loop."""
     sim = _box(.25, graded=graded)
     grid = sim._build_realized_grid()
     materials = init_materials(grid.shape)
@@ -33,6 +35,7 @@ def test_prebuilt_lorentz_is_judged(graded, decay):
     stable = init_lorentz([drude_pole(.25 / grid.dt, 0.)], materials, grid.dt, high_wall=unpadded_high_walls(grid))
     runner(grid, materials, lorentz=stable, **kwargs)
     unstable = init_lorentz([drude_pole(.45 / grid.dt, 0.)], materials, grid.dt, high_wall=unpadded_high_walls(grid))
+    forbid_steps(monkeypatch)
     with pytest.raises(ValueError, match="unstable at this model's time step"):
         runner(grid, materials, lorentz=unstable, **kwargs)
 
@@ -182,7 +185,7 @@ def test_assembled_admission_mark_requires_original_arrays_through_transforms(tr
         return
     jax.block_until_ready(result)
     assert not pole_sets_judged(result)
-    assert result._fields == ("ca", "cb", "damping", "restoring", "c", "cc")
+    assert result._fields == ("loss", "cb", "damping", "restoring", "c", "cc")
 
 
 @pytest.mark.parametrize("missing", ["cells", "dt"])
@@ -314,7 +317,7 @@ def test_rescaled_assembled_coefficients_are_judged_again(graded):
         runner(grid, materials, 1, lorentz=(scaled, state))
 
 
-@pytest.mark.parametrize("field", ["ca", "cb", "damping", "restoring", "c", "cc"])
+@pytest.mark.parametrize("field", ["loss", "cb", "damping", "restoring", "c", "cc"])
 def test_assembly_mark_is_tied_to_every_array_identity(field):
     grid = _box(.25)._build_realized_grid()
     coeffs, _ = init_lorentz([drude_pole(.2 / grid.dt, 0.)], init_materials(grid.shape), grid.dt, grid=grid)
@@ -347,7 +350,7 @@ def test_invalid_prebuilt_cells_refuse_by_name(bad):
         coeffs = coeffs._replace(c=tuple(-v for v in coeffs.c))
     else:
         value = -1. if bad == "zero_eps" else jnp.nan
-        coeffs = coeffs._replace(ca=tuple(jnp.full_like(v, value) for v in coeffs.ca))
+        coeffs = coeffs._replace(loss=tuple(jnp.full_like(v, 1. - value) for v in coeffs.loss))
     with pytest.raises(ValueError, match="cannot judge prebuilt Lorentz coefficients:"):
         stability.judge_prebuilt_poles(grid, (coeffs, state))
 

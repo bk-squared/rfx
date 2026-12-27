@@ -6,11 +6,9 @@ sidebar:
 ---
 
 Start with a physical question, build a model, and decide what you will measure.
-The [teaching examples](/rfx/examples/teaching/boundary-reflection/) show that
-sequence with a model, its field movie and a probe record.
 
 New here? Read [Installation](/rfx/start/install/),
-[first runnable model](/rfx/guide/first-run/), [Quick Start](/rfx/start/first-simulation/),
+[Quick Start](/rfx/start/first-simulation/),
 then [Core Concepts](/rfx/start/concepts/):
 cells, boundaries, conductors, sources and ports, and when a run is finished.
 
@@ -21,7 +19,7 @@ cells, boundaries, conductors, sources and ports, and when a run is finished.
 | Excite the model | [Sources and Ports](/rfx/model/ports/) |
 | Inspect fields and export plots | [Visualization & Result Analysis](/rfx/measure/plots-and-export/) |
 | Measure reflection and transmission | [Probes & S-parameters](/rfx/measure/s-parameters/) |
-| Build a real device | [Your First Patch Antenna](/rfx/examples/first-patch/) |
+| Build a real device | [Patch Antenna Design](/rfx/examples/patch-antenna/) |
 | Refine the mesh and check the answer | [Is the mesh fine enough?](/rfx/check/mesh-convergence/) |
 | Change a design using derivatives | [Inverse design](/rfx/design/optimization/) and [gradient behavior](/rfx/guide/gradient-behavior/) |
 

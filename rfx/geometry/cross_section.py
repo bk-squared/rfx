@@ -30,6 +30,12 @@ def _present(lo, hi, z0, width, shape):
     return lo - node_tie_tol(lo, width) <= z0 <= hi + node_tie_tol(hi, width)
 
 
+def on_plane(shape, z0, width):
+    """Whether the plane of a 2-D model cuts this shape."""
+    lo, hi = shape.bounding_box()
+    return _present(lo[2], hi[2], z0, width, shape)
+
+
 def _refuse(shape, z0):
     lo, hi = shape.bounding_box()
     label = getattr(shape, "label", type(shape).__name__)

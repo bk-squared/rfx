@@ -1,9 +1,10 @@
-"""The two serial streams of a smoothed sample's normal line.
+"""The serial streams of a smoothed sample's support.
 
 The merge stream turns the painted pieces of a line into runs of one medium;
 the own-run stream turns the own group's intervals into runs over the
-support. ``rfx.geometry.outside_content`` calls both while it builds the
-outside content of the smoothed permittivity, which is part of the realized
+support; the cell stream adds up the cells of the support across the line.
+``rfx.geometry.outside_content`` and ``rfx.geometry._smoothing_cells`` call
+them while they build the smoothed permittivity, which is part of the realized
 model; the streams are loops, so they live in the model layer.
 """
 
@@ -56,54 +57,73 @@ def _merge_stream(xp, low, high, values, codes, scan=None):
                  for column, last in zip(emitted, (start, end, value)))
 
 
-def _own_stream(xp, lo, hi, flat, half, shape, scan=None):
+def _own_stream(xp, lo, hi, flat, end, shape, scan=None, start=None):
     """Stream through the own intervals in lo order: (thin, inside, gaps).
 
+    The support is [start, end], or [-end, end] without a ``start``.
     ``inside`` is the summed length of the runs inside the support.
     ``scan`` picks the driver; by default ``jax.numpy`` scans and NumPy loops.
     """
     if scan is None:
         scan = xp is not np
+    support = (-end if start is None else start, end)
     carry = (xp.zeros(shape, dtype=bool), xp.zeros(shape, dtype=lo.dtype),
-             xp.broadcast_to(-half, shape), lo[0], hi[0], flat[0])
+             xp.broadcast_to(support[0], shape), lo[0], hi[0], flat[0])
     pieces = (lo[1:], hi[1:], flat[1:])
     if not scan:
         gaps = []
         for piece in zip(*pieces):
-            carry, gap = _own_step(xp, carry, piece, half)
+            carry, gap = _own_step(xp, carry, piece, support)
             gaps.append(gap)
     else:
-        carry, (starts, ends) = jax.lax.scan(lambda c, piece: _own_step(xp, c, piece, half),
+        carry, (starts, ends) = jax.lax.scan(lambda c, piece: _own_step(xp, c, piece, support),
                                              carry, pieces)
         gaps = [(starts[i], ends[i]) for i in range(starts.shape[0])]
-    carry, gap = _own_close(xp, carry, True, half)
+    carry, gap = _own_close(xp, carry, True, support)
     thin, inside, previous = carry[:3]
     gaps.append(gap)
-    gaps.append((xp.maximum(previous, -half), xp.broadcast_to(half, shape)))
+    gaps.append((xp.maximum(previous, support[0]), xp.broadcast_to(end, shape)))
     return thin, inside, gaps
 
 
-def _own_close(xp, carry, new, half):
+def _own_close(xp, carry, new, support):
     """Where ``new``, close the open run: mark it thin if it is planar with
     both ends inside the support, add its length inside the support and
     emit the gap before it."""
     thin, inside, previous, start, end, planar = carry
-    thin = thin | (new & planar & (start > -half) & (end < half))
-    held = xp.maximum(xp.minimum(end, half) - xp.maximum(start, -half), 0)
+    first, last = support
+    thin = thin | (new & planar & (start > first) & (end < last))
+    held = xp.maximum(xp.minimum(end, last) - xp.maximum(start, first), 0)
     inside = inside + xp.where(new, held, 0)
-    gap = (xp.maximum(previous, -half), xp.where(new, xp.minimum(start, half), -half))
+    gap = (xp.maximum(previous, first), xp.where(new, xp.minimum(start, last), first))
     previous = xp.where(new, end, previous)
     return (thin, inside, previous, start, end, planar), gap
 
 
-def _own_step(xp, carry, piece, half):
+def _own_step(xp, carry, piece, support):
     """One own interval, in lo order: it opens a new run where it starts
     past the open run's end (closing that run), else it extends the run."""
     lo, hi, flat = piece
     new = lo > carry[4]
-    (thin, inside, previous, start, end, planar), gap = _own_close(xp, carry, new, half)
+    (thin, inside, previous, start, end, planar), gap = _own_close(xp, carry, new, support)
     start = xp.where(new, lo, start)
     planar = xp.where(new, flat, planar & flat)
     end = xp.where(new, hi, xp.maximum(end, hi))
     return (thin, inside, previous, start, end, planar), gap
 
+
+
+def _cell_stream(xp, step, carry, cells, scan=None):
+    """Add up the cells of a support: ``carry = step(carry, cell)`` over an integer array of cell indices.
+
+    ``scan`` picks the driver; by default ``jax.numpy`` scans, keeping one cell's work at a time for the
+    reverse pass, and NumPy loops.
+    """
+    if scan is None:
+        scan = xp is not np
+    if not scan:
+        for cell in cells:
+            carry = step(carry, cell)
+        return carry
+    body = jax.checkpoint(step)
+    return jax.lax.scan(lambda c, cell: (body(c, cell), None), carry, jax.numpy.asarray(cells))[0]

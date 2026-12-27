@@ -619,34 +619,7 @@
           "n_cells": null
         }
       },
-      "preflight": [
-        {
-          "code": "thin_absorber",
-          "loc": "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi",
-          "numbers": [
-            6.0,
-            6.0,
-            6.0,
-            6.0,
-            6.0,
-            6.0,
-            1.0,
-            6.0,
-            -38.0,
-            2.0,
-            -41.0,
-            10.0,
-            -32.0,
-            30.0,
-            -13.0,
-            1.0,
-            8.0,
-            16.0
-          ],
-          "severity": "warning",
-          "source": "_validate_cfg_thin_absorber"
-        }
-      ]
+      "preflight": []
     },
     "examples/tutorials/artifact_report_demo.py::build_demo_simulation::default": {
       "fidelity": {
@@ -1502,38 +1475,38 @@
         "geometry|fr4|12000.000,12000.000,16435.570um->72000.000,67000.000,17935.570um": {
           "axes": {
             "x": {
-              "cell_um": 957.580645161,
+              "cell_um": 956.451612903,
               "declared_extent_um": 60000.0,
               "declared_um": [
                 12000.0,
                 72000.0
               ],
               "face_residual_um": [
-                315.0,
-                315.0
+                350.0,
+                350.0
               ],
-              "realized_extent_um": 59370.0,
+              "realized_extent_um": 59300.0,
               "realized_um": [
-                12315.0,
-                71685.0
+                12350.0,
+                71650.0
               ],
               "sub_cell": false
             },
             "y": {
-              "cell_um": 970.892857143,
+              "cell_um": 969.642857143,
               "declared_extent_um": 55000.0,
               "declared_um": [
                 12000.0,
                 67000.0
               ],
               "face_residual_um": [
-                315.0,
-                315.0
+                350.0,
+                350.0
               ],
-              "realized_extent_um": 54370.0,
+              "realized_extent_um": 54300.0,
               "realized_um": [
-                12315.0,
-                66685.0
+                12350.0,
+                66650.0
               ],
               "sub_cell": false
             },
@@ -1595,7 +1568,7 @@
         "thin_conductor|pec|12000.000,12000.000,16435.570um->72000.000,67000.000,16435.570um": {
           "axes": {
             "x": {
-              "cell_um": 956.666666667,
+              "cell_um": 957.142857143,
               "declared_extent_um": 60000.0,
               "declared_um": [
                 12000.0,
@@ -1613,7 +1586,7 @@
               "sub_cell": false
             },
             "y": {
-              "cell_um": 969.649122807,
+              "cell_um": 970.175438596,
               "declared_extent_um": 55000.0,
               "declared_um": [
                 12000.0,
@@ -1658,7 +1631,7 @@
         "thin_conductor|pec|27250.000,20500.000,17935.570um->56750.000,58500.000,17935.570um": {
           "axes": {
             "x": {
-              "cell_um": 960.322580645,
+              "cell_um": 967.245541832,
               "declared_extent_um": 29500.0,
               "declared_um": [
                 27250.0,
@@ -1676,7 +1649,7 @@
               "sub_cell": false
             },
             "y": {
-              "cell_um": 981.282051282,
+              "cell_um": 986.784917867,
               "declared_extent_um": 38000.0,
               "declared_um": [
                 20500.0,
@@ -1738,24 +1711,24 @@
           "loc": "geometry[0]",
           "numbers": [
             0.0,
-            -0.657908034361,
-            -1.05,
-            -0.648887254,
-            -1.14545454545,
+            -0.731871838111,
+            -1.16666666667,
+            -0.721915285451,
+            -1.27272727273,
             0.0,
             0.0,
             62.0,
-            0.05937,
-            62.6579080344,
+            0.0593,
+            62.7318718381,
             0.06,
-            -7.24627626819e-15,
-            -6.93889390391e-18,
+            3.62741502565e-14,
+            3.46944695195e-17,
             56.0,
-            0.05437,
-            56.648887254,
+            0.0543,
+            56.7219152855,
             0.055,
-            2.85876813404e-14,
-            2.77555756156e-17,
+            -2.86245347049e-14,
+            -2.77555756156e-17,
             6.0,
             0.0015,
             6.0,
@@ -2573,20 +2546,20 @@
               "sub_cell": false
             },
             "y": {
-              "cell_um": 231.979166667,
+              "cell_um": 231.25,
               "declared_extent_um": 8500.0,
               "declared_um": [
                 12750.0,
                 21250.0
               ],
               "face_residual_um": [
-                74.375,
-                74.375
+                87.5,
+                87.5
               ],
-              "realized_extent_um": 8351.25,
+              "realized_extent_um": 8325.0,
               "realized_um": [
-                12824.375,
-                21175.625
+                12837.5,
+                21162.5
               ],
               "sub_cell": false
             },
@@ -2662,7 +2635,7 @@
               "sub_cell": false
             },
             "y": {
-              "cell_um": 231.452702703,
+              "cell_um": 231.756756757,
               "declared_extent_um": 8500.0,
               "declared_um": [
                 12750.0,
@@ -2725,7 +2698,7 @@
               "sub_cell": false
             },
             "y": {
-              "cell_um": 212.75,
+              "cell_um": 209.248302898,
               "declared_extent_um": 1000.0,
               "declared_um": [
                 16500.0,
@@ -2769,6 +2742,21 @@
         }
       },
       "preflight": [
+        {
+          "code": "absorber_low_frequency",
+          "loc": "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi",
+          "numbers": [
+            53.0,
+            600.0,
+            3.0,
+            5.0,
+            9.0,
+            1.0,
+            1.5
+          ],
+          "severity": "warning",
+          "source": "_validate_cfg_absorber_band"
+        },
         {
           "code": "line_stub_behind_port",
           "loc": "_msl_ports[0]",
@@ -2837,21 +2825,21 @@
             0.0,
             -0.706684856753,
             -0.945945945946,
-            -0.641221374046,
-            -1.75,
+            -0.756756756757,
+            -2.05882352941,
             1.73472347598e-15,
             4.33680868994e-14,
             74.0,
             0.018325,
             74.7066848568,
             0.0185,
-            4.20309535243e-14,
-            1.04083408559e-17,
+            5.60412713658e-14,
+            1.38777878078e-17,
             36.0,
-            0.00835125,
-            36.641221374,
+            0.008325,
+            36.7567567568,
             0.0085,
-            2.99117114852e-14,
+            3.00060276926e-14,
             6.93889390391e-18,
             4.0,
             0.001,
@@ -2995,6 +2983,21 @@
         }
       },
       "preflight": [
+        {
+          "code": "absorber_low_frequency",
+          "loc": "x_lo, x_hi",
+          "numbers": [
+            6.5,
+            8.0,
+            4.0,
+            1.0,
+            6.0,
+            1.0,
+            1.5
+          ],
+          "severity": "warning",
+          "source": "_validate_cfg_absorber_band"
+        },
         {
           "code": "thin_absorber",
           "loc": "x_lo, x_hi",
@@ -4236,6 +4239,492 @@
       },
       "preflight": []
     },
+    "validation/crossval/patch_xband/rfx_tier1_shielded.py::build::n4": {
+      "fidelity": {
+        "domain": {
+          "axes": {
+            "x": {
+              "declared_extent_um": 30595.0,
+              "declared_um": [
+                0.0,
+                30595.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "mesh_extent_um": 30595.0,
+              "n_cells": 160,
+              "realized_extent_um": 30595.0,
+              "realized_um": [
+                0.0,
+                30595.0
+              ]
+            },
+            "y": {
+              "declared_extent_um": 30129.0,
+              "declared_um": [
+                0.0,
+                30129.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "mesh_extent_um": 30129.0,
+              "n_cells": 162,
+              "realized_extent_um": 30129.0,
+              "realized_um": [
+                0.0,
+                30129.0
+              ]
+            },
+            "z": {
+              "declared_extent_um": 10787.0,
+              "declared_um": [
+                0.0,
+                10787.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "mesh_extent_um": 10787.0,
+              "n_cells": 55,
+              "realized_extent_um": 10787.0,
+              "realized_um": [
+                0.0,
+                10787.0
+              ]
+            }
+          },
+          "findings": [],
+          "material": null,
+          "n_cells": null
+        },
+        "geometry|ro4003c|0.000,0.000,0.000um->30595.000,30129.000,787.000um": {
+          "axes": {
+            "x": {
+              "cell_um": 191.21875,
+              "declared_extent_um": 30595.0,
+              "declared_um": [
+                0.0,
+                30595.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "realized_extent_um": 30595.0,
+              "realized_um": [
+                0.0,
+                30595.0
+              ],
+              "sub_cell": false
+            },
+            "y": {
+              "cell_um": 185.981481481,
+              "declared_extent_um": 30129.0,
+              "declared_um": [
+                0.0,
+                30129.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "realized_extent_um": 30129.0,
+              "realized_um": [
+                0.0,
+                30129.0
+              ],
+              "sub_cell": false
+            },
+            "z": {
+              "cell_um": 196.75,
+              "declared_extent_um": 787.0,
+              "declared_um": [
+                0.0,
+                787.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "realized_extent_um": 787.0,
+              "realized_um": [
+                0.0,
+                787.0
+              ],
+              "sub_cell": false
+            }
+          },
+          "findings": [],
+          "material": {
+            "eps_r": 3.38,
+            "kind": "dielectric",
+            "n_debye": 0,
+            "n_lorentz": 0,
+            "name": "ro4003c",
+            "sigma": 0.0
+          },
+          "n_cells": 103680
+        },
+        "out-of-scope": {
+          "axes": {},
+          "findings": [
+            {
+              "entities": [
+                {
+                  "class": "lumped/wire port",
+                  "count": 1
+                }
+              ],
+              "kind": "out-of-scope"
+            }
+          ],
+          "material": null,
+          "n_cells": null
+        },
+        "thin_conductor|pec|0.000,14164.500,787.000um->14400.000,15964.500,787.000um": {
+          "axes": {
+            "x": {
+              "cell_um": 192.857863501,
+              "declared_extent_um": 14400.0,
+              "declared_um": [
+                0.0,
+                14400.0
+              ],
+              "face_residual_um": [
+                0.0,
+                119.488130564
+              ],
+              "realized_extent_um": 14280.5118694,
+              "realized_um": [
+                0.0,
+                14280.5118694
+              ],
+              "sub_cell": false
+            },
+            "y": {
+              "cell_um": 168.397423432,
+              "declared_extent_um": 1800.0,
+              "declared_um": [
+                14164.5,
+                15964.5
+              ],
+              "face_residual_um": [
+                4.59379459283,
+                4.59379459284
+              ],
+              "realized_extent_um": 1809.18758919,
+              "realized_um": [
+                14159.9062054,
+                15969.0937946
+              ],
+              "sub_cell": false
+            },
+            "z": {
+              "cell_um": 196.065,
+              "declared_extent_um": 0.0,
+              "declared_um": [
+                787.0,
+                787.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "realized_extent_um": 0.0,
+              "realized_um": [
+                787.0,
+                787.0
+              ],
+              "sub_cell": true
+            }
+          },
+          "findings": [
+            {
+              "axis": "x",
+              "kind": "off-lattice-face"
+            }
+          ],
+          "material": {
+            "kind": "pec"
+          },
+          "n_cells": 0
+        },
+        "thin_conductor|pec|12000.000,10000.000,787.000um->14400.000,13264.500,787.000um": {
+          "axes": {
+            "x": {
+              "cell_um": 184.532337509,
+              "declared_extent_um": 2400.0,
+              "declared_um": [
+                12000.0,
+                14400.0
+              ],
+              "face_residual_um": [
+                2.36345316857,
+                119.488130564
+              ],
+              "realized_extent_um": 2282.8753226,
+              "realized_um": [
+                11997.6365468,
+                14280.5118694
+              ],
+              "sub_cell": false
+            },
+            "y": {
+              "cell_um": 174.572192513,
+              "declared_extent_um": 3264.5,
+              "declared_um": [
+                10000.0,
+                13264.5
+              ],
+              "face_residual_um": [
+                4.59379459284,
+                4.59379459284
+              ],
+              "realized_extent_um": 3273.68758919,
+              "realized_um": [
+                9995.40620541,
+                13269.0937946
+              ],
+              "sub_cell": false
+            },
+            "z": {
+              "cell_um": 196.065,
+              "declared_extent_um": 0.0,
+              "declared_um": [
+                787.0,
+                787.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "realized_extent_um": 0.0,
+              "realized_um": [
+                787.0,
+                787.0
+              ],
+              "sub_cell": true
+            }
+          },
+          "findings": [
+            {
+              "axis": "x",
+              "kind": "off-lattice-face"
+            }
+          ],
+          "material": {
+            "kind": "pec"
+          },
+          "n_cells": 0
+        },
+        "thin_conductor|pec|12000.000,16864.500,787.000um->14400.000,20129.000,787.000um": {
+          "axes": {
+            "x": {
+              "cell_um": 184.532337509,
+              "declared_extent_um": 2400.0,
+              "declared_um": [
+                12000.0,
+                14400.0
+              ],
+              "face_residual_um": [
+                2.36345316857,
+                119.488130564
+              ],
+              "realized_extent_um": 2282.8753226,
+              "realized_um": [
+                11997.6365468,
+                14280.5118694
+              ],
+              "sub_cell": false
+            },
+            "y": {
+              "cell_um": 174.572192513,
+              "declared_extent_um": 3264.5,
+              "declared_um": [
+                16864.5,
+                20129.0
+              ],
+              "face_residual_um": [
+                4.59379459283,
+                4.59379459281
+              ],
+              "realized_extent_um": 3273.68758919,
+              "realized_um": [
+                16859.9062054,
+                20133.5937946
+              ],
+              "sub_cell": false
+            },
+            "z": {
+              "cell_um": 196.065,
+              "declared_extent_um": 0.0,
+              "declared_um": [
+                787.0,
+                787.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "realized_extent_um": 0.0,
+              "realized_um": [
+                787.0,
+                787.0
+              ],
+              "sub_cell": true
+            }
+          },
+          "findings": [
+            {
+              "axis": "x",
+              "kind": "off-lattice-face"
+            }
+          ],
+          "material": {
+            "kind": "pec"
+          },
+          "n_cells": 0
+        },
+        "thin_conductor|pec|14400.000,10000.000,787.000um->20595.000,20129.000,787.000um": {
+          "axes": {
+            "x": {
+              "cell_um": 183.827893175,
+              "declared_extent_um": 6195.0,
+              "declared_um": [
+                14400.0,
+                20595.0
+              ],
+              "face_residual_um": [
+                2.91376906431,
+                2.9137690643
+              ],
+              "realized_extent_um": 6200.82753813,
+              "realized_um": [
+                14397.0862309,
+                20597.9137691
+              ],
+              "sub_cell": false
+            },
+            "y": {
+              "cell_um": 172.565621318,
+              "declared_extent_um": 10129.0,
+              "declared_um": [
+                10000.0,
+                20129.0
+              ],
+              "face_residual_um": [
+                4.59379459284,
+                4.59379459281
+              ],
+              "realized_extent_um": 10138.1875892,
+              "realized_um": [
+                9995.40620541,
+                20133.5937946
+              ],
+              "sub_cell": false
+            },
+            "z": {
+              "cell_um": 196.065,
+              "declared_extent_um": 0.0,
+              "declared_um": [
+                787.0,
+                787.0
+              ],
+              "face_residual_um": [
+                0.0,
+                0.0
+              ],
+              "realized_extent_um": 0.0,
+              "realized_um": [
+                787.0,
+                787.0
+              ],
+              "sub_cell": true
+            }
+          },
+          "findings": [],
+          "material": {
+            "kind": "pec"
+          },
+          "n_cells": 0
+        }
+      },
+      "preflight": [
+        {
+          "code": "thin_conductor_thickness_unmodelled",
+          "loc": "thin_conductors[0]",
+          "numbers": [
+            0.0,
+            35.0,
+            787.0,
+            4.45,
+            0.45,
+            50.0,
+            3.4,
+            20.0,
+            40.0
+          ],
+          "severity": "warning",
+          "source": "_validate_cfg_thin_conductor_thickness"
+        },
+        {
+          "code": "thin_conductor_thickness_unmodelled",
+          "loc": "thin_conductors[1]",
+          "numbers": [
+            1.0,
+            35.0,
+            787.0,
+            4.45,
+            0.45,
+            50.0,
+            3.4,
+            20.0,
+            40.0
+          ],
+          "severity": "warning",
+          "source": "_validate_cfg_thin_conductor_thickness"
+        },
+        {
+          "code": "thin_conductor_thickness_unmodelled",
+          "loc": "thin_conductors[2]",
+          "numbers": [
+            2.0,
+            35.0,
+            787.0,
+            4.45,
+            0.45,
+            50.0,
+            3.4,
+            20.0,
+            40.0
+          ],
+          "severity": "warning",
+          "source": "_validate_cfg_thin_conductor_thickness"
+        },
+        {
+          "code": "thin_conductor_thickness_unmodelled",
+          "loc": "thin_conductors[3]",
+          "numbers": [
+            3.0,
+            35.0,
+            787.0,
+            4.45,
+            0.45,
+            50.0,
+            3.4,
+            20.0,
+            40.0
+          ],
+          "severity": "warning",
+          "source": "_validate_cfg_thin_conductor_thickness"
+        }
+      ]
+    },
     "validation/tmtt_paper/beam_steering_superstrate.py::build_problem::default": {
       "fidelity": {
         "domain": {
@@ -4309,13 +4798,13 @@
                 227758.992397
               ],
               "face_residual_um": [
-                0.0,
-                0.0
+                29.5911027831,
+                29.5911027831
               ],
-              "realized_extent_um": 89104.9805722,
+              "realized_extent_um": 89164.1627778,
               "realized_um": [
-                138654.011825,
-                227758.992397
+                138624.420722,
+                227788.5835
               ],
               "sub_cell": false
             },
@@ -4327,13 +4816,13 @@
                 227758.992397
               ],
               "face_residual_um": [
-                0.0,
-                0.0
+                29.5911027831,
+                29.5911027831
               ],
-              "realized_extent_um": 89104.9805722,
+              "realized_extent_um": 89164.1627778,
               "realized_um": [
-                138654.011825,
-                227758.992397
+                138624.420722,
+                227788.5835
               ],
               "sub_cell": false
             },
@@ -4649,13 +5138,13 @@
                 2124.0
               ],
               "face_residual_um": [
-                44.45,
-                47.55
+                44.9012806053,
+                47.0987193947
               ],
-              "realized_extent_um": 596.9,
+              "realized_extent_um": 597.802561211,
               "realized_um": [
-                1479.55,
-                2076.45
+                1479.09871939,
+                2076.90128061
               ],
               "sub_cell": false
             },
@@ -4890,8 +5379,14 @@
             1.0,
             1.0,
             600.0,
-            47.55,
-            7.92,
+            47.1,
+            7.85,
+            0.354,
+            1.0,
+            4.0,
+            2.0,
+            2.0,
+            1.0,
             8.0,
             -10.0,
             50.0,
@@ -4961,10 +5456,10 @@
             0.033147,
             261.417322835,
             0.0332,
-            -0.208661417323,
-            -2.65e-05,
-            4.7,
-            0.0005969,
+            0.0,
+            0.0,
+            4.70710678119,
+            0.000597802561211,
             4.72440944882,
             0.0006,
             -0.362204724409,
@@ -4974,7 +5469,13 @@
             0.0,
             0.0,
             0.0,
-            0.0
+            0.0,
+            0.354,
+            1.0,
+            4.0,
+            2.0,
+            2.0,
+            1.0
           ],
           "severity": "warning",
           "source": "judge_realization"

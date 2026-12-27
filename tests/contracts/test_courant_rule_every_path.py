@@ -228,13 +228,24 @@ def test_forward_override_refused(path, kind):
     assert_cell_message(str(error.value), grid, .5)
 
 
+@pytest.mark.parametrize('path', ['uniform', 'graded', 'distributed_uniform', 'distributed_graded'])
+def test_the_storage_beyond_a_wall_is_neither_read_nor_judged(path):
+    def fields(beyond):
+        sim = scene(path, 2., impulse=True)
+        eps = np.full(grid_of(sim, path).shape, 2.)
+        for axis in range(3):
+            eps[(slice(None),) * axis + (-1,)] = beyond
+        return np.asarray(invoke(sim, path, 'forward', n=40, eps_override=jnp.asarray(eps)).time_series)
+    np.testing.assert_array_equal(fields(.25), fields(2.))
+
+
 def test_raw_material_arrays_refused():
     import rfx
     grid = grid_of(scene(), 'uniform')
     materials = MaterialArrays(jnp.full(grid.shape, .5), jnp.zeros(grid.shape), jnp.ones(grid.shape))
     with pytest.raises(ValueError, match='cell Courant limit') as error:
         rfx.run(grid, materials, n_steps=1, boundary='pec')
-    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.009,)*3)
+    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.008,)*3)
 
 
 def test_vmap_fast_members_refused():
@@ -514,7 +525,7 @@ def test_vmap_scan_check_scope(compiled):
         batch = jax.jit(batch)
     with pytest.raises(Exception, match='cell Courant limit') as error:
         jax.device_get(batch(jnp.array([2., .5])))
-    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.009,)*3)
+    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.008,)*3)
     print(f'VMAP_SCOPE {"staged batch returns no result" if compiled else "eager failing member refused on host"}')
 
 
@@ -532,7 +543,7 @@ def test_eager_probe_builder_refused(wire):
     extract = extract_s_matrix_wire if wire else extract_s_matrix
     with pytest.raises(ValueError, match='cell Courant limit') as error:
         extract(grid, materials, [port], jnp.array([5e9]), 2, boundary='pec')
-    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.009,)*3)
+    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.008,)*3)
 
 
 def test_public_sweep_traced_values_unreachable():

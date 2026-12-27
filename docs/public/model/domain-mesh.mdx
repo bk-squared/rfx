@@ -126,7 +126,7 @@ print(report.format())
 
 <figure data-rfx="media">
   <img src="/rfx/model/assets/domain-mesh/structure.png" loading="lazy" alt="Section through a wide substrate on a ground plane inside absorber, with horizontal z mesh lines that crowd together at the substrate and spread out in the air." />
-  <figcaption>The model this code builds, cut at y = 40 mm, with its z node lines: six cells fill the substrate from z = 20 to 21.6 mm, and the cells grow in the air on both sides. The figure shows the ground between its declared edges, 80 mm apart, and its last nodes lie 0.35 cell inside each edge.</figcaption>
+  <figcaption>Model this code builds, cut at y = 40 mm. (a) Section with its z node lines. (b) Close-up of the marked part: six cells across the 1.6 mm substrate, growing in the air on both sides. The ground and the substrate are drawn between their declared edges; the ground's last nodes and the substrate's side faces lie 0.35 cell inside them. Dimensions are in millimeters.</figcaption>
 </figure>
 
 `domain[2] = 0` tells rfx to use `sum(dz_profile)` as the height. A positive
@@ -163,25 +163,55 @@ bands away from absorbing faces, or close those faces with PEC.
 
 ### Mesh lines at sheet edges
 
-A PEC sheet's in-plane free edge is solved about 0.35 of a cell beyond its
-last grid node where the cell normal to the sheet is as long as the in-plane
-cell beside its edge, so a patch or trace comes out slightly larger than drawn.
-Preflight uses this 0.35 to predict each sheet's solved size, and `run()`,
-`forward()` and `compute_mixed_s_matrix()` (the experimental calculator for
-lumped plus microstrip ports) refuse a sheet whose predicted size
-is more than 1 % off its drawing. Preflight reports this as a
-`sheet_effective_size` error.
+A PEC sheet's in-plane free edge is solved a fraction of a cell beyond its last
+grid node, so a patch or trace comes out slightly larger than drawn. Where the
+cells beside the edge are equal, the distance is
 
-Build profiles with `edge_aware_profiles` to put each sheet's last node 0.35
-cell inside its drawn edge. Where the cell normal to the sheet is as long as
-the in-plane cell beside its edge, a free sheet in vacuum is then solved at its
-drawn size. At other ratios the offset differs; the ratios and media at which it was
-measured are listed in [the accuracy notes](/rfx/check/model-on-grid/#accuracy). In
-the board example above, the z cells at the ground are 0.27 to 0.34 mm and the
-in-plane cell beside its edges is 0.94 mm; the ground lies on the substrate's
-bottom face, so its solved size has not been measured. Use `axes="xyz"` and pass the returned `dz_profile` too
-for vertical sheets; the horizontal ground in the board example only needs x/y
-registration and keeps its layered z profile. Alternatively, `Simulation(snap="declared")`
+```text
+1/4 * sqrt(h_t^2 + h_n^2)
+```
+
+with `h_t` the in-plane cell across the edge and `h_n` the cell normal to the
+sheet. That is 0.354 of the in-plane cell for square cells, 0.280 at
+`h_n/h_t` = 1/2 and 0.559 at 2. A resistive film follows the same rule at an
+edge where its current ends, as on a patch that nothing joins. This was checked
+up to 35 ohm per square with cells up to 1/30 of the free-space wavelength.
+With a high sheet resistance, coarse cells or a high frequency the edge lies
+closer to the last node, and the film's size is then known to about 0.25 cell
+at each edge, not to 1 %. A film that metal or a port joins conducts over the
+squares it covers, so put mesh nodes on its edges.
+
+Preflight, `fidelity_report()` and `realized_geometry()` predict each sheet's
+solved size from it and print which of these they used:
+
+| Cells at the sheet | Distance used |
+|---|---|
+| Equal above and below, and two equal cells on each side of the edge (both within 1 %) | the rule |
+| Equal above and below, other cells along the sheet | the rule with the cell just outside the edge as `h_t`, marked as an estimate |
+| Unequal above and below | 0.35 cell, with the ratio. No single distance holds there, because it depends on the substrate, the mode and the frequency |
+| A sheet that ends on a dielectric face | 0.35 cell; the rule does not apply |
+| A permittivity that `jax.grad` traces | the rule or 0.35 cell, whichever brings the solved size closer to the drawn one, because a dielectric face at the edge is not visible. Run the model once without the gradient to see which holds |
+
+The rule is for a sheet far from other metal. A ground plane closer than about
+two cells of `h_t` moves the edge outward, by about 0.05 cell on a substrate 0.8
+cell thick and 0.1 on one 0.4 cell thick
+([the accuracy notes](/rfx/check/model-on-grid/#accuracy)). Preflight does not
+see this.
+
+Keep the cells above and below a trace equal. `run()`, `forward()` and
+`compute_mixed_s_matrix()` (the experimental calculator for lumped plus
+microstrip ports) refuse a sheet whose predicted size is more than 1 % off its
+drawing. Preflight reports this as a `sheet_effective_size` error.
+
+Build profiles with `edge_aware_profiles` to solve each sheet at its drawn
+size. By default it puts each sheet's last node 0.35 cell inside the drawn
+edge, which suits square cells. For other cells pass `normal_cell=`, the cell
+normal to the sheet: every free edge then gets two equal cells on each side,
+and its last node lies where the rule puts it (0.35 cell inside where a solid
+ends at that node or one cell from it). `equal_normal_cells=True` also makes
+the cells above and below each sheet equal on the normal axes in `axes`.
+[The accuracy notes](/rfx/check/model-on-grid/#accuracy) say where the
+rule was checked. Alternatively, `Simulation(snap="declared")`
 accepts the difference as a warning and records the choice on
 `Simulation.realized_geometry()`; it changes neither the mesh nor the solved
 geometry.
@@ -205,7 +235,8 @@ board = Box((0.01, 0.01, 0.005), (0.05, 0.04, 0.0066))
 patch = Box((0.0205, 0.0183, 0.0066), (0.0395, 0.0317, 0.0066))
 
 profiles = edge_aware_profiles((LX, LY, LZ), 1e-3, sheets=[patch],
-                               solids=[board], axes="xyz")
+                               solids=[board], axes="xyz",
+                               equal_normal_cells=True)
 patch_sim = Simulation(freq_max=6e9, domain=(LX, LY, LZ), dx=1e-3,
                        boundary="cpml", cpml_layers=8, **profiles)
 patch_sim.add(board, material="fr4")
@@ -215,13 +246,8 @@ patch_sim.add_thin_conductor(patch)
 This example shows only how the sheet edges are registered: at 1 mm the
 1.6 mm board gets two z cells, below the four the rules of thumb above ask
 for. A real model combines these x/y profiles with a graded z profile, as in
-the board example. Here the z cells below and above the patch are 0.80 and
-0.95 mm and the
-in-plane cell beside its edges is 0.96 to 0.98 mm, ratios of 0.82 to 0.99.
-Interpolated between the ratios measured for a free sheet in vacuum (1/2 and
-1), with the same cell on both sides, the patch would be 18.97 to 19.02 mm by
-13.36 to 13.41 mm in vacuum. The patch lies on the board's top face and has a different cell on each
-side; there the offset has not been measured.
+the board example. The z cells below and above the patch are both 0.80 mm, so
+the reports use the rule at all four edges.
 
 Draw the geometry at its true size; do not shift it to compensate.
 
@@ -305,6 +331,38 @@ finest cell size of the profile.
 
 These are planning numbers. They say nothing about accuracy.
 
+## Checked against a closed form
+
+An air-filled PEC cavity, 40 × 35 mm on 1 mm cells in x and y, is graded in
+z: 1 mm cells with a 2 mm band of 0.25 mm cells in the middle (4:1), smoothed
+to a step ratio of at most 1.3. A Gaussian pulse on Ez at a quarter of the
+height excites it. Its TM111 mode varies as cos(πz/d) along the height, so
+the wave crosses the fine band and the graded steps, and its frequency,
+(c/2)·√((1/a)² + (1/b)² + (1/d)²), depends on the height d. If the graded
+update gave the wave a wrong speed in the fine or the stepped cells, this
+resonance would move. Every frequency you read on a mesh graded around a
+thin layer passes through such cells.
+
+Against the closed form for the realized height (d = 41.375 mm, the sum of
+the profile), the run reads 6.7444 GHz against 6.7461 GHz, 0.025 % low. A
+profile with two such fine bands separated by coarse cells (d = 41.749 mm)
+reads 6.7271 GHz against 6.7287 GHz, 0.024 % low. This is one mesh: it
+checks the graded update, not convergence. Test:
+`tests/oracle/test_nonuniform_cavity_accuracy.py`.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/domain-mesh/cavity-structure.png" loading="lazy" alt="Two sections of the cavity with every mesh line drawn: one fine band in the middle of the height, and two fine bands." />
+  <figcaption>Section y = b/3 of the PEC cavity with the mesh as built. (a) One fine band. (b) Two fine bands. The probe is at y = 2b/3 and is projected onto the section.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/domain-mesh/cavity-agreement.png" loading="lazy" alt="Ez along the height for both meshes. rfx's points, one per cell, lie on the cosine of the closed form through the fine bands." />
+  <figcaption>Ez of the TM111 mode along the height at the center of the cavity. (a) One fine band. (b) Two fine bands.</figcaption>
+</figure>
+
+At every cell the field is within 0.04 % of its peak of cos(πz/d), and it does
+not bend where the cell size changes.
+
 ## What runs on a graded mesh
 
 | Feature | Graded mesh |
@@ -314,12 +372,12 @@ These are planning numbers. They say nothing about accuracy.
 | NTFF far field | limited: one dipole case checked against theory |
 | DFT planes, flux monitors | run; no general accuracy statement |
 | wire-port S-parameters (`add_port(..., extent=...)`) | experimental; compare with a uniform run |
-| one-cell lumped-port S-parameters | formed by `run(compute_s_params=True)` and by `forward(port_s11_freqs=...)`; with no S argument, `run()` forms them only when every port is lumped and exactly one is driven; limited (a one-cell feed model) |
+| one-cell lumped-port S-parameters | formed by `run(compute_s_params=True)` and by `forward(port_s11_freqs=...)`; with no S argument, `run()` forms them when every port is lumped; limited (a one-cell feed model) |
 | `compute_msl_s_matrix` | experimental; `mode="eigenmode"` refused |
 | `compute_waveguide_s_matrix` | single-mode, `normalize=True` or `"flux"` |
 | coaxial calculators | refused |
 | TFSF plane wave | normal incidence along ±x only |
-| Floquet ports, UPML | refused |
+| Floquet ports | refused |
 
 Unsupported combinations raise before the first step instead of running with
 a feature silently dropped. On a graded mesh, `run()` refuses

@@ -5,6 +5,7 @@ from __future__ import annotations
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 from rfx._internal._precision import resolve_coefficient_dtype
+from rfx._internal._grid_metric import plane_index
 
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
 
@@ -13,7 +14,6 @@ import jax.numpy as jnp
 
 from rfx import simulation as _simulation
 from rfx.sources.sources import LumpedPort, setup_lumped_port, WirePort, setup_wire_port
-from rfx.probes.probes import init_dft_plane_probe
 from rfx.measurement.flux_weights import build_flux_monitor_cfgs
 from rfx.measurement import package_declared_measurements
 from rfx.current_moments import monitor_for_simulation as _cm_for_sim
@@ -115,6 +115,8 @@ def run_uniform(
     """
     from rfx.api import Result
 
+    if getattr(sim, "_energy_windows", ()) and stop_fn is not None:
+        raise ValueError("energy_windows does not support stop_fn")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
 
     sizing_n = int(decay_max_steps) if until_decay is not None else n_steps
@@ -123,23 +125,16 @@ def run_uniform(
         refuse_windowed_flux(sim, "uniform")
 
     from rfx.runners._admission import admit_conformal_floor
-    admit_conformal_floor(sim, "run_uniform", conformal_pec,
-                          smoothing=subpixel_smoothing, grid=grid)
-    if conformal_pec is None:
-        conformal_pec = bool(sim._boundary_spec.conformal_faces())
+    from rfx.boundaries.features import solve_wall_grid
+    conformal_pec = admit_conformal_floor(sim, "run_uniform", conformal_pec,
+                                          smoothing=subpixel_smoothing, grid=grid)
+    grid = solve_wall_grid(sim, grid, conformal_pec)
 
     sim._require_no_refinement_without_a_subgrid("run_uniform()")
 
     from rfx.model.wall_loss import admit_wall_loss
     admit_wall_loss(sim, "run_uniform", smoothing=subpixel_smoothing, conformal=conformal_pec)
     if sheet_specs:
-        if sim._boundary == "upml":
-            raise ValueError(
-                "surface-impedance (surface_impedance_f0) sheets are not "
-                "supported with boundary='upml': UPML replaces "
-                "the whole E update with its split-field form, which the "
-                "sheet operator would silently override at its edges. Use "
-                "boundary='cpml' or 'pec'.")
         if subpixel_smoothing or conformal_pec:
             raise ValueError(
                 "surface-impedance (surface_impedance_f0) sheets are not "
@@ -180,8 +175,11 @@ def run_uniform(
         refuse_bare_waveguide_edges(sim, grid, lane="run_uniform",
                                     conformal_weights=conformal_weights)
 
+    from rfx._internal._precision import resolve_field_dtype
     from rfx.sources.port_drive import PortSourceQueue
-    sources = PortSourceQueue(preparation=preparation)
+    from rfx.stepping.step_count import uniform_drive_grid
+    drive_grid = uniform_drive_grid(grid, sim._stencil_order)
+    sources = PortSourceQueue(preparation=preparation, field_dtype=resolve_field_dtype(sim._precision))
     mag_sources = []
     probes = []
     dft_planes = []
@@ -206,7 +204,7 @@ def run_uniform(
 
         refuse_terminal_source_preparation(sim, "TF/SF source preparation")
         tfsf = tfsf_from_declaration(
-            sim._tfsf, grid, sim._freq_max, n_steps=n_steps,
+            sim._tfsf, drive_grid, sim._freq_max, n_steps=n_steps,
             line_steps=decay_max_steps if until_decay is not None else n_steps,
         dtype=resolve_coefficient_dtype(sim._precision))
         from rfx.boundaries.tfsf import boundary_flags as tfsf_boundary_flags
@@ -224,7 +222,7 @@ def run_uniform(
     conductors = stepped_conductors(conductors, conformal_operands=conformal_weights)
     from rfx.model.coax_port import assemble_coax_port
     materials, conductors, _ = assemble_coax_port(
-        sim, grid, materials, conductors, sources, mag_sources, n_steps=sizing_n)
+        sim, drive_grid, materials, conductors, sources, mag_sources, n_steps=sizing_n)
     pec_mask = conductors.pec_cells
     pec_edge_masks = conductors.pec_edges
     from rfx.measurement.port_s_contract import passive_record_diagnostic
@@ -254,7 +252,7 @@ def run_uniform(
     for _port_index, pe in enumerate(sim._ports):
         if pe.is_soft_source:
             from rfx.sources.port_drive import defer_soft_source
-            defer_soft_source(sources, grid, pe, sizing_n, field_dtype=field_dtype)
+            defer_soft_source(sources, drive_grid, pe, sizing_n, field_dtype=field_dtype)
             if pe.amplitude_kind != "field":
                 from rfx._internal._grid_metric import field_index as _field_index
                 frozen_drive_requests.append((
@@ -289,7 +287,7 @@ def run_uniform(
                    if preparation is not None else {}))
             if pe.excite:
                 sources.defer(_simulation.make_wire_port_sources,
-                    grid, wp, n_steps=sizing_n,
+                    drive_grid, wp, n_steps=sizing_n,
                     pec_edge_masks=pec_edge_masks)
                 frozen_drive_requests.append((
                     f"Wire port _ports[{_port_index}]", pe.position, pe.component,
@@ -305,7 +303,7 @@ def run_uniform(
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"port[{_port_index}]"}
                    if preparation is not None else {}))
             if pe.excite:
-                sources.defer(_simulation.make_port_source, grid, lp, n_steps=sizing_n)
+                sources.defer(_simulation.make_port_source, drive_grid, lp, n_steps=sizing_n)
                 frozen_drive_requests.append((
                     f"Lumped port _ports[{_port_index}]", pe.position, pe.component,
                     tuple(lp._drive_stamps)))
@@ -332,6 +330,14 @@ def run_uniform(
         from rfx.runners._admission import refuse_plain_sources_s_matrix
         compute_s_params = refuse_plain_sources_s_matrix(
             sim, main_record=True, implicit=True)
+    from rfx.sources.port_drive import drive_samples
+
+    source_dtype = materials.eps_r.dtype
+
+    def port_source(waveform):
+        return (drive_samples(waveform, drive_grid.dt, sizing_n, source_dtype)
+                if preparation is None else None)
+
     lumped_sparam_specs = []
     if lumped_ports and (compute_s_params is None or compute_s_params or passive_diagnostic):
         from rfx.measurement import register_lumped, default_frequency_grid
@@ -341,7 +347,8 @@ def run_uniform(
             if kind == 'lumped':
                 pe = sim._ports[port_id]
                 register_lumped([], lumped_sparam_specs, component, mid,
-                                sp_freqs, pe.impedance, pe.excite, port_id)
+                                sp_freqs, pe.impedance, pe.excite, port_id,
+                                port_source(pe.waveform) if pe.excite else None)
 
     wire_sparam_specs = []
     if wire_ports and (compute_s_params is None or compute_s_params or passive_diagnostic):
@@ -358,6 +365,7 @@ def run_uniform(
                 impedance=wp.impedance,
                 live_cells=live_cells,
                 excite=wp_excite,
+                source=port_source(wp.excitation) if wp_excite else None,
             ))
 
     if getattr(sim, "_msl_ports", None):
@@ -386,12 +394,13 @@ def run_uniform(
                 span = msl_cross_section_span(grid, mp)
                 k_mid = (span["n_lo"] + span["n_hi"]) // 2
                 eps_cell = msl_cell(
-                    pe.direction, span["i_feed"], span["w_centre"], k_mid
+                    pe.direction, span["i_feed"], span["w_substrate"], k_mid
                 )
                 if pe.eps_r_sub is not None:
                     eps_r_sub = float(pe.eps_r_sub)
                 else:
-                    eps_r_sub = float(np.asarray(materials.eps_r[eps_cell]))
+                    from rfx.model.msl_mesh import msl_launch_permittivity
+                    eps_r_sub = msl_launch_permittivity(pe, materials.eps_r[eps_cell])
             if port_mode == "eigenmode":
                 from rfx.sources.msl_eigenmode import compute_msl_eigenmode_profile
                 freqs_for_em = np.linspace(
@@ -408,13 +417,13 @@ def run_uniform(
                     f"msl_port[{_msl_port_index}]", pe.position, "ez",
                     tuple(mp._drive_stamps)))
                 if eigenmode_data is not None:
-                    sources.defer(deferred_msl_sources_jm, grid, mp,
+                    sources.defer(deferred_msl_sources_jm, drive_grid, mp,
                                   n_steps=sizing_n, eigenmode_data=eigenmode_data,
                                   magnetic_sources=mag_sources,
                                   dtype=resolve_coefficient_dtype(sim._precision))
                 else:
                     sources.defer(make_msl_port_sources,
-                        grid, mp, n_steps=sizing_n,
+                        drive_grid, mp, n_steps=sizing_n,
                         mode_profile=mode_profile, dtype=resolve_coefficient_dtype(sim._precision))
             conductors = clear_conductor_edges(
                 conductors, list(_msl_yz_cells(grid, mp)),
@@ -427,29 +436,8 @@ def run_uniform(
     for pe in (*sim._probes, *read_ringdown_probes(sim._probes, "runners/uniform.py")):
         probes.append(_simulation.make_probe(grid, pe.position, pe.component))
 
-    axis_to_index = {"x": 0, "y": 1, "z": 2}
-    for pe in sim._dft_planes:
-        axis_idx = axis_to_index[pe.axis]
-        plane_pos = [0.0, 0.0, 0.0]
-        plane_pos[axis_idx] = pe.coordinate
-        grid_index = grid.position_to_index(tuple(plane_pos))[axis_idx]
-        from rfx.measurement import default_frequency_grid
-        freqs_arr = (
-            pe.freqs
-            if pe.freqs is not None
-            else default_frequency_grid(sim._freq_max, pe.n_freqs)
-        )
-        dft_planes.append(
-            init_dft_plane_probe(
-                axis=axis_idx,
-                index=grid_index,
-                component=pe.component,
-                freqs=freqs_arr,
-                grid_shape=grid.shape,
-                dft_total_steps=sizing_n,
-                region=getattr(sim, "_dft_plane_regions", {}).get(pe.name),
-            )
-        )
+    from rfx.measurement.setup import build_planes
+    dft_planes.extend(build_planes(sim, grid, sizing_n))
 
     if sim._waveguide_ports:
         from rfx.preflight.waveguide import resolve_shared_waveguide_port_freqs, resolve_waveguide_port_freqs
@@ -462,7 +450,7 @@ def run_uniform(
         for pe in sim._waveguide_ports:
             freqs_arr = resolve_waveguide_port_freqs(sim, pe)
             refuse_terminal_source_preparation(sim, "waveguide source preparation")
-            waveguide_ports.append(sim._build_waveguide_port_config(pe, grid, freqs_arr, sizing_n))
+            waveguide_ports.append(sim._build_waveguide_port_config(pe, drive_grid, freqs_arr, sizing_n))
 
     if sim._tfsf is not None:
         if not sim._tfsf.closed_box:
@@ -478,43 +466,15 @@ def run_uniform(
                 raise NotImplementedError(
                     "Oblique (angle_deg != 0) TFSF uses the complex Bloch "
                     "path; not yet supported on it: " + "; ".join(_ob_unsup)
-                    + ". Supported: final `state` and `add_probe` time series "
-                    "(returned as physical fields), or `compute_rcs` for "
+                    + ". Supported: final `state`, `add_probe` time series, flux "
+                    "monitors and DFT plane probes (physical fields), or `compute_rcs` for "
                     "open-domain oblique scattering."
                 )
 
-    floquet_port_configs = []
-    axis_map_str = {"x": 0, "y": 1, "z": 2}
     for fpe in sim._floquet_ports:
-        axis_idx = axis_map_str[fpe.axis]
-        pos_vec = [0.0, 0.0, 0.0]
-        pos_vec[axis_idx] = fpe.position
-        port_grid_index = grid.position_to_index(tuple(pos_vec))[axis_idx]
-
-        fp_f0 = fpe.f0 if fpe.f0 is not None else sim._freq_max / 2
-        fp_freqs = (
-            fpe.freqs
-            if fpe.freqs is not None
-            else jnp.linspace(sim._freq_max / 10, sim._freq_max, fpe.n_freqs)
-        )
-
-        floquet_port_configs.append({
-            "name": fpe.name,
-            "axis": axis_idx,
-            "port_index": port_grid_index,
-            "scan_theta": fpe.scan_theta,
-            "scan_phi": fpe.scan_phi,
-            "polarization": fpe.polarization,
-            "n_modes": fpe.n_modes,
-            "freqs": fp_freqs,
-            "f0": fp_f0,
-            "bandwidth": fpe.bandwidth,
-            "amplitude": fpe.amplitude,
-        })
-
         from rfx.floquet import floquet_port_source
         refuse_terminal_source_preparation(sim, "Floquet source preparation")
-        sources.append(floquet_port_source(grid, fpe, sim._freq_max, sim._domain, sizing_n, dtype=resolve_coefficient_dtype(sim._precision))[1])
+        sources.append(floquet_port_source(drive_grid, fpe, sim._freq_max, sim._domain, sizing_n, dtype=resolve_coefficient_dtype(sim._precision))[1])
 
     from rfx.model.materials import with_components
     from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -531,8 +491,11 @@ def run_uniform(
     run_tensor = materials.components.tensor
     from rfx.model.source_admission import refuse_frozen_drive_edges
     refuse_frozen_drive_edges(run_tensor, frozen_drive_requests)
-    from rfx.model.source_coefficients import resolve_run_sources, drive_materials
-    sources = resolve_run_sources(sources, materials, sim, grid)
+    sheet_ctx = conductors.sheet_context(pec_edge_masks)
+    sheet_ctx = assemble_wall_loss(sim, conductors, sheet_ctx, lane="run_uniform")
+    from rfx.model.materials import with_sheet_law
+    from rfx.model.source_coefficients import resolve_run_sources
+    sources = resolve_run_sources(sources, materials, sheet_ctx)
 
     _, debye, lorentz = sim._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec,
@@ -560,14 +523,12 @@ def run_uniform(
     rlc_metas = None
     if sim._lumped_rlc:
         _rlc_periodic = _simulation.resolve_periodic(grid, periodic)
-        rlc_metas = [build_rlc_meta(grid, spec, drive_materials(materials, sim, grid),
+        rlc_metas = [build_rlc_meta(drive_grid, spec, with_sheet_law(materials, sheet_ctx),
                                     periodic=_rlc_periodic)
                      for spec in sim._lumped_rlc]
         from rfx.lumped import refuse_stacked_solved_elements
         refuse_stacked_solved_elements(sim._lumped_rlc, rlc_metas)
 
-    sheet_ctx = conductors.sheet_context(pec_edge_masks)
-    sheet_ctx = assemble_wall_loss(sim, conductors, sheet_ctx, lane="run_uniform")
     if sim._tfsf is not None and sim._tfsf.closed_box:
         from rfx.boundaries.tfsf import validate_realized_vacuum_boundary
         validate_realized_vacuum_boundary(
@@ -593,9 +554,10 @@ def run_uniform(
         refuse_partial_wire_reference_planes(sim._port_sparameter_entries())
     admit_run_s_matrix(sim, compute_s_params=compute_s_params,
                        conformal_pec=conformal_pec, subpixel_smoothing=subpixel_smoothing)
-    from rfx.measurement.echo_bound import runner_echo_bound
+    from rfx.measurement.echo_bound import runner_echo_and_decay_bounds, with_resolved_ports
     from rfx.measurement.read_bins import declared_read_bins
-    echo_bound = runner_echo_bound(sim, grid, materials,
+    echo_bound, decay_bound = runner_echo_and_decay_bounds(sim, grid, materials,
+        energy_stop=until_decay is not None and until_decay > 0 and radiated_flux_box is None,
         freqs=declared_read_bins(sim, s_param_freqs if (lumped_sparam_specs or wire_sparam_specs or sim._coaxial_ports) and compute_s_params is not False else None, port_freqs=[spec.freqs for spec in (*lumped_sparam_specs, *wire_sparam_specs)], waveguide_ports=waveguide_ports),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
         waveguide_ports=waveguide_ports)
@@ -636,17 +598,17 @@ def run_uniform(
     del materials
 
     if until_decay is not None:
-        from rfx.measurement.decay import advisory_inputs
+        from functools import partial
+        from rfx.measurement.decay import AUTO_END, advisory_inputs
         from rfx.measurement.record_end import drive_end
-        n_end = (drive_end(grid, decay_max_steps, sources=sources, mag_sources=mag_sources,
-                           tfsf=tfsf, waveguide_ports=waveguide_ports)
-                 if until_decay > 0 else None)
+        n_end = None if until_decay <= 0 else AUTO_END if waveguide_ports else drive_end(
+            drive_grid, decay_max_steps, sources=sources, mag_sources=mag_sources, tfsf=tfsf)
         sim_result = prepared_step.advance(stepping_product, _simulation.run_until_decay,
             grid, None,
             decay_by=until_decay,
-            echo_bound=echo_bound,
+            echo_bound=partial(with_resolved_ports, decay_bound, waveguide_ports),
             n_end=n_end,
-            advisory=advisory_inputs(sim, dt=grid.dt, n_table=decay_max_steps),
+            advisory=advisory_inputs(sim, dt=drive_grid.dt, n_table=decay_max_steps),
             check_interval=decay_check_interval,
             min_steps=decay_min_steps,
             max_steps=decay_max_steps,
@@ -752,8 +714,15 @@ def run_uniform(
         s_param_freqs=s_param_freqs,
         off_record=sim._s_param_n_steps_off_record(s_param_n_steps, n_steps, until_decay))
     sparam_read_ids = SReadPorts()
+    fields: list | None = [] if ntff_box is not None else None
     if main_s is not None:
         s_params, freqs_out, sparam_read_ids = main_s
+        if fields is not None:
+            from rfx.measurement.drive_fields import main_drive_field
+            steps = drive_steps(sim_result, n_steps, until_decay=until_decay,
+                                decay_max_steps=decay_max_steps)
+            fields.append(main_drive_field(
+                sim, sim_result, sim_result.ntff_data, ntff_box, grid.dt, steps, freqs_out))
     elif compute_s_params and (lumped_ports or wire_ports):
         if s_param_freqs is None:
             s_param_freqs = jnp.linspace(
@@ -770,7 +739,7 @@ def run_uniform(
         s_params, _, s_settling = compute_lumped_wire_s_matrix_via_scan(
             sim, s_param_freqs, n_steps=sp_n_steps,
             conformal_pec=conformal_pec, conformal_min_weight=conformal_min_weight,
-            return_settling=True,
+            return_settling=True, _drive_fields=fields,
             skip_preflight=True,
             subpixel_smoothing=subpixel_smoothing,
         )
@@ -795,7 +764,7 @@ def run_uniform(
     _stop = getattr(sim_result, "decay_stop", None)
     from rfx.model.wall_loss import band_centre_diagnostics
     return Result(
-        settling_echo_bound=echo_bound,
+        settling_echo_bound=with_resolved_ports(echo_bound, waveguide_ports, sim_result.waveguide_ports),
         diagnostics=(tuple(diagnostics) + ((_stop,) if _stop is not None else ())
                      + band_centre_diagnostics(sim, freqs_out, s_params)),
         realized_geometry=geometry_record,
@@ -804,7 +773,7 @@ def run_uniform(
         s_params=s_params,
         coax_port_metadata=coax_metadata,
         freqs=freqs_out,
-        ntff_data=sim_result.ntff_data,
+        ntff_data=sim_result.ntff_data, drive_fields=tuple(fields or ()),
         ntff_box=ntff_box,
         current_moment_data=sim_result.current_moment_data,
         current_moment_monitor=current_moments,
@@ -815,6 +784,7 @@ def run_uniform(
         ),
         **declared_measurements,
         snapshots=sim_result.snapshots,
+        energy_windows=sim_result.energy_windows,
         snapshot_axes=sim_result.snapshot_axes,
         grid=grid,
         dt=sim_result.dt,

@@ -67,7 +67,7 @@ def test_t2_on_lattice_area_and_traced_fold():
 
 @pytest.mark.parametrize('snap,severity', [('strict', 'error'), ('declared', 'warning')])
 def test_t3_f0_sheet_effective_size(snap, severity):
-    """Closed nodes 4..7 span 3 mm, giving a solved span of 3.7 mm vs 3.5 mm drawn."""
+    """Closed nodes 4..7 span 3 mm, giving a solved span of 3 + sqrt(2)/2 = 3.707 mm vs 3.5 mm drawn."""
     sim = Simulation(10e9, (.024, .016, .012), dx=.001, boundary='pec', snap=snap)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
@@ -78,7 +78,7 @@ def test_t3_f0_sheet_effective_size(snap, severity):
     assert len(issues) == 1
     assert issues[0].severity == severity
     assert 'add_thin_conductor(surface_impedance_f0=...)' in str(issues[0])
-    assert '+5.71%' in str(issues[0])
+    assert '+5.92%' in str(issues[0])
 
 
 
@@ -140,3 +140,16 @@ def test_t5b_2d_half_cell_end_is_refused_under_strict():
     assert float(re.search(r'A_d=([^ ]+)', message)[1]) == pytest.approx(.00375, abs=1e-18)
     assert float(re.search(r'A_r=([^ ]+)', message)[1]) == pytest.approx(.004, abs=1e-18)
     assert 'e=(A_r/A_d)^(1/1)-1=+0.0666666666667' in message
+
+
+@pytest.mark.parametrize("entry", ["Ru", "Fu", "Rg", "Fg", "R2u", "F2u", "R2g", "F2g"])
+def test_film_area_refused_before_step(entry, before_step):
+    """A 5.8 mm square film covers 6 mm on each axis, exceeding the 1% tolerance."""
+    from tests.admission import solve
+
+    profile = {"dz_profile": np.full(10, .001)} if entry.endswith("g") else {}
+    sim = Simulation(10e9, (.010,)*3, dx=.001, boundary="pec", **profile)
+    shape = Box((.0021, .0021, .005), (.0079, .0079, .005))
+    sim.add_thin_conductor(shape, sigma_bulk=100., thickness=35e-6)
+    with pytest.raises(ValueError, match=r"Box DC film: .*sqrt\(A_r/A_d\)-1=\+0\.03448"):
+        solve(sim, entry)

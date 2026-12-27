@@ -442,14 +442,14 @@ def test_thru_preflight_code_set_is_the_contract_set():
 
     2026-09-20, a second code, and it is true of this fixture: the 5 mm
     trace is drawn exactly on five 1 mm cells, and a PEC sheet's in-plane
-    edge is solved about 0.35 cell beyond its last node, so the trace is
-    solved 5.35 mm wide (+7.00 %) -- ``sheet_effective_size``.  The fixture
+    edge is solved 0.354 cell beyond its last node on cubic cells, so the trace
+    is solved 5.354 mm wide (+7.07 %) -- ``sheet_effective_size``.  The fixture
     is a referee for the V/I extraction, not a width-accurate line, and is
     left as drawn; the lock now names both codes.
 
     2026-09-29 (#1375), a third code for the same fact face by face: the
     off-lattice census measures a sheet's in-plane faces at the solved
-    edge, so each on-node trace face reads 0.35 cell = 175 um off
+    edge, so each on-node trace face reads 0.354 cell = 177 um off
     (0.5 mm cells in y) -- ``off_lattice_design_edges``.
 
     A fourth code, true of this fixture: both feed posts are wire ports of
@@ -463,10 +463,10 @@ def test_thru_preflight_code_set_is_the_contract_set():
                      "sheet_effective_size", "wire_port_no_radius"], codes
     size = [str(i) for i in report
             if getattr(i, "code", None) == "sheet_effective_size"]
-    assert "y: drawn 5mm, nodes cover 5mm, solved as 5.35mm" in size[0]
+    assert "y: drawn 5mm, nodes cover 5mm, solved as 5.354mm" in size[0]
     census = [str(i) for i in report
               if getattr(i, "code", None) == "off_lattice_design_edges"]
-    assert "(sheet) y: extent 5mm, worst face residual 175µm" in census[0]
+    assert "(sheet) y: extent 5mm, worst face residual 176.8µm" in census[0]
 
 
 def test_extract_lumped_s11_is_the_decompose_diagonal():

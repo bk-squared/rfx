@@ -30,16 +30,10 @@ def test_run_one_wire_optin_refuses_before_time_loop(monkeypatch):
         "or add a second wire port with it")
 
 
-def test_driver_one_wire_optin_refuses_before_time_loop(monkeypatch):
+def test_driver_one_wire_optin_refuses_before_time_loop(before_step):
     """The direct driver shares run()'s one-wire opt-in refusal."""
     sim = _build_thru(reference_plane_cells=3)
     sim._ports.pop()
-    from rfx.stepping import prepared
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("one-wire opt-in driver reached the time-loop entry")
-
-    monkeypatch.setattr(prepared, "advance", forbidden)
     with pytest.raises(RfxRefusal) as error:
         compute_lumped_wire_s_matrix_via_scan(
             sim, _FREQS, n_steps=1, skip_preflight=True)
@@ -154,15 +148,10 @@ def test_run_all_opted_reaches_time_loop(compute_s_params, monkeypatch):
      "S-parameter solve: set on port(s) 1, not on port(s) 0; "
      "set it on all of them or on none"),
 ])
-def test_driver_partial_optin_refuses_before_time_loop(not_opted, message, monkeypatch):
+def test_driver_partial_optin_refuses_before_time_loop(not_opted, message, before_step):
+    """The direct driver refuses a partial reference-plane declaration before stepping."""
     sim = _build_thru(reference_plane_cells=3)
     sim._ports[not_opted] = replace(sim._ports[not_opted], reference_plane_cells=None)
-    from rfx.stepping import prepared
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("partial opt-in driver reached the time-loop entry")
-
-    monkeypatch.setattr(prepared, "advance", forbidden)
     with pytest.raises(RfxRefusal) as error:
         compute_lumped_wire_s_matrix_via_scan(
             sim, _FREQS, n_steps=1, skip_preflight=True)

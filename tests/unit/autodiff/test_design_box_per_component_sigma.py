@@ -158,7 +158,7 @@ def test_the_box_edge_coefficients_of_a_cell_array_equal_its_averages_as_a_tuple
     s = jnp.asarray(0.01 + 0.05 * rng.random(shape), jnp.float32)
 
     kw = dict(grid=grid, materials=mats, dt=grid.dt, use_cpml=True,
-              use_upml=False, cpml_axes="xyz", use_debye=False,
+              cpml_axes="xyz", use_debye=False,
               use_lorentz=False, use_kerr=False, aniso_eps=None,
               aniso_inv_eps=None, stencil_order=2, bloch=None,
               sheet_impedance=None, cell_metas=())
@@ -200,7 +200,7 @@ def test_a_conductivity_tuple_is_taken_per_edge_not_averaged_again():
     sx = zero.at[idx].set(1.0e3)
 
     kw = dict(grid=grid, materials=mats, dt=grid.dt, use_cpml=True,
-              use_upml=False, cpml_axes="xyz", use_debye=False,
+              cpml_axes="xyz", use_debye=False,
               use_lorentz=False, use_kerr=False, aniso_eps=None,
               aniso_inv_eps=None, stencil_order=2, bloch=None,
               sheet_impedance=None, cell_metas=())

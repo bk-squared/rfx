@@ -296,6 +296,17 @@ def test_literal_paths_interface(tmp_path):
     assert selector.literal_paths('ROOT / "docs" / "guide"', tmp_path, ["docs/guide/a.md"]) == {"docs/guide"}
 
 
+def test_suffix_reader_and_its_importer(tmp_path):
+    tests = tmp_path / "tests/unit"
+    tests.mkdir(parents=True)
+    (tests / "guide_test.py").write_text('PATH = "docs/guide.md"')
+    (tests / "test_user.py").write_text("from .guide_test import PATH")
+    (tests / "other_test.py").write_text('PATH = "docs/other.md"')
+    assert selector.select_tests(["docs/guide.md"], tmp_path) == [
+        "tests/unit/guide_test.py", "tests/unit/test_user.py",
+    ]
+
+
 def test_package_helpers_and_cycles(tmp_path):
     """Package initializers are helpers and cyclic imports reach a fixed point."""
     tests = tmp_path / "tests/unit"
@@ -334,6 +345,8 @@ def test_test_only_selects_direct_importers_of_both_diff_names(tmp_path, change)
         "tests/contracts/test_carry.py": "from tests.unit.test_scene import build",
         "tests/contracts/test_indirect.py": "from .test_carry import build",
         "tests/contracts/test_reader.py": f"PATH = {old!r}",
+        "tests/contracts/literal_test.py": f"PATH = {old!r}",
+        "tests/unit/reader_test.py": "from .test_scene import build",
         "tests/unit/test_alias.py": "import tests.unit.test_scene as scene",
         "tests/unit/test_relative.py": "from . import test_scene",
         "tests/unit/test_other.py": "from tests.other.test_scene import build",
@@ -341,6 +354,7 @@ def test_test_only_selects_direct_importers_of_both_diff_names(tmp_path, change)
     expected = {
         "tests/contracts/test_carry.py", "tests/contracts/test_reader.py",
         "tests/unit/test_alias.py", "tests/unit/test_relative.py",
+        "tests/contracts/literal_test.py", "tests/unit/reader_test.py",
     }
     paths = [old]
     if change == "edit":
@@ -356,12 +370,20 @@ def test_test_only_selects_direct_importers_of_both_diff_names(tmp_path, change)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source)
     assert selector.select_test_only(paths, tmp_path) == sorted(expected)
+    if change == "edit":
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "add", "tests"], cwd=tmp_path, check=True)
+        tree = subprocess.check_output(["git", "write-tree"], cwd=tmp_path, text=True).strip()
+        assert selector.select_test_only(paths, tmp_path, tree) == sorted(expected)
 
 
 @pytest.mark.parametrize("paths,event,head_ref,reduced", [
     (["tests/contracts/test_notcode_test_selector.py"], "pull_request", "feature/tests", True),
     (["tests/deleted/test_removed.py"], "pull_request", "feature/tests", True),
+    (["tests/unit/guide_test.py"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py", "tests/conftest.py"], "pull_request", "feature/tests", False),
+    (["tests/unit/test_a.py", "docs/public/run/memory-and-speed.mdx"], "pull_request", "feature/tests", False),
+    (["tests/unit/test_a.py", "docs/guides/sparameter_support_matrix.json"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py", "pyproject.toml"], "pull_request", "feature/tests", False),
     (["tests/unit/test_a.py"], "pull_request", "merge-train/batch", False),
     (["docs/index.md"], "pull_request", "merge-train/batch", False),

@@ -4,7 +4,7 @@ The function maps a continuous-fill PEC occupancy field to an
 inverse-permittivity tensor for ``update_e_aniso_inv`` — the AD-traceable
 analogue of the ``pec_shapes`` branch in ``compute_inv_eps_tensor_diag``.
 Since #1197 it is the lattice ownership contract's own edge rule
-(``_volume_occupancy_masks``): an edge is conductor to the degree the
+(the product of ``1 - o`` over its four cells): an edge is conductor to the degree the
 cells sharing it are occupied. These tests verify:
 
   1. Limit cases — pure vacuum (occ=0) gives 1/ε background; pure PEC
@@ -179,3 +179,15 @@ def test_occupancy_floor_is_vacuum_and_has_zero_gradient():
         expected_gradient = 0. if value < threshold else -4. * (1. - value) ** 3
         np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
         np.testing.assert_allclose(gradient, expected_gradient, rtol=1e-6, atol=1e-7)
+
+
+@pytest.mark.parametrize("density", [.9, .98, .99, .995])
+def test_nearly_full_metal_keeps_its_remainder_and_slope(density):
+    """Four cells of one density x leave (1 - x)^4 of the edge, with slope -4 (1 - x)^3, in single precision."""
+    grid = _grid(4, 4, 4)
+    rest = 1. - np.float64(np.float32(density))
+    for c in range(3):
+        value, slope = jax.value_and_grad(lambda x: kottke_inv_eps_from_occupancy(
+            grid, jnp.full(grid.shape, x, jnp.float32))[c][2, 2, 2])(jnp.float32(density))
+        assert float(value) == pytest.approx(rest**4, rel=1e-6)
+        assert float(slope) == pytest.approx(-4 * rest**3, rel=1e-6)

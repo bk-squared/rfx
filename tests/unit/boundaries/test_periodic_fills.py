@@ -112,7 +112,7 @@ def test_composite_thin_boxes_translate_without_extra_endpoint_cells(kind, mater
     from rfx.geometry.via import Via
     def arrays(shift):
         x = L + .2 * DX - shift * DX
-        shape = (Via(center=(x, 3.1 * DX), drill_radius=.2 * DX,
+        shape = (Via(center=(x, 3.1 * DX), drill_radius=(.7 if material == 'pec' else .2) * DX,
                      pad_radius=1.6 * DX, layers=[(1.2 * DX, 4.4 * DX)])
                  if kind == 'via' else
                  CurvedPatch(center=(x, 3.1 * DX, 1.2 * DX), length=4.6 * DX,

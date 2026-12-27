@@ -83,12 +83,12 @@ def test_cells_are_overridden_before_realization_and_stamps_stay_on_their_edges(
 
 
 @pytest.mark.parametrize("field,keyword,operand", [
-    ("eps_r", "eps_override", "upml_eps"),
-    ("sigma", "sigma_override", "upml_sigma"),
+    ("eps_r", "eps_override", "eps_update"),
+    ("sigma", "sigma_override", "sigma_update"),
 ])
-def test_upml_override_keeps_the_cell_owned_convention(field, keyword, operand):
+def test_equal_cells_keep_four_derivatives_and_one_stamp(field, keyword, operand):
     grid = _grid()
-    values = jnp.arange(64, dtype=jnp.float32).reshape(grid.shape) / 8 + 1
+    values = jnp.full(grid.shape, 2., dtype=jnp.float32)
     def consume(a):
         m = apply_material_overrides(_cells(grid.shape), **{keyword: a})
         return getattr(realize_components(_stamp(m, field, 2, (2, 2, 2), 2.),
@@ -98,7 +98,7 @@ def test_upml_override_keeps_the_cell_owned_convention(field, keyword, operand):
         expected = values.at[2, 2, 2].add(2.) if axis == 2 else values
         np.testing.assert_array_equal(actual[axis], expected)
     grad = jax.grad(lambda a: consume(a)[2][2, 2, 2])(values)
-    np.testing.assert_array_equal(grad, jnp.zeros_like(values).at[2, 2, 2].set(1.))
+    np.testing.assert_array_equal(grad, jnp.zeros_like(values).at[1:3, 1:3, 2].set(.25))
 
 
 def test_override_keeps_debye_and_lorentz_occupancy():

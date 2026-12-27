@@ -9,7 +9,7 @@ CPML kernel retains its per-axis, per-face spacing implementation.
 from __future__ import annotations
 
 from rfx.stepping.slab import (
-    Slab, Fill, cut, cut_poles, cut_pole_coeffs, fill_pole_rows, stage_poles,
+    Slab, Fill, cut, cut_poles, cut_pole_coeffs, fill_pole_rows, stage_poles, split_pole_state,
     _vacuum_dispersion_values, vacuum_dispersion_values, shard_stacked, shard_stacked_poles,
 )
 
@@ -113,19 +113,21 @@ def stage_dispersion_slabs(materials, dt, debye_spec, lorentz_spec,
             out.append(None)
             continue
         poles, masks = spec
+        from rfx.model.pole_support import mask_support
+        box = mask_support((nx,) + materials.eps_r.shape[1:], masks, high_wall=high_wall)
         masks = jax.tree.map(
             lambda a: cut(a, Slab(nx, n_devices, ghost), "pole_mask", mesh=sharding),
             masks)
         out.append(stage_slab_pole_coeffs(
             poles, masks, dt, kind, sharding.mesh, nx_per, nx,
-            (n_devices * (nx_per + 2 * ghost),) + materials.eps_r.shape[1:], high_wall=high_wall))
+            (n_devices * (nx_per + 2 * ghost),) + materials.eps_r.shape[1:], high_wall=high_wall, box=box))
     return tuple(out)
 
 
 from rfx.model.electric_metrics import slab_cell_sizes, slab_metric_kwargs
 
 
-def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, high_wall, grid=None):
+def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, high_wall, grid=None, box=None):
     """Fixed ADE terms and zero carry; E coefficient slots stay ``None``.
 
     The compiled setup contains only pole-mask means and their fixed ADE
@@ -140,17 +142,17 @@ def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, h
         if len(fractions) != len(poles):
             raise ValueError(f"Expected {len(poles)} {kind} masks, got {len(fractions)}")
         if kind == "debye":
-            alpha, beta = debye_pole_coeffs(poles, dt, shape_local, fractions)
-            coeffs = DebyeCoeffs(None, None, None, alpha, beta)
+            relax, beta = debye_pole_coeffs(poles, dt, shape_local, fractions)
+            coeffs = DebyeCoeffs(None, None, None, relax, beta)
         else:
             damping, restoring, c = lorentz_pole_coeffs(poles, dt, shape_local, fractions)
-            coeffs = LorentzCoeffs(ca=None, cb=None, cc=None, damping=damping, restoring=restoring, c=c)
+            coeffs = LorentzCoeffs(loss=None, cb=None, cc=None, damping=damping, restoring=restoring, c=c)
         return _pad_slab_dispersion_coeffs(coeffs, dt, nx_per, nx, rank=rank)
 
     state_type = DebyeState if kind == "debye" else LorentzState
     return stage_poles(local, masks, Slab(nx, mesh.size), shape[1:], mesh=mesh,
                        n_poles=len(poles), state_type=state_type,
-                       dtype=ade_state_dtype(jnp.float32), kind=kind)
+                       dtype=ade_state_dtype(jnp.float32), kind=kind, box=box)
 
 
 
@@ -323,21 +325,19 @@ def _split_materials(materials, n_devices, ghost=1):
 
 
 def _split_debye_coeffs(coeffs: DebyeCoeffs, n_devices, ghost=1, *, dt):
-    return cut_pole_coeffs(coeffs, Slab(jax.tree.leaves(coeffs.ca)[0].shape[0], n_devices, ghost),
+    return cut_pole_coeffs(coeffs, Slab(jax.tree.leaves(coeffs.loss)[0].shape[0], n_devices, ghost),
                            "debye", dt=dt)
 
 
-def _split_debye_state(state: DebyeState, n_devices, ghost=1):
-    return cut_poles(state, Slab(state.px.shape[1], n_devices, ghost), "debye_state")
+_split_debye_state = partial(split_pole_state, kind="debye_state")
 
 
 def _split_lorentz_coeffs(coeffs: LorentzCoeffs, n_devices, ghost=1, *, dt):
-    return cut_pole_coeffs(coeffs, Slab(jax.tree.leaves(coeffs.ca)[0].shape[0], n_devices, ghost),
+    return cut_pole_coeffs(coeffs, Slab(jax.tree.leaves(coeffs.loss)[0].shape[0], n_devices, ghost),
                            "lorentz", dt=dt)
 
 
-def _split_lorentz_state(state: LorentzState, n_devices, ghost=1):
-    return cut_poles(state, Slab(state.px.shape[1], n_devices, ghost), "lorentz_state")
+_split_lorentz_state = partial(split_pole_state, kind="lorentz_state")
 
 
 

@@ -121,8 +121,8 @@ def test_public_signatures_and_incident_slot():
     assert tuple(inspect.signature(coax_port.init_coax_records).parameters) == ('carry', 'plan', 'n_steps')
     assert tuple(inspect.signature(coax_port.update_coax).parameters) == ('carry', 'state', 'step', 'dt', 'table', 'freqs')
     from rfx._internal._uniform_specs import WirePortSParamSpec, LumpedPortSParamSpec, SimResult
-    assert WirePortSParamSpec._fields == ('mid_i', 'mid_j', 'mid_k', 'component', 'freqs', 'impedance', 'live_cells', 'excite')
-    assert LumpedPortSParamSpec._fields == ('i', 'j', 'k', 'component', 'freqs', 'impedance', 'excite')
+    assert WirePortSParamSpec._fields == ('mid_i', 'mid_j', 'mid_k', 'component', 'freqs', 'impedance', 'live_cells', 'excite', 'source')
+    assert LumpedPortSParamSpec._fields == ('i', 'j', 'k', 'component', 'freqs', 'impedance', 'excite', 'source')
     assert {'wire_port_sparams', 'lumped_port_sparams', 'wire_refplane_sparams', 'sparam_time_records', 'coax_sparam_accs'} <= set(SimResult._fields)
     assert not any('comp' in field and 'sparam' in field for field in SimResult._fields)
     zeros = jnp.zeros(2, jnp.complex64)

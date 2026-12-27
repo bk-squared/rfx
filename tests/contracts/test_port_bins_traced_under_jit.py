@@ -29,7 +29,7 @@ def _scene(kind, path):
                      extent=.002 if kind == 'wire' else None,
                      waveform=GaussianPulse(f0=2e9, bandwidth=.9))
     elif kind == 'coax':
-        mesh = {'dz_profile': np.linspace(.4e-3, .6e-3, 104)} if graded else {}
+        mesh = {'dz_profile': np.r_[np.full(101, .0005), .00045, .00055, .0005]} if graded else {}
         sim = Simulation(freq_max=10e9, domain=(.012, .012, .052), dx=.0005,
                          boundary='cpml', cpml_layers=4, snap='declared', **mesh)
         sim.add_coaxial_port((.006, .006, .050), face='bottom', pin_length=0,
@@ -174,22 +174,23 @@ def test_port_bins(kind, path, ringdown):
     actual = _evaluate(lambda: _call(sim, path, ringdown, jnp.asarray(REQUEST)), compiled=True)
     print(f'REACH {kind}-{path}, ringdown={ringdown}, staged={actual[2]}', file=sys.stderr)
 
-    if kind == 'coax' and path != 'uniform':
+    if kind == 'coax' and path.startswith('multi-'):
         leading = {
-            'graded': 'The graded forward() lane (fwd_nonuniform): a coaxial port (add_coaxial_port) is not carried',
             'multi-uniform': 'The forward(distributed=True) lane (fwd_distributed): a coaxial port (add_coaxial_port) is not carried',
             'multi-graded': 'The forward(distributed=True) lane (fwd_distributed_nu): a coaxial port (add_coaxial_port) is not carried',
         }[path]
         _same_refusal(eager, actual, RfxUnsupported, leading)
-    elif ringdown and path.startswith('multi-'):
-        _same_refusal(eager, actual, RfxUnsupported,
-                      'forward(ringdown=...) is not supported with distributed=True')
     elif ringdown and kind != 'wire':
+        caller = 'run/forward' if path.startswith('multi-') else 'forward'
         _same_refusal(eager, actual, RfxUnsupported,
-                      'forward(ringdown=...) completes wire-port S-parameters only;')
+                      f'{caller}(ringdown=...) completes wire-port S-parameters only;')
     elif ringdown:
         concrete = _evaluate(lambda: _call(sim, path, ringdown, REQUEST), compiled=True)
-        if path == 'graded' and eager[1] is not None:
+        if path == 'multi-uniform' and concrete[2]:
+            _success(eager)
+            _refusal(concrete, NotImplementedError,
+                     'forward(distributed=True) on a uniform mesh cannot compute port S-parameters')
+        elif path.endswith('graded') and eager[1] is not None:
             assert type(eager[1]) is ValueError
             assert 'is still on inside the identification window' in str(eager[1])
             _same_refusal(eager, concrete, ValueError, 'forward(ringdown=...):')

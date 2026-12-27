@@ -19,7 +19,7 @@ from rfx.stepping.lumped import update_rlc_elements
 from rfx.stepping.conductors import apply_sheet_impedance_e
 from rfx.lumped import LumpedRLCSpec, build_rlc_meta, init_rlc_state, update_rlc_element
 from rfx.materials.thin_conductor import (
-    SheetImpedanceCtx, sheet_update_coeffs,
+    SheetImpedanceCtx, sheet_edge_coeffs,
 )
 from rfx.simulation import _StepContext, make_core_step
 
@@ -71,14 +71,14 @@ def _reference(ctx, carry, source, sheet_coeffs):
         st = apply_sheet_impedance_e(st, (old.ex, old.ey, old.ez), curls,
                                     ctx.sheet_impedance, sheet_coeffs)
     st = apply_pec_faces(st, ctx.pec_faces_frozen)
+    before = st.ez
+    st = inject_drives(st, ctx.drives.electric, source)
     rlc = ()
     if ctx.use_lumped_rlc:
         meta = ctx.rlc_meta[0]
         st, next_rlc = update_rlc_element(st, carry['rlc_states'][0], meta,
                                          old.ez[meta.i, meta.j, meta.k])
         rlc = tuple(next_rlc)
-    before = st.ez
-    st = inject_drives(st, ctx.drives.electric, source)
     return (st.ex, st.ey, st.ez, st.hx, st.hy, st.hz, before, *rlc)
 
 
@@ -102,7 +102,7 @@ def test_conductors_and_sources_match_independent_single_device_step(kind):
         frame.extras['before'] = frame.carry['before']
     core = make_core_step(ctx, hooks={HookPoint.BEFORE_SOURCES: (before,),
                                       HookPoint.STEP_END: (end,)})
-    coeffs = (sheet_update_coeffs(ctx.sheet_impedance.sigma_sheet, ctx.materials, ctx.dt)
+    coeffs = (sheet_edge_coeffs(ctx.sheet_impedance, ctx.materials.components, ctx.dt)
               if ctx.use_sheet_impedance else None)
     source = jnp.array([2.], dtype=jnp.float32)
     def actual(carry):
@@ -270,7 +270,7 @@ def _graded_scene(kind):
         values['use_sheet_impedance'] = True
         mask = jnp.zeros(shape, dtype=bool).at[0:4, 2, 1:4].set(True)
         sheet = SheetImpedanceCtx(mask, jnp.zeros_like(mask), mask, mask * 2.)
-        coeffs = sheet_update_coeffs(sheet.sigma_sheet, materials, grid.dt)
+        coeffs = sheet_edge_coeffs(sheet, materials.components, grid.dt)
     else:
         values['use_lumped_rlc'] = True
         spec = LumpedRLCSpec(R=500., L=1e-9, C=.2e-12,
@@ -305,14 +305,14 @@ def _graded_reference(ctx, carry, source, invariants):
         st = apply_sheet_impedance_e(st, (old.ex, old.ey, old.ez), curls,
                                     invariants['sheet_impedance'], invariants['sheet_coeffs'])
     st = apply_pec_faces(st, ctx._pec_faces_frozen)
+    before = st.ez
+    st = inject_drives(st, invariants['drives'], source)
     rlc = ()
     if ctx.use_lumped_rlc:
         meta = ctx.rlc_metas[0]
         st, next_rlc = update_rlc_element(st, carry['rlc_states'][0], meta,
                                          old.ez[meta.i, meta.j, meta.k])
         rlc = tuple(next_rlc)
-    before = st.ez
-    st = inject_drives(st, invariants['drives'], source)
     return (st.ex, st.ey, st.ez, st.hx, st.hy, st.hz, before, *rlc)
 
 

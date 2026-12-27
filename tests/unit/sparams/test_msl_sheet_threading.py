@@ -401,8 +401,8 @@ def test_o3_loss_ladder_strictly_decreasing():
             f"{s21[a]:.6f} -> {s21[b]:.6f}")
 
 
-O3_MEAN_S21 = {"rs_tiny": 0.9992052912712097,
-               "rs1": 0.996430516242981, "rs5": 0.9962400197982788}
+O3_MEAN_S21 = {"rs_tiny": 0.9992052316665649,
+               "rs1": 0.9965813755989075, "rs5": 0.9960505366325378}
 O3_DRIFT_TOL = 4e-7
 
 
@@ -418,6 +418,10 @@ def test_o3_mean_s21_drift_lock(record_property):
     float32 sums drifted 7.5e-6 of the peak. The platform notes below describe the previous, macOS-centred pins.
 
     #1266 rescaled this source by 76.568 (port drive = stamped conductance × source field); main with the same pure rescale reads the same values, so the re-pin carries no physics change; a rescale alone moves these values by up to 2.1e-6 (×76.6) and 3e-7 (×64).
+
+    Re-pinned 2026-12-26 on x86 Linux CPU readings: the sheet is solved at its drawn width of 1.4 mm (#3677),
+    where the outermost rows had carried 1.3546 mm. Rs0 = 1 and 5 ohm/sq moved by +1.509e-4 and -1.895e-4. With the
+    drawing narrowed to the former width and length, the new code reads the former values within 1.2e-7.
 
     Tolerance: 4e-7, carried over from the previous pin, not re-derived. It was the
     largest difference measured between runs of this fixture on one tree (1d10ee45,

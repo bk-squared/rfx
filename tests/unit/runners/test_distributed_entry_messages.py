@@ -6,6 +6,7 @@ import pytest
 
 from rfx import Simulation
 from rfx.boundaries.spec import BoundarySpec
+from rfx.errors import RfxUnsupported
 from tests._multi_device_scene import host_devices
 
 
@@ -98,13 +99,13 @@ def test_smoothing_refusal_names_entry(graded, entry, expected, remedy):
     assert remedy in str(exc.value)
 
 
-def _wire_sim(*, graded=False, pmc=False):
+def _port_sim(*, graded=False, pmc=False, extent=3e-3):
     sim = Simulation(
         freq_max=10e9, domain=(0.02,) * 3, dx=1e-3,
         boundary=BoundarySpec(x="pec", y="pmc", z="pec") if pmc else "pec",
         **({"dz_profile": [0.9e-3, 1.1e-3] * 10} if graded else {}),
     )
-    sim.add_port((10e-3, 10e-3, 5e-3), "ez", impedance=50.0, extent=3e-3)
+    sim.add_port((10e-3, 10e-3, 5e-3), "ez", impedance=50.0, extent=extent)
     sim.add_probe((10e-3, 10e-3, 14e-3), "ez")
     return sim
 
@@ -118,7 +119,7 @@ def test_pmc_wire_refusal_names_entry(entry, option):
     else:
         kwargs["compute_s_params"] = False
     with pytest.raises(NotImplementedError) as exc:
-        getattr(_wire_sim(pmc=True), entry)(**kwargs)
+        getattr(_port_sim(pmc=True), entry)(**kwargs)
     assert f"are not supported with {option};" in str(exc.value)
     assert f"Use one device (omit {option})." in str(exc.value)
 
@@ -134,11 +135,19 @@ def test_pmc_wire_refusal_names_entry(entry, option):
 )
 def test_wire_s_param_n_steps_reason_matches_the_mesh(graded, path, reason):
     with pytest.raises(NotImplementedError) as exc:
-        _wire_sim(graded=graded).run(
+        _port_sim(graded=graded).run(
             n_steps=8, devices=host_devices(2), skip_preflight=True,
             compute_s_params=True, s_param_freqs=[5e9], s_param_n_steps=16)
     assert path in str(exc.value)
     assert reason in str(exc.value)
+
+
+@pytest.mark.parametrize("steps, compute", [(140, None), (35, False)])
+def test_graded_lumped_port_refuses_off_record_s_param_n_steps(steps, compute):
+    with pytest.raises(RfxUnsupported, match="s_param_n_steps"):
+        _port_sim(graded=True, extent=None).run(
+            n_steps=70, devices=host_devices(2), skip_preflight=True,
+            compute_s_params=compute, s_param_freqs=[5e9], s_param_n_steps=steps)
 
 
 def test_forward_refinement_remedy_points_to_run():

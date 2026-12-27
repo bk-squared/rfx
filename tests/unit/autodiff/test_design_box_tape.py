@@ -501,12 +501,6 @@ def test_fence_sheet_inside_the_box():
         _forward_with_box(sim)
 
 
-def test_fence_upml():
-    sim = _sim(boundary="upml")
-    with pytest.raises(NotImplementedError, match="upml"):
-        _forward_with_box(sim)
-
-
 def test_fence_dispersive_material():
     from rfx.materials.debye import DebyePole
 
@@ -583,7 +577,7 @@ def test_fence_anisotropic_and_bloch_paths():
     spec = DesignBoxSpec(bounds=(10, 13, 9, 12, 8, 11),
                          eps_r=jnp.ones((3, 3, 3), jnp.float32))
     common = dict(grid=grid, materials=materials, dt=grid.dt, use_cpml=True,
-                  use_upml=False, cpml_axes="xyz", use_debye=False,
+                  cpml_axes="xyz", use_debye=False,
                   use_lorentz=False, use_kerr=False, aniso_eps=None,
                   aniso_inv_eps=None, stencil_order=2, bloch=None,
                   sheet_impedance=None, cell_metas=())
@@ -615,7 +609,7 @@ def test_fence_on_an_axis_the_grid_does_not_absorb_but_the_run_does():
     mats = init_materials(tuple(grid.shape))
     box = (0, 3, 4, 7, 6, 9)
     spec = DesignBoxSpec(bounds=box, eps_r=jnp.ones((3, 3, 3), jnp.float32) * 2.0)
-    kw = dict(grid=grid, materials=mats, dt=grid.dt, use_cpml=True, use_upml=False,
+    kw = dict(grid=grid, materials=mats, dt=grid.dt, use_cpml=True,
               use_debye=False, use_lorentz=False, use_kerr=False, aniso_eps=None,
               aniso_inv_eps=None, stencil_order=2, bloch=None,
               sheet_impedance=None, cell_metas=())
@@ -642,7 +636,7 @@ def test_fence_design_box_flush_against_a_periodic_face():
                 cpml_layers=0, cpml_axes="")
     mats = init_materials(tuple(grid.shape))
     common = dict(grid=grid, materials=mats, dt=grid.dt, use_cpml=False,
-                  use_upml=False, cpml_axes="", use_debye=False,
+                  cpml_axes="", use_debye=False,
                   use_lorentz=False, use_kerr=False, aniso_eps=None,
                   aniso_inv_eps=None, stencil_order=2, bloch=None,
                   sheet_impedance=None, cell_metas=())

@@ -39,7 +39,7 @@ to rasterize.
 | Kind | What it is | Declare it with | An E edge is PEC when |
 |---|---|---|---|
 | **volume** | a set of cells | `sim.add(shape, material="pec")` with `Box`, `Sphere`, `Cylinder` | the edge touches an occupied cell |
-| **sheet** | a footprint on one node plane, zero thickness | `sim.add_thin_conductor(shape)`, or a zero-thickness `Box` in `sim.add()` | the edge lies in the plane and both its end nodes are in the footprint |
+| **sheet** | a footprint on one node plane, zero thickness | `sim.add_thin_conductor(shape)`, or a zero-thickness `Box` in `sim.add()` | the edge lies in the plane and the whole edge is in the footprint (for a custom mask rfx checks both ends and the middle) |
 | **wire** | a path of edges | `PolylineWire(points, radius=0)` | the edge lies on the path |
 
 ### Where things sit
@@ -55,9 +55,11 @@ along their own axis.
   refused.
 - **Sheets** land on the node plane nearest the shape's mid-plane along its
   normal. An exact half-cell tie goes to the lower plane.
-- **Sheet edges.** Preflight takes a sheet's in-plane free edge to lie 0.35
-  cell beyond its last node. [Thin conductors](#thin-conductors) shows how to
-  mesh for it, and [Accuracy](#accuracy) says where the 0.35 was measured.
+- **Sheet edges.** A sheet's in-plane free edge is solved
+  `1/4 * sqrt(h_t^2 + h_n^2)` beyond its last node, with `h_t` the cell across
+  the edge and `h_n` the cell normal to the sheet (0.354 cell for square
+  cells). [Thin conductors](#thin-conductors) shows how to mesh for it, and
+  [Accuracy](#accuracy) says where the rule holds.
 
 ### What follows
 
@@ -105,22 +107,15 @@ from rfx.mesh_edges import edge_aware_profiles
 domain = (0.05, 0.03, 0.01)
 trace = Box((0.010, 0.014, 0.0016), (0.040, 0.016, 0.0016))
 sim = Simulation(freq_max=10e9, domain=domain, dx=0.5e-3, boundary="cpml",
-                 **edge_aware_profiles(domain, 0.5e-3, sheets=[trace], axes="xyz"))
+                 **edge_aware_profiles(domain, 0.5e-3, sheets=[trace], axes="xyz",
+                                       equal_normal_cells=True))
 sim.add_thin_conductor(trace, sigma_bulk=5.8e7, thickness=35e-6)
 ```
 
-The mesh from `edge_aware_profiles` puts the trace's last nodes 0.35 cell
-inside the edges of its drawn 2 mm width and 30 mm length. The 0.35 was
-measured where the cell normal to the sheet is as long as the in-plane cell
-beside its edge, with the same cell on both sides of the sheet. Here the z
-cells below and above the trace are 0.343 and 0.414 mm and the in-plane cell
-beside each side edge is 0.426 mm, ratios of 0.81 and 0.97; beside each end
-it is 0.494 mm, ratios of 0.69 and 0.84. Interpolated between the
-ratios measured for a free sheet in vacuum (1/2 and 1, in
-[Check the model on the grid](/rfx/check/model-on-grid/#accuracy)), with the
-same cell on both sides, the trace would be 1.983 to 2.005 mm wide and 29.96
-to 29.99 mm long in vacuum. With a different cell on each side, as here, the
-offset has not been measured. On a uniform 0.5 mm mesh
+With `equal_normal_cells=True` the mesh has equal cells above and below the
+trace and two equal cells on each side of its edges, and it puts the trace's
+last nodes as far inside the drawn edges as the edges are solved beyond them.
+The trace is then solved at its drawn 2 mm by 30 mm. On a uniform 0.5 mm mesh
 preflight predicts 2.35 mm, and `run()` refuses the trace (`sheet_effective_size`; see
 [Mesh lines at sheet edges](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)).
 
@@ -133,12 +128,39 @@ normal to the sheet):
 | `sigma_bulk < 1e6` (resistive film, ink) | lossy sheet with conductivity `sigma_bulk * thickness / d`, preserving the sheet resistance 1/(σ·t) |
 | `surface_impedance_f0=f0` | resistive sheet with Rs = √(π f0 μ0 / σ_bulk), same footprint and edges as the PEC sheet |
 
+Rs is the resistance of one metal face. A real strip carries current on both
+faces, and its thickness spreads the current at its edges, so a strip declared
+with `surface_impedance_f0` reads too much conductor loss on any mesh: 1.6 to 3
+times that of a 17.5 or 35 µm copper foil on three microstrips calculated at 10
+and 20 GHz. Take its loss as an upper estimate, or draw the strip as a solid
+([Conductor loss of a strip](#conductor-loss-of-a-strip)). On a ground plane with
+the field on one side, Rs is right.
+
+The strip conducts over its drawn width wherever its edges lie on the mesh. The
+loss of a metal strip still depends on the mesh, because its current crowds into
+the outermost row of grid edges: against the converged loss of the same sheet it
+is 1 to 16 % too low with 16 and 32 cells across a gold strip on an
+`edge_aware_profiles` mesh.
+
 A lossy film covers the squares the grid draws in its node plane (the cell
-faces in that plane) whose centres lie inside its drawing. It gets no edge
-offset: its edges are the sides of those squares, and a film whose squares
-miss its drawn area by more than 1 % in equivalent length is
+faces in that plane) whose centres lie inside its drawing. A film whose
+squares miss its drawn area by more than 1 % in equivalent length is
 refused (see [Inputs rfx refuses](#inputs-rfx-refuses)) unless
-`snap="declared"`. A gap drawn between two lossy films on one plane stays open
+`snap="declared"`. Where the film's current
+ends at an edge, as on a resistive patch that nothing joins, a film of low
+sheet resistance acts longer than drawn, as a metal sheet does: with its edges
+on mesh lines the reflection dip of a square film of 10 or 35 ohm per square
+reads about 7 % low with 12 cells across it, 3.5 % with 24 and 1.8 % with 48.
+Preflight therefore judges such a film by its solved size. `run()` refuses it
+when that size is more than 1 % off, and the mesh of
+[`edge_aware_profiles(..., equal_normal_cells=True)`](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)
+solves it at its drawn size. This holds up to 35 ohm per square with cells up
+to 1/30 of the free-space wavelength; beyond that the size of a film is known
+to about 0.25 cell at each edge. A round or slanted edge of such a film
+is solved as steps of whole cells, and there it is the loss that comes out too
+high, about in proportion to the cell. Preflight says so (`film_edge_loss`) and
+gives an upper value for a film that is compact and alone in its plane.
+A gap drawn between two lossy films on one plane stays open
 at any width, as between metal sheets: where both films reach the same row of
 cells along the gap, the film that covers less of that row gives it up, so the
 gap is solved at least one cell wide. When the cell widths or the film
@@ -177,6 +199,70 @@ in. If you leave a vacuum slot for the foil between two dielectric boxes, the
 E edges on the sheet plane sit in vacuum and the stack-up gains a thin air
 layer. Extend the dielectric to the sheet plane; preflight flags the slot.
 
+### Conductor loss of a strip
+
+A real strip carries current on all its faces, and most of it near its edges.
+To include its loss, draw the strip as a PEC solid at least one cell thick and
+give that solid wall loss. Here 6.9 mm of a microstrip between two microstrip
+ports is copper:
+
+```python
+from rfx import Box, Simulation
+from rfx.boundaries.spec import Boundary, BoundarySpec
+
+h = 0.254e-3                                    # substrate height
+dx = h / 3
+lx, ly = 213 * dx, 35 * dx
+y0, y1 = 14 * dx, 21 * dx                       # strip 0.593 mm wide
+x0, x1 = 65 * dx, 147 * dx                      # copper from x0 to x1
+
+line = Simulation(freq_max=5e9, domain=(lx, ly, 24 * dx), dx=dx, cpml_layers=8,
+                  boundary=BoundarySpec(x="cpml", y="cpml",
+                                        z=Boundary(lo="pec", hi="cpml")))
+line.add_material("laminate", eps_r=3.66)
+line.add(Box((0, 0, 0), (lx, ly, h)), material="laminate")
+copper = Box((x0, y0, h), (x1, y1, h + dx))
+for strip in (Box((0, y0, h), (x0, y1, h + dx)), copper,
+              Box((x1, y0, h), (lx, y1, h + dx))):
+    line.add(strip, material="pec")
+line.add_wall_loss(shape=copper, sigma_bulk=5.8e7, f0=3.5e9)
+for x, direction in ((24 * dx, "+x"), (lx - 24 * dx, "-x")):
+    line.add_msl_port(position=(x, ly / 2, 0), width=y1 - y0, height=h,
+                      direction=direction)
+```
+
+`line.compute_msl_s_matrix()` returns an S21 that includes this loss. It warns that
+the feed line is too short for a clean measurement, because the start of the
+copper counts as a reflector. S21 is not affected: all probe planes lie before it.
+
+- **Ends:** keep the strip lossless inside the absorber, where rfx refuses a
+  lossy solid, and from each port to its last probe plane.
+- **Loss per length:** run two copper lengths and divide the change of |S21| in
+  dB by the change of length. The ports cancel. On this line, with a surface
+  resistance of 0.1 ohm, that gives 9.7 dB/m, 8 % less than the static current of
+  the strip (10.55 dB/m). For a closer value read the power: put two
+  `add_flux_monitor` planes across the copper, let the line run into the
+  absorber, and take off the drop of the same line with a lossless strip. That
+  gives 10.2 dB/m.
+- **Frequency:** the surface resistance is that of `f0` over the whole band. A
+  small loss in dB at another frequency f is that value times √(f/f0).
+- **Ground:** a PEC domain face under an absorber on another axis cannot be
+  lossy. Draw a PEC plate of its own and give it wall loss in the same way.
+- **Metal thickness:** the surface resistance assumes metal several skin depths
+  thick. Thinner metal loses more.
+- **Round or slanted metal** loses 14 to 26 % too much in our cases, however fine
+  the mesh: its loss follows the steps the mesh makes of it.
+- **Rough foil is not modelled.** It loses more than smooth metal.
+
+**Accuracy.** On a gold strip 51 µm wide and 9 µm thick on 75 µm of GaAs (Rautio
+and Demir, IEEE Transactions on Microwave Theory and Techniques, 2003), rfx reads
+93 % of the loss measured from 2 to 19 GHz, in the median, and 86 to 94 % of the
+authors' converged calculation from 10 to 20 GHz. The last of four meshes, 34
+cells across the width and 6 through the thickness, changed the result by at most
+1.6 % from 4 to 20 GHz. The dielectric loss, 5 % of the total at 10 GHz, was added
+from a formula. In dB, for 6.888 mm at 10 GHz: rfx −0.293, measured −0.292, calculated by the
+authors −0.340.
+
 ### Pinned sheets
 
 `sim.add_pinned_sheet(plane_index=..., i_range=..., j_range=..., normal_axis=2)`
@@ -207,15 +293,20 @@ between them live, so the gap is solved at least one cell wide; how wide
 depends on which nodes each sheet reaches (a narrow gap across a node is
 solved two cells wide). Draw a gap at its real width on a mesh that resolves
 it. Preflight warns when a gap between PEC volumes declared with
-`material="pec"` is under three cells (`mesh_resolution`); it does not check
-sheets, so read `fidelity_report()` for those.
+`material="pec"` is under three cells (`mesh_resolution`). It compares bounding
+boxes, each body with the next four declared, so it misses a gap between bodies
+side by side across a diagonal. It does not check sheets, so read
+`fidelity_report()` for those.
 
 ### Curved metal
 
 Metal on a curved or slanted surface lands as a staircase of cell faces. On a
 uniform mesh on one device, `run(conformal_pec=True)` weights the update at the
 cut cells instead: each cut E edge uses its PEC-free length and each cut H face
-its PEC-free area, and a stability clamp keeps the ordinary time step. Left at
+its PEC-free area. The solver limits each edge and then each cut cell as a whole,
+so the ordinary time step holds. This can shorten edges between two bodies less
+than a cell apart: resolve a narrow gap with a finer mesh before you use the
+field in it. Left at
 its default (`None`), `conformal_pec` turns on when an axis of a
 `BoundarySpec` is declared `Boundary(lo="pec", hi="pec", conformal=True)`.
 Such an axis replaces its two PEC domain faces by PEC half-spaces whose
@@ -230,13 +321,29 @@ staircase, but its error falls only first order with the cell size. Every run
 with conformal PEC warns.
 
 `subpixel_smoothing="kottke_pec"` treats the metal edge of a dielectric with a
-smoothed tensor. It is experimental and not recommended for metal: on a PEC
+smoothed tensor. It requires a uniform mesh, also for lumped and wire S scans.
+It is experimental and not recommended for metal: on a PEC
 sphere and on a strip resonator it was farther from the reference than the
 staircase, and a run that uses it with a PEC volume warns. A run that sets it
 together with conformal PEC is refused.
 
 Judge a curved body by a mesh series of at least three refinements; the
 known-limitations list has the numbers and the shapes conformal PEC refuses.
+
+**Wall loss on curves and slopes.** `add_wall_loss(shape=...)` applies the
+surface resistance to the staircase faces, so refinement leaves an error in
+loss and Q. For a round rod of radius R, the staircase perimeter tends to
+8R while the circumference is 2πR, and the field crowds at the outer corners of
+the steps. The loss is about 1.2 times too large for current along or around the
+rod; the known-limitations list has the numbers.
+
+The `wall_loss_staircase` preflight advisory flags a coated shape unless
+it is a `Box` or a grid-aligned `OrientedBox`. This includes imported
+meshes whose alignment is unknown. Explicit domain faces are grid-aligned.
+For a curved or slanted wall, compare loss or Q with an independent reference
+for the same shape and current direction before using the result. A stable
+frequency alone gives no assurance about Q. Conformal PEC cannot be combined
+with this wall-loss model.
 
 A rotated box (`OrientedBox`) has no conformal or smoothed form. A run with
 `conformal_pec=True`, or with a `Boundary(..., conformal=True)` face that turns
@@ -292,11 +399,11 @@ board.fidelity_report()
 
 <figure data-rfx="media">
   <img src="/rfx/model/assets/conductors/board.png" loading="lazy" alt="Section through a board inside absorber: a thin foil on the bottom face of a laminate layer, reaching very slightly past the laminate at both ends." />
-  <figcaption>The board this code builds, cut at y = 19.97 mm: the laminate fills z = 3.935 to 4.722 mm, and the foil lies on the node plane at the laminate's bottom face. The foil's last nodes are on the laminate's end faces, and the figure draws the foil where preflight predicts its edges, 0.35 cell (0.069 mm) beyond them; on a dielectric face, as here, that offset has not been measured.</figcaption>
+  <figcaption>Board this code builds, cut at y = 19.97 mm. (a) The laminate, 0.787 mm thick, with the foil on its bottom face. (b) The right end with the 0.197 mm mesh. The foil's last node lies on the laminate's end face; the foil is drawn to where preflight predicts its edge, 0.35 cell (0.069 mm) further out. On a dielectric face, as here, that offset has not been measured. Dimensions are in millimeters.</figcaption>
 </figure>
 
 `fidelity_report()` lists no findings. Preflight predicts the foil 0.14 mm (0.47 %)
-longer than drawn on each in-plane axis, inside its 1 % limit. The z rows read:
+longer than declared on each in-plane axis, inside its 1 % limit. The z rows read:
 
 ```text
   geometry[0] 'rogers4003c'
@@ -353,6 +460,7 @@ Preflight checks every conductor against the grid before the first step:
 | `sheet_effective_size` | error, or warning with `snap="declared"` | a sheet solved more than 1 % off its drawn size; see [Check the model on the grid](/rfx/check/model-on-grid/) |
 | `sheet_cavity_spacing` | error, or warning with `snap="declared"` | a cavity between parallel PEC faces solved more than 1 % off its drawn spacing; see [Check the model on the grid](/rfx/check/model-on-grid/) |
 | `mesh_resolution` | warning | a gap between `material="pec"` volumes under three cells |
+| `film_edge_loss` | warning | a resistive film whose round or slanted edge can make its loss more than about 10 % too high; the message gives an upper value, or says why it gives none |
 | `thin_conductor_leontovich_thin_film` | warning | a surface-impedance sheet thinner than about three skin depths |
 
 `sim.fidelity_report()` prints every conductor's drawn and realized extent;
@@ -384,7 +492,7 @@ The solver paths refuse what they do not implement:
 | Input | Solver path | Instead |
 |---|---|---|
 | a sheet, a wire, or a lossy film | subgridded | a graded mesh |
-| a surface-impedance sheet (`surface_impedance_f0`) | subgridded, UPML; the calculators `compute_mixed_s_matrix`, `topology_optimize` and `differentiable_material_fit` | uniform or graded mesh, one or several devices, `run()` or `forward()` |
+| a surface-impedance sheet (`surface_impedance_f0`) | subgridded; the calculators `compute_mixed_s_matrix`, `topology_optimize` and `differentiable_material_fit` | uniform or graded mesh, one or several devices, `run()` or `forward()` |
 | a design box that reaches a surface-impedance sheet or a lumped element | uniform and graded mesh | keep the box clear of it; under a whole-domain design occupancy rfx keeps the sheet's edges free of design metal, with a warning |
 | a surface-impedance sheet with `subpixel_smoothing` or `conformal_pec` | all | one or the other |
 | a surface-impedance sheet with a Debye or Lorentz material | uniform and graded mesh, `run()` and `forward()` | a non-dispersive material, or a lossy film |
@@ -400,13 +508,11 @@ The solver paths refuse what they do not implement:
 
 ## Accuracy
 
-- Preflight takes a sheet's free edge to lie 0.35 of a cell beyond its last
-  node. The 0.35 was measured on a thin PEC fin against a fine-mesh reference
-  for both polarizations and two cell sizes, with the cell normal to the sheet
-  as long as the in-plane cell beside its edge
-  (the sheet-edge offset measurement); at other ratios the offset
-  differs, and the cases measured are listed in
-  [Check the model on the grid](/rfx/check/model-on-grid/#accuracy);
+- A sheet's free edge is solved `1/4 * sqrt(h_t^2 + h_n^2)` beyond its last
+  node where the cells above and below the sheet are equal. With unequal
+  cells there no single distance holds; preflight then uses 0.35 cell and says
+  so. [Check the model on the grid](/rfx/check/model-on-grid/#accuracy) lists
+  where the rule was checked;
   the size check built on it is pinned in
   `tests/contracts/test_sheet_solved_edge_reports.py`. An end that lies on
   other metal over its whole width, such as a patch edge on a shorting wall,
@@ -418,6 +524,91 @@ The solver paths refuse what they do not implement:
   transmits and absorbs 0.25, 0.25 and 0.5 of a normally incident wave at
   8–12 GHz, within 0.001 of the closed form for an ideal resistive sheet
   (`tests/oracle/test_sheet_film_rta_analytic.py`).
+
+### A resistive disk under an oblique plane wave
+
+A free-standing, zero-thickness disk of 500 Ω/sq, radius 2λ (60 mm), is lit
+by a TM plane wave at 30° and 10 GHz. The sheet carries the current
+J = E_tan/R that the tangential field drives through it. Far from the rim it
+carries what an infinite sheet of the same R would,
+J/H_inc = 2η cosθ/(2R + η cosθ) = 0.492. Waves diffracted at the rim cross
+the disk and ripple the current about that value; just inside the rim they
+add in phase and the current peaks, and across the rim it falls. This current
+is what a resistive card or an absorber is for: it sets what the sheet
+absorbs and what it scatters.
+
+The reference is openEMS with the same sheet resistance on the same mesh. Each
+solver normalises the current by its own incident field. Along the cut through
+the centre the two sheets are equal edge for edge, and rfx is within 0.14 % of
+openEMS inside the disk and 0.16 % near the rim on λ/20 cells, and within
+0.10 % and 0.08 % on λ/40 cells. The outermost edge cells, where the current
+falls, differ by at most 0.22 % and 0.07 %. That is two meshes, and the
+agreement improves with the cell. Away from the cut the staircased rims
+differ: each solver samples the circle at its own points, so 160 edges per
+direction carry another resistance on λ/40 cells. This checks the current
+along the cut, not the map near the rim and not how well the rim stands for a
+circle: check the absorption of a curved film on three meshes. It was measured
+with scripts that are not part of this repository. Preflight's upper value
+(`film_edge_loss`) holds only while the film is small against the wavelength,
+which this disk is not.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/disk-structure.png" loading="lazy" alt="A flat disk of 60 mm radius seen from the front, and from the side with the plane wave arriving at 30 degrees." />
+  <figcaption>Resistive disk under oblique plane-wave incidence. (a) Front view, with the radius in millimeters. (b) Side view.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/disk-cut.png" loading="lazy" alt="Current over the incident field along the diameter. rfx's points lie on the openEMS curve, which ripples about the dashed infinite-sheet value and falls at both rims." />
+  <figcaption>Current along the diameter computed with openEMS and rfx. The dashed line is the current on an infinite sheet.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/disk-map.png" loading="lazy" alt="Map of the size of the current over the whole disk, with arcs of the diffracted waves." />
+  <figcaption>Magnitude of the current on the disk computed with rfx.</figcaption>
+</figure>
+
+### A PEC sphere off the mesh nodes
+
+A PEC sphere of radius 9.1 mm, its centre off the mesh nodes so that its
+surface cuts the cells at every angle, is lit by a plane wave at 8–12 GHz
+(ka = 1.5–2.3) and run with `conformal_pec=True`. Its backscatter is the sum
+of the reflection from its front and the creeping wave that travels around
+its back. Where the two arrive out of phase, near 9.1 GHz here, the
+backscatter dips. Its extinction cross-section, the power it takes out of the
+incident wave, grows with its size. The Mie series gives both exactly, so the
+two curves check whether conformal PEC puts a curved surface at its true
+radius between the nodes: a radius read too large shows as extinction read
+high.
+
+Against the Mie series at 21 frequencies on 0.75, 0.5 and 0.375 mm cells, rfx
+follows the backscatter dip on every mesh, within 0.510, 0.345 and 0.265 dB.
+It reads extinction above Mie at every frequency, by at most 0.151, 0.102 and
+0.078 dB. Both errors fall first order with the cell, as stated under
+[Curved metal](#curved-metal). Read from its extinction, the sphere is about
+0.19 cell too large in radius on every mesh. This was measured with scripts
+that are not part of this repository.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/sphere-structure.png" loading="lazy" alt="A sphere of 9.1 mm radius under a plane wave, and a close-up of its surface cutting the cells of the mesh." />
+  <figcaption>PEC sphere under plane-wave incidence. (a) Geometry, with the radius in millimeters. (b) Part of the surface on the 0.75 mm mesh.</figcaption>
+</figure>
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/sphere-agreement.png" loading="lazy" alt="Extinction and backscatter of the sphere from 8 to 12 GHz. rfx's extinction lies just above the Mie curve. Its backscatter follows the Mie curve through the dip near 9.1 GHz." />
+  <figcaption>Scattering by the PEC sphere computed with the Mie series and rfx. (a) Extinction. (b) Backscatter.</figcaption>
+</figure>
+
+The surface treatment decides how far to trust this. With rfx's default
+staircase surface on the same 0.375 mm cells, the sphere's extinction reads
+0.73 cell too large in radius. Backscatter is off by up to 1.27 dB instead of
+0.27 dB, extinction by up to 0.29 dB instead of 0.08 dB, and the dip lies at
+8.95 GHz, against 9.10 GHz with the conformal surface and 9.14 GHz in the Mie
+series. This comparison was made on one mesh.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/sphere-surface.png" loading="lazy" alt="Backscatter from 8 to 12 GHz. The conformal sphere's circles lie on the Mie curve; the staircase sphere's triangles are shifted to lower frequency and lie up to 1.3 dB away." />
+  <figcaption>Backscatter of the PEC sphere on the 0.375 mm mesh with the conformal and the staircase surface.</figcaption>
+</figure>
 
 ## See also
 

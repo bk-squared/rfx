@@ -23,7 +23,8 @@ class CurvedPatch:
 
     The patch is approximated as a series of flat Box segments
     (staircase approximation). The number of segments depends on
-    the grid resolution dx.
+    the grid resolution dx. The run fills the cell layer above the
+    segments, so the metal is one cell thick and its steps are joined.
 
     Parameters
     ----------
@@ -40,6 +41,8 @@ class CurvedPatch:
     """
 
     def __init__(self, *, center, length, width, radius, axis="x"):
+        from rfx._traced_inputs import admit_traced_inputs
+        admit_traced_inputs("CurvedPatch", locals())
         self.center = center
         self.length = length
         self.width = width

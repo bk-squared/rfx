@@ -8,7 +8,7 @@ import pytest
 
 CASES = {
     'drude_named': ('check_refusal', "rewrite(admission, 'refuse_bore_materials', \": material '{entry.material_name}' has {words}\", '')"),
-    'dispersive_outside_bore': ('check_drude_admitted', "rewrite(admission, 'refuse_bore_materials', 'np.asarray(entry.shape.mask(root.grid)) & bore', 'np.asarray(entry.shape.mask(root.grid))')"),
+    'dispersive_outside_bore': ('check_drude_admitted', "rewrite(admission, 'refuse_bore_materials', 'np.asarray(entry.shape.mask(grid)) & bore', 'np.asarray(entry.shape.mask(grid))')"),
     'reference_substrate': ('check_substrate_admitted', "rewrite(admission, 'refuse_bore_materials', ' & bore', ' & (bore | np.logical_or.reduce(edge_bore))')"),
     'other_excitation': ('check_refusal', "admission.refuse_other_s_drives = lambda *args: None"),
     'bore_material': ('check_refusal', "admission.refuse_bore_materials = lambda *args: None"),
