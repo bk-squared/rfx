@@ -784,6 +784,7 @@ def _peak_pin(mode):
                     patch.setattr(uniform, 'run_wrapped_uniform', run_checked)
                 elif mode == 'T3c':
                     patch.setattr(setup, 'uniform_apply', apply_without_aliases)
+                    patch.setattr(setup, 'kernel_materials', lambda materials: materials)
                     patch.setattr(setup, '_publish_materials', publish_checked)
                 else:
                     patch.setattr(setup, 'uniform_apply', apply_checked)
