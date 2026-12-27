@@ -92,17 +92,54 @@ def below_floor_runs(plain, changed, mask):
     return runs
 
 
+def plane_scene(kind, path, cells=0):
+    """The census scene with its x plane declared ``cells`` nodes further along x."""
+    sim = base_scene(path)
+    grid = sim._build_nonuniform_grid() if path.endswith('graded') else sim._build_grid()
+    index = int(field_index(grid, (.020, 0., 0.), 'ez')[0]) + cells
+    add = sim.add_dft_plane_probe if kind == 'dft_plane' else sim.add_flux_monitor
+    extra = dict(component='ez') if kind == 'dft_plane' else {}
+    return add(axis='x', coordinate=float(grid.node_of(0, index)), freqs=np.array([10e9]), name='census', **extra)
+
+
+@pytest.mark.parametrize('path', PATHS)
+@pytest.mark.parametrize('kind', KINDS[2:4])
+@pytest.mark.parametrize('n', (2, 3))
+def test_a_plane_record_follows_the_plan(path, kind, n, report):
+    """A plan whose plane lies one node further gives the record of a plane declared there."""
+    options = dict(distributed=True, devices=devices(n), n_steps=60, skip_preflight=True)
+    plain = columns(plane_scene(kind, path).forward(**options), kind)
+    declared = columns(plane_scene(kind, path, 1).forward(**options), kind)
+    original = prepared.build_measurement_plan
+
+    def moved(sim, grid, **kwargs):
+        there = original(plane_scene(kind, path, 1), grid, **kwargs)
+        plan = original(sim, grid, **kwargs)
+        return replace(plan, owners=tuple(
+            next(o for o in there.owners if o.id == owner.id) if owner.kind == kind else owner
+            for owner in plan.owners))
+
+    with patch.object(prepared, 'build_measurement_plan', moved):
+        followed = columns(plane_scene(kind, path).forward(**options), kind)
+    assert plain and plain.keys() == followed.keys() == declared.keys()
+    differs = [name for name in plain if plain[name].tobytes() != declared[name].tobytes()]
+    assert differs, 'the two planes hold the same record'
+    measured = all(followed[name].tobytes() == declared[name].tobytes() for name in plain)
+    report('R3-moved', path=path, kind=kind, n=n, counted=measured, differs=differs)
+    assert measured == (kind in json.loads(BASELINE.read_text())[path])
+
+
 @pytest.mark.parametrize('path', PATHS)
 @pytest.mark.parametrize('kind', [
     pytest.param(kind, marks=pytest.mark.slow) if kind not in KINDS[:2] else kind
-    for kind in KINDS
+    for kind in KINDS if kind not in KINDS[2:4]
 ])
 def test_measurement_plan_multidevice_counter(path, kind, report):
     baseline = json.loads(BASELINE.read_text())
     assert set(baseline) == set(PATHS)
     assert all(set(kinds) <= set(KINDS) for kinds in baseline.values())
     selected = ('P-lumped', 'P-wire-driven') if kind in KINDS[:2] else ({
-        'dft_plane': 'O-dft', 'flux': 'O-flux', 'ntff': 'O-ntff', 'current_moments': 'O-cm',
+        'ntff': 'O-ntff', 'current_moments': 'O-cm',
     }[kind],)
     counted = []
     for declaration in selected:

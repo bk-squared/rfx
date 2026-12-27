@@ -1,1 +1,1 @@
-{"multi-device-uniform": ["lumped_wire_vi", "probe"], "multi-device-graded": ["lumped_wire_vi", "probe"]}
+{"multi-device-uniform": ["dft_plane", "flux", "lumped_wire_vi", "probe"], "multi-device-graded": ["dft_plane", "flux", "lumped_wire_vi", "probe"]}

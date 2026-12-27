@@ -99,12 +99,13 @@ def _cut(axis, index, region, start, end, nx_per):
 
 
 class PlaneRecords(Packed):
-    def __init__(self, mesh, templates, shape, nx_per, *, flux=False, window_from_state=True):
+    def __init__(self, mesh, templates, shape, nx_per, *, metadata=None, flux=False, window_from_state=True):
         """Empty flux products retain zero-width regions in metadata order."""
         self.templates, self.flux = templates, flux
         self.window_from_state = window_from_state
-        metadata = (accumulators.flux_metadata(templates, window=True) if flux
-                    else accumulators.plane_metadata(templates))
+        if metadata is None:
+            metadata = (accumulators.flux_metadata(templates, window=True) if flux
+                        else accumulators.plane_metadata(templates))
         self.parts, shapes = [], []
         for rank in range(mesh.size):
             start, end = rank * nx_per, min((rank + 1) * nx_per, shape[0])
@@ -199,8 +200,8 @@ class PlaneRecords(Packed):
 class TimePlaneRecords:
     """Selected real plane frames, with histories outside the rank conditional."""
 
-    def __init__(self, mesh, templates, shape, nx_per, n_steps, dtype):
-        layout = PlaneRecords(mesh, templates, shape, nx_per)
+    def __init__(self, mesh, templates, shape, nx_per, n_steps, dtype, *, metadata=None):
+        layout = PlaneRecords(mesh, templates, shape, nx_per, metadata=metadata)
         self.mesh, self.templates, self.parts = mesh, templates, layout.parts
         self.frames, self.dtype = n_steps, dtype
         self.shapes = []
@@ -419,7 +420,7 @@ def _host_arrays(value):
 
 
 class SlabRecords:
-    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None):
+    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None, plan=None):
         from rfx.measurement.setup import build_planes
         from rfx.measurement.flux_weights import build_flux_monitor_cfgs
         from rfx.current_moments import monitor_for_simulation
@@ -443,14 +444,18 @@ class SlabRecords:
         flux = _host_arrays(flux)
         if any(m.axis == 0 and m.index == 0 for m in flux):
             raise NotImplementedError("x-normal flux at global x index 0 is not supported on the distributed path; use one device")
+        plane_meta, flux_meta = (
+            (accumulators.plane_metadata(planes), accumulators.flux_metadata(flux, window=True)) if plan is None else
+            accumulators.plan_accumulator_meta(plan, field_dtype, grid=grid, dft_planes=planes, flux_monitors=flux))
         if planes:
-            self.layouts["planes"] = PlaneRecords(mesh, planes, grid.shape, nx_per)
-        selected = tuple(p for p, keep in zip(planes, time_recorded_dft_selection(sim)) if keep)
+            self.layouts["planes"] = PlaneRecords(mesh, planes, grid.shape, nx_per, metadata=plane_meta)
+        selected = [(p, m) for p, m, keep in zip(planes, plane_meta, time_recorded_dft_selection(sim)) if keep]
         if selected:
+            templates, metadata = zip(*selected)
             self.layouts["time_planes"] = TimePlaneRecords(
-                mesh, selected, grid.shape, nx_per, n_steps, field_dtype)
+                mesh, templates, grid.shape, nx_per, n_steps, field_dtype, metadata=metadata)
         if flux:
-            self.layouts["flux"] = PlaneRecords(mesh, flux, grid.shape, nx_per, flux=True,
+            self.layouts["flux"] = PlaneRecords(mesh, flux, grid.shape, nx_per, metadata=flux_meta, flux=True,
                 window_from_state=not sim._uses_nonuniform_mesh)
         self.monitor = _host_arrays(monitor)
         if self.monitor is not None:

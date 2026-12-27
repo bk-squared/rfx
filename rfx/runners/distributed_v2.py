@@ -624,8 +624,9 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         freqs=declared_read_bins(sim, port_freqs if compute_s_params else None), debye=debye_spec, lorentz=lorentz_spec)
     del echo_materials
     del materials, pec_edges, pec_mask, pec_shapes, debye_spec, lorentz_spec
-    records = SlabRecords(sim, grid, nx_per, mesh, jnp.float32, n_steps, snapshot, overrides=overrides)
     finish_measurement(stepping_product)
+    records = SlabRecords(sim, grid, nx_per, mesh, jnp.float32, n_steps, snapshot, overrides=overrides,
+                          plan=getattr(stepping_product._prepared_solve, 'measurement', None))
     final_carry, probe_ts, final_state_sharded, records = prepared_step.advance(
         stepping_product, run_wrapped_uniform, sources, probes, layout, mesh, records,
         _operand_layout="wrapped_uniform_slab", n_steps=n_steps,
