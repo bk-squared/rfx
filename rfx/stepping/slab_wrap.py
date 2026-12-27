@@ -272,9 +272,10 @@ def run_steps(carry, invariants, waves, ranks, advance, *, n_steps, n_warmup, ch
     check_map_count()
     from rfx.core.jax_utils import _REGION
     owned = {}
-    if owned_start and _REGION.get() is None and not any(
-            isinstance(a, jax.core.Tracer) for a in jax.tree.leaves((carry, invariants, waves, ranks))):
-        compile_loop = partial(compile_loop, donate_argnums=(4,))
+    if owned_start:
+        if _REGION.get() is None and not any(
+                isinstance(a, jax.core.Tracer) for a in jax.tree.leaves((carry, invariants, waves, ranks))):
+            compile_loop = partial(compile_loop, donate_argnums=(4,))
         owned = {'fields': tuple(carry['fdtd'][:6]), 'psi': carry.get('cpml')}
         carry = {key: value for key, value in carry.items() if key != 'cpml'}
         carry['fdtd'] = carry['fdtd']._replace(**dict.fromkeys(carry['fdtd']._fields[:6]))
