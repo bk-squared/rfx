@@ -695,17 +695,18 @@ def test_assembly(declaration, path, direction):
     classify(declaration, path, 'L1', differences, ids)
 
 
-def check_fields(declaration, path, direction=None):
+def check_fields(declaration, path, direction=None, *, platform='cpu'):
     assert_graded_conductor_plane(declaration, path)
     port_s = uses_port_s_pair(declaration, path, direction)
     if port_s:
-        pair = port_s_pair(declaration, path, entry_options=entry_options(declaration))
+        pair = port_s_pair(declaration, path, entry_options=entry_options(declaration), platform=platform)
     elif direction:
         pair = equal_request_pair(declaration, path, direction,
-                                  entry_options=entry_options(declaration))
+                                  entry_options=entry_options(declaration), platform=platform)
     else:
         pair = {entry: run_l2(BUILDERS[declaration], entry, path,
-                              entry_options=entry_options(declaration)) for entry in ('run', 'forward')}
+                              entry_options=entry_options(declaration), platform=platform)
+                for entry in ('run', 'forward')}
     ids = outcomes(declaration, path, 'L2', pair, direction)
     if declaration == 'P-waveguide2-one-driven':
         ran = pair['run']['result'].waveguide_sparams
@@ -770,6 +771,7 @@ def check_fields(declaration, path, direction=None):
                             left_raises=values['run']['raises'], right_raises=values['forward']['raises'])
     differences = l2_differences(comparison)
     classify(declaration, path, 'L2', differences, ids)
+    return {entry: record['result'] for entry, record in pair.items()}
 
 
 ALWAYS_ON_FIELDS = tuple(row for row in FIELD_ROWS if row[0] in ('B-cpml', 'C-conformal', 'P-conformal', 'P-waveguide2-one-driven') or row in (

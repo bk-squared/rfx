@@ -1,21 +1,25 @@
 """Line-oriented worker requests with a fresh queue after worker failure."""
+from contextlib import contextmanager
 import json
 import os
+from pathlib import Path
 import queue
 import signal
 import subprocess
+import sys
 import threading
 
 import pytest
 
 
 class WorkerClient:
-    def __init__(self, command, *, cwd, env, errors, timeout=120):
+    def __init__(self, command, *, cwd, env, errors, timeout=120, stop_timeout=5):
         self.command = command
         self.cwd = cwd
         self.env = env
         self.errors = errors
         self.timeout = timeout
+        self.stop_timeout = stop_timeout
         self.cache = {}
         self.process = None
 
@@ -76,12 +80,38 @@ class WorkerClient:
                 os.killpg(process.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
-            process.wait(timeout=5)
             try:
                 process.stdin.close()
             except OSError:
                 pass
+            process.wait(timeout=self.stop_timeout)
             self.reader.join(timeout=5)
             process.stdout.close()
         finally:
             self.process = None
+
+
+@contextmanager
+def matrix_client(directory, *, platform):
+    env = dict(os.environ, JAX_ENABLE_X64='false', PYTHONDONTWRITEBYTECODE='1',
+               XDG_CACHE_HOME=str(directory / 'cache'), MPLCONFIGDIR=str(directory / 'mpl'),
+               TMPDIR=str(directory))
+    if platform == 'cpu':
+        env.update(JAX_PLATFORMS='cpu', JAX_NUM_CPU_DEVICES='2', XLA_FLAGS='--xla_force_host_platform_device_count=2')
+    elif platform == 'gpu':
+        env.update(JAX_PLATFORMS='cuda,cpu', XLA_PYTHON_CLIENT_PREALLOCATE='false')
+    else:
+        raise ValueError(platform)
+    root = Path(__file__).resolve().parents[3]
+    env['PYTHONPATH'] = str(root)
+    with (directory / 'stderr.txt').open('w+') as errors:
+        client = WorkerClient(
+            [sys.executable, '-m', 'tests.contracts.path_equivalence.worker', platform],
+            cwd=root, env=env, errors=errors, **({'timeout': 400, 'stop_timeout': 60} if platform == 'gpu' else {}))
+        try:
+            yield client
+        finally:
+            try:
+                client.close()
+            finally:
+                (directory / 'measurements.json').write_text(json.dumps(list(client.cache.values()), indent=2))
