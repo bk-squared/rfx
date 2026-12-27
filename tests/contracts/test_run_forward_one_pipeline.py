@@ -699,7 +699,7 @@ def check_fields(declaration, path, direction=None, *, platform='cpu'):
     assert_graded_conductor_plane(declaration, path)
     port_s = uses_port_s_pair(declaration, path, direction)
     if port_s:
-        pair = port_s_pair(declaration, path, entry_options=entry_options(declaration))
+        pair = port_s_pair(declaration, path, entry_options=entry_options(declaration), platform=platform)
     elif direction:
         pair = equal_request_pair(declaration, path, direction,
                                   entry_options=entry_options(declaration), platform=platform)

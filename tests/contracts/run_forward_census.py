@@ -946,25 +946,25 @@ def port_drive_witness_leaves(sim, run, forward):
     return tuple(leaves)
 
 
-def port_s_pair(declaration, path, *, n_steps=150, entry_options=None):
+def port_s_pair(declaration, path, *, n_steps=150, entry_options=None, platform='cpu'):
     """Equal bin requests; run is the independent reference for measured columns.
     Only uniform forward leaves passive columns unmeasured."""
     options = dict(entry_options or {})
     sim = BUILDERS[declaration](path)
     RUN_ONLY_PORT_COLUMNS = tuple(k for k, port in enumerate(
         pe for pe in sim._ports if pe.impedance != 0) if not port.excite)
-    run = invoke(sim, 'run', path, n_steps, options)
+    run = invoke(sim, 'run', path, n_steps, options, platform=platform)
     if run.s_params is None:
         freqs = np.array([2e9, 5e9, 8e9])
         explicit = invoke(sim, 'run', path, n_steps,
-                          dict(options, compute_s_params=True, s_param_freqs=freqs))
+                          dict(options, compute_s_params=True, s_param_freqs=freqs), platform=platform)
         forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                         dict(options, port_s11_freqs=freqs))
+                         dict(options, port_s11_freqs=freqs), platform=platform)
         np.testing.assert_array_equal(explicit.s_params, forward.s_params)
         assert np.asarray(explicit.s_params).tobytes() == np.asarray(forward.s_params).tobytes()
         return None
     forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                     dict(options, port_s11_freqs=np.asarray(run.freqs)))
+                     dict(options, port_s11_freqs=np.asarray(run.freqs)), platform=platform)
     expected, actual = np.asarray(run.s_params), np.asarray(forward.s_params)
     assert actual.shape == expected.shape
     np.testing.assert_array_equal(forward.freqs, run.freqs)

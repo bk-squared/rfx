@@ -65,7 +65,7 @@ def check_results(devices, port, graded, record_property=lambda *_: None):
     several = observed(port, graded).run(n_steps=STEPS, compute_s_params=True, s_param_freqs=FREQS,
                                          skip_preflight=True, devices=devices)
     assert np.all(np.any(one.time_series, axis=0))
-    assert len(several.time_series.devices()) == len(devices)
+    assert several.time_series.devices() == set(devices)
     law = []
     try:
         for family, columns in (('E probes', slice(0, 2)), ('H probe', slice(2, 3))):

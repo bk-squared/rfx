@@ -21,12 +21,14 @@ def check_census_devices(declaration, path, direction, *, platform):
         one, two = single[entry], distributed[entry]
         compare(one.dt, two.dt, record=f'{entry}.dt', kind='exact', measurements=[])
         assert one.time_series.shape[0] == 150 and np.any(one.time_series)
-        assert len(two.time_series.devices()) == 2
+        assert one.time_series.devices() == {devices[0]}
+        assert two.time_series.devices() == set(devices[:2])
         compare(one.time_series, two.time_series, record=f'{entry}.time_series',
                 kind='step', measurements=[])
-        if direction == 'a' and declaration in ('P-lumped', 'P-wire-driven'):
+        if direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven'):
+            measured = slice(0, 1) if declaration == 'P-lumped2' and entry == 'forward' else slice(None)
             compare(one.freqs, two.freqs, record=f'{entry}.freqs', kind='exact', measurements=[])
-            compare(one.s_params, two.s_params, record=f'{entry}.s_params',
+            compare(one.s_params[:, measured], two.s_params[:, measured], record=f'{entry}.s_params',
                     kind='accumulated', measurements=[])
 
 
