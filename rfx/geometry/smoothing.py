@@ -43,10 +43,12 @@ from rfx._internal._periodic import seamless
 from rfx.grid import Grid
 from rfx.geometry.csg import Shape
 from rfx.geometry._smoothing_contact import ContactGrid
+from rfx.geometry._smoothing_pads import (
+    _PAD_CONTINUE_CELLS, _PAD_REACH_TOL_CELLS, _axis_cells, _continue_on_traced_axes, _reaches_pad_face,
+    pad_values)
 from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
 from rfx.geometry._smoothing_stack import bound_rounding
 from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support
-
 
 
 def _exterior_norm(xp, *terms):
@@ -162,7 +164,6 @@ def _get_sdf_fn(shape: Shape):
     elif isinstance(shape, Cylinder):
         return _sdf_cylinder
     return None
-
 
 
 def _normal_sphere(x, y, z, shape, xp=jnp, *, tie=0.0):
@@ -282,13 +283,6 @@ def _get_normal_fn(shape: Shape):
     return None
 
 
-
-
-_PAD_REACH_TOL_CELLS = 1e-6
-
-_PAD_CONTINUE_CELLS = 2.0
-
-
 def medium_key(eps_r):
     """The identity of a dielectric medium in the smoother's grouping.
 
@@ -387,9 +381,8 @@ class UnextendableShape(NamedTuple):
 
     ``axis`` is 0/1/2 and ``side`` is ``"lo"`` / ``"hi"`` (``"all"``
     when a traced mesh axis disables conductor continuation). It carries the
-    shape's declared ``eps_r`` so a caller can say what the pad will hold
-    instead of what was drawn, without re-resolving the material (None when
-    ``eps_r`` is a JAX tracer).
+    shape's declared ``eps_r`` and ``mu_r`` so the caller can name the material
+    that ends at or inside the pad. A traced value reads None.
 
     ``entry_index`` and ``material_name`` identify the geometry entry, and
     they are FIELDS rather than something a caller recovers by identity.
@@ -414,6 +407,7 @@ class UnextendableShape(NamedTuple):
     side: str
     reason: str
     eps_r: float | None = 1.0
+    mu_r: float | None = 1.0
     entry_index: int = -1
     material_name: str = "?"
     conductor: bool = False
@@ -425,10 +419,8 @@ def warn_unextendable_shapes(unextendable, *, stacklevel: int = 3) -> None:
 
     Preflight says this before the run when it can (it builds the grid
     itself); this says it from inside the runner, where the realized pads
-    are no longer in question. A shape that reaches a padded face and is
-    not continued is solved with vacuum in its own absorber -- the
-    facet -- and nothing downstream distinguishes that from a structure
-    the user meant to end there.
+    are no longer in question. Without continuation the drawn surface can
+    end inside the absorber and reflect the field.
     """
     if not unextendable:
         return
@@ -452,26 +444,17 @@ def warn_unextendable_shapes(unextendable, *, stacklevel: int = 3) -> None:
         return
     faces = ", ".join(
         f"{type(u.shape).__name__} at {'xyz'[u.axis]}-{u.side} "
-        f"(eps_r {'traced' if u.eps_r is None else format(u.eps_r, 'g')}; {u.reason})"
+        f"({pad_values(u)[0]}; {u.reason})"
         for u in unextendable)
     _w.warn(
         "subpixel smoothing: "
         f"{len(unextendable)} declared face(s) reach a CPML pad and "
-        f"were NOT continued into it -- {faces}. Those pads are solved at "
-        "eps_r = 1.0, so each structure is terminated by an end facet at the "
-        "interior/pad seam and the guided/standing field sees a reflector "
-        "there. Draw the structure as a Box or an "
+        f"were NOT continued into it -- {faces}. Electric smoothing keeps each shape as drawn "
+        "across that face. "
+        "The end of the structure can reflect the field. Draw it as a Box or an "
         "axis-aligned Cylinder, or move it clear of the face.", AccuracyWarning,
         stacklevel=stacklevel,
     )
-
-
-def _axis_cells(nodes) -> tuple[float, float]:
-    """Local cell width at the lo and the hi end of a 1-D node array."""
-    n = len(nodes)
-    if n < 2:
-        return (0.0, 0.0)
-    return (float(nodes[1] - nodes[0]), float(nodes[n - 1] - nodes[n - 2]))
 
 
 def _continue_box(shape, axis: int, side: str, target: float):
@@ -500,33 +483,6 @@ def _continue_cylinder(shape, axis: int, side: str, target: float):
     centre = list(shape.center)
     centre[axis] = (lo + hi) / 2.0
     return Cylinder(tuple(centre), shape.radius, hi - lo, shape.axis)
-
-
-TRACED_SHAPE_PAD_MESSAGE = (
-    "jax.jit or jax.vmap over a declared shape dimension is not supported with "
-    "subpixel_smoothing in a domain with an absorbing boundary: whether the shape "
-    "reaches the absorber, and is continued into it, depends on that dimension. "
-    "Call run()/forward() with a concrete shape, run without subpixel_smoothing, "
-    "or use a closed PEC domain, which has no absorber.")
-
-
-def _reaches_pad_face(bounds, axis, side, edge, cell, declared_domain,
-                      occupied_faces=None):
-    from rfx.core.jax_utils import is_tracer
-    lo, hi = bounds
-    if is_tracer(lo[axis]) or is_tracer(hi[axis]):
-        raise NotImplementedError(TRACED_SHAPE_PAD_MESSAGE)
-    reaches = ((float(lo[axis]) <= edge + _PAD_REACH_TOL_CELLS*cell
-                if side == "lo" else
-                float(hi[axis]) >= edge - _PAD_REACH_TOL_CELLS*cell)
-               if occupied_faces is None else (axis, side) in occupied_faces)
-    if declared_domain is not None and axis < len(declared_domain):
-        from rfx.grid import CELL_COUNT_ULP_BUDGET
-        face = 0.0 if side == "lo" else float(declared_domain[axis])
-        slack = CELL_COUNT_ULP_BUDGET * np.finfo(float).eps * max(cell, abs(face))
-        reaches = reaches or (float(lo[axis]) <= face+slack if side == "lo"
-                              else float(hi[axis]) >= face-slack)
-    return reaches
 
 
 def extend_shapes_into_cpml_pad(
@@ -673,12 +629,11 @@ def _declared_conductor_lattice(sim, grid, shape, coords):
                      if e.shape is shape), None)
         cells, sheet, wire = classify_pec_entry(
             shape, coords, centres, sizes, name=material_name, grid=grid)
-        if cells is not None:
-            return [(np.asarray(cells), (True, True, True))]
         if sheet is not None:
             return [(sheet.footprint, (False, False, False))]
-        return [(np.asarray(mask), tuple(a == component for a in range(3)))
-                for component, mask in enumerate(wire.edges)]
+        volume = [] if cells is None else [(np.asarray(cells), (True, True, True))]
+        return volume + [(np.asarray(mask), tuple(a == component for a in range(3)))
+                         for component, mask in enumerate(() if wire is None else wire.edges)]
 
 
 def _conductor_section(mask, index, axis):
@@ -711,6 +666,8 @@ def _conductor_reached_faces(sim, grid, shape, lattice, nodes):
     bounds = declared_bounds(shape)
     if bounds is None:
         return occupied
+    from rfx.geometry.rasterize_grid import drawn_high_faces
+    drawn = drawn_high_faces(grid, sim._unresolved_domain)
     reached = set()
     for axis, line in enumerate(nodes):
         if bounds[0][axis] == bounds[1][axis]:
@@ -720,7 +677,7 @@ def _conductor_reached_faces(sim, grid, shape, lattice, nodes):
             pad = int(getattr(grid, f"pad_{'xyz'[axis]}_{side}"))
             if pad and _reaches_pad_face(
                     bounds, axis, side, float(line[pad if side == "lo" else -1-pad]),
-                    cell, sim._unresolved_domain, occupied):
+                    cell, drawn, occupied):
                 reached.add((axis, side))
     return reached
 
@@ -809,7 +766,7 @@ def continued_conductor_shape(sim, grid, shape, *, entry=None, unextendable=None
     """
     from rfx.core.jax_utils import is_tracer
     from rfx.geometry.rasterize_grid import (
-        coords_from_nonuniform_grid, coords_from_uniform_grid)
+        coords_from_nonuniform_grid, coords_from_uniform_grid, drawn_high_faces)
 
     if (getattr(sim, "_boundary", None) != "cpml"
             or int(getattr(sim, "_cpml_layers", 0)) <= 0):
@@ -837,7 +794,7 @@ def continued_conductor_shape(sim, grid, shape, *, entry=None, unextendable=None
             if any(other is entry for other in held_conductor_entries(sim, grid)) else set())
     pairs, findings = extend_shapes_into_cpml_pad(
         [(shape, 1.0)], nodes, pads,
-        declared_domain=sim._unresolved_domain, occupied_faces=occupied,
+        declared_domain=drawn_high_faces(grid, sim._unresolved_domain), occupied_faces=occupied,
         skip_faces=held, conductor=True)
     solved = pairs[0][0]
     from rfx.geometry.csg import Box
@@ -851,6 +808,7 @@ def continued_conductor_shape(sim, grid, shape, *, entry=None, unextendable=None
         if not faces:
             return shape
         indices = [None] * 3
+        drawn = drawn_high_faces(grid, sim._unresolved_domain)
         bounds = [list(lo), list(hi)]
         accepted, extensions = set(), []
         footprint = lattice[0][0]
@@ -859,7 +817,7 @@ def continued_conductor_shape(sim, grid, shape, *, entry=None, unextendable=None
             first, last = int(pads[axis][0]), n - 1 - int(pads[axis][1])
             edge = float(nodes[axis][first if side == "lo" else last])
             cell = _axis_cells(nodes[axis])[side == "hi"]
-            if not _reaches_pad_face((lo, hi), axis, side, edge, cell, sim._unresolved_domain):
+            if not _reaches_pad_face((lo, hi), axis, side, edge, cell, drawn):
                 continue
             tol = _PAD_REACH_TOL_CELLS * cell
             if side == "lo":
@@ -883,8 +841,7 @@ def continued_conductor_shape(sim, grid, shape, *, entry=None, unextendable=None
             else:
                 indices[axis][source+1:] = source
                 bounds[1][axis] = float(nodes[axis][-1]) + _PAD_CONTINUE_CELLS * _axis_cells(nodes[axis])[1]
-            domain = sim._unresolved_domain
-            face = (0.0 if side == "lo" else float(domain[axis])) if domain is not None else edge
+            face = (0.0 if side == "lo" else float(drawn[axis])) if drawn is not None else edge
             extensions.append((axis, side, face))
         findings = [u for u in findings if (u.axis, u.side) in faces - accepted]
         solved = (_ContinuedSheetShape(shape, tuple(indices), tuple(tuple(b) for b in bounds),
@@ -898,7 +855,7 @@ def continued_conductor_shape(sim, grid, shape, *, entry=None, unextendable=None
 
 
 class CurvedSmoothingWarning(AccuracyWarning):
-    """Subpixel smoothing of a curved high-contrast dielectric."""
+    """Accuracy limits of subpixel smoothing with non-Box media."""
 
 
 def warn_curved_high_contrast(pairs, background_eps=1.0, *, contrast=10.0, sim=None):
@@ -1001,6 +958,7 @@ def smoothed_shape_pairs(sim, grid):
                  for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry)]
         return pairs, []
 
+    from rfx.geometry.rasterize_grid import drawn_high_faces, volume_domain_faces
     if hasattr(grid, "dx_arr"):
         from rfx.geometry.rasterize_grid import coords_from_nonuniform_grid
         coords = coords_from_nonuniform_grid(grid)
@@ -1012,9 +970,11 @@ def smoothed_shape_pairs(sim, grid):
             (grid.pad_y_lo, grid.pad_y_hi),
             (grid.pad_z_lo, grid.pad_z_hi))
 
+    entries = section_entries(sim, grid)
+    faces = volume_domain_faces(grid)
     out = []
     unextendable: list[UnextendableShape] = []
-    for idx, entry in enumerate(section_entries(sim, grid)):
+    for idx, entry in enumerate(entries):
         shape = entry.shape
         mat = sim._resolve_material(entry.material_name)
         has_poles = (getattr(mat, "debye_poles", None)
@@ -1033,13 +993,14 @@ def smoothed_shape_pairs(sim, grid):
             continue
         one, unext = extend_shapes_into_cpml_pad(
             [(shape, eps_r)], node_coords, pads,
-            declared_domain=sim._unresolved_domain)
+            declared_domain=drawn_high_faces(grid, sim._unresolved_domain))
+        one = [(_continue_on_traced_axes(s, node_coords, pads, faces), e) for s, e in one]
         out.extend(one)
         from rfx.model.realization_integrals import quantities
         quantities(grid, create=True).setdefault("owners", {}).update({id(s): idx for s, _ in one})
         unextendable.extend(
-            u._replace(shape=shape, entry_index=idx,
-                       material_name=entry.material_name)
+            u._replace(shape=shape, entry_index=idx, material_name=entry.material_name,
+                       mu_r=_concrete_eps(mat.mu_r))
             for u in unext)
     for idx, tc in enumerate(getattr(sim, "_thin_conductors", ())):
         unext = []
@@ -1048,7 +1009,6 @@ def smoothed_shape_pairs(sim, grid):
                                       material_name=f"thin_conductor[{idx}]",
                                       collection="thin_conductor") for u in unext)
     return out, unextendable
-
 
 
 def _yee_coords(grid: Grid):
@@ -1066,7 +1026,6 @@ def _yee_coords(grid: Grid):
 
     coords = coords_from_uniform_grid(grid)
     return tuple(jnp.asarray(axis) for axis in (coords.x, coords.y, coords.z))
-
 
 
 def _shape_parameters(shape: Shape) -> list:
@@ -1399,7 +1358,6 @@ def _smoothed_eps_uniform(xp, grid, coords, shapes, background_eps, masks, *,
     )
 
 
-
 def compute_smoothed_eps_nonuniform(
     nu_grid,
     shapes: list[tuple[Shape, float]],
@@ -1557,8 +1515,6 @@ def compute_smoothed_eps(
 
     return _smoothed_with_loss(smooth, xp, shapes, values, keys, background_eps, dtype=dtype,
                                each=samples is not None, lossy=sigmas is not None)
-
-
 
 
 def _kottke_inv_eps_diag(

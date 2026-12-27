@@ -31,7 +31,7 @@ def test_realized_volume_stamps_poles_and_metric(periodic, graded):
     shape = (4, 3, 5)
     a = jnp.arange(np.prod(shape), dtype=jnp.float32).reshape(shape)
     stamp = jnp.zeros(shape).at[1, 1, 2].set(3.)
-    cells = yee.MaterialArrays(1 + a / 17 + stamp, a / 71 + 2 * stamp,
+    cells = yee.MaterialArrays(1 + a / 17, a / 71,
                               1 + a / 13,
                               sigma_lumped=(None, 2 * stamp, None),
                               eps_r_lumped=(stamp, None, None),
@@ -49,8 +49,8 @@ def test_realized_volume_stamps_poles_and_metric(periodic, graded):
     widths = (grid.dx_arr, grid.dy_arr, grid.dz) if graded else None
     assert_tree_equal(result.mu_update, yee.component_h_materials(
         cells, periodic, cell_sizes=widths, high_wall=unpadded_high_walls(grid)))
-    assert_tree_equal(result.eps, yee.edge_mean_components(cells.eps_r - stamp, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
-    assert_tree_equal(result.sigma, yee.edge_mean_components(cells.sigma - 2 * stamp, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
+    assert_tree_equal(result.eps, yee.edge_mean_components(cells.eps_r, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
+    assert_tree_equal(result.sigma, yee.edge_mean_components(cells.sigma, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
     dw = (yee.edge_mean_components((a > 20).astype(jnp.float32), periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)),)
     lw = (yee.edge_mean_components((a < 30).astype(jnp.float32), periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)),)
     if graded:

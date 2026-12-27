@@ -260,7 +260,7 @@ class _CompileMixin:
                 grid, sheet_specs=sheet_specs, pec_sheets=pec_sheets,
                 pec_wires=pec_wires)
         from rfx.boundaries.pec import wire_node_footprint
-        wire_nodes = wire_node_footprint(pec_wires)
+        wire_nodes = wire_node_footprint(pec_wires, periodic=tuple(a in grid.periodic_axes for a in "xyz"))
         return conductor_footprint(
             pec_mask=pec_mask,
             sigma=materials.sigma, sigma_film=materials.sigma_film,

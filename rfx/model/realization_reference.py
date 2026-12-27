@@ -20,6 +20,13 @@ def retain_declared_domain(domain, declared):
     return result
 
 
+def float_extents(domain):
+    """Solved extents as floats. The drawn extents stay with them where they differ."""
+    solved = tuple(map(float, domain))
+    drawn = tuple(map(float, getattr(domain, "declared", solved)))
+    return solved if drawn == solved else retain_declared_domain(solved, drawn)
+
+
 from jax.tree_util import register_pytree_node
 register_pytree_node(_DeclaredDomain, lambda domain: (tuple(domain), domain.declared),
                     lambda declared, values: retain_declared_domain(tuple(values), declared))

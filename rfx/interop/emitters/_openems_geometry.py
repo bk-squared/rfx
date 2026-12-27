@@ -28,6 +28,7 @@ class _GeometryPlan:
     start_mm: tuple[float, float, float]
     stop_mm: tuple[float, float, float]
     radius_mm: float | None = None
+    points_mm: tuple = ()
 
 
 def mm3(values_m: Sequence[float]) -> tuple[float, float, float]:
@@ -148,6 +149,11 @@ def continued_geometry(sim, grid, geometry, materials, metal_base, lines):
         if plan.is_metal:
             sheet, solved = conductors[id(entry)]
             faces = _conductor_faces(grid, solved, lines)
+            if plan.kind == "polyline_wire":
+                if faces:
+                    raise _refuse("polyline_wire radius", "openEMS cannot continue a wire into a pad")
+                result.append(plan)
+                continue
             if plan.kind == "cylinder" and any(
                 axis != entry.shape.axis and getattr(grid, f"pad_{axis}_{side}")
                 for axis in "xyz" for side in ("lo", "hi")

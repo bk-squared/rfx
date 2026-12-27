@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx._traced_check import traced_check
-from rfx.core.yee import EPS_0, component_e_materials, edge_mean_components, lumped_components, lumped_total
+from rfx.core.yee import EPS_0, component_e_materials, edge_mean_components
 from rfx.errors import RfxUnsupported
 from rfx.geometry.rasterize_grid import extend_cpml_pad_materials, unpadded_high_walls
 from rfx.materials.thin_conductor import sheet_contributions, sheet_update_coeffs
@@ -43,9 +43,6 @@ def _volume_sigma(sim, product, label):
             empty = (material.eps_r == 1) & (material.mu_r == 1) & (material.sigma == 0)
             vacuum = jnp.where(mask, empty, vacuum)
     checked = cells != 0
-    loads = lumped_total(lumped_components(product.materials.sigma_lumped))
-    if loads is not None:
-        checked &= loads == 0
     resolution = np.finfo(np.float32).eps * jnp.abs(cells)
     rewritten = jnp.any(checked & (jnp.abs(product.materials.sigma - cells) > resolution))
     if vacuum is not None:
@@ -119,13 +116,15 @@ def _support_box(sigma, region):
 
 
 def loss_support(sim, product, label, film_index, region):
-    """Average a single paint or fold a single film before cropping its support."""
+    """Volume and DC film share the wire divisor. Impedance sheets add to that corrected background."""
     grid = product.grid
     rewritten, normal, plane = False, None, None
+    factors = product.materials.wire_factors
     if film_index is None:
         contributions, rewritten = _volume_sigma(sim, product, label)
     elif sim._thin_conductors[film_index].surface_impedance_f0 is not None:
         contributions = _sheet_sigma(sim, product, film_index)
+        factors = None
     else:
         film = sim._thin_conductors[film_index]
         normal, plane = dc_film_plane(film.shape, grid)
@@ -164,6 +163,9 @@ def loss_support(sim, product, label, film_index, region):
         else:
             empty = False
             padded |= any(b.start < r.start or b.stop > r.stop for b, r in zip(box, region))
-        support.append((axis, box, sigma[box]))
+        value = sigma[box]
+        if factors is not None and factors.electric[axis] is not None:
+            value = value / factors.electric[axis][box]
+        support.append((axis, box, value))
     traced_check("energy_windows", label, check, empty, padded, rewritten)
     return tuple(support)

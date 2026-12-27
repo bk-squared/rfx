@@ -104,12 +104,11 @@ def _realized_lattice(sim, grid, shape, coords):
         return [(_thin_conductor_cell_mask(shape, grid), (False,) * 3)]
     centres = cell_centres_from_nodes(coords, sizes)
     cells, sheet, wire = classify_pec_entry(shape, coords, centres, sizes, grid=grid)
-    if cells is not None:
-        return [(cells, (True,) * 3)]
     if sheet is not None:
         return [(sheet.footprint, (False,) * 3)]
-    return [(mask, tuple(a == component for a in range(3)))
-            for component, mask in enumerate(wire.edges)]
+    volume = [] if cells is None else [(cells, (True,) * 3)]
+    return volume + [(mask, tuple(a == component for a in range(3)))
+                     for component, mask in enumerate(() if wire is None else wire.edges)]
 
 
 def _check_faces(sim, grid, shape, nominal_occupied, targets):

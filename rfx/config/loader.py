@@ -14,11 +14,13 @@ key so the boundary is obvious.
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import numpy as np
 
 from rfx.api import Simulation
+from rfx.errors import ConfigurationWarning
 
 from ._shapes import _SUPPORTED_SHAPES, shape_from_config
 from ._waveforms import waveform_from_config
@@ -223,6 +225,19 @@ def _add_thin_conductors(sim: Simulation, tc_cfg) -> None:
                 "DC-fold sheet) or surface_impedance_f0 (a Leontovich lossy "
                 "sheet); neither was given.")
         sim.add_thin_conductor(shape, **kwargs)
+        _name_default_thickness(ctx, kwargs, sim._thin_conductors[-1])
+
+
+def _name_default_thickness(ctx, given, film) -> None:
+    """Say which thickness sets the resistance of a DC film whose entry gives none."""
+    from rfx.materials.thin_conductor import _PEC_SIGMA_THRESHOLD
+    if "thickness" in given or "surface_impedance_f0" in given or not (
+            given["sigma_bulk"] * film.thickness > 0 and given["sigma_bulk"] < _PEC_SIGMA_THRESHOLD):
+        return
+    warnings.warn(
+        f"{ctx}: no thickness given, so the default of {film.thickness * 1e6:.3g} um (1 oz copper) is used and the "
+        f"film has {film.sheet_resistance:.4g} ohm per square. Give thickness for another film.",
+        ConfigurationWarning, stacklevel=2)
 
 
 def _add_sources(sim: Simulation, sources_cfg) -> None:

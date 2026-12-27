@@ -350,7 +350,8 @@ def test_material_leaf_classification_is_complete():
     from rfx.model.materials import ComponentMaterials, ComponentDispersion, KernelComponents
     from rfx.model.tensor_operands import TensorOperands
     from rfx.geometry.node_tensor import NodeTensor
-    nested = {'components': ComponentMaterials, 'tensor': TensorOperands,
+    from rfx.model.thin_wire import WireFactors
+    nested = {'wire_factors': WireFactors, 'components': ComponentMaterials, 'tensor': TensorOperands,
               'node_smoothing': NodeTensor, 'debye': ComponentDispersion,
               'lorentz': ComponentDispersion}
     nonspatial = {'periodic', 'grid_key', 'inv_eps_smooth', 'guard_count', 'poles', 'dt'}

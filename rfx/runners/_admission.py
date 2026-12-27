@@ -1247,6 +1247,8 @@ def admit(sim, lane: str, *, run_args=None, grid=None, diagnostics=None) -> None
     grid the lane built, for its ``LANE_GATES``. A drive whose pulse is not
     resolved by dt is refused after them (``refuse_undriven_drives``); an
     automatic preflight before this call names it earlier."""
+    from rfx.runners._wire_admission import refuse_wire_radius
+    refuse_wire_radius(sim, lane)
     if lane in {"run_subgridded", "material_fit"}:
         from rfx.materials.pole_map import refuse_maps
         refuse_maps([p for m in _placed(sim) for p in (m.lorentz_poles or ())], lane)
@@ -1724,7 +1726,7 @@ def admit_traced_run(sim, until_decay=None, decay_max_steps=None, radiated_flux_
             "Use forward(n_steps=...) without until_decay for transverse translation.")
     refuse_radiated_flux_stop(radiated_flux_box, until_decay, sim._boundary)
     _refuse_transformed_extended_tfsf(sim._tfsf, until_decay, decay_max_steps)
-    guard_shape_tangents(sim, conformal)
+    _refuse_traced_conformal_shapes(sim, conformal)
 
 
 def _refuse_conformal_boundary(self, path_name: str, *, entry: str,

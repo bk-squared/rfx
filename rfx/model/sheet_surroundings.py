@@ -50,8 +50,10 @@ class SheetSurroundings:
         self.periodic = tuple(bool(p) for p in periodic)
         self.metal = metal
         self.materials = materials
-        self.unseen = unseen or is_tracer(metal) or any(
-            is_tracer(getattr(materials, name, None)) for name in ("eps_r", "sigma", "mu_r"))
+        from rfx.model.volume_medium import magnetic_volumes
+        self.volumes = (getattr(materials, "eps_r", None), getattr(materials, "sigma", None),
+                        *magnetic_volumes(materials))
+        self.unseen = unseen or is_tracer(metal) or any(map(is_tracer, self.volumes))
         self.cells = []
         for a, n in enumerate(self.shape):
             line = np.asarray(nodes[a], dtype=np.float64)[:n]
@@ -97,8 +99,7 @@ class SheetSurroundings:
             if np.any(_host_block(self.metal, near)):
                 return THICK_METAL
         picks = self._block(axis, range(node - 2, node + 2), normal, plane, rows)
-        for name in ("eps_r", "sigma", "mu_r"):
-            array = getattr(self.materials, name, None)
+        for array in self.volumes:
             if array is None or picks is None or np.ndim(array) != 3 or is_tracer(array):
                 continue
             block = _host_block(array, picks)

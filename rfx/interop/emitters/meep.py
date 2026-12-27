@@ -450,8 +450,8 @@ def _shape_bounds(kind: str, params: dict, what: str) -> tuple[dict, tuple, tupl
         return ({"center": center, "radius": radius},
                 tuple(c - radius for c in center), tuple(c + radius for c in center))
     raise _refuse(f"{what[:-7]} shape kind {kind!r}",
-                  "Meep has Block, Cylinder and Sphere (Prism and Wedge besides), but rfx's sub-cell "
-                  "polyline wire, via stack and curved patch are rfx rasterisation models with no "
+                  "Meep has Block, Cylinder and Sphere (Prism and Wedge besides), but rfx's "
+                  "via stack and curved patch are rfx rasterisation models with no "
                   "one-to-one Meep primitive. Supported here: box, oriented_box, cylinder, sphere")
 
 
@@ -492,10 +492,17 @@ def _plan_geometry(document: dict, media: dict[str, _Medium], *, grid: Any, unit
         what = f"geometry[{index}]"
         payload = _keys(entry, what, ("shape", "material_name"))
         shape = _keys(payload["shape"], f"{what}.shape", ("kind", "params"))
-        params, lo, hi = _shape_bounds(shape["kind"], shape["params"], f"{what}.shape.params")
         medium = media.get(payload["material_name"]) if isinstance(payload["material_name"], str) else None
         if medium is None:
             raise _refuse(f"{what}.material_name={payload['material_name']!r}", "expected a registered material name")
+        if shape["kind"] == "polyline_wire":
+            from rfx.interop.emitters._wire import wire_cylinders
+            for segment in wire_cylinders(shape["params"], what, _refuse):
+                params, lo, hi = _shape_bounds("cylinder", segment, what)
+                _clear_of_faces("cylinder", lo, hi, what, tokens=tokens, n_cells=n_cells, dx_m=dx_m)
+                shapes.append((index, "cylinder", params, medium))
+            continue
+        params, lo, hi = _shape_bounds(shape["kind"], shape["params"], f"{what}.shape.params")
         if shape["kind"] == "box":
             if any(h - low <= 0.0 for low, h in zip(lo, hi)):
                 raise _refuse(f"{what} zero-thickness box",
@@ -508,6 +515,9 @@ def _plan_geometry(document: dict, media: dict[str, _Medium], *, grid: Any, unit
             _clear_of_faces(shape["kind"], lo, hi, what, tokens=tokens, n_cells=n_cells, dx_m=dx_m)
         shapes.append((index, shape["kind"], params, medium))
     blocks, notes = realize_boxes(grid, entries, continue_conductors=continue_conductors)
+    if any(e["shape"]["kind"] == "polyline_wire" for e in document["geometry"]):
+        notes.append("Wire segments use the declared radius. Refine Meep to resolve their diameter. "
+                     "Meep does not use the Yee filament correction.")
     dielectrics: list[_Object] = []
     metals: list[_Object] = []
     for index, kind, params, medium in shapes:

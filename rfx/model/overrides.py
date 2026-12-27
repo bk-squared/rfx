@@ -8,7 +8,7 @@ window's held edges and explicitly per-edge conductivity are resolved by
 """
 import jax.numpy as jnp
 
-from rfx.core.yee import CellComponents, MaterialArrays, lumped_total, map_lumped
+from rfx.core.yee import CellComponents, MaterialArrays, map_lumped
 from rfx.errors import RfxUnsupported
 
 
@@ -73,23 +73,15 @@ def apply_material_overrides(materials, *, eps_override=None,
     but outer-transformed values cannot stage a raising host callback there.
     """
     if window is not None:
-        def cell_value(value, record):
-            total = lumped_total(record)
-            if total is None:
-                return value
-            return value + jnp.asarray(total)[window][box_local]
-
         eps_box = jnp.asarray(eps_override)
         eps = jnp.asarray(materials.eps_r)[window]
         eps = eps.astype(jnp.promote_types(eps.dtype, eps_box.dtype))
-        eps = eps.at[box_local].set(cell_value(
-            eps_box, getattr(materials, "eps_r_lumped", None)))
+        eps = eps.at[box_local].set(eps_box)
         sig = jnp.asarray(materials.sigma)[window]
         if not isinstance(sigma_override, (tuple, list)) and sigma_override is not None:
             sig_box = jnp.asarray(sigma_override)
             sig = sig.astype(jnp.promote_types(sig.dtype, sig_box.dtype))
-            sig = sig.at[box_local].set(cell_value(
-                sig_box, getattr(materials, "sigma_lumped", None)))
+            sig = sig.at[box_local].set(sig_box)
         return MaterialArrays(
             eps_r=eps, sigma=sig, mu_r=None,
             sigma_film=map_lumped(materials.sigma_film, lambda a: jnp.asarray(a)[window]),

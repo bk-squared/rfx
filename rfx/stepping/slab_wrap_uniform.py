@@ -388,7 +388,7 @@ def run_prepared(prepared, records, mesh, *, n_steps):
         final, samples = field_advance(fields, xs, field_inputs, ranks=ranks)
         final['records'] = records.update(carry['records'], final['fdtd'],
             records.grid.dt, xs[0], ranks=ranks, previous=previous,
-            operands=invariants["record_operands"])
+            operands=invariants["record_operands"], materials=field_inputs["materials"])
         return final, samples
 
     ranks = mesh_ranks(mesh)

@@ -303,6 +303,7 @@ class DecayStop:
     n_d: int = 0
     echo_bound: Mapping[str, float | str | None] | None = None
     dt: float | None = None
+    remnant_eps: tuple | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if self.enabled and self.consecutive < 2:
@@ -501,6 +502,11 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
             n_end = None
     rule = DecayStop(thr, min_steps, interval, consecutive, n_end, enabled)
     if enabled:
+        if materials is not None and any(part is not None for part in (
+                materials.wire_factors, materials.mu_r_wire, materials.eps_r_lumped)):
+            from rfx.model.materials import edge_permittivity, with_components
+            materials = with_components(materials, grid, periodic=getattr(grid, "step_periodic", periodic))
+            rule.remnant_eps = edge_permittivity(materials, dispersive=debye is not None or lorentz is not None)
         rule.n_d = known_drive_ready_step(waveguide_ports, interval)
         from rfx.model.overrides import with_design_region
         rule.echo_bound = _decay_echo_bound(
@@ -592,7 +598,8 @@ def finish_decay(rule, steps, *, fired=False, flux=None, reporter=None,
     if criterion == "cap" and quantity == "conserved_energy" and state is not None:
         if advisory is None:
             advisory = dict(drives=table_dc(sources), lossy=None)
-        static_remnant_advisory(state, materials, grid, advisory["drives"], advisory["lossy"])
+        static_remnant_advisory(state, materials, grid, advisory["drives"], advisory["lossy"],
+                                 eps=rule.remnant_eps)
     if reporter is not None:
         reporter.note(f"{criterion} | {message}")
     from rfx.measurement.record_end import ECHO_BOUND_FACTOR
@@ -796,8 +803,9 @@ def advisory_inputs(sim, *, dt, n_table):
 def array_lossy(materials):
     """``advisory_inputs`` lossy rows from a loop's material arrays (direct
     loop calls, which have no material names): distinct (eps_r, sigma > 0)."""
-    sigma = np.atleast_1d(np.asarray(materials.sigma, dtype=np.float64))
-    eps = np.broadcast_to(np.asarray(materials.eps_r, dtype=np.float64), sigma.shape)
+    from rfx.core.yee import cell_totals
+    sigma = np.atleast_1d(np.asarray(cell_totals(materials, "sigma"), dtype=np.float64))
+    eps = np.broadcast_to(np.asarray(cell_totals(materials, "eps_r"), dtype=np.float64), sigma.shape)
     lossy = sigma > 0
     if not lossy.any():
         return []
@@ -805,7 +813,7 @@ def array_lossy(materials):
     return [(f"cells with eps_r {e:g}, sigma {g:g} S/m", float(e), float(g)) for e, g in pairs[:5]]
 
 
-def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None) -> None:
+def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None, *, eps=None) -> None:
     """Post-run advisory on an energy "cap" end.
 
     Warns when the final interior energy is electrostatic: physical energy
@@ -821,26 +829,34 @@ def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None) 
     """
     import warnings
 
-    from rfx.core.yee import component_h_materials
-    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.materials import edge_permittivity, h_components, with_components
 
     e_axes, h_axes = field_axes(grid)
     (ix0, ix1), (iy0, iy1), (iz0, iz1) = _interior(grid)
     sl = (slice(ix0, ix1), slice(iy0, iy1), slice(iz0, iz1))
-    eps_r = _wide(materials.eps_r[sl])
+    periodic = tuple(a in grid.periodic_axes for a in "xyz")
+    if eps is None and any(part is not None for part in (
+            materials.wire_factors, materials.mu_r_wire, materials.eps_r_lumped)):
+        materials = with_components(materials, grid, periodic=periodic)
+        eps = edge_permittivity(materials, dispersive=False)
     state = state._replace(**{n: _wide(getattr(state, n)) for n in ("ex", "ey", "ez", "hx", "hy", "hz")})
-    mu_h = component_h_materials(
-        materials, high_wall=unpadded_high_walls(grid), cell_sizes=(grid.dx_arr, grid.dy_arr, grid.dz)
-        if hasattr(grid, "dx_arr") else None)
+    mu_h = h_components(materials, grid, periodic=periodic)
     mu_h = tuple(_wide(m[sl]) if jnp.ndim(m) else m for m in mu_h)
 
     def squared(component):
         field = getattr(state, component)[sl]
         return _dot(field, field)
 
-    e2 = sum(squared("e" + "xyz"[a]) for a in e_axes)
-    u_e = 0.5 * EPS_0 * float(jnp.sum(eps_r * e2))
-    h2 = {a: squared("h" + "xyz"[a]) for a in h_axes}
+    ve = vh = None
+    if hasattr(grid, "dx_arr"):
+        ve, vh = (tuple(_wide(v / grid.dx**3) for v in part) for part in yee_volumes(grid, sl))
+    e2 = {a: squared("e" + "xyz"[a]) * (1. if ve is None else ve[a]) for a in e_axes}
+    if eps is None:
+        weighted_e2 = _wide(materials.eps_r[sl]) * sum(e2.values())
+    else:
+        weighted_e2 = sum(_wide(eps[a][sl]) * e2[a] for a in e_axes)
+    u_e = 0.5 * EPS_0 * float(jnp.sum(weighted_e2))
+    h2 = {a: squared("h" + "xyz"[a]) * (1. if vh is None else vh[a]) for a in h_axes}
     weighted_h2 = sum(mu_h[a] * h2[a] for a in h_axes)
     if h_axes == (0, 1, 2):
         same = (mu_h[0] == mu_h[1]) & (mu_h[0] == mu_h[2])

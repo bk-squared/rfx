@@ -509,6 +509,9 @@ def fidelity_report(sim, print_report: bool = True):
                     declared_lo=tuple(float(v) for v in lo),
                     declared_hi=tuple(float(v) for v in hi),
                     n_cells=row.occupancy_count, findings=[])
+        if geometry.kind == "wire":
+            item.update(radius_m=float(entry.shape.radius), edge_counts=geometry.edge_counts,
+                        realization="thin-wire self field" if entry.shape.radius else "lattice filament")
         area_sheet = row.model == "solved sheet edges" and not boxlike
         if area_sheet:
             item.update(declared_area_m2=row.declared_area_m2,
@@ -704,8 +707,8 @@ def fidelity_report(sim, print_report: bool = True):
                 detail=refused[i],
                 remedy="declare a sheet (a zero-thickness Box, or "
                        "add_thin_conductor), a radius=0 PolylineWire for a "
-                       "legacy filament, or resolve the thickness and any "
-                       "positive wire radius with the mesh (a >= 0.5*d for wires)"))
+                       "legacy filament, a thin-wire radius from 0.005 of the smaller mean transverse width to the lattice radius, "
+                       "or a resolved volume"))
         if kind_src == "thin_conductor" and i in refused_tc:
             item["findings"].append(dict(
                 kind="refused-by-run",
@@ -792,7 +795,8 @@ def fidelity_report(sim, print_report: bool = True):
     if assembled_wires:
         dom_item["findings"].append(dict(
             kind="wire-not-audited",
-            detail=f"{len(assembled_wires)} PEC filament(s) (sub-cell "
+            detail=f"{sum(bool(w.radius) for w in assembled_wires)} with physical radius among "
+                   f"{len(assembled_wires)} PEC filament(s) (sub-cell "
                    "PolylineWire) are realized as lattice edges and own no "
                    "cell, so this report's per-entity cell audit says nothing "
                    "about them",

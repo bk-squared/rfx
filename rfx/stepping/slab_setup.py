@@ -144,13 +144,13 @@ def _gather_drive_map(mesh, owners):
 
 def eager_drive_scales(eps, sigma, mesh, drives, dt, ranks, reduce_devices):
     """Scalar reads stay mapped; source arithmetic is eager over device rows."""
-    from rfx.model.source_coefficients import current_source_cb
+    from rfx.model.materials import drive_coefficient
     means = _drive_means_map(mesh, drives)(ranks, eps, sigma)
     def local(eps, sigma, rank):
         values = []
         for i, (owner, _, _, _, volume, pole) in enumerate(drives):
-            cb = current_source_cb(jnp.where(rank == owner, eps[i], 1.),
-                jnp.where(rank == owner, sigma[i] + pole, 0.), dt)
+            cb = drive_coefficient(jnp.where(rank == owner, eps[i], 1.),
+                jnp.where(rank == owner, sigma[i] + pole, 0.), dt, host=True)
             values.append(jnp.where(rank == owner, cb, 0.))
         return jnp.stack(values)
     values = jax.vmap(local)(*means, ranks)
@@ -453,7 +453,7 @@ def _pole_slab_record(record, summary, masks, inputs, mesh, view):
 def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_spec=None,
                      uniform=False):
     """Judge owned cell reductions, then realize concrete ADE operands per slab."""
-    from rfx.model.pole_stability import (pole_set_extremes, combine_pole_extremes,
+    from rfx.model.pole_stability import (pole_set_extremes, combine_pole_extremes, loaded_cells,
                                          judge_pole_sets, courant_budget)
     from rfx.materials.debye import debye_e_coeffs, DebyeState
     from rfx.materials.lorentz import lorentz_e_coeffs, LorentzState
@@ -474,7 +474,7 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
                     [None if m is None else stack_and_place(m, rows, mesh) for m in masks])
     if family == 'lorentz':
         from rfx.stepping.rank import mesh_ranks
-        records = []
+        variants: list[tuple] = [(cells, []) for cells in (inputs, *loaded_cells(inputs))]
         for view in slab_views(grid, layout.n_devices):
             owned_view = view._replace(halo_lo=2,
                 halo_hi=layout.nx_local + 1 - 2 - (view.x1 - view.x0))
@@ -495,14 +495,16 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
                 if not metadata:
                     metadata.extend(r._replace(hosts=()) for r in found)
                 return tuple((r.eps_low, r.sigma_low, r.sigma_high, r.count, r.occupied, r.mu_low) for r in found)
-            values = jax.checkpoint(jax.vmap(extrema))(inputs)
-            values = _owner_records_map(mesh, view.rank)(mesh_ranks(mesh), values)
             local_masks_all = lm + ([] if local_debye is None else local_debye[1])
-            records.append(tuple(_pole_slab_record(r, v, local_masks_all, inputs, mesh, owned_view)
-                                 for r, v in zip(metadata, values)))
-        judge_pole_sets(combine_pole_extremes(records), dt, courant_budget(grid),
-                        grid_kind=type(grid).__name__, in_program=mesh.devices.size < 2)
-    if uniform:
+            for cells, records in variants:
+                values = jax.checkpoint(jax.vmap(extrema))(cells)
+                values = _owner_records_map(mesh, view.rank)(mesh_ranks(mesh), values)
+                records.append(tuple(_pole_slab_record(r, v, local_masks_all, cells, mesh, owned_view)
+                                     for r, v in zip(metadata, values)))
+        for _, records in variants:
+            judge_pole_sets(combine_pole_extremes(records), dt, courant_budget(grid),
+                            grid_kind=type(grid).__name__, in_program=mesh.devices.size < 2)
+    if uniform and materials.wire_factors is None:
         return _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family)
     spatial = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
     model_grid = _host_arrays(grid) if device is not None else grid
@@ -514,8 +516,9 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
         c = realize_components(ComponentCells(cells, **specs), model_grid,
                                 periodic=(False,) * 3, view=view)
         terms = getattr(c, family).coefficients
-        coeffs = (debye_e_coeffs if family == 'debye' else lorentz_e_coeffs)(
-            (c.eps_update, c.sigma_update), dt, *terms)
+        edges = (c.eps_update, c.sigma_update)
+        build = debye_e_coeffs if family == 'debye' else lorentz_e_coeffs
+        coeffs = build(edges, dt, *terms)
         return type(coeffs)(*(value if name in spatial else
             jax.tree.map(lambda a: jnp.moveaxis(a, 1, 0), value)
             for name, value in zip(coeffs._fields, coeffs)))

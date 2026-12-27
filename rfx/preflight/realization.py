@@ -217,7 +217,7 @@ class _EntryRealization:
 
     ``kind`` is ``"volume"`` (centre-sampled cells), ``"sheet"`` (a
     :class:`SheetSpec`: one plane, closed footprint, no cell), ``"wire"``
-    (a filament), ``"lossy"`` (a sigma-fold thin conductor — fenced, not
+    (a filament, with the cells of its legs on one node), ``"lossy"`` (a sigma-fold thin conductor — fenced, not
     PEC realization) or ``"refused"`` (the classifier raised; ``error``
     carries its message). Nothing here is inferred from an extent: the
     kind is what the shared classifier says. ``shape`` supplies realized
@@ -248,6 +248,17 @@ class _EntryRealization:
     def is_pec(self) -> bool:
         return self.kind in ("volume", "sheet", "wire")
 
+    def solid(self):
+        """This entry's volume of metal: the entry itself, the cells of a wire's legs on one node, or ``None``."""
+        if self.kind == "volume":
+            return self
+        if self.wire is None or self.cells is None or not self.cells.any():
+            return None
+        import copy
+        part = copy.copy(self)
+        part.kind, part.wire, part.lo, part.hi, part._edges = "volume", None, None, None, None
+        return part
+
     def edges(self, periodic, shape):
         """This entry's OWN realized ``(Mx, My, Mz)`` (numpy), cached."""
         if self._edges is None:
@@ -263,7 +274,7 @@ class _EntryRealization:
                                else _realized_edges_np(None, [self.sheet], (), periodic, shape))
             elif self.kind == "wire":
                 self._edges = _realized_edges_np(
-                    None, (), [self.wire], periodic, shape)
+                    self.cells, (), [self.wire], periodic, shape)
             else:
                 self._edges = tuple(SparsePlaneMask.empty(tuple(shape)) for _ in range(3))
         return self._edges
@@ -635,20 +646,20 @@ class _CampaignStaticsContext:
                     error=error,
                     lo=lo, hi=hi))
                 continue
-            if cells is not None:
+            if wire is not None:
+                out.append(_EntryRealization(
+                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
+                    kind="wire", cells=cells, wire=wire, lo=lo, hi=hi))
+            elif cells is not None:
                 out.append(_EntryRealization(
                     label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="volume", cells=cells, lo=lo, hi=hi, solved_shape=solved))
-            elif sheet is not None:
+            else:
                 mid, tie = _tie(sheet, lo, hi)
                 out.append(_EntryRealization(
                     label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
                     kind="sheet", sheet=sheet, lo=lo, hi=hi, solved_shape=solved,
                     declared_mid=mid, tie_planes=tie))
-            else:
-                out.append(_EntryRealization(
-                    label=label, name=entry.material_name, shape=section, declared_shape=drawn_entry(entry).shape,
-                    kind="wire", wire=wire, lo=lo, hi=hi))
         for i, tc in enumerate(getattr(sim, "_thin_conductors", ())):
             label = f"thin_conductor[{i}]"
             lo, hi = _bounds(tc.shape)
@@ -734,10 +745,9 @@ class _CampaignStaticsContext:
             if e.sheet is not None:
                 e.sheet = interior_sheet_spec(e.sheet, self.grid)
             if e.wire is not None:
-                e.wire = replace(e.wire, edges=tuple(
-                    interior_lattice_mask(mask, self.grid,
-                                          cell_axes=tuple(a == c for a in range(3)))
-                    for c, mask in enumerate(e.wire.edges)))
+                e.wire = replace(
+                    e.wire, edges=tuple(interior_lattice_mask(mask, self.grid, cell_axes=tuple(a == c for a in range(3)))
+                                        for c, mask in enumerate(e.wire.edges)))
             out.append(e)
         self._interior_entries = out
         return out

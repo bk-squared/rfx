@@ -221,7 +221,7 @@ def build_wall_operator(sim, root, film, *, lane):
             for face in entry.faces:
                 candidates.append(("xyz".index(face[0]), wall_edge_masks(shape, (face,)), body, [1.0] * 3))
         else:
-            if any(records[key][0] is None for key in keys):
+            if any(records[key][0] is None or records[key][2] is not None for key in keys):
                 refuse_wall_loss(sim, lane, "shape must realize as a PEC solid, not a sheet or wire")
             own = np.any([seen[key] for key in keys], axis=0)
             for a, axis in enumerate("xyz"):

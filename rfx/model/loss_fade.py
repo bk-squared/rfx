@@ -12,7 +12,7 @@ instead would pass through a loss larger than that of either rule.
 import jax.numpy as jnp
 
 from rfx.core.jax_utils import is_tracer
-from rfx.core.yee import edge_mean_components, permittivity_without_lumped, volume_cells
+from rfx.core.yee import edge_mean_components, electric_cells
 from rfx.geometry._lossy_edges import loss_factor_per_sigma
 from rfx.geometry._smoothing_media import medium_keys
 from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -34,7 +34,7 @@ def _over_edges(grid, cells, periodic):
 
 def cell_conductivity(grid, materials, periodic):
     """Mean conductivity of the four cells around every edge, without lumped loads and films."""
-    return _over_edges(grid, volume_cells(materials, "sigma"), periodic)
+    return _over_edges(grid, electric_cells(materials, "sigma"), periodic)
 
 
 def faded(share, law, cell, freq):
@@ -75,8 +75,8 @@ def law_share(strong, edges, grid, materials, freq, periodic):
     if not strong:
         return None
     z = loss_factor_per_sigma(freq)
-    held_eps = _over_edges(grid, jnp.where(volume_cells(materials, "sigma") > 0,
-                                           permittivity_without_lumped(materials), 0.0), periodic)
+    held_eps = _over_edges(grid, jnp.where(electric_cells(materials, "sigma") > 0,
+                                           electric_cells(materials, "eps_r"), 0.0), periodic)
     tangent = [jnp.where(e > 0, z * s / jnp.where(e > 0, e, 1.0), 0.0)
                for s, e in zip(cell_conductivity(grid, materials, periodic), held_eps, strict=True)]
     for value, fill in zip(strong.values(), edges.sigma[-len(strong):], strict=True):

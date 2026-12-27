@@ -18,17 +18,23 @@ from rfx.sources.tfsf import init_tfsf, is_oblique
 from rfx.stepping import run_uniform_loop as run
 
 
+def _volume_arrays(materials):
+    from rfx.model.volume_medium import magnetic_volumes
+    yield "eps_r", materials.eps_r, 1.
+    yield "sigma", materials.sigma, 0.
+    for mu in magnetic_volumes(materials):
+        yield "mu_r", mu, 1.
+
+
 def _target_cells(materials) -> dict[str, tuple[int, int]]:
     """First and last cell of everything that is not vacuum, per axis; empty for a vacuum model."""
     from rfx._traced_refusal import TracedStructureRefusal
     from rfx.core.jax_utils import is_tracer
-    if any(is_tracer(getattr(materials, name)) for name in ("eps_r", "sigma", "mu_r")):
+    if any(is_tracer(a) for _, a, _ in _volume_arrays(materials)):
         raise TracedStructureRefusal(
             "ntff:numpy-postprocessing: compute_rcs requires concrete materials; "
             "compute_rcs_jax takes traced surface data")
-    arrays = [(np.asarray(getattr(materials, name)), vacuum)
-              for name, vacuum in (("eps_r", 1.0), ("sigma", 0.0), ("mu_r", 1.0))]
-    target = np.logical_or.reduce([values != vacuum for values, vacuum in arrays])
+    target = np.logical_or.reduce([np.asarray(a) != vacuum for _, a, vacuum in _volume_arrays(materials)])
     if not target.any():
         return {}
     spans = (np.flatnonzero(target.any(axis=other)) for other in ((1, 2), (0, 2), (0, 1)))
@@ -299,8 +305,8 @@ def compute_rcs(
                 "— oblique RCS is supported for polarization='ez' only (the "
                 "open-domain Method-B TFSF is ez / transverse-y); 'ey' is future work."
             )
-        for _mname in ("eps_r", "sigma", "mu_r"):
-            _marr = np.asarray(getattr(materials, _mname))
+        for _mname, values, _ in _volume_arrays(materials):
+            _marr = np.asarray(values)
             if _marr.ndim == 3 and _marr.shape[2] > 1 and not np.array_equal(
                 _marr, np.broadcast_to(_marr[:, :, :1], _marr.shape)
             ):

@@ -1,13 +1,13 @@
-"""Admission of dielectric surfaces for electric-only subpixel averaging."""
+"""Admission of dielectric surfaces for subpixel averaging."""
 import numpy as np
 
-from rfx._internal._grid_metric import node_tie_tol
+from rfx._internal._periodic import drawn_tol
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx.geometry.smoothing import _get_sdf_fn
 
 
-def refuse_unsmoothable_dielectrics(pairs, sim, grid, *, mu_r_override=None):
+def refuse_unsmoothable_dielectrics(pairs, sim, grid):
     """Refuse a declared dielectric that subpixel smoothing cannot place.
 
     Called where a ``Simulation``'s declarations become smoothing operands. A
@@ -24,97 +24,124 @@ def refuse_unsmoothable_dielectrics(pairs, sim, grid, *, mu_r_override=None):
                 "staircase would sit half a cell off on each E component. Use "
                 "subpixel_smoothing=False for this scene, or declare the body as a Box, Sphere "
                 "or Cylinder; see docs/guides/support_matrix.md, \"Refused inputs\".")
-    if mu_r_override is not None and not is_tracer(mu_r_override):
-        mu = np.asarray(mu_r_override)
-        if mu.shape == grid.shape and np.all(mu == 1.):
-            return
-    _refuse_magnetic_cuts(sim, grid)
 
 
-def _aligned_box(shape, grid, nodes):
-    """Use the same host node coordinates and ties as the volume sampler."""
-    from rfx.geometry.box_content import is_exact_box
-
-    if not is_exact_box(shape):
-        return False
-    for axis, line in enumerate(nodes):
-        if axis == 2 and getattr(grid, "is_2d", False):
-            continue
-        if is_tracer(line):
-            return False
-        widths = grid.cells(axis)
-        for face in (shape.corner_lo[axis], shape.corner_hi[axis]):
-            if is_tracer(face):
-                return False
-            x = float(face)
-            if "xyz"[axis] in grid.periodic_axes:
-                period = float(grid.domain[axis])
-                x %= period
-                if period - x <= node_tie_tol(period, widths[-1]):
-                    continue
-            elif x <= line[0] or x >= line[-1]:
-                continue
-            if not np.any(np.abs(line - x) <= node_tie_tol(x, widths)):
-                return False
-    return True
-
-
-def _may_overlap(shape, box, grid):
-    """Exclude separated bounds, including translated periodic images."""
-    from rfx.geometry.smoothing import _shape_parameters
-
-    if any(is_tracer(v) for v in _shape_parameters(shape)):
-        return True
-    lo, hi = shape.bounding_box()
+def _bounds_overlap(bounds, box, grid):
+    """Bodies that touch, within the band of a drawn end, do not overlap."""
+    lo, hi = bounds
+    lower, upper = box.bounding_box()
     for axis in range(2 if getattr(grid, "is_2d", False) else 3):
-        a, b = float(box.corner_lo[axis]), float(box.corner_hi[axis])
+        a, b = float(lower[axis]), float(upper[axis])
         c, d = float(lo[axis]), float(hi[axis])
+        period = float(grid.domain[axis])
+        tolerance = drawn_tol(period)
         if "xyz"[axis] in grid.periodic_axes:
-            period = float(grid.domain[axis])
-            shift = (c - a) % period
-            if b - a <= shift and shift + (d - c) <= period:
+            shift = (c + tolerance - a) % period
+            if b - a <= shift and shift + (d - c) <= period + 2 * tolerance:
                 return False
-        elif d <= a or b <= c:
+        elif d <= a + tolerance or b <= c + tolerance:
             return False
     return True
 
 
-def _refuse_magnetic_cuts(sim, grid):
-    """Later non-PEC volumes also overwrite the magnetic material cells."""
-    from rfx.geometry.cross_section import section_entries
-    from rfx.geometry.csg import _grid_coords
+def _may_overlap(shape, box, grid, permeability):
+    """A traced dielectric can leave a magnetic host intact in either drawing order."""
+    from rfx._traced_check import traced_check
+
+    bounds = shape.bounding_box()
+    if not any(is_tracer(x) for side in bounds for x in side):
+        return _bounds_overlap(bounds, box, grid)
+
+    def check(extent, mu):
+        if float(mu) != 1. and _bounds_overlap(extent, box, grid):
+            raise RfxUnsupported(
+                "subpixel_smoothing cannot place a traced dielectric across a magnetic interface. "
+                "Keep the bodies separate or use subpixel_smoothing=False.")
+
+    traced_check("subpixel_smoothing", "dielectric extent beside a magnetic Box", check,
+                 bounds, permeability, ordered=True)
+    return False
+
+
+def _covers_box(shape, other, grid):
+    return all(shape.corner_lo[a] <= other.corner_lo[a] and shape.corner_hi[a] >= other.corner_hi[a]
+               for a in range(2 if getattr(grid, "is_2d", False) else 3))
+
+
+def _media(sim, entries):
     from rfx.model.materials import assembled_as_pec
 
-    hosts: list = []
-    nodes = None
-    for entry in section_entries(sim, grid):
-        if assembled_as_pec(sim, entry):
+    return [entry for entry in entries if not assembled_as_pec(sim, entry)]
+
+
+def _first_nonbox(entries):
+    from rfx.geometry.box_content import is_exact_box
+
+    return next((entry for entry in entries if not is_exact_box(entry.shape)), None)
+
+
+def _magnetic(mu):
+    return is_tracer(mu) or float(mu) != 1.
+
+
+def admitted_magnetic_cut(sim, grid, pairs, mode, conformal, mu_r_override):
+    """The averages of the permeability where a cell holds two of them, ``None`` where none does.
+
+    They need every medium volume to be a Box and concrete permeabilities of at least 1 around the cut. A medium with
+    another shape is refused where it can meet a magnetic one, since its surface has no average.
+    """
+    from rfx.geometry.box_content import is_exact_box
+    from rfx.geometry.cross_section import section_entries
+    from rfx.geometry.magnetic_smoothing import magnetic_cut
+    from rfx.geometry.smoothing import medium_key
+
+    if not mode or mu_r_override is not None:
+        return None
+    entries = _media(sim, section_entries(sim, grid))
+    values = [sim._resolve_material(e.material_name).mu_r for e in entries]
+    if not any(map(_magnetic, values)):
+        return None
+    names = [f"{type(e.shape).__name__} {e.material_name!r}" for e in entries]
+
+    def refuse(i, host, cause):
+        raise RfxUnsupported(
+            f"subpixel_smoothing cannot place {'' if i == host else names[i] + ' at '}the magnetic interface of "
+            f"{names[host]} (mu_r). {cause}. "
+            "Smoothing only eps_r can cause spurious reflection or unstable fields. Place magnetic interfaces on "
+            "grid-aligned Box faces or use subpixel_smoothing=False.")
+
+    boxes: dict = {}
+    hosts: dict = {}
+    for i, entry in enumerate(entries):
+        if is_exact_box(entry.shape):
+            boxes[i] = pairs[i][0], values[i]
+            hosts = {j: box for j, box in hosts.items() if not _covers_box(entry.shape, box, grid)}
+            if _magnetic(values[i]):
+                hosts[i] = entry.shape
             continue
-        name = entry.material_name
-        mu = sim._resolve_material(name).mu_r
-        magnetic = is_tracer(mu) or float(mu) != 1.
-        if not magnetic and not hosts:
-            continue
-        if nodes is None:
-            nodes = _grid_coords(grid)
-        shape = entry.shape
-        if _aligned_box(shape, grid, nodes):
-            hosts = [host for host in hosts if not all(
-                shape.corner_lo[a] <= host.shape.corner_lo[a] and
-                shape.corner_hi[a] >= host.shape.corner_hi[a]
-                for a in range(2 if getattr(grid, "is_2d", False) else 3))]
-            if magnetic:
-                hosts.append(entry)
-            continue
-        host = entry if magnetic else next(
-            (prior for prior in hosts if _may_overlap(shape, prior.shape, grid)), None)
+        host = i if _magnetic(values[i]) else next(
+            (j for j, box in hosts.items() if _may_overlap(entry.shape, box, grid, values[j])), None)
         if host is not None:
-            raise RfxUnsupported(
-                f"subpixel_smoothing cannot place {type(shape).__name__} {name!r} "
-                f"at the magnetic interface of {host.material_name!r}. Only eps_r is "
-                "smoothed. mu_r stays on whole cells, which can cause spurious reflection. "
-                "Place magnetic interfaces on grid-aligned Box faces or use "
-                "subpixel_smoothing=False.")
+            refuse(i, host, f"{names[i]} is not a Box")
+    cut = magnetic_cut(grid, list(boxes.values())) if boxes else None
+    if cut is None:
+        return None
+    if cut.means is None:
+        raise RfxUnsupported("Magnetic cuts need concrete mesh widths. Use subpixel_smoothing=False.")
+    number = {i: cut.number[medium_key(values[i])] for i in boxes}
+    host = next(i for i in boxes if number[i] in cut.mixed and _magnetic(values[i]))
+    piece = next((i for i in boxes if number[i] in cut.mixed and number[i] != number[host]), host)
+    nonbox = _first_nonbox(_media(sim, sim._geometry))
+    if nonbox is not None:
+        refuse(piece, host, f"{type(nonbox.shape).__name__} {nonbox.material_name!r} is not a Box")
+    if mode == "kottke_pec" or conformal:
+        refuse(piece, host, "kottke_pec and conformal_pec have no joint metal and magnetic cut-cell rule")
+    for i in boxes:
+        if number[i] in cut.around and is_tracer(values[i]):
+            refuse(piece, host, f"The mu_r of {names[i]} is traced, and the average needs a concrete one")
+        if number[i] in cut.around and float(values[i]) < 1.:
+            refuse(piece, host, f"{names[i]} has mu_r below 1")
+    return cut
 
 
 def surface_at_wall(shape, wall, half, nodes, periodic_axes):

@@ -277,7 +277,7 @@ from rfx.stepping.slab_update import _update_h_local_nu
 from rfx.model.electric_metrics import _slab_x_lo_view, _slab_model_rows
 
 
-from rfx.model.materials import slab_pole_fractions
+from rfx.model.electric_metrics import slab_pole_fractions
 
 
 from rfx.model.electric_metrics import slab_e_component_materials

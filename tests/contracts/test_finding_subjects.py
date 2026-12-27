@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 112
+    assert len(CODE_SCOPE) == 113
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 82, 'place': 3, 'model': 25, 'mixed': 2}
+        'object': 83, 'place': 3, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -985,7 +985,7 @@ def test_half_node_user_probe_at_internal_position():
 def test_declared_span_subjects(monkeypatch):
     from tests.unit.geometry.test_declared_span_reaches_padded_face import _rig, _size_by_plain_ceil
     _size_by_plain_ceil(monkeypatch)
-    assert_target(_rig(10, cylinder=True), 'declared-span-short-of-padded-face', [('geometry[0]',)])
+    assert_target(_rig(10, cylinder=True, short=True), 'declared-span-short-of-padded-face', [('geometry[0]',)])
 
 
 def test_imported_feature_subjects():
@@ -1007,6 +1007,14 @@ def test_trace_footprint_subjects():
     sim.add(Box((.003, .007, .003), (.0117, .011, .003)), material='pec')
     sim.add_port((.0117, .009, .002), 'ez')
     assert_target(sim, 'trace_port_footprint', [('geometry[0]', 'port[0]')])
+
+
+def test_wire_radius_subjects():
+    from rfx import PolylineWire, Simulation
+    sim = Simulation(10e9, (.012,) * 3, dx=.001, boundary='pec')
+    sim.add_port((.006, .006, .006), 'ez', extent=.001)
+    sim.add(PolylineWire(((.006, .006, .007), (.006, .006, .010)), radius=1e-4), material='pec')
+    assert_target(sim, 'wire_radius_mismatch', [('port[0]',)])
 
 
 def test_undriven_subjects():

@@ -466,6 +466,26 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/magnetic_smoothing.py",
+      "function": "_beside",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/magnetic_smoothing.py",
+      "function": "_parts",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/magnetic_smoothing.py",
+      "function": "_settled",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/magnetic_smoothing.py",
+      "function": "_settled",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/mesh_import.py",
       "function": "MeshShape._unsampled_intervals",
       "kind": "roll/diff"
@@ -789,6 +809,11 @@
     },
     {
       "file": "rfx/model/pole_stability.py",
+      "function": "_live_minimum",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/model/pole_stability.py",
       "function": "refuse_subluminal_cells.cell_courant_maybe",
       "kind": "boundary"
     },
@@ -813,6 +838,11 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/model/thin_wire.py",
+      "function": "_metal_nodes",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/model/wall_loss.py",
       "function": "_outer_row_share",
       "kind": "boundary"
@@ -830,6 +860,11 @@
     {
       "file": "rfx/model/waveguide_modes.py",
       "function": "_discrete_tm_mode_profiles",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/wire_end.py",
+      "function": "_round_capacitance",
       "kind": "roll/diff"
     },
     {

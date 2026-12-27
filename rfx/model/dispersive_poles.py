@@ -13,6 +13,7 @@ import warnings
 import jax
 import jax.numpy as jnp
 
+from rfx.core.jax_utils import as_plain, plain_quotient
 from rfx.core.yee import (
     si_value_eps_r_grad, EPS_0, MaterialArrays, ade_state_dtype,
 )
@@ -107,21 +108,40 @@ class DebyeState(NamedTuple):
     box: PoleBox | None = None
 
 
+def pole_sum(terms):
+    """The sum over the poles, each addition rounded in the order of the poles in every call form."""
+    total = terms[0]
+    for p in range(1, terms.shape[0]):
+        total = as_plain(total + terms[p])
+    return total
+
+
+def _pole_number(value):
+    """A declared number in the default precision, weakly typed so that it follows the arrays; an array at least float32."""
+    if isinstance(value, (int, float)):
+        return jnp.asarray(float(value))
+    return jnp.asarray(value, dtype=jnp.promote_types(jnp.result_type(value), jnp.float32))
+
+
 def debye_pole_coeffs(poles, dt, shape, fractions_by_pole):
-    """Material-independent Debye ADE terms from per-pole edge fractions."""
+    """Material-independent Debye ADE terms from per-pole edge fractions.
+
+    Every number takes the precision of the coefficients first, whatever its type, and every product is rounded by
+    itself: a plain and a compiled call then form the same coefficients.
+    """
     relax_list = []
     beta_lists = ([], [], [])
     for pole, fractions in zip(poles, fractions_by_pole):
-        tau = pole.tau
-        de = pole.delta_eps
-        a = 2.0 * dt / (2.0 * tau + dt)
-        b = EPS_0 * de * dt / (2.0 * tau + dt)
+        tau, de = _pole_number(pole.tau), _pole_number(pole.delta_eps)
+        span = as_plain(as_plain(2.0 * tau) + dt)
+        a = plain_quotient(as_plain(2.0 * dt), span)
+        b = as_plain(de * plain_quotient(as_plain(EPS_0 * dt), span))
 
         if fractions is not None:
             relax_list.append(jnp.where(pole_reach(fractions), a, 1.0))
             for c in range(3):
                 beta_lists[c].append(
-                    jnp.where(fractions[c] > 0, b * fractions[c], 0.0))
+                    jnp.where(fractions[c] > 0, as_plain(b * fractions[c]), 0.0))
         else:
             relax_list.append(jnp.full(shape, a))
             b_arr = jnp.full(shape, b)
@@ -144,14 +164,14 @@ def _debye_e_coeffs_si(e_materials, dt, relax, beta):
     n_poles = relax.shape[0]
     loss, cb, cc = [], [], []
     for c in range(3):
-        eps_inf = eps_c[c] * EPS_0
-        sigma = sig_c[c]
-        beta_sum = jnp.sum(beta[c], axis=0)
-        gamma = eps_inf + beta_sum + sigma * dt / 2.0
-        safe_gamma = jnp.maximum(gamma, EPS_0 * 1e-10)
-        loss.append((2.0 * beta_sum + sigma * dt) / safe_gamma)
+        eps_inf = as_plain(eps_c[c] * EPS_0)
+        lost = as_plain(sig_c[c] * dt)
+        beta_sum = pole_sum(beta[c])
+        gamma = as_plain(as_plain(eps_inf + beta_sum) + lost / 2.0)
+        safe_gamma = as_plain(jnp.maximum(gamma, EPS_0 * 1e-10))
+        loss.append(plain_quotient(as_plain(2.0 * beta_sum + lost), safe_gamma))
         cb.append(dt / safe_gamma)
-        cc.append(jnp.stack([relax[p] / safe_gamma
+        cc.append(jnp.stack([plain_quotient(relax[p], safe_gamma)
                              for p in range(n_poles)]))
 
     return DebyeCoeffs(loss=tuple(loss), cb=tuple(cb), cc=tuple(cc),
@@ -415,15 +435,16 @@ def pole_update_coeffs(omega_0, delta, kappa, dt, field_dtype=None):
     dtype = jnp.result_type(omega_0, delta, kappa, dt)
     omega_0, delta, kappa, dt = jnp.broadcast_arrays(
         *(jnp.asarray(value, dtype=dtype) for value in (omega_0, delta, kappa, dt)))
-    denom = 1.0 + delta * dt
+    denom = as_plain(1.0 + as_plain(delta * dt))
+    square = as_plain(dt ** 2)
     if relative:
-        strength = (s / denom) * kappa
+        strength = as_plain(plain_quotient(s, denom) * kappa)
     else:
-        strength = EPS_0 * kappa * dt ** 2 / denom
+        strength = plain_quotient(as_plain(as_plain(EPS_0 * kappa) * square), denom)
         if si_tracer and _pole_underflow_check_enabled():
             strength = pole_underflow_guard(strength, (denom, dt ** 2, EPS_0))
-    terms = (2.0 * delta * dt / denom,
-             omega_0 ** 2 * dt ** 2 / denom,
+    terms = (plain_quotient(as_plain(2.0 * delta * dt), denom),
+             plain_quotient(as_plain(as_plain(omega_0 ** 2) * square), denom),
              strength)
     if field_dtype is not None:
         terms = tuple(value.astype(ade_state_dtype(field_dtype)) for value in terms)
@@ -445,7 +466,7 @@ def lorentz_pole_coeffs(poles, dt, shape, fractions_by_pole):
             restoring_list.append(jnp.where(reach, restoring, 1.0))
             for comp in range(3):
                 c_lists[comp].append(jnp.where(
-                    fractions[comp] > 0, strength * fractions[comp], 0.0))
+                    fractions[comp] > 0, as_plain(strength * fractions[comp]), 0.0))
         else:
             damping_list.append(jnp.full(shape, damping))
             restoring_list.append(jnp.full(shape, restoring))
@@ -464,11 +485,10 @@ def _lorentz_e_coeffs_si(e_materials, dt, damping, restoring, c):
     eps_c, sig_c = e_materials
     loss, cb, cc = [], [], []
     for comp in range(3):
-        eps_inf = eps_c[comp] * EPS_0
-        sigma = sig_c[comp]
-        gamma = eps_inf + sigma * dt / 2.0
-        safe_gamma = jnp.maximum(gamma, EPS_0 * 1e-10)
-        loss.append(sigma * dt / safe_gamma)
+        lost = as_plain(sig_c[comp] * dt)
+        gamma = as_plain(as_plain(eps_c[comp] * EPS_0) + lost / 2.0)
+        safe_gamma = as_plain(jnp.maximum(gamma, EPS_0 * 1e-10))
+        loss.append(plain_quotient(lost, safe_gamma))
         cb.append(dt / safe_gamma)
         cc.append(1.0 / safe_gamma)
 
@@ -598,13 +618,13 @@ def mixed_e_component_coeffs(debye_coeffs, lorentz_coeffs, comp: int, dt):
 
 def _mixed_e_coeffs_si(beta, relax, lorentz_loss, lorentz_cc, dt):
     """The original mixed update, retaining its SI operation order."""
-    beta_sum = jnp.sum(beta, axis=0)
-    gamma_base = 1.0 / lorentz_cc
-    gamma_total = jnp.maximum(gamma_base + beta_sum, EPS_0 * 1e-10)
+    beta_sum = pole_sum(beta)
+    gamma_base = as_plain(1.0 / as_plain(lorentz_cc))
+    gamma_total = as_plain(jnp.maximum(as_plain(gamma_base + beta_sum), EPS_0 * 1e-10))
 
-    loss = (lorentz_loss * gamma_base + 2.0 * beta_sum) / gamma_total
+    loss = plain_quotient(as_plain(as_plain(lorentz_loss * gamma_base) + 2.0 * beta_sum), gamma_total)
     cb = dt / gamma_total
-    cc_debye = relax / gamma_total
+    cc_debye = plain_quotient(relax, gamma_total)
     cc_lorentz = 1.0 / gamma_total
     return loss, cb, cc_debye, cc_lorentz
 

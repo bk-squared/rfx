@@ -346,6 +346,28 @@ def test_dc_film_thickness_sets_sheet_resistance(params, resistance):
     assert sim._thin_conductors[0].sheet_resistance == pytest.approx(resistance)
 
 
+@pytest.mark.parametrize("params,named", [
+    ({"sigma_bulk": 1e5}, True),
+    ({"sigma_bulk": 1e5, "thickness": None}, True),
+    ({"sigma_bulk": 1e5, "thickness": 1e-7}, False),
+    ({"sigma_bulk": 0., "thickness": None}, False),
+    ({"sigma_bulk": 1e-320}, False),
+    ({"sigma_bulk": 5.8e7}, False),
+    ({"sigma_bulk": 5.8e7, "surface_impedance_f0": 8e9}, False),
+])
+def test_a_dc_film_without_a_thickness_names_the_default_and_its_resistance(params, named):
+    import warnings
+
+    film = {"shape": "box", "bounds": [[.004, .004, .003], [.01, .008, .003]], **params}
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        simulation_from_dict(dict(_CFG, thin_conductors=[film]))
+    said = [str(w.message) for w in seen if "no thickness given" in str(w.message)]
+    assert len(said) == named
+    if named:
+        assert "thin_conductors[0]" in said[0] and "35 um" in said[0] and "0.2857 ohm per square" in said[0]
+
+
 def test_frequency_unknown_key_raises():
     bad = dict(_CFG)
     bad["frequency"] = {"freq_max": 12e9, "freq_min": 1e9}

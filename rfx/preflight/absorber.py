@@ -827,10 +827,12 @@ def _validate_cfg_geometry_in_cpml(
                     f"overshoot in this finding's loc."
                 )
             msg += (
-                " The CPML layers do not hold the body as drawn. They continue the "
+                " In a staircase model the CPML layers do not hold the body as drawn. They continue the "
                 "material of the boundary nodes outward, so a solid body that fills those nodes goes on "
                 "beyond the face; a PEC wire, a curved shape, a dispersive or Kerr material or a "
-                "conductor that a port ends on can differ from that. Leave free space between "
+                "conductor that a port ends on can differ from that. With electric smoothing, a sphere or a "
+                "cylinder crossing a face parallel to its axis keeps its drawn curved surface. "
+                "Leave free space between "
                 "the body and the face, or declare that continuation on purpose."
             )
             _w.warn(
@@ -923,10 +925,8 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
     outward -- the staircase lane by replicating the material arrays, the
     smoothed lane by continuing the SHAPE. A shape with no continuation
     across the reached face (a sphere, a cylinder reached across its axis, an
-    imported mesh) gets neither on the smoothed lane and is then solved with
-    vacuum, or only the part drawn past the face, in its own pad: an end
-    facet measured as ``|B/A| ~ 0.53`` on
-    a straight guide, WORSENING with absorber depth.
+    imported mesh) keeps its drawn surface on the smoothed path, including
+    any part of the body inside the pad.
 
     **It asks the continuation itself**, rather than re-deriving "reaches a
     padded face" from ``self._domain``. The first draft did re-derive it, and
@@ -947,9 +947,8 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
     axis has no concrete node positions to test,
     the same precedent ``_validate_cfg_graded_box_rasterization`` sets.
 
-    Declared vs solved, in input units: which entry reaches which face, and
-    what permittivity the pad there will hold. It does not predict what that
-    costs the result -- how much a facet reflects depends on the mode.
+    Report which entry reaches which face and its material properties.
+    The reflection from the end depends on the mode.
     """
     if self._boundary != "cpml" or not self._geometry:
         return
@@ -969,7 +968,7 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
     except (ValueError, IndexError):
         return
 
-    from rfx.geometry.smoothing import smoothed_shape_pairs
+    from rfx.geometry.smoothing import pad_values, smoothed_shape_pairs
     try:
         _pairs, unextendable = smoothed_shape_pairs(self, grid)
     except (ValueError, NotImplementedError, KeyError, IndexError):
@@ -992,11 +991,9 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
             message = (
                 f"Material '{mat_name}' (geometry entry #{number}, "
                 f"{type(u.shape).__name__}) reaches the {axis_name}-{u.side} "
-                f"absorber seam, and {u.reason}. With subpixel smoothing the "
-                f"pad there is not continued: it holds eps_r = 1.0, or only "
-                f"the part of the shape drawn past the face, not the declared "
-                f"{u.eps_r:g}, so the structure ends in a facet at or near the "
-                f"interior/pad boundary. Move it clear "
+                f"absorber seam, and {u.reason}. Electric smoothing keeps the "
+                f"shape as drawn across that face ({pad_values(u)[0]}, vacuum background "
+                f"{pad_values(u)[1]}). The end can reflect the field. Move it clear "
                 f"of the face, or declare it as a Box / axis-aligned "
                 f"Cylinder, which are continued.")
         _w.warn(

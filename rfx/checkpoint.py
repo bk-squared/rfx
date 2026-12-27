@@ -27,7 +27,7 @@ except ImportError:
     h5py = None
 
 from rfx._internal._precision import resolve_field_dtype
-from rfx.core.yee import FDTDState, MaterialArrays, lumped_components
+from rfx.core.yee import FDTDState, MaterialArrays, lumped_components, lumped_total
 from rfx.io import _hdf5_output
 
 
@@ -281,14 +281,19 @@ def save_materials(path: str | Path, materials: MaterialArrays) -> None:
 
     with _hdf5_output(path) as f:
         grp = f.create_group("materials")
+        grp.attrs["stamps_in_cells"] = False
         grp.create_dataset("eps_r", data=np.array(materials.eps_r))
         grp.create_dataset("sigma", data=np.array(materials.sigma))
         grp.create_dataset("mu_r", data=np.array(materials.mu_r))
-        for name, components in (("sigma_lumped", ("ex", "ey", "ez")),
+        for name, components in (("wire_electric", ("ex", "ey", "ez")),
+                                 ("wire_magnetic", ("hx", "hy", "hz")),
+                                 ("sigma_lumped", ("ex", "ey", "ez")),
                                  ("eps_r_lumped", ("ex", "ey", "ez")),
                                  ("sigma_film", ("ex", "ey", "ez")),
                                  ("mu_r_wire", ("hx", "hy", "hz"))):
-            parts = lumped_components(getattr(materials, name, None))
+            source = (getattr(materials.wire_factors, name[5:], None) if name.startswith("wire_")
+                      else getattr(materials, name, None))
+            parts = lumped_components(source)
             for comp, part in zip(components, parts):
                 if part is not None:
                     grp.create_dataset(f"{name}_{comp}", data=np.array(part))
@@ -306,7 +311,9 @@ def load_materials(path: str | Path) -> MaterialArrays:
     with h5py.File(path, "r") as f:
         grp = f["materials"]
         records = {}
-        for name, components in (("sigma_lumped", ("ex", "ey", "ez")),
+        for name, components in (("wire_electric", ("ex", "ey", "ez")),
+                                 ("wire_magnetic", ("hx", "hy", "hz")),
+                                 ("sigma_lumped", ("ex", "ey", "ez")),
                                  ("eps_r_lumped", ("ex", "ey", "ez")),
                                  ("sigma_film", ("ex", "ey", "ez")),
                                  ("mu_r_wire", ("hx", "hy", "hz"))):
@@ -316,9 +323,20 @@ def load_materials(path: str | Path) -> MaterialArrays:
                 for comp in components)
             records[name] = (None if all(p is None for p in parts)
                              else parts)
+        from rfx.model.thin_wire import WireFactors
+        factors = None
+        if records["wire_electric"] is not None or records["wire_magnetic"] is not None:
+            factors = WireFactors(lumped_components(records["wire_electric"]),
+                                  lumped_components(records["wire_magnetic"]))
+        cells = {name: _read_checkpoint_array(grp[name]) for name in ("eps_r", "sigma")}
+        if grp.attrs.get("stamps_in_cells", True):
+            for name in cells:
+                stamp = lumped_total(records[name + "_lumped"])
+                if stamp is not None:
+                    cells[name] = cells[name] - stamp
         return MaterialArrays(
-            eps_r=_read_checkpoint_array(grp["eps_r"]),
-            sigma=_read_checkpoint_array(grp["sigma"]),
+            **cells,
+            wire_factors=factors,
             mu_r=_read_checkpoint_array(grp["mu_r"]),
             sigma_lumped=records["sigma_lumped"], eps_r_lumped=records["eps_r_lumped"],
             sigma_film=records["sigma_film"], mu_r_wire=records["mu_r_wire"],

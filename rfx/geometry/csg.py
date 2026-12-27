@@ -513,11 +513,13 @@ class PolylineWire:
     points : tuple of tuple[float, float, float]
         Ordered vertices in metres, e.g. ((x0,y0,z0), (x1,y1,z1), ...).
     radius : float
-        Wire radius in metres. For PEC realization, a positive radius must
-        be at least half the smallest local cell at the vertices (a volume
-        wire). Smaller positive radii refuse; refine the mesh to resolve
-        the wire. Zero retains the legacy lattice filament without a
-        declared physical radius.
+        Wire radius in metres. For PEC, zero keeps the lattice filament.
+        An axis-aligned wire from 0.005 d through the lattice radius
+        (about 0.1985 d on square cells) and strictly below 0.5 d uses its
+        physical radius for the self field and free ends. Here d is the
+        smaller transverse spacing averaged across the wire node.
+        At 0.5 d and above the wire is a volume. Intermediate radii are
+        refused. A wire port has its own radius.
     """
 
     points: tuple[tuple[float, float, float], ...]

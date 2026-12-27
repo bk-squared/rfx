@@ -42,7 +42,7 @@ def field_poles(materials, grid, debye_spec, lorentz_spec, field_dtype):
     poles = {name: _realize_poles(spec, materials.components.periodic, kind, grid,
              materials.eps_r.shape, high_wall=unpadded_high_walls(grid),
              cell_sizes=electric_cell_sizes(grid), field_dtype=field_dtype,
-             contours=materials.mu_r_wire)
+             contours=materials.mu_r_wire, wire_factors=materials.wire_factors)
              for name, spec, kind in (('debye', debye_spec, 'Debye'),
                                       ('lorentz', lorentz_spec, 'Lorentz'))}
     return materials._replace(components=replace(materials.components, **poles))

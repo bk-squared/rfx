@@ -1049,8 +1049,8 @@ def sheet_continuation_masks(entries, periodic, shape):
     for entry in entries:
         if entry.sheet is not None:
             sheets.append(entry.sheet)
-        elif entry.kind == "volume":
-            edges = entry.edges(periodic, shape)
+        elif entry.solid() is not None:
+            edges = entry.solid().edges(periodic, shape)
             volume_edges = (tuple(m.copy() for m in edges) if volume_edges is None
                             else tuple(a | b for a, b in zip(volume_edges, edges)))
     sheet_edges = (_sheet_edge_masks(sheets, shape, periodic) if sheets else None)

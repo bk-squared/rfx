@@ -481,11 +481,12 @@ def _build_nu_scan(
     if use_ntff:
         carry_init["ntff"] = ntff_data
     if use_current_moments:
-        from rfx.current_moments import (
-            accumulate_current_moments as _accumulate_cm,
+        from rfx.measurement.current_moments import (
+            moment_accumulator,
             init_current_moment_data as _init_cm,
             slab_e_snapshot as _slab_e_snapshot,
         )
+        _accumulate_cm = moment_accumulator(current_moments, materials)
         carry_init["current_moments"] = _init_cm(
             runner_moments, field_dtype=carry_init["fdtd"].ex.dtype)
 

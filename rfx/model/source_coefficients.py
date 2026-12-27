@@ -35,7 +35,7 @@ def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=No
     Stamped ports use the same SI value and scaled derivative as port_drive_waveform.
     """
     import jax.numpy as jnp
-    from rfx.core.yee import e_update_coeffs
+    from rfx.model.materials import drive_coefficient
 
     columns = []
     for n, ((axis, cell), volume) in enumerate(zip(cells, volumes)):
@@ -43,13 +43,11 @@ def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=No
             column = jnp.where(owned[n], samples[:, n], 0.)
         else:
             port = isinstance(volume, tuple) and len(volume) == 4
-            if cb is None:
-                pole = volume[1] if isinstance(volume, tuple) else 0.
-                e = jnp.where(owned[n], eps[axis][cell], 1.)
-                s = jnp.where(owned[n], sigma[axis][cell] + pole, 0.)
-                coefficient = e_update_coeffs(e, s, dt)[1] if port else current_source_cb(e, s, dt)
-            else:
-                coefficient = cb[n]
+            pole = volume[1] if isinstance(volume, tuple) else 0.
+            coefficient = drive_coefficient(
+                jnp.where(owned[n], eps[axis][cell], 1.),
+                jnp.where(owned[n], sigma[axis][cell] + pole, 0.), dt,
+                host=not port, cb=None if cb is None else cb[n])
             if sheet is not None:
                 coefficient = jnp.where(sheet[0][n], sheet[1][n], coefficient)
             if port:
@@ -177,9 +175,9 @@ def periodic_flags(grid):
 
 def vacuum_source_table(samples, kind, dt, volume):
     """The disjoint research stepper updates homogeneous vacuum only."""
-    from rfx.core.yee import e_update_coeffs
+    from rfx.model.materials import drive_coefficient
     return source_table(samples, kind, volume=volume,
-                        coefficient=lambda: e_update_coeffs(1.0, 0.0, dt)[1])
+                        coefficient=lambda: drive_coefficient(1.0, 0.0, dt, host=False))
 
 
 def field_source_samples(waveform, n_steps, dt, *, dtype):
@@ -436,15 +434,9 @@ def debye_pole_term(drive_model, cell, component, dt):
     sigma*dt/2)``, so ``sum(beta)`` equals a conductivity ``2*sum(beta)/dt``.
     It does not depend on eps_inf or sigma, so it stays a host constant
     under a traced override."""
-    import jax
-    from rfx.model.materials import EdgePoles
-    c = getattr(drive_model, "components", None)
-    with jax.ensure_compile_time_eval():
-        debye = c.at(cell, dt)[0] if isinstance(c, EdgePoles) else None
-        if debye is None:
-            return 0.0
-        axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
-        return 2.0 * float(debye[1][axis].sum()) / float(dt)
+    from rfx.model.materials import debye_share_at
+    share = debye_share_at(drive_model, cell, component, dt)
+    return 0. if share is None else 2. * share
 
 
 def tensor_replaced_edges(materials, *, aniso_eps=None, aniso_inv_eps=None):

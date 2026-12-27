@@ -30,9 +30,9 @@ from rfx.geometry.coverage import (
     box_axis_volume as _box_axis_volume, cell_volume_coverage, sheet_edge_coverage,
 )
 from rfx.geometry._pole_keying import (
-    _accumulate_pole_mask,
     _clear_pole_masks,
     _spec_from_pole_masks,
+    accumulate_poles,
 )
 
 
@@ -465,18 +465,50 @@ def _nearest_plane(nodes, pos: float, d_local: float, *, what: str = "sheet",
     return nearest_node_index(x, pos, d_local)
 
 
-def volume_domain_faces(grid):
-    """Declared and realized high faces, excluding absorbing padding."""
-    domain = getattr(grid, 'domain', None)
-    if domain is None:
+def _drawn_extent(grid, axis):
+    drawn = getattr(grid.domain, 'declared', grid.domain)
+    return drawn[axis] if len(drawn) > axis and drawn[axis] > 0 else grid.domain[axis]
+
+
+def volume_domain_faces(grid, coords=None):
+    """Declared and realized high faces, excluding absorbing padding.
+
+    The solved wall stands for the declared face while the two lie at most
+    one cell apart. Farther apart, the declared face is a plane inside the
+    model.
+    """
+    if getattr(grid, 'domain', None) is None:
         return None
-    coords = (coords_from_nonuniform_grid(grid) if hasattr(grid, 'dx_arr')
-              else coords_from_uniform_grid(grid))
-    return tuple(None if grid.shape[t] - getattr(grid, f'pad_{a}_lo') - getattr(grid, f'pad_{a}_hi')
-                 <= (1 if a in grid.periodic_axes else 2) else
-                 (domain[t], domain[t] if a in grid.periodic_axes else
-                  coords[t][grid.shape[t] - getattr(grid, f'pad_{a}_hi') - 1])
-                 for t, a in enumerate('xyz'))
+    if coords is None:
+        coords = (coords_from_nonuniform_grid(grid) if hasattr(grid, 'dx_arr')
+                  else coords_from_uniform_grid(grid))
+    faces: list = []
+    for t, a in enumerate('xyz'):
+        last = len(coords[t]) - getattr(grid, f'pad_{a}_hi', 0) - 1
+        periodic = a in getattr(grid, 'periodic_axes', '')
+        if last + 1 - getattr(grid, f'pad_{a}_lo', 0) <= (1 if periodic else 2):
+            faces.append(None)
+        elif periodic:
+            faces.append((grid.domain[t], grid.domain[t]))
+        else:
+            wall, cell = coords[t][last], coords[t][last] - coords[t][last - 1]
+            face = _drawn_extent(grid, t)
+            xp = jnp if is_tracer(wall) else np
+            near = wall - face <= cell + node_tie_tol(face, cell)
+            faces.append((xp.where(near, face, wall), wall))
+    return tuple(faces)
+
+
+def drawn_high_faces(grid, declared=None):
+    """The coordinate at which each solved high wall was drawn, per axis.
+
+    A traced wall keeps the declared extent, which is concrete. ``declared``
+    stands in for a grid that carries no domain.
+    """
+    faces = volume_domain_faces(grid)
+    return declared if faces is None else tuple(
+        grid.domain[t] if face is None else _drawn_extent(grid, t) if is_tracer(face[0]) else float(face[0])
+        for t, face in enumerate(faces))
 
 
 def _is_traced_coords(coords) -> bool:
@@ -553,8 +585,7 @@ def _refuse_zero_cells(shape, name, what: str, *, cell_sizes=None, centres=None,
         f"{what} {name!r} ({type(shape).__name__}) rasterizes to ZERO cells "
         "on this grid: no primal-cell centre lies inside it, so it would "
         "silently vanish (the vaporized-metal class, now an error). A "
-        "legacy radius=0 filament is a PolylineWire. A positive PEC wire "
-        "radius must be resolved as a volume, a >= 0.5*d; a volume needs "
+        "legacy radius=0 filament is a PolylineWire. A volume wire needs "
         "a radius of at least ~0.87 of the "
         "local cell (half the cell diagonal) to be sure of one centre — "
         "resolve the mesh or redraw the body.")
@@ -585,11 +616,11 @@ def sheet_spec_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
     setup = _sheet_plane_setup(
         shape, coords, cell_sizes, normal_axis=normal_axis, name=name, lane=lane,
         refuse_thick=refuse_thick, grid=grid, nominal_grid=nominal_grid)
-    coords, cell_sizes, lo, hi, a, node_axes, _, plane = setup
+    coords, cell_sizes, lo, hi, a, node_axes, _, plane, faces = setup
     shape_3 = (len(node_axes[0]), len(node_axes[1]), len(node_axes[2]))
     coverage = sheet_edge_coverage(
         shape, grid, normal_axis=a, plane=node_axes[a][plane], coords=node_axes,
-        cell_sizes=cell_sizes)
+        cell_sizes=cell_sizes, domain_faces=faces)
     fp = SheetFootprint(shape_3, a, plane, coverage.footprint)
     if not fp.any():
         raise ValueError(
@@ -881,33 +912,71 @@ def wire_vertex_nodes(points, node_axes, cell_sizes, *, grid=None):
 
 
 def wire_filament_nodes(points, radius, node_axes, cell_sizes, *, grid=None):
-    """PolylineWire §1.4: the nearest lattice node of each vertex, when the
-    wire is a filament; ``None`` when it is a volume. A radius at least half
-    the smallest local cell at the vertices' nearest nodes is a volume.
-    ``classify_pec_entry`` realizes a wire by this rule, and lane admission
-    asks it which kind of conductor a declared wire becomes. The vertex snap
-    itself is ``wire_vertex_nodes``. Every positive subcell radius refuses:
-    the filament self-field correction failed its independent main-grid
-    witness. Only the legacy zero-radius filament has no declared radius.
+    """Classify by the smaller transverse dual width at each segment that spans an edge.
+
+    A segment snapped to one node counts only where every segment is, see ``_legs_on_one_node`` for the others.
     """
-    a = float(radius)
-
-
-    if getattr(grid, 'periodic_axes', '') and a >= .5 * min(
-            float(np.asarray(d)[0]) for d in cell_sizes):
+    if is_tracer(radius):
+        raise NotImplementedError("PEC PolylineWire: a traced radius is not supported")
+    radius = float(radius)
+    if not np.isfinite(radius) or radius < 0:
+        raise ValueError("PEC PolylineWire radius must be finite and nonnegative")
+    if radius >= .5 * max(float(np.max(np.asarray(d))) for d in cell_sizes):
         return None
     nodes, d_min = wire_vertex_nodes(points, node_axes, cell_sizes, grid=grid)
-    _refuse_subcell_wire_radius(a, d_min)
-    return nodes if a < 0.5 * d_min else None
-
-
-def _refuse_subcell_wire_radius(radius, d_min):
-    """Use the same positive-subcell refusal on static and traced meshes."""
-    if 0 < radius < 0.5 * d_min:
+    if radius == 0:
+        return nodes
+    from rfx.model.thin_wire import transverse_widths
+    from rfx.model.wire_end import lattice_radius
+    periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
+    limits, radii = [], []
+    for p, q in zip(nodes, nodes[1:]):
+        axes = [a for a in range(3) if p[a] != q[a]]
+        if not axes:
+            continue
+        if len(axes) != 1:
+            return None if radius >= .5 * d_min else nodes
+        widths = transverse_widths(p, axes[0], cell_sizes, periodic, tuple(map(len, node_axes)))
+        u, v = (sum(pair) / 2 for pair in widths.values())
+        limits.append(min(u, v))
+        radii.append(lattice_radius(u, v))
+    if not radii:
+        return None if radius >= .5 * d_min else nodes
+    if radius >= .5 * min(limits):
+        if radius < .5 * max(limits):
+            raise RfxRefusal(
+                f"PEC PolylineWire radius {radius:g} m is at least half a cell across one leg and less across "
+                f"another (smaller transverse cells {min(limits):g} to {max(limits):g} m). Draw such legs as "
+                "separate wires, or use transverse cells of one size.")
+        return None
+    if float(radius) < np.nextafter(.005 * max(limits), 0.):
+        raise RfxRefusal("PEC PolylineWire radius is below 0.005 times the smaller transverse cell")
+    largest = min(min(radii), .5 * min(limits))
+    if float(radius) > np.nextafter(largest, np.inf):
         raise RfxRefusal(
-            "PEC PolylineWire filament radius is not supported for "
-            "0 < a < 0.5*d_min; resolve the wire as a volume, a >= 0.5*d "
-            "(refine the mesh to resolve the declared radius).")
+            f"PEC PolylineWire radius {float(radius)} m exceeds the largest accepted thin-wire radius "
+            f"on this mesh, {largest} m. A thin wire must be within the lattice filament radius "
+            "and below half the smaller mean transverse width. Use transverse cells at least about "
+            "5.04 radii wide, or refine until the radius is at least half a cell on every leg "
+            "to draw the wire as a volume.")
+    return nodes
+
+
+def _legs_on_one_node(shape, radius, nodes, cell_sizes, cell_mask):
+    """The path of a thin wire without the legs that snap to one node, and the cells of these legs.
+
+    Such a leg is what it is when drawn alone: a volume from half the smallest cell at its node. A smaller radius
+    leaves its vertices in the path, which refuses them.
+    """
+    from dataclasses import replace
+    path, cells, radius = [nodes[0]], None, float(radius)
+    for p, q, node, after in zip(shape.points, shape.points[1:], nodes, nodes[1:]):
+        if node == after and radius >= .5 * min(float(d[min(i, len(d) - 1)]) for d, i in zip(cell_sizes, node)):
+            leg = cell_mask(replace(shape, points=(p, q)))
+            cells = leg if cells is None else cells | leg
+        else:
+            path.append(after)
+    return path, cells
 
 
 def _static_wire_min_cell(points, node_axes, cell_sizes):
@@ -919,6 +988,10 @@ def _static_wire_min_cell(points, node_axes, cell_sizes):
     copy in ``make_nonuniform_grid``; never substitute a boundary spacing.
     """
     from rfx._internal._grid_metric import nearest_node_index
+    if not any(map(is_tracer, (*node_axes, *cell_sizes))):
+        nodes, minimum = wire_vertex_nodes(points, node_axes, cell_sizes)
+        if all(node == nodes[0] for node in nodes):
+            return minimum
     widths = []
     for t, (axis, sizes) in enumerate(zip(node_axes, cell_sizes)):
         if is_tracer(sizes):
@@ -936,8 +1009,12 @@ def _static_wire_min_cell(points, node_axes, cell_sizes):
                     f"the graded {'xyz'[t]} profile has no static node axis "
                     "to locate the wire vertices and decide 0 < a < 0.5*d_min.")
             x = np.asarray(axis, dtype=np.float64)
-            widths.extend(float(d[nearest_node_index(x, p[t], _local_cell(x, d, p[t]))])
-                          for p in points)
+            indices = [nearest_node_index(x, p[t], _local_cell(x, d, p[t])) for p in points]
+            widths.append(min((d[max(0, i-1)] + d[min(i, len(d)-1)]) / 2 for i in indices))
+    axes = {a for start, stop in zip(points, points[1:])
+            for a in range(3) if start[a] != stop[a]}
+    if len(axes) == 1:
+        return min(w for a, w in enumerate(widths) if a not in axes)
     return min(widths)
 
 
@@ -946,14 +1023,15 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                        sub_region=False, nominal_grid=None):
     """Classify one PEC geometry entry (``sim.add(shape, material=pec)``).
 
-    Returns ``(cell_mask, sheet, wire)`` with exactly one of the three set:
-    a centre-sampled VOLUME cell mask, a :class:`SheetSpec`, or a :class:`WireSpec` (§1.5 / §1.4).  Refusals (all ``ValueError``):
+    Returns ``(cell_mask, sheet, wire)``: a centre-sampled VOLUME cell mask, a :class:`SheetSpec` or a
+    :class:`WireSpec` (§1.5 / §1.4). One of the three is set, except for a thin wire with legs on one node,
+    which also returns the cells of those legs.  Refusals (all ``ValueError``):
 
     * Box with two or three zero-extent axes (a line / a point);
     * Box with ``0 < extent < one local cell`` along any axis — a Box is a
       volume; declare a sheet (a zero-thickness Box or add_thin_conductor)
       or resolve the thickness;
-    * PolylineWire with ``0 < radius < half the smallest local cell``;
+    * PEC PolylineWire with a positive subcell radius outside the thin-wire range;
     * a ``Via``, which ``Simulation.add`` splits into its pieces;
     * any shape whose centre-sampled volume is empty (concrete only).
 
@@ -1009,18 +1087,40 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                 and _volume_is_empty(shape, centres, mask, cell_sizes, grid=grid, domain_faces=domain_faces)):
             _refuse_zero_cells(shape, name, "PEC volume")
         return mask, None, None
+    wire_traced, wire_sizes = traced, cell_sizes
+    if pts is not None and radius is not None and not is_tracer(radius):
+        radius = float(radius)
     if pts is not None and radius is not None and traced and radius > 0:
-        d_min = _static_wire_min_cell(pts, node_axes, cell_sizes)
-        _refuse_subcell_wire_radius(radius, d_min)
-    if pts is not None and radius is not None and not traced:
-
-
-
-        nodes = wire_filament_nodes(pts, radius, node_axes, cell_sizes, grid=grid)
+        if nominal_grid is not None and hasattr(nominal_grid, "is_traced"):
+            from rfx.model.thin_wire import wire_widths
+            wire_sizes = wire_widths(nominal_grid)
+            if not any(is_tracer(w) for w in wire_sizes):
+                node_axes = tuple(_axis_node_positions(w, getattr(nominal_grid, f"pad_{a}_lo"))
+                                  for a, w in zip("xyz", wire_sizes))
+                wire_traced = False
+        if wire_traced and radius < .5 * _static_wire_min_cell(pts, node_axes, wire_sizes):
+            raise NotImplementedError("PEC PolylineWire radius requires static nodes at the wire on a traced mesh")
+    if pts is not None and radius is not None and not wire_traced:
+        nodes = wire_filament_nodes(pts, radius, node_axes, wire_sizes, grid=grid)
         if nodes is not None:
+            dots = None
+            if radius:
+                nodes, dots = _legs_on_one_node(shape, radius, nodes, wire_sizes, lambda leg: pec_volume_cell_mask(
+                    leg, centres, cell_sizes, grid=grid, domain_faces=domain_faces))
+            if radius and nominal_grid is not None and hasattr(nominal_grid, "is_traced"):
+                from rfx.model.graded_admission import refuse_window_cells
+                for t, axis in enumerate("xyz"):
+                    if nominal_grid.is_traced(axis) and nominal_grid._axis_exact(axis) is None:
+                        for start, stop in zip(nodes, nodes[1:]):
+                            lo, hi = sorted((start[t], stop[t]))
+                            indices = np.arange(lo - 1, hi + 1)
+                            if axis in nominal_grid.periodic_axes:
+                                indices %= coords.shape[t]
+                            else:
+                                indices = indices[(indices >= 0) & (indices < coords.shape[t]-1)]
+                            refuse_window_cells(nominal_grid, axis, indices,
+                                                "PEC PolylineWire radius requires static cell sizes at the wire")
             if getattr(grid, 'periodic_axes', ''):
-
-
                 extended = tuple(n + int('xyz'[a] in grid.periodic_axes)
                                  for a, n in enumerate(coords.shape))
                 from jax import ensure_compile_time_eval
@@ -1036,11 +1136,13 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                             first_index[a], last_index[a] = 0, -1
                             mask[tuple(first_index)] |= mask[tuple(last_index)]
                             mask = np.take(mask, range(coords.shape[a]), axis=a)
-                    folded_edges.append(jnp.asarray(mask))
+                    with ensure_compile_time_eval():
+                        folded_edges.append(jnp.asarray(mask))
                 edges = tuple(folded_edges)
             else:
-                edges = wire_path_edge_masks(nodes, coords.shape)
-            return None, None, WireSpec(edges=edges, name=name)
+                with jax.ensure_compile_time_eval():
+                    edges = wire_path_edge_masks(nodes, coords.shape)
+            return dots, None, WireSpec(edges=edges, name=name, radius=float(radius))
     elif not traced:
 
 
@@ -1069,6 +1171,12 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                 _refuse_subcell(subcell, shape, name, part)
     mask = pec_volume_cell_mask(shape, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
     if not traced and _volume_is_empty(shape, centres, mask, cell_sizes, grid=grid, domain_faces=domain_faces):
+        if pts is not None and radius is not None:
+            raise RfxRefusal(
+                f"PEC PolylineWire radius {float(radius):g} m draws a volume that rasterizes to ZERO cells. "
+                "A thin wire must be within the lattice filament radius and strictly below half the smaller "
+                "mean transverse width on every leg. Refine until the volume covers cell centres or use "
+                "transverse cells at least about 5.04 radii wide.")
         _refuse_zero_cells(shape, name, "PEC volume")
     return mask, None, None
 
@@ -1198,13 +1306,13 @@ def rasterize_geometry(
                 has_pec_cells = True
                 pec_mask = pec_mask | cells
                 mask = cells
-            elif sheet is not None:
+            if sheet is not None:
                 if sheets is None:
                     raise ValueError(
                         "PEC sheet declared, but this lane collects no sheets "
                         "(rasterize_geometry(sheets=None)); refusing to drop it silently.")
                 sheets.append(sheet)
-            else:
+            if wire is not None:
                 if wires is None:
                     raise ValueError(
                         "PEC PolylineWire filament declared, but this lane "
@@ -1244,13 +1352,8 @@ def rasterize_geometry(
             if metal and cells is not None:
                 pole_mask = pec_volume_cell_mask(declared, centres, cell_sizes, grid=grid, domain_faces=domain_faces)
 
-        if mat.debye_poles:
-            for pole in mat.debye_poles:
-                _accumulate_pole_mask(debye_masks_by_pole, pole, pole_mask)
-
-        if mat.lorentz_poles:
-            for pole in mat.lorentz_poles:
-                _accumulate_pole_mask(lorentz_masks_by_pole, pole, pole_mask)
+        accumulate_poles(debye_masks_by_pole, mat.debye_poles, pole_mask)
+        accumulate_poles(lorentz_masks_by_pole, mat.lorentz_poles, pole_mask)
 
     materials = MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r)
 
@@ -1427,6 +1530,10 @@ def assert_declared_span_is_filled(name, shape, mask, grid, domain, *,
             continue
         axis_name = "xyz"[axis]
         declared = float(domain[axis])
+        if is_tracer(grid.cells(axis)):
+            from rfx.preflight._not_judged import not_judged
+            not_judged(None, "report_pad_fill")
+            continue
         widths = _np.asarray(grid.cells(axis))[lo_pad:lo_pad + n_int - 1]
         declared_cells = float(_np.interp(declared, _np.r_[0., _np.cumsum(widths)],
                                           _np.arange(n_int)))

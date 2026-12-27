@@ -43,6 +43,8 @@ class SmoothedEps:
     diagonal: tuple
     nodes: Any
     sigma: tuple | None = None
+    mu: tuple | None = None
+    volume_eps: tuple | None = None
 
     def __iter__(self):
         return iter(self.diagonal)

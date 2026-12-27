@@ -109,7 +109,7 @@ def _build(rule, kind):
                                    sigma_bulk=1e3, thickness=1e-5)
             return sim, dict(ELEMENTS)["film"]
         if kind == OperandKind.PORT_STAMP:
-            return _tfsf_msl_scene(with_port=True), r"conductivity \(materials\.sigma\)"
+            return _tfsf_msl_scene(with_port=True), r"lumped conductivity \(materials\.sigma_lumped\.2\)"
         if kind == OperandKind.SOURCE_STAMP:
             sim = scene()
             sim.add_source(mm(6, 6, 6), "ez", amplitude_kind="current")
