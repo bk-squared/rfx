@@ -211,6 +211,7 @@ FRAME_CASES = (
 )
 SPECS = {
     "RingdownSpec": RingdownSpec().__post_init__,
+    "NTFFWitness": NTFFWitness((0,), ((.5, .5),)).__post_init__,
     "Boundary": Boundary("pec", "pec").__post_init__,
     "PolylineWire": PolylineWire(((0., 0., 0.), (1., 0., 0.)), .1).__post_init__,
     **{cls.__name__: object.__new__(cls).__init__ for cls in (Via, CurvedPatch, Grid)},
