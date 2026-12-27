@@ -140,7 +140,7 @@ def test_single_process_scan_uses_explicit_array_arguments(boundary, monkeypatch
     gather.assert_not_called()
     assert len(entries) == 1
     entries[0].assert_called_once()
-    assert len(entries[0].call_args.args) == 4
+    assert len(entries[0].call_args.args) == 5
     assert not entries[0].call_args.kwargs
     np.testing.assert_array_equal(entries[0].call_args.args[3], [0, 1])
 
