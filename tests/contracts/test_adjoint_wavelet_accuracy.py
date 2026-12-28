@@ -50,7 +50,7 @@ def test_real_source_spectrum_including_unused_bins(dtype, tol):
 
 
 def test_close_bins_keep_a_margin_to_the_tolerance_on_every_processor():
-    """Two bins a quarter of a cycle apart over the pulse: without the second solve the error is 0.94 to 1.0 of it."""
+    """Two bins a quarter of a cycle apart over the pulse: without the second solve the error is 0.76 to 1.0 of it."""
     freqs, dt = jnp.asarray([6.4e9, 8.4e9], jnp.float32), 3.8131497390620115e-12
     rng = np.random.default_rng(0)
     target = jnp.asarray(rng.normal(size=(2, 40)) + 1j * rng.normal(size=(2, 40)), jnp.complex64)
