@@ -16,7 +16,7 @@ from rfx.preflight._common import (
 )
 from rfx.model.conductors import prepare_solve
 from rfx.preflight._not_judged import (
-    judge_or_report, preflight_scope, reporting_to,
+    _has_tracer, judge_or_report, preflight_scope, reporting_to,
 )
 
 
@@ -386,8 +386,7 @@ def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
         conductors = assembly.realized()
     traced_entry = dict(zip(
         ("eps_override", "sigma_override", "mu_r_override"), tfsf_material_overrides))
-    from rfx.core.jax_utils import is_tracer
-    if is_tracer(read_freqs):
+    if _has_tracer(read_freqs):
         if context == "forward":
             traced_entry["port_s11_freqs"] = read_freqs
         else:

@@ -14,7 +14,7 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.preflight._common import PreflightWarning, _fmt_freq
-from rfx.preflight._not_judged import not_judged
+from rfx.preflight._not_judged import _has_tracer, not_judged
 from rfx.preflight._subjects import finding_subjects
 
 DRIVE_LEVEL_LIMIT_DB = -40.0
@@ -35,7 +35,7 @@ def drive_spectrum(waveform):
     from rfx.measurement.ringdown_tail import plain_dft
     from rfx.sources.sources import GaussianPulse, ModulatedGaussian
 
-    if not isinstance(waveform, (GaussianPulse, ModulatedGaussian)):
+    if type(waveform) not in (GaussianPulse, ModulatedGaussian):
         return None
     if any(is_tracer(getattr(waveform, name)) for name in ("f0", "bandwidth", "cutoff")):
         not_judged(None, _NAME)
@@ -43,7 +43,7 @@ def drive_spectrum(waveform):
     f0, width = float(waveform.f0), float(waveform.f0) * float(waveform.bandwidth)
     if not (math.isfinite(f0) and math.isfinite(width) and f0 > 0.0 and width > 0.0):
         return None
-    modulated = isinstance(waveform, ModulatedGaussian)
+    modulated = type(waveform) is ModulatedGaussian
     peak = f0 if modulated else width / math.sqrt(2.0)
     unit = replace(waveform, amplitude=1.0)
     tau = float(unit.tau)
@@ -65,7 +65,7 @@ def _named(values):
     for value in values:
         if value is None:
             continue
-        if is_tracer(value):
+        if _has_tracer(value):
             not_judged(None, _NAME)
             continue
         named.append(np.asarray(value, dtype=np.float64).reshape(-1))
@@ -78,14 +78,9 @@ def _down(level):
 
 
 def _far_field_bins(sim):
-    """The far-field frequencies, unless they are the grid ``add_ntff_box`` fills in when none are given."""
-    from rfx.measurement import default_frequency_grid
-
+    """The far-field frequencies, unless they are the grid ``add_ntff_box`` filled in itself."""
     box = getattr(sim, "_ntff", None)
-    if box is None or is_tracer(box[2]):
-        return None if box is None else box[2]
-    bins = np.asarray(box[2])
-    return None if np.array_equal(bins, np.asarray(default_frequency_grid(sim._freq_max, bins.size))) else bins
+    return box[2] if box is not None and getattr(sim, "_ntff_freqs_named", True) else None
 
 
 def _where(kind, entry):
@@ -117,11 +112,12 @@ def preflight_drive_band(sim, warn, read_freqs=None) -> None:
     """Name each drive that is weak at a frequency the user asked for.
 
     S frequencies are judged for each driven port on its own pulse: the ones
-    named in the call, or a waveguide or Floquet port's own. A plane, flux,
-    far-field or current-moment frequency is judged on the drive that is
-    strongest there against its own peak; amplitudes of different drives are
+    named in the call, or a waveguide port's own. No S is formed for a
+    Floquet port, so its frequencies are not read. A plane, flux, far-field
+    or current-moment frequency is judged on the drive that is strongest there against its own peak; amplitudes of different drives are
     not compared. The default frequency grids are not requests and are not
-    judged, and neither is a waveform other than the two Gaussian pulses.
+    judged, and neither is a waveform of another class than the two Gaussian
+    pulses, a class derived from them included.
     """
     from rfx.preflight.sources import drive_pulses
 
@@ -132,8 +128,9 @@ def preflight_drive_band(sim, warn, read_freqs=None) -> None:
     s_bins = _named([read_freqs])
     rows = [row for row in drive_pulses(sim) if getattr(row[2], "amplitude", None) is None
             or is_tracer(row[2].amplitude) or row[2].amplitude != 0]
-    port_bins = [_named([entry.freqs]) if kind in ("waveguide port", "Floquet port") else s_bins
-                 for kind, entry, _ in rows]
+    port_bins = [
+        _named([entry.freqs]) if kind == "waveguide port" else _named([]) if kind == "Floquet port" else s_bins
+        for kind, entry, _ in rows]
     if not (monitor_bins.size or any(bins.size for bins in port_bins)):
         return
     spectra = [drive_spectrum(waveform) for _, _, waveform in rows]

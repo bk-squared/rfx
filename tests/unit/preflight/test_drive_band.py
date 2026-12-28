@@ -85,11 +85,12 @@ def test_a_position_given_as_an_array_is_named_not_refused():
     assert len(_texts(lambda: sim.run(n_steps=4, compute_s_params=True, s_param_freqs=BAND))) == 1
 
 
-def test_far_field_frequencies_count_only_when_named():
-    for freqs, count in ((None, 0), (BAND, 1)):
-        sim = _sim(LOW, port=False)
-        sim.add_ntff_box((0.012,) * 3, (0.048,) * 3, freqs=freqs)
-        assert [issue.code for issue in sim.preflight()].count(CODE) == count
+@pytest.mark.parametrize("waveform, freqs, count", [
+    (LOW, None, 0), (LOW, BAND, 1), (ModulatedGaussian(0.75e9, 0.2), [0.15e9], 1)])
+def test_far_field_frequencies_count_only_when_named(waveform, freqs, count):
+    sim = _sim(waveform, port=False)
+    sim.add_ntff_box((0.012,) * 3, (0.048,) * 3, freqs=freqs)
+    assert [issue.code for issue in sim.preflight()].count(CODE) == count
 
 
 def test_a_silent_second_source_does_not_cover_the_band():
@@ -106,3 +107,23 @@ def test_a_waveguide_port_is_judged_at_its_own_frequencies(bandwidth, count):
     sim.add_waveguide_port(0.03, direction="+x", mode=(1, 0), mode_type="TE", freqs=np.linspace(5e9, 9e9, 5),
                            f0=7e9, bandwidth=bandwidth)
     assert [issue.code for issue in sim.preflight()].count(CODE) == count
+
+
+class _Fixed(GaussianPulse):
+    def __init__(self):
+        super().__init__(f0=1.41e9, bandwidth=0.3)
+
+    def __call__(self, t):
+        return jax.lax.cond(t < 0.0, lambda: 0.0 * t, lambda: super(_Fixed, self).__call__(t))
+
+
+def test_a_pulse_class_of_the_user_runs_and_is_not_judged():
+    assert _texts(lambda: _sim(_Fixed()).run(n_steps=4, compute_s_params=True, s_param_freqs=BAND)) == []
+
+
+def test_frequencies_a_floquet_port_does_not_read_are_silent():
+    sim = Simulation(freq_max=10e9, domain=(0.012, 0.012, 0.03), dx=1.5e-3, cpml_layers=4,
+                     boundary=BoundarySpec(x="periodic", y="periodic", z="cpml"))
+    with pytest.warns(UserWarning, match="not read"):
+        sim.add_floquet_port(0.003, axis="z", f0=9e9, bandwidth=0.2, freqs=np.array([9e9]))
+    assert CODE not in [issue.code for issue in sim.preflight()]

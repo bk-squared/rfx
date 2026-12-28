@@ -171,8 +171,8 @@ pulse width. Its spectrum peaks at `f0 * bandwidth / √2`, not at `f0`: at 0.35
 `ModulatedGaussian` with that frequency as `f0` (for a plane wave,
 `waveform="modulated_gaussian"`). When a frequency you name lies more than 40 dB below the peak of
 the drive, `run()`, `forward()` and `optimize()` warn and name the pulse to use instead: a longer
-record removes that error only slowly. They read the S frequencies of the call, those of a waveguide or
-Floquet port, and those of a DFT plane, flux, far-field or current-moment monitor; ring-down probe
+record removes that error only slowly. They read the S frequencies of the call, those of a
+waveguide port, and those of a DFT plane, flux, far-field or current-moment monitor; ring-down probe
 frequencies and the later batches of a far-field sweep are not judged. A `bandwidth` given in Hz makes a pulse about 10⁻²⁰ s long that
 drives nothing, and the run refuses it. `add_source` and `add_port` use
 `GaussianPulse(f0=freq_max/2, bandwidth=0.8)` when you give no waveform.
