@@ -114,9 +114,10 @@ def _abc(_coax_impedance_reference):
 
 def test_coax_reported_impedance_matches_independent_laplace(_abc, _coax_impedance_reference):
     off, _, _ = _abc
-    built, closed = _coax_impedance_reference[0]
-    assert off.line_impedances[0] == pytest.approx(built, rel=1e-4)
-    assert abs(off.line_impedances[0] - closed) / closed > 0.01
+    built, closed, scale = _coax_impedance_reference[0]
+    assert off.line_impedances[0] == pytest.approx(closed, rel=1e-6)
+    assert scale * built == pytest.approx(closed, rel=1e-4)
+    assert abs(built - closed) / closed > 0.01
 
 
 def _assert_witness_identical(a, b):

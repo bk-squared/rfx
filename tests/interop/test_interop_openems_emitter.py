@@ -462,6 +462,25 @@ def test_msl_launch_requires_an_attached_trace():
         emit_openems_script(design_to_dict(sim))
 
 
+@pytest.mark.parametrize("thin, named", [(False, True), (True, False)])
+def test_a_misplaced_trace_names_a_shape_only_when_it_can_be_the_trace(thin, named):
+    """The only metal shape is the trace itself, or the ground under a trace drawn as a thin conductor."""
+    sim = Simulation(freq_max=10e9, domain=(.030, .012, .006), dx=1e-3, cpml_layers=6, snap="declared",
+                     boundary=BoundarySpec(x="cpml", y="cpml", z=Boundary("pec", "cpml")))
+    trace = Box((.006, .004, .003), (.024, .008, .003))
+    if thin:
+        sim.add(Box((0, 0, 0), (.030, .012, 0)), material="pec")
+        sim.add_thin_conductor(trace, sigma_bulk=5.8e7, thickness=35e-6)
+    else:
+        sim.add(trace, material="pec")
+    for x, direction in ((.006, "+x"), (.024, "-x")):
+        sim.add_msl_port((x, .006, 0.), direction=direction, width=.004, height=.002, waveform=_PULSE,
+                         n_probe_offset=3, n_probe_spacing=2, n_probes=3)
+    with pytest.raises(ValueError, match="conductor planes") as refusal:
+        emit_openems_script(design_to_dict(sim))
+    assert ("check the metal extent in geometry[0].shape" in str(refusal.value)) is named
+
+
 def test_msl_port_span_and_direction():
     """msl_port_w_cells has no rfx counterpart, so it must surface in the header as an assumption the reader is accepting."""
     plan = plan_openems_projection(design_to_dict(_thru(msl=True)),

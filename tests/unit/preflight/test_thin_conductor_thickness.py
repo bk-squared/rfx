@@ -42,6 +42,7 @@ def test_t1_pec_ten_percent():
     assert "h = 500µm" in text
     assert "zero thickness" in text
     assert "Widening the strip does not correct it" in text
+    assert "draw the metal as a PEC Box that thick" in text
     assert "docs/guides/known_limitations.md" in text
 
 

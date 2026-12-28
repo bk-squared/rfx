@@ -115,7 +115,7 @@ def test_a_line_uniform_up_to_the_first_probe_is_solved(change):
     ("sample", "permittivity 2 against 1 just before the plane, x = 10 to 14 mm"),
     ("sample between the planes", "permeability 2 against 1 just before the plane, x = 20 to 24 mm"),
     ("capacitor", "add_lumped_rlc #0 at (12, 5, 0) mm"),
-    ("poles", "a dispersive medium on one side only, x = 10 to 14 mm"),
+    ("poles", "a dispersive medium that differs from the one at the plane, x = 10 to 14 mm"),
     ("post", "metal that differs")])
 def test_a_part_before_the_planes_of_a_wire_port_is_refused_by_name(part, name):
     sim = wire_line()
@@ -173,9 +173,15 @@ def test_a_traced_split_of_a_pole_is_one_medium(transform):
 @pytest.mark.parametrize("first,rest", [
     ([DEBYE], []), ([LORENTZ], []), ([LorentzPoleMap(2e10, 1e6, 9e20)], []),
     ([DEBYE, LorentzPole(1e10, 0., 0.)], [LorentzPole(1e10, 0., 0.)]),
-    ([DebyePole(3., 2e-12)], [DebyePole(1., 2e-11), DebyePole(-1., 2e-11)])])
-def test_a_medium_with_poles_beside_one_without_is_refused(first, rest):
-    with pytest.raises(RfxRefusal, match="a dispersive medium on one side only"):
+    ([DebyePole(3., 2e-12)], [DebyePole(1., 2e-11), DebyePole(-1., 2e-11)]),
+    ([DebyePole(.8, 2e-11)], [DEBYE]), ([DebyePole(1., 3e-11)], [DEBYE]), ([DEBYE], [LORENTZ]),
+    ([LorentzPole(2e10, 1e6, 8e20)], [LORENTZ]), ([LorentzPoleMap(2.2e10, 1e6, 9e20)], [LORENTZ]),
+    ([LorentzPole(2e10, 1.1e6, 9e20)], [LORENTZ]), ([DEBYE, LorentzPole(2.5e10, 1e5, 3e15)], [DEBYE]),
+    ([DebyePole(1., 1e-21)], [DebyePole(4., 1e-21)]),
+    ([DebyePole(2.394, 5.586e-12), DebyePole(5., 9.309e-11), DebyePole(.413, 7.448e-9)],
+     [DebyePole(.414, 3.724e-13), DebyePole(5.531, 2.793e-11), DebyePole(1.778, 5.586e-10)])])
+def test_a_medium_with_other_poles_than_at_the_plane_is_refused(first, rest):
+    with pytest.raises(RfxRefusal, match="a dispersive medium that differs from the one at the plane"):
         solve_board(covered(first, rest))
 
 
@@ -331,12 +337,15 @@ def test_opposite_traced_strengths_cancel_before_the_span_check():
 @pytest.mark.parametrize("order", [(0, 1, 2, 3), (0, 2, 1, 3), (3, 1, 0, 2)])
 def test_poles_that_cancel_hold_none_in_any_order_or_precision(order):
     """Four strengths at one relaxation time add up to nothing; a residue of a thousandth is a pole."""
-    from rfx.measurement.port_span import _has_poles
+    from rfx.measurement.port_span import cell_pole_rows, other_poles
+
+    here = np.arange(3)[:, None], np.zeros((1, 1), int), np.zeros((1, 1), int)
+    first = np.arange(3).reshape(3, 1, 1) < 2
 
     def held(a, residue=0.):
         strengths = (a, .4*a, -a, -.4*a + residue)
         poles = [DebyePole(delta_eps=strengths[n], tau=2e-11) for n in order]
-        return _has_poles((poles, [np.ones(3, bool)]*4), None)
+        return other_poles(cell_pole_rows((poles, [first]*4), None, 1e-12), here, -1)[:2]
 
     for compiled in (lambda f: f, jax.jit):
         for a in (1., np.float32(1.), jnp.float32(1.), jnp.float32(7.3)):

@@ -70,7 +70,7 @@ def pole_energy(carry, debye, lorentz, region, volume, e_axes):
             state = carry["debye"]
             fields, stored, inside = _pole_rows(state.box, region)
             p = wide(getattr(state, "p" + name)[(slice(None), *stored)]) / EPS_0
-            relax = wide(debye.relax[(slice(None), *fields)])
+            relax = wide(_component(debye.relax, axis)[(slice(None), *fields)])
             beta = wide(debye.beta[axis][(slice(None), *fields)]) / EPS_0
             density = _divide_active(relax * dot(p, p), 2 * beta)
             total += jnp.sum(density * _cells(dv, inside))

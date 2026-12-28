@@ -93,6 +93,9 @@ _SUBGRID = ("the SBP-SAT coupling takes SI eps, but no traced permittivity "
             "reaches the subgridded lane: forward()/optimize() refuse "
             "add_refinement (#1240) and run() takes no eps_override")
 
+_DELAY = ("the largest index of the band, which sets how long an echo needs: a conductivity or a pole coupling over "
+          "EPS_0; no update coefficient is built")
+
 NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/boundaries/absorber_reflection.py", "normal_reflection"):
         "the reflection of the absorber in vacuum, on host floats: EPS_0 gives the Courant number and the profile's "
@@ -196,9 +199,19 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
         "unit conversion of a concrete declared conductivity into Meep's D-conductivity, on the host",
     ("rfx/geometry/_lossy_edges.py", "loss_factor_per_sigma"):
         "the ratio 1 / (w EPS_0) between a conductivity and a loss factor in the fit of a cut edge; the update coefficient is built later",
+    ("rfx/measurement/echo_bound.py", "_edge_bound"): _DELAY,
+    ("rfx/measurement/echo_bound.py", "realized_echo_bound"): _DELAY,
+    ("rfx/model/smoothed_poles.py", "_terms"):
+        "the pole rows of a smoothed edge from declared pole values, on the host; EPS_0 multiplies the coupling and "
+        "divides only a conductivity",
+    ("rfx/model/smoothed_poles.py", "reserve_oscillators"):
+        "the share of the time step an edge's Lorentz poles use: a pole coupling over EPS_0, taken from the "
+        "relative eps_r",
+    ("rfx/model/volume_medium.py", "ElectricVolume.pole_rows"):
+        "the stored pole couplings in units of eps_r for the checks of the time step; no update coefficient is built",
 }
 
-ALLOWLIST_CEILING = 61
+ALLOWLIST_CEILING = 66
 
 HELPER = "si_value_eps_r_grad"
 SHARED_ROUTES = {

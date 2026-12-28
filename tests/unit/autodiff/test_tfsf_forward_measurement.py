@@ -98,9 +98,9 @@ def test_oblique_plane_wave_matches_run():
 
 def test_oblique_reconstruction_hand_computation():
     """The oracle [[1, 4], [-2, -7]] follows from exp(-j*k_t*j*dy)=(1, -j) at k_t=pi/2, dy=1 and probe indices (0, 1), with real parts Re((a+jb)*1)=a and Re((a+jb)*(-j))=b."""
-    result = namedtuple("ToyResult", "state time_series")(state=None, time_series=jnp.array(
+    result = namedtuple("ToyResult", "state time_series dft_planes")(state=None, dft_planes=None, time_series=jnp.array(
         [[1+2j, 3+4j], [-2+5j, 6-7j]], dtype=jnp.complex64))
-    cfg = SimpleNamespace(k_transverse=np.pi / 2, transverse_axis="y")
+    cfg = SimpleNamespace(k_transverse=np.pi / 2, transverse_axis="y", azimuth=None)
     grid = SimpleNamespace(shape=(1, 2, 1), cells=lambda axis: np.ones(2))
     probes = [SimpleNamespace(i=0, j=j, k=0, image=(0, 0, 0)) for j in (0, 1)]
     actual = reconstruct_oblique_physical(result, cfg, grid, probes)

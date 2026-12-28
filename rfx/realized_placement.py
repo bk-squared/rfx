@@ -73,6 +73,7 @@ def _tfsf_row(sim, ctx):
 
 
 def _probes(sim, ctx):
+    from rfx.measurement.plane_records import dft_plane_shape
     from rfx.realized_geometry import ProbeGeometry
     grid, locate, rows = ctx.grid, _locate(ctx), []
     internal = getattr(sim, "_internal_probe_indices", None) or ()
@@ -93,6 +94,7 @@ def _probes(sim, ctx):
             fixed = {a: (k, k)}
             region = regions.get(pe.name)
             if region is not None:
+                dft_plane_shape(grid.shape, a, region)
                 t = [b for b in range(3) if b != a]
                 fixed[t[0]] = (int(region[0]), int(region[1]) - 1)
                 fixed[t[1]] = (int(region[2]), int(region[3]) - 1)

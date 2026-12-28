@@ -30,6 +30,14 @@ def refuse_traced_materials_off_the_mesh(materials):
     refuse_traced_materials(materials._replace(eps_r=None, sigma=None, mu_r=None))
 
 
+def refuse_magnetic_bore(mu_r, bore):
+    """The line's fill carries the drawn impedance in its permeability, so a declared one has no place there."""
+    magnetic = np.asarray(mu_r)
+    hits = (magnetic != 1) & bore
+    if np.any(hits):
+        raise RfxUnsupported(f'add_coaxial_port(): mu_r != 1 inside the bore ({np.count_nonzero(hits)} cells, values {np.unique(magnetic[hits]).tolist()})')
+
+
 def _drawn_cells(shape, grid):
     """The cells a drawn volume fills, by the cell centres the assembly reads."""
     import jax
@@ -73,13 +81,7 @@ def refuse_bore_materials(sim, root, materials, bore, edge_bore, layout_grid=Non
             words = ', '.join(word for present, word in kinds if present)
             raise RfxUnsupported(f"add_coaxial_port(): dispersive or Kerr material inside the bore: material '{entry.material_name}' has {words}")
 
-    def check_magnetic(mu_r):
-        magnetic = np.asarray(mu_r)
-        hits = (magnetic != 1) & bore
-        if np.any(hits):
-            raise RfxUnsupported(f'add_coaxial_port(): mu_r != 1 inside the bore ({np.count_nonzero(hits)} cells, values {np.unique(magnetic[hits]).tolist()})')
-
-    traced_check('add_coaxial_port()', 'mu_r inside the bore', check_magnetic, materials.mu_r)
+    traced_check('add_coaxial_port()', 'mu_r inside the bore', lambda mu_r: refuse_magnetic_bore(mu_r, bore), materials.mu_r)
     for i, part in enumerate(lumped_components(materials.sigma_film)):
         if part is not None and np.any((np.asarray(part) != 0) & edge_bore[i]):
             raise RfxUnsupported(f'add_coaxial_port(): sigma_film component {i} inside the bore')

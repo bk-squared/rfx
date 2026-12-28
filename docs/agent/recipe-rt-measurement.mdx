@@ -135,7 +135,7 @@ insertion_phase_delay = -np.unwrap(np.angle(c.transmission))   # radians
 - `c.reflection` refers to the face that the wave meets first.
 - Both are averages over the plane: the zeroth diffraction order of a periodic
   panel. Record the whole plane, not a crop.
-- Normal incidence with air on both sides, on a uniform mesh or on one graded along the
+- Air on both sides, on a uniform mesh or, at normal incidence, on one graded along the
   wave with y and z declared periodic. The function reads
   the reference run and refuses it unless it is one plane wave travelling from the
   first plane to the second. A returning wave below about 2 % of the incident one
@@ -147,7 +147,26 @@ insertion_phase_delay = -np.unwrap(np.angle(c.transmission))   # radians
   `forward(eps_override=...)` both coefficients are differentiable with respect
   to the slab's permittivity.
 
-Measured on a lossy slab (εr 2.2, 1e-3 S/m, 10 mm thick, both faces on nodes,
+**At an angle.** Declare y and z periodic and give `add_tfsf_source` an
+`angle_deg`. Record `"ez"` for TE (`polarization="ez"`) and `"ey"` for TM
+(`polarization="p"`), and call the function the same way.
+
+- One run holds the wavenumber along the slab, so every frequency has its own angle.
+  `c.angle_deg` returns it, with the sign you declared; it equals `angle_deg` at `f0`.
+  For a curve at one fixed angle, make one pair of runs per frequency and read `f0`.
+- For TM, `c.reflection` is the ratio of the E components along the slab. The ratio of
+  the H fields has the opposite sign.
+- For the coefficient from face to face, multiply `c.transmission` by
+  exp(−j k0 d cos θ) with the θ of that frequency.
+- It refuses a frequency at or beyond grazing, `phi_deg` other than 0 (the wave then has
+  two E components along the slab) and an angle that is differentiated.
+
+Measured on the slab below at 30° (`f0` 10.73 GHz, 7.4 to 14 GHz, so 46° to 23°): on 1, 0.5
+and 0.25 mm cells the largest error is 0.017, 0.0042 and 0.0010 for T and 0.010, 0.0025
+and 0.0006 for R in TE, and 0.018, 0.0045 and 0.0011 for T and 0.010, 0.0024 and 0.0006
+for R in TM.
+
+At normal incidence, measured on a lossy slab (εr 2.2, 1e-3 S/m, 10 mm thick, both faces on nodes,
 7.4 to 14 GHz) against its complex Airy solution. Largest error over the band:
 
 | Cell | Cells per wavelength in the slab at 14 GHz | T | R | Insertion phase | Group delay |

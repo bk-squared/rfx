@@ -168,6 +168,8 @@ def run_uniform(
         sim, grid, materials, subpixel_smoothing=subpixel_smoothing,
         conformal=conformal_pec, conformal_min_weight=conformal_min_weight,
         pec_shapes=pec_shapes)
+    from rfx.model.smoothed_poles import edge_specs
+    debye_spec, lorentz_spec = edge_specs(subpixel_smoothing, aniso_eps, debye_spec, lorentz_spec)
     tensor_smoothing = subpixel_smoothing if aniso_eps is not None or aniso_inv_eps is not None else False
     if subpixel_smoothing:
         from rfx.geometry.smoothing import warn_unextendable_shapes
@@ -512,9 +514,18 @@ def run_uniform(
     if sim._ntff is not None:
         corner_lo, corner_hi, freqs = sim._ntff
         ntff_box = make_ntff_box(grid, corner_lo, corner_hi, freqs)
+        if getattr(sim, '_ntff_witness', None) is not None and (until_decay is not None or stop_fn is not None):
+            from rfx.errors import RfxRefusal
+            raise RfxRefusal('ntff:witness-record: fixed-length run required')
+        from rfx.measurement.ntff_witness import prepare_for_run
+        from rfx.runners.ntff_identification import identification_settings
+        ntff_box = prepare_for_run(sim, ntff_box, grid, sizing_n,
+            materials=materials, debye=debye_spec, lorentz=lorentz_spec,
+            smoothing=subpixel_smoothing, field_dtype=field_dtype or jnp.float32,
+            **identification_settings())
 
     flux_monitors = build_flux_monitor_cfgs(sim, grid, sizing_n, periodic=_simulation.resolve_periodic(grid, periodic))
-    current_moments = _cm_for_sim(sim, grid, periodic, conductors=conductors)
+    current_moments = _cm_for_sim(sim, grid, periodic, conductors=conductors, realized=materials)
 
     rlc_metas = None
     if sim._lumped_rlc:

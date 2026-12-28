@@ -20,6 +20,7 @@ Each mixin of ``Simulation`` must be used by ``Simulation`` alone, because its m
 
 from __future__ import annotations
 
+from rfx.measurement.ntff_witness import NTFFWitness
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal
 import inspect
 import math
@@ -598,12 +599,12 @@ class Simulation(
         """
         return _realized_geometry_fn(self)
 
-    def fidelity_report(self, print_report: bool = True) -> list[dict[str, object]]:
+    def fidelity_report(self, print_report: bool = True, *, subpixel_smoothing: bool | str = False) -> list[dict[str, object]]:
         """Input-fidelity audit: declared vs solved, per entity, in input
         units — run BEFORE any solve. See :func:`rfx.fidelity.fidelity_report`
         (design rule: never predicts result-side impact; rasterization,
         realization class and materialization only)."""
-        return _fidelity_report(self, print_report=print_report)
+        return _fidelity_report(self, print_report=print_report, subpixel_smoothing=subpixel_smoothing)
 
 
     def add_source(
@@ -816,7 +817,12 @@ class Simulation(
             path. When set to a positive frequency (Hz), the sheet — for ANY
             ``sigma_bulk > 0``, metals included — is modelled as a resistive
             sheet of sheet resistance ``Rs0 = sqrt(pi*f0*mu0/sigma_bulk)``
-            (the thick-conductor surface resistance at ``f0``), realized
+            (the thick-conductor surface resistance at ``f0``) of ONE metal
+            face. That is right for a ground plane. A strip carries current on
+            both faces, and its loss reads 1.6 to 3 times that of a foil: draw it as
+            a PEC ``Box`` of its thickness with ``add_wall_loss(shape=...)``,
+            which must not reach into an absorber.
+            The sheet is realized
             NODE-THIN: a per-step operator applies an exact
             exponential-stepping resistive update ``E = A*E + B*curlH``
             on the tangential E edges a PEC sheet would zero. The interior
@@ -1943,6 +1949,7 @@ class Simulation(
         corner_hi: tuple[float, float, float],
         freqs: Sequence[float] | np.ndarray | jax.Array | None = None,
         n_freqs: int = 50,
+        *, witness: NTFFWitness | None = None,
     ) -> "Simulation":
         """Add a near-to-far-field transform box for radiation patterns.
 
@@ -1955,11 +1962,16 @@ class Simulation(
             to freq_max.
         n_freqs : int
             Number of frequencies if freqs is None.
+        witness : NTFFWitness or None
+            Select frequency bins and direction pairs for the model-tail
+            check on a concrete fixed-length run. Replacing the box without
+            this option clears the selection.
         """
         _admit_declaration("Simulation.add_ntff_box", locals())
         from rfx.measurement import default_frequency_grid
         freqs = default_frequency_grid(self._freq_max, n_freqs) if freqs is None else freqs
         self._ntff = (corner_lo, corner_hi, freqs)
+        self._ntff_witness = witness
         return self
 
     def add_current_moment_monitor(

@@ -436,6 +436,16 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/_smoothing_cells.py",
+      "function": "box_content",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/_smoothing_cells.py",
+      "function": "shared_volumes",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/_smoothing_slabs.py",
       "function": "Slabs._record",
       "kind": "roll/diff"
@@ -533,11 +543,6 @@
     {
       "file": "rfx/geometry/sheet_width.py",
       "function": "_axis_weights",
-      "kind": "roll/diff"
-    },
-    {
-      "file": "rfx/geometry/sheet_width.py",
-      "function": "sheet_drawn_cells",
       "kind": "roll/diff"
     },
     {
@@ -728,6 +733,16 @@
       "kind": "difference"
     },
     {
+      "file": "rfx/model/cell_step.py",
+      "function": "face_shares",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/cell_step.py",
+      "function": "refined_product",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/model/coax_planes.py",
       "function": "_fit_reflection",
       "kind": "roll/diff"
@@ -804,7 +819,7 @@
     },
     {
       "file": "rfx/model/pole_stability.py",
-      "function": "_live_minimum",
+      "function": "live_samples",
       "kind": "difference"
     },
     {
@@ -831,6 +846,11 @@
       "file": "rfx/model/sheet_surroundings.py",
       "function": "SheetSurroundings.__init__",
       "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/stair_area.py",
+      "function": "_convex_parts",
+      "kind": "difference"
     },
     {
       "file": "rfx/model/thin_wire.py",
@@ -866,6 +886,16 @@
       "file": "rfx/model/wire_mask.py",
       "function": "polyline_tube_mask",
       "kind": "difference"
+    },
+    {
+      "file": "rfx/preflight/conductor_gap_joined.py",
+      "function": "_connected",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/preflight/conductor_gap_joined.py",
+      "function": "_joined_cells.moved",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/preflight/mesh.py",

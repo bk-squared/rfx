@@ -500,7 +500,8 @@ def test_coax_stub_cannot_overwrite_the_registered_junction_and_substrate(ground
         for name in ("eps_r", "sigma"):
             np.testing.assert_array_equal(getattr(materials, name)[:, :, join:],
                                           getattr(registered, name)[:, :, join:])
-        assert materials.eps_r[i, j+2, join-1] == pytest.approx(PTFE_EPS_R)
+        fill = materials.eps_r[i, j+2, join-1], materials.mu_r[i, j+2, join-1]
+        assert fill[0] * fill[1] == pytest.approx(PTFE_EPS_R) and 1. < fill[1] < 2.
         assert materials.sigma[i, j+2, join-1] == 0.
         assert float(np.asarray(materials.sigma).max()) < 0.5 * PEC_SIGMA
         return real_setup(grid_arg, port, materials, **kwargs)

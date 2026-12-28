@@ -13,10 +13,6 @@ def matrix_worker(tmp_path_factory):
         yield client
 
 
-def pytest_configure(config):
-    config.addinivalue_line('markers', 's0_weekly: S0 full-matrix cells outside its declared PR subset')
-
-
 def pytest_collection_modifyitems(config, items):
     if os.environ.get('RFX_S0_FULL') == '1':
         return

@@ -23,9 +23,9 @@ def test_image_quadrature(axis, component, turn):
     positions = [(.04, u, h) if axis == "y" else (.04, h, u)
                  for u in (length, 0., length-h/4)]
     probes = [make_probe(grid, p, component) for p in positions]
-    cfg = SimpleNamespace(transverse_axis=axis, k_transverse=turn*np.pi/(2*length))
+    cfg = SimpleNamespace(transverse_axis=axis, k_transverse=turn*np.pi/(2*length), azimuth=None)
     data = jnp.array([[1+2j]*3, [-4+3j]*3])
-    raw = namedtuple("Raw", "state time_series")(None, data)
+    raw = namedtuple("Raw", "state time_series dft_planes")(None, data, None)
     physical = reconstruct_oblique_physical(raw, cfg, grid, probes)
     origin = np.array([1., -4.])
     image = turn*np.array([2., 3.]) if turn else origin

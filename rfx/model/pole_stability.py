@@ -6,16 +6,15 @@ Any uncertain decision uses co-located materials, poles and curl budgets.
 """
 from __future__ import annotations
 
-from rfx.errors import RfxRefusal
+from rfx.errors import RfxRefusal, RfxUnsupported
+from rfx.model.cell_step import C0, ROOT_TOLERANCE, cell_permeability, face_shares, refined_product
 from rfx.model.pole_hosts import Hosts, actual_rows, passive_cover
 
 from typing import NamedTuple
 
 import numpy as np
 
-C0 = 299792458.0
 EPS_0 = 8.8541878128e-12
-ROOT_TOLERANCE = 1e-6
 X_SAMPLES = 129
 
 
@@ -178,38 +177,82 @@ def _host_checks_unavailable():
     return False
 
 
-def _live_minimum(xp, values, grid, periodic, magnetic):
-    """Fold live high-face samples into the last cell and exclude clamped components."""
+def live_samples(xp, values, grid, periodic):
+    """The electric components that a step updates, with ``inf`` where it does not: clamped edges and the storage row.
+
+    A live sample on a high face joins the row before it, by the smaller of the two.
+    """
     from rfx.boundaries.pec import resolve_wall_faces
+    from rfx.core.drives import mode_field_axes
 
     pec, _ = resolve_wall_faces(grid, periodic)
     parts = []
-    for c, field in enumerate(values):
-        value = xp.asarray(field)
+    for c in mode_field_axes(getattr(grid, "mode", "3d"))[0]:
+        value = xp.asarray(values[c])
         for a, letter in enumerate("xyz"):
             if periodic[a] or grid.shape[a] == 1:
                 continue
             rows = xp.moveaxis(value, a, 0)
-            on_node = a == c if magnetic else a != c
-            if on_node and f"{letter}_lo" in pec:
+            if a != c and f"{letter}_lo" in pec:
                 adjacent = rows[1:2] if len(rows) > 2 or f"{letter}_hi" not in pec else xp.full_like(rows[:1], xp.inf)
                 rows = xp.concatenate((adjacent, rows[1:]))
-            if on_node and f"{letter}_hi" not in pec:
+            if a != c and f"{letter}_hi" not in pec:
                 last = xp.minimum(rows[-2:-1], rows[-1:])
                 rows = xp.concatenate((rows[:-2], last, xp.full_like(last, xp.inf)))
             else:
                 rows = xp.concatenate((rows[:-1], xp.full_like(rows[-1:], xp.inf)))
             value = xp.moveaxis(rows, 0, a)
         parts.append(value)
-    return xp.minimum(xp.minimum(parts[0], parts[1]), parts[2])
+    return xp.stack(parts)
+
+
+def live_maximum(xp, values, grid):
+    """The largest of nonnegative edge values per cell, over the edges that a step updates."""
+    periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
+    return xp.maximum(0., -xp.min(live_samples(xp, [-v for v in values], grid, periodic), axis=0))
+
+
+def _reserved(xp, eps, rows):
+    from rfx.model.smoothed_poles import reserve_oscillators
+
+    return reserve_oscillators(xp, eps, [tuple(map(xp.asarray, v)) for v in rows])
+
+
+def _products(xp, eps, mu, local, widths, grid, periodic, box_eps, box):
+    """Permittivity times permeability of every cell; ``eps`` holds the cells or, as a tuple, the edges of the step.
+
+    An edge gives each cell around it a part of its permittivity in the ratio of what the cells need, their curl
+    budget ``local`` over their permeability, and a cell has the least that its live edges leave it. A drawing of
+    whole cells is then judged as by its cells.
+    """
+    from rfx.core.yee import edge_mean_components
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+
+    if not isinstance(eps, tuple):
+        if box_eps is not None:
+            eps = _put(xp, eps, box, box_eps)
+        return eps if mu is None else eps * mu
+    needs = edge_mean_components(local if mu is None else local / mu, periodic, high_wall=unpadded_high_walls(grid),
+                                 cell_sizes=(*widths, None)[:3], array_module=xp)
+    left = live_samples(xp, [e / need for e, need in zip(eps, needs)], grid, periodic)
+    product = local * xp.min(left, axis=0)
+    return product if box_eps is None else _put(xp, product, box, box_eps if mu is None else box_eps * mu[box])
+
+
+def _put(xp, values, box, inside):
+    if xp is not np:
+        return values.at[box].set(inside)
+    values = np.array(values, copy=True)
+    values[box] = inside
+    return values
 
 
 def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=None,
                            design_box=None, stencil_order=2, in_program=True,
                            x_range=None, origin=None, conservative=None, subgridded=False):
-    """Judge final cell epsilon * mu against the step's local curl budget.
+    """Judge volume epsilon * mu against the step's local curl budget.
 
-    Magnetic smoothing uses the live component minima, including PMC wall samples.
+    Smoothing uses the live component minima, including PMC wall samples.
     Widths include one neighbour on each side, wrapping periodic seams. Material
     values belong to the cell itself, never to the conformally scaled H faces.
     The storage row beyond an electric or magnetic wall on a high face is no
@@ -234,16 +277,18 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
                 if periodic is None else periodic)
     widths = budget.cells
     pads = tuple(getattr(grid, f'pad_{a}_lo', 0) for a in 'xyz')
+    from rfx.model.volume_medium import smoothed_volume
     from rfx.core.yee import electric_cells
-    from rfx.model.volume_medium import volume_samples
     components = getattr(materials, "components", None)
-    smoothed = getattr(components, "smoothed_mu", False)
-    if smoothed:
-        eps, mu = volume_samples(components)
-    else:
-        eps = electric_cells(materials, "eps_r")
-        mu = getattr(materials, 'mu_r', None)
+    magnetic = getattr(components, "smoothed_mu", False)
+    medium = smoothed_volume(materials)
+    eps = medium.eps if medium is not None else electric_cells(materials, "eps_r")
+    mu = getattr(materials, 'mu_r', None)
+    if components is not None and magnetic:
+        import jax.numpy as jnp
+        mu = (*components.mu, jnp.ones_like(components.mu[0]) if mu is None else mu)
     box_eps = None if design_box is None else design_box.eps_r
+    box = None if design_box is None else tuple(slice(design_box.bounds[2*a], design_box.bounds[2*a+1]) for a in range(3))
     from rfx.geometry.rasterize_grid import unpadded_high_walls
     beyond = [(slice(None),) * axis + (-1,) for axis, wall in enumerate(unpadded_high_walls(grid))
               if wall and not periodic[axis] and grid.shape[axis] > 1
@@ -253,25 +298,26 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
         from rfx.core.yee import _C4_NEAR, _C4_FAR
         factor = (abs(_C4_NEAR) + abs(_C4_FAR)) ** 2
 
-    def check(eps, mu, box_eps, step, *widths):
-        if smoothed:
-            eps = _live_minimum(np, eps, grid, periodic, False)
-            mu = _live_minimum(np, mu, grid, periodic, True)
-        eps = np.min(np.asarray(eps), axis=0) if isinstance(eps, (tuple, list)) else np.asarray(eps)
-        eps = np.array(eps, dtype=np.float64, copy=True)
-        if box_eps is not None:
-            b = design_box.bounds
-            eps[tuple(slice(b[2*a], b[2*a+1]) for a in range(3))] = box_eps
-        product = eps * (1. if mu is None else np.asarray(mu, dtype=np.float64))
-        for row in beyond:
-            product[row] = np.inf
+    def check(eps, mu, box_eps, step, oscillators, *widths):
+        if mu is not None:
+            mu = [np.asarray(v, dtype=np.float64) for v in mu] if magnetic else np.asarray(mu, dtype=np.float64)
+        if medium is not None:
+            eps = tuple(np.asarray(e, dtype=np.float64) for e in eps)
+        else:
+            eps = np.asarray(np.min(np.asarray(eps), axis=0) if isinstance(eps, (tuple, list)) else eps, dtype=np.float64)
+        shape = eps[0].shape if medium is not None else eps.shape
         widths = tuple(np.atleast_1d(np.asarray(w, dtype=np.float64)) for w in widths)
-        local = np.zeros(product.shape, dtype=np.float64)
+        local = np.zeros(shape, dtype=np.float64)
+        rates: list = []
+        lengths: list = []
         positions: list[tuple[np.ndarray, np.ndarray]] = []
+        spans: list = []
         for axis, sizes in enumerate(widths):
-            size = product.shape[axis] if axis or x_range is None else x_range[1]
+            size = shape[axis] if axis or x_range is None else x_range[1]
             if sizes.size == size - 1:
                 sizes = np.append(sizes, sizes[-1])
+            spans.append(None if np.all(sizes == sizes[0]) else sizes)
+            lengths.append(sizes)
             previous, following = np.roll(sizes, 1), np.roll(sizes, -1)
             if not periodic[axis]:
                 previous[0], following[-1] = sizes[0], sizes[-1]
@@ -281,18 +327,46 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
             rows = slice(*x_range) if axis == 0 and x_range is not None else slice(None)
             position = np.arange(sizes.size)[rows]
             positions.append((nodes[position], nodes[position + 1]))
-            shape = [1] * product.ndim
-            shape[axis] = near[rows].size
-            local += C0**2 / near[rows].reshape(shape)**2
+            along = [1] * len(shape)
+            along[axis] = near[rows].size
+            rates.append(C0**2 / near[rows].reshape(along)**2)
+            local += rates[-1]
         local *= factor
         if conservative is not None and conservative != 'conformal':
-            local = np.full(product.shape, float(conservative))
-        failed = ((product < 1.) & (float(step)**2 * local > product * (1. + ROOT_TOLERANCE)))
-        if conservative == 'conformal':
-            failed = product < 1.
-        count = int(np.count_nonzero(failed))
-        if not count:
+            local = np.full(shape, float(conservative))
+        def judge(eps):
+            """The product of every cell and the failing ones, from the better split, or None where one split passes."""
+            best = None
+            for halves in ((False, True) if magnetic else (False,)):
+                if magnetic:
+                    shares = face_shares(np, mu[:3], mu[3], spans, grid, periodic, halves=halves)
+                    cells = cell_permeability(np, shares, rates)
+                else:
+                    cells = mu
+                    shares = {a: (np.ones(shape) if mu is None else np.broadcast_to(1. / mu, shape),) * 2 for a in range(3)}
+                product = np.array(_products(np, eps, cells, local, spans, grid, periodic, box_eps, box), copy=True)
+                for row in beyond:
+                    product[row] = np.inf
+                failed = (product < 1.) & (float(step)**2 * local > product * (1. + ROOT_TOLERANCE))
+                if conservative == 'conformal':
+                    failed = product < 1.
+                elif np.any(failed) and medium is not None and conservative is None and box is None and x_range is None:
+                    product = refined_product(eps, cells, shares, local, lengths, step, grid, periodic)
+                    failed = (product < 1.) & (float(step)**2 * local > product * (1. + ROOT_TOLERANCE))
+                if not np.any(failed):
+                    return None
+                if best is None or np.min(product / local) > np.min(best[0] / local):
+                    best = product, failed
+            return best
+
+        verdict = judge(eps)
+        if verdict is None:
+            if oscillators is not None and judge(_reserved(np, eps, oscillators)) is not None:
+                raise RfxUnsupported("subpixel_smoothing=True cannot certify the Lorentz time step on a smoothed edge. "
+                                     "Reduce dt or use subpixel_smoothing=False")
             return
+        product, failed = verdict
+        count = int(np.count_nonzero(failed))
         low = float(np.min(product[failed]))
         stable = float(np.sqrt(np.min(product[failed] / local[failed])))
         bounds: list[str] = []
@@ -310,50 +384,59 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
             f"largest stable step = {stable:.16g} s; dt/stable = {float(step)/stable:.9g}. "
             f"To run: {remedy}; or raise eps_r / eps_inf / mu_r to 1.")
 
-    def cell_courant_maybe(eps, mu, box_eps, step, *widths):
-        """Delta covers operand-dtype rounding so every host-failed cell remains a possible refusal."""
+    def cell_courant_maybe(eps, mu, box_eps, step, oscillators, *widths):
+        """Delta covers operand-dtype rounding so every host-failed cell remains a possible refusal, and so does a NaN."""
         import jax.numpy as jnp
 
-        if smoothed:
-            eps = _live_minimum(jnp, eps, grid, periodic, False)
-            mu = _live_minimum(jnp, mu, grid, periodic, True)
-        if isinstance(eps, (tuple, list)):
-            eps = jnp.min(jnp.stack([jnp.asarray(e) for e in eps]), axis=0)
-        eps = jnp.asarray(eps)
-        dtype = jnp.promote_types(eps.dtype, jnp.float32)
-        eps = eps.astype(dtype)
-        if box_eps is not None:
-            b = design_box.bounds
-            eps = eps.at[tuple(slice(b[2*a], b[2*a+1]) for a in range(3))].set(box_eps)
-        product = eps if mu is None else eps * jnp.asarray(mu, dtype)
-        for row in beyond:
-            product = product.at[row].set(jnp.inf)
-        delta = jnp.asarray(2. ** -16, dtype)
-        if conservative == 'conformal':
-            return product < 1. + delta
-        local = jnp.zeros(product.shape, dtype)
+        if medium is not None:
+            eps = tuple(map(jnp.asarray, eps))
+            dtype = jnp.promote_types(eps[0].dtype, jnp.float32)
+            eps = tuple(e.astype(dtype) for e in eps)
+        else:
+            if isinstance(eps, (tuple, list)):
+                eps = jnp.min(jnp.stack([jnp.asarray(e) for e in eps]), axis=0)
+            eps = jnp.asarray(eps)
+            dtype = jnp.promote_types(eps.dtype, jnp.float32)
+            eps = eps.astype(dtype)
+        shape = eps[0].shape if medium is not None else eps.shape
+        if mu is not None:
+            mu = [jnp.asarray(v, dtype) for v in mu] if magnetic else jnp.asarray(mu, dtype)
+        local, rates, spans = jnp.zeros(shape, dtype), [], []
         for axis, sizes in enumerate(widths):
             sizes = jnp.atleast_1d(jnp.asarray(sizes, dtype))
-            size = product.shape[axis] if axis or x_range is None else x_range[1]
+            size = shape[axis] if axis or x_range is None else x_range[1]
             if sizes.size == size - 1:
                 sizes = jnp.concatenate((sizes, sizes[-1:]))
+            spans.append(sizes)
             previous, following = jnp.roll(sizes, 1), jnp.roll(sizes, -1)
             if not periodic[axis]:
                 previous = previous.at[0].set(sizes[0])
                 following = following.at[-1].set(sizes[-1])
             near = jnp.minimum(sizes, jnp.minimum(previous, following))
             rows = slice(*x_range) if axis == 0 and x_range is not None else slice(None)
-            shape = [1] * product.ndim
-            shape[axis] = near[rows].size
-            local = local + jnp.asarray(C0**2, dtype) / near[rows].reshape(shape)**2
+            along = [1] * len(shape)
+            along[axis] = near[rows].size
+            rates.append(jnp.asarray(C0**2, dtype) / near[rows].reshape(along)**2)
+            local = local + rates[-1]
         local = local * jnp.asarray(factor, dtype)
         if conservative is not None:
-            local = jnp.full(product.shape, conservative, dtype)
+            local = jnp.full(shape, 1. if conservative == 'conformal' else conservative, dtype)
+        if magnetic:
+            mu = cell_permeability(jnp, face_shares(jnp, mu[:3], mu[3], spans, grid, periodic), rates)
+        product = _products(jnp, eps, mu, local, spans, grid, periodic, box_eps, box)
+        if oscillators is not None:
+            product = jnp.minimum(product, _products(jnp, _reserved(jnp, eps, oscillators), mu, local, spans, grid,
+                                                     periodic, box_eps, box))
+        for row in beyond:
+            product = product.at[row].set(jnp.inf)
+        delta = jnp.asarray(2. ** -16, dtype)
+        if conservative == 'conformal':
+            return ~(product >= 1. + delta)
         step = jnp.asarray(step, dtype)
-        return ((product < 1. + delta) &
-                (step**2 * local * (1. + delta) > product * (1. + ROOT_TOLERANCE)))
+        return ~((product >= 1. + delta) |
+                 (step**2 * local * (1. + delta) <= product * (1. + ROOT_TOLERANCE)))
 
-    operands = jax.tree.map(_concrete, (eps, mu, box_eps, dt, *widths))
+    operands = jax.tree.map(_concrete, (eps, mu, box_eps, dt, None if medium is None else medium.lorentz, *widths))
     leaves, tree = jax.tree.flatten(operands)
     members = _eager_batch_members(leaves)
     if members is not None:

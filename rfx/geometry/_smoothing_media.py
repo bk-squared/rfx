@@ -40,7 +40,7 @@ class Media(NamedTuple):
                 first.append(index)
         encoded = Bodies((shape, codes[key]) for (shape, _), key in zip(shapes, keys, strict=True))
         encoded.images = getattr(shapes, "images", frozenset())
-        encoded.rounding = getattr(shapes, "rounding", ())
+        encoded.rounding, encoded.exact = getattr(shapes, "rounding", ()), getattr(shapes, "exact", ())
 
         def table(values, directions):
             rows = [(background_eps, *(values[i] for i in first))]
