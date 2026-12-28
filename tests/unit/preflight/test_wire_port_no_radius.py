@@ -66,7 +66,7 @@ def test_one_mm_wire_port_without_radius_reports_dX_per_halving():
     assert _dX_of(line) == f"{expected:.3g}"
     assert "l = 1mm" in line
     assert "d = 250µm (x) x 250µm (z)" in line
-    assert "f_c = 5.8GHz (the port's pulse centre f0)" in line
+    assert "f_c = 5.8GHz (the f0 of the port's pulse)" in line
     assert "does not converge" in str(issue)
 
 
@@ -217,4 +217,4 @@ def test_a_prepared_graded_run_names_the_port_pulse_centre():
         prepare(sim, total_steps=20)
     texts = [str(w.message) for w in caught if "dX per mesh halving" in str(w.message)]
     assert texts
-    assert all("f_c = 3GHz (the port's pulse centre f0)" in text for text in texts)
+    assert all("f_c = 3GHz (the f0 of the port's pulse)" in text for text in texts)
