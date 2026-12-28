@@ -451,8 +451,7 @@ class SlabRecords:
             plan = getattr(product._prepared_solve, "measurement", None)
         if plan is not None:
             declared = (box, monitor)
-            with jax.ensure_compile_time_eval():
-                box, monitor = accumulators.plan_monitor_objects(plan, grid)
+            box, monitor = accumulators.plan_monitor_objects(plan, grid)
             accumulators.validate_monitor_presence((box, monitor), declared)
         self.ntff_box = box
         if box is not None:
