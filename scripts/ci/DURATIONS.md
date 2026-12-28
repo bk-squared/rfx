@@ -9,6 +9,43 @@ moves that week's pull request forward; it never adds a second one. Prices are r
 significant figures when merged, so a refresh rewrites only the prices that moved. Before this
 rule, four re-pricings in two weeks changed about 144,000 lines.
 
+## 2026-12-29 fast measurements
+
+[Fast run 52365335769](https://github.com/bk-squared/rfx/actions/runs/52365335769)
+measured the joint selection at `20fe3c5bbe`. All 20 jobs finished and uploaded
+47,570 distinct measurements. The IDs in each upload match its expected group.
+Group 1 recorded two changelog failures on that revision. Both have timings.
+Every result interval was checked against the raw price on its own runner.
+The largest excess was 59.17 s at the start of group 5, below the 600 s
+phase-loss threshold. Artifact totals fall 0.99–3.34% short of session times.
+In groups 2 and 5 the gaps of 60.52 and 60.89 s include 58.43 and 59.17 s
+before the first result beyond its own measured duration. No log corrections.
+
+Use the 2026-10-29 factors below to convert fast times to EPYC 7763 seconds.
+
+| CPU | Groups | Factor |
+|---|---|---:|
+| 7763 | 2, 3, 5, 9, 14, 17, 20 | 1.000 |
+| 9V45 | 1, 6, 12, 19 | 1.602 |
+| 9V74 | 7, 11, 18 | 1.283 |
+| 8370C | 8 | 0.960 |
+| 8573C | 4, 10, 13, 15 | 1.094 |
+| 6975P-C | 16 | no factor |
+
+As on November 24, omit 6975P-C from the merge. Of its 476 tests, 425 retain
+their old prices and 51 remain unpriced. Collect the full inventory with CAD,
+`RFX_S0_FULL=1` and `-o addopts=""` (50,279 IDs). Prune the old file to the
+inventory or fresh measurements, dropping 1,520 of 34,591 entries. Merge that
+file first and scaled fast artifacts in numeric order with
+`scripts/ci/merge_test_durations.py`. The result has **48,009 entries**,
+47,094 fresh and 915 carried. The renamed weekly shard check adds one missing
+price, bringing the joint fast selection to 52 unpriced IDs.
+
+All 129 tests in `tests/unit/geometry/test_smoothing_edge_volume.py` have
+fresh prices. On the joint collection they contribute 1,669.94 s to group 13.
+The 20 predicted group totals range from 3,662.60 to 3,928.34 s, with group 4
+at 3,854.49 s. Check elapsed times on the PR and after landing.
+
 ## 2026-12-29 weekly measurements
 
 [Weekly run 52331920580](https://github.com/bk-squared/rfx/actions/runs/52331920580)
