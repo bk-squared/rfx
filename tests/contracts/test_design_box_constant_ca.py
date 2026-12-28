@@ -1,5 +1,6 @@
 """#2217: only conductive E components retain E_prev on the box tape."""
 
+from collections import Counter
 import re
 
 import jax
@@ -141,12 +142,21 @@ def test_observation_residuals_match_box_estimate(feature, components, nfreq, ca
 
     print_saved_residuals(loss, jnp.full((3, 3, 3), 2., jnp.float32))
     residuals = capsys.readouterr().out
-    phases = re.findall(r"c64\[80," + str(nfreq) + r",1,1(,4)?\]", residuals)
-    assert sum(4 if component else 1 for component in phases) == components, residuals
     estimate = sim.estimate_ad_memory(STEPS, design_box=BOX, checkpoint=False)
     per_face = _version_key(jax.__version__) >= _version_key("0.12.1")
-    counted = components + (5 * 4 if per_face and feature in ("ntff", "combined") else 0)
+    has_ntff = feature in ("ntff", "combined")
+    counted = components + (5 * 4 if per_face and has_ntff else 0)
     assert estimate.tape_step_bytes == 6 * 4**3 * 4 + counted * nfreq * 8
+
+    histories = Counter(re.findall(rf"^\w+\[{STEPS}(?:,\d+)*\]", residuals, re.MULTILINE))
+    expected = Counter({f"f32[{STEPS},4,4,4]": 3})
+    dtype, parts = ("f32", 2) if per_face else ("c64", 1)
+    singles = components - (4 if has_ntff else 0)
+    if singles:
+        expected[f"{dtype}[{STEPS},{nfreq},1,1]"] = parts * singles
+    if has_ntff:
+        expected[f"{dtype}[{STEPS},{nfreq},1,1,4]"] = parts * (6 if per_face else 1)
+    assert histories == expected, residuals
 
 
 def test_unsegmented_checkpoint_bound_is_unchanged():

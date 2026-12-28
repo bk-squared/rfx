@@ -9,7 +9,7 @@ Runs 47896248516 and 48809089969 passed 14 of its rows (XPASS strict on both), s
 After #3866 four graded wire caller-JIT checks and the graded PMC design box pass on both 0.12.1 and 0.12.2.
 The two-port fixture changed its worst drive on those versions. Only the passive winner expectation is marked.
 From 0.12.1 the memory estimate counts one phase for each far-field face, as the compiled program stores them, and it
-counts the step index, so the tape-term row starts at 0.12.2.
+counts the step index, so the tape-term and observation rows start at 0.12.2.
 The graded lumped JIT case passed on 0.12.2, where nine other IDs failed in run 50825531491 (#3654).
 Each entry applies from its first affected version up to, but excluding, any version in _UNTIL.
 A passing test with an active mark fails the job (strict XPASS).
@@ -49,10 +49,6 @@ JAX_XFAILS = {
             "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[record-chosen]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[240-graded]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[480-graded]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-combined-9]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-flux-4]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-ntff-4]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[5-combined-9]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[i-2-pmc-graded_forward]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[i-2-pmc-graded_run]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[i-2-pmc-two_graded_forward]",
@@ -84,6 +80,10 @@ JAX_XFAILS = {
             "tests/contracts/test_ad_memory_tape_terms.py::test_a_small_box_with_many_far_field_frequencies_grows_as_compiled[8]",
             "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms",
             "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[line-carried]",
+            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-combined-9]",
+            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-flux-4]",
+            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-ntff-4]",
+            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[5-combined-9]",
             _WIRE,
             "tests/unit/autodiff/test_design_box_tape.py::test_no_residual_carries_a_per_step_history_of_the_grid",
             "tests/unit/autodiff/test_design_box_tape.py::test_tape_growth_per_step_does_not_follow_the_grid",
