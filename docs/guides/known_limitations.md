@@ -935,7 +935,7 @@ the declared domain, so drawing the strip "into the absorber" is not possible to
 
 ### The default wire port is a mesh-sized probe.
 
-Tracker: #1373, #3785
+Tracker: none — accepted limitation (warns at default: tests/unit/ports/test_pec_filament_radius.py::test_preflight_names_a_wire_port_without_a_radius)
 
 `add_port(..., extent=...)`
 with `radius=None` acts as a probe of radius approximately `0.20 * dx` on a
@@ -943,7 +943,10 @@ square transverse mesh. Refinement therefore changes its series inductance;
 it is not a fixed-radius physical pin. Between two meshes, or between two solvers, the
 leading difference is the reactance of a thin wire, `j ω μ0 l / (2π) · ln(r1 / r2)`: 6.4 Ω per halving of the
 cell for a 3.2 mm probe at 2.3 GHz. The RT5880 patch test compares its |S11| with openEMS after this correction
-(`tests/crossval/rt5880_patch`). Opt in to `radius=` in metres to use
+(`tests/crossval/rt5880_patch`). An antenna drawn with `PolylineWire` needs the same radius on its wires and on the
+port: with 0.15 mm on both, the reactance of a 30 mm dipole at 4.5 GHz is -22.5, -25.1 and -24.7 Ω on cells of 3, 1.5
+and 1 mm. With `radius=0` on the wires it is still 28 Ω from its next value at 1.5 mm, and preflight names the pair
+(`wire_radius_mismatch`). Opt in to `radius=` in metres to use
 the local thin-probe model, within `radius <= 0.20 * dx` and a locally uniform
 square transverse stencil and uniform spacing along the pin. Axial grading
 across the port refuses this model. It is carried by 3-D
