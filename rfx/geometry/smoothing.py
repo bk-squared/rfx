@@ -363,7 +363,8 @@ def _medium_groups(shapes, grid, *, nominal_h_max=None):
     group_of: list = []
     groups.images = getattr(shapes, "images", frozenset())  # type: ignore[attr-defined]
     groups.rounding = getattr(shapes, "rounding", ()) or tuple(bound_rounding(s) for s, _ in shapes)
-    groups.exact = getattr(shapes, "exact", ()) or tuple(bound_rounding(s, exact=True) for s, _ in shapes)
+    exact = getattr(shapes, "exact", ()) or tuple(bound_rounding(s, exact=True) for s, _ in shapes)
+    groups.exact = exact  # type: ignore[attr-defined]
     for index, (shape, eps_r) in enumerate(shapes):
         medium = medium_key(eps_r)
         target = latest.get(medium)
