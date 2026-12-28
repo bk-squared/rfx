@@ -320,7 +320,7 @@ def test_requested_port_fields_match_one_device_forward(family):
 
 
 def test_multi_port_forward_requires_one_drive():
-    """Both uniform paths read the driven column and leave other columns unmeasured."""
+    """Several devices read one driven column and leave the others unmeasured; one device measures all."""
     from tests.contracts.run_forward_census import build_p_lumped
 
     def port_scene(excite_second):
@@ -328,20 +328,18 @@ def test_multi_port_forward_requires_one_drive():
             (.022, .009, .0055), "ez", impedance=50., excite=excite_second)
 
     freqs = np.array([4., 8., 12., 16., 20.]) * 1e9
-    messages = []
-    for kwargs in (dict(checkpoint=False),
-                   dict(distributed=True, devices=devices())):
-        with pytest.raises(ValueError, match="isolated drive") as caught:
-            port_scene(True).forward(n_steps=150, port_s11_freqs=freqs,
-                                     skip_preflight=True, **kwargs)
-        messages.append(str(caught.value))
-    assert messages[0] == messages[1]
+    with pytest.raises(ValueError, match="isolated drive"):
+        port_scene(True).forward(n_steps=150, port_s11_freqs=freqs, skip_preflight=True,
+                                 distributed=True, devices=devices())
 
     actual = port_scene(False).forward(n_steps=150, distributed=True, devices=devices(),
                                        port_s11_freqs=freqs, skip_preflight=True)
     reference = port_scene(False).forward(n_steps=150, checkpoint=False,
                                           port_s11_freqs=freqs, skip_preflight=True)
     assert np.isfinite(actual.s_params[:, 0]).all() and np.isnan(actual.s_params[:, 1]).all()
+    both = port_scene(True).forward(n_steps=150, checkpoint=False, port_s11_freqs=freqs, skip_preflight=True)
+    assert np.isfinite(reference.s_params).all()
+    np.testing.assert_allclose(both.s_params, reference.s_params, rtol=0, atol=1e-6)
     peak = np.max(np.abs(reference.s_params[:, 0]))
     np.testing.assert_allclose(actual.s_params[:, 0], reference.s_params[:, 0], rtol=0, atol=1e-4 * peak)
 

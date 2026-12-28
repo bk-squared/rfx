@@ -1,7 +1,6 @@
 """forward()'s S columns agree with run()'s independent drive solves.
 
-A uniform mesh reads the driven column from one record and leaves the passive
-port's column NaN. A graded mesh drives every port in turn and fills both.
+Both meshes drive every port in turn and fill the passive port's column too.
 """
 from dataclasses import replace
 from types import SimpleNamespace
@@ -37,11 +36,8 @@ def test_columns_match_run(mesh, ports):
     forward = sim.forward(n_steps=150, skip_preflight=True, port_s11_freqs=run.freqs)
     assert forward.s_params.shape == (ports, ports, len(run.freqs))
     expected, actual = np.asarray(run.s_params), np.asarray(forward.s_params)
-    driven = ports if mesh == 'graded' else 1
-    np.testing.assert_allclose(actual[:, :driven], expected[:, :driven], rtol=0,
-                               atol=1e-4 * np.max(np.abs(expected)))
-    assert np.isfinite(actual[:, :driven]).all()
-    assert np.isnan(actual[:, driven:]).all()
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
+    assert np.isfinite(actual).all()
 
 
 def test_objective_refuses_vector():
@@ -58,12 +54,11 @@ def test_validation_refuses_forward_rows():
         normalize_port_smatrix(result)
 
 
-@pytest.mark.parametrize('graded, reason', [
-    (False, 'needs a driven port.*lumped_port_sparams'), (True, 'do not support plain sources')])
-def test_passive_ports_lit_by_a_plain_source_refuse_s(graded, reason):
+@pytest.mark.parametrize('graded', [False, True])
+def test_passive_ports_lit_by_a_plain_source_refuse_s(graded):
     sim = _build(graded).add_port((12e-3, PORT_Y, PORT_Z), 'ez',
                                  impedance=50, extent=3e-3, excite=False)
-    with pytest.raises(ValueError, match=reason):
+    with pytest.raises(ValueError, match='do not support plain sources'):
         sim.forward(n_steps=800, skip_preflight=True, port_s11_freqs=FREQS)
 
 

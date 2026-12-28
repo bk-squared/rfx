@@ -199,7 +199,6 @@ def test_reference_plane_wire_refusal_names_forward():
         sim.forward(n_steps=4, distributed=True, devices=host_devices(2),
                     skip_preflight=True)
     assert str(exc.value) == (
-        "forward() does not form reference-plane S-parameters: "
-        "add_port(reference_plane_cells=...) is set on port 0; "
-        "use run(compute_s_params=True) for reference-plane S, "
-        "or remove the option for forward()")
+        "forward() does not form reference-plane S-parameters with several devices: "
+        "add_port(reference_plane_cells=...) is set on port 0; use a uniform mesh, one device, "
+        "wire ports only and no ringdown=, or remove the option")

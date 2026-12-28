@@ -1,11 +1,10 @@
 """A main-record S column requires a driven impedance port.
 
-Two 50 ohm lumped ports, both excite=False, in a small CPML box. With nothing
+One 50 ohm lumped port with excite=False in a small CPML box. With nothing
 else exciting the structure the record has no incident wave, and forward() on a
-uniform mesh returned S = 0 at every bin. It now refuses; a plain source that
-lights the passive ports also refuses S. run() on one device drives each port in
-turn on either mesh, and so does forward() on a graded mesh, so they are not
-record routes and form S.
+uniform mesh returned S = 0 at every bin. It now refuses. With two ports run()
+and forward() on one device drive each port in turn on either mesh, so they are
+not record routes and form S; a plain source beside the ports refuses S.
 """
 import warnings
 
@@ -20,13 +19,13 @@ UNDRIVEN = "needs a driven port"
 PLAIN_SOURCE = "do not support plain sources"
 
 
-def _box(mesh, *, source=False, wire=False):
+def _box(mesh, *, source=False, wire=False, ports=2):
     kw = ({'dx_profile': np.r_[np.full(6, 1e-3), np.full(4, 0.6e-3), np.full(6, 1e-3)]}
           if mesh == 'graded' else {})
     sim = Simulation(freq_max=12e9, domain=(16e-3 if mesh == 'uniform' else 0, 12e-3, 10e-3),
                      dx=1e-3, boundary='cpml', cpml_layers=6, **kw)
     extent = 2e-3 if wire else None
-    for x in (5e-3, 11e-3):
+    for x in (5e-3, 11e-3)[:ports]:
         sim.add_port(position=(x, 6e-3, 4e-3), component='ez', impedance=50.0,
                      extent=extent, excite=False)
     if source:
@@ -43,19 +42,19 @@ def _call(sim, entry):
 
 def test_undriven_record_refuses():
     with pytest.raises(ValueError, match=UNDRIVEN):
-        _call(_box('uniform'), 'forward')
+        _call(_box('uniform', ports=1), 'forward')
 
 
-@pytest.mark.parametrize('mesh,reason', [
-    ('uniform', UNDRIVEN + ".*lumped_port_sparams"), ('graded', PLAIN_SOURCE)])
-def test_passive_ports_lit_by_a_plain_source_refuse_s(mesh, reason):
-    with pytest.raises(ValueError, match=reason):
+@pytest.mark.parametrize('mesh', ['uniform', 'graded'])
+def test_passive_ports_lit_by_a_plain_source_refuse_s(mesh):
+    with pytest.raises(ValueError, match=PLAIN_SOURCE):
         _call(_box(mesh, source=True), 'forward')
 
 
+@pytest.mark.parametrize('mesh', ['uniform', 'graded'])
 @pytest.mark.parametrize('wire', [False, True])
-def test_graded_forward_drives_each_port_like_run(wire):
-    got, want = (np.asarray(_call(_box('graded', wire=wire), entry)) for entry in ('forward', 'run'))
+def test_forward_drives_each_port_like_run(mesh, wire):
+    got, want = (np.asarray(_call(_box(mesh, wire=wire), entry)) for entry in ('forward', 'run'))
     assert got.shape == want.shape == (2, 2, FREQS.size) and np.abs(want).max() > 0
     np.testing.assert_allclose(got, want, rtol=0, atol=1e-4 * np.abs(want).max())
 

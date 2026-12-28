@@ -34,7 +34,7 @@ def test_the_eager_drive_uses_the_dispersive_update(wire):
 @pytest.mark.parametrize("driven", ["lumped", "wire"])
 @pytest.mark.parametrize("order", [("lumped", "wire"), ("wire", "lumped")])
 def test_forward_returns_both_port_kinds(order, driven):
-    """The uniform mesh gives the graded mesh's driven column, wires first."""
+    """The uniform mesh gives the graded mesh's matrix, wires first."""
     def solve(**mesh):
         sim = rfx.Simulation(freq_max=6e9, domain=BOX, dx=1e-3, boundary="pec", **mesh)
         ports = {"lumped": dict(position=(5e-3, 5e-3, 2e-3), impedance=50.0),
@@ -48,9 +48,9 @@ def test_forward_returns_both_port_kinds(order, driven):
     column = 0 if driven == "wire" else 1
     assert s.shape == full.shape == (2, 2, 3)
     assert np.abs(full[1 - column, column]).max() > 1e-3
-    np.testing.assert_allclose(s[:, column], full[:, column], rtol=0, atol=1e-4)
-    assert np.isnan(s[:, 1 - column]).all()
-    assert sorted(uniform.sparam_read_ids.ids) == ["port:0:mode:0", "port:1:mode:0"]
+    np.testing.assert_allclose(s, full, rtol=0, atol=1e-4)
+    assert [sorted(record.id for record in drive[0]) for drive in uniform.sparam_read_ids.drives] == [
+        ["port:0:mode:0", "port:1:mode:0"]] * 2
 
 
 def test_a_mixed_receiver_counts_only_its_own_resistor():

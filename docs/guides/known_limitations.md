@@ -124,15 +124,27 @@ a plain source. Periodic axes are supported on one device only.
 
 Tracker: #3271
 
-`forward()` needs `port_s11_freqs` for lumped S. On either device count,
-uniform `forward()` uses one record. It requires exactly one driven port,
-returns its column and leaves the other columns NaN. Graded `forward()`
-without ringdown scans each port of a multi-port set, including passive
-ports. A single passive port has no driven record and an explicit
-`forward()` S request is refused on both meshes. Use `run()` for its S11.
+`forward()` needs `port_s11_freqs` for lumped S. On one device, on either
+mesh, `forward()` without ringdown drives each port of a multi-port set in
+turn, including passive ports, and returns every column, wires first. On a
+uniform mesh N ports take N solves when one port is driven and N + 1
+otherwise; a gradient of S keeps the records of N solves, also when the
+objective reads one entry. `estimate_ad_memory()` counts one solve and names
+the size for all ports. To pay for one solve only, replace the other
+terminations by resistors: `add_lumped_rlc(R=Z0)` for a port on one cell, and
+for a wire port one resistor on each of its m live edges, `R = Z0 / m` on a
+uniform mesh. One resistor of Z0 on a single edge of a longer gap is another
+structure, and S11 differs by up to 1.2. Graded `forward()` does the same
+on several devices. Uniform `forward(distributed=True)` uses one record:
+it requires exactly one driven port and leaves the other columns NaN.
+S with a Kerr material is refused by `forward()` and `run()`: it would depend
+on the drive amplitude.
+A single passive port has no driven record and an explicit
+`forward()` S request is refused on both meshes. `run()` gives the S11 of a
+single passive lumped port and refuses that of a single passive wire port.
 
 With lumped and wire ports in one model, `run()` on a uniform mesh refuses to
-form S. Use a graded mesh, where both calls return every column.
+form S; `forward()` returns every column there. On a graded mesh both calls do.
 
 Graded scans also accept mixed wire and lumped ports, with wires first.
 Uniform scans require a single family. Uniform multi-device runs still
@@ -142,7 +154,7 @@ explicitly requires a drive for that wire.
 
 ### Several excited ports in a single S record
 
-Tracker: none — accepted limitation (refused at default: tests/contracts/test_lumped_wire_s_isolated_drives.py::test_several_excited_ports_refused_before_step)
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_default_s_admission.py::test_forward_two_drives_order)
 
 Before 2.0.0rc1, graded run()/forward() and uniform forward() could return
 mixed S-parameters from one record with several excited lumped or wire ports.
@@ -154,8 +166,8 @@ reported S11 was S11 + S12. At the line's match frequency, where S11 is -48 dB,
 the reported S11 was 0 dB: an error of 100 % of max |S|.
 
 One-record extraction now requires an isolated drive. For a full lumped
-matrix use `run()`, which solves each column separately when there are
-several ports. Ringdown still needs one isolated drive in the main record.
+matrix use `run()`, or `forward()` on one device, which solve each column
+separately when there are several ports. Ringdown still needs one isolated drive in the main record.
 
 ### A partly metal cell (metal density between 0 and 1) is an artificial loss
 

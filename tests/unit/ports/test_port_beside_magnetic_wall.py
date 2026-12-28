@@ -1,6 +1,6 @@
 """A port on a magnetic wall is the whole port; one beside it is one of two images.
 
-Driving the wall port gives the whole structure's S. Driving the other one also
+Driving ports on the wall gives the whole structure's S. Driving the other one also
 drives its image, so its column is refused instead of returned with both responses.
 """
 import jax
@@ -15,26 +15,30 @@ MM = 1e-3
 FREQS = np.linspace(4e9, 12e9, 5)
 
 
-def _divider(wall, driven, graded=False):
-    """A plate over a ground plane, a pin at its centre and one 3 mm to each side of it."""
+def _divider(wall, driven, graded=False, along=False):
+    """A plate over a ground plane, a pin at its centre and one 3 mm to each side of it.
+
+    ``along`` puts the second pin 3 mm along the plate's centre line instead."""
     centre, size = (0.0, 6.0) if wall else (6.0, 12.0)
     lo = Boundary(lo="pmc", hi="cpml") if wall else "cpml"
     mesh = {"dy_profile": np.full(round(size), MM)} if graded else {}
     sim = Simulation(domain=(16 * MM, size * MM, 4 * MM), dx=MM, freq_max=12e9, cpml_layers=6, snap="declared",
                      boundary=BoundarySpec(x="cpml", y=lo, z=Boundary(lo="pec", hi="cpml")), **mesh)
     sim.add(Box((4 * MM, max(0.0, centre - 4) * MM, MM), (12 * MM, (centre + 4) * MM, MM)), material="pec")
-    for name, offset in (("centre", 0.0), ("side", 3.0), ("image", -3.0)):
+    pins = (("centre", 0.0, 0.0), ("along", 3.0, 0.0)) if along else (
+        ("centre", 0.0, 0.0), ("side", 0.0, 3.0), ("image", 0.0, -3.0))
+    for name, dx, offset in pins:
         if centre + offset >= 0:
-            sim.add_port((8 * MM, (centre + offset) * MM, 0.0), "ez", extent=MM, impedance=50.0,
+            sim.add_port(((8 + dx) * MM, (centre + offset) * MM, 0.0), "ez", extent=MM, impedance=50.0,
                          excite=name == driven, waveform=GaussianPulse(f0=8e9, bandwidth=0.9))
     return sim
 
 
 def test_the_wall_port_drives_the_whole_structure():
-    half, whole = (np.asarray(_divider(wall, "centre").forward(
+    half, whole = (np.asarray(_divider(wall, "centre", along=True).forward(
         n_steps=400, port_s11_freqs=FREQS, skip_preflight=True).s_params) for wall in (True, False))
     assert np.abs(whole[1, 0]).max() > 0.05
-    np.testing.assert_allclose(half[:, 0], whole[:2, 0], rtol=0, atol=1e-4)
+    np.testing.assert_allclose(half, whole, rtol=0, atol=1e-4)
 
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
@@ -89,7 +93,7 @@ def _pins(lo, hi, places, **mesh):
                          ids=["all beside the wall", "one on each of two walls"])
 def test_ports_without_a_doubled_image_keep_their_s(hi, places):
     s = _pins("pmc", hi, places).forward(n_steps=4, port_s11_freqs=FREQS, skip_preflight=True).s_params
-    assert s.shape[:2] == (2, 2)
+    assert s.shape[:2] == (2, 2) and np.isfinite(np.asarray(s)).all()
 
 
 def test_opposite_walls_give_the_whole_period():

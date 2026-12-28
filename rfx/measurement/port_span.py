@@ -14,6 +14,7 @@ FIELD_REACH = 2.0
 _SAME = 1e-5
 _NO_LOSS = 1e-6
 _NO_SHARE = 1e-9
+_NO_METAL = 1e-6
 
 
 class PortSpan(NamedTuple):
@@ -208,7 +209,8 @@ def conducting_edges(grid, edges, periodic, sheets=None):
 
 class SolvedLine(NamedTuple):
     """What the field update reads: permittivity, conductivity, metal and sheet conductance of the three E
-    components, per cell the permeability, and the pole rows of the cells or, where averaged, of each component."""
+    components, per cell the permeability, the pole rows of the cells or, where averaged, of each component, and
+    the share of each E component that the conductor occupancy takes away."""
     permittivity: tuple
     conductivity: tuple
     metal: tuple
@@ -216,13 +218,17 @@ class SolvedLine(NamedTuple):
     permeability: Any
     cell_poles: Any
     edge_poles: tuple
+    held: tuple = (None,) * 3
 
 
-def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets=None, pending=None):
-    """The values of the field update for ``materials``, the drawn metal ``edges`` and the run's ``sheets``."""
+def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets=None, pending=None,
+                occupancy=None, design_occupancy=None):
+    """The values of the field update for ``materials``, the drawn metal ``edges``, the run's ``sheets`` and the
+    conductor occupancy of the whole grid and of a design box."""
     from rfx.core.yee import component_e_materials
     from rfx.geometry.rasterize_grid import unpadded_high_walls
     from rfx.model.materials import electric_cell_sizes
+    from rfx.model.occupancy import build_edge_keep
     from rfx.model.volume_medium import smoothed_volume
 
     periodic = tuple(period is not None for period in grid_nodes(grid)[1])
@@ -237,9 +243,11 @@ def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets
             poles = (), tuple(list(medium.pole_rows(c)) for c in range(3))
         else:
             poles = cell_pole_rows(debye, lorentz, dt), ((),) * 3
+        keep = build_edge_keep(None if occupancy is None else jax.lax.stop_gradient(occupancy), periodic=periodic,
+                               shape=grid.shape, design=design_occupancy)
     return SolvedLine(eps, sigma, conducting_edges(grid, edges, periodic),
                       (None,) * 3 if sheets is None else sheets.sigma_sheet,
-                      held.mu_r, *poles)
+                      held.mu_r, *poles, (None,) * 3 if keep is None else tuple(1 - k for k in keep))
 
 
 def refuse_uneven_span(span, line, standing=()):
@@ -266,6 +274,9 @@ def refuse_uneven_span(span, line, standing=()):
         if line.edge_poles[c]:
             judged.append(("poles", _departure(span, rows, partial(other_poles, line.edge_poles[c]), blank=metal,
                                                between=between)))
+        if line.held[c] is not None:
+            judged.append(("conductor occupancy",
+                           _departure(span, full, line.held[c], blank=metal, floor=_NO_METAL, between=between)))
     cells = _rows(span, chamber, (0, 1, 2))
     if line.permeability is not None:
         judged.append(("permeability", _departure(span, cells, line.permeability, between=True)))
@@ -370,7 +381,7 @@ def refuse_uneven_msl_lines(calculator, sim, entries, spans, trace_planes, grid,
 
 
 def refuse_uneven_wire_line(sim, port, specs, grid, materials, *, cells, debye=None, lorentz=None, edges=None,
-                            sheets=None, pending=None):
+                            sheets=None, pending=None, occupancy=None, design_occupancy=None):
     """``refuse_uneven_span`` for a wire port with reference planes, from the port to the farther plane."""
     far = specs[-1]
     own = "xyz".index(port.component[1])
@@ -386,4 +397,4 @@ def refuse_uneven_wire_line(sim, port, specs, grid, materials, *, cells, debye=N
                 if component != own or not home & {tuple(int(n) for n in cell) for cell in at}]
     refuse_uneven_span(
         span, solved_line(grid, materials, debye=debye, lorentz=lorentz, edges=edges, sheets=sheets,
-                          pending=pending), standing)
+                          pending=pending, occupancy=occupancy, design_occupancy=design_occupancy), standing)

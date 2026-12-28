@@ -44,28 +44,24 @@ def test_driver_one_wire_optin_refuses_before_time_loop(before_step):
 
 
 def test_forward_one_wire_optin_refuses_before_dispatch(monkeypatch):
-    """forward() refuses the option outright and never reaches the shared check."""
     sim = _build_thru(reference_plane_cells=3)
     sim._ports.pop()
-    from rfx.api import _refplane_checks
     from rfx.stepping import prepared
 
     def forbidden(*args, **kwargs):
-        pytest.fail("one-wire opt-in forward reached dispatch, shared check or time loop")
+        pytest.fail("one-wire opt-in forward reached dispatch or time loop")
 
     monkeypatch.setattr(sim, "_dispatch_plan", forbidden)
-    monkeypatch.setattr(_refplane_checks, "refuse_partial_wire_reference_planes", forbidden)
     monkeypatch.setattr(prepared, "advance", forbidden)
     with pytest.raises(RfxRefusal) as error:
         sim.forward(n_steps=1, port_s11_freqs=_FREQS, skip_preflight=True)
     assert str(error.value) == (
-        "forward() does not form reference-plane S-parameters: "
-        "add_port(reference_plane_cells=...) is set on port 0; "
-        "use run(compute_s_params=True) for reference-plane S, "
-        "or remove the option for forward()")
+        "reference_plane_cells needs two or more wire ports in the S solve: "
+        "set on port 0, the only wire port; remove it, "
+        "or add a second wire port with it")
 
 
-@pytest.mark.parametrize("lane", ["uniform", "graded", "distributed", "distributed_graded"])
+@pytest.mark.parametrize("lane", ["graded", "distributed", "distributed_graded"])
 @pytest.mark.parametrize("request_s", [False, True])
 @pytest.mark.parametrize("port_index", [0, 1])
 def test_forward_refuses_before_time_loop(lane, request_s, port_index, monkeypatch):
@@ -91,11 +87,20 @@ def test_forward_refuses_before_time_loop(lane, request_s, port_index, monkeypat
     monkeypatch.setattr(prepared, "advance", forbidden)
     with pytest.raises(ValueError) as error:
         sim.forward(n_steps=1, skip_preflight=True, **options)
+    reason = "several devices" if "distributed" in lane else "a graded mesh"
     assert str(error.value) == (
-        "forward() does not form reference-plane S-parameters: "
-        f"add_port(reference_plane_cells=...) is set on port {port_index}; "
-        "use run(compute_s_params=True) for reference-plane S, "
-        "or remove the option for forward()")
+        f"forward() does not form reference-plane S-parameters with {reason}: "
+        f"add_port(reference_plane_cells=...) is set on port {port_index}; use a uniform mesh, one device, "
+        "wire ports only and no ringdown=, or remove the option")
+
+
+def test_forward_partial_optin_refuses_before_time_loop(monkeypatch):
+    sim = _build_thru(reference_plane_cells=3)
+    sim._ports[1] = replace(sim._ports[1], reference_plane_cells=None)
+    from rfx.stepping import prepared
+    monkeypatch.setattr(prepared, "advance", lambda *a, **k: pytest.fail("forward reached the time-loop entry"))
+    with pytest.raises(RfxRefusal, match="reference_plane_cells must be set on every wire port"):
+        sim.forward(n_steps=1, port_s11_freqs=_FREQS, skip_preflight=True)
 
 
 def test_forward_without_option_runs():
