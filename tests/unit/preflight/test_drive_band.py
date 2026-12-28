@@ -1,4 +1,5 @@
 """A run names the drive that is far below its own peak at a requested frequency (bk-squared/rfx#3573)."""
+import json
 import warnings
 
 import jax
@@ -7,6 +8,7 @@ import pytest
 
 from rfx import GaussianPulse, ModulatedGaussian, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.interop import design_to_json, simulation_from_design
 from rfx.preflight.drive_band import drive_spectrum
 
 BAND = np.linspace(1.30e9, 1.50e9, 5)
@@ -90,7 +92,8 @@ def test_a_position_given_as_an_array_is_named_not_refused():
 def test_far_field_frequencies_count_only_when_named(waveform, freqs, count):
     sim = _sim(waveform, port=False)
     sim.add_ntff_box((0.012,) * 3, (0.048,) * 3, freqs=freqs)
-    assert [issue.code for issue in sim.preflight()].count(CODE) == count
+    for model in (sim, simulation_from_design(json.loads(design_to_json(sim)))):
+        assert [issue.code for issue in model.preflight()].count(CODE) == count
 
 
 def test_a_silent_second_source_does_not_cover_the_band():

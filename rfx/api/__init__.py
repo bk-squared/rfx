@@ -372,7 +372,6 @@ class Simulation(
         self._pinned_sheets: list = []
         self._coaxial_ports: list[CoaxialPort] = []
         self._ntff: tuple | None = None
-        self._ntff_freqs_named = True
         self._current_moments: tuple | None = None
         self._tfsf: _TFSFEntry | None = None
         self._dft_planes: list[_DFTPlaneEntry] = []
@@ -1959,7 +1958,6 @@ class Simulation(
         """
         _admit_declaration("Simulation.add_ntff_box", locals())
         from rfx.measurement import default_frequency_grid
-        self._ntff_freqs_named = freqs is not None
         freqs = default_frequency_grid(self._freq_max, n_freqs) if freqs is None else freqs
         self._ntff = (corner_lo, corner_hi, freqs)
         return self

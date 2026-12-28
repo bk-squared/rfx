@@ -115,7 +115,7 @@ def ntff_sweep(sim, freqs, *, batch_size: int | None = None,
             "and omit until_decay and radiated_flux_box."
         )
 
-    original_box, original_named = sim._ntff, sim._ntff_freqs_named
+    original_box = sim._ntff
     corner_lo, corner_hi, _ = original_box
     batches: list[np.ndarray] = [
         freqs[i:i + batch_size] for i in range(0, len(freqs), batch_size)
@@ -126,7 +126,7 @@ def ntff_sweep(sim, freqs, *, batch_size: int | None = None,
     requested_by_hz: dict[float, float] = {}
     try:
         for _i, batch in enumerate(batches):
-            sim._ntff, sim._ntff_freqs_named = (corner_lo, corner_hi, batch), True
+            sim._ntff = (corner_lo, corner_hi, batch)
             _rk = run_kwargs if _sp_explicit else {**run_kwargs, "skip_preflight": _i > 0}
             result = sim.run(**_rk)
             if result.ntff_data is None:
@@ -137,6 +137,6 @@ def ntff_sweep(sim, freqs, *, batch_size: int | None = None,
             per_batch_freqs.append(_batch_frequencies(result, batch, requested_by_hz))
             per_batch_data.append(result.ntff_data)
     finally:
-        sim._ntff, sim._ntff_freqs_named = original_box, original_named
+        sim._ntff = original_box
 
     return _concat_faces(per_batch_data), np.concatenate(per_batch_freqs)

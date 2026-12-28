@@ -78,9 +78,19 @@ def _down(level):
 
 
 def _far_field_bins(sim):
-    """The far-field frequencies, unless they are the grid ``add_ntff_box`` filled in itself."""
+    """The far-field frequencies, unless they are the grid ``add_ntff_box`` fills in when none are given.
+
+    The box keeps no note of who chose them, so the grid is recognised by its values, from three points on.
+    """
+    from rfx.measurement import default_frequency_grid
+
     box = getattr(sim, "_ntff", None)
-    return box[2] if box is not None and getattr(sim, "_ntff_freqs_named", True) else None
+    if box is None or _has_tracer(box[2]):
+        return None if box is None else box[2]
+    bins = np.asarray(box[2], dtype=np.float64).reshape(-1)
+    default = bins.size > 2 and np.allclose(
+        bins, default_frequency_grid(sim._freq_max, bins.size, host=True), rtol=1e-6, atol=0.0)
+    return None if default else bins
 
 
 def _where(kind, entry):
