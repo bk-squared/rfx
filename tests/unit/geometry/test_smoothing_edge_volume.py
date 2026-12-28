@@ -23,6 +23,13 @@ BASE = 2.
 SMOOTHERS = pytest.mark.parametrize("full", [False, True], ids=["diagonal", "full_tensor"])
 
 
+@pytest.fixture(autouse=True)
+def _drop_compiled_programs():
+    """Most tests here compile programs of their own. Kept to the end, they take more memory than a CI runner has."""
+    yield
+    jax.clear_caches()
+
+
 def uniform(cells=10, **kwargs):
     return Grid(1e9, (cells*H,)*3, dx=H, cpml_layers=0, **kwargs)
 
