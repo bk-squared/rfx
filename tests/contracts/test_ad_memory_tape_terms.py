@@ -269,7 +269,10 @@ def test_carry_contract(feature, graded):
 
 @pytest.mark.parametrize("n_steps", (80, 160))
 def test_box_incident_line_is_resident_not_per_step_tape(n_steps):
-    """Six write windows plus one frequency's four complex64 NTFF phases determine the tape-step bytes."""
+    """Six write windows plus one frequency's four complex64 NTFF phases on each of six faces make a tape step.
+
+    The number of the step is an int32 array over the whole run, however the run is segmented.
+    """
     from rfx.sources.tfsf import tfsf_from_declaration
 
     sim, grid, corners, _ = _scene()
@@ -278,8 +281,8 @@ def test_box_incident_line_is_resident_not_per_step_tape(n_steps):
     arrays = [getattr(state, name) for name in ("ex", "ey", "ez", "hx", "hy", "hz")]
     expected_resident = sum(math.prod(a.shape) * a.dtype.itemsize for a in arrays)
     estimate = sim.estimate_ad_memory(n_steps, checkpoint=False, design_box=corners)
-    assert estimate.ad_fixed_gb == (192 * math.prod(grid.shape) + expected_resident) * 1e-9
-    assert estimate.tape_step_bytes == 6 * 8**3 * 4 + 1 * 4 * 8
+    assert estimate.ad_fixed_gb == (192 * math.prod(grid.shape) + expected_resident + 4 * n_steps) * 1e-9
+    assert estimate.tape_step_bytes == 6 * 8**3 * 4 + 6 * 4 * 8
 
 
 def test_ad_memory_tape_terms():

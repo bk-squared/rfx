@@ -15,14 +15,19 @@ AD_MEMORY_C0_PER_CELL = {"whole-grid": 320, "box": 192, "loads": 144}
 
 AD_MEMORY_WORKING_CARRIES = 6.5
 
+NTFF_FACES = tuple(f"ntff.{axis}_{side}" for axis in "xyz" for side in ("lo", "hi"))
+
+STEP_INDEX_BYTES = 4
+
 
 def box_observation_residual_bytes(excluded):
     """Read streaming observation phase sizes from the realized carry leaves.
 
     Each DFT-plane and flux accumulator is a (total, compensation) pair.
     print_saved_residuals on a box saves only the total's (nf, 1, 1) phase
-    per plane/flux component, not its spatial accumulator. NTFF shares one (nf, 1, 1, 4)
-    phase across all faces; neither face sums nor Kahan compensation are
+    per plane/flux component, not its spatial accumulator. Each NTFF face counts its own (nf, 1, 1, 4)
+    phase: the compiler may keep the real and the imaginary part of the shared phase once per face, and
+    one that keeps a single copy stores less. Neither face sums nor Kahan compensation are
     per-step residuals. Frequency count and dtype come from read_carry.
     """
     size = 0
@@ -30,7 +35,7 @@ def box_observation_residual_bytes(excluded):
         if (leaf["name"].startswith(("dft_planes[", "flux_monitors["))
                 and leaf["name"].endswith("[0]")):
             size += leaf["bytes"] // math.prod(leaf["shape"][1:])
-        elif leaf["name"] == "ntff.x_lo":
+        elif leaf["name"] in NTFF_FACES:
             size += leaf["bytes"] // math.prod(leaf["shape"][1:-1])
     return size
 
@@ -102,6 +107,7 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
         tape += box_observation_residual_bytes(excluded)
         if not resident:
             resident += carried_closed_box_line_bytes(sim, grid, n_steps, saved)
+        resident += STEP_INDEX_BYTES * int(n_steps)
     fixed = AD_MEMORY_C0_PER_CELL[kind] * accounting["cells"]
     if kerr:
         tape = max(tape, step)

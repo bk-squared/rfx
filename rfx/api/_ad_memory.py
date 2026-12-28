@@ -212,8 +212,9 @@ class _AdMemoryMixin:
         the real scan carry except declared linear accumulators; box tape
         saves six write-window arrays for designed permittivity and
         conductivity, or three for occupancy, plus streaming observation
-        phase residuals read from the realized measurement carry. Carried
-        closed-box incident-line arrays add their realized resident bytes.
+        phase residuals read from the realized measurement carry, one for each
+        far-field face. The step index of a box run adds 4 bytes per step, however the run is
+        segmented. Carried closed-box incident-line arrays add their realized resident bytes.
         A permittivity-only design on
         a lossless window keeps three arrays: the estimate is then an upper
         bound, twice that field term plus the observation term, and plan_ad_memory may choose checkpointing
