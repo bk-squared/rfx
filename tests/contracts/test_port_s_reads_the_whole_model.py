@@ -54,7 +54,7 @@ def test_forward_returns_both_port_kinds(order, driven):
 
 
 def test_a_mixed_receiver_counts_only_its_own_resistor():
-    """An equal resistor on every edge of the port takes half of the power in its box, none of its wave's."""
+    """An equal resistor on every edge of the port enters neither its wave nor its received power."""
     from tests.unit.sparams.test_mixed_port_sparam import _DX, _H_SUB, _add_msl, _base_sim
 
     sim, y = _base_sim()
@@ -66,4 +66,4 @@ def test_a_mixed_receiver_counts_only_its_own_resistor():
         freqs=np.array([1e9, 2e9, 3e9]), num_periods=4.0, skip_preflight=True, return_diagnostics=True)
     ratio = np.abs(np.asarray(result.S_wave)[0, 1]) ** 2 / np.abs(np.asarray(result.S)[0, 1]) ** 2
     assert raw["drive_plan"][1] == ("msl", 0)
-    np.testing.assert_allclose(ratio, 0.5, atol=0.03)
+    np.testing.assert_allclose(ratio, 1, atol=0.03)
