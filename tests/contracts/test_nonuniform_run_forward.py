@@ -34,7 +34,7 @@ def _box_pair(path, **options):
     assert bins.shape == (50,) and np.all(np.diff(bins) > 0)
     forward = solve("forward", port_s11_freqs=bins)
     assert run.dt == forward.dt
-    assert len(run.state.ez.devices()) == (2 if path == "multi-device-graded" else 1)
+    assert len(run.time_series.devices()) == (2 if path == "multi-device-graded" else 1)
     np.testing.assert_array_equal(forward.freqs, bins)
     for result in (run, forward):
         assert len(result.lumped_port_sparams) == len(result.sparam_time_records) == 1
