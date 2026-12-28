@@ -292,24 +292,27 @@ with `add_wall_loss(shape=...)`; such metal must not reach into an absorber. On 
 current calculation on three meshes, and on a measured gold line 0.93 of the measured mean (support matrix, "Wall loss
 on PEC faces").
 
-### `add_wall_loss` on imported or self-defined round metal gives up to half as much loss again on any mesh
+### `add_wall_loss` on shapes without stated normals keeps the loss of the staircase
 
 Tracker: #3827
 
-The lossy surface is the stairs the mesh makes of the metal, and their area does not shrink to the drawn one with the cell.
-For `Cylinder`, `Sphere`, `PolylineWire` and `OrientedBox` each stair counts for its part of the drawn surface. A round
-wire in a square shield, with the current along it, then loses 0.93, 0.95 and 0.98 times the closed form with 4, 8 and 16
-cells per radius, and a rod two radii above a ground plane 0.89, 0.93 and 0.97.
-Every other shape except `Box` does not state its normals and keeps the loss of the stairs: `MeshShape`,
-`CurvedPatch`, shapes of your own and every subclass of the five. On equal cells and a fine mesh that is 4/pi times
+For `Cylinder`, `Sphere`, `PolylineWire`, `OrientedBox` and `MeshShape` each stair counts for its part of the drawn
+surface. A round wire in a square shield, with the current along it, then loses 0.93, 0.95 and 0.98 times the closed
+form with 4, 8 and 16 cells per radius, and a rod two radii above a ground plane 0.89, 0.93 and 0.97. Metal from a CAD
+file follows its triangles: an STL wire of 256 sides is within 0.15 % of the `Cylinder`, and a coarse export keeps the
+area of its flat facets on any mesh. Where solids touch or overlap, only the open faces of the metal together count.
+
+`Box` lies along the mesh. `CurvedPatch`, shapes of your own, every subclass and a CAD surface that is not closed do
+not state their normals and keep the loss of the stairs. On equal cells and a fine mesh that is 4/pi times
 that of a round rod, 1.5 times that of a sphere and up to 1.73 times that of a plane. A few cells across the metal can
-read low instead, as their current is not resolved. A slanted or curved body of the four keeps the loss of the stairs
+read low instead, as their current is not resolved. A slanted or curved body with stated normals keeps the stair loss
 as a whole while a cell at its open surface is taken by solid metal of such a shape or has a face in common with a
 cell of it, also where that shape is flat. Contact away from the open surface changes nothing; the end of a body on a
 wall of the domain is not open. The rule goes by the cells of the mesh: once a cell lies between the shape and the
 cells at the open surface, the body has the loss of its drawn surface. Preflight names both kinds of body, unless they
-are known to lie along the mesh. Draw such metal from the four shapes and `Box` where its loss decides.
-These errors stay for the four shapes. A gap of a few cells beside the metal is not resolved: a wire of 12 cells radius
+are known to lie along the mesh. Use shapes with stated normals where their loss decides.
+
+Even with the area correction, a gap of a few cells beside the metal is unresolved. A wire of 12 cells radius
 at 1.5 cells above a ground plane reads 16 % too low, where the stairs read 5 % too high. Give such a gap more cells. On
 cells of unequal size across the metal the loss of a slanted face depends on the direction of the current. The worst
 plane calculated reads 4 % too high with cells that differ by a factor of 1.2 between the axes, 10 % at 1.5, 20 % at 2
