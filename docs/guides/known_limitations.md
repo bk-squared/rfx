@@ -1633,11 +1633,13 @@ What to do: do not read a `settling_db` difference between versions or hosts as 
 
 ### An open plane-wave scene can run `until_decay` far past its drive end.
 
-Tracker: #1839
+Tracker: none — accepted limitation (diagnostic, does not enter the result: tests/contracts/test_decay_stop_one_rule.py::test_empty_plane_wave_run_lasts_past_its_settled_flux)
 
 The energy stop takes its reference after the drive ends, when the pulse has already left, so the reference is the small
 remainder itself. Measured on the slab tutorial's 2-D vacuum reference (drive end at step 406, `until_decay=1e-3`): the
-run stops at step 25,500, against a fixed 506-step run. An empty 3-D open box stops at step 550 on the float32 floor.
+run stops at step 25,500, although its flux no longer changes after 2,350. An empty 3-D box (36 x 24 x 3 mm, 1 mm cells,
+y and z periodic) stops on the float32 floor, at step 700 with the default pulse and at 13,950 with the tutorial's
+(9 GHz, `bandwidth=0.9`).
 What to do: on an open plane-wave scene, run a fixed `n_steps`, the same for the reference run and the run with the
 object, and read the settling check of each. A record of only the drive and one transit is too short for that check.
 
