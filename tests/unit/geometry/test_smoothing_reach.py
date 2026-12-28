@@ -69,6 +69,13 @@ def test_an_end_is_as_rough_as_the_piece_that_gives_it():
     assert moved and not missed.any() and not held.any()
 
 
+def test_a_face_traced_past_the_opposite_one_can_still_lie_in_another_body():
+    """The lower face of the second Box is traced, and its value lies above the upper face."""
+    drawn = [("box", (1, 1, 3.02, 7, 7, 6.5), float), ("box", (2, 2, 3.03, 5.3, 5.3, 3), float)]
+    _, held, _ = _missed(_grid(), drawn, 1, 2)
+    assert not held.any()
+
+
 @pytest.mark.parametrize("periodic", ["", "z"])
 def test_no_joint_of_random_cut_bodies_is_missed(periodic):
     """A Box cut into pieces of mixed precision, with rods and Boxes on its faces across the cuts, at any wall."""
