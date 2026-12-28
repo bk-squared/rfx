@@ -56,6 +56,8 @@ import jax
 import jax.numpy as jnp
 
 from rfx._internal._precision import HIGHEST
+from rfx._traced_inputs import host_loop
+from rfx._warning_origin import user_stacklevel
 from rfx.optimize import _value_and_grad_with_fallback
 from rfx.optimizers import _Adam
 from rfx.preflight.realization import release_inspection
@@ -409,6 +411,7 @@ def _region_permeability(region, background, foreground, pec_threshold) -> float
     return next(iter(values.values()), 1.0)
 
 
+@host_loop
 def topology_optimize(
     sim: Simulation,
     design_region: TopologyDesignRegion,
@@ -624,7 +627,7 @@ def topology_optimize(
             _w.warn(
                 f"topology_optimize: non-finite loss/gradient (NaN or Inf) at "
                 f"iteration {it}. Stopping early, {recovery}.", AccuracyWarning,
-                stacklevel=2,
+                stacklevel=user_stacklevel(),
             )
             logit, applied_beta = last_good
             break

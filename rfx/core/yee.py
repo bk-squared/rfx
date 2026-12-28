@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import platform
 from functools import partial, wraps
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from rfx._internal import _realized
 
@@ -57,13 +57,13 @@ class MaterialArrays(NamedTuple):
     instead of 1/3, and a lumped port in a CPML dielectric read |S11| = 1.86,
     non-physical).
 
-    With one array the stamp is recorded twice: inside ``eps_r`` / ``sigma``, where every
-    reader that wants the cell's total still finds it, and again in the two
-    ``*_lumped`` records, PER E COMPONENT. A record is ``None`` (no
+    The stamp is recorded once, in the two ``*_lumped`` records, PER E COMPONENT.
+    ``eps_r`` / ``sigma`` never contain it: a sum of a volume and a large stamp
+    rounds the volume away in float32. :func:`cell_totals` forms that sum for a reader that wants it. A record is ``None`` (no
     stamp anywhere) or a 3-tuple ``(x, y, z)`` whose entry ``c`` is ``None``
     or a grid-shaped array holding the stamps of the elements that sit on
     component ``c``'s edge. :func:`component_e_materials` averages the volume
-    (``eps_r`` minus every stamp) and adds each stamp back at its own cell, to
+    and adds each stamp at its own cell, to
     ITS OWN component only. Adding a component-less record back to all three would mean a 50 ohm port on Ez was also a
     50 ohm resistor on
     the Ex and Ey edges leaving its node (a centre-fed dipole's resonance
@@ -74,6 +74,10 @@ class MaterialArrays(NamedTuple):
     ``sigma_film`` is the edge-owned conductivity of declared films. It is
     not contained in ``sigma``: it is added after the edge mean and never
     subtracted. Its optional per-component tuple has the lumped record's form.
+
+    ``wire_factors`` pairs the electric and magnetic corrections of PEC
+    filaments. Both apply after volume averaging. A pin's ``mu_r_wire``
+    increment and a wire on the same face use the larger permeability.
 
     Every RLC element's ``D0`` (series and parallel) reads its own edge
     through ``rfx.lumped.edge_update_denominator`` -> ``cell_component_e_materials``.
@@ -95,23 +99,23 @@ class MaterialArrays(NamedTuple):
     sigma_film: object = None
     eps_r_cells_xyz: CellComponents | None = None
     sigma_cells_xyz: CellComponents | None = None
+    wire_factors: Any = None
 
 
 def electric_cells(materials, name, axis=None):
-    """Active component volumes or the single cell array with folded stamps."""
+    """The volume cells: one array per component when supplied, else the single one."""
     values = getattr(materials, name + "_cells_xyz", None)
     if values is None:
         return getattr(materials, name)
     return values if axis is None else values[axis]
 
 
-def volume_cells(materials, name):
-    """Return component volumes directly or remove stamps from a scalar total."""
-    cells = electric_cells(materials, name)
-    if isinstance(cells, CellComponents):
-        return cells
+def cell_totals(materials, name):
+    """The single cell array plus every stamp at its cell. The volume's digits
+    below the float spacing of a large stamp are lost, so no update reads it."""
     stamp = lumped_total(getattr(materials, name + "_lumped", None))
-    return cells if stamp is None else cells - stamp
+    cells = getattr(materials, name)
+    return cells if stamp is None else cells + stamp
 
 
 def face_permeability(lo, hi, widths=None):
@@ -165,6 +169,10 @@ def component_h_materials(materials, periodic=(False, False, False), *, high_wal
                 face_widths = (lo_d, hi_d)
             volume.append(face_permeability(lo, mu, face_widths))
         volume = tuple(volume)
+    factors = getattr(materials, "wire_factors", None)
+    if factors is not None:
+        from rfx.model.thin_wire import magnetic_increments
+        parts = magnetic_increments(volume, lumped_components(parts), factors)
     if parts is None:
         return volume
     if not isinstance(parts, (tuple, list)) or len(parts) != 3:
@@ -207,19 +215,13 @@ def lumped_components(record):
 
 
 def lumped_total(record):
-    """The sum of a record's per-component stamps (what sits in the cell
-    total), or ``None`` when the record holds no stamp. One component is
+    """The sum of a record's per-component stamps, or ``None`` when the record holds no stamp. One component is
     returned as-is, so a single-component record costs no arithmetic."""
     total = None
     for part in lumped_components(record):
         if part is not None:
             total = part if total is None else total + part
     return total
-
-
-def permittivity_without_lumped(materials):
-    """Volume relative permittivity with every recorded capacitor removed."""
-    return volume_cells(materials, "eps_r")
 
 
 MAGNETIC_WALL_MU_R = 1e12
@@ -278,30 +280,17 @@ def add_film(sigma_components, materials):
 def cell_owned_component_materials(materials):
     """Per-component ``(eps_r, sigma)`` for a CELL-OWNED lane.
 
-    A cell-owned reader such as the slab halo builder reads
-    ``materials.sigma`` for all three components, so a stamp in that total
-    would load all three edges at its node.
-    This returns, per component ``c``, the cell total minus the stamps that
-    belong to the OTHER two components: the volume stays cell-owned (that lane's rule) and each lumped element loads its
+    This returns, per component ``c``, the cell's volume plus the stamps of
+    component ``c``: the volume stays cell-owned (that lane's rule) and each lumped element loads its
     own edge only. With no record it returns ``(eps_r,)*3, (sigma,)*3``.
     """
     if any(getattr(materials, f, None) is not None for f in ("eps_r_cells_xyz", "sigma_cells_xyz")):
         raise ValueError("CellComponents needs edge averaging. Use component_e_materials.")
-    eps_parts = lumped_components(getattr(materials, "eps_r_lumped", None))
-    sig_parts = lumped_components(getattr(materials, "sigma_lumped", None))
+    def per_component(volume, record):
+        return tuple(volume if part is None else volume + part for part in lumped_components(record))
 
-    def per_component(total, parts):
-        out = []
-        for c in range(3):
-            other = None
-            for c2, part in enumerate(parts):
-                if c2 != c and part is not None:
-                    other = part if other is None else other + part
-            out.append(total if other is None else total - other)
-        return tuple(out)
-
-    return (per_component(materials.eps_r, eps_parts),
-            add_film(per_component(materials.sigma, sig_parts), materials))
+    return (per_component(materials.eps_r, getattr(materials, "eps_r_lumped", None)),
+            add_film(per_component(materials.sigma, getattr(materials, "sigma_lumped", None)), materials))
 
 
 def init_state(shape: tuple[int, int, int], *, field_dtype=jnp.float32) -> FDTDState:
@@ -912,7 +901,7 @@ def component_e_materials(materials, periodic=(False, False, False), *, high_wal
 
     The volume part is edge-averaged; the lumped stamps
     (``sigma_lumped`` / ``eps_r_lumped``, see :class:`MaterialArrays`) are
-    removed before the average and added back at their own cell, because a
+    added after the average at their own cell, because a
     lumped device lives on an edge and not in a cell volume -- and only to
     the component whose edge it sits on: a port on Ez loads the Ez
     edge at its node, not the Ex and Ey edges that leave the same node.
@@ -920,15 +909,17 @@ def component_e_materials(materials, periodic=(False, False, False), *, high_wal
     With no stamps this is :func:`edge_averaged_materials` on
     ``materials.eps_r`` and ``materials.sigma`` and nothing else.
     """
-    eps_v = permittivity_without_lumped(materials)
-    sig_v = volume_cells(materials, "sigma")
+    eps_v = electric_cells(materials, "eps_r")
+    sig_v = electric_cells(materials, "sigma")
     sig_parts = lumped_components(getattr(materials, "sigma_lumped", None))
     eps_c, sig_c = edge_averaged_materials(
         eps_v, sig_v, periodic, high_wall=high_wall, **({} if cell_sizes is None else dict(cell_sizes=cell_sizes)))
     eps_c = add_lumped_eps(eps_c, getattr(materials, "eps_r_lumped", None))
     sig_c = tuple(s if part is None else s + part
                   for s, part in zip(sig_c, sig_parts))
-    return eps_c, add_film(sig_c, materials)
+    from rfx.model.thin_wire import scale_electric
+    factors = getattr(materials, "wire_factors", None)
+    return scale_electric(eps_c, factors), scale_electric(add_film(sig_c, materials), factors)
 
 
 _E_COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
@@ -988,20 +979,10 @@ def cell_component_e_materials(materials, cell, component,
         value = arr[idx]
         return value if device is None else jax.device_put(value, device)
 
-    def lumped_at(parts, idx):
-        total = None
-        for part in parts:
-            if part is not None:
-                total = read(part, idx) if total is None else total + read(part, idx)
-        return total
-
     def mean4(name, parts):
         cells = electric_cells(materials, name)
-        diagonal = isinstance(cells, CellComponents)
-        arr = cells[axis] if diagonal else cells
+        arr = cells[axis] if isinstance(cells, CellComponents) else cells
         v = [read(arr, i) for i in idxs]
-        if not diagonal and any(part is not None for part in parts):
-            v = [a - lumped_at(parts, i) for a, i in zip(v, idxs)]
         if cell_sizes is not None and any(cell_sizes[t] is not None for t in (t1, t2)):
             fractions = []
             for t in (t1, t2):
@@ -1022,8 +1003,14 @@ def cell_component_e_materials(materials, cell, component,
     film_at = materials._replace(sigma_film=map_lumped(
         materials.sigma_film, lambda part: read(part, cell)))
     sigma = mean4("sigma", sig_parts)
-    return (mean4("eps_r", eps_parts),
-            add_film((sigma,) * 3, film_at)[axis])
+    eps = mean4("eps_r", eps_parts)
+    sigma = add_film((sigma,) * 3, film_at)[axis]
+    factors = getattr(materials, "wire_factors", None)
+    if factors is not None and factors.electric[axis] is not None:
+        from rfx.model.thin_wire import wire_storage
+        f = read(factors.electric[axis], cell)
+        return wire_storage(eps, f), wire_storage(sigma, f)
+    return eps, sigma
 
 
 def cell_component_e_coeffs(materials, cell, component, dt,

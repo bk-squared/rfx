@@ -236,7 +236,7 @@ def test_mirror_cells(axis):
 @pytest.mark.parametrize("nu", (False, True))
 @pytest.mark.parametrize("sheet", (False, True))
 @pytest.mark.parametrize("kind", ("debye", "lorentz"))
-def test_conductor_continues_but_pole_occupancy_stays_declared(nu, sheet, kind):
+def test_a_conductor_continues_and_its_poles_are_not_used(nu, sheet, kind):
     from rfx.materials.debye import DebyePole
     from rfx.materials.lorentz import LorentzPole
     from rfx.geometry.smoothing import smoothed_shape_pairs
@@ -254,9 +254,7 @@ def test_conductor_continues_but_pole_occupancy_stays_declared(nu, sheet, kind):
     sheets = []
     result = (assemble_materials_nu(sim, grid, pec_sheets=sheets, pec_wires=[])
               if nu else sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=[]))
-    mask = np.asarray(result[1 if kind == "debye" else 2][1][0])
-    assert not mask[:2].any() and not mask[-3:-1].any()
-    assert mask.sum() == (0 if sheet else 128)
+    assert result[1] is None and result[2] is None
     conductor = np.asarray(sheets[0].footprint if sheet else result[3])
     assert conductor[:2].any() and conductor[-3:-1].any()
     pairs, _ = smoothed_shape_pairs(sim, grid)

@@ -65,7 +65,7 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
 
     Production runners attach their own bound. A raw ADE coefficient tuple
     carries no physical susceptibility spec and is explicitly refused here.
-    With ``sim`` the bound reads volume cells only. It is at or above the bound
+    With ``sim`` the bound includes declared subcell media. It is at or above the bound
     every run of the declaration on this grid judges with, smoothing included.
     What only a run builds is refused by name, and a run of a few steps attaches
     its bound as ``settling_echo_bound``: a waveguide, coaxial, microstrip or
@@ -87,7 +87,8 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
             materials, debye, lorentz = declared_echo_inputs(sim, grid)
             from rfx.measurement.read_bins import declared_read_bins
             return runner_echo_bound(sim, grid, materials, freqs=declared_read_bins(sim, freqs, waveguide_ports=waveguide_ports),
-                debye=debye, lorentz=lorentz, smoothing=True, waveguide_ports=waveguide_ports)
+                debye=debye, lorentz=lorentz, smoothing=True, waveguide_ports=waveguide_ports,
+                declaration=True)
         if materials is None:
             raise ValueError('realized volume arrays are unavailable')
         if debye is not None or lorentz is not None:

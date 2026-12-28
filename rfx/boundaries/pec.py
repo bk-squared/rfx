@@ -345,11 +345,12 @@ class WireSpec:
 
     ``edges`` is the ``(Mx, My, Mz)`` boolean triple naming the edges on the
     path — built by :func:`wire_path_edge_masks` from the path's node
-    indices. A wire owns no cell. Positive subcell radii are refused by
-    the PEC classifier; this is the legacy filament without a physical radius.
+    indices. A positive radius in metres sets the self field on neighbouring
+    edges and faces. Zero keeps the unmodified lattice filament.
     """
     edges: tuple
     name: str | None = None
+    radius: float = 0.0
 
 
 def wire_path_edge_masks(nodes, shape):
@@ -370,7 +371,11 @@ def wire_path_edge_masks(nodes, shape):
     pts = [tuple(int(v) for v in n) for n in nodes]
     if len(pts) < 2:
         raise ValueError("a PolylineWire filament needs at least two nodes")
-    for a, b in zip(pts[:-1], pts[1:]):
+    for i, (a, b) in enumerate(zip(pts[:-1], pts[1:])):
+        if a == b:
+            raise ValueError(
+                f"PolylineWire vertices {i} and {i + 1} fall on the same node {a} of this mesh. "
+                "Drop the redundant vertex or refine the mesh to separate the vertices.")
         moving = [ax for ax in range(3) if a[ax] != b[ax]]
         if len(moving) != 1:
             raise ValueError(
@@ -385,7 +390,7 @@ def wire_path_edge_masks(nodes, shape):
     return tuple(jnp.asarray(m) for m in masks)
 
 
-def wire_node_footprint(wires, shape=None):
+def wire_node_footprint(wires, shape=None, *, periodic=(False, False, False)):
     """NODE mask covered by ``wires`` — both end nodes of every path edge.
 
     A filament owns no cell, so ``pec_mask`` cannot carry it and an
@@ -396,11 +401,7 @@ def wire_node_footprint(wires, shape=None):
     joins node ``i`` to node ``i+1`` along axis ``c``, so the nodes are
     ``M_c | shift_bwd(M_c)`` unioned over the three components.
 
-    There is no ``periodic`` argument, for the same reason
-    :func:`wire_path_edge_masks` has none: a path is the list of edges the
-    caller named, and a wire meant to cross a seam is drawn as two legs.
-    The zero-padded shift is therefore exact at both rims — node 0 is an
-    endpoint of edge 0 only, node ``n-1`` of edge ``n-2`` only.
+    On a periodic axis the far end of edge ``n-1`` is node zero.
 
     ``shape`` seeds an all-False result when ``wires`` is empty; without
     it an empty list returns ``None`` rather than inventing a grid size.
@@ -409,7 +410,7 @@ def wire_node_footprint(wires, shape=None):
     for w in wires or ():
         for c in range(3):
             m = jnp.asarray(w.edges[c], dtype=bool)
-            nodes = m | _shift(m, c, (False, False, False), +1)
+            nodes = m | _shift(m, c, periodic, +1)
             out = nodes if out is None else (out | nodes)
     if out is None and shape is not None:
         return jnp.zeros(tuple(shape), dtype=bool)
@@ -840,7 +841,7 @@ def realized_pec_edge_masks(cell_mask: jax.Array | np.ndarray | None, sheets: It
         lane MUST pass their own; the default is the non-periodic
         convention.
     view : SlabView or None
-        Cell rows are already local; sheet and wire specs remain global.
+        Cell rows are already local and hold every metal cell; sheet and wire specs remain global.
 
     Returns
     -------
@@ -877,9 +878,8 @@ def realized_pec_edge_masks(cell_mask: jax.Array | np.ndarray | None, sheets: It
             _slab_sheets(sheets, view, end), (end - view.lo,) + shape[1:], periodic)
         sheet_edges = [None if m is None else m[:shape[0]] for m in sheet_edges]
         wires = [replace(w, edges=tuple(m[view.lo:view.hi] for m in w.edges)) for w in wires]
-    cells = cell_mask
-    if cells is not None:
-        out = list(_volume_edge_masks(cells.astype(bool), periodic))
+    if cell_mask is not None:
+        out = list(_volume_edge_masks(cell_mask.astype(bool), periodic))
     else:
         out = [jnp.zeros(shape, dtype=bool) for _ in range(3)]
     for c in range(3):

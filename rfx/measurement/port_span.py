@@ -233,7 +233,7 @@ def refuse_uneven_span(span, line, standing=()):
     judged = [(name, stats) for name, stats in judged if stats is not None]
 
     def check(*values):
-        worst = {}
+        worst: dict = {}
         for start, (name, _) in enumerate(judged):
             any_, low, high, value, beside = np.broadcast_arrays(*values[5 * start:5 * start + 5])
             if not np.any(any_):

@@ -6,7 +6,6 @@ cell, and a magnetic wall shows its mirror image. ``solver_pairs`` applies them 
 """
 from __future__ import annotations
 
-from dataclasses import replace
 from itertools import product
 from typing import Any, NamedTuple
 
@@ -18,15 +17,8 @@ from rfx._traced_check import traced_check
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx.geometry._smoothing_stack import bound_rounding, support_ends, whole_periods, with_span
-from rfx.geometry._smoothing_support import span
+from rfx.geometry._smoothing_support import concrete_number, redrawn, span
 from rfx.geometry.csg import Box, Cylinder, Sphere
-
-
-def _number(value):
-    """A concrete array scalar as the Python float it holds."""
-    if is_tracer(value) or isinstance(value, (int, float)) or np.ndim(value):
-        return value
-    return float(value)
 
 
 def _plain(shape):
@@ -40,11 +32,11 @@ def _plain(shape):
         old = dict(center=shape.center, radius=shape.radius, height=shape.height)
     else:
         return shape
-    new = {name: tuple(map(_number, value)) if name in ("center", "corner_lo", "corner_hi") else _number(value)
+    new = {name: tuple(map(concrete_number, value)) if name in ("center", "corner_lo", "corner_hi") else concrete_number(value)
            for name, value in old.items()}
     same = all(a is b for name in old for a, b in zip(
         *((tuple(v[name]) if isinstance(new[name], tuple) else (v[name],)) for v in (old, new)), strict=True))
-    return shape if same else replace(shape, **new)
+    return shape if same else redrawn(shape, **new)
 
 
 def _carry(grid, old, new, *, same=False):
@@ -134,7 +126,7 @@ def _mirrored_curve(shape, wall, tie):
     """A curved body and its image; the image of its part behind the wall lies inside the body."""
     axis, w, inward, reach = wall
     offset = (shape.center[axis] - w) * inward
-    image = replace(shape, center=_set(shape.center, axis, 2 * w - shape.center[axis]))
+    image = redrawn(shape, center=_set(shape.center, axis, 2 * w - shape.center[axis]))
 
     def validate(offset, radius):
         if -radius < offset < -tie:
@@ -179,10 +171,13 @@ def _mirrored(grid, pairs, wall):
     return out
 
 
-def solver_pairs(grid, pairs):
-    """The declared (shape, value) pairs as the solver sees them: numbers, periods and mirror images."""
-    bodies = Bodies(seamless_pairs(grid, [(_carry(grid, shape, _plain(shape), same=True), _number(eps))
-                                          for shape, eps in pairs]))
+def solver_pairs(grid, pairs, closed=True):
+    """The declared (shape, value) pairs as the solver sees them: numbers, periods and mirror images.
+
+    ``closed`` lets a body that nearly fills a period fill it.
+    """
+    carried = [(_carry(grid, shape, _plain(shape), same=True), concrete_number(eps)) for shape, eps in pairs]
+    bodies = Bodies(seamless_pairs(grid, carried) if closed else carried)
     bodies.rounding = tuple(bound_rounding(shape) for shape, _ in pairs)
     for wall in magnetic_walls(grid):
         bodies = _mirrored(grid, bodies, wall)
@@ -195,12 +190,12 @@ def solver_media(grid, pairs, samples, keys):
         return solver_pairs(grid, pairs), None, None
     found = solver_pairs(grid, [(shape, index) for index, (shape, _) in enumerate(pairs)])
     declared = [index for _, index in found]
-    bodies = Bodies((shape, _number(pairs[index][1])) for shape, index in found)
+    bodies = Bodies((shape, concrete_number(pairs[index][1])) for shape, index in found)
     bodies.images, bodies.rounding = found.images, found.rounding
 
     def each(values):
         return tuple(values[index] for index in declared)
-    return bodies, tuple((tuple(map(_number, each(eps))), tuple(map(each, along))) for eps, along in samples), each(keys)
+    return bodies, tuple((tuple(map(concrete_number, each(eps))), tuple(map(each, along))) for eps, along in samples), each(keys)
 
 
 def mirror_wall_nodes(xp, grid, triplets, region=None):

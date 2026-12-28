@@ -195,9 +195,12 @@ study, give the same physical record length on every mesh: the same `num_periods
 | `devices=[...]` | Run across several devices (x-slab decomposition). `exchange_interval` must stay 1. |
 | `skip_preflight=True` | Skip preflight, its errors included, for both `run()` and `forward()`. Refusals outside preflight still apply, such as those about the realized geometry and those of inputs the solver path does not implement; `snap='declared'` warns on geometry size misses. |
 
-All smoothing modes average only permittivity. For `mu_r != 1`, place the
-magnetic body and any inclusion cutting it on grid-aligned `Box` faces.
-Otherwise use `subpixel_smoothing=False` on `run()` and `forward()`.
+`True` and `"full_tensor"` also average `mu_r` where the face of a magnetic
+`Box` cuts a cell, on one device. Every medium volume in the model must then be a
+`Box`, with concrete geometry and mesh widths and a concrete `mu_r` of at least 1 at
+the cut. Other models with a magnetic cut are refused, and so are `"kottke_pec"` and
+conformal PEC: place the magnetic faces on grid planes, or use
+`subpixel_smoothing=False`.
 
 A run argument that the selected solver path does not implement **raises
 before the first step**, for example a positive snapshot `start_step` on several devices. The one exception is `report_every`, which only prints

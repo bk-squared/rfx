@@ -424,6 +424,9 @@ def _build_record(sim, ctx, *, compact=False):
             mask = e.cells
         elif e.kind == "wire":
             mask = np.logical_or.reduce(raw_edges)
+            if e.wire.radius:
+                points = np.asarray(shape.points)
+                bounds = (points.min(axis=0), points.max(axis=0), False)
         elif e.kind == "lossy" and id(sim._thin_conductors[index - len(sim._geometry)]) in assembled.geometry_masks:
             from rfx.geometry.rasterize_grid import interior_lattice_mask
             mask = interior_lattice_mask(

@@ -149,9 +149,9 @@ def test_traced_mask_pattern_cap(n_poles, transform):
 
     def checked(value):
         """Concrete eager primals must remain uncapped."""
-        mask = jnp.full(shape, value > 0)
-        records = pole_set_extremes(materials, ([(0., 0., 1.)] * (n_poles - 1), mask),
-                                   debye_spec=([DebyePole(1., 1.)], mask))
+        poles = [(0., 0., 1. + k) for k in range(n_poles - 1)]
+        *masks, last = [jnp.full(shape, value > 0) for _ in range(n_poles)]
+        records = pole_set_extremes(materials, (poles, masks), debye_spec=([DebyePole(1., 1.)], last))
         judge_pole_sets(records, .1, 0., grid_kind="Grid")
         return value ** 2 + sum(r.count for r in records)
 
@@ -167,7 +167,7 @@ def test_traced_mask_pattern_cap(n_poles, transform):
         jax.block_until_ready(result)
 
     if n_poles == 9 and transform in ("jit", "vmap"):
-        with pytest.raises(ValueError, match=r"9 distinct poles, with cell occupancy traced"):
+        with pytest.raises(ValueError, match="9 distinct poles, with cell occupancy traced"):
             call()
     else:
         call()

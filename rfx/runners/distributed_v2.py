@@ -435,7 +435,8 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         sheet_specs=conductors.sheet_impedance)
     del _geometry_masks, _assembly_entries
     from rfx.sources.wire_radius import require_radius_update
-    require_radius_update(base_materials, lane="distributed_v2", unsupported=True)
+    require_radius_update(base_materials, lane="distributed_v2",
+                          unsupported=base_materials.mu_r_wire is not None)
     from rfx.runners._admission import admit
     admit(sim, "run_distributed", run_args={"conformal_pec": conformal})
     from rfx.stepping import slab_lumped

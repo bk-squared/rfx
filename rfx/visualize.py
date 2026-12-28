@@ -130,7 +130,7 @@ def plot_geometry_2d_slice(
     eps = np.asarray(_geo_mats.eps_r)
     from rfx.boundaries.pec import wire_node_footprint as _wire_nodes
     from rfx.materials.thin_conductor import conductor_footprint as _cond_fp
-    _wn = _wire_nodes(_geo_wires)
+    _wn = _wire_nodes(_geo_wires, periodic=tuple(a in grid.periodic_axes for a in "xyz"))
     cond = np.asarray(_cond_fp(
         pec_mask=_geo_pec, sigma=_geo_mats.sigma, sigma_film=_geo_mats.sigma_film,
         sheet_masks=[sp.footprint for sp in _geo_sheets]

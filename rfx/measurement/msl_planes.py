@@ -193,6 +193,7 @@ def warn_msl_line_materials(calculator, entries, spans, materials, debye_spec,
     from rfx._warning_origin import user_stacklevel
     from rfx.errors import AccuracyWarning
     from rfx.materials.relative_strength import RelativeStrength
+    from rfx.model.volume_medium import magnetic_volumes
     from rfx.sources.msl_port import msl_axis_roles
 
     eps = materials.eps_r if eps_override is None else jnp.asarray(eps_override)
@@ -222,7 +223,8 @@ def warn_msl_line_materials(calculator, entries, spans, materials, debye_spec,
                 "be biased. A scalar eps_r_sub does not model a cover.",
                 AccuracyWarning, stacklevel=user_stacklevel(),
             )
-        checks = {"mu_r != 1": jnp.any(materials.mu_r[cells] != 1)}
+        magnetic = [jnp.any(mu[cells] != 1) for mu in magnetic_volumes(materials)]
+        checks = {"mu_r != 1": jnp.any(jnp.stack(magnetic))}
         for label, spec in (("Debye", debye_spec), ("Lorentz/Drude", lorentz_spec)):
             if spec is None:
                 continue

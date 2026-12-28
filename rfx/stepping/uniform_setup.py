@@ -318,7 +318,8 @@ def _build_step_setup(
     require_radius_update(
         materials, lane="uniform Yee with Kerr, higher-order or design-box updates",
         unsupported=(stencil_order != 2 or design_box is not None
-                     or design_occupancy is not None or kerr_chi3 is not None))
+                     or design_occupancy is not None
+                     or (kerr_chi3 is not None and materials.mu_r_wire is not None)))
     cpml_axes = drop_periodic_axes(cpml_axes, periodic)
     _pec_faces_frozen, _pmc_faces_frozen = resolve_wall_faces(
         grid, periodic, pec_axes)
@@ -506,11 +507,8 @@ def _build_step_setup(
 
     accumulate_current_moments_fn = None
     if use_current_moments:
-        from rfx.current_moments import (
-            accumulate_current_moments as _accumulate_cm,
-            init_current_moment_data as _init_cm,
-        )
-        accumulate_current_moments_fn = _accumulate_cm
+        from rfx.measurement.current_moments import init_current_moment_data as _init_cm, moment_accumulator
+        accumulate_current_moments_fn = moment_accumulator(current_moments, materials)
         carry_init["current_moments"] = _init_cm(
             runner_moments, field_dtype=_field_dtype)
 

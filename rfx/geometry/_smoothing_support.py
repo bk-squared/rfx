@@ -5,9 +5,11 @@ the cell below it and half the cell above it, so on a graded axis the sample is 
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, NamedTuple
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
@@ -73,11 +75,76 @@ def normal_support(xp, cell, normal):
     return NormalSupport(length, inner, outer)
 
 
+def concrete_number(value):
+    """A concrete array scalar as the Python float it holds."""
+    if is_tracer(value) or isinstance(value, (int, float)) or np.ndim(value):
+        return value
+    return float(value)
+
+
+def _pick(there, moved, drawn):
+    """``moved`` where ``there`` holds; a traced condition selects."""
+    if is_tracer(there):
+        return jnp.where(there, moved, drawn)
+    return moved if there else drawn
+
+
+class WallEnd(NamedTuple):
+    """The axis of a rod whose high end is solved at ``wall`` where ``there`` holds: the drawn centre and height.
+
+    They are Python floats unless traced. A traced centre and height in single precision cannot move one end and keep
+    the other, so both ends are read here.
+    """
+
+    center: Any
+    height: Any
+    there: Any
+    wall: float
+
+    def ends(self, number=lambda value: value):
+        """The two ends, from the drawn numbers in the precision that ``number`` gives them."""
+        center, half = number(self.center), number(self.height) / 2
+        return center - half, _pick(self.there, self.wall, center + half)
+
+    def distance(self, xp, coordinate):
+        """Signed distance of a coordinate on the axis to the nearer end."""
+        delta, half = coordinate - self.center, self.height / 2.0
+        return _pick(self.there, xp.maximum(-delta - half, coordinate - self.wall), xp.abs(delta) - half)
+
+
+def wall_end(shape):
+    """The :class:`WallEnd` of a rod that :func:`end_rod_at_wall` moved, else None."""
+    return getattr(shape, "_wall_end", None)
+
+
+def _with_end(shape, end):
+    object.__setattr__(shape, "_wall_end", end)
+    return shape
+
+
+def redrawn(shape, **changes):
+    """``dataclasses.replace`` for a change that leaves the axis of a rod as it is."""
+    new, end = replace(shape, **changes), wall_end(shape)
+    return new if end is None else _with_end(new, end)
+
+
+def end_rod_at_wall(shape, wall, there):
+    """The rod with its high end at ``wall`` where ``there`` holds; its centre and height are floats unless traced."""
+    axis = "xyz".index(shape.axis)
+    end = WallEnd(concrete_number(shape.center[axis]), concrete_number(shape.height), there, wall)
+    low, high = end.ends()
+    center = list(shape.center)
+    center[axis] = _pick(there, (low + high) / 2, end.center)
+    return _with_end(replace(shape, center=tuple(center), height=_pick(there, high - low, end.height)), end)
+
+
 def span(shape, axis):
     """The interval of a body with planar ends on an axis, else None."""
     if type(shape) is Box:
         return shape.corner_lo[axis], shape.corner_hi[axis]
     if type(shape) is Cylinder and shape.axis == "xyz"[axis]:
+        if wall_end(shape) is not None:
+            return wall_end(shape).ends()
         return shape.center[axis] - shape.height / 2, shape.center[axis] + shape.height / 2
     return None
 

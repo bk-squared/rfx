@@ -100,6 +100,9 @@ numbers parsed from their text lose 20260906 (61 issues), 636 and 808 (one each)
 and pec_box_subcell loses 1.5, a section number of the removed note.
 No other field moves; regenerated with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1.
 
+SNAPSHOT CHANGE, 2026-12-26 (#3785). pec_zero_cells: a PolylineWire now takes a metal radius below half a cell, so the
+refusal of a cylinder without a cell centre no longer says that such a radius is impossible, and its number 0.5 goes.
+
 SNAPSHOT CHANGE, 2026-12-26 (#3671). "upml" is another name for the CPML, so the two checks that refused it on a
 refined and on a graded mesh are deleted, and with them guards_upml_refinement.json and upml_nonuniform_lane.json.
 nu_grading_reaches_absorber.json still covers the grading codes of the second.
@@ -210,6 +213,11 @@ now name the in-plane cap 1.4 instead of 1.3 and no longer quote the z cap in th
 [r, 1.4, 1.3, 1.4, -54, 30, 2, -44, 2, 1.3] to [r, 1.4, 1.4, -54, 30, 2, -44, 2, 1.4], the form of that fixture's dz
 line. Both ratios are above either cap, so the lines stay. Every other fixture's report is identical (65 of 66 matched
 before the regeneration); only that fixture's snapshot is regenerated.
+
+SNAPSHOT CHANGE, 2026-12-27 (#3881). ``wire_port_dead_cell_nu`` draws its strip over the declared 8 mm in x, and the
+mesh has 95 cells of 84.67 um there (8.043 mm). The strip ended at node 94, one cell before the wall; a body drawn to
+the declared face now reaches the wall, so its solved length goes from 94 to 95 cells. Only that fixture's snapshot
+is regenerated.
 
 SNAPSHOT CHANGE, 2026-10-28 (#1941). Written before the regeneration. ``guards_msl_sheet_probe`` gains one
 ``body_flush_on_absorber`` line. That fixture lays its 254 um RO4350B substrate on z = 0 with the default boundary,

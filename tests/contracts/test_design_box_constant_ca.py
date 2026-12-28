@@ -176,7 +176,7 @@ def test_zero_traced_conductivity_keeps_its_ca_derivative(carrier):
         elif carrier == "film":
             background = mats._replace(sigma_film=(None, None, sigma))
         else:
-            background = mats._replace(sigma=sigma, sigma_lumped=(None, None, sigma))
+            background = mats._replace(sigma_lumped=(None, None, sigma))
         _, ca, _ = material_model._design_box_edge_coeffs(
             bounds, eps, edge, background, 1e-12, shape)
         return jnp.sum(ca[2])

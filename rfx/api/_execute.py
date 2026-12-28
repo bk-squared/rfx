@@ -884,8 +884,11 @@ class _ExecuteMixin:
             Uniform Bloch incidence angle in degrees at fixed f0; supports grad/jvp/vmap/jit.
             Declare the largest |angle| used: the cutoff warning grows with |angle|.
         subpixel_smoothing : bool or str
-            False: staircase (the default); True: diagonal only, first order on curved interfaces (an eps-38 cylinder about 1 % high at 0.5 mm).
-            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (conformal PEC, traced eps_r, ...): support matrix.
+            False uses the staircase. True averages eps_r at E on one Yee device.
+            A magnetic cut requires Box media with mu_r >= 1 and concrete geometry.
+            H means are arithmetic across and harmonic along each component.
+            "full_tensor" adds E cross terms. Magnetic cuts exclude "kottke_pec"
+            and conformal PEC. Align faces or turn smoothing off.
             Farjadpour 2006; Oskooi 2009; Werner-Bauer-Cary 2013 node form. "kottke_pec": unified PEC inverse tensor.
         gradient : {"autodiff", "adjoint"}
             Opt-in settled-spectrum reciprocity design eps adjoint.
@@ -914,6 +917,8 @@ class _ExecuteMixin:
             the edge values of ``design_sigma_override``.
         mu_r_override : jnp.ndarray or None
             Replacement relative permeability array with shape ``grid.shape``.
+            Smoothing accepts only a concrete array of ones. For a gradient with
+            smoothing, declare ``mu_r`` on the material.
             Differentiable (the H-update coefficient is ``dt/(mu_r*MU_0*dx)``), so
             ``jax.grad`` flows w.r.t. a magnetic-material design variable (ferrite /
             magnetic-RAM inverse design). Uniform single-device lane only; a
@@ -1691,8 +1696,11 @@ class _ExecuteMixin:
         snapshot : SnapshotSpec or None
             Field snapshot schedule and selection; None disables snapshots.
         subpixel_smoothing : bool or str
-            False: staircase (the default); True: diagonal only, first order on curved interfaces (an eps-38 cylinder about 1 % high at 0.5 mm).
-            "full_tensor": full anisotropic averaging, second order on uniform and graded one-device meshes; refusals (conformal PEC, traced eps_r, ...): support matrix.
+            False uses the staircase. True averages eps_r at E on one Yee device.
+            A magnetic cut requires Box media with mu_r >= 1 and concrete geometry.
+            H means are arithmetic across and harmonic along each component.
+            "full_tensor" adds E cross terms. Magnetic cuts exclude "kottke_pec"
+            and conformal PEC. Align faces or turn smoothing off.
             Farjadpour 2006; Oskooi 2009; Werner-Bauer-Cary 2013 node form. "kottke_pec": unified PEC occupancy rule.
         skip_preflight : bool
             Skip advisories only; realization refusals and runtime admission still apply.

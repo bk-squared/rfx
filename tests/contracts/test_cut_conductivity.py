@@ -74,7 +74,7 @@ def test_conductance_stamp_is_not_a_bulk_medium():
 
     grid = Grid(freq_max=8.e9, domain=(.008,)*3, dx=.001, cpml_layers=0)
     a = jnp.ones(grid.shape)
-    m = MaterialArrays(eps_r=4*a, mu_r=a, sigma=5*a,
+    m = MaterialArrays(eps_r=4*a, mu_r=a, sigma=2*a,
                        sigma_lumped=(3*a,None,None), sigma_film=(None,7*a,None))
     m = with_components(m, grid, periodic=(False,)*3)
     result = finish_conformal_materials(m, (a,)*3, (.25*a,.5*a,0*a))

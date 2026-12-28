@@ -9,7 +9,6 @@ import pytest
 
 from rfx import Box, DebyePole, Simulation, Sphere
 from rfx.boundaries.spec import Boundary, BoundarySpec
-from rfx.interop import design_to_dict
 from rfx.materials.lorentz import LorentzPole
 from rfx.sources.sources import GaussianPulse
 from tests._scene_changes import assert_same, run_pair, swap
@@ -33,15 +32,15 @@ def _scene(points=ON_THE_FACE, *, width=12 * MM, walls="pec", material=None, bod
     return sim
 
 
-def _edge_voltage(sim):
-    """The probe keeps the voltage of its edge: the current on a cut edge flows along the open part only."""
-    document = design_to_dict(sim)
-    document["observables"]["probes"][0]["edge_voltage"] = True
-    return document
-
-
 def _with(sim, declare):
     declare(sim)
+    return sim
+
+
+def _voltage(sim):
+    """Read the voltage of the probe's edge: on a cut edge a current is reciprocal to it, not to the field."""
+    from rfx.api._spec import _EdgeVoltageProbeEntry
+    sim._probes[-1] = _EdgeVoltageProbeEntry(**vars(sim._probes[-1]))
     return sim
 
 
@@ -62,7 +61,7 @@ SCENES = {
     "graded": (lambda: _scene(material=dict(eps_r=4., sigma=.05), dz_profile=GRADED), {}),
     "graded, smoothed": (lambda: _scene(material=PLAIN, dz_profile=GRADED), dict(subpixel_smoothing=True)),
     "magnetic wall": (lambda: _scene(material=PLAIN, walls=Boundary("pec", "pmc")), {}),
-    "cut wall": (lambda: _edge_voltage(_scene(BESIDE_THE_WALL, width=11.7 * MM, walls=CUT, material=PLAIN)), {}),
+    "cut wall": (lambda: _voltage(_scene(BESIDE_THE_WALL, width=11.7 * MM, walls=CUT, material=PLAIN)), {}),
     "cut metal": (lambda: _with(_scene(AT_THE_SPHERE), lambda sim: sim.add(SPHERE, material="pec")),
                   dict(conformal_pec=True)),
     "smoothed metal": (lambda: _with(_scene(AT_THE_SPHERE), lambda sim: sim.add(SPHERE, material="pec")),
@@ -82,3 +81,15 @@ SCENES = {
 def test_the_source_and_the_probe_can_be_exchanged(name):
     build, options = SCENES[name]
     assert_same(run_pair(build(), swap(0, 0), n_steps=500, compute_s_params=False, **options))
+
+
+def test_a_field_probe_on_a_cut_edge_reads_the_voltage_over_the_open_length():
+    def record(points, read=lambda sim: sim):
+        sim = read(_scene(points, width=11.7 * MM, walls=CUT, material=PLAIN))
+        return np.asarray(sim.run(n_steps=500, compute_s_params=False).time_series)[:, 0]
+
+    voltage, field = record(BESIDE_THE_WALL, _voltage), record(BESIDE_THE_WALL)
+    exchanged = record(BESIDE_THE_WALL[::-1])
+    peak = np.abs(field).max()
+    np.testing.assert_allclose(voltage, .7 * field, rtol=0, atol=1e-5 * peak)
+    np.testing.assert_allclose(exchanged, .7 * field, rtol=0, atol=5e-4 * peak)

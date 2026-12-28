@@ -134,8 +134,7 @@ def _board(*, graded, dt=None, port="wire", cap=None):
 
 def _lumped_total(record):
     """The cell-level sum of a lumped record: since #1236 a record is None or
-    a 3-tuple of per-E-component arrays / None; the cell total is their sum
-    (what ``materials.sigma`` / ``eps_r`` carry on top of the volume)."""
+    a 3-tuple of per-E-component arrays / None."""
     if record is None:
         return None
     if not isinstance(record, (tuple, list)):

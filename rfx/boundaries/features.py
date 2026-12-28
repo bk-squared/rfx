@@ -478,7 +478,8 @@ def _waveguide_section_cut(cfg, bounds, record, *, pec_nodes=None):
     nodal = ".nodes." in record.name or ".node_smoothing." in record.name
     cut = []
     for axis, (lo, hi) in enumerate(bounds):
-        if axis != normal and ((component is not None and axis != component)
+        if axis != normal and ((record.family == "H" and "xyz"[axis] == record.component)
+                               or (component is not None and axis != component)
                                or (component is None and nodal)):
             cut.append(slice(lo, hi + 1))
         elif (axis == normal and pec_nodes is not None
@@ -616,8 +617,8 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
     from rfx.measurement.waveguide_power import driven_waveguide_indices
     from rfx.boundaries.pec import PEC_INV_THRESHOLD, wall_edge_masks, resolve_wall_faces
 
-    wall_masks = wall_edge_masks(grid.shape, resolve_wall_faces(
-        grid, tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))[0])
+    wall_faces = resolve_wall_faces(grid, tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))[0]
+    wall_masks = wall_edge_masks(grid.shape, wall_faces)
 
     if materials.eps_r_cells_xyz is not None or materials.sigma_cells_xyz is not None:
         raise ValueError("A waveguide section cannot use CellComponents. Use scalar cell arrays.")
@@ -633,6 +634,9 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                 for r in records
                 if (r.name in scalar and r.name.split(".", 1)[1] not in split)
                 or (r.source is not None and r.name.split(".", 1)[0] in updates_scalar)]
+    if getattr(materials.components, "tensor", None) is not None:
+        operands.extend((r.name, r.array, None, r.label) for r in records
+                        if r.name.startswith("materials.components.mu."))
     if isinstance(materials.sigma, (tuple, list)):
         operands.extend((name, array, 0, "conductivity")
                         for name, array in _leaves(materials.sigma, "materials.sigma"))
@@ -678,6 +682,14 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                         pinned[plane] |= value[plane] < PEC_INV_THRESHOLD
         return pinned
 
+    def wall_normals(component, bounds, cfg, name):
+        """H normal to a metal wall is zero on it, whatever permeability its averaging cell holds."""
+        pinned = np.zeros(grid.shape, dtype=bool)
+        for face in wall_faces:
+            if face[0] == "xyz"[component]:
+                pinned[(slice(None),) * component + (0 if face.endswith("lo") else -1,)] = True
+        return section(pinned, bounds, cfg, name)[0]
+
     def resolve(cfg, multimode):
         bounds = waveguide_segment_cells(cfg, grid)
         prefix = f"Waveguide port {cfg.port_name!r}: section cells {bounds}: "
@@ -704,6 +716,9 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                     target = float(host.flat[0])
                     scalars[name] = target
                     bad = (host != target) | ~np.isfinite(host) | (host <= 0)
+                elif name.startswith("materials.components.mu."):
+                    bad = ~np.isclose(host, scalars["materials.mu_r"], rtol=2e-7, atol=0)
+                    bad &= ~wall_normals(int(name.rsplit(".", 1)[-1]), bounds, cfg, name)
                 elif vacuum is not None:
                     bad = host != vacuum
                 else:
@@ -737,7 +752,7 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                 value = np.asarray(value)
                 if name == "materials.eps_r":
                     target = medium.eps_r
-                elif name == "materials.mu_r":
+                elif name == "materials.mu_r" or name.startswith("materials.components.mu."):
                     target = medium.mu_r
                 elif vacuum is not None:
                     target = vacuum
@@ -747,7 +762,9 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                     target = 1 / medium.eps_r if name.startswith("aniso_inv_eps") else medium.eps_r
                 bad = ~np.isclose(value, target, rtol=2e-7, atol=0)
                 component = name.rsplit(".", 1)[-1]
-                if vacuum is None and component in ("0", "1", "2") and value.ndim == 3:
+                if name.startswith("materials.components.mu."):
+                    bad &= ~wall_normals(int(component), probe_bounds, cfg, name)
+                if vacuum is None and name.startswith("aniso_") and component in ("0", "1", "2") and value.ndim == 3:
                     bad &= ~wall_edges(value, int(component), probe_bounds, cfg, name)
                 if value.size == 0 or np.any(bad):
                     matches = False

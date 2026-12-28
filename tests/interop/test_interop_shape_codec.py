@@ -380,22 +380,7 @@ def test_payload_shape_is_json_serialisable_scalars_only():
 
 
 def test_a_polyline_wire_round_trips_on_both_sides_of_the_filament_threshold():
-    """§1.4's decision, exercised through the codec rather than assumed.
-
-    ``PolylineWire`` is the one primitive whose OWNERSHIP KIND depends on a
-    parameter rather than on the shape's degeneracy: a radius of at least
-    half the local cell is a centre-sampled VOLUME tube. Zero is a legacy
-    FILAMENT — the E edges of the axis-aligned lattice path — while positive
-    subcell radii refuse realization. The codec carries
-    ``radius`` as a plain float and has no idea which side of the line a
-    given wire falls on, so a round trip must preserve both ownership and
-    refusal rather than silently changing a radius.
-
-    ``test_scene_artifact_really_does_lose_what_the_codec_keeps`` above
-    already round-trips a wire at exactly the threshold (radius 5e-5 at
-    dx 1e-4, diameter one cell). This adds a case on each side and checks
-    that the REALIZATION, not just the parameter, survives.
-    """
+    """The codec preserves the radius, the path edges and the volume threshold."""
     import warnings
 
     import numpy as np
@@ -419,8 +404,7 @@ def test_a_polyline_wire_round_trips_on_both_sides_of_the_filament_threshold():
             sim.add(rebuilt, material="pec")
             return realized(sim)
 
-    with pytest.raises(ValueError, match="resolve the wire as a volume"):
-        _rebuild_and_realize(0.4 * dx / 2)
+    assert _rebuild_and_realize(.15 * dx).wires[0].radius == .15 * dx
     filament = _rebuild_and_realize(0.)
     assert filament.pec_mask is None or not bool(
         np.asarray(filament.pec_mask).any()), (

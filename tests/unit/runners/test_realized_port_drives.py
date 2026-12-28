@@ -69,7 +69,7 @@ def test_drive_and_denominator_match_stored_update(component, periodic):
     sigma = jnp.where(slab, .2, .0)
     stamp = jnp.zeros(shape).at[cell].set(3.)
     parts = tuple(stamp if a == axis else None for a in range(3))
-    raw = yee.MaterialArrays(eps + stamp, sigma + stamp, jnp.ones(shape),
+    raw = yee.MaterialArrays(eps, sigma, jnp.ones(shape),
                              eps_r_lumped=parts, sigma_lumped=parts)
     mats = with_components(raw, None, periodic=periodic, high_wall=(False, False, False))
     grid = SimpleNamespace(dt=1e-12)

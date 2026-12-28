@@ -533,9 +533,9 @@ def constant_loss_tangent(eps_r: float, tan_delta: float, *, f_ref: float,
     poles.
 
     Limits. Each pole adds about ten full-grid arrays to a run. With cell
-    occupancy traced under ``jax.jit`` or ``jax.vmap``, more than 8 distinct
-    poles in one model are refused, which a band wider than 2.5 decades
-    alone exceeds. A pole material touching an absorbing face draws the
+    occupancy traced under ``jax.jit`` or ``jax.vmap``, more than 255
+    materials with different poles in one model are refused. A pole
+    material touching an absorbing face draws the
     absorber-pad advisory, because the pad carries ``eps_inf`` without the
     poles: keep at least one cell of background between it and the face.
 

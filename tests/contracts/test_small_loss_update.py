@@ -253,7 +253,7 @@ def test_private_box_traced_zero_conductivity(carrier):
         elif carrier == 'film':
             background = mats._replace(sigma_film=(None, None, sigma))
         else:
-            background = mats._replace(sigma=sigma, sigma_lumped=(None, None, sigma))
+            background = mats._replace(sigma_lumped=(None, None, sigma))
         _, a, _ = _design_box_small_loss_coeffs(bounds, eps, edge, background, 1e-12, zero.shape)
         return jnp.sum(a[2])
 

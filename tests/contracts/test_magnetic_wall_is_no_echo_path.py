@@ -5,7 +5,7 @@ import numpy as np
 from rfx.core.yee import MAGNETIC_WALL_MU_R, MaterialArrays, entered_permeability
 from rfx.grid import Grid
 from rfx.measurement.echo_bound import realized_echo_bound, sweep_echo_bounds
-from rfx.model.materials import volume_eps_mu
+from rfx.model.volume_medium import volume_eps_mu
 
 
 def _materials(shape, wall):

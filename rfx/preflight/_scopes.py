@@ -113,4 +113,5 @@ CODE_SCOPE = {
     'wire_port_midpoint_in_pec': 'object',
     'wire_port_no_radius': 'object',
     'wire_port_on_graded_node': 'object',
+    'wire_radius_mismatch': 'object',
 }

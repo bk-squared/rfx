@@ -383,13 +383,13 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
         materials = apply_material_overrides(materials, **overrides)
         if section_only:
             from rfx.boundaries.features import waveguide_segment_cells
+            from rfx.model.volume_medium import magnetic_volumes
             from rfx.model.waveguide_modes import PortMedium
             media = []
             for cfg in cfgs:
                 bounds = waveguide_segment_cells(cfg, grid)
                 values = []
-                for name in ("eps_r", "mu_r"):
-                    array = getattr(materials, name)
+                for array in (materials.eps_r, *magnetic_volumes(materials)):
                     if isinstance(array, (tuple, list)):
                         raise ValueError("Waveguide section medium must be isotropic")
                     array = np.asarray(array)
@@ -400,7 +400,9 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
                             or np.any(array <= 0) or np.any(array != array.flat[0])):
                         raise ValueError("Waveguide section medium must be homogeneous and positive")
                     values.append(float(array.flat[0]))
-                media.append(PortMedium(*values))
+                if any(mu != values[1] for mu in values[2:]):
+                    raise ValueError("Waveguide section medium must be isotropic")
+                media.append(PortMedium(*values[:2]))
             return media
         weights = None if getattr(sim, "_conformal_run_call", None) is False else default_conformal_weights(sim, grid)
         return resolve_waveguide_section_medium(cfgs, grid, materials, dict(

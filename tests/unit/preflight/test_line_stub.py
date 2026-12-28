@@ -60,6 +60,18 @@ def test_tail_length_and_frequency(direction, thin):
     assert '2 mm' in f.message
 
 
+def test_both_ends_of_a_strip_drawn_through_the_domain_are_found():
+    """The cells add up to 28.5 mm for a declared 28.3 mm."""
+    sim = Simulation(domain=(.0283, .012, .006), dx=.0005, freq_max=40e9, boundary='cpml', cpml_layers=3)
+    sim.add_material('board', eps_r=3.66)
+    sim.add(Box((0, 0, 0), (.0283, .012, .001)), material='board')
+    sim.add(Box((0, 0, 0), (.0283, .012, 0)), material='pec')
+    sim.add(Box((0, .005, .001), (.0283, .007, .001)), material='pec')
+    for x, direction in ((.002, '+x'), (.0265, '-x')):
+        sim.add_msl_port((x, .006, 0), width=.002, height=.001, direction=direction, eps_r_sub=3.66)
+    assert [f.overhang_m for f in line_stub_findings(sim)] == pytest.approx([.002, .002])
+
+
 def test_internal_endpoint_and_ground_exclusion():
     sim = make_sim(endpoint=.0005)
     assert line_stub_findings(sim)[0].overhang_m == pytest.approx(.0015)

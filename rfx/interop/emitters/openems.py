@@ -7,7 +7,7 @@ geometry and mesh without stepping the fields.
 Generable
     uniform or graded mesh; ``pec`` / ``pmc`` / ``cpml`` faces;
     ``add_material(eps_r=, sigma=)``; PEC-by-sigma materials; ``Box`` and
-    ``Cylinder`` geometry in paint order; PEC Box thin conductors;
+    ``Cylinder`` and positive-radius PEC ``PolylineWire`` geometry in paint order; PEC Box thin conductors;
     ``add_port`` (single-cell lumped and ``extent=`` wire); ``add_msl_port``; ``GaussianPulse`` excitation.
 
 Refused, with the reason attached to each raise
@@ -22,7 +22,7 @@ Refused, with the reason attached to each raise
     (``solver != "yee"``, ``precision != "float32"``, ``stencil_order != 2``);
     conformal PEC faces; ``mode != "3d"``; probes, DFT-plane probes, flux
     monitors and NTFF boxes; soft (impedance-0) sources; ``Sphere`` /
-    ``PolylineWire`` / ``Via`` / ``CurvedPatch``; non-Gaussian waveforms;
+    zero-radius filaments / ``Via`` / ``CurvedPatch``; non-Gaussian waveforms;
     dispersive or Kerr materials, magnetic dielectrics; and, by its path in the document, every
     entry that this module neither reads nor names in ``_RESTATED`` or
     ``_NOT_CARRIED`` (``rfx/interop/_read_ledger.py``).
@@ -148,7 +148,7 @@ PEC_SIGMA_THRESHOLD = 1.0e6
 
 _AXES = ("x", "y", "z")
 _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
-_SUPPORTED_SHAPE_KINDS = ("box", "cylinder")
+_SUPPORTED_SHAPE_KINDS = ("box", "cylinder", "polyline_wire")
 
 _RESTATED = {
     "boundary.legacy.boundary": "boundary.spec names the kind of every face",
@@ -467,6 +467,15 @@ def _plan_geometry(
         material = materials[material_name]
         priority = (metal_base + index) if material.is_metal else (1 + index)
 
+        if kind == "polyline_wire":
+            from rfx.interop.emitters._wire import wire_path
+            wire = wire_path(params, f"geometry[{index}]", _refuse)
+            if not material.is_metal:
+                raise _refuse("polyline_wire radius", "openEMS wire primitives require a conductor")
+            points = tuple(map(_mm3, wire.points))
+            plans.append(_GeometryPlan(index, kind, material.ident, True, priority,
+                                       points[0], points[-1], _mm(wire.radius), points))
+            continue
         if kind == "box":
             start = _mm3(_get(params, "corner_lo", f"geometry[{index}].shape.params"))
             stop = _mm3(_get(params, "corner_hi", f"geometry[{index}].shape.params"))
@@ -1403,7 +1412,11 @@ def _render_build(plan: OpenEMSPlan) -> list[str]:
     if plan.geometry:
         out.append("    # Geometry in rfx paint order; priority synthesised per [D6].")
         for geo in plan.geometry:
-            if geo.kind == "box":
+            if geo.kind == "polyline_wire":
+                points = [list(axis) for axis in zip(*geo.points_mm)]
+                out.append(f"    {geo.material_ident}.AddWire({points!r}, radius={geo.radius_mm!r}, "
+                           f"priority={geo.priority})")
+            elif geo.kind == "box":
                 out.append(
                     f"    {geo.material_ident}.AddBox([{_floats(geo.start_mm)}], "
                     f"[{_floats(geo.stop_mm)}], priority={geo.priority})"

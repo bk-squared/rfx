@@ -389,13 +389,14 @@ class MomentRecords(Packed):
         return moment_operands(self.parts, self.mesh)
 
     def update(self, buffer, state, dt, step, *, ranks, previous, operands):
-        from rfx.current_moments import accumulate_current_moments
+        from rfx.measurement.current_moments import accumulate_current_moments, slab_mu
         branches = []
         for rank, m in enumerate(map(moment_metadata, self.parts)):
             def branch(args, rank=rank, m=m):
                 local, fields, n, old, weights = args
                 return self.pack(accumulate_current_moments(
-                    self.unpack(local[0], rank), fields, self.previous.unpack(old[0], rank), local_monitor(m, weights), dt, n))
+                    self.unpack(local[0], rank), fields, self.previous.unpack(old[0], rank),
+                    local_monitor(m, weights), dt, n, mu=slab_mu(m, weights.get("mu"))))
             branches.append(branch)
         return self.mapped(buffer, state, step, branches, ranks=ranks, previous=previous, operands=operands)
 
@@ -484,7 +485,12 @@ class SlabRecords:
     def operands(self):
         return {"moments": self.layouts["moments"].operands()} if "moments" in self.layouts else {}
 
-    def update(self, buffer, state, dt, step, *, ranks, previous, operands):
+    def update(self, buffer, state, dt, step, *, ranks, previous, operands, materials):
+        if "moments" in operands:
+            from rfx.measurement.current_moments import wire_mu
+            mu = wire_mu(materials)
+            if mu is not None:
+                operands = dict(operands, moments=dict(operands["moments"], mu=mu))
         return {kind: layout.update(buffer[kind], state, dt, step, ranks=ranks,
                                     **({"previous": previous, "operands": operands[kind]} if kind == "moments" else {}))
                 for kind, layout in self.layouts.items()}

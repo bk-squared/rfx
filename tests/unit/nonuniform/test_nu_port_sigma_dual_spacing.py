@@ -135,6 +135,7 @@ import pytest
 
 from rfx import GaussianPulse, Simulation
 import rfx.runners.nonuniform as _rn
+from rfx.core.yee import cell_totals
 
 Z0 = 50.0
 D = 0.5e-3
@@ -232,7 +233,7 @@ def _capture(sim):
 def _stamped(component, extent):
     """Everything the oracles need, read back off the stamped arrays."""
     grid, mats = _capture(_sim(component, extent))
-    sig = np.asarray(mats.sigma)
+    sig = np.asarray(cell_totals(mats, "sigma"))
     cells = np.argwhere(sig > 0)
     assert len(cells), (component, extent, "no port sigma was stamped")
     prof = [np.asarray(grid.dx_arr, dtype=np.float64),
@@ -344,7 +345,7 @@ def test_uniform_transverse_mesh_is_bit_identical_to_the_primal_spelling():
                        amplitude_kind="field")
         sim.add_probe((5.5 * D,) * 3, "ex")
     grid, mats = _capture(sim)
-    sig = np.asarray(mats.sigma)
+    sig = np.asarray(cell_totals(mats, "sigma"))
     i, j, k = np.argwhere(sig > 0)[0]
     dz = np.asarray(grid.dz, dtype=np.float64)
     dx = np.asarray(grid.dx_arr, dtype=np.float64)

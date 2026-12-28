@@ -88,12 +88,26 @@ realized wall planes, in your units. Read it whenever placement matters.
 
 `sim.add(PolylineWire(points, radius), material="pec")` draws a wire through the
 given vertices. With `radius=0` it is a filament: the grid edges joining the
-nearest nodes of each segment are PEC, and it owns no cell. With a positive
-radius it is a volume, rasterized like any other shape. A positive radius below half the
-smallest local cell is refused, because the grid cannot represent it, and a
-thin volume wire may still cover no cell and be refused (`pec_zero_cells`); a
-[wire port](/rfx/model/ports/) is the way to give a thin wire its radius in a
-feed.
+nearest nodes of each segment are PEC, and it owns no cell. Its effective radius
+is set by the cells and shrinks as you refine.
+
+A positive radius is solved in one of two ways, by its size against the cells
+across the wire:
+
+- **Thin wire.** The wire stays on the grid edges and keeps the declared radius.
+  On square cells of width d the radius must be at least 0.005 d and at most
+  about 0.1985 d: 5 to 198 µm on 1 mm cells.
+- **Volume.** From half a cell up, the wire is rasterized like any other shape. It
+  must cover a cell centre, so a radius just above half a cell can still be refused.
+
+A radius between the two ranges is refused: use cells at least about 5.04 radii
+wide, or refine until the radius is at least half a cell. A thin wire also needs
+axial cells at a free end at least half as long as the widest cell across it, and
+two cells of distance to another wire that it does not meet. It runs on the
+second-order 3-D solver, without conformal PEC, `pec_mask_override` or
+`pec_occupancy_override`. The [known limitations](/rfx/support/known-limitations/)
+give the bounds on unequal cells. In a feed, give the
+[wire port](/rfx/model/ports/) its own radius as well.
 
 ### Thin conductors
 

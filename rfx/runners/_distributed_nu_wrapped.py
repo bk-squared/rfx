@@ -68,7 +68,7 @@ def run_prepared(setup, layout, mesh, invariants, carry, waves, advance, *,
             final, samples = field_advance(fields, xs, field_inputs, ranks=ranks)
             final['records'] = slab_records.update(carry['records'], final['fdtd'],
                 slab_records.grid.dt, xs[0], ranks=ranks, previous=previous,
-                operands=invariants["record_operands"])
+                operands=invariants["record_operands"], materials=field_inputs["materials"])
             return final, samples
 
     from rfx.model.host_assembly import stepping_scope

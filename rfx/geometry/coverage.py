@@ -23,11 +23,7 @@ def box_axis_volume(centres, lo: float, hi: float, cell_widths, domain_face=None
     else:
         c = np.asarray(centres, dtype=np.float64)
     if domain_face is not None:
-        declared, realized = domain_face
-        xp = jnp if is_tracer(c) or is_tracer(cell_widths) or is_tracer(realized) else np
-        hi = xp.where((declared > 0) & (realized > declared) & (hi > lo) &
-                      (abs(hi - declared) <= node_tie_tol(declared, cell_widths, c.dtype)),
-                      realized, hi)
+        hi = end_at_the_wall(lo, hi, domain_face, cell_widths, c.dtype)
     return half_open_volume_mask(c, lo, hi, cell_widths)
 
 
@@ -38,6 +34,54 @@ def cell_sampler(shape):
     if owner is None or getattr(kind, "mask_on_coords", None) is not getattr(owner, "mask_on_coords", None):
         return None
     return shape._mask_on_cells
+
+
+def end_at_the_wall(lo, hi, face, widths, dtype=np.float64):
+    """The solved wall for a drawn end on the declared high face, else the drawn end."""
+    declared, wall = face
+    xp = jnp if any(is_tracer(v) for v in (lo, hi, widths, declared, wall)) else np
+    return xp.where((declared > 0) & (wall > declared) & (hi > lo) &
+                    (abs(hi - declared) <= node_tie_tol(declared, widths, dtype)), wall, hi)
+
+
+def lines_to_the_wall(lines, cell_widths, faces):
+    """Cell centres on which a body drawn to a declared face reaches its wall.
+
+    Only the centre of the last solved cell moves: its cell ends on the wall.
+    A sample at another place of that cell keeps its place.
+    """
+    def moved(line, widths, face):
+        if face is None:
+            return line
+        declared, wall = face
+        xp = jnp if any(is_tracer(v) for v in (line, widths, declared, wall)) else np
+        inside = declared - 2 * node_tie_tol(declared, widths)
+        last = abs(line + .5 * widths - wall) <= node_tie_tol(wall, widths, line.dtype)
+        return xp.where((declared > 0) & (declared < wall) & (line > inside) & last, inside, line)
+
+    return [moved(*row) for row in zip(lines, cell_widths, faces, strict=True)]
+
+
+def nodes_to_the_wall(nodes, faces):
+    """Node lines on which a sheet drawn to a declared face reaches its wall.
+
+    The node on the wall moves just inside the declared face. A node on that
+    face keeps its place before it, so no edge gets the length zero.
+    """
+    def moved(line, face):
+        if face is None:
+            return line
+        declared, wall = face
+        xp = jnp if any(is_tracer(v) for v in (line, declared, wall)) else np
+        before = xp.concatenate((line[:1], line[:-1]))
+        cell = line - before
+        tol = node_tie_tol(declared, abs(wall - declared))
+        on_wall = (cell > 0) & (abs(line - wall) <= node_tie_tol(wall, cell, line.dtype))
+        on_face = (line > declared - 4 * tol) & (line <= declared + tol)
+        placed = xp.where(on_wall, declared - 2 * tol, xp.where(on_face, declared - 4 * tol, line))
+        return xp.where((declared > 0) & (declared < wall), placed, line)
+
+    return [moved(*row) for row in zip(nodes, faces, strict=True)]
 
 
 def cell_volume_coverage(shape, grid, *, centres, cell_sizes, domain_faces=None):
@@ -54,15 +98,16 @@ def cell_volume_coverage(shape, grid, *, centres, cell_sizes, domain_faces=None)
     if domain_faces is None:
         domain_faces = volume_domain_faces(grid)
     faces = domain_faces if domain_faces is not None else (None,) * 3
+    lines = lines_to_the_wall(centres[:3], cell_sizes, faces)
     sampler = cell_sampler(shape)
     if sampler is not None:
         from rfx._internal._periodic import periodic_mask
         return jnp.asarray(periodic_mask(
-            grid, shape, centres[:3], sample=lambda *lines: sampler(lines, cell_sizes)))
+            grid, shape, lines, sample=lambda *at: sampler(at, cell_sizes)))
     if getattr(grid, 'periodic_axes', ''):
         from rfx._internal._periodic import periodic_mask
         if getattr(shape, 'corner_lo', None) is None or getattr(shape, 'corner_hi', None) is None:
-            return periodic_mask(grid, shape, centres[:3])
+            return periodic_mask(grid, shape, lines)
         def sample(x, y, z):
             return cell_volume_coverage(
                 shape, None, centres=GridCoords(x, y, z, (len(x), len(y), len(z))),
@@ -81,7 +126,7 @@ def cell_volume_coverage(shape, grid, *, centres, cell_sizes, domain_faces=None)
         my = box_axis_volume(centres.y, float(lo[1]), float(hi[1]), cell_sizes[1], faces[1])
         mz = box_axis_volume(centres.z, float(lo[2]), float(hi[2]), cell_sizes[2], faces[2])
         return jnp.asarray(mx[:, None, None] & my[None, :, None] & mz[None, None, :])
-    return jnp.asarray(shape.mask_on_coords(centres.x, centres.y, centres.z))
+    return jnp.asarray(shape.mask_on_coords(*lines))
 
 
 class SheetCoverage(NamedTuple):
@@ -137,7 +182,7 @@ def enclosed_faces(edge_u, edge_v):
     return edge_u[:, :-1] & edge_u[:, 1:] & edge_v[:-1, :] & edge_v[1:, :]
 
 
-def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
+def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes, domain_faces=None):
     """Sample a sheet on the two tangential Yee edge carriers.
 
     Tangential periodic coordinates include the period endpoint. Consumers
@@ -146,7 +191,20 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
     from rfx._internal._periodic import _fill_image_range
     from rfx.geometry.mesh_import import MeshShape
 
+    from rfx.geometry.rasterize_grid import volume_domain_faces
+
     u, v = tangents = tuple(t for t in range(3) if t != normal_axis)
+    faces = domain_faces if domain_faces is not None else volume_domain_faces(grid)
+    if faces is not None:
+        faces = tuple(None if t == normal_axis else face for t, face in enumerate(faces))
+        if isinstance(shape, Box):
+            ends = list(shape.corner_hi)
+            for t in tangents:
+                if faces[t] is not None and len(coords[t]) > 1:
+                    ends[t] = end_at_the_wall(shape.corner_lo[t], ends[t], faces[t], abs(faces[t][1] - faces[t][0]))
+            shape = Box(shape.corner_lo, (ends[0], ends[1], ends[2]))
+        else:
+            coords = nodes_to_the_wall(coords, faces)
     periodic = getattr(grid, "periodic_axes", "")
     images = tuple(_fill_image_range(grid, shape, t, closed_footprint=True)
                    if "xyz"[t] in periodic else (0,) for t in tangents)

@@ -33,7 +33,7 @@ def _subtract(bounds, cover):
 
 def _inside_round(shape, bounds, cover):
     """Bound the farthest point from a later sphere centre or cylinder axis."""
-    axes = range(3)
+    axes = [0, 1, 2]
     lo, hi = bounds
     if type(cover) is Cylinder:
         axis = "xyz".index(cover.axis)

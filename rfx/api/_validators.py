@@ -39,7 +39,9 @@ def _validate_constructor_choices(
             "Simulation(dx=...) is traced (under jax.jit, jax.grad or jax.vmap): the cell size "
             "sets the grid's cell counts on the host. Keep dx concrete; for a differentiable mesh "
             "trace dx_profile, dy_profile or dz_profile instead and declare its concrete widths at "
-            "the primal point in nominal_profiles so positions on that axis resolve.")
+            "the primal point in nominal_profiles so positions on that axis resolve. "
+            "Permeability is averaged only for concrete geometry. For magnetic media keep "
+            "all mesh widths concrete or run with subpixel_smoothing=False to trace a profile.")
     return snap, interface_eps, pec_occupancy_model
 
 
