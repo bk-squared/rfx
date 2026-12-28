@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, GaussianPulse, Simulation, Sphere
+from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
 from rfx.materials.relative_strength import RelativeStrength
@@ -209,3 +210,29 @@ def test_a_check_copies_no_slab_to_another_device(mesh):
                  for shape in re.findall(r'f32\[([\d,]+)\]', line.split('(', 1)[0])]
     assert exchanged
     assert max(np.prod([int(n) for n in shape.split(',')]) for shape in exchanged) <= 4 * 21 * 21
+
+
+@pytest.mark.parametrize('count', [2, 3])
+@pytest.mark.parametrize('mesh', ['uniform', 'graded', 'graded with a magnetic wall'])
+def test_no_check_of_a_pole_value_stays_inside_the_slab_program(mesh, count):
+    """A check that raises there ends the process, but only in some of the calls."""
+    graded = {} if mesh == 'uniform' else dict(dx_profile=np.full(24, 1e-3))
+    walls = BoundarySpec(x='cpml', y=Boundary('pmc', 'cpml'), z='cpml') if 'wall' in mesh else 'cpml'
+
+    def compiled(devices):
+        options = dict(distributed=True, devices=host_devices(devices)) if devices > 1 else {}
+
+        def read(value):
+            sim = Simulation(domain=(.024, .016, .016), dx=1e-3, freq_max=10e9, boundary=walls, cpml_layers=4, **graded)
+            sim.add_source((.006, .008, .008), 'ez')
+            sim.add_probe((.018, .008, .008), 'ez')
+            sim.add_material('d', eps_r=2., lorentz_poles=[LorentzPole(
+                omega_0=5e10, delta=1e9, kappa=RelativeStrength(1e21, value))])
+            sim.add(Box((.009, .004, .004), (.015, .012, .012)), material='d')
+            return sim.forward(n_steps=12, skip_preflight=True, **options).time_series
+        return jax.jit(read)
+
+    several = compiled(count)
+    assert 'debug_callback[' not in str(jax.make_jaxpr(several)(jnp.float32(1.)))
+    assert np.all(np.isfinite(several(jnp.float32(1.))))
+    assert refusal(several, -1.) == refusal(compiled(1), -1.)

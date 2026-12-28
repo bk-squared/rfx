@@ -149,10 +149,12 @@ def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, h
             coeffs = LorentzCoeffs(loss=None, cb=None, cc=None, damping=damping, restoring=restoring, c=c)
         return _pad_slab_dispersion_coeffs(coeffs, dt, nx_per, nx, rank=rank)
 
+    from rfx.model.dispersive_poles import judged_relative_strengths
     state_type = DebyeState if kind == "debye" else LorentzState
-    return stage_poles(local, masks, Slab(nx, mesh.size), shape[1:], mesh=mesh,
-                       n_poles=len(poles), state_type=state_type,
-                       dtype=ade_state_dtype(jnp.float32), kind=kind, box=box)
+    with judged_relative_strengths(poles):
+        return stage_poles(local, masks, Slab(nx, mesh.size), shape[1:], mesh=mesh,
+                           n_poles=len(poles), state_type=state_type,
+                           dtype=ade_state_dtype(jnp.float32), kind=kind, box=box)
 
 
 

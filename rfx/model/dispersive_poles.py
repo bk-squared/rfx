@@ -418,7 +418,8 @@ def judged_relative_strengths(poles):
     A check inside a program over several devices raises on some of them only
     and leaves the others waiting, so setup judges the values before it.
     """
-    judge_relative_strengths(getattr(pole, "kappa", None) for pole in poles)
+    if not _strengths_judged.get():
+        judge_relative_strengths(getattr(pole, "kappa", None) for pole in poles)
     token = _strengths_judged.set(True)
     try:
         yield
