@@ -344,6 +344,7 @@ SIGMA_READS = {
     ('rfx/model/pole_stability.py', 'refuse_unstable_cells', 'materials'): (1, 'refusal only: one component\'s cell conductivity passed to pole_set_extremes per axis'),
     ('rfx/model/pole_hosts.py', 'actual_rows', 'block'): (1, 'refusal only: the same cell conductivity as pole_set_extremes, read cell by cell; a film on a pole-medium face is not included'),
     ('rfx/stepping/slab_setup.py', '_pole_slab_record.read', 'inputs'): (1, 'refusal only: owned cell conductivity of one tile for the pole-medium time-step judgement'),
+    ('rfx/stepping/slab_setup.py', '_pole_slab_record.cells', 'inputs'): (1, 'refusal only: owned cell conductivity of the slab for the same judgement inside a compiled run'),
     ('rfx/model/pole_stability.py', 'pole_set_extremes', 'materials'): (4, 'refusal only: pole-medium time-step judgement at the cell conductivity extremes; a film on a pole-medium face is not included (not measured; reported to the materials lane)'),
     ('rfx/stepping/slab_graded_legacy_loop.py', 'run_graded_legacy_slab_loop.run_fn', 'invariants[0]'): (1, 'carrier staged or passed alongside volume sigma to the shared edge reader'),
     ('rfx/surrogate.py', '_paint_kind', 'mat'): (1, 'declared material returned by _resolve_material / specification mapping in this file; not assembled cells'),
