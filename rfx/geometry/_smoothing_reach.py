@@ -38,13 +38,11 @@ def _epsilon(kind):
 
 
 def _between(shape):
-    """The least and the greatest value of the two ends of a piece on each axis; a traced end lies on its side of a
-    plain one opposite."""
-    lo, hi = (np.array([_plain(v) for v in side]) for side in declared_bounds(shape))
-    low, high = np.isnan(lo), np.isnan(hi)
-    least = np.where(low, -np.inf, lo), np.where(high, np.where(low, -np.inf, lo), hi)
-    most = np.where(low, np.where(high, np.inf, hi), lo), np.where(high, np.inf, hi)
-    return np.stack(least), np.stack(most)
+    """The least and the greatest value of the two ends of a piece on each axis; a traced end can also pass the one
+    opposite."""
+    ends = np.array([[_plain(v) for v in side] for side in declared_bounds(shape)])
+    traced = np.isnan(ends)
+    return np.where(traced, -np.inf, ends), np.where(traced, np.inf, ends)
 
 
 def can_join(grid, shapes, exact, rounding, real):
