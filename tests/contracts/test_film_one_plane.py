@@ -326,6 +326,7 @@ SIGMA_READS = {
     ('rfx/measurement/ringdown_joint.py', 'expand_model_channels', 'record'): (1, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
     ('rfx/measurement/ringdown_joint.py', 'gradient_boundary', 'record'): (2, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
     ('rfx/measurement/rcs.py', '_volume_arrays', 'materials'): (1, 'vacuum test of the volume: finds the target cells, assembles no coefficient'),
+    ('rfx/model/realization_integrals.py', '_medium', 'held'): (1, 'declared conductivity compared between two bodies of one size report, assembles no coefficient'),
     ('rfx/model/sheet_surroundings.py', 'SheetSurroundings.__init__', 'materials'): (1, 'equality of the volume on both sides of a sheet, assembles no coefficient'),
     ('rfx/_internal/_realized.py', 'scalar_electric', 'materials'): (1, 'arithmetic into coefficient / observed scalar operands'),
 

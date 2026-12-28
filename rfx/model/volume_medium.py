@@ -47,13 +47,30 @@ def smoothed_volume(materials, *, pending=None, sigma=None):
                                  (c.tensor.conformal_weights is not None and c.tensor.volume_eps is None)):
         return None
     eps, _ = volume_samples(c)
-    if c.tensor is not None and c.tensor.inv_eps is not None:
-        from rfx.model.materials import edge_permittivity
-        eps = edge_permittivity(materials, dispersive=False)
     factors = getattr(materials, "wire_factors", None)
+    if c.tensor is not None and c.tensor.inv_eps is not None:
+        eps = _unloaded(c.tensor.inv_eps, eps, factors, getattr(materials, "eps_r_lumped", None))
     return ElectricVolume(eps, c.sigma, *(
         (*p.coefficients[:-1], scale_electric(p.coefficients[-1], factors, inverse=True)) if p else None
         for p in (c.debye, c.lorentz)))
+
+
+def _unloaded(inverse, cells, factors, stamps):
+    """The medium of a finished inverse: without the wire factor, and that of the cells at metal and lumped capacitors.
+
+    A large capacitor leaves no digits for the medium under it, and in metal no field asks for one.
+    """
+    from rfx.boundaries.pec import PEC_INV_THRESHOLD
+    from rfx.core.yee import lumped_components
+    from rfx.model.thin_wire import wire_storage
+
+    electric = (None,) * 3 if factors is None else factors.electric
+    out = []
+    for inv, cell, factor, stamp in zip(inverse, cells, electric, lumped_components(stamps)):
+        inv = inv if factor is None else wire_storage(inv, factor)
+        read = inv >= PEC_INV_THRESHOLD if stamp is None else (inv >= PEC_INV_THRESHOLD) & (stamp == 0)
+        out.append(jnp.where(read, 1. / jnp.where(read, inv, 1.), cell))
+    return tuple(out)
 
 
 def volume_samples(components):
