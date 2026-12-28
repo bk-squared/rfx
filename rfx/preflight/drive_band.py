@@ -72,7 +72,8 @@ def _message(where, waveform, peak, bins, levels, read):
         f"{type(waveform).__name__}(f0={float(waveform.f0):.4g}, bandwidth={float(waveform.bandwidth):.4g}) "
         f"peaks at {_fmt_freq(peak)} and is {-levels[worst]:.0f} dB down at {_fmt_freq(bins[worst])}. "
         "What the strong part of the pulse leaves ringing or draining at the record end leaks into these "
-        "frequencies, and a longer record removes it only slowly. Drive the band you read: "
+        "frequencies, and a longer record removes it only slowly; result.settling_witness says whether this record "
+        "was long enough. Better drive the band you read: "
         f"ModulatedGaussian(f0={centre:.4g}), or a GaussianPulse with f0*bandwidth = sqrt(2) times the band "
         f"centre ({math.sqrt(2.0) * centre:.4g} Hz)."
     )

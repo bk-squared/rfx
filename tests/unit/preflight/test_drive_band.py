@@ -58,6 +58,11 @@ def test_frequencies_nobody_named_are_silent():
     assert _texts(lambda: _sim(LOW).run(n_steps=4, compute_s_params=True)) == []
 
 
+def test_s_frequencies_of_a_run_without_s_are_ignored():
+    for unused in (BAND, object()):
+        assert _texts(lambda: _sim(LOW).run(n_steps=4, compute_s_params=False, s_param_freqs=unused)) == []
+
+
 def test_a_field_monitor_is_judged_on_the_strongest_drive():
     sim = _sim(LOW, port=False)
     sim.add_dft_plane_probe(axis="z", coordinate=0.036, component="ez", freqs=BAND)
