@@ -172,6 +172,33 @@ def test_fast_suite_and_duration_regeneration_use_the_same_groups() -> None:
         assert "--group ${{ matrix.group }}" in "\n".join(blocks)
 
 
+def test_split_jobs_expand_their_prices_before_seeding_or_selecting(tmp_path: Path) -> None:
+    jobs = {
+        "pr-tests.yml": ("fast-suite",),
+        "regen-durations.yml": ("fast", "slow", "readers"),
+        "validation.yml": ("slow-tests", "latest-jax"),
+    }
+    commands = set()
+    for workflow, names in jobs.items():
+        config = load(WORKFLOW_DIR / workflow)
+        for name in names:
+            steps = config["jobs"][name]["steps"]
+            first = next(i for i, s in enumerate(steps) if "--splits" in s.get("run", ""))
+            seed = ".test_durations_weekly" if name in ("slow", "slow-tests") else ".test_durations"
+            expand, = [s for s in steps[:first] if "--expand" in s.get("run", "")]
+            assert "if" not in expand and "continue-on-error" not in expand
+            commands.add((expand["run"], seed))
+
+    (tmp_path / "scripts").symlink_to(REPO / "scripts", target_is_directory=True)
+    for command, seed in commands:
+        path = tmp_path / seed
+        path.write_text('{"a.py": {"test_grid": {"[x]": 1.2, "[y]": 3.4}}}')
+        python, *args = shlex.split(command)
+        assert python == "python"
+        subprocess.run([sys.executable, *args], cwd=tmp_path, check=True)
+        assert json.loads(path.read_text()) == {"a.py::test_grid[x]": 1.2, "a.py::test_grid[y]": 3.4}
+
+
 def test_duration_regeneration_splits_with_the_prices_the_fast_suite_splits_with() -> None:
     """Equal group counts are not enough: each regen job must hold its fast-suite shard's tests.
 
@@ -1079,13 +1106,14 @@ def test_the_runbook_tells_authors_to_run_it_before_every_push() -> None:
         ([".test_durations_weekly"], True),
         (["conftest.py"], True),
         ([".github/workflows/pr-tests.yml"], True),
+        (["scripts/ci/merge_test_durations.py"], True),
         (["scripts/ci/changed_paths.py"], True),
         (["scripts/ci/classify_changes.sh"], True),
     ],
     ids=[
         "empty", "docs-only", "scripts-only", "other-workflows", "changelog-and-readme",
         "one-rfx-file", "docs-plus-one-test", "validation", "examples", "pyproject",
-        "setup-cfg", "durations", "weekly-durations", "root-conftest", "the-lane-itself", "the-classifier",
+        "setup-cfg", "durations", "weekly-durations", "root-conftest", "the-lane-itself", "duration-loader", "the-classifier",
         "the-classifier-shell",
     ],
 )

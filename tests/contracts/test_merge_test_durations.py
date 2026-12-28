@@ -36,6 +36,20 @@ def test_merged_file_holds_rounded_prices_and_later_inputs_win(tmp_path):
     ]
 
 
+def test_refresh_combines_grouped_prices_with_flat_measurements_in_nodeid_order(tmp_path):
+    seed = tmp_path / ".test_durations_weekly"
+    shard = tmp_path / "shard.json"
+    flat = tmp_path / "expanded.json"
+    seed.write_text('{"b.py":{"TestGrid::test_run":{"[x::y]": 2, "[z]": 4}}}')
+    shard.write_text('{"a.py::test_one": 0, "b.py::TestGrid::test_run[x::y]": 3.14}')
+    merge.main(["merge", str(seed), str(seed), str(shard)])
+    assert json.loads(seed.read_text())["b.py"]["TestGrid::test_run"] == {"[x::y]": 3.1, "[z]": 4}
+    merge.main(["merge", "--expand", str(seed), str(flat)])
+    assert list(json.loads(flat.read_text()).items()) == [
+        ("a.py::test_one", 0), ("b.py::TestGrid::test_run[x::y]", 3.1), ("b.py::TestGrid::test_run[z]", 4),
+    ]
+
+
 @pytest.mark.parametrize("seconds", [
     True, False, None, "3.14", -1, float("nan"), float("inf"), -float("inf"),
     pytest.param(10**400, id="conversion-overflow"),

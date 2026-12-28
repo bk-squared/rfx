@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.ci.merge_test_durations import load_durations
 from scripts.ci.source_scan import STAGE2_EXCLUDED_MARKERS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -567,7 +568,7 @@ def test_execute_selects_real_regressions():
         "tests/unit/autodiff/test_msl_forward_identity.py",
     )
     sources = {path: (ROOT / path).read_text() for path in paths}
-    durations = json.loads((ROOT / ".test_durations").read_text())
+    durations = load_durations(ROOT / ".test_durations")
     result = selector.select_tests(["rfx/api/_execute.py"], sources, durations, central_paths=True)
     assert set(result.files) == set(paths)
 
