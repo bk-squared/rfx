@@ -8,7 +8,7 @@ import pytest
 from rfx import Box, LorentzPoleMap, RelativeStrength, Simulation, drude_pole_map, lorentz_pole_map
 from rfx.artifacts import _material_summary
 from rfx.materials.pole_map import sample_spec
-from tests.unit.materials.test_pole_map_coefficients import EPS0, WP, hand_mean, init, rig
+from tests.unit.materials.test_pole_map_coefficients import EPS0, WP, hand_mean, init, rig, whole_window
 from tests.unit.materials.test_pole_map_runs import record
 
 
@@ -62,8 +62,9 @@ def test_b6_5_relative_coefficients(graded, monkeypatch):
         return core(omega, damping, strength, dt, field_dtype)
     monkeypatch.setattr(lorentz, 'pole_update_coeffs', observe)
     monkeypatch.setattr('rfx.model.dispersive_poles.pole_update_coeffs', observe)
-    coeffs, _ = init(pole, grid, mask)
+    coeffs, state = init(pole, grid, mask)
     assert len(captured) == 3
+    captured = whole_window(captured, state.box, grid.shape)
     worst = dict(delta_ulp=0., damping_spacings=0, c_spacings=0)
     for comp, cell in itertools.product(range(3), itertools.product(range(3, 10), repeat=3)):
         ve = hand_mean(mask*value, grid, comp, cell)

@@ -360,7 +360,7 @@ def _build_sharded_inv_dx_arrays(grid, n_devices, pad_x=0):
     )
 
 
-def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
+def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, bool, bool], cell_sizes=None, box=None):
     """Pole-mask means with slab_e_component_materials' halo/face convention."""
     if mask is None:
         return None
@@ -371,6 +371,13 @@ def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, b
         return slab_wall_view(a, nx_per, nx, rank, high_wall=high_wall)
     if cell_sizes is not None:
         cell_sizes = (read(cell_sizes[0]), *cell_sizes[1:])
-    edge = edge_mean_components(read(cell), high_wall=(False, *high_wall[1:]), cell_sizes=cell_sizes)
     real = _slab_model_rows(cell.shape[0], nx_per, nx, rank)
+    if box is None:
+        edge = edge_mean_components(read(cell), high_wall=(False, *high_wall[1:]), cell_sizes=cell_sizes)
+    else:
+        from rfx.model.pole_support import BoxWindow, on_box
+        window = BoxWindow(box, (False,) * 3, (False, *high_wall[1:]))
+        edge = window.edges(edge_mean_components(window.cells(read(cell)), high_wall=(False,) * 3,
+                                                 cell_sizes=window.widths(cell_sizes)))
+        cell, real = on_box(cell, box), real[box.slices[0]]
     return tuple(jnp.where(real, e, cell) for e in edge)

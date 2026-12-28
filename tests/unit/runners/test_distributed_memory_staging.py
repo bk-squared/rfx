@@ -276,10 +276,17 @@ def _measure(case, multi_process):
                           "cc": np.float32(1.0) / eps0,
                           "damping": np.float32(1.0), "restoring": np.float32(1.0)}
                 for name, field in zip(coeffs._fields, coeffs):
+                    if name == "box":
+                        continue
                     pad = np.float32(vacuum.get(name, 0.0))
                     for arr in jax.tree_util.tree_leaves(field):
-                        slabs = np.asarray(arr).reshape(len(devices), -1, nx_local, *grid.shape[1:])
-                        for row in (slabs[0, :, 0], slabs[-1, :, -1]):
+                        extent, held = (nx_local, *grid.shape[1:]), (True, True)
+                        if coeffs.box is not None and arr.shape[-3:] == coeffs.box.shape:
+                            extent, (lo, hi) = coeffs.box.shape, coeffs.box.bounds[0]
+                            held = (lo == 0, hi == nx_local)
+                        slabs = np.asarray(arr).reshape(len(devices), -1, *extent)
+                        ends = (slabs[0, :, 0], slabs[-1, :, -1])
+                        for row in (end for end, inside in zip(ends, held) if inside):
                             expected = np.full_like(row, pad)
                             assert np.array_equal(row, expected), (kind, name, "physical ghost pad")
                             assert row.tobytes() == expected.tobytes(), (kind, name, "ghost bits")

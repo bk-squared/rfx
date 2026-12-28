@@ -992,7 +992,10 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
     lc = lorentz[0]
     if isinstance(lc.damping, tuple) or isinstance(lc.restoring, tuple):
         raise ValueError("LorentzPoleMap tuple damping/restoring coefficients require a judged realization; judge_prebuilt_poles cannot recover them")
-    dc = None if debye is None else debye[0]
+    from rfx.model.dispersive_poles import on_whole_grid
+    cell_shape = np.shape(per_component(lc.ca, "ca")[0])
+    lc = on_whole_grid(lc, cell_shape)
+    dc = on_whole_grid(None if debye is None else debye[0], cell_shape)
 
     def check(step, widths, coeffs, debye_coeffs, mu):
         step = float(step)

@@ -511,9 +511,8 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
 def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, debye_spec, uniform):
     from rfx.model.pole_stability import (pole_set_extremes, combine_pole_extremes, loaded_cells,
                                          judge_pole_sets, courant_budget)
-    from rfx.materials.debye import debye_e_coeffs, DebyeState
-    from rfx.materials.lorentz import lorentz_e_coeffs, LorentzState
-    from rfx.core.yee import ade_state_dtype
+    from rfx.materials.debye import debye_e_coeffs
+    from rfx.materials.lorentz import lorentz_e_coeffs
     device, _ = _material_host_device(materials, spec, debye_spec, grid, mesh=mesh)
     poles, masks = spec
     if device is None:
@@ -560,6 +559,13 @@ def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, deby
                             grid_kind=type(grid).__name__, in_program=mesh.devices.size < 2)
     if uniform and materials.wire_factors is None:
         return _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family)
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.pole_support import PoleBox, coefficient_box, mask_support
+    from rfx.stepping.slab import cut_pole_coeffs, slab_box
+    box = mask_support(grid.shape, masks, high_wall=unpadded_high_walls(grid))
+    held = None if coefficient_box(box) is None else coefficient_box(slab_box(box, layout))
+    view_box = None if held is None else PoleBox(
+        (tuple(x + 1 for x in held.bounds[0]), *held.bounds[1:]), (layout.nx_local + 1, *held.domain_shape[1:]))
     spatial = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
     model_grid = _host_arrays(grid) if device is not None else grid
     def local(cells, index, masks, widths):
@@ -568,40 +574,49 @@ def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, deby
         specs = dict(debye_spec=None, lorentz_spec=None)
         specs[family + '_spec'] = (poles, masks)
         c = realize_components(ComponentCells(cells, **specs), model_grid,
-                                periodic=(False,) * 3, view=view)
-        terms = getattr(c, family).coefficients
+                                periodic=(False,) * 3, view=view, pole_box=None if view is None else view_box)
+        realized = getattr(c, family)
+        terms = realized.coefficients
         edges = (c.eps_update, c.sigma_update)
         build = debye_e_coeffs if family == 'debye' else lorentz_e_coeffs
-        coeffs = build(edges, dt, *terms)
-        return type(coeffs)(*(value if name in spatial else
+        coeffs = build(edges, dt, *(*terms, coefficient_box(realized.box)))
+        if view is None and coeffs.box is not None:
+            return coeffs
+        return type(coeffs)(*(value if name in (*spatial, 'box') else
             jax.tree.map(lambda a: jnp.moveaxis(a, 1, 0), value)
             for name, value in zip(coeffs._fields, coeffs)))
     if device is not None:
         poles, dt = _host_arrays((poles, dt))
         coeffs = _host_products(local, device, _whole_material_rows(inputs, layout),
                                 None, _whole_material_rows(masks, layout), None)
+        if coeffs.box is not None:
+            coeffs = cut_pole_coeffs(coeffs, layout, family, dt=dt, mesh=mesh)
+            return coeffs, _zero_state(family, len(poles), layout, grid, mesh, box)
         def publish(a, name):
             a = cut(a, layout, family + '_' + name, dt=dt, mesh=mesh)
             if name not in spatial:
                 a = _pole_first_map(mesh)(a)
             return a
-        coeffs = type(coeffs)(*(jax.tree.map(lambda a: publish(a, name), value)
+        coeffs = type(coeffs)(*(value if name == 'box' else jax.tree.map(lambda a: publish(a, name), value)
             for name, value in zip(coeffs._fields, coeffs)))
     else:
         widths = stage_x_widths(grid, rows, mesh)
-        coeffs = uniform_apply(local, inputs, indices, staged_masks, widths, mesh=mesh, row_count=layout.nx_local + 1)
-        coeffs = type(coeffs)(*(jax.tree.map(
-            lambda a: product_rows(a, layout, mesh, family + '_' + name,
-                dt=dt, pole_rows=name not in spatial), value)
+        coeffs = uniform_apply(local, inputs, indices, staged_masks, widths, mesh=mesh, row_count=(layout.nx_local + 1,) if held is None else (layout.nx_local + 1, held.shape[0]))
+        coeffs = type(coeffs)(*(held if name == 'box' else jax.tree.map(
+            lambda a: product_rows(a, layout, mesh, family + '_' + name, dt=dt,
+                pole_rows=name not in spatial, box=None if name in spatial else held), value)
             for name, value in zip(coeffs._fields, coeffs)))
-    from rfx.geometry.rasterize_grid import unpadded_high_walls
-    from rfx.model.pole_support import mask_support
+    return coeffs, _zero_state(family, len(poles), layout, grid, mesh, box)
+
+
+def _zero_state(family, n_poles, layout, grid, mesh, box):
+    from rfx.core.yee import ade_state_dtype
+    from rfx.materials.debye import DebyeState
+    from rfx.materials.lorentz import LorentzState
     from rfx.stepping.slab import slab_box
-    box = mask_support(grid.shape, masks, high_wall=unpadded_high_walls(grid))
-    state = zero_pole_state(DebyeState if family == 'debye' else LorentzState,
-        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state',
+    return zero_pole_state(DebyeState if family == 'debye' else LorentzState,
+        n_poles, layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state',
         box=slab_box(box, layout))
-    return coeffs, state
 
 
 def finish(invariants, carry, layout, mesh, *, waveforms, dt=None):
@@ -657,7 +672,7 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
             fields = ('relax', 'beta') if i == 0 else ('damping', 'restoring', 'c')
             terms = [getattr(coeffs, name) for name in fields]
             def local(eps, sigma, *terms):
-                return (debye_e_coeffs if i == 0 else lorentz_e_coeffs)((eps, sigma), grid.dt, *terms)
+                return (debye_e_coeffs if i == 0 else lorentz_e_coeffs)((eps, sigma), grid.dt, *(*terms, coeffs.box))
             def stage(eps, sigma, *terms):
                 arrays = jax.tree.map(lambda a: a.reshape((mesh.size, -1) + a.shape[1:]),
                                       (eps, sigma, *terms))

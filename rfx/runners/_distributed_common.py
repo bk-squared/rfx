@@ -134,19 +134,19 @@ def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, h
     factors, never differentiable epsilon/sigma coefficients. In particular,
     forward does not execute a large eager shard_map on every call.
     """
-    def local(local_masks, *, rank):
-        shape_local = (nx_per + 2,) + shape[1:]
+    def local(local_masks, *, rank, box):
+        shape_local = (nx_per + 2,) + shape[1:] if box is None else box.shape
         fractions = [None] * len(poles) if local_masks is None else [
-            slab_pole_fractions(m, nx_per, nx, rank=rank, high_wall=high_wall, cell_sizes=slab_cell_sizes(grid, rank)) for m in
+            slab_pole_fractions(m, nx_per, nx, rank=rank, high_wall=high_wall, cell_sizes=slab_cell_sizes(grid, rank), box=box) for m in
             (local_masks if isinstance(local_masks, (tuple, list)) else [local_masks] * len(poles))]
         if len(fractions) != len(poles):
             raise ValueError(f"Expected {len(poles)} {kind} masks, got {len(fractions)}")
         if kind == "debye":
             relax, beta = debye_pole_coeffs(poles, dt, shape_local, fractions)
-            coeffs = DebyeCoeffs(None, None, None, relax, beta)
+            coeffs = DebyeCoeffs(None, None, None, relax, beta, box)
         else:
             damping, restoring, c = lorentz_pole_coeffs(poles, dt, shape_local, fractions)
-            coeffs = LorentzCoeffs(loss=None, cb=None, cc=None, damping=damping, restoring=restoring, c=c)
+            coeffs = LorentzCoeffs(loss=None, cb=None, cc=None, damping=damping, restoring=restoring, c=c, box=box)
         return _pad_slab_dispersion_coeffs(coeffs, dt, nx_per, nx, rank=rank)
 
     from rfx.model.dispersive_poles import judged_relative_strengths

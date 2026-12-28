@@ -490,9 +490,9 @@ def _h_backward(h, axis, *, boundary=None, frame=None, owned=None):
 def slab_dispersion_coeffs(coeffs, e_materials, dt, nx_per, nx, rank=None):
     """Finish ADE E coefficients inside the loop from the shared edge means."""
     if isinstance(coeffs, DebyeCoeffs):
-        full = debye_e_coeffs(e_materials, dt, coeffs.relax, coeffs.beta)
+        full = debye_e_coeffs(e_materials, dt, coeffs.relax, coeffs.beta, coeffs.box)
     else:
-        full = lorentz_e_coeffs(e_materials, dt, coeffs.damping, coeffs.restoring, coeffs.c)
+        full = lorentz_e_coeffs(e_materials, dt, coeffs.damping, coeffs.restoring, coeffs.c, coeffs.box)
     return _pad_slab_dispersion_coeffs(full, dt, nx_per, nx, rank)
 
 

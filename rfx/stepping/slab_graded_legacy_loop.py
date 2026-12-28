@@ -223,7 +223,7 @@ def run_graded_legacy_slab_loop(
                     db_local = (
                         slab_dispersion_coeffs(
                             DebyeCoeffs(loss=d_loss, cb=d_cb, cc=d_cc,
-                                        relax=d_relax, beta=d_beta),
+                                        relax=d_relax, beta=d_beta, box=debye_coeffs.box),
                             means, dt, nx_per, nx_real, rank=rank),
                         DebyeState(px=d_px, py=d_py, pz=d_pz, box=db_box),
                     )
@@ -261,7 +261,8 @@ def run_graded_legacy_slab_loop(
                     lr_local = (
                         slab_dispersion_coeffs(
                             LorentzCoeffs(loss=l_loss, cb=l_cb, cc=l_cc,
-                                          damping=l_damping, restoring=l_restoring, c=l_c),
+                                          damping=l_damping, restoring=l_restoring, c=l_c,
+                                          box=lorentz_coeffs.box),
                             means, dt, nx_per, nx_real, rank=rank),
                         LorentzState(px=l_px, py=l_py, pz=l_pz,
                                      vx=l_vx, vy=l_vy,

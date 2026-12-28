@@ -5,17 +5,11 @@ import jax
 import jax.numpy as jnp
 
 from rfx.materials.debye import per_component
+from rfx.model.pole_support import on_box as local_factor, on_grid
 
 
 def region(box):
     return () if box is None else box.slices
-
-
-def local_factor(value, box):
-    """Read a prepared scan factor or slice a full factor for a direct step."""
-    if box is None or value.shape[-3:] == box.shape:
-        return value
-    return value[(Ellipsis,) + box.slices]
 
 
 def scan_factors(dc, lc, carry, dt):
@@ -34,7 +28,7 @@ def scan_factors(dc, lc, carry, dt):
 
     if dc is not None and lc is not None:
         loss, cb, cd, cl = zip(*(mixed_e_component_coeffs(dc, lc, c, dt) for c in range(3)))
-        dc = CombinedDebyeCoeffs(loss, cb, cd, dc.relax, dc.beta)
+        dc = CombinedDebyeCoeffs(loss, cb, cd, dc.relax, dc.beta, dc.box)
         lc = lc._replace(cc=cl)
     if dc is not None:
         dc = crop(dc, 'debye', ('relax', 'beta', 'cc'))
@@ -62,9 +56,7 @@ def prepare_uniform_poles(invariants, carry):
 
 def expand(value, box, shape):
     """Additive zero off support, including vector alignment rows."""
-    if box is None or box.shape == shape:
-        return value
-    return jnp.pad(value, tuple((lo, n - hi) for n, (lo, hi) in zip(shape, box.bounds)))
+    return on_grid(value, box, shape)
 
 
 def correction(cc, p, box, shape):

@@ -386,6 +386,8 @@ def _vacuum_dispersion_values(kind, n_poles, dt):
                                      dt, mask=masks, high_wall=(False, False, False))
     values = {}
     for name, field in zip(coeffs._fields, coeffs):
+        if name == 'box':
+            continue
         leaves = [float(v) for leaf in jax.tree.leaves(field)
                   for v in np.asarray(leaf).ravel()]
         if len(set(leaves)) != 1:
@@ -459,25 +461,7 @@ def cut_poles(array, layout, kind, *, mesh=None, dt=None):
         return None
     if getattr(array, 'box', None) is not None:
         box = slab_box(array.box, layout)
-        lo, hi = array.box.bounds[0]
-        def pack(a):
-            x0, x1 = box.bounds[0]
-            pieces = []
-            for start, _ in layout.owned:
-                offset = start - layout.ghost_width + x0
-                left = max(lo, offset)
-                right = min(hi, offset + x1 - x0)
-                if right <= left:
-                    pieces.append(jnp.zeros((a.shape[0],) + box.shape, dtype=a.dtype))
-                else:
-                    pieces.append(jnp.pad(a[:, left-lo:right-lo],
-                        ((0, 0), (left-offset, offset+x1-x0-right), (0, 0), (0, 0))))
-            stacked = jnp.stack(pieces)
-            if mesh is None:
-                return stacked
-            sharding = mesh if isinstance(mesh, NamedSharding) else NamedSharding(mesh, P('x'))
-            return shard_stacked_poles(stacked, sharding)
-        return jax.tree.map(pack, array)._replace(box=box)
+        return jax.tree.map(lambda a: pack_box(a, array.box, layout, 0, mesh), array)._replace(box=box)
     if isinstance(array, (tuple, list, dict)):
         return jax.tree.map(lambda a: cut_poles(a, layout, kind, mesh=mesh, dt=dt), array)
     fill = pole_fill(kind, dt, array.shape[0])
@@ -488,6 +472,28 @@ def cut_poles(array, layout, kind, *, mesh=None, dt=None):
     return shard_stacked_poles(slabs, sharding)
 
 
+def pack_box(a, whole, layout, fill, mesh):
+    """Cut a (pole, box) array at the ranks' rows; ``fill`` on rows the box does not hold."""
+    box = slab_box(whole, layout)
+    lo, hi = whole.bounds[0]
+    x0, x1 = box.bounds[0]
+    pieces = []
+    for start, _ in layout.owned:
+        offset = start - layout.ghost_width + x0
+        left = max(lo, offset)
+        right = min(hi, offset + x1 - x0)
+        if right <= left:
+            pieces.append(jnp.full((a.shape[0],) + box.shape, fill, dtype=a.dtype))
+        else:
+            pieces.append(jnp.pad(a[:, left-lo:right-lo],
+                ((0, 0), (left-offset, offset+x1-x0-right), (0, 0), (0, 0)), constant_values=fill))
+    stacked = jnp.stack(pieces)
+    if mesh is None:
+        return stacked
+    sharding = mesh if isinstance(mesh, NamedSharding) else NamedSharding(mesh, P('x'))
+    return shard_stacked_poles(stacked, sharding)
+
+
 def cut_pole_coeffs(coeffs, layout, family, *, dt, mesh=None):
     """Apply the field's named policy and its spatial or pole-axis layout."""
     if coeffs is None:
@@ -495,9 +501,14 @@ def cut_pole_coeffs(coeffs, layout, family, *, dt, mesh=None):
     spatial = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
     n_poles = _pole_count(coeffs)
     def field(name, value):
+        if name == 'box':
+            return None if value is None else slab_box(value, layout)
         kind = family + '_' + name
         if name in spatial:
             return cut(value, layout, pole_fill(kind, dt, n_poles), mesh=mesh)
+        if coeffs.box is not None:
+            fill = pole_fill(kind, dt, n_poles).physical
+            return jax.tree.map(lambda a: pack_box(a, coeffs.box, layout, fill, mesh), value)
         return cut_poles(value, layout, kind, dt=dt, mesh=mesh)
     return type(coeffs)(*(field(name, value) for name, value in zip(coeffs._fields, coeffs)))
 
@@ -510,8 +521,12 @@ def fill_pole_rows(coeffs, dt, nx_per, nx, *, rank):
     n_poles = _pole_count(coeffs)
     rows = rank * nx_per + jnp.arange(nx_per + 2) - 1
     real = ((rows >= 0) & (rows < nx))[:, None, None]
+    held = real if coeffs.box is None else real[coeffs.box.slices[0]]
+    whole = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
     return type(coeffs)(*(
-        jax.tree.map(lambda a: jnp.where(real, a, pole_fill(family + '_' + name, dt, n_poles).physical), field)
+        field if name == 'box' else
+        jax.tree.map(lambda a: jnp.where(real if name in whole else held, a,
+                                         pole_fill(family + '_' + name, dt, n_poles).physical), field)
         for name, field in zip(coeffs._fields, coeffs)))
 
 
@@ -544,7 +559,8 @@ def stage_poles(build_coeffs, masks, layout, shape, *, mesh, n_poles, state_type
     is computed from host masks before their slab cut.
     """
     box = slab_box(box, layout) if box is not None else None
-    local = rank_shard_map(build_coeffs, mesh=mesh, in_specs=P('x'),
+    from rfx.model.pole_support import coefficient_box
+    local = rank_shard_map(partial(build_coeffs, box=coefficient_box(box)), mesh=mesh, in_specs=P('x'),
                            out_specs=P('x'), check_rep=False)
     coeffs = jax.jit(local)(mesh_ranks(mesh), masks)
     state = zero_pole_state(state_type, n_poles, layout, shape, mesh=mesh,

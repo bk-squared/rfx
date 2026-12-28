@@ -274,6 +274,8 @@ def _check_slabs(actual, expected, sg):
     E coefficients can differ by fusion rounding. Pole terms and carries are
     exact. Physical ghosts and alignment pads retain the legacy coefficients;
     interior ghosts intentionally take their cell value, as #1326's helper does.
+    On the pole box, the Debye ``cc`` counts only where a pole acts: elsewhere it
+    multiplies a polarization that stays zero, and the two routes fill it differently.
     """
     checked = 0
     a_leaves = jax.tree_util.tree_flatten_with_path(actual)[0]
@@ -291,12 +293,21 @@ def _check_slabs(actual, expected, sg):
                 _bits(xa, ya, label + " whole local polarization")
                 checked += 1
                 continue
-            sl = (slice(1, 1 + nx_owned), slice(None), slice(None))
-            if xa.ndim == 4:
-                sl = (slice(None),) + sl
-            is_e = any(f"name='{n}'" in label for n in ("loss", "cb", "cc"))
-            (_cross_trace if is_e else _bits)(xa[sl], ya[sl], label)
             rows = rank * sg.nx_per_rank - 1 + np.arange(sg.nx_local)
+            if xa.ndim == 4 and actual[0].box is not None:
+                assert actual[0].box == expected[0].box
+                rows = rows[actual[0].box.slices[0]]
+            owned = (rows >= rank * sg.nx_per_rank) & (rows < rank * sg.nx_per_rank + nx_owned)
+            sl = (slice(None), owned) if xa.ndim == 4 else owned
+            if not np.any(owned):
+                continue
+            is_e = any(f"name='{n}'" in label for n in ("loss", "cb", "cc"))
+            if "name='cc'" in label and xa.ndim == 4 and actual[0].box is not None:
+                whole = expected[0].beta[path[-1].idx]
+                assert np.any(np.asarray(whole))
+                beta = np.asarray(whole.addressable_shards[y.device.id].data)
+                xa, ya = np.where(beta != 0, xa, 0), np.where(beta != 0, ya, 0)
+            (_cross_trace if is_e else _bits)(xa[sl], ya[sl], label)
             physical = (rows < 0) | (rows >= sg.nx)
             if np.any(physical):
                 if xa.ndim == 4:

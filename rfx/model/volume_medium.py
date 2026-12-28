@@ -51,8 +51,8 @@ def smoothed_volume(materials, *, pending=None, sigma=None):
     if c.tensor is not None and c.tensor.inv_eps is not None:
         eps = _unloaded(c.tensor.inv_eps, eps, factors, getattr(materials, "eps_r_lumped", None))
     return ElectricVolume(eps, c.sigma, *(
-        (*p.coefficients[:-1], scale_electric(p.coefficients[-1], factors, inverse=True)) if p else None
-        for p in (c.debye, c.lorentz)))
+        (*rates, scale_electric(strength, factors, inverse=True)) if p else None
+        for p in (c.debye, c.lorentz) for *rates, strength in (p.on_edges() if p else ((),),)))
 
 
 def _unloaded(inverse, cells, factors, stamps):

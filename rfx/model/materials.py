@@ -40,6 +40,7 @@ from rfx.geometry.smoothing import continued_conductor_shape
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
 from rfx.model.graded_grid import NonUniformGrid
+from rfx.model.pole_support import ComponentDispersion, _realize_poles
 
 
 def assembled_as_pec(sim, entry) -> bool:
@@ -400,16 +401,6 @@ class ComponentCells(NamedTuple):
     lorentz_spec: object = None
 
 
-class ComponentDispersion(NamedTuple):
-    """ADE pole coefficients; weights exist only for dt-less direct callers."""
-
-    poles: tuple
-    coefficients: object
-    weights: object
-    dt: object
-    box: object = None
-
-
 class KernelComponents(NamedTuple):
     """Only component operands read by a time step (no assembly arrays)."""
 
@@ -473,6 +464,7 @@ class EdgePoles:
     sheet: Any = None
 
     def at(self, cell, dt, wire_factors=None):
+        from rfx.model.pole_support import full_box
         from rfx.stepping.slab import place
         lo = tuple(max(int(i) - 1, 0) for i in cell)
         window = tuple(slice(a, int(i) + 1) for a, i in zip(lo, cell))
@@ -510,7 +502,7 @@ class EdgePoles:
                                    high_wall=tuple(wall and w.stop == n for wall, w, n in
                                        zip(unpadded_high_walls(self.grid), window, self.grid.shape)),
                                    cell_sizes=widths, field_dtype=self.field_dtype,
-                                   wire_factors=wire_factors).coefficients
+                                   box=full_box(shape), wire_factors=wire_factors).coefficients
             out.append(jax.tree.map(lambda value: value[local], terms))
         return out
 
@@ -548,7 +540,7 @@ def debye_share_at(materials, cell, component, dt):
         poles = getattr(c, "debye", None)
         if poles is None:
             return None
-        beta = poles.coefficients[1][axis][(slice(None),) + cell]
+        beta = poles.at(cell)[1][axis]
     if is_tracer(beta):
         return jnp.sum(beta) / dt
     return float(np.sum(np.asarray(beta, dtype=float))) / dt
@@ -703,8 +695,7 @@ def e_update_coefficient_at(materials, cell, component, dt,
     if isinstance(c, EdgePoles):
         terms = c.at(cell, dt, materials.wire_factors)
     else:
-        pole_cell = (slice(None),) + tuple(cell)
-        terms = tuple(None if poles is None else jax.tree.map(lambda a: a[pole_cell], poles.coefficients)
+        terms = tuple(None if poles is None else poles.at(cell)
                       for poles in (getattr(c, "debye", None), getattr(c, "lorentz", None)))
     if assembly_device() is not None and any(t is not None for t in terms):
         terms = jax.tree.map(lambda a: place(a, eps.sharding), terms)
@@ -766,40 +757,6 @@ def pole_component_weights(mask, periodic=(False, False, False), *, high_wall: t
                                 high_wall=high_wall, cell_sizes=cell_sizes)
 
 
-def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, wire_factors=None):
-    if spec is None:
-        return None
-    from rfx.materials.pole_map import sample_spec, is_map, build_map_coeffs
-    if kind == "Lorentz":
-        spec = sample_spec(spec, grid, shape)
-    poles, masks = spec
-    if isinstance(masks, (tuple, list)):
-        if len(masks) != len(poles):
-            raise ValueError(f"Expected {len(poles)} {kind} masks, got {len(masks)}")
-    else:
-        masks = [masks] * len(poles)
-    from rfx.model.pole_support import mask_support
-    weights = tuple(pole_component_weights(_view_wall_cells(m, grid, view, high_wall), periodic,
-                    high_wall=high_wall, cell_sizes=cell_sizes, field_dtype=field_dtype) for m in masks)
-    box = None if view is not None else mask_support(
-        shape, masks, periodic, high_wall=high_wall, weights=weights)
-    if wire_factors is not None and (grid is None or not any(is_map(p) for p in poles)):
-        weights = tuple(scale_electric(w if w is not None else (jnp.ones(shape),) * 3, wire_factors)
-                        for w in weights)
-    if grid is None:
-        return ComponentDispersion(tuple(poles), None, weights, None, box)
-    if any(is_map(p) for p in poles):
-        terms = build_map_coeffs(poles, masks, grid.dt, shape, weights, periodic=periodic,
-                                 high_wall=high_wall, cell_sizes=cell_sizes)
-        terms = (*terms[:-1], scale_electric(terms[-1], wire_factors))
-        return ComponentDispersion(tuple(poles), terms, None, grid.dt, box)
-    if kind == "Debye":
-        from rfx.materials.debye import debye_pole_coeffs as build
-    else:
-        from rfx.materials.lorentz import lorentz_pole_coeffs as build
-    return ComponentDispersion(tuple(poles), build(poles, grid.dt, shape, weights), None, grid.dt, box)
-
-
 def _view_wall_cells(array, grid, view, high_wall):
     """Uniform slab ghosts can extend past the global wall's local row."""
     if array is None or view is None or not hasattr(view, "indices") or jnp.ndim(array) == 0:
@@ -816,7 +773,7 @@ def finish_sigma(sigma, sigma_lumped, materials):
 
 
 def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None, grid_kind="Grid", high_wall=None,
-                       field_dtype=jnp.float32):
+                       field_dtype=jnp.float32, pole_box=None):
     """Realize final cells once, using the existing E/pole and H rules.
 
     ``cells`` is a MaterialArrays or ComponentCells with dispersion specs.
@@ -905,10 +862,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         eps_update, sigma_update, mu_update,
         _realize_poles(debye_spec, periodic, "Debye", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype, wire_factors=factors),
+                       field_dtype=field_dtype, box=pole_box, wire_factors=factors),
         _realize_poles(lorentz_spec, periodic, "Lorentz", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype, wire_factors=factors),
+                       field_dtype=field_dtype, box=pole_box, wire_factors=factors),
         materials, tuple(periodic), _component_grid_key(grid, view),
         pole_sets_judged=pole_sets_judged)
 

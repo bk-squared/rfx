@@ -1,5 +1,7 @@
-"""Static extent of the polarization carry on the realized Yee edges."""
-from dataclasses import dataclass
+"""Static extent of the polarization carry on the realized Yee edges, and the pole terms formed on it."""
+from contextlib import nullcontext
+from dataclasses import dataclass, replace
+from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -22,8 +24,114 @@ class PoleBox:
     def shape(self):
         return tuple(hi - lo for lo, hi in self.bounds)
 
+
 def full_box(shape):
     return PoleBox(tuple((0, int(n)) for n in shape), tuple(shape))
+
+
+def coefficient_box(box):
+    """The box pole coefficients are formed on; None keeps them on the whole grid."""
+    if box is None or box == full_box(box.domain_shape) or 0 in box.shape:
+        return None
+    return box
+
+
+def on_grid(value, box, shape, fill=0):
+    """Write a box array back to a field of this shape, ``fill`` on the rest."""
+    if box is None or value.shape[-3:] == tuple(shape):
+        return value
+    xp = np if isinstance(value, np.ndarray) else jnp
+    return xp.pad(value, ((0, 0),) * (value.ndim - 3)
+                  + tuple((lo, n - hi) for n, (lo, hi) in zip(shape, box.bounds)), constant_values=fill)
+
+
+def on_box(value, box):
+    """Read the box from a whole-grid array; an array already on the box is unchanged."""
+    if box is None or value.shape[-3:] == box.shape:
+        return value
+    return value[(Ellipsis,) + box.slices]
+
+
+def at_edge(value, box, cell, fill):
+    """The per-pole values of one edge or a range of edges; ``fill`` where no pole can reach."""
+    cell = tuple(cell)
+    if box is None:
+        return value[(slice(None),) + cell]
+    if any(isinstance(i, slice) for i in cell):
+        cut = tuple(i if isinstance(i, slice) else slice(int(i), int(i) + 1) for i in cell)
+        rows = tuple(slice(None) if isinstance(i, slice) else 0 for i in cell)
+        return BoxOperand(value, box, fill)[(slice(None),) + cut][(slice(None),) + rows]
+    if any(not lo <= int(i) < hi for i, (lo, hi) in zip(cell, box.bounds)):
+        return jnp.full(value.shape[:1], fill, value.dtype)
+    return value[(slice(None),) + tuple(int(i) - lo for i, (lo, _) in zip(cell, box.bounds))]
+
+
+class BoxOperand:
+    """A box array that is cut like the whole-grid array it stands for, ``fill`` outside the box."""
+
+    def __init__(self, value, box, fill):
+        self.value, self.box, self.fill = value, box, fill
+        self.shape = (*value.shape[:-3], *box.domain_shape)
+        self.ndim = value.ndim
+
+    def __getitem__(self, cut):
+        inner, pad = [], []
+        for part, n, (lo, hi) in zip(cut[-3:], self.box.domain_shape, self.box.bounds):
+            start, stop, _ = part.indices(n)
+            stop = max(start, stop)
+            first = min(max(start, lo), stop)
+            last = max(min(stop, hi), first)
+            inner.append(slice(max(first - lo, 0), max(last - lo, 0)))
+            pad.append((first - start, stop - last))
+        value = self.value[(*cut[:-3], *inner)]
+        xp = np if isinstance(value, np.ndarray) else jnp
+        return xp.pad(value, (*((0, 0),) * (value.ndim - 3), *pad), constant_values=self.fill)
+
+
+class BoxWindow:
+    """The cells a box's edge averages read: the box and one row before it on each axis.
+
+    The wall row and the row before the first one are resolved here, by the
+    material's own outside rule, so the window itself has no wall or seam.
+    """
+
+    def __init__(self, box, periodic, high_wall):
+        self.box, self.rows = box, []
+        for (lo, hi), n, wraps, wall in zip(box.bounds, box.domain_shape, periodic, high_wall):
+            rows = np.arange(lo - 1, hi)
+            if lo == 0:
+                rows[0] = n - 1 if wraps else 0
+            if n > 1 and not wraps and wall is not False:
+                xp = np if isinstance(wall, (bool, np.bool_)) else jnp
+                rows = xp.where(wall & (rows == n - 1), n - 2, rows)
+            self.rows.append(rows)
+        self.shape = tuple(len(rows) for rows in self.rows)
+
+    @staticmethod
+    def _take(value, rows, axis):
+        xp = np if isinstance(value, np.ndarray) and isinstance(rows, np.ndarray) else jnp
+        return xp.take(value, rows, axis=axis)
+
+    def cells(self, value):
+        if value is None:
+            return None
+        for axis, rows in enumerate(self.rows):
+            value = self._take(value, rows, axis)
+        return value
+
+    def widths(self, sizes):
+        return None if sizes is None else tuple(
+            None if d is None else self._take(d, rows, 0) for d, rows in zip(sizes, self.rows))
+
+    def wire_factors(self, factors):
+        """The box's edge factors, with ones on the row that only fed the averages."""
+        return replace(factors, electric=tuple(None if f is None else jnp.pad(
+            on_box(f, self.box), ((1, 0),) * 3, constant_values=1) for f in factors.electric))
+
+    @staticmethod
+    def edges(tree):
+        """Drop the rows that only fed the averages."""
+        return jax.tree.map(lambda a: a[..., 1:, 1:, 1:], tree)
 
 
 def mask_support(shape, masks, periodic=(False,) * 3, *, high_wall, weights=None):
@@ -215,3 +323,98 @@ def traced_supports(sim, sections, grid, debye_spec, lorentz_spec):
         return traced_support(spec, bodies, grid, sim._periodic_flags(), sim, continued=family == "debye_poles")
 
     return support(debye_spec, "debye_poles"), support(lorentz_spec, "lorentz_poles")
+
+
+class ComponentDispersion(NamedTuple):
+    """ADE pole coefficients; weights exist only for dt-less direct callers."""
+
+    poles: tuple
+    coefficients: Any
+    weights: object
+    dt: object
+    box: object = None
+
+    def stored_shape(self, shape):
+        """Grid shape of the coefficients and weights."""
+        box = coefficient_box(self.box)
+        return shape if box is None else box.shape
+
+    def on_edges(self):
+        """The coefficients of every edge of the grid, one array per component; a pole of strength 0 off the box."""
+        box = coefficient_box(self.box)
+        *rates, strength = (value if isinstance(value, tuple) else (value,) * 3 for value in self.coefficients)
+        if box is None:
+            return *rates, strength
+        fills = (1.,) * len(rates) + (0.,)
+        concrete = not any(isinstance(a, jax.core.Tracer) for a in jax.tree.leaves(self.coefficients))
+        with jax.ensure_compile_time_eval() if concrete else nullcontext():
+            return tuple(tuple(on_grid(a, box, box.domain_shape, fill) for a in value)
+                         for value, fill in zip((*rates, strength), fills))
+
+    def at(self, cell):
+        """The coefficients of one edge, one value per pole."""
+        box = coefficient_box(self.box)
+        fills: tuple = (1., (0.,) * 3) if len(self.coefficients) == 2 else (1., 1., 0.)
+        return tuple(jax.tree.map(lambda a, fill=fill if not isinstance(fill, tuple) else fill[0]:
+                                  at_edge(a, box, cell, fill), value)
+                     for value, fill in zip(self.coefficients, fills))
+
+
+def _once_per_mask(build, masks):
+    """Poles of one material share its mask array, and so one result."""
+    built = {id(m): None for m in masks}
+    for m in masks:
+        if built[id(m)] is None:
+            built[id(m)] = build(m)
+    return [built[id(m)] for m in masks]
+
+
+def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, box=None,
+                   wire_factors=None):
+    """Pole terms on the box their edge averages can reach, or on the whole grid without one."""
+    if spec is None:
+        return None
+    from rfx.materials.pole_map import sample_spec, is_map, build_map_coeffs, window_map
+    if kind == "Lorentz":
+        spec = sample_spec(spec, grid, shape)
+    poles, masks = spec
+    if isinstance(masks, (tuple, list)):
+        if len(masks) != len(poles):
+            raise ValueError(f"Expected {len(poles)} {kind} masks, got {len(masks)}")
+    else:
+        masks = [masks] * len(poles)
+    from rfx.model.materials import _view_wall_cells, pole_component_weights
+    if box is None and view is None:
+        box = mask_support(shape, masks, periodic, high_wall=high_wall)
+    declared, edges, window = tuple(poles), None, None
+    if coefficient_box(box) is not None:
+        window = BoxWindow(box, periodic, high_wall)
+        masks = _once_per_mask(lambda m: window.cells(_view_wall_cells(m, grid, view, high_wall)), masks)
+        poles = [window_map(p, window) for p in poles]
+        cell_sizes, shape, edges = window.widths(cell_sizes), window.shape, window.edges
+        periodic = high_wall = (False,) * 3
+        view = None
+    weights = tuple(_once_per_mask(lambda m: pole_component_weights(
+        _view_wall_cells(m, grid, view, high_wall), periodic, high_wall=high_wall,
+        cell_sizes=cell_sizes, field_dtype=field_dtype), masks))
+    if wire_factors is not None:
+        from rfx.model.thin_wire import scale_electric
+        if window is not None:
+            wire_factors = window.wire_factors(wire_factors)
+        if grid is None or not any(is_map(p) for p in poles):
+            weights = tuple(scale_electric(w if w is not None else (jnp.ones(shape),) * 3, wire_factors)
+                            for w in weights)
+    if grid is None:
+        return ComponentDispersion(declared, None, weights if edges is None else edges(weights), None, box)
+    if any(is_map(p) for p in poles):
+        terms = build_map_coeffs(poles, masks, grid.dt, shape, weights, periodic=periodic,
+                                 high_wall=high_wall, cell_sizes=cell_sizes)
+        if wire_factors is not None:
+            terms = (*terms[:-1], scale_electric(terms[-1], wire_factors))
+        return ComponentDispersion(declared, terms if edges is None else edges(terms), None, grid.dt, box)
+    if kind == "Debye":
+        from rfx.materials.debye import debye_pole_coeffs as build
+    else:
+        from rfx.materials.lorentz import lorentz_pole_coeffs as build
+    terms = build(poles, grid.dt, shape, weights)
+    return ComponentDispersion(declared, terms if edges is None else edges(terms), None, grid.dt, box)

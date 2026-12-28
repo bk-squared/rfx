@@ -95,7 +95,7 @@ def test_source_first_e_update(case):
     sig = float(c.sigma_update[2][idx])
     beta = 0
     if case == "debye":
-        beta = float(jnp.sum(c.debye.coefficients[1][2], axis=0)[idx])
+        beta = float(jnp.sum(c.debye.at(idx)[1][2]))
     cb = dt / (EPS * eps + beta + sig * dt / 2)
     if case == "smooth":
         cb = dt / (EPS * float(c.tensor.eps[2][idx]) + sig * dt / 2)

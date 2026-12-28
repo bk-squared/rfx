@@ -70,8 +70,12 @@ def test_polarization_box_is_exact_pole_reach(model, kind):
     inside = np.zeros(shape, bool)
     inside[tuple(slice(a, b) for a, b in expected)] = True
     for component in coupling:
-        assert component.shape == (len(masks),) + shape
-        assert not np.any(np.asarray(component)[:, ~inside] != 0)
+        if coeffs.box is None:
+            assert component.shape == (len(masks),) + shape
+            assert not np.any(np.asarray(component)[:, ~inside] != 0)
+        else:
+            assert coeffs.box == state.box
+            assert component.shape == state.px.shape
     for a in jax.tree.leaves(state):
         assert a.shape == state.px.shape
 
@@ -179,6 +183,8 @@ def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis(wa
     from rfx.boundaries.spec import BoundarySpec
     from rfx.materials.debye import debye_e_component
     from rfx.model import NominalProfile
+    from rfx.model.dispersive_poles import on_whole_grid
+    from rfx.model.pole_support import on_grid
 
     nominal = np.full(12, .001)
 
@@ -197,7 +203,9 @@ def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis(wa
                                    periodic=sim._periodic_flags())
         field = jnp.ones(grid.shape)
         _, p = debye_e_component(coeffs, 0, field, 0., state.px, box=state.box)
-        _, full = debye_e_component(coeffs, 0, field, 0., jnp.zeros((1,) + grid.shape))
+        whole = on_whole_grid(coeffs, grid.shape)._replace(
+            cc=tuple(on_grid(v, coeffs.box, grid.shape) for v in coeffs.cc))
+        _, full = debye_e_component(whole, 0, field, 0., jnp.zeros((1,) + grid.shape))
         return state._replace(px=p), full
 
     widths = nominal.copy()
@@ -245,3 +253,55 @@ def test_a_moving_mesh_carries_a_debye_body_into_the_absorber(cells, step, windo
     jax.effects_barrier()
     assert seen["box"] == ends
     assert ends[0] <= held[0] and held[-1] < ends[1]
+
+
+@pytest.mark.parametrize('kind', ('Debye', 'Lorentz'))
+@pytest.mark.parametrize('graded', (False, True))
+@pytest.mark.parametrize('periodic', ((False,) * 3, (True, False, True)))
+@pytest.mark.parametrize('high_wall', ((False,) * 3, (True, True, False)))
+@pytest.mark.parametrize('wire', (False, True))
+def test_box_coefficients_are_the_whole_grid_coefficients(kind, graded, periodic, high_wall, wire):
+    """Blocks inside, at the low edges, at the high edges and across a seam; every value to the bit."""
+    from types import SimpleNamespace
+    from rfx.materials.lorentz import LorentzPole
+    from rfx.model.materials import _realize_poles
+    from rfx.model.pole_support import coefficient_box, full_box, on_grid
+    from rfx.model.thin_wire import WireFactors
+    shape, rng = (9, 8, 7), np.random.default_rng(3)
+    factors = WireFactors((jnp.asarray(rng.uniform(1, 3, shape), jnp.float32), None,
+                           jnp.asarray(rng.uniform(1, 3, shape), jnp.float32)), (None,) * 3) if wire else None
+    widths = (rng.uniform(1, 2, 9), None, rng.uniform(1, 2, 7)) if graded else None
+    poles = ([DebyePole(1.3, 2e-11), DebyePole(.4, 9e-11)] if kind == 'Debye' else
+             [LorentzPole(3e10, 1e9, 2e21), LorentzPole(0., 2e9, 1e21)])
+    fills = (1, 0) if kind == 'Debye' else (1, 1, 0)
+    for block in (((3, 6), (2, 5), (3, 5)), ((0, 3), (0, 3), (0, 2)), ((6, 9), (5, 8), (5, 7)), ((7, 9), (3, 4), (0, 7))):
+        cells = np.zeros(shape, bool)
+        cells[tuple(slice(*b) for b in block)] = True
+        masks = [jnp.asarray(cells), jnp.asarray(cells & (rng.random(shape) > .3))]
+        boxed, whole = (_realize_poles((poles, masks), periodic, kind, SimpleNamespace(dt=1e-12), shape,
+                                       high_wall=high_wall, cell_sizes=widths, field_dtype=jnp.float32, box=box,
+                                       wire_factors=factors)
+                        for box in (None, full_box(shape)))
+        box = coefficient_box(boxed.box)
+        assert box is not None
+        for value, reference, fill in zip(boxed.coefficients, whole.coefficients, fills):
+            for a, b in zip(jax.tree.leaves(value), jax.tree.leaves(reference)):
+                assert a.shape[1:] == box.shape
+                np.testing.assert_array_equal(on_grid(a, box, shape, fill), b)
+        for cell in ((0, 0, 0), (3, 2, 3), (8, 7, 6), (5, 5, 5)):
+            jax.tree.map(np.testing.assert_array_equal, boxed.at(cell), whole.at(cell))
+
+
+@pytest.mark.parametrize('fill', [0., 1.])
+def test_a_cut_of_a_box_operand_is_the_cut_of_the_whole_grid(fill):
+    from rfx.model.pole_support import BoxOperand, PoleBox, at_edge
+    shape, box = (7, 1, 9), PoleBox(((2, 5), (0, 1), (3, 9)), (7, 1, 9))
+    whole = np.full((2,) + shape, fill)
+    whole[(slice(None),) + box.slices] = np.random.default_rng(0).normal(size=(2,) + box.shape)
+    operand = BoxOperand(whole[(slice(None),) + box.slices], box, fill)
+    assert operand.shape == whole.shape and operand.ndim == whole.ndim
+    for x in (slice(None), slice(0, 1), slice(0, 2), slice(1, 3), slice(4, 5), slice(5, 7), slice(-1, 2)):
+        for z in (slice(None), slice(0, 3), slice(2, 3), slice(8, 12)):
+            cut = (slice(None), x, slice(None), z)
+            np.testing.assert_array_equal(operand[cut], whole[cut])
+            np.testing.assert_array_equal(at_edge(whole[(slice(None),) + box.slices], box, (x, 0, z), fill), whole[:, x, 0, z])

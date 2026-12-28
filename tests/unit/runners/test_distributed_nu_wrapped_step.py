@@ -463,9 +463,11 @@ def test_pole_one_slab_invariants(name, monkeypatch):
         if coeffs is None:
             continue
         spatial_fields = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
-        for field in coeffs._fields:
+        assert_one_slab_box(coeffs.box, actual[family + '_coeffs'].box)
+        fields = [field for field in coeffs._fields if field != 'box']
+        for field in fields:
             value = getattr(actual[family + '_coeffs'], field)
-            if field not in spatial_fields:
+            if field not in spatial_fields and coeffs.box is None:
                 value = jax.tree.map(lambda a: a[:, owned], value)
             assert_same_tree(getattr(coeffs, field), value, family + '.' + field,
                              owned=owned if field in spatial_fields else None)
@@ -479,21 +481,31 @@ def test_pole_one_slab_invariants(name, monkeypatch):
             cut_state = cut_poles(expected.carry_init[family], padded, family + '_state')
             indices = np.arange(padded.nx_local)[None, :] + np.arange(devices)[:, None]*padded.nx_per_rank - 1
             outside = (indices < 0) | (indices >= layout.nx)
-            for field in coeffs._fields:
+            assert (cut_coeffs.box is None) == (coeffs.box is None)
+            held = outside if cut_coeffs.box is None else outside[:, cut_coeffs.box.slices[0]]
+            for field in fields:
                 for a in jax.tree.leaves(getattr(cut_coeffs, field)):
                     a = np.asarray(a)
+                    rows = outside
                     if field not in spatial_fields:
-                        a = a.transpose(0, 2, 1, 3, 4)
-                    assert np.all(a[outside] == np.asarray(vacuum[field], a.dtype)), field
+                        a, rows = a.transpose(0, 2, 1, 3, 4), held
+                    assert np.all(a[rows] == np.asarray(vacuum[field], a.dtype)), field
             outside = outside[:, cut_state.box.slices[0]]
             for a in jax.tree.leaves(cut_state):
                 assert np.all(np.asarray(a).transpose(0, 2, 1, 3, 4)[outside] == 0)
     assert_same_tree(expected.carry_init['fdtd'], carry['fdtd'], 'fdtd', owned=owned)
 
 
+def assert_one_slab_box(whole, local):
+    if whole is None:
+        assert local is None
+        return
+    lo, hi = whole.bounds[0]
+    assert local.bounds == ((lo + 1, hi + 1),) + whole.bounds[1:]
+
+
 def assert_one_slab_poles(whole, local, family):
-    lo, hi = whole.box.bounds[0]
-    assert local.box.bounds == ((lo + 1, hi + 1),) + whole.box.bounds[1:]
+    assert_one_slab_box(whole.box, local.box)
     assert_same_tree(whole, local._replace(box=whole.box), family + '.state')
 
 

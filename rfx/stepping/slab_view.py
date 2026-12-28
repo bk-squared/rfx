@@ -230,11 +230,12 @@ def uniform_apply(producer, *inputs, mesh, row_count, row_axis=0):
     may name row_axis=1; mixed records are flattened at their array leaves.
     """
     saved = {}
+    counts = row_count if isinstance(row_count, tuple) else (row_count,)
 
     def spatial(value):
         return (isinstance(value, (jax.Array, jax.core.Tracer, np.ndarray))
                 and value.ndim >= 1 and row_axis < value.ndim
-                and value.shape[row_axis] == row_count)
+                and value.shape[row_axis] in counts)
 
     def metadata(value):
         return not any(spatial(a) for a in jax.tree.leaves(value))
@@ -287,8 +288,11 @@ def _cut_map(layout, mesh, outside):
         out_specs=P('x'), check_rep=False))
 
 
-def product_rows(array, layout, mesh, kind, *, row_axis=1, dt=None, pole_rows=False):
-    """Drop the extra input row and apply the step's exact named fill policy."""
+def product_rows(array, layout, mesh, kind, *, row_axis=1, dt=None, pole_rows=False, box=None):
+    """Drop the extra input row and apply the step's exact named fill policy.
+
+    Rows formed on a box have no extra row; ``box`` places them in the slab.
+    """
     from rfx.stepping.slab import pole_fill
     if array is None:
         return None
@@ -297,21 +301,22 @@ def product_rows(array, layout, mesh, kind, *, row_axis=1, dt=None, pole_rows=Fa
     shape = [1] * array.ndim
     if pole_rows:
         row_axis = 2
-    shape[0], shape[row_axis] = layout.n_devices, layout.nx_local
-    outside = place(jnp.asarray(rows.outside[:, 1:].reshape(shape)), NamedSharding(mesh, P('x')))
-    alignment = place(jnp.asarray(rows.alignment[:, 1:].reshape(shape)), NamedSharding(mesh, P('x')))
-    stage = _product_map(mesh, row_axis, pole_rows, fill.alignment, fill.physical)
+    lo, hi = (0, layout.nx_local) if box is None else box.bounds[0]
+    shape[0], shape[row_axis] = layout.n_devices, hi - lo
+    outside = place(jnp.asarray(rows.outside[:, 1 + lo:1 + hi].reshape(shape)), NamedSharding(mesh, P('x')))
+    alignment = place(jnp.asarray(rows.alignment[:, 1 + lo:1 + hi].reshape(shape)), NamedSharding(mesh, P('x')))
+    stage = _product_map(mesh, row_axis, pole_rows, fill.alignment, fill.physical, int(box is None))
     return jax.checkpoint(stage)(array, outside, alignment)
 
 
 @lru_cache(maxsize=128)
-def _product_map(mesh, row_axis, pole_rows, alignment_fill, physical_fill):
+def _product_map(mesh, row_axis, pole_rows, alignment_fill, physical_fill, extra=1):
     """Compile only row copies/fills; the owners' arithmetic stays eager."""
     def local(value, outside, alignment):
         if pole_rows:
             value = jnp.moveaxis(value, 2, 1)
         index = [slice(None)] * value.ndim
-        index[row_axis] = slice(1, None)
+        index[row_axis] = slice(extra, None)
         value = value[tuple(index)]
         pad = jnp.where(alignment, jnp.asarray(alignment_fill, value.dtype),
                         jnp.asarray(physical_fill, value.dtype))
