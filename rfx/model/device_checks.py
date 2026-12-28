@@ -153,6 +153,7 @@ def collect_slabs(mesh, judge, slabs, shared):
     from rfx.stepping.rank import mesh_ranks, rank_shard_map
     from rfx.stepping.slab import place
     pending = _pending.get()
+    assert pending is not None
     leaves, tree = jax.tree.flatten((slabs, shared))
     n_slabs = len(jax.tree.leaves(slabs))
     traced = [i for i, v in enumerate(leaves) if isinstance(v, jax.core.Tracer) or i < n_slabs and np.ndim(v)]
@@ -196,7 +197,9 @@ def checked_carry(carry, mesh):
     belong to the next solve of the same call.
     """
     pending = _pending.get()
-    flags = None if pending is None else pending.take()
+    if pending is None:
+        return carry
+    flags = pending.take()
     if flags is None:
         return carry
     token = pending.raise_on(flags, mesh)
