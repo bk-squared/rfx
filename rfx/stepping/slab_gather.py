@@ -62,10 +62,11 @@ def gather_frames(history, mesh, nx):
 
     ``history`` has axes (device, frame, own x, y, z) and one shard per device.
     When the device count divides ``nx``, each device keeps its own x cells of
-    the returned array, and an untraced ``history`` is deleted because its memory
-    is reused. Otherwise the shares are joined in host memory and
-    returned on the CPU device, uncommitted. None: an uneven history that is
-    traced, spans several processes or finds no CPU backend; the caller joins it.
+    the returned array, in the memory of the history. Otherwise the shares are
+    joined in host memory and returned on the CPU device, uncommitted. An
+    untraced ``history`` is deleted in both cases. None: an uneven history that
+    is traced, spans several processes or finds no CPU backend; it is kept, and
+    the caller joins it.
     """
     devices, frames, owned = history.shape[:3]
     if nx == devices * owned:
@@ -82,5 +83,6 @@ def gather_frames(history, mesh, nx):
         start, stop = rank * owned, min((rank + 1) * owned, nx)
         if stop > start:
             whole[:, start:stop] = np.asarray(shard.data)[0, :, :stop - start]
+    history.delete()
     with jax.default_device(host):
         return jax.device_put(whole)
