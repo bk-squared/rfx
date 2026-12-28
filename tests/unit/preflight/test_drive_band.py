@@ -1,10 +1,12 @@
 """A run names the drive that is far below its own peak at a requested frequency (bk-squared/rfx#3573)."""
 import warnings
 
+import jax
 import numpy as np
 import pytest
 
 from rfx import GaussianPulse, ModulatedGaussian, Simulation
+from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.preflight.drive_band import drive_spectrum
 
 BAND = np.linspace(1.30e9, 1.50e9, 5)
@@ -29,15 +31,21 @@ def _texts(call):
     return [str(w.message) for w in caught if "below the peak of the drive's spectrum" in str(w.message)]
 
 
-@pytest.mark.parametrize("waveform", [LOW, GaussianPulse(1e9, 1.2), ModulatedGaussian(1.41e9, 0.3)])
-def test_level_is_the_level_of_the_sampled_pulse(waveform):
-    dt = waveform.tau / 200
-    t = np.arange(int((2 * waveform.t0) / dt)) * dt
-    samples = np.array(waveform(t), dtype=np.float64)
+@pytest.mark.parametrize("waveform, ratios", [
+    (LOW, (0.7, 1.3, 3.0, 5.0)),
+    (GaussianPulse(1.41e9, 0.3, cutoff=2.5), (0.7, 3.0, 5.0)),
+    (ModulatedGaussian(1.41e9, 0.3), (0.35, 0.7, 1.3)),
+    (ModulatedGaussian(1.4e9, 0.3, cutoff=1.5), (0.32, 0.7, 1.6)),
+])
+def test_level_is_the_level_of_the_pulse_the_run_plays(waveform, ratios):
+    with jax.enable_x64(True):
+        dt = waveform.tau / 997
+        t = np.arange(int(waveform.t0 / dt) + 7 * 997) * dt
+        samples = np.asarray(waveform(t), dtype=np.float64)
     peak, level = drive_spectrum(waveform)
-    bins = peak * np.array([0.7, 1.0, 1.3])
+    bins = peak * np.array([1.0, *ratios])
     sampled = np.abs(np.exp(-2j * np.pi * np.outer(bins, t)) @ samples)
-    np.testing.assert_allclose(level(bins), 20 * np.log10(sampled / sampled[1]), atol=0.05)
+    np.testing.assert_allclose(level(bins), 20 * np.log10(sampled / sampled[0]), atol=0.3)
 
 
 def test_run_and_forward_name_the_weak_drive_and_the_remedy():
@@ -69,3 +77,32 @@ def test_a_field_monitor_is_judged_on_the_strongest_drive():
     assert [issue.code for issue in sim.preflight()].count(CODE) == 1
     sim.add_source((0.03, 0.036, 0.03), "ez", waveform=ModulatedGaussian(1.4e9, 0.5))
     assert CODE not in [issue.code for issue in sim.preflight()]
+
+
+def test_a_position_given_as_an_array_is_named_not_refused():
+    sim = Simulation(freq_max=1.5e9, domain=(0.06, 0.06, 0.06), dx=6e-3, cpml_layers=4)
+    sim.add_port(np.array([0.03, 0.03, 0.03]), "ez", impedance=50.0, waveform=LOW)
+    assert len(_texts(lambda: sim.run(n_steps=4, compute_s_params=True, s_param_freqs=BAND))) == 1
+
+
+def test_far_field_frequencies_count_only_when_named():
+    for freqs, count in ((None, 0), (BAND, 1)):
+        sim = _sim(LOW, port=False)
+        sim.add_ntff_box((0.012,) * 3, (0.048,) * 3, freqs=freqs)
+        assert [issue.code for issue in sim.preflight()].count(CODE) == count
+
+
+def test_a_silent_second_source_does_not_cover_the_band():
+    sim = _sim(LOW, port=False)
+    sim.add_dft_plane_probe(axis="z", coordinate=0.036, component="ez", freqs=BAND)
+    sim.add_source((0.03, 0.036, 0.03), "ez", waveform=ModulatedGaussian(1.4e9, 0.5, amplitude=0.0))
+    assert [issue.code for issue in sim.preflight()].count(CODE) == 1
+
+
+@pytest.mark.parametrize("bandwidth, count", [(0.1, 1), (0.5, 0)])
+def test_a_waveguide_port_is_judged_at_its_own_frequencies(bandwidth, count):
+    sim = Simulation(freq_max=10e9, domain=(0.12, 0.04, 0.02), dx=2e-3, cpml_layers=8, boundary=BoundarySpec(
+        x="cpml", y=Boundary("pec", "pec"), z=Boundary("pec", "pec")))
+    sim.add_waveguide_port(0.03, direction="+x", mode=(1, 0), mode_type="TE", freqs=np.linspace(5e9, 9e9, 5),
+                           f0=7e9, bandwidth=bandwidth)
+    assert [issue.code for issue in sim.preflight()].count(CODE) == count

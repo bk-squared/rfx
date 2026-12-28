@@ -8,6 +8,7 @@ helps slowly; another pulse helps at once.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -26,25 +27,36 @@ _NAME = "preflight_drive_band"
 
 
 def drive_spectrum(waveform):
-    """``(peak frequency, level in dB at f)`` of a pulse with a closed-form spectrum, else None."""
+    """``(peak frequency, level(bins) in dB)`` of a Gaussian pulse as it is played from t = 0, else None.
+
+    The level is the transform of the pulse's own samples: its turn-on at a finite cutoff sets a floor
+    that the spectrum of the endless pulse does not have.
+    """
     from rfx.sources.sources import GaussianPulse, ModulatedGaussian
 
     if not isinstance(waveform, (GaussianPulse, ModulatedGaussian)):
         return None
-    if is_tracer(waveform.f0) or is_tracer(waveform.bandwidth):
+    if any(is_tracer(getattr(waveform, name)) for name in ("f0", "bandwidth", "cutoff")):
         not_judged(None, _NAME)
         return None
     f0, width = float(waveform.f0), float(waveform.f0) * float(waveform.bandwidth)
     if not (math.isfinite(f0) and math.isfinite(width) and f0 > 0.0 and width > 0.0):
         return None
-    to_db = 20.0 / math.log(10.0)
-    if isinstance(waveform, ModulatedGaussian):
-        return f0, lambda f: -to_db * ((f - f0) / width) ** 2
-    peak = width / math.sqrt(2.0)
+    modulated = isinstance(waveform, ModulatedGaussian)
+    peak = f0 if modulated else width / math.sqrt(2.0)
+    unit = replace(waveform, amplitude=1.0)
+    tau = float(unit.tau)
 
-    def level(f):
-        with np.errstate(divide="ignore"):
-            return to_db * (np.log(f / peak) + 0.5 - (f / width) ** 2)
+    def level(bins):
+        per_tau = min(max(40, math.ceil(20.0 * tau * max(peak, float(np.max(bins))))), 4000)
+        dt = tau / per_tau
+        t = dt * np.arange(math.ceil((float(unit.cutoff) + 6.0) * per_tau))
+        samples = np.asarray(unit(t), dtype=np.float64)
+        read = np.minimum(np.append(bins, peak), 0.4 / dt)
+        size = np.concatenate([
+            np.abs(np.exp(-2j * np.pi * np.outer(part, t)) @ samples)
+            for part in np.array_split(read, math.ceil(len(read) / 16))])
+        return 20.0 * np.log10(np.maximum(size[:-1], 1e-30) / size[-1])
     return peak, level
 
 
@@ -62,6 +74,29 @@ def _named(values):
     return bins[np.isfinite(bins) & (bins > 0.0)]
 
 
+def _down(level):
+    return "more than 100" if level < -100.0 else f"{-level:.0f}"
+
+
+def _far_field_bins(sim):
+    """The far-field frequencies, unless they are the grid ``add_ntff_box`` fills in when none are given."""
+    from rfx.measurement import default_frequency_grid
+
+    box = getattr(sim, "_ntff", None)
+    if box is None or is_tracer(box[2]):
+        return None if box is None else box[2]
+    bins = np.asarray(box[2])
+    return None if np.array_equal(bins, np.asarray(default_frequency_grid(sim._freq_max, bins.size))) else bins
+
+
+def _where(kind, entry):
+    for name in ("name", "position", "x_position"):
+        value = getattr(entry, name, None)
+        if value is not None:
+            return f"{kind} {value}"
+    return kind
+
+
 def _message(where, waveform, peak, bins, levels, read):
     worst = int(np.argmin(levels))
     weak = bins[levels < DRIVE_LEVEL_LIMIT_DB]
@@ -70,7 +105,7 @@ def _message(where, waveform, peak, bins, levels, read):
         f"{where}: {len(weak)} of {len(bins)} requested {read} frequencies lie more than "
         f"{-DRIVE_LEVEL_LIMIT_DB:.0f} dB below the peak of the drive's spectrum. "
         f"{type(waveform).__name__}(f0={float(waveform.f0):.4g}, bandwidth={float(waveform.bandwidth):.4g}) "
-        f"peaks at {_fmt_freq(peak)} and is {-levels[worst]:.0f} dB down at {_fmt_freq(bins[worst])}. "
+        f"peaks at {_fmt_freq(peak)} and is {_down(levels[worst])} dB down at {_fmt_freq(bins[worst])}. "
         "What the strong part of the pulse leaves ringing or draining at the record end leaks into these "
         "frequencies, and a longer record removes it only slowly; result.settling_witness says whether this record "
         "was long enough. Better drive the band you read: "
@@ -82,46 +117,50 @@ def _message(where, waveform, peak, bins, levels, read):
 def preflight_drive_band(sim, warn, read_freqs=None) -> None:
     """Name each drive that is weak at a frequency the user asked for.
 
-    S frequencies are judged for each driven port on its own pulse. A plane,
-    flux or far-field frequency is judged on the strongest drive at it. The
-    default frequency grids are not requests and are not judged, and neither
-    is a waveform other than the two Gaussian pulses.
+    S frequencies are judged for each driven port on its own pulse: the ones
+    named in the call, or a waveguide or Floquet port's own. A plane, flux,
+    far-field or current-moment frequency is judged on the drive that is
+    strongest there against its own peak; amplitudes of different drives are
+    not compared. The default frequency grids are not requests and are not
+    judged, and neither is a waveform other than the two Gaussian pulses.
     """
     from rfx.preflight.sources import drive_pulses
 
-    ntff, moments = getattr(sim, "_ntff", None), getattr(sim, "_current_moments", None)
+    moments = getattr(sim, "_current_moments", None)
     monitor_bins = _named([
         *(entry.freqs for name in ("_dft_planes", "_flux_monitors") for entry in getattr(sim, name, ())),
-        None if ntff is None else ntff[2], None if moments is None else moments[3]])
+        _far_field_bins(sim), None if moments is None else moments[3]])
     s_bins = _named([read_freqs])
-    if not (s_bins.size or monitor_bins.size):
+    rows = [row for row in drive_pulses(sim) if getattr(row[2], "amplitude", None) is None
+            or is_tracer(row[2].amplitude) or row[2].amplitude != 0]
+    port_bins = [_named([entry.freqs]) if kind in ("waveguide port", "Floquet port") else s_bins
+                 for kind, entry, _ in rows]
+    if not (monitor_bins.size or any(bins.size for bins in port_bins)):
         return
-    rows = [(kind, entry, waveform, drive_spectrum(waveform))
-            for kind, entry, waveform in drive_pulses(sim)]
+    spectra = [drive_spectrum(waveform) for _, _, waveform in rows]
 
-    def report(row, bins, levels, read):
-        kind, entry, waveform, (peak, _) = row
-        where = getattr(entry, "name", None) or getattr(entry, "position", None) or getattr(entry, "x_position", None)
-        loc = kind if where is None else f"{kind} {where}"
+    def report(row, peak, bins, levels, read):
+        kind, entry, waveform = row
+        loc = _where(kind, entry)
         warn.warn(PreflightWarning(
             _message(loc, waveform, peak, bins, levels, read),
             **finding_subjects(sim, objects=(entry,)),
             code="drive_far_below_peak", loc=loc, source=_NAME), stacklevel=3)
 
     reported = set()
-    if s_bins.size:
-        for row in rows:
-            kind, entry, _, spectrum = row
-            if spectrum is None or kind in ("source/port", "TF/SF source") and not getattr(entry, "is_port", False):
-                continue
-            levels = spectrum[1](s_bins)
-            if levels.min() < DRIVE_LEVEL_LIMIT_DB:
-                report(row, s_bins, levels, "S")
-                reported.add(id(entry))
-    if monitor_bins.size and rows and all(row[3] is not None for row in rows):
-        table = np.stack([row[3][1](monitor_bins) for row in rows])
+    for row, bins, spectrum in zip(rows, port_bins, spectra):
+        kind, entry, _ = row
+        soft = kind in ("source/port", "TF/SF source") and not getattr(entry, "is_port", False)
+        if spectrum is None or soft or not bins.size:
+            continue
+        levels = spectrum[1](bins)
+        if levels.min() < DRIVE_LEVEL_LIMIT_DB:
+            report(row, spectrum[0], bins, levels, "S")
+            reported.add(id(entry))
+    if monitor_bins.size and rows and all(spectrum is not None for spectrum in spectra):
+        table = np.stack([spectrum[1](monitor_bins) for spectrum in spectra])
         strongest = table.max(axis=0)
         if strongest.min() < DRIVE_LEVEL_LIMIT_DB:
-            row = rows[int(np.argmax(table[:, int(np.argmin(strongest))]))]
-            if id(row[1]) not in reported:
-                report(row, monitor_bins, strongest, "field")
+            best = int(np.argmax(table[:, int(np.argmin(strongest))]))
+            if id(rows[best][1]) not in reported:
+                report(rows[best], spectra[best][0], monitor_bins, strongest, "field")
