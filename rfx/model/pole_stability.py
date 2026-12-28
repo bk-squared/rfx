@@ -839,6 +839,10 @@ def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, deb
     if (lorentz_spec is None and debye_spec is None) or budget is None:
         return
     from rfx.core.yee import electric_cells
+    from rfx.model.device_checks import collecting
+    if lorentz_spec is not None and collecting():
+        from rfx.model.dispersive_poles import judge_relative_strengths
+        judge_relative_strengths(pole.kappa for pole in lorentz_spec[0])
     if any(getattr(materials, f, None) is not None for f in ("eps_r_cells_xyz", "sigma_cells_xyz")):
         records: list = []
         for axis in range(3):

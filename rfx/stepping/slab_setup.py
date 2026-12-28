@@ -499,14 +499,21 @@ def _pole_slab_record(record, summary, masks, inputs, mesh, view):
 
 def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_spec=None,
                      uniform=False):
-    """Judge owned cell reductions, then realize concrete ADE operands per slab."""
+    """Judge the pole values and owned cell reductions, then realize the ADE operands per slab."""
+    from rfx.model.dispersive_poles import judged_relative_strengths
+    if spec is None:
+        return None
+    with judged_relative_strengths(spec[0]):
+        return _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family,
+                                   debye_spec=debye_spec, uniform=uniform)
+
+
+def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, debye_spec, uniform):
     from rfx.model.pole_stability import (pole_set_extremes, combine_pole_extremes, loaded_cells,
                                          judge_pole_sets, courant_budget)
     from rfx.materials.debye import debye_e_coeffs, DebyeState
     from rfx.materials.lorentz import lorentz_e_coeffs, LorentzState
     from rfx.core.yee import ade_state_dtype
-    if spec is None:
-        return None
     device, _ = _material_host_device(materials, spec, debye_spec, grid, mesh=mesh)
     poles, masks = spec
     if device is None:

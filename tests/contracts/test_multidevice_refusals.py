@@ -9,6 +9,7 @@ import pytest
 from rfx import Box, GaussianPulse, Simulation, Sphere
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
+from rfx.materials.relative_strength import RelativeStrength
 from tests._multi_device_scene import host_devices
 
 pytestmark = pytest.mark.distributed
@@ -44,6 +45,8 @@ def solve(value, case, mesh, count, amplitude=1., ports=False):
     else:
         material = {'sphere': dict(eps_r=2.), 'eps': dict(eps_r=value),
                     'lorentz': dict(eps_r=2., lorentz_poles=[LorentzPole(omega_0=5e10, delta=1e9, kappa=value)]),
+                    'relative': dict(eps_r=2., lorentz_poles=[LorentzPole(
+                        omega_0=5e10, delta=1e9, kappa=RelativeStrength(1e21, value))]),
                     'debye': dict(eps_r=2., debye_poles=[DebyePole(delta_eps=value, tau=1e-11)])}[case]
         sim.add_material('d', **material)
         sim.add(Sphere((.006, .004, .004), value) if case == 'sphere' else BLOCK, material='d')
@@ -61,7 +64,8 @@ def refusal(call, value):
 @pytest.mark.parametrize('count', [2, 3])
 @pytest.mark.parametrize('mesh', ['uniform', 'graded'])
 @pytest.mark.parametrize('case,valid,bad', [
-    ('override', 4., .4), ('eps', 2., .2), ('sphere', 2.5e-3, 1e-5), ('lorentz', 1e21, 1e25), ('debye', 1., -1.9)])
+    ('override', 4., .4), ('eps', 2., .2), ('sphere', 2.5e-3, 1e-5), ('lorentz', 1e21, 1e25),
+    ('relative', 1., -1.), ('debye', 1., -1.9)])
 def test_bad_value_inside_jit_is_refused_as_on_one_device(case, valid, bad, mesh, count, derivative):
     """The override is worst in the last slab: its cells and time step must reach the user too."""
     if case == 'sphere' and derivative:
