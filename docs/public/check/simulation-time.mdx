@@ -244,6 +244,18 @@ rfx uses the other probes when there are any and marks the result
 same check on their own port signals, per drive, and warn when a drive does not
 pass.
 
+**The far field** (`compute_far_field(...).witness`, experimental). A probe can pass
+while a mode it barely sees still radiates into the direction you read. To judge the
+far field itself, name the frequencies and directions before the run:
+`add_ntff_box(..., witness=NTFFWitness(bins=(0,), directions=((theta, phi),)))`, with
+`bins` counted in the box's `freqs` and angles in radians. For each, the `witness` of
+`compute_far_field` bounds what the end of the record leaves out: `witnessed` when that
+is within 1 % of the field, otherwise `cannot judge`. It needs a fixed `n_steps` in `run()`
+on one device, and a drive that ends: `GaussianPulse` or `SinSquaredPulse`. Power and
+directivity get a verdict only when every angle of the output grid is named. The bound
+covers the modes it identified, not all that could be there. A pattern read from one
+drive of `result.drive_fields` has no verdict.
+
 **Tail extrapolation** (`result.ringdown.report`). Before completing, rfx
 rebuilds the port voltages and currents from the run's field samples and checks
 that they reproduce the run's own frequency-domain accumulators. After
