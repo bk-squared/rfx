@@ -237,6 +237,23 @@ def test_a_slot_stays_open_beside_a_solid_that_the_grid_rounds_into_it(end, more
     assert not across[6] and across[:6].all() and across[7:].all()
 
 
+@pytest.mark.parametrize("end", [6., 6.25, 6.5])
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_slot_between_two_grid_lines_closes_beside_a_joint(end, order):
+    """The slot from ``end`` to 6.75 holds no row. The added edge, from the sheet to the solid it touches, lies in metal.
+
+    Preflight names the gap where its two sides are Boxes added close after each other."""
+    shapes = [(0, 0, 7.7, 8.6, 18, 7.7), (9.4, 0, 7.7, 18, 18, 12), (8.6, 0, 7.7, 11, end, 12),
+              (6, 0, 7.7, 12, 5.25, 7.7), (6, 6.75, 7.7, 12, 18, 7.7)]
+    across = _solved([_box(*v) for v in shapes[::order]])[0][0][:18, :, 8].all(axis=0)
+    assert across.all()
+    sim = Simulation(domain=(18*H,)*3, dx=H, freq_max=8e9, snap="declared", boundary="pec")
+    for v in shapes[::order]:
+        sim.add(_box(*v), material="pec")
+    named = [str(issue) for issue in sim.preflight() if issue.code == "mesh_resolution"]
+    assert any("Gap between PEC structures" in text and f": {1000 * (6.75 - end):.0f}µm = " in text and "along y" in text for text in named), named
+
+
 @pytest.mark.parametrize("end", [5.3, 5.65])
 @pytest.mark.parametrize("order", [1, -1])
 def test_a_joint_at_one_lip_does_not_close_a_slot_that_a_solid_is_rounded_into(end, order):

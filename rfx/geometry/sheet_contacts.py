@@ -6,7 +6,9 @@ may own that cell. A joint is the missing edges, kept with the sheet they belong
 One rule keeps drawn gaps open. A joint is made only where all metal on its nodes, and all other joints that ask for a
 node that no drawing holds, belong together. Pieces belong together at a node when their drawings touch within ``REACH`` cells
 of it, directly or through other metal, in the same row across the corner and in the same period. A touch counts only in
-the rows that it covers in the drawing, so a drawn slot stays open beside it, also where the grid rounds a piece into the slot.
+the rows that it covers in the drawing, so no edge is added across a node line that lies in a drawn slot, also where the grid
+rounds a piece into the slot. A slot not much wider than a cell can still close, because metal is rounded to the grid: one between
+two node lines has no row of its own.
 The edge between two joined rows follows only where the drawn metal runs from one to the other. The drawing order has no effect.
 """
 from __future__ import annotations
