@@ -10,6 +10,10 @@ look right".
 
 This module is that witness for preflight.
 
+SNAPSHOT CHANGE, 2026-12-29 (#3068). Written before the regeneration. msl_y_clearance gains one
+line_beside_thin_absorber warning: its strip runs closer than 2.88 substrate heights to side absorbers of fewer than
+12 layers. No other report, count or order moves.
+
 SNAPSHOT CHANGE, 2026-12-29 (#3271). The advice to declare a wire port's radius also names a PolylineWire arm joined to
 the port and says that "an arm with radius=0 gets thinner with every refinement". That zero is the one number added to six
 stored reports with a wire port. No code, count or order moves.
