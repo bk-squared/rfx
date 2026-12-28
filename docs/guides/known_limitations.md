@@ -357,14 +357,13 @@ nearest mesh planes and join them with an upright sheet at each step.
 
 Tracker: #3890
 
-### A sheet that touches a metal solid inside a cell leaves a slot open
+### A sheet that ends on a round, slanted or imported metal solid inside a cell can stay open
 
-A flat PEC sheet covers a mesh edge when all of the edge lies in it. A solid covers a cell
-when it holds the centre. If the two meet in the second half of a cell, no metal covers
-that cell. Behind a screen drawn closed in this way, the peak field was 5.3, 5.1 and 4.1 %
-of the field without a screen on 1, 0.5 and 0.25 mm cells. Two sheets that meet at an edge
-inside cells, one flat and one upright, leave the same slot. Put the joint on a mesh node,
-or let the sheet reach one cell into the solid.
+A flat PEC sheet that ends inside a cell on a `Box`, or on an upright sheet, is joined to it. A solid of another shape
+(`Cylinder`, `Sphere`, `OrientedBox`, `MeshShape` or a shape of your own) gets no such joint. It covers the cells whose
+centres it holds, and the sheet covers the mesh edges that lie wholly in it. If the two meet in the second half of a
+cell, a slot one cell wide stays open, and no message names it. On 1 mm cells a strip that ends at x = 12.9 mm on the
+side of a rod shares no mesh node with it; one that ends at 12.4 mm does. Let the sheet reach one cell into the solid.
 
 Tracker: #3891
 

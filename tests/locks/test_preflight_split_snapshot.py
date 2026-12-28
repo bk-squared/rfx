@@ -10,6 +10,10 @@ look right".
 
 This module is that witness for preflight.
 
+SNAPSHOT CHANGE, 2026-12-29 (#3271). The advice to declare a wire port's radius also names a PolylineWire arm joined to
+the port and says that "an arm with radius=0 gets thinner with every refinement". That zero is the one number added to six
+stored reports with a wire port. No code, count or order moves.
+
 SNAPSHOT CHANGE, 2026-12-26 (#3093). ``conformal_fine_dx`` reports a TE10 cutoff of 6.554 GHz, was 6.552 GHz: the
 check now names the cutoff on the time step of the run, sin(pi f dt) / dt = c k_c / 2, as the run does. Only that number
 is regenerated.
