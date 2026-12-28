@@ -116,6 +116,9 @@ SNAPSHOT CHANGE, 2026-12-26, wavelength with poles. dispersive_pole_at_face gain
 the wavelength in a material now counts its poles. Beside the slab's resonance at 3 GHz the shortest wavelength is
 9.15 mm, 9.1 cells of 1 mm, and 15 are needed.
 
+SNAPSHOT CHANGE, 2026-12-28 (#3573). leontovich_thin_film_offband and refplane_near_field: two messages called a
+pulse's f0 the centre of its drive; they now name it f0, so only the digits parsed from that text move.
+
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change
 to those structured observables; each updated case skips visibly.
 

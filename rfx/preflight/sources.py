@@ -190,6 +190,58 @@ def _validate_cfg_no_sources(self, _w) -> None:
         )
 
 
+def _class_pulse(sim, entry, waveform, *, waveguide=False):
+    """The pulse object a drive declared by waveform name samples, or None."""
+    from rfx.sources.sources import GaussianPulse, ModulatedGaussian
+
+    f0 = getattr(entry, "f0", None)
+    f0 = float(sim._freq_max) / 2.0 if f0 is None else float(f0)
+    if waveguide:
+        from rfx.preflight.waveguide import _waveguide_source_freqs
+
+        try:
+            freqs = _waveguide_source_freqs(sim, entry)
+        except (TypeError, ValueError):
+            pass
+        else:
+            f0 = float(sim._resolve_waveguide_f0(entry, freqs))
+    bw, amp = float(entry.bandwidth), float(entry.amplitude)
+    if not (f0 > 0.0 and bw > 0.0):
+        return None
+    if waveform == "modulated_gaussian":
+        return ModulatedGaussian(f0=f0, bandwidth=bw, amplitude=amp)
+    if waveform == "differentiated_gaussian":
+        return GaussianPulse(f0=f0, bandwidth=bw, amplitude=amp)
+    return None
+
+
+def drive_pulses(sim):
+    """Every excited drive as ``(kind, entry, waveform object or None)``."""
+    from rfx._declarations import drive_groups
+    from rfx.sources.port_drive import PreparedDrive
+    pending = []
+    for group, entries in drive_groups(sim):
+        for entry in entries:
+            if group in ("_ports", "_msl_ports"):
+                kind = "source/port" if group == "_ports" else "MSL port"
+                wf = getattr(entry, "waveform", None)
+                if isinstance(wf, PreparedDrive):
+                    wf = wf.declaration
+            elif group == "_coaxial_ports":
+                kind, wf = "coaxial port", getattr(entry, "excitation", None)
+            elif group == "_waveguide_ports":
+                kind = "waveguide port"
+                wf = _class_pulse(sim, entry, getattr(entry, "waveform", None), waveguide=True)
+            elif group == "_floquet_ports":
+                kind, wf = "Floquet port", _class_pulse(sim, entry, "differentiated_gaussian")
+            else:
+                kind = "TF/SF source"
+                wf = entry.waveform
+                wf = _class_pulse(sim, entry, wf) if isinstance(wf, str) else wf
+            pending.append((kind, entry, wf))
+    return pending
+
+
 def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     """Warn when a pulse waveform is unresolved by the time step.
 
@@ -224,52 +276,7 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     if grid is not None:
         from rfx.stepping.step_count import uniform_step_dt
         dt = float(uniform_step_dt(grid, self._stencil_order))
-    from rfx.sources.sources import GaussianPulse, ModulatedGaussian
-
-    def _class_pulse(entry, waveform, *, waveguide=False):
-        f0 = getattr(entry, "f0", None)
-        f0 = float(self._freq_max) / 2.0 if f0 is None else float(f0)
-        if waveguide:
-            from rfx.preflight.waveguide import _waveguide_source_freqs
-
-            try:
-                freqs = _waveguide_source_freqs(self, entry)
-            except (TypeError, ValueError):
-                pass
-            else:
-                f0 = float(self._resolve_waveguide_f0(entry, freqs))
-        bw, amp = float(entry.bandwidth), float(entry.amplitude)
-        if not (f0 > 0.0 and bw > 0.0):
-            return None
-        if waveform == "modulated_gaussian":
-            return ModulatedGaussian(f0=f0, bandwidth=bw, amplitude=amp)
-        if waveform == "differentiated_gaussian":
-            return GaussianPulse(f0=f0, bandwidth=bw, amplitude=amp)
-        return None
-
-    from rfx._declarations import drive_groups
-    from rfx.sources.port_drive import PreparedDrive
-    pending = []
-    for group, entries in drive_groups(self):
-        for entry in entries:
-            if group in ("_ports", "_msl_ports"):
-                kind = "source/port" if group == "_ports" else "MSL port"
-                wf = getattr(entry, "waveform", None)
-                if isinstance(wf, PreparedDrive):
-                    wf = wf.declaration
-            elif group == "_coaxial_ports":
-                kind, wf = "coaxial port", getattr(entry, "excitation", None)
-            elif group == "_waveguide_ports":
-                kind = "waveguide port"
-                wf = _class_pulse(entry, getattr(entry, "waveform", None), waveguide=True)
-            elif group == "_floquet_ports":
-                kind, wf = "Floquet port", _class_pulse(entry, "differentiated_gaussian")
-            else:
-                kind = "TF/SF source"
-                wf = entry.waveform
-                wf = _class_pulse(entry, wf) if isinstance(wf, str) else wf
-            pending.append((kind, entry, wf))
-    for kind, entry, wf in pending:
+    for kind, entry, wf in drive_pulses(self):
         if wf is None or isinstance(wf, str):
             continue
         try:

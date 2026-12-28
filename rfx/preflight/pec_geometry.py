@@ -201,9 +201,9 @@ def _validate_cfg_thin_conductor_surface_impedance(self, _w) -> None:
         thick-conductor (Leontovich) model is invalid for thin films;
         the DC sheet path (omit ``surface_impedance_f0``) is the
         correct model there.
-    (b) ``|f0 - source centre| / source centre > 0.20`` — Rs is frozen
+    (b) ``|f0 - source f0| / source f0 > 0.20`` — Rs is frozen
         at ``f0`` with relative band error ``|sqrt(f/f0)-1|``; a source
-        band centred far from f0 makes that error claims-relevant.
+        band read far from f0 makes that error claims-relevant.
 
     Thresholds 3x and 20% are fixed by the implementation
     contract.
@@ -269,9 +269,9 @@ def _validate_cfg_thin_conductor_surface_impedance(self, _w) -> None:
                     PreflightWarning(
                         f"surface_impedance_f0 thin conductor #{i}: "
                         f"f0 = {f0:.4g} Hz is more than 20% away from "
-                        f"the source centre frequency {sf:.4g} Hz. Rs "
+                        f"the source's f0 = {sf:.4g} Hz. Rs "
                         f"is frozen at f0 with relative band error "
-                        f"|sqrt(f/f0)-1| — at the source centre that "
+                        f"|sqrt(f/f0)-1| — at the source's f0 that "
                         f"is {abs(math.sqrt(sf / f0) - 1.0):.1%}. Set "
                         f"surface_impedance_f0 to the band centre you "
                         f"actually analyse.",

@@ -96,7 +96,8 @@ def run_after_admission(
 
     self, _ = admit_host_assembly(self, devices)
     _distributed_run = devices is not None and len(devices) > 1
-    _solve_assembly = self._auto_preflight(skip=skip_preflight, context="run", check_ntff="advisory", prepare=True, distributed=_distributed_run, conformal=bool(conformal_pec), realization_options=(subpixel_smoothing, bool(conformal_pec)))
+    _solve_assembly = self._auto_preflight(skip=skip_preflight, context="run", check_ntff="advisory", prepare=True, distributed=_distributed_run, conformal=bool(conformal_pec), realization_options=(subpixel_smoothing, bool(conformal_pec)),
+                                           read_freqs=None if compute_s_params is False else s_param_freqs)
     _diagnostics = _solve_assembly.diagnostics
 
     self._check_stencil_order_supported(distributed=_distributed_run)

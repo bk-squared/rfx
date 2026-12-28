@@ -989,10 +989,10 @@ def wire_port_radius_findings(sim, grid=None) -> list[dict]:
             not_judged(None, f"preflight_wire_port_radius for {name}")
             continue
         if f0 is not None:
-            f_c, f_c_from = float(f0), "the port's pulse centre f0"
+            f_c, f_c_from = float(f0), "the f0 of the port's pulse"
         else:
             f_c = float(sim._freq_max) / 2.0
-            f_c_from = "freq_max/2, the default pulse centre"
+            f_c_from = "freq_max/2, the f0 of the default pulse"
         dX = 2.0 * math.pi * f_c * (MU_0 * length / (2.0 * math.pi)) * math.log(2.0)
         out.append(dict(index=index, component=pe.component,
                         excite=bool(pe.excite), length=length,

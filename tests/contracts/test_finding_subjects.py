@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 116
+    assert len(CODE_SCOPE) == 117
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 86, 'place': 3, 'model': 25, 'mixed': 2}
+        'object': 87, 'place': 3, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -1407,6 +1407,16 @@ def test_lumped_terminal_contact_unavailable_subject():
     check_report(sim, report)
     finding, = report.by_code('lumped.terminal_contact_unavailable')
     assert (finding.scope, finding.subjects) == ('object', ('port[0]',))
+
+
+def test_drive_far_below_peak_names_the_drive():
+    from rfx import GaussianPulse, Simulation
+    sim = Simulation(freq_max=1.5e9, domain=(.06, .06, .06), dx=.006, cpml_layers=4)
+    sim.add_source((.03, .03, .03), 'ez', waveform=GaussianPulse(1.4e9, .3), amplitude_kind='current')
+    sim.add_dft_plane_probe(axis='z', coordinate=.036, component='ez', freqs=[1.4e9])
+    report = sim.preflight()
+    assert [issue.subjects for issue in report.by_code('drive_far_below_peak')] == [('port[0]',)]
+    check_report(sim, report)
 
 
 def test_scene_code_coverage(request):
