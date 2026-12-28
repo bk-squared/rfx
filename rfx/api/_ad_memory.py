@@ -212,8 +212,10 @@ class _AdMemoryMixin:
         the real scan carry except declared linear accumulators; box tape
         saves six write-window arrays for designed permittivity and
         conductivity, or three for occupancy, plus streaming observation
-        phase residuals read from the realized measurement carry, one for each
-        far-field face. The step index of a box run adds 4 bytes per step, however the run is
+        phase residuals read from the realized measurement carry. The six far-field
+        faces share one phase; JAX 0.12.1 and later keep it once per face, and the
+        estimate counts what the installed JAX keeps. The index of the step adds
+        4 bytes per step to a tape that is not the bound named below, however it is
         segmented. Carried closed-box incident-line arrays add their realized resident bytes.
         A permittivity-only design on
         a lossless window keeps three arrays: the estimate is then an upper

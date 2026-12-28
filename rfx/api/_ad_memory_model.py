@@ -3,10 +3,12 @@
 """
 from __future__ import annotations
 
-from rfx._internal._precision import resolve_coefficient_dtype
-
 import math
+import re
 
+import jax
+
+from rfx._internal._precision import resolve_coefficient_dtype
 from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.model.design_box import design_box_bounds, design_box_window
 
@@ -19,23 +21,33 @@ NTFF_FACES = tuple(f"ntff.{axis}_{side}" for axis in "xyz" for side in ("lo", "h
 
 STEP_INDEX_BYTES = 4
 
+PHASE_PER_FACE_JAX = (0, 12, 1)
+
+
+def ntff_phase_faces():
+    """The far-field faces with their own phase in the compiled program: all six from JAX 0.12.1, else one for all.
+
+    Counted in the buffer assignments of 0.10.2, 0.11.1 and 0.12.1. The versions between the last two were not read.
+    """
+    version = tuple(map(int, re.findall(r"\d+", jax.__version__)[:3]))
+    return NTFF_FACES if version >= PHASE_PER_FACE_JAX else NTFF_FACES[:1]
+
 
 def box_observation_residual_bytes(excluded):
     """Read streaming observation phase sizes from the realized carry leaves.
 
     Each DFT-plane and flux accumulator is a (total, compensation) pair.
     print_saved_residuals on a box saves only the total's (nf, 1, 1) phase
-    per plane/flux component, not its spatial accumulator. Each NTFF face counts its own (nf, 1, 1, 4)
-    phase: the compiler may keep the real and the imaginary part of the shared phase once per face, and
-    one that keeps a single copy stores less. Neither face sums nor Kahan compensation are
-    per-step residuals. Frequency count and dtype come from read_carry.
+    per plane/flux component, not its spatial accumulator. The six NTFF faces share one (nf, 1, 1, 4)
+    phase, which the compiler keeps once or once per face (:func:`ntff_phase_faces`). Neither face sums
+    nor Kahan compensation are per-step residuals. Frequency count and dtype come from read_carry.
     """
-    size = 0
+    size, faces = 0, ntff_phase_faces()
     for leaf in excluded:
         if (leaf["name"].startswith(("dft_planes[", "flux_monitors["))
                 and leaf["name"].endswith("[0]")):
             size += leaf["bytes"] // math.prod(leaf["shape"][1:])
-        elif leaf["name"] in NTFF_FACES:
+        elif leaf["name"] in faces:
             size += leaf["bytes"] // math.prod(leaf["shape"][1:-1])
     return size
 

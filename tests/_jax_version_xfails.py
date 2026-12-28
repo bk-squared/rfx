@@ -8,8 +8,8 @@ The jax 0.12.1 run 44523333144 found the newest-jax failures tracked in #2896.
 Runs 47896248516 and 48809089969 passed 14 of its rows (XPASS strict on both), so those rows are no longer listed.
 After #3866 four graded wire caller-JIT checks and the graded PMC design box pass on both 0.12.1 and 0.12.2.
 The two-port fixture changed its worst drive on those versions. Only the passive winner expectation is marked.
-The memory estimate counts one phase for each far-field face and the step index, as 0.12.1 stores them, so the tape-term
-row starts at 0.12.2.
+From 0.12.1 the memory estimate counts one phase for each far-field face, as the compiled program stores them, and it
+counts the step index, so the tape-term row starts at 0.12.2.
 The graded lumped JIT case passed on 0.12.2, where nine other IDs failed in run 50825531491 (#3654).
 Each entry applies from its first affected version up to, but excluding, any version in _UNTIL.
 A passing test with an active mark fails the job (strict XPASS).
