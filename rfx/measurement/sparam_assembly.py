@@ -441,7 +441,8 @@ def _mixed_flux_magnitude_override(
     i came out negative and was clipped to zero — tracked for BOTH the
     driven port's net launched power and every receive port's arriving
     power, because either sign defect silently produces a plausible
-    ``|S| = 0`` instead of failing loudly.
+    ``|S| = 0`` instead of failing loudly. A column in ``refused_columns``
+    is NaN, not zero, and marks neither.
     """
     S_wave = jnp.asarray(S_wave)
     n_tot = int(S_wave.shape[0])
@@ -453,14 +454,15 @@ def _mixed_flux_magnitude_override(
         col = loc if fam == "lw" else n_lw + loc
         s_jj = np.asarray(jax.lax.stop_gradient(S_wave[col, col, :]))
         one_minus = 1.0 - np.abs(s_jj) ** 2
-        ill_cond[col, :] = one_minus < ill_cond_floor
+        refused = col in refused_columns
+        ill_cond[col, :] = (one_minus < ill_cond_floor) & (not refused)
         if fam == "lw":
             p_net = box_lw[run_idx, loc, :]
         else:
             p_net = msl_away_signs[loc] * plane_msl[run_idx, loc, :]
-        neg_power[col, :] |= p_net < 0.0
+        neg_power[col, :] |= (p_net < 0.0) & (not refused)
         p_inc = np.clip(p_net, 0.0, None) / np.clip(one_minus, ill_cond_floor, None)
-        safe_pinc = (np.full_like(p_inc, np.nan) if col in refused_columns
+        safe_pinc = (np.full_like(p_inc, np.nan) if refused
                      else np.where(p_inc > 0.0, p_inc, np.where(p_net == 0.0, np.nan, np.inf)))
         for i in range(n_tot):
             if i == col:
@@ -469,7 +471,7 @@ def _mixed_flux_magnitude_override(
                 p_arr = -box_lw[run_idx, i, :]
             else:
                 p_arr = -msl_away_signs[i - n_lw] * plane_msl[run_idx, i - n_lw, :]
-            neg_power[i, :] |= p_arr < 0.0
+            neg_power[i, :] |= (p_arr < 0.0) & (not refused)
             mag = np.sqrt(np.clip(p_arr, 0.0, None) / safe_pinc)
             S_out = S_out.at[i, col, :].set(
                 (jnp.asarray(mag) * exp_j(jnp.angle(S_wave[i, col, :]), xp=jnp)).astype(S_wave.dtype)
