@@ -326,6 +326,19 @@ sim.add_lumped_rlc((0.03, 0.02, 0.01), "ez", R=50.0, C=0.2e-12)
 single-device `forward()` path, `rlc_values_override={0: {"R": R}}` makes a
 component value differentiable. The key is the element's registration order.
 
+Under a pad wider than one cell, put the element on every edge row across the
+pad. On a single row the current has to gather from the full width into one
+cell, which adds a series inductance the real part does not have: for 100 Ω
+across a 0.2 mm gap in a 1 mm wide strip, 0.09, 0.13 and 0.17 nH at 10 GHz on
+cells of 0.2, 0.1 and 0.05 mm. It keeps growing as the mesh is refined.
+
+For a total resistance `R_total`, a pad N equal cells wide and a gap M equal cells
+long, fill all N + 1 rows along the whole gap: `R=N*R_total/M` on each edge of the
+inner rows and `R=2*N*R_total/M` on each edge of the two end rows. A resistive film
+over the gap gives the same impedance in one call: `add_thin_conductor` with
+`sigma_bulk * thickness` equal to `gap / (R_total * width)` and `sigma_bulk` below
+1e6 ([Thin conductors](/rfx/model/conductors/#thin-conductors)).
+
 ## Microstrip ports
 
 `add_msl_port` spans the full width under the trace and extracts the line's
