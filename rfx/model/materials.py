@@ -204,6 +204,8 @@ def assemble_cells(
                        and sim._boundary == "cpml" and sim._cpml_layers > 0)
     from rfx.geometry.smoothing import UnextendableShape, continued_conductor_shape, warn_unextendable_shapes
     conductor_findings: list[UnextendableShape] = []
+    drawn_metal: list = []
+    pinned: list = []
 
     sections = realize_sections(sim._geometry, grid)
     for declared_entry, entry in zip(sim._geometry, sections, strict=True):
@@ -218,6 +220,7 @@ def assemble_cells(
                     domain_faces=domain_faces, nominal_grid=grid)
             if assembly_entries is not None:
                 assembly_entries.append((id(declared_entry), cells, sheet, wire, solved_shape))
+            drawn_metal.append((solved_shape, sheet if wire is None else wire))
             if cells is not None:
                 with contact_context():
                     pec_mask = pec_mask | cells
@@ -286,12 +289,15 @@ def assemble_cells(
     if include_thin_conductors:
         materials, pec_mask = _fold_thin_conductors(
             sim, grid, materials, pec_mask, pec_shapes, _pec_sheets,
-            sheet_specs, geometry_masks, assembly_entries, conductor_findings)
+            sheet_specs, geometry_masks, assembly_entries, conductor_findings, drawn_metal)
 
     if include_thin_conductors:
         from rfx.materials.thin_conductor import pinned_sheet_spec
-        for _ps in getattr(sim, "_pinned_sheets", ()) or ():
-            _pec_sheets.append(pinned_sheet_spec(grid, _ps))
+        pinned = [pinned_sheet_spec(grid, _ps) for _ps in getattr(sim, "_pinned_sheets", ()) or ()]
+        _pec_sheets.extend(pinned)
+    from rfx.geometry.sheet_contacts import join_sheets_to_metal
+    join_sheets_to_metal(drawn_metal, _pec_sheets, assembly_entries, grid=grid, coords=_coords, cell_sizes=_cell_sizes,
+                          domain_faces=domain_faces, pinned=pinned)
 
     boundary_pec_shapes: list = []
     conformal_faces = () if nonuniform else grid.conformal_faces
@@ -357,7 +363,7 @@ def _optional_pec_mask(mask, has_pec_cells):
 
 
 def _fold_thin_conductors(sim, grid, materials, pec_mask, pec_shapes, pec_sheets,
-                          sheet_specs, geometry_masks, assembly_entries, findings):
+                          sheet_specs, geometry_masks, assembly_entries, findings, drawn_metal):
     """Continue declarations and apply the one model fold in declared order."""
     from rfx.model.film_geometry import prepare_film_footprints
     conductors = [replace(tc, shape=continued_conductor_shape(
@@ -376,6 +382,7 @@ def _fold_thin_conductors(sim, grid, materials, pec_mask, pec_shapes, pec_sheets
                                      None, tc.shape))
         if tc.is_pec:
             pec_shapes.append(tc.shape)
+            drawn_metal.append((tc.shape, pec_sheets[-1]))
     return materials, pec_mask
 
 

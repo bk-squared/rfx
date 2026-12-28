@@ -17,7 +17,7 @@ import numpy as np
 
 from rfx.preflight.realization import _RealizedPEC
 from rfx.preflight._common import PreflightReport as PreflightReport
-from rfx.boundaries.pec import SheetSpec
+from rfx.boundaries.pec import SheetSpec, joined_footprint, with_joints
 
 
 
@@ -818,7 +818,7 @@ def _with_sheet_spans(sim, conductors):
         pin_specs = conductors.sheets[-len(pinned):]
         pin_masks = [interior_lattice_mask(sheet.footprint, grid) for sheet in pin_specs]
         from rfx.boundaries.pec import _sheet_edge_masks
-        report_sheets = [entry.sheet for entry in interior if entry.sheet is not None]
+        report_sheets = [part for entry in interior if entry.sheet is not None for part in with_joints(entry.sheet)]
         report_sheets += [replace(sheet, footprint=mask)
                           for sheet, mask in zip(pin_specs, pin_masks, strict=True)]
         union = _sheet_edge_masks(report_sheets, grid.shape, ctx.periodic)
@@ -830,7 +830,7 @@ def _with_sheet_spans(sim, conductors):
         if entry.sheet is None or bounds is None:
             continue
         spans[entry.label] = tuple(None if a == entry.sheet.normal_axis else solved_sheet_span(
-            entry.sheet.footprint, a, nodes[a], float(bounds[0][a]), float(bounds[1][a]),
+            joined_footprint(entry.sheet, ctx.periodic, whole_rows=True), a, nodes[a], float(bounds[0][a]), float(bounds[1][a]),
             float(sim._domain[a]), union=union, volume_edges=volume_edges, fed=fed,
             normal_axis=entry.sheet.normal_axis, surroundings=around,
             periodic='xyz'[a] in getattr(grid, 'periodic_axes', '')) for a in range(3))
