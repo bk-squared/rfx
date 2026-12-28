@@ -49,6 +49,16 @@ def test_real_source_spectrum_including_unused_bins(dtype, tol):
             np.testing.assert_array_equal(actual[:, 1], 0)
 
 
+def test_close_bins_keep_a_margin_to_the_tolerance_on_every_processor():
+    """Two bins a quarter of a cycle apart over the pulse: without the second solve the error is 0.76 to 1.0 of it."""
+    freqs, dt = jnp.asarray([6.4e9, 8.4e9], jnp.float32), 3.8131497390620115e-12
+    rng = np.random.default_rng(0)
+    target = jnp.asarray(rng.normal(size=(2, 40)) + 1j * rng.normal(size=(2, 40)), jnp.complex64)
+    (weights,) = _checked_wavelet_coefficients(freqs, dt, 32, (target,))
+    error = np.abs(_spectrum(freqs, dt, 32, weights) - np.asarray(target)).max(axis=0)
+    assert (error <= 5e-5 * np.abs(np.asarray(target)).max(axis=0)).all()
+
+
 def test_bright_neighbour_cannot_mask_leakage_into_a_zero_bin():
     target = jnp.array([[1e6j, 1j], [0j, 0j]], jnp.complex64)
     actual = jnp.array([[1e6j, 1j], [1j, .001j]], jnp.complex64)

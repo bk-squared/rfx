@@ -59,8 +59,10 @@ def _wavelet_matches(target, actual, tolerance):
 
 
 def _checked_wavelet_coefficients(freqs, dt, length, targets, dtype=None):
-    """Check the injected real pulses at all bins, including zero targets.
+    """Solve the injected real pulses and check their spectra at all bins, including zero targets.
 
+    Close bins make the solve lose digits, and how many depends on the processor. The spectrum that the pulses
+    really have shows the loss; the same solve of the difference gives it back.
     Magnetic targets already include their half-step phase. Stream both
     kinds at the E stamp, retaining only two spectra per source.
     """
@@ -71,15 +73,18 @@ def _checked_wavelet_coefficients(freqs, dt, length, targets, dtype=None):
     tolerance = 1e-12 if double else 1e-4
     zeros = tuple(jnp.zeros(t.shape, cdtype) for t in targets)
 
-    def sample(n, accumulators):
-        basis = _wavelet_basis(freqs, dt, length, n, real)
-        return tuple(accumulate(acc, _wavelet_sample(basis, w).astype(real),
-                                n, freqs, dt, kind="E")
-                     for acc, w in zip(accumulators, weights))
+    def realized(weights):
+        def sample(n, accumulators):
+            basis = _wavelet_basis(freqs, dt, length, n, real)
+            return tuple(accumulate(acc, _wavelet_sample(basis, w).astype(real),
+                                    n, freqs, dt, kind="E")
+                         for acc, w in zip(accumulators, weights))
+        return tuple(total for total, _ in jax.lax.fori_loop(0, length, sample, tuple((z, z) for z in zeros)))
 
-    spectra = jax.lax.fori_loop(0, length, sample, tuple((z, z) for z in zeros))
+    weights = tuple(w + _wavelet_coefficients(freqs, dt, length, target - actual, real)
+                    for w, target, actual in zip(weights, targets, realized(weights)))
     valid = jnp.asarray(True)
-    for target, w, (actual, _) in zip(targets, weights, spectra):
+    for target, w, actual in zip(targets, weights, realized(weights)):
         valid &= jnp.all(jnp.isfinite(w)) & _wavelet_matches(target, actual, tolerance)
 
     def require_reliable(ok):
