@@ -37,6 +37,7 @@ def _divider(wall, driven, graded=False, along=False):
 def test_the_wall_port_drives_the_whole_structure():
     half, whole = (np.asarray(_divider(wall, "centre", along=True).forward(
         n_steps=400, port_s11_freqs=FREQS, skip_preflight=True).s_params) for wall in (True, False))
+    assert np.isfinite(half).all() and np.isfinite(whole).all()
     assert np.abs(whole[1, 0]).max() > 0.05
     np.testing.assert_allclose(half, whole, rtol=0, atol=1e-4)
 

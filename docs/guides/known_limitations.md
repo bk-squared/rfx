@@ -147,7 +147,7 @@ With lumped and wire ports in one model, `run()` on a uniform mesh refuses to
 form S; `forward()` returns every column there. On a graded mesh both calls do.
 
 Graded scans also accept mixed wire and lumped ports, with wires first.
-Uniform scans require a single family. Uniform multi-device runs still
+The uniform scan of `run()` requires a single family. Uniform multi-device runs still
 refuse passive wire ports. A single passive wire on one device or on
 several graded slabs gives a warning and no S by default. Requesting S
 explicitly requires a drive for that wire.
