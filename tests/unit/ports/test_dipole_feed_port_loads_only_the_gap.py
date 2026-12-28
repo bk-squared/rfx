@@ -86,8 +86,9 @@ def _assert_realized(sim, n_arm):
     assert (i, j) == ((nx - 1) // 2, (ny - 1) // 2) and nx % 2 == 1
 
 
-def test_the_feed_tip_radial_field_is_the_same_on_the_loaded_and_free_sides():
-    sim, names, n_arm = _dipole("cpml")
+@pytest.mark.parametrize("radius", [0., .1])
+def test_the_feed_tip_radial_field_is_the_same_on_the_loaded_and_free_sides(radius):
+    sim, names, n_arm = _dipole("cpml", radius_ratio=radius)
     _assert_realized(sim, n_arm)
     res = sim.run(n_steps=N_STEPS, skip_preflight=True, compute_s_params=False)
     ts = dict(zip(names, np.asarray(res.time_series).T))
@@ -105,12 +106,3 @@ def test_the_feed_tip_radial_field_is_the_same_on_the_loaded_and_free_sides():
             f"the peak, peak ratio {ratio:.4f}. The port's 50 ohm load is on "
             f"the {plus[:2].upper()} edge leaving the feed node as well as on "
             f"the gap (#1236: that edge was pinned to ~0.09 of its mirror).")
-
-
-def test_the_same_dipole_refuses_a_declared_filament_radius(monkeypatch):
-    import jax
-
-    sim, _, _ = _dipole("cpml", radius_ratio=.1)
-    monkeypatch.setattr(jax.lax, "scan", lambda *a, **k: pytest.fail("stepped"))
-    with pytest.raises(ValueError, match="resolve the wire as a volume"):
-        sim.run(n_steps=1, skip_preflight=True, compute_s_params=False)

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 from rfx._internal._precision import resolve_field_dtype
 from rfx._plotting import _pyplot
+from rfx._traced_inputs import host_loop
 from rfx.measurement.resonance_tracking import ResonanceMetric
 
 
@@ -414,6 +415,7 @@ class ConvergenceResult:
         return text
 
 
+@host_loop
 def convergence_study(
     sim_factory: Callable,
     dx_values: ArrayLike,
@@ -501,6 +503,7 @@ def convergence_study(
     )
 
 
+@host_loop
 def quick_convergence(
     sim: object,
     *,

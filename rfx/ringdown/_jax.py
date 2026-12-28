@@ -322,8 +322,11 @@ def _qr_masked(A, mask):
     scaling does not change a full-rank least-squares solution, so treating it
     as a constant leaves the derivative unchanged) and 1 on padded columns.
     """
+    from functools import partial
+
     import jax
     import jax.numpy as jnp
+    from rfx.core.jax_utils import one_matrix_per_call
     mask = jnp.real(mask)
     A = A * mask.astype(A.dtype)[None, :]
     norms = jnp.sqrt(jnp.sum(jnp.abs(A) ** 2, axis=0))
@@ -331,7 +334,7 @@ def _qr_masked(A, mask):
     aug = jnp.diag((1.0 - mask).astype(A.dtype))
     A_aug = jnp.concatenate([A / norms.astype(A.dtype)[None, :], aug], axis=0)
     with jax.default_matmul_precision("highest"):
-        Q, R = jnp.linalg.qr(A_aug, mode="reduced")
+        Q, R = one_matrix_per_call(partial(jnp.linalg.qr, mode="reduced"))(A_aug)
     return Q, R, norms
 
 

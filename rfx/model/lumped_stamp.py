@@ -12,7 +12,7 @@ from rfx._internal._grid_metric import field_index
 import jax.numpy as jnp
 
 from rfx.grid import Grid
-from rfx.core.yee import lumped_axis, lumped_components
+from rfx.core.yee import electric_cells, lumped_axis, lumped_components
 
 if TYPE_CHECKING:
     from rfx.sources.sources import LumpedPort
@@ -141,20 +141,15 @@ def port_sigma(grid, position_ijk: tuple[int, int, int],
     return d_par / (impedance * d_perp[0] * d_perp[1])
 
 
-def _stamp_lumped(materials, cell, value, component, total_name, record_name):
+def _stamp_lumped(materials, cell, value, component, volume_name, record_name):
     i, j, k = (int(c) for c in cell)
     axis = lumped_axis(component)
-    total = getattr(materials, total_name)
-    cells = getattr(materials, total_name + "_cells_xyz", None)
     parts = list(lumped_components(getattr(materials, record_name, None)))
     own = parts[axis]
     if own is None:
-        own = jnp.zeros_like(total if cells is None else cells[axis])
+        own = jnp.zeros_like(electric_cells(materials, volume_name, axis))
     parts[axis] = own.at[i, j, k].add(value)
-    updates = {record_name: tuple(parts)}
-    if cells is None:
-        updates[total_name] = total.at[i, j, k].add(value)
-    return materials._replace(**updates)
+    return materials._replace(**{record_name: tuple(parts)})
 
 
 def stamp_lumped_sigma(materials, cell, value, component):
@@ -163,12 +158,9 @@ def stamp_lumped_sigma(materials, cell, value, component):
     ``component`` (``"ex"``, ``"ey"`` or ``"ez"``) is the edge the element
     sits on: the edge that starts at ``cell``'s node along that axis.
 
-    With component cells only the edge record receives the stamp.
-    With one array the stamp goes into ``materials.sigma`` as before -- a reader that wants
-    the total conductivity at the cell still finds it there -- and into
-    component ``component`` of ``materials.sigma_lumped``, which the E update
-    removes before averaging over the edge's four cells and adds back at this
-    cell, to that component only. A port's load is a device across one edge,
+    The stamp goes into component ``component`` of ``materials.sigma_lumped`` only.
+    The E update averages ``materials.sigma`` over the edge's four cells and adds
+    the stamp at this cell, to that component only. A port's load is a device across one edge,
     not a property of a cell volume: averaged, a 50 ohm wire port read
     |S11| = 0.20 against the closed-form 1/3, and a lumped port inside a CPML
     dielectric read a non-physical |S11| = 1.86. Added back to all
@@ -408,3 +400,36 @@ def setup_wire_port(grid, port, materials, pec_edge_masks=None, *, radius_sim=No
             _terminal_preparation.stamped(_terminal_owner, grid, materials, cell,
                 port.component, sp, "setup_wire_port", aggregate_only=True)
     return materials
+
+
+def wire_port_realized_cells(grid, pe):
+    """The E-edge cells a wire port drives on ``grid``, either mesh lane.
+
+    The production endpoint snap and the shared half-open edge span
+    (``wire_port_edge_span`` / ``_wire_port_cells``), so a preflight reader
+    and the runner count the same driven edges. Indices are into the padded
+    arrays. May raise; callers that must not crash catch.
+    """
+    from rfx.sources.sources import (
+        WirePort, _wire_port_cells, wire_port_edge_span,
+    )
+    from rfx.model.graded_grid import NonUniformGrid
+    from rfx._internal._periodic import interval_indices
+    axis = {"ex": 0, "ey": 1, "ez": 2}[pe.component]
+    end = list(pe.position)
+    end[axis] += pe.extent
+    if isinstance(grid, NonUniformGrid):
+        start_idx, end_idx = interval_indices(grid, pe.position, tuple(end))
+        lo, hi = sorted((start_idx[axis], end_idx[axis]))
+        first, last = wire_port_edge_span(
+            grid, axis, lo, hi, float(pe.position[axis]),
+            float(end[axis]))
+        cells = []
+        for k in range(first, last + 1):
+            cell = list(start_idx)
+            cell[axis] = k
+            cells.append(tuple(cell))
+        return cells
+    wp = WirePort(start=tuple(pe.position), end=tuple(end),
+                  component=pe.component, impedance=pe.impedance, allow_in_absorber=pe.allow_in_absorber)
+    return list(_wire_port_cells(grid, wp))

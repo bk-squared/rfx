@@ -383,11 +383,11 @@ def _plan_geometry(rd: Reader, entries: list[_Entry], materials: dict[str, Mater
                 "and the CAD route has no STEP writer yet",
             )
         elif e.kind == "polyline_wire":
-            raise rd.refuse(
-                f"{what} polyline_wire",
-                "rfx realizes it as a sub-cell thin wire; a swept round wire with "
-                "joints needs the CAD route, and there is no STEP writer yet",
-            )
+            from rfx.interop.emitters._wire import wire_cylinders
+            for params in wire_cylinders(e.params, what, rd.refuse):
+                segment = _Entry(e.index, "cylinder", params, e.material)
+                _round_solid(rd, what, segment, mat, domain, names, solids)
+            notes.approx.append(f"{what} uses round segments at the declared wire radius.")
         else:
             raise rd.refuse(f"{what} shape kind {e.kind!r}", "unknown shape kind")
     return solids, sheets

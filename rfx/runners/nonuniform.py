@@ -21,7 +21,7 @@ import jax.numpy as jnp
 
 from rfx.grid import C0
 from rfx.core.jax_utils import is_tracer
-from rfx.core.yee import MaterialArrays, permittivity_without_lumped
+from rfx.core.yee import MaterialArrays, electric_cells
 from rfx.stepping.graded_precision import field_grid, field_poles, init_graded_dispersion
 from rfx.model.overrides import apply_material_overrides
 from rfx.model.waveguide_modes import _node_span_to_cell_span
@@ -69,11 +69,11 @@ def assemble_interface_eps_nu(sim, grid, materials, *, pec_mask, high_wall: tupl
     if any(d is None for d in (grid.dx_arr_f64, grid.dy_arr_f64, grid.dz_f64)):
         raise ValueError("interface_eps='dual_average' requires the exact float64 grid spine")
     widths = tuple(host_cells(grid, axis) for axis in "xyz")
-    eps = np.asarray(permittivity_without_lumped(materials), dtype=np.float64)
+    eps = np.asarray(electric_cells(materials, "eps_r"), dtype=np.float64)
     volume_eps = eps
     live = np.ones(grid.shape, dtype=np.float64) if pec_mask is None else (~np.asarray(pec_mask)).astype(np.float64)
     if any(not grid.is_constant(a) for a in range(3)):
-        from rfx.model.materials import geometric_interface_components
+        from rfx.model.volume_medium import geometric_interface_components
         return tuple(jnp.asarray(e, dtype=materials.eps_r.dtype) for e in
                      geometric_interface_components(eps, live, volume_eps, widths, high_wall=high_wall))
     from rfx.core.yee import _material_wall_view
@@ -139,6 +139,7 @@ def build_nonuniform_grid(
     if dx is None:
         dx = C0 / freq_max / 20.0
     from rfx.grid import _periodic_resolution, cells_spanning, axis_kinds, realized_cells
+    from rfx.model.realization_reference import float_extents
     from rfx.boundaries.depths import resolve_face_depths
     depths = boundary_depths if boundary_depths is not None else resolve_face_depths(
         budget=cpml_layers, absorbing_axes=cpml_axes, pec_faces=pec_faces or (),
@@ -175,7 +176,7 @@ def build_nonuniform_grid(
             pec_faces=pec_faces, pmc_faces=pmc_faces, cpml_axes=cpml_axes,
             face_layers=face_layers, boundary_depths=depths,
             dt=dt, dt_min_cell=dt_min_cell, dt_caller=dt_caller,
-            nominal_profiles=nominal_profiles, periodic_axes=periodic_axes, domain=tuple(map(float, domain)),
+            nominal_profiles=nominal_profiles, periodic_axes=periodic_axes, domain=float_extents(domain),
             snap=snap, wrapped_axes=wrapped_axes,
         )._replace(freq_max=freq_max)
 

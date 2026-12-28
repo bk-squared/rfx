@@ -40,13 +40,15 @@ class _Stop(Exception):
     pass
 
 
-def _build(items, monkeypatch, n=12, planar=False):
+def _build(items, monkeypatch, n=12, planar=False, matrices=False):
     """The realized node tensor; ``planar`` builds it with the Box rule switched off."""
     got = {}
     real = NT.compute_node_tensor_eps
 
     def spy(grid, shapes, background_eps=1.0, **kw):
-        got["eps"] = real(grid, shapes, background_eps, **(kw | dict(matrices=True)))
+        if matrices:
+            kw["matrices"] = True
+        got["eps"] = real(grid, shapes, background_eps, **kw)
         raise _Stop
 
     with monkeypatch.context() as m:
@@ -185,7 +187,7 @@ def test_a_later_box_paints_over_an_earlier_one(monkeypatch):
     model paints them, every triplet of a node whose supports lie in C is 1/4."""
     eps = _build([(Box((.0022, .0022, .002), (.0097, .0097, .0053)), 4.0),
                   (Box((.0022, .0022, .0053), (.0097, .0097, .0105)), 10.2),
-                  (Box((.0032, .0032, .0062), (.0088, .0088, .0098)), 4.0)], monkeypatch)
+                  (Box((.0032, .0032, .0062), (.0088, .0088, .0098)), 4.0)], monkeypatch, matrices=True)
     triplets = np.asarray(eps.nodes.triplets)
     inside = triplets[:, 5:8, 5:8, 8]
     np.testing.assert_array_equal(inside, np.broadcast_to(np.eye(3, dtype=np.float32) / 4, inside.shape))

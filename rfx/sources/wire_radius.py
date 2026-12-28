@@ -85,15 +85,18 @@ class _RadiusContours(tuple):
     ports: tuple
     shares: tuple
 
-    def __new__(cls, parts, edges=(), ports=(), shares=()):
+    h_edges: tuple
+
+    def __new__(cls, parts, edges=(), ports=(), shares=(), h_edges=()):
         result = super().__new__(cls, parts)
         result.edges = edges
         result.ports = ports
         result.shares = shares
+        result.h_edges = h_edges
         return result
 
     def tree_flatten(self):
-        return tuple(self), (self.edges, self.ports, self.shares)
+        return tuple(self), (self.edges, self.ports, self.shares, self.h_edges)
 
     @classmethod
     def tree_unflatten(cls, metadata, parts):
@@ -269,8 +272,36 @@ def require_radius_tensor(materials, contours, *, unloaded=None):
                     f"stamp assumes the plain {plain:.9g}. " + _PLAIN_STENCIL_REMEDY)
 
 
+def require_radius_permeability(materials, mu):
+    """The pin's increment holds only where averaging leaves the permeability it was formed from."""
+    from rfx._traced_check import traced_check
+    from rfx.model.volume_medium import volume_samples
+
+    _, plain_mu = volume_samples(materials.components)
+    contours = materials.mu_r_wire
+    names = ", ".join(dict.fromkeys(label for label, _ in getattr(contours, "ports", ()))) or "the wire port"
+    remedy = _PLAIN_STENCIL_REMEDY.replace("dielectric", "magnetic")
+    edges = tuple(contours.h_edges)
+
+    def check(averaged, plain):
+        for (axis, edge), actual, expected in zip(edges, averaged, plain):
+            if abs(actual - expected) <= 4 * np.spacing(np.float32(expected)):
+                continue
+            raise NotImplementedError(
+                f"wire-port radius at {names}: subpixel smoothing gives {('hx', 'hy', 'hz')[axis]} edge "
+                f"{edge} beside the pin the permeability {actual:.9g}, while the radius assumes "
+                f"the plain {expected:.9g}. " + remedy)
+
+    def samples(values):
+        return jnp.asarray([values[axis][edge] for axis, edge in edges])
+
+    traced_check("wire-port radius", "pin permeability", check, samples(mu), samples(plain_mu))
+
+
 def require_radius_update(materials, *, lane, unsupported=False):
     """Defense for low-level runners taking already-stamped materials."""
+    if getattr(materials, "wire_factors", None) is not None and unsupported:
+        raise NotImplementedError(f"PEC PolylineWire radius is not implemented on {lane}")
     if getattr(materials, "mu_r_wire", None) is not None and unsupported:
         raise NotImplementedError(
             f"wire-port radius material records are not implemented on {lane}; "
@@ -299,6 +330,7 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, port=None):
     A port on a PMC face is declared as in the whole model. The stencil edges
     beyond the face are images of those inside, so only the latter are
     stamped, and a magnetic face centred on the wall lies in one material.
+    On a periodic seam both sides are stored, with wrapped indices.
     """
     validate_radius(radius)
     from rfx.boundaries.pmc import magnetic_image_faces
@@ -309,6 +341,7 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, port=None):
     contours = materials.mu_r_wire
     edges = set(getattr(contours, "edges", ()))
     shares = list(getattr(contours, "shares", ()))
+    h_edges = set(getattr(contours, "h_edges", ()))
     if hasattr(grid, "dx_arr"):
         from rfx.model.graded_ports import port_metric_axes
         spine = (grid.dx_arr_f64, grid.dy_arr_f64, grid.dz_f64)
@@ -359,14 +392,13 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, port=None):
             "axial grading is not implemented for this model")
 
     h_parts = list(materials.mu_r_wire or (None, None, None))
-    volume = (materials if materials.eps_r_cells_xyz is None else
-              materials._replace(eps_r_lumped=None, components=None))
-    own_eps = lumped_components(volume.eps_r_lumped)[axis]
+    volume = materials
+    if materials.eps_r_lumped is not None:
+        volume = materials._replace(eps_r_lumped=None, components=None)
     own_sigma = lumped_components(materials.sigma_lumped)[axis]
     periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
     medium = materials._replace(sigma_film=None, components=None)
-    eps = [e_update_material_at(volume, c, component, periodic, grid=grid)[0]
-           - (0 if own_eps is None else own_eps[c]) for c in cells]
+    eps = [e_update_material_at(volume, c, component, periodic, grid=grid)[0] for c in cells]
     sigma = [e_update_material_at(medium, c, component, periodic, grid=grid)[1]
              - (0 if own_sigma is None else own_sigma[c]) for c in cells]
     owned = set()
@@ -383,6 +415,9 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, port=None):
             pad_hi = getattr(grid, f"pad_{letter}_hi", 0)
             outside[t] = (-1 if i == 0 and f"{letter}_lo" in walls
                           else 1 if i == grid.shape[t] - 1 and f"{letter}_hi" in walls else 0)
+            if periodic[t]:
+                local.extend(np.take(widths[t], range(i-2, i+2), mode="wrap"))
+                continue
             if not outside[t] and (i < pad_lo + 2 or i >= grid.shape[t] - pad_hi - 2):
                 raise ValueError(
                     "wire-port radius stencil must be at least two cells from transverse "
@@ -413,6 +448,9 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, port=None):
                     continue
                 h_index = list(cell)
                 h_index[t] += offset
+                if periodic[t]:
+                    h_index[t] %= grid.shape[t]
+                h_edges.add((h_axis, tuple(h_index)))
                 lower, upper = (tuple(i if a == h_axis else v for a, v in enumerate(h_index)) for i in face)
                 mu_face = face_permeability(materials.mu_r[lower], materials.mu_r[upper], face_widths)
                 h_parts[h_axis] = h_parts[h_axis].at[tuple(h_index)].add(mu_face * delta)
@@ -421,6 +459,8 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, port=None):
                     continue
                 e_cell = list(cell)
                 e_cell[t] += offset
+                if periodic[t]:
+                    e_cell[t] %= grid.shape[t]
                 owned.add((axis, tuple(e_cell)))
                 shares.append((axis, tuple(cell), tuple(e_cell)))
                 materials = stamp_lumped_eps(materials, tuple(e_cell), eps_c / 4, component)
@@ -429,4 +469,4 @@ def stamp_wire_radius(grid, materials, component, radius, cells, *, port=None):
     label = port or f"the {component} wire port at cell {_index(cells[0]) if len(cells) else ()}"
     ports = tuple(getattr(contours, "ports", ())) + ((label, tuple(sorted(owned))),)
     return materials._replace(mu_r_wire=_RadiusContours(
-        h_parts, tuple(sorted(edges | owned)), ports, tuple(shares)))
+        h_parts, tuple(sorted(edges | owned)), ports, tuple(shares), tuple(sorted(h_edges))))

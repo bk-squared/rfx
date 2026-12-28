@@ -69,7 +69,8 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     The magnetic wall behind a coaxial feed resistor is not entered either.
     The matching layer in front of that resistor is entered, so the bound of a
     PTFE line is 11 % longer than its fill alone gives.
-    Smoothing includes every dielectric shape's eps, never an occupied inverse.
+    Smoothing includes every dielectric shape's eps and the largest volume
+    permeability over the H samples, before any wire correction.
     Concrete pole maxima are evaluated in host float64; traced poles use
     float32 with relative margin eps32*(1+w0/(2*delta))
     per Lorentz pole. Traced read bins use device float32 samples and band
@@ -99,12 +100,13 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     cannot exceed the returned requirement; its margin is these stated
     errors plus the one-ULP n_max increment.
     """
-    from rfx.core.yee import CellComponents, entered_permeability, permittivity_without_lumped
-    cells = permittivity_without_lumped(materials)
+    from rfx.core.yee import CellComponents
+    from rfx.model.volume_medium import largest_permeability, wave_permittivity
+    cells = wave_permittivity(materials)
     eps = jax.lax.stop_gradient(jnp.asarray(cells, jnp.float32))
     if isinstance(cells, CellComponents):
         eps = jnp.max(jnp.abs(eps), axis=0)
-    mu = jax.lax.stop_gradient(jnp.asarray(entered_permeability(materials), jnp.float32))
+    mu = jax.lax.stop_gradient(jnp.asarray(largest_permeability(materials), jnp.float32))
     if design_box is not None:
         b = design_box.bounds
         window = tuple(slice(b[2*d], b[2*d+1]) for d in range(3))
@@ -237,7 +239,8 @@ def with_resolved_ports(bound, built, resolved):
 
 
 def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=None,
-                      smoothing=False, waveguide_ports=(), valid=None, design_box=None):
+                      smoothing=False, waveguide_ports=(), valid=None, design_box=None,
+                      declaration=False):
     """Use precisely the smoothing shape reader and physical pole specs.
 
     None for a design of another shape than its box, which the step setup refuses by name.
@@ -245,10 +248,12 @@ def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=N
     if design_box is not None and tuple(jnp.shape(design_box.eps_r)) != tuple(
             hi - lo for lo, hi in zip(design_box.bounds[::2], design_box.bounds[1::2])):
         return None
-    shapes = ()
+    shapes: tuple = ()
     if smoothing:
         from rfx.geometry.smoothing import smoothed_shape_pairs
         shapes = tuple(eps for _, eps in smoothed_shape_pairs(sim, grid)[0])
+        if declaration or getattr(getattr(materials, "components", None), "smoothed_mu", False):
+            shapes = (1., *shapes)
     if (freqs is None or not len(freqs)) and not waveguide_ports:
         freqs = (0., sim._freq_max)
     return realized_echo_bound(grid, materials, freqs=freqs, debye=debye, lorentz=lorentz,
@@ -318,10 +323,11 @@ def refuse_echo_bound_under_trace():
 
 
 def declared_echo_inputs(sim, grid):
-    """The declaration's volume materials, refusing a scene whose run builds other inputs."""
+    """Bound unsmoothed and smoothed runs by including the largest declared magnetic contrast."""
     sheets: list = []
     wires: list = []
-    materials, debye, lorentz, *_ = sim._assemble_materials(grid, pec_sheets=sheets, pec_wires=wires)
+    assemble = sim._assemble_materials_nu if hasattr(grid, "dx_arr") else sim._assemble_materials
+    materials, debye, lorentz, *_ = assemble(grid, pec_sheets=sheets, pec_wires=wires)
     conductors = bool(sheets or wires)
     scene = "a scene with a PEC sheet or wire and " if conductors else "a scene with "
     route = ("size the record from the Result.settling_echo_bound that run() or forward() attaches, "
@@ -338,17 +344,27 @@ def declared_echo_inputs(sim, grid):
         raise ValueError(f"{scene}{', '.join(inputs)}: the run builds inputs to its bound that the "
                          f"declaration does not hold; {route}")
     from rfx.geometry.smoothing import smoothed_shape_pairs
-    if any(not np.all(np.asarray(eps) > 0) for _, eps in smoothed_shape_pairs(sim, grid)[0]):
+    shapes = smoothed_shape_pairs(sim, grid)[0]
+    if any(not np.all(np.asarray(eps) > 0) for _, eps in shapes):
         raise ValueError(f"{scene}a smoothing shape whose eps_r is not a positive number: a smoothed "
                          f"run's permittivity has no bound from the declaration; {route}")
+    from rfx.geometry._smoothing_refusal import admitted_magnetic_cut
+    from rfx.errors import RfxUnsupported
+    try:
+        cut = admitted_magnetic_cut(sim, grid, shapes, True, False, None)
+    except RfxUnsupported:
+        cut = None
+    if cut is not None:
+        peak = max(float(mean.max()) for _, mean in cut.means)
+        materials = materials._replace(mu_r=jnp.maximum(materials.mu_r, peak))
     return materials, debye, lorentz
 
 
 def sweep_echo_bounds(grid, materials):
     """One volume reduction over all cells for every actual sweep member."""
-    from rfx.core.yee import entered_permeability, permittivity_without_lumped
-    eps = permittivity_without_lumped(materials)
-    n = _up(jnp.maximum(1., jnp.max(jnp.sqrt(jnp.abs(eps * entered_permeability(materials))),
+    from rfx.model.volume_medium import largest_permeability, wave_permittivity
+    eps = wave_permittivity(materials)
+    n = _up(jnp.maximum(1., jnp.max(jnp.sqrt(jnp.abs(eps * largest_permeability(materials))),
                                   axis=tuple(range(1, eps.ndim)))))
     bound = bound_on_grid(grid, n)
     return tuple(dict(D=bound['D'], g=bound['g'], n_max=bound['n_max'][i],

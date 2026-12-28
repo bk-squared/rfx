@@ -71,6 +71,8 @@ OPERANDS = {
         ("sigma_cells_xyz.*", 0, "cell conductivity", (OperandKind.SIGMA,)),
         ("sigma_lumped.*", 0, "lumped conductivity", (OperandKind.PORT_STAMP, OperandKind.RLC)),
         ("eps_r_lumped.*", 0, "lumped permittivity", (OperandKind.PORT_STAMP, OperandKind.RLC)),
+        ("wire_factors.electric.*", 1, "wire electric factor", (OperandKind.PEC_WIRE,)),
+        ("wire_factors.magnetic.*", 0, "wire magnetic factor", (OperandKind.PEC_WIRE,)),
         ("mu_r_wire.*", 0, "wire permeability", (OperandKind.PEC_WIRE,)),
         ("edge_keep.*", 1, "PEC edge keep", (OperandKind.PEC_VOLUME,)),
         ("sigma_film.*", 0, "film conductivity", (OperandKind.THIN_FILM,)))},
@@ -95,7 +97,8 @@ OPERANDS = {
        for field in ("coefficients", "weights")},
     **{f"materials.components.tensor.{name}.*": (1, "tensor permittivity", frozenset({kind}))
        for name, kind in (("eps", OperandKind.EPS), ("inv_eps", OperandKind.EPS),
-                          ("conformal_weights", OperandKind.PEC_VOLUME))},
+                          ("volume_eps", OperandKind.EPS), ("conformal_weights", OperandKind.PEC_VOLUME))},
+    "materials.components.tensor.volume_mu.*": (1, "component permeability", frozenset({OperandKind.MU})),
     "materials.components.tensor.volume_sigma.*": (0, "tensor conductivity", frozenset({OperandKind.SIGMA})),
     **{f"materials.components.tensor.node_smoothing.{name}*": (value, "node tensor", frozenset(kinds))
        for name, value, kinds in (("xi", "symmetric_identity", (OperandKind.EPS,)),
@@ -119,6 +122,9 @@ def material_rule(name):
 
 
 COMPONENTS = {
+    **{f"materials.wire_factors.{name}.{i}": (family, axis)
+       for name, family in (("electric", "E"), ("magnetic", "H"))
+       for i, axis in enumerate("xyz")},
     **{f"{family}.{c}": ("E", axis) for c, axis in enumerate("xyz") for family in (
         "pec_edge_masks", "aniso_eps", "aniso_inv_eps", "conformal_weights",
         *(f"materials.{name}" for name in (
@@ -127,7 +133,7 @@ COMPONENTS = {
             "eps", "sigma", "eps_update", "sigma_update",
             "eps_lumped", "sigma_lumped")),
         *(f"materials.components.tensor.{name}" for name in (
-            "eps", "inv_eps", "conformal_weights", "volume_sigma")),
+            "eps", "inv_eps", "conformal_weights", "volume_eps", "volume_sigma")),
         *(f"materials.components.tensor.node_smoothing.{name}" for name in (
             "bulk", "pec_keep")))},
     **{f"materials.components.tensor.node_smoothing.masked_cross.{direction}.{pair}.{sa}.{sb}":
@@ -137,7 +143,7 @@ COMPONENTS = {
        for sa in (0, 1) for sb in (0, 1)},
     **{f"{family}.{c}": ("H", axis) for c, axis in enumerate("xyz") for family in (
         "materials.components.mu", "materials.components.mu_update",
-        "materials.components.mu_wire", "materials.mu_r_wire")},
+        "materials.components.tensor.volume_mu", "materials.components.mu_wire", "materials.mu_r_wire")},
     **{f"sheet_impedance.mask_e{axis}": ("E", axis) for axis in "xyz"},
     **{f"{family}.e{axis}": ("E", axis) for family in ("lumped_rlc", "rlc_metas") for axis in "xyz"},
 }

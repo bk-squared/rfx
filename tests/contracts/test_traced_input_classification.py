@@ -116,7 +116,7 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
                 else:
                     assert not _admits_number(_annotation(fn, parameter)), key
             if owner in EXPORTED_FUNCTIONS:
-                assert state in {"traceable", "undecided", "no_number"}, key
+                assert state in {"traceable", "undecided", "no_number", "refused"}, key
             try:
                 annotation = _annotation(fn, parameter)
             except NameError:
@@ -156,7 +156,7 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
     assert len(covered) == 659
     assert counts["static"] == 214
-    assert counts["undecided"] == 264
+    assert counts["undecided"] == 203
     assert state_counts() == {state: counts[state] for state in (
         "traceable", "value_only", "static", "undecided", "no_number", "forwards", "refused")}
 

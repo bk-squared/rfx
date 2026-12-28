@@ -101,8 +101,8 @@ def test_a_stamp_changes_only_its_own_component_at_its_own_node(component,
 
 def test_two_elements_of_different_components_on_one_node_keep_both():
     """An Ez port and an Ex resistor + capacitor at the same node: each
-    component carries its own element, Ey carries neither, and the cell total
-    (read by the cell-owned lanes) carries both."""
+    component carries its own element, Ey carries neither, and the cell
+    keeps its volume."""
     base = _background()
     g_z = 1.0 / (50.0 * DX)
     g_x = 1.0 / (300.0 * DX)
@@ -127,8 +127,7 @@ def test_two_elements_of_different_components_on_one_node_keep_both():
         assert float(s_n - s_0) == pytest.approx(want_s, rel=1e-5, abs=1e-4)
         assert float(e_n - e_0) == pytest.approx(want_e, rel=1e-5, abs=1e-5)
 
-    assert float(mats.sigma[CELL] - base.sigma[CELL]) == pytest.approx(
-        g_x + g_z, rel=1e-5)
+    assert np.array_equal(np.asarray(mats.sigma), np.asarray(base.sigma))
     sx, sy, sz = mats.sigma_lumped
     assert sy is None and sx is not None and sz is not None
 
@@ -221,3 +220,79 @@ def test_save_and_load_materials_keep_the_per_component_records(tmp_path):
     for a, b in zip(component_e_materials(mats, high_wall=(False, False, False)), component_e_materials(back, high_wall=(False, False, False))):
         for x, y in zip(a, b):
             assert np.array_equal(np.asarray(x), np.asarray(y))
+
+
+@pytest.mark.parametrize("stamp,value", [(stamp_lumped_eps, 1.1e9), (stamp_lumped_sigma, 1e8)])
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_edges_beside_a_large_element_keep_every_bit(stamp, value, component):
+    """1.1e9 is 1 uF and 1e8 S/m is 0.1 mOhm on a 0.1 mm cell. The spacing of
+    float32 at either value is above the permittivity and the loss of the cell."""
+    base = _background()
+    own = COMPONENTS.index(component)
+    bare = component_e_materials(base, high_wall=(False,) * 3)
+    loaded = component_e_materials(stamp(base, CELL, value, component), high_wall=(False,) * 3)
+    for before, after in zip(bare, loaded):
+        for axis in range(3):
+            before_c, after_c = np.asarray(before[axis]), np.array(after[axis])
+            if axis == own:
+                after_c[CELL] = before_c[CELL]
+            assert np.array_equal(before_c, after_c), axis
+
+
+@pytest.mark.parametrize("mesh", ["uniform", "graded"])
+def test_a_decoupling_capacitor_leaves_the_run_finite(mesh):
+    """1 uF on 0.1 mm cells in a closed box: float32 held no numbers after 437 steps."""
+    import jax
+    from rfx import GaussianPulse, Simulation
+
+    def record(precision):
+        dx = 1e-4
+        profile = dict(dz_profile=np.r_[np.full(6, dx), np.full(6, 1.1 * dx)]) if mesh == "graded" else {}
+        sim = Simulation(domain=(12 * dx, 12 * dx, 0 if profile else 12 * dx), dx=dx, freq_max=8e9,
+                         boundary="pec", precision=precision, **profile)
+        sim.add_lumped_rlc((6 * dx,) * 3, "ez", C=1e-6, topology="parallel")
+        sim.add_source((4 * dx, 6 * dx, 6 * dx), "ez",
+                       waveform=GaussianPulse(f0=6e10, bandwidth=.8), amplitude_kind="current")
+        sim.add_probe((8 * dx, 6 * dx, 6 * dx), "ez")
+        return np.asarray(sim.run(n_steps=1200, skip_preflight=True).time_series)[:, 0]
+
+    single = record("float32")
+    with jax.enable_x64():
+        double = record("float64")
+    assert np.max(np.abs(single - double)) <= 1e-4 * np.max(np.abs(double))
+
+
+def test_a_file_that_holds_the_stamps_in_its_cells_still_loads(tmp_path):
+    """Files up to 2.3.1 hold the sum of the volume and the stamps."""
+    h5py = pytest.importorskip("h5py")
+    from rfx.checkpoint import load_materials, save_materials
+    mats = stamp_lumped_eps(stamp_lumped_sigma(_background(), CELL, 20.0, "ez"), CELL, 3.0, "ex")
+    save_materials(tmp_path / "m.h5", mats)
+    with h5py.File(tmp_path / "m.h5", "r+") as f:
+        group = f["materials"]
+        del group.attrs["stamps_in_cells"]
+        group["eps_r"][CELL] += 3.0
+        group["sigma"][CELL] += 20.0
+    back = load_materials(tmp_path / "m.h5")
+    np.testing.assert_allclose(back.eps_r, mats.eps_r, rtol=1e-6)
+    np.testing.assert_allclose(back.sigma, mats.sigma, atol=2e-6)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("capacitance", [0.0, 1e-10])
+def test_a_capacitor_does_not_hide_an_unstable_pole(capacitance, graded):
+    """An override lowers the permittivity of a Lorentz cell. The other edges of the
+    capacitor's cell read that value, so the run is refused as without the capacitor."""
+    from rfx import Box, GaussianPulse, Simulation
+    from rfx.materials.lorentz import LorentzPole
+    dx = 1e-3
+    profile = dict(dz_profile=np.full(12, dx)) if graded else {}
+    sim = Simulation(domain=(.012, .012, 0 if graded else .012), dx=dx, freq_max=10e9, boundary="pec", **profile)
+    sim.add_material("resonant", eps_r=20., lorentz_poles=[LorentzPole(2 * np.pi * 5e9, 1e9, 3e24)])
+    sim.add(Box((.006,) * 3, (.007,) * 3), material="resonant")
+    if capacitance:
+        sim.add_lumped_rlc((.006,) * 3, "ez", C=capacitance, topology="parallel")
+    sim.add_source((.004, .006, .006), "ez", waveform=GaussianPulse(5e9, .8), amplitude_kind="current")
+    sim.add_probe((.008, .006, .006), "ez")
+    with pytest.raises(ValueError, match="Lorentz/Drude poles"):
+        sim.forward(n_steps=2, skip_preflight=True, eps_override=jnp.ones(sim._build_realized_grid().shape))

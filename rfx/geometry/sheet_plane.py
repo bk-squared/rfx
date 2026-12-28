@@ -22,6 +22,7 @@ class _SheetPlaneSetup(NamedTuple):
     node_axes: list
     requested_mid: float
     plane: int
+    domain_faces: tuple | None
 
 
 def _sheet_plane_setup(shape, coords: GridCoords, cell_sizes=None, *,
@@ -41,7 +42,7 @@ def _sheet_plane_setup(shape, coords: GridCoords, cell_sizes=None, *,
     from rfx.geometry.rasterize_grid import (
         _is_traced_coords, _local_cell, _nearest_plane, axis_cell_sizes,
         cell_sizes_from_nonuniform_grid, coords_from_nonuniform_grid,
-        footprint_sample_coords,
+        footprint_sample_coords, volume_domain_faces,
     )
     from rfx.materials.thin_conductor import sheet_bounds
 
@@ -49,7 +50,7 @@ def _sheet_plane_setup(shape, coords: GridCoords, cell_sizes=None, *,
         raise NotImplementedError(
             "OrientedBox is a volume; axis-aligned sheet conversion is not implemented")
     traced = _is_traced_coords(coords)
-    reference_grid = nominal_grid if nominal_grid is not None else grid
+    reference_grid = sampled_grid = nominal_grid if nominal_grid is not None else grid
     if traced and reference_grid is None:
         raise RfxRefusal(
             f"sheet {name!r}: a sheet's plane is a static integer, and this "
@@ -83,7 +84,7 @@ def _sheet_plane_setup(shape, coords: GridCoords, cell_sizes=None, *,
                     "or use add_pinned_sheet.")
         from rfx.model.graded_grid import host_nominal_grid
         with jax.ensure_compile_time_eval():
-            nominal = host_nominal_grid(reference_grid)
+            nominal = sampled_grid = host_nominal_grid(reference_grid)
             coords = coords_from_nonuniform_grid(nominal)
             cell_sizes = cell_sizes_from_nonuniform_grid(nominal)
     node_axes = footprint_sample_coords(
@@ -109,7 +110,7 @@ def _sheet_plane_setup(shape, coords: GridCoords, cell_sizes=None, *,
         if t != a and 'xyz'[t] in periodic:
             node_axes[t] = np.append(node_axes[t], float(grid.domain[t]))
     return _SheetPlaneSetup(
-        coords, cell_sizes, lo, hi, a, node_axes, requested_mid, plane)
+        coords, cell_sizes, lo, hi, a, node_axes, requested_mid, plane, volume_domain_faces(sampled_grid, coords))
 
 
 def sheet_plane_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
@@ -121,10 +122,10 @@ def sheet_plane_from_shape(shape, coords: GridCoords, cell_sizes=None, *,
     setup = _sheet_plane_setup(
         shape, coords, cell_sizes, normal_axis=normal_axis, name=name, lane=lane,
         refuse_thick=refuse_thick, grid=grid, nominal_grid=nominal_grid)
-    _, sizes, _, _, a, node_axes, _, plane = setup
+    _, sizes, _, _, a, node_axes, _, plane, faces = setup
     coverage = sheet_edge_coverage(
         shape, grid, normal_axis=a, plane=node_axes[a][plane],
-        coords=node_axes, cell_sizes=sizes)
+        coords=node_axes, cell_sizes=sizes, domain_faces=faces)
     occupied = bool(coverage.footprint.any())
     if not occupied:
         raise ValueError(

@@ -347,10 +347,17 @@ def _declaration_setup_at_trace_time(entry=None, *, run=False):
 
     @functools.wraps(entry)
     def staged_entry(self, *args, **kwargs):
-        admit_traced_inputs("Simulation." + entry.__name__, bound_arguments(self, args, kwargs))
+        options = bound_arguments(self, args, kwargs)
+        admit_traced_inputs("Simulation." + entry.__name__, options)
+        smoothing = options.get("subpixel_smoothing", False) and options.get("mu_r_override") is None
+        if smoothing:
+            from rfx.runners._smoothing_admission import require_concrete_magnetic_geometry
+            require_concrete_magnetic_geometry(self)
         if entry.__name__ == 'forward':
             from rfx.runners._admission import admit_coax_declaration
-            admit_coax_declaration(self, 'forward', bound_arguments(self, args, kwargs))
+            from rfx.runners._wire_admission import refuse_wire_overrides
+            refuse_wire_overrides(self, options)
+            admit_coax_declaration(self, 'forward', options)
         self._resolve_field_dtype()
         guard_shape_tangents(self)
         distributed = bool(kwargs.get("distributed", False))

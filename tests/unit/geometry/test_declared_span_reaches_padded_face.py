@@ -29,8 +29,21 @@ EPS_R = 3.38
 CPML = 8
 
 
-def _rig(pad_h: float = 10, *, hi_shrink_cells: float = 0.0, cylinder: bool = False):
-    """The flat cylinder end keeps the shortfall outside the Box domain-face rule."""
+class _ShortMask:
+    """A user's shape that fills its own mask and stops two nodes before the face it declares."""
+
+    def __init__(self, body):
+        self.body = body
+
+    def bounding_box(self):
+        return self.body.bounding_box()
+
+    def mask(self, grid):
+        stop = grid.shape[0] - grid.pad_x_hi - 2
+        return self.body.mask(grid).at[stop:].set(False)
+
+
+def _rig(pad_h: float = 10, *, hi_shrink_cells: float = 0.0, cylinder: bool = False, short: bool = False):
     dom_x = 38 * H + 2 * (pad_h * H)
     dom_y = 23 * H + 2 * (pad_h * H)
     dom_z = 16 * H
@@ -40,7 +53,7 @@ def _rig(pad_h: float = 10, *, hi_shrink_cells: float = 0.0, cylinder: bool = Fa
     box_hi_x = dom_x - hi_shrink_cells * DX
     shape = (Cylinder((dom_x / 2, dom_y / 2, 7 * H), H, dom_x, axis="x")
              if cylinder else Box((0.0, 0.0, 6 * H), (box_hi_x, dom_y, 8 * H)))
-    sim.add(shape, material="ro4003c")
+    sim.add(_ShortMask(shape) if short else shape, material="ro4003c")
     return sim
 
 
@@ -83,16 +96,17 @@ def test_the_rig_that_found_this_is_silent_now() -> None:
 
 
 def test_it_fires_when_the_grid_is_sized_the_old_way(monkeypatch) -> None:
-    """Boxes reach the extra node; a flat-ended cylinder still falls short."""
+    """Boxes and flat-ended cylinders reach the extra node; a mask that stops short is reported."""
     _size_by_plain_ceil(monkeypatch)
     sim = _rig(10)
     grid = sim._build_grid()
     assert list(grid.shape) == [250, 189, 81], (
         "the old sizing is not in place; this fixture proves nothing")
     _assert_box_reaches_realized_face(sim, grid)
-    cylinder = _rig(10, cylinder=True)
+    filled = np.asarray(_rig(10, cylinder=True)._assemble_materials(grid)[0].eps_r)
+    assert filled[-1, grid.shape[1] // 2, CPML + 28] == pytest.approx(EPS_R)
     with pytest.raises(PadFillShortfall) as excinfo:
-        cylinder._assemble_materials(grid)
+        _rig(10, cylinder=True, short=True)._assemble_materials(grid)
     message = str(excinfo.value)
     assert "ro4003c" in message
     assert "x-hi" in message
@@ -228,10 +242,10 @@ def test_a_pec_sheet_spanning_the_domain_is_not_reported(monkeypatch) -> None:
 
 
 def test_the_same_body_as_a_dielectric_is_still_reported(monkeypatch) -> None:
-    """A dielectric Box reaches the pad; a cylinder keeps the refusal live."""
+    """A dielectric Box reaches the pad; a mask that stops short keeps the refusal live."""
     _size_by_plain_ceil(monkeypatch)
     _assert_box_reaches_realized_face(_rig(10))
-    sim = _rig(10, cylinder=True)
+    sim = _rig(10, cylinder=True, short=True)
     with pytest.raises(PadFillShortfall):
         sim._assemble_materials(sim._build_grid())
 
@@ -248,7 +262,7 @@ def test_fidelity_report_names_the_shortfall_instead_of_raising(
     box_report = sim.fidelity_report(print_report=False)
     assert not any(f.get("kind") == "declared-span-short-of-padded-face"
                    for item in box_report for f in item.get("findings", []))
-    sim = _rig(10, cylinder=True)
+    sim = _rig(10, cylinder=True, short=True)
     report = sim.fidelity_report(print_report=False)
 
     hits = [(item, finding)
@@ -273,7 +287,7 @@ def test_pad_fill_shortfall_is_a_value_error() -> None:
 
 
 def test_the_smoothing_lane_continues_a_corner_at_the_declared_face(monkeypatch) -> None:
-    """Smoothing continues the Box; the material guard still rejects a cylinder."""
+    """Smoothing continues the Box; the material guard still rejects a mask that stops short."""
     from rfx.geometry.smoothing import smoothed_shape_pairs
 
     _size_by_plain_ceil(monkeypatch)
@@ -281,9 +295,8 @@ def test_the_smoothing_lane_continues_a_corner_at_the_declared_face(monkeypatch)
     grid = sim._build_grid()
     pairs, unextendable = smoothed_shape_pairs(sim, grid)
     _assert_box_reaches_realized_face(sim, grid)
-    cylinder = _rig(10, cylinder=True)
     with pytest.raises(PadFillShortfall):
-        cylinder._assemble_materials(grid)
+        _rig(10, cylinder=True, short=True)._assemble_materials(grid)
 
     assert unextendable == [], unextendable
     box = sim._geometry[0].shape
@@ -344,9 +357,9 @@ def test_a_lo_face_shortfall_is_silent_and_that_is_the_documented_scope(
     sim._assemble_materials(grid)
 
     _assert_box_reaches_realized_face(_rig(10))
-    cylinder = _rig(10, cylinder=True)
+    short = _rig(10, cylinder=True, short=True)
     with pytest.raises(PadFillShortfall):
-        cylinder._assemble_materials(cylinder._build_grid())
+        short._assemble_materials(short._build_grid())
 
 
 @pytest.mark.parametrize("skip_preflight", [False, True])
@@ -363,7 +376,7 @@ def test_run_raises_pad_fill_shortfall(monkeypatch, skip_preflight):
     monkeypatch.setattr(sim, "_attach_run_settling_witness", lambda result, **k: result)
     sim.run(n_steps=1, skip_preflight=skip_preflight, compute_s_params=False)
     _assert_box_reaches_realized_face(sim)
-    sim = _rig(10, cylinder=True)
+    sim = _rig(10, cylinder=True, short=True)
     monkeypatch.setattr(sim, "_attach_run_settling_witness", lambda result, **k: result)
     with pytest.raises(PadFillShortfall, match="x-hi.*2 interior nodes short"):
         sim.run(n_steps=1, skip_preflight=skip_preflight, compute_s_params=False)

@@ -140,6 +140,28 @@ def test_profile_gradient_outside_jit(count, port):
     np.testing.assert_allclose(several, one, rtol=1e-4)
 
 
+@pytest.mark.parametrize('count', [2, 3])
+def test_a_jacobian_by_reverse_mode_on_a_graded_mesh(count):
+    """The batch axis of the returning derivatives and an odd record both divide into no equal slabs."""
+    from rfx import GaussianPulse, Simulation
+    sim = Simulation(domain=(.0116, .006, .006), dx=.001, freq_max=10e9, boundary='pec',
+                     dx_profile=np.r_[np.full(6, .001), np.full(7, .0008)])
+    sim.add_source((.005, .003, .003), 'ez', waveform=GaussianPulse(f0=7e9, bandwidth=.9))
+    for x in (.003, .009):
+        sim.add_probe((x, .003, .003), 'ez')
+
+    def read(eps, devices):
+        a, b = sim.forward(n_steps=61, distributed=devices is not None, devices=devices, checkpoint=False,
+                           skip_preflight=True, eps_override=eps).time_series.T
+        return jnp.stack([a @ a, b @ b, a @ b, 2 * a @ a, a @ a + b @ b])
+
+    eps = 2 * jnp.ones(sim._build_nonuniform_grid().shape, jnp.float32)
+    one, several = (np.asarray(jax.jacrev(read)(eps, devices)) for devices in (None, host_devices(count)))
+    peaks = np.abs(one).max(axis=(1, 2, 3), keepdims=True)
+    assert np.all(peaks > 0)
+    np.testing.assert_allclose(several / peaks, one / peaks, rtol=0, atol=1e-5)
+
+
 @pytest.mark.parametrize('invalid', ['shape', 'process'])
 def test_profile_requires_static_local_slabs(invalid):
     from types import SimpleNamespace

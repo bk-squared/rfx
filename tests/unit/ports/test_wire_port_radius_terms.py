@@ -76,10 +76,9 @@ def test_lattice_radius_adds_only_four_contour_storage_terms(capsys):
             print(f"cell={(int(i), int(j), int(k))}, component={'ex ey ez'.split()[axis]}, "
                   f"delta_eps_r={difference[axis, i, j, k]:g}")
     np.testing.assert_array_equal(difference, expected)
-    np.testing.assert_array_equal(after.eps_r - before.eps_r, expected.sum(axis=0))
     np.testing.assert_array_equal(
         np.stack(declared_e["eps_e"]) - np.stack(bare_e["eps_e"]), expected)
     _assert_same_tree(declared_e["sigma_e"], bare_e["sigma_e"])
     for field in before._fields:
-        if field not in ("eps_r", "eps_r_lumped", "mu_r_wire"):
+        if field not in ("eps_r_lumped", "mu_r_wire"):
             _assert_same_tree(getattr(after, field), getattr(before, field))

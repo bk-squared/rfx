@@ -28,7 +28,7 @@ from rfx.errors import AccuracyWarning, ConfigurationWarning
 from rfx.stepping.step_count import steps_for_periods, uniform_steps_for_periods
 from rfx._internal._precision import resolve_field_dtype
 from rfx._traced_refusal import TracedStructureRefusal
-from rfx._traced_inputs import NotJudgedTraced
+from rfx._traced_inputs import NotJudgedTraced, host_loop
 from rfx.optimizers import _Adam
 
 import math
@@ -416,6 +416,7 @@ def _adam_multistart(
     )
 
 
+@host_loop
 def optimize(
     sim: Simulation,
     region: DesignRegion,
@@ -683,6 +684,7 @@ class GradientCheckResult:
     relative_error: float
 
 
+@host_loop
 def gradient_check(
     sim: Simulation,
     design_params: jnp.ndarray,
@@ -823,6 +825,7 @@ class ProgressiveOptimizeResult:
     stage_boundaries: list[int]
 
 
+@host_loop
 def progressive_optimize(
     sim_factory: Callable[[float], Simulation],
     region: DesignRegion,

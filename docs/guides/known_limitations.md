@@ -74,24 +74,11 @@ issues its pieces one after another. At 1.48 M nodes the measured runs hung 0 of
 before, at about 1.5× the build time and about 1.24× host memory. Smaller grids keep the previous code and
 cost. This is a stopgap with an
 unproven bound: 56 independent `_linalg` sites remain concurrent in one build. If a build still hangs,
-set `PJRT_NPROC=1` before JAX starts; that workaround's cost is unmeasured. jaxlib ≥ 0.11.1 keeps full speed.
+set `PJRT_NPROC=1` before JAX starts, with one JAX device only; that workaround's cost is unmeasured. With two
+virtual CPU devices (`--xla_force_host_platform_device_count=2`) the same fault still stopped batched solves under
+`PJRT_NPROC=1`. jaxlib ≥ 0.11.1 keeps full speed.
 In a fresh environment, pip selects jaxlib 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11.
 An rfx upgrade can leave jaxlib at 0.10.2 even on Python 3.12. This limitation still applies in that case.
-
-### A batched ring-down run can stop on a CPU with two or three threads
-
-Tracker: #2095
-
-`jax.vmap` over `forward(ringdown=...)` can stop at 0 % CPU and never return with jaxlib 0.10.2. The same jaxlib
-fault as in the entry above causes it: the least-squares solves of two identification windows run at the same time,
-and with a batch of two or more each one waits for threads that the other holds. On a small one-port scene, batches
-of 2 and 3 stopped on two threads and a batch of 2 on three; batches of 2, 3 and 5 finished on four. A batch of 1
-finished on two threads, and so did the same run without `jax.vmap`. Two or four such solves alone stopped on as many
-threads, so a run with more solves at the same time may need more than four.
-On a computer with two or three CPUs, set `PJRT_NPROC=4` before JAX starts. JAX then makes four threads whatever the
-number of CPUs. On two CPUs, batches of 2 and 3 finished with it; `PJRT_NPROC=1` and `PJRT_NPROC=8` also finished the
-batch of 2, in the same time. rfx does not detect the stop.
-Check the version in `rfx-diagnose`.
 
 ### One Python process that compiles many distinct grids can abort inside the JAX compiler on Linux hosts with the default vm.max_map_count
 
@@ -289,6 +276,28 @@ declarations, by bounding intervals, and across shared faces. Three cases are ou
 - two films whose cells meet only at a diagonal corner node are not separated.
 Draw such gaps as separate declarations that do not touch anywhere along the gap's axis, at least one cell wide.
 
+### A metal `CurvedPatch` is solved one cell thick
+
+`sim.add(CurvedPatch(...), material="pec")` draws a bent sheet without thickness. The
+solver fills one cell of metal above the arc, so the space above the bend is one cell too
+low. In a closed box with a bent screen, 9 mm above the floor in the middle, the lowest
+resonance above the screen was 8.9, 4.2 and 1.9 % too high on 1, 0.5 and 0.25 mm cells, and
+the one below 2.9, 1.9 and 1.2 %. Until this is repaired, draw the arc as flat sheets on the
+nearest mesh planes and join them with an upright sheet at each step.
+
+Tracker: #3890
+
+### A sheet that touches a metal solid inside a cell leaves a slot open
+
+A flat PEC sheet covers a mesh edge when all of the edge lies in it. A solid covers a cell
+when it holds the centre. If the two meet in the second half of a cell, no metal covers
+that cell. Behind a screen drawn closed in this way, the peak field was 5.3, 5.1 and 4.1 %
+of the field without a screen on 1, 0.5 and 0.25 mm cells. Two sheets that meet at an edge
+inside cells, one flat and one upright, leave the same slot. Put the joint on a mesh node,
+or let the sheet reach one cell into the solid.
+
+Tracker: #3891
+
 ### Conductor thickness is not solved: a metal sheet has zero thickness
 
 Tracker: #1523
@@ -361,12 +370,74 @@ On an RTX A6000 with jaxlib 0.10.2, the measured (132,153,329) vacuum grid ran a
 The cause of this shape-dependent timing difference is not known.
 In this measured case, increasing the x cell count by one restored the rate to about 1025 steps/s.
 
+### Magnetic interfaces under subpixel smoothing
+
+With `subpixel_smoothing=True`, second-order Yee on one device averages permeability
+on uniform and graded meshes when every medium volume is an axis-aligned `Box`
+and the permeabilities in a cut cell and beside it are concrete and at least 1.
+Metal, sheets and wires do not count as media.
+Each H component takes the arithmetic mean over its transverse rectangle and
+combines those means harmonically along its dual width. The last volume covering
+a point wins. Nonperiodic walls clip the support and periodic seams wrap it.
+A Box face lies on a mesh plane when it is within 1.9e-6 of the domain length along that
+axis, absorbers not counted, and at most 0.0005 of the larger cell beside it: 15 nm on 1 mm
+cells in a domain of 8 mm. The band is the same at every plane of an axis with equal cells,
+at both ends of a period and where an absorber starts. So on a 1 mm mesh `np.float32(.008)`
+is a face at 8 mm, and a layer with both faces in one band is not there. A face as close to
+the declared end of the domain lies on the solved wall, except at a conformal wall, which is
+solved where it is drawn. All other faces keep the supplied
+coordinates in float64, and a layer between them counts by its thickness: 1 nm of
+`mu_r=1000` in the middle of a 1 mm cell of air raises its mean to 1.001. A share below
+2⁻³⁰ of a cell, or of the volume around an H sample, is taken as the rounding between
+Boxes that touch, and is left out. A cell cut by no more than that keeps the value at its
+centre, also where a body that small covers just the centre. A slit from mixing
+`np.float32` and Python coordinates away from the mesh planes is a cut: draw both faces
+from one number. Mesh-aligned Boxes keep their cell means.
+A directly declared volume that contains no cell centre is still refused.
+
+With a non-unit or traced permeability, keep every Box, every magnetic body and the
+mesh widths concrete. Both `run()` and `forward()` refuse a traced one before building
+the grid, including a coordinate of a separate vacuum Box. This applies under `jit`,
+`vmap`, `jvp` and `grad`. Fix the geometry or turn smoothing off. A traced dimension of
+a nonmagnetic sphere or cylinder apart from every magnetic Box is taken. Traced widths along
+an axis are taken when each magnetic Box spans that axis and no cell holds two permeabilities.
+The usual restrictions on shape gradients still apply with smoothing off.
+
+The average needs concrete permeabilities. Where a cell holds two of them, a traced
+`mu_r` in that cell or in a cell beside it is refused by the name of its Box, and so
+is a `mu_r` below 1. A traced or low permeability elsewhere keeps its whole cells.
+To take a derivative by `mu_r`, put the faces of its Box on mesh planes or turn
+smoothing off.
+
+If any magnetic interface cuts cells, smoothing refuses the model when any medium
+volume is not a Box. This includes a separate dielectric sphere and a vacuum
+cylinder that cuts into an earlier magnetic host. Smoothing only permittivity
+there can cause spurious reflection or unstable fields. Place magnetic
+interfaces on grid-aligned Box faces or use `subpixel_smoothing=False`. When all
+magnetic interfaces follow cell faces, the solver retains the cell means without
+a permeability notice. On the uniform single-device path a `mu_r_override`, concrete
+or traced, sets every cell, and no permeability is averaged. The Courant check applies to the
+realized E and H samples. With `"full_tensor"`, only the electric tensor has
+off-diagonal terms.
+
+Electric smoothing still follows the drawing in the pad for a sphere or the curved side
+of a cylinder. A Box or a cylinder's axial end can continue through the pad.
+For whole-cell permeability the pad continues the interior material at the seam.
+A surface ending there can reflect the field.
+
+In nine controls without a magnetic Box or a physical wire, the recorded fields,
+probe traces and available S-parameters matched the previous implementation.
+This comparison covers those cases only. A zero-radius wire ending at a periodic
+seam now includes node zero in the conductor mask.
+
+Tracker: #3792
+
 ### Subpixel smoothing makes a curved high-contrast dielectric's resonance converge slowly, and can be worse than no smoothing.
 
 `subpixel_smoothing=True` and `"kottke_pec"` keep only the diagonal of the smoothed inverse-permittivity tensor.
 True gives first-order convergence at curved dielectric interfaces, worst at high contrast (eps ~30 and above).
-`run()` warns (`CurvedSmoothingWarning`) only for a smoothed `Sphere` or `Cylinder` at 10 times the contrast of the background or of another declared dielectric, or more.
-Below that no message is given, and convergence is still first order: a lossless eps-4 sphere's extinction converges first order against Mie over three meshes.
+The electric contrast warning (`CurvedSmoothingWarning`) applies to a smoothed `Sphere` or `Cylinder` at 10 times the contrast of the background or of another declared dielectric, or more.
+Below that threshold convergence can still be first order. A lossless eps-4 sphere's extinction converges first order against Mie over three meshes.
 There smoothing is still closer to Mie than the staircase at each mesh.
 A measured eps-38 rod resonance was off by 1–2% on practical meshes, and up to 8x further off than without smoothing.
 Grid-aligned faces are not affected. Judge such resonances by at least three refinements and compare against
@@ -499,18 +570,6 @@ Where a later Box of one permittivity sits inside an earlier Box of another, the
 A traced permittivity with `"full_tensor"` is refused by name in any scene. With a Box in the scene a traced shape coordinate or mesh profile is also refused by name: the scope of the exact content is decided on concrete coordinates and realized cell sizes, and under a trace the build runs in float32 (plain and `jax.jit` losses 9.7×10⁻⁴ apart with a traced sphere radius beside a concrete εr 2 box, 8.8×10⁻³ with a traced permittivity on an εr 4 box). This is a capability change: main admitted a traced Box coordinate, and its build equalled the host build in shared-face scenes and moved a plain-versus-jit loss by up to 9.65×10⁻⁴ elsewhere (a traced sphere radius beside a Box); restoring it with the exact content formed on traced coordinates is #2473. More than eight boxes meeting one edge support are refused by name. Use `subpixel_smoothing=True` or `"kottke_pec"` for a gradient over `eps_r`.
 → [#2473](https://github.com/bk-squared/rfx/issues/2473)
 
-### Subpixel smoothing refuses a magnetic body whose faces are not on mesh lines.
-
-Tracker: none — accepted limitation (refused at default: tests/contracts/test_magnetic_smoothing.py::test_matched_slab_refuses_partial_magnetic_cell)
-
-`subpixel_smoothing=True` and `"full_tensor"` average `eps_r` in a cell that a body fills in part, but leave `mu_r` on
-whole cells. The two faces would lie up to half a cell apart, and the layer between them would reflect. A body with
-`mu_r` other than 1 therefore has to be a `Box` with its faces on mesh lines, or the run needs
-`subpixel_smoothing=False`. A later body that cuts the magnetic one makes a new face and counts too. The check
-compares bounding boxes, so it can refuse a curved inclusion that does not touch the magnetic body. Switching
-smoothing off does not make a face off the mesh right: the whole body then ends on whole cells. Judge a curved or
-tilted magnetic body by at least three meshes; its accuracy was not measured.
-
 ### A metal face resting on a dielectric between grid nodes makes `subpixel_smoothing=True` and `"kottke_pec"` worse than no smoothing.
 
 Tracker: none — accepted limitation (warns at default: tests/contracts/test_kottke_pec_warning.py::test_kottke_pec_volume_warning)
@@ -615,20 +674,6 @@ series R+C loads, and the first `run()` 4.4 / 6.9 / 17.1 s; the growth is linear
 50 to 400 loads). `run()` compiles again on every call.
 What to do: with many elements, call the solve inside one `jax.jit` (for example around `value_and_grad` of the
 objective) so that the compile is paid once.
-
-### In float32, a large lumped capacitor rounds the permittivity of its own cell on the 12 edges around it.
-
-Tracker: #3406
-
-A lumped load is added to its cell's total permittivity and conductivity, and the total is subtracted again before the
-edge mean. In float32 the cell's volume value keeps only the digits above the stamp's float spacing. In a uniform
-εr = 4.4 dielectric with one series capacitor on one Ex edge, the largest error in the realized ε on the Ey and Ez edges
-of that cell is 4.8e-7 for 1 pF on 1 mm cells, 3.9e-4 for 1 nF on 1 mm cells, 0.025 for 10 nF on 0.2 mm cells and 0.1
-(2.3 %) for 10 nF on 0.1 mm cells. On a cubic cell the error is at most about s·2⁻²⁶ with s = C/(ε0 Δx), in steps
-of the float spacing at s. Its effect on an S-parameter has not been measured.
-What to do: use `precision="float64"` inside a `with jax.enable_x64():` block for nF capacitors on sub-millimetre
-cells; the 10 nF case on 0.1 mm cells then errs by 9.3e-11. Float64 is refused on multi-device and subgridded runs,
-with an oblique Bloch plane wave and on the Apple `mps` backend; there the error stays.
 
 ### Under a caller's `jax.jit`, a multi-device run holds more whole-domain setup arrays on every device for dispersive materials and graded meshes
 
@@ -791,12 +836,12 @@ second-order Yee `run()` and `forward()`, on one device or several; other solver
 design-box updates and unsupported traced mesh metrics refuse it.
 On one device, `subpixel_smoothing=True` and `"full_tensor"` require the
 smoothed permittivity on each pin edge and its four parallel neighbours to
-agree with the plain edge mean within 4 float32 ULP of that mean. The check
-and its diagnostic use both values before adding the quarter-area ε stamps
-or any other lumped capacitance. On an active `"full_tensor"` edge, any nonzero
+agree with the plain edge mean within 4 float32 ULP of that mean. On an active `"full_tensor"` edge, any nonzero
 incoming cross coefficient at either endpoint is refused. A planar face with
 zero cross coefficients can pass. If the check fails, move the pin at least
-one averaging cell from the dielectric face. Smoothing a remote scatterer can
+one averaging cell from the face. The four H edges around the pin must keep the
+permeability of the plain cells within the same tolerance, even when the radius equals
+the lattice radius and the magnetic correction is zero. Smoothing a remote scatterer can
 change S11 even when the feed operands agree. The 1e-4 peak S tolerance in
 the parallel-plate comparison applies only to its uniform εr 4 domain.
 
@@ -830,14 +875,64 @@ to a port of length `ℓ` without `radius=`, about 5 Ω per halving at 5.8 GHz f
 report it (code `wire_port_no_radius`). A YAML lumped port takes `radius:` the
 same way, with the same bound and the same refusal.
 
-A `radius` fixes the pin only. Arms drawn as filaments (`PolylineWire(radius=0)`) stay wires of about 0.2 cell and get
-thinner with every refinement, and no message names them. For a 30 mm dipole at 4.5 GHz on cells of 3, 1.5 and 1 mm
-the reactance moved by 78 Ω with a `radius` and by 42 Ω without it; with bars of 6 x 6 mm as arms, by 5 Ω and 40 Ω
-(#3785). To compare meshes, draw the arms as `Box` volumes with their faces on nodes of every mesh, at least two cells
-wide on the coarsest, and give the port a `radius` of at most 0.2 of the finest cell. Use the real cross-section of
-the arms: a thick bar in place of a thin wire settles too, but to the impedance of another antenna (89 Ω away in this
-example). A result with filament arms belongs to its cell size. A drift that remains with solid arms has another
-cause, such as the number of cells per wavelength.
+Give a thin PEC arm its own `PolylineWire(radius=...)` in metres. A pin and
+an arm can have different radii. If only one declares a radius, preflight
+reports `wire_radius_mismatch`. This includes a lumped port without `extent=`.
+With `radius=0`, the arm has the lattice filament's effective radius, which
+decreases on refinement.
+
+For each axis-aligned leg, let u and v be the two transverse cell widths,
+each averaged over the cells on either side of the wire node. Let d be the
+smaller mean and a the declared radius. The lower bound is `0.005 d`. The
+upper bound is the smaller of the lattice radius `exp(−γ) sqrt(u² + v²) / 4`
+and `0.5 d`, where γ is Euler's constant. The lattice limit is inclusive,
+but the half-width limit is strict. On 1 mm square cells, 5 through 198.505 µm
+are usable values. On 1 × 4 mm cells the lattice radius is 578.739 µm, but
+the filament radius must be below 500 µm.
+
+If a exceeds the lattice radius but is below `0.5 d`, use transverse cells
+at least about 5.04 radii wide or refine until `a ≥ 0.5 d` on every leg.
+At and above that threshold rfx draws a volume, which must cover cell centres.
+A bent wire cannot mix volume and filament legs. Successive filament vertices
+must land on distinct mesh nodes. Drop a redundant vertex or refine along
+the leg until the mesh separates them.
+
+In 2.3.1 a short axial cell selected volume sampling.
+Only the transverse widths now decide. On 1 × 1 × 0.25 mm cells, a z-directed
+wire of radius 150 µm between PEC walls becomes a snapped filament. The same
+wire with free ends is refused because the axial cells are shorter than 0.5 mm.
+A 300 µm radius exceeds the 198.506 µm lattice limit and is still below the
+500 µm volume threshold. Both radii previously produced volume wires.
+For a volume, refine the transverse pitch to at most 300 µm or 600 µm,
+respectively, and check cell-centre coverage. To reproduce a previous rectangular
+set of sampled cells, declare a PEC Box spanning those cells.
+
+Adjacent widths across the wire may differ by up to a factor of two. At a free
+end, both neighbouring axial cells must be at least half as long as the widest
+transverse cell. When either filament has a physical radius, keep their nodes
+at least two cells apart unless they meet at a node or share a feed. This includes
+a neighbour with `radius=0`. Declare sheet and volume contacts as geometry.
+Where a wire's mesh edges lie in a PEC solid, on its surface, on a sheet or on an electric
+wall, they are part of that metal: the radius has no effect there, and it acts from the
+node where the wire leaves the metal. A wire drawn less than half a cell beside a face can
+snap onto it. Draw it at least a cell away if it is to be a separate wire. A thin wire is
+perfect metal, as every body of 1e6 S/m or more: the conductivity, poles and `chi3` of its
+material are not used.
+The radius correction requires static local geometry and second-order 3-D Yee.
+It excludes `pec_mask_override` and all `pec_occupancy_override` models, conformal
+metal, ADI, subgridding and fourth-order stencils. Smoothing requires uncoupled
+corrected edges. The zero-radius filament still accepts both cell overrides.
+
+A port or lumped element keeps its own electric storage. A soft current
+source reads the step's corrected permittivity, conductivity and pole weights.
+A prescribed field increment is independent of this storage. Each H face carries
+at least the largest electric divisor on its four edges, so the wire needs no
+reduction of the ordinary Yee time step. The material stability checks still apply.
+
+The correction can shift modes with H along the wire. A free end uses a
+line-charge model and changes the inductance of the last cell. For short
+arms, nearby metal or a feed spanning only one cell, check convergence with
+the physical radius fixed and keep each mesh inside an accepted range.
 
 ### 1 − |S11|² of a wire port with a long gap is more than the power fed into the structure.
 

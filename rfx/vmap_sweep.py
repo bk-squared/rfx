@@ -39,6 +39,8 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
     from rfx.api import Simulation
 
+from rfx._traced_inputs import host_loop
+from rfx._warning_origin import user_stacklevel
 from rfx.errors import ConfigurationWarning
 from rfx._internal._precision import resolve_field_dtype
 from rfx.stepping.vmap_scan import _build_vmap_scan_fn
@@ -482,6 +484,7 @@ def _build_full_scan_fn(
 
 
 
+@host_loop
 def vmap_material_sweep(
     sim: Simulation,
     param_name: str,
@@ -607,7 +610,7 @@ def vmap_material_sweep(
     if grid is None:
         import warnings
         warnings.warn("Resolved non-uniform mesh: Falling back to sequential execution.",
-                      ConfigurationWarning, stacklevel=2)
+                      ConfigurationWarning, stacklevel=user_stacklevel())
         return _sequential_fallback(sim, param_name, param_values, n_steps=n_steps)
 
     fallback_n_steps = n_steps * int(sim._refinement["ratio"]) if by_period and sim._refinement else n_steps
@@ -619,7 +622,7 @@ def vmap_material_sweep(
         warnings.warn(
             "The conductivity sweep cannot share the base PEC classification "
             "in float32. Falling back to sequential execution with per-case assembly.",
-            ConfigurationWarning, stacklevel=3)
+            ConfigurationWarning, stacklevel=user_stacklevel())
         return _sequential_fallback(sim, param_name, param_values, n_steps=fallback_n_steps)
 
     if changes_pec:
@@ -666,35 +669,29 @@ def vmap_material_sweep(
         prepared_drives = []
         from rfx.model.pole_stability import refuse_subluminal_cells
         native = "cb" if sim._boundary == "cpml" else "raw"
+        def member(eps_r, sigma, mu_r, film):
+            return MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r, sigma_film=film,
+                                  wire_factors=base_materials.wire_factors)
+
+        batch = (batched_materials.eps_r, batched_materials.sigma, batched_materials.mu_r,
+                 batched_materials.sigma_film)
         for batch_idx in range(len(param_values)):
-            mats = MaterialArrays(
-                eps_r=batched_materials.eps_r[batch_idx],
-                sigma=batched_materials.sigma[batch_idx],
-                mu_r=batched_materials.mu_r[batch_idx],
-                sigma_film=jax.tree.map(lambda a: a[batch_idx], batched_materials.sigma_film),
-            )
+            mats = member(*jax.tree.map(lambda a: a[batch_idx], batch))
             refuse_subluminal_cells(mats, grid, periodic=source_periodic)
             waveforms = [uniform_source_table(
                 grid, field_index(grid, pe.position, pe.component), pe.component,
                 pe.waveform, n_steps, mats, pe.amplitude_kind,
                 native=native, periodic=source_periodic,
-            dtype=resolve_coefficient_dtype(sim._precision)) for pe in dynamic_sources]
+                dtype=resolve_coefficient_dtype(sim._precision)) for pe in dynamic_sources]
             prepared_drives.append(
                 jnp.stack(waveforms, axis=-1) if waveforms else
                 jnp.zeros((n_steps, 0), dtype=jnp.float32))
 
         def run_one_from_materials(eps_r, sigma, mu_r, film, drives):
-            mats = MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r, sigma_film=film)
-            return run_one_fn(mats, drives)
+            return run_one_fn(member(eps_r, sigma, mu_r, film), drives)
 
         batched_run = jax.vmap(run_one_from_materials)
-        time_series, dft_accs = batched_run(
-            batched_materials.eps_r,
-            batched_materials.sigma,
-            batched_materials.mu_r,
-            batched_materials.sigma_film,
-            jnp.stack(prepared_drives),
-        )
+        time_series, dft_accs = batched_run(*batch, jnp.stack(prepared_drives))
         time_series_np = np.asarray(time_series)
 
         dft_planes_out = None
@@ -725,7 +722,7 @@ def vmap_material_sweep(
             "waveguide, flux monitors, NTFF). Falling back to sequential "
             "execution. Use parametric_sweep() for better sequential "
             "support.", ConfigurationWarning,
-            stacklevel=2,
+            stacklevel=user_stacklevel(),
         )
         return _sequential_fallback(
             sim, param_name, param_values, n_steps=fallback_n_steps,

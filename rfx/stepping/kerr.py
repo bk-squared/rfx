@@ -80,7 +80,8 @@ def edge_strength(materials, dt, *, grid, periodic, dtype, scale=None, sheet=Non
             cb = jnp.where(masks[axis], sheet_coeffs[axis][1], cb)
         part = cb * (EPS_0 / dt)
         out.append((part if scale is None else part * scale[axis]).astype(dtype))
-    return tuple(out)
+    from rfx.model.thin_wire import scale_electric
+    return scale_electric(tuple(out), materials.wire_factors)
 
 
 def edge_chi3(chi3, *, grid, periodic):

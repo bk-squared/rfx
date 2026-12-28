@@ -167,6 +167,19 @@ def test_body_inside_the_absorber_is_caught():
     assert "inside-absorber" in kinds
 
 
+def test_a_body_drawn_to_the_domain_end_is_not_in_the_absorber():
+    """The cells add up to 8.5 mm for a declared 8.3 mm."""
+    sim = Simulation(15e9, (8.3e-3, 8e-3, 8e-3), dx=.5e-3, boundary="cpml", cpml_layers=4)
+    sim.add_material("sub", eps_r=3.)
+    sim.add(Box((0., 0., 0.), (8.3e-3, 8e-3, 2e-3)), material="sub")
+    sim.add(Box((0., 3e-3, 2e-3), (8.3e-3, 5e-3, 2.5e-3)), material="pec")
+    report = sim.fidelity_report(print_report=False)
+    for i in range(2):
+        item = _geo(report, i)
+        assert item["axes"][0]["realized_um"][1] == pytest.approx(8500.)
+        assert "inside-absorber" not in [f["kind"] for f in item["findings"]]
+
+
 def test_sub_cell_pec_box_is_reported_as_refused_naming_every_thin_axis():
     """#931 §1.5: a PEC Box thinner than one cell (here 0.5 mm on a 1 mm
     grid, along y AND z) is not realized at all — the assembly refuses it.

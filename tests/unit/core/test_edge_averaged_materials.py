@@ -216,9 +216,9 @@ def test_a_periodic_axis_wraps_and_a_non_periodic_one_replicates():
 def test_a_lumped_stamp_reaches_its_own_edge_undiluted(component):
     """A 50 ohm port's conductance across one edge, not a quarter of it.
 
-    The stamp is recorded in ``sigma`` AND in ``sigma_lumped`` (per E
-    component, #1236). ``component_e_materials`` averages ``sigma`` minus the
-    stamps and adds each back at its own cell, on its own component, so the
+    The stamp is recorded in ``sigma_lumped`` only (per E
+    component, #1236). ``component_e_materials`` averages ``sigma``
+    and adds each stamp at its own cell, on its own component, so the
     port's edge sees the whole conductance and no other edge sees any of it.
     Averaging the stamp instead left a wire port reading |S11| = 0.20 against
     the closed-form 1/3; adding it to all three components put the port's
@@ -235,7 +235,6 @@ def test_a_lumped_stamp_reaches_its_own_edge_undiluted(component):
     mats = stamp_lumped_sigma(
         MaterialArrays(eps, jnp.zeros(SHAPE, jnp.float32), jnp.ones(SHAPE)),
         cell, g, component)
-    sigma = mats.sigma
     _, sig_c = component_e_materials(mats, high_wall=unpadded_high_walls(g))
     for c, (name, arr) in enumerate(zip(("ex", "ey", "ez"), sig_c)):
         want = g if c == axis else 0.0
@@ -248,7 +247,7 @@ def test_a_lumped_stamp_reaches_its_own_edge_undiluted(component):
         assert np.count_nonzero(a) == 0, (
             "the lumped stamp leaked onto a neighbouring edge")
 
-    plain = MaterialArrays(eps, sigma, jnp.ones(SHAPE))
+    plain = MaterialArrays(eps, jnp.zeros(SHAPE, jnp.float32).at[cell].set(g), jnp.ones(SHAPE))
     _, sig_plain = component_e_materials(plain, high_wall=unpadded_high_walls(g))
     assert float(np.asarray(sig_plain[0])[cell]) == pytest.approx(g / 4, rel=1e-6)
 
@@ -281,7 +280,7 @@ def test_the_cell_helper_agrees_with_the_grid_wide_one(component):
     sigma = jnp.asarray(1e3 * rng.random(SHAPE).astype(np.float32))
     lump_z = jnp.zeros(SHAPE, jnp.float32).at[2, 3, 4].add(77.0)
     lump_x = jnp.zeros(SHAPE, jnp.float32).at[2, 3, 4].add(13.0)
-    mats = MaterialArrays(eps, sigma + lump_x + lump_z, jnp.ones(SHAPE),
+    mats = MaterialArrays(eps, sigma, jnp.ones(SHAPE),
                           sigma_lumped=(lump_x, None, lump_z))
     axis = {"ex": 0, "ey": 1, "ez": 2}[component]
 
@@ -364,11 +363,10 @@ def test_a_lumped_stamp_is_edge_owned_on_a_periodic_axis_too():
     g = 1.0 / (50.0 * DX)
     cell = (0, 3, 4)
     wrapped = (SHAPE[0] - 1, 3, 4)
-    sigma = jnp.zeros(SHAPE, jnp.float32).at[cell].add(g)
     lumped = jnp.zeros(SHAPE, jnp.float32).at[cell].add(g)
     vol = jnp.asarray((np.indices(SHAPE)[0] * 1.0).astype(np.float32))
     assert float(np.asarray(vol)[cell]) != float(np.asarray(vol)[wrapped]), "Volume conductivity must differ across the periodic seam to exercise wrapping"
-    mats = MaterialArrays(jnp.ones(SHAPE, jnp.float32), sigma + vol,
+    mats = MaterialArrays(jnp.ones(SHAPE, jnp.float32), vol,
                           jnp.ones(SHAPE), sigma_lumped=(None, None, lumped))
 
     for periodic in [(True, True, True), (True, False, False)]:

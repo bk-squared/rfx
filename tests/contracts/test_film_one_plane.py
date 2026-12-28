@@ -311,6 +311,8 @@ CONSTRUCTOR_EXCEPTIONS = {
 SIGMA_READS = {
     ('rfx/measurement/ringdown_joint.py', 'expand_model_channels', 'record'): (1, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
     ('rfx/measurement/ringdown_joint.py', 'gradient_boundary', 'record'): (2, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
+    ('rfx/measurement/rcs.py', '_volume_arrays', 'materials'): (1, 'vacuum test of the volume: finds the target cells, assembles no coefficient'),
+    ('rfx/model/sheet_surroundings.py', 'SheetSurroundings.__init__', 'materials'): (1, 'equality of the volume on both sides of a sheet, assembles no coefficient'),
     ('rfx/_internal/_realized.py', 'scalar_electric', 'materials'): (1, 'arithmetic into coefficient / observed scalar operands'),
 
     ('rfx/api/_compile.py', '_CompileMixin.conductor_mask', 'materials'): (1, 'threshold / conductor cell footprint'),
@@ -391,15 +393,16 @@ SIGMA_READS = {
     ('rfx/geometry/node_tensor.py', '_host_nodes', 'table'): (1, 'full-tensor edge sigma: one array to fill per conductivity direction of a medium table; not assembled cells'),
     ('rfx/geometry/node_tensor.py', 'compute_node_tensor_eps', 'result'): (1, 'full-tensor edge sigma of the one declared direction; not assembled cells'),
     ('rfx/geometry/node_tensor.py', '_host_nodes', 'local'): (1, 'one x-slab result of the full-tensor build copied into the whole-grid edge sigma; not assembled cells'),
-    ('rfx/model/loss_fade.py', 'cell_conductivity', 'materials'): (1, 'passing on: the assembled cell sigma averaged to the edges that keep the loss of their cells; volume_cells holds no sheet'),
-    ('rfx/model/loss_fade.py', 'law_share', 'materials'): (1, 'mask of the lossy cells around an edge, for the loss tangent that sets the share of the edge law; volume_cells holds no sheet'),
+    ('rfx/model/pole_stability.py', 'loaded_cells', 'materials'): (1, 'passing on: cell sigma with the lumped loads added, for the time-step check of a loaded edge'),
+    ('rfx/model/loss_fade.py', 'cell_conductivity', 'materials'): (1, 'passing on: the assembled cell sigma averaged to the edges that keep the loss of their cells; the cells hold no sheet'),
+    ('rfx/model/loss_fade.py', 'law_share', 'materials'): (1, 'mask of the lossy cells around an edge, for the loss tangent that sets the share of the edge law; the cells hold no sheet'),
     ('rfx/model/loss_fade.py', 'law_share', 'edges'): (1, 'smoothed edge sigma: which edges hold each very lossy medium; not assembled cells'),
     ('rfx/model/tensor_operands.py', 'TensorOperands.of', 'eps'): (1, 'SmoothedEps edge sigma carried as volume_sigma until attach_tensor replaces the component sigma'),
-    ('rfx/model/tensor_operands.py', 'smoothed_eps', 'sim._resolve_material(entry.material_name)'): (1, 'declared material returned by _resolve_material: each smoothed shape sigma handed to the edge builders; not assembled cells'),
+    ('rfx/model/tensor_operands.py', '_electric_edges', 'sim._resolve_material(entry.material_name)'): (1, 'declared material returned by _resolve_material: each smoothed shape sigma handed to the edge builders; not assembled cells'),
     ('rfx/model/tensor_operands.py', 'finish_conformal_materials', 'components'): (1, 'the realized bulk edge sigma divided by the open length of a cut edge; film and lumped sigma stay as they are'),
     ('rfx/model/tensor_operands.py', '_edge_conductivity', 'components'): (1, 'passing on: the realized cell-average sigma, kept on edges cut by conformal metal'),
     ('rfx/model/tensor_operands.py', 'step_tensor', 'materials.components'): (1, 'identity check that the component sigma is the attached full-tensor volume sigma; compared, never assembled into a coefficient'),
-    ('rfx/model/electric_metrics.py', 'slab_e_component_materials', 'materials'): (1, 'slicing/passing on: replicated x-low view into edge mean'),
+    ('rfx/model/electric_metrics.py', 'slab_e_component_materials', 'materials'): (2, 'slicing/passing on: replicated x-low view into edge mean, and into the observed record'),
     ('rfx/stepping/slab_update.py', 'slab_e_materials_shmap', 'mat'): (1, 'passing on: checkpointed slab mean operands'),
     ('rfx/stepping/slab_update.py', 'update_e_nu_shmap', 'mat'): (1, 'passing on into slab E coefficient construction'),
     ('rfx/stepping/slab_update.py', 'update_h_nu_shmap', 'mat'): (1, 'passing on into MaterialArrays for H update'),
@@ -422,7 +425,7 @@ SIGMA_READS = {
     ('rfx/vmap_sweep.py', '_apply_batched_thin_conductors._one', 'mats'): (1, 'passing on: folded sigma returned per batch'),
     ('rfx/vmap_sweep.py', '_sweep_targets', 'mat'): (1, 'declared conductivity for vacuum and PEC classification'),
     ('rfx/vmap_sweep.py', '_build_batched_materials', 'pre_materials'): (1, 'batch replacement on volume cells before film application'),
-    ('rfx/vmap_sweep.py', 'vmap_material_sweep', 'batched_materials'): (2, 'slicing/passing on: batch slice / batched scan argument'),
+    ('rfx/vmap_sweep.py', 'vmap_material_sweep', 'batched_materials'): (1, 'slicing/passing on: batch slice / batched scan argument'),
 }
 
 
@@ -464,7 +467,7 @@ def test_c2_carrier_and_cell_read_census():
                         assert 'sigma_film' in [getattr(k, 'value', None) for k in kind.keys], (file, scope(node))
                     elif isinstance(kind, ast.Call) and ast.unparse(kind.func) == 'dict':
                         assert any(k.arg == 'sigma_film' for k in kind.keywords), (file, scope(node))
-                if (name == 'getattr' or name.split('.')[-1] in ('electric_cells', 'volume_cells')) and len(node.args) > 1 \
+                if (name == 'getattr' or name.split('.')[-1] in ('electric_cells', 'cell_totals')) and len(node.args) > 1 \
                         and isinstance(node.args[1], ast.Constant) and node.args[1].value == 'sigma':
                     reads[file, scope(node), ast.unparse(node.args[0])] += 1
             if isinstance(node, ast.Attribute) and node.attr == 'sigma' and isinstance(node.ctx, ast.Load):

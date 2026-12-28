@@ -206,7 +206,7 @@ def test_pad_midpoint_then_edge_stamps_and_film():
     at = (1, 4, 3)
     stamp = jnp.zeros_like(ones).at[at].set(0.5)
     film = jnp.zeros_like(ones).at[at].set(0.125)
-    cells = MaterialArrays(ones, stamp, ones, sigma_lumped=(None, None, stamp),
+    cells = MaterialArrays(ones, jnp.zeros_like(ones), ones, sigma_lumped=(None, None, stamp),
                            sigma_film=(None, None, film))
     tensor = step_tensor(cells, TensorOperands.of(smoothed))
     c = with_components(cells, grid, periodic=(False,) * 3, tensor=tensor).components

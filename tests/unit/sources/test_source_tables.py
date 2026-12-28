@@ -159,11 +159,8 @@ def _subgrid_sample(order, kind='current', driven=False):
     mats, cfg = saved['mats_f'], saved['config']
     i, j, k, _, samples = saved['opts'].sources_f[0]
     eps = np.mean([float(mats.eps_r[x, y, k]) for x in (i, i-1) for y in (j, j-1)])
-    bulk_sigma = np.asarray(mats.sigma).copy()
+    bulk_sigma = np.asarray(mats.sigma)
     stamps = mats.sigma_lumped or (None,) * 3
-    for stamp in stamps:
-        if stamp is not None:
-            bulk_sigma -= np.asarray(stamp)
     sigma = np.mean([bulk_sigma[x, y, k] for x in (i, i-1) for y in (j, j-1)])
     if stamps[2] is not None:
         sigma += float(stamps[2][i, j, k])

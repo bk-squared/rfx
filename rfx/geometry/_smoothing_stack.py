@@ -355,7 +355,10 @@ class _CarriedOn:
 
 
 def bound_rounding(shape):
-    """Rounding of each end before concrete coordinates are promoted to Python floats."""
+    """Rounding of each end before concrete coordinates are promoted to Python floats.
+
+    A rod whose end was moved keeps the rounding of the numbers it was drawn with.
+    """
     from rfx.geometry.csg import Sphere
 
     def error(x):
@@ -376,9 +379,21 @@ def bound_rounding(shape):
             inputs = error(center) + scale * error(size)
             center = center if is_tracer(center) else float(center)
             radius = scale * (size if is_tracer(size) else float(size))
-            return inputs + error(center - radius), inputs + error(center + radius)
+            found = inputs + error(center - radius), inputs + error(center + radius)
+            drawn = getattr(shape, "_end_rounding", None) if cap else None
+            if drawn is None:
+                return found
+            return drawn if any(map(is_tracer, found + drawn)) else tuple(map(max, found, drawn))
         return tuple(zip(*(ends(a) for a in range(3))))
     return ((0.,) * 3,) * 2
+
+
+def keep_end_rounding(new, drawn):
+    """``new``, ``drawn`` with other numbers on its axis; its ends are no more exact than those of ``drawn``."""
+    if type(drawn) is Cylinder:
+        axis = "xyz".index(drawn.axis)
+        object.__setattr__(new, "_end_rounding", tuple(side[axis] for side in bound_rounding(drawn)))
+    return new
 
 
 def span_or_bounds(shape, axis):

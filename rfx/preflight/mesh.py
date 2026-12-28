@@ -193,10 +193,14 @@ def _validate_mesh_quality(self) -> None:
 
     from rfx.model.volume_order import visible_geometry
     realized_cells: list = []
+    from rfx.preflight._wire_bounds import radius_wire_bounds
+    wire_bounds = radius_wire_bounds(self)
     materials = {e.material_name: self._resolve_material(e.material_name) for e in self._geometry}
     pairs = ((e.shape, e.material_name) for e in self._geometry)
     for i, shape, mat_name, is_pec in visible_geometry(pairs, materials, self._PEC_SIGMA_THRESHOLD):
         entry = self._geometry[i]
+        if id(shape) in wire_bounds:
+            continue
 
         if isinstance(shape, MeshShape) and not self._periodic_axes and self._mode == "3d":
             warn_lost_mesh_features(self, entry, _realized_cell_samples(self, realized_cells)[0])
@@ -360,8 +364,9 @@ def _validate_mesh_quality(self) -> None:
         for i in range(len(pec_entries)):
             for j in range(i + 1, min(i + 5, len(pec_entries))):
                 try:
-                    c1a, c2a = pec_entries[i].shape.bounding_box()
-                    c1b, c2b = pec_entries[j].shape.bounding_box()
+                    a, b = pec_entries[i].shape, pec_entries[j].shape
+                    c1a, c2a = wire_bounds.get(id(a)) or a.bounding_box()
+                    c1b, c2b = wire_bounds.get(id(b)) or b.bounding_box()
                     for ax in range(3):
                         gap = max(0, max(c1b[ax] - c2a[ax], c1a[ax] - c2b[ax]))
                         cell = [dx, dx, min_dz][ax]

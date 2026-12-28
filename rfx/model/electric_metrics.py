@@ -6,7 +6,9 @@ from typing import NamedTuple
 from rfx._internal import _realized
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.core.jax_utils import is_tracer
-from rfx.core.yee import MaterialArrays, cell_owned_component_materials, component_e_materials, map_lumped
+from rfx.core.yee import (
+    MaterialArrays, cell_owned_component_materials, component_e_materials, edge_mean_components, map_lumped,
+)
 from rfx.model.graded_admission import (
     TRACED_DISTRIBUTED_MESH_REFUSAL, concrete_distributed_x_cells, distributed_metrics_traced,
 )
@@ -109,7 +111,7 @@ def material_drive_scales(eps_r, sigma, mesh, drives, dt, *, ranks, grid=None,
     from rfx.core.yee import MaterialArrays, map_lumped
     from rfx.model.materials import e_update_material_at
     from rfx.runners._distributed_common import rank_shard_map
-    from rfx.model.source_coefficients import current_source_cb
+    from rfx.model.materials import drive_coefficient
 
     @partial(rank_shard_map, mesh=mesh, in_specs=(P("x"), P("x"), P("x")),
              out_specs=P() if reduce_devices else P("x"), check_rep=False)
@@ -138,8 +140,8 @@ def material_drive_scales(eps_r, sigma, mesh, drives, dt, *, ranks, grid=None,
                 eps_c, sigma_c = e_update_material_at(view, cell, component,
                     high_wall=(False, *grid.high_wall[1:]), cell_sizes=widths)
             owner = device == dev_id
-            cb = current_source_cb(jnp.where(owner, eps_c, 1.0),
-                                   jnp.where(owner, sigma_c + pole, 0.0), dt)
+            cb = drive_coefficient(jnp.where(owner, eps_c, 1.0),
+                                   jnp.where(owner, sigma_c + pole, 0.0), dt, host=True)
             out.append(jnp.where(owner, cb, 0.0))
         values = jnp.stack(out)
         return lax.psum(values, "x") if reduce_devices else values[None, :]
@@ -184,6 +186,8 @@ def stage_forward_materials(materials, layout, mesh, *, uniform=False):
         return jax.tree.map(lambda a: stack_and_place(a, rows, mesh)
             if a is not None and getattr(a, 'ndim', 0) else a,
             materials._replace(components=None, edge_keep=None))
+    if materials.wire_factors is not None:
+        raise NotImplementedError("PEC PolylineWire radius needs the wrapped graded multi-device step")
     staged = {}
     for name, kind in (("eps_r", "eps_r"), ("sigma", "sigma"),
                        ("mu_r", "mu_r"), ("sigma_film", "lumped")):
@@ -256,15 +260,11 @@ def slab_e_component_materials(materials, nx_per, nx, rank=None, *, high_wall: t
     nx_local = materials.eps_r.shape[0]
 
     from rfx.model.electric_metrics import slab_wall_view
-    from rfx.core.yee import permittivity_without_lumped, lumped_total, lumped_components, add_lumped_eps, add_film
+    from rfx.core.yee import lumped_components, add_lumped_eps, add_film
     def read(arr):
         return slab_wall_view(arr, nx_per, nx, rank, high_wall=high_wall)
-    stored_sigma = sigma = materials.sigma
-    stamp = lumped_total(materials.sigma_lumped)
-    if stamp is not None:
-        sigma = sigma - stamp
-    view = MaterialArrays(eps_r=read(permittivity_without_lumped(materials)),
-                          sigma=read(sigma), mu_r=materials.mu_r, sigma_film=None)
+    view = MaterialArrays(eps_r=read(materials.eps_r),
+                          sigma=read(materials.sigma), mu_r=materials.mu_r, sigma_film=None)
     if cell_sizes is not None:
         cell_sizes = (read(cell_sizes[0]), *cell_sizes[1:])
     eps_edge, sig_edge = component_e_materials(view, (False,) * 3,
@@ -286,7 +286,7 @@ def slab_e_component_materials(materials, nx_per, nx, rank=None, *, high_wall: t
         def cells(arr):
             return slab_wall_view(arr, nx_per, nx, rank, high_wall=(False,) * 3)
         recorded = MaterialArrays(
-            eps_r=cells(materials.eps_r), sigma=cells(stored_sigma), mu_r=materials.mu_r,
+            eps_r=cells(materials.eps_r), sigma=cells(materials.sigma), mu_r=materials.mu_r,
             sigma_film=map_lumped(materials.sigma_film, cells),
             sigma_lumped=map_lumped(materials.sigma_lumped, cells),
             eps_r_lumped=map_lumped(materials.eps_r_lumped, cells))
@@ -358,3 +358,19 @@ def _build_sharded_inv_dx_arrays(grid, n_devices, pad_x=0):
         inv_dx_h.astype(np.float32),
         dx_arr.astype(np.float32),
     )
+
+
+def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
+    """Pole-mask means with slab_e_component_materials' halo/face convention."""
+    if mask is None:
+        return None
+    if rank is None:
+        raise ValueError("slab rank must be supplied as data")
+    cell = jnp.asarray(mask, dtype=bool).astype(jnp.float32)
+    def read(a):
+        return slab_wall_view(a, nx_per, nx, rank, high_wall=high_wall)
+    if cell_sizes is not None:
+        cell_sizes = (read(cell_sizes[0]), *cell_sizes[1:])
+    edge = edge_mean_components(read(cell), high_wall=(False, *high_wall[1:]), cell_sizes=cell_sizes)
+    real = _slab_model_rows(cell.shape[0], nx_per, nx, rank)
+    return tuple(jnp.where(real, e, cell) for e in edge)

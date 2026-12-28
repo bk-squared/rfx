@@ -10,7 +10,7 @@ import jax.numpy as jnp
 from rfx.measurement._block_plan import block_plan
 from rfx.measurement.dft import _unit
 from rfx._internal._precision import HIGHEST
-from rfx.core.jax_utils import complex_solve_triangular
+from rfx.core.jax_utils import complex_solve_triangular, one_matrix_per_call
 
 _BLOCK_TARGET_BYTES = 8 * 2**20
 
@@ -85,7 +85,7 @@ def _tree_factor(rows, initial, plan):
 
     def triangle(*parts):
         with jax.default_matmul_precision("highest"):
-            r = jnp.linalg.qr(jnp.concatenate(parts), mode="r")
+            r = one_matrix_per_call(partial(jnp.linalg.qr, mode="r"))(jnp.concatenate(parts))
         return _filtered_safe(r), jnp.all(jnp.isfinite(r))
 
     def body(carry, window):
@@ -384,7 +384,7 @@ def _filtered_rank(r, mask, physical_rows):
     Callers check finite evidence and pass safe operands before this SVD.
     """
     active = (mask > 0).astype(r.real.dtype)
-    singular = jnp.linalg.svd(_filtered_safe(r)*active[None, :], compute_uv=False)
+    singular = one_matrix_per_call(partial(jnp.linalg.svd, compute_uv=False))(_filtered_safe(r)*active[None, :])
     count = jnp.sum(active)
     cutoff = jnp.finfo(r.real.dtype).eps*jnp.maximum(physical_rows, count)
     return jnp.sum(singular > cutoff*singular[0]) == count
@@ -424,8 +424,8 @@ def _filtered_stack(r22, nt, c0, weights, mask):
     norms = _filtered_norm(ahat)
     divisor = jnp.where((mask > 0) & jnp.isfinite(norms) & (norms > 0), norms, 1)
     with jax.default_matmul_precision('highest'):
-        normalized = jnp.linalg.qr(jnp.concatenate(
-            (_filtered_safe(ahat)/divisor, jnp.diag(1-mask))), mode='r')
+        normalized = one_matrix_per_call(partial(jnp.linalg.qr, mode='r'))(jnp.concatenate(
+            (_filtered_safe(ahat)/divisor, jnp.diag(1-mask))))
     return ahat, norms, normalized, normalized*divisor[None, :]
 
 

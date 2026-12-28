@@ -1976,7 +1976,7 @@ class Simulation(
 
         The radiation of a structure is what the current in it radiates. On
         the Yee lattice that current is an identity the solver already
-        enforces — ``J = curl_h H - eps0 dE/dt`` at every electric-field edge
+        enforces — ``J = curl_h (B/mu0) - eps0 dE/dt`` at every electric-field edge
         — so it can be read off the fields the step is holding, with nothing
         modelled and nothing fitted. This monitor sums it over the slab
         between ``corner_lo`` and ``corner_hi`` into a few numbers per
@@ -2021,14 +2021,9 @@ class Simulation(
         and blocks with k·|delta| > 0.5 at the top frequency (|delta|: edge to
         block centre, slab thickness included): use smaller blocks or NTFF.
 
-        A port ``radius`` below 0.2 of the cell ``d`` puts a permeability
-        above 1 on the four magnetic edges around the port, and the current
-        summed here does not hold the magnetic current on them. The field of
-        that port reads low by about ``(k d)**2 ln(0.2 d / radius) / (2 pi)``:
-        2 % at 9 GHz for 5 um on 1 mm cells, 0.4 % on 0.5 mm. Where the fields
-        of several ports nearly cancel, the same error is a large part of the
-        remainder; read a deep null or a cancelled pattern from
-        :meth:`add_ntff_box`.
+        On faces corrected for a wire or port pin radius, the monitor uses
+        the same permeability as the H update to include the magnetization
+        current. Elsewhere in the admitted volume ``B/mu0 = H``.
 
         The named arguments here are the whole public surface. The low-level
         builder additionally takes deliberately wrong metrics, centres, curl

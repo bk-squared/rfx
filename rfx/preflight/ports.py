@@ -12,6 +12,7 @@ from rfx.preflight._not_judged import is_tracer_error, not_judged
 from rfx.preflight._subjects import SubjectMessage, finding_subjects, public_probes
 
 from rfx._internal._grid_metric import field_index
+from rfx.model.lumped_stamp import wire_port_realized_cells as _wire_port_realized_cells
 import math
 
 import numpy as np
@@ -443,39 +444,6 @@ def _check_coax_declared_short(self):
             **finding_subjects(self, objects=(name, 'coaxial_port[0]')),
             code="coax_declared_short", severity="info",
             source="_check_coax_declared_short"), stacklevel=2)
-
-def _wire_port_realized_cells(grid, pe):
-    """The E-edge cells a wire port drives on ``grid``, either mesh lane.
-
-    The production endpoint snap and the shared half-open edge span
-    (``wire_port_edge_span`` / ``_wire_port_cells``), so a preflight reader
-    and the runner count the same driven edges. Indices are into the padded
-    arrays. May raise; callers that must not crash catch.
-    """
-    from rfx.sources.sources import (
-        WirePort, _wire_port_cells, wire_port_edge_span,
-    )
-    from rfx.nonuniform import NonUniformGrid
-    from rfx._internal._periodic import interval_indices
-    axis = {"ex": 0, "ey": 1, "ez": 2}[pe.component]
-    end = list(pe.position)
-    end[axis] += pe.extent
-    if isinstance(grid, NonUniformGrid):
-        start_idx, end_idx = interval_indices(grid, pe.position, tuple(end))
-        lo, hi = sorted((start_idx[axis], end_idx[axis]))
-        first, last = wire_port_edge_span(
-            grid, axis, lo, hi, float(pe.position[axis]),
-            float(end[axis]))
-        cells = []
-        for k in range(first, last + 1):
-            cell = list(start_idx)
-            cell[axis] = k
-            cells.append(tuple(cell))
-        return cells
-    wp = WirePort(start=tuple(pe.position), end=tuple(end),
-                  component=pe.component, impedance=pe.impedance, allow_in_absorber=pe.allow_in_absorber)
-    return list(_wire_port_cells(grid, wp))
-
 
 def _wire_port_cell_centers(self, pe):
     """Per-cell physical sample centers of a wire port's rasterization.
@@ -1033,9 +1001,42 @@ def wire_port_radius_findings(sim, grid=None) -> list[dict]:
     return out
 
 
+def _joined_wire_radii(sim, warn):
+    """Compare each port with the wire edges at its feed, as the solver reads the two."""
+    from rfx.model.thin_wire import _feeds, _metal, _step, incident_edges, live_feed
+
+    ports = [(i, p) for i, p in enumerate(sim._ports) if p.is_port and p.component in ("ex", "ey", "ez")]
+    if not ports or not any(hasattr(e.shape, "points") for e in sim._geometry):
+        return
+    ctx = sim._campaign_ctx()
+    metal = ctx.metal() if ctx.error is None else None
+    if metal is None:
+        return
+    held = _metal(ctx.grid, metal.pec_cells, metal.sheets, metal.periodic)[1]
+    around = ctx.grid.shape, metal.periodic
+    wires, _ = incident_edges(metal.wires, held, *around)
+    for (index, port), (axis, cells, _) in zip(ports, _feeds(sim, ctx.grid, held)):
+        lumped = port.extent is None
+        nodes = {node for cell in live_feed(axis, cells, wires) for node in (cell, _step(cell, axis, 1, *around))}
+        for radius in (r for node in nodes for r in wires.get(node, {}).values()):
+            if bool(radius) != (port.radius is not None and not lumped):
+                mismatch = ("has no radius but its PEC PolylineWire has a physical radius"
+                            if radius else "has a radius but its PEC PolylineWire uses radius=0")
+                remedy = ("Declare the port with extent= and radius=." if lumped else
+                          "Give both the pin and the arm their physical radii.")
+                warn.warn(PreflightWarning(
+                    f"{'Lumped' if lumped else 'Wire'} port {index} {mismatch}. "
+                    f"The lattice filament gets thinner on refinement. {remedy}",
+                    **finding_subjects(sim, objects=(("_ports", index),)),
+                    code="wire_radius_mismatch", severity="warning",
+                    source="preflight_wire_port_radius", loc=f"_ports[{index}]"), stacklevel=3)
+                break
+
+
 def preflight_wire_port_radius(sim, warn) -> None:
     """ONE advisory per preflight naming every radius-less wire port."""
     try:
+        _joined_wire_radii(sim, warn)
         findings = wire_port_radius_findings(sim)
     except (ValueError, NotImplementedError):
         return

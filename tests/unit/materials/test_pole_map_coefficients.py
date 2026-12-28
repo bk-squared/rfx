@@ -326,14 +326,14 @@ def test_p3_one_state_identity_and_layout():
     _, staircase = init_lorentz([LorentzPole(0., 1e9, v) for v in values], init_materials(grid.shape),
                                 grid.dt, mask=masks, grid=grid)
     assert_rig_pole_layout(staircase, len(values))
-    from rfx.geometry._pole_keying import _accumulate_pole_mask, _spec_from_pole_masks
+    from rfx.geometry._pole_keying import _spec_from_pole_masks, accumulate_poles
     entries = {}
-    _accumulate_pole_mask(entries, pole, jnp.asarray(mask))
-    _accumulate_pole_mask(entries, pole, ~jnp.asarray(mask))
+    accumulate_poles(entries, [pole], jnp.asarray(mask))
+    accumulate_poles(entries, [pole], ~jnp.asarray(mask))
     poles, masks = _spec_from_pole_masks(entries)
     assert len(poles) == 1
     assert np.all(masks[0])
-    _accumulate_pole_mask(entries, LorentzPoleMap(0., 1e9, profile), jnp.asarray(mask))
+    accumulate_poles(entries, [LorentzPoleMap(0., 1e9, profile)], jnp.asarray(mask))
     assert len(entries) == 2
     assert lorentz_pole_map(2., 3., 4.).kappa == 18.
 

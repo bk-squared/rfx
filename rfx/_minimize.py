@@ -10,10 +10,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx._traced_inputs import HIDDEN_NUMBER, host_loop
 from rfx._warning_origin import user_stacklevel
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal
 from rfx.optimize import _run_optimizer
 from rfx.optimizers import _Adam, _GCMMA, _MMA, _ProjectedAdam, _box_in_dtype
+
+TRACED_START = (" must hold plain numbers, and a transform around the call traces them: call minimize() outside jax.jit, "
+                "jax.vmap, jax.grad and jax.jvp")
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,8 @@ def _bounds_arrays(bounds, n):
             if pairs.shape != (n, 2):
                 raise RfxRefusal("bounds must contain one (min, max) pair per x0 element")
             lo, hi = pairs[:, 0], pairs[:, 1]
+    except HIDDEN_NUMBER as exc:
+        raise RfxRefusal("bounds" + TRACED_START) from exc
     except (TypeError, ValueError) as exc:
         raise RfxRefusal("bounds must contain finite (min, max) pairs matching x0") from exc
     if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))) or np.any(lo >= hi):
@@ -101,6 +107,7 @@ def _bounds_arrays(bounds, n):
     return lo, hi
 
 
+@host_loop
 def minimize(
     fun: Callable[[jax.Array], jax.Array],
     x0: object,
@@ -286,6 +293,8 @@ def minimize(
         raise RfxRefusal("n_iters must be a positive integer")
     try:
         original = np.asarray(x0, dtype=np.float64)
+    except HIDDEN_NUMBER as exc:
+        raise RfxRefusal("x0" + TRACED_START) from exc
     except (TypeError, ValueError) as exc:
         raise RfxRefusal("x0 must be a finite one-dimensional real array") from exc
     if original.ndim != 1 or original.size == 0 or not np.all(np.isfinite(original)):
@@ -295,7 +304,8 @@ def minimize(
         raise RfxRefusal("x0 must lie inside bounds")
     dtype = jnp.float64 if jax.config.x64_enabled else jnp.float32
     if isinstance(x0, (np.ndarray, jax.Array)) and x0.dtype == np.dtype("float64") and dtype == jnp.float32:
-        warnings.warn("minimize: x0 converted from float64 to float32", ConfigurationWarning, stacklevel=2)
+        warnings.warn("minimize: x0 converted from float64 to float32", ConfigurationWarning,
+                      stacklevel=user_stacklevel())
     start = jnp.asarray(x0, dtype=dtype)
     if not bool(jnp.all(jnp.isfinite(start))):
         raise RfxRefusal("x0 must remain finite in the default float dtype")
@@ -341,7 +351,7 @@ def minimize(
         values = fun(x)
         if worst_case:
             return jnp.concatenate((jnp.zeros(1, dtype=values.dtype), values / scale))
-        if jnp.shape(values) != ():
+        if isinstance(values, (list, tuple)) or jnp.shape(values) != ():
             raise RfxRefusal("fun must return a nonempty vector with worst_case=True, or a scalar otherwise")
         return values
 

@@ -501,10 +501,11 @@ def test_c8_consumers(consumer, monkeypatch):
                               sim._assemble_materials(grid)[0])
         assert (meta.i, meta.j, meta.k) == cell
     elif consumer == 'source_stamp':
+        from rfx.core.yee import cell_totals
         from rfx.sources.sources import setup_lumped_port
         materials = setup_lumped_port(grid, port, sim._assemble_materials(grid)[0])
         assert set(port._drive_stamps) == {cell}
-        assert float(materials.sigma[cell]) > 0
+        assert float(cell_totals(materials, "sigma")[cell]) > 0
     elif consumer == 'sparam_recording':
         from rfx.runners.distributed_v2 import run_distributed
         from rfx.stepping import uniform_slab_ports

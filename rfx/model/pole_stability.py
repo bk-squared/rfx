@@ -178,11 +178,38 @@ def _host_checks_unavailable():
     return False
 
 
+def _live_minimum(xp, values, grid, periodic, magnetic):
+    """Fold live high-face samples into the last cell and exclude clamped components."""
+    from rfx.boundaries.pec import resolve_wall_faces
+
+    pec, _ = resolve_wall_faces(grid, periodic)
+    parts = []
+    for c, field in enumerate(values):
+        value = xp.asarray(field)
+        for a, letter in enumerate("xyz"):
+            if periodic[a] or grid.shape[a] == 1:
+                continue
+            rows = xp.moveaxis(value, a, 0)
+            on_node = a == c if magnetic else a != c
+            if on_node and f"{letter}_lo" in pec:
+                adjacent = rows[1:2] if len(rows) > 2 or f"{letter}_hi" not in pec else xp.full_like(rows[:1], xp.inf)
+                rows = xp.concatenate((adjacent, rows[1:]))
+            if on_node and f"{letter}_hi" not in pec:
+                last = xp.minimum(rows[-2:-1], rows[-1:])
+                rows = xp.concatenate((rows[:-2], last, xp.full_like(last, xp.inf)))
+            else:
+                rows = xp.concatenate((rows[:-1], xp.full_like(rows[-1:], xp.inf)))
+            value = xp.moveaxis(rows, 0, a)
+        parts.append(value)
+    return xp.minimum(xp.minimum(parts[0], parts[1]), parts[2])
+
+
 def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=None,
                            design_box=None, stencil_order=2, in_program=True,
                            x_range=None, origin=None, conservative=None, subgridded=False):
     """Judge final cell epsilon * mu against the step's local curl budget.
 
+    Magnetic smoothing uses the live component minima, including PMC wall samples.
     Widths include one neighbour on each side, wrapping periodic seams. Material
     values belong to the cell itself, never to the conformally scaled H faces.
     The storage row beyond an electric or magnetic wall on a high face is no
@@ -208,8 +235,14 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
     widths = budget.cells
     pads = tuple(getattr(grid, f'pad_{a}_lo', 0) for a in 'xyz')
     from rfx.core.yee import electric_cells
-    eps = electric_cells(materials, "eps_r")
-    mu = getattr(materials, 'mu_r', None)
+    from rfx.model.volume_medium import volume_samples
+    components = getattr(materials, "components", None)
+    smoothed = getattr(components, "smoothed_mu", False)
+    if smoothed:
+        eps, mu = volume_samples(components)
+    else:
+        eps = electric_cells(materials, "eps_r")
+        mu = getattr(materials, 'mu_r', None)
     box_eps = None if design_box is None else design_box.eps_r
     from rfx.geometry.rasterize_grid import unpadded_high_walls
     beyond = [(slice(None),) * axis + (-1,) for axis, wall in enumerate(unpadded_high_walls(grid))
@@ -221,6 +254,9 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
         factor = (abs(_C4_NEAR) + abs(_C4_FAR)) ** 2
 
     def check(eps, mu, box_eps, step, *widths):
+        if smoothed:
+            eps = _live_minimum(np, eps, grid, periodic, False)
+            mu = _live_minimum(np, mu, grid, periodic, True)
         eps = np.min(np.asarray(eps), axis=0) if isinstance(eps, (tuple, list)) else np.asarray(eps)
         eps = np.array(eps, dtype=np.float64, copy=True)
         if box_eps is not None:
@@ -278,6 +314,9 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
         """Delta covers operand-dtype rounding so every host-failed cell remains a possible refusal."""
         import jax.numpy as jnp
 
+        if smoothed:
+            eps = _live_minimum(jnp, eps, grid, periodic, False)
+            mu = _live_minimum(jnp, mu, grid, periodic, True)
         if isinstance(eps, (tuple, list)):
             eps = jnp.min(jnp.stack([jnp.asarray(e) for e in eps]), axis=0)
         eps = jnp.asarray(eps)
@@ -412,7 +451,8 @@ def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
             "profile or a traced Sphere radius). Any subset of them could share a cell, so all "
             f"{2**len(poles) - 1} subsets would be judged; at most 8 poles (255 subsets) are judged. "
             "Give poles that describe one medium equal values or one pole object (equal values "
-            "count once), keep that axis or shape concrete, or, for a traced mesh profile, take "
+            "of two bodies count once), list one pole of the summed strength where a material repeats "
+            "a pole, keep that axis or shape concrete, or, for a traced mesh profile, take "
             "the gradient with jax.grad or jax.jvp without jax.jit or jax.vmap, where the cells "
             "are concrete and any number of poles is judged."
         )
@@ -695,6 +735,15 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
     traced_check("Lorentz/Drude poles", "time-step stability", check, *inputs, ordered=True)
 
 
+def loaded_cells(materials):
+    """The cells as a loaded edge reads them, or nothing without a stamp."""
+    from rfx.core.yee import cell_totals
+    if getattr(materials, "eps_r_lumped", None) is None and getattr(materials, "sigma_lumped", None) is None:
+        return ()
+    return (materials._replace(eps_r=cell_totals(materials, "eps_r"), sigma=cell_totals(materials, "sigma"),
+                               eps_r_lumped=None, sigma_lumped=None),)
+
+
 def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, debye_spec=None,
                           in_program=True):
     """Judge whole-cell pole patterns, retaining the legacy entry point."""
@@ -702,7 +751,7 @@ def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, deb
         return
     from rfx.core.yee import electric_cells
     if any(getattr(materials, f, None) is not None for f in ("eps_r_cells_xyz", "sigma_cells_xyz")):
-        records = []
+        records: list = []
         for axis in range(3):
             pair = materials._replace(eps_r=electric_cells(materials, "eps_r", axis),
                                       sigma=electric_cells(materials, "sigma", axis),
@@ -711,8 +760,9 @@ def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, deb
                            pole_set_extremes(pair, lorentz_spec, debye_spec=debye_spec))
         judge_pole_sets(records, dt, budget, grid_kind=grid_kind, in_program=in_program)
         return
-    judge_pole_sets(pole_set_extremes(materials, lorentz_spec, debye_spec=debye_spec),
-                    dt, budget, grid_kind=grid_kind, in_program=in_program)
+    records = [record for cells in (materials, *loaded_cells(materials))
+               for record in pole_set_extremes(cells, lorentz_spec, debye_spec=debye_spec)]
+    judge_pole_sets(records, dt, budget, grid_kind=grid_kind, in_program=in_program)
 
 
 def _prebuilt_cell_error(edges, component, precision):

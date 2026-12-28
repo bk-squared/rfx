@@ -52,6 +52,8 @@ def update_h(state: FDTDState, materials: MaterialArrays, dt: float, dx: float,
     if so not in (2, 4):
         raise ValueError(f"stencil_order must be 2 or 4, got {so}")
     _require_pmc_stencil(so, boundary)
+    if materials.wire_factors is not None and so != 2:
+        raise NotImplementedError("PEC PolylineWire radius requires the second-order Yee stencil")
     if materials.mu_r_wire is not None and so != 2:
         raise NotImplementedError("wire-port radius requires the second-order Yee stencil")
     if bloch is not None and so != 2:

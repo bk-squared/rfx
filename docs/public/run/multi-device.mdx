@@ -69,7 +69,9 @@ What to know:
 - On a graded mesh, `forward(distributed=True)` returns the probe signals, S at
   `port_s11_freqs`, DFT planes, flux, the far field and current moments, and
   differentiates them with respect to the permittivity, conductivity and PEC
-  overrides.
+  overrides. It also differentiates with respect to a traced `dx_profile`,
+  `dy_profile` or `dz_profile`, in one process and with `dt=` and `dt_min_cell=`
+  pinned (see [The mesh as a design variable](/rfx/design/design-regions/#the-mesh-as-a-design-variable)).
 - On a uniform mesh, pass whole-grid arrays of shape `grid.shape` to
   `forward(distributed=True)`. Probe gradients are available for
   `eps_override`, `sigma_override` and `pec_occupancy_override` with the

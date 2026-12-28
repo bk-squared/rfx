@@ -166,6 +166,8 @@ def realization_table(prepared) -> RealizationTable:
                                             for side in declaration.bounding_box())
                 except (AttributeError, TypeError, ValueError, NotImplementedError):
                     declared_bounds = None
+        if entity.kind == "wire":
+            declared_bounds = entity.declared_bounds_m
         if entity.kind == "material":
             from rfx.model.realization_integrals import quantities
             quantity_grid = getattr(record, "_quantity_grid", prepared.conductors.grid)

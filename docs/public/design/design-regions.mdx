@@ -151,8 +151,12 @@ both sides of a feed move while the feed's own cells keep their width. A cell
 that moves outside every window is refused. A wire port with a radius runs on
 such a mesh only when a moving range is declared and keeps off the pin and the
 cell next to it. A flux monitor cannot form its area weights from traced cell
-widths and is refused on such a mesh, and so is a graded multi-device solve
-with a traced mesh: read probes on such a mesh, and run it on one device.
+widths and is refused on such a mesh: read probes instead.
+
+`forward(distributed=True)`, also with `ringdown=`, takes a traced mesh on several
+devices of one process. Pin `dt=` and `dt_min_cell=`, and give `nominal_profiles`
+for each traced axis. PMC faces are refused there. On GPUs, take the gradient
+outside `jax.jit` (see [the outer-jit rule](/rfx/run/multi-device/#the-outer-jit-rule)).
 
 For a microstrip line on one device, `compute_msl_s_matrix` can differentiate
 the widths in an interior window beyond the last probe plane. The line

@@ -237,7 +237,7 @@ def test_existing_live_delivery(name, monkeypatch):
     check_site(name, capture_other(name, monkeypatch))
 
 
-def test_live_sink_severity_partition(capsys):
+def test_live_sink_severity_partition():
     """Unknown severities remain warnings and error carriers retain their existing route."""
     from rfx.preflight import _live
     from rfx.preflight._common import PreflightErrorWarning, PreflightReport
@@ -246,13 +246,14 @@ def test_live_sink_severity_partition(capsys):
              PreflightWarning('future tier', severity='future'),
              PreflightWarning('information', severity='info'),
              PreflightErrorWarning('blocking', severity='error'))
-    with warnings.catch_warnings(record=True) as caught:
+    output = io.StringIO()
+    with redirect_stdout(output), warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         for item in items:
             _live.warn(item)
     assert [w.message for w in caught] == [items[0], items[1], items[3]]
     assert PreflightReport(items).warnings == [items[0], items[1]]
-    assert capsys.readouterr().out == '  [PREFLIGHT] information\n'
+    assert output.getvalue() == '  [PREFLIGHT] information\n'
 
 
 @pytest.mark.parametrize('bound', (False, True))
@@ -494,6 +495,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/auto_config.py', 'simulation_auto', 2, 'non-preflight runtime warning'),
     ('rfx/boundaries/features.py', '_warn_caller', 2, 'non-preflight runtime warning'),
     ('rfx/boundaries/tfsf.py', 'check_arrays', 1, 'non-preflight runtime warning'),
+    ('rfx/config/loader.py', '_name_default_thickness', 1, 'non-preflight runtime warning'),
     ('rfx/core/jax_utils.py', 'compile_time_switch', 1, 'non-preflight runtime warning'),
     ('rfx/floquet.py', 'warn_unread_analysis', 1, 'non-preflight runtime warning'),
     ('rfx/geometry/_pole_keying.py', '_pole_key', 1, 'non-preflight runtime warning'),

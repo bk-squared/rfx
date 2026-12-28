@@ -5,7 +5,7 @@ from rfx.geometry.rasterize_grid import unpadded_high_walls
 import numpy as np
 
 from rfx.grid import C0, Grid
-from rfx.core.yee import init_state, init_materials
+from rfx.core.yee import cell_totals, init_state, init_materials
 from rfx.stepping.yee import update_e, update_h
 from rfx.sources.sources import (
     GaussianPulse, WirePort, setup_wire_port, apply_wire_port,
@@ -26,7 +26,7 @@ def test_wire_port_distributed_impedance():
     )
 
     updated = setup_wire_port(grid, port, materials)
-    sigma = np.array(updated.sigma)
+    sigma = np.array(cell_totals(updated, "sigma"))
 
     modified = np.argwhere(sigma > 0)
     print("\nWire port distributed impedance:")
@@ -189,20 +189,20 @@ def test_wire_port_live_cell_split_and_all_dead_guard():
 
     from rfx.boundaries.pec import realized_pec_edge_masks
 
-    legacy = np.asarray(setup_wire_port(grid, port, materials).sigma)
-    all_live = np.asarray(setup_wire_port(
+    legacy = np.asarray(cell_totals(setup_wire_port(grid, port, materials), "sigma"))
+    all_live = np.asarray(cell_totals(setup_wire_port(
         grid, port, materials,
         pec_edge_masks=realized_pec_edge_masks(
-            jnp.zeros(grid.shape, dtype=jnp.bool_))).sigma)
+            jnp.zeros(grid.shape, dtype=jnp.bool_))), "sigma"))
     assert np.array_equal(legacy, all_live), (
         "all-live edge masks must be bit-identical to None")
 
     mask = jnp.zeros(grid.shape, dtype=jnp.bool_)
     top = cells[-1]
     mask = mask.at[top[0], top[1], top[2]].set(True)
-    folded = np.asarray(setup_wire_port(
+    folded = np.asarray(cell_totals(setup_wire_port(
         grid, port, materials,
-        pec_edge_masks=realized_pec_edge_masks(mask)).sigma)
+        pec_edge_masks=realized_pec_edge_masks(mask)), "sigma"))
     assert folded[top[0], top[1], top[2]] == 0.0, (
         "dead extent cell must carry no port sigma")
     r_series = 0.0

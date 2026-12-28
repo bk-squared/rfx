@@ -8,6 +8,7 @@ from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import EPS_0, MU_0
 from rfx.geometry.csg import Box
 from rfx.grid import C0
+from rfx.model.volume_medium import magnetic_volumes
 from rfx.materials.thin_conductor import sheet_bounds
 from rfx.preflight._common import _fmt_len, PreflightWarning
 from rfx.preflight._not_judged import not_judged
@@ -123,9 +124,9 @@ def _judge(shape, conductor, sim, ctx, root, place, footprint, neighbours):
     most = EXCESS_TIMES_CELLS[0] / cells
     if np.all(held[rim]) or most < TOLERANCE:
         return None
-    eps, mu = (np.concatenate([np.asarray(layer_of(values, normal, k))[footprint]
-                               for k in (max(plane - 1, 0), min(plane, root.grid.shape[normal] - 1))])
-               for values in (root.materials.eps_r, root.materials.mu_r))
+    planes = max(plane - 1, 0), min(plane, root.grid.shape[normal] - 1)
+    eps, *mu = (np.concatenate([np.asarray(layer_of(values, normal, k))[footprint] for k in planes])
+                for values in (root.materials.eps_r, *magnetic_volumes(root.materials)))
     eps = float(np.max(eps))
     small_up_to = LARGEST_CIRCUMFERENCE * C0 / (2 * math.pi * size * math.sqrt(max(eps, 1.0)))
     frequency = min(float(sim._freq_max), small_up_to)
@@ -136,7 +137,7 @@ def _judge(shape, conductor, sim, ctx, root, place, footprint, neighbours):
     elif np.any(held[nodes]) or any(
             lo[a] <= cell / 2 or hi[a] >= float(sim._domain[a]) - cell / 2 for a in tangents):
         reason = "it touches a conductor, another film or the edge of the domain"
-    elif np.any(mu != 1):
+    elif any(np.any(m != 1) for m in mu):
         reason = "a magnetic material lies against it"
     elif cells < FEWEST_CELLS:
         reason = (f"only {cells:.1f} cells of {_fmt_len(cell)} cover {_fmt_len(size)} (twice its area over "
@@ -172,7 +173,7 @@ def warn_film_edge_loss(_w, ctx, root):
              if not tc.is_pec and tc.surface_impedance_f0 is None]
     if all(isinstance(sim._thin_conductors[i].shape, Box) for i in films):
         return
-    if any(is_tracer(value) for value in (sim._freq_max, root.materials.eps_r, root.materials.mu_r)):
+    if any(is_tracer(value) for value in (sim._freq_max, root.materials.eps_r, *magnetic_volumes(root.materials))):
         not_judged(None, "warn_film_edge_loss")
         return
     conductors, footprints = diagnostic_film_footprints(sim, ctx.grid)

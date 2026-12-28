@@ -7,8 +7,11 @@ import warnings
 import jax
 import jax.numpy as jnp
 import jax.scipy.linalg
+import jaxlib
 import numpy as np
 
+from rfx._internal._precision import HIGHEST
+from rfx._runtime_floor import _version_key
 from rfx.backend import backend_class
 
 def is_tracer(x: object) -> bool:
@@ -28,6 +31,11 @@ def rounded_value(x):
 @rounded_value.defjvp
 def _rounded_value_jvp(primals, tangents):
     return rounded_value(*primals), tangents[0]
+
+
+def as_plain(x):
+    """``x`` as a plain call holds it: a compiler may not merge this operation with the next or fold it into it."""
+    return rounded_value(jax.lax.optimization_barrier(x)) if is_tracer(x) else x
 
 
 def host_value(x):
@@ -296,11 +304,35 @@ def complex_inv(a):
     return jnp.linalg.inv(a)
 
 
+def _batched_solves_can_deadlock():
+    """Before jaxlib 0.11.1 a CPU call for several matrices hands them to the threads that run it, and waits."""
+    return backend_class().name == "cpu" and _version_key(jaxlib.__version__) < _version_key("0.11.1")
+
+
+def one_matrix_per_call(solve):
+    """``solve`` for one matrix, which ``jax.vmap`` then runs one after another where a batch could deadlock.
+
+    Such calls that hold every thread of the pool wait forever for a free one. A call for one
+    matrix hands nothing over. JAX cannot transpose the result, so a reverse derivative with respect
+    to the inputs needs its own rule, as in :func:`complex_solve_triangular`.
+    """
+    return jax.custom_batching.sequential_vmap(solve) if _batched_solves_can_deadlock() else solve
+
+
 def complex_solve_triangular(r, b, *, lower):
     """The real block form is general, even when the complex input is triangular."""
     if backend_class().name == "mps" and _is_complex(r, b):
         return _block_solve(jnp.tril(r) if lower else jnp.triu(r), b)
-    return jax.scipy.linalg.solve_triangular(r, b, lower=lower)
+    if r.ndim != 2 or not _batched_solves_can_deadlock():
+        return jax.scipy.linalg.solve_triangular(r, b, lower=lower)
+
+    def solve(matrix, rhs, lower):
+        return one_matrix_per_call(functools.partial(jax.scipy.linalg.solve_triangular, lower=lower))(matrix, rhs)
+
+    triangle = jnp.tril(r) if lower else jnp.triu(r)
+    return jax.lax.custom_linear_solve(
+        lambda x: jnp.matmul(triangle, x, precision=HIGHEST), b,
+        lambda _, rhs: solve(r, rhs, lower), lambda _, rhs: solve(r.T, rhs, not lower))
 
 
 _LAZY_EXPORTS = {

@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import fields, is_dataclass
+import contextlib
+import functools
+from typing import Any, Callable, TypeVar, cast
 
 from jax import tree_util
+from jax.errors import ConcretizationTypeError, TracerArrayConversionError, TracerIntegerConversionError
 
 from rfx._traced_input_table import ROWS, VALUE_TYPES
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.core.jax_utils import is_tracer
+
+_Function = TypeVar("_Function", bound=Callable[..., Any])
+HIDDEN_NUMBER = ConcretizationTypeError, TracerArrayConversionError, TracerIntegerConversionError
+LOOP_NOTE = " runs a loop on the host"
 
 
 class TracedStaticInput(TracedStructureRefusal):
@@ -132,7 +140,6 @@ def refuse_hidden_choice(method, choice, route, **values):
 def eager_number(owner, name, value, reason):
     """The plain number behind an eager derivative; a value jax.jit or jax.vmap hides is refused by name."""
     from jax import lax
-    from jax.errors import ConcretizationTypeError
 
     if not is_tracer(value):
         return value
@@ -142,6 +149,30 @@ def eager_number(owner, name, value, reason):
         raise TracedStaticInput(
             f"{owner}({name}=...) received a value traced by jax.jit or jax.vmap. {reason}; pass a Python number."
         ) from None
+
+
+def host_loop(function: _Function) -> _Function:
+    """Note the way out where the loop of an optimizer or a sweep fails on a traced value inside a transform.
+
+    The error itself stays: an objective can fail on its own while a transform around the call is active.
+    """
+    @functools.wraps(function)
+    def call(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except HIDDEN_NUMBER as exc:
+            from rfx.runners._admission import _under_external_jax_transform
+            with contextlib.suppress(Exception):
+                if (_under_external_jax_transform()
+                        and not any(LOOP_NOTE in note for note in getattr(exc, "__notes__", ()))):
+                    exc.add_note(
+                        f"{function.__name__}(){LOOP_NOTE}, and this call stands inside jax.jit, jax.vmap, jax.grad "
+                        "or jax.jvp. If the value comes from that transform, call "
+                        f"{function.__name__}() outside it; to differentiate or batch the model itself, "
+                        "transform forward().")
+            raise
+
+    return cast(_Function, call)
 
 
 SIGMA_ROUTES = (

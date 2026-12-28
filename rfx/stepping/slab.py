@@ -166,7 +166,9 @@ def place(array, sharding):
     """Place a logical array, allowing batching to insert unpartitioned axes.
 
     Eager reverse mode adds the drive and field derivatives at the source
-    array. Give device_put that placement for the return trip.
+    array. Give device_put that placement for the return trip. An array that
+    is on the mesh already returns on the mesh: there device_put would hold
+    the returning axes to the source's placement, also behind a batch axis.
     """
     pending, seen = [array], set()
     while pending:
@@ -181,6 +183,8 @@ def place(array, sharding):
     while isinstance(primal, jax.core.Tracer) and hasattr(primal, 'primal'):
         primal = primal.primal
     source = getattr(primal, 'sharding', None) if primal is not array else None
+    if isinstance(source, NamedSharding) and source.mesh == sharding.mesh:
+        return _placement_map(sharding)(array)
     return jax.device_put(array, sharding, src=source)
 
 

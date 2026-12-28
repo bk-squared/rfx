@@ -173,9 +173,8 @@ def test_curved_patch_segments_are_sheets_on_their_own_planes():
 
 def test_thin_polyline_wire_is_a_filament_and_a_thick_one_is_a_volume():
     thin = PolylineWire(((0.006, 0.010, 0.010), (0.014, 0.010, 0.010)),
-                        radius=0.2e-3)
-    with pytest.raises(ValueError, match="resolve the wire as a volume"):
-        _realize(thin, "positive subcell radius")
+                        radius=0.15e-3)
+    assert _realize(thin, "positive subcell radius")[0] == "wire"
     FILAMENT_RADIUS = 0.
     thin = PolylineWire(thin.points, radius=FILAMENT_RADIUS)
     kind, masks, cells, _ = _realize(thin, "thin")

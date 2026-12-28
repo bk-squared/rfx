@@ -139,16 +139,7 @@ def pin(committed_declaration=False, *, graded_override=False, numpy_devices=Fal
                 for value, stamps in ((material.eps_r, material.eps_r_lumped),
                                       (material.sigma, material.sigma_lumped)):
                     parts = (None,) * 3 if stamps is None else stamps
-                    cells_at_edge = []
-                    for index in indices:
-                        total = None
-                        for part in parts:
-                            if part is not None:
-                                scalar = np.asarray(part)[index]
-                                total = scalar if total is None else total + scalar
-                        scalar = np.asarray(value)[index]
-                        cells_at_edge.append(scalar if total is None else scalar - total)
-                    v = cells_at_edge
+                    v = [np.asarray(value)[index] for index in indices]
                     if graded:
                         fractions = []
                         for transverse_axis in transverse:

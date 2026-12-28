@@ -186,7 +186,7 @@ def cells_per_wavelength(sim, sizes, domain, materials, pec_mask):
         values = getattr(materials, "eps_r_cells_xyz", None) or (materials.eps_r,)
         if not any(is_tracer(v) for v in (*values, materials.mu_r, pec_mask)):
             region = tuple(slices)
-            from rfx.model.materials import volume_eps_mu
+            from rfx.model.volume_medium import volume_eps_mu
             product = np.asarray(volume_eps_mu(materials), np.float64)
             product = np.broadcast_to(product, np.shape(materials.eps_r))[region]
             keep = (np.ones(product.shape, bool) if pec_mask is None

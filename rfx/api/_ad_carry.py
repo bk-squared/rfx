@@ -96,8 +96,8 @@ def pullback_step_bytes(sim, *, design, design_box, shape, steps=(16, 32)):
     """Bytes one step keeps for the backward pass when steps are not recomputed.
 
     An element solved on its own edge keeps a few numbers per step. An R or C
-    added into the material arrays makes the whole array traced, and each
-    step then keeps full fields. A Kerr material keeps its inputs for each step
+    added to the material of one field component makes that array traced, and each
+    step then keeps whole arrays for that component. A Kerr material keeps its inputs for each step
     (:func:`kerr_pullback_bytes` gives what one recomputed update holds). The pullbacks of
     two short records are traced, never run; what grows with the record is
     the per-step tape.
