@@ -51,13 +51,14 @@ def can_join(grid, shapes, exact, rounding, real):
     """For each piece and axis whether a joint or a period may move its ends, and whether another piece may hold it.
 
     ``exact`` are the pieces in double precision, ``rounding`` that of their ends, and ``real`` marks those that are no
-    mirror images: only through these is a piece carried on. A yes is always safe, for the traced rule then decides.
+    mirror images: only these are carried on, also through an image. An end that was carried on has the rounding of the
+    piece that gives it, so the largest one of the medium holds for all. A yes is always safe, for the traced rule then
+    decides.
     """
     least, most = (np.stack(v) for v in zip(*map(_between, exact)))
-    error = np.array([_error(*piece) for piece in zip(shapes, exact, rounding)])
-    slack = error[:, None] + error[None, :]
+    slack = 2 * max(_error(*piece) for piece in zip(shapes, exact, rounding))
     kind = np.array(["xyz".index(s.axis) if type(s) is Cylinder else -1 for s in shapes])
-    through = np.asarray(real)[:, None] & ~np.eye(len(shapes), dtype=bool)
+    through = np.asarray(real)[None, :] & ~np.eye(len(shapes), dtype=bool)
     moves = np.zeros((len(shapes), 3), dtype=bool)
     period = [float(grid.domain[a]) if "xyz"[a] in getattr(grid, "periodic_axes", "") else 0. for a in range(3)]
     for a, length in enumerate(period):

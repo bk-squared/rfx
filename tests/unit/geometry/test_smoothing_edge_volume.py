@@ -289,12 +289,16 @@ def test_a_traced_face_joins_through_a_chain_of_boxes():
         assert_same(traced, solve(np.float32(places[n])))
 
 
-def test_a_rod_longer_than_the_period_fills_it_wherever_its_traced_centre_is():
-    """Moving it along its axis changes nothing, also where another body lies in it."""
-    grid = uniform(8, periodic_axes="z")
+@pytest.mark.parametrize("number, wall", [(float, None), (np.float32, "x_hi")])
+def test_a_rod_longer_than_the_period_fills_it_wherever_its_traced_centre_is(number, wall):
+    """Moving it along its axis changes nothing, also beside another body or with its centre on a magnetic wall."""
+    walls = {} if wall is None else {"pmc_faces": {wall}, "pec_faces": {"x_lo", "y_lo", "y_hi"}}
+    grid = uniform(8, periodic_axes="z", **walls)
+    x = 4.1 if wall is None else 8
 
     def solve(z):
-        return smoothed(grid, [(Cylinder((4.1*H, 4.2*H, z), 2.1*H, 12*H), 3.), (cells((1, 1, 2), (4, 4, 5.4)), 3.)], False)
+        rod = Cylinder((number(x*H), number(4.2*H), z), number(2.1*H), 12*H)
+        return smoothed(grid, [(rod, 3.), (cells((1, 1, 2), (4, 4, 5.4)), 3.)][:2 if wall is None else 1], False)
     for values, slope, plain in zip(*jax.jvp(solve, (jnp.float32(4*H),), (jnp.float32(1.),)), solve(4*H)):
         assert_same([values], [plain])
         assert not np.any(slope)

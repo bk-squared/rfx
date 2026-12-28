@@ -203,14 +203,15 @@ def _mirrored(grid, pairs, wall):
     return out
 
 
-def _rounded(drawn, solved):
-    """The body whose numbers are as exact as the ends of ``solved``: the drawn one, unless no traced number is left.
-
-    A rod longer than a period fills it wherever its traced centre lies.
-    """
+def _solved_rounding(drawn, solved, exact):
+    """The rounding of the ends of a drawn body (:func:`bound_rounding`); no traced one where ``solved`` holds no traced
+    number: a rod longer than a period fills it wherever its traced centre lies."""
     from rfx.geometry.smoothing import _host_path, _shape_parameters
-    freed = _host_path(*_shape_parameters(solved)) and not _host_path(*_shape_parameters(drawn))
-    return solved if freed else drawn
+    found = bound_rounding(drawn, exact=exact)
+    if not _host_path(*_shape_parameters(solved)):
+        return found
+    ends = bound_rounding(solved, exact=exact)
+    return tuple(tuple(b if is_tracer(a) else a for a, b in zip(*sides)) for sides in zip(found, ends))
 
 
 def solver_pairs(grid, pairs, closed=True):
@@ -222,9 +223,9 @@ def solver_pairs(grid, pairs, closed=True):
     if closed:
         carried = list(zip(_closed(grid, [shape for shape, _ in carried]), (eps for _, eps in carried)))
     bodies = Bodies(carried)
-    drawn = [_rounded(shape, solved) for (shape, _), (solved, _) in zip(pairs, carried)]
-    bodies.rounding = tuple(map(bound_rounding, drawn))
-    bodies.exact = tuple(bound_rounding(shape, exact=True) for shape in drawn)
+    bodies.rounding, bodies.exact = (
+        tuple(_solved_rounding(shape, solved, exact) for (shape, _), (solved, _) in zip(pairs, carried))
+        for exact in (False, True))
     for wall in magnetic_walls(grid):
         bodies = _mirrored(grid, bodies, wall)
     return bodies
