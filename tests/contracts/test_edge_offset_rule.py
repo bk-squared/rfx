@@ -336,6 +336,37 @@ def film(ohms, *, snap="strict", profiles=None, join=False, box=PATCH, freq_max=
     return sim
 
 
+def coax_patch(cell, plate=15 * MM, **mesh):
+    """A 15 x 12 mm patch on 1.5 mm of eps_r 2.2 over a finite plate, fed by an SMA pin from below."""
+    top = plate + 1.5 * MM
+    sim = Simulation(freq_max=11e9, domain=(36 * MM, 36 * MM, plate + 9 * MM), dx=cell, boundary="cpml", cpml_layers=8, **mesh)
+    sim.add_material("substrate", eps_r=2.2)
+    patch = Box((10.5 * MM, 12 * MM, top), (25.5 * MM, 24 * MM, top))
+    sim.add(Box((3 * MM, 3 * MM, plate), (33 * MM, 33 * MM, plate)), material="pec")
+    sim.add(Box((3 * MM, 3 * MM, plate), (33 * MM, 33 * MM, top)), material="substrate")
+    sim.add(patch, material="pec")
+    sim.add_coaxial_port((19.5 * MM, 15 * MM, plate), face="bottom", pin_length=1.5 * MM, freq_min=6e9,
+                         terminates=(patch,))
+    return sim
+
+
+def test_a_coax_fed_patch_is_refused_until_its_edges_are_solved_where_they_are_drawn():
+    size, = findings(coax_patch(0.3 * MM), "sheet_effective_size")
+    assert size.severity == "error" and "geometry[2]" in str(size) and "geometry[0]" not in str(size)
+    assert "x: drawn 15mm, nodes cover 15mm, solved as 15.21mm (+1.41%)" in str(size)
+    assert "y: drawn 12mm, nodes cover 12mm, solved as 12.21mm (+1.77%)" in str(size)
+    with pytest.raises(ValueError, match="conductor sheet dimension"):
+        quiet(coax_patch(0.3 * MM).run, n_steps=2)
+
+
+def test_the_coax_fed_patch_runs_once_its_solved_size_is_accepted():
+    """The feed under the plate is long enough for its reference plane, so the size alone had stopped the run."""
+    with pytest.raises(ValueError, match="conductor sheet dimension"):
+        quiet(coax_patch(0.5 * MM, plate=42 * MM).run, n_steps=2)
+    result = quiet(coax_patch(0.5 * MM, plate=42 * MM, snap="declared").run, n_steps=2)
+    assert np.isfinite(np.asarray(result.state.ez)).all() and result.s_params.shape[:2] == (1, 1)
+
+
 @pytest.mark.parametrize("ohms", [0.5, 10.0, 35.0])
 def test_a_resistive_patch_is_reported_at_its_solved_size(ohms):
     size, = findings(film(ohms), "sheet_effective_size")

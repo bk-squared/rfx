@@ -817,7 +817,12 @@ class Simulation(
             path. When set to a positive frequency (Hz), the sheet — for ANY
             ``sigma_bulk > 0``, metals included — is modelled as a resistive
             sheet of sheet resistance ``Rs0 = sqrt(pi*f0*mu0/sigma_bulk)``
-            (the thick-conductor surface resistance at ``f0``), realized
+            (the thick-conductor surface resistance at ``f0``) of ONE metal
+            face. That is right for a ground plane. A strip carries current on
+            both faces, and its loss reads 1.6 to 3 times that of a foil: draw it as
+            a PEC ``Box`` of its thickness with ``add_wall_loss(shape=...)``,
+            which must not reach into an absorber.
+            The sheet is realized
             NODE-THIN: a per-step operator applies an exact
             exponential-stepping resistive update ``E = A*E + B*curlH``
             on the tangential E edges a PEC sheet would zero. The interior

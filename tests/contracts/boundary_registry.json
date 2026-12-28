@@ -888,6 +888,16 @@
       "kind": "difference"
     },
     {
+      "file": "rfx/preflight/conductor_gap_joined.py",
+      "function": "_connected",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/preflight/conductor_gap_joined.py",
+      "function": "_joined_cells.moved",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/preflight/mesh.py",
       "function": "_validate_cfg_graded_box_rasterization",
       "kind": "roll/diff"

@@ -177,7 +177,9 @@ def _validate_cfg_thin_conductor_thickness(self, _w) -> None:
             f"{shift}, so a stub, resonator or filter edge built from it sits low "
             "in frequency by about the same fraction. This shift was measured on "
             "a 50 Ω-class microstrip on εr ≈ 3.4 at 20–40 GHz. "
-            "Widening the strip does not correct it. See "
+            "Widening the strip does not correct it. To solve the thickness, draw "
+            "the metal as a PEC Box that thick, with mesh planes on its faces and "
+            "two cells across it. See "
             'docs/guides/known_limitations.md, "Conductor thickness is not solved".'
             + coverage,
             **finding_subjects(self, objects=(tc, nearest_dielectric)),
@@ -212,6 +214,8 @@ def _validate_cfg_thin_conductor_surface_impedance(self, _w) -> None:
                  if getattr(tc, "surface_impedance_f0", None) is not None]
     if not f0_sheets:
         return
+    from rfx.preflight.sheet_strip_loss import warn_sheet_strip_loss
+    warn_sheet_strip_loss(self, _w)
 
     src_f0s: list[float] = []
     source_objects: dict[float, list[object]] = {}
@@ -362,6 +366,10 @@ def _validate_cfg_campaign_statics(self, _w) -> None:
     self._validate_cfg_sheet_cavity_thickness(_w, ctx)
     from rfx.preflight.film_edge_loss import warn_film_edge_loss
     warn_film_edge_loss(_w, ctx, realized)
+    from rfx.preflight.film_edge_current import warn_film_edge_current
+    warn_film_edge_current(_w, ctx)
+    from rfx.preflight.conductor_gap_joined import warn_conductor_gap_joined
+    warn_conductor_gap_joined(_w, ctx)
 
 
 def _validate_cfg_pec_realization(self, _w, ctx) -> None:

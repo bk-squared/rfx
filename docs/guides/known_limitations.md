@@ -118,6 +118,7 @@ With a plain source beside lumped ports, the default warns and returns
 `s_params=None`. An explicit S request refuses that combination.
 `add_port(impedance=0)` is invalid at declaration. Use `add_source()` for
 a plain source. Periodic axes are supported on one device only.
+→ [#1373](https://github.com/bk-squared/rfx/issues/1373)
 
 ### Which columns forward() measures
 
@@ -156,16 +157,26 @@ One-record extraction now requires an isolated drive. For a full lumped
 matrix use `run()`, which solves each column separately when there are
 several ports. Ringdown still needs one isolated drive in the main record.
 
-### A partly metal cell edge (metal density between 0 and 1) is an artificial loss; a source on such an edge is scaled by the same weight
+### A partly metal cell (metal density between 0 and 1) is an artificial loss
 
-At metal density strictly between 0 and 1, the default occupancy model scales the field on an edge every step by a
-weight; this is physical only at 0 and 1. (`pec_occupancy_model="kottke"` uses a high permittivity without loss
-instead.)
-The loss acts as a conductivity -eps0 ln(1 - M)/dt on the edge (M = 1 - (1 - w)^n over its n incident cells), so it grows as the mesh is refined: in a 12 GHz PEC cavity a 2 x 2 mm post at metal density 0.01 lowers the mode Q from above 1e10 to 73 with 1 mm cells and to 36 with 0.5 mm cells. Only densities 0 and 1 are lossless, and a result with intermediate densities does not converge under mesh refinement. A density strictly between 0 and 1 comes only from a relaxed conductor: topology optimisation with PEC as one of its two materials (the projected density becomes the metal density; the default projection `beta_projection=1.0` leaves it gray, so binarise with a large beta before reading a result), or a `pec_occupancy_override` / `design_occupancy_override` array the user passes. A PEC body declared with `add(..., material='pec')` or a PEC sheet is always 0 or 1.
-In 2.0 a source on such an edge is scaled by the same weight on single-device forward runs, as on multi-device runs.
-A resistive sheet or lumped RLC element on such an edge is NOT scaled: its update replaces the field after the weight.
-Tracker: #1373
-→ [#1373](https://github.com/bk-squared/rfx/issues/1373)
+Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/test_topology_endpoint_materials.py::test_a_design_that_is_partly_metal_is_named)
+
+At a metal density strictly between 0 and 1, the default occupancy model scales the field on an edge every step by a
+weight. (`pec_occupancy_model="kottke"` uses a high permittivity without loss instead.) The weight is the product of
+the parts that the cells around the edge leave free, and acts as a conductivity -eps0 ln(weight)/dt, so the loss grows as
+the mesh is refined: in a 12 GHz PEC cavity a 2 x 2 mm post at metal density 0.01 lowers the mode Q from above 1e10 to 73
+with 1 mm cells and to 36 with 0.5 mm cells. A density between 0 and 1 is a path for an optimizer, not a structure.
+
+It comes from `topology_optimize` with PEC as one of its two materials, or from an array given as
+`pec_occupancy_override` or `design_occupancy_override`. `topology_optimize` warns when the design it returns holds such
+cells, of a density between 0.0001 and 0.9999, and gives their number; it is silent where the call is traced. Go on with a
+larger beta, set each cell to 0 or 1, and check that design with `forward(pec_occupancy_override=...)`. An array that you
+pass is not checked. A PEC body declared with `add(..., material="pec")` or a PEC sheet is always 0 or 1.
+
+A source on a partly metal edge is scaled by the same weight on every path. With `pec_occupancy_override` the cells around
+the edges of ports, lumped RLC elements and surface-impedance sheets stay free of this metal, and a warning names them. A
+design box over such an element can be refused, and `topology_optimize` refuses a model with a surface-impedance sheet.
+
 
 ### Lossy Box film area on a traced mesh is checked only on a concrete grid
 
@@ -211,6 +222,30 @@ both discs with 6 cells per radius). One place can give more or less. The value 
 number for a film with a hole, a narrow one, one that touches a conductor or another film, one that conducts very well and
 one of fewer than 6 cells. It is silent below about 10 % and for a film whose outline runs mostly along the mesh lines.
 
+### A resistive film that carries current along a free edge loses up to about 30 % too much
+
+Tracker: #3912
+
+Current along the edge of a thin film crowds there over a distance of about R/(ωμ0), with R the sheet resistance.
+Cells wider than that spread it over half a cell of film, and the loss (`add_thin_conductor` below 1e6 S/m, a `Box`
+with edges on the mesh lines) comes out too high. The excess is largest, up to about 30 %, for sheet resistances between 40
+and 800 ohm times the cell across the edge over the wavelength in vacuum, for example between 2 and 40 ohm per square
+at 20 cells per wavelength. Where the edges carry a smaller part of the current it is smaller: at 100 ohm times that
+ratio it was 23, 19, 10 and 2 % in films 0.1, 0.3, 0.55 and 0.8 wavelength wide, and 8 % in one 0.43 wavelength wide
+that lies 2 mm over a metal floor. Refining does not help at first: a film of 2.4 ohm per square and 12 mm width in a closed
+box, in an Ez mode at 7.9 GHz with its current along both edges, lost 18, 21, 17 and 9 % more than calculated without
+a mesh on cells of 1, 0.5, 0.25 and 0.125 mm (`tests/oracle/test_film_edge_current_mode.py`). These figures are for
+cells about as high as wide; cells twice as high beside the film make the largest excess at one edge 1.8 times as
+large (calculated). `edge_aware_profiles` does not reduce it. Below 40 ohm times that ratio the excess falls, the loss
+passes the true value and then reads too low: the same film on 1 mm cells gave +7, +1 and -2 % at 0.8, 0.4 and 0.2 ohm
+per square, so meshes that agree there do not show convergence. A published microstrip line, 51 µm wide on 75 µm of
+GaAs at 20 GHz with only its strip lossy, read 18.0, 21.7 and 15.9 % too high with 16, 32 and 64 cells across. The
+excess falls to about 10 % where the cell across the edge is R/800 ohm of a wavelength: 13, 12, 10 and 9 % were
+calculated at R/606, 612, 796 and 802. Preflight names such a film (`film_edge_current`,
+`tests/contracts/test_film_edge_current.py`). It names a `Box` film that metal, a wall, a period, another `Box` film
+or a port joins at an end. It says nothing about one that is joined only to a round film, nor about one with four free
+edges, whose current it cannot tell.
+
 ### A surface-impedance sheet one cell in front of a PEC face gives no loss to a field whose E is normal to it
 
 Tracker: none — accepted limitation (warns at default: tests/contracts/test_f0_sheet_backed_gap.py::test_s1_cavity_fires)
@@ -235,7 +270,7 @@ from its footprint boundary rows; domain PEC faces contribute only to the two-si
 
 ### A metal strip declared as a surface-impedance sheet loses 1.6 to 3 times as much as a copper foil
 
-Tracker: #3676
+Tracker: none — accepted limitation (warns at default: tests/contracts/test_sheet_strip_loss.py::test_a_strip_and_a_patch_are_named)
 
 `add_thin_conductor(..., surface_impedance_f0=...)` gives the sheet the surface resistance of one metal face and no
 thickness. A strip carries current on both faces, and its thickness spreads the current at its edges. The sheet carries
@@ -250,8 +285,12 @@ relative permittivity 12.9 at 20 GHz, the loss reads 0.7 to 15.8 % too low with 
 `edge_aware_profiles` mesh. With the edge on a mesh line it moves by -2.8 to +10.6 % when the first cell outside is half
 to twice as wide as the strip's own. In a run at 22.4 GHz with 8 cells across 70 µm, the edges on the lines of a uniform
 mesh, it read 17 % too high.
-Read the loss of a strip declared this way as an upper estimate. For the loss of a line, draw the strip as a PEC solid
-with `add_wall_loss(shape=...)`. On a ground plane with the field on one side, the resistance of one face is the right one.
+Preflight names every metal sheet of this kind that does not fill its plane of the domain (`sheet_strip_loss`), a ground
+plane that ends inside it as well: whether the field lies on one side, where the resistance of one face is the right one,
+is a matter of the solution and not of the drawing. For the loss of a line, draw the strip as a PEC `Box` of its thickness
+with `add_wall_loss(shape=...)`; such metal must not reach into an absorber. On a line of 44.5 ohm its loss per length is within 4 % of the static
+current calculation on three meshes, and on a measured gold line 0.93 of the measured mean (support matrix, "Wall loss
+on PEC faces").
 
 ### `add_wall_loss` on imported or self-defined round metal gives up to half as much loss again on any mesh
 
@@ -278,18 +317,19 @@ and 36 % at 3, on any mesh, and no limit is known; preflight warns above 1.2 for
 surface resistance exceeds 0.1 omega mu0 times the cell the loss reads low, by another 4 % at 0.2. Preflight judges this
 at `f0`; at a lower frequency of the fields the error is larger.
 
-### Conductors join by drawn extents pair by pair: three cases a gap can still close
+### Two resistive films less than a cell apart can be joined where they come close only at a corner or along a curve
 
-Tracker: #1958
+Tracker: none — accepted limitation (warns at default: tests/contracts/test_conductor_gap_joined.py::test_a_gap_that_the_cells_close_is_named)
 
 Metal sheets and lossy films (`add_thin_conductor`) on one plane join only where their drawn extents touch, so a gap drawn
-between two of them stays open at any width (a sub-cell gap is solved as one empty cell row). The rule decides per pair of
-declarations, by bounding intervals, and across shared faces. Three cases are outside it:
-- two conductors that touch at one place and are gapped at another along the same axis (two halves of a period meeting
-  through a periodic seam; curved or non-convex shapes whose bounding boxes touch) are joined at both places;
-- one conductor's gap to its own periodic image (a seam slot) is not a pair, so the rule does not cover it;
-- two films whose cells meet only at a diagonal corner node are not separated.
-Draw such gaps as separate declarations that do not touch anywhere along the gap's axis, at least one cell wide.
+between two of them along an axis stays open at any width, also across a period (a sub-cell gap is solved as one empty cell
+row). Two lossy films can still be joined by the mesh when the gap is below about one cell:
+- films whose cells meet only at a corner share its node, and current crosses there;
+- round films whose bounding boxes touch share an edge or a node where the drawn gap is narrowest.
+With `snap="declared"`, corners up to a cell apart on each axis can round to one node.
+Preflight names the two films and the place (`conductor_gap_joined`). It reads the drawing at 16 points per cell: it does not
+see a gap below about a tenth of a cell, and is silent for a film thinner than that. Use smaller cells, or draw the films
+two cells apart there.
 
 ### A metal `CurvedPatch` is solved one cell thick
 
@@ -315,17 +355,19 @@ Tracker: #3891
 
 ### Conductor thickness is not solved: a metal sheet has zero thickness
 
-Tracker: #1523
+Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_thin_conductor_thickness.py::test_t1_pec_ten_percent)
 
-`add_thin_conductor` with a metal (`sigma_bulk` at or above 1e6 S/m) builds a PEC
-sheet on one node plane; its `thickness` argument is not read
-(`rfx/api/__init__.py`, `Simulation.add_thin_conductor` docstring). A declared copper
-thickness is therefore not part of the model, and a microstrip line built from such a
-sheet reads slightly electrically long against the same line with its real thickness.
-Widening the sheet does not correct it.
-Preflight now reports declared metal-sheet thickness above 2 % of the nearest overlapping Box dielectric's height, with the expected electrical-length shift.
-A PEC `Box` with zero extent along one axis also has zero thickness, and preflight does not report it: the check reads only `add_thin_conductor` thickness.
-Against a reference with the real copper thickness, a zero-thickness microstrip reads +0.45, +0.57 and +0.99 % electrically long at thickness 4.5, 8.5 and 17.5 % of the substrate height.
+`add_thin_conductor` with a metal (`sigma_bulk` at or above 1e6 S/m) is a perfectly conducting sheet on one mesh plane, or
+with `surface_impedance_f0` a sheet of the metal's surface resistance. That is what it is for: a foil costs no cells and no
+time step. Its `thickness` is not solved, so a microstrip line reads electrically longer than with its real copper: on three
+meshes by 0.45 to 0.50, 0.56 to 0.61 and 0.98 to 1.03 % at a thickness of 4.5, 8.5 and 17.5 % of the substrate height.
+Preflight reports a thickness above 2 % of the height of the nearest dielectric `Box` that the sheet overlaps, with the
+expected shift. It does not report a sheet that covers that whole `Box`, nor a PEC `Box` drawn with zero extent, which has no
+thickness to compare.
+
+To solve the thickness, draw the metal as a PEC `Box` that thick, with mesh planes on its faces and two cells across it.
+The same line then reads 0.25, 0.19 and 0.30 % long on cells of an eighth of the substrate height, still falling with the
+mesh. The time step shrinks with the cells across the metal, to between a sixth and a half of the sheet's.
 
 ---
 
@@ -847,13 +889,14 @@ matched ends by a measured factor: static solves are then 1 to 11 % high on 0.5 
 
 ### A coax-fed patch resonates up to 2 % low until its free edges are placed by the edge rule.
 
-Tracker: #1958
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_edge_offset_rule.py::test_a_coax_fed_patch_is_refused_until_its_edges_are_solved_where_they_are_drawn)
 
 A synthetic coax-fed patch (15 x 12 mm on a 1.5 mm substrate over a finite ground plate, `add_coaxial_port()` on `run()`)
 has its S11 minimum at 7.461, 7.493, 7.519 and 7.535 GHz on uniform 0.30, 0.25, 0.1875 and 0.15 mm cells. The patch is
 solved longer than drawn: a sheet's free edge lies 0.354 cell beyond its last node on cubic cells. With the nodes at the
-patch's edges 0.354 cell inside the drawing the same meshes give 7.575, 7.584, 7.596 and 7.598 GHz. What to do: place
-the nodes so (`realized_geometry()` reports the solved size), or state the trend of three meshes.
+patch's edges 0.354 cell inside the drawing the same meshes give 7.575, 7.584, 7.596 and 7.598 GHz. `run()` refuses a patch
+solved more than 1 % off its drawn size (`sheet_effective_size`), unless `snap="declared"` accepts it. On cells fine enough
+to pass, this patch still reads up to 0.8 % low. What to do: place the nodes so, as the refusal says, or state the trend of three meshes.
 
 ### A microstrip strip drawn past an MSL port to the domain edge is an open stub that can short the port.
 
@@ -1631,15 +1674,19 @@ What to do: do not read a `settling_db` difference between versions or hosts as 
 `settling_witness["error_per_bin"]` beside it, or compare at a longer record. For a gradient at a weakly coupled resonance, pass
 `identification_probes`.
 
-### An open plane-wave scene can run `until_decay` far past its drive end.
+### `until_decay` judges the energy of the whole box, not each output
 
-Tracker: #1839
+Tracker: none — accepted limitation (warns at default: tests/contracts/test_energy_stop_limits.py::test_a_weakly_fed_room_that_still_rings_is_named)
 
-The energy stop takes its reference after the drive ends, when the pulse has already left, so the reference is the small
-remainder itself. Measured on the slab tutorial's 2-D vacuum reference (drive end at step 406, `until_decay=1e-3`): the
-run stops at step 25,500, against a fixed 506-step run. An empty 3-D open box stops at step 550 on the float32 floor.
-What to do: on an open plane-wave scene, run a fixed `n_steps` (drive end plus the transit of the domain), or set a
-lower `decay_max_steps`.
+The run ends when the energy in the box has fallen to the given share of its value after the drive.
+A part that holds little of that energy can still ring then. In two metal rooms joined by a narrow opening, the source
+in the lossy one, `until_decay=1e-3` ends while the spectrum in the other room is 39 % of its peak off.
+The settling check of the finished run says so where a probe sees it, and without a probe the run says that nothing was judged.
+The other way round, an empty plane-wave run takes far more steps than it needs: the pulse has left when the reference is
+taken, so the reference is the small remainder itself. The slab tutorial's 2-D vacuum reference stops at step 25,500 although
+its flux no longer changes after 2,350. That result is right and only the time is lost.
+What to do: put a probe in the weakly fed part, or give a fixed `n_steps`. Give a plane-wave reference run and the run
+with the object the same fixed `n_steps` (drive end plus the transit of the domain) and read the settling check of each.
 
 ### `compute_rcs` judges the incident pulse's transit to its NTFF box, not the scatterer's own ringing after it.
 
