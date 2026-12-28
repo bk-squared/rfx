@@ -214,13 +214,22 @@ def test_mixed_observers_cover_ladder_and_outward_flux_faces():
     _add_msl(sim, y)
     grid = sim._build_grid()
     xs = [[0.004, 0.0045, 0.005]]
-    observers, base, total, faces, names = _prepare_mixed_observers(
+    observers, base, total, faces, names, own_edges = _prepare_mixed_observers(
         declaration_variant, sim._msl_ports, np.array([1e9]), grid, jnp,
         sim._ports, "flux", xs, sim, [None])
     z = round((_H_SUB / 2) / float(grid.cells(2)[0])) * float(grid.cells(2)[0])
     assert total == 3
-    assert [p.position for p in observers._probes[base:]] == [(x, y, z) for x in xs[0]]
-    assert observers._internal_probe_indices == set(range(base, base + 3))
+    assert [p.position for p in observers._probes[base:base + total]] == [(x, y, z) for x in xs[0]]
+    (edges, lengths), = own_edges
+    live = observers._probes[edges]
+    assert edges.start == base + total and len(live) == len(lengths)
+    dz = float(grid.cells(2)[0])
+    assert {p.component for p in live} == {"ez"}
+    np.testing.assert_allclose([p.position[:2] for p in live], [sim._ports[0].position[:2]] * 3, atol=_DX / 2)
+    np.testing.assert_allclose([p.position[2] for p in live], dz * np.arange(3), atol=1e-9)
+    np.testing.assert_allclose(lengths, -dz, rtol=1e-9)
+    assert 3 * dz == pytest.approx(sim._ports[0].extent)
+    assert observers._internal_probe_indices == set(range(base, edges.stop))
     monitors = {m.name: m for m in observers._flux_monitors}
     assert [(monitors[name].axis, sign) for name, sign in faces[0]] == [
         ("x", -1.0), ("x", 1.0), ("y", -1.0), ("y", 1.0), ("z", 1.0)]
