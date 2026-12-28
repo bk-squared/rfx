@@ -167,7 +167,7 @@ def test_reference_plane_primal():
     check_reference_planes()
 
 
-@pytest.mark.parametrize('lane', ['uniform', 'graded', 'distributed', 'distributed_graded'])
+@pytest.mark.parametrize('lane', ['graded', 'distributed', 'distributed_graded'])
 def test_reference_plane_ad_is_asserted_refusal(monkeypatch, lane):
     from tests.locks.test_refplane_port_waves import _build_thru, _DOMAIN, _DX, _FREQS
     from rfx.stepping import prepared
@@ -186,10 +186,10 @@ def test_reference_plane_ad_is_asserted_refusal(monkeypatch, lane):
     with pytest.raises(ValueError) as error:
         sim.forward(n_steps=1, skip_preflight=True, port_s11_freqs=_FREQS, **options)
     assert str(error.value) == (
-        'forward() does not form reference-plane S-parameters: '
-        'add_port(reference_plane_cells=...) is set on port 0; '
-        'use run(compute_s_params=True) for reference-plane S, '
-        'or remove the option for forward()')
+        'forward() does not form reference-plane S-parameters with '
+        f"{'several devices' if 'distributed' in lane else 'a graded mesh'}: "
+        'add_port(reference_plane_cells=...) is set on port 0; use a uniform mesh, one device, '
+        'wire ports only and no ringdown=, or remove the option')
 
 
 @pytest.mark.parametrize('kind', ['wire', 'lumped', 'coax'])

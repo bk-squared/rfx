@@ -81,6 +81,17 @@ def test_wire_port_warning_distinguishes_lower_bound_from_observed_value():
     assert "not a bound" in text
 
 
+def test_the_remedy_names_the_arm_as_well_as_the_pin():
+    from rfx import PolylineWire
+
+    sim = _uniform()
+    sim.add(PolylineWire(((3 * MM, 1 * MM, 3 * MM), (3 * MM, 2.5 * MM, 3 * MM)), radius=0.), material="pec")
+    sim.add_port((3 * MM, 2.5 * MM, 3 * MM), "ey", extent=1 * MM,
+                 waveform=GaussianPulse(f0=5.8e9, bandwidth=0.8))
+    found, = _findings(sim)
+    assert "PolylineWire arm joined to it its physical radius as well" in str(found)
+
+
 def test_wire_port_with_radius_reports_nothing():
     sim = _uniform()
     sim.add_port((3 * MM, 2.5 * MM, 3 * MM), "ey", extent=1 * MM,

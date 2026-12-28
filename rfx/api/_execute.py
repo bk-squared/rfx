@@ -1194,15 +1194,17 @@ class _ExecuteMixin:
         port_s11_freqs : array-like or None
             Frequencies (Hz) at which each port's voltage and current are
             accumulated inside the differentiable program, so that
-            on a graded mesh each lumped or wire port gets an isolated drive,
+            each lumped or wire port gets an isolated drive,
             including passive ports. Without ringdown, the full matrix uses
             wire ports first, then lumped ports, in declaration order within
             each family. The main probes keep the declared excitations.
-            Uniform forward returns the driven column in the same port order. Compare with
+            N ports cost N solves on a uniform mesh when one port is driven,
+            otherwise N + 1, and a gradient of S keeps the records of N solves. Compare with
             ``run(compute_s_params=True)``. Needed by :func:`minimize_s11_at_freq_wave_decomp`.
             Supported on both meshes on one device and with ``distributed=True``
-            on a graded mesh; on a uniform mesh with ``distributed=True``, S is
-            formed for one port and is not differentiable.
+            on a graded mesh; on a uniform mesh with ``distributed=True`` only the
+            column of the one driven port is formed, and it is not differentiable.
+            A Kerr material (chi3 != 0) is refused, as in ``run()``.
         rlc_values_override : dict or None
             Differentiable-value injection for lumped RLC elements added with
             :meth:`add_lumped_rlc` (WP 4-E).  ``LumpedRLCSpec`` stores plain
@@ -1342,7 +1344,8 @@ class _ExecuteMixin:
         from rfx.runners._admission import guard_mask_tangent
         pec_mask_override = guard_mask_tangent(pec_mask_override)
         if port_s11_freqs is not None or (ringdown is not None and ringdown.probe_freqs is None):
-            self._validate_forward_sparameter_request(isolated=ringdown is None)
+            self._validate_forward_sparameter_request(
+                isolated=ringdown is None and (self._uses_nonuniform_mesh or not distributed))
         _line_stub_scope = _line_stub_admit(self, port_s11_freqs)
 
         self, (eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override) = admit_host_assembly(self, jax.devices() if distributed and devices is None else devices, enabled=distributed, overrides=(eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override))
@@ -1580,7 +1583,8 @@ class _ExecuteMixin:
         )
         del materials, assembly_inputs
         if ringdown is None:
-            _res = _fwd_call()
+            from rfx.runners._forward_matrix import solve_forward
+            _res = solve_forward(self, _fwd_call, lane="fwd_uniform")
         else:
             from rfx.ringdown import RingdownForward
             _res = RingdownForward(self, ringdown, lane="uniform", n_steps=n_steps,

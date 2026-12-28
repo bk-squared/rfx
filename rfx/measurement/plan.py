@@ -544,9 +544,7 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
                                                     jnp.asarray(frequencies, dtype=jnp.float32))
                                                    if frequencies is not None else None)),
                             reference_planes=references,
-                            known_differences=(('NU port weights retain solver-store float32 rounding',) if nu else ())
-                            + (('wire reference planes belong to multi-drive scan, not diagonal forward',)
-                               if references else ()),
+                            known_differences=(('NU port weights retain solver-store float32 rounding',) if nu else ()),
                             availability=(('V/I unavailable in main scan; sampled in second scan when compute_s_params is on'
                                            if not nu else 'V/I unavailable in run without wire extent')
                                           if entry.extent is None and path.startswith('run') else 'sampled')))

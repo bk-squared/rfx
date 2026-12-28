@@ -1013,8 +1013,9 @@ class Simulation(
             deflation kappa(f) = 1.49-1.86.
             ``None`` (default) keeps the shipped port-cell behaviour,
             byte-identical. Opted ``S_jj`` uses the same Re Zc plane waves as S21,
-            unlike the default; ``forward()`` refuses the option, use
-            ``run(compute_s_params=True)``. Requires a wire port
+            unlike the default. ``forward(port_s11_freqs=...)`` returns the
+            same S, with derivatives, on one device and a uniform mesh, for
+            wire ports only and without ``ringdown=``. Requires a wire port
             (``extent=``) with an explicit ``direction`` transverse to
             the port component, a PEC signal trace uniform across both
             planes, and the uniform-mesh ``run()`` lane: the

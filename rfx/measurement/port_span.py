@@ -12,6 +12,7 @@ from rfx.errors import RfxRefusal
 FIELD_REACH = 2.0
 _SAME = 1e-5
 _NO_LOSS = 1e-6
+_NO_METAL = 1e-6
 _ROUNDING = float(np.finfo(np.float32).eps)
 
 
@@ -181,29 +182,37 @@ def conducting_edges(grid, edges, periodic, sheets=None):
 
 class SolvedLine(NamedTuple):
     """What the field update reads: permittivity, conductivity, metal and sheet conductance of the three E
-    components, and per cell the permeability and whether it holds a pole."""
+    components, per cell the permeability and whether it holds a pole, and the share of each E component that the
+    conductor occupancy takes away."""
     permittivity: tuple
     conductivity: tuple
     metal: tuple
     sheet: tuple
     permeability: Any
     poles: Any
+    held: tuple = (None,) * 3
 
 
-def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets=None):
-    """The values of the field update for ``materials``, the drawn metal ``edges`` and the run's ``sheets``."""
+def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets=None, occupancy=None,
+                design_occupancy=None):
+    """The values of the field update for ``materials``, the drawn metal ``edges``, the run's ``sheets`` and the
+    conductor occupancy of the whole grid and of a design box."""
     from rfx.core.yee import component_e_materials
     from rfx.geometry.rasterize_grid import unpadded_high_walls
     from rfx.model.materials import electric_cell_sizes
+    from rfx.model.occupancy import build_edge_keep
 
     periodic = tuple(period is not None for period in grid_nodes(grid)[1])
     held = jax.tree_util.tree_map(jax.lax.stop_gradient, materials)
     with jax.ensure_compile_time_eval():
         eps, sigma = component_e_materials(held, periodic, high_wall=unpadded_high_walls(grid),
                                            cell_sizes=electric_cell_sizes(grid))
+        keep = build_edge_keep(None if occupancy is None else jax.lax.stop_gradient(occupancy), periodic=periodic,
+                               shape=grid.shape, design=design_occupancy)
     return SolvedLine(eps, sigma, conducting_edges(grid, edges, periodic),
                       (None,) * 3 if sheets is None else sheets.sigma_sheet,
-                      held.mu_r, _has_poles(debye, lorentz))
+                      held.mu_r, _has_poles(debye, lorentz),
+                      (None,) * 3 if keep is None else tuple(1 - k for k in keep))
 
 
 def refuse_uneven_span(span, line, standing=()):
@@ -227,6 +236,9 @@ def refuse_uneven_span(span, line, standing=()):
         if line.sheet[c] is not None:
             judged.append(("sheet conductivity in S/m",
                            _departure(span, full, line.sheet[c], blank=metal, between=between)))
+        if line.held[c] is not None:
+            judged.append(("conductor occupancy",
+                           _departure(span, full, line.held[c], blank=metal, floor=_NO_METAL, between=between)))
     cells = _rows(span, chamber, (0, 1, 2))
     judged += [(name, _departure(span, cells, values, between=True))
                for name, values in (("permeability", line.permeability), ("poles", line.poles)) if values is not None]
@@ -329,7 +341,7 @@ def refuse_uneven_msl_lines(calculator, sim, entries, spans, trace_planes, grid,
 
 
 def refuse_uneven_wire_line(sim, port, specs, grid, materials, *, cells, debye=None, lorentz=None, edges=None,
-                            sheets=None):
+                            sheets=None, occupancy=None, design_occupancy=None):
     """``refuse_uneven_span`` for a wire port with reference planes, from the port to the farther plane."""
     far = specs[-1]
     own = "xyz".index(port.component[1])
@@ -344,4 +356,5 @@ def refuse_uneven_wire_line(sim, port, specs, grid, materials, *, cells, debye=N
     standing = [(name, (at, component)) for name, (at, component) in standing_parts(sim, grid)
                 if component != own or not home & {tuple(int(n) for n in cell) for cell in at}]
     refuse_uneven_span(
-        span, solved_line(grid, materials, debye=debye, lorentz=lorentz, edges=edges, sheets=sheets), standing)
+        span, solved_line(grid, materials, debye=debye, lorentz=lorentz, edges=edges, sheets=sheets,
+                          occupancy=occupancy, design_occupancy=design_occupancy), standing)

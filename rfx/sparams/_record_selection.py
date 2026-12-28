@@ -68,7 +68,7 @@ def prior_drive_rows(result, bins, prior=None):
     if drives:
         scores = []
         for records, metadata, end, echo in drives:
-            reader = port_s_reader(records, metadata, whole_port=True)
+            reader = None if metadata is None else port_s_reader(records, metadata, whole_port=True)
             scores.append(port_record_witness(
                 records, result.dt, end, np.asarray(result.freqs, dtype=float),
                 freq_max=result.settling_freq_max, reader=reader, echo_bound=echo))

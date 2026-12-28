@@ -84,9 +84,10 @@ def test_forward_two_drives_order(before_step, waveguide):
     if not waveguide:
         sim._waveguide_ports.clear()
     error = NotImplementedError if waveguide else ValueError
+    devices = {} if waveguide else dict(distributed=True, devices=[jax.devices()[0]] * 2)
     message = r"add_waveguide_port\(.*\) uses compute_waveguide_s_matrix" if waveguide else "isolated drive"
     with pytest.raises(error, match=message):
-        sim.forward(n_steps=1, skip_preflight=True, port_s11_freqs=np.array([2.5e9]))
+        sim.forward(n_steps=1, skip_preflight=True, port_s11_freqs=np.array([2.5e9]), **devices)
 
 
 @pytest.mark.parametrize("kind", ["microstrip", "waveguide", "Floquet", "TFSF", "coaxial"])
