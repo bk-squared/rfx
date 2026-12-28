@@ -135,8 +135,8 @@ def compute_mixed_s_matrix(
       what was actually measured, and treat any diagonal-derived
       conclusion accordingly.
 
-    * The flux magnitudes inherit a flux-accounting envelope (box
-      leakage + finite DFT; the Phase-0 referee class measured ~1.3%
+    * The flux magnitudes inherit a flux-accounting envelope
+      (finite DFT; the Phase-0 referee class measured ~1.3%
       on the canonical thru) and an ill-conditioning guard: when
       ``1 - |S_jj|^2`` is small (near-total reflection at the driven
       port) the normalization is unreliable and a warning names the

@@ -426,8 +426,8 @@ def _mixed_flux_magnitude_override(
 
     with P_net,j the net flux leaving the driven port through its own
     surface (outward box for lumped/wire; away-signed plane for MSL) and
-    P_arr,i the toward-port flux at receive port i (inward box / toward-
-    signed plane). Diagonals are NOT touched — they stay on the validated
+    P_arr,i the power that arrives at receive port i (the loss in a lumped or
+    wire port's own resistor / the toward-signed plane). Diagonals are NOT touched — they stay on the validated
     per-family channels. The identity P_net = P_inc*(1-|S_jj|^2) holds for
     the net flow at ANY closed surface / cross-section around the driven
     port, so no Z0 anchor enters the magnitude (the point of arch A: both
