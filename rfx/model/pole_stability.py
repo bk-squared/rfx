@@ -10,7 +10,7 @@ import functools
 
 from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx.model.cell_step import C0, ROOT_TOLERANCE, cell_permeability, face_shares, refined_product
-from rfx.model.pole_hosts import Hosts, actual_rows, passive_cover
+from rfx.model.pole_hosts import Hosts, actual_rows, loaded_cells, passive_cover
 
 from typing import Any, NamedTuple
 
@@ -905,15 +905,6 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
                      when=doubt(inputs, metadata) if inputs else None)
         return
     traced_check("Lorentz/Drude poles", "time-step stability", check, *inputs, ordered=True)
-
-
-def loaded_cells(materials):
-    """The cells as a loaded edge reads them, or nothing without a stamp."""
-    from rfx.core.yee import cell_totals
-    if getattr(materials, "eps_r_lumped", None) is None and getattr(materials, "sigma_lumped", None) is None:
-        return ()
-    return (materials._replace(eps_r=cell_totals(materials, "eps_r"), sigma=cell_totals(materials, "sigma"),
-                               eps_r_lumped=None, sigma_lumped=None),)
 
 
 def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, debye_spec=None,

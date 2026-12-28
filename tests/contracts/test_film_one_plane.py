@@ -409,7 +409,7 @@ SIGMA_READS = {
     ('rfx/geometry/node_tensor.py', '_host_nodes', 'table'): (1, 'full-tensor edge sigma: one array to fill per conductivity direction of a medium table; not assembled cells'),
     ('rfx/geometry/node_tensor.py', 'compute_node_tensor_eps', 'result'): (1, 'full-tensor edge sigma of the one declared direction; not assembled cells'),
     ('rfx/geometry/node_tensor.py', '_host_nodes', 'local'): (1, 'one x-slab result of the full-tensor build copied into the whole-grid edge sigma; not assembled cells'),
-    ('rfx/model/pole_stability.py', 'loaded_cells', 'materials'): (1, 'passing on: cell sigma with the lumped loads added, for the time-step check of a loaded edge'),
+    ('rfx/model/pole_hosts.py', 'loaded_cells', 'materials'): (1, 'passing on: cell sigma with the lumped loads added, for the time-step check of a loaded edge'),
     ('rfx/model/loss_fade.py', 'cell_conductivity', 'materials'): (1, 'passing on: the assembled cell sigma averaged to the edges that keep the loss of their cells; the cells hold no sheet'),
     ('rfx/model/loss_fade.py', 'law_share', 'materials'): (1, 'mask of the lossy cells around an edge, for the loss tangent that sets the share of the edge law; the cells hold no sheet'),
     ('rfx/model/loss_fade.py', 'law_share', 'edges'): (1, 'smoothed edge sigma: which edges hold each very lossy medium; not assembled cells'),

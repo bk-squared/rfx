@@ -99,3 +99,12 @@ def actual_rows(blocks, widths, periodic, constant, poles, corners, readers, mem
                     pos = tuple(np.asarray(c)[i[at]] for c, i in zip(centres, xyz))
                     positions.append((pole_index, pos))
                 yield eps, sigma, mu, local, int(size), selected, tuple(positions)
+
+
+def loaded_cells(materials):
+    """The cells as a loaded edge reads them, or nothing without a stamp."""
+    from rfx.core.yee import cell_totals
+    if getattr(materials, "eps_r_lumped", None) is None and getattr(materials, "sigma_lumped", None) is None:
+        return ()
+    return (materials._replace(eps_r=cell_totals(materials, "eps_r"), sigma=cell_totals(materials, "sigma"),
+                               eps_r_lumped=None, sigma_lumped=None),)
