@@ -377,7 +377,9 @@ def run_prepared(prepared, records, mesh, *, n_steps):
     from rfx.stepping.rank import mesh_ranks
     from rfx.stepping.slab_measurements import sum_partials
     from rfx.stepping.slab_wrap import run_steps
+    from rfx.model.device_checks import checked_carry
     carry, invariants, waves, field_advance = prepared
+    carry = checked_carry(carry, mesh)
     carry = dict(carry, records=records.initial())
     invariants = dict(invariants, record_operands=records.operands())
 

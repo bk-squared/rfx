@@ -53,6 +53,7 @@ ALLOW_LIST = (
     ('rfx/geometry/smoothing.py', 'compute_smoothed_eps_nonuniform', 're-raises with context'),
     ('rfx/measurement/decay.py', 'dc_census', 'open user waveform; recorded in DCNotEvaluated.error; timeout propagates'),
     ('rfx/model/conductors.py', 'coax_kernel_conductors', 'recorded in stamp_check_findings'),
+    ('rfx/model/device_checks.py', 'collect', 'kept by ticket and raised on every device before the first step'),
     ('rfx/preflight/_realization_subjects.py', 'bind_retained_subjects', 'timeout propagates; other faults preserve the finding and any resolved subjects, omitting the region'),
     ('rfx/preflight/_subjects.py', 'finding_subjects', 'timeout propagates; other key failures mark the subject unresolved'),
     ('rfx/preflight/_subjects.py', 'resolve_findings', 'timeout propagates; other subject failures preserve the finding with an unresolved subject and no region'),
