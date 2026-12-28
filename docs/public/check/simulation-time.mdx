@@ -120,6 +120,20 @@ or the float32 floor. When the energy stops falling at about 10⁻¹² of the
 source's peak energy (single-precision rounding), the run stops there and
 warns.
 
+An empty plane-wave run can take far more steps than it needs. When the pulse
+has left the box before the rule takes its reference, that reference is the
+small remainder, which decays slowly. A 200 mm vacuum run with
+`until_decay=1e-3` stops at 25,500 steps, although its flux no longer changes
+after 2,350. The result is right; only the time is lost. For a reference run
+and a run with the object, give both the same fixed `n_steps` and read the
+settling check of each. `subtract_flux_monitors` refuses a pair in which one
+run used `until_decay` and the other a fixed `n_steps`.
+
+The threshold compares the energy of the whole box. A part that holds little of
+it, such as a weakly fed cavity, can still ring when the threshold is met. The
+settling check of the finished run reports that where a probe sees it. Put a
+probe there, or use a longer fixed `n_steps`.
+
 In a lossy dielectric the run can last longer than the field rings: charge
 moved onto the dielectric's surfaces during the drive relaxes with the time
 constant ε/σ afterwards. That field is quasi-static, outside the band, and the

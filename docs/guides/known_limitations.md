@@ -1638,8 +1638,8 @@ Tracker: #1839
 The energy stop takes its reference after the drive ends, when the pulse has already left, so the reference is the small
 remainder itself. Measured on the slab tutorial's 2-D vacuum reference (drive end at step 406, `until_decay=1e-3`): the
 run stops at step 25,500, against a fixed 506-step run. An empty 3-D open box stops at step 550 on the float32 floor.
-What to do: on an open plane-wave scene, run a fixed `n_steps` (drive end plus the transit of the domain), or set a
-lower `decay_max_steps`.
+What to do: on an open plane-wave scene, run a fixed `n_steps`, the same for the reference run and the run with the
+object, and read the settling check of each. A record of only the drive and one transit is too short for that check.
 
 ### `compute_rcs` judges the incident pulse's transit to its NTFF box, not the scatterer's own ringing after it.
 
