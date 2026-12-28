@@ -32,6 +32,7 @@ def drive_spectrum(waveform):
     The level is the transform of the pulse's own samples: its turn-on at a finite cutoff sets a floor
     that the spectrum of the endless pulse does not have.
     """
+    from rfx.measurement.ringdown_tail import plain_dft
     from rfx.sources.sources import GaussianPulse, ModulatedGaussian
 
     if not isinstance(waveform, (GaussianPulse, ModulatedGaussian)):
@@ -53,10 +54,8 @@ def drive_spectrum(waveform):
         t = dt * np.arange(math.ceil((float(unit.cutoff) + 6.0) * per_tau))
         samples = np.asarray(unit(t), dtype=np.float64)
         read = np.minimum(np.append(bins, peak), 0.4 / dt)
-        size = np.concatenate([
-            np.abs(np.exp(-2j * np.pi * np.outer(part, t)) @ samples)
-            for part in np.array_split(read, math.ceil(len(read) / 16))])
-        return 20.0 * np.log10(np.maximum(size[:-1], 1e-30) / size[-1])
+        size = np.abs(plain_dft(samples[:, None], dt, read)[:, 0])
+        return 20.0 * np.log10(np.maximum(size[:-1] / size[-1], 1e-30))
     return peak, level
 
 
