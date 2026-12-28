@@ -105,7 +105,7 @@ shape that fits none of them is refused (see below the figure):
 |---|---|---|---|
 | **sheet** | etched copper: ground plane, patch, trace | `sim.add_thin_conductor(Box(...))` with zero thickness on one axis | one grid plane with in-plane E zeroed; occupies no cell |
 | **volume** | plate, iris, post, machined wall | `sim.add(shape, material="pec")` | walls at both drawn faces, interior shorted |
-| **wire** | thin filament | `PolylineWire(..., radius=0)`. A positive radius declares a volume instead, refused below half the smallest local cell | a path of zeroed E edges |
+| **wire** | thin filament | `PolylineWire(..., radius=...)`, with 0 or a radius up to about 0.1985 of a square cell. From half a cell up it declares a volume; between the two it is refused | a path of zeroed E edges, corrected for the declared radius |
 
 ```python
 from rfx import Box

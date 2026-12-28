@@ -477,8 +477,7 @@ def restored_defect(monkeypatch):
             staged, inverse, loss = original(materials, grid, layout, mesh, *args, **kwargs)
             sigma = tuple(a.at[layout.nx_local:2*layout.nx_local].set(0.)
                           for a in staged.components.sigma_update)
-            from dataclasses import replace
-            staged = staged._replace(components=replace(staged.components, sigma_update=sigma))
+            staged = staged._replace(components=staged.components._replace(sigma_update=sigma))
             return staged, inverse, loss
         monkeypatch.setattr(slab_setup, 'realize_materials', broken)
     elif defect == 'M4':

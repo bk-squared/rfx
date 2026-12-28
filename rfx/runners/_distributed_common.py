@@ -23,6 +23,7 @@ import jax.numpy as jnp
 
 from rfx.core.drives import drive_layout, inject_drives
 from jax import lax
+from rfx.stepping.slab_gather import gather_final_field
 from rfx.stepping.rank import mesh_ranks, rank_pair_exchange, rank_shard_map
 from jax.sharding import Mesh, PartitionSpec as P
 
@@ -55,8 +56,7 @@ from rfx.materials.lorentz import (
 __all__ = [
     "split_array_x",
     "gather_array_x",
-    "split_poles_x",
-    "unstack_and_gather",
+    "split_poles_x", "gather_final_field",
     "exchange_component_shmap",
     "apply_pec_face_shmap",
     "apply_pec_mask_shmap",

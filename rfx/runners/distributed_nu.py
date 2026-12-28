@@ -92,7 +92,7 @@ from rfx.runners._distributed_common import (
     slab_dispersion_coeffs,
     stage_slab_pole_coeffs,
     slab_e_materials_shmap,
-    unstack_and_gather,
+    gather_final_field,
     update_e_nu_shmap,
     update_h_nu_shmap,
     _distributed_boundary_layers,
@@ -876,7 +876,7 @@ def run_nonuniform_distributed_pec(
     )
 
     def _unstack_and_gather(sharded_arr):
-        return unstack_and_gather(
+        return gather_final_field(
             sharded_arr, n_devices, nx_local, ghost, pad_x, sharded_grid.nx,
         )
 
