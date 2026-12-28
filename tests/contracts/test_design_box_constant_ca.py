@@ -143,7 +143,8 @@ def test_observation_residuals_match_box_estimate(feature, components, nfreq, ca
     phases = re.findall(r"c64\[80," + str(nfreq) + r",1,1(,4)?\]", residuals)
     assert sum(4 if component else 1 for component in phases) == components, residuals
     estimate = sim.estimate_ad_memory(STEPS, design_box=BOX, checkpoint=False)
-    assert estimate.tape_step_bytes == 6 * 4**3 * 4 + components * nfreq * 8
+    counted = components + (5 * 4 if feature in ("ntff", "combined") else 0)
+    assert estimate.tape_step_bytes == 6 * 4**3 * 4 + counted * nfreq * 8, "one far-field phase for each of six faces"
 
 
 def test_unsegmented_checkpoint_bound_is_unchanged():
