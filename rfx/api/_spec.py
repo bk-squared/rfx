@@ -1825,8 +1825,8 @@ class CoaxMSLTransitionResult:
         registered coax and MSL ``impedance=``.
     line_impedances : (2,) float
         ``[z0_coax_ohm, z0_msl_ohm]`` the waves (and ``a_inc``/``b_out``) are
-        formed at: built coax TEM Z0 from the source's solved edge profile
-        (:func:`rfx.sources.coax_impedance.coaxial_built_line_impedance`)
+        formed at: the solved coax line's TEM Z0, which is that of the drawn
+        radii (:func:`rfx.model.coax_stamp.scale_coaxial_impedance`)
         and analytic Hammerstad-Jensen microstrip Zc
         (:func:`rfx.sources.msl_eigenmode.hammerstad_jensen_z0_eps_eff`).
     cond_a : (n_freqs,) float

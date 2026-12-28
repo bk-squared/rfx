@@ -230,7 +230,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
         return texts, risk
 
     from rfx.model.materials import assembled_as_pec
-    hits: list[tuple[int, str, str, str, bool]] = []
+    hits: list[tuple[int, str, str, str, bool, bool, bool]] = []
     for idx, entry in enumerate(self._geometry):
         try:
             mat = self._resolve_material(entry.material_name)
@@ -250,78 +250,50 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
                 not_judged(None, "_validate_cfg_dispersive_pole_at_absorber_face")
             continue
         faces = []
-        hi_exact = hi_over = False
+        hi_exact = overdraw = False
         for ax in range(min(3, len(self._domain))):
             d = self._domain[ax]
             if cpml_thick_lo[ax] > 0 and c1[ax] <= 0.5 * dx:
                 faces.append(f"{'xyz'[ax]}-lo")
+                overdraw |= c1[ax] < 0
             if cpml_thick_hi[ax] > 0 and c2[ax] >= d - 0.5 * dx:
                 faces.append(f"{'xyz'[ax]}-hi")
                 if c2[ax] > d:
-                    hi_over = True
+                    overdraw = True
                 else:
                     hi_exact = True
         if not faces:
             continue
         hits.append((idx, entry.material_name, "+".join(faces),
-                     ", ".join(pole_txts), risk, hi_exact, hi_over))
+                     ", ".join(pole_txts), risk, hi_exact, overdraw))
 
     if not hits:
         return
     worst = hits[0]
     any_risk = any(h[4] for h in hits)
-    any_hi_over = any(h[6] for h in hits)
-    any_hi_exact = any(h[5] for h in hits)
-    hi_clauses = []
-    if any_hi_over:
-        hi_clauses.append(
-            "at a hi face drawn PAST the domain the shape rasterizes "
-            "its own cells into the absorber, so the pad carries the "
-            "material's statics (with pole cells only up to the "
-            "overdraw depth; the deeper pad is statics-without-pole)"
-        )
-    if any_hi_exact or not any_hi_over:
-        hi_clauses.append(
-            "at a hi face ending at the domain face the pad stays "
-            "background and the rasterizer's dropped boundary node is "
-            "left unrepaired"
-        )
     numbers = add_numbers(self)
     msg = (
         f"Dispersive material '{worst[1]}' (geometry entry #{numbers[worst[0]]}, "
-        f"{worst[3]}) touches absorbing face(s) {worst[2]}. The realized "
-        f"absorber there matches no declared material: a lo-face pad "
-        f"replicates the material's STATIC eps/sigma/mu without its "
-        f"dispersion poles (poles are deliberately not extended), "
-        f"and " + ", and ".join(hi_clauses) + " — a band-limited "
-        "impedance step instead of a matched continuation. "
+        f"{worst[3]}) reaches or approaches absorbing face(s) {worst[2]}. "
+        "With or without diagonal smoothing, the pad copies the outer cell's static permittivity "
+        "and conductivity without extending its pole masks. "
     )
+    if any(h[5] for h in hits):
+        msg += "Where a box ends at the high face and the outer cell stays vacuum, the pad stays background. "
+    if any(h[6] for h in hits):
+        msg += ("For a body drawn PAST the domain that fills the outer cell, "
+                "the pad carries the material's statics. The overdraw itself puts pole cells in the pad "
+                "where it covers cell centres. End Lorentz and Drude bodies at the domain face "
+                "to use diagonal smoothing. ")
     if len(hits) > 1:
-        msg += (
-            f"{len(hits)} geometry entries are affected (first shown; "
-            f"all in this finding's loc). "
-        )
+        msg += f"{len(hits)} geometry entries are affected (first shown). "
     msg += (
-        "This is a fidelity limitation, not an instability. Do NOT "
-        "extend pole masks into the pad to fix it: measured divergent "
-        "(factorial measurement — "
-        "surface-polariton modes of the eps(omega)<0 band inside the "
-        "absorber grow without bound; the Drude cell diverges even "
-        "under the CFS alpha rule)"
+        "An eps_inf-without-pole surround can reflect waves. Extending poles into the pad can "
+        "cause surface-polariton modes to grow without bound. "
     )
     if any_risk:
-        msg += (
-            "; this material's pole family is in that divergence-risk "
-            "class, so the in-band mismatch is also resonance-sharp"
-        )
-    msg += (
-        ". And do not extend the statics for it either: the "
-        "eps_inf-without-pole surround silently moved a committed "
-        "Debye recovery past its gate. "
-        "Mitigations: leave >= 1 cell of background material between "
-        "the dispersive structure and the domain face, add pole "
-        "damping (lower Q), or move the resonance out of band."
-    )
+        msg += "A material here belongs to this divergence-risk class. "
+    msg += "Leave at least one background cell before the absorber where possible."
     _w.warn(
         PreflightWarning(
             msg,

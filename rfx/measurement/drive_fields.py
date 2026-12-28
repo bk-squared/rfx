@@ -20,6 +20,8 @@ class DriveField(NamedTuple):
     incident_wave is the driven entry in sqrt(W) s at the realized S freqs.
     For wire reference planes the full incident_column[port, frequency]
     is required to express a pattern per unit incident wave.
+    A far-field witness judges the run's own record, not these six faces:
+    ntff_box carries none here and a pattern read from them has no verdict.
     """
     port_id: str
     column: int
@@ -57,8 +59,8 @@ def drive_field(*, port_id, column, ntff_data, ntff_box, dt, n_steps, freqs,
         raise ValueError(f"NTFF drive {port_id} has no driven port record")
     dtype = jnp.asarray(channels[3 if wire else 0]).dtype
     a = incident_wave(meta, freqs, dt, dtype)
-    return DriveField(port_id, column, NTFFData(*ntff_data[:6]), ntff_box, dt,
-                      n_steps, step_start, freqs, a)
+    return DriveField(port_id, column, NTFFData(*ntff_data[:6]), ntff_box._replace(witness=None),
+                      dt, n_steps, step_start, freqs, a)
 
 
 def main_drive_field(sim, record, data, box, dt, steps, freqs):

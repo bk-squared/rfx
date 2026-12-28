@@ -159,12 +159,13 @@ def test_a_wall_that_ends_on_a_dielectric_face_keeps_the_fixed_offset():
     axis = sheet_axis(sim, "z")
     assert axis["realized_extent_um"] == pytest.approx(5350.0, abs=1e-6)
     assert "does not apply" in axis["solved_edge"] and "dielectric face" in axis["solved_edge"]
+    assert "a thin sheet lying in a face, not of a wall that ends on one" in axis["solved_edge"]
 
 
 def test_metal_one_cell_thick_does_not_claim_the_rule():
     report = quiet(microstrip(1.0, thick=True).fidelity_report, print_report=False)
     item = next(item for item in report if item["entity"].startswith("geometry[1]"))
-    assert "does not apply" in item["realization"]
+    assert "does not apply" in item["realization"] and "about a quarter cell longer" in item["realization"]
     assert not any("solved_edge" in axis for axis in item["axes"])
     assert next(a for a in item["axes"] if a["axis"] == "y")["realized_extent_um"] == pytest.approx(1e6 * STRIP)
 

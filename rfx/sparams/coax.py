@@ -34,6 +34,7 @@ from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
 from rfx.sparams.passivity_warning import warn_if_singular_value_exceeds_one
 from rfx.model.conductors import coax_declared_conductors, coax_kernel_conductors
 from rfx.model.coax_line import CoaxLineEnd, build_coax_line
+from rfx.model.coax_stamp import coax_open_end_cells, scale_coaxial_impedance
 
 import warnings
 
@@ -310,17 +311,20 @@ def compute_coaxial_line_reflection(
     R_dut = float(dut_impedance) if dut_impedance is not None else float(z_tem)
 
     materials, _, _ = self._build_materials(grid)
-    def finish_line(materials, shell_inner, pec_cells):
+    def finish_line(materials, shell_inner, pec_cells, impedance_scale):
         """Keep DUT stamps in the calculator before source profile construction."""
         if termination == "short":
             materials, short_cells = stamp_coaxial_short_plane(
                 grid, materials, center_xy=center_xy, z_index=z_dut - 1, outer_radius=b,
             )
             pec_cells = pec_cells | short_cells
-        elif termination == "matched":
+        else:
+            stray = coax_open_end_cells(grid, center_xy, shell_inner, z_dut)
+            materials = scale_coaxial_impedance(materials, impedance_scale, stray, pec_cells)
+        if termination == "matched":
             materials = stamp_coaxial_annular_resistor(
                 grid, materials, center_xy=center_xy, z_index=z_dut, pin_radius=a,
-                outer_radius=b, target_impedance=R_dut, shell_inner_radius=shell_inner,
+                outer_radius=b, target_impedance=R_dut * impedance_scale, shell_inner_radius=shell_inner,
                 pec_cell_mask=pec_cells,
             )
         if eps_scale is not None:
@@ -979,7 +983,7 @@ def compute_coax_msl_transition(
 
     The coax-to-microstrip transition is not supported in rfx. This method
     is deprecated and will be removed after rfx 2.3. Each call emits a
-    ``DeprecationWarning``; its experimental result and refusals are unchanged.
+    ``DeprecationWarning``; the deprecation itself changes no result.
     A non-passive S matrix raises ``ValueError`` by default;
     ``strict_passivity=False`` returns it with a ``UserWarning``.
     Register the substrate, trace, ground plane, clearance hole, and
@@ -1060,7 +1064,7 @@ def compute_coax_msl_transition(
     -------
     CoaxMSLTransitionResult
         Power-wave S matrix referenced to the registered impedances, with
-        reference planes and the built coax / analytic MSL line impedances,
+        reference planes and the solved coax / analytic MSL line impedances,
         conditioning, reciprocity, fit and settling diagnostics, and the
         requested flux spectra and ladder data. See the result class for
         field definitions. The result is not differentiable.
@@ -1102,7 +1106,7 @@ def compute_coax_msl_transition(
     the stub stops below it and preserves the caller's materials at and
     above it. These checks do
     not certify connectivity or modal accuracy. Both ladders use a
-    matrix-pencil wave fit with built coax / analytic MSL normalization; this is
+    matrix-pencil wave fit with solved coax / analytic MSL normalization; this is
     not a traceable or validated cross-family extraction.
     """
     warnings.warn(
@@ -1228,7 +1232,7 @@ def compute_coax_msl_transition(
     z_tem = coaxial_tem_characteristic_impedance(a, b)
     r_feed = float(feed_impedance) if feed_impedance is not None else float(z_tem)
     junction_materials = materials
-    def finish_line(materials, shell_inner, pec_cells):
+    def finish_line(materials, shell_inner, pec_cells, impedance_scale):
         """Preserve caller materials at and above the junction node."""
         from rfx.model.thin_conductors import splice_junction_materials
         return splice_junction_materials(materials, junction_materials, z_junction_idx), pec_cells

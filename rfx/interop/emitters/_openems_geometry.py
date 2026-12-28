@@ -126,8 +126,11 @@ def continued_geometry(sim, grid, geometry, materials, metal_base, lines):
         if sim._msl_ports:
             realized = sim._assemble_realized(grid, nonuniform=isinstance(grid, NonUniformGrid))
             records = realized.assembly_entries
+            metals = [plan.index for plan in geometry if plan.is_metal]
             for index, entry in enumerate(sim._msl_ports):
                 subject = f"excitations.msl_ports[{index}] conductor planes"
+                if len(metals) == 1 and not sim._thin_conductors:
+                    subject += f" (check the metal extent in geometry[{metals[0]}].shape)"
                 validate_msl_port_geometry(
                     grid, msl_port_from_entry(entry), pec_edge_masks=realized.edges,
                     conductors=realized, periodic=realized.periodic,

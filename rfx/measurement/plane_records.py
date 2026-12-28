@@ -4,6 +4,27 @@ import jax
 import jax.numpy as jnp
 
 
+def dft_plane_shape(grid_shape, axis, region):
+    """Validate a half-open crop on the padded grid before indexing the plane."""
+    if axis == 0:
+        plane_shape = (grid_shape[1], grid_shape[2])
+    elif axis == 1:
+        plane_shape = (grid_shape[0], grid_shape[2])
+    else:
+        plane_shape = (grid_shape[0], grid_shape[1])
+
+    if region is not None:
+        lo1, hi1, lo2, hi2 = region
+        if not (0 <= lo1 < hi1 <= plane_shape[0]
+                and 0 <= lo2 < hi2 <= plane_shape[1]):
+            raise ValueError(
+                f"DFT plane region {region} is outside transverse shape "
+                f"{plane_shape}."
+            )
+        plane_shape = (hi1 - lo1, hi2 - lo2)
+    return plane_shape
+
+
 def time_recorded_dft_selection(sim):
     """Select only plane names declared by the measurement's time witness."""
     names = getattr(sim, "_time_recorded_dft_planes", set())

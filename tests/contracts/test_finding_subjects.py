@@ -1035,7 +1035,7 @@ def test_tfsf_model_scope():
 def test_wall_loss_staircase_subject():
     from rfx import Cylinder
     from tests.contracts.test_wall_staircase_notice import CENTER, model
-    assert_target(model(Cylinder(CENTER, .003, .010)), 'wall_loss_staircase', [('geometry[0]',)])
+    assert_target(model(Cylinder(CENTER, .003, .010), sigma_bulk=900.), 'wall_loss_staircase', [('geometry[0]',)])
 
 
 def test_precision_model_scope():

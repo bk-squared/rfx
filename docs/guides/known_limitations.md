@@ -253,15 +253,30 @@ mesh, it read 17 % too high.
 Read the loss of a strip declared this way as an upper estimate. For the loss of a line, draw the strip as a PEC solid
 with `add_wall_loss(shape=...)`. On a ground plane with the field on one side, the resistance of one face is the right one.
 
-### `add_wall_loss` on round or slanted metal gives about a fifth too much loss on any mesh
+### `add_wall_loss` on imported or self-defined round metal gives up to half as much loss again on any mesh
 
 Tracker: #3827
 
-The lossy surface is the stairs the mesh makes of the metal. The field crowds at their outer corners at every scale and
-their outline does not shorten to the drawn one, so the loss does not converge to the drawn surface's. A round wire in a
-square shield, with the current along it, loses 1.21, 1.21 and 1.16 times the closed form with 4, 8 and 16 cells per
-radius. Other shapes, angles and current directions give other ratios (up to 1.28 seen). Metal whose faces lie along the
-mesh is not affected. Read such a loss as an estimate, or draw the metal with flat faces where its loss decides.
+The lossy surface is the stairs the mesh makes of the metal, and their area does not shrink to the drawn one with the cell.
+For `Cylinder`, `Sphere`, `PolylineWire` and `OrientedBox` each stair counts for its part of the drawn surface. A round
+wire in a square shield, with the current along it, then loses 0.93, 0.95 and 0.98 times the closed form with 4, 8 and 16
+cells per radius, and a rod two radii above a ground plane 0.89, 0.93 and 0.97.
+Every other shape except `Box` does not state its normals and keeps the loss of the stairs: `MeshShape`,
+`CurvedPatch`, shapes of your own and every subclass of the five. On equal cells and a fine mesh that is 4/pi times
+that of a round rod, 1.5 times that of a sphere and up to 1.73 times that of a plane. A few cells across the metal can
+read low instead, as their current is not resolved. A slanted or curved body of the four keeps the loss of the stairs
+as a whole while a cell at its open surface is taken by solid metal of such a shape or has a face in common with a
+cell of it, also where that shape is flat. Contact away from the open surface changes nothing; the end of a body on a
+wall of the domain is not open. The rule goes by the cells of the mesh: once a cell lies between the shape and the
+cells at the open surface, the body has the loss of its drawn surface. Preflight names both kinds of body, unless they
+are known to lie along the mesh. Draw such metal from the four shapes and `Box` where its loss decides.
+These errors stay for the four shapes. A gap of a few cells beside the metal is not resolved: a wire of 12 cells radius
+at 1.5 cells above a ground plane reads 16 % too low, where the stairs read 5 % too high. Give such a gap more cells. On
+cells of unequal size across the metal the loss of a slanted face depends on the direction of the current. The worst
+plane calculated reads 4 % too high with cells that differ by a factor of 1.2 between the axes, 10 % at 1.5, 20 % at 2
+and 36 % at 3, on any mesh, and no limit is known; preflight warns above 1.2 for a body that is corrected. Where the
+surface resistance exceeds 0.1 omega mu0 times the cell the loss reads low, by another 4 % at 0.2. Preflight judges this
+at `f0`; at a lower frequency of the fields the error is larger.
 
 ### Conductors join by drawn extents pair by pair: three cases a gap can still close
 
@@ -518,11 +533,58 @@ At or above 10⁶ S/m a volume or DC sheet selects PEC. Its conductivity is inac
 and tracing it is refused, including on a Via. With `surface_impedance_f0=`,
 sheet resistance depends on `sigma_bulk` even above that threshold.
 
+### Subpixel smoothing with dispersive materials
+
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_smoothing_with_poles.py::test_cut_refusal)
+
+Use `subpixel_smoothing=True` in `run()` or `forward()` for fixed scalar poles on one uniform or graded float32
+Yee mesh, including `constant_loss_tangent` laminates. After overlaps, each pole material on an edge must
+occupy a physical cell centre. Absorbing pads and storage beyond a high wall do not count.
+Refine the mesh if the layer falls between centres.
+
+The solver forms the pole law on the host in float64. JAX can differentiate a source amplitude. Use
+`subpixel_smoothing=False` to trace material values, coordinates, cell widths or the time step. With smoothing,
+`sigma_override` stays cell based. The solver refuses `eps_override` and permittivity design regions.
+
+At a plane between one dispersive layer and a lossless dielectric, tangential edges average
+permittivities in parallel. A cut normal edge uses a series law with shifted poles. An aligned
+face needs no shift. Corners and curved faces use a fit without a planar accuracy guarantee.
+In `tests/contracts/test_smoothing_with_poles.py`, the four-pole laminate at 0.25 mm gave maximum complex
+reflection or transmission errors of 0.00158 uniform and 0.00138 graded. At 0.5 mm the partially filled
+cavity gave frequency and decay errors below 0.051% for both Debye and Lorentz layers.
+
+The Courant check reads the smoothed E edges and H faces, also without poles, and bounds the fastest wave cell by
+cell. Where ε and μ are at least 1 it never asks for a shorter step. Where one of them is below 1, it can
+ask for a shorter step than the model needs. The Lorentz check reserves a relative margin of 0.00001 in edge
+permittivity. Reduce the time step if the check fails. Echo and settling estimates
+bound the stored edge responses over the read band: shifted resonances where they lie in it, relaxation and
+conductivity at its lowest frequency. An undamped resonance in the band prevents a finite estimate.
+A Drude term, or conductivity with a band that reaches DC, gives infinite spectral delay. The stored-energy
+stop uses the background transit time in that case. A current-moment monitor must enclose every edge that holds
+part of a body, with or without poles, also where a remaining layer misses all cell centres. The cells per
+wavelength that preflight and the result report are those of the drawn media, not of a shifted edge resonance.
+
+- Across a cut, use passive Debye poles with optional conductivity, or Lorentz and Drude poles
+  with equal damping and no conductivity. Several pole materials sharing a normal edge need a
+  conservative relative error bound of at most 0.001 for the first-order approximation.
+- Any edge containing a pole material refuses a constituent whose conductivity gives a loss
+  tangent above 6.4 at half of `freq_max`. Other edges keep the ordinary strong-loss transition.
+- Absorbing pads copy outer-cell static permittivity and conductivity without extending pole masks.
+  A body drawn past the domain can put pole cells directly in the pad. Diagonal smoothing refuses
+  Lorentz and Drude cells there. End the body at the domain face. Debye overdraw keeps the directly
+  drawn cells. The change in dispersion can reflect waves. Leave a background cell if possible.
+- Spatial pole maps, float64 fields, waveguide ports, wire-port radius stamps, conformal PEC,
+  `"full_tensor"` and `"kottke_pec"` are unsupported here. `save_materials` refuses smoothed edge laws.
+
 ### A curved body of negative permittivity absorbs the wrong power, on meshes that look fine.
 
 Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_negative_permittivity_body.py::test_plasma_ball_and_rod_are_named_with_cells_in_the_radius)
 
-A plasma, or a metal at optical frequency, has a negative permittivity. On the cell staircase the steps of a curved surface are small corners, and corners of negative permittivity resonate by themselves, so the body absorbs another power than the drawn one. Smoothing is refused for materials with poles.
+A plasma, or a metal at optical frequency, has a negative permittivity. On the cell
+staircase the steps of a curved surface are small corners, and corners of negative
+permittivity resonate by themselves, so the body absorbs another power than the
+drawn one. Diagonal smoothing now accepts scalar Drude poles. The planar laminate
+checks above do not establish its accuracy for absorption by a curved plasma.
 A Drude sphere of 3 mm radius (plasma frequency 11 GHz, collision rate 0.5 GHz) in a plane wave, absorbed power over the power that falls on its cross-section:
 
 | cells in the radius | 3 GHz, permittivity −12 | 4.77 GHz, −4.3 | 6 GHz, −2.3 | 7.5 GHz, −1.1 |
@@ -773,29 +835,25 @@ A `jax.jit`-traced ε or μr on several devices, or on a backend without host ca
 
 ## Ports and extraction
 
-### The staircased coax line can be 32–48 ohm for a drawn 48.6-ohm line.
+### The field at the end of a coaxial port's line has the stray capacitance of the mesh's stairs.
 
 Tracker: #1958
 
-On these meshes the built coax line is 32.0–48.4 ohm for a drawn 48.6 ohm. One step from 50 ohm to the lowest of them
-reflects |S11| = 0.22, and the two ends of a through-line can add to 0.42.
-The cause is the staircased line, not the port; `line_impedances` reports the built value.
-Setting `impedance=` to that value requests the line's own reference; it does not correct the built geometry.
-A finer mesh changes Z_built non-monotonically: 44.8 / 32.0 / 45.4 / 48.4 / 45.0 ohm at
-0.5 / 0.4 / 0.3 / 0.25 / 0.2 mm for the default port centred on a mesh node (measured; record kept with the project).
-It also moves with the place of the port on the mesh: half a cell off the node, the 0.4 mm line is 40.5 ohm.
+The line of a coaxial port has the impedance of its drawn radii on every mesh. Beyond the line's end, at the aperture and
+around the continuing pin, `run()` and `forward()` keep the staircase of the pin and the shell. A bare open end of the
+default radii (0.635 / 2.055 mm) then has 48, 31 and 34 fF on 0.4, 0.25 and 0.2 mm cells, read from S11 at 5 GHz, where a
+round end has a static 30 fF: the phase of S11 is off by about 3, 0.2 and 0.7 degrees. `compute_coaxial_line_reflection` corrects its own open and
+matched ends by a measured factor: static solves are then 1 to 11 % high on 0.5 to 0.2 mm cells. What to do: read the aperture's phase on three meshes; `line_impedances` and |S11| of the line are not affected.
 
-### A coax-fed patch's S11 does not yet converge over three uniform meshes.
+### A coax-fed patch resonates up to 2 % low until its free edges are placed by the edge rule.
 
 Tracker: #1958
 
-A synthetic coax-fed patch (a 15 x 12 mm patch on a 1.5 mm substrate over a finite ground plate, fed by an SMA-size
-coax through a hole in the plate, `add_coaxial_port()` on uniform `run()`) was solved at 0.30, 0.25 and 0.1875 mm.
-The 50-ohm S11 minimum moves +27.2 MHz from 0.30 to 0.25 mm and +44.8 MHz from 0.25 to 0.1875 mm: the finer pair
-moves more. |S11| at 9.90 GHz reads -4.84 / -3.80 / -2.27 dB. The cause is not established. The port's own checks
-on the same meshes pass (a shorted line reads |Gamma| within 2.4e-5 of 1 and radiates nothing; doubling the line
-moves |S11| by at most 0.091 dB). What to do: solve a coax-fed antenna on at least three meshes and state the trend;
-do not read its resonance from one mesh.
+A synthetic coax-fed patch (15 x 12 mm on a 1.5 mm substrate over a finite ground plate, `add_coaxial_port()` on `run()`)
+has its S11 minimum at 7.461, 7.493, 7.519 and 7.535 GHz on uniform 0.30, 0.25, 0.1875 and 0.15 mm cells. The patch is
+solved longer than drawn: a sheet's free edge lies 0.354 cell beyond its last node on cubic cells. With the nodes at the
+patch's edges 0.354 cell inside the drawing the same meshes give 7.575, 7.584, 7.596 and 7.598 GHz. What to do: place
+the nodes so (`realized_geometry()` reports the solved size), or state the trend of three meshes.
 
 ### A microstrip strip drawn past an MSL port to the domain edge is an open stub that can short the port.
 
@@ -986,7 +1044,7 @@ Tracker: none — accepted limitation (warns at default: tests/contracts/test_co
 The coax-to-microstrip transition is not supported in rfx.
 Its status is **not supported (deprecated); removed after 2.3**. Each call to
 `compute_coax_msl_transition(...)` emits `DeprecationWarning` before any work.
-Its experimental result and all existing refusals are unchanged. It returns a
+It returns a
 matrix whose columns carry more power out than the incident wave brings in,
 so it is not passive. The call refuses it by default (`strict_passivity=True`,
 raising `ValueError`); pass `strict_passivity=False` to get the diagnostic matrix
@@ -1096,11 +1154,10 @@ On the SMA-size line's finest mesh one open line per band reaches |S11| = 1.0003
 3.6-3.8 GHz, so at least 3.2e-4 of that line's change there is an extraction or normalization
 error; how much of the rest is of that kind is not known. A radiating device such as an antenna was not measured.
 
-On a 40 mm open-ended SMA-size line in a 12 x 12 mm box with 0.5 mm cells, the S11 of
-`compute_coaxial_line_reflection` differs from the `run()` coax port's by 1.5e-4 to 2.7e-4 at
-4-6 GHz, and shorting the device removes 89-96 % of it. The two models differ in the feed-end cap
-and in the source's distance from the probes, and which of them causes the difference is not
-decided. Whether the `run()`/`forward()` coax port's S11 changes with the line length on an open
+The S11 of `compute_coaxial_line_reflection` and of the `run()` coax port, both referred to the line's own impedance,
+differ on an open end of the SMA-size line with 0.5 mm cells by 0.007 at 4 GHz and 0.010 at 6 GHz. The calculator
+corrects the stray field of the end and the port does not; without the correction the two agree within 3e-6 there.
+Whether the `run()`/`forward()` coax port's S11 changes with the line length on an open
 end was not measured.
 
 What to do: on an open or matched end, take the calculator's S11 as uncertain by the change above,

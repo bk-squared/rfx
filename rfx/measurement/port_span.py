@@ -1,4 +1,5 @@
 """Uniformity of the field update between a port and its measurement plane."""
+from functools import partial
 from typing import Any, NamedTuple
 
 import jax
@@ -12,7 +13,7 @@ from rfx.errors import RfxRefusal
 FIELD_REACH = 2.0
 _SAME = 1e-5
 _NO_LOSS = 1e-6
-_ROUNDING = float(np.finfo(np.float32).eps)
+_NO_SHARE = 1e-9
 
 
 class PortSpan(NamedTuple):
@@ -122,10 +123,10 @@ def _departure(span, where, values, *, blank=None, floor=0., between=False):
     rows = where[span.axis][:, 0]
     if not all(i.size for i in where):
         return None
-    part = values[where]
+    plain = -2 if not between and rows[-1] == span.last and len(rows) > 1 else -1
+    part = values(where, plain) if callable(values) else values[where]
     xp = jnp if is_tracer(part) or is_tracer(blank) else np
     part = xp.asarray(part, dtype=float if part.dtype == bool else None)
-    plain = -2 if not between and rows[-1] == span.last and len(rows) > 1 else -1
     beside = part[plain]
     apart = xp.abs(part - beside)
     differs = apart > xp.maximum(_SAME * xp.maximum(xp.abs(part), xp.abs(beside)), floor)
@@ -140,31 +141,57 @@ def _departure(span, where, values, *, blank=None, floor=0., between=False):
             part.ravel()[worst], part[plain, worst % part.shape[1]])
 
 
-def _has_poles(debye, lorentz):
-    """Presence of poles after summing strengths at common static rates.
-
-    A sum within the rounding of its terms in single precision, the solver's own, holds no pole.
-    """
+def cell_pole_rows(debye, lorentz, dt):
+    """The poles of the cells as the ``(rates, coupling)`` rows of the step, with the cells that hold each."""
     from rfx.materials.relative_strength import RelativeStrength
 
-    terms: dict = {}
-    for spec, term, rates in ((debye, "delta_eps", ("tau",)), (lorentz, "kappa", ("omega_0", "delta"))):
-        for number, (pole, mask) in enumerate(zip(*spec) if spec is not None else ()):
-            strength = getattr(pole, term)
-            strength = strength.si if isinstance(strength, RelativeStrength) else strength
-            at = [getattr(pole, name) for name in rates]
-            alone = any(is_tracer(v) or np.ndim(v) for v in at)
-            key = (term, None, number) if alone else (term, *map(float, at))
-            xp = jnp if is_tracer(strength) or is_tracer(mask) else np
-            weight = xp.asarray(strength, dtype=None if is_tracer(strength) else float)
-            part = weight if mask is None else weight * (xp.asarray(mask) != 0)
-            total, size, count = terms.get(key, (0., 0., 0))
-            terms[key] = total + part, size + abs(part), count + 1
-    cells = None
-    for total, size, count in terms.values():
-        held = abs(total) > count * _ROUNDING * size
-        cells = held if cells is None else cells | held
-    return None if cells is None or cells.ndim == 0 else cells
+    rows = []
+    for spec, lorentzian in ((debye, False), (lorentz, True)):
+        for pole, mask in zip(*spec) if spec is not None else ():
+            rates: tuple
+            if lorentzian:
+                strength = pole.kappa.si if isinstance(pole.kappa, RelativeStrength) else pole.kappa
+                half = 1 + pole.delta * dt
+                rates, coupling = (2 * pole.delta * dt / half, (pole.omega_0 * dt)**2 / half), strength * dt / half * dt
+            else:
+                rate = dt / pole.tau
+                rates, coupling = (2 * rate / (2 + rate),), pole.delta_eps * (rate / (2 + rate))
+            rows.append((rates, coupling, mask))
+    return rows
+
+
+def other_poles(rows, where, plain):
+    """1 where a place of ``where`` holds other poles than the section ``plain`` along the line, else 0.
+
+    A sum of poles has one expansion, whatever the number and the order of its terms. So the couplings here and
+    those there, taken with the opposite sign, add up to nothing at every rate, within the rounding of the numbers.
+    A coupling a billion times below the largest of its row is a share left by rounding.
+    """
+    def read(value):
+        return value[where] if np.ndim(value) else value
+
+    here = []
+    for rates, coupling, *mask in rows:
+        held = 1. if not mask or mask[0] is None else read(mask[0]) != 0
+        here.append((tuple(map(read, rates)), read(coupling) * held, _NO_SHARE * abs(coupling)))
+    xp = jnp if any(is_tracer(v) for rates, *more in here for v in (*rates, *more)) else np
+    shape = np.broadcast_shapes(*(i.shape for i in where))
+    here = [(tuple(xp.broadcast_to(v, shape) for v in rates), xp.broadcast_to(coupling, shape), xp.max(least))
+            for rates, coupling, least in here]
+    if xp is np:
+        here = [row for row in here if np.any(row[1])]
+    there = [(tuple(v[plain][None] for v in rates), -coupling[plain][None], least) for rates, coupling, least in here]
+    differs = xp.zeros(shape, bool)
+    for rates, coupling, least in here + there:
+        total = size = 0.
+        for others, more, _ in here + there:
+            if len(others) == len(rates):
+                same = True
+                for one, other in zip(rates, others):
+                    same = same & (abs(one - other) <= _SAME * xp.maximum(abs(one), abs(other)))
+                total, size = total + xp.where(same, more, 0.), size + xp.where(same, abs(more), 0.)
+        differs = differs | ~(abs(coupling) <= least) & ~(abs(total) <= _SAME * size)
+    return differs * 1.
 
 
 def conducting_edges(grid, edges, periodic, sheets=None):
@@ -181,29 +208,38 @@ def conducting_edges(grid, edges, periodic, sheets=None):
 
 class SolvedLine(NamedTuple):
     """What the field update reads: permittivity, conductivity, metal and sheet conductance of the three E
-    components, and per cell the permeability and whether it holds a pole."""
+    components, per cell the permeability, and the pole rows of the cells or, where averaged, of each component."""
     permittivity: tuple
     conductivity: tuple
     metal: tuple
     sheet: tuple
     permeability: Any
-    poles: Any
+    cell_poles: Any
+    edge_poles: tuple
 
 
-def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets=None):
+def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets=None, pending=None):
     """The values of the field update for ``materials``, the drawn metal ``edges`` and the run's ``sheets``."""
     from rfx.core.yee import component_e_materials
     from rfx.geometry.rasterize_grid import unpadded_high_walls
     from rfx.model.materials import electric_cell_sizes
+    from rfx.model.volume_medium import smoothed_volume
 
     periodic = tuple(period is not None for period in grid_nodes(grid)[1])
     held = jax.tree_util.tree_map(jax.lax.stop_gradient, materials)
     with jax.ensure_compile_time_eval():
         eps, sigma = component_e_materials(held, periodic, high_wall=unpadded_high_walls(grid),
                                            cell_sizes=electric_cell_sizes(grid))
+        dt = grid.dt if is_tracer(grid.dt) else float(grid.dt)
+        medium = smoothed_volume(held, pending=pending, sigma=sigma)
+        if medium is not None:
+            eps, sigma = medium.eps, medium.sigma
+            poles = (), tuple(list(medium.pole_rows(c)) for c in range(3))
+        else:
+            poles = cell_pole_rows(debye, lorentz, dt), ((),) * 3
     return SolvedLine(eps, sigma, conducting_edges(grid, edges, periodic),
                       (None,) * 3 if sheets is None else sheets.sigma_sheet,
-                      held.mu_r, _has_poles(debye, lorentz))
+                      held.mu_r, *poles)
 
 
 def refuse_uneven_span(span, line, standing=()):
@@ -227,9 +263,14 @@ def refuse_uneven_span(span, line, standing=()):
         if line.sheet[c] is not None:
             judged.append(("sheet conductivity in S/m",
                            _departure(span, full, line.sheet[c], blank=metal, between=between)))
+        if line.edge_poles[c]:
+            judged.append(("poles", _departure(span, rows, partial(other_poles, line.edge_poles[c]), blank=metal,
+                                               between=between)))
     cells = _rows(span, chamber, (0, 1, 2))
-    judged += [(name, _departure(span, cells, values, between=True))
-               for name, values in (("permeability", line.permeability), ("poles", line.poles)) if values is not None]
+    if line.permeability is not None:
+        judged.append(("permeability", _departure(span, cells, line.permeability, between=True)))
+    if line.cell_poles:
+        judged.append(("poles", _departure(span, cells, partial(other_poles, line.cell_poles), between=True)))
     judged = [(name, stats) for name, stats in judged if stats is not None]
 
     def check(*values):
@@ -247,7 +288,7 @@ def refuse_uneven_span(span, line, standing=()):
         for name, (low, high, value, beside) in worst.items():
             place = f"{'xyz'[span.axis]} = {low * 1e3:.4g} to {high * 1e3:.4g} mm"
             same = {"metal": "metal that differs from the metal at the plane",
-                    "poles": "a dispersive medium on one side only"}
+                    "poles": "a dispersive medium that differs from the one at the plane"}
             named.append(f"{same.get(name, f'{name} {value:.4g} against {beside:.4g} just before the plane')}, {place}")
         if named:
             more = "" if len(named) <= 4 else f"; and {len(named) - 4} more"
@@ -329,7 +370,7 @@ def refuse_uneven_msl_lines(calculator, sim, entries, spans, trace_planes, grid,
 
 
 def refuse_uneven_wire_line(sim, port, specs, grid, materials, *, cells, debye=None, lorentz=None, edges=None,
-                            sheets=None):
+                            sheets=None, pending=None):
     """``refuse_uneven_span`` for a wire port with reference planes, from the port to the farther plane."""
     far = specs[-1]
     own = "xyz".index(port.component[1])
@@ -344,4 +385,5 @@ def refuse_uneven_wire_line(sim, port, specs, grid, materials, *, cells, debye=N
     standing = [(name, (at, component)) for name, (at, component) in standing_parts(sim, grid)
                 if component != own or not home & {tuple(int(n) for n in cell) for cell in at}]
     refuse_uneven_span(
-        span, solved_line(grid, materials, debye=debye, lorentz=lorentz, edges=edges, sheets=sheets), standing)
+        span, solved_line(grid, materials, debye=debye, lorentz=lorentz, edges=edges, sheets=sheets,
+                          pending=pending), standing)

@@ -14,6 +14,7 @@ import re
 import warnings
 import zlib
 from collections import defaultdict
+from functools import partial
 from typing import Any, Callable, NamedTuple
 
 import jax
@@ -265,8 +266,10 @@ class Consumer(NamedTuple):
     scenes: dict
     unread: dict[str, str] = {}
     marks: tuple = ()
+    all_positions: bool = False
 
 
+file_consumer = partial(Consumer, all_positions=True)
 CONSUMERS = {
     "run": Consumer(_measured(lambda sim: sim.run(n_steps=STEPS)), RUN_SCENES, NOT_READ_BY_A_RUN),
     "forward": Consumer(_measured(lambda sim: sim.forward(n_steps=STEPS)), RUN_SCENES, NOT_READ_BY_A_RUN,
@@ -282,25 +285,25 @@ CONSUMERS = {
                                   n_steps=_steps(sim), port_s11_freqs=FREQS if sim._coaxial_ports else None)),
                               FEED_SCENES, NOT_READ_BY_A_RUN,
                               (pytest.mark.slow,)),
-    "openems": Consumer(_script("emit_openems_script"), {
+    "openems": file_consumer(_script("emit_openems_script"), {
         board: {},
         microstrip: {"geometry[0].shape.params.corner_hi[0]": BOARD_EDGE,
                      "geometry[0].shape.params.corner_hi[1]": BOARD_EDGE}},
         {"domain.freq_max": "the ports' pulses and dx= are given; the script takes its band from the pulses"}),
-    "meep": Consumer(_script("emit_meep_script"), {cavity: {
+    "meep": file_consumer(_script("emit_meep_script"), {cavity: {
         "boundary.legacy.cpml_kappa_max": NO_ABSORBER,
         "*.allow_in_absorber": "every script says that the flag only admits an entry and changes no field",
         "observables.flux_monitors[].n_freqs": COUNT_WITH_FREQS,
         "observables.flux_monitors[].dft_window_alpha": "only the rect window is exported, and it has no taper"}}),
-    "cst": Consumer(_script("emit_cst_script"), {guide: {}, dipole: {}, board: {}}),
-    "hfss": Consumer(_script("emit_hfss_script"), {guide: {}, dipole: {}, board: {}}),
-    "sdf": Consumer(lambda document, sim, folder: export_geometry_sdf(sim, resolution=.5e-3), {bodies: {}}, {
+    "cst": file_consumer(_script("emit_cst_script"), {guide: {}, dipole: {}, board: {}}),
+    "hfss": file_consumer(_script("emit_hfss_script"), {guide: {}, dipole: {}, board: {}}),
+    "sdf": file_consumer(lambda document, sim, folder: export_geometry_sdf(sim, resolution=.5e-3), {bodies: {}}, {
         "domain.freq_max": SHAPES_ONLY, "mesh": "the field has its own resolution", "solver": SHAPES_ONLY,
         "boundary": "a wall matters only to a shape that ends at it", "materials": SHAPES_ONLY,
         "geometry[].material_name": SHAPES_ONLY, "thin_conductors[].sigma_bulk": SHAPES_ONLY,
         "thin_conductors[].thickness": SHAPES_ONLY, "thin_conductors[].eps_r": SHAPES_ONLY,
         "excitations": SHAPES_ONLY, "observables": SHAPES_ONLY}),
-    **{kind: Consumer(_record(kind), {bodies: {}, monitors: {}}) for kind in RECORDS},
+    **{kind: file_consumer(_record(kind), {bodies: {}, monitors: {}}) for kind in RECORDS},
 }
 
 
@@ -380,7 +383,8 @@ def silent_inputs(consumer, unread, document, folder):
     assert not isinstance(first, Exception), f"the scene itself is refused: {first}"
     assert first, "the scene gives no output"
     wrong = []
-    for number, path in enumerate(one_of_each(document)):
+    paths = (path for path, _ in leaves(document)) if consumer.all_positions else one_of_each(document)
+    for number, path in enumerate(paths):
         if number % CACHED == CACHED - 1:
             jax.clear_caches()
         try:

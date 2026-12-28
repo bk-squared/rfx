@@ -309,6 +309,20 @@ CONSTRUCTOR_EXCEPTIONS = {
 }
 
 SIGMA_READS = {
+    ('rfx/measurement/current_moments.py', 'refuse_current_the_monitor_cannot_see', 'medium'): (1, 'volume conductivity of the smoothed edges outside the monitor, compared with zero'),
+    ('rfx/measurement/echo_bound.py', '_edge_bound', 'medium'): (1, 'loss of the volume medium in the index bound; a film is no echo path'),
+    ('rfx/measurement/echo_bound.py', 'realized_echo_bound', 'medium'): (1, 'loss of the volume medium in the index bound; a film is no echo path'),
+    ('rfx/measurement/echo_bound.py', 'runner_echo_bound', 'sim._resolve_material(e.material_name)'): (1, 'declared material number / smoothing pairs of the bound'),
+    ('rfx/measurement/port_span.py', 'solved_line', 'medium'): (1, 'smoothed edge law of the line, volume only; films are compared as sheets'),
+    ('rfx/measurement/rcs.py', '_volume_arrays', 'medium'): (1, 'vacuum test of the smoothed volume: finds the target cells, assembles no coefficient'),
+    ('rfx/model/smoothed_poles.py', '_response', 'mat'): (1, 'declared material number of the reported response'),
+    ('rfx/model/smoothed_poles.py', 'smooth_poles', 'base'): (1, 'fill slopes of the averages per material, not a conductivity'),
+    ('rfx/model/smoothed_poles.py', 'smooth_poles', 'edges'): (1, 'averaged edge conductivity of the volume, returned for the film to be added after it'),
+    ('rfx/model/smoothed_poles.py', 'smooth_poles', 'materials'): (1, 'cell conductivity of the volume for the edges of the absorbing pads'),
+    ('rfx/model/smoothed_poles.py', 'smooth_poles', 'mats[k]'): (1, 'declared material number'),
+    ('rfx/model/tensor_operands.py', 'dielectric_edges', 'result'): (1, 'averaged edge conductivity of the volume, before films and loads'),
+    ('rfx/model/volume_medium.py', 'smoothed_volume', 'c'): (1, 'edge conductivity of the volume for its readers'),
+    ('rfx/model/volume_medium.py', 'smoothed_volume', 'pending'): (1, 'edge conductivity of the volume before port loading'),
     ('rfx/measurement/ringdown_joint.py', 'expand_model_channels', 'record'): (1, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
     ('rfx/measurement/ringdown_joint.py', 'gradient_boundary', 'record'): (2, 'JointCoefficients conditional residue uncertainty, not material conductivity'),
     ('rfx/measurement/rcs.py', '_volume_arrays', 'materials'): (1, 'vacuum test of the volume: finds the target cells, assembles no coefficient'),
