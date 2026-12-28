@@ -246,7 +246,35 @@ def refuse_slab_cells(materials, grid, layout, mesh, dt=None):
     Shard readback caches device wrappers on its source, so a concrete array is
     read from a temporary copy and the caller's materials keep no such cache.
     """
-    from rfx.model.pole_stability import CellCourantRefusal, _concrete, refuse_subluminal_cells
+    from rfx.model.device_checks import collect_slabs, collecting
+    from rfx.model.pole_stability import (CellCourantRefusal, _concrete, _eager_batch_members, _is_abstract,
+                                         courant_budget, refuse_subluminal_cells)
+    budget = courant_budget(grid)
+    if budget is None:
+        return
+    operands = jax.tree.map(_concrete, ((materials.eps_r, materials.mu_r),
+                                        (grid.dt if dt is None else dt, tuple(budget.cells))))
+    leaves = jax.tree.leaves(operands)
+    if (mesh.size > 1 and collecting() and any(_is_abstract(v) for v in leaves)
+            and _eager_batch_members(leaves) is None):
+        def judge(rank, slabs, shared):
+            lo, hi = layout.owned[rank]
+            if lo == hi:
+                return
+            start = layout.ghost_width
+
+            def own(value):
+                if np.ndim(value) == 0:
+                    return value
+                return value[0, start + 1:start + 1 + hi - lo] if value.ndim == 4 else value[start:start + hi - lo]
+
+            step, widths = shared
+            eps, mu = jax.tree.map(own, slabs)
+            refuse_subluminal_cells(SimpleNamespace(eps_r=eps, mu_r=mu), grid, step, x_range=(lo, hi),
+                                    budget=SimpleNamespace(cells=widths), in_program=False)
+
+        collect_slabs(mesh, judge, *operands)
+        return
     failures = []
     for rank, (lo, hi) in enumerate(layout.owned):
         if lo == hi or mesh.devices.flat[rank].process_index != jax.process_index():
@@ -427,7 +455,8 @@ def _pole_slab_record(record, summary, masks, inputs, mesh, view):
     """Keep the rank summary small and read owned material tiles only on refinement.
 
     ``read`` runs a mesh computation, which a host check inside a compiled run
-    would wait for without end; ``read.cells`` gives such a check its operands.
+    would wait for without end. Such a check runs on each device with its own
+    share of ``read.tiles``.
     """
     from rfx.model.pole_hosts import Hosts
     from rfx.model.pole_stability import _concrete, _eager_batch_members, _refuse_traced_out_of_program
@@ -450,11 +479,13 @@ def _pole_slab_record(record, summary, masks, inputs, mesh, view):
             return members[member]
         return values
 
-    def cells():
-        return tuple(value if value is None or not np.ndim(value) else view.own(value, axis=1)[view.rank]
-                     for value in (inputs.eps_r, inputs.sigma, 1. if inputs.mu_r is None else inputs.mu_r))
+    def own(value):
+        """This slab's cells of a tile, read on the device that holds them."""
+        return view.own(value, axis=1)[0] if np.ndim(value) else value
 
-    setattr(read, 'cells', cells)
+    for name, value in dict(mesh=mesh, rank=view.rank, own=own, tiles=(
+            inputs.eps_r, inputs.sigma, 1. if inputs.mu_r is None else inputs.mu_r)).items():
+        setattr(read, name, value)
     shape = (view.x1 - view.x0, *inputs.eps_r.shape[2:])
     selected = np.ones(shape, dtype=bool)
     for bit, mask in enumerate(masks):

@@ -650,8 +650,8 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
     ``refuse_subluminal_cells`` at step setup.
     """
     import jax
-    from rfx._traced_check import traced_check
-    from rfx.model.device_checks import ask, collecting
+    from rfx._traced_check import require_host_callbacks, traced_check
+    from rfx.model.device_checks import ask, collect_slabs, collecting
 
     if budget is None:
         return
@@ -738,25 +738,26 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
             f"sigma_low={low:.6g}, sigma_high={high:.6g}: unstable at this model's time step "
             f"dt = {step:.6g} s; growth per step = {growth:.9g}; {limit}. To run: {remedy}.")
 
+    judged_in_program = collecting() and not _host_checks_unavailable()
     inputs, metadata = [], []
-    for record in records:
+    for index, record in enumerate(records):
         local = budget.local_axes(record.occupied) if hasattr(budget, "local_axes") else float(budget)
         args = (record.eps_low, record.sigma_low, record.sigma_high, dt, local, record.mu_low,
                 record.count, record.map_corners, record.hosts, widths,
                 *(_concrete(v) for p in record.poles + record.debye for v in p))
         args = jax.tree.map(_concrete, args)
-        if not in_program and not collecting() and not record.poles and _passive_debye(record) and any(
+        if not in_program and not judged_in_program and not record.poles and _passive_debye(record) and any(
                 _is_abstract(v) for v in jax.tree.leaves(args)):
             continue
         inputs.append(args)
-        metadata.append((len(record.poles), record.readers, record.component or component))
+        metadata.append((index, len(record.poles), record.readers, record.component or component))
 
     def refusal(failed):
-        """The tightest failed host, with the cells of equal hosts in all tiles and slabs counted together."""
+        """The tightest failed host, with the equal hosts of one record counted over all tiles and slabs."""
         equal: dict = {}
-        for growth, host in failed:
+        for growth, host, record in failed:
             *cell, count, corners, pole_values, debye = host
-            key = (*cell, pole_values.tobytes(), debye.tobytes())
+            key = (record, *cell, pole_values.tobytes(), debye.tobytes())
             if key in equal:
                 count += equal[key][1][-4]
                 corners = equal[key][1][-3]
@@ -778,22 +779,30 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
 
     def check(*sets, member=None, metadata=metadata):
         """Report the tightest failed host across all tiles, components and pole patterns."""
-        error = refusal([failure for args, (n, readers, axis) in zip(sets, metadata, strict=True)
+        error = refusal([(*failure, record) for args, (record, n, readers, axis) in zip(sets, metadata, strict=True)
                          for failure in failures(*args, n_lorentz=n, readers=readers, member=member, component=axis)
                          if failure is not None])
         if error is not None:
             raise error
 
-    def check_each_slab():
-        """Give every slab's cells to their own check, and only where the extremes leave a doubt."""
-        for args, (n, readers, axis) in zip(inputs, metadata, strict=True):
-            doubt = ask(functools.partial(uncovered, n_lorentz=n), *args[:7], *args[10:])
+    def doubt(sets, metadata):
+        """Whether the extremes of any set leave a cell unproven; asked with a few scalars."""
+        def question(*scalars):
+            return any(uncovered(*values, n_lorentz=n) for values, (_, n, _, _) in zip(scalars, metadata, strict=True))
+        return ask(question, *((*args[:7], *args[10:]) for args in sets))
+
+    def judge_slab(rank, tiles, sets):
+        """One slab's cells of every record, each with the record's own extremes."""
+        own_sets, own_metadata = [], []
+        for cells, args, (record, n, readers, axis) in zip(tiles, sets, metadata, strict=True):
             for host, reader in zip(args[8], readers, strict=True):
-                eps, sigma, mu = map(_concrete, reader.cells())
-                host = host._replace(eps=eps, sigma=sigma, mu=mu)
-                traced_check("Lorentz/Drude poles", "time-step stability",
-                             functools.partial(check, metadata=[(n, (), axis)]),
-                             (*args[:8], (host,), *args[9:]), ordered=True, when=doubt)
+                if reader.rank == rank:
+                    eps, sigma, mu = map(reader.own, cells)
+                    own_sets.append((*args[:8], (host._replace(eps=eps, sigma=sigma, mu=mu),), *args[9:]))
+                    own_metadata.append((record, n, (), axis))
+        if own_sets:
+            traced_check("Lorentz/Drude poles", "time-step stability", functools.partial(check, metadata=own_metadata),
+                         *own_sets, ordered=True, when=doubt(own_sets, own_metadata))
 
     leaves, tree = jax.tree.flatten(inputs)
     if not in_program and any(_is_abstract(v) for v in leaves):
@@ -804,9 +813,14 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
             return
         if not collecting():
             _refuse_traced_out_of_program()
-        if all(readers for _, readers, _ in metadata):
-            check_each_slab()
+        require_host_callbacks("Lorentz/Drude poles", "time-step stability")
+        if inputs and all(readers for _, _, readers, _ in metadata):
+            tiles = tuple(jax.tree.map(_concrete, readers[0].tiles) for _, _, readers, _ in metadata)
+            collect_slabs(metadata[0][2][0].mesh, judge_slab, tiles, tuple(inputs))
             return
+        traced_check("Lorentz/Drude poles", "time-step stability", check, *inputs, ordered=True,
+                     when=doubt(inputs, metadata) if inputs else None)
+        return
     traced_check("Lorentz/Drude poles", "time-step stability", check, *inputs, ordered=True)
 
 

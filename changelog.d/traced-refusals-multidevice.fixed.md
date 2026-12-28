@@ -7,3 +7,5 @@
   inside `jax.jit`. An unstable one raises the message of one device. Each was refused before, stable or not.
 - The Courant message counts the cells of all devices and gives the time step that is stable for all of them. It named
   only the first device that failed.
+- The pole message counts the equal cells of a large block together, also on one device. It counted only one part
+  of a block above 8192 cells.

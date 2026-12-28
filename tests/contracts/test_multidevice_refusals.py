@@ -1,10 +1,12 @@
 """A value that one device refuses inside jax.jit is refused on several, in the same words."""
+import re
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, Simulation, Sphere
+from rfx import Box, GaussianPulse, Simulation, Sphere
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
 from tests._multi_device_scene import host_devices
@@ -14,12 +16,26 @@ WIDTHS = np.array([1., 1., 1.1, 1., .9, 1., 1., 1.1, 1., .9, 1., 1.]) * 1e-3
 BLOCK = Box((.004, .002, .002), (.008, .006, .006))
 
 
-def solve(value, case, mesh, count):
+@pytest.fixture(autouse=True)
+def drop_failed_tokens():
+    """JAX keeps the failure of a several-device program for its next barrier, in any test."""
+    yield
+    from jax._src import dispatch
+    dispatch.runtime_tokens.clear()
+
+
+def solve(value, case, mesh, count, amplitude=1., ports=False):
     graded = dict(dx_profile=WIDTHS) if mesh == 'graded' else {}
     sim = Simulation(domain=(.012, .008, .008), dx=1e-3, freq_max=10e9, boundary='pec', **graded)
-    sim.add_source((.003, .004, .004), 'ez')
-    sim.add_probe((.009, .004, .004), 'ez')
+    pulse = GaussianPulse(f0=5e9, bandwidth=.8)
     options = dict(distributed=True, devices=host_devices(count)) if count > 1 else {}
+    if ports:
+        for x in (.003, .0095):
+            sim.add_port((x, .004, .004), 'ez', impedance=50.)
+        options['port_s11_freqs'] = jnp.array([4e9, 8e9])
+    else:
+        sim.add_source((.003, .004, .004), 'ez', waveform=lambda t: amplitude * pulse(t))
+    sim.add_probe((.009, .004, .004), 'ez')
     if case == 'override':
         grid = sim._build_nonuniform_grid() if graded else sim._build_grid()
         i = jnp.arange(grid.shape[0])[:, None, None]
@@ -31,7 +47,8 @@ def solve(value, case, mesh, count):
                     'debye': dict(eps_r=2., debye_poles=[DebyePole(delta_eps=value, tau=1e-11)])}[case]
         sim.add_material('d', **material)
         sim.add(Sphere((.006, .004, .004), value) if case == 'sphere' else BLOCK, material='d')
-    return sim.forward(n_steps=60, skip_preflight=True, **options).time_series
+    result = sim.forward(n_steps=60, skip_preflight=True, **options)
+    return jnp.abs(result.s_params) if ports else result.time_series
 
 
 def refusal(call, value):
@@ -124,3 +141,67 @@ def test_traced_pole_is_judged_by_the_values_of_each_cell(count):
     assert np.any(one)
     np.testing.assert_allclose(several, one, rtol=0, atol=2e-4 * np.abs(one).max())
     assert refusal(compiled(count), 1e25) == refusal(compiled(1), 1e25)
+
+
+@pytest.mark.parametrize('count', [2, 3])
+@pytest.mark.parametrize('mesh', ['uniform', 'graded'])
+@pytest.mark.parametrize('case,bad', [('eps', .2), ('sphere', 1e-5), ('lorentz', 1e25)])
+def test_a_derivative_that_never_reads_the_fields_is_refused(case, bad, mesh, count):
+    """d(sum of a linear record)/d(source amplitude) leaves the primal fields unused."""
+    def compiled(devices):
+        gradient = jax.jit(jax.grad(lambda a, v: jnp.sum(solve(v, case, mesh, devices, a))))
+        return lambda value: gradient(jnp.float32(1.), value)
+
+    assert refusal(compiled(count), bad) == refusal(compiled(1), bad)
+
+
+@pytest.mark.parametrize('case,valid,bad', [('eps', 2., .2), ('sphere', 2.5e-3, 1e-5), ('lorentz', 1e21, 1e25)])
+def test_every_solve_of_a_graded_port_matrix_is_judged(case, valid, bad):
+    """One call solves once per port."""
+    def compiled(devices):
+        return jax.jit(lambda v: solve(v, case, 'graded', devices, ports=True))
+
+    several, one = compiled(2), compiled(1)
+    np.testing.assert_allclose(several(jnp.float32(valid)), one(jnp.float32(valid)), rtol=1e-4)
+    assert refusal(several, bad) == refusal(one, bad)
+
+
+def _two_slabs(values, count):
+    sim = Simulation(domain=(.012, .008, .008), dx=1e-3, freq_max=10e9, boundary='pec')
+    sim.add_source((.003, .004, .004), 'ez')
+    sim.add_probe((.009, .004, .004), 'ez')
+    cells = jnp.ones(sim._build_grid().shape).at[3:5, 2:6, 2:6].set(values[0]).at[8:10, 2:6, 2:6].set(values[1])
+    options = dict(distributed=True, devices=host_devices(count)) if count > 1 else {}
+    return jnp.sum(sim.forward(eps_override=cells, n_steps=20, skip_preflight=True, **options).time_series ** 2)
+
+
+@pytest.mark.parametrize('form', ['batch', 'checkpoint'])
+def test_failures_of_batch_members_and_slabs_do_not_mix(form):
+    """Each member fails in both slabs; the second one needs a larger step than the first."""
+    def compiled(devices):
+        def read(values):
+            return _two_slabs(values, devices)
+        return jax.jit(jax.vmap(read) if form == 'batch' else jax.grad(jax.checkpoint(lambda v: read(v[0]))))
+
+    members = np.array([[.3, .2], [1., .8]], np.float32)
+    assert refusal(compiled(2), members) == refusal(compiled(1), members)
+
+
+@pytest.mark.parametrize('mesh', ['uniform', 'graded'])
+def test_a_check_copies_no_slab_to_another_device(mesh):
+    """The largest exchange stays a cut plane."""
+    graded = dict(dx_profile=np.full(24, 1e-3)) if mesh == 'graded' else {}
+    sim = Simulation(domain=(.024, .02, .02), dx=1e-3, freq_max=10e9, boundary='pec', **graded)
+    sim.add_source((.003, .004, .004), 'ez')
+    sim.add_probe((.009, .004, .004), 'ez')
+
+    def read(cells):
+        return sim.forward(eps_override=cells, n_steps=4, skip_preflight=True, distributed=True,
+                           devices=host_devices(2)).time_series
+
+    program = jax.jit(read).lower(jnp.ones((25, 21, 21), jnp.float32)).compile().as_text()
+    exchanged = [shape for line in program.splitlines()
+                 if re.search(r' (all-gather|all-reduce|collective-permute)(-start)?\(', line)
+                 for shape in re.findall(r'f32\[([\d,]+)\]', line.split('(', 1)[0])]
+    assert exchanged
+    assert max(np.prod([int(n) for n in shape.split(',')]) for shape in exchanged) <= 4 * 21 * 21
