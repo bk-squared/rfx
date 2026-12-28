@@ -108,3 +108,12 @@ def loaded_cells(materials):
         return ()
     return (materials._replace(eps_r=cell_totals(materials, "eps_r"), sigma=cell_totals(materials, "sigma"),
                                eps_r_lumped=None, sigma_lumped=None),)
+
+
+def passive_debye(record):
+    """Concrete Debye poles with delta_eps >= 0, tau > 0 and a concrete sigma_low >= 0."""
+    values = [_concrete(record.sigma_low)] + [_concrete(v) for p in record.debye for v in p]
+    if any(_is_abstract(v) for v in values):
+        return False
+    sigma, *flat = (float(v) for v in values)
+    return sigma >= 0 and all(de >= 0 and tau > 0 for de, tau in zip(flat[::2], flat[1::2]))

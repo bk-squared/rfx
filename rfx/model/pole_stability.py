@@ -10,7 +10,7 @@ import functools
 
 from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx.model.cell_step import C0, ROOT_TOLERANCE, cell_permeability, face_shares, refined_product
-from rfx.model.pole_hosts import Hosts, actual_rows, loaded_cells, passive_cover
+from rfx.model.pole_hosts import Hosts, actual_rows, loaded_cells, passive_cover, passive_debye
 
 from typing import Any, NamedTuple
 
@@ -714,15 +714,6 @@ def _eager_batch_members(args):
     return [tuple(member(v, i) for v in args) for i in range(size)]
 
 
-def _passive_debye(record):
-    """Concrete Debye poles with delta_eps >= 0, tau > 0 and a concrete sigma_low >= 0."""
-    values = [_concrete(record.sigma_low)] + [_concrete(v) for p in record.debye for v in p]
-    if any(_is_abstract(v) for v in values):
-        return False
-    sigma, *flat = (float(v) for v in values)
-    return sigma >= 0 and all(de >= 0 and tau > 0 for de, tau in zip(flat[::2], flat[1::2]))
-
-
 def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, component=None):
     """Judge concrete values now and traced values when the program runs.
 
@@ -829,7 +820,7 @@ def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, componen
                 record.count, record.map_corners, record.hosts, widths,
                 *(_concrete(v) for p in record.poles + record.debye for v in p))
         args = jax.tree.map(_concrete, args)
-        if not in_program and not judged_in_program and not record.poles and _passive_debye(record) and any(
+        if not in_program and not judged_in_program and not record.poles and passive_debye(record) and any(
                 _is_abstract(v) for v in jax.tree.leaves(args)):
             continue
         inputs.append(args)
