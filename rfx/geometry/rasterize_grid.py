@@ -869,6 +869,8 @@ def interior_sheet_spec(spec, grid):
     if not any(getattr(grid, f"pad_{a}_{side}") for a in "xyz" for side in ("lo", "hi")):
         return spec
     footprint = interior_lattice_mask(spec.footprint, grid)
+    if spec.joints is not None:
+        spec = replace(spec, joints=interior_sheet_spec(spec.joints, grid))
     if spec.edge_u is None or spec.edge_v is None:
         return replace(spec, footprint=footprint)
     a = spec.normal_axis

@@ -1375,11 +1375,12 @@ def _sheet_solved_spans(ctx, boxes):
     PEC-like f0 sheets, and of films that carry their spans, from :func:`rfx.mesh_edges.solved_sheet_span` -- the
     one solved-edge model the sheet-size and census advisories share with
     ``fidelity_report``. The seam test reads realized sheets and PEC volume edges."""
+    from rfx.boundaries.pec import joined_footprint
     from rfx.mesh_edges import solved_sheet_span, sheet_continuation_masks
     from rfx.geometry.rasterize_grid import interior_lattice_mask
     domain = tuple(float(v) for v in getattr(ctx.sim, "_domain", (0.0,) * 3))
     sheets = [e for e in boxes if e.kind == "sheet"]
-    fps = [interior_lattice_mask(e.sheet.footprint, ctx.grid) for e in sheets]
+    fps = [interior_lattice_mask(joined_footprint(e.sheet, ctx.periodic, whole_rows=True), ctx.grid) for e in sheets]
     union = volume_edges = around = None
     if any(not hasattr(e.sheet, 'solved_spans') for e in sheets):
         from rfx.model.sheet_surroundings import SheetSurroundings
