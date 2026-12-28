@@ -8,6 +8,8 @@ The jax 0.12.1 run 44523333144 found the newest-jax failures tracked in #2896.
 Runs 47896248516 and 48809089969 passed 14 of its rows (XPASS strict on both), so those rows are no longer listed.
 After #3866 four graded wire caller-JIT checks and the graded PMC design box pass on both 0.12.1 and 0.12.2.
 The two-port fixture changed its worst drive on those versions. Only the passive winner expectation is marked.
+From 0.12.1 the memory estimate counts one phase for each far-field face, as the compiled program stores them, and it
+counts the step index, so the tape-term row starts at 0.12.2.
 The graded lumped JIT case passed on 0.12.2, where nine other IDs failed in run 50825531491 (#3654).
 Each entry applies from its first affected version up to, but excluding, any version in _UNTIL.
 A passing test with an active mark fails the job (strict XPASS).
@@ -44,7 +46,6 @@ JAX_XFAILS = {
         "jax 0.12.1 newest-jax lane: cause undetermined; rounding-level rows await the #2166 "
         "bars, the others their lanes",
         (
-            "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms",
             "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[record-chosen]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[240-graded]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[480-graded]",
@@ -79,6 +80,9 @@ JAX_XFAILS = {
         (0, 12, 2),
         "JAX 0.12.2 scan AD retains loop-invariant arrays at every step",
         (
+            "tests/contracts/test_ad_memory_tape_terms.py::test_a_small_box_with_many_far_field_frequencies_grows_as_compiled[None]",
+            "tests/contracts/test_ad_memory_tape_terms.py::test_a_small_box_with_many_far_field_frequencies_grows_as_compiled[8]",
+            "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms",
             "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[line-carried]",
             _WIRE,
             "tests/unit/autodiff/test_design_box_tape.py::test_no_residual_carries_a_per_step_history_of_the_grid",
