@@ -261,6 +261,45 @@ def test_traced_face_between_two_others_counts():
         jax.effects_barrier()
 
 
+def _equations(jaxpr):
+    """Equations of a traced program, those of the programs inside it included."""
+    inner = [getattr(v, "jaxpr", v) for e in jaxpr.eqns for held in e.params.values()
+             for v in (held if isinstance(held, (tuple, list)) else (held,))]
+    return len(jaxpr.eqns) + sum(_equations(j) for j in inner if hasattr(j, "eqns"))
+
+
+def test_boxes_a_traced_face_cannot_reach_cost_no_more_than_boxes_of_other_media():
+    """Three Boxes of one medium lie apart wherever the traced face of the first is, so nothing asks whether they join."""
+    def program(media):
+        def solve(low):
+            slabs = [cells((0, 0, a), (8, 8, b)) for a, b in ((low, 1.5), (3., 3.5), (5., 5.5))]
+            return smoothed(uniform(8), list(zip(slabs, media)), False)
+        return _equations(jax.make_jaxpr(solve)(jnp.float32(1.)).jaxpr)
+    assert program((3., 3., 3.)) < program((3., 3.5, 4.))
+
+
+def test_a_traced_face_joins_through_a_chain_of_boxes():
+    """The first Box reaches the second at 3 cells; the second and the third always touch. Each place reads as drawn."""
+    places = [2.6, 2.999, 3., 3.2, 4.4]
+
+    def solve(high):
+        parts = [cells((1, 1, a), (7, 7, b)) for a, b in ((1, high), (3, 4.3), (4.3, 5.7))]
+        return smoothed(uniform(8), [(part, 5.) for part in parts], False)
+    for n, traced in enumerate(zip(*jax.jit(jax.vmap(solve))(jnp.asarray(places, dtype=np.float32)))):
+        assert_same(traced, solve(np.float32(places[n])))
+
+
+def test_a_rod_longer_than_the_period_fills_it_wherever_its_traced_centre_is():
+    """Moving it along its axis changes nothing, also where another body lies in it."""
+    grid = uniform(8, periodic_axes="z")
+
+    def solve(z):
+        return smoothed(grid, [(Cylinder((4.1*H, 4.2*H, z), 2.1*H, 12*H), 3.), (cells((1, 1, 2), (4, 4, 5.4)), 3.)], False)
+    for values, slope, plain in zip(*jax.jvp(solve, (jnp.float32(4*H),), (jnp.float32(1.),)), solve(4*H)):
+        assert_same([values], [plain])
+        assert not np.any(slope)
+
+
 def test_two_media_that_touch_have_their_own_slopes():
     """At equal values too, each medium counts by the part of the cell that it fills."""
     def edge(lower, upper):

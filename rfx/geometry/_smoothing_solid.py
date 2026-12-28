@@ -17,6 +17,7 @@ from rfx._internal._periodic import _largest_cell, seamless
 from rfx._traced_check import traced_check
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
+from rfx.geometry._smoothing_reach import can_join
 from rfx.geometry._smoothing_stack import bound_rounding, with_span
 from rfx.geometry._smoothing_support import (
     RodEnds, concrete_number, double_number, end_parts, in_double, keep_double, redrawn, span, with_ends, with_numbers)
@@ -202,6 +203,16 @@ def _mirrored(grid, pairs, wall):
     return out
 
 
+def _rounded(drawn, solved):
+    """The body whose numbers are as exact as the ends of ``solved``: the drawn one, unless no traced number is left.
+
+    A rod longer than a period fills it wherever its traced centre lies.
+    """
+    from rfx.geometry.smoothing import _host_path, _shape_parameters
+    freed = _host_path(*_shape_parameters(solved)) and not _host_path(*_shape_parameters(drawn))
+    return solved if freed else drawn
+
+
 def solver_pairs(grid, pairs, closed=True):
     """The declared (shape, value) pairs as the solver sees them: numbers, periods and mirror images.
 
@@ -211,8 +222,9 @@ def solver_pairs(grid, pairs, closed=True):
     if closed:
         carried = list(zip(_closed(grid, [shape for shape, _ in carried]), (eps for _, eps in carried)))
     bodies = Bodies(carried)
-    bodies.rounding = tuple(bound_rounding(shape) for shape, _ in pairs)
-    bodies.exact = tuple(bound_rounding(shape, exact=True) for shape, _ in pairs)
+    drawn = [_rounded(shape, solved) for (shape, _), (solved, _) in zip(pairs, carried)]
+    bodies.rounding = tuple(map(bound_rounding, drawn))
+    bodies.exact = tuple(bound_rounding(shape, exact=True) for shape in drawn)
     for wall in magnetic_walls(grid):
         bodies = _mirrored(grid, bodies, wall)
     return bodies
@@ -475,12 +487,19 @@ def _traced_ends(grid, declared, group_of, key, ids, images, exact, dtype):
 
 
 def _traced_join(grid, declared, group_of, key, ids, images, rounding, exact, dtype):
-    """The joined pieces in the field arithmetic, each end taken from the numbers of the piece that gives it."""
-    pieces, turns, fills, omit = _traced_ends(grid, declared, group_of, key, ids, images, exact, dtype)
-    source = pieces.source
+    """The joined pieces in the field arithmetic, each end taken from the numbers of the piece that gives it.
+
+    An end that no joint can move keeps its plain number: what is read from it then needs no compiled code.
+    """
     joined, errors = [], [[list(side) for side in rounding[i]] for i in ids]
     shapes = [declared[i][0] for i in ids]
     exact_shapes = [in_double(shape) for shape in shapes]
+    moves, holds = can_join(grid, shapes, exact_shapes, [exact[i] for i in ids], [i not in images for i in ids])
+    omit = [np.bool_(False)] * len(ids)
+    if moves.any() or holds.any():
+        pieces, turns, fills, held = _traced_ends(grid, declared, group_of, key, ids, images, exact, dtype)
+        source = pieces.source
+        omit = [held[n] if holds[n] else omit[n] for n in range(len(ids))]
 
     def take(shapes, n, a, side, dtype):
         """The end as a point and the reach beyond it, from the numbers of the piece that gives it."""
@@ -494,8 +513,7 @@ def _traced_join(grid, declared, group_of, key, ids, images, rounding, exact, dt
         return point, reach
 
     for n, (shape, form) in enumerate(zip(shapes, exact_shapes)):
-        for a in np.flatnonzero([pieces.planar(a)[n] and (pieces.planar(a).sum() > 1 or bool(pieces.period[a]))
-                                 for a in range(3)]):
+        for a in np.flatnonzero(moves[n]):
             ends = RodEnds(*(take(shapes, n, a, side, dtype) for side in range(2)))
             moved = jnp.any(source[n, a] != n) | jnp.any(turns[n, a] != 0) | fills[n, a]
             with jax.enable_x64():
