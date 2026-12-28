@@ -19,6 +19,7 @@ from rfx.runners._rank import rank_shard_map
 from rfx.runners._distributed_ntff import SlabNTFF
 from rfx.stepping.record_join import join_owned, packed_pieces, record_bytes
 from rfx.stepping.slab import place
+from rfx.stepping.slab_gather import gather_frames
 from rfx.stepping.slab_moments import (snapshot_bounds, moment_operands,
                                        moment_metadata, local_monitor)
 from rfx.measurement import accumulators
@@ -336,10 +337,15 @@ class SnapshotRecords:
             destination = (0,) * len(shape) if self.axis == 0 else (0, start) + (0,) * (len(shape) - 2)
             extent = shape if self.axis == 0 else (self.frames, end - start) + shape[2:]
             owners.append([(0, source_shape, destination, extent)] if owned else [])
-        return {component: join_owned(history, owners, shape, self.dtype, mesh=self.mesh,
-                                      kind="snapshots", record_size=record_size,
-                                      x_axis=None if self.axis == 0 else 1)
-                for component, history in zip(self.spec.components, buffer)}
+        result = {}
+        for component, history in zip(self.spec.components, buffer):
+            value = gather_frames(history, self.mesh, self.full_shape[0]) if self.axis is None else None
+            if value is None:
+                value = join_owned(history, owners, shape, self.dtype, mesh=self.mesh,
+                                   kind="snapshots", record_size=record_size,
+                                   x_axis=None if self.axis == 0 else 1)
+            result[component] = value
+        return result
 
     def _assemble_host(self, buffer):
         buffer = jax.tree.map(lambda a: (place(a, NamedSharding(self.mesh, P()))

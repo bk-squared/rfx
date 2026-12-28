@@ -1,9 +1,12 @@
-"""The final fields of a several-device run, joined into one copy."""
+"""Final fields and field frames of a several-device run, returned as one copy."""
+from functools import lru_cache
 
 import jax
 import numpy as np
+from jax.sharding import PartitionSpec as P
 
 from rfx.backend import host_cpu_device
+from rfx.stepping.rank import mesh_ranks, rank_shard_map
 
 
 def gather_final_field(sharded_arr, n_devices, nx_local, ghost, pad_x, nx):
@@ -41,5 +44,43 @@ def gather_final_field(sharded_arr, n_devices, nx_local, ghost, pad_x, nx):
         start, stop = rank * owned, min((rank + 1) * owned, nx)
         if stop > start:
             whole[start:stop] = np.asarray(slabs[rank * nx_local][1].data)[ghost:ghost + stop - start]
+    with jax.default_device(host):
+        return jax.device_put(whole)
+
+
+@lru_cache(maxsize=64)
+def _split_program(mesh):
+    """Relabel each device's history as its x share, in the history's own memory."""
+    def own(local, *, rank):
+        return local[0]
+    split = rank_shard_map(own, mesh=mesh, in_specs=P("x"), out_specs=P(None, "x"), check_rep=False)
+    return jax.jit(lambda ranks, history: split(ranks, history), donate_argnums=(1,))
+
+
+def gather_frames(history, mesh, nx):
+    """Return the frames of one component, axes (frame, x, y, z), as one copy.
+
+    ``history`` has axes (device, frame, own x, y, z) and one shard per device.
+    When the device count divides ``nx``, each device keeps its own x cells of
+    the returned array, and an untraced ``history`` is deleted because its memory
+    is reused. Otherwise the shares are joined in host memory and
+    returned on the CPU device, uncommitted. None: an uneven history that is
+    traced, spans several processes or finds no CPU backend; the caller joins it.
+    """
+    devices, frames, owned = history.shape[:3]
+    if nx == devices * owned:
+        return _split_program(mesh)(mesh_ranks(mesh), history)
+    if isinstance(history, jax.core.Tracer) or not history.is_fully_addressable:
+        return None
+    try:
+        host = host_cpu_device()
+    except RuntimeError:
+        return None
+    whole = np.empty((frames, nx) + history.shape[3:], dtype=history.dtype)
+    for shard in history.addressable_shards:
+        rank = shard.index[0].indices(devices)[0]
+        start, stop = rank * owned, min((rank + 1) * owned, nx)
+        if stop > start:
+            whole[:, start:stop] = np.asarray(shard.data)[0, :, :stop - start]
     with jax.default_device(host):
         return jax.device_put(whole)
