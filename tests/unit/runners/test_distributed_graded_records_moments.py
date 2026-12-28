@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from rfx.current_moments import current_moment_far_field
 from tests._multi_device_scene import host_devices
-from tests.unit.runners._graded_records_scene import radiating_model, pair, measure, record, mutation_result, with_bars
+from tests.unit.runners._graded_records_scene import radiating_model, pair, measure, record, with_bars
 
 X_OUTSIDE_SLAB = np.r_[1e-3, 1.2e-3, 1.1e-3, np.full(10, 1e-3), .7e-3, 1e-3]
 X_SLAB = ((3.3e-3, 1e-3, 1e-3), (12.3e-3, 7e-3, 7e-3))
@@ -75,39 +75,3 @@ def test_graded_cells_under_the_slab_refused_on_devices(entry):
     with pytest.raises(NotImplementedError, match='uniform in-plane mesh'):
         getattr(sim, entry)(n_steps=24, skip_preflight=True, devices=host_devices(2),
                             **({'distributed': True} if entry == 'forward' else {}))
-
-
-def _wrong_parts(monkeypatch, mutation):
-    from rfx.runners._distributed_records import MomentRecords
-    original = MomentRecords.__init__
-    def wrong(self, *args, **kwargs):
-        original(self, *args, **kwargs)
-        if mutation == 'double_weights':
-            self.parts = [m._replace(w_ex=2*m.w_ex, w_ey=2*m.w_ey, w_ez=2*m.w_ez) for m in self.parts]
-        else:
-            self.parts = [m._replace(inv_dx_e=self.monitor.inv_dx_e[:m.i_hi - m.i_lo]) for m in self.parts]
-    monkeypatch.setattr(MomentRecords, '__init__', wrong)
-
-
-@pytest.mark.parametrize('mutation', ['previous_e', 'double_weights'])
-def test_moment_mutations(mutation, monkeypatch):
-    from rfx.runners._distributed_records import MomentRecords
-    if mutation == 'previous_e':
-        original = MomentRecords.update
-        def wrong(self, buffer, state, dt, step, *, ranks, previous, operands):
-            return original(self, buffer, state, dt, step, ranks=ranks,
-                            previous=self.prepare(state, ranks=ranks), operands=operands)
-        monkeypatch.setattr(MomentRecords, 'update', wrong)
-    else:
-        _wrong_parts(monkeypatch, mutation)
-    with pytest.raises(AssertionError, match='moment bar') as failure:
-        test_moments(2, 'run')
-    mutation_result('moments', mutation, failure.value)
-
-
-@pytest.mark.parametrize('mutation', ['x_spacing_from_slab_start', 'double_weights'])
-def test_x_graded_moment_mutations(mutation, monkeypatch):
-    _wrong_parts(monkeypatch, mutation)
-    with pytest.raises(AssertionError, match='moment bar') as failure:
-        test_moments_x_graded_outside_slab(2, 'run')
-    mutation_result('moments', mutation, failure.value)

@@ -40,7 +40,7 @@ def test_rlc_copy_xfails_start_at_jax_0_11_2():
 
 
 def test_patch_entry_starts_at_the_patch_and_minor_entry_keeps_its_boundary():
-    patch_id = "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms"
+    patch_id = "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[record-chosen]"
     assert plugin.reason_for(patch_id, (0, 12, 1)).startswith("#2896 ")
     assert plugin.reason_for(patch_id, (0, 12, 2)).startswith("#2896 ")
     assert plugin.reason_for(patch_id, (0, 13)).startswith("#2896 ")
@@ -50,6 +50,13 @@ def test_patch_entry_starts_at_the_patch_and_minor_entry_keeps_its_boundary():
     assert plugin.reason_for(minor_id, (0, 12)).startswith("#2167 ")
     assert plugin.reason_for(minor_id, (0, 12, 0, 1)).startswith("#2167 ")
     assert plugin.reason_for(minor_id, (0, 11, 9)) is None
+
+
+def test_the_tape_term_row_starts_at_jax_0_12_2():
+    node = "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms"
+    assert plugin.reason_for(node, (0, 12, 1, 1)) is None
+    for version in ((0, 12, 2), (0, 13)):
+        assert plugin.reason_for(node, version).startswith("#3654 ")
 
 
 def test_hook_reads_leading_integer_parts_of_the_version(monkeypatch):

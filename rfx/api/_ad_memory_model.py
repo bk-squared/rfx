@@ -3,10 +3,12 @@
 """
 from __future__ import annotations
 
-from rfx._internal._precision import resolve_coefficient_dtype
-
 import math
 
+import jax
+
+from rfx._internal._precision import resolve_coefficient_dtype
+from rfx._runtime_floor import _version_key
 from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.model.design_box import design_box_bounds, design_box_window
 
@@ -15,22 +17,39 @@ AD_MEMORY_C0_PER_CELL = {"whole-grid": 320, "box": 192, "loads": 144}
 
 AD_MEMORY_WORKING_CARRIES = 6.5
 
+NTFF_FACES = tuple(f"ntff.{axis}_{side}" for axis in "xyz" for side in ("lo", "hi"))
+
+STEP_INDEX_BYTES = 4
+
+PHASE_PER_FACE_JAX = "0.12.1"
+
+
+def ntff_phase_faces():
+    """The far-field faces with their own phase in the compiled program: all six from JAX 0.12.1, else one for all.
+
+    Read on CPU, from the buffer assignments of 0.11.1 and 0.12.1 and the compiled totals of 0.10.2. The versions
+    between 0.11.1 and 0.12.1 were not read. From 0.12.2 a compiled gradient keeps whole-grid arrays too, which no
+    term here counts.
+    """
+    own = _version_key(jax.__version__) >= _version_key(PHASE_PER_FACE_JAX)
+    return NTFF_FACES if own else NTFF_FACES[:1]
+
 
 def box_observation_residual_bytes(excluded):
     """Read streaming observation phase sizes from the realized carry leaves.
 
     Each DFT-plane and flux accumulator is a (total, compensation) pair.
     print_saved_residuals on a box saves only the total's (nf, 1, 1) phase
-    per plane/flux component, not its spatial accumulator. NTFF shares one (nf, 1, 1, 4)
-    phase across all faces; neither face sums nor Kahan compensation are
-    per-step residuals. Frequency count and dtype come from read_carry.
+    per plane/flux component, not its spatial accumulator. The six NTFF faces share one (nf, 1, 1, 4)
+    phase, which the compiler keeps once or once per face (:func:`ntff_phase_faces`). Neither face sums
+    nor Kahan compensation are per-step residuals. Frequency count and dtype come from read_carry.
     """
-    size = 0
+    size, faces = 0, ntff_phase_faces()
     for leaf in excluded:
         if (leaf["name"].startswith(("dft_planes[", "flux_monitors["))
                 and leaf["name"].endswith("[0]")):
             size += leaf["bytes"] // math.prod(leaf["shape"][1:])
-        elif leaf["name"] == "ntff.x_lo":
+        elif leaf["name"] in faces:
             size += leaf["bytes"] // math.prod(leaf["shape"][1:-1])
     return size
 
@@ -102,6 +121,7 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
         tape += box_observation_residual_bytes(excluded)
         if not resident:
             resident += carried_closed_box_line_bytes(sim, grid, n_steps, saved)
+        resident += STEP_INDEX_BYTES * int(n_steps)
     fixed = AD_MEMORY_C0_PER_CELL[kind] * accounting["cells"]
     if kerr:
         tape = max(tape, step)
@@ -129,7 +149,6 @@ def carried_closed_box_line_bytes(sim, grid, n_steps, saved):
     if sim._tfsf is None or not sim._tfsf.closed_box:
         return 0
     from collections import Counter
-    import jax
     from rfx.sources.tfsf import tfsf_from_declaration
     from rfx.sources.tfsf_discrete_plane_wave import COMPONENTS
 
@@ -205,7 +224,6 @@ def face_record_resident_bytes(sim, grid, n_steps, **knobs):
     """Read the selected record's static cost without allocating the line."""
     if sim._tfsf is None or not sim._tfsf.closed_box:
         return 0
-    import jax
     from rfx.sources.tfsf import tfsf_from_declaration
     resident = []
 
