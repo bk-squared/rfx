@@ -9,6 +9,44 @@ moves that week's pull request forward; it never adds a second one. Prices are r
 significant figures when merged, so a refresh rewrites only the prices that moved. Before this
 rule, four re-pricings in two weeks changed about 144,000 lines.
 
+## 2026-12-29 weekly measurements
+
+[Weekly run 52331920580](https://github.com/bk-squared/rfx/actions/runs/52331920580)
+at `6ce6cfa32d` completed all 26 slow sessions. Groups 2 and 11 took 173.4 and
+175.4 minutes against the 153-minute budget. Group 25 reported an assertion failure
+and finished recording times. The 26 pruned artifacts contain 49,143 distinct fresh
+prices, exactly the weekly collection on the PR base. Merge `weekly_1.json` through
+`weekly_26.json` in numerical order with `scripts/ci/merge_test_durations.py`. All
+12,536 previously unpriced IDs have measurements. No old or fallback price is needed.
+
+The sum of raw test times is 133,660.62 s. The largest session shortfall is 255.72 s.
+Groups 8 and 9 have gaps above 5% (101.01 and 106.57 s). All 15 intervals of at
+least 600 s between successive test results agree with their artifact prices to
+within 2.4 s. No log estimates replace measurements. The fine coax short now has
+two measurements, 2,285.01 s for run and 2,677.53 s for calculator. Their prices
+round to 2,300 and 2,700 s. Together they would project to at least 9,500 s.
+
+### Weekly group count
+
+Use `duration_based_chunks` on the weekly collection with `RFX_S0_FULL=1` and
+`-m "not gpu and not highmem and not docs_consistency and not weekly_field_duplicate"`.
+Apply the whole-file rule after splitting. Missing prices take the mean over the
+matched IDs. The separate sorted contract uses the priced IDs in file order.
+Each column projects the largest group × 1.78 + 600 s against 9,180 s.
+
+| Groups | Collection before #3913 (s) | Collection with #3913 (s) | Sorted contract (s) |
+|---|---:|---:|---:|
+| 26 | 13,521.98 | 13,521.98 | 11,207.98 |
+| 33 | 12,246.46 | 12,246.46 | 9,487.02 |
+| 34 | 9,192.13 | 8,925.13 | 8,713.78 |
+| 35 | 9,933.02 | 10,377.14 | 9,192.12 |
+
+Use 34 groups with the collection from [#3913](https://github.com/bk-squared/rfx/pull/3913)
+at `20fe3c5bbe`. All 34 groups have tests, with the fine run in group 2 and the
+calculator in group 3. The 49,663 weekly IDs include 541 without prices after
+the shard-count check changed name. The earlier collection would exceed the
+budget by 12.13 s. Recheck the actual landing and the next scheduled elapsed times.
+
 2026-12-07: weekly prices refreshed. Weekly run
 [47896248516](https://github.com/bk-squared/rfx/actions/runs/47896248516) at main `2bd284532`,
 raw runner seconds. All 16 shards completed and stored their durations. The run is red only
