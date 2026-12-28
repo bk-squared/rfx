@@ -52,7 +52,8 @@ def test_same_buffer_bits(kind, padded, n):
 def test_negative_zero_bits(kind):
     layout = layout_for(kind)
     buffer = filled(layout, zeros=True)
-    for a, b in zip(arrays(kind, layout.assemble(buffer)), arrays(kind, frozen(layout, buffer))):
+    expected = arrays(kind, frozen(layout, buffer))
+    for a, b in zip(arrays(kind, layout.assemble(buffer)), expected):
         a, b = np.asarray(a), np.asarray(b)
         if kind == 'moments':
             np.testing.assert_array_equal(a, b)
