@@ -80,6 +80,8 @@ JAX_XFAILS = {
         (0, 12, 2),
         "JAX 0.12.2 scan AD retains loop-invariant arrays at every step",
         (
+            "tests/contracts/test_ad_memory_tape_terms.py::test_a_small_box_with_many_far_field_frequencies_grows_as_compiled[None]",
+            "tests/contracts/test_ad_memory_tape_terms.py::test_a_small_box_with_many_far_field_frequencies_grows_as_compiled[8]",
             "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms",
             "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[line-carried]",
             _WIRE,

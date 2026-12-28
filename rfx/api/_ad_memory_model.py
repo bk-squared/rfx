@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 import math
-import re
 
 import jax
 
 from rfx._internal._precision import resolve_coefficient_dtype
+from rfx._runtime_floor import _version_key
 from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.model.design_box import design_box_bounds, design_box_window
 
@@ -21,16 +21,18 @@ NTFF_FACES = tuple(f"ntff.{axis}_{side}" for axis in "xyz" for side in ("lo", "h
 
 STEP_INDEX_BYTES = 4
 
-PHASE_PER_FACE_JAX = (0, 12, 1)
+PHASE_PER_FACE_JAX = "0.12.1"
 
 
 def ntff_phase_faces():
     """The far-field faces with their own phase in the compiled program: all six from JAX 0.12.1, else one for all.
 
-    Counted in the buffer assignments of 0.10.2, 0.11.1 and 0.12.1. The versions between the last two were not read.
+    Read on CPU, from the buffer assignments of 0.11.1 and 0.12.1 and the compiled totals of 0.10.2. The versions
+    between 0.11.1 and 0.12.1 were not read. From 0.12.2 a compiled gradient keeps whole-grid arrays too, which no
+    term here counts.
     """
-    version = tuple(map(int, re.findall(r"\d+", jax.__version__)[:3]))
-    return NTFF_FACES if version >= PHASE_PER_FACE_JAX else NTFF_FACES[:1]
+    own = _version_key(jax.__version__) >= _version_key(PHASE_PER_FACE_JAX)
+    return NTFF_FACES if own else NTFF_FACES[:1]
 
 
 def box_observation_residual_bytes(excluded):
@@ -147,7 +149,6 @@ def carried_closed_box_line_bytes(sim, grid, n_steps, saved):
     if sim._tfsf is None or not sim._tfsf.closed_box:
         return 0
     from collections import Counter
-    import jax
     from rfx.sources.tfsf import tfsf_from_declaration
     from rfx.sources.tfsf_discrete_plane_wave import COMPONENTS
 
@@ -223,7 +224,6 @@ def face_record_resident_bytes(sim, grid, n_steps, **knobs):
     """Read the selected record's static cost without allocating the line."""
     if sim._tfsf is None or not sim._tfsf.closed_box:
         return 0
-    import jax
     from rfx.sources.tfsf import tfsf_from_declaration
     resident = []
 

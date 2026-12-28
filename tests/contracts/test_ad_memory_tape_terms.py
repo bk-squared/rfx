@@ -1,7 +1,6 @@
 """Compile-only saved-tape slopes against JAX memory_analysis (#1786).
 The public resident_bytes field is populated only by compiled estimates."""
 import json
-import re
 import sys
 import time
 import math
@@ -288,7 +287,9 @@ def test_box_incident_line_is_resident_not_per_step_tape(n_steps):
 
 def phase_copies():
     """The compiled program keeps the phase of the six far-field faces once, and once per face from JAX 0.12.1."""
-    return 6 if tuple(map(int, re.findall(r"\d+", jax.__version__)[:3])) >= (0, 12, 1) else 1
+    from rfx._runtime_floor import _version_key
+
+    return 6 if _version_key(jax.__version__) >= _version_key("0.12.1") else 1
 
 
 @pytest.mark.parametrize("segments", (None, 8))
