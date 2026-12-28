@@ -1345,7 +1345,7 @@ class _ExecuteMixin:
         pec_mask_override = guard_mask_tangent(pec_mask_override)
         if port_s11_freqs is not None or (ringdown is not None and ringdown.probe_freqs is None):
             self._validate_forward_sparameter_request(
-                isolated=ringdown is None and (self._uses_nonuniform_mesh or not distributed))
+                isolated=ringdown is None and (self._uses_nonuniform_mesh or not distributed))  # type: ignore[attr-defined]
         _line_stub_scope = _line_stub_admit(self, port_s11_freqs)
 
         self, (eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override) = admit_host_assembly(self, jax.devices() if distributed and devices is None else devices, enabled=distributed, overrides=(eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_eps_override, design_sigma_override, design_occupancy_override, rlc_values_override))

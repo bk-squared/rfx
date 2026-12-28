@@ -346,7 +346,7 @@ class _AdMemoryMixin:
         warning = tape_warning(model, checkpoint=checkpoint,
                                segments=segmented_active_segments,
                                live=segmented_live_tape_steps, active=active_steps)
-        ports = sum(p.is_port for p in self._ports)
+        ports = sum(p.is_port for p in self._ports)  # type: ignore[attr-defined]
         tape = (active_steps * model["tape_step_bytes"] if segmented_active_segments is None
                 else segmented_active_segments * model["carry_bytes"])
         every_port = (primary_bytes + (ports - 1) * tape) * to_gb
@@ -581,7 +581,7 @@ class _AdMemoryMixin:
                    if getattr(self, "_lumped_rlc", ()) and design != "loads" and design_box is None and not graded else "")
                 + (f"; {estimate.warning}" if isinstance(estimate.checkpoint_every, tuple) else "")
                 + ("; one solve is counted, and a gradient of S (port_s11_freqs) keeps one tape per port"
-                   if sum(p.is_port for p in self._ports) > 1 else ""))
+                   if sum(p.is_port for p in self._ports) > 1 else ""))  # type: ignore[attr-defined]
 
         if checkpoint_every is not None:
             estimate = self.estimate_ad_memory(n, available_memory_gb=available,

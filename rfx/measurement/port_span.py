@@ -240,14 +240,14 @@ def solved_line(grid, materials, *, debye=None, lorentz=None, edges=None, sheets
         medium = smoothed_volume(held, pending=pending, sigma=sigma)
         if medium is not None:
             eps, sigma = medium.eps, medium.sigma
-            poles = (), tuple(list(medium.pole_rows(c)) for c in range(3))
+            cell_poles, edge_poles = [], tuple(list(medium.pole_rows(c)) for c in range(3))
         else:
-            poles = cell_pole_rows(debye, lorentz, dt), ((),) * 3
+            cell_poles, edge_poles = cell_pole_rows(debye, lorentz, dt), ([], [], [])
         keep = build_edge_keep(None if occupancy is None else jax.lax.stop_gradient(occupancy), periodic=periodic,
                                shape=grid.shape, design=design_occupancy)
     return SolvedLine(eps, sigma, conducting_edges(grid, edges, periodic),
                       (None,) * 3 if sheets is None else sheets.sigma_sheet,
-                      held.mu_r, *poles, (None,) * 3 if keep is None else tuple(1 - k for k in keep))
+                      held.mu_r, cell_poles, edge_poles, (None,) * 3 if keep is None else tuple(1 - k for k in keep))
 
 
 def refuse_uneven_span(span, line, standing=()):

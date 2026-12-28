@@ -43,7 +43,7 @@ def _uniform_columns(sim, call):
     inputs, = options["_setup_inputs"]
     assembled = replace(options["conductors"], _prepared_owner=None)
     alone = sum(p.is_port and p.excite for p in sim._ports) == 1
-    planes = [[] for p in sim._ports if p.is_port] if any(p.reference_plane_cells for p in sim._ports) else None
+    planes: list | None = [[] for p in sim._ports if p.is_port] if any(p.reference_plane_cells for p in sim._ports) else None
     main = call(_matrix_main=not alone, _every_port_drives=True,
                 **({"_plane_records": planes[_alone_column(sim)]} if alone and planes else {}))
     records = []
