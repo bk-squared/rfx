@@ -412,6 +412,9 @@ Getting an accurate microstrip result:
   or automatic meshes. On a short feed, rfx warns if there is no clean place
   for them. Check `msl.probe_clearance`, and lengthen the feed if it is
   insufficient.
+- **Keep the line uniform up to the first probe.** A lumped element, another port,
+  or a change of material or metal between the feed and the first probe is refused,
+  because S would leave it out or count it twice.
 
 ## Waveguide ports
 
