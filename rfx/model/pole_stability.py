@@ -10,7 +10,8 @@ import functools
 
 from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx.model.cell_step import C0, ROOT_TOLERANCE, cell_permeability, face_shares, refined_product
-from rfx.model.pole_hosts import Hosts, actual_rows, loaded_cells, passive_cover, passive_debye
+from rfx.model.pole_hosts import (Hosts, _concrete, _is_abstract, actual_rows, loaded_cells, passive_cover,
+                                  passive_debye)
 
 from typing import Any, NamedTuple
 
@@ -143,11 +144,6 @@ class _ArrayBudget:
                 near = occupied | jnp.roll(occupied, 1) | jnp.roll(occupied, -1)
             total += 1. / jnp.min(jnp.where(near, sizes, jnp.inf)) ** 2
         return C0 * C0 * total
-
-
-def _is_abstract(value):
-    from rfx.core.jax_utils import is_tracer
-    return is_tracer(_concrete(value))
 
 
 def courant_budget(grid):
@@ -667,19 +663,6 @@ def combine_pole_extremes(records_from_all_slabs):
                 count=xp.add(previous.count, record.count),
                 occupied=tuple(xp.logical_or(a, b) for a, b in zip(previous.occupied, record.occupied)))
     return tuple(combined[code] for code in sorted(combined))
-
-
-def _concrete(value):
-    """The concrete value under an eager trace (jvp, grad), else the value."""
-    from rfx.core.jax_utils import is_tracer
-    from rfx.materials.relative_strength import RelativeStrength
-
-    if isinstance(value, RelativeStrength):
-        return RelativeStrength(value.reference, _concrete(value.value)).si
-    if not is_tracer(value):
-        return value
-    concrete = value.to_concrete_value()
-    return value if concrete is None else concrete
 
 
 def _refuse_traced_out_of_program():
