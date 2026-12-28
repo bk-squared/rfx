@@ -1682,11 +1682,19 @@ The run ends when the energy in the box has fallen to the given share of its val
 A part that holds little of that energy can still ring then. In two metal rooms joined by a narrow opening, the source
 in the lossy one, `until_decay=1e-3` ends while the spectrum in the other room is 39 % of its peak off.
 The settling check of the finished run says so where a probe sees it, and without a probe the run says that nothing was judged.
-The other way round, an empty plane-wave run takes far more steps than it needs: the pulse has left when the reference is
-taken, so the reference is the small remainder itself. The slab tutorial's 2-D vacuum reference stops at step 25,500 although
-its flux no longer changes after 2,350. That result is right and only the time is lost.
-What to do: put a probe in the weakly fed part, or give a fixed `n_steps`. Give a plane-wave reference run and the run
-with the object the same fixed `n_steps` (drive end plus the transit of the domain) and read the settling check of each.
+What to do: put a probe in the weakly fed part, or give a fixed `n_steps`.
+
+### An open plane-wave scene can run `until_decay` far past its drive end.
+
+Tracker: none — accepted limitation (diagnostic, does not enter the result: tests/contracts/test_decay_stop_one_rule.py::test_empty_plane_wave_run_lasts_past_its_settled_flux)
+
+The energy stop takes its reference after the drive ends, when the pulse has already left, so the reference is the small
+remainder itself. Measured on the slab tutorial's 2-D vacuum reference (drive end at step 406, `until_decay=1e-3`): the
+run stops at step 25,500, although its flux no longer changes after 2,350. An empty 3-D box (36 x 24 x 3 mm, 1 mm cells,
+y and z periodic) stops on the float32 floor, at step 700 with the default pulse and at 13,950 with the tutorial's
+(9 GHz, `bandwidth=0.9`).
+What to do: on an open plane-wave scene, run a fixed `n_steps`, the same for the reference run and the run with the
+object, and read the settling check of each. A record of only the drive and one transit is too short for that check.
 
 ### `compute_rcs` judges the incident pulse's transit to its NTFF box, not the scatterer's own ringing after it.
 

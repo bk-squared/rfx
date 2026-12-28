@@ -31,7 +31,10 @@ radiated pulse reached a probe 4 cm away.
 (l) on a floor or cap end the record-length verdict (Result.settling_witness)
     leads with the stop line;
 (m) the fused side-step + W program takes the per-cell arrays as arguments,
-    not as compiled constants.
+    not as compiled constants;
+(n) known limitation: an empty plane-wave run lasts long past the step from
+    which its flux no longer changes, because the reference is the remainder
+    left after the pulse.
 """
 
 from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -550,3 +553,25 @@ def test_energy_cap_names_after_drive_fraction(mesh, monkeypatch, record_propert
     expected = f"{ref_test / drive_peak:.3g}"
     assert f"; the after-drive reference is {expected} of the drive's peak energy" in diagnostic.message
     record_property(mesh, dict(rows=rows, fraction=expected, seconds=elapsed))
+
+
+def test_empty_plane_wave_run_lasts_past_its_settled_flux():
+    from rfx.probes.probes import flux_spectrum
+
+    cap = 4000
+
+    def run(**length):
+        sim = Simulation(freq_max=16e9, domain=(.2, .008, .001), dx=1e-3,
+                         boundary="cpml", cpml_layers=10, mode="2d_tmz")
+        sim.add_tfsf_source(f0=9e9, bandwidth=.9, polarization="ez", direction="+x")
+        sim.add_flux_monitor(axis="x", coordinate=.14, freqs=np.linspace(4e9, 14e9, 21), name="trans")
+        result = sim.run(skip_preflight=True, **length)
+        return result, np.asarray(flux_spectrum(result.flux_monitors["trans"]))
+
+    late, flux = run(until_decay=1e-3, decay_max_steps=cap)
+    stop = next(d.values for d in late.diagnostics if d.code == "until_decay.stop")
+    first = int(stop["echo_ready_step"])
+    assert stop["criterion"] == "cap" and stop["stop_step"] == cap
+    assert stop["drive_end_step"] < first < .6 * cap
+    _, fixed = run(n_steps=first)
+    np.testing.assert_allclose(fixed, flux, rtol=1e-4)

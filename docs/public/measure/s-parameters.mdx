@@ -169,7 +169,9 @@ more steps for the same record: twice as many at half the cell size.
 This panel was checked against the closed form at 30° and 60°, TE and TM, from 8 to
 13 GHz. With 1 mm cells the error of R and of T is at most 0.008 of the incident
 power, and it falls about four times when the cells are halved. The wave tilts in
-the xy plane; other tilt planes are not available.
+the xy plane. `phi_deg` turns that plane about x, with `polarization="s"` for TE and
+`"p"` for TM. For complex T and R at `phi_deg=0`, use
+[`slab_coefficients`](/rfx/api/results/).
 
 `add_flux_monitor(size=, center=)` limits the monitor to a finite rectangle;
 the [flux regions guide](https://github.com/bk-squared/rfx/blob/main/docs/guides/flux_regions.md)
