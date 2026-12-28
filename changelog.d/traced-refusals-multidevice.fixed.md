@@ -9,6 +9,5 @@
   only the first device that failed.
 - The pole message counts the equal cells of a large block together, also on one device. It counted only one part
   of a block above 8192 cells.
-- A negative or non-finite traced `RelativeStrength` raises its message. On a graded mesh it ended the Python process.
 - A body that fails two checks at once may name the other one than one device does: a cylinder smaller than a cell on
   a graded mesh is called smaller than one cell, or without a cell.
