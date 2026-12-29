@@ -501,7 +501,7 @@ probe traces and available S-parameters matched the previous implementation.
 This comparison covers those cases only. A zero-radius wire ending at a periodic
 seam now includes node zero in the conductor mask.
 
-Tracker: #3792
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_magnetic_smoothing.py::test_magnetic_sphere_refuses_smoothing)
 
 ### Subpixel smoothing makes a curved high-contrast dielectric's resonance converge slowly, and can be worse than no smoothing.
 
@@ -1743,7 +1743,7 @@ attenuation constant, so a mode near its cutoff falls slowly with distance.
 
 ### Far below `freq_max` the default absorber reflects, whatever the cell size.
 
-Tracker: #3744
+Tracker: none — accepted limitation (warns at default: tests/contracts/test_absorber_low_frequency.py::test_preflight_names_the_reflection_and_a_depth_that_is_enough)
 
 The absorber is set for the band up to `freq_max`. With the default 16 layers and a `freq_max` of 1 GHz or more, a face
 returns 0.05 % of a normally incident wave at 300 MHz, 6 % at 100 MHz, 44 % at 30 MHz and 81 % at 10 MHz, on cells of
