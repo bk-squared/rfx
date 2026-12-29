@@ -41,7 +41,7 @@ def _fixed_and_far_end(sim, axis, grid):
     entry = (getattr(sim, "_nominal_profiles", None) or {}).get(name)
     cells = None if entry is None else np.asarray(getattr(entry, "cells", entry), dtype=float)
     window = getattr(entry, "traced_cells", None)
-    start = 0. if window is None else float(np.sum(cells[:int(np.argmax(window_mask(window, len(cells))))]))
+    start = 0. if window is None or cells is None else float(np.sum(cells[:int(np.argmax(window_mask(window, len(cells))))]))
     drawn = _drawn_extent(grid, axis)
     if is_tracer(drawn):
         drawn = None if cells is None else np.sum(cells)
@@ -101,8 +101,8 @@ def refuse_smoothed_body_that_moves(sim, grid):
         for entry in entries:
             body = f"the {type(entry.shape).__name__} of {entry.material_name!r}"
             bounds = declared_bounds(entry.shape)
-            ends = None if bounds is None else [side[axis] for side in bounds]
-            unread = ends is None or any(map(is_tracer, ends))
+            ends = [] if bounds is None else [side[axis] for side in bounds]
+            unread = not ends or any(map(is_tracer, ends))
             if not unread:
                 low, high = map(float, ends)
                 if start > 0 and high <= start + band:
