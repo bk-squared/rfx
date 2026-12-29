@@ -248,7 +248,7 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
 
 def _with_static(selected, scale_groups, dt, freqs, source_end, worst, detail):
     """Count what a field standing after the source adds beyond the record, for each probe that is judged at a bin."""
-    from rfx.measurement.static_tail import BAR, standing_shares, with_static_share
+    from rfx.measurement.static_tail import BAR, standing_shares, with_static_share, without_falling
 
     bins = np.asarray(freqs, dtype=float).reshape(-1) if freqs is not None else np.zeros(0)
     lengths = {len(record) for _, record in selected}
@@ -263,7 +263,7 @@ def _with_static(selected, scale_groups, dt, freqs, source_end, worst, detail):
                                        (start, (start + n) // 2))
     keys = [scale_groups.get(name, name) for name in names]
     strongest = np.stack([spectrum[:, [k == key for k in keys]].max(axis=1) for key in keys], axis=1)
-    shares = np.where(spectrum >= BAR * strongest, shares, 0.)
+    shares = without_falling(np.where(spectrum >= BAR * strongest, shares, 0.), detail["share_per_bin"])
     row = with_static_share(detail, shares[0].max(axis=1), shares[1].max(axis=1),
                             [names[i] for i in shares[0].argmax(axis=1)], bins)
     return (row["db"] if "static_reason" in row else worst), row

@@ -8,6 +8,7 @@ from __future__ import annotations
 import numpy as np
 
 BAR = 1e-2
+STEADY = 2e-2
 
 
 def missing_factor(freqs, dt):
@@ -32,6 +33,17 @@ def standing_shares(series, dt, freqs, starts):
     factor = missing_factor(freqs, dt)
     missing = np.stack([factor[:, None] * np.abs(standing_level(series, start))[None] for start in starts])
     return np.divide(missing, spectrum, out=np.zeros(missing.shape), where=missing > 0), spectrum
+
+
+def without_falling(shares, counted):
+    """Leave out a level that still falls from the first window to the second where the verdict counts it already.
+
+    That is the slow end of a decay: a longer record makes it smaller, and the poles of the record hold it.
+    ``counted`` is the share per frequency that the verdict has without a static part.
+    """
+    first, second = shares
+    falling = np.abs(first - second) > STEADY * first
+    return np.where(falling & (np.asarray(counted, dtype=float)[:, None] > BAR), 0., shares)
 
 
 def _sheet_samples(result):

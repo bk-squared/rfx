@@ -40,6 +40,16 @@ def test_a_standing_field_below_one_percent_keeps_the_pass(level):
     assert detail["status"] == "pass"
 
 
+@pytest.mark.parametrize("records", [.3, 1., 2.])
+def test_a_field_that_still_decays_slowly_is_counted_once_and_not_called_static(records):
+    db, detail = verdict(np.exp(-np.arange(STEPS) / (records * STEPS)))
+    z = np.exp(-2j * np.pi * FREQS * DT)
+    pole = np.exp(-1 / (records * STEPS)) * z
+    share = abs(pole**STEPS / (1 - pole**STEPS))
+    assert detail["status"] == "fail" and np.isclose(db, 20 * np.log10(share.max()), atol=.5)
+    assert "static field" not in (detail.get("reason") or "")
+
+
 def test_a_weak_probe_that_still_rings_withdraws_the_pass_by_name():
     db, detail = verdict(ring(), ring(decay=8000., size=1e-5))
     assert detail["status"] == "undetermined" and np.isnan(db)
