@@ -23,8 +23,8 @@ not an accuracy guarantee, and a preflight pass is not a convergence study.
 ## Found after 2.3.1 was finished: wrong results without a message
 
 These cases were left out of the list when 2.3.1 was made, or measured only after it. Each gives a wrong number
-and no message that names the cause. They are ordered by what they can do to a result, the gravest first. The last words
-of each entry are the way around it on 2.3.1.
+and no message that names the cause. The order says nothing about weight. Each entry names the way around it on
+2.3.1 where one is known.
 
 ### `compute_rcs` takes `phi_inc` and does nothing with it.
 
@@ -96,7 +96,10 @@ passed". Draw the perfect metal beside the lossy piece, not under it.
 Tracker: #3825
 
 `add_tfsf_source` takes the incident wave out in front of that face, so the wall reflects nothing and the record is that of
-an open end. Draw the wall as a metal `Box` behind the target.
+an open end. The wave ends `cpml_layers` + `margin` cells (19 by default) in front of the wall, and a metal `Box` behind
+that plane stays dark too. Read the plane from `sim.tfsf_box_indices()["x"]` and draw the wall as a metal `Box` over the
+whole cross-section, behind the target and at least two cells inside that plane. For a magnetic wall no way around has been
+tested.
 
 ### A plane wave with `amplitude=A` launches about 0.875 A.
 
@@ -104,7 +107,8 @@ Tracker: #3854
 
 The factor belongs to a cubic mesh with the default time step and pulse; another mesh, pulse or angle has another one.
 `compute_rcs` and `scattering_response` divide by the launched wave and are right. For absolute fields divide by the field
-of the same run without the target.
+of the same run without the target and multiply by A. With a Kerr material scale `amplitude` instead, because the material
+answers the field that arrives.
 
 ### `Cylinder(axis="Z")` builds a cylinder along x, and a misspelt smoothing word counts as `True`.
 
@@ -156,15 +160,18 @@ A 50 Ω trace on `Stackup.standard_4layer()` is solved as 62 Ω. Draw the lamina
 Tracker: #3840
 
 In a closed box of 20 x 20 x 10 mm the first resonance was 12.4, 4.4 and 2.4 % too high on cells of 1, 0.5 and 0.33 mm with
-the via on the floor, and 12.1, 6.4 and 4.6 % too low with it on the lid. Add the shapes of `via.to_shapes()` one by one.
+the via on the floor, and 12.1, 6.4 and 4.6 % too low with it on the lid. Add the pieces of `via.to_shapes()` one by one,
+each with its own material. If a pad is then refused because a sheet is solved 0.35 cell beyond its last node, grade the
+mesh as the message says or pass `snap="declared"`.
 
-### `stencil_order=4` is wrong beside metal and with lumped parts.
+### `stencil_order=4` drives at the wrong frequency, and is wrong beside metal and with lumped parts.
 
 Tracker: #3866, #3844, #3846
 
-An inductor acts as 0.73 of its value, so an LC resonance of 4.97 GHz read 5.79. A source and a probe one cell from a wall
-give records up to 8 % apart when they are exchanged. A closed metal sheet inside the box lets 0.5 to 2.4 % of the peak
-through. Keep the default `stencil_order=2`.
+Sources and lumped parts use the longer time step of order 2: a pulse declared at 6 GHz runs at 7.0 GHz on a cubic mesh. An
+inductor acts as 0.73 of its value, so an LC resonance of 4.97 GHz read 5.79. A source and a probe one cell from a wall give
+records up to 8 % apart when they are exchanged. A closed metal sheet inside the box lets 0.5 to 2.4 % of the peak through.
+Keep the default `stencil_order=2`.
 
 ### `vmap_material_sweep` overwrites a second dielectric inside the swept body.
 
@@ -187,7 +194,7 @@ Tracker: #3817
 For a port of 75 Ω and a target of 75 Ω the smallest loss lies at 112.5 Ω. Pass the target times 50 divided by the impedance
 of the port.
 
-### `oblique_reflection_coefficient` returns the opposite phase.
+### `oblique_reflection_coefficient` returns the phase with the opposite sign.
 
 Tracker: #3813
 
@@ -197,22 +204,23 @@ It gives -70° where +70° is right in the convention of the S-parameters. Take 
 
 Tracker: #3873
 
-With the default frame S21 is 0 for a pad of 3 dB, where 0.708 is right. Reflections are right. No way around has been
-tested.
+With the default frame S21 is 0 for a pad of 3 dB, where 0.708 is right. Reflections are right. Change the sign of the
+voltages at every port that is not driven (`V[d, p]` for `p` other than the driven port of record `d`) and keep the default
+frame.
 
 ### The short of `compute_coaxial_line_reflection` stands one cell in front of the reference plane.
 
 Tracker: #3264
 
-With `termination="short"` S11 is off by twice the phase across one cell, 0.18 rad at 6 GHz on 0.5 mm cells. Correct S11 by
-that phase; open and matched ends are right.
+With `termination="short"` S11 is off by twice the phase across one cell, 0.18 rad at 6 GHz on 0.5 mm cells. Open and
+matched ends are right. Multiply S11 by `exp(-2*result.gamma*dx)`, with `dx` the cell size.
 
 ### On a mesh graded along a waveguide the reference plane is shifted with the phase constant of the boundary cell.
 
 Tracker: #3856
 
 With 1 mm cells at the boundary, 2 mm at the port and a shift of 24 mm the phase of S11 was 5.8° off at 15 GHz. Keep the
-cells at the port equal to those at the boundary.
+cells at the port equal to those at the boundary; about 1° is left.
 
 ### A `ModulatedGaussian` on a soft source leaves a static field that falsifies spectra.
 
@@ -221,8 +229,9 @@ Tracker: #1668
 This holds for `add_source` and `add_polarized_source` with any waveform whose time integral is not zero. DFT planes, flux,
 far field and probe spectra are off, a longer run does not help, and the settling check says "pass". In an empty box, 18 mm
 from the source and at half the centre frequency, a plane was off by 0.1 % at bandwidth 0.35, 10 % at the default 0.5 and 23
-% at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at most 0.35. Ports are
-not affected.
+% at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at most 0.35. A circular
+source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by default: give it a
+`ModulatedGaussian` of at most 0.35. Ports are not affected.
 
 ### A strong probe can hide a weak one from the settling check.
 
@@ -250,7 +259,8 @@ Tracker: #3870, #3888, #3881, #3859
 - A dielectric under a metal lid that lies between mesh lines, with `conformal_pec=True`, resonates 6.5 to 8.3 % too high.
   Put the lid on a mesh line.
 - A metal bar from wall to wall on a graded x or y axis ends one cell short when the cells add up to more than the declared
-  length: 2.5 instead of 6.0 GHz for a shorted line. Declare the sum of the cells as the length.
+  length: 2.5 instead of 6.0 GHz for a shorted line. Declare the sum of the
+  cells as the length. Metal sheets, cylinders and imported solids do so on every axis, on a uniform mesh too.
 - A waveguide port with `mode_profile="analytic"` in a guide drawn between mesh lines reads |S11| 0.30 instead of 0.01 near
   cutoff. Keep the default profile.
 
@@ -1711,12 +1721,13 @@ with a longer record.
 Tracker: #2393
 
 This concerns microstrip ports on strips of different width or on different boards, waveguide ports on guides of different
-width, and `n_modes` above 1 with the default `normalize=False`. Reflections and S between ports with equal modes are right.
-On a lossless reciprocal structure S21 and S12 then differ, and the column powers lie above and below 1. S21/S12 was 1.006
-to 1.03 for a step from 1.9 to 5.1 mm on a 1.27 mm board of permittivity 6.15 (1.5 to 4.5 GHz), and 1.55 to 1.13 for a step
-from a 22.86 mm to a 17.78 mm guide (9.5 to 12.8 GHz). With two modes per port a lossless guide returned column powers of
-1.54 and 0.74. A longer record or a finer mesh does not change it. For a reciprocal structure take sqrt(|S21·S12|) as the
-magnitude of both. With several modes per port on equal guides `normalize="flux"` is right.
+width, and `n_modes` above 1 with the default `normalize=False`. The diagonal of S and entries between equal modes are
+right. On a lossless reciprocal structure S21 and S12 then differ, and the column powers lie above and below 1. S21/S12 was
+1.006 to 1.03 for a step from 1.9 to 5.1 mm on a 1.27 mm board of permittivity 6.15 (1.5 to 4.5 GHz), and 1.55 to 1.13 for a
+step from a 22.86 mm to a 17.78 mm guide (9.5 to 12.8 GHz). With two modes per port a lossless guide returned column powers
+of 1.54 and 0.74. A longer record or a finer mesh does not change it, and for guides of different width neither does
+`"flux"`. For a reciprocal structure take sqrt(|S21·S12|) as the magnitude of both. With several modes per port on equal
+guides `normalize="flux"` is right.
 
 ### The microstrip S-matrix can come back non-passive, and says so.
 
@@ -2124,7 +2135,7 @@ When a design parameter changes the permittivity of a vacuum port section,
 `compute_waveguide_s_matrix` differentiates the fields while holding the port
 medium fixed. The check at the nominal vacuum value succeeds without warning.
 The derivative of the S21 phase then counts the distance between the two ports'
-probe planes, not the distance between the planes S is reported at, so its error is
+probe planes, not the distance between the planes S is reported at, so it is wrong by
 the ratio of these two lengths. In an empty guide varied as a whole it was 20 % too small with the
 reported planes at the ports and 60 mm apart, and up to 88 % too large with the planes 24 mm
 inside the ports. The error does not shrink with the mesh or a longer record.
@@ -2461,22 +2472,19 @@ not affected, nor are Lorentz and Drude materials.
 
 Tracker: #3034
 
-S-parameters from a record of such a structure change with record length without
-settling. The settling witness reports this growth, and the warning names the
-identified growing pole, its e-folding time in steps and its largest share at the
-read bins. A passive structure cannot gain energy after its source ends; a longer
-record carries a larger error from this term.
+S-parameters from a record of such a structure change with record length without settling. The settling witness reports this
+growth, and the warning names the identified growing pole, its e-folding time in steps and its largest share at the read
+bins. A passive structure cannot gain energy after its source ends; a longer record carries a larger error from this term.
 
-In a WR-90-size guide with a 22.86 × 2.406 mm cross-section, an eps_r 10 slab
-2.406 mm thick and 2.0 mm from the CPML face holds a TE10 field near 4.76 GHz that
-grows by a factor e about every 3,050 steps at dt 0.765 ps. The measured TE10 growth
-rate falls with distance d close to exp(-2 alpha d), where alpha is the mode's evanescent
-attenuation constant, so a mode near its cutoff falls slowly with distance.
+In a WR-90-size guide with a 22.86 × 2.406 mm cross-section, an eps_r 10 slab 2.406 mm thick and 2.0 mm from the CPML face
+holds a TE10 field near 4.76 GHz that grows by a factor e about every 3,050 steps at dt 0.765 ps. The measured TE10 growth
+rate falls with distance d close to exp(-2 alpha d), where alpha is the mode's evanescent attenuation constant, so a mode
+near its cutoff falls slowly with distance.
 
-A periodic cell under a tilted plane wave does the same without a metal guide, and no message is given. On a sheet of
-eps_r 2.2, 4 mm thick, under a TE wave at 45 degrees and 10 GHz, on 0.4 mm cells and 8 mm from the default absorber, the
-reflected power is 1 % off after 36 ns and 10 % after 47 ns. Use a narrow pulse, end the record soon after the ring-down,
-and compare two lengths; a longer record is worse.
+A periodic cell under a tilted plane wave does the same without a metal guide, and no message names it. On a sheet of eps_r
+2.2, 4 mm thick, under a TE wave at 45 degrees and 10 GHz, on 0.4 mm cells and 8 mm from the default absorber, the reflected
+power at 10 GHz, with a pulse of bandwidth 0.10, is 1 % off after 36 ns and 10 % after 47 ns. Use a narrow pulse, end the
+record soon after the ring-down, and compare two lengths; a longer record is worse.
 
 ### Below about 300 MHz the default absorber reflects, whatever the cell size.
 
