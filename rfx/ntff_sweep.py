@@ -99,6 +99,11 @@ def ntff_sweep(sim, freqs, *, batch_size: int | None = None,
             "ntff_sweep requires sim.add_ntff_box(...) first — it "
             "inherits the box corners but overrides the freq list."
         )
+    if getattr(sim, "_ntff_witness", None) is not None:
+        raise RfxRefusal(
+            "ntff_sweep cannot preserve NTFFWitness bins and projection records. "
+            "Use sim.run() with the declared frequencies."
+        )
     freqs = np.asarray(freqs, dtype=np.float64)
     if freqs.ndim != 1 or freqs.size == 0:
         raise ValueError("freqs must be a non-empty 1-D array of Hz")

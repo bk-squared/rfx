@@ -103,6 +103,12 @@ def is_shape_of(entry: _GeometryEntry | PieceEntry, shape: object) -> bool:
     return drawn_entry(entry).shape is shape or (shape is not None and getattr(entry, "_given", None) is shape)
 
 
+def added_object(entry: _GeometryEntry | PieceEntry) -> object:
+    """Return the object that the caller gave to ``add()``, also where the entry holds a copy or one piece of it."""
+    given = getattr(entry, "_given", None)
+    return drawn_entry(entry).shape if given is None else given
+
+
 def drawn_entry(entry: _GeometryEntry | PieceEntry) -> _GeometryEntry:
     """Return what the caller added, for an entry that may be one piece of it."""
     return getattr(entry, "part_of", entry)

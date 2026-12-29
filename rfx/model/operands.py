@@ -87,8 +87,8 @@ OPERANDS = {
         ("sigma_update", 0, "component conductivity", (OperandKind.SIGMA,)),
         ("mu_update", 1, "component permeability", (OperandKind.MU,)),
         ("sheet", None, "surface-impedance sheet, checked through sheet_impedance", ()))},
-    "materials.components.debye.coefficients.0": (1, "Debye pole medium", frozenset({OperandKind.DEBYE})),
-    **{f"materials.components.lorentz.coefficients.{index}":
+    "materials.components.debye.coefficients.0*": (1, "Debye pole medium", frozenset({OperandKind.DEBYE})),
+    **{f"materials.components.lorentz.coefficients.{index}*":
        (1, "Drude/Lorentz pole medium", frozenset({OperandKind.LORENTZ, OperandKind.DRUDE}))
        for index in (0, 1)},
     **{f"materials.components.{kind}.{field}.*": (0, label, frozenset(kinds))
@@ -241,7 +241,10 @@ def realized_operands(grid, materials, updates, localized) -> tuple[OperandRecor
     """
     records = []
     periodic = tuple(axis in getattr(grid, "periodic_axes", "") for axis in "xyz")
+    edge_poles = getattr(getattr(materials, "components", None), "smoothed_poles", False)
     for name, array in _leaves(materials, "materials", periodic=periodic):
+        if edge_poles and name.replace(".components.cells_view", "") in ("materials.eps_r", "materials.sigma"):
+            continue
         if array.ndim < 3 and name not in ("materials.eps_r", "materials.sigma", "materials.mu_r"):
             continue
         vacuum, label, kinds = material_rule(name)
@@ -255,6 +258,8 @@ def realized_operands(grid, materials, updates, localized) -> tuple[OperandRecor
             continue
         source = value
         if vacuum == "spec":
+            if edge_poles:
+                continue
             import jax.numpy as jnp
             poles, masks = value
             for index, _ in enumerate(poles):

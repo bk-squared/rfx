@@ -74,6 +74,9 @@ transmission take an empty-cell reference with the same drive;
 [At one angle of incidence](/rfx/measure/s-parameters/#at-one-angle-of-incidence) shows it for TE and TM.
 Floquet-port TM extraction remains unavailable.
 
+`phi_deg` turns the plane of incidence about x on the same grid: 0 is the xy plane, 90
+the xz plane. Use `polarization="s"` for TE and `"p"` for TM; `"s"` at 0 is `"ez"`.
+
 Use zero degrees for the normal Ey source (default differentiated Gaussian).
 For oblique TM use a magnitude above 0.01° and below 90°.
 The modulated Gaussian drives a magnetic sheet with peak increment
@@ -371,7 +374,8 @@ add_coaxial_port(position, face="top", *, pin_length=0.005,
 The coaxial calculators build their own line, TEM source, probe planes and
 termination. The port supplies the x/y centre, `face`, the two radii, the
 waveform and `impedance`. `compute_coaxial_two_port` refers S to `impedance` and
-reports the line's TEM impedance as `line_impedances`;
+reports the impedance of the drawn radii as `line_impedances`, which the solved line
+has on every mesh;
 `compute_coaxial_line_reflection` returns Γ at the line and does not use
 `impedance`.
 See the complete example below.

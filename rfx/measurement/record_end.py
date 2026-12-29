@@ -105,7 +105,7 @@ def echo_bound_reason(bound):
         return bound['reason']
     if np.isposinf(float(bound['tau_max'])):
         if (np.isfinite(bound.get('n_max', np.inf)) and np.isfinite(bound.get('D', np.inf)) and bound.get('g', 0.) > 0):
-            return ("cannot judge: no finite echo delay bound for Drude propagation. "
+            return ("cannot judge: no finite echo delay bound for Drude propagation or conduction down to DC. "
                     "Compare complex responses over longer records including late reflections")
         return "cannot judge: no finite echo delay bound"
     return (f"cannot judge: the record ends less than {ECHO_BOUND_FACTOR:g} longest round trips "

@@ -24,7 +24,7 @@ where the step reads it (``core_step_invariants`` on the uniform lane, the
 graded kernel's arguments), within relative
 1e-6; the kernel's own increment for a unit curl at the judged edge is checked
 against the same expression (kernel self-check); then the operand alone is
-scaled 1.7x at the attach, and the builder must follow ("follows" step).
+scaled at the attach (:func:`_moved`), and the builder must follow ("follows" step).
 Expected values never call the code's coefficient helpers.
 """
 
@@ -114,6 +114,11 @@ def _inverse(branch):
     return branch in ('kottke', 'occupancy')
 
 
+def _moved(branch):
+    """The factor on the operand: 1.7 times the permittivity in either form, so no edge is faster than vacuum."""
+    return 1 / 1.7 if _inverse(branch) else 1.7
+
+
 def _operand(components, branch, axis):
     """Return the stepped inverse or tensor diagonal."""
     tensor = components.tensor
@@ -176,7 +181,7 @@ def _scale_on_attach(patch, branch, change, seen):
             axis, edge = change
             name = 'inv_eps' if _inverse(branch) else 'eps'
             moved = list(getattr(tensor, name))
-            moved[axis] = jnp.asarray(moved[axis]).at[edge].multiply(1.7)
+            moved[axis] = jnp.asarray(moved[axis]).at[edge].multiply(_moved(branch))
             result = result._replace(components=replace(
                 result.components, tensor=replace(tensor, **{name: tuple(moved)})))
             seen['scaled'] = True
@@ -322,7 +327,7 @@ def _judge_row(make_scene, entry, branch, kind, *, lane='uniform', extra=None):
     follow = _measure(make_scene, entry, branch, kind, lane=lane, extra=extra,
                       change=(row['axis'], row['edge']))
     assert follow['scaled'], ('the operand was never attached', follow)
-    np.testing.assert_allclose(follow['operand'], 1.7 * row['operand'], rtol=_O2_RTOL)
+    np.testing.assert_allclose(follow['operand'], _moved(branch) * row['operand'], rtol=_O2_RTOL)
     assert follow['control'] == row['control']
     assert follow['ref'] != row['ref']
     np.testing.assert_allclose(follow['increment'], follow['step_cb'], rtol=_O2_RTOL, atol=0.,

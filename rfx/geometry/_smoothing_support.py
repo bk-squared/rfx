@@ -13,7 +13,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
-from rfx.geometry.csg import Box, Cylinder
+from rfx.geometry.csg import Box, Cylinder, Sphere
+
+
+_NUMBERS = {Box: ("corner_lo", "corner_hi"), Cylinder: ("center", "radius", "height"), Sphere: ("center", "radius")}
+_CORNERS = ("center", "corner_lo", "corner_hi")
 
 
 class CellSupport(NamedTuple):
@@ -111,9 +115,100 @@ class WallEnd(NamedTuple):
         delta, half = coordinate - self.center, self.height / 2.0
         return _pick(self.there, xp.maximum(-delta - half, coordinate - self.wall), xp.abs(delta) - half)
 
+    def parts(self):
+        """Each end as a point and how far the end lies beyond it."""
+        center, half = self.center, self.height / 2
+        return (center, half), (_pick(self.there, self.wall, center), _pick(self.there, 0., half))
+
+
+class RodEnds(NamedTuple):
+    """The ends of a traced rod joined from several pieces, each as the piece that gives it was drawn.
+
+    An end is a point and the reach beyond it: a rod's centre and half height, or the wall or a Box face and zero.
+    A single centre and height would round the end that stays while the other one moves.
+    """
+
+    low: Any
+    high: Any
+
+    def ends(self, number=lambda value: value):
+        """The two ends, from the drawn numbers in the precision that ``number`` gives them."""
+        (low, below), (high, above) = self
+        return number(low) - number(below), number(high) + number(above)
+
+    def parts(self):
+        """Each end as a point and how far the end lies beyond it."""
+        return self
+
+    def distance(self, xp, coordinate):
+        """Signed distance of a coordinate on the axis to the nearer end."""
+        (low, below), (high, above) = self
+        return xp.maximum(low - coordinate - below, coordinate - high - above)
+
+
+def end_parts(shape, axis):
+    """The two planar ends of a drawn body on an axis, each as a point and its reach beyond it."""
+    if type(shape) is Box:
+        return (shape.corner_lo[axis], 0.), (shape.corner_hi[axis], 0.)
+    if wall_end(shape) is not None:
+        return wall_end(shape).parts()
+    return ((shape.center[axis], shape.height / 2),) * 2
+
+
+def with_ends(shape, axis, ends, moved):
+    """The body between two other planar ends where ``moved`` holds; elsewhere it keeps the numbers it was drawn with."""
+    low, high = ends.ends()
+
+    def put(values, value):
+        return tuple(jnp.where(moved, value, v) if a == axis else v for a, v in enumerate(values))
+    if type(shape) is Box:
+        return redrawn(shape, corner_lo=put(shape.corner_lo, low), corner_hi=put(shape.corner_hi, high))
+    return _with_end(redrawn(shape, center=put(shape.center, (low + high) / 2),
+                             height=jnp.where(moved, high - low, shape.height)), ends)
+
+
+def with_numbers(shape, number):
+    """The body with ``number`` applied to each coordinate and length; the body itself where that changes none."""
+    old = {name: getattr(shape, name) for name in _NUMBERS.get(type(shape), ())}
+    new = {name: tuple(map(number, value)) if name in _CORNERS else number(value) for name, value in old.items()}
+    if all(a is b for name in old for a, b in (zip(old[name], new[name]) if name in _CORNERS
+                                               else ((old[name], new[name]),))):
+        return shape
+    return redrawn(shape, **new)
+
+
+@jax.enable_x64()
+def double_number(value):
+    """The number as it was drawn, promoted before any arithmetic on it; without a derivative."""
+    if is_tracer(value):
+        return jnp.asarray(jax.lax.stop_gradient(value), dtype=float)
+    return float(value)
+
+
+def in_double(shape):
+    """The body as a plain drawing of the same numbers holds it, in double precision and without a derivative.
+
+    A traced body is moved in the precision of the fields, which rounds its ends anew. Every rule that moves one
+    moves this form of it too (:func:`keep_double`), and every choice between two bodies is made on this form, so that
+    a traced drawing and a plain one choose alike.
+    """
+    kept = getattr(shape, "_in_double", None)
+    return with_numbers(shape, double_number) if kept is None else kept
+
+
+def keep_double(shape, exact):
+    """``shape``, a body moved in the precision of the fields, with ``exact``, the same moved in double precision."""
+    object.__setattr__(shape, "_in_double", exact)
+    return shape
+
+
+def omitted(shape):
+    """A traced piece held by another has a slot in the drawing but supplies no surface or fill."""
+    return getattr(shape, "_omitted", None)
+
 
 def wall_end(shape):
-    """The :class:`WallEnd` of a rod that :func:`end_rod_at_wall` moved, else None."""
+    """The :class:`WallEnd` of a rod that :func:`end_rod_at_wall` moved, or a joined rod's :class:`RodEnds`."""
     return getattr(shape, "_wall_end", None)
 
 
@@ -153,11 +248,13 @@ def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
     """The face that cuts most off the cell, where the nearest face of a body around the sample lies outside it.
 
     On unequal cells a farther face can cut the wide side while the nearest one misses the narrow side. Faces of
-    different axes that cut equally much within ``tie`` share the normal, as equally near ones do.
+    different axes that cut equally much within ``tie`` share the normal, as equally near ones do. Of equally near
+    faces of which one alone cuts the cell, this one has the normal.
     """
-    bulk = (distance < 0) & (normal_support(xp, cell, normal).fill(xp, distance) >= 1) & ~kept
-    if xp is np and not np.any(bulk):
+    around = (distance < 0) & ~kept
+    if xp is np and not np.any(around):
         return distance, normal
+    bulk = around & (normal_support(xp, cell, normal).fill(xp, distance) >= 1)
     faces = []
     for a in range(3):
         ends = span(shape, a)
@@ -177,8 +274,10 @@ def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
         depth = shape.radius - radial
         faces.append((depth, xp.where(square > 0, (support.outer - depth) / support.length, 0.), support.length,
                       outward))
-    largest = 0.
-    for _, share, _, _ in faces:
+    largest, near, cutting, alone = 0., 0, 0, False
+    for depth, share, width, _ in faces:
+        close, cut = depth <= tie - distance, share > tie / width
+        near, cutting, alone = near + close, cutting + cut, alone | (close & cut)
         largest = xp.maximum(largest, share)
     count, reach, direction = 0, 0., (0., 0., 0.)
     for depth, share, width, outward in faces:
@@ -186,7 +285,7 @@ def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
         count = count + tied
         reach = reach + xp.where(tied, depth, 0.)
         direction = tuple(d + xp.where(tied, n, 0.) for d, n in zip(direction, outward))
-    cuts = bulk & (count > 0)
+    cuts = (bulk | (around & alone & (near > 1) & (cutting == 1))) & (count > 0)
     square = sum(d ** 2 for d in direction)
     size = xp.sqrt(xp.where(cuts, square, 1.))
     distance = xp.where(cuts, -reach / xp.maximum(count, 1), distance)
@@ -219,6 +318,10 @@ class Surface:
                 distance, normal = _cutting_face(xp, shape, points, self.cell, distance, normal, kept,
                                                  _normal_tie(self.grid))
             fill = normal_support(xp, self.cell, normal).fill(xp, distance)
+        if (hidden := omitted(shape)) is not None:
+            distance = xp.where(hidden, xp.inf, distance)
+            if fill is not None:
+                fill = xp.where(hidden, -1., fill)
         if self.distance is None:
             self.distance, self.normal, self.image, self._fill = distance, normal, image, fill
             self.source = xp.asarray(index, dtype=xp.int32)

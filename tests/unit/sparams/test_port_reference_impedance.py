@@ -392,11 +392,13 @@ def test_coax_two_port_gradient_carries_the_line_impedance_term(monkeypatch):
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
 def test_coax_two_port_fill_only_scale_carries_the_line_impedance(monkeypatch):
-    """Scaling the fill changes the TEM impedance even when PEC cells stay at unity."""
-    from rfx.sources.coaxial_port import PTFE_EPS_R
+    """Scaling the fill changes the TEM impedance even when PEC cells stay at unity.
+
+    The fill holds the permittivity of PTFE over the factor of the drawn radii.
+    """
     run, _, z_tem = _coax_two_port(monkeypatch)
     run(None)
-    fill = np.asarray(seen["eps_r"]) == np.float32(PTFE_EPS_R)
+    fill = np.asarray(seen["eps_r"]) > 1.
     assert fill.any()
     res = run(jnp.asarray(np.where(fill, 1.21, 1.0)))
     z_line = z_tem / 1.1

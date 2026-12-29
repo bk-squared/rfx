@@ -18,6 +18,7 @@ from rfx.core.dft_utils import dft_window_weight as _dft_window_weight
 from rfx.core.scale import Scaled, scaled_sums, wave_ratio
 from rfx.measurement.dft import phase as _dft_phase, accumulate as _accumulate, compensated_add
 from rfx.measurement.plan import field_channel
+from rfx.measurement.plane_records import dft_plane_shape
 from rfx.grid import Grid
 from rfx.stepping.probe_loop import resolve_extractor_axes
 from rfx.boundaries.cpml import apply_cpml_e, apply_cpml_h, init_cpml
@@ -594,6 +595,9 @@ class DFTPlaneProbe(NamedTuple):
     open_fraction : (n1, n2) float or None
         Open fraction of each E edge where conformal metal cuts cells. The accumulator is the field; its
         product with this fraction is the edge voltage per cell length, the term of a sum over whole cells.
+    tilt : tuple
+        (axis, wavenumber in rad/m) for each transverse axis along which an oblique Bloch source sets the
+        phase ``exp(-j k x)`` of the field at positive frequencies. Empty at normal incidence.
     """
     accumulator: jnp.ndarray
     freqs: jnp.ndarray
@@ -607,6 +611,7 @@ class DFTPlaneProbe(NamedTuple):
     compensation: jnp.ndarray | None = None
     image: int = 0
     open_fraction: jnp.ndarray | None = None
+    tilt: tuple = ()
 
 
 def init_dft_plane_probe(
@@ -639,23 +644,7 @@ def init_dft_plane_probe(
     image : int
         Cells between the declared coordinate and ``index``.
     """
-    if axis == 0:
-        plane_shape = (grid_shape[1], grid_shape[2])
-    elif axis == 1:
-        plane_shape = (grid_shape[0], grid_shape[2])
-    else:
-        plane_shape = (grid_shape[0], grid_shape[1])
-
-    if region is not None:
-        lo1, hi1, lo2, hi2 = region
-        if not (0 <= lo1 < hi1 <= plane_shape[0]
-                and 0 <= lo2 < hi2 <= plane_shape[1]):
-            raise ValueError(
-                f"DFT plane region {region} is outside transverse shape "
-                f"{plane_shape}."
-            )
-        plane_shape = (hi1 - lo1, hi2 - lo2)
-
+    plane_shape = dft_plane_shape(grid_shape, axis, region)
     nf = len(freqs)
     _cdtype = jnp.complex128 if jax.config.x64_enabled else jnp.complex64
     acc = jnp.zeros((nf,) + plane_shape, dtype=_cdtype)

@@ -770,33 +770,30 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
 
     aniso_eps = None
     if subpixel_smoothing:
-        if debye_spec is not None or lorentz_spec is not None:
+        if subpixel_smoothing is not True and (debye_spec is not None or lorentz_spec is not None):
             sim._refuse_unsupported_run_kwargs(
                 "non-uniform mesh with Debye/Lorentz materials",
                 {"subpixel_smoothing": subpixel_smoothing},
-                instead="remove the Debye/Lorentz poles",
-                reason_overrides={"subpixel_smoothing":
-                    "the dispersive E update does not read the smoothed "
-                    "per-component permittivity tensor, so interfaces "
-                    "would get scalar eps"},
-            )
-        else:
-            from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
-            from rfx.geometry.smoothing import (
-                smoothed_shape_pairs, warn_unextendable_shapes, warn_curved_high_contrast,
-            )
-            shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
-            refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
-            from rfx.model.realization_integrals import begin
-            begin(sim, grid, shapes=shape_eps_pairs, smoothing=subpixel_smoothing)
-            if subpixel_smoothing != "full_tensor":
-                warn_curved_high_contrast(shape_eps_pairs, sim=sim)
-            warn_unextendable_shapes([u for u in _unextendable if not u.conductor])
-            if shape_eps_pairs:
-                from rfx.model.tensor_operands import smoothed_eps
-                aniso_eps = smoothed_eps(sim, grid, materials, shape_eps_pairs, subpixel_smoothing,
-                                         sigma_given=sigma_override is not None)
+                instead="use subpixel_smoothing=True",
+                reason_overrides={"subpixel_smoothing": "only diagonal smoothing builds edge poles"})
+        from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
+        from rfx.geometry.smoothing import (
+            smoothed_shape_pairs, warn_unextendable_shapes, warn_curved_high_contrast,
+        )
+        shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
+        from rfx.model.realization_integrals import begin
+        begin(sim, grid, shapes=shape_eps_pairs, smoothing=subpixel_smoothing)
+        if subpixel_smoothing != "full_tensor":
+            warn_curved_high_contrast(shape_eps_pairs, sim=sim)
+        warn_unextendable_shapes([u for u in _unextendable if not u.conductor])
+        if shape_eps_pairs:
+            from rfx.model.tensor_operands import smoothed_eps
+            aniso_eps = smoothed_eps(sim, grid, materials, shape_eps_pairs, subpixel_smoothing,
+                                     sigma_given=sigma_override is not None)
 
+    from rfx.model.smoothed_poles import edge_specs
+    debye_spec, lorentz_spec = edge_specs(subpixel_smoothing, aniso_eps, debye_spec, lorentz_spec)
     if getattr(sim, "_interface_eps", "sampled") == "dual_average":
         from rfx.geometry.rasterize_grid import unpadded_high_walls
         aniso_eps = assemble_interface_eps_nu(sim, grid, materials, pec_mask=pec_mask, high_wall=unpadded_high_walls(grid))
@@ -1000,11 +997,20 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if sim._ntff is not None:
         from rfx.farfield import make_ntff_box, init_ntff_data
         ntff_box = make_ntff_box(grid, *sim._ntff)
+        if getattr(sim, '_ntff_witness', None) is not None and (until_decay is not None or stop_fn is not None):
+            from rfx.errors import RfxRefusal
+            raise RfxRefusal('ntff:witness-record: fixed-length run required')
+        from rfx.measurement.ntff_witness import prepare_for_run
+        from rfx.runners.ntff_identification import identification_settings
+        ntff_box = prepare_for_run(sim, ntff_box, grid, n_steps,
+            materials=materials, debye=debye_spec, lorentz=lorentz_spec,
+            smoothing=subpixel_smoothing, field_dtype=field_dtype or jnp.float32,
+            **identification_settings())
         ntff_data_init = init_ntff_data(ntff_box, field_dtype=field_dtype)
 
     from rfx.current_moments import monitor_for_simulation as _cm_for_sim
     current_moments = _cm_for_sim(
-        sim, grid, periodic=grid.step_periodic, conductors=conductors,
+        sim, grid, periodic=grid.step_periodic, conductors=conductors, realized=materials,
         overrides={"eps_r": eps_override, "sigma": sigma_override,
                    "pec_mask": pec_mask_override,
                    "pec_occupancy": pec_occupancy_override,

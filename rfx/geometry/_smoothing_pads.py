@@ -64,11 +64,12 @@ def end_on_the_wall(shape, node_coords, grid):
     """
     from dataclasses import replace
 
+    import jax
     import jax.numpy as jnp
 
     from rfx.core.jax_utils import is_tracer
     from rfx.geometry._smoothing_stack import keep_end_rounding
-    from rfx.geometry._smoothing_support import concrete_number, end_rod_at_wall
+    from rfx.geometry._smoothing_support import double_number, end_rod_at_wall, in_double, keep_double
     from rfx.geometry.csg import Box, Cylinder
     from rfx.geometry.rasterize_grid import volume_domain_faces
 
@@ -80,22 +81,26 @@ def end_on_the_wall(shape, node_coords, grid):
         declared, wall = map(float, face)
         if wall - declared <= 32 * np.finfo(float).eps * wall:
             continue
-        if rod:
-            center, half = concrete_number(shape.center[axis]), concrete_number(shape.height) / 2
-            lo, hi = center - half, center + half
-        else:
-            lo, hi = concrete_number(shape.corner_lo[axis]), concrete_number(shape.corner_hi[axis])
+        exact = drawn = in_double(shape)
         band = node_tie_tol(declared, _axis_cells(nodes)[1])
-        ends_there = (abs(hi - declared) <= band) & (hi - lo > band)
-        traced = is_tracer(ends_there)
-        if not traced and not ends_there:
-            continue
-        if rod:
-            shape = keep_end_rounding(end_rod_at_wall(shape, wall, ends_there), shape)
-        else:
-            corner = list(shape.corner_hi)
-            corner[axis] = jnp.where(ends_there, wall, hi) if traced else wall
-            shape = replace(shape, corner_hi=tuple(corner))
+
+        def ended(body, there):
+            if rod:
+                return end_rod_at_wall(body, wall, there)
+            corner = list(body.corner_hi)
+            corner[axis] = jnp.where(there, wall, corner[axis]) if is_tracer(there) else wall
+            return replace(body, corner_hi=tuple(corner))
+        with jax.enable_x64():
+            if rod:
+                center, half = double_number(exact.center[axis]), double_number(exact.height) / 2
+                lo, hi = center - half, center + half
+            else:
+                lo, hi = double_number(exact.corner_lo[axis]), double_number(exact.corner_hi[axis])
+            ends_there = (abs(hi - declared) <= band) & (hi - lo > band)
+            if not is_tracer(ends_there) and not ends_there:
+                continue
+            exact = ended(exact, ends_there)
+        shape = keep_double(keep_end_rounding(ended(shape, ends_there), shape, (exact, drawn)), exact)
     return shape
 
 
@@ -105,6 +110,24 @@ def _continue_on_traced_axes(shape, node_coords, pads, faces):
     Whether a dielectric reaches the absorber depends on the widths, so its new end is a traced number.
     ``faces`` are the ``volume_domain_faces`` of the grid.
     """
+    import jax
+
+    from rfx.core.jax_utils import is_tracer
+    from rfx.geometry._smoothing_stack import keep_end_rounding
+    from rfx.geometry._smoothing_support import double_number, in_double, keep_double
+
+    moved = _continued(shape, node_coords, pads, faces)
+    if moved is shape:
+        return shape
+    drawn = in_double(shape)
+    with jax.enable_x64():
+        exact = _continued(drawn, [double_number(nodes) if is_tracer(nodes) else nodes
+                                              for nodes in node_coords], pads, faces)
+    return keep_double(keep_end_rounding(moved, shape, (exact, drawn)), exact)
+
+
+def _continued(shape, node_coords, pads, faces):
+    """:func:`_continue_on_traced_axes` in the precision of the numbers given."""
     import jax.numpy as jnp
 
     from rfx.core.jax_utils import is_tracer

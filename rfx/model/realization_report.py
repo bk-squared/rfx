@@ -41,6 +41,45 @@ def rebuild_view(sim, solved, smoothing, conformal=None):
     return record
 
 
+def smoothed_rows(sim, mode):
+    """The size rows of the dielectrics as a run with this ``subpixel_smoothing`` solves them, by label.
+
+    Each comes with the bodies judged together with it. The run's own averages are formed on a fresh assembly, and a
+    smoothing mode that the run refuses for this model is refused here too.
+    """
+    import copy
+    from types import SimpleNamespace
+    from rfx._declarations import release_inspection
+    from rfx.geometry.composite import entry_labels
+    from rfx.model.conductors import PreparedSolve, preview_port_stages
+    from rfx.model.realization_withheld import AVERAGED
+    from rfx.model.realization_integrals import quantities, read_rows
+    from rfx.runners._smoothing_admission import refuse_forward_smoothing
+
+    refuse_forward_smoothing(sim, subpixel_smoothing=mode, eps_override=None, pec_occupancy=None, design_occupancy=None)
+    code = {True: 1, "full_tensor": 2, "kottke_pec": 3}[mode]
+    reader = copy.copy(sim)
+    release_inspection(reader)
+    root = PreparedSolve(reader, realization_options=(code, False), report_only=True).take()
+    root = preview_port_stages(reader, root)
+    _integrals(reader, root, SimpleNamespace(rows=()), code, conformal=False)
+    labels = entry_labels(reader)
+    groups = quantities(root.grid).get("groups", {})
+    return {row.label: (row, tuple(labels[k] for k in groups.get(labels.index(row.label), ()) if labels[k] != row.label))
+            for row in read_rows(root.realization_table.rows, root.grid, reader)
+            if row.family == "material" and row.model == AVERAGED}
+
+
+def with_smoothed_rows(rows, solved):
+    """The size rows with those of the averaged dielectrics in the place of the whole-cell ones."""
+    return tuple(solved[row.label][0] if row.label in solved else row for row in rows)
+
+
+def use_smoothed_rows(sim, table, mode):
+    """Put the sizes of the averaged dielectrics into a table."""
+    object.__setattr__(table, "rows", with_smoothed_rows(table.rows, smoothed_rows(sim, mode)))
+
+
 def _integrals(sim, root, table, smoothing, conformal=None):
     """Use the solver's producers for optional fill and open-area quantities."""
     if conformal is None:

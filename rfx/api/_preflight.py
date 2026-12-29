@@ -304,6 +304,7 @@ class _PreflightMixin:
         check_ad_memory: bool = False,
         n_steps_for_memory: int | None = None,
         available_memory_gb: float | None = None,
+        subpixel_smoothing: bool | str = False,
     ) -> "PreflightReport":
         """Run all pre-simulation checks and return warnings.
 
@@ -336,6 +337,9 @@ class _PreflightMixin:
             Step count for AD memory sizing. Required when check_ad_memory.
         available_memory_gb : float or None
             Override VRAM detection. If None, best-effort via JAX devices.
+        subpixel_smoothing : bool or str
+            The value you will pass to ``run()`` or ``forward()``. The size
+            findings of dielectrics then judge the averaged body, not whole cells.
 
         Returns
         -------
@@ -348,7 +352,7 @@ class _PreflightMixin:
         return self._preflight_impl(
             strict=strict, check_ntff=check_ntff, check_resolution=check_resolution,
             check_ad_memory=check_ad_memory, n_steps_for_memory=n_steps_for_memory,
-            available_memory_gb=available_memory_gb,
+            available_memory_gb=available_memory_gb, subpixel_smoothing=subpixel_smoothing,
         )
 
     from rfx.preflight._impl import _preflight_impl
