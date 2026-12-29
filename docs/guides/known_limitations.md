@@ -1029,14 +1029,10 @@ cell widths. When separate extents are unavailable, the check uses the
 volume-equivalent length of the shape or material union if a reference exists.
 Standalone `preflight()` checks the cell mask.
 
-The pin may stand in a medium with conductivity or with Debye, Lorentz or Drude poles: the edges beside it get the same
-quarter of its conductivity and of each pole as of its permittivity. The polarization arrays include these edges even
-where they extend beyond the material. On a uniform mesh and a graded mesh the probe and port records agree with
-full-grid storage for all three pole families. Pins of 0.025 mm radius between plates were compared
+The pin may stand in a medium with conductivity or with Debye, Lorentz or Drude poles, on one device or several
+(`tests/contracts/test_wire_radius_poles.py`). Pins of 0.025 mm radius between plates were compared
 with the closed form from 6 to 14 GHz, in media of permittivity 2 with and without a pole or conductivity: the largest
-impedance error was 2.4 to 4.0 % on 0.5 mm cells, 0.6 to 0.9 % on 0.25 mm and 0.16 to 0.25 % on 0.125 mm.
-A run on several devices refuses a pole on the pin's own edge, and every run refuses a pole there whose strength or
-damping varies in space (`tests/contracts/test_wire_radius_poles.py`). Both read the finished cells.
+impedance error was 1.9 to 3.5 % on 0.5 mm cells, 0.3 to 0.6 % on 0.25 mm and 0.06 to 0.10 % on 0.125 mm.
 Resolve larger wire ports geometrically with a coax feed or a volume wire.
 Each halving of the transverse cell adds `ω·(μ0·ℓ/2π)·ln 2` of series reactance
 to a port of length `ℓ` without `radius=`, about 5 Ω per halving at 5.8 GHz for a
@@ -1287,6 +1283,16 @@ in-record DFT still amplifies the share whenever the channel is just above its
 group's 1% cutoff. If you expect slow ringing above
 the specified band, check a longer record and a band that includes the slow modes.
 
+### S between microstrip ports on strips of different width is not scaled to power.
+
+Tracker: #2393
+
+S between two microstrip ports is the ratio of their voltage waves. That is the power-wave ratio only when both strips carry the
+same power for the same voltage and current. On a lossless step between strips of 1.9 and 5.1 mm on a 1.27 mm board of
+permittivity 6.15, S21/S12 was 1.006, 1.019 and 1.030 at 1.5, 3 and 4.5 GHz, and up to 5 % off 1 on another board. The column
+powers then lie above and below 1. A longer record or a finer mesh does not change it. For a reciprocal structure take
+sqrt(|S21·S12|) as the magnitude of both. S11, S22 and S between two equal strips are right.
+
 ### The microstrip S-matrix can come back non-passive, and says so.
 
 Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/test_msl_forward_identity.py::test_a_nonpassive_extraction_is_named_bin_by_bin_in_one_warning)
@@ -1297,8 +1303,8 @@ differentiates are one function. When a bin's largest singular value exceeds 1
 (beyond float32 rounding) the call warns with the bin count and the worst value,
 and `result.sigma_max_excess` carries the per-bin amount. A passive structure
 cannot do that: read it as a record that ended before ring-down or a mesh too
-coarse for the geometry (`settling_db`, `reliable`), or as a thin absorber close
-to the line (the next two entries), not as gain.
+coarse for the geometry (`settling_db`, `reliable`), as a thin absorber close
+to the line (the next two entries), or as two ports on strips of different width (entry above), not as gain.
 `enforce_passivity=True` returns the projected matrix instead. On a reflecting
 fixture the raw S is what the record keeps: on settled 40-period records the
 microstrip chain battery's open-stub notch reaches a maximum column power of
@@ -1509,9 +1515,11 @@ alone need not improve agreement.
 When a design parameter changes the permittivity of a vacuum port section,
 `compute_waveguide_s_matrix` differentiates the fields while holding the port
 medium fixed. The check at the nominal vacuum value succeeds without warning.
-In a [TE10 example](https://github.com/bk-squared/rfx/issues/3243#issuecomment-7666976577)
-at 8, 9 and 10 GHz, the magnitude of the S21 phase derivative was about 15%
-smaller than the concrete central difference for the same 1500 steps.
+The derivative of the S21 phase then counts the distance between the two ports'
+probe planes, not the distance between the planes S is reported at, so its error is
+the ratio of these two lengths. In an empty guide varied as a whole it was 20 % too small with the
+reported planes at the ports and 60 mm apart, and up to 88 % too large with the planes 24 mm
+inside the ports. The error does not shrink with the mesh or a longer record.
 At a dielectric-filled port, the traced call instead raises a section error.
 
 For vacuum ports, keep the port sections independent of the design parameter.
@@ -1550,16 +1558,18 @@ Tracker: none — accepted limitation (refused at default: tests/unit/sparams/te
 - an override whose permittivity varies under a port line between its feed plane and its first probe. The move uses one line over that length; keep the override uniform there or move the probes with `n_probe_offset`.
 - a call under `jax.jit`, where the override has no values to check (`::test_override_without_values_is_refused_under_jit`). Call it outside `jax.jit`; `jax.grad` and `jax.jacfwd` work.
 
-### A two-stub microstrip stopband filter's group delay misses the 1 % bar against HFSS
+### A two-stub microstrip stopband filter's group delay is at the 1 % bar against HFSS, and its stopband minima are shallower
 
 Tracker: #2203
 
 On a two-stub microstrip stopband filter on the edge-aware non-uniform mesh (`rfx.mesh_edges.edge_aware_profiles`),
-the passband group delay over 5.0–5.6 GHz is 1.06 % above an HFSS reference. With the mesh it changes little at the fine
-end: 1.44, 1.14 and 1.06 % at h/4, h/8 and h/12, where h is the substrate thickness. Near the stopband edges the per-bin
+the passband group delay over 5.0–5.6 GHz is 0.7 to 1.0 % above an HFSS reference at h/12, where h is the substrate
+thickness: at the 1 % bar. It falls with the mesh, from 1.1–1.4 % at h/4 over 0.8–1.1 % at h/8. The range is the choice of
+the line constant (HFSS's or rfx's own, 0.6 % apart) and impedance (50.8 to 51.5 Ω) that move S along the feed lines to
+HFSS's ports. Near the stopband edges the per-bin
 difference is larger and not flat. The stopband minima are shallower in rfx: −35 and −41 dB, against −39 and −59 dB in
-HFSS. The cause is not known. On a uniform mesh the gap is larger and falls first order with the cell (3.86, 2.44 and
-1.96 %), because a free PEC sheet edge is solved 0.35 cell beyond its last node.
+HFSS. The cause of that is not known. On a uniform mesh the delay gap is larger,
+because a free PEC sheet edge is solved 0.35 cell beyond its last node.
 The stopband minima also move with the feed length: with longer feeds they are 5.8 and 16.6 dB deeper, and the
 passband `|S21|` moves by at most 0.68 dB. No message reports it (largest singular value of S 1.001). The MSL port's
 power reading near its plane (entry above) probably contributes, because the feed change moves the probes; this is not measured.

@@ -74,8 +74,8 @@ see the same grid.
 
 | `normalize` | Runs | What it corrects | Use it for |
 |---|---|---|---|
-| `False` (default) | one per port | nothing; magnitudes carry a few-percent Yee impedance error | \|S11\| of strong reflectors (shorts, high-Q loads) on a uniform mesh |
-| `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed. Not for \|S11\| of strong reflectors (use `False`). |
+| `False` (default) | one per port | nothing | general use on a uniform mesh with one mode per port, gradients included |
+| `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed |
 | `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use below the second mode's cutoff (above it, \|S\| of a one-mode port holds the power of every mode: use `n_modes=2`); recommended on a graded mesh (`normalize=False` is refused there). Power and phase are both read at the reference plane, `ref_offset` cells inside the port |
 
 `normalize=True` divides every entry by the incident wave of an empty-guide

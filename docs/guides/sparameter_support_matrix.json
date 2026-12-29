@@ -483,7 +483,7 @@
         "absolute |S| unvalidated — openEMS referee pending",
         "with enforce_passivity=True (default) the returned diagonal is a JOINT SVD-projected value, not the raw per-family measurement — on the committed test fixture it differs markedly from the unprojected value; read S_raw/passivity_correction for what was measured",
         "off-diagonal phase provisional (cross-family reference-plane mismatch)",
-        "per-column power is an ALGEBRAIC IDENTITY on the flux channel and is not a passivity check; reciprocity is the only independent internal witness",
+        "per-column power is an ALGEBRAIC IDENTITY on the flux channel and is not a passivity check; reciprocity is the only independent internal witness, and it acts between two microstrip ports only",
         "residual reciprocity disagreement traced to a driven-port diagonal; which diagonal is open (issue #313 wire port-cell vs the MSL analytic Z0 anchor)",
         "waveguide, Floquet, coaxial, TFSF, bare sources, 0-ohm ports, mixed lumped+wire sets, reference_plane_cells, non-uniform meshes and SBP-SAT are all rejected loudly"
       ],
@@ -497,7 +497,7 @@
         "tests/unit/sparams/test_mixed_port_sparam.py"
       ],
       "numeric_metrics": [
-        "reciprocity is the only independent internal check; the method warns above reciprocity_tol (default 0.06) (rfx/sparams/mixed.py, tests/unit/sparams/test_mixed_port_sparam.py)",
+        "reciprocity is the only independent internal check, between two microstrip ports only, since a column driven at a lumped or wire port is refused; the method warns above reciprocity_tol (default 0.06) (rfx/sparams/mixed.py, tests/unit/sparams/test_mixed_port_sparam.py)",
         "absolute magnitude not compared with another solver; column power is an identity of the flux normalization, not a passivity check"
       ],
       "validated_scope": "NONE — this is a diagnostic CALCULATION over the already-registered lumped/wire and microstrip_line port families, not a new port primitive and not a validated result. It is listed so the matrix does not read as 'mixed families are impossible in rfx', which the per-extractor limits elsewhere in this document would otherwise imply. Those per-extractor statements remain accurate: compute_msl_s_matrix, the lumped/wire scan driver, and the coaxial calculators each still reject foreign port families.",

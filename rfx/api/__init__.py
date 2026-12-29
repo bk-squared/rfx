@@ -979,7 +979,7 @@ class Simulation(
             local self-field model requires a square, locally uniform
             transverse mesh, uniform spacing along the pin, and radius
             <= 0.2 times the transverse spacing. Supported
-            on single-device, nondispersive 3-D second-order Yee run/forward;
+            on 3-D second-order Yee run/forward, also in a medium with poles;
             unsupported solvers and material updates raise before stepping.
         excite : bool (default True)
             When True the port has BOTH a resistive termination AND a
@@ -1010,13 +1010,15 @@ class Simulation(
             ``Zc^2 = (V1^2 - V2^2)/(I1^2 - I2^2)`` (never the nominal
             port impedance) and phase-only de-embedding to the port plane
             with the MEASURED per-bin beta from the same two planes.
-            The Phase-0 closed-box flux referee showed the port-cell wave
-            pair does not conserve power (the port plane is near-field
-            dominated) while the plane waves close the power budget at
-            all bins; the plane path removes the drive-side |S21|
-            deflation kappa(f) = 1.49-1.86.
-            ``None`` (default) keeps the shipped port-cell behaviour,
-            byte-identical. Opted ``S_jj`` uses the same Re Zc plane waves as S21,
+            ``None`` (default) forms S from each port's gap voltage and
+            its drive, referred to the port itself. That S conserves power
+            where the gap voltage divides equally across the port's edges,
+            as on a pin that fills the gap between two conductors. A pin over
+            part of a gap can miss it: 3 of 5 cells at relative permittivity
+            3 gave a column power of 0.90 at 8 GHz. The planes move the
+            reference into the line. With planes, S11 of a short or
+            an open has a wrong phase around certain frequencies (see the
+            known limitations). Opted ``S_jj`` uses the same Re Zc plane waves as S21,
             unlike the default. ``forward(port_s11_freqs=...)`` returns the
             same S, with derivatives, on one device and a uniform mesh, for
             wire ports only and without ``ringdown=``. Requires a wire port

@@ -26,8 +26,8 @@ def full_box(shape):
     return PoleBox(tuple((0, int(n)) for n in shape), tuple(shape))
 
 
-def mask_support(shape, masks, periodic=(False,) * 3, *, high_wall, weights=None, shares=()):
-    """Bound the final edge weights, including wall, seam and pin transfers."""
+def mask_support(shape, masks, periodic=(False,) * 3, *, high_wall, weights=None):
+    """Bound the final edge weights, including wall and seam transfers."""
     if weights is not None:
         if any(w is None for w in weights):
             return full_box(shape)
@@ -41,13 +41,7 @@ def mask_support(shape, masks, periodic=(False,) * 3, *, high_wall, weights=None
                         indices |= np.asarray(w.any(axis=tuple(i for i in range(3) if i != axis)))
             return _bounds(reach, shape)
     box = masks.box if isinstance(masks, PoleMasks) else _incident_box(shape, masks, periodic, high_wall)
-    if not shares or box == full_box(shape):
-        return box
-    bounds = box.bounds
-    for _, pin, destination in shares:
-        if all(lo <= i < hi for (lo, hi), i in zip(box.bounds, pin)):
-            bounds = tuple((min(lo, i), max(hi, i + 1)) for (lo, hi), i in zip(bounds, destination))
-    return PoleBox(bounds, tuple(shape))
+    return box
 
 
 def _incident_box(shape, masks, periodic, high_wall):

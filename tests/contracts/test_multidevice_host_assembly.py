@@ -616,7 +616,7 @@ def test_reachable_container_subclasses_preserve_semantics():
     original = sim._extra_inputs
     from rfx.sources.wire_radius import _RadiusContours
     sim._radius_inputs = _RadiusContours((caller, None, None), ((2, (6, 6, 6)),),
-                                         shares=((2, (6, 6, 6), (7, 6, 6)),))
+                                         h_edges=((0, (6, 6, 6)),))
     original_radius = sim._radius_inputs
 
     @entry_scope
@@ -630,7 +630,7 @@ def test_reachable_container_subclasses_preserve_semantics():
         assert sim._ports.label == 'port-list'
         assert type(sim._radius_inputs) is _RadiusContours
         assert sim._radius_inputs.edges == ((2, (6, 6, 6)),)
-        assert sim._radius_inputs.shares == ((2, (6, 6, 6), (7, 6, 6)),)
+        assert sim._radius_inputs.h_edges == ((0, (6, 6, 6)),)
         assert sim._radius_inputs[0] is sim._extra_inputs[1]
 
     execute()

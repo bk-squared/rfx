@@ -766,7 +766,7 @@ def pole_component_weights(mask, periodic=(False, False, False), *, high_wall: t
                                 high_wall=high_wall, cell_sizes=cell_sizes)
 
 
-def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, contours=None, wire_factors=None):
+def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, wire_factors=None):
     if spec is None:
         return None
     from rfx.materials.pole_map import sample_spec, is_map, build_map_coeffs
@@ -781,11 +781,8 @@ def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=N
     from rfx.model.pole_support import mask_support
     weights = tuple(pole_component_weights(_view_wall_cells(m, grid, view, high_wall), periodic,
                     high_wall=high_wall, cell_sizes=cell_sizes, field_dtype=field_dtype) for m in masks)
-    from rfx.sources.wire_radius import share_pole_weights
-    weights = share_pole_weights(weights, contours, shape, poles)
     box = None if view is not None else mask_support(
-        shape, masks, periodic, high_wall=high_wall, weights=weights,
-        shares=getattr(contours, "shares", ()))
+        shape, masks, periodic, high_wall=high_wall, weights=weights)
     if wire_factors is not None and (grid is None or not any(is_map(p) for p in poles)):
         weights = tuple(scale_electric(w if w is not None else (jnp.ones(shape),) * 3, wire_factors)
                         for w in weights)
@@ -898,7 +895,6 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
                                periodic, high_wall=high_wall, cell_sizes=widths)
     factors = materials.wire_factors
     mu_wire = magnetic_increments(mu, lumped_components(materials.mu_r_wire), factors)
-    contours = materials.mu_r_wire if view is None else None
     eps_update = add_lumped_eps(eps, materials.eps_r_lumped)
     sigma_update = finish_sigma(sigma, sigma_lumped, materials)
     eps_update = scale_electric(eps_update, factors)
@@ -909,10 +905,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         eps_update, sigma_update, mu_update,
         _realize_poles(debye_spec, periodic, "Debye", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype, contours=contours, wire_factors=factors),
+                       field_dtype=field_dtype, wire_factors=factors),
         _realize_poles(lorentz_spec, periodic, "Lorentz", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype, contours=contours, wire_factors=factors),
+                       field_dtype=field_dtype, wire_factors=factors),
         materials, tuple(periodic), _component_grid_key(grid, view),
         pole_sets_judged=pole_sets_judged)
 

@@ -118,11 +118,8 @@ def compute_waveguide_s_matrix(
         Controls the S-parameter extraction algorithm:
 
         ``False`` (default) — modal V/I decomposition, no reference
-        run.  Magnitude includes Yee impedance mismatch
-        (Z_TE_num/Z_TE_exact ≈ 3 % at dx/λ = 0.07).  Use for
-        |S11| of strong reflectors (PEC short, high-Q resonators)
-        where this error is smaller than the ±10–20 % round-trip
-        dispersion error introduced by ``normalize=True``.  On the
+        run.  On a settled record of an 8 or 12 cell wide guide, |S11| of a
+        metal short is 1 within 1e-4, as with ``True`` and ``"flux"``.  On the
         differentiable chain: a traced ``eps_override`` /
         ``sigma_override`` flows through it.
 
@@ -144,9 +141,9 @@ def compute_waveguide_s_matrix(
         Poynting-vector DFT (|S|² = P_flux / P_inc), phase from
         modal V/I. Both use the section at ref_offset. The reporting
         shift changes phase after sampling. The auxiliary probe_offset
-        plane does not set the matrix power. Corrects the Z_TE impedance-mismatch error
-        in S11 and the round-trip dispersion error in the
-        ``normalize=True`` diagonal formula.  Costs 2 × N_ports
+        plane does not set the matrix power. The magnitudes need no
+        mode impedance, except a reflection well below 0.03, whose size
+        is that of the modal wave.  Costs 2 × N_ports
         FDTD runs (same as ``normalize=True``).  On the
         differentiable chain like ``False``. On the uniform lane the
         result promotes field, frequency, and JAX default float precision,
@@ -289,10 +286,7 @@ def compute_waveguide_s_matrix(
             "compute_waveguide_s_matrix(normalize=False): S21 and "
             "S-parameter phase include Yee numerical dispersion. "
             "normalize=True also retains propagation between the declared "
-            "planes, using the reference incident wave for every entry. "
-            "For |S11| of strong reflectors (PEC short, resonators) "
-            "normalize=False is more accurate — see the normalize "
-            "parameter docstring.", AccuracyWarning,
+            "planes, using the reference incident wave for every entry.", AccuracyWarning,
             stacklevel=2,
         )
     entries = _waveguide_stages._validate_waveguide_ports(

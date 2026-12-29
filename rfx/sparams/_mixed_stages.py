@@ -277,8 +277,7 @@ def _check_mixed_flux(
                 f"{sorted(_pec_faces) or 'not PEC'}, so the box would "
                 "not be closed and P_net would be wrong. Use "
                 "BoundarySpec(z=Boundary(lo='pec', ...)), or pass "
-                "magnitude_channel='wave' (which carries the "
-                "port-cell deflation instead)."
+                "magnitude_channel='wave' (diagnostic)."
             ), _diagnostics)
         _bad = [pe for pe in lw_entries if pe.component != "ez"]
         if _bad:

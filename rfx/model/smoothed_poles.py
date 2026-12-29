@@ -329,7 +329,7 @@ def attach_poles(materials, edges):
         return original._replace(coefficients=(*coefficients[:-1], strength), box=box)
 
     comp = materials.components
-    if getattr(materials.mu_r_wire, "shares", ()):
+    if getattr(materials.mu_r_wire, "edges", ()):
         raise RfxUnsupported("Smoothed poles cannot share a wire-port radius stamp. "
                              "Use radius=None or subpixel_smoothing=False.")
     comp = replace(comp, eps=edges.volume_eps or edges.diagonal, eps_update=edges.diagonal,

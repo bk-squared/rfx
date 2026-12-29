@@ -792,9 +792,8 @@ def extract_waveguide_s_matrix_flux(
 
     Phase is the device outgoing wave over the reference incident wave,
     retaining propagation between the declared planes as on ``normalize=True``.
-    This resolves both the Z_TE impedance-mismatch error that corrupts
-    ``normalize=False`` S11 (~3 % at dx/λ=0.07) and the round-trip
-    dispersion error in the ``normalize=True`` diagonal formula.
+    The magnitudes need no mode impedance, except a reflection well below
+    0.03, whose size is that of the modal wave.
 
     Parameters mirror ``extract_waveguide_s_params_normalized``; see that
     function for argument documentation.
@@ -1054,19 +1053,8 @@ def extract_waveguide_s_params_normalized(
          contribution at the driven port so S_jj measures only the
          device-induced reflection.
 
-    **Known limitation — S11 of strong reflectors**: the diagonal formula
-    above does NOT cancel dispersion for reflection. The device wave is a
-    round-trip (port → obstacle → port) while the reference wave is
-    one-way (port → CPML). The dispersion accumulated over these different
-    path lengths cannot cancel, and the source-plane impedance mismatch
-    (Z_TE_exact vs Z_TE_num, ~3 % at dx/λ=0.07) shows up as coherent
-    standing-wave error in b_ref[j] — producing ±10–20 % swings in |S11|.
-    For strong reflectors use ``normalize=False`` instead; Yee dispersion
-    contributes < 2 % to |S11| magnitude at dx/λ < 0.05.
-
-    A power-flux (Poynting-vector) extraction analogous to Meep's
-    ``add_flux`` would eliminate this limitation for both S11 and S21.
-    Tracked at https://github.com/bk-squared/rfx/issues.
+    The phase keeps the grid's own dispersion over the declared planes, as
+    with ``normalize=False``. |S11| of a metal short is 1 within 1e-4.
 
     Parameters
     ----------
