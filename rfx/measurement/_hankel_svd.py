@@ -8,7 +8,7 @@ from collections.abc import Callable
 import numpy as np
 
 FULL_SVD_SPEED = 12
-"""Operations per second of the full SVD over those of the block iteration: 8 to 17 for 400 to 2100 samples."""
+"""Operations per second of the full SVD over those of the block iteration, a round figure: 8 to 28 measured."""
 
 
 def _partial_memory_bytes(shape, columns, b):
@@ -108,10 +108,11 @@ def _partial_svd(y, columns, sv_rel, fits: Callable[[int], bool], *, full_fits=F
     directions and first discarded direction must meet the FFT rounding
     bound, with at least ten discarded Ritz values present in the sketch.
     A block starts only if its shortest pass fits the budget. Without memory for the
-    full SVD the budget is that SVD's count. With it (``full_fits``) the attempt has
-    to be the faster way, so the budget is ``FULL_SVD_SPEED`` times smaller; and since
-    the first sketch bounds the singular values from below, a block that it already
-    fills grows without iterating.
+    full SVD the budget is that SVD's count. With it (``full_fits``) the budget is
+    ``FULL_SVD_SPEED`` times smaller, so an attempt that fails costs about as long as the
+    full SVD; one that would have succeeded just beyond the budget is lost. The first
+    sketch bounds the singular values from below and the spectra bound the largest from
+    above, so a block shown to be full grows without iterating.
     """
     nd, channels = y.shape
     rows, width = nd - columns, channels*columns
@@ -162,7 +163,7 @@ def _partial_svd(y, columns, sv_rel, fits: Callable[[int], bool], *, full_fits=F
             return result
         del omega
         result.q = 0
-        if np.count_nonzero(first > 10*sv_rel*first[0]) > b - 10:
+        if np.count_nonzero(first > sv_rel*op.phi) > b - 10:
             result.b = 2*b
             continue
         while True:
