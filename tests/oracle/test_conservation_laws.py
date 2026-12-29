@@ -1,8 +1,11 @@
 """Physics-invariant conservation-law tests (Tier 2).
 
-These tests validate passivity, near-unitarity, reciprocity, mesh
-convergence, and causality without comparing against any external solver.
-They depend only on Maxwell's equations and energy-conservation principles.
+These tests check column power, power balance, the agreement of the two
+transmission directions, and causality without any external solver.
+The waveguide records of 40 periods are too short for a passing settling
+witness, so those tests are regression checks and support no physical accuracy.
+The physical check of a dielectric two-port is
+``test_normalized_twoport_dielectric_binds_reciprocity_and_transmission``.
 The domain lengths written as n_y * dx and n_z * dx are whole numbers of cells of dx, so their solved lengths equal their declared lengths.
 """
 
@@ -107,9 +110,9 @@ def _compute_s_matrix(*, freqs_hz, dx=None, obstacle_specs=(), num_periods=40, n
 
 
 def test_passivity_two_port_empty_waveguide():
-    """For a lossless empty waveguide: sum_i |S_ij(f)|^2 <= 1 (+ numerical margin).
+    """Regression check of the normalized empty guide's peak column power, no physical accuracy.
 
-    Energy conservation: scattered power out cannot exceed incident power in.
+    The limit of 1.15 catches a drift of the normalized path. The settling witnesses do not pass at 40 periods.
     """
     freqs = np.linspace(4.5e9, 8.0e9, 20)
     s_params, sim_freqs, port_index = _compute_s_matrix(
@@ -133,10 +136,8 @@ def test_passivity_two_port_empty_waveguide():
 
 
 def test_unitarity_lossless_waveguide():
-    """For a lossless system: sum_i |S_ij(f)|^2 ~ 1.0.
+    """Regression check that S of a lossless slab is neither empty nor grossly wrong, no physical accuracy.
 
-    Total scattered power approximately equals incident power when all
-    materials are lossless (sigma=0).
     The 0.6 lower bound leaves margin below the ~0.73 measured earlier on the εr=4 full-cross-section slab with the two-run normalized extractor.
     """
     freqs = np.linspace(4.5e9, 8.0e9, 20)
@@ -163,14 +164,10 @@ def test_unitarity_lossless_waveguide():
 
 
 def test_reciprocity_asymmetric_structure():
-    """S_ij = S_ji for any linear passive structure, even asymmetric ones.
+    """Regression check that |S21| and |S12| agree on average, no physical accuracy.
 
-    Uses an asymmetric dielectric that covers only half the y-cross-section
-    to break geometric symmetry while preserving Lorentz reciprocity. With
-    the modulated_gaussian + discrete-eigenmode defaults (2026-04-22), the
-    projected TE10 extractor achieves Meep-class reciprocity on this
-    geometry. Modal orthogonality guarantees the projected S-matrix is
-    reciprocal regardless of higher-order mode excitation.
+    The dielectric covers half the y-cross-section, so the guide is not symmetric. An error that both directions
+    share cancels here: at 8 GHz both magnitudes read about 1.25, which no lossless guide has.
     The 0.05 gate leaves ~20% margin over the earlier observed value of 0.0414 with mod_gaussian + discrete eigenmode.
     """
     freqs = np.linspace(4.5e9, 8.0e9, 20)
@@ -187,13 +184,13 @@ def test_reciprocity_asymmetric_structure():
     rel_diff = np.abs(s21 - s12) / np.maximum(np.maximum(s21, s12), 1e-12)
     mean_rel_diff = float(np.mean(rel_diff))
 
-    print("\nReciprocity: asymmetric dielectric structure")
+    print("\nDirectional magnitudes: asymmetric dielectric structure")
     print(f"  S21 magnitudes: {np.array2string(s21, precision=4, separator=', ')}")
     print(f"  S12 magnitudes: {np.array2string(s12, precision=4, separator=', ')}")
-    print(f"  Mean relative difference: {mean_rel_diff:.6f}")
+    print(f"  Mean directional magnitude difference: {mean_rel_diff:.6f}")
 
     assert mean_rel_diff < 0.05, (
-        f"Reciprocity error too large: mean |S21-S12|/max = {mean_rel_diff:.6f} (limit 0.05)"
+        f"Mean directional magnitude difference too large: {mean_rel_diff:.6f} (limit 0.05)"
     )
 
 
