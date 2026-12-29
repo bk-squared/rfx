@@ -865,3 +865,18 @@ def test_other_digits_and_unshown_lines_do_not_fail_the_page(tmp_path):
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert tsv_lines(out)[1:] == ["p.md\t1\t1\tran\t", "p.md\t2\t12\tran\t"]
+
+
+def test_a_fragment_output_is_skipped_and_a_number_may_touch_its_unit(tmp_path):
+    body = (
+        "```python\nsim.add_port(...)\n```\n\n```text\nport 1 added\n```\n\n"
+        "```python\nprint('peak 5.41GHz', 0.51 + 0.32j)\n```\n\n```text\npeak 5.39GHz (0.5+0.31j)\n```\n"
+    )
+    make_tree(tmp_path, {"p.md": body})
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    rows = [line.split("\t")[3] for line in tsv_lines(out)[1:]]
+    assert rows == ["not runnable", "ran"]
