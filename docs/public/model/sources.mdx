@@ -172,7 +172,11 @@ pulse width. Its spectrum peaks at `f0 * bandwidth / √2`, not at `f0`: at 0.35
 `f0` for a bandwidth of 0.5, where `f0` itself is 21 dB below the peak, and at
 0.57 `f0` for 0.8 (4 dB below). To drive a band centred on one frequency, use
 `ModulatedGaussian` with that frequency as `f0` (for a plane wave,
-`waveform="modulated_gaussian"`). A `bandwidth` given in Hz makes a pulse about 10⁻²⁰ s long that
+`waveform="modulated_gaussian"`). When a frequency you name lies more than 40 dB below the peak of
+the drive, `run()`, `forward()` and `optimize()` warn and name the pulse to use instead: a longer
+record removes that error only slowly. They read the S frequencies of the call, those of a
+waveguide port, and those of a DFT plane, flux, far-field or current-moment monitor; ring-down probe
+frequencies and the later batches of a far-field sweep are not judged. A `bandwidth` given in Hz makes a pulse about 10⁻²⁰ s long that
 drives nothing, and the run refuses it. `add_source` and `add_port` use
 `GaussianPulse(f0=freq_max/2, bandwidth=0.8)` when you give no waveform.
 
@@ -263,7 +267,7 @@ A soft source beside a slab plane wave still breaks transverse invariance.
 | `waveform="continuous_wave"` at an angle | all | refused | a pulse waveform |
 | an explicit `waveform="differentiated_gaussian"` at an angle with `method="bloch"`, in Python or in a saved interop document | all | refused | `"modulated_gaussian"` or no `waveform`; for one scatterer in an open domain, `method="methodB"` takes the differentiated Gaussian |
 | a `CustomWaveform` plane wave at an angle or in 2-D | all | refused | normal incidence in 3-D |
-| `closed_box=True` with `angle_deg`, in 2-D, with a face that is not CPML, on cells that are not cubic, or in a run with no fixed step count | uniform mesh | refused | `theta_deg`/`phi_deg` for the angle, CPML on all six faces, `dx=dy=dz`, `n_steps`. Keep all objects inside the box and clear of its planes, and leave the scattered-field margin and the CPML in vacuum |
+| `closed_box=True` with `angle_deg`, in 2-D, with a face that is not CPML, or on cells that are not cubic | uniform mesh | refused | `theta_deg`/`phi_deg` for the angle, CPML on all six faces, `dx=dy=dz`. Keep all objects inside the box and clear of its planes, and leave the scattered-field margin and the CPML in vacuum |
 | `method="methodB"` at normal incidence, with `"ey"`, along `"-x"`, or with a waveform other than the two Gaussians | all | refused | `method="bloch"` |
 | a structure that is not uniform across the faces across the beam (`closed_box=False`) | uniform and graded mesh | refused | declare those faces periodic for an array; `closed_box=True` on a uniform mesh for one object |
 | anything other than vacuum on or next to an injection plane: a dielectric (even a near-vacuum one), a dispersive or Kerr medium, a PEC volume, a sheet, a wire, a lumped element or a design region | uniform and graded mesh, `run()` and `forward()` | refused before the first step | move the structure clear of the planes |

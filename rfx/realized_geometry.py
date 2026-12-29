@@ -15,7 +15,7 @@ from rfx.model.realization_transport import GeometryMetadata
 
 import numpy as np
 
-from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
+from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask, joined_footprint
 
 
 @dataclass(frozen=True)
@@ -418,8 +418,8 @@ def _build_record(sim, ctx, *, compact=False):
         if e is None:
             mask = np.asarray(assembled.geometry_masks[id(sim._geometry[index])], dtype=bool)
         elif sheet is not None:
-            mask = (SparsePlaneMask.from_footprint(sheet.footprint)
-                    if isinstance(sheet.footprint, SheetFootprint) else np.asarray(sheet.footprint, dtype=bool))
+            joined = joined_footprint(sheet, ctx.periodic)
+            mask = SparsePlaneMask.from_footprint(joined) if isinstance(joined, SheetFootprint) else np.asarray(joined, dtype=bool)
         elif e.cells is not None:
             mask = e.cells
         elif e.kind == "wire":

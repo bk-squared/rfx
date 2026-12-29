@@ -817,23 +817,27 @@ def test_a_short_record_completed_gradient_is_the_long_one():
 
 def test_the_gradient_witness_reads_the_actual_gradient_error():
     """WE on the gradient against the actual error of the completed gradient
-    (the completed 4000-step one as reference): at 600 and 800 steps, where the
-    completed gradient is 9 % and 5 % off, it reads within 2x and fails its
-    1e-2 bar; at 1500 steps (0.16 % off) it passes."""
+    (the completed 4000-step one as reference): at 550 steps, where the
+    completed gradient is 1.6 % off, it fails its 1e-2 bar and reads at least
+    half the error; at 1500 steps (0.02 % off) it passes. At 600 and 800 steps
+    the gradient is right to 1 %: 9 % and 5 % off when the growing poles that
+    the value leaves out are missing from the derivative's fit."""
     g_ref = _grads(N_GRAD_LONG)[0]
-    rows = []
-    for n in (600, 800, N_GRAD_SHORT):
+    rows = {}
+    for n in (550, 600, 800, N_GRAD_SHORT):
         g, g_long, _gp, rd_out = _grads(n)
         w = gradient_witness(g, g_long, ringdown=rd_out)
         actual = abs(g - g_ref) / abs(g_ref)
-        rows.append((n, w, actual))
+        rows[n] = w, actual
         print(f"\n[{n} steps] WE_gradient {w.value:.3e} ({'ok' if w.ok else 'FAILED'}), "
               f"actual {actual:.3e}, ratio {w.value / actual:.2f}")
-    for n, w, actual in rows[:2]:
-        assert w.judged and not w.ok, (n, w)
-        assert 0.5 < w.value / actual < 2.0, (n, w.value, actual)
-    n, w, actual = rows[2]
-    assert w.judged and w.ok and actual < w.bar, (n, w, actual)
+    w, actual = rows[550]
+    assert w.judged and not w.ok and actual > w.bar, (w, actual)
+    assert w.value > 0.5 * actual, (w.value, actual)
+    for n in (600, 800):
+        assert rows[n][1] < 1.0e-2, (n, rows[n])
+    w, actual = rows[N_GRAD_SHORT]
+    assert w.judged and w.ok and actual < w.bar, (w, actual)
 
 
 def test_the_gradient_witness_says_when_it_is_not_formed():

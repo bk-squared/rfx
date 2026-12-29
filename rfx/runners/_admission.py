@@ -1166,17 +1166,6 @@ def refuse_slab_tfsf_devices(entry, n_devices, lane="uniform multi-device"):
             f"5 or more are refused. Use devices=jax.devices()[:{SLAB_TFSF_MAX_DEVICES}] or one device")
 
 
-def refuse_forward_reference_planes(sim) -> None:
-    """Reject the run-only plane declaration before forward lane dispatch."""
-    for index, port in enumerate(sim._ports):
-        if port.reference_plane_cells is not None:
-            raise RfxRefusal(
-                "forward() does not form reference-plane S-parameters: "
-                f"add_port(reference_plane_cells=...) is set on port {index}; "
-                "use run(compute_s_params=True) for reference-plane S, "
-                "or remove the option for forward()")
-
-
 def admit_coax_declaration(sim, entry, args):
     """Refuse declared coax incompatibilities before any mesh inspection."""
     if not sim._coaxial_ports:
@@ -1235,7 +1224,8 @@ def admit_forward_entry(sim, args) -> None:
             raise NotImplementedError("forward(ringdown=...) with snapshot= requires a uniform mesh and SnapshotSpec.start_step=0")
     _refuse_ntff_traced_lane(sim, distributed=bool(args.get('distributed'))
                             or len(args.get('devices') or ()) > 1)
-    refuse_forward_reference_planes(sim)
+    from rfx.api._refplane_checks import refuse_forward_reference_planes
+    refuse_forward_reference_planes(sim, args)
     admit_conformal_floor(sim, "fwd_uniform")
 
 
@@ -1510,9 +1500,13 @@ def admit_s_request(sim, caller, *, details=()):
     return port_entries
 
 
+def port_matrix(sim):
+    """An S scan can isolate every impedance port, even a passive load."""
+    return sum(p.is_port for p in sim._ports) > 1
+
+
 def graded_port_matrix(sim):
-    """A graded S scan can isolate every impedance port, even a passive load."""
-    return sim._uses_nonuniform_mesh and sum(p.is_port for p in sim._ports) > 1
+    return sim._uses_nonuniform_mesh and port_matrix(sim)
 
 
 def graded_run_scan(sim):
@@ -1521,13 +1515,24 @@ def graded_run_scan(sim):
         p.is_port and p.extent is None and not p.excite for p in sim._ports)
 
 
+def refuse_nonlinear_s(sim):
+    """``run()`` has no S for a Kerr medium (``_CALCULATOR_ROWS``); neither has ``forward()``."""
+    from rfx.core.jax_utils import traced_or_nonzero
+    if any(p.is_port for p in sim._ports) and any(traced_or_nonzero(m.chi3) for m in _placed(sim)):
+        raise RfxUnsupported(
+            "forward(port_s11_freqs=...) cannot form S with a Kerr material (chi3 != 0): S is the response of a "
+            "linear model, and here it would change with the drive amplitude. Omit port_s11_freqs and read the "
+            "fields with add_probe(), or set chi3=0.")
+
+
 def admit_forward_s_matrix(sim, *, isolated=True):
     """Check explicit forward S requests before dispatch or stepping."""
     from rfx.preflight._msl_probe_rules import admit_msl_auto_probes
     admit_msl_auto_probes(sim)
     from rfx.measurement import admit_waveguide_entries
     admit_waveguide_entries(sim)
-    if isolated and graded_port_matrix(sim) and not _s_request_family_messages(sim):
+    refuse_nonlinear_s(sim)
+    if isolated and port_matrix(sim) and not _s_request_family_messages(sim):
         refuse_plain_sources_s_matrix(sim)
         refuse_foreign_s_drives(sim)
         return

@@ -609,7 +609,9 @@ def _warn_if_sigma_max_excess(
         "so these bins are a measurement artifact rather than physics — the "
         "usual causes are a record that ended before the structure rang "
         "down and a mesh too coarse for the geometry (see settling_db and "
-        "reliable for which). "
+        "reliable for which). On a line that runs beside an absorber the cause "
+        "can be too few absorber layers: more layers lower this excess, a "
+        "finer mesh or a longer record does not. "
         + (
             "enforce_passivity=True was passed, and the projection is skipped "
             "on the eps_override channel so that the measured and the "

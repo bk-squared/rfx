@@ -1,5 +1,6 @@
 ---
 title: "Far-Field & Radar Cross Section"
+description: Radiation patterns, directivity, realized gain and radar cross section from a near-to-far-field transform, and which RCS numbers to trust.
 sidebar:
   order: 3
 ---
@@ -38,7 +39,7 @@ report = sim.preflight()
 if report.by_code("absorber_overlap") or report.by_code("ntff_near_field"):
     raise RuntimeError("move the NTFF box before running:\n" + report.format())
 
-result = sim.run(n_steps=1000)
+result = sim.run(n_steps=1500)
 
 theta = np.linspace(0, np.pi, 91)            # radians
 phi = np.linspace(0, 2 * np.pi, 72, endpoint=False)
@@ -74,7 +75,7 @@ the directions you read instead of a probe, declare an `NTFFWitness`
 - Put every face between the radiator and the absorber, with clearance from
   both. Everything that is not vacuum must end inside the box, a dielectric
   board too: a face that passes through a board leaves the outer part of it out
-  of the pattern, and no message says so (see
+  of the pattern. The run then warns and names the body and the face (see
   [Known limitations](/rfx/support/known-limitations/)).
 - Preflight's `ntff_near_field` check warns when a face is closer than
   λ/2 to a source, port or tangentially overlapping geometry, and more
@@ -133,7 +134,7 @@ sim.add_port((.10, .10, .096), "ez", extent=.008, impedance=50.,
 sim.add_probe((.12, .10, .10), "ez")
 sim.add_ntff_box((.024,) * 3, (.176,) * 3, freqs=np.array([3e9]))
 meter = rfx.port_power(sim, port=0)
-result = sim.run(n_steps=1000, compute_s_params=False)
+result = sim.run(n_steps=1500, compute_s_params=False)
 theta = np.linspace(0, np.pi, 91)
 phi = np.linspace(0, 2 * np.pi, 72, endpoint=False)
 ff = rfx.compute_far_field(result.ntff_data, result.ntff_box, result.grid, theta, phi)
@@ -396,7 +397,7 @@ Both solvers read slightly above the closed form: rfx by 0.41–0.61 % and
 The filament's pattern at 10 GHz, from rfx's far-field transform, follows the
 closed form for a uniform segment, sin²θ·[sin(½kl·cosθ)/(½kl·cosθ)]², to
 0.30 % of the peak. At this length that closed form differs from sin²θ by
-0.99 % of the peak. The directivity rfx integrates from its own pattern is
+0.82 % of the peak. The directivity rfx integrates from its own pattern is
 1.811 dBi, against 1.789 dBi from the closed form.
 
 <figure data-rfx="media">

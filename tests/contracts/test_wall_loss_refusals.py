@@ -17,8 +17,8 @@ LANE_ROWS = ["optimize-uniform", "optimize-graded", "gradient-check", "topology"
              "coax-msl", "mixed-msl-junction", "ad-memory", "distributed-v2", "distributed-entry-run",
              "distributed-entry-forward", "distributed-nu-forward", "distributed-dispatch-run", "distributed-dispatch-forward",
              "subgrid-dispatch", "subgrid-run", "waveguide-and-multimode", "distributed-lumped-scan",
-             "current-moments", "kottke", "kottke-forward", "conformal", "traced-mesh", "solid-cpml-pad",
-             "debye-overlap", "lorentz-overlap", "drude-overlap", "shape-sheet", "face-cpml-pad"]
+             "current-moments", "kottke", "kottke-forward", "conformal", "traced-mesh",
+             "debye-overlap", "lorentz-overlap", "drude-overlap", "shape-sheet"]
 
 
 def model(graded=False, boundary="pec"):
@@ -121,14 +121,9 @@ def lane_call(row, monkeypatch):
             sim.forward(n_steps=1, skip_preflight=True)
             return profile.sum()
         return lambda: jax.make_jaxpr(traced)(np.full(8, .0015))
-    if row == "face-cpml-pad":
-        from rfx.boundaries.spec import BoundarySpec
-        sim = Simulation(freq_max=10e9, domain=(.012, .006, .006), dx=.0015,
-                         boundary=BoundarySpec(x="cpml", y="pec", z="pec"), cpml_layers=4)
-        sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, faces=("y_lo",))
-    elif row in ("solid-cpml-pad", "shape-sheet"):
+    if row == "shape-sheet":
         sim = model(boundary="cpml")
-        solid = Box((-.003, .003, .003), (.003, .009, .009)) if row == "solid-cpml-pad" else Box((.003, .003, .006), (.009, .009, .006))
+        solid = Box((.003, .003, .006), (.009, .009, .006))
         sim.add(solid, material="pec")
         sim.add_wall_loss(shape=solid, sigma_bulk=5.8e5, f0=8e9)
     elif row.endswith("-overlap"):
@@ -150,8 +145,7 @@ def lane_call(row, monkeypatch):
 @pytest.mark.parametrize("site", API_ROWS + LANE_ROWS)
 def test_wall_loss_refused_by_name(site, monkeypatch):
     call = api_call(site) if site in API_ROWS else lane_call(site, monkeypatch)
-    reason = "add_wall_loss.*lossy PEC domain face enters a CPML pad" if site == "face-cpml-pad" else "add_wall_loss"
-    with pytest.raises(RfxRefusal, match=reason):
+    with pytest.raises(RfxRefusal, match="add_wall_loss"):
         call()
 
 

@@ -224,6 +224,9 @@ class _AdMemoryMixin:
         that was not needed. A rematted, unsegmented box retains its labelled
         carry-plus-computation-window bound. The fixed term is calibrated on GPU with
         JAX 0.10.2, rather than a bound for CPU compiler temporaries.
+        One solve is counted. ``forward(port_s11_freqs=...)`` with N lumped or wire
+        ports solves once per port and a gradient of S keeps the tapes of N solves;
+        ``warning`` gives that size unless it fits the available memory.
         ``cotangents`` outputs pulled back at once add 7.5 carries each beyond
         the first: one boundary carry plus 6.5 carries of working arrays.
         This is calibrated on one graded whole-grid scene (GPU, JAX 0.10.2).
@@ -343,6 +346,14 @@ class _AdMemoryMixin:
         warning = tape_warning(model, checkpoint=checkpoint,
                                segments=segmented_active_segments,
                                live=segmented_live_tape_steps, active=active_steps)
+        ports = sum(p.is_port for p in self._ports)  # type: ignore[attr-defined]
+        tape = (active_steps * model["tape_step_bytes"] if segmented_active_segments is None
+                else segmented_active_segments * model["carry_bytes"])
+        every_port = (primary_bytes + (ports - 1) * tape) * to_gb
+        if ports > 1 and (avail_gb is None or every_port > avail_gb * 0.85):
+            warning = " ".join(filter(None, (
+                warning, f"One solve is counted. With port_s11_freqs, forward() solves once for each of the {ports} "
+                f"ports and a gradient of S keeps {ports} tapes: {_format_memory_gb(every_port)}.")))
         if memory_errors:
             warning = " ".join(filter(None, (*dict.fromkeys(memory_errors), warning)))
         if isinstance(checkpoint_every_i, tuple):
@@ -568,7 +579,9 @@ class _AdMemoryMixin:
                 recommendation=f"{advice}; estimate {_format_memory_with_safety(memory, safety)}, target {_format_memory_gb(target)}"
                 + ("; counted for a traced material array: pass design='loads' for a gradient in lumped R, L or C alone"
                    if getattr(self, "_lumped_rlc", ()) and design != "loads" and design_box is None and not graded else "")
-                + (f"; {estimate.warning}" if isinstance(estimate.checkpoint_every, tuple) else ""))
+                + (f"; {estimate.warning}" if isinstance(estimate.checkpoint_every, tuple) else "")
+                + ("; one solve is counted, and a gradient of S (port_s11_freqs) keeps one tape per port"
+                   if sum(p.is_port for p in self._ports) > 1 else ""))  # type: ignore[attr-defined]
 
         if checkpoint_every is not None:
             estimate = self.estimate_ad_memory(n, available_memory_gb=available,

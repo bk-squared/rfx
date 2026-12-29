@@ -1,5 +1,9 @@
 # rfx Known Limitations
 
+> **Using an installed release?** This list is for the current `main`. The release has
+> limits that `main` has since repaired: read the [list of 2.3.1](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md),
+> which also gains the limits found after the release.
+
 Defects and limits that a user can hit today, on the current `main`. This page
 is the companion to the [support matrix](support_matrix.md): that page says what
 is supported and within what limits, this one says what is known to be wrong or
@@ -44,25 +48,15 @@ Wire-port `forward(ringdown=...)` refuses the drive because it must verify
 that the source is off throughout the identification window. Repeat the
 solve with concrete waveform values to judge settling or complete ring-down.
 
-### The settling check's partial SVD can cost more than full SVD when it falls back
+### The settling check of a record that passes can take several seconds
 
-Tracker: #3135
-
-The partial SVD is attempted even on records where that attempt does not save work.
-If certification is unresolved, a full SVD follows, so both attempts count toward
-the settling check's time. On the synthetic noise grid, 454 of 600 calls fell back;
-their combined time was 3.14 times full SVD alone, with per-cell ratios from 1.39
-to 6.30, against the design's model of at most 2. On the five solver records,
-the partial path took 0.057 to 0.32 of full SVD's time. Budget for the fallback
-cost on noisy records; a rule for skipping an unprofitable partial attempt is
-reserved for design after the 12-07 tag. Direct public `matrix_pencil` calls
-retain full SVD. The numerical comparisons passed; cost is reported separately.
+Tracker: #2044
 
 Where the fit's plan thins no window although a factor would fit (windows of about 350 to 2260 samples), the check
 reads a thinned window first. That reading stands when it fails, or when the late-echo rule refuses the record anyway;
 otherwise the full windows decide. After a 3840-step dielectric slab run whose record is too short to judge, that takes
-0.3 to 0.6 s instead of 17 s on one core. A record that passes still costs the full fit: tens of seconds for two such
-records of about 2000 samples.
+0.3 to 0.6 s instead of 17 s on one core. A record that passes still costs the full fit of both windows: about 10 s in
+total for windows of about 2000 samples on one core of a desktop computer.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
@@ -124,25 +118,37 @@ a plain source. Periodic axes are supported on one device only.
 
 Tracker: #3271
 
-`forward()` needs `port_s11_freqs` for lumped S. On either device count,
-uniform `forward()` uses one record. It requires exactly one driven port,
-returns its column and leaves the other columns NaN. Graded `forward()`
-without ringdown scans each port of a multi-port set, including passive
-ports. A single passive port has no driven record and an explicit
-`forward()` S request is refused on both meshes. Use `run()` for its S11.
+`forward()` needs `port_s11_freqs` for lumped S. On one device, on either
+mesh, `forward()` without ringdown drives each port of a multi-port set in
+turn, including passive ports, and returns every column, wires first. On a
+uniform mesh N ports take N solves when one port is driven and N + 1
+otherwise; a gradient of S keeps the records of N solves, also when the
+objective reads one entry. `estimate_ad_memory()` counts one solve and names
+the size for all ports. To pay for one solve only, replace the other
+terminations by resistors: `add_lumped_rlc(R=Z0)` for a port on one cell, and
+for a wire port one resistor on each of its m live edges, `R = Z0 / m` on a
+uniform mesh. One resistor of Z0 on a single edge of a longer gap is another
+structure, and S11 differs by up to 1.2. Graded `forward()` does the same
+on several devices. Uniform `forward(distributed=True)` uses one record:
+it requires exactly one driven port and leaves the other columns NaN.
+S with a Kerr material is refused by `forward()` and `run()`: it would depend
+on the drive amplitude.
+A single passive port has no driven record and an explicit
+`forward()` S request is refused on both meshes. `run()` gives the S11 of a
+single passive lumped port and refuses that of a single passive wire port.
 
 With lumped and wire ports in one model, `run()` on a uniform mesh refuses to
-form S. Use a graded mesh, where both calls return every column.
+form S; `forward()` returns every column there. On a graded mesh both calls do.
 
 Graded scans also accept mixed wire and lumped ports, with wires first.
-Uniform scans require a single family. Uniform multi-device runs still
+The uniform scan of `run()` requires a single family. Uniform multi-device runs still
 refuse passive wire ports. A single passive wire on one device or on
 several graded slabs gives a warning and no S by default. Requesting S
 explicitly requires a drive for that wire.
 
 ### Several excited ports in a single S record
 
-Tracker: none — accepted limitation (refused at default: tests/contracts/test_lumped_wire_s_isolated_drives.py::test_several_excited_ports_refused_before_step)
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_default_s_admission.py::test_forward_two_drives_order)
 
 Before 2.0.0rc1, graded run()/forward() and uniform forward() could return
 mixed S-parameters from one record with several excited lumped or wire ports.
@@ -154,8 +160,8 @@ reported S11 was S11 + S12. At the line's match frequency, where S11 is -48 dB,
 the reported S11 was 0 dB: an error of 100 % of max |S|.
 
 One-record extraction now requires an isolated drive. For a full lumped
-matrix use `run()`, which solves each column separately when there are
-several ports. Ringdown still needs one isolated drive in the main record.
+matrix use `run()`, or `forward()` on one device, which solve each column
+separately when there are several ports. Ringdown still needs one isolated drive in the main record.
 
 ### A partly metal cell (metal density between 0 and 1) is an artificial loss
 
@@ -268,17 +274,18 @@ front of a PEC face that must carry loss for every field orientation, put the lo
 Preflight warns when realized conductors bound both sides, or realized PEC owns the sheet's tangential edges away
 from its footprint boundary rows; domain PEC faces contribute only to the two-sided conductor check.
 
-### A metal strip declared as a surface-impedance sheet loses 1.6 to 3 times as much as a copper foil
+### A metal strip declared as a surface-impedance sheet loses 1.4 to 4.2 times as much as a copper foil
 
 Tracker: none — accepted limitation (warns at default: tests/contracts/test_sheet_strip_loss.py::test_a_strip_and_a_patch_are_named)
 
 `add_thin_conductor(..., surface_impedance_f0=...)` gives the sheet the surface resistance of one metal face and no
 thickness. A strip carries current on both faces, and its thickness spreads the current at its edges. The sheet carries
 both currents together and crowds them at its edges, so the strip's conductor loss reads too high on any mesh.
-Against solid copper foils of 17.5 and 35 µm, the strip alone loses 1.9 and 2.1 times as much at 1.016 mm width on
-0.508 mm (10 GHz), 1.6 and 1.7 times at 0.4 mm on 0.05 mm (20 GHz), and 2.4 and 3.0 times at 0.1 mm on 0.2 mm (20 GHz),
-all calculated from the cross-section at relative permittivity 3.5. Half the resistance does not correct it: between 15 %
-too little and 61 % too much is left.
+Against solid copper foils of 17.5 and 35 µm, the strip alone loses 2.1 and 2.3 times as much at 1.016 mm width on
+0.508 mm (10 GHz), 1.8 and 1.9 times at 0.4 mm on 0.05 mm (20 GHz), and 2.8 and 3.4 times at 0.1 mm on 0.2 mm (20 GHz)
+on a fine mesh. With 8 to 32 cells across it is 1.4 to 3.2 times on an `edge_aware_profiles` mesh and 1.7 to 4.2 times
+with the edges on mesh lines. All are calculated from the cross-section at relative permittivity 3.5. No single factor on
+the resistance corrects them.
 The mesh adds its own error to a metal strip, whose current crowds into the outermost row of grid edges and reads one
 value there. Against the converged loss of the same sheet, calculated from the grid equations for gold on 100 µm of
 relative permittivity 12.9 at 20 GHz, the loss reads 0.7 to 15.8 % too low with 16 and 32 cells across on an
@@ -288,28 +295,31 @@ mesh, it read 17 % too high.
 Preflight names every metal sheet of this kind that does not fill its plane of the domain (`sheet_strip_loss`), a ground
 plane that ends inside it as well: whether the field lies on one side, where the resistance of one face is the right one,
 is a matter of the solution and not of the drawing. For the loss of a line, draw the strip as a PEC `Box` of its thickness
-with `add_wall_loss(shape=...)`; such metal must not reach into an absorber. On a line of 44.5 ohm its loss per length is within 4 % of the static
-current calculation on three meshes, and on a measured gold line 0.93 of the measured mean (support matrix, "Wall loss
-on PEC faces").
+with `add_wall_loss(shape=...)`. On a line of 44.5 ohm its loss per length reads 3 % below the static
+current calculation from the power along the line and 8 % below from S21, and on a measured gold line 0.93 of the
+measured mean (support matrix, "Wall loss on PEC faces").
 
-### `add_wall_loss` on imported or self-defined round metal gives up to half as much loss again on any mesh
+### `add_wall_loss` on shapes without stated normals keeps the loss of the staircase
 
 Tracker: #3827
 
-The lossy surface is the stairs the mesh makes of the metal, and their area does not shrink to the drawn one with the cell.
-For `Cylinder`, `Sphere`, `PolylineWire` and `OrientedBox` each stair counts for its part of the drawn surface. A round
-wire in a square shield, with the current along it, then loses 0.93, 0.95 and 0.98 times the closed form with 4, 8 and 16
-cells per radius, and a rod two radii above a ground plane 0.89, 0.93 and 0.97.
-Every other shape except `Box` does not state its normals and keeps the loss of the stairs: `MeshShape`,
-`CurvedPatch`, shapes of your own and every subclass of the five. On equal cells and a fine mesh that is 4/pi times
+For `Cylinder`, `Sphere`, `PolylineWire`, `OrientedBox` and `MeshShape` each stair counts for its part of the drawn
+surface. A round wire in a square shield, with the current along it, then loses 0.93, 0.95 and 0.98 times the closed
+form with 4, 8 and 16 cells per radius, and a rod two radii above a ground plane 0.89, 0.93 and 0.97. Metal from a CAD
+file follows its triangles: an STL wire of 256 sides is within 0.15 % of the `Cylinder`, and a coarse export keeps the
+area of its flat facets on any mesh. Where solids touch or overlap, only the open faces of the metal together count.
+
+`Box` lies along the mesh. `CurvedPatch`, shapes of your own, every subclass and a CAD surface that is not closed do
+not state their normals and keep the loss of the stairs. On equal cells and a fine mesh that is 4/pi times
 that of a round rod, 1.5 times that of a sphere and up to 1.73 times that of a plane. A few cells across the metal can
-read low instead, as their current is not resolved. A slanted or curved body of the four keeps the loss of the stairs
+read low instead, as their current is not resolved. A slanted or curved body with stated normals keeps the stair loss
 as a whole while a cell at its open surface is taken by solid metal of such a shape or has a face in common with a
 cell of it, also where that shape is flat. Contact away from the open surface changes nothing; the end of a body on a
 wall of the domain is not open. The rule goes by the cells of the mesh: once a cell lies between the shape and the
 cells at the open surface, the body has the loss of its drawn surface. Preflight names both kinds of body, unless they
-are known to lie along the mesh. Draw such metal from the four shapes and `Box` where its loss decides.
-These errors stay for the four shapes. A gap of a few cells beside the metal is not resolved: a wire of 12 cells radius
+are known to lie along the mesh. Use shapes with stated normals where their loss decides.
+
+Even with the area correction, a gap of a few cells beside the metal is unresolved. A wire of 12 cells radius
 at 1.5 cells above a ground plane reads 16 % too low, where the stairs read 5 % too high. Give such a gap more cells. On
 cells of unequal size across the metal the loss of a slanted face depends on the direction of the current. The worst
 plane calculated reads 4 % too high with cells that differ by a factor of 1.2 between the axes, 10 % at 1.5, 20 % at 2
@@ -342,14 +352,13 @@ nearest mesh planes and join them with an upright sheet at each step.
 
 Tracker: #3890
 
-### A sheet that touches a metal solid inside a cell leaves a slot open
+### A sheet that ends on a round, slanted or imported metal solid inside a cell can stay open
 
-A flat PEC sheet covers a mesh edge when all of the edge lies in it. A solid covers a cell
-when it holds the centre. If the two meet in the second half of a cell, no metal covers
-that cell. Behind a screen drawn closed in this way, the peak field was 5.3, 5.1 and 4.1 %
-of the field without a screen on 1, 0.5 and 0.25 mm cells. Two sheets that meet at an edge
-inside cells, one flat and one upright, leave the same slot. Put the joint on a mesh node,
-or let the sheet reach one cell into the solid.
+A flat PEC sheet that ends inside a cell on a `Box`, or on an upright sheet, is joined to it. A solid of another shape
+(`Cylinder`, `Sphere`, `OrientedBox`, `MeshShape` or a shape of your own) gets no such joint. It covers the cells whose
+centres it holds, and the sheet covers the mesh edges that lie wholly in it. If the two meet in the second half of a
+cell, a slot one cell wide stays open, and no message names it. On 1 mm cells a strip that ends at x = 12.9 mm on the
+side of a rod shares no mesh node with it; one that ends at 12.4 mm does. Let the sheet reach one cell into the solid.
 
 Tracker: #3891
 
@@ -487,7 +496,7 @@ probe traces and available S-parameters matched the previous implementation.
 This comparison covers those cases only. A zero-radius wire ending at a periodic
 seam now includes node zero in the conductor mask.
 
-Tracker: #3792
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_magnetic_smoothing.py::test_magnetic_sphere_refuses_smoothing)
 
 ### Subpixel smoothing makes a curved high-contrast dielectric's resonance converge slowly, and can be worse than no smoothing.
 
@@ -946,7 +955,7 @@ the declared domain, so drawing the strip "into the absorber" is not possible to
 
 ### The default wire port is a mesh-sized probe.
 
-Tracker: #1373, #3785
+Tracker: none — accepted limitation (warns at default: tests/unit/ports/test_pec_filament_radius.py::test_preflight_names_a_wire_port_without_a_radius)
 
 `add_port(..., extent=...)`
 with `radius=None` acts as a probe of radius approximately `0.20 * dx` on a
@@ -954,7 +963,10 @@ square transverse mesh. Refinement therefore changes its series inductance;
 it is not a fixed-radius physical pin. Between two meshes, or between two solvers, the
 leading difference is the reactance of a thin wire, `j ω μ0 l / (2π) · ln(r1 / r2)`: 6.4 Ω per halving of the
 cell for a 3.2 mm probe at 2.3 GHz. The RT5880 patch test compares its |S11| with openEMS after this correction
-(`tests/crossval/rt5880_patch`). Opt in to `radius=` in metres to use
+(`tests/crossval/rt5880_patch`). An antenna drawn with `PolylineWire` needs the same radius on its wires and on the
+port: with 0.15 mm on both, the reactance of a 30 mm dipole at 4.5 GHz is -22.5, -25.1 and -24.7 Ω on cells of 3, 1.5
+and 1 mm. With `radius=0` on the wires it is still 28 Ω from its next value at 1.5 mm, and preflight names the pair
+(`wire_radius_mismatch`). Opt in to `radius=` in metres to use
 the local thin-probe model, within `radius <= 0.20 * dx` and a locally uniform
 square transverse stencil and uniform spacing along the pin. Axial grading
 across the port refuses this model. It is carried by 3-D
@@ -1082,17 +1094,6 @@ error. For a strongly reflecting load run once more with a clearly different `re
 complex S11, not its magnitude. Planes at 14 and 28 mm moved the affected frequency from 3.0 to 3.9 GHz. The jump in
 phase moves with the planes, the right phase does not: where the two runs differ, do not use the one whose phase jumps
 there.
-
-### `compute_mixed_s_matrix` reads the wrong power for a port that starts above the ground or has a load beside it.
-
-Tracker: #3724
-
-The power of a lumped or wire port is the flow through a box that reaches 3 cells to each side of it, and from the
-ground to the port's own length (`extent`) plus 3 cells, wherever the port starts. A port on a metal post can lie
-above the box: |S| from the microstrip to a well coupled port then reads 0. A resistor or another port inside the box
-is counted with it: with a resistor 2 cells away |S| was 1.6 times too large. Do not use |S| into such a port. Read
-`S_wave`, or set `magnitude_channel="wave"`: it takes the power from the voltage over the port's own gap. S driven at
-the lumped or wire port is not returned (NaN, with a message).
 
 ### A multi-cell wire port's load-plane reflection misses the 2 dB and 0.1 bars on two loads at 25 µm.
 
@@ -1265,8 +1266,8 @@ differentiates are one function. When a bin's largest singular value exceeds 1
 (beyond float32 rounding) the call warns with the bin count and the worst value,
 and `result.sigma_max_excess` carries the per-bin amount. A passive structure
 cannot do that: read it as a record that ended before ring-down or a mesh too
-coarse for the geometry (`settling_db`, `reliable`), or as an absorber too close
-above the line (next entry), not as gain.
+coarse for the geometry (`settling_db`, `reliable`), or as a thin absorber close
+to the line (the next two entries), not as gain.
 `enforce_passivity=True` returns the projected matrix instead. On a reflecting
 fixture the raw S is what the record keeps: on settled 40-period records the
 microstrip chain battery's open-stub notch reaches a maximum column power of
@@ -1311,29 +1312,41 @@ balance moves with the mesh.
 An optimiser objective that rewards `|S21|` can exploit that 0.2 % of
 returned power. Keep 16 layers (the default) when passivity matters.
 
-The non-passive warning from this call tells you to suspect a record that ended
-early or a coarse mesh. That advice does not fit this case: these records ring
-down to −86 to −95 dB, and a finer mesh makes the excess slightly larger. Give
-the line more air below the top absorber, or keep the default 16 layers.
+The non-passive warning from this call also names too few absorber layers as a
+cause. That is the one that fits here: these records ring down to −86 to −95 dB,
+and a finer mesh makes the excess slightly larger. Give the line more air below
+the top absorber, or keep the default 16 layers.
 
-### On a microstrip line, 8 CPML layers change S, and |S| can exceed 1 near the side absorbers.
+### On a microstrip line close to a side absorber, fewer than 12 CPML layers change S, and |S| can exceed 1.
 
-Tracker: #3068
+Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_line_side_absorber.py::test_the_measured_lines)
 
-On a microstrip thru line (3 cells per substrate height), S with 8 CPML
-layers differs from S with 32 layers by up to 2.8×10⁻³ (the largest entry
-difference over the band) when the strip's solved edge is 2.2 cells from the
-side absorbers. The difference falls to 1.9×10⁻⁴ at 36 cells. With 16 layers
-(the default) it is at most 6.1×10⁻⁵. These numbers are diagnostic, not a
-judged threshold.
+The near field of the strip reaches the side absorbers along the whole line, and a
+thin absorber returns part of it to the line. The error therefore grows with the
+length of the line. It also grows on a finer mesh, because the same number of layers
+is then physically thinner. Preflight names the port, the face and the layers
+(`line_beside_thin_absorber`).
 
-With 8 layers a passive line can also return |S_ij| above 1. On one line board
-(3 cells per substrate height) it reaches 1.0006 when the strip's solved edge
-is 0.733 h_sub (2.2 cells) from the side absorbers. It falls as the strip moves
-away, to 1.000001 at 27 cells, and is not seen with 16 or 32 layers. Its cause is
-not named. The lateral-clearance advisory does not remove it: a board that
-meets the advisory can still show it with 8 layers. Keep 16 layers (the
-default) or more when |S| or passivity matters.
+Measured on a straight 50 ohm line (eps_r 3.66, substrate height h = 254 µm, strip 2h
+wide and drawn 1h from the side absorbers, 0.5 to 5 GHz), as the largest change of an
+S entry against a deep absorber (32 layers; 16 for the 128h line), at 3 / 4 / 5 cells per h:
+
+| Layers | 32h between the ports | 64h | 128h |
+|---|---|---|---|
+| 8 | 0.0022 / 0.0031 / 0.0038 | 0.0069 / 0.0093 / 0.0111 | 0.018 / 0.024 / 0.029 |
+| 10 | not run | 0.0029 / 0.0042 / 0.0054 | 0.0066 / 0.0101 / 0.0132 |
+| 12 | 0.0003 / 0.0006 / 0.0008 | 0.0008 / 0.0014 / 0.0021 | 0.0020 / 0.0035 / 0.0049 |
+| 16 (default) | below 0.0002 | 0.0001 / 0.0002 / 0.0004 | reference |
+
+The power out of the 128h line is up to 2.6 % above the power into it with 8 layers,
+0.9 % with 12 and 0.15 % with 16, at some frequencies, and lower than it at others.
+Preflight is silent from 12 layers on, so keep 16 (the default) or more on a long line
+when passivity matters. Measured on the 32h line with 8 layers: the side faces alone
+make this excess, and a record twice as long moves S by at most 2×10⁻⁵. With the strip drawn 3h from
+the side absorbers, 8 layers change S of the 64h line by at most 0.0019, and preflight
+is silent there. The distance is read to the solved strip edge, and metal that stands
+between the strip and the absorber is not considered. Not measured: other substrates and strip widths, distances between 1h
+and 3h, frequencies above 5 GHz, and graded meshes.
 
 ### The fitted microstrip propagation constant differs from the Hammerstad–Jensen closed form, and the difference is not attributed.
 
@@ -1556,6 +1569,30 @@ Ring-down completion, kept amplitude and non-decaying kept content, in `run(ring
 
 The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
 
+### Derivative of a completed ring-down right beside a growing pole
+
+Tracker: #3930
+
+A growing pole is left out of the completed value, and the derivative accounts for its motion by fitting it together
+with the kept poles. On a record that is not decimated for pole identification, this fit is used where the growing
+poles can move the record by more than the fit magnifies a small error of the record: 1.2e-5 of the record in single
+precision, 100 times its rounding, and 3e-9 in double precision. All poles of a record then take their derivative from
+it. Otherwise the derivative ignores the growing part.
+
+The magnified rounding matters where poles lie much closer together than one resolution cell (the inverse length of
+the identification window), where the growing part is weak, or where the damping is very small and the amplitudes move
+much more than it does. In a sweep of about 1,000 groups of two to four poles with neighbours 0.03 to 1.5 cells apart,
+and growing parts of 1e-3 to 10 times the kept mode, the slope of 1/Q was more than 1 % off in 9 groups in single
+precision, 65 % at worst, and in none in double precision. Four poles within a tenth of a cell can still give a wrong
+slope of the completed spectrum in either precision.
+
+In about 4,000 further records the growing part was weak and stood still, while the amplitude moved 5 to 20 times as
+much as the damping. In double precision the slope of 1/Q was right to 0.1 %. In single precision the gradient that rfx
+returns was 0.7 % off in the median, more than 3.6 % in one record of ten and 19 % at worst. Ignoring the growing part
+in all of them gives 1.3 %, 4.2 % and 19 %. The caller's own sum over the record in single precision adds rounding of
+the same kind: 1.1 % in the median, more than 14 % in one record of a hundred and 74 % at worst. The value is not
+affected. Double precision or a longer record separates the poles.
+
 ### Mode amplitude and phase after decimation
 
 Tracker: #3174
@@ -1744,6 +1781,19 @@ settling. The settling witness reports this growth, and the warning names the
 identified growing pole, its e-folding time in steps and its largest share.
 A passive structure cannot gain energy after its source ends.
 
+`run()` on one device with an explicit record length, with `num_periods` or with `until_decay` names the growing pole of
+a probe record in the same words, on uniform and graded meshes. It judges a probe whose level rises over the last half
+of the record, by at least 1 % and by more than twice the scatter about that rise. It names a pole that makes up at
+least half of the rise and that the third and the last quarter of the record each show on their own. Not named:
+
+- a run without a probe, on several devices, or under `jit` or `grad`
+- a record shorter than 1,024 steps, or one whose source is still on in its last half
+- a growth still below the rest of the field, or at a frequency above `freq_max`
+- a growth without oscillation, or with fewer than 8 periods in the last half of the record
+- any probe after the three that rise fastest
+
+What to do: compare with a deeper absorber, or end the record before the growth matters. A longer record is worse.
+
 For waveguide records that supply S, the check also looks for a discarded growing
 term below the mode cutoff. Both overlapping fit windows must find it in the
 same channel, with frequency and growth agreeing within 0.01% and 1%. In each
@@ -1762,7 +1812,7 @@ attenuation constant, so a mode near its cutoff falls slowly with distance.
 
 ### Far below `freq_max` the default absorber reflects, whatever the cell size.
 
-Tracker: #3744
+Tracker: none — accepted limitation (warns at default: tests/contracts/test_absorber_low_frequency.py::test_preflight_names_the_reflection_and_a_depth_that_is_enough)
 
 The absorber is set for the band up to `freq_max`. With the default 16 layers and a `freq_max` of 1 GHz or more, a face
 returns 0.05 % of a normally incident wave at 300 MHz, 6 % at 100 MHz, 44 % at 30 MHz and 81 % at 10 MHz, on cells of

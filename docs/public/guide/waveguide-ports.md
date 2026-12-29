@@ -43,7 +43,7 @@ sim.add_waveguide_port(0.01, direction="+x", mode=(1, 0), mode_type="TE",
 sim.add_waveguide_port(0.09, direction="-x", mode=(1, 0), mode_type="TE",
                        freqs=freqs, f0=6e9, name="right")
 
-result = sim.compute_waveguide_s_matrix(num_periods=40, normalize="flux")
+result = sim.compute_waveguide_s_matrix(num_periods=60, normalize="flux")
 S = result.s_params            # (n_ports, n_ports, n_freqs), S[receiver, driven]
 print(np.abs(S[1, 0]).round(3))   # |S21| of the empty guide: 1.0 across the band
 ```
@@ -117,7 +117,7 @@ single = Simulation(freq_max=10e9, domain=(0.12, 0.04, 0.02),
                     cpml_layers=10, dx=0.002)
 single.add_waveguide_port(0.01, mode=(1, 0), freqs=freqs, f0=6e9, name="input")
 
-res = single.run(n_steps=500)
+res = single.run(n_steps=2000)
 sp = res.waveguide_sparams["input"]      # sp.freqs, sp.s11, sp.s21
 ```
 
@@ -173,7 +173,7 @@ outside the differentiable path.
 
 The default references assume the guide walls are the domain boundary. A
 T-junction, branch or septum has interior PEC walls, and the empty reference
-then radiates into open space: |S| inflates (max |S| = 1.5 on the T below, 1.12 with its references). For these, pass `normalize="flux"` with one reference simulation
+then radiates into open space: |S| inflates (max |S| = 1.23 on the T below, 1.13 with its references). For these, pass `normalize="flux"` with one reference simulation
 per port: the straight continuation of that port's guide, with no junction.
 Every port runs on each reference model. A port that the straight guide would
 bury in its wall needs a closed air pocket there, because a port inside a PEC
@@ -226,8 +226,8 @@ junction = tee.compute_waveguide_s_matrix(
 ```
 
 The references are necessary but not sufficient. This compact example still
-gives a non-physical matrix, and rfx warns about reference-plane clearance and
-absorber depth. A physical junction S-matrix also needs:
+gives a non-physical matrix. rfx warns that the reference planes are too close to
+the junction, that the record is too short to judge, and that S is not passive. A physical junction S-matrix also needs:
 
 - each reference plane at least 5 decay lengths of the next higher mode away
   from the junction;

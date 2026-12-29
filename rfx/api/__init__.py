@@ -819,9 +819,8 @@ class Simulation(
             sheet of sheet resistance ``Rs0 = sqrt(pi*f0*mu0/sigma_bulk)``
             (the thick-conductor surface resistance at ``f0``) of ONE metal
             face. That is right for a ground plane. A strip carries current on
-            both faces, and its loss reads 1.6 to 3 times that of a foil: draw it as
-            a PEC ``Box`` of its thickness with ``add_wall_loss(shape=...)``,
-            which must not reach into an absorber.
+            both faces, and its loss reads 1.4 to 4.2 times a foil's: draw it as
+            a PEC ``Box`` of its thickness with ``add_wall_loss(shape=...)``.
             The sheet is realized
             NODE-THIN: a per-step operator applies an exact
             exponential-stepping resistive update ``E = A*E + B*curlH``
@@ -992,11 +991,11 @@ class Simulation(
             extraction: excite one port at a time and probe V/I at the
             others to fill off-diagonal entries of the S matrix.
         direction : {"+x", "-x", "+y", "-y"} or None
-            Outward-normal direction of the port (from the port cell
-            into the external world). Used by the S-matrix post-
-            processing to orient the V/I → (incoming, outgoing) wave
-            decomposition. When None, the runner auto-detects from the
-            port's position (closest boundary face).
+            With ``reference_plane_cells``, specify the wire port's outward
+            normal. The reference planes lie in the opposite direction,
+            into the device. Without reference planes, ``direction`` has
+            no effect on the wave split or S-parameters of lumped or wire
+            ports. Resumable runs accept only ``None`` or ``"-x"``.
         reference_plane_cells : int or None
             Opt-in reference-plane port waves for the wire-port S-matrix.
             Fewer than two opted wire ports are refused. When set to an integer
@@ -1019,8 +1018,9 @@ class Simulation(
             deflation kappa(f) = 1.49-1.86.
             ``None`` (default) keeps the shipped port-cell behaviour,
             byte-identical. Opted ``S_jj`` uses the same Re Zc plane waves as S21,
-            unlike the default; ``forward()`` refuses the option, use
-            ``run(compute_s_params=True)``. Requires a wire port
+            unlike the default. ``forward(port_s11_freqs=...)`` returns the
+            same S, with derivatives, on one device and a uniform mesh, for
+            wire ports only and without ``ringdown=``. Requires a wire port
             (``extent=``) with an explicit ``direction`` transverse to
             the port component, a PEC signal trace uniform across both
             planes, and the uniform-mesh ``run()`` lane: the

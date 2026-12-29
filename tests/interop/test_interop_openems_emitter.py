@@ -508,10 +508,8 @@ def test_msl_span_extends_along_the_rfx_propagation_direction():
     this test exists because getting the sense wrong yields a plausible-looking
     S21 with the wrong reference sense rather than an obvious failure.
 
-    ``add_port``: outward normal — ``rfx/api/__init__.py:1116-1117`` ("from the
-    port cell into the external world"), confirmed by
-    ``rfx/probes/refplane.py:196-198`` ("The reference planes go the OPPOSITE
-    way (into the DUT)", ``outboard_sign = -1`` for ``'+'``).
+    ``add_port``: outward normal for wire reference planes. The planes
+    extend into the device, opposite that normal (rfx/probes/refplane.py).
 
     ``add_msl_port``: propagation direction — ``rfx/sources/msl_port.py:50-51``
     ("the direction the launched wave propagates away from the feed plane"),
@@ -573,11 +571,9 @@ def test_wire_voltage_follows_the_positive_component(z, extent):
 def test_wire_port_direction_is_reported_as_not_carried():
     """``add_port``'s ``direction`` has no openEMS knob, so it must be itemised.
 
-    rfx uses it only to orient its own V/I → (incoming, outgoing) decomposition;
-    openEMS's lumped port derives its sense from ``sign(stop - start)`` along
-    the *excitation* axis and decomposes with its own convention.  The geometry
-    is fully determined without it, so this is not a refusal — but it is also
-    not something that may vanish silently.
+    In rfx the wire reference planes extend opposite the specified normal.
+    Without reference planes the wave split is independent of direction.
+    The openEMS lumped port takes its sense from the excitation axis.
     """
     plan = plan_openems_projection(design_to_dict(_thru()))
     notes = [n for n in plan.approximations if "direction= is NOT carried" in n]
@@ -585,6 +581,7 @@ def test_wire_port_direction_is_reported_as_not_carried():
     assert "excitations.lumped_ports[0].direction='-x'" in notes[0]
     assert "excitations.lumped_ports[1].direction='+x'" in notes[0]
     assert "OUTWARD normal" in notes[0]
+    assert "reference_plane_cells" in notes[0]
 
     quiet = plan_openems_projection(_cavity_doc())
     assert not [n for n in quiet.approximations if "direction= is NOT carried" in n]

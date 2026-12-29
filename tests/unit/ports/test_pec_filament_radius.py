@@ -194,6 +194,31 @@ def test_preflight_wire_radius_mismatch(arm, pin):
     assert ("wire_radius_mismatch" in codes) == (not arm or pin is None)
 
 
+def test_preflight_names_a_wire_port_without_a_radius():
+    codes = {radius: [issue.code for issue in _plates(.0005, "uniform", radius=radius).preflight()]
+             for radius in (None, RADIUS)}
+    assert "wire_port_no_radius" in codes[None] and "wire_port_no_radius" not in codes[RADIUS]
+
+
+def test_a_dipole_with_one_radius_settles_over_three_meshes():
+    """Arms and pin of 0.15 mm. The same dipole with ``radius=0`` arms still moves by 28 ohm from 1.5 to 1 mm cells."""
+    from rfx import GaussianPulse, Simulation
+
+    centre, reactance = .03, []
+    for cell in (.003, .0015, .001):
+        sim = Simulation(7e9, (2 * centre,) * 3, dx=cell, boundary="cpml", cpml_layers=8)
+        for low, high in ((-.015, -.003), (.003, .015)):
+            sim.add(PolylineWire(((centre, centre, centre + low), (centre, centre, centre + high)), 1.5e-4),
+                    material="pec")
+        sim.add_port((centre, centre, centre - .003), "ez", extent=.006, impedance=50., radius=1.5e-4,
+                     waveform=GaussianPulse(f0=4.5e9, bandwidth=.6))
+        result = sim.run(n_steps=round(3e-9 / (cell * 1.9e-9)), compute_s_params=True,
+                         s_param_freqs=np.array([4.5e9]), skip_preflight=True)
+        gamma = complex(np.asarray(result.s_params)[0, 0, 0])
+        reactance.append((50 * (1 + gamma) / (1 - gamma)).imag)
+    assert np.ptp(reactance) < 4 and abs(reactance[2] - reactance[1]) < 1
+
+
 def test_preflight_names_a_lumped_port_on_a_wire_with_a_radius():
     sim = _filament_plates(.0005, "uniform")
     sim._ports[0] = replace(sim._ports[0], extent=None)

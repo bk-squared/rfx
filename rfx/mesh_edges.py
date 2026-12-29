@@ -18,10 +18,11 @@ three answers holds. Each size report prints the one it used.
   ``h_n / h_t`` from 0.05 to 4, for either polarization, in vacuum and on a
   dielectric face, on closed resonators, microstrip and fin lines. Where the
   cells beyond those two are 1.3 times larger or smaller, the solved edge lies
-  within 0.0072 cell of the rule (``h_n / h_t`` from 1/4 to 4).
+  within 0.0072 cell of the rule (``h_n / h_t`` from 1/4 to 4). Where they
+  go on growing by that ratio it was up to 0.056.
 - An estimate: the cells above and below are equal and those along the sheet
   are not. The rule is used with the cell just outside the edge as ``h_t``.
-  A jump by 2 at the edge moved the solved edge by up to 0.044 cell from it.
+  A jump by 2 at the edge moved the solved edge by up to 0.055 cell from it.
   A strip or a gap one cell wide is an estimate too.
 - ``EDGE_OFFSET`` = 0.35 cell where the rule does not apply. With unequal
   cells above and below the sheet no single offset holds, because it depends
@@ -1053,12 +1054,12 @@ def sheet_continuation_masks(entries, periodic, shape):
     Volume continuation occupies the segment leaving the sheet end, not
     merely the next node: a one-cell vacuum gap must remain a free end.
     """
-    from rfx.boundaries.pec import _sheet_edge_masks
+    from rfx.boundaries.pec import _sheet_edge_masks, with_joints
     sheets = []
     volume_edges = None
     for entry in entries:
         if entry.sheet is not None:
-            sheets.append(entry.sheet)
+            sheets.extend(with_joints(entry.sheet))
         elif entry.kind == "volume":
             edges = entry.edges(periodic, shape)
             volume_edges = (tuple(m.copy() for m in edges) if volume_edges is None

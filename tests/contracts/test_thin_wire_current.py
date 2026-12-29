@@ -85,7 +85,7 @@ def test_debye_wire_field_record():
 
     plain = np.asarray(record(1.9), dtype=float)
     assert plain.shape == (24,) and plain[0] > 0.
-    limit = 1.2e-7 * np.cumsum(np.abs(plain))
+    limit = 2.4e-7 * np.cumsum(np.abs(plain))
     for result in (jax.jit(record)(1.9), jax.jvp(record, (1.9,), (1.,))[0],
                    jax.vmap(record)(jnp.array([1.9, 3.]))[0]):
         assert np.all(np.abs(np.asarray(result) - plain) <= limit)

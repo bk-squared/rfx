@@ -117,7 +117,8 @@ def compute_rcs(
     n_steps : int
         Number of FDTD timesteps.
     f0 : float
-        Center frequency of the Gaussian pulse (Hz).
+        Frequency (Hz) that sets the pulse width together with ``bandwidth``.
+        The spectrum peaks at ``f0*bandwidth/sqrt(2)``, not at ``f0``.
     bandwidth : float
         Fractional bandwidth of the pulse.
     theta_inc : float

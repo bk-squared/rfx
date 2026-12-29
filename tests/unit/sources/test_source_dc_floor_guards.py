@@ -201,8 +201,7 @@ def test_static_remnant_cap_hit_points_to_flux_stop():
     grid = Grid(freq_max=4e9, domain=(0.02, 0.02, 0.02), dx=2e-3, cpml_layers=4)
     materials = init_materials(grid.shape)
     state = init_state(grid.shape)
-    cx, cy, cz = grid.nx // 2, grid.ny // 2, grid.nz // 2
-    state = state._replace(ez=state.ez.at[cx, cy, cz].set(1.0))
+    state = state._replace(ez=state.ez + 1.0)
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -586,7 +585,7 @@ def test_cap_advisory_lists_lossy_media_but_not_conductors():
 
     grid = Grid(freq_max=4e9, domain=(0.02, 0.02, 0.02), dx=2e-3, cpml_layers=4)
     state = init_state(grid.shape)
-    state = state._replace(ez=state.ez.at[grid.nx // 2, grid.ny // 2, grid.nz // 2].set(1.0))
+    state = state._replace(ez=state.ez + 1.0)
     lossy = [("'copper'", 1.0, 5.8e7), ("'cube'", 6.0, 0.05)]
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

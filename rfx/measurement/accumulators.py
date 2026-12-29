@@ -83,7 +83,7 @@ def flux_samples(state, axis, index, components, regions, normal_h_zero=False,
     return tuple(values)
 
 
-def flux(state, accumulators, metadata, dt, step, *, window_step=None):
+def flux(state, accumulators, metadata, dt, step):
     updated = []
     for accs, meta in zip(accumulators, metadata):
         meta, phase = _split_phase(meta)
@@ -92,8 +92,7 @@ def flux(state, accumulators, metadata, dt, step, *, window_step=None):
         samples = flux_samples(state, axis, index, tuple(c.name for c in components), regions,
                                normal_h_zero, normal_h_weights, normal_periodic, phase=phase)
         updated.append(tuple(accumulate(acc, sample, step, freqs, dt, component,
-                                        total_steps=total, window=name, alpha=alpha,
-                                        window_step=window_step)
+                                        total_steps=total, window=name, alpha=alpha)
                              for acc, sample, component in zip(accs, samples, components)))
     return updated
 

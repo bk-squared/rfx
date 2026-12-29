@@ -96,7 +96,9 @@ What an absorber needs from the model:
   layers (see Accuracy). Preflight warns below 8 layers (`thin_absorber`),
   and when a face returns more than 1 % of the lowest frequency you read
   (`absorber_low_frequency`). Set `freq_max` to your band: below 1 GHz the
-  absorber follows it.
+  absorber follows it. A microstrip line needs at least 12 layers on a side
+  face closer than 3 substrate heights to the strip
+  (`line_beside_thin_absorber`).
 - **Room.** Keep shapes inside the domain: a shape that reaches past the
   domain edge enters the absorber (`geometry_in_absorber`). Preflight also
   warns when a probe, source or port is within two cells of the absorber
@@ -164,9 +166,10 @@ S of the whole. Declare the port as in the whole model:
 A port that stands beside the wall has a mirror image, and driving it drives
 both. When another port stands on that wall, rfx refuses such a drive: the S
 column would add the responses to the two images. Then solve the whole
-structure. With `add_port` ports on a uniform mesh the half model still gives
-the column of the port on the wall: declare `excite=False` on the others, and
-`forward(port_s11_freqs=...)` returns S11, and S21 into one of the two images.
+structure. `run()` and `forward(port_s11_freqs=...)` refuse it also when the port beside
+the wall has `excite=False`, because they drive every port in turn. For S11 of the
+`add_port` on the wall alone, replace the other ports (without `radius`) by resistors, `R=Z0`
+for a port on one cell.
 With every port beside the wall, S is that of the pairs driven in phase, not of
 one port of the whole structure.
 

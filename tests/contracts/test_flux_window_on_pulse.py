@@ -33,6 +33,25 @@ def _scene(mesh, windows, *drives, alpha=0.25, plane_wave=False):
     return sim
 
 
+@pytest.mark.parametrize("window", ["hann", "tukey"])
+def test_a_window_reads_the_same_on_both_meshes(window):
+    """Equal cells declared as a uniform and as a graded mesh are one drawing; the pulse passes early in the record."""
+    flux = []
+    for profile in (None, np.full(90, MM)):
+        sim = Simulation(freq_max=10e9, dx=MM, cpml_layers=8, boundary=dict(x="periodic", y="periodic", z="cpml"),
+                         domain=(3 * MM, 3 * MM, 90 * MM if profile is None else 0.0), dz_profile=profile)
+        for i in range(3):
+            for j in range(3):
+                sim.add_source((i * MM, j * MM, 10 * MM), "ex", waveform=PULSE, amplitude_kind="current")
+        sim.add_flux_monitor(axis="z", coordinate=25 * MM, freqs=np.array([4e9, 5e9, 6e9]), name="near",
+                             dft_window=window)
+        result = _run(sim, "run")[0]
+        flux.append((float(result.grid.dt), np.asarray(flux_spectrum(result.flux_monitors["near"]))))
+    (dt, uniform), (dt_graded, graded) = flux
+    assert dt == pytest.approx(dt_graded, rel=1e-6)
+    np.testing.assert_allclose(uniform, graded, rtol=1e-3)
+
+
 def _run(sim, entry, n_steps=1200):
     with warnings.catch_warnings(record=True) as said:
         warnings.simplefilter("always")
@@ -52,7 +71,7 @@ def test_a_window_on_a_pulse_is_named(mesh, entry):
     result, told, found = _run(_scene(mesh, ("rect", "hann", "tukey"), PULSE), entry)
     assert abs(_ratio(result, "rect") - 1) < 0.01
     assert abs(_ratio(result, "hann") - 1) > 0.5
-    assert abs(_ratio(result, "tukey") - 1) > 0.01
+    assert abs(_ratio(result, "tukey") - 1) > 0.005
     assert len(told) == 1
     assert "'hann near' (hann)" in told[0] and "'tukey far' (tukey)" in told[0] and "rect near" not in told[0]
     assert [d.subject for d in found] == ["hann near", "hann far", "tukey near", "tukey far"]

@@ -223,18 +223,16 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
             if s_param_freqs is None:
                 s_param_freqs = default_frequency_grid(self._freq_max, 50)
-            passive = any(not p.excite for p in _dist_ports)
             scan = compute_lumped_wire_s_matrix_via_scan(
                 self, s_param_freqs, skip_preflight=True,
                 n_steps=s_param_n_steps if s_param_n_steps is not None else n_steps,
                 devices=devices, _drive_fields=fields, conformal_pec=conformal_pec,
                 **({"_main_wire_record": True} if _single_wire else {}),
-                return_settling=passive,
+                return_settling=True,
             )
-            _res = _res._replace(s_params=scan[0], freqs=np.asarray(s_param_freqs))
-            if passive:
-                _res = _res._replace(sparam_read_ids=SReadPorts(), settling_db=scan[2]["db"],
-                                     settling_witness=scan[2])
+            _res = _res._replace(s_params=scan[0], freqs=np.asarray(s_param_freqs),
+                                 sparam_read_ids=SReadPorts(), settling_db=scan[2]["db"],
+                                 settling_witness=scan[2])
     if fields is not None and _res.s_params is not None:
         if not fields:
             from rfx.measurement.drive_fields import main_drive_field

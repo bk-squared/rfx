@@ -813,13 +813,51 @@ def array_lossy(materials):
     return [(f"cells with eps_r {e:g}, sigma {g:g} S/m", float(e), float(g)) for e, g in pairs[:5]]
 
 
+def _curl_share(state, grid, sl, e_axes, u_e, volumes=None):
+    """Magnetic energy that the curl of E would build at ``freq_max``, over the electric energy.
+
+    A static field has no curl. A standing wave read at an instant without H has one, in proportion to the square of
+    its frequency over ``freq_max``. A plane without both differences of a curl component is left out.
+    ``volumes`` holds the magnetic volumes of a graded mesh, in the unit that ``u_e`` uses.
+    """
+    freq_max = getattr(grid, "freq_max", None)
+    if not freq_max or u_e <= 0:
+        return 0.0
+    graded = hasattr(grid, "dx_arr")
+    cells = [_wide(width)[sl[i]] if graded else width for i, width in enumerate(
+        (grid.dx_arr, grid.dy_arr, grid.dz) if graded else
+        (grid.dx, getattr(grid, "dy", grid.dx), getattr(grid, "dz", grid.dx)))]
+
+    def slope(component, axis):
+        if component not in e_axes:
+            return 0.0
+        field = getattr(state, "e" + "xyz"[component])[sl]
+        if field.shape[axis] < 2:
+            return 0.0
+        width = cells[axis].reshape([-1 if a == axis else 1 for a in range(3)]) if graded else cells[axis]
+        return (jnp.roll(field, -1, axis=axis) - field) / width
+
+    def curl2(b, c):
+        curl = slope(c, b) - slope(b, c)
+        if not jnp.ndim(curl):
+            return 0.0
+        held = tuple(slice(-1) if a in (b, c) and curl.shape[a] > 1 and "xyz"[a] not in grid.periodic_axes
+                     else slice(None) for a in range(3))
+        weight = 1.0 if volumes is None else volumes[3 - b - c][held]
+        return float(jnp.sum(jnp.square(curl[held]) * weight))
+
+    total = sum(curl2(b, c) for b, c in ((0, 1), (1, 2), (0, 2)))
+    return 0.5 * total / (MU_0 * (2.0 * np.pi * float(freq_max)) ** 2) / u_e
+
+
 def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None, *, eps=None) -> None:
     """Post-run advisory on an energy "cap" end.
 
     Warns when the final interior energy is electrostatic: physical energy
-    (1/2 eps |E|^2 against 1/2 mu |H|^2) with ``H-share < 1e-2``. A
-    propagating field is equipartitioned (H-share about 0.5, and about 0.2
-    even at an E-max instant), a static remnant is E-only (about 1e-10).
+    (1/2 eps |E|^2 against 1/2 mu |H|^2) with ``H-share < 1e-2``, and E has
+    no curl. A propagating field is equipartitioned (H-share about 0.5), a
+    static remnant is E-only (about 1e-10). One standing mode is E-only too at
+    its E-max instant, and only its curl tells it from a static field.
     Names each soft drive in ``soft_drives`` (``dc_census`` rows) whose
     relative DC exceeds ``DC_ADVISE``, with its class and value. When none
     does, the remnant is quasi-static charge left by the drive or relaxing in
@@ -866,7 +904,7 @@ def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None, 
     if tot <= 0.0:
         return
     h_share = u_h / tot
-    if h_share >= 1e-2:
+    if h_share >= 1e-2 or _curl_share(state, grid, sl, e_axes, u_e, vh) >= 1e-2:
         return
     named = []
     for row in soft_drives:

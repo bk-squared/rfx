@@ -280,8 +280,8 @@ examples.
 ## Limits
 
 - **Metal loss.** Every metal in the library is lossless PEC. For conductor
-  loss on a sheet, use `surface_impedance_f0`. There is no volumetric metal
-  loss.
+  loss on a sheet, use `surface_impedance_f0`; on a solid body or a PEC domain face, use
+  [`add_wall_loss`](/rfx/model/conductors/#conductor-loss-of-a-strip).
 - **Laminate loss is constant σ.** It matches tan δ at one frequency only.
   For broadband loss, fit Debye or Lorentz poles to your material data.
 - **Off-grid geometry moves.** A face between node planes lands on the
