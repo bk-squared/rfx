@@ -779,6 +779,18 @@ series R+C loads, and the first `run()` 4.4 / 6.9 / 17.1 s; the growth is linear
 What to do: with many elements, call the solve inside one `jax.jit` (for example around `value_and_grad` of the
 objective) so that the compile is paid once.
 
+### In 2.3.1, a run on several devices can call S-parameters settled that one device rejects.
+
+Tracker: #2030
+
+This concerns `run(devices=...)` on a uniform mesh with two or more driven lumped or wire ports, or with one lumped port and
+`s_param_n_steps`. The S-parameters are those of one device. Their verdict (`settling_db`, `settling_witness`) is not: it
+comes from the model's point probes in the run that drives all ports together, not from the port records of the runs that
+drive one port at a time. In a strip resonator between two lumped ports, a record that leaves S21 up to 0.78 dB off gets
+"fail" at −20 dB on one device and "pass" at −89 dB, without a warning, on two. Graded meshes and models with a passive port
+are not affected. What to do: take the record length from a run of the same model on one device, and do not rely on `pass`
+from several.
+
 ### Under a caller's `jax.jit`, a multi-device run holds whole-domain setup arrays on every device, most of them for dispersive materials
 
 Tracker: #2486
@@ -795,7 +807,7 @@ where nx is the cell count along x, the axis the run splits; the 2 counts one gh
 - a thin PEC wire: two masks of 1 byte per cell, not 4.
 
 Example, measured: a Debye box of 25 × 13 × 13 cells holds 13 × 20,280 = 263,640 bytes on each of two devices, and 13 × 22,308 = 290,004 bytes on each of three. By the formula, a model of 10⁸ cells with one Debye pole holds about 13 × 0.4 GB ≈ 5.2 GB on every device, whatever the device count.
-What to do: if a model fits only when split over devices, call `run(devices=...)` or `forward(distributed=True)` without an enclosing `jax.jit`. Such a call with concrete float32 materials, in one process with a CPU backend, assembles the whole grid on the host and needs host memory for about 13.2 float32 arrays of the whole grid; each device then holds its slab.
+What to do: if a model fits only when split over devices, call `run(devices=...)` or `forward(distributed=True)` without an enclosing `jax.jit`. Such a call with concrete float32 materials, in one process with a CPU backend, assembles the whole grid on the host and needs host memory for about 16 float32 arrays of the whole grid plus 2.3 GB (measured on two GPUs with 30, 121 and 311 million cells); each device then holds its slab.
 For a material with one Debye or Lorentz pole (more poles: not measured) that must run under `jax.jit`, the environment variable `JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS=1`, set before Python imports jax, lowers the memory. **Do not set it for a model without poles: there it raises the memory.** The table compares what each device needs (constants, inputs and temporaries, by XLA's estimate on simulated CPU devices; 25 × 13 × 13 cells, uniform and graded):
 
 | Model | Setting on against off, two devices | Three devices |
