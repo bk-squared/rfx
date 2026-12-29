@@ -309,6 +309,7 @@ def test_only_the_latest_jax_dispatch_switch_skips_a_job() -> None:
         "slow-tests": ONLY_LATEST_JAX_SKIP,
         "three-device": ONLY_LATEST_JAX_SKIP,
         "device-coverage": ONLY_LATEST_JAX_SKIP,
+        "device-recovery": "${{ !cancelled() && !inputs.only_latest_jax }}",
         "latest-jax": None,
         "docs-blocks": ONLY_LATEST_JAX_SKIP,
         "notify": "${{ always() && !inputs.only_latest_jax }}",
@@ -338,6 +339,36 @@ def test_three_device_cases_run_in_their_own_job() -> None:
     limit = job["timeout-minutes"]
     assert f"$(( {limit} * 60 * 85 / 100 ))" in check["run"]
     assert f"of a {limit} min limit" in check["run"]
+
+
+def test_recover_only_three_device_skips_without_a_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.ci.weekly_devices import Receipt, uncovered
+
+    jobs = _workflow("validation.yml")["jobs"]
+    assert set(jobs["device-recovery"]["needs"]) == {"slow-tests", "device-coverage", "three-device"}
+    matrix = jobs["device-coverage"]["strategy"]["matrix"]["include"]
+    groups = jobs["slow-tests"]["strategy"]["matrix"]["group"]
+    receipt = Receipt()
+    for case, reason in (
+        ("new[3-flux-graded]", "needs XLA_FLAGS=--xla_force_host_platform_device_count=3"),
+        ("owned", "requires three virtual CPU devices"),
+        ("measured", "needs 3 devices"),
+        ("other", "requires 4 devices"),
+        ("manual", "3/4 CPU devices: opt-in subprocess"),
+    ):
+        receipt.pytest_runtest_logreport(pytest.TestReport(
+            case, ("test.py", 1, case), {}, "skipped", ("test.py", 1, reason), "call",
+        ))
+    monkeypatch.setenv("RFX_DEVICE_LOG", str(tmp_path / f"slow-{groups[0]}.jsonl"))
+    receipt.pytest_sessionfinish()
+    for group in groups[1:]:
+        (tmp_path / f"slow-{group}.jsonl").write_text("[]\n")
+    for row in matrix:
+        (tmp_path / f"{row['selection']}.jsonl").write_text('["measured"]\n')
+    with pytest.raises(FileNotFoundError):
+        uncovered(tmp_path, jobs)
+    (tmp_path / "three-device.jsonl").write_text('["owned"]\n[]\n')
+    assert uncovered(tmp_path, jobs) == ["new[3-flux-graded]"]
 
 
 def test_device_coverage_reports_each_selection_even_after_a_failure(tmp_path: Path) -> None:
@@ -396,8 +427,10 @@ def test_weekly_stores_and_always_uploads_durations() -> None:
                       if "--splits" in s.get("run", ""))
     assert regen_slow["env"]["RFX_CLEAR_JAX_CACHES_PER_MODULE"] == "1"
     uploads = [s for s in job["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
-    assert len(uploads) == 1
-    upload = uploads[0]
+    assert len(uploads) == 2
+    upload, report = uploads
+    assert report["with"]["name"] == "device-report-slow-${{ matrix.group }}"
+    assert report["with"]["if-no-files-found"] == "error"
     assert upload["if"] == "always()"
     assert upload["uses"] == "actions/upload-artifact@v4"
     assert upload["with"] == {
@@ -406,7 +439,7 @@ def test_weekly_stores_and_always_uploads_durations() -> None:
         "if-no-files-found": "warn",
     }
     budget = next(s for s in job["steps"] if s.get("name") == "Shard time against the job limit")
-    assert job["steps"][-1] is upload
+    assert job["steps"][-1] is report and report["if"] == "always()"
     assert job["steps"].index(upload) == job["steps"].index(budget) + 1
     regen_steps = _workflow("regen-durations.yml")["jobs"]["slow"]["steps"]
     assert any(s.get("uses") == upload["uses"] for s in regen_steps)
@@ -424,7 +457,7 @@ def test_weekly_budget_is_always_after_the_tests_and_matches_job_limit() -> None
     checks = [s for s in job["steps"] if s.get("name") == "Shard time against the job limit"]
     assert len(checks) == 1
     step = checks[0]
-    assert job["steps"].index(step) == len(job["steps"]) - 2
+    assert job["steps"].index(step) == len(job["steps"]) - 3
     assert step["if"] == "always()"
     assert "continue-on-error" not in step and "continue-on-error" not in job
     args = shlex.split(step["run"].replace("${{ matrix.group }}", "1"))

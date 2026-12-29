@@ -7,7 +7,7 @@ on:
     inputs:
       only_latest_jax:
         # The latest-jax job alone (its timing runs), without the 34 slow shards or the tracking issue.
-        description: "Run only the Python 3.12 / newest jax 0.11 job"
+        description: "Run only the Python 3.12 / newest JAX job"
         type: boolean
         default: false
 
@@ -15,54 +15,6 @@ permissions:
   contents: read
 
 jobs:
-  # A6000 checks now run on the merge train's runner:
-  # one-card highmem + gpu suite
-  # and two-card multi_gpu on remi gpu-a6000, weekly and per release tag.
-  # Results go to the maintainers; records: the lab's CI record folder.
-  # The same runner runs kind crossval-ladder monthly on gpu-24gb.
-  # ---------------------------------------------------------------------------
-  # slow-tests (8-shard since 2026-10-19, was 6) excludes the serial highmem lane (issue #545 step 3).
-  #
-  # Weekly run 31103127491 (2026-08-06, first run with both the #566 rebalance
-  # AND the RSS reporter live) proved the recurring shard-1/2/3 kills (exit 143,
-  # zero assertions/exceptions) are OOM: every killed shard's process had
-  # already crossed 12-15 GB RSS high-water before its own death. pytest-split's
-  # duration_based_chunks balances on time only, so it freely relocates the 7
-  # confirmed memory-heavy (3-24 GB, TIME-cheap at 38-100s each) tests between
-  # shards on every .test_durations regeneration -- a fresh durations file is a
-  # coin flip for which shards OOM next. The fix is to pull those 7 tests
-  # (marked `highmem`, see pyproject markers + issue #545's discriminator-run
-  # comment for the per-test deltas/peaks) out of the time-balanced shard
-  # rotation entirely and run them in their own job, one process at a time, so
-  # at most one multi-GB peak exists on the runner at any instant.
-  #
-  # CORRECTED runner ceiling: PR #592 review re-measurement puts the actual
-  # ceiling at ~16 GB, not ~7 GB -- two witnesses: shard 1 SURVIVED past
-  # 14,976 MB (its own entering-state reading, not a death), and the ~8.9 GB
-  # msl-referee highmem test (test_auto_eps_msl_gradient_matches_fd_mini_referee)
-  # passes on ubuntu-latest in the DEFAULT fast lane on every PR. So this is
-  # NOT "several tests each ~2x an ~7 GB ceiling" -- it is ONE test
-  # (test_forward_tfsf_oblique_differentiable, ~24 GB own footprint, ~1.5x the
-  # ~16 GB ceiling) that will not fit under any serialization, plus 6 tests
-  # that do fit under ~16 GB and only needed to stop competing for headroom
-  # with the rest of a 3300-test shard.
-  #
-  # The highmem selection moved off GitHub runners on 2026-09-07 because
-  # the ~24 GB test never fit the ~16 GB ceiling, even serialized. It now
-  # runs on the A6000 through the merge train's runner named above.
-  #
-  # .test_durations interaction: the 4-shard job's selection (`not gpu and
-  # not highmem`) now excludes the 7 highmem tests, so duration_based_chunks
-  # balances only over the rest of the "not gpu" suite (~3300 tests; the exact
-  # count depends on which optional extras -- e.g. `cad` -- are installed, but
-  # the partition invariant, shard-selection-count + highmem-selection-count
-  # == old not-gpu-selection-count with no overlap, holds regardless: verified
-  # both at 3320 = 3312 + 8 without optional extras and at 3328 = 3320 + 8
-  # with them installed, --collect-only, PR #592). No regeneration of
-  # .test_durations is needed for this split -- pytest-split's --collect-only
-  # entry simply won't see the deselected highmem tests, and the file's
-  # existing per-test duration entries for them (if present) are just unused
-  # by this selection, not stale/wrong.
   # 2026-10-10: six shards, was five. On 2026-10-09 (run 37961778854), shard 3
   # was cancelled at 180 min with no test failure; the others took 74–119 min.
   # With regenerated durations (PR #1592), five groups hold 6731–7482 s of
@@ -80,6 +32,10 @@ jobs:
   # on recorded prices; the refreshed prices require 34 shards (scripts/ci/DURATIONS.md).
   slow-tests:
     if: ${{ !inputs.only_latest_jax }}
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      PYTEST_PLUGINS: scripts.ci.weekly_devices
+      RFX_DEVICE_LOG: slow-${{ matrix.group }}.jsonl
     runs-on: ubuntu-latest
     # 90 not 60: the slowest shard reached ~52 min on 2026-07-27 and the slow
     # suite grows weekly; the 60-min ceiling left <15% headroom.
@@ -160,10 +116,6 @@ jobs:
       # (and its without-`-s` regression-pin sibling) for the subprocess-level
       # proof of this property.
       #
-      # "not highmem" (issue #545 step 3): the 7 confirmed memory-heavy tests
-      # run serially on the A6000 via the merge train's runner, see the block comment above
-      # this job for why.
-      #
       # `-m` on the command line REPLACES pyproject's addopts marker expression
       # ("not gpu and not slow and not slow_physics"), it does not AND with it,
       # so this lane deliberately RE-INCLUDES slow and slow_physics: those gates
@@ -216,6 +168,15 @@ jobs:
           path: durations/weekly_${{ matrix.group }}.json
           if-no-files-found: warn
 
+      - name: Upload device report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: device-report-slow-${{ matrix.group }}
+          path: slow-${{ matrix.group }}.jsonl
+          if-no-files-found: error
+
   # Three-device cases: since 2026-10-22 their own job, were steps after shard 1's tests.
   # pytest-split balances only the shards' main step, so these steps (about 33 min on
   # run 39698601854) rode on top of group 1: that green run used 80.5 % of shard 1's
@@ -223,6 +184,10 @@ jobs:
   # its runner taking 1.42x as long as the green run's for the same 8,225 tests.
   three-device:
     if: ${{ !inputs.only_latest_jax }}
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      PYTEST_PLUGINS: scripts.ci.weekly_devices
+      RFX_DEVICE_LOG: three-device.jsonl
     runs-on: ubuntu-latest
     # The limit stops a hung run before GitHub's 6 h. 75 min = about 34 min (these steps
     # plus install on run 39698601854) x 1.42 (the slowest runner seen, run 39748623375)
@@ -399,6 +364,15 @@ jobs:
           'tests/unit/runners/test_distributed_msl_ports.py::test_msl_fields_and_planes[T1L-graded-laplace-n3-1050]'
           'tests/unit/runners/test_distributed_msl_s_matrix.py::test_msl_s_matrix[T1A-uniform-n3-1050]'
 
+      - name: Upload device report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: device-report-three-device
+          path: three-device.jsonl
+          if-no-files-found: error
+
       - name: Job time against the job limit
         if: always()
         run: |
@@ -409,6 +383,10 @@ jobs:
   device-coverage:
     name: CPU coverage (${{ matrix.selection }})
     if: ${{ !inputs.only_latest_jax }}
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      PYTEST_PLUGINS: scripts.ci.weekly_devices
+      RFX_DEVICE_LOG: ${{ matrix.selection }}.jsonl
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
@@ -545,12 +523,49 @@ jobs:
           else
             test "$?" -eq 1
           fi
+      - name: Upload device report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: device-report-${{ matrix.selection }}
+          path: ${{ matrix.selection }}.jsonl
+          if-no-files-found: error
+
       - name: Job time against the job limit
         if: always()
         run: |
           used=$(( $(date +%s) - JOB_T0 ))
           echo "CPU coverage job: $(( used / 60 )) min of a 75 min limit"
           test "$used" -le $(( 75 * 60 * 85 / 100 ))
+
+  device-recovery:
+    name: CPU coverage (uncovered three-device cases)
+    needs: [slow-tests, three-device, device-coverage]
+    if: ${{ !cancelled() && !inputs.only_latest_jax }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: device-report-*
+          path: device-reports
+          merge-multiple: true
+      - name: Raise the memory-mapping limit for the test process
+        run: sudo sysctl -w vm.max_map_count=262144
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install package with dev dependencies
+        run: pip install -e ".[dev]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Run three-device cases missed by the existing selections
+        env:
+          JAX_PLATFORMS: cpu
+          XLA_FLAGS: "--xla_force_host_platform_device_count=3"
+          RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"
+          RFX_S0_FULL: "1"
+        run: python -m scripts.ci.weekly_devices
 
   # Python 3.12 with the newest jax release, no upper bound: jax 0.11 renamed scan parameters and
   # estimate_ad_memory raised KeyError for every Python 3.12 user while all other lanes ran 3.11 with jax 0.10.2.
@@ -674,7 +689,24 @@ jobs:
       - name: Install package with documentation dependencies
         run: pip install -e ".[dev,cad,visualization]" "jax==0.10.2" "jaxlib==0.10.2"
 
+      - name: Check Plotly and PyVista with the installed visualization extra
+        env:
+          JAX_PLATFORMS: cpu
+          MPLBACKEND: Agg
+          PYVISTA_OFF_SCREEN: "true"
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -c "import plotly, pyvista; print(plotly.__version__, pyvista.__version__)"
+          python -m pytest -v -ra -p no:cacheprovider -o addopts="" \
+            tests/unit/api/test_visualize_3d.py \
+            tests/unit/api/test_visualize_realized_grid.py::test_farfield_selects_realized_grid_with_only_transverse_profile \
+            tests/unit/api/test_visualize3d_vtk_contracts.py::test_real_pyvista_export_readback \
+            tests/unit/api/test_visualize3d_field_contracts.py::test_pyvista_lookup_table_keeps_visible_opacity | tee plot-results.log
+          if grep -q '^SKIPPED ' plot-results.log; then exit 1; else test "$?" -eq 1; fi
+
       - name: Run public documentation Python blocks
+        if: ${{ !cancelled() }}
         env:
           JAX_PLATFORMS: cpu
         run: python scripts/docs/check_public_docs_blocks.py --output-dir docs-blocks --grep-deprecations --timeout 900 --strict
@@ -732,7 +764,7 @@ jobs:
   # that must at least show up as an annotation on the run. `core.error` cannot
   # red the job on its own, so the "never red the run" rule still holds.
   notify:
-    needs: [slow-tests, three-device, device-coverage, latest-jax, docs-blocks]
+    needs: [slow-tests, three-device, device-coverage, device-recovery, latest-jax, docs-blocks]
     if: ${{ always() && !inputs.only_latest_jax }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

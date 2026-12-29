@@ -798,8 +798,9 @@ measurements in the weekly file using the procedure above.
    Check every result-line gap against the merged duration (first test: session-start line);
    re-price entries whose gap exceeds the stored value by more than 600 s from the log, because
    pytest-split drops setup/teardown phases above that threshold.
-3. Take only the 14 GPU-only entries above (highmem and slow or slow_physics) from an a6000 run of
-   the highmem selection. Leave the fast-lane highmem test on its runner value.
+3. Keep highmem cases outside the weekly shard prices. The merge train runs the non-GPU highmem selection
+   separately on CPU each week and per release tag. Preserve the fast runner time for any highmem case in
+   the fast selection. The A6000 measurements above describe the historical refresh.
 4. **Do not add a floor.** Commit the measurements with the log-derived phase-loss corrections
    above. The additive 0.3 s this step used to require was retired on 2026-09-18 for the reason
    above; if a future lane really does carry
