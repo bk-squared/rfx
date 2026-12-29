@@ -806,7 +806,9 @@ Tracker: #2472
 On two RTX A6000 GPUs a 236³-cell (13 M) closed PEC box driven by a TF/SF plane wave takes 2.010 ms per step, against
 1.801 ms before the shared multi-device time step (medians of three processes). The same box with CPML is 3.4 %
 slower (3.293 to 3.405 ms per step). Field values are unchanged. Two whole-field copies before the PEC wall write take
-most of the difference; removing them recovered only 0.043 ms per step, for a reason not yet measured.
+most of the difference; removing them recovered only 0.043 ms per step, for a reason not yet measured. These times are
+from November 2026. Version 2.3.2 no longer makes the two copies, with field values bit for bit the same; whether its
+step is still slower than the old one is not measured yet.
 
 ### Each lumped RLC element adds its own block to the compiled time step, so compile time grows with the number of elements.
 
@@ -819,11 +821,23 @@ series R+C loads, and the first `run()` 4.4 / 6.9 / 17.1 s; the growth is linear
 What to do: with many elements, call the solve inside one `jax.jit` (for example around `value_and_grad` of the
 objective) so that the compile is paid once.
 
-### Under a caller's `jax.jit`, a multi-device run holds more whole-domain setup arrays on every device for dispersive materials and graded meshes
+### In 2.3.1, a run on several devices can call S-parameters settled that one device rejects.
+
+Tracker: #2030
+
+This concerns `run(devices=...)` on a uniform mesh with two or more driven lumped or wire ports, or with one lumped port and
+`s_param_n_steps`. The S-parameters are those of one device. Their verdict (`settling_db`, `settling_witness`) is not: it
+comes from the model's point probes in the run that drives all ports together, not from the port records of the runs that
+drive one port at a time. In a strip resonator between two lumped ports, a record that leaves S21 up to 0.78 dB off gets
+"fail" at −20 dB on one device and "pass" at −89 dB, without a warning, on two. Graded meshes
+are not affected; a passive port is refused on a uniform mesh in 2.3.1. What to do: take the record length from a run of the same model on one device, and do not rely on `pass`
+from several.
+
+### Under a caller's `jax.jit`, a multi-device run holds whole-domain setup arrays on every device, most of them for dispersive materials
 
 Tracker: #2486
 
-Wrapping a multi-device run in `jax.jit` (`run(devices=...)` or `forward(distributed=True)` inside a caller's jit) puts some of its setup arrays into every device's compiled program as constants of the whole domain, not of the device's slab (#2486). Field values are unchanged; device memory and program size grow. A plain multi-device call, with no enclosing `jax.jit`, holds none.
+Wrapping a multi-device run in `jax.jit` (`run(devices=...)` or `forward(distributed=True)` inside a caller's jit) puts some of its setup arrays into every device's compiled program as constants of the whole domain, not of the device's slab (#2486). Field values are the same bit for bit on uniform meshes and within 4.7e-8 of the peak on graded ones; device memory and program size grow. A plain multi-device call, with no enclosing `jax.jit`, holds none. This is accepted, not queued for repair: JAX turns every concrete array that a caller's `jax.jit` meets into a constant of the whole program.
 
 Each such array costs every device the same number of bytes:
 
@@ -831,11 +845,22 @@ Each such array costs every device the same number of bytes:
 
 where nx is the cell count along x, the axis the run splits; the 2 counts one ghost row on each side of a device's slab, and each cell holds 4 bytes (float32). This cost does not fall as devices are added. The number of such arrays a model holds, measured on a 25 × 13 × 13-cell box:
 - a material with one Debye pole: 13 arrays; with one Lorentz or Drude pole: 11 (Drude takes the Lorentz route; not measured). Materials with more poles: not measured.
-- a graded mesh: each material array, that is the permittivity (also with a lumped port), or the two arrays of a lossy thin film.
+- a dielectric without poles, on a uniform or a graded mesh: each material array, that is the permittivity (also with a lumped port), or the two arrays of a lossy thin film.
+- a thin PEC wire: two masks of 1 byte per cell, not 4.
 
 Example, measured: a Debye box of 25 × 13 × 13 cells holds 13 × 20,280 = 263,640 bytes on each of two devices, and 13 × 22,308 = 290,004 bytes on each of three. By the formula, a model of 10⁸ cells with one Debye pole holds about 13 × 0.4 GB ≈ 5.2 GB on every device, whatever the device count.
-What to do: if a model fits only when split over devices, call `run(devices=...)` or `forward(distributed=True)` without an enclosing `jax.jit`. Such a call with concrete float32 materials, in one process with a CPU backend, assembles the whole grid on the host and needs host memory for about 13.2 float32 arrays of the whole grid; each device then holds its slab.
-Or set the environment variable `JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS=1` before Python imports jax. Then the twelve measured caller-jit cases (uniform and graded boxes with a dielectric, a Debye or Lorentz pole, a lumped port or a thin wire, on two and three devices) compile with no constant as large as one device's slab. Setting it from Python after jax is imported has no effect. The variable is process-wide: it changes how every jax program in the process takes in the arrays its functions close over. What each device then holds as program inputs was not measured.
+What to do: if a model fits only when split over devices, call `run(devices=...)` or `forward(distributed=True)` without an enclosing `jax.jit`. Such a call with concrete float32 materials, in one process with a CPU backend, assembles the whole grid on the host and needs host memory for about 16 float32 arrays of the whole grid plus 2.3 GB (measured on two GPUs with 30, 121 and 311 million cells, a uniform mesh with one lossy block, one metal plate, five probes and no poles or ports; a run of the same model on one GPU needs about 15 arrays plus 1.3 GB); each device then holds its slab.
+For a material with one Debye or Lorentz pole (more poles: not measured) that must run under `jax.jit`, the environment variable `JAX_USE_SIMPLIFIED_JAXPR_CONSTANTS=1`, set before Python imports jax, lowers the memory. **Do not set it for a model without poles: there it raises the memory.** The table compares what each device needs (constants, inputs and temporaries, by XLA's estimate on simulated CPU devices; 25 × 13 × 13 cells, uniform and graded):
+
+| Model | Setting on against off, two devices | Three devices |
+|---|---|---|
+| one Debye pole | 0.75 | 0.60 |
+| one Lorentz pole | 0.80 | 0.65 |
+| dielectric | 2.3 | 2.1 |
+| lumped port | 1.7 | 1.6 |
+| thin PEC wire | 1.9 | 1.8 |
+
+With the setting, no constant is as large as one device's slab and no program input is as large as the domain, but more arrays become inputs. In these cases the recorded values are the same bit for bit on uniform meshes and differ by at most 8.2e-8 of the peak on graded ones. Setting it from Python after jax is imported has no effect. The variable is process-wide: it changes how every jax program in the process takes in the arrays its functions close over.
 
 ### `preflight()` and `realized_geometry()` keep the model's whole-domain inspection arrays until a solve or `clear_inspection_cache()`
 
