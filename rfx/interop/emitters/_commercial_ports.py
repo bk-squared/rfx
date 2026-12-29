@@ -575,7 +575,7 @@ def _lumped(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces
         halves = (0.0 if cell_in is None else mm(cell_in) / 2.0, 0.0 if cell_out is None else mm(cell_out) / 2.0)
         ends.append(_end(rd, f"{label}, {'upper' if upper else 'lower'} end at {point[axis]!r} mm", upper,
                          point, axis, halves,
-                         [(s, chord, hits.get(k_out, False) or _wire_meets(mesh, s, tuple(node), axis, upper, label))
+                         [(s, chord, hits.get(k_out, False) or _wire_meets(mesh, s, (node[0], node[1], node[2]), axis, upper, label))
                           for s, chord, hits in pec],
                          planes, conformal, moves))
     tool_start, tool_stop = _moved(start_mm, axis, ends[0]), _moved(stop_mm, axis, ends[1])
