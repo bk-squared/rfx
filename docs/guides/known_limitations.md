@@ -64,8 +64,8 @@ Tracker: #1668
 
 `add_source` and `add_polarized_source` with any waveform whose time integral is not zero leave a field that never decays.
 DFT planes, flux, far field and probe spectra are then off, a longer run does not help, and the settling check says "pass".
-In an empty box, 18 mm from the source and at half the centre frequency, a plane was off by 0.1 % at bandwidth 0.35, 9 % at
-the default 0.5 and 19 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
+In an empty box, 18 mm from the source and at half the centre frequency of 3 GHz, a plane was off by 0.1 % at bandwidth 0.35,
+9 % at the default 0.5 and 19 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
 most 0.35. A circular source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by
 default: give it a `ModulatedGaussian` of at most 0.35. Ports are not affected.
 
@@ -609,8 +609,8 @@ sheet resistance depends on `sigma_bulk` even above that threshold.
 Tracker: #2755
 
 `forward()` with a traced `dx_profile`, `dy_profile` or `dz_profile` leaves the face where it was drawn, and the derivative
-by the thickness of a layer comes out near zero without a message. In a closed box with a layer of permittivity 3 the
-resonance moved by +0.00002 per mm of thickness, relative to itself, where -0.044 is right. Leave smoothing off for such a
+by the thickness of a layer comes out near zero without a message. In a closed metal box with a layer of permittivity 3 the
+resonance changed by +0.001 per mm of thickness, relative to itself, where -0.094 is right. Leave smoothing off for such a
 derivative.
 
 ### Subpixel smoothing with dispersive materials
@@ -1481,18 +1481,19 @@ with a block at one side wall gives |S11| 0.60 where 0.35 is right, and |S21| 0.
 13.6 GHz). The same holds for a port driven in TE20 while TE10 travels. A warning names the port and the other mode. Where no
 other mode travels, or the device excites none, the value is right.
 
-What to do: give the ports `n_modes=2`, or as many as propagate, or use `normalize=False` on a uniform mesh.
+What to do: use `normalize=True`. On a uniform mesh `normalize=False` and `n_modes=2`, or as many as propagate, are right too.
 
-### A conformal wall fills the whole guide beside a port narrower than the domain.
+### A conformal wall fills the wider part of a guide beside a narrower port.
 
 Tracker: #1373
 
 With `Boundary(conformal=True)` on side walls rfx closes the domain at the narrowest port aperture, along the whole guide. That is
 right only where the whole guide has that width. A wider part is filled with metal down to the width of the narrow port, and no
-message says so: on a step from 24 to 18 mm the column powers are 1.07 and 0.94 to 0.98 from 9.5 to 12 GHz, and
-1.000 without `conformal`.
+message says so: on a step from 24 to 18 mm with `normalize=False` the column powers are 1.07 and 0.94 to 0.98 from 9.5 to 12
+GHz, and 1.000 without `conformal`. With `"flux"` the powers are 1.000 and hide it: |S11| at 12 GHz is 0.000 where 0.085 is right.
 
-What to do: draw the narrow part's walls as PEC boxes and leave `conformal` off when a port is narrower than the domain.
+What to do: where a port is narrower than another part of the guide, draw the narrow part's walls as PEC boxes and leave
+`conformal` off.
 
 ### The exported openEMS script can hold other metal than rfx solves.
 
@@ -1500,8 +1501,9 @@ Tracker: #3967
 
 The script writes metal as it was drawn, and openEMS makes a mesh edge metal when its midpoint lies in the drawn shape. Where a
 face lies between mesh lines that differs from rfx: a sheet whose edge lies more than half a cell past a line comes out one cell
-wider at that edge, a block whose face stops short of a line one cell shorter, a round pin thinner, and a thin wire further from
-a line than its radius is missing. The header of the script names the four cases, not where they occur.
+wider at that edge, a block whose face stops short of a line by less than half a cell one cell shorter, a round pin thinner, and
+a thin wire further from a line than its radius is missing. The header of the script names the four cases, not where they occur.
+This follows from openEMS's rule for metal edges; openEMS was not run on these models.
 
 What to do: put the edges of metal on mesh lines before exporting, and compare the metal of both models before the results.
 
@@ -2041,10 +2043,11 @@ Tracker: #3968
 
 Flux powers of a port driven with 1 V lie near 1e-26. `jax.grad` of `out / incident` divides by the square of such a number, which
 float32 cannot hold, and returns `NaN`. The gradient of one such power loses digits in the reverse time loop: 11 % low at 77 GHz
-on 0.15 mm cells, right at 5.8 and 28 GHz. With a weaker source it can have the wrong sign. The powers themselves are right.
+on 0.15 mm cells, right at 5.8 and 28 GHz. With a weaker source it can have the wrong sign. The powers themselves were right in
+these cases.
 
 What to do: differentiate `jnp.log(out) - jnp.log(incident)` for two planes of one run, or divide by the power of a reference run
-taken as a constant.
+taken as a constant. Where the wave travels toward the low end of its axis both powers are negative: change their signs first.
 
 ### With `precision="mixed"` a small forward derivative can be rounded off.
 

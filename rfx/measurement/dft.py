@@ -52,6 +52,16 @@ def windows_over_record(monitors, n_steps):
     return out
 
 
+def refuse_windows_of_open_length(*monitors):
+    """A loop that stops by itself does not know the length that a window is made for."""
+    windows = {monitor.window for group in monitors for monitor in group or ()} - {"rect"}
+    if windows:
+        raise ValueError(
+            f"run_until_decay cannot weigh a flux monitor or DFT plane with window={sorted(windows)[0]!r}: the window "
+            "needs the number of steps, which an early stop does not know. Use window='rect', or run() with a fixed "
+            "number of steps.")
+
+
 def dft_window_weight(step: int, total_steps: int, window: str, alpha: float) -> jnp.ndarray:
     """Streaming DFT window weight for a given timestep.
 

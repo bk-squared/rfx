@@ -350,11 +350,11 @@ def test_compact_junction_balances_power_with_matched_references():
         imbalance()
 
 
-def _lossy_slab_guide(walls_drawn, slab=True):
+def _lossy_slab_guide(walls_drawn, slab=True, **mesh):
     """A 40 x 20 mm guide with a lossy slab, its side walls on the domain faces or drawn inside a wider domain."""
     side = 0.02 if walls_drawn else 0.0
     s = Simulation(freq_max=10e9, domain=(0.12, 0.04 + 2 * side, 0.02), dx=0.004, cpml_layers=8,
-                   boundary={"x": "cpml", "y": "cpml" if walls_drawn else "pec", "z": "pec"})
+                   boundary={"x": "cpml", "y": "cpml" if walls_drawn else "pec", "z": "pec"}, **mesh)
     if walls_drawn:
         s.add(Box((0, 0, 0), (0.12, side, 0.02)), material="pec")
         s.add(Box((0, side + 0.04, 0), (0.12, 2 * side + 0.04, 0.02)), material="pec")
@@ -373,6 +373,19 @@ def test_drawn_side_walls_are_refused_without_a_reference_that_keeps_them(normal
     with pytest.raises(RfxRefusal, match=r"'left' is closed by metal drawn inside the domain \(y_lo node plane 20 mm; "
                                          r"y_hi node plane 60 mm\).*normalize=False"):
         _lossy_slab_guide(True).compute_waveguide_s_matrix(n_steps=20, normalize=normalize, skip_preflight=True)
+
+
+@pytest.mark.parametrize("normalize", [True, "flux"])
+def test_a_graded_mesh_names_the_way_that_it_offers(normalize, monkeypatch):
+    """``normalize=False`` and ``port_reference_sims`` do not exist there, so the text names neither as a setting."""
+    from rfx.runners import nonuniform
+
+    monkeypatch.setattr(nonuniform, "run_nonuniform_path", lambda *a, **k: pytest.fail("the device ran first"))
+    sim = _lossy_slab_guide(True, dy_profile=np.full(20, 0.004))
+    with pytest.raises(RfxRefusal, match="'left' is closed by metal drawn inside the domain.*domain as wide as the guide "
+                                         "and declare its faces PEC, or use a uniform mesh with normalize=False") as told:
+        sim.compute_waveguide_s_matrix(n_steps=20, normalize=normalize, skip_preflight=True)
+    assert "port_reference_sims" not in str(told.value)
 
 
 def test_drawn_side_walls_are_refused_for_ports_with_two_modes(before_step):

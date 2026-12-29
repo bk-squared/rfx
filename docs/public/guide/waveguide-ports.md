@@ -187,7 +187,9 @@ guide walls:
 
 - `normalize=False`, which uses no reference;
 - `normalize="flux"` with one reference simulation per port
-  (`port_reference_sims`).
+  (`port_reference_sims`), where the guides at the ports have one width.
+
+Both need a uniform mesh.
 
 ```python
 from rfx import Box
@@ -332,8 +334,8 @@ The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/sup
   each column carries the power 1, both within 1 %. S between two modes that
   differ in type, cutoff or medium is the power-wave ratio
   `(b_i / a_j)·√(Z_j / Z_i)`. `normalize=True` and `"flux"` refuse unequal media.
-  `"flux"` takes such a guide with `port_reference_sims`; a width step is not
-  tested there.
+  A step whose walls are drawn is refused with `True` and `"flux"`, and no
+  `port_reference_sims` can be built for it.
 - **Graded meshes** refuse `normalize=False`; use `"flux"` (or `True`). A guide
   whose walls are drawn inside the domain is therefore refused by
   `compute_waveguide_s_matrix` there in every setting; use a uniform mesh for its

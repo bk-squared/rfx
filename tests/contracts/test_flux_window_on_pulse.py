@@ -131,3 +131,28 @@ def test_low_level_loops_weigh_a_plane_and_refuse_a_window_without_a_length():
         without_length("boxcar")
     with pytest.raises(ValueError, match="needs the number of steps"):
         run_until_decay(grid, materials, boundary="pec", sources=[source], dft_planes=[plane("hann")], max_steps=steps)
+
+
+def test_the_graded_low_level_loop_weighs_a_plane_over_its_own_steps():
+    from rfx import make_nonuniform_grid, run_nonuniform
+    from rfx.core.yee import init_materials
+    from rfx.measurement.probes import init_dft_plane_probe
+    from rfx.stepping.graded_loop import run_nonuniform_until_decay
+
+    grid = make_nonuniform_grid((12 * MM, 12 * MM), np.full(12, MM), MM, cpml_layers=0)
+    materials, steps = init_materials(grid.shape), 60
+    source = (6, 6, 6, "ez", np.asarray([float(PULSE(n * grid.dt)) for n in range(steps)], np.float32))
+
+    def plane(window, count=0):
+        return init_dft_plane_probe(axis=2, index=4, component="ez", freqs=np.array([5e9]), grid_shape=grid.shape,
+                                    dft_total_steps=count, dft_window=window)
+
+    done = run_nonuniform(grid, materials, steps, sources=[source],
+                          dft_planes=[plane("hann"), plane("hann", steps), plane("rect")])
+    hann, given, rect = (np.asarray(p.accumulator) for p in done["dft_planes"])
+    np.testing.assert_array_equal(hann, given)
+    assert np.abs(hann - rect).max() > 0.05 * np.abs(rect).max()
+    with pytest.raises(ValueError, match="made for dft_total_steps=40"):
+        run_nonuniform(grid, materials, steps, sources=[source], dft_planes=[plane("hann", 40)])
+    with pytest.raises(ValueError, match="needs the number of steps"):
+        run_nonuniform_until_decay(grid, materials, sources=[source], dft_planes=[plane("hann", steps)], max_steps=steps)
