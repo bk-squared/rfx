@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 from rfx import Box, Cylinder, Simulation
-from rfx._traced_refusal import TracedStructureRefusal
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.errors import RfxUnsupported
 
@@ -98,7 +97,7 @@ def test_a_traced_profile_solves_the_model_of_the_same_numbers(axis, length):
 
 
 @pytest.mark.parametrize("shape, axis, length", [
-    ("dielectric box", 0, 24.2e-3), ("dielectric box", 0, SOLVED),
+    ("dielectric box", 0, 24.2e-3), ("dielectric box", 0, SOLVED), ("dielectric box", 0, 21e-3),
     ("dielectric box", 2, 24.2e-3), ("dielectric cylinder", 0, 24.2e-3)])
 def test_a_traced_profile_continues_a_smoothed_body_into_the_absorber(shape, axis, length):
     def run(profile):
@@ -108,16 +107,6 @@ def test_a_traced_profile_continues_a_smoothed_body_into_the_absorber(shape, axi
     numbers = np.asarray(run(widths()))
     traced, _ = jax.jvp(run, (jnp.asarray(widths()),), (jnp.zeros(CELLS),))
     assert np.max(abs(traced - numbers)) <= 1e-4 * np.max(abs(numbers))
-
-
-def test_a_smoothed_body_that_ends_four_cells_inside_a_longer_traced_profile_is_refused():
-    """The cells past the body's end can change width, and smoothing would keep the drawn 21 mm."""
-    def run(profile):
-        sim = scene("dielectric box", 0, profile, 21e-3, 21e-3, boundary="cpml")
-        return sim.forward(n_steps=2, subpixel_smoothing=True, skip_preflight=True).time_series
-
-    with pytest.raises(TracedStructureRefusal, match="ends at x=0.021 m"):
-        jax.jvp(run, (jnp.asarray(widths()),), (jnp.zeros(CELLS),))
 
 
 @pytest.mark.parametrize("axis", range(3), ids="xyz")
