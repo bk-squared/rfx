@@ -1478,9 +1478,21 @@ Tracker: #3966
 `compute_waveguide_s_matrix(normalize="flux")` takes |S| from the whole power through the port's plane. With the default
 `n_modes=1`, a device that turns part of the wave into a second propagating mode then reads too large: a guide 22 mm wide
 with a block at one side wall gives |S11| 0.60 where 0.35 is right, and |S21| 0.80 for 0.55, at 18 GHz (TE20 propagates from
-13.6 GHz). Below the second cutoff it is right. The result is called not passive only where the powers add up to more than one.
+13.6 GHz). The same holds for a port driven in TE20 while TE10 travels. A warning names the port and the other mode. Where no
+other mode travels, or the device excites none, the value is right.
 
 What to do: give the ports `n_modes=2`, or as many as propagate, or use `normalize=False` on a uniform mesh.
+
+### A conformal wall fills the whole guide beside a port narrower than the domain.
+
+Tracker: #NNNN
+
+With `Boundary(conformal=True)` on side walls rfx closes the domain at the narrowest port aperture, along the whole guide. That is
+right only where the whole guide has that width. A wider part is filled with metal down to the width of the narrow port, and no
+message says so: on a step from 24 to 18 mm the column powers are 1.07 and 0.94 to 0.98 from 9.5 to 12 GHz, and
+1.000 without `conformal`.
+
+What to do: draw the narrow part's walls as PEC boxes and leave `conformal` off when a port is narrower than the domain.
 
 ### The exported openEMS script can hold other metal than rfx solves.
 

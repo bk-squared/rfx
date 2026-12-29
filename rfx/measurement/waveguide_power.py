@@ -8,7 +8,7 @@ import numpy as np
 
 from rfx._traced_check import require_host_callbacks, traced_check
 from rfx._warning_origin import user_stacklevel
-from rfx.errors import RfxWarning
+from rfx.errors import AccuracyWarning, RfxWarning
 from rfx.core.jax_utils import is_tracer
 from rfx.core.scale import wave_ratio
 from rfx.model.waveguide_modes import _compute_beta, _compute_mode_impedance, guided_dispersion, guided_wave_travels
@@ -156,6 +156,33 @@ def power_wave_ratio(numerator, denominator, receiving, driving, *, xp=jnp):
     if not _same_mode(receiving, driving):
         ratio = ratio * xp.asarray(between_modes(receiving, driving, defined))
     return mask_power_wave(ratio, defined, xp=xp)
+
+
+def warn_other_modes(cfgs, names):
+    """Name the ports where a mode beside the driven one travels at a requested frequency.
+
+    ``normalize="flux"`` takes |S| from the whole power through a port's plane, that of every mode.
+    """
+    from rfx.measurement.waveguide_s import _mode_indices_from_config, port_light_speed
+
+    for cfg, name in zip(cfgs, names):
+        if is_tracer(cfg.freqs) or is_tracer(cfg.f_cutoff):
+            continue
+        top, own = float(np.max(np.asarray(cfg.freqs))), (cfg.mode_type, *_mode_indices_from_config(cfg))
+        cutoffs = {}
+        for m, n in np.ndindex(12, 12):
+            for kind in ("TE", "TM") if m and n else ("TE",) if m or n else ():
+                cutoffs[kind, m, n] = 0.5 * port_light_speed(cfg) * float(np.hypot(m / cfg.a, n / cfg.b))
+        others = {key: f for key, f in cutoffs.items() if f < top and key != own}
+        if not others:
+            continue
+        (kind, m, n), first = min(others.items(), key=lambda item: item[1])
+        warnings.warn(AccuracyWarning(
+            f"compute_waveguide_s_matrix(normalize='flux') takes |S| from the whole power through a port's plane. At "
+            f"port {name!r} {kind}{m}{n} travels as well as {own[0]}{own[1]}{own[2]}, from {first / 1e9:.4g} GHz: above "
+            "that, power the device puts into it is counted as that of the port's own mode. Give the ports "
+            f"n_modes={len(others) + 1} to have S of each mode, or read the wave of the port's own mode with "
+            "normalize=False (normalize=True on a graded mesh)."), stacklevel=user_stacklevel())
 
 
 def warn_power_waves(cfgs, *, port_indices=None):

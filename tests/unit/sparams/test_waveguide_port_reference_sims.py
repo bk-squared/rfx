@@ -375,6 +375,46 @@ def test_drawn_side_walls_are_refused_without_a_reference_that_keeps_them(normal
         _lossy_slab_guide(True).compute_waveguide_s_matrix(n_steps=20, normalize=normalize, skip_preflight=True)
 
 
+def test_drawn_side_walls_are_refused_for_ports_with_two_modes(before_step):
+    sim = Simulation(freq_max=10e9, domain=(0.12, 0.08, 0.02), dx=0.004, cpml_layers=8,
+                     boundary={"x": "cpml", "y": "cpml", "z": "pec"})
+    for low in (0.0, 0.06):
+        sim.add(Box((0, low, 0), (0.12, low + 0.02, 0.02)), material="pec")
+    for x, direction in ((0.012, "+x"), (0.108, "-x")):
+        sim.add_waveguide_port(x, direction=direction, name=direction, n_modes=2, freqs=np.array([8e9, 9e9]), f0=8.5e9,
+                               y_range=(0.02, 0.06), z_range=(0, 0.02), ref_offset=2, probe_offset=5)
+    with pytest.raises(RfxRefusal, match="is closed by metal drawn inside the domain.*normalize=False"):
+        sim.compute_waveguide_s_matrix(n_steps=20, normalize="flux", skip_preflight=True)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("mode, top, named", [((1, 0), 18e9, "TE20 travels as well as TE10, from 13.6"),
+                                              ((2, 0), 18e9, "TE10 travels as well as TE20, from 6.8"),
+                                              ((1, 0), 13e9, None)])
+def test_flux_with_one_mode_names_another_mode_that_travels(graded, mode, top, named, monkeypatch):
+    import jax
+
+    class Stepped(Exception):
+        pass
+
+    def scan(*args, **kwargs):
+        raise Stepped
+
+    monkeypatch.setattr(jax.lax, "scan", scan)
+    kwargs = dict(dy_profile=np.full(22, 1e-3)) if graded else {}
+    sim = Simulation(freq_max=20e9, domain=(0.080, 0.022, 0.004), dx=1e-3, cpml_layers=10,
+                     boundary={"x": "cpml", "y": "pec", "z": "pec"}, **kwargs)
+    for x, direction in ((0.020, "+x"), (0.060, "-x")):
+        sim.add_waveguide_port(x, direction=direction, mode=mode, name=direction, freqs=np.array([12.9e9, top]), f0=13e9)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        with pytest.raises(Stepped):
+            sim.compute_waveguide_s_matrix(n_steps=20, normalize="flux", skip_preflight=True)
+    said = [str(w.message) for w in seen if "whole power" in str(w.message)]
+    assert len(said) == (2 if named else 0)
+    assert all(named in text and "n_modes=2" in text for text in said)
+
+
 def test_the_two_ways_out_give_the_guide_with_its_walls_on_the_domain():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

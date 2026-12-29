@@ -30,8 +30,8 @@ _BLOCK = 256
 
 
 def admit_window(window: str) -> str:
-    """Return *window* if it names a weight this module knows."""
-    if window not in ("rect", "hann", "tukey"):
+    """Return *window*; a name this module does not know is refused, an array stays with the caller."""
+    if isinstance(window, str) and window not in ("rect", "hann", "tukey"):
         raise ValueError(f"dft_window must be 'rect', 'hann', or 'tukey', got {window!r}")
     return window
 
@@ -71,7 +71,7 @@ def dft_window_weight(step: int, total_steps: int, window: str, alpha: float) ->
     jnp.ndarray
         Scalar weight in [0, 1].
     """
-    if admit_window(window) == "rect" or total_steps <= 1:
+    if total_steps <= 1 or window == "rect":
         return jnp.asarray(1.0, dtype=jnp.float32)
 
     n = jnp.asarray(step, dtype=jnp.float32)
@@ -81,18 +81,21 @@ def dft_window_weight(step: int, total_steps: int, window: str, alpha: float) ->
     if window == "hann":
         return 0.5 * (1.0 - jnp.cos(2.0 * jnp.pi * x))
 
-    a = float(alpha)
-    if a <= 0.0:
-        return jnp.asarray(1.0, dtype=jnp.float32)
-    if a >= 1.0:
-        return 0.5 * (1.0 - jnp.cos(2.0 * jnp.pi * x))
-    left = 0.5 * (1.0 + jnp.cos(jnp.pi * (2.0 * x / a - 1.0)))
-    right = 0.5 * (1.0 + jnp.cos(jnp.pi * (2.0 * x / a - 2.0 / a + 1.0)))
-    return jnp.where(
-        x < a / 2.0,
-        left,
-        jnp.where(x <= 1.0 - a / 2.0, 1.0, right),
-    )
+    if window == "tukey":
+        a = float(alpha)
+        if a <= 0.0:
+            return jnp.asarray(1.0, dtype=jnp.float32)
+        if a >= 1.0:
+            return 0.5 * (1.0 - jnp.cos(2.0 * jnp.pi * x))
+        left = 0.5 * (1.0 + jnp.cos(jnp.pi * (2.0 * x / a - 1.0)))
+        right = 0.5 * (1.0 + jnp.cos(jnp.pi * (2.0 * x / a - 2.0 / a + 1.0)))
+        return jnp.where(
+            x < a / 2.0,
+            left,
+            jnp.where(x <= 1.0 - a / 2.0, 1.0, right),
+        )
+
+    raise ValueError(f"dft_window must be 'rect', 'hann', or 'tukey', got {window!r}")
 
 
 def _traced(*values):

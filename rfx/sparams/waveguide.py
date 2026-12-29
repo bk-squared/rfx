@@ -27,7 +27,7 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, flux_reflection, flux_scattering, warn_power_waves,
+    power_wave_defined, power_wave_pair, flux_reflection, flux_scattering, warn_other_modes, warn_power_waves,
 )
 from rfx.measurement.waveguide_s import (
     assemble_normalized_waveguide_column,
@@ -438,6 +438,8 @@ def compute_waveguide_s_matrix(
         refuse_walls_missing_from_reference(
             self, grid, lambda: declaration_variant(
                 _empty_waveguide_reference(self), _waveguide_ports=list(self._waveguide_ports)), normalize=normalize)
+    if normalize == "flux" and not has_multimode:
+        warn_other_modes(raw_cfgs, [entry.name for entry in entries])
 
     def _flatten_cfgs(cfgs):
         out = []
@@ -817,6 +819,8 @@ def _compute_waveguide_s_matrix_nu(
     medium_cfgs = resolve_preflight_port_configs(
         self, grid, medium_cfgs, eps_override=eps_override, sigma_override=sigma_override)
     warn_power_waves(medium_cfgs)
+    if _flux_mode:
+        warn_other_modes(medium_cfgs, [entry.name for entry in entries])
     reference = _empty_waveguide_reference(self, _reference_medium(medium_cfgs, normalize))
 
     port_freqs = resolve_waveguide_port_freqs(self, entries[0])

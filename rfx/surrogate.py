@@ -275,7 +275,7 @@ def export_geometry_sdf(
     - magnitude = approximate Euclidean distance to the nearest boundary
       (in metres). A shape that ends at a metal or magnetic wall of the
       domain has a boundary there; at an absorbing or periodic face it
-      continues, as in a run
+      continues
 
     This is suitable as input to geometry-conditioned neural operators
     (e.g., DeepONet, Fourier Neural Operator).
