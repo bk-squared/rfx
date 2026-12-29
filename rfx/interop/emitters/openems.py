@@ -1179,6 +1179,15 @@ def plan_openems_projection(
         "[D5] Port edges are snapped to the rfx mesh. An off-grid port can be "
         "dropped by openEMS. Geometry faces do not add mesh lines."
     )
+    notes.append(
+        "[D18] Metal is written as it was drawn. openEMS makes a mesh edge metal "
+        "when its midpoint lies in the drawn shape, and rfx follows its own rules. "
+        "A sheet whose edge lies more than half a cell past a mesh line comes out "
+        "up to one cell wider at that edge than in rfx, a block whose face stops "
+        "short of a mesh line up to one cell shorter, a round pin thinner, and a "
+        "thin wire further from a mesh line than its radius is missing. Compare the "
+        "metal of both models before the results."
+    )
     notes.extend(port_notes)
 
     if freqs_hz is None:

@@ -397,14 +397,28 @@ def _span(rd: Reader, where: str, mesh: Mesh, axis: int, cells: tuple[int, int],
                 "rfx's cells around the port's edges lies inside it"))
 
 
+def _wire_meets(mesh: Mesh, solid: SolidPlan, node: tuple[int, int, int], axis: int, upper: bool, what: str) -> bool:
+    """Whether rfx's metal edges of a thin wire's leg end at or pass *node*, other than along the port itself."""
+    if not solid.wire or not solid.shape.radius < 0.5 * min(
+            size for a in range(3) if a != solid.axis for k in (node[a] - 1, node[a])
+            if (size := mesh.cell(a, k)) is not None):
+        return False
+    ends = [[mesh.index(a, solid.shape.center[a] + side * (a == solid.axis) * solid.shape.height / 2.0, what)
+             for a in range(3)] for side in (-1, 1)]
+    if ends[0] == ends[1] or not all(lo <= k <= hi for lo, k, hi in zip(ends[0], node, ends[1])):
+        return False
+    return solid.axis != axis or (ends[1][axis] > node[axis] if upper else ends[0][axis] < node[axis])
+
+
 def _end(rd: Reader, where: str, upper: bool, point: Sequence[float], axis: int,
          halves: tuple[float, float], pec: Sequence[tuple[SolidPlan, tuple[float, float] | None, bool]],
          planes: Sequence[tuple[float, str]], conformal: bool, moves: list[str]) -> float:
     """The tool's endpoint at one end of a lumped port, decided by rfx's staircase PEC at its node.
 
     *pec* holds each declared PEC solid, the port line's chord through it
-    and whether the centre of one of rfx's four cells beyond the node lies
-    inside it; *planes* the sheets normal to the port that hold its line,
+    and whether rfx's metal meets the port at the node (the centre of one of
+    its four cells beyond the node lies inside the solid, or the edges of a
+    thin wire reach the node); *planes* the sheets normal to the port that hold its line,
     each named with its kind (PEC sheets by their declared footprint,
     resistive sheets where ``_films`` finds rfx joins them too); *halves* half
     the cell inside the port and half the cell beyond the node (mm). An offset
@@ -438,7 +452,8 @@ def _end(rd: Reader, where: str, upper: bool, point: Sequence[float], axis: int,
             found.append((s, f"conductor {name}"))
         elif beyond:
             problems.append(
-                f"rfx's cell centres beyond the node lie inside {name}, so rfx's conductor meets the "
+                (f"rfx's metal edges of {name} reach the node" if solid.wire else
+                 f"rfx's cell centres beyond the node lie inside {name}") + ", so rfx's conductor meets the "
                 "port there, but the port line misses its declared surface within half a cell "
                 f"({gap!r} mm away)")
         elif s is not None and s < half_out:
@@ -555,9 +570,13 @@ def _lumped(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces
     ends: list[float] = []
     for upper, point, k_in, k_out in ((False, start_mm, i_lo, i_lo - 1), (True, stop_mm, i_hi - 1, i_hi)):
         cell_in, cell_out = mesh.cell(axis, k_in), mesh.cell(axis, k_out)
+        node = list(at)
+        node[axis] = i_hi if upper else i_lo
         halves = (0.0 if cell_in is None else mm(cell_in) / 2.0, 0.0 if cell_out is None else mm(cell_out) / 2.0)
         ends.append(_end(rd, f"{label}, {'upper' if upper else 'lower'} end at {point[axis]!r} mm", upper,
-                         point, axis, halves, [(s, chord, hits.get(k_out, False)) for s, chord, hits in pec],
+                         point, axis, halves,
+                         [(s, chord, hits.get(k_out, False) or _wire_meets(mesh, s, tuple(node), axis, upper, label))
+                          for s, chord, hits in pec],
                          planes, conformal, moves))
     tool_start, tool_stop = _moved(start_mm, axis, ends[0]), _moved(stop_mm, axis, ends[1])
     normal = None

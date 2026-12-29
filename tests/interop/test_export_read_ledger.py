@@ -115,3 +115,18 @@ def test_guide_face_provenance_keeps_six_declared_absorbers_without_a_guide():
     sim.add_source((.01, .01, .005), "ez", amplitude_kind="current", waveform=GaussianPulse(f0=5e9, bandwidth=.8))
     sim.add_probe((.02, .01, .005), "ez")
     assert len(plan_meep_projection(design_to_dict(sim)).pml) == 6
+
+
+@pytest.mark.parametrize("tool", ["cst", "hfss"])
+def test_what_no_shape_uses_is_named_and_not_refused(tool):
+    from rfx.interop import plan_cst_projection, plan_hfss_projection
+    from tests.interop.test_interop_cst_emitter import _waveguide
+
+    project = plan_cst_projection if tool == "cst" else plan_hfss_projection
+    sim = _waveguide()
+    sim.add_material("spare", eps_r=2.1, sigma=0.01)
+    doc = design_to_dict(sim)
+    doc["refinement"] = {"z_range": [0.0, 0.002], "ratio": 2}
+    notes = project(doc).common.not_carried
+    assert [n for n in notes if "materials.spare.eps_r=2.1" in n and "painted by no geometry entry" in n]
+    assert [n for n in notes if "refinement.ratio=2" in n and "subgrid" in n]
