@@ -644,7 +644,7 @@ def test_filtered_single_bad_bin_scope(monkeypatch, factors):
     with enable_x64():
         def fit(y, s, *args, **kwargs):
             result = (s, jnp.ones((1, 1), complex), jnp.ones((1, 1), complex), jnp.zeros_like(s))
-            return (*result, jnp.int32(0)) if kwargs['factors'] else result
+            return (*result, jnp.int32(0)) if kwargs['factors'] else (result, jnp.zeros_like(s), jnp.int32(0))
 
         monkeypatch.setattr(blocked, 'fit_window', fit)
         monkeypatch.setattr(tail, 'tail_dft', lambda *a, **kw: jnp.array([[2.], [jnp.nan], [4.]], complex))
