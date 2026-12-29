@@ -23,13 +23,12 @@ def field_operands(tree, field_dtype):
     return jax.tree.map(lambda value: jnp.asarray(value, dtype=field_dtype), tree)
 
 
-def init_graded_dispersion(materials, dt, periodic_axes, debye_spec, lorentz_spec, field_dtype):
+def init_graded_dispersion(materials, dt, periodic, debye_spec, lorentz_spec, field_dtype):
     """Build ADE operands after final stamps using the graded field time."""
     result = []
     for spec, init in ((debye_spec, init_debye), (lorentz_spec, init_lorentz)):
         result.append(None if spec is None else init(
-            spec[0], materials, dt, mask=spec[1], field_dtype=field_dtype,
-            periodic=tuple(a in periodic_axes for a in "xyz")))
+            spec[0], materials, dt, mask=spec[1], field_dtype=field_dtype, periodic=periodic))
     return tuple(result)
 
 

@@ -117,8 +117,30 @@ def _moving_bounds(grid, sim, axis, shapes, wrap):
             min(n, pad + int(np.ceil(max(0., hi) / (floor * (1 - 1e-9)))) + 1))
 
 
-def traced_support(spec, shapes, grid, periodic, sim):
-    """Size a traced box on the host mesh, checking live cell coverage once."""
+def _through_absorber(box, nominal, moving, grid):
+    """Widen bounds to the end of the pad at each absorbing face that a body can reach.
+
+    The two cells at a high face include the node that a box ending there leaves to the pad rule. On a
+    ``moving`` axis ``box`` holds the largest high bound, but no low one: the body reaches the low face
+    when the first interior cell grows, which only a declared window rules out.
+    """
+    from rfx.model.graded_admission import traced_cell_mask
+
+    bounds = []
+    for i, ((lo, hi), (first, _), n, a) in enumerate(zip(box.bounds, nominal.bounds, box.domain_shape, "xyz")):
+        pad_lo, pad_hi = getattr(grid, f"pad_{a}_lo"), getattr(grid, f"pad_{a}_hi")
+        moves = traced_cell_mask(grid, i) if i in moving else None
+        grows = i in moving and (moves is None or bool(moves[pad_lo]))
+        bounds.append((0 if pad_lo and (grows or first <= pad_lo) else lo,
+                       n if pad_hi and hi >= n - pad_hi - 1 else hi))
+    return PoleBox(tuple(bounds), box.domain_shape)
+
+
+def traced_support(spec, shapes, grid, periodic, sim, *, continued=False):
+    """Size a traced box on the host mesh, checking live cell coverage once.
+
+    ``continued`` says that the masks run on through the absorber.
+    """
     from rfx._traced_check import host_callbacks_admitted, traced_check
     from rfx.geometry.csg import Box
     from rfx.geometry.rasterize_grid import (
@@ -161,12 +183,14 @@ def traced_support(spec, shapes, grid, periodic, sim):
         if not nominal or any(isinstance(m, jax.core.Tracer) or not np.any(np.asarray(m))
                               for m in nominal):
             return spec
-        box = mask_support(grid.shape, nominal, periodic, high_wall=(False,) * 3)
+        box = drawn = mask_support(grid.shape, nominal, periodic, high_wall=(False,) * 3)
         if moving and box != full_box(grid.shape):
             bounds = list(box.bounds)
             for i in moving:
                 bounds[i] = _moving_bounds(grid, sim, i, shapes, periodic[i])
             box = PoleBox(tuple(bounds), tuple(grid.shape))
+        if continued:
+            box = _through_absorber(box, drawn, moving, grid)
     if box == full_box(grid.shape) or 0 in box.shape:
         return spec
 
@@ -194,6 +218,6 @@ def traced_supports(sim, sections, grid, debye_spec, lorentz_spec):
     """Both pole families on the support of the bodies that declare them."""
     def support(spec, family):
         bodies = [e.shape for e in sections if getattr(sim._resolve_material(e.material_name), family)]
-        return traced_support(spec, bodies, grid, sim._periodic_flags(), sim)
+        return traced_support(spec, bodies, grid, sim._periodic_flags(), sim, continued=family == "debye_poles")
 
     return support(debye_spec, "debye_poles"), support(lorentz_spec, "lorentz_poles")

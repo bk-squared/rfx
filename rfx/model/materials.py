@@ -180,6 +180,8 @@ def assemble_cells(
         pec_mask = jnp.zeros(grid.shape, dtype=jnp.bool_)
     pec_shapes: list = []
     has_kerr = has_pec_cells = False
+    order: Any = None
+    rank = 0
 
     debye_masks_by_pole: dict[DebyePole | int, tuple[DebyePole, jnp.ndarray]] = {}
     lorentz_masks_by_pole: dict[LorentzPole | int, tuple[LorentzPole, jnp.ndarray]] = {}
@@ -257,6 +259,8 @@ def assemble_cells(
         if traced_or_nonzero(mat.chi3):
             chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
             has_kerr = True
+        rank += 1
+        order = jnp.where(mask, rank, 0 if order is None else order)
         accumulate_poles(debye_masks_by_pole, mat.debye_poles, mask)
         accumulate_poles(lorentz_masks_by_pole, mat.lorentz_poles, mask)
 
@@ -269,20 +273,22 @@ def assemble_cells(
         plx, phx = grid.pad_x_lo, grid.pad_x_hi
         ply, phy = grid.pad_y_lo, grid.pad_y_hi
         plz, phz = grid.pad_z_lo, grid.pad_z_hi
-        _pole_mask_any = None
-        for _, _pmask in (list(debye_masks_by_pole.values())
-                          + list(lorentz_masks_by_pole.values())):
-            _pole_mask_any = (_pmask if _pole_mask_any is None
-                              else (_pole_mask_any | _pmask))
+        resonant = None
+        for _, _pmask in lorentz_masks_by_pole.values():
+            resonant = _pmask if resonant is None else resonant | _pmask
+        relaxing = tuple(m for _, m in debye_masks_by_pole.values())
         from rfx.model.realization_continuation import retain_continuation
-        retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, _pole_mask_any,
-                            chi3_arr if has_kerr else None)
-        eps_r, sigma, mu_r, *kerr = extend_cpml_pad_materials(
+        retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, resonant,
+                            chi3_arr if has_kerr else None, relaxing)
+        eps_r, sigma, mu_r, *more = extend_cpml_pad_materials(
             eps_r, sigma, mu_r, plx, phx, ply, phy, plz, phz,
-            dispersion_pole_mask=_pole_mask_any, chi3=chi3_arr if has_kerr else None,
+            dispersion_pole_mask=resonant, chi3=chi3_arr if has_kerr else None, carried_masks=relaxing,
+            drawn_order=order,
         )
-        if kerr:
-            chi3_arr = kerr[0]
+        if has_kerr:
+            chi3_arr, *more = more
+        debye_masks_by_pole = {key: (pole, mask) for (key, (pole, _)), mask
+                               in zip(debye_masks_by_pole.items(), more, strict=True)}
 
     materials = MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r)
 

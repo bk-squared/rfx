@@ -620,10 +620,12 @@ wavelength that preflight and the result report are those of the drawn media, no
   conservative relative error bound of at most 0.001 for the first-order approximation.
 - Any edge containing a pole material refuses a constituent whose conductivity gives a loss
   tangent above 6.4 at half of `freq_max`. Other edges keep the ordinary strong-loss transition.
-- Absorbing pads copy outer-cell static permittivity and conductivity without extending pole masks.
-  A body drawn past the domain can put pole cells directly in the pad. Diagonal smoothing refuses
-  Lorentz and Drude cells there. End the body at the domain face. Debye overdraw keeps the directly
-  drawn cells. The change in dispersion can reflect waves. Leave a background cell if possible.
+- Absorbing pads continue a body with Debye poles whole. For a body with a Lorentz or Drude pole
+  they copy the static permittivity and conductivity of the outer cells and leave its poles out, and
+  the pad at a high face stays background where the body ends there. The change in dispersion
+  reflects waves, and a body that ends there and its mirror image give other fields. Leave a background cell if possible.
+  A body drawn past the domain puts pole cells directly in the pad. Diagonal smoothing refuses
+  Lorentz and Drude cells there. End the body at the domain face.
 - Spatial pole maps, float64 fields, waveguide ports, wire-port radius stamps, conformal PEC,
   `"full_tensor"` and `"kottke_pec"` are unsupported here. `save_materials` refuses smoothed edge laws.
 

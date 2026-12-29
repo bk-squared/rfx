@@ -171,14 +171,26 @@ def reserve_oscillators(xp, eps, rows):
     return tuple(left)
 
 
-def _cells(grid, entries, names, periodic, mats):
-    """Last dielectric wins, including a later cover of the last cell of a pole material."""
+def _cells(grid, entries, names, periodic, mats, resonant):
+    """Last dielectric wins, including a later cover of the last cell of a pole material.
+
+    ``resonant`` marks the entries declared with a Lorentz or Drude pole. The others own the absorber cells that
+    the assembler gives their Debye poles.
+    """
     from rfx.geometry.rasterize_grid import interior_lattice_mask
 
     codes = {name: i for i, name in enumerate(mats, 1) if _dispersive(mats[name])}
     owners = np.zeros(grid.shape, int)
-    for entry, mask in zip(entries, _material_masks(grid, [e.shape for e in entries])):
-        owners[np.asarray(mask)] = codes.get(entry.material_name, 0)
+    statics = [np.ones(grid.shape), np.zeros(grid.shape), np.ones(grid.shape), np.zeros(grid.shape)]
+    kept, order = np.zeros(grid.shape, bool), np.zeros(grid.shape, np.int32)
+    masks = _material_masks(grid, [e.shape for e in entries])
+    for rank, (entry, held, mask) in enumerate(zip(entries, resonant, masks, strict=True), 1):
+        mat, mask = mats[entry.material_name], np.asarray(mask)
+        owners[mask] = codes.get(entry.material_name, 0)
+        kept[mask], order[mask] = held, rank
+        for cells, value in zip(statics, (mat.eps_r, mat.sigma, mat.mu_r, mat.chi3)):
+            cells[mask] = float(value)
+    owners = _through_absorber(grid, owners, statics, kept, order)
     physical = interior_lattice_mask(owners, grid, cell_axes=(True,) * 3)
     pads = [(getattr(grid, f"pad_{a}_lo"), getattr(grid, f"pad_{a}_hi")) for a in "xyz"]
     cells = tuple(slice(0, n - int(n > 1 and not wrap)) for n, wrap in zip(grid.shape, periodic))
@@ -200,8 +212,28 @@ def _cells(grid, entries, names, periodic, mats):
     return {k: owners == codes[k] for k in names}, incident(outside), incident(continued | (owners > 0))
 
 
+def _through_absorber(grid, owners, statics, resonant, order):
+    """Continue the owners by the assembler's rule, except cells under a Lorentz or Drude declaration."""
+    from rfx.geometry.rasterize_grid import extend_cpml_pad_materials
+
+    pads = (grid.pad_x_lo, grid.pad_x_hi, grid.pad_y_lo, grid.pad_y_hi, grid.pad_z_lo, grid.pad_z_hi)
+    codes = np.unique(owners[~resonant & (owners > 0)])
+    if not codes.size or not any(pads):
+        return owners
+    with jax.ensure_compile_time_eval():
+        eps_r, sigma, mu_r, chi3 = (jnp.asarray(a) for a in statics)
+        carried = extend_cpml_pad_materials(
+            eps_r, sigma, mu_r, *pads, dispersion_pole_mask=jnp.asarray(resonant), chi3=chi3,
+            drawn_order=jnp.asarray(order),
+            carried_masks=tuple(jnp.asarray((owners == code) & ~resonant) for code in codes))[4:]
+    result = np.where(resonant, owners, 0)
+    for code, mask in zip(codes, carried, strict=True):
+        result[np.asarray(mask)] = code
+    return result
+
+
 def smooth_poles(sim, grid, mats, entries, build, ordinary, materials, sigma_given):
-    """Only edges holding a pole medium change. Absorbing pads retain their cell-based law."""
+    """Only edges holding a pole medium change. Absorbing pads keep the law of their cells."""
     from rfx._internal._precision import resolve_coefficient_dtype
     dtype = resolve_coefficient_dtype(sim._precision)
     if _has_tracer(grid.dt):
@@ -210,6 +242,7 @@ def smooth_poles(sim, grid, mats, entries, build, ordinary, materials, sigma_giv
         feature = "precision='float64'" if sim._precision == "float64" else "waveguide ports"
         _refuse(f"with poles does not support {feature}")
     first: dict = {}
+    resonant = [bool(mats[e.material_name].lorentz_poles) for e in entries]
     mats = {**mats, **{k: _live(mats[k]) for k in {e.material_name for e in entries}}}
     entries = [replace(e, material_name=first.setdefault(_response(mats[e.material_name]), e.material_name))
                for e in entries]
@@ -226,7 +259,7 @@ def smooth_poles(sim, grid, mats, entries, build, ordinary, materials, sigma_giv
     slopes = {k: np.where(np.asarray(s) * float(mats[k].eps_r) > ROUNDING * eps, s, 0.) for k, s in zip(media, base.sigma)}
     names = [k for k in media if _dispersive(mats[k]) and np.any(slopes[k])]
     periodic = sim._periodic_flags()
-    owners, outside, continued = _cells(grid, entries, names, periodic, mats)
+    owners, outside, continued = _cells(grid, entries, names, periodic, mats, resonant)
     if not names:
         return ordinary()
     visible = np.logical_or.reduce([slopes[k] > 0 for k in names])

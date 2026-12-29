@@ -940,7 +940,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         rlc_states_init = tuple(init_rlc_state(dtype=rlc_carry_dtype(rlc_metas, field_dtype)) for _ in sim._lumped_rlc)
 
     debye, lorentz = init_graded_dispersion(
-        materials, source_grid.dt, grid.periodic_axes, debye_spec, lorentz_spec, field_dtype)
+        materials, source_grid.dt, grid.step_periodic, debye_spec, lorentz_spec, field_dtype)
 
     wg_flux_monitors = []
     if attach_waveguide_flux and waveguide_port_cfgs:

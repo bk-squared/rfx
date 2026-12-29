@@ -111,11 +111,9 @@ guarantee.
 
 Each pole adds about ten full-grid arrays to a run. With cell occupancy traced
 under `jax.jit` or `jax.vmap`, more than 8 distinct poles in one model are
-refused, which one band wider than 2.5 decades already exceeds. A pole material
-that touches an absorbing face draws the absorber-pad advisory, because the pad
-carries `eps_inf` without the poles: leave at least one cell of background
-between the laminate and the face. The fit runs on the host, so a traced
-argument is refused.
+refused, which one band wider than 2.5 decades already exceeds. A laminate drawn
+to an absorbing face continues through the absorber with its poles. The fit runs
+on the host, so a traced argument is refused.
 
 When a face of the laminate lies between mesh planes, run with
 `subpixel_smoothing=True`. For a four-pole laminate with both faces 0.4 cell off the
