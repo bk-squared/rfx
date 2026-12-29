@@ -255,6 +255,11 @@
     },
     {
       "file": "rfx/boundaries/pec.py",
+      "function": "joined_footprint",
+      "kind": "neighbour"
+    },
+    {
+      "file": "rfx/boundaries/pec.py",
       "function": "sheet_sparse_edge_masks",
       "kind": "neighbour"
     },
@@ -541,6 +546,26 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/sheet_contacts.py",
+      "function": "_DrawnMetal._sampled",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/sheet_contacts.py",
+      "function": "_Edges.sheet",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/sheet_contacts.py",
+      "function": "_Piece._blocks",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/geometry/sheet_contacts.py",
+      "function": "_Piece.wire_nodes",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/sheet_width.py",
       "function": "_axis_weights",
       "kind": "roll/diff"
@@ -800,6 +825,16 @@
     {
       "file": "rfx/model/graded_profile.py",
       "function": "make_band_profile",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/mesh_stairs.py",
+      "function": "MeshLines._crossings",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/mesh_stairs.py",
+      "function": "MeshLines._spans",
       "kind": "roll/diff"
     },
     {

@@ -42,7 +42,7 @@ def run_wrapped(sg, materials, pec_mask, n_steps, sources, probes, *,
     invariants['drives'] = invariants['drives']._replace(waves=None)
     advance = wrap(setup.step_fn_inv, layout, mesh, table=setup.invariants['probe_table'],
                    port_table=setup.invariants.get('port_table'))
-    from rfx.model.profile_checks import checked_carry
+    from rfx.model.device_checks import checked_carry
     carry = checked_carry(carry, mesh)
     run = partial(run_prepared, setup, layout, mesh, invariants, carry, waves, advance,
         n_steps=n_steps, n_warmup=n_warmup, checkpoint_every=checkpoint_every,

@@ -989,10 +989,10 @@ def wire_port_radius_findings(sim, grid=None) -> list[dict]:
             not_judged(None, f"preflight_wire_port_radius for {name}")
             continue
         if f0 is not None:
-            f_c, f_c_from = float(f0), "the port's pulse centre f0"
+            f_c, f_c_from = float(f0), "the f0 of the port's pulse"
         else:
             f_c = float(sim._freq_max) / 2.0
-            f_c_from = "freq_max/2, the default pulse centre"
+            f_c_from = "freq_max/2, the f0 of the default pulse"
         dX = 2.0 * math.pi * f_c * (MU_0 * length / (2.0 * math.pi)) * math.log(2.0)
         out.append(dict(index=index, component=pe.component,
                         excite=bool(pe.excite), length=length,
@@ -1071,6 +1071,9 @@ def preflight_wire_port_radius(sim, warn) -> None:
         "finest transverse cell you will run (one fixed a then serves every "
         f"coarser mesh; on this mesh 0.20*d = "
         f"{_fmt_len(MAX_RADIUS_RATIO * d_min)}). "
+        "The radius sets only the port's own pin: give a PolylineWire arm joined to it its physical "
+        "radius as well, or draw the arm as a Box, because an arm with radius=0 gets thinner with "
+        "every refinement. "
         "A declared radius also adds the port contour's electric storage on the four E edges "
         "around each port cell, which the port without a radius lacks, so S changes even at a = 0.20*d "
         "(by up to 0.027 in S11 and S21 on a microstrip thru at d = 0.5 mm); "

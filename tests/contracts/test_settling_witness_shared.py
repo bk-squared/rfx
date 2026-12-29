@@ -64,7 +64,7 @@ def test_d5_census_disposition(declaration, path, direction):
 
 @pytest.fixture(scope='module')
 def two_port_s_results():
-    return port_s_pair('P-lumped2', 'uniform')
+    return port_s_pair('P-lumped2', 'multi-device-uniform')
 
 
 @pytest.mark.parametrize('reverse_rows', [False, True])
@@ -77,7 +77,7 @@ def test_two_port_drive_witnesses_use_port_record_kind(two_port_s_results, rever
         from types import SimpleNamespace
         forward = SimpleNamespace(sparam_time_records=forward.sparam_time_records,
                                   settling_witness=witness, s_params=forward.s_params)
-    leaves = port_drive_witness_leaves(BUILDERS['P-lumped2']('uniform'), run, forward)
+    leaves = port_drive_witness_leaves(BUILDERS['P-lumped2']('multi-device-uniform'), run, forward)
     assert set(leaves) == {
         f'{prefix}/per_drive/{column}/{key}'
         for prefix in ('settling_witness', 'settling_witness/runs/0')
@@ -91,7 +91,7 @@ def test_two_port_drive_witnesses_follow_run_row_location(two_port_s_results):
     witness = deepcopy(run.settling_witness)
     witness['runs'] = type(witness['runs'])(reversed(witness['runs']))
     run = run._replace(settling_witness=witness)
-    leaves = port_drive_witness_leaves(BUILDERS['P-lumped2']('uniform'), run, forward)
+    leaves = port_drive_witness_leaves(BUILDERS['P-lumped2']('multi-device-uniform'), run, forward)
     assert set(leaves) == {
         f'{prefix}/per_drive/{column}/{key}'
         for prefix in ('settling_witness', 'settling_witness/runs/1')
@@ -101,7 +101,7 @@ def test_two_port_drive_witnesses_follow_run_row_location(two_port_s_results):
 
 @pytest.fixture(scope='module')
 def two_port_600_steps():
-    pair = port_s_pair('P-lumped2', 'uniform', n_steps=600)
+    pair = port_s_pair('P-lumped2', 'multi-device-uniform', n_steps=600)
     run, forward = (pair[entry]['result'] for entry in ('run', 'forward'))
     row = next(r for r in run.settling_witness['runs'] if r.get('route') == 's_channels')
     forward_row = next(r for r in forward.settling_witness['runs'] if r.get('route') == 's_channels')
@@ -118,7 +118,7 @@ def test_passive_drive_is_worst_at_600_steps(two_port_600_steps):
 def test_two_port_drive_witnesses_tell_driven_from_passive(two_port_600_steps):
     from copy import deepcopy
     run, forward, row, forward_row = two_port_600_steps
-    sim = BUILDERS['P-lumped2']('uniform')
+    sim = BUILDERS['P-lumped2']('multi-device-uniform')
     port_drive_witness_leaves(sim, run, forward)
     driven, passive = row['per_drive']
     assert driven['status'] == passive['status'] == 'pass'
@@ -138,6 +138,21 @@ def test_two_port_drive_witnesses_tell_driven_from_passive(two_port_600_steps):
     for holder in [witness] + [r for r in witness['runs'] if r.get('route') == 's_channels']:
         if 'per_drive' in holder:
             holder['per_drive'] = type(holder['per_drive'])(reversed(holder['per_drive']))
+    with pytest.raises(AssertionError):
+        port_drive_witness_leaves(sim, run._replace(settling_witness=witness), forward)
+
+
+def test_both_entries_judge_every_drive_on_one_device():
+    from copy import deepcopy
+    pair = port_s_pair('P-lumped2', 'uniform', n_steps=600)
+    run, forward = (pair[entry]['result'] for entry in ('run', 'forward'))
+    sim = BUILDERS['P-lumped2']('uniform')
+    assert port_drive_witness_leaves(sim, run, forward) == ()
+    row = next(i for i, r in enumerate(forward.settling_witness['runs']) if r.get('route') == 's_channels')
+    driven, passive = forward.settling_witness['runs'][row]['per_drive']
+    assert driven['status'] == passive['status'] == 'pass' and driven['db'] != passive['db']
+    witness = deepcopy(run.settling_witness)
+    witness['runs'][row]['per_drive'] = type(witness['runs'][row]['per_drive'])((passive, driven))
     with pytest.raises(AssertionError):
         port_drive_witness_leaves(sim, run._replace(settling_witness=witness), forward)
 

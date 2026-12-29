@@ -48,7 +48,7 @@ def test_plain_source_refused_before_stepping(monkeypatch):
     monkeypatch.setattr(jax.lax, "scan", _before_step)
     monkeypatch.setattr(jax.lax, "while_loop", _before_step)
     with pytest.raises(ValueError, match=REFUSAL):
-        _scene().forward(n_steps=64, port_s11_freqs=BINS, skip_preflight=True)
+        _scene(single=True).forward(n_steps=64, port_s11_freqs=BINS, skip_preflight=True)
 
 
 @pytest.mark.parametrize("mesh,entry,wire", [
@@ -61,8 +61,7 @@ def test_plain_source_refused_before_stepping(monkeypatch):
 def test_explicit_main_record_refuses(mesh, entry, wire, illumination, monkeypatch):
     monkeypatch.setattr(jax.lax, "scan", _before_step)
     monkeypatch.setattr(jax.lax, "while_loop", _before_step)
-    sim = _scene(mesh, wire=wire, illumination=illumination,
-                 single=entry == "run" or mesh == "graded")
+    sim = _scene(mesh, wire=wire, illumination=illumination, single=True)
     requests = ([{"port_s11_freqs": BINS}] if entry == "forward" else
                 [{"compute_s_params": True}, {"s_param_freqs": BINS}])
     for request in requests:
@@ -98,10 +97,11 @@ def test_all_passive_drive_scan_forms_every_column(mesh, wire):
     assert not any("needs a driven port" in str(w.message) for w in caught)
     pairs = result.wire_port_sparams if wire else result.lumped_port_sparams
     assert len(pairs) == 2
+    forward = np.asarray(_scene(mesh, wire=wire, illumination="none").forward(
+        n_steps=64, skip_preflight=True, port_s11_freqs=BINS).s_params)
     if mesh == "graded":
-        forward = _scene(mesh, wire=wire, illumination="none").forward(
-            n_steps=64, skip_preflight=True, port_s11_freqs=BINS)
-        np.testing.assert_array_equal(forward.s_params, result.s_params)
+        np.testing.assert_array_equal(forward, result.s_params)
+    np.testing.assert_allclose(forward, result.s_params, rtol=0, atol=1e-4 * np.abs(forward).max())
 
 
 def test_graded_all_passive_wire_default_scans_without_refusal():
@@ -243,12 +243,8 @@ def test_driven_and_passive_output_matches_main(mesh):
     result = sim.forward(n_steps=150, skip_preflight=True, port_s11_freqs=run.freqs)
     actual = np.asarray(result.s_params)
     assert actual.dtype == np.complex64
-    assert np.isfinite(actual[:, 0]).all()
-    if mesh == "graded":
-        assert np.isfinite(actual).all()
-        np.testing.assert_allclose(actual, run.s_params, rtol=0, atol=1e-4 * np.max(np.abs(run.s_params)))
-    else:
-        assert np.isnan(actual[:, 1]).all()
+    assert np.isfinite(actual).all()
+    np.testing.assert_allclose(actual, run.s_params, rtol=0, atol=1e-4 * np.max(np.abs(run.s_params)))
     main = MAIN_DRIVEN_COLUMN[mesh]
     expected = np.asarray(main["col0_re"]) + 1j * np.asarray(main["col0_im"])
     scale = np.max(np.abs(expected))

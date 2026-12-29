@@ -246,7 +246,36 @@ def refuse_slab_cells(materials, grid, layout, mesh, dt=None):
     Shard readback caches device wrappers on its source, so a concrete array is
     read from a temporary copy and the caller's materials keep no such cache.
     """
-    from rfx.model.pole_stability import _concrete, refuse_subluminal_cells
+    from rfx.model.device_checks import collect_slabs, collecting
+    from rfx.model.pole_stability import (CellCourantRefusal, _concrete, _eager_batch_members, _is_abstract,
+                                         courant_budget, refuse_subluminal_cells)
+    budget = courant_budget(grid)
+    if budget is None:
+        return
+    operands = jax.tree.map(_concrete, ((materials.eps_r, materials.mu_r),
+                                        (grid.dt if dt is None else dt, tuple(budget.cells))))
+    leaves = jax.tree.leaves(operands)
+    if (mesh.size > 1 and collecting() and any(_is_abstract(v) for v in leaves)
+            and _eager_batch_members(leaves) is None):
+        def judge(rank, slabs, shared):
+            lo, hi = layout.owned[rank]
+            if lo == hi:
+                return
+            start = layout.ghost_width
+
+            def own(value):
+                if np.ndim(value) == 0:
+                    return value
+                return value[0, start + 1:start + 1 + hi - lo] if value.ndim == 4 else value[start:start + hi - lo]
+
+            step, widths = shared
+            eps, mu = jax.tree.map(own, slabs)
+            refuse_subluminal_cells(SimpleNamespace(eps_r=eps, mu_r=mu), grid, step, x_range=(lo, hi),
+                                    budget=SimpleNamespace(cells=widths), in_program=False)
+
+        collect_slabs(mesh, judge, *operands)
+        return
+    failures = []
     for rank, (lo, hi) in enumerate(layout.owned):
         if lo == hi or mesh.devices.flat[rank].process_index != jax.process_index():
             continue
@@ -280,8 +309,13 @@ def refuse_slab_cells(materials, grid, layout, mesh, dt=None):
 
         cells = SimpleNamespace(eps_r=jax.tree.map(own, materials.eps_r),
                                 mu_r=jax.tree.map(own, materials.mu_r))
-        refuse_subluminal_cells(cells, grid, dt, x_range=(lo, hi),
-                                in_program=mesh.size < 2)
+        try:
+            refuse_subluminal_cells(cells, grid, dt, x_range=(lo, hi),
+                                    in_program=mesh.size < 2)
+        except CellCourantRefusal as exc:
+            failures.append(exc)
+    if failures:
+        raise failures[0].join(failures)
 
 
 def _publish_materials(products, layout, mesh, device):
@@ -418,7 +452,12 @@ def _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family):
 
 
 def _pole_slab_record(record, summary, masks, inputs, mesh, view):
-    """Keep the rank summary small and read owned material tiles only on refinement."""
+    """Keep the rank summary small and read owned material tiles only on refinement.
+
+    ``read`` runs a mesh computation, which a host check inside a compiled run
+    would wait for without end. Such a check runs on each device with its own
+    share of ``read.tiles``.
+    """
     from rfx.model.pole_hosts import Hosts
     from rfx.model.pole_stability import _concrete, _eager_batch_members, _refuse_traced_out_of_program
     from rfx.stepping.rank import mesh_ranks
@@ -440,6 +479,13 @@ def _pole_slab_record(record, summary, masks, inputs, mesh, view):
             return members[member]
         return values
 
+    def own(value):
+        """This slab's cells of a tile, read on the device that holds them."""
+        return view.own(value, axis=1)[0] if np.ndim(value) else value
+
+    for name, value in dict(mesh=mesh, rank=view.rank, own=own, tiles=(
+            inputs.eps_r, inputs.sigma, 1. if inputs.mu_r is None else inputs.mu_r)).items():
+        setattr(read, name, value)
     shape = (view.x1 - view.x0, *inputs.eps_r.shape[2:])
     selected = np.ones(shape, dtype=bool)
     for bit, mask in enumerate(masks):
@@ -453,14 +499,21 @@ def _pole_slab_record(record, summary, masks, inputs, mesh, view):
 
 def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_spec=None,
                      uniform=False):
-    """Judge owned cell reductions, then realize concrete ADE operands per slab."""
+    """Judge the pole values and owned cell reductions, then realize the ADE operands per slab."""
+    from rfx.model.dispersive_poles import judged_relative_strengths
+    if spec is None:
+        return None
+    with judged_relative_strengths(spec[0]):
+        return _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family,
+                                   debye_spec=debye_spec, uniform=uniform)
+
+
+def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, debye_spec, uniform):
     from rfx.model.pole_stability import (pole_set_extremes, combine_pole_extremes, loaded_cells,
                                          judge_pole_sets, courant_budget)
     from rfx.materials.debye import debye_e_coeffs, DebyeState
     from rfx.materials.lorentz import lorentz_e_coeffs, LorentzState
     from rfx.core.yee import ade_state_dtype
-    if spec is None:
-        return None
     device, _ = _material_host_device(materials, spec, debye_spec, grid, mesh=mesh)
     poles, masks = spec
     if device is None:

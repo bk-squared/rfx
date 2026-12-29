@@ -22,6 +22,25 @@ def refuse_partial_wire_reference_planes(ports):
             "or add a second wire port with it")
 
 
+def refuse_forward_reference_planes(sim, args) -> None:
+    """Reference planes in forward() need the isolated drives of one device on a uniform mesh."""
+    opted = [index for index, port in enumerate(sim._ports) if port.reference_plane_cells is not None]
+    if not opted:
+        return
+    several = args.get("distributed") or len(args.get("devices") or ()) > 1
+    lumped = [index for index, port in enumerate(sim._ports) if port.is_port and port.extent is None]
+    reason = ("several devices" if several else "a graded mesh" if sim._uses_nonuniform_mesh else
+              "ringdown=" if args.get("ringdown") is not None else
+              f"the one-cell lumped port {lumped[0]} in the same model" if lumped else None)
+    if reason:
+        raise RfxRefusal(
+            f"forward() does not form reference-plane S-parameters with {reason}: "
+            f"add_port(reference_plane_cells=...) is set on port {opted[0]}; use a uniform mesh, one device, "
+            "wire ports only and no ringdown=, or remove the option")
+    if args.get("port_s11_freqs") is not None:
+        refuse_partial_wire_reference_planes(sim._port_sparameter_entries())
+
+
 def _refplane_reject_msl_ladder_in_plane_zone(
     sim, grid, port_entry, *, line_axis, outboard_sign, i_port, i_far,
 ):

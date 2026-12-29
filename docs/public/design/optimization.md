@@ -116,7 +116,7 @@ nothing is left.
 | `n_starts=N`, `seed` | The first start uses your initial latent. The rest use the seed. With multiple starts, the default ranks final designs with one extra forward per eligible start. This can compile a separate function. The scores stay out of `loss_history`. |
 | `best_iterate=True` | return the lowest-loss iterate visited, not the last one. |
 | `step_clamp=value` | cap the L2 norm of each Adam step, to stop overshoot past a sharp minimum. |
-| `port_s11_freqs` | accumulate port S11 inside the loop, for the exact S11 objective below. |
+| `port_s11_freqs` | form the S-matrix of the lumped and wire ports inside the loop, for the exact S11 objective below. |
 
 When compiled, the objective is traced, not run. It must not read a traced
 value on the host, for example `float(x)`, `np.asarray(x)` or a Python `if` on
@@ -140,8 +140,10 @@ gradient loop.
 
 ### Objectives that work inside `optimize()`
 
-`forward()` returns probe time series, NTFF data and, on request, port S11. It
-does not build the full post-processed S-parameter matrix. These objectives
+`forward()` returns probe time series, NTFF data and, with `port_s11_freqs=`, the
+S-matrix of the lumped and wire ports. With several ports each iteration then
+solves once per port or more ([the cost](/rfx/measure/s-parameters/#lumped-and-wire-ports)); replace
+the ports you do not need by resistors. These objectives
 read only what `forward()` provides:
 
 | Objective | Reads | Meaning |

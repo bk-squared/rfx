@@ -1053,12 +1053,12 @@ def sheet_continuation_masks(entries, periodic, shape):
     Volume continuation occupies the segment leaving the sheet end, not
     merely the next node: a one-cell vacuum gap must remain a free end.
     """
-    from rfx.boundaries.pec import _sheet_edge_masks
+    from rfx.boundaries.pec import _sheet_edge_masks, with_joints
     sheets = []
     volume_edges = None
     for entry in entries:
         if entry.sheet is not None:
-            sheets.append(entry.sheet)
+            sheets.extend(with_joints(entry.sheet))
         elif entry.kind == "volume":
             edges = entry.edges(periodic, shape)
             volume_edges = (tuple(m.copy() for m in edges) if volume_edges is None

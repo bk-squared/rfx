@@ -5,6 +5,8 @@ The pole declarations stay in rfx.materials.debye and rfx.materials.lorentz; the
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, NamedTuple, TYPE_CHECKING
 from weakref import ref
 import os
@@ -397,23 +399,50 @@ def pole_underflow_guard(out, factors, *, scalar=True):
                                        transpose_solve=check)
 
 
+_strengths_judged: "ContextVar[bool]" = ContextVar("strengths_judged", default=False)
+
+
+def judge_relative_strengths(strengths):
+    """Refuse a RelativeStrength value that is negative or not finite."""
+    from rfx._traced_check import traced_check
+    import numpy as np
+
+    def check_value(value):
+        if not np.all(np.isfinite(value)) or np.any(np.asarray(value) < 0):
+            raise ValueError("RelativeStrength value must be finite and non-negative")
+
+    for kappa in strengths:
+        if isinstance(kappa, RelativeStrength) and not callable(kappa.value):
+            traced_check("RelativeStrength", "pole strength", check_value, kappa.value)
+
+
+@contextmanager
+def judged_relative_strengths(poles):
+    """Judge the strengths of ``poles`` here and not again while their coefficients are built.
+
+    A check inside a program over several devices raises on some of them only
+    and leaves the others waiting, so setup judges the values before it.
+    """
+    if not _strengths_judged.get():
+        judge_relative_strengths(getattr(pole, "kappa", None) for pole in poles)
+    token = _strengths_judged.set(True)
+    try:
+        yield
+    finally:
+        _strengths_judged.reset(token)
+
+
 def pole_update_coeffs(omega_0, delta, kappa, dt, field_dtype=None):
     """Elementwise ADE increments, in the inputs' promoted arithmetic dtype."""
     relative = isinstance(kappa, RelativeStrength)
     si_tracer = isinstance(kappa, jax.core.Tracer) and kappa.dtype == jnp.float32
     if relative:
-        from rfx._traced_check import traced_check
         from rfx.errors import RfxUnsupported
-        import numpy as np
 
         if callable(kappa.value):
             raise RfxUnsupported("scalar Lorentz poles do not implement a callable RelativeStrength value")
-
-        def check_value(value):
-            if not np.all(np.isfinite(value)) or np.any(np.asarray(value) < 0):
-                raise ValueError("RelativeStrength value must be finite and non-negative")
-
-        traced_check("RelativeStrength", "pole strength", check_value, kappa.value)
+        if not _strengths_judged.get():
+            judge_relative_strengths((kappa,))
         s = float(EPS_0) * float(kappa.reference) * float(dt) ** 2
         kappa = kappa.value
 

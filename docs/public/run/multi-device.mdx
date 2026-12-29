@@ -150,7 +150,7 @@ step. These are refused:
 | a surface-impedance sheet with a TF/SF source or `exchange_interval` other than 1 | uniform mesh | no TF/SF source and `exchange_interval=1`, or one device |
 | a surface-impedance sheet with a PMC face | graded mesh | no PMC face, or one device |
 | a surface-impedance sheet with `pec_occupancy_override` (a design region) | `forward(distributed=True)` on either mesh | one device |
-| a passive port (`excite=False`) | uniform mesh | a graded mesh, or one device |
+| a passive wire port (`extent=`, `excite=False`) | uniform mesh | a graded mesh, or one device |
 | a wire port with `reference_plane_cells` | all multi-device | one device |
 | a PMC face with a wire port or lumped-port S, or, on a graded mesh, with any port or frequency-domain record | all multi-device | one device |
 | a plane wave that is not a closed box: an open slab, oblique incidence (Bloch line or Method B), a `face_record` replay | uniform mesh | one device |
@@ -172,7 +172,6 @@ step. These are refused:
 | `interface_eps="dual_average"` | all multi-device | the default interface rule |
 | devices from several JAX processes | graded mesh, `run(devices=...)` | one process, or `forward(distributed=True)` for the probe signals |
 | an outer `jax.jit` on GPUs with command buffers on | all multi-device | see the outer-jit rule |
-| a Drude or Lorentz medium whose material values or cell sizes are traced by an outer `jax.jit` or a nested `jax.vmap` (the time-step limit cannot be checked inside a multi-device program; concrete values are checked, also for a medium that spans several slabs) | all multi-device | the call without `jax.jit` (`jax.grad` or one `jax.vmap` alone is checked), or one device |
 
 [Refused inputs](/rfx/check/refusals/) explains how refusals read; the
 [support page](/rfx/support/) lists them per solver path.

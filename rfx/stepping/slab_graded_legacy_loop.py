@@ -625,7 +625,8 @@ def run_graded_legacy_slab_loop(
     step_indices = _concrete_on_mesh(np.arange(n_steps, dtype=np.int32), rep)
     xs_full = (step_indices, src_waveforms_rep)
 
-    carry_init = {"fdtd": sharded_state}
+    from rfx.model.device_checks import checked_carry
+    carry_init = checked_carry({"fdtd": sharded_state}, mesh)
     if ntff is not None:
         carry_init["ntff"] = ntff.initial()
     if use_cpml:

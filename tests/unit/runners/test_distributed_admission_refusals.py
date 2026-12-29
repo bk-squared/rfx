@@ -77,8 +77,7 @@ def test_mixed_lorentz_refusal_matches_one_device(entry):
     assert str(distributed.value) == str(native.value)
 
 
-TRACED_MULTI_DEVICE = (r"cannot judge Lorentz/Drude time-step stability: this multi-device run's "
-                       r"material values or cell sizes are traced by an outer jax\.jit")
+UNSTABLE_POLE = r"Lorentz/Drude poles \(omega_0=.*unstable at this model's time step"
 
 
 def _devices():
@@ -87,7 +86,7 @@ def _devices():
     return devices[:2]
 
 
-def test_two_device_pole_override_is_judged_eagerly_and_refused_under_outer_jit():
+def test_two_device_pole_override_is_judged_eagerly_and_under_outer_jit():
     import jax.numpy as jnp
 
     sim = _mixed_lorentz_admission_scene(2.0)
@@ -111,26 +110,28 @@ def test_two_device_pole_override_is_judged_eagerly_and_refused_under_outer_jit(
         jax.vmap(forward)(jnp.stack([stable, unstable]))
 
     compiled = jax.jit(forward)
-    for eps in (stable, unstable):
-        with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
-            compiled(eps)
+    np.testing.assert_allclose(np.asarray(compiled(stable)), eager, rtol=1e-6, atol=0)
+    with pytest.raises(Exception, match=UNSTABLE_POLE):
+        jax.block_until_ready(compiled(unstable))
 
 
 @pytest.mark.parametrize("mesh", ["uniform", "graded"])
-def test_two_device_run_refuses_traced_pole_material(mesh, before_step):
-    """Outer jit prevents a stability verdict for the distributed run's traced medium."""
+def test_two_device_run_judges_traced_pole_material(mesh):
+    """JAX keeps the error of a program whose first call fails; forget it for the tests that follow."""
+    from jax._src import dispatch
     from tests.contracts.test_multidevice_setup_boundary import scene
 
     def run(eps):
-        sim = scene("lorentz", mesh, eps_r=eps)
+        sim = scene("unstable_lorentz", mesh, eps_r=eps)
         return sim.run(n_steps=2, devices=_devices(), skip_preflight=True,
                        compute_s_params=False).time_series
 
-    with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
-        jax.jit(run)(3.)
+    with pytest.raises(Exception, match=UNSTABLE_POLE):
+        jax.block_until_ready(jax.jit(run)(3.))
+    dispatch.runtime_tokens.clear()
 
 
-def test_two_device_traced_declared_pole_material_is_refused():
+def test_two_device_traced_declared_pole_material_is_judged():
     import jax.numpy as jnp
 
     devices = _devices()
@@ -143,8 +144,10 @@ def test_two_device_traced_declared_pole_material_is_refused():
     with pytest.raises(ValueError, match=r"Lorentz/Drude poles \(omega_0=.*unstable at this model's time step"):
         forward(jnp.float32(1.0))
     assert np.all(np.isfinite(np.asarray(forward(jnp.float32(2.0)))))
-    with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
-        jax.jit(forward)(jnp.float32(2.0))
+    compiled = jax.jit(forward)
+    assert np.all(np.isfinite(np.asarray(compiled(jnp.float32(2.0)))))
+    with pytest.raises(Exception, match=UNSTABLE_POLE):
+        jax.block_until_ready(compiled(jnp.float32(1.0)))
 
 
 def test_one_device_distributed_outer_jit_refuses_unstable_pole_override(monkeypatch):
