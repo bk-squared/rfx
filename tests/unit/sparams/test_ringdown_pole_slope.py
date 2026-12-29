@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import rfx
-from rfx.ringdown import RingdownSpec, pole_slope
+from rfx.ringdown import RingdownSpec, _pencil, pole_slope
 from rfx.ringdown._pole_slope import refit
 
 DX, TARGET = .0015, 9.95e9
@@ -96,24 +96,30 @@ def test_a_missing_mode_too_close_to_be_fitted_fails_the_witness():
 
 @pytest.mark.parametrize("cells", [10, 4])
 def test_another_resonance_does_not_hide_a_missing_mode(cells):
-    """Two resonances of Q 1000, each strong in one channel, and 0.1 cells above both a mode only the derivative holds."""
+    """Two resonances of Q 1000, each strong in one channel, and 0.1 cells above both a mode only the derivative holds.
+
+    The poles are identified in the record, so its noise displaces them. A displaced pole bends the rest too.
+    """
     line = np.pi*np.array([.1, .1 + cells/200])*(2j - 1e-3)
     step = -.1j*np.pi*np.array([.1, .1 + cells/200])
     share, m = np.array([[1., .05], [.05, 1.]]), np.arange(200, 400)[:, None]
+    waves = np.exp(m*line)
+    near = np.exp(m*(line + 2j*np.pi*.1/200))*np.exp(-.125j*np.pi)
 
     def fit(missing, noise=0.):
-        waves = np.exp(m*line)
-        near = np.exp(m*(line + 2j*np.pi*.1/200))*np.exp(-.125j*np.pi)
-        poles = np.concatenate([line, line.conj()])
+        y = (waves @ share).real + noise*np.random.default_rng(71).normal(size=(200, 2))
+        dy = ((waves*m*step - 1j*near*missing) @ share).real
+        poles = np.log(_pencil(y, 1e-6, 1e-6)[0].astype(complex))
         ds, resolved, residual, _, bend, added = refit(
-            (waves @ share).real + noise*np.random.default_rng(71).normal(size=(200, 2)), ((waves*m*step - 1j*near*missing) @ share).real, poles, 0, sv_rel=1e-6, unit_tol=1e-6)
-        assert resolved and residual < 1e-4 and not len(added)
+            y, dy, poles, int(np.argmin(np.abs(poles - line[0]))), sv_rel=1e-6, unit_tol=1e-6)
+        assert len(poles) == 4 and resolved and residual < 1e-4 and not len(added)
         return abs(ds.real)/abs(ds.imag), bend
 
     (wrong, bend), (right, straight) = fit([.002, .01]), fit([0., .01])
     assert wrong > 50*right
     assert bend > .5 and straight == 0.
     assert fit([0., 0.], 1e-9)[1] == fit([0., 0.], 1e-6)[1] == 0.
+    assert fit([2e-4, 1e-3], 1e-6)[1] > .5
 
 
 def test_a_wire_port_record():

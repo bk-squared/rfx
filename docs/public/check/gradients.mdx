@@ -312,9 +312,8 @@ prove it: of about 2,600 random records whose slope was more than 2 % wrong, 1 %
 difference of two runs.
 
 In a nearly square cavity two modes can lie so close that even the bend is lost in the record's rounding. The slope
-is then the one that the probe sees of both. A difference of two runs does not settle it: at most step sizes the
-changed runs show two poles there, and `pole()` returns NaN. Add a second identification probe where the two modes
-have another ratio: `residual` then shows the mismatch.
+is then the one that the probe sees of both, and a difference of two runs with the same probe gives that slope too.
+Add a second identification probe where the two modes have another ratio: `residual` then shows the mismatch.
 
 Pass the two values that one `jax.jvp` call returned. A tangent from another call of the same compiled function is not
 noticed.

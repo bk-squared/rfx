@@ -21,8 +21,8 @@ ROUNDING = 1.0e-12
 BEND_SHARE, BEND_CHANCE = .05, 1.0e-8
 """A bend at the pole is real when it explains more than this share of the rest and white noise would do so more rarely."""
 
-BEND_NOISE, BEND_LEAST = 10., 1.0e-8
-"""Smallest bend that counts: this many times the one that the record's noise makes, and this share of the pole's own step."""
+MOVED_CHANCE = 1.0e-4
+"""It also exceeds the bend that the record's noise makes by displacing the fitted poles, which happens more rarely than this."""
 
 
 class PoleSlope(NamedTuple):
@@ -51,31 +51,39 @@ def bend_share(fit, y, left, s, k, ds):
     """Share of the rest ``left (n, C)`` that bends at the pole ``s[k]`` (per sample), 0 where noise could do so.
 
     Beside ``exp(s_k m)`` a mode ``b exp((s_k + d) m)`` is ``b (1 + d m + (d m)**2/2 + ...) exp(s_k m)``. The fit
-    takes the first term for a motion of the amplitude and the second for a step of the pole. The bend stays. The
-    larger of two shares counts: of the whole rest, and of the rest without the bends of the record's other poles,
-    beside which modes can be missing too.
+    takes the first term for a motion of the amplitude and the second for a step of the pole. The bend stays: what
+    ``m**2 exp(s_k m)`` and its conjugate explain. The larger of two shares counts: of the whole rest, and of the
+    rest without the bends of the record's other resonances, beside which modes can be missing too.
 
-    The noise of the record ``y`` displaces the fitted poles, and a displaced pole that moves by ``ds[k]`` bends the
-    rest too. A bend below :data:`BEND_NOISE` times that size is not counted.
+    Noise in the record ``y`` displaces the fitted poles, by ``fit.steps`` of it. A pole of amplitude ``a`` that is
+    displaced by ``c`` and moves by ``ds`` leaves ``a c ds m**2 exp(s m)`` in the rest. The size of that is known from
+    the noise that the fit leaves in ``y``, and a bend within it is not counted.
     """
     from scipy.special import betainc
 
     n, channels = left.shape
-    m = np.linspace(-1, 1, n)[:, None]
-    bends = (1.5*m**2 - .5)*np.exp(s*(n - 1)/2*m)
-    over = np.linalg.norm(y - fit.fields @ (fit.fields.conj().T @ y))/math.sqrt(max(n - fit.fields.shape[1], 1)*channels)
-    least = max(BEND_NOISE*over*(n - 1)/4, BEND_LEAST*np.linalg.norm(fit.columns[:, k]))*abs(ds[k])
+    m = np.linspace(-(n - 1)/2, (n - 1)/2, n)[:, None]
+    waves = np.exp(s*m)
+    norm = np.linalg.norm(waves, axis=0)
+    amplitude = np.linalg.lstsq(waves/norm, y, rcond=np.finfo(float).eps*n)[0]/norm[:, None]
+    bends = (m/n)**2*waves
+    noise = y - fit.fields @ (fit.fields.conj().T @ y)
+    noise = np.linalg.norm(noise)/math.sqrt(max(n - fit.fields.shape[1], 1)*channels)
+    here = [k, int(np.argmin(np.abs(s - s[k].conj())))]
     found = 0.
-    for others in (bends[:, :0], np.delete(bends, k, axis=1)):
+    for others in (bends[:, :0], np.delete(bends, here, axis=1)):
         taken, _ = np.linalg.qr(np.concatenate([fit.fields, fit.own, others], axis=1))
-        free, bend, rest = n - taken.shape[1], bends[:, k], left
+        free, bend, rest = n - taken.shape[1], bends, left
         if free <= 2:
             continue
         for _ in range(2):
             bend, rest = bend - taken @ (taken.conj().T @ bend), rest - taken @ (taken.conj().T @ rest)
-        size = np.sum(np.abs(bend.conj() @ rest)**2)/np.sum(np.abs(bend)**2)
-        share = float(min(2*size/np.sum(np.abs(rest)**2), 1.))
-        if size > least**2 and share > BEND_SHARE and betainc(channels*(free/2 - 1), channels, 1 - share) < BEND_CHANCE:
+        basis, _ = np.linalg.qr(bend[:, here])
+        size = np.sum(np.abs(basis.conj().T @ rest)**2)
+        share = float(min(size/np.sum(np.abs(rest)**2), 1.))
+        moved = np.einsum("qj,jc,jid->qcid", n**2*(basis.conj().T @ bend)*ds, amplitude, fit.steps)
+        least = -2*math.log(MOVED_CHANCE)*noise**2*np.sum(np.abs(moved)**2)
+        if size > least and share > BEND_SHARE and betainc(channels*(free/2 - 1), channels, 1 - share) < BEND_CHANCE:
             found = max(found, share)
     return found
 
@@ -166,13 +174,14 @@ def pole_slope(result, tangent, f_target, *, bar=None):
     derivative's record (``residual``), and where what is left bends at the
     pole: a missing mode less than half a resolution cell away does that. A cell
     is the inverse length of the main window. ``bend`` is then the share of the
-    rest that t**2 times the pole's exponential explains, with or without the
-    bends of the other poles taken out first, and else 0.
+    rest that t**2 times the pole's damped oscillation explains, with or without
+    the bends of the other resonances taken out first, and else 0. A bend that
+    the record's noise can make by displacing the fitted poles is not counted.
 
     A failed witness shows that the record does not support the slope; the slope
     can still be right. A passed one does not prove it. The bend of a mode very
     close to the pole, as in a nearly square cavity, can lie below the record's
-    rounding. The slope is then the one that the recorded points see of both
+    noise or rounding. The slope is then the one that the recorded points see of both
     together. A second identification probe where the two modes have another
     ratio shows the mismatch in ``residual``. Two structures can also agree up
     to the stop and differ after it. In a record with many weak modes the slope
