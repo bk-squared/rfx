@@ -83,8 +83,10 @@ realized incidence vectors and cross-polar residual.
 
 `slab_coefficients(sample, reference, transmitted=..., reflected=..., faces=(x0, x1))`
 returns the complex insertion `transmission` and the `reflection` at the front
-face of a slab under normal incidence, from a run with the slab and a run
-without it, both on one mesh, which may be graded along the wave. `transmitted` and `reflected` name DFT planes
+face of a slab, from a run with the slab and a run without it, both on one mesh. At
+normal incidence the mesh may be graded along the wave. At an angle it reads
+`phi_deg=0` only, on a uniform mesh, and `angle_deg` holds the angle of each frequency.
+There, record `ez` for TE and `ey` for TM. `transmitted` and `reflected` name DFT planes
 of the incident E component, one behind the slab and one before it, and `faces`
 holds the coordinates of its two faces. It accepts `run()` and `forward()` results.
 
@@ -315,7 +317,8 @@ formed at; `Z0` is the fitted line impedance, reported separately. `fit_span_pha
 a per-probe departure from one forward-plus-backward wave) and `beta_railed`
 describe the conditioning of each port's fit per frequency bin; they are not
 error estimates and do not affect `S` or its gradient. The coaxial
-two-port result carries `reference_impedances` and `line_impedances`.
+two-port result carries `reference_impedances` and `line_impedances`, the latter
+those of the drawn radii.
 
 **Waveguide.** Each port splits its waves with its own medium's discrete modal
 impedance. Between ports in one medium, S is the ratio of modal voltage waves,

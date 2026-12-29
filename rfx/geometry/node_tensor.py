@@ -45,6 +45,7 @@ class SmoothedEps:
     sigma: tuple | None = None
     mu: tuple | None = None
     volume_eps: tuple | None = None
+    poles: tuple | None = None
 
     def __iter__(self):
         return iter(self.diagonal)
@@ -100,7 +101,7 @@ def _union(xp, grid, shapes, coords, *, distance=False, cell=None,
             record(grid, shapes, result[0], owner, 3)
         else:
             capture_solid(grid, solids.stacks.lattice, record, solids.stacks.groups, solids.key, shapes, result[0],
-                          owner, coords, normal, 3)
+                          owner, normal, 3)
         distance_result = result + (union,)
         return distance_result + (source, source_image) if normal_source else distance_result
     return result + (source, source_image) if normal_source else result

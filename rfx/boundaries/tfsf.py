@@ -58,9 +58,15 @@ def validate_realized_vacuum_boundary(
     for arrays in (aniso_eps, aniso_inv_eps, conformal_weights):
         if arrays is not None:
             nonvacuum.extend(value != 1.0 for value in arrays)
-    for spec in (debye_spec, lorentz_spec):
-        if spec is not None:
-            nonvacuum.extend(spec[1])
+    from rfx.model.volume_medium import smoothed_volume
+    medium = smoothed_volume(materials)
+    if medium is None:
+        for spec in (debye_spec, lorentz_spec):
+            if spec is not None:
+                nonvacuum.extend(spec[1])
+    else:
+        for support in medium.support():
+            nonvacuum.extend(support)
     if kerr_chi3 is not None:
         nonvacuum.append(kerr_chi3)
     if sheet_ctx is not None:

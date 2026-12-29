@@ -54,10 +54,12 @@ from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from rfx._internal._precision import HIGHEST
 from rfx._traced_inputs import host_loop
 from rfx._warning_origin import user_stacklevel
+from rfx.core.jax_utils import is_tracer
 from rfx.optimize import _value_and_grad_with_fallback
 from rfx.optimizers import _Adam
 from rfx.preflight.realization import release_inspection
@@ -411,6 +413,25 @@ def _region_permeability(region, background, foreground, pec_threshold) -> float
     return next(iter(values.values()), 1.0)
 
 
+def _name_partly_metal_cells(occupancy, beta):
+    """Warn when the design that is handed back holds cells between empty and metal: each is solved as a loss.
+
+    A traced design has no values to count, and nothing is said about it.
+    """
+    import warnings
+    if is_tracer(occupancy) or is_tracer(beta):
+        return
+    metal = np.asarray(occupancy)
+    partly = int(np.count_nonzero((metal > 1e-4) & (metal < 1 - 1e-4)))
+    if partly:
+        warnings.warn(
+            f"topology_optimize: {partly} of {metal.size} design cells end partly metal (beta {float(beta):g}). The solver "
+            "gives such a cell a loss that no metal has and that grows as the mesh is refined, so the objective is "
+            "not that of a metal structure. Go on from this density with a larger beta (beta_schedule), then set "
+            "each cell to 0 or 1 and check that design with forward(pec_occupancy_override=...).",
+            AccuracyWarning, stacklevel=user_stacklevel())
+
+
 @host_loop
 def topology_optimize(
     sim: Simulation,
@@ -667,6 +688,8 @@ def topology_optimize(
     if filter_radius_cells is not None and filter_radius_cells >= 0.5:
         rho_filtered = apply_density_filter(final_rho, filter_radius_cells, dtype=dtype)
     rho_projected = apply_projection(rho_filtered, applied_beta)
+    if (bg_is_pec or fg_is_pec) and sim._pec_occupancy_model == "edge_keep":
+        _name_partly_metal_cells(final_fields.pec_occupancy, applied_beta)
 
     release_inspection(sim)
     return TopologyResult(

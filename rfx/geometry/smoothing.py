@@ -48,7 +48,7 @@ from rfx.geometry._smoothing_pads import (
     end_on_the_wall, pad_values)
 from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
 from rfx.geometry._smoothing_stack import bound_rounding, keep_end_rounding
-from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support, wall_end
+from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support, omitted, wall_end
 
 
 def _exterior_norm(xp, *terms):
@@ -122,7 +122,12 @@ def _sdf_cylinder(x, y, z, shape, xp=jnp, *, contact=None):
     """Signed distance for a cylinder along a given axis."""
     cx, cy, cz = shape.center
 
-    if shape.axis == "z":
+    if omitted(shape) is not None:
+        a = "xyz".index(shape.axis)
+        delta = [p - c for p, c in zip((x, y, z), shape.center)]
+        h = xp.abs(delta.pop(a)) - shape.height / 2.0
+        r = _exterior_norm(xp, *delta) - shape.radius
+    elif shape.axis == "z":
         r = xp.sqrt((x - cx)**2 + (y - cy)**2) - shape.radius
         h = xp.abs(z - cz) - shape.height / 2.0
     elif shape.axis == "y":
@@ -311,8 +316,8 @@ def _medium_groups(shapes, grid, *, nominal_h_max=None):
     assigned to a later-painted group is farther than two maximum cell
     widths from the new entry.
     This preserves unions across unrelated declarations without moving a
-    later material ahead of a nearby intervening one. Unknown or traced
-    bounds conservatively count as near. Traced widths use the caller's
+    later material ahead of a nearby intervening one. A traced axis counts
+    as near unless another axis separates the bodies. Traced widths use the caller's
     declared nominal maximum; a reach-dependent join without it is refused.
     """
     from collections import OrderedDict
@@ -326,9 +331,11 @@ def _medium_groups(shapes, grid, *, nominal_h_max=None):
 
     def near(j, index):
         a, b = bounds[j], bounds[index]
-        if a is None or b is None or not _host_path(*jax.tree.leaves((a, b))):
+        if a is None or b is None:
             return True
         if reach is None:
+            if not _host_path(*jax.tree.leaves((a, b))):
+                return True
             raise RfxUnsupported(
                 "subpixel smoothing on traced cell widths requires nominal_profiles "
                 f"to decide the grouping reach between entries {j} "
@@ -336,6 +343,8 @@ def _medium_groups(shapes, grid, *, nominal_h_max=None):
                 f"({type(shapes[index][0]).__name__}); declare nominal_profiles "
                 "for every traced mesh axis.")
         for axis, name in enumerate('xyz'):
+            if not _host_path(a[0][axis], a[1][axis], b[0][axis], b[1][axis]):
+                continue
             alo, ahi = float(a[0][axis]), float(a[1][axis])
             blo, bhi = float(b[0][axis]), float(b[1][axis])
             if not all(math.isfinite(v) for v in (alo, ahi, blo, bhi)):
@@ -354,6 +363,8 @@ def _medium_groups(shapes, grid, *, nominal_h_max=None):
     group_of: list = []
     groups.images = getattr(shapes, "images", frozenset())  # type: ignore[attr-defined]
     groups.rounding = getattr(shapes, "rounding", ()) or tuple(bound_rounding(s) for s, _ in shapes)
+    exact = getattr(shapes, "exact", ()) or tuple(bound_rounding(s, exact=True) for s, _ in shapes)
+    groups.exact = exact  # type: ignore[attr-defined]
     for index, (shape, eps_r) in enumerate(shapes):
         medium = medium_key(eps_r)
         target = latest.get(medium)
@@ -513,10 +524,10 @@ def extend_shapes_into_cpml_pad(
     Parameters
     ----------
     shapes : list of (shape, eps_r)
-        The pairs the smoothing is about to be handed. Shapes whose material
-        carries a dispersion pole must be filtered out by the caller: pole
-        extension into a pad diverges and promoting a pole-carrying
-        column's statics moved a committed Debye recovery past its gate.
+        The pairs the smoothing is about to be handed, a shape whose material
+        carries a dispersion pole among them. Such a shape is continued for
+        its last edge inside; the edges of the pad read the cells there, and
+        those hold no continued pole.
     node_coords : (x, y, z)
         1-D E-NODE coordinate arrays over the FULL array, pads included --
         ``coords_from_uniform_grid`` / ``coords_from_nonuniform_grid``.
@@ -947,10 +958,9 @@ def smoothed_shape_pairs(sim, grid):
     in-tree caller (``rfx/vmap_sweep.py``) and does not reach a runner. That
     caller passes ``False`` and runs no subpixel lane, so the two gates cannot
     disagree today; a future caller that wants the flag honoured here has to
-    thread it -- and only to shapes whose material carries
-    no dispersion pole (a pole in a pad diverges, and a
-    pole-carrying column's promoted statics are a material no declared model
-    has).
+    thread it. A material with poles is continued like any other, so its last edge before the absorber does not
+    depend on a gap within the face tolerance; the edges of the pad itself read its cells
+    (:func:`rfx.model.smoothed_poles.smooth_poles`), which hold no continued pole.
 
     Conductors leave the dielectric average: the field inside metal is
     zero, and the realized PEC edge masks / ``pec_shapes`` carry the metal.
@@ -1001,17 +1011,15 @@ def smoothed_shape_pairs(sim, grid):
             continue
         eps_r = mat.eps_r
         one: list = [(end_on_the_wall(shape, node_coords, grid), eps_r)]
-        unext = []
-        if not has_poles:
-            one, unext = extend_shapes_into_cpml_pad(
-                one, node_coords, pads, declared_domain=drawn_high_faces(grid, sim._unresolved_domain))
-            one = [(_continue_on_traced_axes(s, node_coords, pads, faces), e) for s, e in one]
+        one, unext = extend_shapes_into_cpml_pad(
+            one, node_coords, pads, declared_domain=drawn_high_faces(grid, sim._unresolved_domain))
+        one = [(_continue_on_traced_axes(s, node_coords, pads, faces), e) for s, e in one]
         out.extend(one)
         quantities(grid, create=True).setdefault("owners", {}).update({id(s): idx for s, _ in one})
         unextendable.extend(
             u._replace(shape=shape, entry_index=idx, material_name=entry.material_name,
                        mu_r=_concrete_eps(mat.mu_r))
-            for u in unext)
+            for u in unext if not has_poles)
     for idx, tc in enumerate(getattr(sim, "_thin_conductors", ())):
         unext = []
         continued_conductor_shape(sim, grid, tc.shape, entry=tc, unextendable=unext)
@@ -1248,7 +1256,8 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
 
     ``lattice`` is the region's :class:`ContactGrid`; ``contacts`` is it where a face touches a line.
     """
-    from rfx.geometry._smoothing_cells import box_support, read_cells
+    from rfx.geometry._smoothing_cells import box_fill, box_support, read_cells
+    from rfx.model.realization_integrals import recording
     from rfx.geometry._smoothing_media import MidpointEdges
     from rfx.geometry._smoothing_stack import Stacks
     if groups.stacks is None:
@@ -1311,7 +1320,9 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 xp, lattice, contacts, component, normal, support, f, medium, background[comp], pieces,
                 (positions, normal_source, normal_image), readers, media=media, boxes=boxes)
             drawn = f if cells is None or owner is None else cells.fill(f)
-            capture_solid(grid, lattice, capture, groups, key, sdf_shapes, drawn, owner, (Xc, Yc, Zc), normal, component)
+            if corner is None and recording(grid):
+                drawn = box_fill(lattice, component, pieces.bodies, positions, boxes, drawn)
+            capture_solid(grid, lattice, capture, groups, key, sdf_shapes, drawn, owner, normal, component)
 
             inside = f >= 1.0
             bnd = (f > 0.0) & (f < 1.0)

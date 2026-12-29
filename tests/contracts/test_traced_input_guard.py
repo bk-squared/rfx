@@ -12,7 +12,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from rfx import DesignRegion, GaussianPulse, Grid, Simulation, TopologyDesignRegion
+from rfx import DesignRegion, GaussianPulse, Grid, NTFFWitness, Simulation, TopologyDesignRegion
 from rfx._traced_input_table import ROWS
 from rfx._traced_inputs import TracedStaticInput, admit_traced_inputs, walk
 from rfx.boundaries.spec import Boundary
@@ -201,6 +201,7 @@ FRAME_CASES = (
     ("distributed_override_layout", "rfx/api/_execute.py", 0),
     ("shard_distributed_override", "rfx/api/_execute.py", 0),
     ("RingdownSpec", "rfx/ringdown/__init__.py", 0),
+    ("NTFFWitness", "rfx/measurement/ntff_witness.py", 0),
     ("Boundary", "rfx/boundaries/spec.py", 0),
     ("Grid", "rfx/grid.py", 0),
     ("add", "rfx/api/__init__.py", 0),
@@ -208,6 +209,7 @@ FRAME_CASES = (
 )
 SPECS = {
     "RingdownSpec": RingdownSpec().__post_init__,
+    "NTFFWitness": NTFFWitness((0,), ((.5, .5),)).__post_init__,
     "Boundary": Boundary("pec", "pec").__post_init__,
     "Grid": object.__new__(Grid).__init__,
 }

@@ -27,6 +27,7 @@ def _mark_port_built(table):
 
 def judge_realization(table, snap):
     """Return findings for rows that have not yet been judged in this solve."""
+    from rfx.model.realization_withheld import NEAR_CURVED, REPLACED, REPLACED_BESIDE, SHARED
     from rfx.preflight._common import PreflightIssue
     from dataclasses import replace
     findings = []
@@ -85,6 +86,16 @@ def judge_realization(table, snap):
                 code="realization", loc=row.label, source="judge_realization",
                 **table_subjects(table, (owner,), axes=row.axes)))
             continue
+        if row.status in (NEAR_CURVED, SHARED, REPLACED_BESIDE) or row.status.startswith(REPLACED):
+            table.judged.add(row.label)
+            findings.append(PreflightIssue(
+                f"realization {row.label} ({row.family}): {row.status}; its averaged size is not reported. "
+                + ("Keep their bounds more than 3.6 cells apart, or use subpixel_smoothing=True, to judge it."
+                   if row.status == NEAR_CURVED else "Its declared size is not checked."
+                   if row.status == SHARED else "Draw the bodies so that their bounds do not overlap to judge it."),
+                code="realization", loc=row.label, source="judge_realization",
+                **table_subjects(table, (owner,), axes=row.axes)))
+            continue
         if row.status != "evaluated" and not sheet_plane_mismatch:
             continue
         table.judged.add(row.label)
@@ -118,7 +129,7 @@ def judge_realization(table, snap):
                     severity="info", code="realization", loc="domain",
                     source="judge_realization", **table_subjects(table, (owner,), axes=rounded)))
             axes = tuple(a for a in axes if a not in absorbing)
-        if row.volume_miss_percent is not None or row.open_area_m2 is not None:
+        if row.volume_miss_percent is not None or row.open_area_m2 is not None or row.filled_extents_m is not None:
             centroid = False
         extents = tuple((a, row.filled_extents_m["xyz".index(a.axis)]) for a in axes
                         if row.filled_extents_m is not None and a.declared_span_m > 0)

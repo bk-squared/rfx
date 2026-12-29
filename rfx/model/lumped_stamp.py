@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from rfx._internal._grid_metric import field_index
 
 import jax.numpy as jnp
+import numpy as np
 
 from rfx.grid import Grid
 from rfx.core.yee import electric_cells, lumped_axis, lumped_components
@@ -142,7 +143,7 @@ def port_sigma(grid, position_ijk: tuple[int, int, int],
 
 
 def _stamp_lumped(materials, cell, value, component, volume_name, record_name):
-    i, j, k = (int(c) for c in cell)
+    i, j, k = (np.asarray(c, dtype=np.int64) for c in cell)
     axis = lumped_axis(component)
     parts = list(lumped_components(getattr(materials, record_name, None)))
     own = parts[axis]
@@ -156,7 +157,8 @@ def stamp_lumped_sigma(materials, cell, value, component):
     """Add a lumped conductance on ONE E edge, recorded as edge-owned.
 
     ``component`` (``"ex"``, ``"ey"`` or ``"ez"``) is the edge the element
-    sits on: the edge that starts at ``cell``'s node along that axis.
+    sits on: the edge that starts at ``cell``'s node along that axis. Three
+    index arrays in ``cell`` stamp all their edges in one update of the grid.
 
     The stamp goes into component ``component`` of ``materials.sigma_lumped`` only.
     The E update averages ``materials.sigma`` over the edge's four cells and adds

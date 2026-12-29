@@ -247,11 +247,6 @@ def joined_rods(grid, shapes):
     return result
 
 
-def seamless_pairs(grid, pairs):
-    """The declared (shape, value) pairs with each shape as ``seamless`` returns it."""
-    return list(zip(seamless(grid, [s for s, _ in pairs]), (e for _, e in pairs), strict=True))
-
-
 def _fill_image_range(grid, shape, axis, *, closed_footprint=False, padding=0.):
     """Static image indices whose declared bounds meet the base period.
 

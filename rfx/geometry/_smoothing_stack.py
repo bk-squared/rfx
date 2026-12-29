@@ -7,18 +7,22 @@ them: the edge takes the common side face, and its own side is layered along the
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import copy
 from dataclasses import dataclass, replace
 from itertools import product
 from typing import Any, NamedTuple
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 from rfx._internal._periodic import _largest_cell
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry._smoothing_contact import Contact
-from rfx.geometry._smoothing_support import CellSupport, _cutting_face, normal_support, span
-from rfx.geometry.csg import Box, Cylinder
+from rfx.geometry._smoothing_support import CellSupport, _cutting_face, double_number, normal_support, omitted, span
+from rfx.geometry.csg import Box, Cylinder, Sphere
+from rfx.model.line_streams import _cell_stream
 
 ENDLESS = 1e6
 
@@ -123,13 +127,16 @@ class Stacks:
         if len(flat) < 2:
             return
         self.reach = _largest_cell(grid)
+        solids = groups.declaration_groups
+        runs = np.cumsum([0] + [a != b for a, b in zip(solids, solids[1:])])
         for i, j, shift in _touching(grid, [entries[i][0] for i in flat], self.reach):
             i, j = flat[i], flat[j]
             shape, eps = entries[i]
             other, medium = entries[j]
             if i in groups.images or type(shape) is not type(other):
                 continue
-            solids = groups.declaration_groups
+            if type(shape) is Cylinder and omitted(shape) is not None and runs[i] == runs[j]:
+                continue
             partner = Partner(j, other, medium, shift, medium_key(eps) == medium_key(medium),
                               solids[i] == solids[j], groups.rounding[i], groups.rounding[j])
             for axis in range(3):
@@ -269,18 +276,27 @@ class _CarriedOn:
         """The ends of the piece carried on through its partners, and which of them it meets."""
         xp = self.xp
         lower, upper = (side[axis] for side in self.stacks.groups.rounding[self.index])
-        touching = [False] * len(partners)
-        for _ in partners:
-            for n, (p, (one, two)) in enumerate(zip(partners, sections)):
+
+        def advance(state, _):
+            low, high, lower, upper, _ = state
+            touching = []
+            for p, (one, two) in zip(partners, sections):
                 first, last = (v + p.shift[axis] for v in span(p.shape, axis))
                 left, right = (side[axis] for side in p.error)
                 met = one & two & (first <= high + (upper + left)) & (last >= low - (lower + right))
-                touching[n] = met
+                if (hidden := omitted(p.shape)) is not None:
+                    met = met & ~hidden
+                touching.append(met)
                 lower = xp.where(met & (first < low), left, lower)
                 upper = xp.where(met & (last > high), right, upper)
                 low = xp.where(met, xp.minimum(low, first), low)
                 high = xp.where(met, xp.maximum(high, last), high)
-        return low, high, touching
+            return low, high, lower, upper, touching
+
+        state = advance((low, high, lower, upper, []), 0)
+        state = _cell_stream(xp, advance, state, np.arange(1, len(partners), dtype=np.int32),
+                             scan=len(partners) > 1 and omitted(self.shape) is not None)
+        return state[0], state[1], state[4]
 
     def apply(self, sample):
         xp = self.xp
@@ -354,46 +370,75 @@ class _CarriedOn:
         return low, high, planar
 
 
-def bound_rounding(shape):
+def bound_rounding(shape, *, exact=False):
     """Rounding of each end before concrete coordinates are promoted to Python floats.
 
-    A rod whose end was moved keeps the rounding of the numbers it was drawn with.
+    A body whose ends were moved keeps the rounding of the numbers it was drawn with. A traced number also counts
+    the rounding of the field arithmetic that forms the end. ``exact`` leaves that out, for ends formed in double:
+    it is then what the same numbers give untraced, whichever of them are traced.
     """
-    from rfx.geometry.csg import Sphere
-
     def error(x):
         dtype = np.dtype(getattr(x, "dtype", float))
         if not np.issubdtype(dtype, np.floating):
             return 0.
         if is_tracer(x):
-            return abs(x) * float(np.finfo(dtype).eps)
+            if not exact:
+                return abs(x) * float(np.finfo(dtype).eps)
+            x = double_number(x)
+            return jnp.where(x == 0, 0., jnp.ldexp(float(np.finfo(dtype).eps) / 2, jnp.frexp(x)[1] - 1))
         return abs(float(np.spacing(dtype.type(float(x))))) / 2
 
-    if type(shape) is Box:
-        return tuple(tuple(map(error, corner)) for corner in (shape.corner_lo, shape.corner_hi))
-    if type(shape) in (Cylinder, Sphere):
-        def ends(a):
-            cap = type(shape) is Cylinder and shape.axis == "xyz"[a]
-            center, size = shape.center[a], shape.height if cap else shape.radius
-            scale = .5 if cap else 1.
-            inputs = error(center) + scale * error(size)
-            center = center if is_tracer(center) else float(center)
-            radius = scale * (size if is_tracer(size) else float(size))
-            found = inputs + error(center - radius), inputs + error(center + radius)
-            drawn = getattr(shape, "_end_rounding", None) if cap else None
-            if drawn is None:
-                return found
-            return drawn if any(map(is_tracer, found + drawn)) else tuple(map(max, found, drawn))
-        return tuple(zip(*(ends(a) for a in range(3))))
-    return ((0.,) * 3,) * 2
+    def number(x):
+        return x if is_tracer(x) and not exact else double_number(x)
+
+    def ends(a):
+        cap = type(shape) is Cylinder and shape.axis == "xyz"[a]
+        center, size = shape.center[a], shape.height if cap else shape.radius
+        scale = .5 if cap else 1.
+        inputs = error(center) + scale * error(size)
+        center, radius = number(center), scale * number(size)
+        return inputs + error(center - radius), inputs + error(center + radius)
+
+    def larger(found, drawn):
+        if exact and is_tracer(found):
+            return drawn
+        return (jnp.maximum if is_tracer(found) or is_tracer(drawn) else max)(found, drawn)
+
+    with jax.enable_x64() if exact else nullcontext():
+        if type(shape) is Box:
+            found = tuple(tuple(map(error, corner)) for corner in (shape.corner_lo, shape.corner_hi))
+        elif type(shape) in (Cylinder, Sphere):
+            found = tuple(zip(*(ends(a) for a in range(3))))
+        else:
+            return ((0.,) * 3,) * 2
+        kept = getattr(shape, "_end_rounding", None)
+        return found if kept is None else tuple(tuple(map(larger, *sides)) for sides in zip(found, kept[exact]))
 
 
-def keep_end_rounding(new, drawn):
-    """``new``, ``drawn`` with other numbers on its axis; its ends are no more exact than those of ``drawn``."""
-    if type(drawn) is Cylinder:
-        axis = "xyz".index(drawn.axis)
-        object.__setattr__(new, "_end_rounding", tuple(side[axis] for side in bound_rounding(drawn)))
+def keep_end_rounding(new, drawn, places=None):
+    """``new``, ``drawn`` with other ends; they are no more exact than those of ``drawn``, and a traced one in double
+    precision is as exact as they are.
+
+    ``places`` are both bodies in double precision: a Box face that was moved is as exact as its new place.
+    """
+    if type(drawn) not in (Box, Cylinder):
+        return new
+    single, double = (bound_rounding(drawn, exact=exact) for exact in (False, True))
+    if places is not None and type(drawn) is Box:
+        with jax.enable_x64():
+            now, before = ([[double_number(x) for x in corner] for corner in (body.corner_lo, body.corner_hi)]
+                           for body in places)
+            moved = [[a != b for a, b in zip(*sides)] for sides in zip(now, before)]
+            fresh = bound_rounding(Box(*map(tuple, now)), exact=True)
+            double = _where_moved(moved, fresh, double)
+        single = _where_moved(moved, ((0.,) * 3,) * 2, single)
+    object.__setattr__(new, "_end_rounding", (single, double))
     return new
+
+
+def _where_moved(moved, new, old):
+    return tuple(tuple(jnp.where(m, a, b) if is_tracer(m) else a if m else b for m, a, b in zip(*sides))
+                 for sides in zip(moved, new, old))
 
 
 def span_or_bounds(shape, axis):

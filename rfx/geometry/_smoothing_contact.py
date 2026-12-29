@@ -18,7 +18,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
-from rfx.geometry._smoothing_support import wall_end
+from rfx.geometry._smoothing_support import double_number, in_double, wall_end
 from rfx.geometry.csg import Box, Cylinder
 
 
@@ -43,13 +43,6 @@ def _near(xp, a, b, *scales):
         size = xp.maximum(size, xp.abs(scale))
     gap = a - b
     return (a == b) | (xp.isfinite(gap) & (xp.abs(gap) <= _ROUNDING * size))
-
-
-def _coordinate(value):
-    """Promote the represented value before any concrete bound arithmetic."""
-    if is_tracer(value):
-        return jnp.asarray(jax.lax.stop_gradient(value), dtype=jnp.float64)
-    return float(value)
 
 
 class Plane(NamedTuple):
@@ -158,7 +151,7 @@ class ContactGrid:
         for line in (p, before, after):
             for bound in (low, high):
                 ops = jnp if is_tracer(bound) or is_tracer(floor) else xp
-                hit = _near(ops, ops.asarray(line, dtype=np.float64), _coordinate(bound), floor)
+                hit = _near(ops, ops.asarray(line, dtype=np.float64), double_number(bound), floor)
                 if line is neighbour:
                     hit = hit & valid
                 hits.append(self._local(a, hit))
@@ -224,18 +217,19 @@ class ContactGrid:
         """Plane bounds within rounding of a line; cylinder walls exactly, before squaring."""
         planes = {}
         wall = None
+        drawn, shape = shape, in_double(shape)
         if isinstance(shape, Box):
             axes: tuple[int, ...] = (0, 1, 2)
             low, high = shape.corner_lo, shape.corner_hi
         elif isinstance(shape, Cylinder):
             axis = 'xyz'.index(shape.axis)
             axes = (axis,)
-            center = tuple(map(_coordinate, shape.center))
-            radius = _coordinate(shape.radius)
-            low, high = Cylinder(center, radius, _coordinate(shape.height), shape.axis).bounding_box()
+            center = tuple(map(double_number, shape.center))
+            radius = double_number(shape.radius)
+            low, high = Cylinder(center, radius, double_number(shape.height), shape.axis).bounding_box()
             if wall_end(shape) is not None:
                 low, high = (tuple(end if a == axis else v for a, v in enumerate(corner)) for corner, end in
-                             zip((low, high), wall_end(shape).ends(_coordinate), strict=True))
+                             zip((low, high), wall_end(shape).ends(double_number), strict=True))
             b, c = (a for a in range(3) if a != axis)
             x, y = (self._local(a, self._line(a, component == a, image[a])) for a in (b, c))
             cx, cy = center[b], center[c]
@@ -249,7 +243,7 @@ class ContactGrid:
         else:
             return None
         for a in axes:
-            key = (id(shape), a, component == a, image[a])
+            key = (id(drawn), a, component == a, image[a])
             if key not in self.planes:
                 self.planes[key] = self._plane(a, component == a, image[a], low[a], high[a])
             plane = self.planes[key]

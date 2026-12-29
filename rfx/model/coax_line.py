@@ -3,11 +3,15 @@
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
+from .coax_admission import refuse_magnetic_bore
 from .coax_mesh import check_feed, feed_mesh
 from rfx.model.coax_stamp import (
     build_coaxial_tem_plane_source_specs,
     coax_cross_section,
     coax_pin_cross_section,
+    coax_tube_cells,
+    coaxial_impedance_scale,
+    scale_coaxial_impedance,
     stamp_coaxial_annular_resistor,
     stamp_coaxial_feed_match,
     stamp_coaxial_line,
@@ -80,17 +84,21 @@ def build_coax_line(
     z_lo_index, z_hi_index, ends, n_steps, field_scale,
     finish_line=None, stamp_line=stamp_coaxial_line,
     stamp_resistor=stamp_coaxial_annular_resistor,
-    build_source=build_coaxial_tem_plane_source_specs,
+    build_source=build_coaxial_tem_plane_source_specs, fill_admitted=False,
 ):
     """Stamp a common line, shield declared ends, then build feeds and sources.
 
     Shielded ends retain the extremity cell as a PEC cap and leave
     max(2, ceil(outer_radius / dx)) fill cells between it and the pin.
     A magnetic wall closes the tube half a cell behind their feed resistor.
+    The fill then takes the drawn line's impedance from the stairs of the mesh
+    (:func:`rfx.model.coax_stamp.scale_coaxial_impedance`), loads and sources included.
+    A declared permeability in the tube is refused here, unless the caller read its own materials
+    (``fill_admitted``) and gives probe values to find the cells that the line writes.
     Open ends retain the calculators' original masks and entity inventory.
 
-    finish_line(materials, shell_inner_radius, pec_cells) returns materials
-    and PEC cells after calculator-owned DUT termination or junction splicing.
+    finish_line(materials, shell_inner_radius, pec_cells, impedance_scale) returns
+    materials and PEC cells after calculator-owned DUT termination or junction splicing.
     It runs after all feed stamps and before source construction, preserving
     the source's view of the complete conductor mask. Optional operations
     retain the calculators' established instrumentation seams; model callers
@@ -103,17 +111,22 @@ def build_coax_line(
         z_hi_index=z_hi_index, pin_radius=pin_radius, outer_radius=outer_radius,
         realized_entities=entities,
     )
+    tube = coax_tube_cells(grid, center_xy, shell_inner, z_lo_index, z_hi_index)
+    if not fill_admitted:
+        refuse_magnetic_bore(materials.mu_r, tube)
     for end in ends:
         if end.shielded:
             from rfx.model.coax_shield import shield_coax_end
             materials, pec_cells, entities = shield_coax_end(
                 grid, materials, pec_cells, entities, end=end, center_xy=center_xy,
                 outer_radius=outer_radius, z_lo_index=z_lo_index, z_hi_index=z_hi_index)
+    section = ends[0].source_index if ends else (z_lo_index + z_hi_index) // 2
+    scale = coaxial_impedance_scale(grid, center_xy, pin_radius, section, shell_inner, pec_cells)
     for end in ends:
         materials = stamp_resistor(
             grid, materials, center_xy=center_xy, z_index=end.feed_index,
             pin_radius=pin_radius, outer_radius=outer_radius,
-            target_impedance=end.feed_impedance, shell_inner_radius=shell_inner,
+            target_impedance=end.feed_impedance * scale, shell_inner_radius=shell_inner,
             pec_cell_mask=pec_cells,
         )
         if end.shielded:
@@ -121,15 +134,16 @@ def build_coax_line(
                 grid, materials, center_xy=center_xy, z_index=end.feed_index,
                 toward_line=-1 if end.port.face == 'top' else 1,
                 outer_radius=shell_inner)
+    materials = scale_coaxial_impedance(materials, scale, tube, pec_cells)
     if finish_line is not None:
-        materials, pec_cells = finish_line(materials, shell_inner, pec_cells)
+        materials, pec_cells = finish_line(materials, shell_inner, pec_cells, scale)
     built_ends = []
     for end in ends:
         spec = build_source(
             grid=grid, port=end.port, n_steps=int(n_steps),
             plane_axial_index=end.source_index, field_scale=float(field_scale),
             magnetic_ratio=1.0, shell_inner_radius=shell_inner,
-            pec_cell_mask=pec_cells,
+            pec_cell_mask=pec_cells, impedance_scale=scale,
         )
         built_ends.append(CoaxLineEndResult(spec, end.plane_indices, spec.z_tem_ohm))
     return CoaxLineResult(materials, pec_cells, entities, shell_inner, tuple(built_ends))
@@ -235,7 +249,8 @@ def build_coax_port_line(grid, materials, port, *, absorber_pads, ntff=None, fre
         line = build_coax_line(grid, materials, center_xy=port.position[:2],
             pin_radius=port.pin_radius, outer_radius=port.outer_radius,
             z_lo_index=layout.z_lo_index, z_hi_index=layout.z_hi_index,
-            ends=(end,), n_steps=n_steps, field_scale=1.0e4, finish_line=finish_line)
+            ends=(end,), n_steps=n_steps, field_scale=1.0e4, finish_line=finish_line,
+            fill_admitted=True)
     except ValueError as error:
         if 'absorber' not in str(error):
             raise

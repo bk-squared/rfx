@@ -502,8 +502,8 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
             n_end = None
     rule = DecayStop(thr, min_steps, interval, consecutive, n_end, enabled)
     if enabled:
-        if materials is not None and any(part is not None for part in (
-                materials.wire_factors, materials.mu_r_wire, materials.eps_r_lumped)):
+        if materials is not None and (getattr(materials.components, "has_tensor", False) or any(
+                part is not None for part in (materials.wire_factors, materials.mu_r_wire, materials.eps_r_lumped))):
             from rfx.model.materials import edge_permittivity, with_components
             materials = with_components(materials, grid, periodic=getattr(grid, "step_periodic", periodic))
             rule.remnant_eps = edge_permittivity(materials, dispersive=debye is not None or lorentz is not None)

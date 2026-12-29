@@ -1,4 +1,4 @@
-"""Built coax Z: independent electrostatics and public S-reference wiring."""
+"""The impedance of a coaxial line: that of the mesh's stairs, that of the fields, and the S-parameters' reference."""
 
 from types import SimpleNamespace
 
@@ -85,7 +85,7 @@ def _capture_independent_source_impedances(monkeypatch):
         closed = (np.log(port.outer_radius / port.pin_radius)
                   * np.sqrt(4e-7 * np.pi / 8.8541878128e-12)
                   / (2 * np.pi * np.sqrt(2.1)))
-        references.append((built, closed))
+        references.append((built, closed, kwargs["impedance_scale"]))
         return build(**kwargs)
 
     monkeypatch.setattr(source, "build_coaxial_tem_plane_source_specs", capture)
@@ -112,7 +112,42 @@ def test_small_coax_refinement_approaches_closed_form():
     assert errors[2] < errors[1] < errors[0]
 
 
-def test_two_port_returned_s11_uses_reported_built_impedance(monkeypatch):
+def test_fields_on_a_coarse_line_have_the_drawn_impedance():
+    """V^2 - (Z I)^2 is the same at every plane of a lossless line, whatever reflects at its ends.
+
+    One radial electric field and the magnetic field around it, at six planes, give their ratio without any
+    reading of the port (the magnetic field is recorded half a step before the electric one); the electrostatics of the staircase gives the line's impedance at the fill's own ratio.
+    At 0.4 mm the stairs alone make a line of 32 ohm.
+    """
+    h, zr, n = 0.0004, 0.004, 22
+    sim = Simulation(freq_max=16e9, domain=(n * h, n * h, 112 * h), dx=h, cpml_layers=6, boundary="cpml")
+    c, r = n / 2 * h, 3 * h
+    sim.add_coaxial_port((c, c, zr), face="top", pin_length=0.0, impedance=50.0)
+    planes = [zr + round(d / h) * h for d in (0.004, 0.006, 0.008, 0.010, 0.012, 0.014)]
+    for z in planes:
+        for component, at in (("ex", z), ("hy", z - h / 2), ("hy", z + h / 2)):
+            sim.add_probe((c + r + h / 2, c, at), component)
+    dt = float(sim._build_grid().dt)
+    series = np.asarray(sim.run(n_steps=int(2.6e-9 / dt), skip_preflight=True).time_series, float)
+    series = series.reshape(-1, len(planes), 3)
+    freqs = np.linspace(3e9, 14e9, 12)
+    kernel = np.exp(-2j * np.pi * freqs[:, None] * np.arange(len(series)) * dt)
+    beta = 2 * np.pi * freqs * np.sqrt(2.1) / 299792458.0
+    e = kernel @ series[:, :, 0]
+    half = np.exp(1j * np.pi * freqs * dt) / np.cos(beta * h / 2)
+    m = (kernel @ (series[:, :, 1] + series[:, :, 2])) / 2 * half[:, None]
+    e2, m2 = (q**2 - (q**2).mean(1, keepdims=True) for q in (e, m))
+    ratio = np.sqrt((e2 * m2.conj()).sum(1) / (np.abs(m2)**2).sum(1))
+    grid, port, k, cells, _, _ = _section(h)
+    built = _jacobi_energy_impedance(grid, port, k, cells)
+    line = ratio * built * np.sqrt(2.1) / 376.730313668
+    drawn = 376.730313668 / np.sqrt(2.1) * np.log(2.055 / 0.635) / (2 * np.pi)
+    print(f"stairs {built:.3f} ohm, fields {np.round(line, 3)}, drawn {drawn:.3f}")
+    assert built < 0.7 * drawn
+    np.testing.assert_allclose(line, drawn, rtol=3e-3)
+
+
+def test_two_port_reads_against_the_drawn_line_impedance(monkeypatch):
     import rfx.simulation as runner
     import rfx.sources.coaxial_port as source
     import rfx.sparams.coax as lane
@@ -139,9 +174,10 @@ def test_two_port_returned_s11_uses_reported_built_impedance(monkeypatch):
     assert np.all(result.reference_impedances == 50)
     np.testing.assert_allclose(result.line_impedances[0], result.line_impedances[1])
     assert len(references) == 2
-    built, closed = np.asarray(references).T
-    np.testing.assert_allclose(result.line_impedances, built, rtol=1e-4, atol=0)
-    assert np.all(np.abs(result.line_impedances - closed) / closed > 0.01)
+    built, closed, scale = np.asarray(references).T
+    np.testing.assert_allclose(result.line_impedances, closed, rtol=1e-6, atol=0)
+    np.testing.assert_allclose(scale * built, closed, rtol=1e-4, atol=0)
+    assert np.all(np.abs(built - closed) / closed > 0.01)
     rho = (50 - result.line_impedances[0]) / (50 + result.line_impedances[0])
     expected = rho * (t * t - 1) / (1 - rho * rho * t * t)
     np.testing.assert_allclose(result.s_params[0, 0], expected, rtol=1e-12, atol=1e-12)

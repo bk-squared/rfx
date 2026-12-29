@@ -62,7 +62,7 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
     declared = calculators.coax_declared_conductors
     stamp = coax.stamp_coaxial_line
     from rfx.model.coax_shield import shield_coax_end
-    from rfx.model.coax_line import stamp_coaxial_feed_match as feed_match
+    from rfx.model.coax_line import scale_coaxial_impedance as set_impedance
     resistor = coax.stamp_coaxial_annular_resistor
     source = coax.build_coaxial_tem_plane_source_specs
     setup = msl.setup_msl_port
@@ -98,8 +98,8 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
         seen['loaded'] = resistor(*args, **kwargs)
         return seen['loaded']
 
-    def match(*args, **kwargs):
-        seen['loaded'] = feed_match(*args, **kwargs)
+    def scaled(*args, **kwargs):
+        seen['loaded'] = set_impedance(*args, **kwargs)
         return seen['loaded']
 
     def tem(**kwargs):
@@ -170,7 +170,7 @@ def test_transition_restored_state_and_board_readers(monkeypatch, overlap, offse
     monkeypatch.setattr(coax, 'stamp_coaxial_line', line)
     monkeypatch.setattr('rfx.model.coax_shield.shield_coax_end', shield)
     monkeypatch.setattr(coax, 'stamp_coaxial_annular_resistor', load)
-    monkeypatch.setattr('rfx.model.coax_line.stamp_coaxial_feed_match', match)
+    monkeypatch.setattr('rfx.model.coax_line.scale_coaxial_impedance', scaled)
     monkeypatch.setattr(coax, 'build_coaxial_tem_plane_source_specs', tem)
     monkeypatch.setattr(msl, 'setup_msl_port', setup_msl)
     monkeypatch.setattr(msl, 'validate_msl_port_geometry', validate_board)

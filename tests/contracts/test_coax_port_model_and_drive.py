@@ -47,6 +47,11 @@ def capture(monkeypatch, sim, entry):
     return seen
 
 
+def without_the_end_correction(monkeypatch):
+    """The calculator then leaves the cells outside its line as ``run()`` does."""
+    monkeypatch.setattr('rfx.sparams.coax.coax_open_end_cells', lambda grid, *_: np.zeros(grid.shape, dtype=bool))
+
+
 def equal(actual, expected):
     for field in actual['materials']._fields:
         left, right = getattr(actual['materials'], field), getattr(expected['materials'], field)
@@ -61,7 +66,45 @@ def equal(actual, expected):
         print(f'S1 {name}: array_equal', file=sys.stderr)
 
 
+def end_cells(grid, reach):
+    """The cells before the end of the drawn port whose centre is within ``reach`` of the aperture's centre."""
+    kept = np.zeros(grid.shape, dtype=bool)
+    for i, j, k in np.ndindex(24, 24, 104):
+        x, y, z = ((n + .5) * .0005 for n in (i, j, k))
+        kept[grid.pad_x_lo + i, grid.pad_y_lo + j, grid.pad_z_lo + k] = (
+            z < .002 and (x - .006) ** 2 + (y - .006) ** 2 + (z - .002) ** 2 <= reach ** 2)
+    kept[:, :, :grid.pad_z_lo] = kept[:, :, grid.pad_z_lo][:, :, None]
+    return kept
+
+
+def test_the_calculator_corrects_only_the_cells_at_its_open_end(monkeypatch):
+    """Those cells hold vacuum: permeability times one factor, permittivity over it, and nothing else moves.
+
+    They fill the half ball of 1.5 inner radii of the shell (2.055 mm) in front of the end and go on in the absorber.
+    """
+    corrected = capture(monkeypatch, scene(), 'calculator')
+    without_the_end_correction(monkeypatch)
+    plain = capture(monkeypatch, scene(), 'calculator')
+    (eps, mu), (eps0, mu0) = ([np.asarray(getattr(found['materials'], name)) for name in ('eps_r', 'mu_r')]
+                              for found in (corrected, plain))
+    moved = mu != mu0
+    grid = corrected['grid']
+    end = grid.pad_z_lo + 4
+    np.testing.assert_array_equal(moved, eps != eps0)
+    np.testing.assert_array_equal(moved, end_cells(grid, 1.5 * 2.055e-3))
+    assert np.flatnonzero(moved.any(axis=(0, 1))).max() == end - 1
+    scale = mu[moved][0]
+    np.testing.assert_allclose(mu[moved], scale)
+    np.testing.assert_allclose(eps[moved] * scale, 1., rtol=1e-6)
+    line = np.asarray(mu)[:, :, end + 10]
+    assert scale == pytest.approx(line[line != 1.][0], rel=1e-6)
+    for found in (corrected, plain):
+        found['materials'] = found['materials']._replace(eps_r=jnp.zeros(1), mu_r=jnp.zeros(1))
+    equal(corrected, plain)
+
+
 def test_run_against_calculator(monkeypatch):
+    without_the_end_correction(monkeypatch)
     expected = capture(monkeypatch, scene(), 'calculator')
     actual = capture(monkeypatch, scene(), 'run')
     grid = actual['grid']

@@ -11,7 +11,7 @@ from rfx._traced_check import traced_check
 from rfx.core.jax_utils import is_tracer
 from rfx.grid import C0
 
-_PLANE_FIELDS = ("component", "axis", "index", "region", "total_steps", "window", "window_alpha")
+_PLANE_FIELDS = ("component", "axis", "index", "region", "total_steps", "window", "window_alpha", "tilt")
 _REFERENCE_TOL = 1e-2
 _DIRECTION_FLOOR = .5
 
@@ -21,11 +21,14 @@ class SlabCoefficients(NamedTuple):
 
     ``transmission`` is the insertion coefficient: the field behind the slab over the field at the
     same place with the slab taken away. ``-angle(transmission)`` is the insertion phase delay.
-    ``reflection`` is the reflected over the incident field, both at the front face.
+    ``reflection`` is the reflected over the incident field, both at the front face. Both compare the E
+    component along the slab, so at an angle the TM reflection has the sign of the tangential E.
+    ``angle_deg`` is the angle of incidence of each frequency, with the sign of the declared one.
     """
     freqs: jnp.ndarray
     transmission: jnp.ndarray
     reflection: jnp.ndarray
+    angle_deg: np.ndarray
 
 
 def _plane(result, name, run):
@@ -38,6 +41,12 @@ def _plane(result, name, run):
 def _pair(sample, reference, name):
     """The plane ``name`` of both runs, refused unless both describe the same record."""
     full, empty = _plane(sample, name, "slab"), _plane(reference, name, "reference")
+    if any(is_tracer(k_t) for plane in (full, empty) for _, k_t in plane.tilt):
+        raise NotImplementedError("slab_coefficients needs a concrete angle of incidence; this one is traced")
+    if len(empty.tilt) > 1:
+        raise NotImplementedError(
+            "slab_coefficients reads one E component, so it takes phi_deg=0 only: at other azimuths the wave or what "
+            "the structure makes of it can have two along the slab. Use phi_deg=0")
     for field in _PLANE_FIELDS:
         if getattr(full, field) != getattr(empty, field):
             raise ValueError(f"plane {name!r}: {field} is {getattr(full, field)} in the slab run and "
@@ -52,10 +61,13 @@ def _pair(sample, reference, name):
     return full, empty
 
 
-def _air_phase(freqs, dt, nodes, distance):
-    """Phase a plane wave in air gathers from the first node over ``distance``, with the mesh's dispersion."""
+def _air_phase(freqs, dt, nodes, distance, across):
+    """Phase a plane wave in air gathers from the first node over ``distance``, with the mesh's dispersion.
+
+    ``across`` is ``sin(k_t d / 2) / d`` of the wave along the slab, zero at normal incidence."""
     cells = np.diff(nodes)[:, None]
-    phase = np.cumsum(2 * np.arcsin(cells / (C0 * dt) * np.sin(np.pi * freqs * dt)), axis=0)
+    along = np.sqrt((np.sin(np.pi * freqs * dt) / (C0 * dt)) ** 2 - across ** 2)
+    phase = np.cumsum(2 * np.arcsin(cells * along), axis=0)
     return np.array([np.interp(distance, nodes, np.r_[0., column]) for column in phase.T])
 
 
@@ -72,7 +84,8 @@ def _check_reference(names, freqs, phase):
         if not np.all(good):
             raise ValueError(
                 f"the reference run is not one plane wave travelling from {names[0]!r} to {names[1]!r} at "
-                f"{', '.join(f'{f:.4g}' for f in freqs[~good] / 1e9)} GHz. Use normal incidence, air on both sides, "
+                f"{', '.join(f'{f:.4g}' for f in freqs[~good] / 1e9)} GHz. Use normal incidence or an oblique Bloch "
+                "wave, planes of the E component it drives along the slab, air on both sides, "
                 "both planes inside the total-field region, and frequencies the source drives. On a graded mesh "
                 "also make the steps in cell size smaller or the cells finer: each step sends part of the wave back.")
     return check
@@ -80,7 +93,7 @@ def _check_reference(names, freqs, phase):
 
 def slab_coefficients(sample: Any, reference: Any, *, transmitted: str, reflected: str,
                       faces: tuple[float, float]) -> SlabCoefficients:
-    """Complex T and R of a slab under a normally incident plane wave.
+    """Complex T and R of a slab under a plane wave at normal or oblique incidence.
 
     ``sample`` and ``reference`` are the results of ``run()`` or ``forward()`` with the slab and
     without it, everything else equal, with air on both sides. The mesh may be graded along the
@@ -90,10 +103,17 @@ def slab_coefficients(sample: Any, reference: Any, *, transmitted: str, reflecte
     of the slab's two faces, in either order; the phase of the reflection refers to the one the
     wave meets first.
 
-    Both coefficients are averages over the plane, the zeroth diffraction order of a periodic
-    structure. The reflection is moved to the front face with the phase of the mesh's own cells, so
-    the mesh's dispersion in air does not enter its phase. The small reflection where the cells along
-    the wave change width stays in both coefficients, so keep the cells in front of the slab equal.
+    At an angle (``add_tfsf_source(angle_deg=...)`` with ``phi_deg=0``) record ``ez`` for TE in the xy plane,
+    ``ey`` for TM in it (``polarization="p"``) and ``ey`` for TE in the xz plane. The run holds the wavenumber
+    along the slab, so each frequency has its own angle, returned as ``angle_deg``; the declared angle is that
+    of ``f0``. A frequency at or beyond grazing, every other ``phi_deg``, 90 and 180 among them, and a traced
+    angle are refused.
+
+    Both coefficients are averages over the plane with the phase of the incident wave taken off, the zeroth
+    diffraction order of a periodic structure. The reflection is moved to the front face with the phase
+    of the mesh's own cells, so the mesh's dispersion in air does not enter its phase. The small
+    reflection where the cells along the wave change width stays in both coefficients, so keep the cells
+    in front of the slab equal.
 
     A reference run that is not one plane wave travelling from ``reflected`` to ``transmitted`` is
     refused, also inside ``jax.jit``. So is a pair of planes too close to a multiple of half a
@@ -135,18 +155,36 @@ def slab_coefficients(sample: Any, reference: Any, *, transmitted: str, reflecte
     if not -1e-6 * cell <= front < back <= span + 1e-6 * cell:
         raise ValueError(f"the faces {tuple(faces)} m are not both between the planes at {x_r:g} m and {x_t:g} m")
 
-    freqs = np.asarray(empty_r.freqs, dtype=np.float64)
-    to_front, whole = (_air_phase(freqs, float(reference.dt), nodes, d) for d in (front, span))
+    freqs, dt = np.asarray(empty_r.freqs, dtype=np.float64), float(reference.dt)
+    k_t, across, untilt = 0., 0., 1.
+    if empty_r.tilt:
+        (tilted, k_t), = empty_r.tilt
+        width = float(reference.grid.cells("xyz"[tilted])[0])
+        across = np.sin(k_t * width / 2) / width
+        dim = tilted - int(empty_r.axis < tilted)
+        untilt = np.exp(1j * k_t * width * np.arange(empty_r.accumulator.shape[1 + dim]))
+        untilt = jnp.asarray(untilt[:, None] if dim == 0 else untilt, empty_r.accumulator.dtype)
+        grazing = (np.sin(np.pi * freqs * dt) / (C0 * dt) <= abs(across)) | (2 * np.pi * freqs <= abs(k_t) * C0)
+        if np.any(grazing):
+            raise ValueError(f"at {', '.join(f'{f:.4g}' for f in freqs[grazing] / 1e9)} GHz the wave runs along the "
+                             f"slab or decays: this run holds the wavenumber along it, so only frequencies above "
+                             f"{abs(k_t) * C0 / 2e9 / np.pi:.4g} GHz arrive at an angle below 90 degrees")
+    to_front, whole = (_air_phase(freqs, dt, nodes, d, across) for d in (front, span))
     if np.all(np.abs(np.sin(whole)) < _DIRECTION_FLOOR):
         raise ValueError(f"the {span:g} m between {reflected!r} and {transmitted!r} are close to a multiple of half a "
                          "wavelength at every frequency asked, so the reference run cannot show whether a wave comes "
                          "back. Add a frequency or move one plane.")
+
+    def field(plane):
+        return plane.accumulator * untilt if plane.tilt else plane.accumulator
+
     traced_check("slab_coefficients", "reference run", _check_reference((reflected, transmitted), freqs, whole),
-                 empty_r.accumulator, empty_t.accumulator)
+                 field(empty_r), field(empty_t))
 
     def mean(plane):
-        return jnp.mean(plane.accumulator, axis=(1, 2))
+        return jnp.mean(field(plane), axis=(1, 2))
 
     inc_r, inc_t = mean(empty_r), mean(empty_t)
     return SlabCoefficients(empty_r.freqs, mean(full_t) / inc_t,
-                            (mean(full_r) - inc_r) / inc_r * np.exp(2j * to_front))
+                            (mean(full_r) - inc_r) / inc_r * np.exp(2j * to_front),
+                            np.degrees(np.arcsin(np.sign(x_t - x_r) * k_t * C0 / (2 * np.pi * freqs))) + 0.)
