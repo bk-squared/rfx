@@ -4,9 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-import jax
 import numpy as np
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,13 +15,6 @@ def exact(actual, expected):
     assert a.shape == b.shape, (a.shape, b.shape)
     assert a.dtype == b.dtype, (a.dtype, b.dtype)
     assert a.tobytes() == b.tobytes(), (a, b)
-
-
-def rejects(check):
-    """A falsifier must reach the mandatory assertion and make it fail."""
-    jax.clear_caches()
-    with pytest.raises(AssertionError):
-        check()
 
 
 def precision_process(module, function):

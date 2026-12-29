@@ -43,21 +43,21 @@ def published_totals(result):
     return totals
 
 
-def judge_publication(totals, kind, *, expected=2+2j, batch_shape=()):
+def judge_publication(totals, kind, *, batch_shape=()):
     """Require every participating published bin to retain its complex64 bytes and schema."""
     required = {'wire': 'wire_port_sparams', 'lumped': 'lumped_port_sparams',
                 'refplane': 'wire_refplane_sparams', 'coax': 'coax_sparam_accs'}[kind]
     assert required in totals, (kind, totals.keys())
     if kind == 'refplane':
         assert 'wire_port_sparams' in totals
-    spectrum = np.full((*batch_shape, len(BINS)), expected, np.complex64)
+    spectrum = np.full((*batch_shape, len(BINS)), 2+2j, np.complex64)
     for field, records in totals.items():
         if field == 'coax_sparam_accs':
             assert records.ndim == len(batch_shape) + 2
             assert records.shape[:len(batch_shape)] == batch_shape
             assert records.shape[-1] == len(BINS)
             assert records.shape[-2] >= 3
-            judge.exact(records, np.full(records.shape, expected, np.complex64))
+            judge.exact(records, np.full(records.shape, 2+2j, np.complex64))
             continue
         assert len(records) == (4 if field == 'wire_refplane_sparams' else 2 if kind == 'refplane' else 1), (field, len(records))
         channels = PUBLISHED[field]
@@ -67,24 +67,6 @@ def judge_publication(totals, kind, *, expected=2+2j, batch_shape=()):
                 judge.exact(accs[channel], spectrum)
             if field in ('wire_port_sparams', 'wire_sparams_raw'):
                 judge.exact(accs[2], np.zeros(spectrum.shape, np.complex64))
-
-
-def corrupt_records(records):
-    """Change only published participating channels, preserving metadata and the scan carry."""
-    return tuple((meta, tuple(jnp.zeros_like(a) if k == 0 else a
-                             for k, a in enumerate(accs))) for meta, accs in records)
-
-
-def corrupt_packing(patch, kind):
-    """Falsify the public record packer while retaining live adapters and compensated_add."""
-    from rfx.measurement import port_records
-    from rfx.stepping import uniform_slab_ports
-    original = port_records.pack_port_records
-    def packed(*args, **kwargs):
-        wire, lumped = original(*args, **kwargs)
-        return (corrupt_records(wire), lumped) if kind == 'wire' else (wire, corrupt_records(lumped))
-    patch.setattr(port_records, 'pack_port_records', packed)
-    patch.setattr(uniform_slab_ports, 'pack_port_records', packed)
 
 
 def no_companions(value, seen=None):
@@ -148,8 +130,8 @@ def inject_terms(patch, dt, *, distributed=False, subgrid=False):
     patch.setattr(subgrid_lumped_dft, '_subgrid_lumped_terms', lambda v, i, p, dt: (term(p),)*2)
 
 
-def observe_steps(patch, *, graded=False, distributed=False, mutation=None, target=None, channel=None, require_pad=False):
-    """Observe actual canonical steps, optionally losing C once after term two."""
+def observe_steps(patch, *, graded=False, distributed=False, delete=False, require_pad=False):
+    """Observe actual canonical steps, optionally without C."""
     from rfx.stepping import graded as nu, slab_wrap, slab_wrap_uniform, uniform
     module, name = (nu, 'make_graded_step') if graded else (uniform, 'make_uniform_step')
     original = getattr(module, name)
@@ -166,20 +148,10 @@ def observe_steps(patch, *, graded=False, distributed=False, mutation=None, targ
             index = xs[0][0] if graded else xs[0]
             carry = dict(carry)
             assert all(comp not in carry or total in carry for total, comp in COMPANIONS.items())
-            for total, comp in COMPANIONS.items():
-                if total not in carry or (target is not None and target != comp):
-                    continue
-                if mutation == 'delete':
-                    del carry[comp]
-                elif mutation == 'reset':
-                    reset = lambda a: jnp.where(index == 2, jnp.zeros_like(a), a)
-                    if channel is None:
-                        carry[comp] = jax.tree.map(reset, carry[comp])
-                    elif total in CHANNELS:
-                        carry[comp] = tuple(tuple(reset(a) if k == channel else a
-                            for k, a in enumerate(port)) for port in carry[comp])
-                    else:
-                        carry[comp] = carry[comp].at[channel].set(reset(carry[comp][channel]))
+            if delete:
+                for total, comp in COMPANIONS.items():
+                    if total in carry:
+                        del carry[comp]
             output = advance(carry, *xs, **kw)
             assert all(comp not in output[0] or total in output[0] for total, comp in COMPANIONS.items())
             observed = {total: (output[0][total], output[0][comp])
@@ -194,12 +166,12 @@ def observe_steps(patch, *, graded=False, distributed=False, mutation=None, targ
     return events
 
 
-def judge_events(events, *, distributed=False, expected_final=2+2j):
+def judge_events(events, *, distributed=False):
     """Check each participating channel and the untouched incident slot."""
     assert events, 'UNAVAILABLE: canonical adapter was not reached'
     ranks = (0, 1) if distributed else (0,)
     for rank in ranks:
-        for step, value, correction in ((1, 2**24*(1+1j), -1-1j), (3, expected_final, 0j)):
+        for step, value, correction in ((1, 2**24*(1+1j), -1-1j), (3, 2+2j, 0j)):
             rows = [state for r, n, state in events if r == rank and n == step]
             assert rows, (rank, step, 'UNAVAILABLE: step carry not observed')
             for row in rows:

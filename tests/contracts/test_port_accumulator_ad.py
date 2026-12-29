@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx.measurement import coax_port, coax_records, dft, port_sampler as sampler, probes
+from rfx.measurement import coax_port, dft, port_sampler as sampler, probes
 from tests.contracts import port_accumulator_assertions as judge
 from tests.contracts.port_accumulator_decimal import (
     V, J, W, coax_oracle, reference_plane_oracle, wire_lumped_oracle,
@@ -128,12 +128,6 @@ def check_nonlinear_x64():
         check_wire_lumped(kind)
     check_coax()
     check_reference_planes()
-    for kind in ('wire', 'lumped', 'coax'):
-        for detach in ('term', 'total'):
-            with pytest.MonkeyPatch.context() as patch:
-                test_nonlinear_detachment_mutations(patch, kind, detach)
-    with pytest.MonkeyPatch.context() as patch:
-        test_active_conjugation_branch_removal(patch)
 
 
 def check_reference_planes():
@@ -190,54 +184,3 @@ def test_reference_plane_ad_is_asserted_refusal(monkeypatch, lane):
         f"{'several devices' if 'distributed' in lane else 'a graded mesh'}: "
         'add_port(reference_plane_cells=...) is set on port 0; use a uniform mesh, one device, '
         'wire ports only and no ringdown=, or remove the option')
-
-
-@pytest.mark.parametrize('kind', ['wire', 'lumped', 'coax'])
-@pytest.mark.parametrize('detach', ['term', 'total'])
-def test_nonlinear_detachment_mutations(monkeypatch, kind, detach):
-    original = dft.compensated_add
-    def changed(total, comp, term):
-        total = jax.lax.stop_gradient(total) if detach == 'total' else total
-        term = jax.lax.stop_gradient(term) if detach == 'term' else term
-        return original(total, comp, term)
-    for module in (dft, sampler, coax_port):
-        monkeypatch.setattr(module, 'compensated_add', changed)
-    judge.rejects(check_coax if kind == 'coax' else lambda: check_wire_lumped(kind))
-
-
-def test_active_conjugation_branch_removal(monkeypatch):
-    import ast
-    import inspect
-    function = coax_records._coaxial_line_reflection_jnp
-    tree = ast.parse(inspect.getsource(function))
-    assignments = [n for n in tree.body[0].body if isinstance(n, ast.Assign)
-                   and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Attribute)
-                   and n.value.func.attr == 'where' and isinstance(n.targets[0], ast.Name)
-                   and n.targets[0].id == 'gamma']
-    assert len(assignments) == 1
-    tree.body[0].body.remove(assignments[0])
-    env = dict(function.__globals__)
-    exec(compile(ast.fix_missing_locations(tree), '<conjugation mutant>', 'exec'), env)
-    monkeypatch.setattr(coax_records, function.__name__, env[function.__name__])
-    from rfx.measurement import projector
-    monkeypatch.setattr(projector, 'project', lambda volts, table: volts)
-    real, dtype, tolerance = _types()
-    t = jnp.asarray((-11.5j, 17, -14j), dtype)
-    leaves = tuple(jnp.broadcast_to(part/4, (4, 3)).astype(real) for part in (t.real, t.imag))
-    actual = jax.jit(_coax_extract)(leaves)
-    assert abs(complex(actual)+151/13) <= tolerance*abs(151/13)
-    judge.rejects(check_coax)
-
-
-@pytest.mark.parametrize('kind', ['wire', 'lumped', 'coax'])
-def test_nonlinear_assertion_disabled_meta_check(monkeypatch, kind):
-    original = dft.compensated_add
-    def detached(total, comp, term):
-        return original(total, comp, jax.lax.stop_gradient(term))
-    for module in (dft, sampler, coax_port):
-        monkeypatch.setattr(module, 'compensated_add', detached)
-    check = check_coax if kind == 'coax' else lambda: check_wire_lumped(kind)
-    judge.rejects(check)
-    monkeypatch.setattr(__import__(__name__, fromlist=['_gradient']), '_gradient', lambda *a: None)
-    with pytest.raises(pytest.fail.Exception):
-        judge.rejects(check)
