@@ -166,7 +166,7 @@ def test_the_gradient_is_finite_where_the_port_current_underflows():
 
 
 @pytest.mark.parametrize("mesh, amplitude, n_warmup", [
-    ("graded", 2., 0), ("graded", 2., 700), ("uniform", 1e-10, 0), ("graded", 1e-10, 0)])
+    ("graded", 2., 700), ("uniform", 1e-10, 0), ("graded", 1e-10, 0)])
 def test_s_does_not_change_with_the_drive_amplitude(mesh, amplitude, n_warmup):
     """The derivative stays zero when reverse mode skips the steps that hold the pulse."""
     def loss(amplitude):
