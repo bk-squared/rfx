@@ -204,6 +204,11 @@
       "kind": "neighbour"
     },
     {
+      "file": "rfx/boundaries/_face_frame.py",
+      "function": "apply_framed_faces",
+      "kind": "boundary"
+    },
+    {
       "file": "rfx/boundaries/cpml.py",
       "function": "apply_cpml_e",
       "kind": "neighbour"
@@ -568,11 +573,6 @@
     {
       "file": "rfx/geometry/sheet_width.py",
       "function": "_axis_weights",
-      "kind": "roll/diff"
-    },
-    {
-      "file": "rfx/geometry/sheet_width.py",
-      "function": "sheet_drawn_cells",
       "kind": "roll/diff"
     },
     {
