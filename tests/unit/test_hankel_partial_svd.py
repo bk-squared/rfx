@@ -115,6 +115,27 @@ def test_T3_block_doubles():
     assert np.count_nonzero(result.s > 1e-6*result.s[0]) == np.count_nonzero(full > 1e-6*full[0]) == 40
 
 
+@pytest.mark.parametrize('noise', [1e-8, 1e-6, 1e-4])
+def test_an_attempt_that_cannot_win_ends_early(noise):
+    """A noise floor costs a small share of the full SVD's work, and the full SVD then gives its own result.
+
+    Above the rank cut the noise fills every block. Below it the certificate converges slowly: without
+    the smaller budget the attempt counts a fifth to all of the full SVD's operations, each 8 to 17 times slower.
+    """
+    rng = np.random.default_rng(1)
+    t = np.arange(400)[:, None]
+    y = sum(rng.standard_normal(4)*np.exp((-a + 1j*w)*t) for a, w in zip(np.geomspace(1e-4, 2e-2, 12), np.linspace(.03, 2.9, 12)))
+    y = y + noise*np.max(np.abs(y))*rng.standard_normal(y.shape)
+    columns = int(len(y)*rd.PENCIL_PARAMETER)
+    y = y/np.sqrt(np.mean(np.abs(y)**2, axis=0))
+    free, bounded = (hs._partial_svd(y, columns, 1e-6, lambda b: True, full_fits=f) for f in (False, True))
+    assert free.counter > .2*free.full_cost
+    assert bounded.cause == 'count' and bounded.counter < bounded.full_cost/hs.FULL_SVD_SPEED
+    actual = rd._pencil(y, 1e-6, 1e-6, svd='partial', n_win=len(y))
+    for a, e in zip(actual, core_pencil(y, 1e-6, 1e-6, pencil_parameter=rd.PENCIL_PARAMETER)):
+        np.testing.assert_array_equal(a, e)
+
+
 @pytest.mark.parametrize('wide', [False, True])
 def test_T4_cost_stop_and_bit_exact_fallback(monkeypatch, wide):
     y = noise_window(wide)

@@ -7,6 +7,9 @@ from collections.abc import Callable
 
 import numpy as np
 
+FULL_SVD_SPEED = 12
+"""Operations per second of the full SVD over those of the block iteration: 8 to 17 for 400 to 2100 samples."""
+
 
 def _partial_memory_bytes(shape, columns, b):
     """Charge spectra, channel FFT work, block QR work and the small SVD."""
@@ -98,21 +101,27 @@ def _orthonormalize(block):
     return np.linalg.qr(block, mode="reduced")[0]
 
 
-def _partial_svd(y, columns, sv_rel, fits: Callable[[int], bool]):
+def _partial_svd(y, columns, sv_rel, fits: Callable[[int], bool], *, full_fits=False):
     """HMT block iteration with QR after every product and a two-sided rule.
 
     Every product, QR and small SVD is charged before it runs. The retained
     directions and first discarded direction must meet the FFT rounding
     bound, with at least ten discarded Ritz values present in the sketch.
+    A block starts only if its shortest pass fits the budget. Without memory for the
+    full SVD the budget is that SVD's count. With it (``full_fits``) the attempt has
+    to be the faster way, so the budget is ``FULL_SVD_SPEED`` times smaller; and since
+    the first sketch bounds the singular values from below, a block that it already
+    fills grows without iterating.
     """
     nd, channels = y.shape
     rows, width = nd - columns, channels*columns
     k = min(rows, width)
     full_cost = 4*(6*max(rows, width)*k*k + 20*k**3)
+    budget = full_cost / FULL_SVD_SPEED if full_fits else full_cost
     result = _PartialSVD(0, 32, 0, full_cost, "")
 
     def charge(cost):
-        if result.counter + cost > full_cost:
+        if result.counter + cost > budget:
             result.cause = "count"
             return False
         result.counter += cost
@@ -134,18 +143,28 @@ def _partial_svd(y, columns, sv_rel, fits: Callable[[int], bool]):
         if not fits(b):
             result.cause = "block"
             return result
+        shortest = 8*op.product_cost(b) + 4*_qr_cost(rows, b) + 3*_qr_cost(width, b) + 4*(6*width*b*b + 20*b**3)
+        if result.counter + shortest > budget:
+            result.cause = "count"
+            return result
         if not charge(op.product_cost(b) + _qr_cost(rows, b)):
             return result
         rng = np.random.default_rng(0)
         omega = (rng.standard_normal((width, b))
                  + 1j*rng.standard_normal((width, b))) / np.sqrt(2)
+        if full_fits and not charge(op.product_cost(b) + 8*width*b*b):
+            return result
         try:
             qblock = _orthonormalize(op.product(omega))
+            first = np.linalg.svd(op.product(qblock, adjoint=True), compute_uv=False) if full_fits else np.zeros(b)
         except np.linalg.LinAlgError:
             result.cause = "linalg"
             return result
         del omega
         result.q = 0
+        if np.count_nonzero(first > 10*sv_rel*first[0]) > b - 10:
+            result.b = 2*b
+            continue
         while True:
             if result.q >= 3:
                 if not charge(op.product_cost(b) + 4*(6*width*b*b + 20*b**3)):
