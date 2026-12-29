@@ -26,12 +26,18 @@ The output a page shows
 A ``text`` fence with only blank lines between it and the python fence above it is
 the output of that block. After the page has run, each of its lines must appear in
 the page's standard output, in page order, with every number read as "some number":
-words, signs of structure and status are compared, digits are not, because they
-change with the CPU. ``nan`` and ``inf`` are words. Other lines may stand between
+words are compared, digits and the sign of a number are not, because they change
+with the CPU. ``nan`` and ``inf`` are words. Other lines may stand between
 (preflight prints some). A line that does not appear gives its python block the row
-``differs`` and the page ``FAIL``. Prose between the two fences switches the
-comparison off for that output. Limit: the search covers the whole page's output, so
-a wrong line passes if a later block prints the same words.
+``differs`` and the page ``FAIL``.
+
+Not compared: an output below a fragment, which did not run; any output of a page
+with an ``xfail`` block; an output with prose between the two fences. Put a sentence
+there when the lines are not literal standard output (a warning, a formula, an
+output shortened with ``...``).
+
+Limit: the search covers the whole page's output. A wrong line passes if another
+block prints the same words, and the row can then name a later block.
 
 A FAIL is likewise not always a docs defect -- a block may reference a data file
 the reader is expected to supply, or a third-party package that is absent here.
@@ -154,7 +160,7 @@ except BaseException as value:
     pending.replace(sink)
     raise
 """
-NUMBER_RE = re.compile(r"(?<![\w.])[-+−]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?![\w])")
+NUMBER_RE = re.compile(r"(?<![\w.])[-+−]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 TIMEOUT_RETURNCODE = 124
 TIMEOUT_HEAD_PREFIX = "TimeoutExpired: exceeded --timeout"
 
@@ -378,12 +384,14 @@ def _words(line: str) -> str:
     return " ".join(NUMBER_RE.sub(" # ", line).split())
 
 
-def find_differences(text: str, stdout: str) -> dict[int, tuple[int, str]]:
+def find_differences(text: str, stdout: str, ran: set[int]) -> dict[int, tuple[int, str]]:
     """Return {python block number: (doc line of the output, first shown line not printed)}."""
     printed = [_words(line) for line in stdout.splitlines()]
     differs: dict[int, tuple[int, str]] = {}
     start = 0
     for number, doc_line, lines in shown_outputs(text):
+        if number not in ran:
+            continue
         position = start
         for line in lines:
             try:
@@ -575,7 +583,9 @@ def _execute_page(
     if report.returncode == 0:
         if finished:
             report.status = "XPASS" if any(b.xfail for b in report.runnable) else "PASS"
-            differs = find_differences(page.read_text(encoding="utf-8"), stdout)
+            differs = find_differences(
+                page.read_text(encoding="utf-8"), stdout, {b.number for b in report.runnable}
+            )
             if differs and report.status == "PASS":
                 report.status = "FAIL"
                 report.differs = {
