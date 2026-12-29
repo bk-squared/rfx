@@ -112,7 +112,7 @@ nothing is left.
 | `n_steps` / `num_periods` | record length per iteration (default 20 periods at `freq_max`). Fewer steps use less memory, but the run must still contain the response you optimize. |
 | `jit` | default `None`: compile the loss and gradient once and reuse them in every iteration, on one device (`distributed=True` stays uncompiled). Much faster on real models. See the caveats below. |
 | `checkpoint_segments` | segmented checkpointing on a uniform mesh, for about `sqrt(n_steps)` memory at about 2x compute. Must divide `n_steps`. See [Reduce Memory Use](/rfx/run/memory-and-speed/). |
-| `checkpoint_every` | the non-uniform-mesh counterpart (a chunk size in steps). |
+| `checkpoint_every` | segmented checkpointing by a chunk length in steps, on a uniform or a non-uniform mesh. It need not divide `n_steps`. |
 | `n_starts=N`, `seed` | The first start uses your initial latent. The rest use the seed. With multiple starts, the default ranks final designs with one extra forward per eligible start. This can compile a separate function. The scores stay out of `loss_history`. |
 | `best_iterate=True` | return the lowest-loss iterate visited, not the last one. |
 | `step_clamp=value` | cap the L2 norm of each Adam step, to stop overshoot past a sharp minimum. |

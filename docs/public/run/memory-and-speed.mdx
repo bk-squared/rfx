@@ -135,12 +135,13 @@ print(plan.checkpoint, jax.grad(load_loss)(2e-9))
 ```
 
 An inductor, or two components in series, is solved on its own edge and keeps
-almost nothing per step. A lone R or C, or R and C in parallel, is added into
-the material arrays, and its gradient keeps full fields at every step. The plan
-counts every R, L and C declared in the model as traced: one lone R or C brings
-full fields into the plan even if you trace only another element. On one
-card, two loads in 1.03 million cells over 2,000 steps took 0.13 GB for R and L
-in series without checkpointing, and 4.3 GB for a lone C with 20 segments.
+almost nothing per step. A lone R or C, or R and C in parallel, is added to the
+material of its own field component, and its gradient keeps a third of
+the full fields at every step for each field component that has such an element.
+The plan counts every R, L and C declared in the model as traced: one lone R or C
+brings those arrays into the plan even if you trace only another element. On one card,
+R and L in series in 1.03 million cells over 2,000 steps took 0.13 GB without
+checkpointing.
 
 ## The one-call preflight
 

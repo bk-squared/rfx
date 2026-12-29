@@ -324,8 +324,9 @@ What to know before you rely on it:
 
 - It supports wire ports only (`add_port(..., extent=...)`), at a fixed
   simulation time. On a uniform mesh it handles one wire port; on a graded mesh
-  it handles several. Other port families, plane waves, `until_decay`,
-  `devices=` and nonlinear materials are refused with the reason.
+  it handles several. Other port families, plane waves, `until_decay`
+  and nonlinear materials are refused with the reason. Over several devices see
+  [Multi-device runs](/rfx/run/multi-device/).
 - The fit window is `[window_start * T, T]` (default: the second half of the
   record). The source must be off in that window, or `run()` raises and tells
   you to lengthen the record.
