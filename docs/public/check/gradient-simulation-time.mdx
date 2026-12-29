@@ -128,13 +128,12 @@ through the fitted poles (wire ports only; see
 The signals it fits must contain the mode, and for a weakly coupled mode the
 port alone is not enough. On a cavity whose slowest mode (Q about 5000) was
 weakly coupled to the port, the fit from the port alone found that mode's pole
-accurately, but the gradient rfx carries through the fitted poles stayed 10 to
-42 % off. That gradient holds the fit's Jacobian fixed (a linearized fit), and
-the loss lies in that linearization, not in the port signals. With three field
-probes inside the cavity (`RingdownSpec(identification_probes=...)`), the
-gradient was within 1 % of the band's largest sensitivity from 0.1 τ, a run 66
-times shorter than 6.6 τ; on a second cavity it stayed near 2 %
-[[Kim 2026]](#reference). Check it with `gradient_witness` each time.
+accurately, but the gradient rfx carries through the fitted poles was still far
+off. With three field probes inside the cavity
+(`RingdownSpec(identification_probes=...)`), the gradient came within 1 % of
+the band's largest sensitivity on a run far shorter than 6.6 τ; on a second
+cavity it stayed near 2 % [[Kim 2026]](#reference). Check it with
+`gradient_witness` each time.
 
 ## What it does to a design
 
@@ -169,11 +168,9 @@ mode. For the optimum of coupled resonators, S itself must have converged:
 - The parameter must move a resonance. A parameter that changes only the
   residue (how strongly the mode is coupled), not its frequency or decay, leaves
   the sensitivity converging like S.
-- It is quantitative where one mode dominates. At cavity resonances with Q of
-  about 1000 to 7000, the simulated error was within 4 % of the estimate in
-  three FDTD solvers. At lower Q the error lies above it. At a transmission
-  zero, such as a notch, where the excitation still lasted 2 τ of the nearest
-  pole, it was 1.6 to 3.4 times the estimate. Below high Q the estimate is close
+- It is quantitative at a high-Q resonance where one mode dominates. At lower Q
+  the error lies above it. At a transmission zero, such as a notch, where the
+  excitation still lasted 2 τ of the nearest pole, it was 1.6 to 3.4 times the estimate. Below high Q the estimate is close
   to a lower bound; it is not a strict one, because the residue term it leaves
   out can also lower the error.
 - On nearly coincident poles the sensitivity can decay more slowly than
