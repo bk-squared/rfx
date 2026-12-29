@@ -2012,6 +2012,16 @@ Tracker: none — accepted limitation (refused at default: tests/unit/runners/te
 
 On uniform and graded meshes, `forward(distributed=True)` takes `eps_override`, `sigma_override`, `pec_mask_override` and `pec_occupancy_override`. The Boolean mask adds PEC cells. The other three inputs support gradients of probe signals. Use the default `edge_keep` occupancy model on several devices. Use one device for design boxes and a uniform mesh on one device for `mu_r_override` or `rlc_values_override`. Uniform multi-device forward still refuses checkpointing and gradients through port S.
 
+### `topology_optimize` with a filter on a periodic design: the filter stops at the periodic face.
+
+Tracker: #3970
+
+The filter that keeps a minimum feature size does not reach across a periodic face, so a feature smaller than the filter radius
+can stay there, and no message says so. A line one cell wide in a period of 12 cells, with a radius of 2.5 cells, keeps a
+filtered density of 0.56 at the face and 0.39 in the middle of the period.
+
+What to do: keep the design one filter radius away from the periodic face, or check the cells beside it.
+
 ### A gradient with respect to conductivity does not settle with simulation time on lossless or nearly lossless design cells
 
 Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/test_conductivity_gradient_record.py::test_lossless_design)
