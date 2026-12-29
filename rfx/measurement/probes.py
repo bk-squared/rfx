@@ -97,6 +97,9 @@ def update_dft_probe(
     """Accumulate one timestep into the running DFT.
 
     X(f) += x(t) * exp(-j*2π*f*t) * dt
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
     """
     field = getattr(state, probe.component)
     value = field[probe.index[0], probe.index[1], probe.index[2]]
@@ -659,7 +662,11 @@ def init_dft_plane_probe(
 
 
 def update_dft_plane_probe(probe: DFTPlaneProbe, state, dt: float) -> DFTPlaneProbe:
-    """Accumulate a plane with its physical component clock."""
+    """Accumulate a plane with its physical component clock.
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
+    """
     from rfx.measurement.accumulators import plane_sample
     sample = plane_sample(state, probe.component, probe.axis, probe.index, probe.region)
     compensation = jnp.zeros_like(probe.accumulator) if probe.compensation is None else probe.compensation
@@ -810,7 +817,11 @@ def init_flux_monitor(
 def update_flux_monitor(
     mon: FluxMonitor, state, dt: float,
 ) -> FluxMonitor:
-    """Accumulate one timestep of E and H tangential fields."""
+    """Accumulate one timestep of E and H tangential fields.
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
+    """
     from rfx.measurement.accumulators import flux_samples
     from rfx.measurement.flux_weights import flux_regions
     values = flux_samples(state, mon.axis, mon.index, _FLUX_COMPONENTS[mon.axis],

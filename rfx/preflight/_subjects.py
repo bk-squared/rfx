@@ -212,8 +212,10 @@ def public_probes(sim):
 
 
 def absorber_region(sim, faces):
-    """Bounding box of the affected exterior slabs on the padded grid."""
+    """Bounding box of the affected exterior slabs on the padded grid, None where another check refused the mesh."""
     ctx = sim._campaign_ctx()
+    if ctx.nodes is None:
+        return None
     boxes = []
     for face in faces:
         a, side = "xyz".index(face[0]), face[-2:]

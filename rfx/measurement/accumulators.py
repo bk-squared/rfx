@@ -54,12 +54,13 @@ def _split_phase(meta):
 def planes(state, accumulators, metadata, dt, step):
     updated, samples = [], []
     for acc, meta in zip(accumulators, metadata):
-        (channel, axis, index, freqs, region), phase = _split_phase(meta)
+        (channel, axis, index, freqs, region, *window), phase = _split_phase(meta)
+        total, name, alpha = window or (1, 'rect', .5)
         sample = plane_sample(state, channel.name, axis, index, region)
         if phase is not None:
             sample = phase.physical_plane(sample, axis, index, region)
         samples.append(sample)
-        updated.append(accumulate(acc, sample, step, freqs, dt, channel))
+        updated.append(accumulate(acc, sample, step, freqs, dt, channel, total_steps=total, window=name, alpha=alpha))
     return updated, samples
 
 
@@ -98,7 +99,8 @@ def flux(state, accumulators, metadata, dt, step):
 
 
 def plane_metadata(probes, *, phase=None):
-    return tuple(_with_phase((field_channel(p.component), p.axis, p.index, p.freqs, p.region),
+    return tuple(_with_phase((field_channel(p.component), p.axis, p.index, p.freqs, p.region)
+                             + (() if p.window == 'rect' else (p.total_steps, p.window, p.window_alpha)),
                              None if phase is None else phase._replace(image=p.image)) for p in probes)
 
 

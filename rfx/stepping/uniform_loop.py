@@ -498,8 +498,8 @@ def run_until_decay(
       :func:`run` does; axes in ``SimResult.snapshot_axes``.
     * ``checkpoint`` (``jax.checkpoint`` gradient tape) is accepted and has
       no effect on the host-driven decay path.
-    * Flux-monitor DFT accumulation uses a rectangular (no-window) weight
-      instead of the streaming Hann window used by :func:`run`.  Flux values
+    * Flux-monitor DFT accumulation uses a rectangular (no-window) weight; a
+      monitor or plane with another window is refused.  Flux values
       from the two paths are therefore not numerically identical even for
       the same step count.
 
@@ -557,6 +557,12 @@ def run_until_decay(
         raise ValueError(f"check_interval must be >= 1, got {check_interval}")
     if max_steps < 1:
         raise ValueError(f"max_steps must be >= 1, got {max_steps}")
+    windows = {m.window for m in (*(flux_monitors or ()), *(dft_planes or ()))} - {"rect"}
+    if windows:
+        raise ValueError(
+            f"run_until_decay cannot weigh a flux monitor or DFT plane with window={sorted(windows)[0]!r}: the window "
+            "needs the number of steps, which an early stop does not know. Use window='rect', or run() with a fixed "
+            "number of steps.")
     sources = stored_sources(sources or [], materials, conformal_weights)
     probes = probes or []
     dft_planes = dft_planes or []

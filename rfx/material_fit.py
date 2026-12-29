@@ -761,7 +761,9 @@ def fit_lorentz(
     wins, with relative ties within 1e-12 retaining the first start.
     The fit also tests an estimate from the full complex table before and
     after refinement: a table that is an exact sum of ``n_poles`` oscillators
-    within the bounds gives them back.
+    within the bounds, each with damping below twice its resonance, gives them
+    back. Overdamped oscillators are not unique: two different sums can be the
+    same table, and the fit returns one that follows it.
     An AccuracyWarning reports a fit whose weighted RMS residual exceeds
     0.1, and bounds that prevent recovery of an otherwise exact single pole.
 

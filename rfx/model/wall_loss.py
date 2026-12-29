@@ -158,14 +158,16 @@ def _empty(shape):
 
 class _Solids:
     """The metal solids on the cells: ``seen`` holds the cells each one keeps, ``metal`` all of them, ``drawn`` their
-    shapes, ``near_unstated`` the cells that shapes without stated normals take or adjoin. A later solid takes the
+    shapes, carried on through an absorber where the solve carries them on, ``near_unstated`` the cells that shapes without stated normals take or adjoin. A later solid takes the
     cells it shares with an earlier one, as one material does from another."""
 
     def __init__(self, sim, root):
         self.shape, self.periodic, self.mirrors = root.grid.shape, root.periodic, sim._boundary_spec.pmc_faces()
         cells = {key: np.asarray(cells, dtype=bool) for key, cells, _, _, _ in root.assembly_entries
                  if cells is not None}
-        self.drawn = [e.shape for e in sim._geometry if id(e) in cells]
+        solved = {key: shape for key, _, _, _, shape in root.assembly_entries}
+        self.drawn = [solved[id(e)] if states_normals(solved[id(e)]) else e.shape
+                      for e in sim._geometry if id(e) in cells]
         metal, self.seen = np.zeros(self.shape, dtype=bool), {}
         for key in reversed(cells):
             self.seen[key], metal = self.with_images(cells[key] & ~metal), metal | cells[key]

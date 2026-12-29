@@ -98,3 +98,25 @@ def test_a_plane_wave_pulse_is_named():
     sim.add_flux_monitor(axis="x", coordinate=15 * MM, freqs=np.array([5e9]), dft_window="hann", name="plane")
     _, told, found = _run(sim, "run", 600)
     assert len(told) == 1 and [d.subject for d in found] == ["plane"]
+
+
+def test_low_level_loops_weigh_a_plane_and_refuse_a_window_without_a_length():
+    """``run`` weighs a DFT plane as its flux monitor does; the early stop has no length to weigh with."""
+    from rfx.grid import Grid
+    from rfx.core.yee import init_materials
+    from rfx.measurement.probes import init_dft_plane_probe
+    from rfx.simulation import make_source, run, run_until_decay
+
+    grid = Grid(freq_max=10e9, domain=(12 * MM,) * 3, dx=MM, cpml_layers=0)
+    materials, steps = init_materials(grid.shape), 60
+    source = make_source(grid, (6 * MM,) * 3, "ez", PULSE, steps)
+
+    def plane(window):
+        return init_dft_plane_probe(axis=2, index=4, component="ez", freqs=np.array([5e9]), grid_shape=grid.shape,
+                                    dft_total_steps=steps, dft_window=window)
+
+    done = run(grid, materials, steps, boundary="pec", sources=[source], dft_planes=[plane("hann"), plane("rect")])
+    hann, rect = (np.asarray(p.accumulator) for p in done.dft_planes)
+    assert np.abs(hann - rect).max() > 0.05 * np.abs(rect).max()
+    with pytest.raises(ValueError, match="needs the number of steps"):
+        run_until_decay(grid, materials, boundary="pec", sources=[source], dft_planes=[plane("hann")], max_steps=steps)
