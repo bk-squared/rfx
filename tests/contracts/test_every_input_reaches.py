@@ -270,6 +270,9 @@ class Consumer(NamedTuple):
 
 
 file_consumer = partial(Consumer, all_positions=True)
+FACES_IN_SPEC = {"boundary.faces_declared": "boundary.spec names the kind of every face, and an absorbing side beside a "
+                 "full guide is refused either way; the flag only words that refusal"}
+
 CONSUMERS = {
     "run": Consumer(_measured(lambda sim: sim.run(n_steps=STEPS)), RUN_SCENES, NOT_READ_BY_A_RUN),
     "forward": Consumer(_measured(lambda sim: sim.forward(n_steps=STEPS)), RUN_SCENES, NOT_READ_BY_A_RUN,
@@ -295,8 +298,8 @@ CONSUMERS = {
         "*.allow_in_absorber": "every script says that the flag only admits an entry and changes no field",
         "observables.flux_monitors[].n_freqs": COUNT_WITH_FREQS,
         "observables.flux_monitors[].dft_window_alpha": "only the rect window is exported, and it has no taper"}}),
-    "cst": file_consumer(_script("emit_cst_script"), {guide: {}, dipole: {}, board: {}}),
-    "hfss": file_consumer(_script("emit_hfss_script"), {guide: {}, dipole: {}, board: {}}),
+    "cst": file_consumer(_script("emit_cst_script"), {guide: FACES_IN_SPEC, dipole: {}, board: {}}),
+    "hfss": file_consumer(_script("emit_hfss_script"), {guide: FACES_IN_SPEC, dipole: {}, board: {}}),
     "sdf": file_consumer(lambda document, sim, folder: export_geometry_sdf(sim, resolution=.5e-3), {bodies: {}}, {
         "domain.freq_max": SHAPES_ONLY, "mesh": "the field has its own resolution", "solver": SHAPES_ONLY,
         "boundary": "a wall matters only to a shape that ends at it", "materials": SHAPES_ONLY,

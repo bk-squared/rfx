@@ -899,9 +899,10 @@ Setup:
   (`tests/oracle/test_wr90_inductive_iris_mode_matching.py`).
 - Keep slab lengths an integer number of cells and frequency points away from
   Airy reflection nulls.
-- Multimode `normalize=True` is refused. Branches, T-junctions and septa need a
-  matched straight-guide reference per port and far-port placement; compact
-  arbitrary junctions are not covered.
+- Multimode `normalize=True` is refused. With `normalize="flux"`, branches
+  and T-junctions whose guide walls are drawn inside the domain need a matched
+  straight-guide reference per port and far-port placement; `normalize=False`
+  needs no reference. Compact arbitrary junctions are not validated.
 
 ### Coaxial port
 
