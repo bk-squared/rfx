@@ -50,10 +50,10 @@ def test_flux(boundary, n_devices, entry, monkeypatch, tmp_path):
     clocks = []
     original = accumulators.flux
 
-    def observe(state, accs, metadata, dt, step, *, window_step=None):
+    def observe(state, accs, metadata, dt, step):
         width = state.ex.shape[0]
         jax.debug.callback(lambda n, s: clocks.append((width, int(n), int(s))), step, state.step)
-        return original(state, accs, metadata, dt, step, window_step=window_step)
+        return original(state, accs, metadata, dt, step)
 
     monkeypatch.setattr(accumulators, "flux", observe)
     start = perf_counter()

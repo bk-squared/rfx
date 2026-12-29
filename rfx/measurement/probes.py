@@ -102,7 +102,7 @@ def update_dft_probe(
     value = field[probe.index[0], probe.index[1], probe.index[2]]
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, field_channel(probe.component)) / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     compensation = jnp.zeros_like(probe.accumulator) if probe.compensation is None else probe.compensation
     new_acc, compensation = compensated_add(probe.accumulator, compensation, value * phase * dt * weight)
 
@@ -461,7 +461,7 @@ def update_sparam_probe(
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
     i_phase = (_dft_phase(state.step-1, probe.freqs, dt, 'H') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     new_v = probe.v_dft + v * phase * dt * weight
     new_i = probe.i_dft + i * i_phase * dt * weight
     new_vinc = probe.v_inc_dft + v_inc * phase * dt * weight
@@ -493,7 +493,7 @@ def update_lumped_drive_ref_probe(
     """
     v_ref = port_voltage(state, grid, port)
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window,
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window,
                                 probe.window_alpha)
     old_ref = probe.v_ref_dft if probe.v_ref_dft is not None else 0.0
     return probe._replace(v_ref_dft=old_ref + v_ref * phase * dt * weight)
@@ -665,8 +665,7 @@ def update_dft_plane_probe(probe: DFTPlaneProbe, state, dt: float) -> DFTPlanePr
     compensation = jnp.zeros_like(probe.accumulator) if probe.compensation is None else probe.compensation
     total, compensation = _accumulate(
         (probe.accumulator, compensation), sample, state.step-1, probe.freqs, dt, field_channel(probe.component),
-        total_steps=probe.total_steps, window=probe.window, alpha=probe.window_alpha,
-        window_step=state.step)
+        total_steps=probe.total_steps, window=probe.window, alpha=probe.window_alpha)
     return probe._replace(accumulator=total, compensation=compensation)
 
 
@@ -824,7 +823,7 @@ def update_flux_monitor(
         updates[name], updates['c_' + name] = _accumulate(
             (total, compensation), value, state.step-1, mon.freqs, dt,
             'E' if k < 2 else 'H', total_steps=mon.total_steps,
-            window=mon.window, alpha=mon.window_alpha, window_step=state.step)
+            window=mon.window, alpha=mon.window_alpha)
     return mon._replace(**updates)
 
 
@@ -1211,7 +1210,7 @@ def update_wire_sparam_probe(
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
     i_phase = (_dft_phase(state.step-1, probe.freqs, dt, 'H') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     new_v = probe.v_dft + v * phase * dt * weight
     new_i = probe.i_dft + i_val * i_phase * dt * weight
     new_vinc = probe.v_inc_dft + v_inc * phase * dt * weight
@@ -1244,7 +1243,7 @@ def update_wire_drive_ref_probe(
     """
     v_ref = wire_port_voltage(state, grid, port, pec_edge_masks=pec_edge_masks)
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window,
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window,
                                 probe.window_alpha)
     old_ref = probe.v_ref_dft if probe.v_ref_dft is not None else 0.0
     return probe._replace(v_ref_dft=old_ref + v_ref * phase * dt * weight)
