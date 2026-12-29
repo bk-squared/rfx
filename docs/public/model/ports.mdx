@@ -272,10 +272,11 @@ port, driving each in turn, while the completion fits the port records of
 the one run it is given. Use a graded mesh, where one run fills the driven
 column. The source must be off in the
 second half of the record. Lumped, microstrip, waveguide and coaxial ports,
-TFSF, `until_decay` and `devices=` are refused.
+TFSF and `until_decay` are refused.
 `forward(..., ringdown=RingdownSpec())` puts the same completion inside the
-differentiable program, so `jax.grad` sees the ringing too; it is also refused
-with `distributed=True`.
+differentiable program, so `jax.grad` sees the ringing too. Over several devices
+both calls complete one wire port
+([Multi-device runs](/rfx/run/multi-device/)).
 
 ### Ending a line at a port
 

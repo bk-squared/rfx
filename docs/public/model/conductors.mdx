@@ -175,11 +175,12 @@ is solved as steps of whole cells, and there it is the loss that comes out too
 high, about in proportion to the cell. Preflight says so (`film_edge_loss`) and
 gives an upper value for a film that is compact and alone in its plane.
 
-A film that carries current along a free edge, such as a resistor between two
-pads, loses too much on most meshes, by up to about 30 %. The current crowds at that edge
+A film of low sheet resistance that carries current along a free edge can lose up to
+about 30 % too much. The current crowds at that edge
 within about R/(ωμ₀), with R the sheet resistance, and wider cells spread it over half
 a cell. The excess is largest between about 2 and 40 ohm per square at 20 cells per
-wavelength. Refining does not help at first: a film of 2.4 ohm per square and 12 mm
+wavelength, and falls to about 10 % where the cell is R/800 Ω of a wavelength, so a
+resistor of some hundred ohm per square is normally outside this range. Refining does not help at first: a film of 2.4 ohm per square and 12 mm
 width read 18, 21, 17 and 9 % too high at 7.9 GHz on cells of 1, 0.5, 0.25 and 0.125 mm.
 `edge_aware_profiles` does not reduce it. Preflight names a `Box` film that is joined at an
 end (`film_edge_current`), but not one with four free edges. The

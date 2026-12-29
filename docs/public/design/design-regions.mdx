@@ -110,7 +110,8 @@ occupancy box combines with `eps_override` and `pec_occupancy_override`.
 Values in between are a smooth path for the optimizer, not a physical
 material: an edge of partial occupancy behaves as an artificial loss. Drive
 the design to 0 and 1 before you read its performance; `rfx.topology` has a
-density filter and a smooth threshold projection for that. The loss grows as the
+density filter and a smooth threshold projection for that. With the default
+`pec_occupancy_model="edge_keep"` the loss grows as the
 mesh is refined, so a partly metal design does not converge. `topology_optimize()`
 warns when its result still holds such cells and gives their number; an
 array you pass yourself is not checked. Go on with a larger beta or set each cell to 0 or 1,

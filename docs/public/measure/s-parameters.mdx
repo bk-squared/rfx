@@ -277,9 +277,9 @@ On one device, `forward(port_s11_freqs=...)` fills every column too, on a unifor
 on a graded mesh. With two or more ports it drives each in turn, passive ports
 included, whichever of them you declared as driven, and a gradient can run through
 every entry. S11 is `s_params[0, 0]`, S21 `s_params[1, 0]`. On a uniform mesh N ports cost N solves when
-one port is driven and N + 1 otherwise, and a gradient of S keeps the records of N
-solves, even if the loss reads one entry. `estimate_ad_memory()` counts one solve
-and names the size for all ports.
+one port is driven and N + 1 otherwise; on a graded mesh they cost N + 1. A gradient of S keeps the records of N
+solves, even if the loss reads one entry. `estimate_ad_memory()` counts one solve;
+its warning names the size for all ports, unless that fits the memory you give.
 
 If you need S11 alone, pay for one solve: keep the driven port and replace each
 other port (one without `radius`) by its resistance. For a port on one cell that is
@@ -291,11 +291,12 @@ being NaN. Drive exactly one port there:
 
 - `forward(ringdown=...)`, which takes wire ports only: on a graded mesh one or
   more of them, on a uniform mesh a single one.
-- `forward(distributed=True)` on a uniform mesh. On a graded mesh it fills every
-  column.
+- `forward(distributed=True)` on a uniform mesh, for one-cell lumped ports or a single
+  wire port, without a gradient of S. Several wire ports, or lumped and wire ports
+  together, are refused there. On a graded mesh it fills every column.
 
-For lumped and wire ports in one model, use a graded mesh or `forward()`: on a
-uniform mesh `run()` refuses to form S. The matrix lists wire ports first.
+For lumped and wire ports in one model, use a graded mesh, or `forward()` on one
+device: on a uniform mesh `run()` refuses to form S. The matrix lists wire ports first.
 
 A request that reads one record has no S to give when every port is passive. That
 holds for the two above, for `forward(port_s11_freqs=...)` with a single port and for
