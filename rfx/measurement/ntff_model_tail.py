@@ -33,7 +33,7 @@ def _identify(y, dt, lo, hi, freq_max, *, identify_memory_bound_bytes, pencil_pa
     s, dropped, _ = mp._to_original_rate(np.concatenate((lam, grow)), D, dt, .9)
     edge = .9/(2*D*dt)
     s = s[abs(s.imag/(2*np.pi)) <= edge]
-    _check_identification_memory(len(x), yd.shape, r=len(s),
+    _check_identification_memory(len(x), yd.shape, r=len(s)+np.count_nonzero(s.real > 0),
         bound=identify_memory_bound_bytes, pencil_parameter=pencil_parameter)
     c = mp._fit_residues(x, s, dt)*scale
     model = RingdownModel(s, c, lo, dt, freq_max, .9, tuple(factors), D,
@@ -41,24 +41,36 @@ def _identify(y, dt, lo, hi, freq_max, *, identify_memory_bound_bytes, pencil_pa
     return model, mean, scale, edge
 
 
-def _columns(s, length, dt):
-    t = np.arange(length)*dt
-    return np.exp(t[:, None]*s-np.where(s.real > 0, (length-1)*dt*s, 0)[None, :])
+class _ClampTrials:
+    """Fits of one record with any of its growing poles held at zero growth, from one factorization."""
 
+    def __init__(self, target, s, dt, scale):
+        growing = np.flatnonzero(s.real > 0)
+        self.count, self.length = len(s), len(target)
+        self.twin = {int(k): len(s)+i for i, k in enumerate(growing)}
+        columns = np.concatenate((s, 1j*s[growing].imag))
+        self.triangle, _ = mp._residue_triangle(target/scale, columns, dt)
+        self.data = self.triangle[:, len(columns):]
 
-def _full_rank(s, length, dt):
-    if not len(s):
-        return True
-    V = _columns(s, length, dt)
-    sv = np.linalg.svd(V/np.linalg.norm(V, axis=0), compute_uv=False)
-    return np.count_nonzero(sv > 1e-6*sv[0]) == len(s)
+    def _columns(self, clamped):
+        return self.triangle[:, [self.twin[k] if k in clamped else k for k in range(self.count)]]
 
+    def full_rank(self, clamped=()):
+        if not self.count:
+            return True
+        if self.length < self.count:
+            return False
+        sv = np.linalg.svd(self._columns(clamped), compute_uv=False)
+        return np.count_nonzero(sv > 1e-6*sv[0]) == self.count
 
-def _error(target, s, dt, scale):
-    c = mp._fit_residues(target/scale, s, dt, column_reference=True)*scale
-    residual = np.linalg.norm(_columns(s, len(target), dt)@c-target, axis=0)
-    norm = np.linalg.norm(target, axis=0)
-    return np.divide(residual, norm, out=np.where(residual == 0, 0., np.inf), where=norm > 0)
+    def error(self, clamped=()):
+        residual = self.data
+        if self.count:
+            columns = self._columns(clamped)
+            cutoff = np.finfo(float).eps*max(self.length, self.count)
+            residual = columns@np.linalg.lstsq(columns, self.data, rcond=cutoff)[0]-self.data
+        residual, norm = np.linalg.norm(residual, axis=0), np.linalg.norm(self.data, axis=0)
+        return np.divide(residual, norm, out=np.where(residual == 0, 0., np.inf), where=norm > 0)
 
 
 def _window(model, mean, scale, y, hi, frequency, denominator):
@@ -66,9 +78,10 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
     N, dt, s = len(y), model.dt, model.s
     target = y[model.n_ref:hi]-mean
     reasons = []
-    if not _full_rank(s, len(target), dt):
+    trials = _ClampTrials(target, s, dt, scale)
+    if not trials.full_rank():
         reasons.append('edge content not separable')
-    free = _error(target, s, dt, scale)
+    free = trials.error()
     residues = model.c.copy()
     current = judge_growing_poles(model, N, [frequency], denominator[None, :])
     tested = []
@@ -78,9 +91,7 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
         if s[k].real <= 0 or k in tested:
             break
         tested.append(k)
-        trial = s.copy()
-        trial[k] = 1j*trial[k].imag
-        clamped_error = _error(target, trial, dt, scale)
+        clamped_error = trials.error((k,))
         clamp_tests.append(dict(index=k, e_clamped=clamped_error, difference=clamped_error-free))
         if np.max(clamped_error-free) > TAU_FIT:
             reasons.append('growth required by fit')
@@ -90,11 +101,9 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
     if not current.ok:
         reasons.append(current.reason)
     clamped = np.flatnonzero(s.real > 0)
-    joint = s.copy()
-    joint[clamped] = 1j*joint[clamped].imag
-    if not _full_rank(joint, len(target), dt):
+    if not trials.full_rank(clamped):
         reasons.append('edge content not separable')
-    joint_error = _error(target, joint, dt, scale)
+    joint_error = trials.error(clamped)
     if np.max(joint_error-free) > TAU_FIT:
         reasons.append('growth required by fit')
     x = frequency*dt

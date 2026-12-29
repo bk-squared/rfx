@@ -7,3 +7,5 @@
   accepted instead of 2, and each lies within 0.03 dB of a record four times longer. The other 11 are still refused,
   most of them near the cube's own resonances, where the longer record moves the value by up to 5 dB. The far field
   itself does not change, only the verdict.
+- The check is also faster: on that cube, judging one frequency at 16000 steps takes 0.6 s instead of 3.5 s. It factors
+  the fit once instead of once for every growing mode it tries; accepted and refused frequencies are the same.

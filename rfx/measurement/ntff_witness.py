@@ -100,7 +100,7 @@ def prepare_projection(box, grid, declaration, n_steps, *, freq_max, source_end=
         columns = mp._pencil_columns(length, pencil_parameter)
         rank = min(length-columns, 2*nd*columns)
         stages.extend((_stage_bytes(nw, (length, 2*nd), pencil_parameter),
-                       _stage_bytes(nw, (length, 2*nd), pencil_parameter, rank)))
+                       _stage_bytes(nw, (length, 2*nd), pencil_parameter, 2*rank)))
     memory['identification_stage_bytes'] = stages
     from rfx.measurement._ntff_projection import setup_bytes, projection_weights
     setup = setup_bytes(box, grid, nf, nd, itemsize)
