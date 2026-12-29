@@ -79,8 +79,9 @@ the xz plane. Use `polarization="s"` for TE and `"p"` for TM; `"s"` at 0 is `"ez
 
 Use zero degrees for the normal Ey source (default differentiated Gaussian).
 For oblique TM use a magnitude above 0.01° and below 90°.
-The modulated Gaussian drives a magnetic sheet with peak increment
-`amplitude` divided by the vacuum impedance, signed by the x direction.
+With the modulated Gaussian, `amplitude` is the peak of |E| of the arriving wave,
+at every angle, for a narrow pulse. For TM its Ey part is `amplitude` times the
+cosine of the angle.
 
 **Uniform 2-D drives.** Every active source and driven port must use a field
 carried by the model. For normal incidence in `mode="2d_tez"` (Ex, Ey, Hz),
@@ -232,7 +233,8 @@ a short probe array downstream of the feed.
   z.
 - `impedance`: the port's reference impedance in ohms. S is referred to it;
   the line's analytic impedance is reported as `line_impedances`.
-- `mode`: `"laplace"` (default, quasi-TEM) or `"uniform"`. `"eigenmode"`
+- `mode`: `"laplace"` (default, quasi-TEM) or `"uniform"`. On a graded mesh
+  `"uniform"` gives the declared load; the default does not. `"eigenmode"`
   does not run: its solver is not wired in, and every call raises
   `NotImplementedError`.
 - `n_probe_offset`, `n_probe_spacing`: in cells. Left at `None`, each is set

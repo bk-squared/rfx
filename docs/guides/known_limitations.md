@@ -1293,6 +1293,23 @@ permittivity 6.15, S21/S12 was 1.006, 1.019 and 1.030 at 1.5, 3 and 4.5 GHz, and
 powers then lie above and below 1. A longer record or a finer mesh does not change it. For a reciprocal structure take
 sqrt(|S21·S12|) as the magnitude of both. S11, S22 and S between two equal strips are right.
 
+### On a graded mesh the default load of a microstrip port is weaker than declared, by several times on a narrow strip.
+
+Tracker: #3962
+
+With the default `mode="laplace"` the field that sizes the load is solved as if every cell had the size of the first
+cell under the strip. Wider cells beside the strip then make the load too weak. On a line 51 µm wide on 75 µm of eps_r
+12.9 with a declared 47.6 ohm, and cells that grow by 1.3 away from the strip up to 44 µm, the resistance is 2.9, 4.6
+and 5.7 times the declared one with 12, 24 and 34 cells across the strip. Other graded meshes gave up to 9 times. A
+narrow strip is affected on an even mesh too: 2.0 times on this line. On a 50 ohm line, 593 µm on 254 µm of eps_r 3.66,
+it is 1.2 times on an even mesh and 1.4 to 2.0 times with 24 cells across and cells that grow away from the strip. The
+end of the line then reflects part of the wave: records ring longer, and fields driven by the port come from a wrong
+source resistance. The S-matrix of `compute_msl_s_matrix` does not depend on the load once the records have settled. No
+message is given.
+
+What to do: give the port `mode="uniform"` on a graded mesh, or where the strip is narrower than its substrate is thick.
+Its load is the declared one on any mesh. Microstrip S on a graded mesh stays experimental in both modes.
+
 ### The microstrip S-matrix can come back non-passive, and says so.
 
 Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/test_msl_forward_identity.py::test_a_nonpassive_extraction_is_named_bin_by_bin_in_one_warning)
@@ -1886,10 +1903,21 @@ an S score. The two fits share samples, so agreement alone cannot prove a
 physical instability.
 
 In a WR-90-size guide with a 22.86 × 2.406 mm cross-section, an eps_r 10 slab
-2.406 mm thick and 2.0 mm from the CPML face holds a TE10 field near 4.76 GHz that
+2.406 mm thick and 2.0 mm from the face of a 12-layer CPML holds a TE10 field near 4.76 GHz that
 grows by a factor e about every 3,050 steps at dt 0.765 ps. The measured TE10 growth
 rate falls with distance d close to exp(-2 alpha d), where alpha is the mode's evanescent
 attenuation constant, so a mode near its cutoff falls slowly with distance.
+
+A periodic cell under a tilted plane wave does the same without a metal guide. FR-4 (eps_r 4.4, loss tangent 0.02),
+3.2 mm thick on metal behind 8 mm of air, on 0.4 mm cells with the default 16 layers, holds a field at 4.81 GHz under a
+TM wave at 30 degrees with `f0` = 10 GHz that grows by a factor e every 8,614 steps (6.6 ns). With 128 layers it does
+not grow. A flux monitor has no such check, so place a probe beside the layer.
+
+Below 1 GHz the absorber follows `freq_max`. In a mode calculation of partly filled metal guides at `freq_max` 100 MHz,
+more of them grow than with the fixed setting of 2.3.1. The growing field can lie above `freq_max`. In a guide 190 mm
+wide and 20 mm high, on 5 mm cells with `freq_max` 100 MHz and the default 16 layers, a plug of eps_r 4.4, 25 mm thick
+with 40 mm of air on each side, holds a field at 687 MHz that grows by a factor e every 2,650 steps. With the fixed
+setting of 2.3.1 it does not grow.
 
 ### Far below `freq_max` the default absorber reflects, whatever the cell size.
 

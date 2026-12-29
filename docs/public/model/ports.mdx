@@ -557,8 +557,9 @@ Getting an accurate result:
   several devices see [Multi-device runs](/rfx/run/multi-device/).
   Wire ports on a graded mesh are experimental.
 - **Microstrip** `mode="eigenmode"` does not run: its solver is not wired in, and
-  every call raises `NotImplementedError`. Use the default `"laplace"`. Graded-mesh microstrip has
-  no external comparison yet. Subgridding and TFSF are refused.
+  every call raises `NotImplementedError`. Use the default `"laplace"`. On a graded
+  mesh `mode="uniform"` gives the declared load; the default does not. Graded-mesh
+  microstrip has no external comparison yet. Subgridding and TFSF are refused.
 - **Coax** calculators are checked on one
   geometry family, and only azimuthally symmetric discontinuities.
 - **TFSF on a graded x axis:** normal incidence runs, with the incident line
