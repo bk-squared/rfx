@@ -264,8 +264,8 @@ for x, direction in ((24 * dx, "+x"), (lx - 24 * dx, "-x")):
 the feed line is too short for a clean measurement, because the start of the
 copper counts as a reflector. S21 is not affected: all probe planes lie before it.
 
-- **Ends:** keep the strip lossless inside the absorber, where rfx refuses a
-  lossy solid, and from each port to its last probe plane.
+- **Ends:** keep the strip lossless from each port to its last probe plane. Without
+  a port the lossy strip may run into the absorber.
 - **Loss per length:** run two copper lengths and divide the change of |S21| in
   dB by the change of length. The ports cancel. On this line, with a surface
   resistance of 0.1 ohm, that gives 9.7 dB/m, 8 % less than the static current of
@@ -275,8 +275,8 @@ copper counts as a reflector. S21 is not affected: all probe planes lie before i
   gives 10.2 dB/m in the mean over the band, and 9.9 to 10.8 dB/m along it.
 - **Frequency:** the surface resistance is that of `f0` over the whole band. A
   small loss in dB at another frequency f is that value times √(f/f0).
-- **Ground:** a PEC domain face under an absorber on another axis cannot be
-  lossy. Draw a PEC plate of its own and give it wall loss in the same way.
+- **Ground:** a PEC domain face is given wall loss with `faces=`, also where it runs
+  into the absorber of another axis.
 - **Metal thickness:** the surface resistance assumes metal several skin depths
   thick. Thinner metal loses more.
 - **Rough foil is not modelled.** It loses more than smooth metal.
