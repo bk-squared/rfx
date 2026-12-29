@@ -225,8 +225,10 @@ class _DrawnMetal:
             points = [self._points(a, low[a], high[a]) for a in range(3)]
             inside = [np.clip(line - by, least + tol, most - tol)
                       for line, by, least, most, tol in zip(points, shift, *second.bounds, self.tol, strict=True)]
+            cell = min(size.min() for size in self.sizes)
+            parts = second.shape._mask_components(cell/4) if hasattr(second.shape, "_mask_components") else [second.shape]
             with jax.ensure_compile_time_eval():
-                held = np.asarray(second.shape.mask_on_coords(*inside))
+                held = np.logical_or.reduce([np.asarray(part.mask_on_coords(*inside)) for part in parts])
             for a in range(3):
                 runs = np.diff(np.pad(np.moveaxis(held, a, 2).astype(np.int8), ((0, 0), (0, 0), (1, 1))), axis=2)
                 others = [points[b] for b in range(3) if b != a]
