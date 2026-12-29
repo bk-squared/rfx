@@ -417,9 +417,10 @@ part of this repository.
   NTFF box** → raise `n_steps`. The step it names is the drive's end plus a
   light-speed transit to the box, a geometric bound.
 - **`compute_rcs` warns that the steps may be too few for `monostatic_rcs`** →
-  the target still rings at the frequencies it names, or the record is too
-  short to tell. Raise `n_steps`, to the number in the warning if it gives
-  one. `settling_witness` holds the verdict for each frequency. Only the
+  the target may still ring at the frequencies it names, or the record is too
+  short to tell. A number of steps in the warning is the shortest record that
+  can be judged, not one that is sure to be settled: raise `n_steps` until the
+  warning goes or two record lengths agree. `settling_witness` holds the verdict for each frequency. Only the
   backscatter is judged; for other angles compare two record lengths.
 - **Directivity looks wrong** → sample the full sphere; a single cut gives
   the wrong total power.

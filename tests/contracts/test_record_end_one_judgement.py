@@ -413,9 +413,9 @@ def test_s2b_r4_rcs_ntff_coverage(n, monkeypatch):
     else:
         assert row["verdict"] == "covered"
         assert witness["status"] == "undetermined" and "round trips" in witness["reason"]
-        assert witness["enough_steps"] > n
+        assert witness["shortest_judged_steps"] > n
         warns = [w for w in caught if "monostatic_rcs" in str(w.message)]
-        assert len(warns) == 1 and f"n_steps={witness['enough_steps']} " in str(warns[0].message)
+        assert len(warns) == 1 and f"n_steps={witness['shortest_judged_steps']} " in str(warns[0].message)
 
 
 @pytest.mark.parametrize("fallback", [False, True, "spectral"])

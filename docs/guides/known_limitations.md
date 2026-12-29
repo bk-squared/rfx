@@ -1702,7 +1702,7 @@ y and z periodic) stops on the float32 floor, at step 700 with the default pulse
 What to do: on an open plane-wave scene, run a fixed `n_steps`, the same for the reference run and the run with the
 object, and read the settling check of each. A record of only the drive and one transit is too short for that check.
 
-### `compute_rcs` judges whether the target still rings for the backscatter only, not for the other angles.
+### `compute_rcs` judges whether the target may still ring for the backscatter only, not for the other angles.
 
 Tracker: #2030
 

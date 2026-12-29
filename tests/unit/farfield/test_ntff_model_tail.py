@@ -247,3 +247,30 @@ def test_record_must_reproduce_the_field_vector_also_beside_an_empty_polarizatio
                           dict(tau_max=.01, reason=''), (), **identification_settings())
     entry = judge_far_field(ff, SimpleNamespace(witness_channels=y.reshape(n, 1, 1, 2)), plan)['bins'][0]['E'][0]
     assert (entry['reason'] == 'ntff:witness-reproduction') == refused
+
+
+def test_trials_without_memory_for_one_factorization_decide_the_same():
+    from rfx.measurement import matrix_pencil as mp
+    from rfx.measurement.ntff_model_tail import _ClampTrials
+    rng = np.random.default_rng(3)
+    n, dt = 400, .01
+    s = np.array([-.4+18j, .02+25j, .3-31j, -.1-7j, .05+44j])
+    y = np.exp(np.outer(np.arange(n)*dt, s))@(rng.normal(size=(5, 2))+1j*rng.normal(size=(5, 2)))
+    y = y+1e-3*(rng.normal(size=y.shape)+1j*rng.normal(size=y.shape))
+    plain = mp._residue_memory_bytes(n, len(s), 2)
+    shared, single = (_ClampTrials(y, s, dt, np.ones(2), memory_bound=b) for b in (np.inf, plain))
+    assert shared.shared and not single.shared
+    for clamped in ((), (1,), (2,), np.array([1, 2, 4])):
+        np.testing.assert_allclose(single.error(clamped), shared.error(clamped), rtol=1e-9, atol=1e-13)
+        assert single.full_rank(clamped) == shared.full_rank(clamped)
+
+
+def test_a_record_near_the_memory_limit_is_admitted_at_the_rank_of_its_fit():
+    from rfx.grid import Grid
+    from rfx.measurement.farfield import make_ntff_box
+    from rfx.measurement.ntff_witness import NTFFWitness, prepare_projection
+    grid = Grid(freq_max=10e9, domain=(.03,)*3, dx=.003, cpml_layers=3)
+    box = make_ntff_box(grid, (.006,)*3, (.024,)*3, np.array([3e9]))
+    plan = prepare_projection(box, grid, NTFFWitness((0,), ((.7, .2),)), 17000, freq_max=10e9, source_end=100,
+                              **identification_settings()).witness
+    assert plan.memory["peak_bytes"] < 1.4e9

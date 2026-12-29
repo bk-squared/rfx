@@ -458,15 +458,15 @@ def compute_rcs(
     coverage = accumulator_coverage(SimpleNamespace(
         time_series=np.empty((n_steps, 0)), grid=grid, ntff_box=ntff_box), tfsf=tfsf_cfg)
     source_end = coverage.max_end()
-    record = None
-    if target and source_end is not None and source_end < n_steps:
-        record = BackscatterRecord(ntff_box, grid, materials, n_steps, direction=(theta_back, phi_back),
-                                   tfsf=tfsf_cfg, source_end=source_end)
+    uncovered = next((row["verdict"] for row in coverage.rows() if row["verdict"] != "covered"), "")
+    record = BackscatterRecord(ntff_box, grid, materials, n_steps, target=target, uncovered=uncovered,
+                               direction=(theta_back, phi_back), tfsf=tfsf_cfg, source_end=source_end,
+                               records=1 if reference_index is None else 2)
 
     _run_kw = {"boundary": boundary, "tfsf": (tfsf_cfg, tfsf_st), "ntff": ntff_box}
     if _oblique:
         _run_kw.update(cpml_axes="xy", periodic=(False, False, True))
-    _judged_kw = _run_kw if record is None else {**_run_kw, "ntff": record.box}
+    _judged_kw = {**_run_kw, "ntff": record.box}
     result = run(grid, materials, n_steps, **_judged_kw)
 
     ff = compute_far_field(
@@ -550,10 +550,9 @@ def compute_rcs(
     mono_linear = 4.0 * np.pi * power_back / safe_power_inc
     monostatic_rcs = 10.0 * np.log10(np.maximum(mono_linear, 1e-30))
 
-    settling_db, settling_witness = None, {"status": "absent", "reason": "the model holds no target"}
-    if record is not None:
-        settling_db, settling_witness = record.judge(
-            ff_back, result.ntff_data, *(() if reference_index is None else (ref_result.ntff_data,)))
+    settling_db, settling_witness = record.judge(
+        ff_back, result.ntff_data, None if reference_index is None else ref_result.ntff_data)
+    if not uncovered:
         warn_unsettled(settling_witness, n_steps)
     settling_witness["source_end_index"] = source_end
     settling_db, settling_witness = with_coverage(settling_db, settling_witness, coverage)
