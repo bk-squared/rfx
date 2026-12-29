@@ -248,6 +248,15 @@ can rebuild the simulation.
   built. `simulation_from_design` exports the rebuilt simulation again and
   compares it with the document, and a difference raises
   `UnsupportedDesignFeature` instead of returning a different model.
+- Compare an openEMS export with another model, or two meshes with each other,
+  only with equal cells at the feed. An `add_port(..., extent=...)` without `radius`
+  is one line of cell edges, in rfx and in openEMS, so its series inductance follows the
+  cell: it changes by (μ₀h/2π)·ln(ratio of the cells) for a port of length h. That
+  moves the depth of a matched dip and hardly the resonance. For a patch on a
+  3.175 mm substrate, the export with 0.265 mm feed cells and a hand-built openEMS
+  model with 0.600 mm cells agree in resonance within 0.12 %, but differ by up to
+  5 dB at the bottom of the dip; with the formula's 0.52 nH taken out, by at most 1.4 dB. Declaring
+  `radius` does not help here, because the openEMS export refuses it.
 - The CST and HFSS scripts carry the model, not rfx's grid: each tool meshes on
   its own. The header of each script lists what that tool does differently, and a
   design with a part neither tool can take raises `UnsupportedDesignFeature`.
