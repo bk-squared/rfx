@@ -1869,7 +1869,7 @@ least half of the rise and that the third and the last quarter of the record eac
 
 - a run without a probe, on several devices, or under `jit` or `grad`
 - a record shorter than 1,024 steps, or one whose source is still on in its last half
-- a growth still below the rest of the field, or at a frequency above `freq_max`
+- a growth still below the rest of the field
 - a growth without oscillation, or with fewer than 8 periods in the last half of the record
 - any probe after the three that rise fastest
 
