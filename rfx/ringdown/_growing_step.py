@@ -114,7 +114,7 @@ def solve(y, exponent, kept, growing, dt, unit):
     m[np.ix_(active, active)] = fit.steps/dt
     magnified = np.sum((fit.share*fit.amplification)[~late])
     missed = np.sum((fit.share*np.abs(exponent[active].real)*n)[late])
-    return q, m, bool(max(MARGIN*unit, 3*NOISE_FLOOR)*magnified < missed)
+    return q, m, bool(max(MARGIN*(magnified*unit), 3*(magnified*NOISE_FLOOR)) < missed)
 
 
 @jax.custom_jvp
