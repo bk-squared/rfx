@@ -131,6 +131,9 @@ def _preflight_impl_body(
             from rfx.preflight.drive_band import preflight_drive_band
             judge_or_report(
                 "preflight_drive_band", lambda: preflight_drive_band(self, warnings, _read_freqs), issues)
+            from rfx.preflight.line_side_absorber import preflight_line_side_absorber
+            judge_or_report(
+                "preflight_line_side_absorber", lambda: preflight_line_side_absorber(self, warnings), issues)
             from rfx.boundaries.tfsf import report
             judge_or_report(
                 "report", lambda: report(self, issues, root=_conductors,

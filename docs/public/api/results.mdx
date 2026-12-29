@@ -265,12 +265,13 @@ the same derivative as the completion. The main window is
 Under `jax.vmap` the four arrays gain a leading batch axis, and `pole()` raises
 `ValueError`; take one element first. A mask 2 pole is never selected.
 
-Two functions in `rfx.ringdown` go with them:
+Three functions in `rfx.ringdown` go with them:
 
 | Function | Returns |
 |---|---|
 | `select_pole(poles, mask, f_target, window_s)` | the same `(f, inv_q)` from arrays you pass, with radius `1/window_s`; use the main window's length for either window. The choice of pole is not differentiated; the chosen pole keeps its derivative. |
 | `pole_selection_reason(poles, mask, f_target, window_s, status=None)` | on the host, `None` when a unique pole is selected, otherwise a string such as `"none within delta"`, or `"failed window: ..."` when `status` names a failed window |
+| `pole_slope(result, tangent, f_target, *, bar=None)` | on the host, a `PoleSlope` with the slopes `df` and `d_inv_q` fitted to the derivative's own record, and its `witness`; `result, tangent` come from `jax.jvp`. See [The slope when a parameter breaks a symmetry](/rfx/check/gradients/#the-slope-when-a-parameter-breaks-a-symmetry). |
 
 `gradient_witness(grad, grad_other, *, against="early_start", ringdown=None,
 bar=1e-2, bin_axis=None, pole_target=None)` takes the gradients of a selected

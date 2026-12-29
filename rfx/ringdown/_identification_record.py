@@ -671,3 +671,27 @@ def identification_record(result) -> RingdownIdentificationRecord:
                     "jax.tree_util.tree_map(lambda a: a[i], result)")
         return _forward_record(result, rd_result)
     _refuse("ringdown identification inputs", "are missing")
+
+
+def tangent_series(result, tangent):
+    """The derivative of ``identification_record(result).series`` along a forward-mode ``tangent`` of ``result``."""
+    from rfx import ringdown as rd
+    from rfx.api._spec import ForwardResult
+
+    rd_result, moved = getattr(result, "ringdown", None), getattr(tangent, "ringdown", None)
+    if not (isinstance(result, ForwardResult) and isinstance(tangent, ForwardResult)) or rd_result is None or moved is None:
+        raise ValueError("ringdown.pole_slope: result and tangent must be the pair that jax.jvp returns for "
+                         "forward(ringdown=...); run() has no derivative")
+    if moved._ctx is not rd_result._ctx:
+        raise ValueError("ringdown.pole_slope: tangent belongs to another result; both must come from one jax.jvp call")
+    plan = rd_result._ctx.plan
+    if rd_result._ctx.traced_axes:
+        raise ValueError("ringdown.pole_slope: the cell widths move with the parameter; "
+                         "the port voltage then has a second term that this fit does not hold")
+    raw = np.asarray(moved._channels)
+    if raw.shape != np.shape(rd_result._channels):
+        raise ValueError("ringdown.pole_slope: tangent belongs to another result")
+    pms = () if plan.probe_mode else _compact(rd._read_port_metas(
+        plan.lane, result, result.grid, plan.port_boundary, plan.wire_port_ids))
+    realized = _layout(plan, pms)
+    return _rebuild(plan.lane, pms, realized.layouts, raw, realized.columns)

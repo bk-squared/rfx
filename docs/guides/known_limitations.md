@@ -1246,8 +1246,8 @@ differentiates are one function. When a bin's largest singular value exceeds 1
 (beyond float32 rounding) the call warns with the bin count and the worst value,
 and `result.sigma_max_excess` carries the per-bin amount. A passive structure
 cannot do that: read it as a record that ended before ring-down or a mesh too
-coarse for the geometry (`settling_db`, `reliable`), or as an absorber too close
-above the line (next entry), not as gain.
+coarse for the geometry (`settling_db`, `reliable`), or as a thin absorber close
+to the line (the next two entries), not as gain.
 `enforce_passivity=True` returns the projected matrix instead. On a reflecting
 fixture the raw S is what the record keeps: on settled 40-period records the
 microstrip chain battery's open-stub notch reaches a maximum column power of
@@ -1292,29 +1292,41 @@ balance moves with the mesh.
 An optimiser objective that rewards `|S21|` can exploit that 0.2 % of
 returned power. Keep 16 layers (the default) when passivity matters.
 
-The non-passive warning from this call tells you to suspect a record that ended
-early or a coarse mesh. That advice does not fit this case: these records ring
-down to −86 to −95 dB, and a finer mesh makes the excess slightly larger. Give
-the line more air below the top absorber, or keep the default 16 layers.
+The non-passive warning from this call also names too few absorber layers as a
+cause. That is the one that fits here: these records ring down to −86 to −95 dB,
+and a finer mesh makes the excess slightly larger. Give the line more air below
+the top absorber, or keep the default 16 layers.
 
-### On a microstrip line, 8 CPML layers change S, and |S| can exceed 1 near the side absorbers.
+### On a microstrip line close to a side absorber, fewer than 12 CPML layers change S, and |S| can exceed 1.
 
-Tracker: #3068
+Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_line_side_absorber.py::test_the_measured_lines)
 
-On a microstrip thru line (3 cells per substrate height), S with 8 CPML
-layers differs from S with 32 layers by up to 2.8×10⁻³ (the largest entry
-difference over the band) when the strip's solved edge is 2.2 cells from the
-side absorbers. The difference falls to 1.9×10⁻⁴ at 36 cells. With 16 layers
-(the default) it is at most 6.1×10⁻⁵. These numbers are diagnostic, not a
-judged threshold.
+The near field of the strip reaches the side absorbers along the whole line, and a
+thin absorber returns part of it to the line. The error therefore grows with the
+length of the line. It also grows on a finer mesh, because the same number of layers
+is then physically thinner. Preflight names the port, the face and the layers
+(`line_beside_thin_absorber`).
 
-With 8 layers a passive line can also return |S_ij| above 1. On one line board
-(3 cells per substrate height) it reaches 1.0006 when the strip's solved edge
-is 0.733 h_sub (2.2 cells) from the side absorbers. It falls as the strip moves
-away, to 1.000001 at 27 cells, and is not seen with 16 or 32 layers. Its cause is
-not named. The lateral-clearance advisory does not remove it: a board that
-meets the advisory can still show it with 8 layers. Keep 16 layers (the
-default) or more when |S| or passivity matters.
+Measured on a straight 50 ohm line (eps_r 3.66, substrate height h = 254 µm, strip 2h
+wide and drawn 1h from the side absorbers, 0.5 to 5 GHz), as the largest change of an
+S entry against a deep absorber (32 layers; 16 for the 128h line), at 3 / 4 / 5 cells per h:
+
+| Layers | 32h between the ports | 64h | 128h |
+|---|---|---|---|
+| 8 | 0.0022 / 0.0031 / 0.0038 | 0.0069 / 0.0093 / 0.0111 | 0.018 / 0.024 / 0.029 |
+| 10 | not run | 0.0029 / 0.0042 / 0.0054 | 0.0066 / 0.0101 / 0.0132 |
+| 12 | 0.0003 / 0.0006 / 0.0008 | 0.0008 / 0.0014 / 0.0021 | 0.0020 / 0.0035 / 0.0049 |
+| 16 (default) | below 0.0002 | 0.0001 / 0.0002 / 0.0004 | reference |
+
+The power out of the 128h line is up to 2.6 % above the power into it with 8 layers,
+0.9 % with 12 and 0.15 % with 16, at some frequencies, and lower than it at others.
+Preflight is silent from 12 layers on, so keep 16 (the default) or more on a long line
+when passivity matters. Measured on the 32h line with 8 layers: the side faces alone
+make this excess, and a record twice as long moves S by at most 2×10⁻⁵. With the strip drawn 3h from
+the side absorbers, 8 layers change S of the 64h line by at most 0.0019, and preflight
+is silent there. The distance is read to the solved strip edge, and metal that stands
+between the strip and the absorber is not considered. Not measured: other substrates and strip widths, distances between 1h
+and 3h, frequencies above 5 GHz, and graded meshes.
 
 ### The fitted microstrip propagation constant differs from the Hammerstad–Jensen closed form, and the difference is not attributed.
 
@@ -1536,6 +1548,30 @@ Ring-down completion (extrapolating the time signal past the end of the run from
 Ring-down completion, kept amplitude and non-decaying kept content, in `run(ringdown=)`, the settling check and traced `forward(ringdown=)`, read the filtered joint fit when samples are decimated. The joint columns are the guarded kept poles followed by every finite discarded-growing pole from the same extraction. Discarded-growing amplitude and finite-window content read the raw-window joint fit on those same columns. A traced `forward(ringdown=)` report repeats the extraction and both fits on the host in float64 under the same rule, so its poles and values equal `run(ringdown=)`'s exactly; the traced completion uses its own traced record, which can differ from the host record at float32 rounding and is checked by the traced witness. This raw content share is conditional on the identified poles and can include raw projection bias. Conditional coefficient uncertainty and identified flags are diagnostics, not acceptance gates. Joint capacity overflow refuses with `joint-pole-capacity`. Factor 1 preserves its previous completion. Harminv amplitude and phase retain their current fitting window. Pole frequency, decay and Q continue to come from the pole estimator. A small fitted residual does not establish that the pole model contains all of the signal: out-of-band aliases, guard-discarded modes and weak in-band modes omitted by rank selection can still leave an unmodelled tail. The reported tail therefore does not bound missing spectral content.
 
 The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
+
+### Derivative of a completed ring-down right beside a growing pole
+
+Tracker: #3930
+
+A growing pole is left out of the completed value, and the derivative accounts for its motion by fitting it together
+with the kept poles. On a record that is not decimated for pole identification, this fit is used where the growing
+poles can move the record by more than the fit magnifies a small error of the record: 1.2e-5 of the record in single
+precision, 100 times its rounding, and 3e-9 in double precision. All poles of a record then take their derivative from
+it. Otherwise the derivative ignores the growing part.
+
+The magnified rounding matters where poles lie much closer together than one resolution cell (the inverse length of
+the identification window), where the growing part is weak, or where the damping is very small and the amplitudes move
+much more than it does. In a sweep of about 1,000 groups of two to four poles with neighbours 0.03 to 1.5 cells apart,
+and growing parts of 1e-3 to 10 times the kept mode, the slope of 1/Q was more than 1 % off in 9 groups in single
+precision, 65 % at worst, and in none in double precision. Four poles within a tenth of a cell can still give a wrong
+slope of the completed spectrum in either precision.
+
+In about 4,000 further records the growing part was weak and stood still, while the amplitude moved 5 to 20 times as
+much as the damping. In double precision the slope of 1/Q was right to 0.1 %. In single precision the gradient that rfx
+returns was 0.7 % off in the median, more than 3.6 % in one record of ten and 19 % at worst. Ignoring the growing part
+in all of them gives 1.3 %, 4.2 % and 19 %. The caller's own sum over the record in single precision adds rounding of
+the same kind: 1.1 % in the median, more than 14 % in one record of a hundred and 74 % at worst. The value is not
+affected. Double precision or a longer record separates the poles.
 
 ### Mode amplitude and phase after decimation
 

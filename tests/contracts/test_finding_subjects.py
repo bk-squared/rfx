@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 117
+    assert len(CODE_SCOPE) == 118
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 87, 'place': 3, 'model': 25, 'mixed': 2}
+        'object': 88, 'place': 3, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -1416,6 +1416,21 @@ def test_drive_far_below_peak_names_the_drive():
     sim.add_dft_plane_probe(axis='z', coordinate=.036, component='ez', freqs=[1.4e9])
     report = sim.preflight()
     assert [issue.subjects for issue in report.by_code('drive_far_below_peak')] == [('port[0]',)]
+    check_report(sim, report)
+
+
+def test_line_beside_thin_absorber_names_the_port():
+    from rfx import Box, Simulation
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+    h = 2.**-12
+    sim = Simulation(5e9, (24*h, 4*h, 7*h), dx=h/2, cpml_layers=8, snap='declared',
+                     boundary=BoundarySpec(x='cpml', y='cpml', z=Boundary(lo='pec', hi='cpml')))
+    sim.add_material('board', eps_r=3.66)
+    sim.add(Box((0, 0, 0), (24*h, 4*h, h)), material='board')
+    sim.add(Box((0, h, h), (24*h, 3*h, h)), material='pec')
+    sim.add_msl_port((8*h, 2*h, 0), width=2*h, height=h, direction='+x')
+    report = sim.preflight()
+    assert [issue.subjects for issue in report.by_code('line_beside_thin_absorber')] == [('msl_port[0]',)]
     check_report(sim, report)
 
 

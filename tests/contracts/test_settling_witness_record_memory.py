@@ -30,7 +30,10 @@ def witness(records, freqs=(.4,), **kw):
 @pytest.mark.parametrize('shape', ['block', 'noncontiguous', 'rounding group', 'list',
                                    'list of 0-d rows', 'list of 2-D rows'])
 def test_record_copies_are_refused_before_any_is_made(monkeypatch, shape):
-    """Over the bound, the witness allocates under a quarter of one complex128 record."""
+    """Over the bound, the witness allocates under a quarter of one complex128 record.
+
+    A first unmeasured call keeps the modules it loads, half a megabyte, out of the peak.
+    """
     y = probe_block()
     records = [('block', y)]
     kw = {}
@@ -50,6 +53,7 @@ def test_record_copies_are_refused_before_any_is_made(monkeypatch, shape):
     pencil = Mock(side_effect=AssertionError('pencil allocated'))
     monkeypatch.setattr(rd, '_pencil', pencil)
     monkeypatch.setattr(rd, 'IDENTIFY_MEMORY_BOUND_BYTES', needed - 1)
+    witness(records, **kw)
     tracemalloc.start()
     result = witness(records, **kw)
     peak = tracemalloc.get_traced_memory()[1]

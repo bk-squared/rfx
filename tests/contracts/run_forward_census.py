@@ -94,7 +94,8 @@ def build_s_field(path):
 
 
 def build_s_polarized(path):
-    return base_scene(path, source=False).add_polarized_source(SOURCE, polarization='slant45')
+    sim = base_scene(path, source=False).add_polarized_source(SOURCE, polarization='slant45')
+    return sim.add_polarized_source((.009, .007, .0045), polarization='rhcp')
 
 
 def build_pw_a(path):
@@ -359,7 +360,9 @@ def build_r_rlc(path):
 
 
 def build_o_dft(path):
-    return base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
+    sim = base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
+    return sim.add_dft_plane_probe(axis='x', coordinate=.017, component='ey', freqs=np.array([6e9, 10e9]),
+                                   name='window', region=(8, 19, 6, 14))
 
 
 def build_o_energy(path):

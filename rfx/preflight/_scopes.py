@@ -37,6 +37,7 @@ CODE_SCOPE = {
     'geometry_in_absorber': 'object',
     'graded_box_rasterization': 'object',
     'half_node_split': 'object',
+    'line_beside_thin_absorber': 'object',
     'line_stub_behind_port': 'object',
     'line_stub_inspection_unavailable': 'object',
     'line_stub_realization': 'model',
