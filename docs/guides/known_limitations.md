@@ -64,8 +64,8 @@ Tracker: #1668
 
 `add_source` and `add_polarized_source` with any waveform whose time integral is not zero leave a field that never decays.
 DFT planes, flux, far field and probe spectra are then off, a longer run does not help, and the settling check says "pass".
-In an empty box, 18 mm from the source and at half the centre frequency, a plane was off by 0.1 % at bandwidth 0.35, 10 % at
-the default 0.5 and 23 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
+In an empty box, 18 mm from the source and at half the centre frequency, a plane was off by 0.1 % at bandwidth 0.35, 9 % at
+the default 0.5 and 19 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
 most 0.35. A circular source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by
 default: give it a `ModulatedGaussian` of at most 0.35. Ports are not affected.
 
@@ -75,7 +75,7 @@ Tracker: #2030
 
 Of two probes of one field component the check leaves out, at each frequency, the one below 1 % of the other, wherever they
 stand. "pass" then says nothing about a weakly fed part. Behind a slot of 1 x 3 mm in a metal box the check read "pass" at
--133 dB while a plane inside the box was 19 to 139 % off. Look at `settling_witness["dropped_per_bin"]`, or judge the weak
+-142 dB while a plane inside the box was 34 to 130 % off. Look at `settling_witness["dropped_per_bin"]`, or judge the weak
 part in a run with its probe alone.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
@@ -1485,7 +1485,7 @@ What to do: give the ports `n_modes=2`, or as many as propagate, or use `normali
 
 ### A conformal wall fills the whole guide beside a port narrower than the domain.
 
-Tracker: #NNNN
+Tracker: #1373
 
 With `Boundary(conformal=True)` on side walls rfx closes the domain at the narrowest port aperture, along the whole guide. That is
 right only where the whole guide has that width. A wider part is filled with metal down to the width of the narrow port, and no
