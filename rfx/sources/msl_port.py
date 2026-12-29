@@ -547,7 +547,8 @@ def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=Fals
 
     Returns a dict with ``i_feed``, ``w_lo``/``w_hi``, ``w_centre``,
     ``n_lo``/``n_hi`` (all ints) and the resolved axis
-    names/indices. Every consumer that used to unpack ``c[0]``/``c[1]``/
+    names/indices. ``i_feed`` is the feed NODE plane; ``i_board`` is the cell
+    beside it on the line's side, where the substrate is read. Every consumer that used to unpack ``c[0]``/``c[1]``/
     ``c[2]`` from :func:`_msl_yz_cells` should read this instead, so the
     axis projection lives in one place.
 
@@ -581,7 +582,7 @@ def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=Fals
     return dict(
         prop_axis=prop, width_axis=width, normal_axis=normal, sign=sign,
         prop_idx=ip, width_idx=iw, normal_idx=inr,
-        i_feed=int(cells[0][ip]),
+        i_feed=int(cells[0][ip]), i_board=int(cells[0][ip]) - int(sign < 0),
         w_lo=int(ws[0]), w_hi=int(ws[0] + len(ws) - 1),
         width_nodes=tuple(ws),
         w_centre=int(centre), w_substrate=int(centre) - int(half == "hi"),

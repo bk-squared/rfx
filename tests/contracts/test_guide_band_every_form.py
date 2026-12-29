@@ -77,6 +77,42 @@ def test_travelling_phase_and_its_slope_when_the_mesh_reaches_nyquist(sine, rati
         np.testing.assert_allclose(jax.jacrev(read)(fc), slope, rtol=1e-4)
 
 
+@pytest.mark.parametrize("beside", [0., 1e-16, -1e-16, 1e-13, -1e-13, 1e-10, -1e-10, 1e-7, -1e-7])
+def test_slope_where_the_mesh_limit_meets_nyquist(beside):
+    """The slope is one smooth function there, although the limit in Hz stops at Nyquist."""
+    dt = 1e-12
+    fc = np.float32(.3 / (np.pi * dt))
+    sine = np.pi * dt * float(fc)
+    dx = C0_LOCAL * dt / (np.sqrt(1 - sine**2) * (1 + beside))
+    ratio = C0_LOCAL * dt / dx
+    bins = jnp.asarray([.35 / dt, .48 / dt], jnp.float32)
+    q = np.sqrt(np.sin(np.pi * dt * np.asarray(bins, float))**2 - sine**2) / ratio
+    slope = -np.pi * dt * sine / (ratio**2 * q * np.sqrt(1 - q**2))
+
+    def phase(cutoff):
+        return guided_dispersion(bins, cutoff, medium=PortMedium(), dt=dt, dx=dx).beta.real * (dx / 2)
+
+    for derivative in (jax.jacfwd, jax.jacrev):
+        for read in (phase, jax.jit(phase)):
+            np.testing.assert_allclose(derivative(read)(fc), slope, rtol=2e-6)
+
+
+def test_a_wave_one_rounding_below_nyquist_keeps_its_phase_in_every_form():
+    """The mesh limit rounds to Nyquist here while its squared sine rounds below one."""
+    bins, fc = jnp.asarray([499999997952.], jnp.float32), np.float32(3200478976.)
+
+    def beta(cutoff):
+        return guided_dispersion(bins, cutoff, medium=PortMedium(), dt=1e-12, dx=.0002998076129092617).beta.real[0]
+
+    plain = beta(fc)
+    assert np.isfinite(plain) and plain > 0
+    value, slope = jax.jvp(beta, (fc,), (np.float32(1.),))
+    for read in (jax.jit(beta)(fc), value, jax.value_and_grad(beta)(fc)[0]):
+        np.testing.assert_array_equal(read, plain)
+    for derivative in (slope, jax.grad(beta)(fc), jax.grad(jax.jit(beta))(fc)):
+        assert np.isfinite(derivative)
+
+
 def _filled_port(mode, freqs):
     from rfx.model.waveguide_modes import WaveguidePort, init_waveguide_port
 

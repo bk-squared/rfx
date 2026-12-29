@@ -38,6 +38,8 @@ _ROUNDING = 2.0 ** -46
 
 def _near(xp, a, b, *scales):
     """Equal, or finite and within float64 rounding of the largest operand or scale."""
+    if xp is jnp:
+        a, b, scales = jax.lax.stop_gradient((a, b, scales))
     size = xp.maximum(xp.abs(a), xp.abs(b))
     for scale in scales:
         size = xp.maximum(size, xp.abs(scale))
@@ -122,7 +124,7 @@ class ContactGrid:
 
     def floor(self, a):
         """The smallest cell on an axis, the rounding floor near its origin."""
-        widths = [jnp.asarray(w, dtype=jnp.float64) if is_tracer(w) else np.asarray(w, dtype=np.float64)
+        widths = [jnp.asarray(jax.lax.stop_gradient(w), dtype=jnp.float64) if is_tracer(w) else np.asarray(w, dtype=np.float64)
                   for w in self.widths[a]]
         xp = jnp if any(map(is_tracer, widths)) else np
         return xp.min(xp.stack([xp.min(w) for w in widths]))

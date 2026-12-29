@@ -1067,7 +1067,12 @@ def at_temporal_limit(freqs, dt):
 
 
 def _band_edges(f_cutoff, speed, dt, dx, dtype):
-    """Physical and guarded cutoff, mesh limit in Hz and spare bandwidth at Nyquist."""
+    """Physical and guarded cutoff, mesh limit in Hz and spare bandwidth at Nyquist.
+
+    The squared sine at the mesh limit is linear in the squared mesh, so the spare bandwidth, never negative, carries
+    the mesh's whole derivative, also below Nyquist where its value is zero. The limit in Hz keeps only the derivative of
+    the time step it is divided by: its arcsine has no slope at one.
+    """
     xp = jnp if any(map(is_tracer, (f_cutoff, speed, dx))) else np
     fc = xp.asarray(f_cutoff, xp.float64)
     guarded = fc * (1 + 8 * float(np.finfo(dtype).eps))
@@ -1085,8 +1090,10 @@ def _band_edges(f_cutoff, speed, dt, dx, dtype):
         return cutoff, first, xp.inf, 0.
     ratio = xp.asarray(speed, xp.float64) * dt / dx
     mesh = xp.hypot(ratio, scale * fc)
-    excess = xp.maximum(0., (scale * fc)**2 + ratio**2 - 1.)
-    return cutoff, first, frequency(mesh, xp.inf), excess
+    square = (scale * fc)**2 + ratio**2
+    held, stop = (jax.lax.stop_gradient((square, mesh)) if xp is jnp else (square, mesh))
+    spare = held - 1.
+    return cutoff, first, frequency(stop, xp.inf), xp.where(spare > 0., spare, 0.) + (square - held)
 
 
 def _guide_band(freqs, f_cutoff, speed, dt, dx, dtype, xp):
@@ -1098,13 +1105,14 @@ def _guide_band(freqs, f_cutoff, speed, dt, dx, dtype, xp):
         limit = f >= stop
         if dt > 0.:
             limit = limit | at_temporal_limit(f, dt)
-            stop = xp.minimum(stop, .5 / dt)
+            stop = xp.where(stop < .5 / dt, stop, .5 / dt)
         travels = (f > 0.) & (f > first) & ~limit
 
         def offsets(edge):
             total = f + edge
             if dt > 0.:
-                total = xp.minimum(total, (.5 / dt - f) + (.5 / dt - edge))
+                rest = (.5 / dt - f) + (.5 / dt - edge)
+                total = xp.where(total < rest, total, rest)
             return (f - edge).astype(dtype), total.astype(dtype)
 
         return travels, limit, offsets(cutoff), offsets(stop), xp.asarray(excess, dtype)

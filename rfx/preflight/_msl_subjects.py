@@ -112,7 +112,10 @@ def _msl_realized_substrate(self, pe, inr, assembled=None):
             idx = list(_nu_p2i(grid, pos))
         else:
             idx = list(grid.position_to_index(pos))
-        from rfx.sources.msl_port import _msl_normal_bounds, msl_port_from_entry
+        from rfx.sources.msl_port import _msl_normal_bounds, msl_axis_roles, msl_port_from_entry
+        prop, _, _, sign = msl_axis_roles(pe.direction)
+        along = "xyz".index(prop)
+        idx[along] = (int(idx[along]) - int(sign < 0)) % grid.shape[along]
         idx[inr] = _msl_normal_bounds(grid, msl_port_from_entry(pe))[0]
         eps = np.asarray(mats.eps_r, dtype=float)
         k0 = int(idx[inr])
