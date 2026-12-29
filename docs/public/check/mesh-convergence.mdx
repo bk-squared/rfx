@@ -162,7 +162,9 @@ longer record.
 - **The change between the two finest meshes** is the most direct measure of
   the remaining mesh error. Here it is about 0.04 %.
 - **The extrapolated value** estimates the zero-cell-size answer, assuming
-  the error follows a power law in `dx`. `errors` are relative to it.
+  the error follows a power law in `dx`. When that estimate is exactly zero,
+  `errors` are undefined and the report shows absolute errors in the metric's
+  units. Otherwise `errors` are relative to the estimate.
 - **The observed order** should be plausible. Standard Yee is second order
   where the fields are smooth; staircased faces, material edges and corners
   often pull it lower. Here every face lies on a grid plane, so staircasing
@@ -171,7 +173,9 @@ longer record.
 - **No extrapolated value** is printed or drawn when the three finest meshes
   show no trend: the metric turns back, or its change shrinks more slowly than
   order 0.5. The summary then gives the reason, and the last column shows the
-  difference from the finest mesh. The study is not in the converging range. Refine further or
+  distance from the finest mesh. A nonzero finest value gives a percentage
+  relative to its magnitude. If the finest value is exactly zero, the table
+  and plot give absolute distances in the metric's units. Refine further or
   look for a setup problem.
 
 When you report the result, give the cell sizes, the metric at each, the

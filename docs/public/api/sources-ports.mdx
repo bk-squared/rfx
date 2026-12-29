@@ -143,9 +143,11 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
   permittivity with a smoothed pin.
 - `excite=False`: a matched load only, no source. Use it for ports that only
   receive.
-- `direction`: outward normal of the port (`"+x"`, `"-x"`, `"+y"`, `"-y"`),
-  used to split V and I into incoming and outgoing waves. Detected from the
-  nearest face if omitted.
+- `direction` (`"+x"`, `"-x"`, `"+y"`, `"-y"`): with `reference_plane_cells`,
+  specify the wire port's outward normal. rfx places the reference planes
+  in the opposite direction, into the device. Without reference planes,
+  changing `direction` leaves the S-parameters of lumped and wire ports
+  unchanged. Resumable runs accept only `None` or `"-x"`.
 - `terminates`: the conductor(s) this port ends, given as the shape or the
   number of its `add(...)` call, counted from 0. A line should end at its ports, not in the
   absorber.

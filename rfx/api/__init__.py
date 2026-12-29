@@ -992,11 +992,11 @@ class Simulation(
             extraction: excite one port at a time and probe V/I at the
             others to fill off-diagonal entries of the S matrix.
         direction : {"+x", "-x", "+y", "-y"} or None
-            Outward-normal direction of the port (from the port cell
-            into the external world). Used by the S-matrix post-
-            processing to orient the V/I → (incoming, outgoing) wave
-            decomposition. When None, the runner auto-detects from the
-            port's position (closest boundary face).
+            With ``reference_plane_cells``, specify the wire port's outward
+            normal. The reference planes lie in the opposite direction,
+            into the device. Without reference planes, ``direction`` has
+            no effect on the wave split or S-parameters of lumped or wire
+            ports. Resumable runs accept only ``None`` or ``"-x"``.
         reference_plane_cells : int or None
             Opt-in reference-plane port waves for the wire-port S-matrix.
             Fewer than two opted wire ports are refused. When set to an integer
