@@ -305,12 +305,11 @@ The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/sup
   against mode matching). Phase is checked on fewer cases than magnitude.
   Junctions (branches, T-junctions, septa) are checked less, even when they
   meet the three conditions for a physical junction S-matrix above.
-- **Ports with different cross-sections** are outside the validated scope.
-  Between ports in one medium, S is a ratio of each port's own modal waves, so
-  it equals a power-wave S only when all ports share one cross-section and
-  mode. Between ports in different media (an empty port facing a filled one),
-  `normalize=False` returns power waves, `(b_i / a_j)·√(Z_j / Z_i)`;
-  `normalize=True` and `"flux"` refuse unequal media.
+- **Ports with different cross-sections** are tested on one step of the guide
+  width (24 to 18 mm, 9.5 to 12 GHz) with `normalize=False`: S21 equals S12 and
+  each column carries the power 1, both within 1 %. S between two modes that
+  differ in type, cutoff or medium is the power-wave ratio
+  `(b_i / a_j)·√(Z_j / Z_i)`. `normalize=True` and `"flux"` refuse unequal media.
 - **Compact junctions** give non-physical matrices even with
   `port_reference_sims`. Keep the far-port conditions.
 - **Graded meshes** refuse `normalize=False`; use `"flux"` (or `True`). Graded-mesh waveguide results

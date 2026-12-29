@@ -157,16 +157,16 @@ def compute_waveguide_s_matrix(
         complex64 by default, complex128 under ``JAX_ENABLE_X64``.
 
         **Reference impedance.** Each port decomposes waves with its own
-        medium's Yee-discrete modal impedance. On ``False``, unequal
-        media use the power-wave ratio ``(b_i / a_j) * sqrt(Z_j / Z_i)``.
-        Equal media retain the voltage-wave ratio exactly. ``True`` and
+        medium's Yee-discrete modal impedance. On ``False``, two modes that
+        differ in type, cutoff or medium use the power-wave ratio
+        ``(b_i / a_j) * sqrt(Z_j / Z_i)``; between equal modes that ratio
+        is the voltage-wave ratio exactly. ``True`` and
         ``"flux"`` require equal port media and use a homogeneous reference
         filled with that medium. ``"flux"`` takes |S_ij| from
         the power ratio and its phase from the same modal waves.
-        The returned matrix therefore equals a power-wave S only
-        when every port shares one cross-section and mode — the
-        validated scope (straight guides and same-guide junctions).
-        Ports with dissimilar cross-sections are outside it.
+        Validated on straight guides and same-guide junctions; ports
+        of different cross-section are tested on one width step
+        (column power within 1 % of 1).
 
         **Multimode.**  ``n_modes > 1`` on any port is assembled on
         the host for every ``normalize`` value and is outside the

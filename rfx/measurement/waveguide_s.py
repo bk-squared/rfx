@@ -531,6 +531,13 @@ def _s_matrix_port_waves(cfg, *, ref_shift):
     return tuple(wave.astype(complex_dtype) for wave in waves)
 
 
+def _same_mode(a, b):
+    """Equal wave impedances, known before the run; a traced cutoff is never taken as equal."""
+    if is_tracer(a.f_cutoff) or is_tracer(b.f_cutoff):
+        return False
+    return (a.mode_type, a.f_cutoff, a.medium) == (b.mode_type, b.f_cutoff, b.medium)
+
+
 def _between_modes(receiving, driving, defined):
     """Ratio of two modes' voltage waves times this is their power-wave ratio; 1 where not ``defined``."""
     zi, zj = mode_impedance(receiving), mode_impedance(driving)
@@ -552,7 +559,7 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
         drive_cfg = configs[drive_idx]
         defined = power_wave_pair(cfg, drive_cfg)
         ratio = finite_wave_ratio(b_recv, a_drive, defined)
-        if cfg.medium != drive_cfg.medium:
+        if not _same_mode(cfg, drive_cfg):
             ratio = ratio * _between_modes(cfg, drive_cfg, defined)
         col_slices.append(mask_power_wave(ratio, defined))
     return jnp.stack(col_slices, axis=0)
@@ -1379,19 +1386,18 @@ def extract_multimode_s_matrix(
                 reader=waveguide_s_reader(final_cfgs, drive_flat_idx))
             settling_details.append(detail)
 
-        a_drive, _ = _s_matrix_port_waves(
-            final_cfgs[drive_flat_idx],
-            ref_shift=flat_ref_shifts[drive_flat_idx],
-        )
+        driven = final_cfgs[drive_flat_idx]
+        a_drive, _ = _s_matrix_port_waves(driven, ref_shift=flat_ref_shifts[drive_flat_idx])
 
         for recv_idx, cfg in enumerate(final_cfgs):
             _, b_recv = _s_matrix_port_waves(
                 cfg,
                 ref_shift=flat_ref_shifts[recv_idx],
             )
-            s_matrix[recv_idx, drive_flat_idx, :] = np.array(power_wave_ratio(
-                b_recv, a_drive, cfg, final_cfgs[drive_flat_idx],
-            ))
+            column = power_wave_ratio(b_recv, a_drive, cfg, driven)
+            if not _same_mode(cfg, driven):
+                column = column * _between_modes(cfg, driven, power_wave_pair(cfg, driven))
+            s_matrix[recv_idx, drive_flat_idx, :] = np.array(column)
 
     return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map
 

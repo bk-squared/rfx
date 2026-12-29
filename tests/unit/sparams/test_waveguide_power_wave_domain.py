@@ -98,7 +98,7 @@ def test_matrix_assemblers(lane, manufactured):
             expected = .25 if lane == "normalized" and i == j else .5
             if lane in ("flux", "multi_flux") and i == j:
                 expected = np.sqrt(.75)
-            if lane == "unequal" and i != j:
+            if lane in ("single", "unequal", "multi") and i != j:
                 f = 9e9
                 zi = np.sqrt(1.25663706212e-6 / (8.8541878128e-12 * cfgs[i].medium.eps_r)) / np.sqrt(1-(cfgs[i].f_cutoff/f)**2)
                 zj = np.sqrt(1.25663706212e-6 / (8.8541878128e-12 * cfgs[j].medium.eps_r)) / np.sqrt(1-(cfgs[j].f_cutoff/f)**2)
@@ -218,7 +218,9 @@ def test_defined_objective_gradient(manufactured, monkeypatch):
         warnings.simplefilter("ignore")
         got = jax.grad(objective)(jnp.float32(1.))
     assert np.isfinite(got)
-    np.testing.assert_allclose(got, -2., rtol=1e-6)
+    impedances = [1 / np.sqrt(1 - (cfg.f_cutoff / 9e9) ** 2) for cfg in cfgs]
+    between = np.sqrt(impedances[0] / impedances[1])
+    np.testing.assert_allclose(got, -(1. + between / 2 + 1 / between / 2), rtol=1e-6)
 
 
 @pytest.mark.parametrize("normalize", [True, "flux"])
