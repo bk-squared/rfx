@@ -66,7 +66,8 @@ Tracker: #1668
 DFT planes, flux, far field and probe spectra are then off, a longer run does not help, and the settling check says "pass".
 In an empty box, 18 mm from the source and at half the centre frequency, a plane was off by 0.1 % at bandwidth 0.35, 10 % at
 the default 0.5 and 23 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
-most 0.35. Ports are not affected.
+most 0.35. A circular source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by
+default: give it a `ModulatedGaussian` of at most 0.35. Ports are not affected.
 
 ### A strong probe can hide a weak one from the settling check
 
