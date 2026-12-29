@@ -20,6 +20,151 @@ and leaves this page.
 Nothing here is a substitute for the repo's standing rule: a warning's absence is
 not an accuracy guarantee, and a preflight pass is not a convergence study.
 
+## Found after 2.3.1 was finished: wrong results without a message
+
+These cases were left out of the list when 2.3.1 was made, or measured only after it. Each gives a wrong number
+and no message that names the cause. They are ordered by what they can do to a result, the gravest first. The last words
+of each entry are the way around it on 2.3.1.
+
+### `compute_rcs` takes `phi_inc` and does nothing with it.
+
+Tracker: #3808
+
+Every azimuth of incidence returns the pattern of a wave along +x. A metal block of 10 x 50 x 30 mm at 3 GHz reads
+-18.6 dBsm at `phi_inc=0` and at `phi_inc=90`, where -29.9 dBsm is right: 11 dB. Leave `phi_inc` at 0 and turn the
+target.
+
+### Microstrip S-parameters on a dispersive or magnetic board are referred with the line of another board.
+
+Tracker: #3800
+
+`compute_msl_s_matrix` and `compute_mixed_s_matrix` move S to the feed with a closed-form line that knows `eps_r` of one
+cell under the strip, and neither its Debye and Lorentz poles nor `mu_r`. The fields are right, S is not. On 1 mm of
+board with relative permittivity 4.4, written as 2.0 and a Debye step of 2.4 with its pole at 2 THz, the phase of S21 is
+off by 8 degrees at 2 GHz and 38 to 40 degrees at 8 GHz, on 1 mm cells by 55, and |S11| by up to 0.37. A finer mesh does
+not help. On a dispersive board pass `eps_r_sub=` to the ports, the permittivity at the read frequency: with it the two
+agree within 0.02 degrees. For a magnetic board there is no way around.
+
+### `compute_coaxial_two_port` can return NaN with `status="passed"`.
+
+Tracker: #3726
+
+A line with a record of 600 steps, which ended before the wave reached the far port, returned NaN in every S-parameter
+and the status `"passed"`; `compute_coaxial_line_reflection` shares the check. With 1,800 steps the values are finite.
+Test S with `np.isfinite` before you read the status.
+
+### The gradient of a ring-down completion can be off by tens of per cent on a short record.
+
+Tracker: #3930
+
+`forward(ringdown=...)` leaves a growing pole out of the completion, and its derivative ignores that part of the record.
+Values are right. In a closed box of 12 x 11 x 5 mm with one port, 575 steps, the gradient of |S11|² is off by 11 %, of
+the resonance frequency by 25 % and of 1/Q by 23 %; with 800 steps by 5, 5 and 2 %; beside a growing pole close to the
+mode by more than 100 %. Records above about 4,500 steps, with at least 8 time steps per period of `freq_max`, are
+filtered and decimated first and are right. `rfx.ringdown.gradient_witness` catches most of the wrong gradients, not
+all; `report.ok` alone does not.
+
+### `jax.grad` of a frequency-domain plane is exactly 0 with `precision="mixed"`.
+
+Tracker: #3801
+
+The value and the forward-mode derivative are right within a few per cent, the reverse-mode gradient of the spectrum and
+of its squared magnitude is 0, and an optimizer that follows it does not move. An objective divided by its own reference
+can give a gradient that is wrong by a factor of two. Use `precision="float32"` for gradients.
+
+### The openEMS export leaves out a pinned sheet.
+
+Tracker: #3640
+
+A metal sheet declared with `add_pinned_sheet(...)` is missing from the exported script, so openEMS solves another
+structure. Add the sheet to the script by hand.
+
+### The openEMS export writes S between ports of different impedance as a ratio of voltages.
+
+Tracker: #3829
+
+Two ports of 30 and 120 Ω that are connected directly read S21 = 1.6 and S12 = 0.4 instead of 0.8. Reflections, and ports
+of equal impedance, are right. Multiply S_ij by sqrt(Z_j / Z_i), where j is the driven port.
+
+### A misspelt key of a film or a body in a YAML model is dropped.
+
+Tracker: #3799
+
+`simulation_from_yaml` and `simulation_from_dict` refuse an unknown key everywhere except in an entry of
+`thin_conductors` or `geometry`. A film with `thickness_m` for `thickness` is solved 35 µm thick, with 0.143 Ω per square
+instead of 50; a `sigma` written in a `geometry` entry does nothing. A film takes `shape`, `bounds`, `sigma_bulk`,
+`thickness`, `eps_r` and `surface_impedance_f0`, a body `shape`, `bounds` and `material`: check the spelling, and always
+give a film's `thickness`.
+
+### Half a microstrip model with the magnetic wall at the high end of an axis returns the S-parameters of another line.
+
+Tracker: #3795
+
+A symmetric line of 2 mm on 1 mm of relative permittivity 4.4, solved as its lower half, read |S11| 8 dB too low at
+2 GHz and 2.7 dB too high at 4 GHz. Two warnings appear, on the distance to the side wall and on the line impedance;
+neither says this. At the low end of the axis the call stops with an internal error. Run the whole model.
+
+### With subpixel smoothing, the last digit of a coordinate on a mesh plane can move a resonance.
+
+Tracker: #3521
+
+Where a second dielectric body meets a face that lies on a mesh plane, the cells beside the contact get another
+permittivity when the coordinate misses the plane by one digit, as `13*1e-3` misses `0.013`. On 1 mm cells the third
+resonance of a plate with a hole read between 10.006 and 10.113 GHz, and the second of a puck on a board -0.5 to +0.9 %
+with `True` and -0.55 to +1.4 % with `"full_tensor"`; first resonances moved by 0.2 % or less. That is as large as the
+error of that mesh and falls with the cell. The changelog of 2.3.1 calls such faces symmetric: they are only where the
+coordinate equals the plane to the last digit. Switch smoothing off, or solve the drawing again moved by 1e-12 m and take
+the difference as the uncertainty.
+
+### Subpixel smoothing leaves the conductivity of a dielectric on whole cells.
+
+Tracker: #3583
+
+The permittivity follows the drawn face, `sigma` does not, so the Q of a lossy dielectric is off by some per cent in
+either direction: 1.3 to 7.8 % too low at 30 cells per wavelength in one cavity, 3 to 4 % too high in another. It falls
+more slowly than the cell, and smoothing off is no better. Compare two meshes before you read a Q.
+
+### `subpixel_smoothing=True` on a graded mesh weighs the two sides of a face equally.
+
+Tracker: #3545
+
+Between cells of 0.75 h and 1.25 h with permittivity 2 and 10 the edge gets 6 instead of 7, and resonances converge at
+first order: 0.12 to 0.14 % off with 64 cells, 0.03 to 0.05 % with 256. Use `"full_tensor"`, which weighs them right, or keep the cells
+beside a face equal.
+
+### Subpixel smoothing treats two mirror-image edges differently where a hole's wall passes through mesh nodes beside a face.
+
+Tracker: #3641
+
+The permittivity of the two edges differed by up to 2.7 for a hole in a plate of 11.7. Choose the hole's radius or centre
+so that its wall misses the nodes by a thousandth of a cell.
+
+### On a graded mesh the echo time of `forward()` ignores the design region.
+
+Tracker: #3531
+
+`result.settling_echo_bound` takes the largest index from the materials outside `design_box`. For a design region of
+permittivity 9 in vacuum the bound is three times too short, and a record can be called long enough while echoes through
+the region still arrive. Multiply the bound by the index of the region, or write the region as a whole-grid
+`eps_override`.
+
+### `matrix_pencil_from_probe` and `find_resonances` can report growth for a decaying resonance on a short record.
+
+Tracker: #3777
+
+Both subtract the mean of the record before the fit. For a mode at 5 GHz with Q = 50,000 and 208 samples the frequency
+is right to a part per million, the decay has the wrong sign and Q reads 91,000. It happens where the record holds only a
+small part of the decay. Use `rfx.matrix_pencil` on the record itself, or a longer record.
+
+### Two readings of the far field: polarization of a weak field, and a sweep in batches with `until_decay`.
+
+Tracker: #3755, #3758
+
+`axial_ratio_dB`, `polarization_sense` and `polarization_tilt` read a circular wave as linear when the far field comes
+from `compute_far_field_jax` and is below about 4e-19 V s, as in models at 300 GHz and above driven by 1 V/m: use
+`compute_far_field`. `ntff_sweep` with `until_decay` in `run_kwargs` integrates each batch of frequencies over another
+time; one frequency read in two batches differed by 1 % in the fields: use a fixed `n_steps`, or one batch.
+
 ## General constraints
 
 ### Small conductivity losses can give biased decay and Q in float32
@@ -224,17 +369,18 @@ front of a PEC face that must carry loss for every field orientation, put the lo
 Preflight warns when realized conductors bound both sides, or realized PEC owns the sheet's tangential edges away
 from its footprint boundary rows; domain PEC faces contribute only to the two-sided conductor check.
 
-### A metal strip declared as a surface-impedance sheet loses 1.6 to 3 times as much as a copper foil
+### A metal strip declared as a surface-impedance sheet loses 1.4 to 4.2 times as much as a copper foil
 
 Tracker: #3676
 
 `add_thin_conductor(..., surface_impedance_f0=...)` gives the sheet the surface resistance of one metal face and no
 thickness. A strip carries current on both faces, and its thickness spreads the current at its edges. The sheet carries
 both currents together and crowds them at its edges, so the strip's conductor loss reads too high on any mesh.
-Against solid copper foils of 17.5 and 35 µm, the strip alone loses 1.9 and 2.1 times as much at 1.016 mm width on
-0.508 mm (10 GHz), 1.6 and 1.7 times at 0.4 mm on 0.05 mm (20 GHz), and 2.4 and 3.0 times at 0.1 mm on 0.2 mm (20 GHz),
-all calculated from the cross-section at relative permittivity 3.5. Half the resistance does not correct it: between 15 %
-too little and 61 % too much is left.
+Against solid copper foils of 17.5 and 35 µm, the strip alone loses 2.1 and 2.3 times as much at 1.016 mm width on
+0.508 mm (10 GHz), 1.8 and 1.9 times at 0.4 mm on 0.05 mm (20 GHz), and 2.8 and 3.4 times at 0.1 mm on 0.2 mm (20 GHz)
+on a fine mesh. With 8 to 32 cells across it is 1.4 to 3.2 times on an `edge_aware_profiles` mesh and 1.7 to 4.2 times
+with the edges on mesh lines. All are calculated from the cross-section at relative permittivity 3.5. No single factor on
+the resistance corrects them.
 Read the loss of a strip declared this way as an upper estimate, and take the loss of a line from a closed form or a
 measurement. On a ground plane with the field on one side, the resistance of one face is the right one.
 
@@ -244,7 +390,7 @@ Tracker: #3682, #3695
 
 Two causes, both of `add_wall_loss(shape=...)`. First, a mesh row on an outer edge of the solid is counted for each of
 its two faces, so the edge shows half its resistance. A microstrip's current is largest there, and the strip's loss
-reads 20 to 34 % too low: 0.66 to 0.69, 0.73 to 0.77 and 0.77 to 0.80 of the reference with 3, 6 and 9 cells through the
+reads 27 to 39 % too low: 0.61 to 0.63, 0.69 to 0.70 and 0.72 to 0.73 of the reference with 3, 6 and 9 cells through the
 substrate. Second, the first cell of the solid stores magnetic field. With a cell of size d normal to the wall and a
 skin depth s, the wall shows 0.50, 0.80, 0.94 and 0.97 of its resistance at d/s of 0.5, 1, 2 and 3, and refining makes it
 worse. At a fixed resistance the error grows towards low frequency.
