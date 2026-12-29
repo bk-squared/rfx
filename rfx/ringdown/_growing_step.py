@@ -85,7 +85,7 @@ def solve(y, exponent, kept, growing, dt, unit):
     share, late = np.linalg.norm(amplitude/rms, axis=1), growing[active]
     magnified = np.sum((share*np.linalg.norm(inverse, axis=1))[~late])
     missed = np.sum((share*np.abs(s.real)*n)[late])
-    return q, m, bool(max(MARGIN*unit, 3*NOISE_FLOOR)*magnified < missed)
+    return q, m, bool(max(MARGIN*(magnified*unit), 3*(magnified*NOISE_FLOOR)) < missed)
 
 
 @jax.custom_jvp
