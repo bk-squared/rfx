@@ -1,5 +1,6 @@
 ---
 title: "Contributing to rfx"
+description: Set up a development copy of rfx, run the tests and required checks, and open a pull request.
 sidebar:
   order: 2
 ---

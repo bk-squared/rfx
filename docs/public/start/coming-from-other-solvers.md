@@ -192,11 +192,11 @@ the final result. See
 - **Preflight checks the setup before you spend time on a solve.** Read
   `sim.preflight()`. `run()` repeats it and prints the warnings.
 - **Snapshots.** `run(snapshot=SnapshotSpec(...))` records field frames on
-  the uniform grid, with a fixed `n_steps` or with `until_decay`. The frames
+  a uniform or graded mesh, on one device or several, with a fixed `n_steps`.
+  On one device a uniform mesh also takes `until_decay`. The frames
   are `interval` steps apart (default 10); read their times from
-  `result.snapshot_axes`. Multi-device runs record them on both meshes. On one
-  device, a graded mesh and a subgridded run do not, and raise
-  if you ask for them.
+  `result.snapshot_axes`. A subgridded run records none and raises if you ask
+  for them.
 - **A built-in material library.** `fr4`, `rogers4003c`, `rogers4350b`,
   `rt_duroid_5880`, `alumina`, `ptfe`, `silicon`, `copper`, `aluminum`, `pec`,
   `air`, `vacuum` and `water_20c` work by name. Their values are nominal: use

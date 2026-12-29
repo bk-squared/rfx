@@ -1,5 +1,6 @@
 ---
 title: "Visualization & Result Analysis"
+description: Plot rfx results, record field snapshots with their positions and times, analyse them with NumPy and export results and models.
 sidebar:
   order: 5
 ---
@@ -140,8 +141,9 @@ them out yourself:
   account for both.
 - `slice_index` and the coordinate arrays include the absorber cells.
 
-`run(until_decay=...)` records snapshots too; the frame count then depends on
-where the run stopped. To see the frame layout before running, call
+On a uniform mesh on one device, `run(until_decay=...)` records snapshots too;
+the frame count then depends on where the run stopped. A graded mesh and several
+devices need a fixed `n_steps`. To see the frame layout before running, call
 `rfx.snapshot_axes(grid, spec, n_steps)`.
 
 ## Analysis with NumPy
