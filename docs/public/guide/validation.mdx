@@ -60,7 +60,10 @@ through this list.
 4. **Physical sanity.** A passive structure has `|S| ≤ 1`. A reciprocal one
    has `S21 = S12`. A lossless one conserves power, `|S11|² + |S21|² = 1` or
    `R + T = 1`. A breach means the extraction or the setup is wrong, not that
-   the device is active.
+   the device is active. With the waveguide setting `normalize="flux"`, a sum
+   of 1 shows only that no power is lost between the ports: the reflected power is
+   the incident less the net power at the driven port, so the sum does not test
+   `|S11|`.
 5. **An independent reference.** Compare with a closed form where one exists,
    otherwise with another solver or a measurement of your structure.
 6. **Stay inside the support boundaries.** Use the calculator that matches
