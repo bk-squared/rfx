@@ -8,6 +8,6 @@
   stay fixed, declared with `NominalProfile(cells, traced_cells=(first, last))`, and where a Box or a Cylinder along the
   axis starts on fixed cells, or at the low end of the axis, and is drawn to the declared length at an absorber. The
   cells after a window can move, because its total length is not held.
-- A body drawn from exactly 0 beside an absorber left the last cell of that absorber empty under `jax.jvp` and `jax.grad`
-  with a traced profile and smoothing, so the value differed from the one of the same call without a derivative. It is
-  now continued there as in every other calling mode.
+- With a traced profile and smoothing, a body drawn from exactly 0 beside an absorber could leave the last cell of that
+  absorber empty, so the value differed from the one of the same call with plain numbers. It is now continued into the
+  absorber in every calling mode.

@@ -116,7 +116,7 @@ def test_a_smoothed_body_that_ends_four_cells_inside_a_longer_traced_profile_is_
         sim = scene("dielectric box", 0, profile, 21e-3, 21e-3, boundary="cpml")
         return sim.forward(n_steps=2, subpixel_smoothing=True, skip_preflight=True).time_series
 
-    with pytest.raises(TracedStructureRefusal, match="surface at x=0.021 m"):
+    with pytest.raises(TracedStructureRefusal, match="the cells end at x=0.025 m and the domain was declared to 0.021 m"):
         jax.jvp(run, (jnp.asarray(widths()),), (jnp.zeros(CELLS),))
 
 
