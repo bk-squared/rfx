@@ -16,6 +16,17 @@ limits below: each result is compared with a one-device run of the same model
 (see [How rfx checks it](#how-rfx-checks-it)), and an input the split run does
 not carry is refused by name.
 
+For speed, split only a long run: each step is shorter, but the call starts
+later. Measured on two RTX PRO 4000 GPUs with one lossy block, one source and
+four probes, against one of them:
+
+| Mesh | Cells, million | One step is faster by | The whole call is faster from about |
+|---|---|---|---|
+| uniform | 10 / 42 / 121 | 1.8 / 1.9 / 2.0 times | 950 / 700 / 500 steps |
+| graded | 10 / 42 / 121 | 1.9 / 2.1 / 1.5 times | 3,200 / 2,400 / 2,600 steps |
+
+The step times of the two larger graded models vary by 6 to 7 % between repeats.
+
 ## How to use it
 
 `run(devices=[...])` takes a list of JAX devices. With two or more it splits
@@ -95,13 +106,16 @@ What to know:
 - `exchange_interval` must be 1 (the default): the slabs exchange fields every
   step.
 - Splitting is along x only. A domain whose x size does not divide evenly is
-  padded. Each device exchanges a whole y-z face every step, so a box whose
-  longest axis is not x runs slower per step than the same box turned with its
-  longest axis along x: 1.51 to 1.69 times on three RTX A6000 GPUs, and with
-  CPML on two GPUs slower than on one. The result then
-  carries the advisory `multi_device_split_axis` in `result.diagnostics`, with
-  the realized cell counts; the run is not changed. If the structure allows,
-  put its longest axis along x (`tests/unit/runners/test_split_axis_advisory.py`).
+  padded, and `run()` then returns the final fields (`result.state`) from host
+  memory, not split over the GPUs.
+- Put the longest axis of the structure along x if you can. In a measurement
+  of October 2026 a box whose longest axis was y ran 1.51 to 1.69 times slower per step on three RTX
+  A6000 GPUs than the same box turned along x, and with CPML on two GPUs slower
+  than on one. The cause was not measured, and the comparison was not repeated on
+  later versions. `run()` on both meshes and `forward()` on a uniform mesh carry
+  the advisory `multi_device_split_axis` in `result.diagnostics` for such a box,
+  with the realized cell counts; the run is not changed. `forward()` on a graded
+  mesh does not carry it (`tests/unit/runners/test_split_axis_advisory.py`).
 - A plane wave runs split over the devices only as a closed box
   (`closed_box=True`) at normal incidence, on a uniform mesh and on 2 to 4
   devices; 5 or more devices are refused by name. Its memory is then divided
