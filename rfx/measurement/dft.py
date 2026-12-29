@@ -29,6 +29,29 @@ from .plan import Channel, TimeBase
 _BLOCK = 256
 
 
+def admit_window(window: str) -> str:
+    """Return *window* if it names a weight this module knows."""
+    if window not in ("rect", "hann", "tukey"):
+        raise ValueError(f"dft_window must be 'rect', 'hann', or 'tukey', got {window!r}")
+    return window
+
+
+def windows_over_record(monitors, n_steps):
+    """Monitors of a loop of *n_steps*: a window without a length gets the loop's, one with another length is refused."""
+    if not monitors:
+        return monitors
+    out = []
+    for monitor in monitors:
+        if monitor.window != "rect" and monitor.total_steps != n_steps:
+            if monitor.total_steps:
+                raise ValueError(
+                    f"run(n_steps={n_steps}) cannot weigh a monitor whose dft_window={monitor.window!r} was made for "
+                    f"dft_total_steps={monitor.total_steps}. Leave dft_total_steps out, or give the run's own number.")
+            monitor = monitor._replace(total_steps=int(n_steps))
+        out.append(monitor)
+    return out
+
+
 def dft_window_weight(step: int, total_steps: int, window: str, alpha: float) -> jnp.ndarray:
     """Streaming DFT window weight for a given timestep.
 
@@ -48,7 +71,7 @@ def dft_window_weight(step: int, total_steps: int, window: str, alpha: float) ->
     jnp.ndarray
         Scalar weight in [0, 1].
     """
-    if total_steps <= 1 or window == "rect":
+    if admit_window(window) == "rect" or total_steps <= 1:
         return jnp.asarray(1.0, dtype=jnp.float32)
 
     n = jnp.asarray(step, dtype=jnp.float32)
@@ -58,21 +81,18 @@ def dft_window_weight(step: int, total_steps: int, window: str, alpha: float) ->
     if window == "hann":
         return 0.5 * (1.0 - jnp.cos(2.0 * jnp.pi * x))
 
-    if window == "tukey":
-        a = float(alpha)
-        if a <= 0.0:
-            return jnp.asarray(1.0, dtype=jnp.float32)
-        if a >= 1.0:
-            return 0.5 * (1.0 - jnp.cos(2.0 * jnp.pi * x))
-        left = 0.5 * (1.0 + jnp.cos(jnp.pi * (2.0 * x / a - 1.0)))
-        right = 0.5 * (1.0 + jnp.cos(jnp.pi * (2.0 * x / a - 2.0 / a + 1.0)))
-        return jnp.where(
-            x < a / 2.0,
-            left,
-            jnp.where(x <= 1.0 - a / 2.0, 1.0, right),
-        )
-
-    raise ValueError(f"dft_window must be 'rect', 'hann', or 'tukey', got {window!r}")
+    a = float(alpha)
+    if a <= 0.0:
+        return jnp.asarray(1.0, dtype=jnp.float32)
+    if a >= 1.0:
+        return 0.5 * (1.0 - jnp.cos(2.0 * jnp.pi * x))
+    left = 0.5 * (1.0 + jnp.cos(jnp.pi * (2.0 * x / a - 1.0)))
+    right = 0.5 * (1.0 + jnp.cos(jnp.pi * (2.0 * x / a - 2.0 / a + 1.0)))
+    return jnp.where(
+        x < a / 2.0,
+        left,
+        jnp.where(x <= 1.0 - a / 2.0, 1.0, right),
+    )
 
 
 def _traced(*values):

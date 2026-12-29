@@ -310,7 +310,9 @@ The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/sup
   width (24 to 18 mm, 9.5 to 12 GHz) with `normalize=False`: S21 equals S12 and
   each column carries the power 1, both within 1 %. S between two modes that
   differ in type, cutoff or medium is the power-wave ratio
-  `(b_i / a_j)·√(Z_j / Z_i)`. `normalize=True` and `"flux"` refuse unequal media.
+  `(b_i / a_j)·√(Z_j / Z_i)`. `normalize=True` and `"flux"` refuse unequal media,
+  and a guide narrower than the domain whose walls are drawn inside it. `"flux"`
+  takes such a guide with `port_reference_sims`; a width step is not tested there.
 - **Compact junctions** give non-physical matrices even with
   `port_reference_sims`. Keep the far-port conditions.
 - **Graded meshes** refuse `normalize=False`; use `"flux"` (or `True`). Graded-mesh waveguide results

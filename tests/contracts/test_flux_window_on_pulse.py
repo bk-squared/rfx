@@ -118,5 +118,16 @@ def test_low_level_loops_weigh_a_plane_and_refuse_a_window_without_a_length():
     done = run(grid, materials, steps, boundary="pec", sources=[source], dft_planes=[plane("hann"), plane("rect")])
     hann, rect = (np.asarray(p.accumulator) for p in done.dft_planes)
     assert np.abs(hann - rect).max() > 0.05 * np.abs(rect).max()
+
+    def without_length(window, count=0):
+        return init_dft_plane_probe(axis=2, index=4, component="ez", freqs=np.array([5e9]), grid_shape=grid.shape,
+                                    dft_total_steps=count, dft_window=window)
+
+    found = run(grid, materials, steps, boundary="pec", sources=[source], dft_planes=[without_length("hann")])
+    np.testing.assert_array_equal(np.asarray(found.dft_planes[0].accumulator), hann)
+    with pytest.raises(ValueError, match="made for dft_total_steps=40"):
+        run(grid, materials, steps, boundary="pec", sources=[source], dft_planes=[without_length("hann", 40)])
+    with pytest.raises(ValueError, match="dft_window must be"):
+        without_length("boxcar")
     with pytest.raises(ValueError, match="needs the number of steps"):
         run_until_decay(grid, materials, boundary="pec", sources=[source], dft_planes=[plane("hann")], max_steps=steps)

@@ -956,8 +956,8 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     preserving the host record's double precision without another E/H phase
     formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
-    An operand's error is relative to its value, or to the sum of its terms' magnitudes where they cancel, with all
-    that is missing from the record, to within ``_CANCELLED_EPS_MULTIPLE`` rounding steps: the reflection of an empty
+    An operand's error is relative to its value. For the outgoing wave b (or the one operand of a linear reading) it is
+    relative to the sum of its terms' magnitudes where they cancel, with all that is missing from the record, to within ``_CANCELLED_EPS_MULTIPLE`` rounding steps: the reflection of an empty
     guide is rounding. A null above that, and a weak wave whose terms do not cancel, keep their own scale.
     Where the plan thins no window although a factor fits, a thinned reading comes
     first. It stands when it fails, or when ``closing_bound``, the late-echo bound,
@@ -1071,7 +1071,7 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
         extra: dict[str, np.ndarray] = {}
         read = reader.get('entry_bins', {}).get(entry, slice(None))
-        for operand in operands:
+        for place, operand in enumerate(operands):
             weights = {name: w[read] if np.ndim(w) else w for name, w in operand.items()}
             q = abs(sum(w * spectra[name][read] for name, w in weights.items()))
             terms = sum(abs(w) * abs(spectra[name][read]) for name, w in weights.items())
@@ -1083,7 +1083,8 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
                       for name, w in weights.items() if name in screen.amount and name not in skip}
             missing = np.maximum(numerator, alternate) + sum(unread.values()) + terms * drive[read]
             eps = max((np.finfo(columns[name].real.dtype).eps for name in weights if name in columns), default=0.)
-            q = np.where((q > 0) & (q + missing <= _CANCELLED_EPS_MULTIPLE * eps * terms), terms, q)
+            if place == 0:
+                q = np.where((q > 0) & (q + missing <= _CANCELLED_EPS_MULTIPLE * eps * terms), terms, q)
             with np.errstate(divide='ignore', invalid='ignore'):
                 for name, amount in unread.items():
                     extra.setdefault(name, np.zeros(bins.size))[read] += amount / q

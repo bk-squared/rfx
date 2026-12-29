@@ -28,7 +28,7 @@ from rfx.model.waveguide_modes import (
 )
 from rfx.core.scale import Scaled, over_power_of_two
 from rfx.measurement.waveguide_power import (
-    beta_beside, modal_waves, mode_impedance, power_wave_defined, power_wave_pair, finite_wave_ratio, flux_reflection, flux_scattering, mask_power_wave, power_wave_ratio,
+    beta_beside, between_modes, modal_waves, mode_impedance, power_wave_defined, power_wave_pair, finite_wave_ratio, flux_reflection, flux_scattering, mask_power_wave, power_wave_ratio,
     warn_power_waves,
 )
 from rfx.measurement.record_end import echo_delay_bound
@@ -531,19 +531,6 @@ def _s_matrix_port_waves(cfg, *, ref_shift):
     return tuple(wave.astype(complex_dtype) for wave in waves)
 
 
-def _same_mode(a, b):
-    """Equal wave impedances, known before the run; a traced cutoff is never taken as equal."""
-    if is_tracer(a.f_cutoff) or is_tracer(b.f_cutoff):
-        return False
-    return (a.mode_type, a.f_cutoff, a.medium) == (b.mode_type, b.f_cutoff, b.medium)
-
-
-def _between_modes(receiving, driving, defined):
-    """Ratio of two modes' voltage waves times this is their power-wave ratio; 1 where not ``defined``."""
-    zi, zj = mode_impedance(receiving), mode_impedance(driving)
-    return jnp.sqrt(finite_wave_ratio(zj, zi, defined) + jnp.where(defined, 0, 1))
-
-
 def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
     """Raw power-wave column (receiving port, frequency), on the JAX tape."""
     a_drive, _b_drive = _s_matrix_port_waves(
@@ -557,11 +544,7 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
             ref_shift=ref_shifts[recv_idx],
         )
         drive_cfg = configs[drive_idx]
-        defined = power_wave_pair(cfg, drive_cfg)
-        ratio = finite_wave_ratio(b_recv, a_drive, defined)
-        if not _same_mode(cfg, drive_cfg):
-            ratio = ratio * _between_modes(cfg, drive_cfg, defined)
-        col_slices.append(mask_power_wave(ratio, defined))
+        col_slices.append(power_wave_ratio(b_recv, a_drive, cfg, drive_cfg))
     return jnp.stack(col_slices, axis=0)
 
 
@@ -1394,10 +1377,7 @@ def extract_multimode_s_matrix(
                 cfg,
                 ref_shift=flat_ref_shifts[recv_idx],
             )
-            column = power_wave_ratio(b_recv, a_drive, cfg, driven)
-            if not _same_mode(cfg, driven):
-                column = column * _between_modes(cfg, driven, power_wave_pair(cfg, driven))
-            s_matrix[recv_idx, drive_flat_idx, :] = np.array(column)
+            s_matrix[recv_idx, drive_flat_idx, :] = np.array(power_wave_ratio(b_recv, a_drive, cfg, driven))
 
     return commit_like(jnp.asarray(s_matrix), port_mode_cfgs), mode_map
 
@@ -1622,7 +1602,7 @@ def extract_multimode_s_matrix_flux(
                 )
                 change = np.array(b_recv_dev) - np.array(b_recv_ref)
                 if recv_idx != drive_flat_idx:
-                    change = change * np.array(_between_modes(dev_cfg, ref_final_cfgs[drive_flat_idx], defined))
+                    change = change * np.array(between_modes(dev_cfg, ref_final_cfgs[drive_flat_idx], defined))
                 entry = flux_reflection(F_ref[recv_idx].minus(F_dev[recv_idx], xp=np).over(P_inc, xp=np),
                                         change, a_inc_ref, np.asarray(defined), xp=np)
             else:

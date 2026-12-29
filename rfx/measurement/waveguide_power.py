@@ -136,11 +136,26 @@ def flux_reflection(power, change, incident, defined, *, xp=jnp):
     return mask_power_wave(wave * xp.sqrt((floor + size2 * power) / (size2 ** 2 + floor)), present, xp=xp)
 
 
+def _same_mode(a, b):
+    """Equal wave impedances, known before the run; a traced cutoff is never taken as equal."""
+    if is_tracer(a.f_cutoff) or is_tracer(b.f_cutoff):
+        return False
+    return (a.mode_type, a.f_cutoff, a.medium) == (b.mode_type, b.f_cutoff, b.medium)
+
+
+def between_modes(receiving, driving, defined):
+    """Ratio of two modes' voltage waves times this is their power-wave ratio; 1 where not ``defined``."""
+    zi, zj = mode_impedance(receiving), mode_impedance(driving)
+    return jnp.sqrt(finite_wave_ratio(zj, zi, defined) + jnp.where(defined, 0, 1))
+
+
 def power_wave_ratio(numerator, denominator, receiving, driving, *, xp=jnp):
+    """Power-wave ratio of two modes' voltage waves; NaN where either mode carries no power."""
     defined = power_wave_pair(receiving, driving)
-    return mask_power_wave(
-        finite_wave_ratio(numerator, denominator, defined, xp=xp), defined, xp=xp,
-    )
+    ratio = finite_wave_ratio(numerator, denominator, defined, xp=xp)
+    if not _same_mode(receiving, driving):
+        ratio = ratio * xp.asarray(between_modes(receiving, driving, defined))
+    return mask_power_wave(ratio, defined, xp=xp)
 
 
 def warn_power_waves(cfgs, *, port_indices=None):

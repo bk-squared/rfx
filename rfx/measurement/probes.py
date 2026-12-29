@@ -16,7 +16,7 @@ import jax.numpy as jnp
 
 from rfx.core.dft_utils import dft_window_weight as _dft_window_weight
 from rfx.core.scale import Scaled, scaled_sums, wave_ratio
-from rfx.measurement.dft import phase as _dft_phase, accumulate as _accumulate, compensated_add
+from rfx.measurement.dft import admit_window, phase as _dft_phase, accumulate as _accumulate, compensated_add
 from rfx.measurement.plan import field_channel
 from rfx.measurement.plane_records import dft_plane_shape
 from rfx.grid import Grid
@@ -84,7 +84,7 @@ def init_dft_probe(
         index=idx,
         component=component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
     )
 
@@ -397,7 +397,7 @@ def init_sparam_probe(
         port_index=idx,
         component=port.component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         v_ref_dft=zeros,
     )
@@ -655,7 +655,7 @@ def init_dft_plane_probe(
         accumulator=acc, compensation=jnp.zeros_like(acc), freqs=freqs,
         component=component, axis=axis, index=index,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         region=region, image=int(image),
     )
@@ -808,7 +808,7 @@ def init_flux_monitor(
         dA=dA, dA2=dA2, normal_h_zero=normal_h_zero,
         normal_h_weights=normal_h_weights, normal_periodic="xyz"[axis] in periodic_axes,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2, image=image,
     )
@@ -1174,7 +1174,7 @@ def init_wire_sparam_probe(
         port_index=mid_idx,
         component=port.component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         v_port_dft=zeros,
         v_ref_dft=zeros,
