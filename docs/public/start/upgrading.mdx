@@ -14,6 +14,8 @@ because 1.x solved some structures differently from how they were drawn. This
 page lists them by what you see. The full list of changes is the
 [changelog](/rfx/project/changelog/).
 
+If you already run 2.3.1, read [From 2.3.1 to 2.3.2](#from-231-to-232) alone.
+
 ## Before you start
 
 - **Python 3.11 or newer**, with JAX and jaxlib at least 0.10.2 and below
@@ -34,6 +36,70 @@ page lists them by what you see. The full list of changes is the
 - Run your script once and read the preflight output before you compare any
   number with a 1.x result. Most of what follows shows up there first, with
   the input, the reason and what to do instead.
+
+## From 2.3.1 to 2.3.2
+
+A script that ran on 2.3.1 can need a change in four places. The
+[changelog](/rfx/project/changelog/) lists the results to run again.
+
+**Take out corrections.** Each of these made up for an error of 2.3.1. Kept on 2.3.2, it
+puts an error of the same size back.
+
+| If your script has | On 2.3.2 |
+|---|---|
+| A plane-wave `amplitude` raised, or fields divided, because `add_tfsf_source` launched about 0.875 of it | The wave has the declared `amplitude`. To repeat a 2.3.1 run with the default pulse, multiply it by `dx/(2*c*dt)`. |
+| `z_target` of `target_impedance` scaled by 50 over the port impedance | Pass the target itself. Without port records, pass `z0=`. |
+| The conjugate of `oblique_reflection_coefficient` | Use the result as it is. |
+| The voltages of undriven ports negated before `replay_smatrix_from_vi_dump` | Pass terminal voltages. For older lumped records see the frames `"driven_terminal"` and `"negated_receive"`. |
+| S11 of `termination="short"` multiplied by `exp(-2*gamma*dx)` | Use S11 as it is. A short needs `dut_offset_cells` of 1 or more. |
+| S of an exported openEMS script multiplied by `sqrt(Z_j / Z_i)` | Export the script again and use its S. |
+| The `amplitude` of a waveguide port along +y or -y reversed to match one along x or z | Do not reverse it. |
+| `settling_echo_bound` of a graded mesh multiplied by the index of the design region | Use the bound as it is. |
+| `half_power_beamwidth()` doubled for a beam along z | Use it as it is, and sample both halves of the plane: phi = 0 and pi for `"E"`, pi/2 and 3 pi/2 for `"H"`. |
+| A resonator tuned around `rogers4350b` at 3.48 | It is 3.66 now. To repeat an earlier result, declare `eps_r=3.48, sigma=7.163e-3` under your own name. |
+
+**Requests that are refused now**
+
+| Request | Instead |
+|---|---|
+| A `Cylinder` axis, smoothing word, conformal word or boundary key that rfx does not know | Correct the spelling. To switch smoothing off, pass `False`; `"off"` was solved as `True`. |
+| An unknown key of a body or film in a YAML or dictionary model | Put `sigma` in the material, and `thickness` in metres in the film. |
+| A resistive film or a sheet that `snap="strict"` took on 2.3.1 and refuses now | Build the mesh with `edge_aware_profiles(..., equal_normal_cells=True)`, or pass `snap="declared"`. |
+| A metal `Via` whose barrel is thinner than a cell, or whose pad is solved more than 1 % too large | Refine the mesh or pass `snap="declared"`. |
+| A lumped part, another port or a change of the line between a port and its measurement plane | Move it beyond the plane, or bring the plane closer. |
+| S from `forward()` or `run()` with a lumped or wire port beside a magnetic wall on which another port stands | Replace the other ports by resistors, `add_lumped_rlc(R=Z0)` on one cell. |
+| `forward(port_s11_freqs=...)` in a model with `chi3` | Leave the frequencies out and read probes. |
+| `compute_waveguide_s_matrix` with `normalize=True` or `"flux"` for a guide drawn inside the domain | Give `port_reference_sims`, or use `normalize=False` on a uniform mesh. |
+| `compute_rcs(phi_inc=...)` other than 0 | Turn the target. |
+| A target that the wave or the collecting surface of `compute_rcs` does not cover | Use the largest `ntff_offset` the message names, or a larger domain. |
+| A default plane wave or an `"ez"` source in `mode="2d_tez"` | `polarization="ey"`, or a source along x or y. |
+| A far-field box beside an open plane wave without declared periodic faces, or one that cuts material at a periodic face | Declare the faces periodic and let the box span the period. For slabs use flux monitors or DFT planes. |
+| `jax.grad` through fields with `precision="mixed"` | `precision="float32"`. |
+| `jax.grad` of a number-valued `pec_mask_override` | `pec_occupancy_override` or `design_occupancy_override`. |
+| `vmap_material_sweep(num_periods=...)` where the automatic mesh gives the values different step counts | Set `dx=` or `n_steps=`. |
+| `topology_optimize` between materials with poles, `chi3` or unlike `mu_r` | Use materials that differ in permittivity and conductivity only. |
+| A saved design that holds the old value of a changed library material | Declare that material under your own name. |
+
+**Defaults and shapes that moved**
+
+| What | 2.3.1 | 2.3.2 | To keep the 2.3.1 behaviour |
+|---|---|---|---|
+| `forward(port_s11_freqs=...)` with N ports | one solve, NaN in the columns of undriven ports | N solves, or N + 1 | For one S11 alone, replace the other ports by resistors. |
+| `run()` without an S argument on a graded mesh, with several driven lumped ports or a periodic axis | no S | S on 50 frequencies, one more solve for each further port | `compute_s_params=False`. |
+| Automatic mesh with poles, permeability or conductivity | cells from `eps_r` alone | 20 cells per shortest wavelength, more cells | Give `dx=`. |
+| `boundary="upml"` | an absorber of its own | the same as `"cpml"`; the module `rfx.boundaries.upml` is gone | None. |
+| An open plane wave on a graded mesh, side faces not declared | absorbing | periodic | Declare them with a `BoundarySpec`. |
+| The load of `compute_coaxial_line_reflection(termination="matched")` with only `feed_impedance` given | the feed's value | the line's impedance | `dut_impedance=`. |
+| S, or a gain without known input power | 0, −1 or a very large number | NaN | None. Leave NaN bins out of sums and losses. |
+| A starting design (`init_latent`, `init_density`) for a region that ends at a period or, with the filter, at a closed wall | the old number of layers | one layer more at the period, one less at the wall | None. Rebuild the array; the old shape is refused. |
+| `topology_optimize` without `beta_schedule` | starts at sharpness 1 | starts at the region's `beta_projection` | None if you left `beta_projection` at 1. |
+| `materials.eps_r` and `materials.sigma` of the low-level API | with lumped elements | without them | `rfx.core.yee.cell_totals`. |
+| `ConvergenceResult.errors` at a limit of exactly 0 | a ratio without meaning | NaN | Use `absolute_errors`. |
+| `rfx run --num-periods` with `n_steps` in the file | no effect | sets the length | Leave the option out. |
+
+**Saved files.** Loss values of `sparam_loss` cannot be compared with earlier ones. A batch whose
+manifest holds JAX arrays runs once more. Material files written by 2.3.2 with lumped elements give wrong
+fields in 2.3.1.
 
 ## Renamed
 
