@@ -191,6 +191,12 @@ def three_mesh(name):
 
 
 @pytest.mark.slow
+def test_three_mesh_trend_step():
+    err={cells: np.abs(np.array(row['s11_abs'])-np.abs(row['s11_closed'])) for cells,row in three_mesh('B').items()}
+    assert np.all(err[45]<err[30]) and np.all(err[60]<err[45]), f'B5 case B ||S11|-|Gamma|| falls a/30, a/45, a/60: {[err[c].tolist() for c in (30,45,60)]}'
+
+
+@pytest.mark.slow
 def test_three_mesh_filled_guide_reads_only_its_absorber():
     """The matched guide has no error of the mesh left to fall with it: S11 is small on every mesh, and twice the
     absorber cells take away most of what is there."""
@@ -198,12 +204,6 @@ def test_three_mesh_filled_guide_reads_only_its_absorber():
     assert max(peak.values())<=MATCHED_S11_FLOOR, f'B5 case A largest |S11| on a/30, a/45, a/60: {peak}'
     middle=[np.median(measured('O1',30,layers=layers,n_steps=settled_steps(30))['s11_abs']) for layers in (12,24)]
     assert middle[1]<=middle[0]/5, f'B5 case A median |S11| with 12 and 24 absorber cells: {middle}'
-
-
-@pytest.mark.slow
-def test_three_mesh_trend_step():
-    err={cells: np.abs(np.array(row['s11_abs'])-np.abs(row['s11_closed'])) for cells,row in three_mesh('B').items()}
-    assert np.all(err[45]<err[30]) and np.all(err[60]<err[45]), f'B5 case B ||S11|-|Gamma|| falls a/30, a/45, a/60: {[err[c].tolist() for c in (30,45,60)]}'
 
 
 @pytest.mark.slow
