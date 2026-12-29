@@ -228,7 +228,7 @@ Tracker: #1668
 
 This holds for `add_source` and `add_polarized_source` with any waveform whose time integral is not zero. DFT planes, flux,
 far field and probe spectra are off, a longer run does not help, and the settling check says "pass". In an empty box, 18 mm
-from the source and at half the centre frequency, a plane was off by 0.1 % at bandwidth 0.35, 10 % at the default 0.5 and 23
+from the source and at half the centre frequency, a plane was off by 0.1 % at bandwidth 0.35, 9 % at the default 0.5 and 19
 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at most 0.35. A circular
 source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by default: give it a
 `ModulatedGaussian` of at most 0.35. Ports are not affected.
@@ -239,7 +239,7 @@ Tracker: #2030
 
 Of two probes of one field component the check leaves out, at each frequency, the one below 1 % of the other, wherever they
 stand. "pass" then says nothing about a weakly fed part. Behind a slot of 1 x 3 mm in a metal box the check read "pass" at
--133 dB while a plane inside the box was 19 to 139 % off. Look at `settling_witness["dropped_per_bin"]`, or judge the weak
+-142 dB while a plane inside the box was 34 to 130 % off. Look at `settling_witness["dropped_per_bin"]`, or judge the weak
 part in a run with its probe alone.
 
 ### With `subpixel_smoothing=True` a dielectric face does not follow a traced mesh.
@@ -249,6 +249,90 @@ Tracker: #2755
 `forward()` with a traced `dx_profile`, `dy_profile` or `dz_profile` leaves the face where it was drawn, and the derivative
 by the thickness of a layer is wrong. In a closed box with a layer of permittivity 3 the resonance moved by +0.003 per mm of
 thickness, relative to itself, where -0.044 is right. Leave smoothing off for such a derivative.
+
+### A microstrip port that looks to -x or -y reads the substrate behind its feed.
+
+Tracker: #2393
+
+Without `eps_r_sub=` such a port takes the permittivity from the cell behind its feed. On a board that ends at that feed the cell
+is air, the reference line is computed for air, and every S is wrong: a matched 50 ohm line at relative permittivity 6.15 read
+|S11| 0.10 to 0.50 from 1 to 6 GHz. Give `eps_r_sub=`, or draw the board one cell beyond the feed.
+
+### On a graded mesh the default load of a microstrip port is weaker than declared, by several times on a narrow strip.
+
+Tracker: #3962
+
+With the default `mode="laplace"` the field that sizes the load is solved as if every cell had the size of the first
+cell under the strip. Wider cells beside the strip then make the load too weak. On a line 51 µm wide on 75 µm of eps_r
+12.9 with a declared 47.6 ohm, and cells that grow by 1.3 away from the strip up to 44 µm, the resistance is 2.9, 4.6
+and 5.7 times the declared one with 12, 24 and 34 cells across the strip. Other graded meshes gave up to 9 times. A
+narrow strip is affected on an even mesh too: 2.0 times on this line. On a 50 ohm line, 593 µm on 254 µm of eps_r 3.66,
+it is 1.2 times on an even mesh and 1.4 to 2.0 times with 24 cells across and cells that grow away from the strip. The
+end of the line then reflects part of the wave: records ring longer, and fields driven by the port come from a wrong
+source resistance. The S-matrix of `compute_msl_s_matrix` does not depend on the load once the records have settled. No
+message is given.
+
+What to do: give the port `mode="uniform"` on a graded mesh, or where the strip is narrower than its substrate is thick.
+Its load is the declared one on any mesh. Microstrip S on a graded mesh stays experimental in both modes.
+
+### Waveguide S with `normalize=True` or `"flux"` is wrong where the guide's walls are drawn inside the domain.
+
+Tracker: #3957
+
+Both readings divide by a second run of the empty guide, and that run keeps only the walls of the domain. Where the guide is
+closed by metal drawn inside a wider domain, the reference wave spreads past those walls. Two empty guides then read |S11| 0.65
+for 0 at 4.5 GHz with `"flux"`; with a lossy slab at 5 GHz |S11| is 0.29 with `"flux"` and 0.71 with `True` for 0.51. Use
+`normalize=False` on a uniform mesh, or `normalize="flux"` with `port_reference_sims` that keep the walls.
+
+### Above a waveguide port's second cutoff, `normalize="flux"` with one mode reports the power of every mode.
+
+Tracker: #3966
+
+|S| is taken from the whole power through the port's plane. Where the device turns part of the wave into a second propagating
+mode it reads too large: a guide 22 mm wide with a block at one side wall gives |S11| 0.60 where 0.35 is right, and |S21| 0.80
+for 0.55, at 18 GHz (TE20 propagates from 13.6 GHz). The same holds for a port driven in TE20 while TE10 travels. Give the ports
+`n_modes=2`, or as many as propagate, or use `normalize=False` on a uniform mesh.
+
+### A conformal wall fills the whole guide beside a port narrower than the domain.
+
+Tracker: #1373
+
+With `Boundary(conformal=True)` on side walls rfx closes the domain at the narrowest port aperture, along the whole guide. A
+wider part is filled with metal down to the width of the narrow port. On a lossless step from 24 to 18 mm, |S11|^2 + |S21 S12|
+reads 1.04 for 1 at 9.5 GHz. Draw the narrow part's walls as PEC boxes and leave `conformal` off when a port is narrower than
+the domain.
+
+### The exported openEMS script can hold other metal than rfx solves.
+
+Tracker: #3967
+
+The script writes metal as it was drawn, and openEMS makes a mesh edge metal when its midpoint lies in the drawn shape. Where a
+face lies between mesh lines that differs from rfx: a sheet whose edge lies more than half a cell past a line comes out one cell
+wider at that edge, a block whose face stops short of a line one cell shorter, and a round pin thinner. Put the edges of metal
+on mesh lines before exporting, and compare the metal of both models before the results.
+
+### The gradient of a ratio of two flux powers can be `NaN` in single precision.
+
+Tracker: #3968
+
+Flux powers of a port driven with 1 V lie near 1e-26. `jax.grad` of `out / incident` divides by the square of such a number,
+which float32 cannot hold. The gradient of one such power loses digits: 11 % low at 77 GHz on 0.15 mm cells, right at 5.8 and 28
+GHz. The powers themselves are right. Differentiate `jnp.log(out) - jnp.log(incident)` for two planes of one run, or divide by
+the power of a reference run taken as a constant.
+
+### A flux monitor with a window reads a few per cent high on a uniform mesh.
+
+Tracker: #3957
+
+With `dft_window="hann"` or `"tukey"` each sample is weighed one step late: 2.3 % high with `"hann"` for a pulse of 200 steps in
+a record of 1200, up to 4 % in other models. The default `"rect"` is right.
+
+### Models built from one reused mesh array all get the last mesh.
+
+Tracker: #3957
+
+`Simulation` keeps the array given as `dx_profile`, `dy_profile` or `dz_profile` and not a copy. A sweep that writes the next
+mesh into the same array changes the models built before. Pass `profile.copy()`.
 
 ### Four wrong results whose message names something else.
 
