@@ -7,8 +7,9 @@ import numpy as np
 import pytest
 from jax.sharding import Mesh, PartitionSpec as P
 
-from rfx import Box, NTFFWitness, Simulation, SinSquaredPulse
+from rfx import Box, DebyePole, NTFFWitness, Simulation, SinSquaredPulse
 from rfx.errors import RfxRefusal
+from rfx.materials.lorentz import LorentzPole
 from rfx.measurement.farfield import FarFieldResult, compute_far_field, make_ntff_box
 from rfx.measurement.ntff_witness import ProjectionPlan, judge_far_field
 from rfx.runners._distributed_ntff import SlabNTFF
@@ -18,11 +19,11 @@ from rfx.stepping.rank import mesh_ranks, rank_shard_map
 from tests._multi_device_scene import host_devices
 
 
-def _scene(graded, *, witnessed=True, amplitude=1.):
+def _scene(graded, *, witnessed=True, waveform=SinSquaredPulse(3e9, 7e-11)):
     profile = dict(dz_profile=np.array([.0025]*4 + [.0035]*4 + [.003]*2)) if graded else {}
     sim = Simulation(domain=(.03,)*3, freq_max=10e9, dx=.003,
                      boundary="cpml", cpml_layers=3, **profile)
-    sim.add_source((.015,)*3, "ez", waveform=SinSquaredPulse(3e9, 7e-11, amplitude=amplitude),
+    sim.add_source((.015,)*3, "ez", waveform=waveform,
                    amplitude_kind="current")
     spec = NTFFWitness((2, 0), ((.7, .2), (1.3, 2.1))) if witnessed else None
     sim.add_ntff_box((.006,)*3, (.024,)*3, [3e9, 4e9, 5e9], witness=spec)
@@ -74,20 +75,34 @@ def test_projection_storage_refused_before_stepping(monkeypatch):
     assert result.ntff_data.witness_channels is None
 
 
+_POLE = 2*np.pi*8e9
+_TRACED = {
+    "eps": lambda v: dict(eps_r=v),
+    "debye": lambda v: dict(eps_r=2., debye_poles=[DebyePole(delta_eps=v, tau=1e-11)]),
+    "lorentz": lambda v: dict(eps_r=2., lorentz_poles=[
+        LorentzPole(omega_0=_POLE, delta=2*np.pi*1e9, kappa=v*_POLE**2)]),
+    "amplitude": lambda v: SinSquaredPulse(3e9, 7e-11, amplitude=v),
+    "closure": lambda v: lambda t: v*SinSquaredPulse(3e9, 7e-11)(t),
+    "none": lambda v: dict(eps_r=2.),
+}
+
+
 @pytest.mark.parametrize("graded", [False, True])
-@pytest.mark.parametrize("transform", ["jit", "jit-closed", "grad", "vmap", "waveform"])
-def test_traced_run_on_several_devices_is_refused(graded, transform):
-    def peak(value):
-        sim = _scene(graded, amplitude=value if transform == "waveform" else 1.)
-        if transform not in ("waveform", "jit-closed"):
-            sim.add_material("block", eps_r=value)
+@pytest.mark.parametrize("kind,transform", [
+    *((kind, transform) for kind in _TRACED if kind != "none" for transform in ("grad", "vmap")),
+    ("eps", "jit"), ("none", "jit")])
+def test_traced_run_on_several_devices_is_refused(graded, kind, transform):
+    def power(value):
+        traced = _TRACED[kind](value)
+        sim = _scene(graded, **({} if isinstance(traced, dict) else {"waveform": traced}))
+        if isinstance(traced, dict):
+            sim.add_material("block", **traced)
             sim.add(Box((.012,)*3, (.018,)*3), material="block")
         result = sim.run(n_steps=8, compute_s_params=False, skip_preflight=True, devices=host_devices(2))
         return jnp.sum(jnp.abs(result.ntff_data.x_lo)**2)
 
-    call = {"jit": lambda: jax.jit(peak)(2.), "jit-closed": lambda: jax.jit(lambda: peak(2.))(),
-            "grad": lambda: jax.grad(peak)(2.), "waveform": lambda: jax.grad(peak)(2.),
-            "vmap": lambda: jax.vmap(peak)(jnp.array([2., 3.]))}[transform]
+    call = {"jit": lambda: jax.jit(power)(1.5), "grad": lambda: jax.grad(power)(1.5),
+            "vmap": lambda: jax.vmap(power)(jnp.array([1.5, 2.]))}[transform]
     with pytest.raises(RfxRefusal, match="ntff:witness-lane"):
         call()
 
