@@ -18,7 +18,8 @@ def _named_in(message, freqs):
     """The requested frequencies that a warning names, by itself or inside a range."""
     ends = [(float(a), float(b or a)) for text in re.findall(r"at ([\d., to]+) GHz the", message)
             for a, b in re.findall(r"([\d.]+)(?: to ([\d.]+))?", text)]
-    return [f for f in freqs if any(a - 1e-6 <= f/1e9 <= b + 1e-6 for a, b in ends)]
+    gap = min(1e-6, *np.diff(np.sort(freqs))/2e9)
+    return [f for f in freqs if any(a - gap <= f/1e9 <= b + gap for a, b in ends)]
 
 
 def _backscatter(n_steps, *, eps=1., sigma=0., **options):
@@ -101,6 +102,22 @@ def test_the_warning_names_every_frequency_that_may_change_and_no_other(settled)
     freqs = np.linspace(3e9, 7e9, 101)
     said, = _warned(freqs.tolist(), ["pass" if k in settled else "undetermined" for k in range(101)], .05)
     assert _named_in(said, freqs) == [f for k, f in enumerate(freqs) if k not in settled]
+
+
+@pytest.mark.parametrize("settled", [(), (1,)])
+def test_frequencies_that_differ_late_in_their_digits_are_told_apart(settled):
+    freqs = np.array([5000001000., 5000002000., 5000003000.])
+    said, = _warned(freqs.tolist(), ["pass" if k in settled else "undetermined" for k in range(3)], .05)
+    assert _named_in(said, freqs) == [f for k, f in enumerate(freqs) if k not in settled]
+
+
+def test_a_memory_refusal_does_not_say_that_a_longer_record_needs_more(monkeypatch):
+    from rfx import ringdown
+    monkeypatch.setattr(ringdown, "IDENTIFY_MEMORY_BOUND_BYTES", 2e7)
+    refused, said = _backscatter(1500, sigma=1e7)
+    judged, _ = _backscatter(3000, sigma=1e7)
+    assert "witness-memory" in refused.settling_witness["reason"] and judged.settling_witness["status"] == "pass"
+    assert len(said) == 1 and "more steps need more" not in said[0]
 
 
 def test_an_undecided_frequency_warns_only_when_its_late_record_matters():

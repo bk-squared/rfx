@@ -1257,7 +1257,9 @@ preserve the selection and its projection records. The witness records
 only the selected frequency bins and (theta, phi) pairs. Before stepping,
 admission checks the larger of two estimates against IDENTIFY_MEMORY_BOUND_BYTES.
 Setup includes the retained weights and workspace for constructing one face.
-Identification includes weights, the record and the largest pencil stage.
+Judging includes the weights, the drives, the records (two where a reference
+run is subtracted), a double-precision copy of one bin's record, and the
+largest pencil stage or, if larger, the subtraction, DFT replay or filtering.
 These estimates cover array storage and exclude compiler and runtime overhead.
 Float64 compact-dipole reproduction on both grids and
 synthetic exact-tail and named-refusal cases have regression coverage in

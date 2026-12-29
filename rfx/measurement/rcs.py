@@ -218,8 +218,9 @@ def compute_rcs(
         theta_obs/phi_obs). ``settling_witness`` says for each frequency
         whether the record was long enough for ``monostatic_rcs``, and one
         ``AccuracyWarning`` names those that may still change; one that is
-        undetermined only for a remainder below 1 % is not named. The
-        other angles are not judged.
+        undetermined only for a remainder below 1 % is not named. Where
+        the pulse has not passed when the record ends, the warning says so
+        and names no frequency. The other angles are not judged.
         With ``phase_reference`` set, ``ScatteringResponse.rcs`` holds the
         RCS normalized by the incident measured at that reference, consistent
         with its complex F components. Frequencies are the realized NTFF bins.

@@ -274,3 +274,49 @@ def test_a_record_near_the_memory_limit_is_admitted_at_the_rank_of_its_fit():
     plan = prepare_projection(box, grid, NTFFWitness((0,), ((.7, .2),)), 17000, freq_max=10e9, source_end=100,
                               **identification_settings()).witness
     assert plan.memory["peak_bytes"] < 1.4e9
+
+
+def _plan(n, *, bins=1, directions=1, records=1, source_end=100, **settings):
+    from rfx.grid import Grid
+    from rfx.measurement.farfield import make_ntff_box
+    from rfx.measurement.ntff_witness import NTFFWitness, prepare_projection
+    grid = Grid(freq_max=10e9, domain=(.03,)*3, dx=.003, cpml_layers=3)
+    freqs = np.array([3e9, 5e9, 7e9])[:bins]
+    box = make_ntff_box(grid, (.006,)*3, (.024,)*3, freqs)
+    declared = NTFFWitness(tuple(range(bins)), tuple((np.pi/2, .2*(k+1)) for k in range(directions)))
+    return freqs, prepare_projection(
+        box, grid, declared, n, freq_max=10e9, source_end=source_end, echo_bound=dict(tau_max=1e-12),
+        known_drives=(np.zeros(2*n, dtype=np.float32),), records=records, **{**identification_settings(), **settings}).witness
+
+
+@pytest.mark.parametrize("n,bins,directions,records,source_end", [
+    (4096, 1, 1, 1, 4091), (4096, 1, 3, 2, 4091), (40000, 1, 1, 2, 39850), (1500, 3, 2, 2, 300)])
+def test_judging_holds_no_more_memory_than_was_admitted(n, bins, directions, records, source_end):
+    import tracemalloc
+    from types import SimpleNamespace
+    from rfx.measurement.ntff_witness import judge_far_field
+    freqs, plan = _plan(n, bins=bins, directions=directions, records=records, source_end=source_end)
+    rng = np.random.default_rng(1)
+    ring = np.exp((2j*np.pi*2.3e9*plan.dt-6/n)*np.arange(n))[:, None, None, None]
+    runs = [SimpleNamespace(witness_channels=((k == 0)*ring + 1e-7*rng.normal(size=(n, bins, directions, 2)))
+                            .astype(np.complex64)) for k in range(records)]
+    y = runs[0].witness_channels - (runs[1].witness_channels if records > 1 else 0)
+    field = np.stack([plain_dft(y[:, k].reshape(n, -1), plan.dt, [f])[0].reshape(-1, 2) for k, f in enumerate(freqs)])
+    ff = SimpleNamespace(freqs=freqs, theta=np.array([np.pi/2]), E_theta=field[:, None, :, 0], E_phi=field[:, None, :, 1],
+                         phi=np.array([phi for _, phi in plan.declaration.directions]))
+    tracemalloc.start()
+    judge_far_field(ff, runs[0], plan, reference=runs[1] if records > 1 else None)
+    traced = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    before = sum(run.witness_channels.nbytes for run in runs) + plan.memory["projection_bytes"]
+    assert before + traced <= plan.memory["peak_bytes"]
+
+
+def test_a_memory_refusal_survives_pickling():
+    import pickle
+    from rfx.measurement.ntff_witness import WitnessMemoryRefused
+    with pytest.raises(WitnessMemoryRefused) as caught:
+        _plan(17000, identify_memory_bound_bytes=1e6)
+    back = pickle.loads(pickle.dumps(caught.value))
+    assert type(back) is WitnessMemoryRefused and str(back) == str(caught.value)
+    assert (back.needed_bytes, back.fewer_outputs_help) == (caught.value.needed_bytes, False)

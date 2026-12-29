@@ -57,10 +57,11 @@ class BackscatterRecord:
                 echo_bound=bound, records=records, **identification_settings())
         except WitnessMemoryRefused as refused:
             self.reason = f"cannot judge: {refused}"
-            fewer = "ask for fewer frequencies in one call, " if refused.fewer_outputs_help else ""
+            raising = "Ask for fewer frequencies in one call, raise" if refused.fewer_outputs_help else "Raise"
             self.advice = (f"The check needs at least {refused.needed_bytes / 1e9:.3g} GB, more than "
-                           f"rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES allows, and more steps need more: {fewer}raise that "
-                           "limit if the computer has the memory, or compare two record lengths yourself")
+                           f"rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES allows. Another number of steps can need more or "
+                           f"less, because a long record is thinned. {raising} that limit if the "
+                           "computer has the memory, or compare two record lengths yourself")
         except RfxRefusal as refused:
             self.reason = f"cannot judge: {refused}"
 
@@ -96,15 +97,26 @@ class BackscatterRecord:
                         advice=self.advice if status in ("undetermined", "fail") else "")
 
 
+def _in_ghz(freqs):
+    """The frequencies in GHz, in the fewest digits, six at least, that keep those that differ apart."""
+    different = len(np.unique(freqs))
+    for digits in range(6, 18):
+        text = [f"{f / 1e9:.{digits}g}" for f in freqs]
+        if len(set(text)) == different:
+            break
+    return text
+
+
 def _named(freqs, chosen):
     """Every chosen frequency; three or more neighbours among the requested ones are given as a range."""
+    text = _in_ghz(freqs)
     runs: list[list[str]] = []
     after_chosen = False
     for k in np.argsort(freqs, kind="stable"):
         if chosen[k]:
             if not after_chosen:
                 runs.append([])
-            runs[-1].append(f"{freqs[k] / 1e9:.6g}")
+            runs[-1].append(text[k])
         after_chosen = bool(chosen[k])
     return ", ".join(f"{run[0]} to {run[-1]}" if len(run) > 2 else ", ".join(run) for run in runs) + " GHz"
 
@@ -123,7 +135,7 @@ def warn_unsettled(witness, n_steps):
         worst = np.flatnonzero(found == "fail")[np.argmax(share[found == "fail"])]
         parts.append(f"at {_named(freqs, found == 'fail')} the target may still ring when the record ends: the "
                      f"bound on what follows is above 1 % of the amplitude (up to {100 * share[worst]:.3g} % at "
-                     f"{freqs[worst] / 1e9:.6g} GHz)")
+                     f"{_in_ghz(freqs)[worst]} GHz)")
     if (found == "undetermined").any():
         reasons = witness["reason_per_frequency"]
         first = reasons[int(np.flatnonzero(found == "undetermined")[0])]

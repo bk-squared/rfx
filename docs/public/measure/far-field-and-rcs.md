@@ -275,8 +275,9 @@ to that volume the staircase volume differs from the body's by up to ±0.3 dB,
 which moves the result by about as much,
 so a mesh series on such meshes need not converge (λ/40, λ/60, λ/80 did not show it);
 choose meshes whose filled-cell volume matches the body's. Above ka 1.00 the
-volume-matched meshes were not run. It is always taken from the plain run,
-whatever you set for `subtract_incident_reference`.
+volume-matched meshes were not run. It is taken from the plain run,
+whatever you set for `subtract_incident_reference`; only with
+`phase_reference` is the run without the target subtracted from it too.
 
 **Bistatic.** With the default `subtract_incident_reference=False`, the
 **bistatic pattern is not validated**: off-backscatter angles can be several
@@ -420,7 +421,9 @@ part of this repository.
   the target may still ring at the frequencies it names, or the record is too
   short to tell. A number of steps in the warning is the shortest record that
   can be judged, not one that is sure to be settled: raise `n_steps` until the
-  warning goes or two record lengths agree. `settling_witness` holds the verdict for each frequency. Only the
+  warning goes or two record lengths agree. The bound behind the warning is
+  conservative, so a value that has already settled can get it too.
+  `settling_witness` holds the verdict for each frequency. Only the
   backscatter is judged; for other angles compare two record lengths.
 - **Directivity looks wrong** → sample the full sphere; a single cut gives
   the wrong total power.
