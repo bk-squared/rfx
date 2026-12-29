@@ -26,7 +26,8 @@ The map, ``y (n, C) -> completed spectra (nf, C)``, is the research lane's E3':
   D>1 the optional guard data restore dropped eigenvalues to B, D and the
   frozen residue solve for this step only. Only the original joint poles
   move in the refit. This agrees with model tangents at zero residual
-  in the augmented fit. D1 retains its original-window arithmetic.
+  in the augmented fit. D1 retains its original-window arithmetic for the
+  value; its derivative also fits the growing poles the value leaves out.
   The original zero step supplies the value even if the guard derivative
   is refused, so ``s(y) == s0`` bit for bit.
 * RESIDUES re-fitted differentiably at ``s(y)`` (QR of the traced basis).
@@ -88,6 +89,8 @@ STATUS_JOINT_BASIS_RANK = 9
 STATUS_GUARD_CAPACITY = 10
 STATUS_GUARD_RANK = 11
 STATUS_GUARD_NONFINITE = 12
+STATUS_GROWING_RANK = 13
+STATUS_GROWING_NONFINITE = 14
 
 
 @jax.tree_util.register_pytree_node_class
@@ -435,11 +438,13 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     the frozen Gauss-Newton rule agrees on model tangents, without claiming
     the derivative of a host pencil on arbitrary residual content.
     ``aux['fit_status']`` is private; callback poles and masks survive a
-    residue refusal. D1 executes its existing numerical path without checks.
+    residue refusal. D1 computes its value on its own path without checks.
 
     Derivatives. For D>1, ``guard`` is the four extra outputs of
     ``host_poles(guard=True)``. If any eigenvalues were dropped, the frozen
-    pole derivative jointly fits them with the original columns. The
+    pole derivative jointly fits them with the original columns. On D=1
+    nothing is dropped there, but the value fits no discarded growing pole;
+    the pole derivative jointly fits those with the kept ones. The
     residue refit and tail use only the original columns. Capacity, rank
     or finiteness failure of the augmented step gives a NaN derivative
     and a separate ``aux['derivative_status']``, preserving the value.
@@ -483,15 +488,16 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     fit_poles = jnp.where(mask > 0, s0, jnp.log(INERT_LAMBDA)/dt)
     fitted = fit_window(Yw, fit_poles, dt, mask_c, pole_step=_pole_step,
                         constant_poles=mutation == "poles_constant", factors=factors,
-                        return_bounded=bool(factors), guard=guard, **clock)
+                        return_bounded=bool(factors), guard=guard,
+                        growing=None if factors else (s0, role == 1, turns), **clock)
     if factors and guard is not None:
         fitted, derivative_status = fitted
     if factors:
         s, c, c0, ds, fit_status = fitted[:5]
     else:
-        s, c, c0, ds = fitted
+        (s, c, c0, ds), others, derivative_status = fitted
         fit_status = jnp.asarray(STATUS_OK, jnp.int32)
-        s = jnp.where(role == 1, s0, s)
+        s = jnp.where(role == 1, s0 + others, s)
     from rfx.measurement.ringdown_joint import JointCoefficients
     reference = jax.lax.stop_gradient(jnp.where(s0.real > 0, (len(Yw)-1)*dt, 0.))
     filtered = fitted[5] if len(fitted) == 6 else c*jnp.exp(s*reference)[:, None]
@@ -523,7 +529,7 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     aux = {"s_pencil": s0, "mask": mask, "delta_s": ds, "s": s, "c": c, "c0": c0,
            "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n,
            "fit_status": fit_status, "coefficient_record": record}
-    if factors and guard is not None:
+    if not factors or guard is not None:
         aux["derivative_status"] = derivative_status
     return spectra, aux
 
