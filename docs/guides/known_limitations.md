@@ -1302,9 +1302,9 @@ cell under the strip. Wider cells beside the strip then make the load too weak. 
 12.9 with a declared 47.6 ohm, and cells that grow by 1.3 away from the strip up to 44 µm, the resistance is 2.9, 4.6
 and 5.7 times the declared one with 12, 24 and 34 cells across the strip. Other graded meshes gave up to 9 times. A
 narrow strip is affected on an even mesh too: 2.0 times on this line. On a 50 ohm line, 593 µm on 254 µm of eps_r 3.66,
-it is 1.2 times on an even mesh and 1.4 to 2.0 times with 24 cells across and cells that grow away from the strip. The
-end of the line then reflects part of the wave: records ring longer, and fields driven by the port come from a wrong
-source resistance. The S-matrix of `compute_msl_s_matrix` does not depend on the load once the records have settled. No
+it is 1.2 times on an even mesh, 1.4 to 1.8 times with 24 cells across and cells that grow away from the strip, and up to 2.0
+times on other graded meshes. The end of the line then reflects part of the wave: records ring longer, and fields driven by
+the port come from a wrong source resistance. The S-matrix of `compute_msl_s_matrix` does not depend on the load once the records have settled. No
 message is given.
 
 What to do: give the port `mode="uniform"` on a graded mesh, or where the strip is narrower than its substrate is thick.
