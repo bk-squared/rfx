@@ -1554,17 +1554,19 @@ The settling verdict reads the S entry's record-end error: a channel's tail shar
 Tracker: #3930
 
 A growing pole is left out of the completed value, and the derivative accounts for its motion by fitting it together
-with the kept poles. On a record that is not decimated for pole identification, a pole does not get this fit where
-- it lies so close to others that the fit would magnify the rounding of the record more than about 840 times in single
-  or 100 000 times in double precision, or it overlaps with such a pole in the window; or
-- the growing part is so weak that the magnified rounding could weigh as much as its effect.
+with the kept poles. On a record that is not decimated for pole identification, this fit is used where the growing
+poles can move the record by more than three times the rounding that the fit magnifies. All poles of a record then take
+their derivative from it. Otherwise the derivative ignores the growing part.
 
-The derivative then ignores the growing part. In the second case the error stays about as small as the share of the
-growing part: at most 0.3 % for a share of 1e-3. In the first it can be as large as the slope. In a sweep of about
-1,000 groups of two to four poles with neighbours 0.03 to 1.5 resolution cells apart, and growing parts of 1e-3 to 10
-times the kept mode, the slope of 1/Q was more than 1 % off in 37 groups in single precision, all with neighbours less
-than 0.3 of a cell apart, and in 3 in double precision, less than 0.05 apart. The value is not affected. Double
-precision or a longer record separates the poles.
+The magnified rounding matters where poles lie much closer together than one resolution cell (the inverse length of
+the identification window) and the growing part is weak, or where the damping is very small and the amplitudes move
+much more than it does. In a sweep of about 1,000 groups of two to four poles with neighbours 0.03 to 1.5 cells apart,
+and growing parts of 1e-3 to 10 times the kept mode, the slope of 1/Q was more than 1 % off in 7 groups in single
+precision and in none in double precision. In a second sweep the growing part was 0.1 to 2 % of the kept mode, and the
+amplitude moved ten times as much as the damping. There single precision gave the slope to 0.1 % in the median and 1.1
+% at worst for a Q of 3,000, and to 2 % and 7 % for a Q of 60,000. Four poles within a tenth of a cell can still give
+a wrong slope of the completed spectrum in either precision. The value is not affected. Double precision or a longer
+record separates the poles.
 
 ### Mode amplitude and phase after decimation
 

@@ -18,6 +18,12 @@ from rfx.ringdown import _jax as rj
 NOISE_FLOOR = 1e-9
 """Least relative noise assumed of a record: a pole search in float64 leaves about that much."""
 
+MARGIN = 3.
+"""The joint step is taken when it can gain this many times the noise that it magnifies.
+
+The amplitudes may move several times as much as the poles, and the rounding of their motion is magnified too.
+"""
+
 
 def solve(y, exponent, kept, growing, dt, unit):
     """Factors of the joint Gauss-Newton step, ``ds = sum_c M[:, :, c] Q^H dy[:, c]``, and whether to take it.
@@ -34,7 +40,7 @@ def solve(y, exponent, kept, growing, dt, unit):
     ``joint`` compares two errors, each summed over its poles with their share of
     the record. The joint step magnifies the record's noise, its rounding ``unit``.
     Without it, the motion of the growing poles is missed; their rates say how
-    large that is. All poles take the step or none: a completed value depends on
+    large that is, up to :data:`MARGIN`. All poles take the step or none: a completed value depends on
     the motion of all of them together, and two rules in one record do not add up.
     """
     (n, channels), k = y.shape, len(exponent)
@@ -74,7 +80,7 @@ def solve(y, exponent, kept, growing, dt, unit):
     share, late = np.linalg.norm(amplitude/rms, axis=1), growing[active]
     magnified = np.sum((share*np.linalg.norm(inverse, axis=1))[~late])*noise
     missed = np.sum((share*np.abs(s.real)*n)[late])
-    return fields, q, m, bool(magnified < missed)
+    return fields, q, m, bool(MARGIN*magnified < missed)
 
 
 @jax.custom_jvp

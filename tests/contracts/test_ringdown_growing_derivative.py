@@ -170,7 +170,7 @@ def _together(*parts):
 @pytest.mark.parametrize("record, dtype, completed, tolerance", [
     (_together((1., _line(-.003, 0, .3)), (.8, _line(-.002, 1.3, 1.3)), (.1, _line(.002, 1.32, .8))), jnp.float32, True, 2e-3),
     (_together((1., _line(-.003, 0, .3)), (.8, _line(-.00025, .7, 1.3)), (.1, _line(.00025, .705, .8))), jnp.float64, True, 1e-4),
-    (_together((1., _line(-.0005, 0, .3)), (.001, _line(.0005, .1, .8, moves=20.))), jnp.float32, False, 4e-3)],
+    (_together((1., _line(-.0005, 0, .3)), (.001, _line(.0005, .1, .8, moves=20.))), jnp.float64, False, 1e-6)],
     ids=["one of two kept lines beside it", "the same, closer, in double precision", "weak, but moving 20 times as fast"])
 def test_all_poles_take_the_step_of_the_wider_fit(record, dtype, completed, tolerance):
     """Two rules in one record, one for each kept line, put the completed bin off by 5 and 14 %."""
@@ -203,6 +203,16 @@ def test_kept_poles_that_coincide_do_not_cost_the_derivative_of_another():
 
         slopes = jax.jvp(damping, (y,), (tangent,))[1], jax.grad(lambda p: damping(y+p*tangent))(0.)
     np.testing.assert_allclose(slopes, .008/(.2*np.pi), rtol=1e-6)
+
+
+def test_magnified_rounding_does_not_replace_a_right_slope():
+    """Q 31,000 and an amplitude that moves ten times as much as the damping, beside a weak growing line."""
+    def record(p):
+        return ((1+10*p)*_line(-1e-5, 0, .3)(p) + .02*_line(1e-5, .075, .8, moves=0.)(p))[:, None]
+
+    *ratios, growing = _slopes(record, jnp.float32, 100e9, 16, 1e-6, 1e-6)
+    assert growing == 2
+    np.testing.assert_allclose(ratios, 1., rtol=.05)
 
 
 def test_a_growing_pole_that_moves_less_than_the_rounding_is_left_out():
