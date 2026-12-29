@@ -90,7 +90,9 @@ def _warn_if_ringdown_truncated(
         and _memory_only_reason(witnesses[i]['reason'])
         for i in np.flatnonzero(hot))
     consequence_text = f" {consequence}." if consequence and not memory_only else ""
-    if not poles and any(not unknown[i] for i in np.flatnonzero(hot)):
+    standing = [witnesses[i]['static_reason'] for i in np.flatnonzero(hot)
+                if witnesses is not None and i < len(witnesses) and 'static_reason' in witnesses[i]]
+    if not poles and not standing and any(not unknown[i] for i in np.flatnonzero(hot)):
         consequence_text += " A failing record-end witness means lengthen the record."
     memory_refused = witnesses is not None and any(
         unknown[i] and 'rfx.ringdown.IDENTIFY_MEMORY_BOUND_BYTES' in witnesses[i]['reason']
@@ -107,6 +109,8 @@ def _warn_if_ringdown_truncated(
                   "port's H near cutoff decays as t^-3/2). Run a longer fixed record: until_decay stops on field "
                   "energy and does not judge this per-bin budget, and until_identified does not yet admit "
                   "waveguide ports. " + advice)
+    if standing and not poles:
+        advice = f"{standing[0][0].upper()}{standing[0][1:]}. Without that, do not quote "
     if poles:
         named = "; ".join(
             f"{pole['frequency_hz'] / 1e9:.6g} GHz, e-folding {pole['e_folding_steps']:,.6g} steps, "

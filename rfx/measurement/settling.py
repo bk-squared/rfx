@@ -58,6 +58,33 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
                        "skipped_records": list(result.skipped_records)}
 
 
+def _port_plane_points(cfgs, positions):
+    """Points on the recorded planes of all ports; the transit is read along the axis of the driven port.
+
+    A plane across another axis spans its aperture along that one. The configs hold the aperture in cells, so its ends
+    are placed from the port on that axis by the widest cell known there.
+    """
+    axes = {getattr(cfg, "normal_axis", "x"): cfg for cfg in cfgs}
+    points = []
+    for cfg in cfgs:
+        normal = getattr(cfg, "normal_axis", "x")
+        ends = np.zeros((2, 3))
+        for axis, port in axes.items():
+            if axis == normal:
+                continue
+            side = "uv"[("xyz".replace(normal, "")).index(axis)]
+            cell = max(float(np.max(np.asarray(getattr(cfg, f"{side}_widths")))), float(port.normal_pitch or port.dx))
+            for end, name in zip(ends, ("lo", "hi")):
+                end["xyz".index(axis)] = (float(port.source_x_m)
+                                          + (getattr(cfg, f"{side}_{name}") - port.x_index) * cell)
+        for field in positions:
+            for end in ends if len(axes) > 1 else ends[:1]:
+                point = end.copy()
+                point["xyz".index(normal)] = float(getattr(cfg, field))
+                points.append(point)
+    return points
+
+
 def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
                                    return_detail: bool = False, reader=None,
                                    drive_index=None, reference_only=False, _result_axis=False, port_of=None,
@@ -94,15 +121,8 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
         hasattr(cfg, name) and not is_tracer(getattr(cfg, name))
         for cfg in final_cfgs for name in timing_fields)
     source_end = None
-    axes = {getattr(cfg, "normal_axis", "x") for cfg in final_cfgs}
-    if final_cfgs and timing_available and len(axes) == 1:
-        axis = "xyz".index(axes.pop())
-        planes = []
-        for other in final_cfgs:
-            for field in positions:
-                point = np.zeros(3)
-                point[axis] = float(getattr(other, field))
-                planes.append(point)
+    if final_cfgs and timing_available:
+        planes = _port_plane_points(final_cfgs, positions)
         source_end = injection_end(n_record, final_cfgs[0].dt, records=planes,
                                    waveguide_ports=final_cfgs)
     try:

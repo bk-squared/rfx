@@ -687,7 +687,8 @@ def compute_msl_s_matrix(
     _warn_if_ringdown_truncated(
         settling_db_runs,
         tuple(pe.name for pe in entries),
-        num_periods=num_periods, witnesses=settling_details,
+        n_steps=n_steps,
+        num_periods=None if n_steps is not None else num_periods, witnesses=settling_details,
     )
     if passivity_correction is not None and not is_tracer(passivity_correction):
         _warn_if_passivity_projected(passivity_correction, freqs_arr)

@@ -183,6 +183,10 @@ def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
         getattr(result, 'time_series', None), probe_info, warn=warn,
         source_end_index=source_end, dt=dt, freqs=field_bins, freq_max=freq_max,
         closing_bound=getattr(result, 'settling_echo_bound', None))
+    if field_reads:
+        from rfx.measurement.static_tail import with_sheet_shares
+        probe_detail = with_sheet_shares(probe_detail, result, dt, field_bins)
+        probe_db = probe_detail['db']
     if field_bins is not bins:
         probe_detail = aligned_detail(probe_detail, np.isin(bins, field_bins))
     probe_detail = {**probe_detail, 'reads': field_reads}

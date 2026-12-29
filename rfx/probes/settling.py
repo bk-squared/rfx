@@ -229,6 +229,9 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
         selected, return_detail=True, dt=dt, freqs=freqs, freq_max=freq_max,
         source_end_index=source_end_index, rounding_groups=groups,
         scale_groups=scale_groups, closing_bound=closing_bound)
+    worst, detail = _with_static(selected, scale_groups, dt, freqs, source_end_index, worst, detail)
+    worst, detail = _with_left_out(selected, dict(
+        return_detail=True, dt=dt, freqs=freqs, freq_max=freq_max, source_end_index=source_end_index), worst, detail)
     per_record = detail["per_record_db"]
     finite = {name: value for name, value in per_record.items() if np.isfinite(value)}
     qualifier = "" if independent else SOURCE_DOMINATED_QUALIFIER
@@ -241,3 +244,55 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
                                and [groups.get(other) for other, _ in selected]
                                .count(groups[name]) < 2),
         "qualifier": qualifier}
+
+
+def _with_static(selected, scale_groups, dt, freqs, source_end, worst, detail):
+    """Count what a field standing after the source adds beyond the record, for each probe that is judged at a bin."""
+    from rfx.measurement.static_tail import BAR, standing_shares, with_static_share
+
+    bins = np.asarray(freqs, dtype=float).reshape(-1) if freqs is not None else np.zeros(0)
+    lengths = {len(record) for _, record in selected}
+    if detail["status"] == "absent" or source_end is None or not bins.size or len(lengths) != 1:
+        return worst, detail
+    n = lengths.pop()
+    start = max(int(source_end), n // 2)
+    if n - start < 20:
+        return worst, detail
+    names = [name for name, _ in selected]
+    shares, spectrum = standing_shares(np.stack([np.asarray(record) for _, record in selected], axis=1), dt, bins,
+                                       (start, (start + n) // 2))
+    keys = [scale_groups.get(name, name) for name in names]
+    strongest = np.stack([spectrum[:, [k == key for k in keys]].max(axis=1) for key in keys], axis=1)
+    shares = np.where(spectrum >= BAR * strongest, shares, 0.)
+    row = with_static_share(detail, shares[0].max(axis=1), shares[1].max(axis=1),
+                            [names[i] for i in shares[0].argmax(axis=1)], bins)
+    return (row["db"] if "static_reason" in row else worst), row
+
+
+def _with_left_out(selected, options, worst, detail):
+    """A probe too weak to be judged at any frequency withdraws a pass, unless it passes by itself.
+
+    The strongest probe of a component sets the level below which another is not judged. A part of the structure that
+    still rings behind a weak probe would then stay out of a verdict that says ``pass`` for the whole run.
+    """
+    from rfx.sources.waveguide_port import settling_db_from_named_records
+
+    rows = detail.get("dropped_per_bin") or ()
+    if detail["status"] != "pass" or not rows:
+        return worst, detail
+    left_out = sorted(set.intersection(*(set(row["channels"]) for row in rows)))
+    failed = []
+    for name, record in selected:
+        if name in left_out:
+            db, own = settling_db_from_named_records([(name, record)], **options)
+            _, own = _with_static([(name, record)], {}, options["dt"], options["freqs"], options["source_end_index"], db, own)
+            if own["status"] != "pass":
+                failed.append(f"{name} (alone: {own['status']})")
+    detail = {**detail, "left_out_records": left_out}
+    if not failed:
+        return worst, detail
+    return float("nan"), {
+        **detail, "status": "undetermined", "db": float("nan"),
+        "reason": f"{', '.join(failed)} stays below 1 % of the strongest probe of the same component at every frequency "
+                  "read, so the verdict does not cover the part of the structure it stands in. Judge that part by a run "
+                  "with this probe alone, or remove the probe if nothing is read there"}
