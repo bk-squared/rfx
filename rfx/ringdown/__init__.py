@@ -2193,10 +2193,6 @@ def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> s
         return "derivative refused: guard poles make the augmented fit rank deficient"
     if code == rj.STATUS_GUARD_NONFINITE:
         return "derivative refused: guard poles give a non-finite augmented fit"
-    if code == rj.STATUS_GROWING_RANK:
-        return "derivative refused: discarded growing poles make the augmented fit rank deficient"
-    if code == rj.STATUS_GROWING_NONFINITE:
-        return "derivative refused: discarded growing poles give a non-finite augmented fit"
     if code == rj.STATUS_TRACED_FIT_RANK:
         return "the traced filtered residue basis is numerically rank deficient at the working precision"
     if code == rj.STATUS_TRACED_POLE_STEP_RANK:

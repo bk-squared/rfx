@@ -1549,6 +1549,18 @@ Ring-down completion, kept amplitude and non-decaying kept content, in `run(ring
 
 The settling verdict reads the S entry's record-end error: a channel's tail share can exceed 1e-2 at a band-edge bin while the S error stays below it (shorted line at 38 ns, 13.49 GHz: 1.07e-2 against 0.0048).
 
+### Derivative of a completed ring-down right beside a growing pole
+
+Tracker: #3930
+
+A growing pole is left out of the completed value, and the derivative accounts for its motion with a column of its own.
+On a record that is not decimated for pole identification, a growing pole too close to another pole for the working
+precision gets no such column: when the two complex frequencies (damping included) differ by less than 0.19 divided by
+the length of the identification window in single precision, or 0.007 in double precision. The derivative of 1/Q of the
+pole beside it is then off by an amount that follows the size of the growing part: 0.1 to 0.3 % for one of 1e-3 of the
+kept mode, 60 to 140 % for an equally strong one. The value is not affected. Double precision or a longer record
+separates the two.
+
 ### Mode amplitude and phase after decimation
 
 Tracker: #3174

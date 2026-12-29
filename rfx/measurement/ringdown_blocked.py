@@ -200,7 +200,7 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
     words of ``s0`` and of the guard poles (:func:`step_exponential`).
     ``growing`` is for D=1 (:func:`_with_growing`): the discarded growing
     poles, their flags and phase words. The result is then paired with their
-    step and with the derivative status.
+    step.
     """
     if factors:
         clock = {} if turns is None else {'turns': turns, 'guard_turns': guard_turns}
@@ -220,10 +220,10 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
         _, q2 = _project(y, frozen_s, dt, mask, blocks, plan, turns)
         ds = pole_step(q2, ghat, weights, mask)
     if growing is not None:
-        ds, others, status = _with_growing(y, ds, frozen_s, dt, mask, growing, pole_step, constant_poles)
+        ds, others = _with_growing(y, ds, frozen_s, dt, mask, growing, pole_step, constant_poles)
     s = s0 + ds
     c = _refit(y, s, frozen_s, dt, mask, blocks, c0, plan, turns)
-    return (s, c, c0, ds) if growing is None else ((s, c, c0, ds), others, status)
+    return (s, c, c0, ds) if growing is None else ((s, c, c0, ds), others)
 
 
 def _filtered_data(y, factors):
@@ -526,30 +526,43 @@ def _whole_step(b, poles, active, dt, turns, length, factors, pole_step, constan
     return step, bad, code != STATUS_OK
 
 
+def _apart(poles, others, flags, span):
+    """The flagged poles whose own columns the frozen step can tell from those of every other pole.
+
+    Two poles a distance d apart span their columns and slopes with a condition that grows as 1/(d span)**3,
+    and the step loses its square. The limit on d span is 1.2 in single and 0.04 in double precision; there
+    the damping slope of an equally strong pair is still right to about 1 %.
+    """
+    limit = (5e3*float(jnp.finfo(poles.dtype).eps)**.5)**(1/3)
+    distance = jnp.abs(poles[:, None] - poles[None, :])*span
+    near = (others | flags)[None, :] & ~jnp.eye(len(poles), dtype=bool) & (distance < limit)
+    return flags & ~jnp.any(near, axis=1)
+
+
 def _with_growing(y, ds, s0, dt, mask, growing, pole_step, constant_poles):
     """D=1: the value fits the kept poles alone, its derivative also the discarded growing ones.
 
     A discarded component still moves with the design. Fitted without its
     column, that motion lands on the kept poles. ``growing`` is ``(poles,
     flags, turns)`` over all slots. The zero step ``ds`` stays the value.
-    Return it, the zero step of the growing poles, and the derivative status.
+    Return it and the zero step of the growing poles. A growing pole that is
+    not :func:`_apart`, and every one of a rank-deficient or non-finite fit,
+    stays out: the derivative is then that of the kept poles alone.
     """
-    from rfx.ringdown._jax import STATUS_GROWING_NONFINITE, STATUS_GROWING_RANK, STATUS_OK
-
     poles, flags, turns = growing
     poles = jax.lax.stop_gradient(jnp.where(flags, poles, s0))
+    flags = _apart(poles, mask != 0, flags, (len(y)-1)*dt)
+    alone = jnp.zeros_like(ds)
 
     def whole():
         active = ((mask != 0) | flags).astype(mask.dtype)
         clock = () if turns is None else (turns,)
         step, bad, short = _whole_step(y, poles, active, dt, clock, len(y), (), pole_step, constant_poles)
-        reason = jnp.where(bad, STATUS_GROWING_NONFINITE, jnp.where(short, STATUS_GROWING_RANK, STATUS_OK))
-        return step, reason.astype(jnp.int32)
+        failed = bad | short
+        return jnp.where(failed | flags, ds, step), jnp.where(~failed & flags, step, alone)
 
-    step, status = jax.lax.cond(jnp.any(flags), whole, lambda: (ds, jnp.int32(STATUS_OK)))
-    refused = status != STATUS_OK
-    kept = _guarded_step(ds, jnp.where(flags, 0, step), refused)
-    return kept, _guarded_step(jnp.zeros_like(ds), jnp.where(flags, step, 0), refused), status
+    kept, others = jax.lax.cond(jnp.any(flags), whole, lambda: (ds, alone))
+    return _guarded_step(ds, kept, False), _guarded_step(alone, others, False)
 
 
 def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False, *,
