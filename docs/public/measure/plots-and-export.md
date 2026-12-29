@@ -254,11 +254,8 @@ can rebuild the simulation.
   its own. The header of each script lists what that tool does differently, and a
   design with a part neither tool can take raises `UnsupportedDesignFeature`.
   One model has been run in both tools without an edit: a WR-90 guide with two
-  metal fins and two waveguide ports, 8.2 to 12.4 GHz, against mode matching. On
-  the finest of four meshes CST is within 0.005 in |S11| and |S21| and 1.0° in
-  phase, and on the finest of three HFSS is within 0.0051 and 0.5°. At those
-  meshes both agree with rfx within 0.06 dB. Scripts with lumped or microstrip
-  ports, metal sheets or open faces have not been run in either tool.
+  metal fins and two waveguide ports, 8.2 to 12.4 GHz. Scripts with lumped or
+  microstrip ports, metal sheets or open faces have not been run in either tool.
 - `export_geometry_json`, `save_experiment_report` and
   `save_simulation_dataset` write the kind of every face as `boundary_faces`
   (a JSON object), as the run solves it: the side faces of an open plane wave
