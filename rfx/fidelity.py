@@ -106,8 +106,9 @@ def _contract_refusals(sim, grid, nonuniform):
     return out
 
 
-THICK_METAL_EDGES = ("its size is read at its faces; a free edge is solved up to about a quarter cell longer, and "
-                     "the edge rule for zero-thickness sheets does not apply to it")
+THICK_METAL_EDGES = ("its size is read at its faces; a free edge is solved up to about a quarter cell longer where no "
+                     "wave runs along it; the phase constant of a trace errs more, so refine its mesh. The edge rule for "
+                     "zero-thickness sheets does not apply to it")
 
 
 def _max_run_length(mask, axis):
