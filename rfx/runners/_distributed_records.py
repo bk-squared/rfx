@@ -230,8 +230,9 @@ class TimePlaneRecords:
                  in_specs=(P("x"), _field_specs(state), P()), out_specs=P("x"), check_rep=False)
         def apply(local, fields, n, *, rank):
             frames = lax.switch(rank, branches, fields)
+            zero = jnp.zeros((), n.dtype)
             return tuple(lax.dynamic_update_slice(
-                history, value[None, None], (0, n, 0, 0))
+                history, value[None, None], (zero, n, zero, zero))
                 for history, value in zip(local, frames))
         return apply(ranks, buffer, state, step)
 
@@ -316,12 +317,13 @@ class SnapshotRecords:
             owned, frames = lax.switch(rank, branches, fields)
             write = owned & ((n + 1) % self.spec.interval == 0)
             row = jnp.minimum(n // self.spec.interval, self.frames - 1)
+            zero = jnp.zeros((), row.dtype)
             arrays = []
             for history, value in zip(local, frames):
                 old = lax.dynamic_index_in_dim(history[0], row, 0, keepdims=False)
                 value = jnp.where(write, value, old)
                 arrays.append(lax.dynamic_update_slice(
-                    history, value[None, None], (0, row) + (0,) * value.ndim))
+                    history, value[None, None], (zero, row) + (zero,) * value.ndim))
             return tuple(arrays)
         return apply(ranks, buffer, state, step)
 
