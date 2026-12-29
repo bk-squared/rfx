@@ -268,28 +268,31 @@ def run_steps(carry, invariants, waves, ranks, advance, *, n_steps, n_warmup, ch
               compile_loop=jax.jit, scan_loop=jax.lax.scan, owned_start=False):
     """Drive canonical slab steps, including warmup and checkpoint segments.
 
-    ``owned_start`` lets an untraced loop write into the starting E, H and absorber
-    arrays, which are deleted. Pass it only where each of them has its own buffers
-    and no caller keeps one. The graded path starts all six fields from one array.
+    An untraced loop writes into the starting record arrays, which are deleted.
+    ``owned_start`` extends that to the starting E, H and absorber arrays. Pass it
+    only where each of them has its own buffers and no caller keeps one. The graded
+    path starts all six fields from one array.
     """
     check_map_count()
     from rfx.core.jax_utils import _REGION
-    owned = {}
+    owned, carry = {}, dict(carry)
+    if 'records' in carry:
+        owned['records'] = carry.pop('records')
     if owned_start:
-        if _REGION.get() is None and not any(
-                isinstance(a, jax.core.Tracer) for a in jax.tree.leaves((carry, invariants, waves, ranks))):
-            compile_loop = partial(compile_loop, donate_argnums=(4,))
-        owned = {'fields': tuple(carry['fdtd'][:6]), 'psi': carry.get('cpml')}
-        carry = {key: value for key, value in carry.items() if key != 'cpml'}
+        owned['fields'] = tuple(carry['fdtd'][:6])
+        if 'cpml' in carry:
+            owned['cpml'] = carry.pop('cpml')
         carry['fdtd'] = carry['fdtd']._replace(**dict.fromkeys(carry['fdtd']._fields[:6]))
+    if owned and _REGION.get() is None and not any(
+            isinstance(a, jax.core.Tracer) for a in jax.tree.leaves((carry, invariants, waves, ranks, owned))):
+        compile_loop = partial(compile_loop, donate_argnums=(4,))
 
     @compile_loop
     def run_fn(carry, invariants, waves, ranks, owned):
-        if owned:
+        carry = {**carry, **{key: value for key, value in owned.items() if key != 'fields'}}
+        if 'fields' in owned:
             state = carry['fdtd']
-            carry = dict(carry, fdtd=state._replace(**dict(zip(state._fields[:6], owned['fields']))))
-            if owned['psi'] is not None:
-                carry['cpml'] = owned['psi']
+            carry['fdtd'] = state._replace(**dict(zip(state._fields[:6], owned['fields'])))
         step = partial(advance, invariants=invariants, ranks=ranks)
         xs = (jnp.arange(n_steps, dtype=jnp.int32), waves)
         warm = None
