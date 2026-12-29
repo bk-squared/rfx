@@ -3,6 +3,8 @@
 The value leaves the growing component out of its fit. Its motion with the
 design must not land on the pole that is kept.
 """
+from concurrent.futures import ThreadPoolExecutor
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -76,8 +78,28 @@ def test_damping_derivative_beside_a_discarded_growing_pole(ratio):
             np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=0, equal_nan=False)
 
 
-def _slopes(record, dtype, target, K, unit_tol, sv_rel, identify=None):
-    """d(1/Q) at ``target`` by forward and reverse mode over the central difference, and the growing poles found."""
+def test_the_host_call_keeps_double_precision_in_another_thread(monkeypatch):
+    """JAX may run a host call in a thread of its own, where the caller's ``enable_x64()`` is off."""
+    call = jax.pure_callback
+
+    def in_a_thread(work, *args):
+        with ThreadPoolExecutor(1) as pool:
+            return pool.submit(work, *args).result()
+
+    def moved(host, shapes, *inputs, vmap_method=None):
+        def cut(tree):
+            return jax.tree.map(lambda v: np.asarray(jnp.asarray(v)), tree)
+        return call(lambda *given: in_a_thread(lambda: cut(host(*cut(given)))), shapes, *inputs, vmap_method=vmap_method)
+
+    monkeypatch.setattr(jax, "pure_callback", moved)
+    test_damping_derivative_beside_a_discarded_growing_pole(1.)
+
+
+def _slopes(record, dtype, target, K, unit_tol, sv_rel, identify=None, completed=False):
+    """d(1/Q) at ``target``, or d(Re S) of its completed bin, forward and reverse mode over the central difference.
+
+    The last entry is the number of growing poles found.
+    """
     start, n = 23, 215
 
     def found(window):
@@ -86,15 +108,17 @@ def _slopes(record, dtype, target, K, unit_tol, sv_rel, identify=None):
 
     def damping(y):
         s0, mask, _, arg, _, *guard = rj.host_poles(identify or found, y[start:], K, DT, np.array([target]), guard=True)
-        _, aux = rj.completion(y, DT, np.array([target]), start, s0, mask.astype(rj.working_dtypes()[0]), arg,
+        spectrum, aux = rj.completion(y, DT, np.array([target]), start, s0, mask.astype(rj.working_dtypes()[0]), arg,
                                factors=(), return_aux=True, guard=guard)
-        return rd.select_pole(aux["s"], jnp.where(mask == 3, 0, mask), target, (n-start)*DT)[1], jnp.sum(mask == 3)
+        inverse_q = rd.select_pole(aux["s"], jnp.where(mask == 3, 0, mask), target, (n-start)*DT)[1]
+        return 1e9*spectrum[0, 0].real if completed else inverse_q, jnp.sum(mask == 3)
 
     y = jnp.asarray(record(0.), dtype)
     tangent = jnp.asarray((record(1e-6)-record(-1e-6))/2e-6, dtype)
     _, forward, growing = jax.jvp(damping, (y,), (tangent,), has_aux=True)
     reverse = jax.grad(lambda p: damping(y+p*tangent)[0])(dtype(0.))
-    central = (float(damping(jnp.asarray(record(.05), dtype))[0])-float(damping(jnp.asarray(record(-.05), dtype))[0]))/.1
+    h = .05 if dtype is jnp.float32 else .005
+    central = (float(damping(jnp.asarray(record(h), dtype))[0])-float(damping(jnp.asarray(record(-h), dtype))[0]))/(2*h)
     return float(forward)/central, float(reverse)/central, int(growing)
 
 
@@ -135,18 +159,39 @@ def test_a_growing_pole_right_beside_another_leaves_the_slope_right(record, dtyp
     np.testing.assert_allclose(ratios, 1., rtol=2e-3)
 
 
+def _line(rate, cells, phase, moves=1.):
+    return lambda p: np.exp(rate*(1+moves*p)*U)*np.cos((.2*np.pi+2*np.pi*cells/192)*U+phase)
+
+
+def _together(*parts):
+    return lambda p: sum(size*line(p) for size, line in parts)[:, None]
+
+
+@pytest.mark.parametrize("record, dtype, completed, tolerance", [
+    (_together((1., _line(-.003, 0, .3)), (.8, _line(-.002, 1.3, 1.3)), (.1, _line(.002, 1.32, .8))), jnp.float32, True, 2e-3),
+    (_together((1., _line(-.003, 0, .3)), (.8, _line(-.00025, .7, 1.3)), (.1, _line(.00025, .705, .8))), jnp.float64, True, 1e-4),
+    (_together((1., _line(-.0005, 0, .3)), (.001, _line(.0005, .1, .8, moves=20.))), jnp.float32, False, 4e-3)],
+    ids=["one of two kept lines beside it", "the same, closer, in double precision", "weak, but moving 20 times as fast"])
+def test_all_poles_take_the_step_of_the_wider_fit(record, dtype, completed, tolerance):
+    """Two rules in one record, one for each kept line, put the completed bin off by 5 and 14 %."""
+    with jax.enable_x64(dtype is jnp.float64):
+        *ratios, growing = _slopes(record, dtype, 100e9, 16, 1e-6, 1e-10 if dtype is jnp.float64 else 1e-6,
+                                   completed=completed)
+    assert growing == 2
+    np.testing.assert_allclose(ratios, 1., rtol=tolerance)
+
+
 def test_kept_poles_that_coincide_do_not_cost_the_derivative_of_another():
-    """Two equal kept poles make the wider fit rank deficient; the others still take their step from it."""
+    """A slow mode found twice makes the wider fit rank deficient; the line beside a growing one keeps its slope."""
     with jax.enable_x64():
         def found(window):
-            slow = -1e8*np.ones(2)
-            line = 1e12*np.array([-.004+.2j*np.pi, -.004-.2j*np.pi])
-            growing = 1e12*np.array([.002+.6j*np.pi, .002-.6j*np.pi])
-            poles = np.concatenate((line, slow, growing))
-            return JointPoleExtraction(poles, np.r_[np.ones(4, bool), np.zeros(2, bool)], np.r_[np.zeros(4, np.int32), np.ones(2, np.int32)])
+            slow, line = -1e8*np.ones(2), 1e12*np.array([-.004+.2j*np.pi, -.004-.2j*np.pi])
+            growing = 1e12*np.array([.002+1j*(.2*np.pi+.02), .002-1j*(.2*np.pi+.02)])
+            return JointPoleExtraction(np.concatenate((line, slow, growing)), np.r_[np.ones(4, bool), np.zeros(2, bool)],
+                                       np.r_[np.zeros(4, np.int32), np.ones(2, np.int32)])
 
         def record(p):
-            return (np.exp(-.004*(1+p)*U)*np.cos(.2*np.pi*U+.3))[:, None]
+            return (_line(-.004, 0, .3)(p) + .5*np.exp(-1e-4*U)*(1+p) + .3*np.exp(.002*(1+p)*U)*np.cos((.2*np.pi+.02)*U+.8))[:, None]
 
         start = 23
         y, tangent = jnp.asarray(record(0.)), jnp.asarray((record(1e-6)-record(-1e-6))/2e-6)
@@ -157,22 +202,21 @@ def test_kept_poles_that_coincide_do_not_cost_the_derivative_of_another():
             return -2*jnp.sum(jnp.where(jnp.abs(s0.imag-.2e12*np.pi) < 1., aux["s"].real, 0.))/(.2e12*np.pi)
 
         slopes = jax.jvp(damping, (y,), (tangent,))[1], jax.grad(lambda p: damping(y+p*tangent))(0.)
-    np.testing.assert_allclose(slopes, .008/(.2*np.pi), rtol=1e-3)
+    np.testing.assert_allclose(slopes, .008/(.2*np.pi), rtol=1e-6)
 
 
-def test_a_pole_whose_fit_would_magnify_the_rounding_is_not_served():
-    """The same poles: apart, both precisions fit them; close, only double does; equal, neither."""
+def test_a_growing_pole_that_moves_less_than_the_rounding_is_left_out():
+    """The step fits the growing pole while its motion in the window exceeds the rounding that the fit magnifies."""
     from rfx.ringdown import _growing_step
 
-    def served(spacing, dtype):
-        exponent = np.array([-.002+.2j*np.pi, .002+1j*(.2*np.pi+spacing/191), -.003+1j*(.2*np.pi-spacing/191)])
-        window = np.exp(exponent*np.arange(192)[:, None]) @ np.ones((3, 1))
-        kept = np.array([True, False, True])
-        return _growing_step.solve(window, exponent, kept, ~kept, DT, float(np.finfo(dtype).eps))[-1]
+    def taken(size, dtype, spacing=1.):
+        exponent = np.array([-.002+.2j*np.pi, .002+1j*(.2*np.pi+spacing/191)])
+        window = np.exp(exponent*np.arange(192)[:, None]) @ np.array([[1.], [size]])
+        kept = np.array([True, False])
+        *factors, joint = _growing_step.solve(window, exponent, kept, ~kept, DT, float(np.finfo(dtype).eps))
+        assert all(np.isfinite(part).all() for part in factors)
+        return joint
 
-    assert served(10., np.float32).all() and served(10., np.float64).all()
-    assert not served(1., np.float32).any() and served(1., np.float64).all()
-    equal = np.array([-.002+.2j*np.pi]*2)
-    *factors, ok = _growing_step.solve(np.exp(equal[:1]*np.arange(192)[:, None]), equal, np.array([True, False]),
-                                      np.array([False, True]), DT, float(np.finfo(np.float64).eps))
-    assert not ok.any() and all(np.isfinite(part).all() for part in factors)
+    assert taken(1., np.float32) and taken(1., np.float64)
+    assert not taken(1e-6, np.float32) and taken(1e-6, np.float64)
+    assert not taken(0., np.float64)
