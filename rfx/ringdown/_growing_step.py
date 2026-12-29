@@ -7,6 +7,8 @@ ill-conditioned where poles are close, so the host solves it in float64, and
 the device applies two constant matrices to the record's tangent.
 """
 
+from typing import NamedTuple
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -24,6 +26,58 @@ The amplitudes may move several times as much as the poles, and the rounding of 
 """
 
 
+class JointFactors(NamedTuple):
+    """The joint Gauss-Newton fit of a window's poles: bases, map to the steps, and how far it magnifies noise."""
+
+    fields: np.ndarray
+    own: np.ndarray
+    steps: np.ndarray
+    columns: np.ndarray
+    amplification: np.ndarray
+    resolved: np.ndarray
+    share: np.ndarray
+
+
+def joint_factors(y, s, moving, noise=0.):
+    """Factors for a window ``y (n, C)`` with poles ``s`` (times ``dt``), of which ``moving`` may shift.
+
+    With ``e_k = exp(s_k m)`` and its amplitudes ``a_k``, a moving pole has the
+    column ``a_k m e_k`` too. ``ds = sum_c steps[:, :, c] own^H dy[:, c]``, per
+    step. Directions of the unit columns that fall below ``noise`` (at least the
+    rounding of this fit) are left out, and a pole that has part in one is not
+    ``resolved``. The amplification is the norm of a pole's own column over the
+    norm of the part that no other column can stand in for. ``share`` is each pole's part of the window.
+    """
+    n, channels = y.shape
+    rms = np.sqrt(np.mean(np.abs(y)**2, axis=0))
+    step = np.arange(n)[:, None]
+    e = np.exp(s*step - np.maximum(s.real, 0)*(n-1))
+    d = np.ascontiguousarray((step*e)[:, moving])
+    e_norm, d_norm = np.linalg.norm(e, axis=0), np.linalg.norm(d, axis=0)
+    cut = np.finfo(float).eps*max(n, len(s))
+
+    u, size, vh = np.linalg.svd(e/e_norm, full_matrices=False)
+    rank = np.count_nonzero(size > cut*size[0])
+    u, back = u[:, :rank], vh[:rank].conj().T/size[:rank]
+    amplitude = back @ (u.conj().T @ y)
+    rest = d/d_norm
+    for _ in range(2):
+        rest = rest - u @ (u.conj().T @ rest)
+    own, r = np.linalg.qr(rest)
+
+    column = amplitude[moving]*(d_norm/e_norm[moving])[:, None]/rms
+    length = np.linalg.norm(column, axis=1)
+    length[length == 0] = np.inf
+    jacobian = np.concatenate([r*(column[:, c]/length) for c in range(channels)])
+    left, size, vh = np.linalg.svd(jacobian, full_matrices=False)
+    rank = np.count_nonzero(size > max(cut, noise)*size[0])
+    inverse = (vh[:rank].conj().T/size[:rank]) @ left[:, :rank].conj().T
+    k = len(length)
+    steps = np.moveaxis(inverse.reshape(k, channels, k), 1, 2)/length[:, None, None]
+    return JointFactors(u, own, steps/rms, r[:, :, None]*(column*rms)[None], np.linalg.norm(inverse, axis=1),
+                        np.sum(np.abs(vh[:rank])**2, axis=0) > 1 - 1e-6, np.linalg.norm(amplitude/rms, axis=1))
+
+
 def solve(y, exponent, kept, growing, dt, unit):
     """Factors of the joint Gauss-Newton step, ``ds = sum_c M[:, :, c] Q^H dy[:, c]``, and whether to take it.
 
@@ -33,11 +87,11 @@ def solve(y, exponent, kept, growing, dt, unit):
     in ``Q``, so the space is taken out of ``Q`` here, in float64: neither the
     derivative nor its transpose subtracts it in the record's own precision.
 
-    ``y (n, C)`` is the window, ``exponent (K,)`` the poles times ``dt``. With
-    ``e_k = exp(exponent_k m)`` and its amplitudes ``a_k``, a pole's own column is
-    ``a_k m e_k``. Directions in which poles cannot be told apart above the noise
-    are left out. The motion of such a pole is not determined; the completed
-    value's is, because the amplitudes are fitted again to the moved poles.
+    ``y (n, C)`` is the window, ``exponent (K,)`` the poles times ``dt``; the
+    columns are those of :func:`joint_factors`. Directions in which poles cannot
+    be told apart above the noise are left out. The motion of such a pole is not
+    determined; the completed value's is, because the amplitudes are fitted
+    again to the moved poles.
 
     ``joint`` compares two errors, each summed over its poles with their share of
     the record. The joint step magnifies the record's noise, its rounding ``unit``.
@@ -52,36 +106,12 @@ def solve(y, exponent, kept, growing, dt, unit):
     rms = np.sqrt(np.mean(np.abs(y)**2, axis=0))
     if not growing.any() or not np.all(np.isfinite(rms) & (rms > 0)):
         return q, m, False
-    s = exponent[active]
-    step = np.arange(n)[:, None]
-    e = np.exp(s*step - np.maximum(s.real, 0)*(n-1))
-    d = step*e
-    e_norm, d_norm = np.linalg.norm(e, axis=0), np.linalg.norm(d, axis=0)
-    cut, noise = np.finfo(float).eps*max(n, len(s)), max(unit, NOISE_FLOOR)
-
-    u, size, vh = np.linalg.svd(e/e_norm, full_matrices=False)
-    rank = np.count_nonzero(size > cut*size[0])
-    u, back = u[:, :rank], vh[:rank].conj().T/size[:rank]
-    amplitude = back @ (u.conj().T @ y)
-    rest = d/d_norm
-    for _ in range(2):
-        rest = rest - u @ (u.conj().T @ rest)
-    own, r = np.linalg.qr(rest)
-
-    column = amplitude*(d_norm/e_norm)[:, None]/rms
-    length = np.linalg.norm(column, axis=1)
-    length[length == 0] = np.inf
-    jacobian = np.concatenate([r*(column[:, c]/length) for c in range(channels)])
-    left, size, vh = np.linalg.svd(jacobian, full_matrices=False)
-    rank = np.count_nonzero(size > max(cut, noise)*size[0])
-    inverse = (vh[:rank].conj().T/size[:rank]) @ left[:, :rank].conj().T
-
-    q[:, active] = own - u @ (u.conj().T @ own)
-    steps = np.moveaxis(inverse.reshape(len(s), channels, len(s)), 1, 2)/length[:, None, None]
-    m[np.ix_(active, active)] = steps/rms/dt
-    share, late = np.linalg.norm(amplitude/rms, axis=1), growing[active]
-    magnified = np.sum((share*np.linalg.norm(inverse, axis=1))[~late])*noise
-    missed = np.sum((share*np.abs(s.real)*n)[late])
+    noise, late = max(unit, NOISE_FLOOR), growing[active]
+    fit = joint_factors(y, exponent[active], np.ones(len(active), bool), noise)
+    q[:, active] = fit.own - fit.fields @ (fit.fields.conj().T @ fit.own)
+    m[np.ix_(active, active)] = fit.steps/dt
+    magnified = np.sum((fit.share*fit.amplification)[~late])*noise
+    missed = np.sum((fit.share*np.abs(exponent[active].real)*n)[late])
     return q, m, bool(MARGIN*magnified < missed)
 
 
