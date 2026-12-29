@@ -57,18 +57,21 @@ def bend_share(fit, y, left, s, k, ds):
 
     Noise in the record ``y`` displaces the fitted poles, by ``fit.steps`` of it. A pole of amplitude ``a`` that is
     displaced by ``c`` and moves by ``ds`` leaves ``a c ds m**2 exp(s m)`` in the rest. The size of that is known from
-    the noise that the fit leaves in ``y``, and a bend within it is not counted.
+    the noise that the fit leaves in each channel of ``y``, and a bend within it is not counted.
+
+    The channels' noise differs, since each is scaled by its own strength. For the chance that white noise bends as
+    much, a rest that lies mostly in one of them counts as one channel.
     """
     from scipy.special import betainc
 
-    n, channels = left.shape
+    n = len(left)
     m = np.linspace(-(n - 1)/2, (n - 1)/2, n)[:, None]
     waves = np.exp(s*m)
     norm = np.linalg.norm(waves, axis=0)
     amplitude = np.linalg.lstsq(waves/norm, y, rcond=np.finfo(float).eps*n)[0]/norm[:, None]
     bends = (m/n)**2*waves
     noise = y - fit.fields @ (fit.fields.conj().T @ y)
-    noise = np.linalg.norm(noise)/math.sqrt(max(n - fit.fields.shape[1], 1)*channels)
+    noise = np.linalg.norm(noise, axis=0)/math.sqrt(max(n - fit.fields.shape[1], 1))
     here = [k, int(np.argmin(np.abs(s - s[k].conj())))]
     found = 0.
     for others in (bends[:, :0], np.delete(bends, here, axis=1)):
@@ -80,9 +83,10 @@ def bend_share(fit, y, left, s, k, ds):
             bend, rest = bend - taken @ (taken.conj().T @ bend), rest - taken @ (taken.conj().T @ rest)
         basis, _ = np.linalg.qr(bend[:, here])
         size = np.sum(np.abs(basis.conj().T @ rest)**2)
-        share = float(min(size/np.sum(np.abs(rest)**2), 1.))
-        moved = np.einsum("qj,jc,jid->qcid", n**2*(basis.conj().T @ bend)*ds, amplitude, fit.steps)
-        least = -2*math.log(MOVED_CHANCE)*noise**2*np.sum(np.abs(moved)**2)
+        energy = np.sum(np.abs(rest)**2, axis=0)
+        share, channels = float(min(size/np.sum(energy), 1.)), np.sum(energy)**2/np.sum(energy**2)
+        moved = np.einsum("qj,jc,jid,d->qcid", n**2*(basis.conj().T @ bend)*ds, amplitude, fit.steps, noise)
+        least = -2*math.log(MOVED_CHANCE)*np.sum(np.abs(moved)**2)
         if size > least and share > BEND_SHARE and betainc(channels*(free/2 - 1), channels, 1 - share) < BEND_CHANCE:
             found = max(found, share)
     return found

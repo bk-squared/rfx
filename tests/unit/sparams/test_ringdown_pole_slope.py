@@ -98,15 +98,16 @@ def test_a_missing_mode_too_close_to_be_fitted_fails_the_witness():
 def test_another_resonance_does_not_hide_a_missing_mode(cells):
     """Two resonances of Q 1000, each strong in one channel, and 0.1 cells above both a mode only the derivative holds.
 
-    The poles are identified in the record, so its noise displaces them. A displaced pole bends the rest too.
+    The poles are identified in the record, so its noise displaces them. A displaced pole bends the rest too. A probe
+    that hardly sees the resonance does not raise the limit for the one that does.
     """
     line = np.pi*np.array([.1, .1 + cells/200])*(2j - 1e-3)
     step = -.1j*np.pi*np.array([.1, .1 + cells/200])
-    share, m = np.array([[1., .05], [.05, 1.]]), np.arange(200, 400)[:, None]
+    m = np.arange(200, 400)[:, None]
     waves = np.exp(m*line)
     near = np.exp(m*(line + 2j*np.pi*.1/200))*np.exp(-.125j*np.pi)
 
-    def fit(missing, noise=0.):
+    def fit(missing, noise=0., share=((1., .05), (.05, 1.))):
         y = (waves @ share).real + noise*np.random.default_rng(71).normal(size=(200, 2))
         dy = ((waves*m*step - 1j*near*missing) @ share).real
         poles = np.log(_pencil(y, 1e-6, 1e-6)[0].astype(complex))
@@ -120,6 +121,7 @@ def test_another_resonance_does_not_hide_a_missing_mode(cells):
     assert bend > .5 and straight == 0.
     assert fit([0., 0.], 1e-9)[1] == fit([0., 0.], 1e-6)[1] == 0.
     assert fit([2e-4, 1e-3], 1e-6)[1] > .5
+    assert fit([1.5e-4, 0.], 1e-6, ((1., .01), (.05, .2)))[1] > .5
 
 
 def test_a_wire_port_record():
