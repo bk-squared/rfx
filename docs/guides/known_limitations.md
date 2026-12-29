@@ -1735,17 +1735,21 @@ y and z periodic) stops on the float32 floor, at step 700 with the default pulse
 What to do: on an open plane-wave scene, run a fixed `n_steps`, the same for the reference run and the run with the
 object, and read the settling check of each. A record of only the drive and one transit is too short for that check.
 
-### `compute_rcs` judges the incident pulse's transit to its NTFF box, not the scatterer's own ringing after it.
+### `compute_rcs` judges whether the target may still ring for the backscatter only, not for the other angles.
 
 Tracker: #2030
 
 `compute_rcs` checks that its record covers the plane-wave pulse, its launch and the trip of the scattered field to the
 farthest corner of its NTFF box. A shorter record returns `settling_witness["status"] == "undetermined"` with one
-`AccuracyWarning`. After that trip a resonant scatterer can still radiate, and `compute_rcs` does not judge that decay:
-`settling_witness["status"]` is `"absent"` and nothing warns. The witness's reason suggests an identification probe,
-but `compute_rcs` takes no probe, so that advice cannot be followed here.
-What to do: run `compute_rcs` with two record lengths, for example `n_steps` and twice `n_steps`, and use the RCS only
-where the two agree.
+`AccuracyWarning`. After that trip a resonant target can still radiate. For `monostatic_rcs` the far-field record-end
+check judges this at every requested frequency, and one warning names those that are not shown to be settled. A
+frequency stays `"undetermined"` without a warning when the check cannot exclude that a small remainder grows, while its
+bound and what the second half of the record added are both at most 1 % of the value. A static remainder near 1e-5 of
+the peak often causes this in settled records. An instability that is still that small at the record's end would also
+pass without a warning, so read `settling_witness["status_per_frequency"]` where one is possible. The angles
+of `theta_obs` and `phi_obs` are not judged: in a null of the pattern the part after the record can be a larger share.
+What to do: for a pattern, run `compute_rcs` with two record lengths, for example `n_steps` and twice `n_steps`, and use
+the angles where the two agree.
 
 ## Absorbing boundaries
 

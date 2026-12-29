@@ -411,9 +411,11 @@ def test_s2b_r4_rcs_ntff_coverage(n, monkeypatch):
         warns = [w for w in caught if "cannot judge" in str(w.message)]
         assert len(warns) == 1 and row["verdict"] in str(warns[0].message)
     else:
-        assert witness["status"] == "absent" and row["verdict"] == "covered"
-        assert witness["reason"] == "no time-domain record; add an identification probe"
-        assert not [w for w in caught if "cannot judge" in str(w.message)]
+        assert row["verdict"] == "covered"
+        assert witness["status"] == "undetermined" and "round trips" in witness["reason"]
+        assert witness["shortest_judged_steps"] > n
+        warns = [w for w in caught if "monostatic_rcs" in str(w.message)]
+        assert len(warns) == 1 and f"n_steps={witness['shortest_judged_steps']} " in str(warns[0].message)
 
 
 @pytest.mark.parametrize("fallback", [False, True, "spectral"])
@@ -736,8 +738,8 @@ SOURCE_END_NAMES = {"source_end_step", "simulation_source_end_step", "sampled_so
                     "drive_end", "injection_end"}
 CALLERS = ("rfx/api/_settling.py", "rfx/probes/sparam_driver.py", "rfx/sparams/_msl_stages.py",
            "rfx/sparams/_mixed_stages.py", "rfx/sparams/coax.py", "rfx/runners/uniform.py",
-           "rfx/runners/nonuniform.py", "rfx/measurement/rcs.py", "rfx/measurement/decay.py",
-           "rfx/measurement/settling.py", "rfx/ringdown/__init__.py")
+           "rfx/runners/nonuniform.py", "rfx/measurement/rcs_settling.py", "rfx/measurement/coverage.py",
+           "rfx/measurement/decay.py", "rfx/measurement/settling.py", "rfx/ringdown/__init__.py")
 OFF_STEP = re.compile(r"nonzero\([^\n]*>[^\n]*peak")
 
 

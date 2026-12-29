@@ -1246,8 +1246,9 @@ For a field verdict, declare `NTFFWitness` before the run and inspect
 The E test compares the norm of the two polarization bounds with 1% of
 the complex field vector norm. A missing entry or a `None` witness means
 **cannot judge**. `compute_far_field_jax` returns no tail verdict, even
-with projection records. Neither `compute_rcs` nor `scattering_response`
-receives a scattering verdict from this check.
+with projection records. `compute_rcs` applies the check to
+`monostatic_rcs` by itself and reports it in `settling_witness`; its other
+angles and `scattering_response` receive no verdict.
 
 The optional `NTFFWitness` declaration is **experimental** on concrete,
 fixed-length, single-device uniform and graded runs with an analytic source
@@ -1259,8 +1260,13 @@ preserve the selection and its projection records. The witness records
 only the selected frequency bins and (theta, phi) pairs. Before stepping,
 admission checks the larger of two estimates against IDENTIFY_MEMORY_BOUND_BYTES.
 Setup includes the retained weights and workspace for constructing one face.
-Identification includes weights, the record and the largest pencil stage.
+Judging includes the weights, the drives, the records (two where a reference
+run is subtracted), a double-precision copy of one bin's record, and the
+largest pencil stage or, if larger, the subtraction, DFT replay or filtering.
 These estimates cover array storage and exclude compiler and runtime overhead.
+They do not cover the time-stepping run, which carries the record as well: on
+the CPU, a 256 MB record raised the peak memory of the process by about 630 MB
+over the same run without a witness, where the estimate is 290 MB.
 Float64 compact-dipole reproduction on both grids and
 synthetic exact-tail and named-refusal cases have regression coverage in
 `tests/unit/farfield/test_ntff_tail_witness.py`.

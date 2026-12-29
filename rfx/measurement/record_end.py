@@ -99,6 +99,34 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
                     reason=_echo_bound_unavailable_reason(exc))
 
 
+def window_starts(n_steps, source_end):
+    """First steps of the two identification windows of a record."""
+    start = max(source_end, round(.5*n_steps))
+    return start, start//2 if start//2 >= source_end else start
+
+
+def _echo_too_late(n_steps, start, bound, dt):
+    return (int(n_steps) - start) * float(dt) < ECHO_BOUND_FACTOR * bound['tau_max']
+
+
+def holds_echoes(n_steps, source_end, bound, dt):
+    """Whether the identification window of a record holds enough of the longest round trips."""
+    if bound.get('reason') or np.isnan(float(bound['tau_max'])):
+        return False
+    return not bool(_echo_too_late(n_steps, window_starts(n_steps, source_end)[0], bound, dt))
+
+
+def steps_that_hold_echoes(source_end, bound, dt):
+    """The shortest record whose identification window holds them; None without a finite bound."""
+    if bound.get('reason') or not np.isfinite(float(bound['tau_max'])):
+        return None
+    trips = int(ECHO_BOUND_FACTOR * float(bound['tau_max']) / float(dt))
+    n_steps = max(source_end + trips, 2 * trips, 4) - 3
+    while not holds_echoes(n_steps, source_end, bound, dt):
+        n_steps += 1
+    return n_steps
+
+
 def echo_bound_reason(bound):
     """Explain a refused identification window using the shared bound."""
     if bound.get('reason'):
@@ -144,8 +172,7 @@ def with_echo_bound(db, witness, bound, dt):
         windows = row.get('window_starts') or {}
         undefined = not bound.get('reason') and bool(np.isnan(float(bound['tau_max'])))
         unavailable = bound.get('reason') or dt is None or not windows or undefined
-        short = unavailable or any((int(n) - starts[0]) * float(dt)
-                                   < ECHO_BOUND_FACTOR * bound['tau_max']
+        short = unavailable or any(_echo_too_late(n, starts[0], bound, dt)
                                    for n, starts in windows.items())
         if short:
             refused = True
