@@ -281,8 +281,8 @@ def _channel_divisors(Yd: np.ndarray, rms: np.ndarray, columns: int,
 
 
 def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
-            pencil_parameter: float, max_rank=None, svd="full", fits=None, leak: float = 0.0,
-            project_dc=False):
+            pencil_parameter: float, max_rank=None, svd="full", fits=None, full_fits=False,
+            leak: float = 0.0, project_dc=False):
     """Side-by-side stacked matrix pencil on ``Yd (Nd, C)``.
 
     ``leak`` is the norm below which a singular value cannot be told from
@@ -312,7 +312,7 @@ def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
     if svd == "partial":
         from rfx.measurement._hankel_svd import _partial_svd
 
-        result = _partial_svd(Yd.astype(np.complex128) / divisors, L, sv_rel, fits)
+        result = _partial_svd(Yd.astype(np.complex128) / divisors, L, sv_rel, fits, full_fits=full_fits)
         if result.cause:
             return result
         U, sv, Vh = result.u, result.s, result.vh

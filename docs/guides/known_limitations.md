@@ -44,25 +44,15 @@ Wire-port `forward(ringdown=...)` refuses the drive because it must verify
 that the source is off throughout the identification window. Repeat the
 solve with concrete waveform values to judge settling or complete ring-down.
 
-### The settling check's partial SVD can cost more than full SVD when it falls back
+### The settling check of a record that passes can take several seconds
 
-Tracker: #3135
-
-The partial SVD is attempted even on records where that attempt does not save work.
-If certification is unresolved, a full SVD follows, so both attempts count toward
-the settling check's time. On the synthetic noise grid, 454 of 600 calls fell back;
-their combined time was 3.14 times full SVD alone, with per-cell ratios from 1.39
-to 6.30, against the design's model of at most 2. On the five solver records,
-the partial path took 0.057 to 0.32 of full SVD's time. Budget for the fallback
-cost on noisy records; a rule for skipping an unprofitable partial attempt is
-reserved for design after the 12-07 tag. Direct public `matrix_pencil` calls
-retain full SVD. The numerical comparisons passed; cost is reported separately.
+Tracker: #2044
 
 Where the fit's plan thins no window although a factor would fit (windows of about 350 to 2260 samples), the check
 reads a thinned window first. That reading stands when it fails, or when the late-echo rule refuses the record anyway;
 otherwise the full windows decide. After a 3840-step dielectric slab run whose record is too short to judge, that takes
-0.3 to 0.6 s instead of 17 s on one core. A record that passes still costs the full fit: tens of seconds for two such
-records of about 2000 samples.
+0.3 to 0.6 s instead of 17 s on one core. A record that passes still costs the full fit of both windows: about 10 s in
+total for windows of about 2000 samples on one core of a desktop computer.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
@@ -1760,6 +1750,19 @@ S-parameters from a record of such a structure change with record length without
 settling. The settling witness reports this growth, and the warning names the
 identified growing pole, its e-folding time in steps and its largest share.
 A passive structure cannot gain energy after its source ends.
+
+`run()` on one device with an explicit record length, with `num_periods` or with `until_decay` names the growing pole of
+a probe record in the same words, on uniform and graded meshes. It judges a probe whose level rises over the last half
+of the record, by at least 1 % and by more than twice the scatter about that rise. It names a pole that makes up at
+least half of the rise and that the third and the last quarter of the record each show on their own. Not named:
+
+- a run without a probe, on several devices, or under `jit` or `grad`
+- a record shorter than 1,024 steps, or one whose source is still on in its last half
+- a growth still below the rest of the field, or at a frequency above `freq_max`
+- a growth without oscillation, or with fewer than 8 periods in the last half of the record
+- any probe after the three that rise fastest
+
+What to do: compare with a deeper absorber, or end the record before the growth matters. A longer record is worse.
 
 For waveguide records that supply S, the check also looks for a discarded growing
 term below the mode cutoff. Both overlapping fit windows must find it in the
