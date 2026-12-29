@@ -54,7 +54,7 @@ sweep = CustomWaveform(func=chirp)                   # any JAX-traceable f(t)
 | Waveform | Spectrum | Use it for |
 |---|---|---|
 | `GaussianPulse` | differentiated Gaussian; broad, extends well below `f0` | the default; broadband S-parameters |
-| `ModulatedGaussian` | Gaussian centred on `f0`, width `f0·bandwidth` | a band away from DC; resonance searches |
+| `ModulatedGaussian` | Gaussian centred on `f0`, width `f0·bandwidth` | a band away from DC; resonance searches. On a soft source keep `bandwidth` at most 0.35: a wider one leaves a static field that falsifies spectra ([why](/rfx/check/simulation-time/#how-the-checks-work)) |
 | `CWSource` | one frequency | steady-state field pictures |
 | `CustomWaveform` | whatever `func` gives | chirps, measured drive signals |
 

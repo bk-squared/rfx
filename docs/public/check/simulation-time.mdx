@@ -226,7 +226,10 @@ round trips of the realized domain and materials (`settling_echo_bound`, with
 dispersive susceptibility bound, rounded up by 1 float32 ULP). For a plane wave, the source's end for each record is the end of the
 waveform plus the travel time from the source plane to each corner of the
 plane-wave box and from there to that record, so an echo from the target is not read as ringing. A term that does not change with time (a static field left by the source)
-is exempt, because it does not ring. A growing term above 1 % of a frequency's
+is exempt, because it does not ring. It still enters DFT planes, flux, far fields and
+probe spectra: a soft source with a `ModulatedGaussian` of bandwidth 0.5 put a plane 8 to 10 % off at
+half its centre frequency while the check said `pass`, and a longer run did not help. Use `GaussianPulse`
+for such a source, or a bandwidth of at most 0.35 ([Known limitations](/rfx/support/known-limitations/)). A growing term above 1 % of a frequency's
 value makes the result `undetermined` (the warning lists each growing pole
 once and does not advise lengthening the record). A pole whose decay or growth per time
 step is too small for the fit to resolve (below ln(1 + 10⁻⁶) divided by the
