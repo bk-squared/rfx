@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, Simulation, SnapshotSpec
+from rfx.api._ad_carry import scan_carry_invars
 from rfx.core.yee import EPS_0, MU_0
 from rfx.model.conductors import prepare_solve
 from rfx.model.materials import with_components
@@ -246,7 +247,7 @@ def scan_shapes(sim):
 
     program = jax.make_jaxpr(solve)().jaxpr
     scan, = [eq for eq in program.eqns if eq.primitive.name == "scan" and eq.params["length"] == N]
-    count = scan.params["num_carry"]
+    count = len(scan_carry_invars(scan))
     carry = Counter(v.aval.shape for v in scan.outvars[:count])
     lowered = jax.jit(solve).lower().compiler_ir(dialect="stablehlo")
     loops = []

@@ -174,13 +174,40 @@ def _subtraction_trees(closed):
     found = []
     definitions = {}
 
-    def operation(var):
+    def strip(var):
         equation = definitions.get(id(var))
+        if equation is not None and equation.primitive.name == 'convert_element_type':
+            return strip(equation.invars[0])
+        return var
+
+    def operation(var):
+        return definitions.get(id(strip(var)))
+
+    def component_product(var, part):
+        product = definitions.get(id(var))
+        if product is None or product.primitive.name != 'mul':
+            return None
+        a, b = product.invars
+        pairs = []
+        for scale, component in ((a, b), (b, a)):
+            projection = definitions.get(id(component))
+            if projection is not None and projection.primitive.name == part:
+                pairs.append((scale, projection.invars[0]))
+        return pairs[0] if len(pairs) == 1 else None
+
+    def factors(var):
+        """JAX can multiply a real scale by each part of a complex field separately."""
+        equation = operation(var)
         if equation is None:
             return None
-        if equation.primitive.name == 'convert_element_type':
-            return operation(equation.invars[0])
-        return equation
+        if equation.primitive.name == 'mul':
+            return tuple(strip(v) for v in equation.invars)
+        if equation.primitive.name == 'complex':
+            real = component_product(equation.invars[0], 'real')
+            imag = component_product(equation.invars[1], 'imag')
+            if real is not None and imag is not None and real[0] is imag[0] and real[1] is imag[1]:
+                return real[0], strip(real[1])
+        return None
 
     for eq in closed.jaxpr.eqns:
         for v in eq.outvars:
@@ -188,14 +215,10 @@ def _subtraction_trees(closed):
         if eq.primitive.name == 'sub':
             inner = operation(eq.invars[1])
             if inner is not None and inner.primitive.name == 'sub':
-                left, right = (operation(v) for v in inner.invars)
-                if left is not None and right is not None and left.primitive.name == right.primitive.name == 'mul':
+                left, right = (factors(v) for v in inner.invars)
+                if left is not None and right is not None:
                     assert inner.invars[0] != inner.invars[1]
-                    field = eq.invars[0]
-                    def strip(v):
-                        op = definitions.get(id(v))
-                        return strip(op.invars[0]) if op is not None and op.primitive.name == 'convert_element_type' else v
-                    assert strip(field) in [strip(v) for v in left.invars]
+                    assert strip(eq.invars[0]) in left
                     found.append(eq)
         for value in eq.params.values():
             if hasattr(value, 'jaxpr'):

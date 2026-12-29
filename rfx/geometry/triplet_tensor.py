@@ -21,6 +21,7 @@ PAIRS = ((0, 1), (0, 2), (1, 2))
 MATRIX_BATCH_SIZE = 2**20
 _JAXLIB_VERSION = jaxlib.__version__
 _FIRST_JAXLIB_WITHOUT_CPU_DEADLOCK = "0.11.1"
+CPU_SOLVE_PIECE = {"inv": 4096, "eigh": 1024, "eigvalsh": 1024}
 
 
 def _serial_pieces():
@@ -28,13 +29,18 @@ def _serial_pieces():
 
 
 def _linalg(xp, operation, matrix):
-    """Bound traced solver batches without changing individual matrix solves."""
+    """Bound traced solver batches without changing individual matrix solves.
+
+    Before jaxlib 0.11.1 a CPU call of batch x cost >= 2e5 (cost n^3 = 27 for LU, 5 n^3 = 135 for the eigenvalues)
+    hands its parts to the pool that runs it and waits; calls that fill the pool then wait forever.
+    ``CPU_SOLVE_PIECE`` stays below that; a ``jax.vmap`` the caller puts around the build multiplies it.
+    """
     solve = getattr(xp.linalg, operation)
     if xp is np:
         return solve(matrix)
     flat = matrix.reshape((-1, 3, 3))
-    if flat.shape[0] > MATRIX_BATCH_SIZE and _serial_pieces():
-        n, size = flat.shape[0], MATRIX_BATCH_SIZE
+    n, size = flat.shape[0], min(CPU_SOLVE_PIECE[operation], MATRIX_BATCH_SIZE)
+    if n > size and _serial_pieces():
         k = -(-n // size)
         pad = k * size - n
         if pad:
