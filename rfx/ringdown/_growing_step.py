@@ -140,19 +140,21 @@ def with_growing(y, ds, s0, dt, kept, growing, turns):
             high, low = np.asarray(turns[0], np.float64)[:2]
             phase = -2*np.pi*(high/2**32 + low/2**64)
         try:
-            *factors, joint = solve(re + 1j*im, s_re*dt + 1j*phase, np.asarray(kept), np.asarray(growing), dt, unit)
+            fields, own, steps, joint = solve(
+                re + 1j*im, s_re*dt + 1j*phase, np.asarray(kept), np.asarray(growing), dt, unit)
         except np.linalg.LinAlgError:
-            factors, joint = [np.zeros(shape, complex) for shape in shapes], False
+            fields, own, steps = (np.zeros(shape, complex) for shape in shapes)
+            joint = False
         return *(np.ascontiguousarray(part.astype(real)).view(np.uint32).reshape(*part.shape, width)
-                 for a in factors for part in (a.real, a.imag)), np.bool_(joint)
+                 for a in (fields, own, steps) for part in (a.real, a.imag)), np.bool_(joint)
 
     def fitted():
         parts = tuple(jax.ShapeDtypeStruct((*shape, width), jnp.uint32) for shape in shapes for _ in range(2))
-        *parts, joint = rj._window_callback(
+        *sent, joint = rj._window_callback(
             y, host, (*parts, jax.ShapeDtypeStruct((), bool)), words(y.real), words(y.imag),
             words(s0.real), words(s0.imag), kept, growing, *(() if turns is None else (turns,)))
-        parts = [jax.lax.bitcast_convert_type(p[..., 0] if width == 1 else p, real) for p in parts]
-        step = _joint_step(y, *(jax.lax.complex(re, im) for re, im in zip(parts[::2], parts[1::2])))
+        got = [jax.lax.bitcast_convert_type(p[..., 0] if width == 1 else p, real) for p in sent]
+        step = _joint_step(y, *(jax.lax.complex(re, im) for re, im in zip(got[::2], got[1::2])))
         return jnp.where(joint & kept, step, ds), jnp.where(joint & growing, step, 0)
 
     own, others = jax.lax.cond(jnp.any(growing), fitted, lambda: (ds, jnp.zeros_like(ds)))
