@@ -1688,7 +1688,8 @@ The run ends when the energy in the box has fallen to the given share of its val
 A part that holds little of that energy can still ring then. In two metal rooms joined by a narrow opening, the source
 in the lossy one, `until_decay=1e-3` ends while the spectrum in the other room is 39 % of its peak off.
 The settling check of the finished run says so where a probe sees it, and without a probe the run says that nothing was judged.
-What to do: put a probe in the weakly fed part, or give a fixed `n_steps`.
+Where a stronger probe of the same field component stands elsewhere, the check says `undetermined` and names the weak probe, unless that probe passes alone.
+What to do: put a probe in the weakly fed part and read its verdict, or give a fixed `n_steps`.
 
 ### An open plane-wave scene can run `until_decay` far past its drive end.
 

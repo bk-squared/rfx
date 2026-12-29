@@ -241,7 +241,8 @@ size of each change and the test that pins it.
   move with it.
 - **The settling check** (`result.settling_witness`, `settling_db`) judges
   each frequency a result reads from the poles still ringing after the source
-  ends, and ignores a static field the source leaves behind. A run that passed
+  ends, and from the share a static field left by the source keeps out of the
+  record. A run that passed
   in 1.x can fail now, and the reverse. See
   [Is the run long enough?](/rfx/check/simulation-time/).
 - **Rectangular waveguide ports** in `run()` report S at the port's own plane,
