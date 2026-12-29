@@ -34,9 +34,21 @@ class _WallLossMixin:
         Where metal solids overlap, the one added last owns the cells, as with
         other materials: a lossy solid added after the metal it lies in keeps
         its loss. A lossy solid with no surface left is refused.
-        Loss is evaluated on the grid faces. On curved or slanted walls
-        it stays too large on any mesh, about 1.2 times for a round rod.
-        Check loss or Q against a reference for the same mode before use.
+        Loss is evaluated on the grid faces, the stairs of a curved or
+        slanted wall. For Cylinder, Sphere, PolylineWire and OrientedBox each
+        stair counts for its part of the drawn surface: a round wire in a
+        square shield loses 0.93, 0.95 and 0.98 of the closed form on 4, 8
+        and 16 cells per radius, and a rod near a ground plane 0.89, 0.93 and
+        0.97. On cells of unequal size across the metal the loss of a slanted
+        face depends on the direction of the current; preflight names a ratio
+        above 1.2. Beside a gap of a few cells the loss reads low, 16 % at
+        1.5 cells. Every other shape except Box, and every subclass of the
+        five, keeps the area of the stairs. On finer meshes that tends to 1.27
+        times the area of a round rod and up to 1.73 times that of a plane on
+        equal cells; preflight names it where it is not known to lie along
+        the mesh. A slanted or curved body keeps the area of the stairs as a
+        whole, and is named too, while a cell at its open surface is taken by
+        solid metal of such a shape or lies next to it.
         """
         admit_traced_inputs("Simulation.add_wall_loss", locals())
         if (shape is None) == (faces is None):

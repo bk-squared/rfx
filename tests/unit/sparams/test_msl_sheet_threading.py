@@ -401,8 +401,8 @@ def test_o3_loss_ladder_strictly_decreasing():
             f"{s21[a]:.6f} -> {s21[b]:.6f}")
 
 
-O3_MEAN_S21 = {"rs_tiny": 0.9992052316665649,
-               "rs1": 0.9965813755989075, "rs5": 0.9960505366325378}
+O3_MEAN_S21 = {"rs_tiny": 0.9992038607597351,
+               "rs1": 0.9965798258781433, "rs5": 0.9960490465164185}
 O3_DRIFT_TOL = 4e-7
 
 
@@ -422,6 +422,11 @@ def test_o3_mean_s21_drift_lock(record_property):
     Re-pinned 2026-12-26 on x86 Linux CPU readings: the sheet is solved at its drawn width of 1.4 mm (#3677),
     where the outermost rows had carried 1.3546 mm. Rs0 = 1 and 5 ohm/sq moved by +1.509e-4 and -1.895e-4. With the
     drawing narrowed to the former width and length, the new code reads the former values within 1.2e-7.
+
+    Re-pinned 2026-12-28 on x86 Linux CPU readings: metal drawn to the declared end of the domain now reaches the end that
+    is solved, here 0.27 cell farther, so the trace is one cell longer at its high end. The three values moved by
+    -1.371e-6, -1.550e-6 and -1.490e-6. The former code with the trace drawn one cell longer builds the same metal edges,
+    materials and sources bit for bit.
 
     Tolerance: 4e-7, carried over from the previous pin, not re-derived. It was the
     largest difference measured between runs of this fixture on one tree (1d10ee45,

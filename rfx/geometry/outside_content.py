@@ -23,6 +23,7 @@ from typing import Any, NamedTuple
 import jax
 import numpy as np
 
+from rfx.geometry._smoothing_support import omitted
 from rfx.model.line_streams import _merge_stream, _own_stream
 
 
@@ -252,6 +253,9 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
             lo, hi, planar = interval(None) if contact is None else contact.apply(interval)
             if carried is not None:
                 lo, hi, planar = carried.line(shifted, normal, reach, (lo, hi, planar))
+            hidden = omitted(shape)
+            if hidden is not None:
+                lo, hi = xp.where(hidden, reach, lo), xp.where(hidden, -reach, hi)
             if own_line:
                 own_lines.append((lo, hi, planar))
             excluded = normal_source == source_index
@@ -259,6 +263,8 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
                 excluded = excluded & (k == source)
             source_end = excluded & (hi >= lo) & (hi < reach) & (hi > -reach)
             face = xp.where(source_end, hi, face)
+            if hidden is not None:
+                excluded = excluded | hidden
             lo = xp.where(excluded, reach, xp.clip(lo, -reach, reach))
             hi = xp.where(excluded, reach, xp.clip(hi, -reach, reach))
             hi = xp.maximum(lo, hi)

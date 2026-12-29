@@ -25,7 +25,7 @@ from rfx._traced_check import host_callbacks_admitted, traced_check
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx.geometry._smoothing_stack import ENDLESS, span_or_bounds, support_ends, with_span
-from rfx.geometry._smoothing_support import span
+from rfx.geometry._smoothing_support import omitted, span
 from rfx.geometry.csg import Box, Cylinder, Sphere
 from rfx.model.line_streams import _cell_stream
 
@@ -92,6 +92,8 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
             continue
         at = points[body.index, body.image]
         there = everywhere | at_sample
+        if (hidden := omitted(body.shape)) is not None:
+            there = there & ~hidden
         for a in range(3):
             low, high = span_or_bounds(body.shape, a)
             there = there & (low - at[a] < ends[a][1]) & (high - at[a] > -ends[a][0])
@@ -113,6 +115,29 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
         traced_check("subpixel smoothing", "flat faces in one cell", _few_faces, count)
         limit = MAX_TRACED_CUTS
     return [xp.where(face < above, face, -below) for face in table[:limit]]
+
+
+def _unjudged(contacts, component, axis, bodies, points, ends, tiny, take):
+    """The samples on a face in the field arithmetic whose contact, judged in double precision, is not there.
+
+    The line through such a sample does not share the face between its two sides, so its cell must be read.
+    """
+    found = jnp.zeros((), dtype=bool)
+    for body in bodies:
+        flat = span(body.shape, axis)
+        if flat is None:
+            continue
+        at = points[body.index, body.image]
+        contact = None if contacts is None else contacts.contact(component, body.shape, body.image)
+        plane = None if contact is None else contact.planes.get(axis)
+        there = jnp.ones((), dtype=bool) if omitted(body.shape) is None else ~omitted(body.shape)
+        for a in range(3):
+            low, high = span_or_bounds(body.shape, a)
+            there = there & (low - at[a] < ends[a][1]) & (high - at[a] > -ends[a][0])
+        for side, end in enumerate(flat):
+            held = False if plane is None else take((plane.lower, plane.upper)[side])
+            found = found | (there & (jnp.abs(end - at[axis]) <= tiny) & ~jnp.asarray(held))
+    return found
 
 
 def _few_faces(count):
@@ -228,6 +253,30 @@ def _box_corner(xp, lattice, component, body):
     return corner, shares[component], shares[(component + 1) % 3] * shares[(component + 2) % 3]
 
 
+def _round_shows(xp, body, ends, boxes):
+    """Whether a Cylinder or a Sphere, not only the box around it, reaches into the support, and beyond ``boxes`` there.
+
+    ``boxes`` are Boxes of the same medium: the part of a rod inside one is no other body.
+    """
+    shape, apart = body.shape, 0.
+    held = [True if omitted(box.shape) is None else ~omitted(box.shape) for box in boxes]
+    for a, (below, above) in enumerate(ends):
+        slack = 1e-4 * (below + above)
+        low, high = span_or_bounds(shape, a)
+        low, high = xp.maximum(low - body.points[a], -below), xp.minimum(high - body.points[a], above)
+        for n, box in enumerate(boxes):
+            first, last = span(box.shape, a)
+            held[n] = held[n] & (first - box.points[a] <= low + slack) & (last - box.points[a] >= high - slack)
+    for a, (below, above) in enumerate(ends):
+        if type(shape) is Sphere or shape.axis != "xyz"[a]:
+            centre = shape.center[a] - body.points[a]
+            apart = apart + xp.maximum(xp.maximum(centre - above, -below - centre), 0.)**2
+    shows = apart < shape.radius**2
+    for inside in held:
+        shows = shows & ~inside
+    return shows
+
+
 def box_support(xp, lattice, component, bodies, positions, fraction):
     """The fill, isolated box shortcut and mask of supports to partition at all box faces."""
     if len(bodies) == 1 and type(bodies[0].shape) is Box:
@@ -240,10 +289,13 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
     own = entered = False
     blocked = np.bool_(False)
     axes = [False] * 3
+    boxes = [body for body in bodies if body.index in positions and type(body.shape) is Box]
     for body in bodies:
         if type(body.shape) not in (Box, Cylinder, Sphere):
             return fraction, None, None
         inside, cuts = True, []
+        if (hidden := omitted(body.shape)) is not None:
+            inside = ~hidden
         for a, (below, above) in enumerate(ends):
             low, high = span_or_bounds(body.shape, a)
             left, right = low - body.points[a], high - body.points[a]
@@ -252,7 +304,7 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
         if body.index in positions:
             entered = entered | inside
         if type(body.shape) is not Box:
-            blocked = blocked | inside
+            blocked = blocked | (inside & _round_shows(xp, body, ends, boxes if body.index in positions else []))
             continue
         if body.index in positions:
             own = own | (inside & (cuts[0] | cuts[1] | cuts[2]))
@@ -262,6 +314,100 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
     if all(type(body.shape) is Box for body in bodies if body.index in positions):
         fraction = xp.where(entered, fraction, 0.)
     return fraction, None, partition
+
+
+def shared_volumes(parts):
+    """The volume of each Box in cells that all of them reach, where an overlap goes in equal parts to all in it.
+
+    ``parts`` holds the two ends of each Box on each axis in each cell, cut to the cell: (bodies, 3, 2, cells).
+    """
+    marks = np.sort(np.concatenate([parts[:, :, 0], parts[:, :, 1]]), axis=0)
+    middle = (marks[1:] + marks[:-1]) / 2
+    inside = [(parts[:, None, a, 0] <= middle[None, :, a]) & (middle[None, :, a] < parts[:, None, a, 1])
+              for a in range(3)]
+    widths = np.diff(marks, axis=0)
+    volumes = np.zeros((len(parts), parts.shape[-1]))
+    for i, j, k in product(range(len(middle)), repeat=3):
+        taken = inside[0][:, i] & inside[1][:, j] & inside[2][:, k]
+        volumes += taken * (widths[i, 0] * widths[j, 1] * widths[k, 2] / np.maximum(taken.sum(axis=0), 1))
+    return volumes
+
+
+def box_content(shape, boxes, ends):
+    """The cells that each Box reaches and its volume in them, an overlap in equal parts to all that share it.
+
+    ``boxes`` holds the two faces of each Box on each axis and ``ends`` those of the cells of a grid of this
+    ``shape``. Returns for each Box the ascending places in the flat grid and the volumes.
+    """
+    pattern = np.zeros(shape, dtype=np.int32)
+    members: list[tuple[int, ...]] = [()]
+    found = []
+    for n, box in enumerate(boxes):
+        lengths = [np.maximum(np.minimum(high, right) - np.maximum(low, left), 0.)
+                   for (low, high), (left, right) in zip(box, ends)]
+        index = np.ix_(*(np.flatnonzero(line) for line in lengths))
+        x, y, z = (line[i.ravel()] for line, i in zip(lengths, index))
+        volume = x[:, None, None] * y[:, None] * z
+        found.append((np.ravel_multi_index(np.broadcast_arrays(*index), shape).ravel(), volume.ravel()))
+        if volume.size:
+            before, place = np.unique(pattern[index], return_inverse=True)
+            pattern[index] = len(members) + place.reshape(volume.shape)
+            members += [(*members[p], n) for p in before]
+    flat = pattern.ravel()
+    cells = np.flatnonzero(np.array([len(m) > 1 for m in members])[flat])
+    cells = cells[np.argsort(flat[cells], kind="stable")]
+    for here in np.split(cells, np.flatnonzero(np.diff(flat[cells])) + 1) if cells.size else ():
+        sharing = members[flat[here[0]]]
+        there = np.unravel_index(here, shape)
+        parts = np.array([[(np.maximum(boxes[n][a][0], ends[a][0][there[a]]),
+                            np.minimum(boxes[n][a][1], ends[a][1][there[a]])) for a in range(3)] for n in sharing])
+        for n, volume in zip(sharing, shared_volumes(parts)):
+            places, volumes = found[n]
+            volumes[np.searchsorted(places, here)] = volume
+    return found
+
+
+def box_fill(lattice, component, bodies, positions, boxes, fraction):
+    """The fill for the report: what the group's Boxes cover together where they share a cell or end inside it.
+
+    The run divides such a cell at the faces of the Boxes, while ``fraction`` knows only the face nearest to it.
+    A cell that a curved body reaches keeps its ``fraction``.
+    """
+    own = [body for body in bodies if body.index in positions and type(body.shape) is Box]
+    if not own or any(map(is_tracer, (boxes, fraction))):
+        return fraction
+    if any(type(body.shape) not in (Box, Cylinder, Sphere) for body in bodies):
+        return fraction
+    fraction = np.array(fraction)
+    supports = [tuple(np.broadcast_to(np.ravel(side), fraction.shape[a:a + 1])
+                      for side in support_ends(lattice, component, a)) for a in range(3)]
+    origin = [np.broadcast_to(np.ravel(line), fraction.shape[a:a + 1]) for a, line in enumerate(own[0].points)]
+    ends = [(line - below, line + above) for line, (below, above) in zip(origin, supports)]
+
+    def faces(body, a):
+        """The two faces of the image that this body stands for, in the coordinates of the first body."""
+        low, high = span_or_bounds(body.shape, a)
+        if "xyz"[a] not in getattr(lattice.grid, "periodic_axes", ""):
+            return low, high
+        period = float(lattice.grid.domain[a])
+        shift = round(float(np.ravel(body.points[a])[0] - origin[a][0]) / period) * period
+        return low - shift, high - shift
+
+    count = np.zeros(fraction.shape, dtype=np.int32)
+    covered = np.zeros(fraction.shape)
+    for places, volumes in box_content(fraction.shape, [[faces(body, a) for a in range(3)] for body in own], ends):
+        count.flat[places] += 1
+        covered.flat[places] += volumes
+    wanted = count > 1
+    if boxes is not None:
+        wanted |= np.asarray(boxes)
+    for body in bodies:
+        if type(body.shape) is not Box:
+            reached = [np.flatnonzero((low < right) & (high > left)) for (low, high), (left, right) in zip(
+                (faces(body, a) for a in range(3)), ends)]
+            wanted[np.ix_(*reached)] = False
+    x, y, z = (below + above for below, above in supports)
+    return np.where(wanted, covered / (x[:, None, None] * y[:, None] * z), fraction)
 
 
 def read_cells(xp, lattice, contacts, component, normal, support, fraction, medium, background, pieces, source, readers,
@@ -301,7 +447,9 @@ def read_cells(xp, lattice, contacts, component, normal, support, fraction, medi
         for axis, (crossed, beside, _) in enumerate(lines):
             if crossed is None:
                 continue
-            wanted = crossed if boxes is not None or round_source or any(layer.axis == axis for *_, layer in layers) else beside
+            wanted = beside
+            if boxes is not None or round_source or is_tracer(beside) or any(layer.axis == axis for *_, layer in layers):
+                wanted = crossed
             size = np.size(wanted)
             if is_tracer(wanted):
                 size = min(size, sum(2 for body in bodies if span(body.shape, axis) is not None))
@@ -414,6 +562,8 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             hit = hit | (active[a] & (face > -below) & (xp.abs(face) > tiny[a]))
             slanted = slanted | (whole_surface & oblique[a] & (face > -below))
         lines.append(xp.sort(xp.stack(xp.broadcast_arrays(-below, above, *cut)), axis=0))
+        if xp is not np and cut:
+            hit = hit | (active[a] & _unjudged(contacts, component, a, pieces.bodies, points, ends, tiny[a], take))
     hit = (hit | slanted) & mixed
     if boxes is not None:
         hit = hit | boxes
@@ -426,6 +576,8 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             for a in range(3):
                 if span(body.shape, a) is None:
                     along = along & (normal[a] == 0)
+            if (hidden := omitted(body.shape)) is not None:
+                along = along & ~hidden
             hit = hit & (layered | ~(along & take(contact.wall)))
     if xp is np and not hit.any():
         return None
@@ -526,6 +678,8 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             for body, (_, _, eps, _, tests) in zip(pieces.bodies, intervals):
                 if type(body.shape) is Box:
                     here = boxes
+                    if (hidden := omitted(body.shape)) is not None:
+                        here = here & ~hidden
                     for a, _, first, last in tests:
                         here = here & (first <= centre[a]) & (centre[a] < last)
                     painted = xp.where(here, eps, painted)

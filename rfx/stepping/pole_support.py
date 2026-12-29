@@ -85,7 +85,9 @@ def mixed_box_component(dc, lc, comp, dt, old, curl, pd, dv, db, lb, fdtype, pdt
                 - expand(local_factor(cc_l, lb) * dv, lb, old.shape) - loss * old)).astype(fdtype)
     s = region(db)
     beta = per_component(dc.beta, 'beta')[comp]
-    p = pd + (local_factor(beta, db) * (e[s][None] + old[s][None]) - local_factor(dc.relax, db) * pd)
+    from rfx.model.dispersive_poles import relaxation
+    decay = local_factor(relaxation(dc.relax, comp), db)
+    p = pd + (local_factor(beta, db) * (e[s][None] + old[s][None]) - decay * pd)
     return e, p.astype(pdtype)
 
 

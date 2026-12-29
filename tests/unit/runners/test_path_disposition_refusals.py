@@ -4,6 +4,7 @@ import jax
 import numpy as np
 import pytest
 
+from rfx import NTFFWitness
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.differentiable_material_fit import differentiable_material_fit
 from rfx.runners import _admission as A
@@ -166,6 +167,9 @@ def _model(attr, feature, path):
     elif attr == "_lumped_rlc":
         element = {"L": 1e-9} if feature == "series_RL" else {"topology": "parallel"}
         sim.add_lumped_rlc(mm(15, 6, 6), "ez", R=10., **element)
+    elif attr == "_ntff_witness":
+        sim.add_ntff_box(mm(2, 2, 2), mm(24, 10, 12), [5e9],
+                         witness=NTFFWitness((0,), ((.7, .2),)))
     elif attr == "_tfsf":
         if path == "mixed_s_matrix":
             sim._tfsf = FEATURES[attr, feature].build("run_uniform", True)._tfsf

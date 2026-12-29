@@ -31,9 +31,9 @@ the fraction of the four cells that carry the pole. The four susceptibilities
 are in parallel along the edge exactly like the conductivities, and a pole
 has one τ_p wherever it is present, so the edge is itself a Debye medium
 with those averaged parameters. ``ca``/``cb``/``cc``/``beta`` are therefore
-3-tuples ``(x, y, z)``; ``alpha`` depends on τ_p only and stays one array
-per pole. Using one value per cell for all three components would put the whole grid on a cell-owned rule whenever any
-material is dispersive.
+3-tuples ``(x, y, z)``. With diagonal smoothing, a series edge can shift
+τ_p, so ``alpha`` then also has one array per component. The recurrence
+and the field units are unchanged.
 
 References:
     Taflove & Hagness, "Computational Electrodynamics", 3rd ed., Ch. 9
@@ -46,7 +46,7 @@ from typing import NamedTuple
 import jax.numpy as jnp
 
 from rfx.model.dispersive_poles import (
-    DebyeCoeffs,
+    DebyeCoeffs, relaxation,
     per_component,
     pole_edge_fractions,
     pole_reach,
@@ -77,7 +77,7 @@ def _polarization(coeffs, c, p, old, new, box):
     s = region(box)
     beta = per_component(coeffs.beta, "beta")[c]
     return p + (local_factor(beta, box) * (new[s][None] + old[s][None])
-                - local_factor(coeffs.relax, box) * p)
+                - local_factor(relaxation(coeffs.relax, c), box) * p)
 
 
 def debye_e_component(coeffs: DebyeCoeffs, c: int, e_old, curl, p,

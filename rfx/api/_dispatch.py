@@ -128,6 +128,11 @@ def _dispatch_plan(
     admit_waveguide(self, lane=f"{mode} dispatch",
                     edges=not (distributed or (devices is not None and len(devices) > 1)))
     admit_ntff(self, lane=f"{mode} dispatch")
+    if getattr(self, '_ntff_witness', None) is not None:
+        if mode != 'run' or distributed or devices is not None or self._refinement is not None:
+            from rfx.errors import RfxRefusal
+            raise RfxRefusal('ntff:witness-lane: concrete fixed-length single-device run required')
+
     from rfx.boundaries.tfsf import admit_simulation
     admit_simulation(self, material_overrides=tfsf_material_overrides)
     self._require_mode_the_nonuniform_lane_solves()
@@ -348,6 +353,9 @@ def _declaration_setup_at_trace_time(entry=None, *, run=False):
     @functools.wraps(entry)
     def staged_entry(self, *args, **kwargs):
         options = bound_arguments(self, args, kwargs)
+        if options.get("subpixel_smoothing") is True:
+            from rfx.model.smoothed_poles import concrete_media
+            concrete_media(self)
         admit_traced_inputs("Simulation." + entry.__name__, options)
         smoothing = options.get("subpixel_smoothing", False) and options.get("mu_r_override") is None
         if smoothing:

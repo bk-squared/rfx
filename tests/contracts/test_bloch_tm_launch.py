@@ -44,7 +44,7 @@ def test_physical_tm_launch(direction, sign, angle):
     np.testing.assert_allclose(observed, expected, atol=.01, rtol=0)
 
 
-@pytest.mark.parametrize("settings", [dict(angle_deg=.01), dict(angle_deg=30, phi_deg=45),
+@pytest.mark.parametrize("settings", [dict(angle_deg=.01), dict(angle_deg=0, phi_deg=45),
                                       dict(angle_deg=30, method="methodB")])
 def test_unsupported_tm_geometry_refused(settings):
     with pytest.raises(ValueError, match="angle_deg|phi_deg|method"):

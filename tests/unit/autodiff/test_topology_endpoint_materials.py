@@ -1,4 +1,7 @@
 """At density 0 or 1 a design region behaves as the declared material, or the pair of materials is refused."""
+import warnings
+
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -62,3 +65,33 @@ def test_a_material_that_the_density_cannot_carry_is_refused_before_any_solve(pa
     monkeypatch.setattr(sim, "_forward_from_materials", lambda *a, **k: pytest.fail("a solve started"))
     with pytest.raises(RfxRefusal, match=named):
         _endpoint(sim, 0.5, *pair)
+
+
+@pytest.mark.parametrize("beta, named", [(2.0, True), (1e4, False)])
+def test_a_design_that_is_partly_metal_is_named(beta, named):
+    region = rfx.TopologyDesignRegion((0.0,) * 3, SIZE, material_bg="vacuum", material_fg="pec")
+    density = np.zeros((5, 4, 3))
+    density[3:] = 0.8
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        rfx.topology_optimize(_model(), region, lambda result: jnp.sum(result.time_series ** 2), n_iterations=1,
+                              beta_schedule=[(0, beta)], init_density=jnp.asarray(density), verbose=False,
+                              learning_rate=1e-6, skip_preflight=True)
+    texts = [str(w.message) for w in seen if "design cells end partly metal" in str(w.message)]
+    assert [text.split(" design cells")[0] for text in texts] == (["topology_optimize: 24 of 60"] if named else [])
+
+
+def test_the_count_of_partly_metal_cells_leaves_a_traced_run_alone():
+    """The learning rate is differentiated and batched through an optimization step whose design is partly metal."""
+    region = rfx.TopologyDesignRegion((0.0,) * 3, SIZE, material_bg="vacuum", material_fg="pec")
+
+    def occupied(rate):
+        return rfx.topology_optimize(_model(), region, lambda result: jnp.sum(result.time_series ** 2), n_iterations=1,
+                                     init_density=jnp.full((5, 4, 3), 0.3), verbose=False, learning_rate=rate,
+                                     skip_preflight=True).pec_occupancy_design.sum()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert np.isfinite(jax.grad(occupied)(0.01))
+        rates = jnp.array([0.01, 0.1])
+        np.testing.assert_allclose(jax.vmap(occupied)(rates), [occupied(rate) for rate in (0.01, 0.1)], rtol=1e-4)

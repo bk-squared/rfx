@@ -106,8 +106,8 @@ def _contract_refusals(sim, grid, nonuniform):
     return out
 
 
-THICK_METAL_EDGES = ("its size is read at its faces; the edge rule for "
-                     "zero-thickness sheets does not apply to it")
+THICK_METAL_EDGES = ("its size is read at its faces; a free edge is solved up to about a quarter cell longer, and "
+                     "the edge rule for zero-thickness sheets does not apply to it")
 
 
 def _max_run_length(mask, axis):
@@ -365,7 +365,61 @@ def _report_entity_material(
     return item
 
 
-def fidelity_report(sim, print_report: bool = True):
+def _smoothed_axes(item, solved, comparison, lo, hi, domain, periodic, mode, plane):
+    """Axes of a dielectric that the run averages over the cells its faces cut: its size is the volume it fills.
+
+    ``solved`` is the row of the averaged body and the labels judged together with it. A Box has a size on each axis.
+    Another body alone in its cells has that of its volume. No size is given where neither is known.
+    """
+    from rfx.model.realization_withheld import NEAR_CURVED, NO_REFERENCE, REPLACED, REPLACED_BESIDE, SHARED
+    row, others = solved
+    ratio, why = None, "the averaged size of this shape is not judged"
+    if row.status in (NEAR_CURVED, SHARED, REPLACED_BESIDE) or row.status.startswith(REPLACED):
+        why = row.status
+    elif row.filled_extents_m is None and others:
+        why += f" on its own: it, or a body beside it, can share cells with {', '.join(others)}"
+    elif row.filled_extents_m is None and mode == "full_tensor":
+        why += ": with the full tensor only a Box has a size to compare"
+    elif row.status == NO_REFERENCE:
+        why += ": no formula gives the volume that its drawing has inside the domain"
+    elif row.integral_comparison is not None:
+        _, drawn, averaged, dimension = row.integral_comparison
+        ratio = (averaged / drawn) ** (1 / dimension)
+    axes = []
+    for a, axis in enumerate(_axis_names()):
+        d_lo, d_hi = float(lo[a]), float(hi[a])
+        if axis in periodic:
+            d_hi = min(d_hi, d_lo + float(domain[a]))
+        elif a < len(domain) and float(domain[a]) > 0:
+            d_lo, d_hi = max(d_lo, 0.0), min(d_hi, float(domain[a]))
+        drawn = d_hi - d_lo
+        size = (None if plane and axis == "z" else row.filled_extents_m[a] if row.filled_extents_m is not None else
+                None if ratio is None else drawn * ratio)
+        ax = dict(axis=axis, declared_um=(d_lo * 1e6, d_hi * 1e6), declared_extent_um=drawn * 1e6,
+                  cell_um=comparison[a].cell_size_m * 1e6, solved_by="subpixel smoothing")
+        if size is None:
+            ax.update(realized_um=ax["declared_um"], realized_extent_um=float("nan"),
+                      face_residual_um=(float("nan"),) * 2,
+                      note="axis-not-solved: a 2D model has no size on z" if plane and axis == "z" else why)
+        else:
+            miss = (size - drawn) / 2
+            ax.update(realized_um=((d_lo - miss) * 1e6, (d_hi + miss) * 1e6), realized_extent_um=size * 1e6,
+                      face_residual_um=(abs(miss) * 1e6,) * 2)
+            if row.filled_extents_m is None:
+                ax["note"] = f"the drawn size scaled by the {row.integral_comparison[0]}, solved over drawn"
+            if drawn > 0 and abs(size / drawn - 1) > 0.01:
+                item["findings"].append(dict(
+                    kind="smoothed-size", axis=axis,
+                    detail=f"SIZE {size * 1e6:.1f} um after subpixel smoothing "
+                           f"({(size - drawn) * 1e6:+.1f} um, {100 * (size / drawn - 1):+.2f}% of the declared "
+                           f"{drawn * 1e6:.1f} um" + (", by volume)" if row.filled_extents_m is None else ")"),
+                    remedy="refine the local cell size"))
+        axes.append(ax)
+    item["axes"] = axes
+    return item
+
+
+def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool | str = False):
     """Per-entity declared-vs-realized audit; returns a list of dicts.
 
     Findings never predict physics. Each entry reports, in input units:
@@ -395,6 +449,21 @@ def fidelity_report(sim, print_report: bool = True):
 
     A PMC domain face, realized by the odd tangential-H image, is a magnetic
     wall on the E-node mesh plane, not on the half-cell H samples.
+
+    ``subpixel_smoothing`` is the value you will pass to ``run()``. A dielectric
+    is then reported with the size of the averaged body that the run solves
+    (each of its axes says ``solved_by``), not with the whole cells it would
+    fill without smoothing. Bodies of equal ``eps_r`` that lie close to each
+    other can be solved as one. A Box has its own size on each axis where only
+    Boxes are solved together with it, a Cylinder or a Sphere has the size of
+    its volume where it is alone and no wall cuts it. No size is given where
+    the bounds of a later body of another material overlap those of a curved
+    body or of one solved together with it, or leave less than a cell of a
+    Box's section free, nor for any body of a model that gives one shape object
+    to ``add()`` more than once.
+    With ``"full_tensor"`` a curved body has none, nor has a Box whose bounds
+    lie less than 3.6 cells from those of one. An axis without a size says why
+    in its ``note``. What metal covers is not taken off.
     """
     record = sim.realized_geometry()
     from rfx.preflight.realization import context_from_conductors
@@ -413,6 +482,15 @@ def fidelity_report(sim, print_report: bool = True):
     pad_fill_findings = [dict(row) for row in record.pad_fill_findings]
     rows = {row.label: row for row in record.entities}
     table_rows = {row.label: row for row in record.realization_table.rows}
+    solved_rows, solved_table = {}, record.realization_table
+    sections: tuple = ()
+    if subpixel_smoothing:
+        from rfx.geometry.cross_section import section_entries
+        from rfx.model.realization_report import smoothed_rows, with_smoothed_rows
+        solved_rows = smoothed_rows(sim, subpixel_smoothing)
+        from dataclasses import replace
+        solved_table = replace(solved_table, rows=with_smoothed_rows(solved_table.rows, solved_rows))
+        sections = section_entries(sim, grid)
     mats = record.materials
     eps = np.asarray(mats.eps_r, dtype=float)
     sigma_arr = np.asarray(conductivity_envelope(mats), dtype=float)
@@ -432,7 +510,7 @@ def fidelity_report(sim, print_report: bool = True):
 
     is_2d = getattr(grid, "is_2d", False)
     dom_item = dict(entity="domain (the solved box)", findings=[], axes=[])
-    dom_item["realization_table"] = record.realization_table
+    dom_item["realization_table"] = solved_table
     if nonuniform and getattr(sim, "_interface_eps", "sampled") == "dual_average":
         dom_item["interface_eps_rule"] = sim._interface_eps
     dom_item = _report_domain_axes(
@@ -703,9 +781,14 @@ def fidelity_report(sim, print_report: bool = True):
                 remedy="keep the body inside the domain, or enlarge the "
                        "domain so the absorber stays empty"))
 
-        item = _report_entity_axes(
-            area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows,
-            getattr(grid, "periodic_axes", "") or "")
+        periodic = getattr(grid, "periodic_axes", "") or ""
+        if label in solved_rows:
+            low, high = sections[i].shape.bounding_box()
+            item = _smoothed_axes(item, solved_rows[label], table_rows[label].record_axes, (*low[:2], lo[2]),
+                                  (*high[:2], hi[2]), domain, periodic, subpixel_smoothing, is_2d)
+        else:
+            item = _report_entity_axes(
+                area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows, periodic)
 
         if kind_src == "geometry" and i in refused:
             item["realization"] = "REFUSED by the lattice ownership contract (docs/public/model/conductors.mdx)"
@@ -852,6 +935,9 @@ def _format_axis_line(ax: dict) -> str:
             f"{ax['realized_hi_um']:.1f}] um"
             f" | extent {ax['realized_extent_um']:.1f} um"
         )
+    if np.isnan(ax["realized_extent_um"]):
+        return (f"    {ax['axis']}: declared [{ax['declared_um'][0]:.1f}, {ax['declared_um'][1]:.1f}] um"
+                f" | extent {ax['declared_extent_um']:.1f} um, solved extent not given")
     return (
         f"    {ax['axis']}: declared "
         f"[{ax['declared_um'][0]:.1f}, {ax['declared_um'][1]:.1f}] um"

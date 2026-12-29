@@ -719,9 +719,11 @@ def _waveguide(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, fa
             spans.append((mm(s0), mm(s1)))
     for i, a in enumerate((u, v)):
         full = abs(spans[i][0]) <= TOL_MM and abs(spans[i][1] - domain[a]) <= TOL_MM
-        if full and "absorbing" in (faces[face_name(a, 0)], faces[face_name(a, 1)]):
+        absorbing = [f"boundary.spec.{AXES[a]}.{key}" for side, key in enumerate(("lo", "hi"))
+                     if faces[face_name(a, side)] == "absorbing"]
+        if full and absorbing:
             raise rd.refuse(
-                f"waveguide port {name!r} spanning the absorbing {AXES[a]} faces",
+                f"waveguide port {name!r} spanning the absorbing {AXES[a]} faces ({', '.join(absorbing)})",
                 "rfx keeps electric walls there for a guide whose boundary was "
                 "not declared or whose provenance is unknown "
                 "(rfx.boundaries.features, rfx.boundaries.serialization), and "
@@ -743,7 +745,8 @@ def _waveguide(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, fa
     face = face_name(axis, side)
     if faces[face] != "absorbing":
         raise rd.refuse(
-            f"waveguide port {name!r} backing onto a {faces[face]} face",
+            f"waveguide port {name!r} backing onto a {faces[face]} face "
+            f"(boundary.spec.{AXES[axis]}.{'lo' if side == 0 else 'hi'})",
             "rfx's port backs onto an absorber; the tool's port on that face "
             "would replace the wall that reflects behind rfx's source plane",
         )

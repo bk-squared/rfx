@@ -223,9 +223,15 @@ def bloch_phase_tuple(cfg: TFSF2DConfig, dx: float) -> tuple:
     The transformed-frame 3D grid evolves the Bloch envelope ``P`` and must carry
     the SAME transverse phase on its periodic roll as the 2D-aux grid, on the axis
     matching ``cfg.transverse_axis`` (``y``=axis 1 for TMz, ``z``=axis 2 for TEz).
-    All other axes are 1.0.  Pass the result as ``update_e/h(..., bloch=...)``.
+    All other axes are 1.0, unless an azimuth gives both transverse axes a phase.
+    Pass the result as ``update_e/h(..., bloch=...)``.
     """
     from rfx.core.jax_utils import is_tracer
+    if cfg.azimuth is not None:
+        ky, kz = (jnp.exp(-1j * k * dx) for k in (cfg.azimuth.k_y, cfg.azimuth.k_z))
+        if is_tracer(cfg.k_transverse):
+            return jnp.ones_like(ky), ky, kz
+        return 1.0 + 0j, complex(ky), complex(kz)
     ph = jnp.exp(-1j * cfg.k_transverse * dx)
     if is_tracer(cfg.k_transverse):
         one = jnp.ones_like(ph)

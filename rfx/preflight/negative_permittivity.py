@@ -13,7 +13,7 @@ def warn_curved_negative_permittivity(self, entry, mat, cell_sizes) -> None:
     """Warn for a Sphere or Cylinder whose permittivity is negative between freq_max/10 and freq_max.
 
     The steps of the staircase resonate at negative permittivity, so the body absorbs the wrong
-    power, and smoothing is refused for materials with poles. A pole map is not judged.
+    power. Diagonal smoothing has no accuracy guarantee for this case. A pole map is not judged.
     """
     from rfx.materials.pole_map import is_map
     lorentz, debye = mat.lorentz_poles or (), mat.debye_poles or ()

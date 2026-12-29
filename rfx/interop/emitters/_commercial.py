@@ -35,7 +35,8 @@ AXES = ("x", "y", "z")
 FACES = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")
 
 _COAX_STAMP = (
-    "rfx stamps its own coaxial line (pin, PTFE eps_r 2.1, 1 mm shell) into the "
+    "rfx stamps its own coaxial line (pin, PTFE eps_r 2.1, 1 mm shell, the fill's "
+    "permittivity and permeability set for the impedance of these radii) into the "
     "material arrays at assembly (rfx.model.coax_stamp), on its own grid; the "
     "document records the port, not that line, and this emitter does not "
     "rebuild the stamp as geometry"

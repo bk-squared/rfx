@@ -73,7 +73,7 @@ class Slabs:
 
     def _record(self, region, positions, grid, shapes, fraction, owner, component, **options):
         position = next(positions)
-        if owner is None or not any(id(s) in self.owners for s in shapes):
+        if owner is None or not any(id(s) in self.owners for s in (*shapes, *(options.get('drawn') or ()))):
             return
         n = region[0].stop - region[0].start
         f = np.asarray(fraction[:n]).ravel()

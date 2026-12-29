@@ -254,14 +254,13 @@ def _debye_sim(nonuniform, pec_cylinder=False):
 
 
 @pytest.mark.parametrize("nonuniform,kw,val,pec", [
-    (False, "subpixel_smoothing", True, False),
+    (False, "subpixel_smoothing", "full_tensor", False),
     (False, "subpixel_smoothing", "kottke_pec", False),
     (False, "conformal_pec", True, True),
-    (True, "subpixel_smoothing", True, False),
-], ids=["uniform-subpixel", "uniform-kottke", "uniform-conformal",
-        "nonuniform-subpixel"])
+    (True, "subpixel_smoothing", "full_tensor", False),
+], ids=["uniform-full", "uniform-kottke", "uniform-conformal", "nonuniform-full"])
 def test_dispersive_lanes_refuse_smoothing_and_conformal(nonuniform, kw, val, pec):
-    """The dispersive E update reads neither the smoothed tensor nor the Dey-Mittra eps correction."""
+    """Only diagonal dielectric smoothing carries dispersive edge poles."""
     sim = _debye_sim(nonuniform, pec_cylinder=pec)
     label = ("non-uniform" if nonuniform else "uniform") + (
         " mesh with Debye/Lorentz materials")
@@ -301,8 +300,7 @@ def _wr90_sim(debye, conformal=False, dz=None, *, solved_domain=False):
 ], ids=["subpixel", "kottke", "conformal-boundary"])
 def test_waveguide_s_matrix_refuses_smoothing_and_conformal_with_debye(
         kw, val, conformal):
-    """compute_waveguide_s_matrix() shares the uniform lane's dispersive
-    E update, so it refuses the same two requests."""
+    """The waveguide S-matrix runner has no smoothed edge poles or conformal pole correction."""
     sim = _wr90_sim(debye=True, conformal=conformal)
     kwargs = {} if val is None else {kw: val}
     with pytest.raises(NotImplementedError, match=_refusal(

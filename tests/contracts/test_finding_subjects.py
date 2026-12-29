@@ -74,9 +74,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 113
+    assert len(CODE_SCOPE) == 116
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 83, 'place': 3, 'model': 25, 'mixed': 2}
+        'object': 86, 'place': 3, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -1035,7 +1035,7 @@ def test_tfsf_model_scope():
 def test_wall_loss_staircase_subject():
     from rfx import Cylinder
     from tests.contracts.test_wall_staircase_notice import CENTER, model
-    assert_target(model(Cylinder(CENTER, .003, .010)), 'wall_loss_staircase', [('geometry[0]',)])
+    assert_target(model(Cylinder(CENTER, .003, .010), sigma_bulk=900.), 'wall_loss_staircase', [('geometry[0]',)])
 
 
 def test_precision_model_scope():
@@ -1359,6 +1359,41 @@ def test_f0_sheet_backed_gap_subjects():
     check_report(sim, report)
     assert [i.subjects for i in report.by_code('f0_sheet_backed_gap')] == [
         ('thin_conductor[0]',), ('thin_conductor[1]',)]
+
+
+def test_film_edge_current_subject():
+    from rfx import Box, Simulation
+    d = .5e-3
+    sim = Simulation(9e9, (20*d, 16*d, 8*d), dx=d, boundary='pec')
+    sim.add_thin_conductor(Box((0, 2*d, 4*d), (20*d, 14*d, 4*d)), sigma_bulk=1/2.4e-4, thickness=1e-4)
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('film_edge_current')
+    assert (finding.scope, finding.subjects) == ('object', ('thin_conductor[0]',))
+
+
+def test_conductor_gap_joined_subjects():
+    from rfx import Box, Simulation
+    d = 1e-3
+    sim = Simulation(9e9, (20*d, 20*d, 8*d), dx=d, boundary='pec', snap='declared')
+    for lo, hi in ((4, 8.2), (8.4, 14)):
+        sim.add_thin_conductor(Box((lo*d, lo*d, 4*d), (hi*d, hi*d, 4*d)), sigma_bulk=1e3, thickness=1e-6)
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('conductor_gap_joined')
+    assert (finding.scope, finding.subjects) == ('object', ('thin_conductor[0]', 'thin_conductor[1]'))
+
+
+def test_sheet_strip_loss_subject():
+    from rfx import Box, Simulation
+    d = .5e-3
+    sim = Simulation(9e9, (20*d, 16*d, 8*d), dx=d, boundary='pec')
+    sim.add_thin_conductor(Box((0, 6*d, 4*d), (20*d, 10*d, 4*d)), sigma_bulk=5.8e7, thickness=35e-6,
+                           surface_impedance_f0=8e9)
+    report = sim.preflight(check_ntff=False, check_resolution=False)
+    check_report(sim, report)
+    finding, = report.by_code('sheet_strip_loss')
+    assert (finding.scope, finding.subjects) == ('object', ('thin_conductor[0]',))
 
 
 def test_lumped_terminal_contact_unavailable_subject():

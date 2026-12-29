@@ -1,0 +1,216 @@
+"""Revision 15 user bounds and clamp/refusal contracts."""
+from rfx.runners.ntff_identification import identification_settings
+
+import numpy as np
+import pytest
+
+from rfx.measurement.ntff_model_tail import _window, model_tail, verdict
+from rfx.measurement.ringdown_model import RingdownModel
+from rfx.measurement.ringdown_tail import plain_dft
+
+
+def _model(s, c, n, dt=.01):
+    return RingdownModel(np.asarray(s, complex), np.asarray(c, complex), 0, dt,
+                         10., .9, (), 1, len(s), n, n, 0, 0, 0, np.ones(len(s)))
+
+
+def _read(model, frequency=3.):
+    y = model.predict(np.arange(model.n_window))
+    scale = np.maximum(np.max(abs(y), axis=0), np.finfo(float).tiny)
+    amplitude = abs(plain_dft(y, model.dt, [frequency])[0])
+    result = _window(model, np.zeros(y.shape[1]), scale, y,
+                     len(y), frequency, amplitude)
+    return result, y
+
+
+@pytest.mark.parametrize('dtype', [np.complex64, np.complex128])
+def test_identified_decaying_record_covers_exact_continuation(dtype):
+    n, dt, f = 256, .01, 3.
+    s = np.array([-3+2j*np.pi*3, -5+2j*np.pi*6])
+    c = np.array([[1., .7j], [.2j, .3]])
+    y = (np.exp(np.arange(n)[:, None]*dt*s)@c).astype(dtype)
+    amplitude = abs(plain_dft(y, dt, [f])[0])
+    result = model_tail(y, dt, 0, f, freq_max=10., denominator=amplitude, **identification_settings())
+    z = np.exp((s-2j*np.pi*f)*dt)
+    exact = abs(dt*np.sum(c*z[:, None]**n/(1-z[:, None]), axis=0))
+    assert not result['reasons'], result
+    assert np.all(result['bound'] >= exact)
+    assert np.linalg.norm(result['bound']) < .01*np.linalg.norm(amplitude)
+
+
+def test_needed_growth_is_refused():
+    result, _ = _read(_model([.3+2j*np.pi*5], [[1., .7j]], 256))
+    assert 'growth required by fit' in result['reasons']
+
+
+def test_negligible_growing_residue_is_clamped():
+    model = _model([-3+2j*np.pi*5, .3+2j*np.pi*8], [[1., .7j], [1e-9, 1e-9j]], 256)
+    result, _ = _read(model)
+    assert not result['reasons'], result
+    assert result['n_clamped'] == 1
+    detail = dict(edge_hz=45., filter='identity', n_clamped=1)
+    text = verdict(float(np.linalg.norm(result['bound'])), 1., detail)
+    assert '1 growing poles clamped' in text
+    assert 'assuming the structure is passive once the source is off' in text
+    assert text.endswith('full-bin convergence is not certified')
+
+
+def test_unrelated_large_channel_does_not_hide_needed_growth():
+    model = _model([2j*np.pi*5, .3+2j*np.pi*8], [[1e9, 0], [0, 1]], 256)
+    result, _ = _read(model)
+    assert 'growth required by fit' in result['reasons']
+
+
+def test_exact_resonance_is_infinite_and_refused():
+    result, _ = _read(_model([2j*np.pi*3], [[1., .7j]], 256))
+    assert np.isinf(result['bound']).all()
+    assert 'ntff:witness-nonfinite-tail' in result['reasons']
+    assert verdict(np.inf, 1., {}, 'ntff:witness-nonfinite-tail') == 'cannot judge: ntff:witness-nonfinite-tail'
+
+
+def test_joint_clamp_cannot_merge_distinct_poles():
+    model = _model([2j*np.pi*5, .3+2j*np.pi*5], [[1., .7j], [1e-9, 1e-9j]], 256)
+    result, _ = _read(model)
+    assert 'edge content not separable' in result['reasons']
+
+
+def test_clamped_verdict_reaches_far_field_reader(monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from rfx.measurement import ntff_model_tail as tail
+    from rfx.measurement.ntff_witness import NTFFWitness, ProjectionPlan, judge_far_field
+    from rfx.measurement.farfield import FarFieldResult
+
+    model = _model([-3+2j*np.pi*5, .3+2j*np.pi*8], [[1., .7j], [1e-9, 1e-9j]], 256)
+    y = model.predict(np.arange(model.n_window))
+
+    def identify(samples, dt, lo, hi, freq_max, **kwargs):
+        fitted = replace(model, n_ref=lo, n_window=hi-lo,
+                         c=model.c*np.exp(model.s[:, None]*lo*dt))
+        return fitted, np.zeros(2), np.max(abs(samples), axis=0), 45.
+
+    monkeypatch.setattr(tail, '_identify', identify)
+    E = plain_dft(y, model.dt, [3.])[0]
+    ff = FarFieldResult(E[:1].reshape(1, 1, 1), E[1:].reshape(1, 1, 1),
+                        np.array([.7]), np.array([.2]), np.array([3.]))
+    plan = ProjectionPlan(NTFFWitness((0,), ((.7, .2),)), model.dt, len(y), 10., 0,
+                          dict(tau_max=.01, reason=''), (), **identification_settings())
+    report = judge_far_field(ff, SimpleNamespace(witness_channels=y.reshape(len(y), 1, 1, 2)), plan)
+    entry = report['bins'][0]['E'][0]
+    assert entry['status'] == 'witnessed', entry
+    assert entry['n_clamped'] == 2
+    assert '2 growing poles clamped' in entry['verdict']
+    assert 'full-bin convergence is not certified' in entry['verdict']
+
+
+def test_decimated_identification_matches_independent_closed_form_bound():
+    import math
+    from rfx.measurement.ntff_model_tail import _identify
+
+    n, dt, frequency = 2048, .001, 17.
+    y = np.exp(np.arange(n)[:, None]*dt*(-2+2j*np.pi*31)) * np.array([[1., .7j]])
+    model, mean, scale, edge = _identify(y, dt, 256, n, 50., **identification_settings())
+    assert model.D > 1
+    assert edge == pytest.approx(.9/(2*model.D*dt))
+    result = _window(model, mean, scale, y, n, frequency, np.ones(2))
+    expected = []
+    for channel in range(2):
+        total = dt*abs(mean[channel])/abs(math.sin(math.pi*frequency*dt))
+        for pole, residue in zip(model.s, model.c[:, channel]):
+            z = complex(np.exp(pole*dt))
+            abel = 3/abs(math.sin(math.pi*(frequency-pole.imag/(2*math.pi))*dt))
+            direct = 1/(1-abs(z)) if abs(z) < 1 else math.inf
+            total += dt*abs(residue)*abs(z)**(n-model.n_ref)*min(abel, direct)
+        expected.append(total)
+    np.testing.assert_allclose(result['bound'], expected, rtol=2e-11, atol=0)
+
+
+def test_nonzero_window_mean_contributes_to_bound():
+    mean = np.array([2+3j, -.7j])
+    model = _model([], np.empty((0, 2)), 128)
+    y = np.tile(mean, (128, 1))
+    result = _window(model, y.mean(axis=0), np.ones(2), y, len(y), 3., np.ones(2))
+    expected = .01*np.array([np.sqrt(13), .7])/np.sin(.03*np.pi)
+    np.testing.assert_allclose(result['bound'], expected, rtol=1e-14)
+    assert not result['reasons']
+
+
+def test_accepted_clamp_keeps_original_first_unrecorded_amplitude():
+    from dataclasses import replace
+
+    model = replace(_model([-20+2j*np.pi*5, .3+2j*np.pi*8],
+                           [[1., .7j], [1e-9, 2e-9j]], 256), n_ref=37)
+    y = model.predict(np.arange(256))
+    result = _window(model, np.zeros(2), np.ones(2), y, len(y), 3., np.full(2, 1e-10))
+    amplitude = np.array([1e-9, 2e-9])*np.exp(.3*.01)**(256-37)
+    expected = .01*amplitude*3/abs(np.sin(np.pi*(3-8)*.01))
+    expected += (.01*np.array([1., .7])*np.exp(-20*.01*(256-37))
+                 *min(3/abs(np.sin(np.pi*(3-5)*.01)), 1/(1-np.exp(-.2))))
+    assert result['clamp_tests']
+    assert not result['reasons'], result
+    np.testing.assert_allclose(result['bound'], expected, rtol=1e-13)
+
+
+def test_unequal_windows_take_componentwise_maximum(monkeypatch):
+    from rfx.measurement import ntff_model_tail as tail
+
+    def identify(y, dt, lo, hi, freq_max, **kwargs):
+        model = _model([], np.empty((0, 2)), hi-lo, dt)
+        mean = np.array([1., 4.]) if lo == 64 else np.array([3., 2.])
+        return model, mean, np.ones(2), 45.
+
+    monkeypatch.setattr(tail, '_identify', identify)
+    result = model_tail(np.ones((128, 2)), .01, 0, 3., freq_max=10., denominator=np.ones(2), **identification_settings())
+    factor = .01/np.sin(.03*np.pi)
+    np.testing.assert_allclose(result['windows'][0]['bound'], factor*np.array([1., 4.]))
+    np.testing.assert_allclose(result['windows'][1]['bound'], factor*np.array([3., 2.]))
+    np.testing.assert_allclose(result['bound'], factor*np.array([3., 4.]))
+
+
+def test_rank_and_unresolved_tail_refusals_are_both_reported():
+    model = _model([-1e-5+2j*np.pi*5]*2, [[1., .7j], [.5, .3j]], 256)
+    result, _ = _read(model)
+    assert 'edge content not separable' in result['reasons']
+    assert any('tail share' in reason and 'unresolved pole' in reason for reason in result['reasons'])
+
+
+@pytest.mark.parametrize('tail_fraction, status', [(.001, 'witnessed'), (.03, 'cannot judge')])
+def test_model_bound_reaches_power_and_directivity_verdicts(monkeypatch, tail_fraction, status):
+    from types import SimpleNamespace
+    from rfx.measurement import ntff_model_tail as tail
+    from rfx.measurement.ntff_witness import NTFFWitness, ProjectionPlan, judge_far_field
+    from rfx.measurement.farfield import FarFieldResult, ETA_0
+
+    theta = np.array([0., np.pi/2, np.pi])
+    phi = np.array([0.])
+    directions = tuple((t, 0.) for t in theta)
+    n, dt, frequency = 128, .01, 3.
+    y = np.exp(2j*np.pi*frequency*dt*np.arange(n))[:, None]*np.array([[1., .5j]*3])
+    E = plain_dft(y, dt, [frequency])[0].reshape(3, 2)
+    component_bound = tail_fraction*abs(E)
+
+    def model_bound(*args, **kwargs):
+        return dict(bound=component_bound.reshape(-1), reasons=[], windows=[],
+                    edge_hz=45., filter='identity', n_clamped=0,
+                    window_starts={str(n): [n//2, n//4]})
+
+    monkeypatch.setattr(tail, 'model_tail', model_bound)
+    ff = FarFieldResult(E[:, 0].reshape(1, 3, 1), E[:, 1].reshape(1, 3, 1),
+                        theta, phi, np.array([frequency]))
+    plan = ProjectionPlan(NTFFWitness((0,), directions), dt, n, 10., 0,
+                          dict(tau_max=.01, reason=''), (), **identification_settings())
+    report = judge_far_field(ff, SimpleNamespace(witness_channels=y.reshape(n, 1, 3, 2)), plan)
+    row = report['bins'][0]
+    norm = np.sqrt(abs(E[:, 0])**2+abs(E[:, 1])**2)
+    weights = np.array([0., np.pi**2, np.pi**2*np.sin(np.pi)])/(2*ETA_0)
+    power = np.sum(weights*norm**2)
+    expected_power_bound = power*(2*tail_fraction+tail_fraction**2)
+    np.testing.assert_allclose(row['power']['bound'], expected_power_bound, rtol=1e-14)
+    ratio = expected_power_bound/power
+    nominal = 10*np.log10(4*np.pi*max(norm)**2/(2*ETA_0*power))
+    expected_interval = nominal+10*np.log10(np.array([
+        (1-tail_fraction)**2/(1+ratio), (1+tail_fraction)**2/(1-ratio)]))
+    np.testing.assert_allclose(row['directivity']['interval_dbi'], expected_interval, atol=1e-13)
+    for output in ('power', 'directivity'):
+        assert row[output]['status'] == status, row[output]
+        assert row[output]['verdict'].startswith('witnessed (model tail)' if status == 'witnessed' else 'cannot judge:')

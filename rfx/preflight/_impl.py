@@ -29,6 +29,7 @@ def _preflight_impl_body(
     check_ad_memory: bool = False,
     n_steps_for_memory: int | None = None,
     available_memory_gb: float | None = None,
+    subpixel_smoothing: bool | str = False,
     _conductors=None,
     _tfsf_material_overrides=(),
     _conformal_run=None,
@@ -46,12 +47,15 @@ def _preflight_impl_body(
         self = copy.copy(self)
         self._waveguide_call_overrides = _tfsf_material_overrides
     pec_override_active = pec_mask_override is not None or pec_occupancy_override is not None
-    if _conformal_run is not None or _conductor_operator is not None or pec_override_active:
+    if _conformal_run is not None or _conductor_operator is not None or pec_override_active or subpixel_smoothing:
         import copy
         from rfx.boundaries.features import share_wall_warning_history
         run_copy = copy.copy(self)
         share_wall_warning_history(self, run_copy)
         self = run_copy
+        if subpixel_smoothing:
+            from rfx._declarations import release_inspection
+            release_inspection(self)
         if _conformal_run is not None:
             self._conformal_run_call = bool(_conformal_run)
         self._conductor_operator_call = _conductor_operator
@@ -100,7 +104,10 @@ def _preflight_impl_body(
                 ctx = self._campaign_ctx()
                 root = ctx.bind_realization()
                 if root is not None:
-                    admit_table(self, root, deliver=False)
+                    admit_table(self, root, options=(subpixel_smoothing, False), deliver=False)
+                    if subpixel_smoothing:
+                        from rfx.model.realization_report import use_smoothed_rows
+                        use_smoothed_rows(self, root.realization_table, subpixel_smoothing)
                     admit_table(self, root, finished=True, deliver=False)
                     table = root.realization_table
                     setattr(issues, "_realization_reader", lambda: table)
@@ -275,6 +282,7 @@ def _preflight_impl(
     check_ad_memory: bool = False,
     n_steps_for_memory: int | None = None,
     available_memory_gb: float | None = None,
+    subpixel_smoothing: bool | str = False,
     _conductors=None,
     _tfsf_material_overrides=(),
     _conformal_run=None,
@@ -289,7 +297,7 @@ def _preflight_impl(
             self, strict=strict, check_ntff=check_ntff,
             check_resolution=check_resolution, check_ad_memory=check_ad_memory,
             n_steps_for_memory=n_steps_for_memory, available_memory_gb=available_memory_gb,
-            _conductors=_conductors, _tfsf_material_overrides=_tfsf_material_overrides,
+            subpixel_smoothing=subpixel_smoothing, _conductors=_conductors, _tfsf_material_overrides=_tfsf_material_overrides,
             _conformal_run=_conformal_run, _traced_entry=_traced_entry,
             _conductor_operator=_conductor_operator,
             pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,
