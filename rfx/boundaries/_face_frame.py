@@ -28,9 +28,9 @@ jax.tree_util.register_pytree_node(
 def write_plane(field, axis, row, value, when):
     """``field`` with ``value`` on one plane where ``when`` holds, and its own values otherwise.
 
-    The plane is selected before the write. Selecting inside the write makes the
-    kernel read the field that it writes, and XLA then rebuilds the whole field
-    on a GPU for one plane, once per write and step.
+    The plane is read and written at one index operand, which XLA writes in place.
+    With constant indices the compiled GPU kernel reads the field that it writes
+    and rebuilds the whole field for one plane, once per write and step.
     """
     at = _optimization_barrier(jnp.int32(row % field.shape[axis]))
     old = jax.lax.dynamic_slice_in_dim(field, at, 1, axis)
