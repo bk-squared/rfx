@@ -808,11 +808,14 @@ def test_the_contract_tests_run_when_the_diff_is_code() -> None:
     """On the code branch the twenty shards collect the whole tree, contracts included.
     The uploaded test list and the real run cannot drift apart."""
     fast = load(PR_TESTS)["jobs"]["fast-suite"]
-    suite = _physics_suite_step(fast)["run"]
+    step = _physics_suite_step(fast)
+    assert step["env"]["PYTHONPATH"] == "${{ github.workspace }}/scripts/ci"
+    suite = step["run"]
     assert "--splits" in suite, "the fast-suite job no longer runs a sharded pytest"
     lines = [line.strip() for line in suite.splitlines() if line.strip()]
     sets = [line for line in lines if line.startswith("set -- ")]
     assert len(sets) == 1 and "--splits 20 --group ${{ matrix.group }}" in sets[0], sets
+    assert "-p rfx_gate_memory" in sets[0], sets
     calls = [line for line in lines if re.match(r"(?:python -m )?pytest\s", line)]
     assert len(calls) == 2, calls
     assert re.fullmatch(r'pytest --collect-only -q "\$@" > "\$RUNNER_TEMP/[\w.-]+"(?: \|\| .*)?', calls[0]), calls
