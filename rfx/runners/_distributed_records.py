@@ -106,6 +106,13 @@ class PlaneRecords(Packed):
         if metadata is None:
             metadata = (accumulators.flux_metadata(templates, window=True) if flux
                         else accumulators.plane_metadata(templates))
+        self.normal_weights = {}
+        if flux:
+            metadata = list(metadata)
+            for number, meta in enumerate(metadata):
+                if any(isinstance(w, jax.core.Tracer) for w in meta[6]):
+                    self.normal_weights[number] = jnp.stack(meta[6])
+                    metadata[number] = (*meta[:6], None, *meta[7:])
         self.parts, shapes = [], []
         for rank in range(mesh.size):
             start, end = rank * nx_per, min((rank + 1) * nx_per, shape[0])
@@ -138,15 +145,23 @@ class PlaneRecords(Packed):
         dtype = templates[0][0].dtype
         super().__init__(mesh, shapes, dtype)
 
-    def update(self, buffer, state, dt, step, *, ranks):
+    def operands(self):
+        """The traced normal weights, one row for each device, by monitor number."""
+        return {number: place(jnp.broadcast_to(pair, (self.mesh.size, 2)), NamedSharding(self.mesh, P("x")))
+                for number, pair in self.normal_weights.items()}
+
+    def update(self, buffer, state, dt, step, *, ranks, operands=None):
         branches = []
         for rank, part in enumerate(self.parts):
             def branch(args, rank=rank, part=part):
-                local, fields, n = args
+                local, fields, n, *weights = args
                 arrays = self.unpack(local[0], rank)
                 k = len(arrays) // 2
                 arrays = list(zip(arrays[:k], arrays[k:]))
                 meta = [entry[1] for entry in part]
+                if weights:
+                    meta = [(*m[:6], tuple(weights[0][number][0]), *m[7:]) if number in weights[0] else m
+                            for (number, *_), m in zip(part, meta)]
                 if self.flux:
                     grouped = [tuple(arrays[i:i + 4]) for i in range(0, len(arrays), 4)]
                     values = accumulators.flux(fields, grouped, meta, dt, n,
@@ -156,7 +171,7 @@ class PlaneRecords(Packed):
                     arrays, _ = accumulators.planes(fields, arrays, meta, dt, n)
                 return self.pack([a[0] for a in arrays] + [a[1] for a in arrays])
             branches.append(branch)
-        return self.mapped(buffer, state, step, branches, ranks=ranks)
+        return self.mapped(buffer, state, step, branches, ranks=ranks, operands=operands)
 
     def assemble(self, buffer, *, multi_process=False):
         if multi_process:
@@ -417,7 +432,8 @@ class MomentRecords(Packed):
 
 def _host_arrays(value):
     """Keep global result templates off devices during the scan."""
-    return jax.tree.map(lambda x: np.array(x, copy=True) if isinstance(x, jax.Array) else x, value)
+    return jax.tree.map(lambda x: np.array(x, copy=True)
+                        if isinstance(x, jax.Array) and not isinstance(x, jax.core.Tracer) else x, value)
 
 
 class SlabRecords:
@@ -435,7 +451,8 @@ class SlabRecords:
         planes = build_planes(sim, grid, n_steps)
         flux = build_flux_monitor_cfgs(sim, grid, n_steps)
         monitor = monitor_for_simulation(sim, grid, sim._periodic_flags(), overrides=overrides)
-        for what, template in (("a DFT plane probe", planes), ("a flux monitor", flux),
+        declared_flux = [m._replace(dA=None, dA2=None, normal_h_weights=None) for m in flux]
+        for what, template in (("a DFT plane probe", planes), ("a flux monitor", declared_flux),
                                ("a current-moment monitor", monitor)):
             if any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree.leaves(template)):
                 raise NotImplementedError(
@@ -483,7 +500,10 @@ class SlabRecords:
         return self.layouts["moments"].prepare(state, ranks=ranks) if "moments" in self.layouts else None
 
     def operands(self):
-        return {"moments": self.layouts["moments"].operands()} if "moments" in self.layouts else {}
+        operands = {"moments": self.layouts["moments"].operands()} if "moments" in self.layouts else {}
+        if "flux" in self.layouts and self.layouts["flux"].normal_weights:
+            operands["flux"] = self.layouts["flux"].operands()
+        return operands
 
     def update(self, buffer, state, dt, step, *, ranks, previous, operands, materials):
         if "moments" in operands:
@@ -492,7 +512,8 @@ class SlabRecords:
             if mu is not None:
                 operands = dict(operands, moments=dict(operands["moments"], mu=mu))
         return {kind: layout.update(buffer[kind], state, dt, step, ranks=ranks,
-                                    **({"previous": previous, "operands": operands[kind]} if kind == "moments" else {}))
+                                    **({"previous": previous, "operands": operands[kind]} if kind == "moments" else
+                                       {"operands": operands[kind]} if kind in operands else {}))
                 for kind, layout in self.layouts.items()}
 
     def assemble(self, buffers, *, multi_process):

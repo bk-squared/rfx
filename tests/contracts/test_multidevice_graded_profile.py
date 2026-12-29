@@ -108,6 +108,36 @@ def test_invalid_profile_inside_jit_raises_on_every_device(count, derivative):
     np.testing.assert_array_equal(np.asarray(call(jnp.float32(.05e-3))), before)
 
 
+@pytest.mark.parametrize('axis, at', [('x', .009), ('y', .006)])
+@pytest.mark.parametrize('count', [2, 3])
+def test_flux_gradient_on_a_traced_mesh(count, axis, at):
+    """The cell areas and the normal weights follow the traced widths on each device."""
+    from rfx import GaussianPulse, Simulation
+    from rfx.model.graded_admission import NominalProfile
+    from rfx.probes.probes import flux_spectrum
+
+    def power(shift, devices):
+        widths, nominal = {}, {}
+        for name in 'xyz':
+            cells = np.full(12 if name == 'x' else 8, .001)
+            nominal[name] = NominalProfile(cells, (2, 7))
+            widths[f'd{name}_profile'] = jnp.asarray(cells, shift.dtype).at[2].add(shift).at[6].add(-.5*shift)
+        sim = Simulation(domain=(.012, .008, .008), dx=.001, freq_max=10e9, boundary='cpml', cpml_layers=4, dt=1.e-12,
+                         dt_min_cell=.88e-3, nominal_profiles=nominal, **widths)
+        sim.add_source((.006, .004, .004), 'ez', waveform=GaussianPulse(f0=7e9, bandwidth=.9), amplitude_kind='current')
+        sim.add_flux_monitor(axis=axis, coordinate=at, freqs=np.array([5e9, 7e9, 9e9]), name='out')
+        out = sim.forward(n_steps=160, distributed=devices is not None, devices=devices, checkpoint=False,
+                          skip_preflight=True)
+        return flux_spectrum(out.flux_monitors['out'])
+
+    point = jnp.float32(.02e-3)
+    scale = 1/float(np.max(np.abs(power(point, None))))
+    one, several = (np.asarray([jax.grad(lambda v: power(v, devices)[k]*scale)(point) for k in (0, 1, 2)])
+                    for devices in (None, host_devices(count)))
+    assert np.isfinite(one).all() and np.abs(one).max() > 0
+    np.testing.assert_allclose(several, one, rtol=0, atol=1e-4*np.abs(one).max())
+
+
 @pytest.mark.parametrize('port', [False, True], ids=['source', 'port'])
 @pytest.mark.parametrize('count', [2, 3])
 def test_profile_gradient_outside_jit(count, port):

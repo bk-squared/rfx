@@ -6,7 +6,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.core.jax_utils import is_tracer
 from rfx.core.scale import Scaled, over_power_of_two
 from rfx.model.graded_admission import host_cells, refuse_window_cells
 from rfx.model.host_assembly import commit_to_device, single_committed_device
