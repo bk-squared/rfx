@@ -1555,23 +1555,23 @@ Tracker: #3930
 
 A growing pole is left out of the completed value, and the derivative accounts for its motion by fitting it together
 with the kept poles. On a record that is not decimated for pole identification, this fit is used where the growing
-poles can move the record by more than three times the rounding that the fit magnifies. All poles of a record then take
-their derivative from it. Otherwise the derivative ignores the growing part.
+poles can move the record by more than the fit magnifies a small error of the record: 1.2e-5 of the record in single
+precision, 100 times its rounding, and 3e-9 in double precision. All poles of a record then take their derivative from
+it. Otherwise the derivative ignores the growing part.
 
 The magnified rounding matters where poles lie much closer together than one resolution cell (the inverse length of
-the identification window) and the growing part is weak, or where the damping is very small and the amplitudes move
+the identification window), where the growing part is weak, or where the damping is very small and the amplitudes move
 much more than it does. In a sweep of about 1,000 groups of two to four poles with neighbours 0.03 to 1.5 cells apart,
-and growing parts of 1e-3 to 10 times the kept mode, the slope of 1/Q was more than 1 % off in 7 groups in single
-precision and in none in double precision. Four poles within a tenth of a cell can still give a wrong slope of the
-completed spectrum in either precision.
+and growing parts of 1e-3 to 10 times the kept mode, the slope of 1/Q was more than 1 % off in 9 groups in single
+precision, 65 % at worst, and in none in double precision. Four poles within a tenth of a cell can still give a wrong
+slope of the completed spectrum in either precision.
 
-In a second sweep of 378 records the growing part was 0.1 to 10 % of the kept mode and stood still, while the
-amplitude moved 5 to 20 times as much as the damping. In double precision the slope of 1/Q was right to 0.1 %. In
-single precision, for a Q of 300 to 6,300, the reverse derivative was at most 1.5 % off where the fit was used. Where it
-was not, the ignored growing part left up to 8 %. For a Q of 31,000 it was 0.6 % off in the median, 3 % in one record of
-ten and 7 % at worst. These numbers are for the gradient that rfx returns. The caller's own sum over the record in
-single precision can add as much again: the worst slope was then 17 % off, where ignoring the growing part gives at most
-8 %. The value is not affected. Double precision or a longer record separates the poles.
+In about 4,000 further records the growing part was weak and stood still, while the amplitude moved 5 to 20 times as
+much as the damping. In double precision the slope of 1/Q was right to 0.1 %. In single precision the gradient that rfx
+returns was 0.7 % off in the median, more than 3.6 % in one record of ten and 19 % at worst. Ignoring the growing part
+in all of them gives 1.3 %, 4.2 % and 19 %. The caller's own sum over the record in single precision adds rounding of
+the same kind: 1.1 % in the median, more than 14 % in one record of a hundred and 74 % at worst. The value is not
+affected. Double precision or a longer record separates the poles.
 
 ### Mode amplitude and phase after decimation
 
