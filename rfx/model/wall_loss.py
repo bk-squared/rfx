@@ -12,7 +12,7 @@ from rfx.errors import RfxRefusal
 from rfx.geometry.composite import drawn_entry
 from rfx.geometry.csg import OrientedBox
 from rfx.model.graded_grid import e_node_dual_spacings
-from rfx.model.stair_area import DRAWN_NORMALS, drawn_normals, stair_area
+from rfx.model.stair_area import drawn_normals, stair_area, states_normals
 
 
 @dataclass(frozen=True)
@@ -171,7 +171,7 @@ class _Solids:
             self.seen[key], metal = self.with_images(cells[key] & ~metal), metal | cells[key]
         self.metal = self.with_images(metal)
         unstated = np.any([np.zeros(self.shape, dtype=bool), *(
-            cells[id(e)] for e in sim._geometry if id(e) in cells and type(e.shape) not in DRAWN_NORMALS)], axis=0)
+            cells[id(e)] for e in sim._geometry if id(e) in cells and not states_normals(e.shape))], axis=0)
         near = np.any([unstated, *(_shift(unstated, d, self.periodic, step, xp=np)
                                    for d in range(3) for step in (+1, -1))], axis=0)
         self.near_unstated = self.with_images(near)
@@ -287,7 +287,7 @@ def build_wall_operator(sim, root, film, *, lane):
                 refuse_wall_loss(sim, lane, "shape must realize as a PEC solid, not a sheet or wire")
             own = np.any([solids.seen[key] for key in keys], axis=0)
             stated = not solids.mixed(own) and all(
-                type(e.shape) in DRAWN_NORMALS for e in sim._geometry if id(e) in keys)
+                states_normals(e.shape) for e in sim._geometry if id(e) in keys)
             for a, axis in enumerate("xyz"):
                 for side in ("lo", "hi"):
                     pad = getattr(grid, f"pad_{axis}_{side}")

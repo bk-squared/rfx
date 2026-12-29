@@ -1,6 +1,7 @@
 """Shared run/forward lane admission, before execution or sharding."""
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 
@@ -314,6 +315,18 @@ def _setup_evaluated_at_trace_time(*, distributed: bool) -> bool:
     return _staged_by_an_outer_trace()
 
 
+@contextlib.contextmanager
+def _setup_region(distributed):
+    """The set-up region of a staged entry; no region if it leaves constants staged."""
+    if _setup_evaluated_at_trace_time(distributed=distributed):
+        from rfx.core.jax_utils import declaration_setup
+        with declaration_setup():
+            if not _staged_by_an_outer_trace():
+                yield
+                return
+    yield
+
+
 def _declaration_setup_at_trace_time(entry=None, *, run=False):
     """Give a shared forward entry the set-up / time-stepping boundary.
 
@@ -377,20 +390,14 @@ def _declaration_setup_at_trace_time(entry=None, *, run=False):
                     or kwargs.get("until_identified", False) is not False
                     or self._refinement is not None):
                 return entry(self, *args, **kwargs)
-        from rfx.model.profile_checks import profile_checks
-        with profile_checks(self, distributed):
-            if _setup_evaluated_at_trace_time(distributed=distributed):
-                from rfx.core.jax_utils import declaration_setup
-                with declaration_setup():
-                    if not _staged_by_an_outer_trace():
-                        if entry.__name__ == 'forward':
-                            from rfx.model.host_assembly import execution_context
-                            with execution_context() as context:
-                                return context.run(entry, self, *args, **kwargs)
-                        return entry(self, *args, **kwargs)
-            if entry.__name__ == 'forward':
-                from rfx.model.host_assembly import execution_context
-                with execution_context() as context:
-                    return context.run(entry, self, *args, **kwargs)
-            return entry(self, *args, **kwargs)
+        from rfx.model.device_checks import device_checks
+        with device_checks(distributed) as checked:
+            with _setup_region(distributed):
+                if entry.__name__ == 'forward':
+                    from rfx.model.host_assembly import execution_context
+                    with execution_context() as context:
+                        result = context.run(entry, self, *args, **kwargs)
+                else:
+                    result = entry(self, *args, **kwargs)
+            return checked(result)
     return staged_entry

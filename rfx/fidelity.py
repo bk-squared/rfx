@@ -807,7 +807,7 @@ def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool 
         if sheet_spec is not None:
             a, k = sheet_spec.normal_axis, sheet_spec.plane
             z_k = float(nodes[a][k])
-            n_nodes = int(sheet_spec.footprint.sum())
+            n_nodes = row.occupancy_count
             mid = 0.5 * (item["declared_lo"][a] + item["declared_hi"][a])
             from rfx._internal._periodic import plane_coordinate
             matched_mid = plane_coordinate(grid, a, mid)

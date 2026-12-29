@@ -222,6 +222,7 @@ class SheetSpec:
     with one fewer entry along the direction of each edge. Periodic input
     uses the unwrapped node plane before the edge origins are folded.
     ``drawn`` stores the transverse bounds, tolerance, and index-wrap length.
+    ``joints`` holds the extra edges on this plane that join the sheet to metal it touches inside a cell.
     """
     normal_axis: int
     plane: int
@@ -232,6 +233,7 @@ class SheetSpec:
     edge_u: np.ndarray | None = None
     edge_v: np.ndarray | None = None
     join_by_bounds: bool = True
+    joints: SheetSpec | None = None
 
     @classmethod
     def from_node_ranges(cls, grid_shape, *, normal_axis: int, plane: int,
@@ -337,6 +339,29 @@ class SheetSpec:
                 if not isinstance(base, bytes):
                     data = np.frombuffer(data.tobytes(), dtype=data.dtype).reshape(data.shape)
                     object.__setattr__(self, name, data)
+
+
+def with_joints(sheet):
+    """A sheet and, where it has joints, the sheet that holds them."""
+    joints = getattr(sheet, "joints", None)
+    return (sheet,) if joints is None else (sheet, joints)
+
+
+def joined_footprint(sheet, periodic, *, whole_rows=False):
+    """The nodes of a sheet and those its joints reach. With *whole_rows*, only end rows that are reached in full."""
+    joints = getattr(sheet, "joints", None)
+    if joints is None or not isinstance(sheet.footprint, SheetFootprint):
+        return sheet.footprint
+    own, joined = sheet.footprint.mask, joints.footprint.mask
+    if whole_rows:
+        reached = np.zeros_like(own)
+        around = [periodic[a] for a in range(3) if a != sheet.normal_axis]
+        for t in range(2):
+            for by in (-1, 1):
+                row = _shift(own, t, around, by, xp=np) & ~own
+                reached |= row & np.all(joined | ~row, axis=1 - t, keepdims=True)
+        joined = joined & reached
+    return SheetFootprint(sheet.footprint.shape, sheet.normal_axis, sheet.plane, own | joined)
 
 
 @dataclass(frozen=True)
@@ -689,8 +714,9 @@ def _unwrapped_sheet_edge_masks(sheets, shape, periodic):
 
 
 def sheet_sparse_edge_masks(sheet, shape, periodic):
-    """Realize one concrete sheet's own edges using only its host plane."""
+    """Realize one concrete sheet's own edges using only its host plane, its joints included."""
     shape = tuple(shape)
+    joints = None if sheet.joints is None else sheet_sparse_edge_masks(sheet.joints, shape, periodic)
     if tuple(sheet.footprint.shape) != shape:
         raise ValueError("SheetSpec footprint shape does not match grid shape")
     a, k = int(sheet.normal_axis), int(sheet.plane)
@@ -730,6 +756,11 @@ def sheet_sparse_edge_masks(sheet, shape, periodic):
                         view = view[tuple(first)]
                     else:
                         view = np.concatenate((view[tuple(first)] | view[tuple(last)], view[tuple(middle)]), axis=p)
+        if joints is not None:
+            _, on, (row, column), crop = joints[c]._parts()
+            if on is not None:
+                view = np.array(view)
+                view[row:row + crop.shape[0], column:column + crop.shape[1]] |= crop
         out.append(SparsePlaneMask.from_plane(shape, a, k, view))
     return tuple(out)
 
@@ -853,6 +884,7 @@ def realized_pec_edge_masks(cell_mask: jax.Array | np.ndarray | None, sheets: It
     the rule is invariant under mirror and axis permutation.
     """
     sheets = list(sheets or ())
+    sheets += [sheet.joints for sheet in sheets if sheet.joints is not None]
     wires = list(wires or ())
     if view is not None and periodic[0]:
         raise ValueError("realized_pec_edge_masks: periodic x is not supported with a view")

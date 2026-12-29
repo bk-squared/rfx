@@ -322,7 +322,7 @@ def numeric_arrays(result):
     for precision in ['float32', 'float64']
 ])
 def test_realized_field_storage(monkeypatch, entry, precision):
-    """Undriven source columns of forward S matrices are NaN rather than measured data."""
+    """Fields, records and spectra are stored in the declared precision, and every measured entry is finite."""
     if entry in ('run_nonuniform', 'forward_nonuniform', 'graded_decay', 'graded_tfsf'):
         from tests.contracts.graded_precision import check_graded_storage
         return check_graded_storage(monkeypatch, entry, precision)
@@ -388,9 +388,6 @@ def test_realized_field_storage(monkeypatch, entry, precision):
                 if entry == 'compute_mixed_s_matrix':
                     assert np.isnan(a[:, 0]).all(), entry
                     assert np.isfinite(a[:, 1]).all(), entry
-                elif entry.startswith('forward') and a.ndim == 3 and a.shape[:2] == (2, 2):
-                    assert np.isfinite(a[:, 0]).all(), entry
-                    assert np.isnan(a[:, 1]).all(), entry
                 else:
                     assert np.isfinite(a).all(), entry
 

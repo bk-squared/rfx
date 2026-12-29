@@ -23,10 +23,9 @@ def graded_scene(kind):
      "Wire ports with reference_plane_cells are not supported with devices=...; "
      "the V_ref path needs pre-injection recordings. Use one device."),
     ("forward", "wire", None,
-     "forward() does not form reference-plane S-parameters: "
-     "add_port(reference_plane_cells=...) is set on port 0; "
-     "use run(compute_s_params=True) for reference-plane S, "
-     "or remove the option for forward()"),
+     "forward() does not form reference-plane S-parameters with several devices: "
+     "add_port(reference_plane_cells=...) is set on port 0; use a uniform mesh, one device, "
+     "wire ports only and no ringdown=, or remove the option"),
 ])
 def test_graded_entry_refusal(entry, kind, lane, expected, monkeypatch):
     from rfx.model import distributed_ports

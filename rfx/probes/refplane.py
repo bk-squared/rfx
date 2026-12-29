@@ -64,6 +64,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+import jax
 import jax.numpy as jnp
 
 from rfx.measurement.phasors import exp_j
@@ -406,30 +407,31 @@ def wire_refplane_step_vi(st, spec: WireRefPlaneSpec, dx):
 
 
 
-def refplane_centered_current(i_minus, i_plus, freqs, dt):
+def _spectrum(value, xp):
+    """Double precision on the host; a traced record keeps its own."""
+    return np.asarray(value, dtype=np.complex128) if xp is np else xp.asarray(value)
+
+
+def refplane_centered_current(i_minus, i_plus, freqs, dt, xp=np):
     """Centre the two already physically stamped H spectra in space."""
-    return 0.5 * (np.asarray(i_minus, dtype=np.complex128)
-                  + np.asarray(i_plus, dtype=np.complex128))
+    return 0.5 * (_spectrum(i_minus, xp) + _spectrum(i_plus, xp))
 
 
-def refplane_zc_two_plane(v1, i1, v2, i2):
+def refplane_zc_two_plane(v1, i1, v2, i2, xp=np):
     """Measured line impedance from the exact two-plane invariant.
 
     ``V^2 - Zc^2 I^2 = 4 f b`` is x-invariant on a uniform line for ANY
     load, so ``Zc^2 = (V1^2 - V2^2)/(I1^2 - I2^2)`` — parameter-free, no
     fit.  Root sign fixed to Re(Zc) >= 0.
     """
-    v1 = np.asarray(v1, dtype=np.complex128)
-    v2 = np.asarray(v2, dtype=np.complex128)
-    i1 = np.asarray(i1, dtype=np.complex128)
-    i2 = np.asarray(i2, dtype=np.complex128)
+    v1, v2, i1, i2 = (_spectrum(value, xp) for value in (v1, v2, i1, i2))
     den = i1 ** 2 - i2 ** 2
-    den = np.where(np.abs(den) > 0.0, den, np.ones_like(den))
-    zc = np.sqrt((v1 ** 2 - v2 ** 2) / den)
-    return np.where(zc.real < 0.0, -zc, zc)
+    den = xp.where(den != 0, den, xp.ones_like(den))
+    zc = xp.sqrt((v1 ** 2 - v2 ** 2) / den)
+    return xp.where(zc.real < 0.0, -zc, zc)
 
 
-def refplane_split(v, i_corr, zc, outboard_sign):
+def refplane_split(v, i_corr, zc, outboard_sign, xp=np):
     """(outgoing, incoming) wave pair at a plane.
 
     With V = trace-vs-return potential and I positive along the +line
@@ -437,7 +439,7 @@ def refplane_split(v, i_corr, zc, outboard_sign):
     -axis.  ``outgoing`` travels outboard (away from the port, into the
     DUT); ``incoming`` travels toward the port.
     """
-    v = np.asarray(v, dtype=np.complex128)
+    v = _spectrum(v, xp)
     w_plus = 0.5 * (v + zc * i_corr)
     w_minus = 0.5 * (v - zc * i_corr)
     if outboard_sign > 0:
@@ -445,17 +447,116 @@ def refplane_split(v, i_corr, zc, outboard_sign):
     return w_minus, w_plus
 
 
-def refplane_beta(out_near, out_far, separation_m):
+def refplane_beta(out_near, out_far, separation_m, xp=np):
     """Measured per-bin propagation constant from the outgoing wave.
 
     ``out_far = out_near * exp(-j*beta*d)`` for the outboard-travelling
     wave between the plane pair (d = N*dx), so
     ``beta = -angle(out_far/out_near)/d`` — real, per frequency bin.
     """
-    near = np.asarray(out_near, dtype=np.complex128)
-    far = np.asarray(out_far, dtype=np.complex128)
-    safe = np.where(np.abs(near) > 0.0, near, np.ones_like(near))
-    return -np.angle(far / safe) / float(separation_m)
+    near, far = _spectrum(out_near, xp), _spectrum(out_far, xp)
+    safe = xp.where(near != 0, near, xp.ones_like(near))
+    return -xp.angle(far / safe) / float(separation_m)
+
+
+def _judge_plane_line(port, separation, zc, beta):
+    zc, beta = np.asarray(zc), np.asarray(beta)
+    real = np.abs(zc.real)
+    ratio = float(np.max(np.abs(zc.imag) / np.where(real > 0.0, real, 1.0)))
+    if ratio > _ZC_IM_RE_WARN_RATIO:
+        warnings.warn(
+            f"reference-plane port {port}: measured line impedance has "
+            f"max|Im(Zc)/Re(Zc)| = {ratio:.3f} > "
+            f"{_ZC_IM_RE_WARN_RATIO} — a lossless uniform line reads "
+            "a (near-)real Zc, so this indicates the reference "
+            "planes sit in the port NEAR FIELD (reactive port "
+            "fields contaminate the two-plane V/I invariant; "
+            "measured 8.2% at N=3 vs <= 1.2% at N=10 on the "
+            "canonical thru). The plane off-diagonals may be "
+            "biased; increase reference_plane_cells so both planes "
+            "(N and 2N cells) sit >= 10 cells from every port.",
+            AccuracyWarning, stacklevel=user_stacklevel())
+    turn = np.abs(beta) * separation
+    if np.any(beta <= 0.0) or np.any(turn > _BETA_WRAP_GUARD_FRACTION * np.pi):
+        raise ValueError(
+            f"reference-plane port {port}: the measured per-bin beta "
+            "is non-positive or too close to the +-pi phase-wrap "
+            "limit of the two-plane measurement "
+            f"(min beta = {float(np.min(beta)):.4g} rad/m, "
+            f"max |beta|*N*dx = {float(np.max(turn)):.4g} rad vs "
+            f"guard {_BETA_WRAP_GUARD_FRACTION}*pi = "
+            f"{_BETA_WRAP_GUARD_FRACTION * np.pi:.4g} rad over the "
+            f"plane separation N*dx = {separation:.4g} m). Reduce "
+            "reference_plane_cells (N) or the top extraction "
+            "frequency — both are known at extraction time.")
+
+
+def _plane_block(plane_v, plane_im, plane_ip, opted, offsets, signs, freqs, dt, dx, *, diagnostics=None, xp=np):
+    """S of the opted ports from their plane waves, ``B A^-1`` per bin, and A.
+
+    ``run()`` calls it on host arrays, ``forward()`` on its own records with ``xp=jax.numpy`` when they are traced.
+    """
+    from rfx._traced_check import traced_check
+    zc, beta = {}, {}
+    lengths = {p: int(offsets[p]) * float(dx) for p in opted}
+
+    def pair(j, p, slot):
+        return (_spectrum(plane_v[j, p, slot], xp),
+                refplane_centered_current(plane_im[j, p, slot], plane_ip[j, p, slot], freqs, dt, xp))
+    for p in opted:
+        (v1, i1), (v2, i2) = pair(p, p, 0), pair(p, p, 1)
+        zc[p] = refplane_zc_two_plane(v1, i1, v2, i2, xp)
+        near = refplane_split(v1, i1, zc[p], signs[p], xp)
+        far = refplane_split(v2, i2, zc[p], signs[p], xp)
+        beta[p] = refplane_beta(near[0], far[0], lengths[p], xp)
+        traced_check("wire reference planes", "measured line", _judge_plane_line, p, lengths[p], zc[p], beta[p])
+        if diagnostics is not None:
+            diagnostics["zc"][p], diagnostics["beta"][p] = zc[p], beta[p]
+            diagnostics["plane_waves"][(p, p, 0)], diagnostics["plane_waves"][(p, p, 1)] = near, far
+    outgoing, incoming = [], []
+    for j in opted:
+        for i in opted:
+            v, current = pair(j, i, 0)
+            out, back = refplane_split(v, current, zc[i], signs[i], xp)
+            if diagnostics is not None:
+                diagnostics["plane_waves"][(j, i, 0)] = (out, back)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    diagnostics["gamma_far"][(i, j)] = np.abs(out / back * exp_j(beta[i], 2 * lengths[i]))
+            outgoing.append(out * exp_j(beta[i], lengths[i], xp=xp) / xp.sqrt(zc[i].real))
+            incoming.append(back * exp_j(beta[i], lengths[i], unit=-1j, xp=xp) / xp.sqrt(zc[i].real))
+    n = len(opted)
+    A, B = (xp.stack(rows, axis=-1).reshape(-1, n, n).swapaxes(-1, -2) for rows in (outgoing, incoming))
+    block = xp.linalg.solve(A.swapaxes(-1, -2), B.swapaxes(-1, -2))
+    return block, A
+
+
+def plane_s_from_records(drives, freqs, dt, dx):
+    """S of wire ports that all have reference planes, from one plane record per drive in S order.
+
+    Each drive is read in units of its own voltage, bin by bin, which cancels in S and in the line impedance: the
+    derivative of that impedance divides by the fourth power of the currents, below the float32 range in SI units.
+    """
+    from rfx.core.jax_utils import is_tracer
+    xp = jnp if any(is_tracer(value) for records in drives for _, values in records for value in values) else np
+    n = len(drives)
+    offsets, signs, table = [0] * n, [0] * n, {}
+    for j, records in enumerate(drives):
+        for spec, values in records:
+            p, slot = int(spec.port_index), int(spec.plane_slot)
+            for channel in range(3):
+                table[channel, j, p, slot] = values[channel]
+            signs[p] = int(spec.outboard_sign)
+            if slot == 0:
+                offsets[p] = int(spec.n_cells_outboard)
+    voltage, before, after = ({key[1:]: value for key, value in table.items() if key[0] == channel} for channel in range(3))
+    for j in range(n):
+        size = xp.abs(jax.lax.stop_gradient(voltage[j, j, 0]))
+        unit = 1. / xp.where(size > 0., size, 1.)
+        for part in (voltage, before, after):
+            part.update({key: _spectrum(value, xp) * unit for key, value in part.items() if key[0] == j})
+    block, _ = _plane_block(voltage, before, after, list(range(n)), offsets, signs, freqs, dt, dx, xp=xp)
+    dtype = jnp.result_type(drives[0][0][1][0], jnp.complex64)
+    return jnp.asarray(block.transpose(2, 1, 0), dtype=dtype)
 
 
 def decompose_wire_s_matrix_with_reference_planes(
@@ -531,73 +632,9 @@ def decompose_wire_s_matrix_with_reference_planes(
     diagnostics: dict = {"zc": {}, "beta": {}, "opted": tuple(opted),
                          "plane_waves": {}, "gamma_far": {}}
     if len(opted) >= 2:
-        zc = {}
-        beta = {}
-        for p in opted:
-            d_sep = int(plane_offsets[p]) * float(dx)
-            i1 = refplane_centered_current(
-                plane_im[p, p, 0], plane_ip[p, p, 0], freqs, dt)
-            i2 = refplane_centered_current(
-                plane_im[p, p, 1], plane_ip[p, p, 1], freqs, dt)
-            v1 = np.asarray(plane_v[p, p, 0], dtype=np.complex128)
-            v2 = np.asarray(plane_v[p, p, 1], dtype=np.complex128)
-            zc[p] = refplane_zc_two_plane(v1, i1, v2, i2)
-            _re = np.abs(zc[p].real)
-            _im_re = float(np.max(
-                np.abs(zc[p].imag) / np.where(_re > 0.0, _re, 1.0)))
-            if _im_re > _ZC_IM_RE_WARN_RATIO:
-                warnings.warn(
-                    f"reference-plane port {p}: measured line impedance has "
-                    f"max|Im(Zc)/Re(Zc)| = {_im_re:.3f} > "
-                    f"{_ZC_IM_RE_WARN_RATIO} — a lossless uniform line reads "
-                    "a (near-)real Zc, so this indicates the reference "
-                    "planes sit in the port NEAR FIELD (reactive port "
-                    "fields contaminate the two-plane V/I invariant; "
-                    "measured 8.2% at N=3 vs <= 1.2% at N=10 on the "
-                    "canonical thru). The plane off-diagonals may be "
-                    "biased; increase reference_plane_cells so both planes "
-                    "(N and 2N cells) sit >= 10 cells from every port.",
-                    AccuracyWarning, stacklevel=user_stacklevel())
-            out1, in1 = refplane_split(v1, i1, zc[p], outboard_signs[p])
-            out2, in2 = refplane_split(v2, i2, zc[p], outboard_signs[p])
-            beta[p] = refplane_beta(out1, out2, d_sep)
-            _bd = np.abs(beta[p]) * d_sep
-            if np.any(beta[p] <= 0.0) or np.any(
-                    _bd > _BETA_WRAP_GUARD_FRACTION * np.pi):
-                raise ValueError(
-                    f"reference-plane port {p}: the measured per-bin beta "
-                    "is non-positive or too close to the +-pi phase-wrap "
-                    "limit of the two-plane measurement "
-                    f"(min beta = {float(np.min(beta[p])):.4g} rad/m, "
-                    f"max |beta|*N*dx = {float(np.max(_bd)):.4g} rad vs "
-                    f"guard {_BETA_WRAP_GUARD_FRACTION}*pi = "
-                    f"{_BETA_WRAP_GUARD_FRACTION * np.pi:.4g} rad over the "
-                    f"plane separation N*dx = {d_sep:.4g} m). Reduce "
-                    "reference_plane_cells (N) or the top extraction "
-                    "frequency — both are known at extraction time.")
-            diagnostics["zc"][p] = zc[p]
-            diagnostics["beta"][p] = beta[p]
-            diagnostics["plane_waves"][(p, p, 0)] = (out1, in1)
-            diagnostics["plane_waves"][(p, p, 1)] = (out2, in2)
-        A = np.empty((S.shape[2], len(opted), len(opted)), dtype=np.complex128)
-        B = np.empty_like(A)
-        for jj, j in enumerate(opted):
-            for ii_opt, i in enumerate(opted):
-                d_i = int(plane_offsets[i]) * float(dx)
-                vi_ = np.asarray(plane_v[j, i, 0], dtype=np.complex128)
-                ii = refplane_centered_current(
-                    plane_im[j, i, 0], plane_ip[j, i, 0], freqs, dt)
-                out_i, in_i = refplane_split(vi_, ii, zc[i],
-                                             outboard_signs[i])
-                diagnostics["plane_waves"][(j, i, 0)] = (out_i, in_i)
-                A[:, ii_opt, jj] = (out_i * exp_j(beta[i], d_i)
-                                    / np.sqrt(zc[i].real))
-                B[:, ii_opt, jj] = (in_i * exp_j(beta[i], d_i, unit=-1j)
-                                    / np.sqrt(zc[i].real))
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    diagnostics["gamma_far"][(i, j)] = np.abs(
-                        out_i / in_i * exp_j(beta[i], 2 * d_i))
-        block = np.linalg.solve(A.swapaxes(-1, -2), B.swapaxes(-1, -2))
+        block, A = _plane_block(
+            plane_v, plane_im, plane_ip, opted, plane_offsets, outboard_signs, freqs, dt, dx,
+            diagnostics=diagnostics)
         S[np.ix_(opted, opted, np.arange(S.shape[2]))] = block.transpose(2, 1, 0)
         if _drive_fields is not None:
             from rfx.measurement.drive_fields import reference_plane_fields

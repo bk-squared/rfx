@@ -124,25 +124,37 @@ a plain source. Periodic axes are supported on one device only.
 
 Tracker: #3271
 
-`forward()` needs `port_s11_freqs` for lumped S. On either device count,
-uniform `forward()` uses one record. It requires exactly one driven port,
-returns its column and leaves the other columns NaN. Graded `forward()`
-without ringdown scans each port of a multi-port set, including passive
-ports. A single passive port has no driven record and an explicit
-`forward()` S request is refused on both meshes. Use `run()` for its S11.
+`forward()` needs `port_s11_freqs` for lumped S. On one device, on either
+mesh, `forward()` without ringdown drives each port of a multi-port set in
+turn, including passive ports, and returns every column, wires first. On a
+uniform mesh N ports take N solves when one port is driven and N + 1
+otherwise; a gradient of S keeps the records of N solves, also when the
+objective reads one entry. `estimate_ad_memory()` counts one solve and names
+the size for all ports. To pay for one solve only, replace the other
+terminations by resistors: `add_lumped_rlc(R=Z0)` for a port on one cell, and
+for a wire port one resistor on each of its m live edges, `R = Z0 / m` on a
+uniform mesh. One resistor of Z0 on a single edge of a longer gap is another
+structure, and S11 differs by up to 1.2. Graded `forward()` does the same
+on several devices. Uniform `forward(distributed=True)` uses one record:
+it requires exactly one driven port and leaves the other columns NaN.
+S with a Kerr material is refused by `forward()` and `run()`: it would depend
+on the drive amplitude.
+A single passive port has no driven record and an explicit
+`forward()` S request is refused on both meshes. `run()` gives the S11 of a
+single passive lumped port and refuses that of a single passive wire port.
 
 With lumped and wire ports in one model, `run()` on a uniform mesh refuses to
-form S. Use a graded mesh, where both calls return every column.
+form S; `forward()` returns every column there. On a graded mesh both calls do.
 
 Graded scans also accept mixed wire and lumped ports, with wires first.
-Uniform scans require a single family. Uniform multi-device runs still
+The uniform scan of `run()` requires a single family. Uniform multi-device runs still
 refuse passive wire ports. A single passive wire on one device or on
 several graded slabs gives a warning and no S by default. Requesting S
 explicitly requires a drive for that wire.
 
 ### Several excited ports in a single S record
 
-Tracker: none — accepted limitation (refused at default: tests/contracts/test_lumped_wire_s_isolated_drives.py::test_several_excited_ports_refused_before_step)
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_default_s_admission.py::test_forward_two_drives_order)
 
 Before 2.0.0rc1, graded run()/forward() and uniform forward() could return
 mixed S-parameters from one record with several excited lumped or wire ports.
@@ -154,8 +166,8 @@ reported S11 was S11 + S12. At the line's match frequency, where S11 is -48 dB,
 the reported S11 was 0 dB: an error of 100 % of max |S|.
 
 One-record extraction now requires an isolated drive. For a full lumped
-matrix use `run()`, which solves each column separately when there are
-several ports. Ringdown still needs one isolated drive in the main record.
+matrix use `run()`, or `forward()` on one device, which solve each column
+separately when there are several ports. Ringdown still needs one isolated drive in the main record.
 
 ### A partly metal cell (metal density between 0 and 1) is an artificial loss
 
@@ -292,24 +304,27 @@ with `add_wall_loss(shape=...)`; such metal must not reach into an absorber. On 
 current calculation on three meshes, and on a measured gold line 0.93 of the measured mean (support matrix, "Wall loss
 on PEC faces").
 
-### `add_wall_loss` on imported or self-defined round metal gives up to half as much loss again on any mesh
+### `add_wall_loss` on shapes without stated normals keeps the loss of the staircase
 
 Tracker: #3827
 
-The lossy surface is the stairs the mesh makes of the metal, and their area does not shrink to the drawn one with the cell.
-For `Cylinder`, `Sphere`, `PolylineWire` and `OrientedBox` each stair counts for its part of the drawn surface. A round
-wire in a square shield, with the current along it, then loses 0.93, 0.95 and 0.98 times the closed form with 4, 8 and 16
-cells per radius, and a rod two radii above a ground plane 0.89, 0.93 and 0.97.
-Every other shape except `Box` does not state its normals and keeps the loss of the stairs: `MeshShape`,
-`CurvedPatch`, shapes of your own and every subclass of the five. On equal cells and a fine mesh that is 4/pi times
+For `Cylinder`, `Sphere`, `PolylineWire`, `OrientedBox` and `MeshShape` each stair counts for its part of the drawn
+surface. A round wire in a square shield, with the current along it, then loses 0.93, 0.95 and 0.98 times the closed
+form with 4, 8 and 16 cells per radius, and a rod two radii above a ground plane 0.89, 0.93 and 0.97. Metal from a CAD
+file follows its triangles: an STL wire of 256 sides is within 0.15 % of the `Cylinder`, and a coarse export keeps the
+area of its flat facets on any mesh. Where solids touch or overlap, only the open faces of the metal together count.
+
+`Box` lies along the mesh. `CurvedPatch`, shapes of your own, every subclass and a CAD surface that is not closed do
+not state their normals and keep the loss of the stairs. On equal cells and a fine mesh that is 4/pi times
 that of a round rod, 1.5 times that of a sphere and up to 1.73 times that of a plane. A few cells across the metal can
-read low instead, as their current is not resolved. A slanted or curved body of the four keeps the loss of the stairs
+read low instead, as their current is not resolved. A slanted or curved body with stated normals keeps the stair loss
 as a whole while a cell at its open surface is taken by solid metal of such a shape or has a face in common with a
 cell of it, also where that shape is flat. Contact away from the open surface changes nothing; the end of a body on a
 wall of the domain is not open. The rule goes by the cells of the mesh: once a cell lies between the shape and the
 cells at the open surface, the body has the loss of its drawn surface. Preflight names both kinds of body, unless they
-are known to lie along the mesh. Draw such metal from the four shapes and `Box` where its loss decides.
-These errors stay for the four shapes. A gap of a few cells beside the metal is not resolved: a wire of 12 cells radius
+are known to lie along the mesh. Use shapes with stated normals where their loss decides.
+
+Even with the area correction, a gap of a few cells beside the metal is unresolved. A wire of 12 cells radius
 at 1.5 cells above a ground plane reads 16 % too low, where the stairs read 5 % too high. Give such a gap more cells. On
 cells of unequal size across the metal the loss of a slanted face depends on the direction of the current. The worst
 plane calculated reads 4 % too high with cells that differ by a factor of 1.2 between the axes, 10 % at 1.5, 20 % at 2
@@ -342,14 +357,13 @@ nearest mesh planes and join them with an upright sheet at each step.
 
 Tracker: #3890
 
-### A sheet that touches a metal solid inside a cell leaves a slot open
+### A sheet that ends on a round, slanted or imported metal solid inside a cell can stay open
 
-A flat PEC sheet covers a mesh edge when all of the edge lies in it. A solid covers a cell
-when it holds the centre. If the two meet in the second half of a cell, no metal covers
-that cell. Behind a screen drawn closed in this way, the peak field was 5.3, 5.1 and 4.1 %
-of the field without a screen on 1, 0.5 and 0.25 mm cells. Two sheets that meet at an edge
-inside cells, one flat and one upright, leave the same slot. Put the joint on a mesh node,
-or let the sheet reach one cell into the solid.
+A flat PEC sheet that ends inside a cell on a `Box`, or on an upright sheet, is joined to it. A solid of another shape
+(`Cylinder`, `Sphere`, `OrientedBox`, `MeshShape` or a shape of your own) gets no such joint. It covers the cells whose
+centres it holds, and the sheet covers the mesh edges that lie wholly in it. If the two meet in the second half of a
+cell, a slot one cell wide stays open, and no message names it. On 1 mm cells a strip that ends at x = 12.9 mm on the
+side of a rod shares no mesh node with it; one that ends at 12.4 mm does. Let the sheet reach one cell into the solid.
 
 Tracker: #3891
 
@@ -487,7 +501,7 @@ probe traces and available S-parameters matched the previous implementation.
 This comparison covers those cases only. A zero-radius wire ending at a periodic
 seam now includes node zero in the conductor mask.
 
-Tracker: #3792
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_magnetic_smoothing.py::test_magnetic_sphere_refuses_smoothing)
 
 ### Subpixel smoothing makes a curved high-contrast dielectric's resonance converge slowly, and can be worse than no smoothing.
 
@@ -921,7 +935,7 @@ the declared domain, so drawing the strip "into the absorber" is not possible to
 
 ### The default wire port is a mesh-sized probe.
 
-Tracker: #1373, #3785
+Tracker: none — accepted limitation (warns at default: tests/unit/ports/test_pec_filament_radius.py::test_preflight_names_a_wire_port_without_a_radius)
 
 `add_port(..., extent=...)`
 with `radius=None` acts as a probe of radius approximately `0.20 * dx` on a
@@ -929,7 +943,10 @@ square transverse mesh. Refinement therefore changes its series inductance;
 it is not a fixed-radius physical pin. Between two meshes, or between two solvers, the
 leading difference is the reactance of a thin wire, `j ω μ0 l / (2π) · ln(r1 / r2)`: 6.4 Ω per halving of the
 cell for a 3.2 mm probe at 2.3 GHz. The RT5880 patch test compares its |S11| with openEMS after this correction
-(`tests/crossval/rt5880_patch`). Opt in to `radius=` in metres to use
+(`tests/crossval/rt5880_patch`). An antenna drawn with `PolylineWire` needs the same radius on its wires and on the
+port: with 0.15 mm on both, the reactance of a 30 mm dipole at 4.5 GHz is -22.5, -25.1 and -24.7 Ω on cells of 3, 1.5
+and 1 mm. With `radius=0` on the wires it is still 28 Ω from its next value at 1.5 mm, and preflight names the pair
+(`wire_radius_mismatch`). Opt in to `radius=` in metres to use
 the local thin-probe model, within `radius <= 0.20 * dx` and a locally uniform
 square transverse stencil and uniform spacing along the pin. Axial grading
 across the port refuses this model. It is carried by 3-D
@@ -1057,17 +1074,6 @@ error. For a strongly reflecting load run once more with a clearly different `re
 complex S11, not its magnitude. Planes at 14 and 28 mm moved the affected frequency from 3.0 to 3.9 GHz. The jump in
 phase moves with the planes, the right phase does not: where the two runs differ, do not use the one whose phase jumps
 there.
-
-### `compute_mixed_s_matrix` reads the wrong power for a port that starts above the ground or has a load beside it.
-
-Tracker: #3724
-
-The power of a lumped or wire port is the flow through a box that reaches 3 cells to each side of it, and from the
-ground to the port's own length (`extent`) plus 3 cells, wherever the port starts. A port on a metal post can lie
-above the box: |S| from the microstrip to a well coupled port then reads 0. A resistor or another port inside the box
-is counted with it: with a resistor 2 cells away |S| was 1.6 times too large. Do not use |S| into such a port. Read
-`S_wave`, or set `magnitude_channel="wave"`: it takes the power from the voltage over the port's own gap. S driven at
-the lumped or wire port is not returned (NaN, with a message).
 
 ### A multi-cell wire port's load-plane reflection misses the 2 dB and 0.1 bars on two loads at 25 µm.
 
@@ -1737,7 +1743,7 @@ attenuation constant, so a mode near its cutoff falls slowly with distance.
 
 ### Far below `freq_max` the default absorber reflects, whatever the cell size.
 
-Tracker: #3744
+Tracker: none — accepted limitation (warns at default: tests/contracts/test_absorber_low_frequency.py::test_preflight_names_the_reflection_and_a_depth_that_is_enough)
 
 The absorber is set for the band up to `freq_max`. With the default 16 layers and a `freq_max` of 1 GHz or more, a face
 returns 0.05 % of a normally incident wave at 300 MHz, 6 % at 100 MHz, 44 % at 30 MHz and 81 % at 10 MHz, on cells of

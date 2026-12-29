@@ -555,7 +555,7 @@ def optimize(
     resolve_field_dtype(sim._precision)
     if n_starts < 1:
         raise ValueError(f"optimize: n_starts must be >= 1, got {n_starts}")
-    sim._auto_preflight(skip=skip_preflight, context="optimize")
+    sim._auto_preflight(skip=skip_preflight, context="optimize", read_freqs=port_s11_freqs)
 
     is_nonuniform = (
         sim._dz_profile is not None

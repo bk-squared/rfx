@@ -23,9 +23,10 @@ from rfx.api._refplane_checks import (
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
 
 import jax.numpy as jnp
-import numpy as np
 from rfx.api._forward_result import pack_uniform_forward_result
 from rfx._diagnostic_transport import result_with_diagnostics
+
+_DRIVEN_LATER = " (S drives every port in turn, this one too)"
 
 
 def declared_to_contact(self, grid, materials, pec_shapes, conformal_pec, subpixel_smoothing):
@@ -68,6 +69,9 @@ def _forward_from_materials(
     rlc_values_override: dict | None = None,
     _sparam_drive_idx: int | None = None,
     _return_raw_port_sparams: bool = False,
+    _matrix_main: bool = False,
+    _plane_records: list | None = None,
+    _every_port_drives: bool = False,
     sheet_impedance: object | None = None,
     design_box: object | None = None,
     design_occupancy: object | None = None,
@@ -308,9 +312,10 @@ def _forward_from_materials(
                 sources.defer(make_wire_port_sources,
                     drive_grid, wp, n_steps=n_steps,
                     pec_edge_masks=pec_edge_masks_local)
+            if _drive_this_port or _every_port_drives:
                 frozen_drive_requests.append((
-                    f"Wire port _ports[{_port_index}]", pe.position, pe.component,
-                    tuple(wp._drive_stamps)))
+                    f"Wire port _ports[{_port_index}]" + ("" if _drive_this_port else _DRIVEN_LATER),
+                    pe.position, pe.component, tuple(wp._drive_stamps)))
             wp_cells = _wire_port_cells(grid, wp)
             from rfx.sources.sources import _wire_port_live_cells
             _, wp_live_flags, _ = _wire_port_live_cells(
@@ -323,7 +328,7 @@ def _forward_from_materials(
                           _drive_source)
             if (pe.reference_plane_cells is not None
                     and _s11_freqs_arr is not None
-                    and _sparam_drive_idx is not None
+                    and (_sparam_drive_idx is not None or _plane_records is not None or _matrix_main)
                     and wp_cells):
                 from rfx.measurement.port_span import conducting_edges, refuse_uneven_wire_line
                 from rfx.probes.refplane import build_wire_refplane_specs
@@ -374,8 +379,10 @@ def _forward_from_materials(
                     grid, pe, _plane_specs, line_axis=_l_ax)
                 refuse_uneven_wire_line(
                     self, pe, _plane_specs, grid, line_materials, cells=wp_cells, debye=debye_spec,
-                    lorentz=lorentz_spec, edges=_msl_geometry_edges, sheets=sheet_impedance, pending=aniso_eps)
-                wire_refplane_specs.extend(_plane_specs)
+                    lorentz=lorentz_spec, edges=_msl_geometry_edges, sheets=sheet_impedance, pending=aniso_eps,
+                    occupancy=pec_occupancy, design_occupancy=design_occupancy)
+                if not _matrix_main:
+                    wire_refplane_specs.extend(_plane_specs)
             continue
 
         lp = LumpedPort(
@@ -390,9 +397,10 @@ def _forward_from_materials(
                    if preparation is not None else {}))
         if _drive_this_port:
             sources.defer(make_port_source, drive_grid, lp, n_steps=n_steps)
+        if _drive_this_port or _every_port_drives:
             frozen_drive_requests.append((
-                f"Lumped port _ports[{_port_index}]", pe.position, pe.component,
-                tuple(lp._drive_stamps)))
+                f"Lumped port _ports[{_port_index}]" + ("" if _drive_this_port else _DRIVEN_LATER),
+                pe.position, pe.component, tuple(lp._drive_stamps)))
         idx = _grid_metric.field_index(grid, pe.position, pe.component)
         conductors, pec_mask_local, pec_edge_masks_local = _conductors.forward_lumped_port_stage(conductors, pe, f"port[{_port_index}]")
         register_lumped(port_record_specs, lumped_port_sparam_specs, pe.component,
@@ -658,7 +666,7 @@ def _forward_from_materials(
         gradient=gradient,
         design_occupancy=design_occupancy,
         field_dtype=self._resolve_field_dtype(),
-        _observe_energy=not _return_raw_port_sparams,
+        _observe_energy=not _return_raw_port_sparams and _sparam_drive_idx is None,
     )
     echo_bound = with_resolved_ports(echo_bound, waveguide_ports, result.waveguide_ports)
 
@@ -706,6 +714,8 @@ def _forward_from_materials(
             ),
         }
 
+    if _plane_records is not None:
+        _plane_records.append(result.wire_refplane_sparams)
     coax_metadata = None
     s_params_out = getattr(result, "s_params", None)
     freqs_out = getattr(result, "freqs", None)
@@ -717,9 +727,10 @@ def _forward_from_materials(
     if pairs:
         from rfx.measurement import port_s_from_record
         metas, channels = zip(*pairs)
-        s_params_out = port_s_from_record(
-            channels, metas, wire_mode=bool(result.wire_port_sparams),
-            dt=getattr(result, "dt", grid.dt))
+        if not _matrix_main:
+            s_params_out = port_s_from_record(
+                channels, metas, wire_mode=bool(result.wire_port_sparams),
+                dt=getattr(result, "dt", grid.dt))
         freqs_out = metas[0].freqs
 
     if s_params_out is not None and (

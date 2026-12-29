@@ -10,6 +10,10 @@ look right".
 
 This module is that witness for preflight.
 
+SNAPSHOT CHANGE, 2026-12-29 (#3271). The advice to declare a wire port's radius also names a PolylineWire arm joined to
+the port and says that "an arm with radius=0 gets thinner with every refinement". That zero is the one number added to six
+stored reports with a wire port. No code, count or order moves.
+
 SNAPSHOT CHANGE, 2026-12-26 (#3093). ``conformal_fine_dx`` reports a TE10 cutoff of 6.554 GHz, was 6.552 GHz: the
 check now names the cutoff on the time step of the run, sin(pi f dt) / dt = c k_c / 2, as the run does. Only that number
 is regenerated.
@@ -115,6 +119,9 @@ appears or leaves.
 SNAPSHOT CHANGE, 2026-12-26, wavelength with poles. dispersive_pole_at_face gains one mesh_resolution warning per axis:
 the wavelength in a material now counts its poles. Beside the slab's resonance at 3 GHz the shortest wavelength is
 9.15 mm, 9.1 cells of 1 mm, and 15 are needed.
+
+SNAPSHOT CHANGE, 2026-12-28 (#3573). leontovich_thin_film_offband and refplane_near_field: two messages called a
+pulse's f0 the centre of its drive; they now name it f0, so only the digits parsed from that text move.
 
 Update with RFX_PREFLIGHT_SNAPSHOT_UPDATE=1 only after an intentional change
 to those structured observables; each updated case skips visibly.

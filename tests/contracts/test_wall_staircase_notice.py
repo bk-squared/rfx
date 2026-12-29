@@ -129,13 +129,19 @@ def test_size_and_remedy():
     assert "refining does not bring the loss" in issue and "reference" in issue
 
 
-def test_mesh_alignment_unknown():
+def test_imported_triangles_state_their_normals_but_a_subclass_does_not():
     trimesh = pytest.importorskip("trimesh")
-    pytest.importorskip("rtree")
+
+    class CustomMesh(MeshShape):
+        """A user shape can change what the triangles enclose."""
+
     mesh = trimesh.creation.icosphere(subdivisions=1, radius=.003)
     mesh.apply_translation(CENTER)
-    issue, = findings(model(MeshShape(mesh)))
-    assert "MeshShape" in issue
+    assert not findings(model(MeshShape(mesh)))
+    issue, = findings(model(MeshShape(mesh), sigma_bulk=900.))
+    assert "surface resistance" in issue
+    issue, = findings(model(CustomMesh(mesh)))
+    assert "CustomMesh" in issue and "does not state" in issue
 
 
 def test_one_notice_for_coated_objects_only():
