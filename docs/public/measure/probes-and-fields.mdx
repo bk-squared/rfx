@@ -148,6 +148,19 @@ The number is a product of two raw spectra, so it is not a power in watts by
 itself. Use it as a ratio: transmitted over incident flux from two runs or two
 planes with the same source, which cancels the source spectrum.
 
+To take a gradient, do not differentiate the ratio of two planes directly. The
+raw powers are often below 1e-25, and in single precision, the default,
+`jax.grad` of `out / incident` then returns `NaN`. The gradient of one such power
+by itself can be wrong without a message, even in sign. The powers themselves are
+right. Two forms give the right gradient:
+
+- **Two planes of one run:** differentiate `jnp.log(out) - jnp.log(incident)`, the
+  logarithm of the ratio. Both powers must be positive, so put a minus sign before
+  the flux of a plane that the power crosses toward minus. Multiplying both powers
+  by a constant instead does not help under `jax.jit`.
+- **Two runs:** divide by the power of the reference run as a fixed number,
+  computed before the gradient is taken. This also brings one power near one.
+
 ### Snapshots and final fields
 
 `run(snapshot=SnapshotSpec(interval=, components=, slice_axis=, slice_index=))`
