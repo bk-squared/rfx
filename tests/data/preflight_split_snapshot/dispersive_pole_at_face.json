@@ -58,9 +58,7 @@
         "loc": "geometry[#0 x-lo+x-hi+y-lo Q=60]",
         "numbers": [
           0.0,
-          60.0,
-          0.0,
-          1.0
+          60.0
         ],
         "severity": "warning",
         "source": "_validate_cfg_dispersive_pole_at_absorber_face"

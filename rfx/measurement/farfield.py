@@ -70,6 +70,7 @@ class NTFFBox(NamedTuple):
     w_y_hi: float = 0.5
     w_z_lo: float = 0.5
     w_z_hi: float = 0.5
+    witness: object = None
     whole_period: tuple = (False, False, False)
     f_top: float | None = None
 
@@ -151,6 +152,33 @@ class NTFFData(NamedTuple):
     c_z_lo: jnp.ndarray = None
     c_z_hi: jnp.ndarray = None
 
+    @property
+    def witness_channels(self):
+        return None
+
+
+class _WitnessNTFFData(NamedTuple):
+    """The twelve face arrays followed by an admitted projection record."""
+    x_lo: jnp.ndarray
+    x_hi: jnp.ndarray
+    y_lo: jnp.ndarray
+    y_hi: jnp.ndarray
+    z_lo: jnp.ndarray
+    z_hi: jnp.ndarray
+    c_x_lo: jnp.ndarray
+    c_x_hi: jnp.ndarray
+    c_y_lo: jnp.ndarray
+    c_y_hi: jnp.ndarray
+    c_z_lo: jnp.ndarray
+    c_z_hi: jnp.ndarray
+    witness_channels: jnp.ndarray
+
+
+def _ntff_record(channels, **faces):
+    if channels is None:
+        return NTFFData(**faces)
+    return _WitnessNTFFData(**faces, witness_channels=channels)
+
 
 class ArrayLobes(NamedTuple):
     """Where one cell of an infinite array sends its power, all cells in phase.
@@ -204,6 +232,7 @@ class FarFieldResult(NamedTuple):
     theta: np.ndarray
     phi: np.ndarray
     freqs: np.ndarray
+    witness: object = None
     array_lobes: ArrayLobes | None = None
 
 
@@ -473,7 +502,7 @@ def ntff_accum_dtype(field_dtype=jnp.float32):
         jnp.promote_types(jnp.dtype(field_dtype), jnp.float32), jnp.complex64)
 
 
-def init_ntff_data(box: NTFFBox, *, field_dtype=jnp.float32) -> NTFFData:
+def init_ntff_data(box: NTFFBox, *, field_dtype=jnp.float32) -> NTFFData | _WitnessNTFFData:
     """Initialize zeroed NTFF DFT accumulators.
 
     Uses Kahan compensated summation (the ``c_*`` arrays), which keeps
@@ -500,7 +529,9 @@ def init_ntff_data(box: NTFFBox, *, field_dtype=jnp.float32) -> NTFFData:
     nk = box.k_hi - box.k_lo
     def _z(shape):
         return jnp.zeros(shape, dtype=_cdtype)
-    return NTFFData(
+    from rfx.measurement.ntff_witness import allocate_projection
+    channels = None if box.witness is None else allocate_projection(box.witness, _cdtype)
+    return _ntff_record(channels,
         x_lo=_z((nf, nj, nk, 4)), x_hi=_z((nf, nj, nk, 4)),
         y_lo=_z((nf, ni, nk, 4)), y_hi=_z((nf, ni, nk, 4)),
         z_lo=_z((nf, ni, nj, 4)), z_hi=_z((nf, ni, nj, 4)),
@@ -706,7 +737,7 @@ def _raise_face_inside_injected_region(box, axis, face, idx, required,
 
 
 def accumulate_ntff(
-    ntff_data: NTFFData,
+    ntff_data: NTFFData | _WitnessNTFFData,
     state,
     box: NTFFBox,
     dt: float,
@@ -715,7 +746,7 @@ def accumulate_ntff(
     x_offset: int = 0,
     owned_x: tuple[int, int] | None = None,
     owned_x_faces: tuple[bool, bool] = (True, True),
-) -> NTFFData:
+) -> NTFFData | _WitnessNTFFData:
     """Accumulate one timestep of tangential field DFTs on all 6 faces.
 
     Called from the scan body.  ``step_idx`` comes from the scan xs.
@@ -850,6 +881,15 @@ def accumulate_ntff(
     zl_val = ph * _z_face(k0, box.w_z_lo)[None]
     zh_val = ph * _z_face(z_top, box.w_z_hi)[None]
 
+    channels = ntff_data.witness_channels
+    if box.witness is not None:
+        from rfx.measurement.ntff_witness import record_projection
+        channels = record_projection(box.witness, channels, state, step_idx,
+            (_x_face(box.i_lo - x_offset, box.w_x_lo),
+             _x_face(x_top - x_offset, box.w_x_hi),
+             _y_face(j0, box.w_y_lo), _y_face(y_top, box.w_y_hi),
+             _z_face(k0, box.w_z_lo), _z_face(z_top, box.w_z_hi)))
+
     c_xl = ntff_data.c_x_lo if ntff_data.c_x_lo is not None else jnp.zeros_like(ntff_data.x_lo)
     c_xh = ntff_data.c_x_hi if ntff_data.c_x_hi is not None else jnp.zeros_like(ntff_data.x_hi)
     c_yl = ntff_data.c_y_lo if ntff_data.c_y_lo is not None else jnp.zeros_like(ntff_data.y_lo)
@@ -864,7 +904,7 @@ def accumulate_ntff(
     new_zl, new_c_zl = _kahan_add(ntff_data.z_lo, c_zl, zl_val)
     new_zh, new_c_zh = _kahan_add(ntff_data.z_hi, c_zh, zh_val)
 
-    return NTFFData(
+    return _ntff_record(channels,
         x_lo=new_xl, x_hi=new_xh,
         y_lo=new_yl, y_hi=new_yh,
         z_lo=new_zl, z_hi=new_zh,
@@ -1158,8 +1198,103 @@ from rfx.grid import (
 )
 
 
+def _direction_basis(TH, PH):
+    sth, cth = np.sin(TH), np.cos(TH)
+    sph, cph = np.sin(PH), np.cos(PH)
+
+    r_hat = np.stack([sth * cph, sth * sph, cth], axis=-1)
+    th_hat = np.stack([cth * cph, cth * sph, -sth], axis=-1)
+    ph_hat = np.stack([-sph, cph, np.zeros_like(sth)], axis=-1)
+
+    return r_hat, th_hat, ph_hat
+
+
+def _face_geometry(box, grid):
+    dx = grid.dx
+    dy = getattr(grid, 'dy', dx)
+    dz_arr = getattr(grid, 'dz', None)
+    dx_arr = getattr(grid, 'dx_arr', None)
+    dy_arr = getattr(grid, 'dy_arr', None)
+    pads = _ntff_face_pads(grid, box)
+    cpml_lo_x, cpml_lo_y, cpml_lo_z = (pads[f"{axis}_lo"] for axis in _AXIS_NAMES)
+    i0, i1 = box.i_lo, box.i_hi
+    j0, j1 = box.j_lo, box.j_hi
+    k0, k1 = box.k_lo, box.k_hi
+    face_centre = bool(getattr(box, "face_centre", False))
+
+    def _edges(d_arr, cpml_lo):
+        if d_arr is None:
+            return None
+        e = np.concatenate([[0.0], np.cumsum(np.asarray(d_arr, dtype=np.float64))])
+        return e - e[cpml_lo]
+
+    z_edges = _edges(dz_arr, cpml_lo_z)
+    x_edges = _edges(dx_arr, cpml_lo_x)
+    y_edges = _edges(dy_arr, cpml_lo_y)
+    inplane_graded = x_edges is not None or y_edges is not None
+
+    def _cells(d_arr, scalar, lo, hi):
+        if d_arr is None:
+            return np.full(hi - lo, float(scalar))
+        return np.asarray(d_arr, dtype=np.float64)[lo:hi]
+
+    def _face_dS_full(axis, other_ranges):
+        (a0, a1), (b0, b1) = other_ranges
+        if axis == 0:
+            d1 = _cells(dy_arr, dy, a0, a1)
+            d2 = _cells(dz_arr, dx, b0, b1)
+        elif axis == 1:
+            d1 = _cells(dx_arr, dx, a0, a1)
+            d2 = _cells(dz_arr, dx, b0, b1)
+        else:
+            d1 = _cells(dx_arr, dx, a0, a1)
+            d2 = _cells(dy_arr, dy, b0, b1)
+        return d1[:, None] * d2[None, :]
+
+    def _face_dS(axis, k_lo, k_hi):
+        if dz_arr is not None and axis in (0, 1):
+            dz_face = np.asarray(dz_arr[k_lo:k_hi], dtype=np.float64)
+            d_perp = dy if axis == 0 else dx
+            return d_perp * dz_face
+        return _scalar_face_dS(axis, dx, dy, dx)
+
+    face_specs = [
+        ('x_lo', 0, -1, i0, ((j0, j1), (k0, k1))),
+        ('x_hi', 0, +1, i1, ((j0, j1), (k0, k1))),
+        ('y_lo', 1, -1, j0, ((i0, i1), (k0, k1))),
+        ('y_hi', 1, +1, j1, ((i0, i1), (k0, k1))),
+        ('z_lo', 2, -1, k0, ((i0, i1), (j0, j1))),
+        ('z_hi', 2, +1, k1, ((i0, i1), (j0, j1))),
+    ]
+
+    for name, axis, sign, face_idx, other_ranges in face_specs:
+        n1 = other_ranges[0][1] - other_ranges[0][0]
+        if n1 <= 0 or other_ranges[1][1] <= other_ranges[1][0]:
+            continue
+        pos = _face_positions(axis, face_idx, other_ranges, dx,
+                              cpml_lo_x, cpml_lo_y, cpml_lo_z,
+                              dy=dy, z_edges=z_edges,
+                              x_edges=x_edges, y_edges=y_edges,
+                              centre=face_centre)
+        pos_flat = pos.reshape(-1, 3)
+        if inplane_graded:
+            dS_flat = _face_dS_full(axis, other_ranges).reshape(-1)
+        else:
+            k_range = other_ranges[1] if axis in (0, 1) else None
+            if k_range is not None:
+                dS_k = _face_dS(axis, k_range[0], k_range[1])
+                if np.ndim(dS_k) > 0:
+                    dS_flat = np.tile(dS_k, n1)
+                else:
+                    dS_flat = dS_k
+            else:
+                dS_flat = _face_dS(axis, 0, 0)
+
+        yield name, axis, sign, pos_flat, dS_flat
+
+
 def compute_far_field(
-    ntff_data: NTFFData,
+    ntff_data: NTFFData | _WitnessNTFFData,
     box: NTFFBox,
     grid: Grid,
     theta: np.ndarray,
@@ -1210,62 +1345,8 @@ def compute_far_field(
     nf = len(freqs)
     k_arr = 2 * np.pi * freqs / C0
 
-    dx = grid.dx
-    dy = getattr(grid, 'dy', dx)
-    dz_arr = getattr(grid, 'dz', None)
-    dx_arr = getattr(grid, 'dx_arr', None)
-    dy_arr = getattr(grid, 'dy_arr', None)
-    pads = _ntff_face_pads(grid, box)
-    cpml_lo_x, cpml_lo_y, cpml_lo_z = (pads[f"{axis}_lo"] for axis in _AXIS_NAMES)
-    i0, i1 = box.i_lo, box.i_hi
-    j0, j1 = box.j_lo, box.j_hi
-    k0, k1 = box.k_lo, box.k_hi
-    face_centre = bool(getattr(box, "face_centre", False))
-
-    def _edges(d_arr, cpml_lo):
-        if d_arr is None:
-            return None
-        e = np.concatenate([[0.0], np.cumsum(np.asarray(d_arr, dtype=np.float64))])
-        return e - e[cpml_lo]
-
-    z_edges = _edges(dz_arr, cpml_lo_z)
-    x_edges = _edges(dx_arr, cpml_lo_x)
-    y_edges = _edges(dy_arr, cpml_lo_y)
-    inplane_graded = x_edges is not None or y_edges is not None
-
-    def _cells(d_arr, scalar, lo, hi):
-        if d_arr is None:
-            return np.full(hi - lo, float(scalar))
-        return np.asarray(d_arr, dtype=np.float64)[lo:hi]
-
-    def _face_dS_full(axis, other_ranges):
-        (a0, a1), (b0, b1) = other_ranges
-        if axis == 0:
-            d1 = _cells(dy_arr, dy, a0, a1)
-            d2 = _cells(dz_arr, dx, b0, b1)
-        elif axis == 1:
-            d1 = _cells(dx_arr, dx, a0, a1)
-            d2 = _cells(dz_arr, dx, b0, b1)
-        else:
-            d1 = _cells(dx_arr, dx, a0, a1)
-            d2 = _cells(dy_arr, dy, b0, b1)
-        return d1[:, None] * d2[None, :]
-
-    def _face_dS(axis, k_lo, k_hi):
-        if dz_arr is not None and axis in (0, 1):
-            dz_face = np.asarray(dz_arr[k_lo:k_hi], dtype=np.float64)
-            d_perp = dy if axis == 0 else dx
-            return d_perp * dz_face
-        return _scalar_face_dS(axis, dx, dy, dx)
-
     TH, PH = np.meshgrid(theta, phi, indexing="ij")
-    sth, cth = np.sin(TH), np.cos(TH)
-    sph, cph = np.sin(PH), np.cos(PH)
-
-    r_hat = np.stack([sth * cph, sth * sph, cth], axis=-1)
-    th_hat = np.stack([cth * cph, cth * sph, -sth], axis=-1)
-    ph_hat = np.stack([-sph, cph, np.zeros_like(sth)], axis=-1)
-
+    r_hat, th_hat, ph_hat = _direction_basis(TH, PH)
     n_th, n_ph = len(theta), len(phi)
     r_flat = r_hat.reshape(-1, 3)
     n_dir = r_flat.shape[0]
@@ -1273,46 +1354,15 @@ def compute_far_field(
     N_total = np.zeros((nf, n_dir, 3), dtype=np.complex128)
     L_total = np.zeros((nf, n_dir, 3), dtype=np.complex128)
 
-    face_specs = [
-        (ntff_data.x_lo, 0, -1, i0, ((j0, j1), (k0, k1))),
-        (ntff_data.x_hi, 0, +1, i1, ((j0, j1), (k0, k1))),
-        (ntff_data.y_lo, 1, -1, j0, ((i0, i1), (k0, k1))),
-        (ntff_data.y_hi, 1, +1, j1, ((i0, i1), (k0, k1))),
-        (ntff_data.z_lo, 2, -1, k0, ((i0, i1), (j0, j1))),
-        (ntff_data.z_hi, 2, +1, k1, ((i0, i1), (j0, j1))),
-    ]
-
-    for face_dft, axis, sign, face_idx, other_ranges in face_specs:
-        face_np = np.asarray(face_dft, dtype=np.complex128)
-        n1, n2 = face_np.shape[1], face_np.shape[2]
-        if n1 == 0 or n2 == 0:
+    for name, axis, sign, pos_flat, dS_flat in _face_geometry(box, grid):
+        face_np = np.asarray(getattr(ntff_data, name), dtype=np.complex128)
+        if 0 in face_np.shape[1:3]:
             continue
-
-        pos = _face_positions(axis, face_idx, other_ranges, dx,
-                              cpml_lo_x, cpml_lo_y, cpml_lo_z,
-                              dy=dy, z_edges=z_edges,
-                              x_edges=x_edges, y_edges=y_edges,
-                              centre=face_centre)
-        pos_flat = pos.reshape(-1, 3)
         fields_flat = face_np.reshape(nf, -1, 4)
 
         J, M = _surface_currents(fields_flat, axis, sign)
 
-        if inplane_graded:
-            dS_flat = _face_dS_full(axis, other_ranges).reshape(-1)
-        else:
-            k_range = other_ranges[1] if axis in (0, 1) else None
-            if k_range is not None:
-                dS_k = _face_dS(axis, k_range[0], k_range[1])
-                if np.ndim(dS_k) > 0:
-                    dS_flat = np.tile(dS_k, n1)
-                else:
-                    dS_flat = dS_k
-            else:
-                dS_flat = _face_dS(axis, 0, 0)
-
         dot = r_flat @ pos_flat.T
-
         for fi in range(nf):
             phase = np.exp(1j * k_arr[fi] * dot)
             if np.ndim(dS_flat) > 0:
@@ -1339,7 +1389,7 @@ def compute_far_field(
         E_theta[fi] = -jk / (4 * np.pi) * (L_ph[fi] + ETA_0 * N_th[fi])
         E_phi[fi] = jk / (4 * np.pi) * (L_th[fi] - ETA_0 * N_ph[fi])
 
-    return FarFieldResult(
+    result = FarFieldResult(
         E_theta=E_theta.reshape(nf, n_th, n_ph),
         E_phi=E_phi.reshape(nf, n_th, n_ph),
         theta=theta,
@@ -1347,6 +1397,10 @@ def compute_far_field(
         freqs=freqs,
         array_lobes=jax.tree.map(np.asarray, _array_lobes(ntff_data, box, grid)),
     )
+    if box.witness is not None:
+        from rfx.measurement.ntff_witness import judge_far_field
+        result = result._replace(witness=judge_far_field(result, ntff_data, box.witness))
+    return result
 
 
 def _angles(direction, xp):
@@ -1460,7 +1514,7 @@ def _array_lobes(ntff_data, box, grid, *, max_phase_bytes=2.5e8):
 
 
 def compute_far_field_jax(
-    ntff_data: NTFFData,
+    ntff_data: NTFFData | _WitnessNTFFData,
     box: NTFFBox,
     grid: Grid | NonUniformGrid,
     theta: ArrayLike,

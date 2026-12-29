@@ -847,7 +847,7 @@ def weight_dtype_for(sim):
             else np.float32)
 
 
-def monitor_for_simulation(sim, grid, periodic=None, *, overrides=None, conductors=None):
+def monitor_for_simulation(sim, grid, periodic=None, *, overrides=None, conductors=None, realized=None):
     """The monitor a ``Simulation`` declared, realized against the built grid.
 
     ``Simulation.add_current_moment_monitor`` only records the declaration;
@@ -896,7 +896,7 @@ def monitor_for_simulation(sim, grid, periodic=None, *, overrides=None, conducto
         from rfx.model.conductors import realized_conductors
         conductors = realized_conductors(sim, grid, nonuniform=hasattr(grid, 'dx_arr'))
     refuse_current_the_monitor_cannot_see(sim, grid, monitor,
-                                         overrides=overrides, conductors=conductors)
+                                         overrides=overrides, conductors=conductors, realized=realized)
     refuse_blocks_too_large(monitor, freqs)
     return monitor
 
@@ -965,24 +965,8 @@ def _outside_slab_refusal(monitor, grid, what, component, index):
         "conductor, dielectric, port and source lies inside it.")
 
 
-def require_nonmagnetic_volume(values):
-    """Check the volume samples before a runner builds the electric-current monitor."""
-    from rfx.core.jax_utils import is_tracer
-    for value in values:
-        if is_tracer(value):
-            raise RfxUnsupported(
-                "The current-moment monitor needs concrete mu_r to exclude magnetization current.")
-        magnetic = np.asarray(value) != 1.
-        if np.any(magnetic):
-            idx = tuple(int(v[0]) for v in np.nonzero(magnetic))
-            raise RfxUnsupported(
-                f"the model has mu_r != 1 (first at cell {idx}). The current-moment "
-                "monitor includes magnetization from wire and pin radius corrections "
-                "only and requires a nonmagnetic volume.")
-
-
 def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
-                                          overrides=None, conductors=None):
+                                          overrides=None, conductors=None, realized=None):
     """Refuse, before the run, a model whose current the monitor cannot see.
 
     The monitor's pattern is the radiation of the ELECTRIC current inside its
@@ -997,12 +981,9 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
       edge is not inside the slab. Its current is real and never read. The
       slab's outermost edge layer counts as outside.
 
-    Checked on the staircase material arrays assembled from
-    the model (evaluated at trace time even under an outer ``jax.jit``) with
-    the edge rule the E update uses, the realized PEC edges, the realized
-    port and source cells. Subpixel smoothing, conformal PEC and dual-average
-    interfaces are not reproduced here; the slab-edge cell buffer covers
-    those interfaces. ``overrides`` (``eps_r``, ``sigma``, ``mu_r``,
+    Check the finished smoothed edges, or the staircase edge means, alongside
+    the realized PEC edges and port and source cells.
+    ``overrides`` (``eps_r``, ``sigma``, ``mu_r``,
     ``pec_mask``, ``pec_occupancy``, ``design_box``, ``design_occupancy``,
     ``design_region``)
     are what ``forward()`` replaces the model's own arrays with: a concrete
@@ -1103,12 +1084,12 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                 "the design variable in through forward(design_box=..., "
                 "design_eps_override=...) instead: the box is checked "
                 "against the slab.")
-        from rfx.model.volume_medium import magnetic_volumes
+        from rfx.model.volume_medium import magnetic_volumes, require_nonmagnetic_volume, smoothed_volume
         require_nonmagnetic_volume(magnetic_volumes(materials))
 
         interior = _slab_interior(monitor, grid.shape)
 
-        def check(edge_masks, what):
+        def verify(edge_masks, what):
             for c in range(3):
                 bad = np.asarray(edge_masks[c], dtype=bool) & ~interior[c]
                 if bad.any():
@@ -1116,13 +1097,26 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                         monitor, grid, what, c,
                         tuple(v[0] for v in np.nonzero(bad)))
 
+        def check(edge_masks, what):
+            from rfx._traced_check import traced_check
+            traced_check("current-moment monitor", "slab coverage", lambda masks: verify(masks, what), edge_masks)
+
         from rfx.model.materials import electric_cell_sizes
         from rfx.geometry.rasterize_grid import unpadded_high_walls
         high_wall = unpadded_high_walls(grid)
-        eps_c, sig_c = component_e_materials(materials, periodic,
-            cell_sizes=electric_cell_sizes(grid), high_wall=high_wall)
-        check([(np.asarray(e) != 1.0) | (np.asarray(g) != 0.0)
-               for e, g in zip(eps_c, sig_c)],
+        medium = smoothed_volume(realized)
+        if medium is None:
+            eps_c, sig_c = component_e_materials(materials, periodic,
+                cell_sizes=electric_cell_sizes(grid), high_wall=high_wall)
+            for poles in (debye, lorentz):
+                for mask in (poles[1] if poles is not None else ()):
+                    check(_cells_to_edges(np.asarray(mask) != 0, periodic, high_wall=high_wall),
+                          "a dispersive (Debye/Lorentz) material")
+        else:
+            eps_c, sig_c = medium.eps, medium.sigma
+            for support in medium.support():
+                check(support, "a dispersive (Debye/Lorentz) material")
+        check([(e != 1.0) | (g != 0.0) for e, g in zip(eps_c, sig_c)],
               "a dielectric or lossy material")
 
         cells = None if pec_mask is None else np.asarray(pec_mask, dtype=bool)
@@ -1142,10 +1136,6 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                 ctx = owner.sheet_context(conductors.pec_edges)
             check((ctx.mask_ex, ctx.mask_ey, ctx.mask_ez),
                   "a surface-impedance sheet")
-        for poles in (debye, lorentz):
-            for mask in (poles[1] if poles is not None else ()):
-                check(_cells_to_edges(np.asarray(mask) != 0, periodic, high_wall=high_wall),
-                      "a dispersive (Debye/Lorentz) material")
         if is_tracer(kerr):
             raise RfxUnsupported(
                 "the current-moment monitor needs a concrete chi3: while it is traced, rfx cannot tell whether the Kerr "

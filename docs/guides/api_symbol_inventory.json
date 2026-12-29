@@ -187,6 +187,9 @@
     "NTFFSurface": {
       "kind": "class"
     },
+    "NTFFWitness": {
+      "kind": "class"
+    },
     "NonUniformGrid": {
       "kind": "class"
     },
@@ -281,6 +284,9 @@
       "kind": "class"
     },
     "Simulation": {
+      "kind": "class"
+    },
+    "SinSquaredPulse": {
       "kind": "class"
     },
     "SlabCoefficients": {
@@ -489,7 +495,8 @@
         "plane_axial_index",
         "eps_r",
         "shell_inner_radius",
-        "pec_cell_mask"
+        "pec_cell_mask",
+        "impedance_scale"
       ]
     },
     "build_runtime_report": {
@@ -1057,7 +1064,8 @@
       "kind": "function",
       "params": [
         "sim",
-        "print_report"
+        "print_report",
+        "subpixel_smoothing"
       ]
     },
     "field_energy": {
@@ -2642,7 +2650,8 @@
       "corner_lo",
       "corner_hi",
       "freqs",
-      "n_freqs"
+      "n_freqs",
+      "witness"
     ],
     "add_pinned_sheet": [
       "plane_index",
@@ -2899,7 +2908,8 @@
       "kwargs"
     ],
     "fidelity_report": [
-      "print_report"
+      "print_report",
+      "subpixel_smoothing"
     ],
     "forward": [
       "tfsf_angle_override",
@@ -2975,7 +2985,8 @@
       "check_resolution",
       "check_ad_memory",
       "n_steps_for_memory",
-      "available_memory_gb"
+      "available_memory_gb",
+      "subpixel_smoothing"
     ],
     "preflight_sparameters": [
       "calculator",

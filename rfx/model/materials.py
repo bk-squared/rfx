@@ -435,6 +435,12 @@ class ComponentMaterials:
     pole_sets_judged: bool = field(default=False, metadata={"static": True})
     sheet: Any = None
     smoothed_mu: bool = field(default=False, metadata={"static": True})
+    smoothed_poles: bool = field(default=False, metadata={"static": True})
+
+    @property
+    def has_tensor(self):
+        """Whether exporting the cells alone loses an edge law."""
+        return self.tensor is not None or self.smoothed_poles
 
 
 from types import SimpleNamespace  # noqa: E402
@@ -962,7 +968,7 @@ def edge_inverse_permittivity(materials, *, dispersive):
     """``1/eps_r`` on every edge, one array per E component, as the E update of this run has it.
 
     A tensor (smoothed or conformal volumes, lumped capacitors included) steps the edge where there is one, the
-    mean of the cells around it otherwise. The update of a medium with poles reads no tensor. Metal is 0.
+    mean of the cells around it otherwise. For poles the diagonal is already in eps_update. Metal is 0.
     """
     eps, inverse = _edge_tensor(materials, dispersive)
     if inverse is not None:

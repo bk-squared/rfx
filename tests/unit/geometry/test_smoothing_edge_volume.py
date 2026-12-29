@@ -8,9 +8,11 @@ import numpy as np
 import pytest
 
 from rfx import Box, Cylinder, Simulation, Sphere
+from rfx.boundaries.spec import Boundary, BoundarySpec
+from rfx.geometry._smoothing_pads import end_on_the_wall
 from rfx.geometry.node_tensor import compute_node_tensor_eps
 from rfx.geometry.rasterize_grid import coords_from_uniform_grid
-from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
+from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform, smoothed_shape_pairs
 from rfx.grid import Grid
 from rfx.model.graded_grid import make_nonuniform_grid
 
@@ -19,6 +21,13 @@ LOW, HIGH = (2.3, 3.25, 2.), (7.75, 6.4, 7.3)
 CENTRE, RADIUS = (5.12, 4.9, 5.05), 2.31
 BASE = 2.
 SMOOTHERS = pytest.mark.parametrize("full", [False, True], ids=["diagonal", "full_tensor"])
+
+
+@pytest.fixture(autouse=True)
+def _drop_compiled_programs():
+    """Most tests here compile programs of their own. Kept to the end, they take more memory than a CI runner has."""
+    yield
+    jax.clear_caches()
 
 
 def uniform(cells=10, **kwargs):
@@ -252,6 +261,49 @@ def test_traced_face_between_two_others_counts():
         jax.effects_barrier()
 
 
+def _equations(jaxpr):
+    """Equations of a traced program, those of the programs inside it included."""
+    inner = [getattr(v, "jaxpr", v) for e in jaxpr.eqns for held in e.params.values()
+             for v in (held if isinstance(held, (tuple, list)) else (held,))]
+    return len(jaxpr.eqns) + sum(_equations(j) for j in inner if hasattr(j, "eqns"))
+
+
+def test_boxes_a_traced_face_cannot_reach_cost_no_more_than_boxes_of_other_media():
+    """Three Boxes of one medium lie apart wherever the traced face of the first is, so nothing asks whether they join."""
+    def program(media):
+        def solve(low):
+            slabs = [cells((0, 0, a), (8, 8, b)) for a, b in ((low, 1.5), (3., 3.5), (5., 5.5))]
+            return smoothed(uniform(8), list(zip(slabs, media)), False)
+        return _equations(jax.make_jaxpr(solve)(jnp.float32(1.)).jaxpr)
+    assert program((3., 3., 3.)) < program((3., 3.5, 4.))
+
+
+def test_a_traced_face_joins_through_a_chain_of_boxes():
+    """The first Box reaches the second at 3 cells; the second and the third always touch. Each place reads as drawn."""
+    places = [2.6, 2.999, 3., 3.2, 4.4]
+
+    def solve(high):
+        parts = [cells((1, 1, a), (7, 7, b)) for a, b in ((1, high), (3, 4.3), (4.3, 5.7))]
+        return smoothed(uniform(8), [(part, 5.) for part in parts], False)
+    for n, traced in enumerate(zip(*jax.jit(jax.vmap(solve))(jnp.asarray(places, dtype=np.float32)))):
+        assert_same(traced, solve(np.float32(places[n])))
+
+
+@pytest.mark.parametrize("number, wall", [(float, None), (np.float32, "x_hi")])
+def test_a_rod_longer_than_the_period_fills_it_wherever_its_traced_centre_is(number, wall):
+    """Moving it along its axis changes nothing, also beside another body or with its centre on a magnetic wall."""
+    walls = {} if wall is None else {"pmc_faces": {wall}, "pec_faces": {"x_lo", "y_lo", "y_hi"}}
+    grid = uniform(8, periodic_axes="z", **walls)
+    x = 4.1 if wall is None else 8
+
+    def solve(z):
+        rod = Cylinder((number(x*H), number(4.2*H), z), number(2.1*H), 12*H)
+        return smoothed(grid, [(rod, 3.), (cells((1, 1, 2), (4, 4, 5.4)), 3.)][:2 if wall is None else 1], False)
+    for values, slope, plain in zip(*jax.jvp(solve, (jnp.float32(4*H),), (jnp.float32(1.),)), solve(4*H)):
+        assert_same([values], [plain])
+        assert not np.any(slope)
+
+
 def test_two_media_that_touch_have_their_own_slopes():
     """At equal values too, each medium counts by the part of the cell that it fills."""
     def edge(lower, upper):
@@ -272,6 +324,310 @@ def test_traced_cut_is_no_face(kind, axis, full):
         return tuple(smoothed(grid, [(s, 7.) for s in body(kind, axis, cut)], full))
     for cut in (5., 5.3, 5.5):
         assert_same(pieces(jnp.float32(cut)), whole)
+
+
+def stepped_post(y, *, base_radius=2.375, on_box=False):
+    tip = Cylinder((2.4375*H, y, 4*H), 1.375*H, 3.375*H, "x")
+    base = (cells((4.125, 1.625, 1.625), (7.25, 6.375, 6.375)) if on_box else
+            Cylinder(scaled((5.6875, 4., 4.)), base_radius*H, 3.125*H, "x"))
+    return [(tip, 4.), (base, 4.)]
+
+
+@SMOOTHERS
+def test_traced_post_offset(full):
+    grid = uniform(8)
+
+    def read(y):
+        return tuple(smoothed(grid, stepped_post(y), full))
+
+    y = 4.3125*H
+    assert_same(jax.jit(read)(jnp.float32(y)), read(y))
+
+
+def test_traced_post_on_box():
+    grid = uniform(8)
+
+    def read(y):
+        return smoothed(grid, stepped_post(y, on_box=True), False)
+
+    y = 4.3125*H
+    assert_same(jax.jit(read)(jnp.float32(y)), read(y))
+
+
+def test_traced_post_intervening_material():
+    """The tip may extend through the base only while the intervening box misses the base."""
+    grid = uniform(8)
+    insert = cells((6.375, 6.375, 3.), (7.125, 7.625, 5.))
+
+    def read(radius):
+        tip, base = stepped_post(4.3125*H, base_radius=radius)
+        return smoothed(grid, [base, (insert, 3.), tip], False)
+
+    compiled = jax.jit(read)
+    for radius in (2.25, 2.625):
+        assert_same(compiled(jnp.float32(radius)), read(radius))
+
+
+def test_traced_post_vmap():
+    """Only the first two offsets put the entire cap inside the larger disc."""
+    grid = uniform(8)
+
+    def read(y):
+        return smoothed(grid, stepped_post(y), False)
+
+    offsets = scaled((4., 4.3125, 5.25))
+    batch = jax.jit(jax.vmap(read))(jnp.float32(offsets))
+    for n, y in enumerate(offsets):
+        assert_same([a[n] for a in batch], read(y))
+
+
+def _rods(rows, mm=1e-3):
+    return [(Cylinder((x*mm, y*mm, z*mm), r*mm, height*mm, "x"), 16.) for x, y, z, r, height in rows]
+
+
+@pytest.mark.parametrize("rows", [
+    pytest.param([(2.5625, 4., 4.25, 1.875, 3.125), (6.0125, 4., 4.25, 1.25, 3.775)], id="common-end"),
+    pytest.param([(2., 5., 3.5, 1.875, 2.), (4.6875, 5., 3.5, 1.375, 3.375)], id="face-at-a-sample"),
+    pytest.param([(2.4375, 4.3125, 4., 1.375, 3.375), (5.6875+3*2**-21, 4., 4., 2.375, 3.125)], id="narrow-gap"),
+])
+def test_traced_rods_on_round_numbers_read_as_drawn(rows):
+    """Faces that coincide, or lie on a sample, are judged by the numbers and not by the rounding of the arithmetic."""
+    grid = Grid(1e9, (8e-3,)*3, dx=1e-3, cpml_layers=0)
+    drawn = np.float32(rows)*np.float32(1e-3)
+
+    def read(numbers):
+        return smoothed(grid, _rods(numbers, 1.), False)
+    assert_same(jax.jit(read)(drawn), read(drawn), ulp=32)
+
+
+@SMOOTHERS
+def test_a_joined_rod_that_reaches_a_wall_between_nodes_keeps_its_other_half(full):
+    """The first rod ends on the wall and passes through its partner: its new span must reach the surface reader too."""
+    grid = Grid(1e9, (7.75*H, 8*H, 8*H), dx=H, cpml_layers=0)
+    nodes = coords_from_uniform_grid(grid)[:3]
+
+    def read(length):
+        rods = [Cylinder(scaled((at, 4.3125, 4.1875)), 1.375*H, L, "x") for at, L in ((5.875, 3.75*H), (2.5, length))]
+        return smoothed(grid, [(end_on_the_wall(rod, nodes, grid), 16.) for rod in rods], full)
+    for length in (3., 3.5):
+        drawn = read(np.float32(length*H))
+        assert float(drawn[0][1, 4, 4]) == pytest.approx(16.)
+        assert_same(jax.jit(read)(jnp.float32(length*H)), drawn, ulp=32)
+    slope = jax.jvp(lambda x: read(x)[1][1, 4, 4]/H, (jnp.float32(3.5*H),), (jnp.float32(1.),))[1]
+    step = 2.**-8*H
+    central = (float(read(np.float32(3.5*H+step))[1][1, 4, 4]) - float(read(np.float32(3.5*H-step))[1][1, 4, 4]))/(2*step*H)
+    assert float(slope) == pytest.approx(central, rel=2e-3) and central*H*H > 1.
+
+
+@SMOOTHERS
+@pytest.mark.parametrize("cell", [H, 1e-3])
+def test_a_joined_rod_keeps_its_end_on_a_far_wall(full, cell):
+    """Only the near end moves: the far one stays on the wall, 128 cells away, without a rounding of its own."""
+    grid = Grid(1e9, (127.75*cell, 8*cell, 8*cell), dx=cell, cpml_layers=0)
+    nodes = coords_from_uniform_grid(grid)[:3]
+
+    def read(length):
+        rods = [Cylinder((at*cell, 4.3125*cell, 4.1875*cell), 1.375*cell, L, "x")
+                for at, L in ((65.875, 123.75*cell), (2.5, length))]
+        return smoothed(grid, [(end_on_the_wall(rod, nodes, grid), 37.84) for rod in rods], full)
+    drawn = read(np.float32(3.2*cell))
+    assert float(drawn[0][127, 4, 4]) == pytest.approx(37.84, rel=1e-6)
+    assert_same(jax.jit(read)(jnp.float32(3.2*cell)), drawn, ulp=32)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("traced", ["centre", "low end"])
+def test_a_traced_centre_leaves_the_other_end_on_its_wall(traced, turned):
+    """The wall lies at 129 mm, which single precision misses by 7e-9 m: enough to lose the face of the last cell."""
+    cell = 1e-3
+    grid = Grid(1e9, (128.75*cell, 8*cell, 8*cell), dx=cell, cpml_layers=0)
+    nodes = coords_from_uniform_grid(grid)[:3]
+
+    def read(value):
+        middle, length = ((value, np.float32(124.75*cell)) if traced == "centre" else
+                          ((np.float32(.12875) + value) / 2, np.float32(.12875) - value))
+        rods = [Cylinder((x, np.float32(4.3125*cell), np.float32(4.1875*cell)), np.float32(1.375*cell), L, "x")
+                for x, L in ((middle, length), (np.float32(2.5*cell), np.float32(3.2*cell)))]
+        rods = rods[::-1 if turned else 1]
+        return smoothed(grid, [(end_on_the_wall(rod, nodes, grid), 37.84) for rod in rods], False)
+    at = np.float32(66.375*cell if traced == "centre" else 4*cell)
+    drawn = read(at)
+    assert float(drawn[0][128, 4, 4]) == pytest.approx(37.84, rel=1e-6)
+    assert_same(jax.jit(read)(jnp.asarray(at)), drawn, ulp=32)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_traced_radius_leaves_the_joint_of_two_rods_closed(turned):
+    """The caps meet 6e-8 cells apart, within the rounding of the single-precision numbers they are drawn with."""
+    grid = Grid(1e9, (10*H, 8*H, 8*H), dx=H, cpml_layers=0)
+    rows = np.float32([(4.75, 4.3125, 4.1875, 1.4), (6.75, 4.3125, 4.1875, 2.6)])*np.float32(H)
+
+    def read(radius):
+        rods = [(Cylinder((x, y, z), radius, height, "x"), 37.84) for x, y, z, height in rows]
+        return smoothed(grid, rods[::-1 if turned else 1], False, background=1.)
+
+    def at(radius):
+        return read(radius)[0][5, 4, 3]
+    radius, step = np.float32(1.375*H), .01*H
+    assert_same(jax.jit(read)(jnp.asarray(radius)), read(radius), ulp=32)
+    slope = (at(float(radius) + step) - at(float(radius) - step)) / (2*step)
+    assert float(slope)*H == pytest.approx(36.84, rel=1e-3)
+    assert float(jax.jit(jax.grad(at))(jnp.asarray(radius))) == pytest.approx(float(slope), rel=1e-3)
+
+
+@pytest.mark.parametrize("length, faces, heights, centres, traced", [
+    pytest.param(10.75, (), (.898, 5.551), (4.75, 7.9745), 3, id="ends-on-a-wall-between-nodes"),
+    pytest.param(40, ("x_hi",), (1.250002, 2.749998), (4.75, 6.75), 1, id="magnetic-wall-far-away"),
+])
+def test_a_wall_leaves_the_joint_of_two_traced_rods_closed(length, faces, heights, centres, traced):
+    """A wall moves a rod or adds its image; whether two caps meet is still read from the numbers as drawn."""
+    walls = {f"{a}_{side}" for a in "xyz" for side in ("lo", "hi")}
+    grid = Grid(1e9, (length*H, 8*H, 8*H), dx=H, cpml_layers=0, pmc_faces=set(faces), pec_faces=walls - set(faces))
+    nodes = coords_from_uniform_grid(grid)[:3]
+    fixed, drawn = (np.float32(row)*np.float32(H) for row in (heights, [*centres, 1.375]))
+
+    def read(numbers):
+        numbers = [*numbers, *drawn[traced:]]
+        rods = [Cylinder((x, np.float32(4.3125*H), np.float32(4.1875*H)), numbers[2], height, "x")
+                for x, height in zip(numbers[:2], fixed)]
+        pairs = [(end_on_the_wall(rod, nodes, grid), 37.84) for rod in rods]
+        return smoothed(grid, pairs, False, background=1.)
+    assert_same(jax.jit(read)(jnp.asarray(drawn[:traced])), read(drawn[:traced]), ulp=32)
+    if traced == 3:
+        slope = jax.jit(jax.grad(lambda numbers: read(numbers)[1][5, 3, 5]))(jnp.asarray(drawn))[2]*H
+        assert float(slope) == pytest.approx(18.84, rel=2e-3)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_traced_cells_leave_a_rod_outside_a_box_that_does_not_hold_its_cap(turned):
+    """The rod is 1.8e-7 cells wider than the Box: more than the rounding of the numbers, less than that of the cells."""
+    def read(width):
+        traced = isinstance(width, jax.core.Tracer)
+        cells = jnp.full(8, width) if traced else np.full(8, width)
+        sim = Simulation(6e9, (10*H, 8*H, 8*H), dx=H, snap="declared", cpml_layers=4, dt=1e-12, dt_min_cell=.8*H,
+                         boundary=BoundarySpec(x="pec", y="cpml", z="cpml"), dy_profile=cells, dz_profile=cells,
+                         nominal_profiles=dict.fromkeys("yz", np.full(8, H)) if traced else None)
+        sim.add_material("glass", eps_r=37.84)
+        grid = sim._build_realized_grid()
+        shapes = [Box((1.25*H, 1.75*H, 2.25*H), (5.45*H, 5.68749982*H, 5.56249982*H)),
+                  Cylinder((6.75*H, 4.3125*H, 4.1875*H), 1.375*H, 2.6*H, "x")]
+        for shape in shapes[::-1 if turned else 1]:
+            sim.add(shape, material="glass")
+        return compute_smoothed_eps_nonuniform(grid, smoothed_shape_pairs(sim, grid)[0], background_eps=1.,
+                                               dtype=np.float32, nominal_h_max=H)
+    assert_same(jax.jit(read)(jnp.float32(H)), read(np.float32(H)), ulp=32)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_box_behind_a_magnetic_wall_is_the_mirror_image_of_its_inside(turned):
+    """A Box that ends 1.5 cells behind the wall holds a rod that reaches 2 cells behind it, traced or not.
+
+    Their solid fills 5/7 of the edge's cell and the circle's part of the rest.
+    """
+    cells = np.float32([1, 1, 1, 1, 1, .875, 1.125, 1, 1, 1])*np.float32(H)
+    low, centre = np.float32(-1.5*H), np.float32(6.75*H)
+
+    def read(cells, centre):
+        traced = isinstance(cells, jax.core.Tracer)
+        sim = Simulation(2e9, (10*H, 8*H, 8*H), dx=H, snap="declared", dt=1e-12, dt_min_cell=.8*H,
+                         boundary=BoundarySpec(x="pec", y=Boundary(lo="pmc", hi="pec"), z="pec"), dx_profile=cells,
+                         nominal_profiles={"x": np.asarray(profile, dtype=float)} if traced else None)
+        sim.add_material("glass", eps_r=37.84)
+        grid = sim._build_realized_grid()
+        shapes = [Box((1.25*H, low, 1.5*H), (5.625*H, 3.5*H, 6.625*H)),
+                  Cylinder((centre, .25*H, 4*H), 2.25*H, 2.5*H, "x")]
+        for shape in shapes[::-1 if turned else 1]:
+            sim.add(shape, material="glass")
+        return compute_smoothed_eps_nonuniform(grid, smoothed_shape_pairs(sim, grid)[0], background_eps=1.,
+                                               dtype=np.float32, nominal_h_max=H)
+    profile, y = cells, 1.5 + (np.arange(2000) + .5)/2000
+    drawn = read(cells, centre)
+    assert_same(jax.jit(read)(jnp.asarray(cells), jnp.asarray(centre)), drawn, ulp=32)
+    disc = np.clip(np.sqrt(np.maximum(2.25**2 - (y - .25)**2, 0.)) - .5, 0., 1.).mean()
+    assert float(drawn[0][5, 2, 3]) == pytest.approx(1 + 36.84*(5 + 2*disc)/7, rel=.03)
+
+
+@pytest.mark.parametrize("wall", ["pmc", "pec"])
+@pytest.mark.parametrize("radius", [2.07, 2.21])
+def test_a_rod_held_by_a_box_leaves_the_edges_of_the_box_as_they_are(wall, radius):
+    """The end of the rod lies against the Box and is carried on through it. At the far corner of the Box the edge along z
+    fills 0.27 of the section across it and 0.51 of its length."""
+    low, across, high = (-1.5, .23, 3.44) if wall == "pmc" else (1., 3.2, 6.44)
+    pec = {f"{a}_{side}" for a in "xyz" for side in ("lo", "hi")} - ({"y_lo"} if wall == "pmc" else set())
+    grid = Grid(2e9, (10*H, 8*H, 8*H), dx=H, cpml_layers=0, pec_faces=pec, pmc_faces={"y_lo"} if wall == "pmc" else set())
+    box = Box((1.23*H, low*H, 1.49*H), (5.625*H, high*H, 6.61*H))
+    rod = Cylinder((6.75*H, across*H, 4.04*H), radius*H, 2.25*H, "x")
+    for shapes in ((box, rod), (rod, box)):
+        found = smoothed(grid, [(shape, 37.84) for shape in shapes], False, background=1.)
+        column = 1/(.49 + .51/(1 + 36.84*.27))
+        np.testing.assert_allclose(found[2][1, 1 if wall == "pmc" else 5, 1], column, rtol=1e-5)
+
+
+@pytest.mark.parametrize("number", [float, np.float32])
+def test_a_box_moved_to_the_wall_is_as_exact_as_the_wall(number):
+    """A rod 1.8e-7 cells beyond the wall is not held by a Box that ends there, whatever number the Box was drawn with."""
+    grid = Grid(5e9, (10*H, 7.75*H, 8*H), dx=H, cpml_layers=0)
+    nodes = coords_from_uniform_grid(grid)[:3]
+    box = Box((1.25*H, 3.75*H, 2.25*H), (5.45*H, number(7.75*H), 5.75*H))
+    rod = Cylinder((6.75*H, 6.62500018*H, 4.1875*H), 1.375*H, 2.6*H, "x")
+    found = smoothed(grid, [(end_on_the_wall(shape, nodes, grid), 37.84) for shape in (box, rod)], False, background=1.)
+    assert float(found[0][5, 6, 3]) == pytest.approx(20.638226, rel=1e-5)
+
+
+@pytest.mark.parametrize("kind", ["rod", "sphere"])
+@pytest.mark.parametrize("across", [0., 1., 4.])
+def test_a_traced_centre_beside_a_magnetic_wall_reads_as_drawn(kind, across):
+    grid = uniform(8, pmc_faces={"y_lo"}, pec_faces={"x_lo", "x_hi", "y_hi", "z_lo", "z_hi"})
+
+    def read(y):
+        centre, radius = (4*H, y, 4*H), 1.4*H
+        return smoothed(grid, [(Sphere(centre, radius) if kind == "sphere" else
+                                Cylinder(centre, radius, 3*H, "x"), 4.)], False)
+    assert_same(jax.jit(read)(jnp.float32(across*H)), read(np.float32(across*H)))
+
+
+def test_a_traced_centre_behind_a_magnetic_wall_is_refused():
+    grid = uniform(8, pmc_faces={"y_lo"}, pec_faces={"x_lo", "x_hi", "y_hi", "z_lo", "z_hi"})
+
+    def read(y):
+        return smoothed(grid, [(Sphere((4*H, y, 4*H), 1.4*H), 4.)], False)
+    with pytest.raises(Exception, match="behind the wall and the body reaches inside"):
+        jax.block_until_ready(jax.jit(read)(jnp.float32(-.5*H)))
+        jax.effects_barrier()
+
+
+def test_the_nearer_of_two_faces_supplies_the_normal_in_either_order():
+    """The faces lie 1e-5 cells apart, far more than rounding, so the order of drawing must not choose between them."""
+    grid = uniform(8)
+    rows = np.float32([(5., 4.25, 4., 1.25, 2.74998), (2.5, 2.625, 4., 1.25, 4.)])*np.float32(H)
+    drawn, swapped = (smoothed(grid, _rods(order, 1.), False) for order in (rows, rows[::-1]))
+    for one, other in zip(drawn, swapped):
+        np.testing.assert_allclose(one, other, atol=1e-3)
+
+
+def test_traced_radius_beside_a_box_and_another_material():
+    grid = uniform(8)
+    base, insert = cells((4.125, 1.625, 1.625), (7.25, 6.375, 6.375)), cells((2., 2.875, 3.5), (3.25, 4.375, 5.))
+
+    def read(radius):
+        rod = Cylinder(scaled((1.875, 4.25, 4.)), radius*H, 2.25*H, "x")
+        return smoothed(grid, [(rod, 16.), (base, 16.), (insert, 3.)], False)
+    assert_same(jax.jit(read)(jnp.float32(1.375)), read(1.375))
+
+
+def test_reverse_slope_of_a_joined_post():
+    """The offset and the radius of the tip, while the tip stays on the larger disc."""
+    grid = uniform(8)
+
+    def share(numbers):
+        y, radius = numbers
+        rods = [(2.4375, y, 3.856, radius, 3.375), (5.6875, 4., 4., 2.375, 3.125)]
+        return smoothed(grid, _rods(rods, H), False)[0][2, 6, 4]
+    at = np.array([4.276, 1.326], dtype=np.float32)
+    slope = jax.grad(share)(jnp.asarray(at))
+    step = 2.**-8
+    central = [(float(share(at+d)) - float(share(at-d)))/(2*step) for d in np.eye(2, dtype=np.float32)*step]
+    np.testing.assert_allclose(slope, central, rtol=2e-3)
 
 
 def test_two_traced_media_read_as_the_plain_run():

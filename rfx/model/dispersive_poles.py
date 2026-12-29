@@ -36,11 +36,11 @@ class DebyeCoeffs(NamedTuple):
     cc : (n_poles, nx, ny, nz) each — P^n coupling into E update
     beta : (n_poles, nx, ny, nz) each — E coupling into P update
 
-    One array for all components:
+    One array for all components, or a triple for smoothed edges:
 
     relax : (n_poles, nx, ny, nz) — ``1 - alpha``, the share of P^n that one step
-        takes away; depends on τ_p only, and is the pole's value on every cell
-        whose edges the pole reaches (where an edge carries no pole its ``beta``
+        takes away. Each smoothed edge uses its own τ_p where a face cuts across it.
+        Otherwise the pole's value is shared by all components it reaches (where an edge carries no pole its ``beta``
         is 0 and its P stays 0).
 
     Both shares are kept as such: next to 1 float32 holds them in steps of 6e-8.
@@ -49,7 +49,7 @@ class DebyeCoeffs(NamedTuple):
     loss: tuple
     cb: tuple
     cc: tuple
-    relax: jnp.ndarray
+    relax: jnp.ndarray | tuple
     beta: tuple
 
     @property
@@ -58,7 +58,12 @@ class DebyeCoeffs(NamedTuple):
 
     @property
     def alpha(self):
-        return 1.0 - self.relax
+        return _kept(self.relax) if isinstance(self.relax, tuple) else 1.0 - self.relax
+
+
+def relaxation(relax, component):
+    """A smoothed edge may have its own relaxation rate."""
+    return relax[component] if isinstance(relax, tuple) else relax
 
 
 def _kept(loss):
@@ -141,7 +146,7 @@ def _debye_e_coeffs_si(e_materials, dt, relax, beta):
     not accumulate the coefficient cotangents before their reverse pass.
     """
     eps_c, sig_c = e_materials
-    n_poles = relax.shape[0]
+    n_poles = beta[0].shape[0]
     loss, cb, cc = [], [], []
     for c in range(3):
         eps_inf = eps_c[c] * EPS_0
@@ -151,7 +156,7 @@ def _debye_e_coeffs_si(e_materials, dt, relax, beta):
         safe_gamma = jnp.maximum(gamma, EPS_0 * 1e-10)
         loss.append((2.0 * beta_sum + sigma * dt) / safe_gamma)
         cb.append(dt / safe_gamma)
-        cc.append(jnp.stack([relax[p] / safe_gamma
+        cc.append(jnp.stack([relaxation(relax, c)[p] / safe_gamma
                              for p in range(n_poles)]))
 
     return DebyeCoeffs(loss=tuple(loss), cb=tuple(cb), cc=tuple(cc),
@@ -161,7 +166,7 @@ def _debye_e_coeffs_si(e_materials, dt, relax, beta):
 def _debye_e_coeffs_eps_r(e_materials, dt, relax, beta):
     """The Debye coefficients in relative-permittivity units."""
     eps_c, sig_c = e_materials
-    n_poles = relax.shape[0]
+    n_poles = beta[0].shape[0]
     loss, cb, cc = [], [], []
     for c in range(3):
         eps_inf = eps_c[c]
@@ -171,7 +176,7 @@ def _debye_e_coeffs_eps_r(e_materials, dt, relax, beta):
         safe_gamma = jnp.maximum(gamma, 1e-10)
         loss.append((2.0 * beta_sum + sigma * (dt / EPS_0)) / safe_gamma)
         cb.append((dt / EPS_0) / safe_gamma)
-        cc.append(jnp.stack([(relax[p] / EPS_0) / safe_gamma
+        cc.append(jnp.stack([(relaxation(relax, c)[p] / EPS_0) / safe_gamma
                              for p in range(n_poles)]))
 
     return DebyeCoeffs(loss=tuple(loss), cb=tuple(cb), cc=tuple(cc),
@@ -255,7 +260,7 @@ def init_debye(
     coeffs = debye_e_coeffs((eps_c, sig_c), dt, relax, beta)
 
     box = realized.box
-    p_zeros = jnp.zeros((n_poles,) + (shape if box is None else box.shape), dtype=ade_state_dtype(field_dtype))
+    p_zeros = jnp.zeros((beta[0].shape[0],) + (shape if box is None else box.shape), dtype=ade_state_dtype(field_dtype))
     state = DebyeState(px=p_zeros, py=p_zeros.copy(), pz=p_zeros.copy(), box=box)
 
     return coeffs, state
@@ -564,7 +569,7 @@ def init_lorentz(
         coeffs = mark_judged(coeffs)
 
     box = realized.box
-    zeros = jnp.zeros((n_poles,) + (shape if box is None else box.shape), dtype=ade_state_dtype(field_dtype))
+    zeros = jnp.zeros((c[0].shape[0],) + (shape if box is None else box.shape), dtype=ade_state_dtype(field_dtype))
     state = LorentzState(
         px=zeros, py=zeros.copy(), pz=zeros.copy(),
         vx=zeros.copy(), vy=zeros.copy(), vz=zeros.copy(), box=box,
@@ -591,7 +596,7 @@ def mixed_e_component_coeffs(debye_coeffs, lorentz_coeffs, comp: int, dt):
                 debye_coeffs.cc[comp], lorentz_coeffs.cc[comp])
     return si_value_eps_r_grad(
         _mixed_e_coeffs_si, _mixed_e_coeffs_eps_r,
-        per_component(debye_coeffs.beta, "beta")[comp], debye_coeffs.relax,
+        per_component(debye_coeffs.beta, "beta")[comp], relaxation(debye_coeffs.relax, comp),
         per_component(lorentz_coeffs.loss, "loss")[comp],
         per_component(lorentz_coeffs.cc, "cc")[comp], dt)
 

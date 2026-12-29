@@ -68,9 +68,13 @@ def test_gap(shielded):
     assert not np.any(np.asarray(root.pec_cells)[:, :, indices][radius <= port.pin_radius]), 'PEC pin cell left in gap'
     pin_end = np.where(pin.cells)[2].max() if direction == 1 else np.where(pin.cells)[2].min()
     assert direction * (cap - pin_end) - 1 == gap
-    eps = np.asarray(captured['materials'].eps_r)
-    np.testing.assert_array_equal(eps[:, :, indices][radius <= port.pin_radius],
-                                  np.asarray(2.1, dtype=eps.dtype))
+    eps, mu = (np.asarray(getattr(captured['materials'], name))[:, :, indices][radius <= port.pin_radius]
+               for name in ('eps_r', 'mu_r'))
+    assert np.ptp(eps) == np.ptp(mu) == 0
+    np.testing.assert_allclose(eps * mu, 2.1, rtol=1e-6)
+    beside = [np.asarray(getattr(captured['materials'], name))[:, :, layout.source_index]
+              [(radius > 1.2 * port.pin_radius) & (radius < .8 * port.outer_radius)] for name in ('eps_r', 'mu_r')]
+    assert eps[0] == pytest.approx(np.median(beside[0])) and mu[0] == pytest.approx(np.median(beside[1]))
 
 
 def test_cap(shielded):

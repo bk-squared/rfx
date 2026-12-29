@@ -189,9 +189,7 @@ def _validate_waveguide_materials(
             entry="compute_waveguide_s_matrix()",
             reason_overrides={
                 "subpixel_smoothing":
-                    "the dispersive E update does not read the smoothed "
-                    "per-component permittivity tensor, so interfaces "
-                    "would get scalar eps",
+                    "the waveguide S-matrix path does not build smoothed edge poles",
                 "conformal_pec":
                     "Boundary(conformal=True) asks for Dey-Mittra walls, "
                     "and the dispersive E update does not read their eps "

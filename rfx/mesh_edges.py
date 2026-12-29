@@ -27,9 +27,19 @@ three answers holds. Each size report prints the one it used.
   cells above and below the sheet no single offset holds, because it depends
   on the substrate, the mode and the frequency: on a microstrip line it fell
   from 0.35 to 0.29 and 0.12 cell at ratios of 1.3 and 2. Keep the cells above
-  and below a trace equal. A sheet that ends on a dielectric face, and metal
-  one or more cells THICK, whose edge is a face between two corners and has a
-  smaller offset, keep 0.35 as well, and the reports say so.
+  and below a trace equal. A sheet that ends on a dielectric face keeps 0.35
+  as well, and its report says that this is the offset of a sheet lying in a
+  face. A wall inside the dielectric that ends on its face was solved 0.33,
+  0.31 and 0.30 cell past its last node at a relative permittivity of 2.2,
+  3.38 and 4.3, and one in air 0.37 and 0.38 at 2.2 and 3.38 (2-D cavities
+  only, square cells, no current along the edge).
+
+Metal one or more cells THICK is read at its faces, and its edge is a face
+between two corners. A free end was solved longer than drawn: by 0.20 cell in
+air, 0.24 at a relative permittivity of 2.2 and 0.27 at 4.3 where it is one
+cell thick, and by 0.11, 0.15 and 0.21 where it is eight (square cells, no wave
+along the edge). The next conductor lay at least 4 thicknesses away, which was
+seen to hold and is not a proven limit. No rule is given above 4.3.
 
 The rule holds for a sheet that is far from other metal. A ground plane closer
 than about two cells of ``h_t`` moves the edge outward: with cells 0.2 of

@@ -12,6 +12,7 @@ from rfx.geometry.rasterize_grid import _axis_node_positions
 from rfx.measurement.farfield import (
     NTFFBox,
     NTFFData,
+    _WitnessNTFFData,
     _face_positions,
     _ntff_face_pads,
     _require_face_centre_margin,
@@ -166,7 +167,7 @@ class NTFFSurface:
             return cls(**values)
 
 
-def export_ntff_surface(data: NTFFData, box: NTFFBox, grid, *, dt: float,
+def export_ntff_surface(data: NTFFData | _WitnessNTFFData, box: NTFFBox, grid, *, dt: float,
                         n_steps: int, step_start: int = 0) -> NTFFSurface:
     """Export a completed host NTFF record without changing its phase or scale.
 
@@ -179,7 +180,7 @@ def export_ntff_surface(data: NTFFData, box: NTFFBox, grid, *, dt: float,
     Raw data may already be a scattered field; no total/scattered classification
     or incident-field subtraction is inferred. This is not a JIT/AD operation.
     """
-    if not isinstance(data, NTFFData) or not isinstance(box, NTFFBox):
+    if not isinstance(data, (NTFFData, _WitnessNTFFData)) or not isinstance(box, NTFFBox):
         raise TypeError("data and box must be NTFFData and NTFFBox")
     from jax.tree_util import tree_leaves
 

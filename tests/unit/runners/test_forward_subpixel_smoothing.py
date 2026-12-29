@@ -73,14 +73,13 @@ def test_override_conflicts_refuse_before_stepping(monkeypatch, graded, override
 
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-def test_debye_refuses_before_stepping(monkeypatch, graded):
-    import rfx.simulation
-    import rfx.runners.nonuniform
-    monkeypatch.setattr(rfx.simulation, "run", no_step)
-    monkeypatch.setattr(rfx.runners.nonuniform, "run_nonuniform", no_step)
-    with pytest.raises(NotImplementedError, match="subpixel_smoothing"):
-        sphere_sim(graded, debye=True).forward(n_steps=1, skip_preflight=True,
-                                              subpixel_smoothing=True)
+def test_debye_forward_matches_run(graded):
+    kwargs = dict(n_steps=40, skip_preflight=True, subpixel_smoothing=True)
+    expected = np.asarray(sphere_sim(graded, debye=True).run(**kwargs).time_series)
+    actual = np.asarray(sphere_sim(graded, debye=True).forward(checkpoint=False, **kwargs).time_series)
+    np.testing.assert_array_equal(actual, expected)
+    without = np.asarray(sphere_sim(graded).run(**kwargs).time_series)
+    assert np.max(np.abs(actual - without)) > 0
 
 
 def traced_run_sim(amplitude, graded=False, eps=None):

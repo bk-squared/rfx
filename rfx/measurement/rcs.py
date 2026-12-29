@@ -19,9 +19,18 @@ from rfx.stepping import run_uniform_loop as run
 
 
 def _volume_arrays(materials):
-    from rfx.model.volume_medium import magnetic_volumes
-    yield "eps_r", materials.eps_r, 1.
-    yield "sigma", materials.sigma, 0.
+    from rfx.model.volume_medium import magnetic_volumes, smoothed_volume
+    medium = smoothed_volume(materials)
+    if medium is None:
+        yield "eps_r", materials.eps_r, 1.
+        yield "sigma", materials.sigma, 0.
+    else:
+        for eps, sigma in zip(medium.eps, medium.sigma):
+            yield "eps_r", eps, 1.
+            yield "sigma", sigma, 0.
+        for support in medium.support():
+            for mask in support:
+                yield "pole coupling", mask, False
     for mu in magnetic_volumes(materials):
         yield "mu_r", mu, 1.
 

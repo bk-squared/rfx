@@ -137,6 +137,29 @@ def test_homogeneous_smoothing(mode):
     _equal(np.asarray(result.time_series), reference)
 
 
+@pytest.mark.parametrize("mode", [True, "kottke_pec"])
+def test_checks_read_the_medium_without_its_loads(monkeypatch, mode):
+    """A wire's radius and a capacitor of 1 nF stand in the update of the edges, not in the medium around them."""
+    from rfx import Box
+    from rfx.model import pole_stability
+    from rfx.model.volume_medium import smoothed_volume
+
+    read, judge = [], pole_stability.refuse_subluminal_cells
+
+    def look(materials, grid, *args, **kwargs):
+        read.append([np.asarray(e)[1:-1, 1:-1, 1:-1] for e in smoothed_volume(materials).eps])
+        return judge(materials, grid, *args, **kwargs)
+
+    monkeypatch.setattr(pole_stability, "refuse_subluminal_cells", look)
+    sim = _wire()
+    sim.add_material("host", eps_r=2.)
+    sim.add(Box((0.,)*3, (.012,)*3), material="host")
+    sim.add_lumped_rlc((.003, .003, .006), "ez", C=1e-9, topology="parallel")
+    solve(sim, "Ru", n_steps=2, subpixel_smoothing=mode)
+    assert read
+    np.testing.assert_allclose(read[-1], 2., rtol=1e-6)
+
+
 def test_pin_on_periodic_seam():
     def response(x):
         sim = Simulation(30e9, (.012,)*3, dx=.001, boundary=BoundarySpec(x="periodic", y="pec", z="pec"))

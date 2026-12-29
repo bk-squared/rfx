@@ -186,6 +186,8 @@ def _forward_from_materials(
         sigma_given=(monitor_overrides or {}).get("sigma") is not None)
     if conformal_weights is not None:
         pec_mask = None
+    from rfx.model.smoothed_poles import edge_specs
+    debye_spec, lorentz_spec = edge_specs(subpixel_smoothing, aniso_eps, debye_spec, lorentz_spec)
     tensor_smoothing = subpixel_smoothing if aniso_eps is not None or aniso_inv_eps is not None else False
     if subpixel_smoothing:
         from rfx.geometry.smoothing import warn_unextendable_shapes
@@ -372,7 +374,7 @@ def _forward_from_materials(
                     grid, pe, _plane_specs, line_axis=_l_ax)
                 refuse_uneven_wire_line(
                     self, pe, _plane_specs, grid, line_materials, cells=wp_cells, debye=debye_spec,
-                    lorentz=lorentz_spec, edges=_msl_geometry_edges, sheets=sheet_impedance)
+                    lorentz=lorentz_spec, edges=_msl_geometry_edges, sheets=sheet_impedance, pending=aniso_eps)
                 wire_refplane_specs.extend(_plane_specs)
             continue
 
@@ -478,6 +480,10 @@ def _forward_from_materials(
         field_dtype=self._resolve_field_dtype() or jnp.float32)
     materials = finish_conformal_materials(materials, conformal_areas, conformal_weights)
     aniso_eps = finish_tensor_operands(materials, aniso_eps, conformal_weights)
+    if getattr(aniso_eps, "poles", None) is not None:
+        from rfx.model.tensor_operands import attach_run_tensor
+        materials = attach_run_tensor(materials, aniso_eps)
+        aniso_eps = None
     _, debye, lorentz = self._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec,
         periodic=periodic_bool, grid=grid,
@@ -489,12 +495,6 @@ def _forward_from_materials(
         from rfx.farfield import make_ntff_box
         corner_lo, corner_hi, freqs = self._ntff
         ntff_box = make_ntff_box(grid, corner_lo, corner_hi, freqs)
-
-    from rfx.current_moments import monitor_for_simulation as _cm_for_sim
-    current_moments_fwd = _cm_for_sim(
-        self, grid, periodic_bool, conductors=conductors,
-        overrides={**(monitor_overrides or {}), "design_box": design_box,
-                   "design_occupancy": design_occupancy})
 
     from rfx.model.host_assembly import assembly_device, commit_like
 
@@ -530,6 +530,11 @@ def _forward_from_materials(
     from rfx.model.tensor_operands import attach_run_tensor
     materials = attach_run_tensor(materials, aniso_eps, aniso_inv_eps_run,
                                   conformal_weights, _inv_eps_smooth)
+    from rfx.current_moments import monitor_for_simulation as _cm_for_sim
+    current_moments_fwd = _cm_for_sim(
+        self, grid, periodic_bool, conductors=conductors, realized=materials,
+        overrides={**(monitor_overrides or {}), "design_box": design_box,
+                   "design_occupancy": design_occupancy})
     from rfx.model.source_admission import refuse_frozen_drive_edges
     _run_tensor = getattr(materials.components, "tensor", None)
     refuse_frozen_drive_edges(_run_tensor, frozen_drive_requests)

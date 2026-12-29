@@ -159,12 +159,13 @@ def test_a_wall_that_ends_on_a_dielectric_face_keeps_the_fixed_offset():
     axis = sheet_axis(sim, "z")
     assert axis["realized_extent_um"] == pytest.approx(5350.0, abs=1e-6)
     assert "does not apply" in axis["solved_edge"] and "dielectric face" in axis["solved_edge"]
+    assert "a thin sheet lying in a face, not of a wall that ends on one" in axis["solved_edge"]
 
 
 def test_metal_one_cell_thick_does_not_claim_the_rule():
     report = quiet(microstrip(1.0, thick=True).fidelity_report, print_report=False)
     item = next(item for item in report if item["entity"].startswith("geometry[1]"))
-    assert "does not apply" in item["realization"]
+    assert "does not apply" in item["realization"] and "about a quarter cell longer" in item["realization"]
     assert not any("solved_edge" in axis for axis in item["axes"])
     assert next(a for a in item["axes"] if a["axis"] == "y")["realized_extent_um"] == pytest.approx(1e6 * STRIP)
 
@@ -333,6 +334,37 @@ def film(ohms, *, snap="strict", profiles=None, join=False, box=PATCH, freq_max=
         for lo, hi in ((0.0, box[0]), (box[3], domain[0])):
             sim.add(Box((lo, box[1], box[2]), (hi, box[4], box[5])), material="pec")
     return sim
+
+
+def coax_patch(cell, plate=15 * MM, **mesh):
+    """A 15 x 12 mm patch on 1.5 mm of eps_r 2.2 over a finite plate, fed by an SMA pin from below."""
+    top = plate + 1.5 * MM
+    sim = Simulation(freq_max=11e9, domain=(36 * MM, 36 * MM, plate + 9 * MM), dx=cell, boundary="cpml", cpml_layers=8, **mesh)
+    sim.add_material("substrate", eps_r=2.2)
+    patch = Box((10.5 * MM, 12 * MM, top), (25.5 * MM, 24 * MM, top))
+    sim.add(Box((3 * MM, 3 * MM, plate), (33 * MM, 33 * MM, plate)), material="pec")
+    sim.add(Box((3 * MM, 3 * MM, plate), (33 * MM, 33 * MM, top)), material="substrate")
+    sim.add(patch, material="pec")
+    sim.add_coaxial_port((19.5 * MM, 15 * MM, plate), face="bottom", pin_length=1.5 * MM, freq_min=6e9,
+                         terminates=(patch,))
+    return sim
+
+
+def test_a_coax_fed_patch_is_refused_until_its_edges_are_solved_where_they_are_drawn():
+    size, = findings(coax_patch(0.3 * MM), "sheet_effective_size")
+    assert size.severity == "error" and "geometry[2]" in str(size) and "geometry[0]" not in str(size)
+    assert "x: drawn 15mm, nodes cover 15mm, solved as 15.21mm (+1.41%)" in str(size)
+    assert "y: drawn 12mm, nodes cover 12mm, solved as 12.21mm (+1.77%)" in str(size)
+    with pytest.raises(ValueError, match="conductor sheet dimension"):
+        quiet(coax_patch(0.3 * MM).run, n_steps=2)
+
+
+def test_the_coax_fed_patch_runs_once_its_solved_size_is_accepted():
+    """The feed under the plate is long enough for its reference plane, so the size alone had stopped the run."""
+    with pytest.raises(ValueError, match="conductor sheet dimension"):
+        quiet(coax_patch(0.5 * MM, plate=42 * MM).run, n_steps=2)
+    result = quiet(coax_patch(0.5 * MM, plate=42 * MM, snap="declared").run, n_steps=2)
+    assert np.isfinite(np.asarray(result.state.ez)).all() and result.s_params.shape[:2] == (1, 1)
 
 
 @pytest.mark.parametrize("ohms", [0.5, 10.0, 35.0])

@@ -117,6 +117,11 @@ carries `eps_inf` without the poles: leave at least one cell of background
 between the laminate and the face. The fit runs on the host, so a traced
 argument is refused.
 
+When a face of the laminate lies between mesh planes, run with
+`subpixel_smoothing=True`. For a four-pole laminate with both faces 0.4 cell off the
+mesh, the largest error of complex reflection or transmission at 8–12 GHz fell from
+0.200, 0.096 and 0.047 to 0.026, 0.0064 and 0.0016 on 1, 0.5 and 0.25 mm cells.
+
 ## Placing shapes
 
 ```text

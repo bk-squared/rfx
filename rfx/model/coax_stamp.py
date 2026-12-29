@@ -147,7 +147,10 @@ class CoaxialPlaneSourceSpec(NamedTuple):
     The lists carry the nonzero transverse edges of the realized TEM mode.
     The electric profile is the discrete gradient of a unit-voltage
     electrostatic potential on the staircased conductor cross-section.
-    ``z_tem_ohm`` is the built line impedance from that unit-voltage profile.
+    ``z_tem_ohm`` is the line impedance from that unit-voltage profile times the
+    ``impedance_scale`` given to the builder. At its default of 1 this is the impedance of
+    the staircase. The ports and calculators pass the factor of their fill
+    (:func:`scale_coaxial_impedance`) and get the impedance of the drawn radii.
     """
 
     electric_sources: tuple
@@ -262,6 +265,7 @@ def build_coaxial_tem_plane_source_specs(
     eps_r: float = PTFE_EPS_R,
     shell_inner_radius: float | None = None,
     pec_cell_mask=None,
+    impedance_scale: float = 1.0,
 ) -> CoaxialPlaneSourceSpec:
     """Return TFSF-style transverse E/M source specs for a coaxial port.
 
@@ -342,6 +346,9 @@ def build_coaxial_tem_plane_source_specs(
     pec_cell_mask:
         Optional conductor-cell mask returned by ``stamp_coaxial_line``.
         Its source-plane cross-section sets the Laplace Dirichlet nodes.
+    impedance_scale:
+        The factor that multiplies the fill's permeability and divides its
+        permittivity (:func:`scale_coaxial_impedance`).
 
     Returns
     -------
@@ -372,7 +379,7 @@ def build_coaxial_tem_plane_source_specs(
     h_sign = -float(launch.sign)
     e_sign = -1.0
 
-    z_med = float(np.sqrt(MU_0 / (float(eps_r) * EPS_0)))
+    z_med = float(np.sqrt(MU_0 / (float(eps_r) * EPS_0))) * float(impedance_scale)
 
     dz = float(grid.dx)
     dt_step = float(grid.dt)
@@ -381,8 +388,8 @@ def build_coaxial_tem_plane_source_specs(
 
     from rfx.core.yee import MaterialArrays, component_h_materials
     mu_abs = component_h_materials(MaterialArrays(None, None, 1.0), high_wall=(False, False, False))[0] * MU_0
-    coeff_h = jnp.float32(dt_step / (mu_abs * dz))
-    coeff_e = jnp.float32(dt_step / (float(eps_r) * EPS_0 * dz))
+    coeff_h = jnp.float32(dt_step / (mu_abs * float(impedance_scale) * dz))
+    coeff_e = jnp.float32(dt_step * float(impedance_scale) / (float(eps_r) * EPS_0 * dz))
 
     if shell_inner_radius is None:
         shell_inner_radius = float(port.outer_radius)
@@ -403,7 +410,7 @@ def build_coaxial_tem_plane_source_specs(
     ex_profile, ey_profile = _coaxial_tem_edge_profile(
         grid, port, e_plane_idx, shell_inner_radius, pec_cell_mask,
     )
-    z0 = coaxial_built_line_impedance(grid, ex_profile, ey_profile, eps_r)
+    z0 = coaxial_built_line_impedance(grid, ex_profile, ey_profile, eps_r) * float(impedance_scale)
     source_cell_count = 0
     for i in range(grid.nx):
         for j in range(grid.ny):
@@ -656,6 +663,9 @@ def stamp_coaxial_annular_resistor(
     ``σ = log(b'/a) / (2π·dz·Z)`` so the radial pin-to-shell resistance matches
     ``target_impedance``. The edge-owned load is not averaged into adjacent
     planes or Ez. Used both for the matched feed termination and a matched DUT.
+    The formula is that of the round line; between stairs the same sheet presents another resistance, 32.9 ohm for
+    50 ohm of the default radii on 0.4 mm cells. The callers that build a line multiply ``target_impedance`` by the
+    ratio of the two, so that their load presents the resistance they were asked for.
     The sheet is a conductance inside the line, not a vacuum cell, so it keeps
     the host permittivity.
 
@@ -693,9 +703,9 @@ def stamp_coaxial_annular_resistor(
     for component, dead, half_x, half_y in (("ex", shorted[0], 0.5 * dz, 0.0),
                                             ("ey", shorted[1], 0.0, 0.5 * dz)):
         inside = (x[:, None] + half_x) ** 2 + (y[None, :] + half_y) ** 2 <= limit
-        for i, j in np.argwhere(inside & ~dead[:, :, z]):
-            materials = stamp_lumped_sigma(materials, (int(i), int(j), z), sigma_load, component)
-            stamped += 1
+        i, j = np.nonzero(inside & ~dead[:, :, z])
+        materials = stamp_lumped_sigma(materials, (i, j, np.full_like(i, z)), sigma_load, component)
+        stamped += i.size
     if stamped == 0:
         raise ValueError("stamp_coaxial_annular_resistor stamped 0 cells; check geometry/resolution")
     return materials
@@ -734,3 +744,56 @@ def stamp_coaxial_feed_match(
     mu[bore, back] = MAGNETIC_WALL_MU_R
     mu[bore, front] = 1.0 + 0.5 / float(eps_r)
     return materials._replace(eps_r=jnp.asarray(eps), mu_r=jnp.asarray(mu, dtype=eps.dtype))
+
+
+def coaxial_impedance_scale(grid, center_xy, pin_radius, plane_index, shell_inner_radius, pec_cell_mask, eps_r=PTFE_EPS_R):
+    """The drawn radii's line impedance over that of the stairs which the mesh makes of them."""
+    from types import SimpleNamespace
+    from rfx.sources.coaxial_port import coaxial_tem_characteristic_impedance
+
+    section = SimpleNamespace(position=(*center_xy, 0.0), pin_radius=pin_radius)
+    ex, ey = _coaxial_tem_edge_profile(grid, section, plane_index, shell_inner_radius, pec_cell_mask)
+    return (coaxial_tem_characteristic_impedance(pin_radius, shell_inner_radius, eps_r)
+            / coaxial_built_line_impedance(grid, ex, ey, eps_r))
+
+
+def coax_tube_cells(grid, center_xy, radius, z_lo_index, z_hi_index):
+    """The cells within ``radius`` of the axis in the inclusive range of layers."""
+    layers = np.arange(grid.shape[2])
+    return coax_cross_section(grid, center_xy, radius)[:, :, None] & (layers >= z_lo_index) & (layers <= z_hi_index)
+
+
+def coax_open_end_cells(grid, center_xy, outer_radius, end_index):
+    """The cells below a line's open end at node ``end_index`` that hold its stray field.
+
+    They reach 1.5 outer radii from the centre of the aperture; a reach of 3 moves the end's capacitance by
+    -0.23 fF on 0.4 mm cells and by 0.01 fF on 0.45 mm. The line's factor is a measured correction of the end, not
+    a law of it, and has no bound on its error. Static solves of a bare end of the default radii in vacuum on 0.5,
+    0.45, 0.4, 0.36, 0.33, 0.3, 0.27, 0.25 and 0.2 mm cells give 33.2, 32.5, 31.7, 33.3, 31.9, 31.3, 30.6, 30.4 and
+    30.8 fF with it and 36.0, 31.8, 47.6, 40.8, 37.2, 33.4, 33.1, 30.5 and 33.2 fF without it, for 30.1 fF of the
+    round end. For radii of 0.45 and 1.9 mm on 0.4 mm it leaves 14 % (29 % without it), and for 0.5 and 2.3 mm on
+    0.35 mm it adds an error of 5 % (0.2 % without it).
+    In the absorber a cell takes the choice of the last cell before it.
+    """
+    from .coax_mesh import transverse_coordinates
+
+    def inner(values, axis):
+        low, high = (int(getattr(grid, f"pad_{'xyz'[axis]}_{side}")) for side in ("lo", "hi"))
+        return np.asarray(values)[np.clip(np.arange(len(values)), low, len(values) - 2 - high)]
+    x, y = (inner(transverse_coordinates(grid, a, centres=True), a) - float(center_xy[a]) for a in (0, 1))
+    z = inner((np.arange(grid.shape[2]) + 0.5 - int(end_index)) * float(grid.dx), 2)
+    distance = x[:, None, None] ** 2 + y[None, :, None] ** 2 + z ** 2
+    return (distance <= (1.5 * float(outer_radius)) ** 2) & (np.arange(grid.shape[2]) < int(end_index))
+
+
+def scale_coaxial_impedance(materials, scale, cells, pec_cell_mask):
+    """Multiply the permeability of ``cells`` outside the metal by ``scale`` and divide their permittivity by it.
+
+    The electric field keeps its shape and its speed, and the magnetic field falls by ``scale``: the line has
+    the impedance of the drawn radii on every mesh. The loads take the same factor from their caller.
+    """
+    cells = cells & ~np.asarray(pec_cell_mask, dtype=bool)
+    eps = np.array(materials.eps_r)
+    mu = np.array(np.broadcast_to(np.asarray(materials.mu_r), eps.shape))
+    return materials._replace(eps_r=jnp.asarray(np.where(cells, eps / scale, eps), dtype=eps.dtype),
+                              mu_r=jnp.asarray(np.where(cells, mu * scale, mu), dtype=eps.dtype))

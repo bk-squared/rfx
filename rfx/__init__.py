@@ -60,7 +60,7 @@ from rfx.geometry.curved import CurvedPatch
 from rfx.geometry.mesh_import import MeshShape
 from rfx.subgridding.validation import SubgridValidationIssue, SubgridValidationReport
 from rfx.geometry.via import Via
-from rfx.sources.sources import GaussianPulse, ModulatedGaussian, CWSource, CustomWaveform
+from rfx.sources.sources import GaussianPulse, ModulatedGaussian, CWSource, CustomWaveform, SinSquaredPulse
 from rfx.sources.coaxial_port import (
     CoaxialPort, CoaxialPlaneSourceSpec,
     CoaxialTEMCartesianPlaneVI, CoaxialTEMReferencePlaneVI,
@@ -274,7 +274,7 @@ __all__ = [
     "PCBLayer", "Stackup",
     "microstrip_impedance", "microstrip_eps_eff", "microstrip_width",
     "microstrip_open_end_extension", "open_stub_resonances", "OpenStubResonance",
-    "GaussianPulse", "ModulatedGaussian", "CWSource", "CustomWaveform",
+    "GaussianPulse", "ModulatedGaussian", "CWSource", "CustomWaveform", "SinSquaredPulse", "NTFFWitness",
     "WaveguidePort", "WaveguidePortConfig", "CoaxialPort",
     "FloquetPort",
     "extract_waveguide_s_matrix", "extract_waveguide_sparams",
@@ -337,3 +337,5 @@ __all__ = [
 ]
 
 from rfx.fidelity import fidelity_report  # noqa: E402,F401
+
+from rfx.measurement.ntff_witness import NTFFWitness
