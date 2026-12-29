@@ -26,23 +26,6 @@ rfx and compares the result with a reference record frozen in the repository,
 so you do not need the other solver to re-check rfx. The records say which
 solver, version and mesh produced them.
 
-### Probe-fed patch on RT/Duroid 5880
-
-| | |
-|---|---|
-| Structure | A 39.7 × 49.25 mm patch on 3.175 mm RT/Duroid 5880 (εr 2.2, tan δ 0.001) over a 55.6 × 65.1 mm ground, fed by a 50 Ω probe 8.73 mm off centre. |
-| Reference | openEMS, the same board on three meshes, judged against its finest one. |
-| rfx meshes | three uniform meshes at h/4, h/8 and h/12 (4, 8 and 12 cells through the substrate). The board is drawn so all three meshes realize the same patch, and the test refuses a mesh that does not. |
-| Judged | the TM010 resonance (where Re(Z_in) peaks) within 1 %, and the input resistance there within 2 %, on the finest mesh; the last two meshes must agree within 1 % (mesh statement), and the record must ring down to −40 dB. |
-| Reported, not judged | the `\|S11\|` dip frequency and depth, the reactance at resonance and the −10 dB band edges. Neither solver declares a probe radius, so each feed cell sets the probe's series reactance, and that moves the dip. |
-| Result | not repeated under the current settling check, which judges each frequency a result reads; no agreement figure is given. |
-| Test | [`test_rt5880_patch.py`](https://github.com/bk-squared/rfx/blob/main/tests/crossval/rt5880_patch/test_rt5880_patch.py) |
-
-The case judges the resonance and the input resistance, not the `|S11|`
-curve, because the two solvers' probe models differ. A pass would say that the cavity,
-its fringing and its radiation loss agree with openEMS on this board, not that a
-patch on a different board or mesh is within 1 %.
-
 ### Microstrip open-stub notch filter
 
 | | |
@@ -97,6 +80,23 @@ and each step is smaller than the one before. rfx's steps are smaller than the
 0.1 % by which the reading shifts with where the notch falls between frequency
 bins, so they show a notch settled to about 0.1 %, not at what rate it
 converges.
+
+### Probe-fed patch on RT/Duroid 5880
+
+| | |
+|---|---|
+| Structure | A 39.7 × 49.25 mm patch on 3.175 mm RT/Duroid 5880 (εr 2.2, tan δ 0.001) over a 55.6 × 65.1 mm ground, fed by a 50 Ω probe 8.73 mm off centre. |
+| Reference | openEMS, the same board on three meshes, judged against its finest one. |
+| rfx meshes | three uniform meshes at h/4, h/8 and h/12 (4, 8 and 12 cells through the substrate). The board is drawn so all three meshes realize the same patch, and the test refuses a mesh that does not. |
+| Judged | the TM010 resonance (where Re(Z_in) peaks) within 1 %, and the input resistance there within 2 %, on the finest mesh; the last two meshes must agree within 1 % (mesh statement), and the record must ring down to −40 dB. |
+| Reported, not judged | the `\|S11\|` dip frequency and depth, the reactance at resonance and the −10 dB band edges. Neither solver declares a probe radius, so each feed cell sets the probe's series reactance, and that moves the dip. |
+| Result | not repeated under the current settling check, which judges each frequency a result reads; no agreement figure is given. |
+| Test | [`test_rt5880_patch.py`](https://github.com/bk-squared/rfx/blob/main/tests/crossval/rt5880_patch/test_rt5880_patch.py) |
+
+The case judges the resonance and the input resistance, not the `|S11|`
+curve, because the two solvers' probe models differ. A pass would say that the cavity,
+its fringing and its radiation loss agree with openEMS on this board, not that a
+patch on a different board or mesh is within 1 %.
 
 ## Closed-form checks
 
