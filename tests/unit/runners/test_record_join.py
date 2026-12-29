@@ -234,3 +234,18 @@ def test_split_frames_reuse_the_history():
     frames = layout.assemble(buffer)['ez']
     assert all(history.is_deleted() for history in buffer)
     np.testing.assert_array_equal(np.asarray(frames), expected)
+
+
+def test_uneven_frames_without_a_cpu_backend_stay_on_every_device(monkeypatch):
+    import rfx.stepping.slab_gather as slab_gather
+
+    def missing():
+        raise RuntimeError('no CPU backend')
+
+    monkeypatch.setattr(slab_gather, 'host_cpu_device', missing)
+    layout = layout_for('snapshots', 2, nx=19)
+    buffer = filled(layout)
+    expected = np.asarray(frozen(layout, buffer)['ez'])
+    frames = layout.assemble(buffer)['ez']
+    assert frames.sharding.is_fully_replicated and len(frames.sharding.device_set) == 2
+    np.testing.assert_array_equal(np.asarray(frames), expected)
