@@ -475,8 +475,13 @@ coax.add_coaxial_port((0.004, 0.004, 0.020), face="top",
 refl = coax.compute_coaxial_line_reflection(
     termination="short", n_steps=3000, freqs=np.linspace(4e9, 12e9, 5))
 print(refl.status, f"{refl.annulus_cells:.1f} annulus cells")
+print("settling:", refl.settling_witness["status"])
 print(np.abs(refl.s11))
 ```
+
+Read both words. `status` does not judge the length of the record: with 500 steps
+it still says `passed` here, while the settling check does not pass and |S11| of
+this short reads 0.52 to 3.0 instead of 1.
 
 The line's conductors are realized PEC. Their wall thickness is 1 mm, or the
 room to the nearest absorber less one cell if that is smaller; a line with
