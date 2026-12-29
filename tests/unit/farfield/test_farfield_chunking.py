@@ -28,9 +28,7 @@ def _assert_fields_match(whole, chunked, *, cross_polar_null=False):
 
 
 def _equations(program, primitive):
-    if hasattr(program, "jaxpr"):
-        yield from _equations(program.jaxpr, primitive)
-    elif hasattr(program, "eqns"):
+    if hasattr(program, "eqns"):
         for equation in program.eqns:
             if equation.primitive.name == primitive:
                 yield equation
