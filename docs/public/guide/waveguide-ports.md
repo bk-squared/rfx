@@ -67,8 +67,9 @@ The 2 mm mesh is coarse, chosen so the example runs in seconds. rfx warns
 that the 16-layer absorber is thinner than it recommends at 5 GHz (see
 [Absorber depth](#absorber-depth)). Keep the measurement band inside the
 single-mode range: preflight warns when `freqs` reach toward the next mode's
-cutoff. Place the two ports as mirror images in the domain, as here, so both
-see the same grid.
+cutoff (see [Above the second mode's cutoff](#above-the-second-modes-cutoff)).
+Place the two ports as mirror images in the domain, as here, so both see the same
+grid.
 
 ## Choosing `normalize`
 
@@ -76,7 +77,7 @@ see the same grid.
 |---|---|---|---|
 | `False` (default) | one per port | nothing; magnitudes carry a few-percent Yee impedance error | \|S11\| of strong reflectors (shorts, high-Q loads) on a uniform mesh; guides whose walls are drawn as metal inside the domain, as in a junction |
 | `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed. Not for \|S11\| of strong reflectors, nor for guide walls drawn inside the domain (use `False`). |
-| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use where the guide walls are faces of the domain. Guide walls drawn inside it need `port_reference_sims`, see [Junctions and interior walls](#junctions-and-interior-walls). Recommended on a graded mesh (`normalize=False` is refused there). A loss before a port's probe plane is reported as reflection: keep the guide lossless up to `probe_offset`, or set it equal to `ref_offset` |
+| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use where the guide walls are faces of the domain, below the second mode's cutoff (above it, \|S\| of a one-mode port holds the power of every mode, see [Above the second mode's cutoff](#above-the-second-modes-cutoff)). Guide walls drawn inside it need `port_reference_sims`, see [Junctions and interior walls](#junctions-and-interior-walls). Recommended on a graded mesh (`normalize=False` is refused there). A loss before a port's probe plane is reported as reflection: keep the guide lossless up to `probe_offset`, or set it equal to `ref_offset` |
 
 `normalize=True` divides every entry by the incident wave of an empty-guide
 reference run at the driven port, so reflection and transmission share the
@@ -102,6 +103,33 @@ are faces of the domain.
 rfx also checks every result for reciprocity and warns when an entry of S differs
 from its mirror entry (S21 from S12) by more than 0.011 of the largest |S| at that frequency. These warnings almost always
 mean the extraction is wrong, not the physics.
+
+### Above the second mode's cutoff
+
+Two things go wrong there, and only the first has a setting that avoids it.
+
+- **`"flux"` with one mode per port is far off on every mesh.** The flux through the
+  port plane holds the power of all modes. Set `n_modes` so that it covers every
+  mode that travels in your band, or use `normalize=False`, which also gives
+  gradients. On a graded mesh, which takes one mode per port, use `normalize=True`.
+- **The port also launches some of the second mode**, in every setting. A device
+  that is off centre then reads differently from its mirror image, although the two
+  must reflect alike. A finer mesh reduces this.
+
+A dielectric block (εr 4, 6 × 6 mm, 3 mm from one side wall) in a 23 × 10 mm guide
+shows both. The second mode starts at 13.0 GHz there. The exact values come from a
+modal solution of the same block; rfx ran 60 periods:
+
+| \|S11\| of the block / of its mirror image | 17 GHz | 18 GHz |
+|---|---|---|
+| exact | 0.16 | 0.22 |
+| `normalize=False`, 1 mm cells | 0.15 / 0.20 | 0.16 / 0.25 |
+| `normalize=False`, 1/3 mm cells | 0.16 / 0.17 | 0.20 / 0.23 |
+| `"flux"`, `n_modes=2`, 1/3 mm cells | 0.16 / 0.17 | 0.20 / 0.23 |
+| `"flux"`, one mode, 1/3 mm cells | 0.45 / 0.45 | 0.43 / 0.47 |
+
+From 9 to 12 GHz, below that cutoff, every setting gives |S11| within
+0.01 of the exact value on 1/3 mm cells.
 
 ## A single port with `run()`
 
