@@ -30,6 +30,15 @@ models meet come first.
   a cell beside the strip, which moved S by up to 0.010 next to a second strip (#3717).
   On cells of 0.8 and 1.2 mm under one strip its impedance was 0.4 % off (#3065). Half a
   line on a magnetic wall could return S of another line, up to 12.9 dB off in S11 (#3795).
+- **An automatic mesh** with a pole, a permeability, a conductivity or a horizontal sheet
+  (#3867). The cell size followed `eps_r` alone: water at 4 GHz got 5.69 cells per
+  wavelength and now gets 21.33. A sheet drawn at 5 mm on a 1.6 mm board landed at
+  5.46 mm and now lands at 5 mm. Such meshes are finer and take longer.
+- **Library materials and layered boards.** `rogers4350b` now has the design permittivity
+  3.66, not 3.48: a resonator filled with it read 2.6 % high. `rogers4003c` had half the
+  data sheet's loss tangent at 10 GHz (#3819). `water_20c` had 11 % too little loss at
+  2.45 GHz (#3848). `Stackup` left 35 µm of vacuum above each inner plane, so a 50 Ω trace
+  on the 4-layer board was solved as 62 Ω (#3849).
 - **`compute_mixed_s_matrix`** (#3724, #3736). With several microstrip ports, echoes of
   the other lines entered S: on a 50 Ω line with a 50 Ω tap S11 changes by 0.035 to
   0.043. A resistor 2 cells beside a lumped port made |S| into it up to 1.6 times too
@@ -37,13 +46,18 @@ models meet come first.
 - **A dielectric with `subpixel_smoothing`.**
   - Along the edges of every `Box` the fill is now the share the box really takes (#3641).
     Pieces that touch count as one body (#3672).
-  - A lossy body now smooths its conductivity too (#3583). In one cavity with a low-loss
-    slab the worst error of Q at 13 and 17 cells falls from 4.62 and 3.40 % to 0.343 and
-    0.204 % with `True`.
+  - A lossy body now smooths its conductivity too, up to a loss tangent of 6.4 at half of `freq_max`
+    (#3583). Above 12.8, and with `"kottke_pec"`, it stays on whole cells. In one cavity with a low-loss
+    slab the worst error of Q at 13 and 17 cells falls from 4.62 and 3.40 % to 0.343 and 0.204 % with
+    `True`.
   - On a graded mesh `True` now weighs the two sides of a face by their cells (#3545).
   - The last digit of a coordinate on a mesh plane no longer changes the material beside
-    it (#3521, #3931). In one cavity the third resonance differed by up to 0.66 % between
-    `run()` and a compiled `forward()`.
+    it (#3521, #3931). In one cavity the third resonance differed by up to 0.66 %
+    between `run()` and a compiled `forward()`. With `"full_tensor"` this holds for float64
+    rounding only: a face from a float32 coordinate is still solved as off the plane.
+  - A `Box` with `mu_r` now has its permeability averaged too (#3792). One matched slab off the
+    mesh lines reflected 0.082, 0.041 and 0.020 on 1, 0.5 and 0.25 mm cells and now at most
+    0.0073, 0.0019 and 0.0005.
   - A `Box` that missed the absorber by a rounding error is now continued into it (#3792).
     For `eps_r=4`, a face 10 nm short changed a pulse by 14 % of its peak.
   - With `"full_tensor"`, a dielectric within a cell of a magnetic wall was 1.7 to 4 % off
@@ -55,15 +69,6 @@ models meet come first.
   reflected -8 to -28 dB, now less than -60 dB (#3687), and a body drawn to the face goes
   on through it (#3928). With `freq_max` below 1 GHz the absorber now follows the band: at
   80 MHz on 1 mm cells its predicted reflection falls from 10.3 % to 0.00091 % (#3744).
-- **An automatic mesh** with a pole, a permeability, a conductivity or a horizontal sheet
-  (#3867). The cell size followed `eps_r` alone: water at 4 GHz got 5.69 cells per
-  wavelength and now gets 21.33. A sheet drawn at 5 mm on a 1.6 mm board landed at
-  5.46 mm and now lands at 5 mm. Such meshes are finer and take longer.
-- **Library materials and layered boards.** `rogers4350b` now has the design permittivity
-  3.66, not 3.48: a resonator filled with it read 2.6 % high. `rogers4003c` had half the
-  data sheet's loss tangent at 10 GHz (#3819). `water_20c` had 11 % too little loss at
-  2.45 GHz (#3848). `Stackup` left 35 µm of vacuum above each inner plane, so a 50 Ω trace
-  on the 4-layer board was solved as 62 Ω (#3849).
 - **A metal `Via`** (#3840). Its pads were one cell thick. In a closed box with one via the
   first resonance was up to 12.4 % off on 1 mm cells and 4.6 % on 0.33 mm.
 - **A waveguide port.**
@@ -85,12 +90,12 @@ models meet come first.
   at most 0.012 up to 16 GHz on 0.5 mm cells, so a Q read from ringing changes (#3680).
   `termination="short"` now stands on the reference plane; it was 0.18 rad off at 6 GHz
   (#3264). `"matched"` with `feed_impedance` alone took the value of the feed (#3721).
-- **A plane wave.** `add_tfsf_source(amplitude=A)` launches A times the waveform; it
-  launched about 0.875 of that on a cubic mesh with the default time step (#3854). A metal or magnetic wall declared at the
-  far end now reflects (#3825). A wave along -x arrives one cell earlier (#3725). Method B
-  at negative angles varied by up to 15.41 dB in empty space (#3699). A probe on the upper
-  face of a periodic axis now has the right phase at oblique incidence (#3729).
-  With layers set per face the source could stand 16 mm off (#3705).
+- **A plane wave.** `add_tfsf_source(amplitude=A)` launches A times the waveform; it launched about
+  0.875 of that on a cubic mesh with the default time step (#3854). A metal or magnetic wall declared at
+  the far end now reflects (#3825). A wave along -x arrives one cell earlier (#3725). Method B at
+  negative angles varied by up to 15.41 dB in empty space (#3699). A probe on the upper face of a
+  periodic axis now has the right phase at oblique incidence (#3729). With layers set per face the
+  source could stand 16 mm off (#3705).
 - **Metal that meets inside a cell.** A flat sheet that touched a solid `Box` or an upright
   sheet in the second half of a cell left a slot; it is now joined (#3891). With cells that
   add up to more than the declared length, metal drawn from wall to wall stopped one cell
@@ -114,14 +119,19 @@ models meet come first.
   (#3688). Gain, efficiency and directivity of an array cell with periodic faces used the
   pattern of one cell: a lossless array read an efficiency of 0.38 to 2.05 (#3740).
   `front_to_back_ratio` read +inf without any radiation (#3731). The polar plots drew half
-  of the circle as a copy (#3784).
+  of the circle as a copy (#3784). `axial_ratio` read 60 dB for a circular wave whose
+  far field from `compute_far_field_jax` is below about 1e-19 V s (#3755).
 - **`compute_rcs`.** It ignored `phi_inc`, 11 dB off for one block at 90° (#3808). It left out
   the part of a target that the wave or the far-field box did not cover (#3711), and at
   oblique incidence on four cells along z it read 6.02 dB low (#3704).
 - **`until_decay`, flux and field planes.** The decay now counts the energy in poles,
   inductors and series capacitors (#3753) and stops a ringing model later when
-  `radiated_flux_box` is used (#3692), so runs can be longer. A flux monitor with a
-  `"hann"` or `"tukey"` window on a uniform mesh read up to 4 % high (#3957). A DFT plane on
+  `radiated_flux_box` is used (#3692), so runs can be longer. On a graded mesh with a
+  `design_box`, `run_nonuniform_until_decay` could stop before the echo of a dense design came back:
+  at step 280, now at step 820, for a cube of permittivity 9 (#3531). A flux monitor with a
+  `"hann"` or `"tukey"` window on a uniform mesh read up to 4 % high (#3957). For
+  a pulse such a window is still wrong, by a factor of 3.1 to 4.3 between two planes in one
+  empty space; rfx now warns, and `"rect"` is right (#3692). A DFT plane on
   a high wall returned zeros for two kinds of components (#3709). `flux_spectrum` could lose the power
   of weakly lit fine cells in single precision (#3757).
 - **Lossy, dispersive and nonlinear materials.** Small conductivities keep their loss in
@@ -130,6 +140,9 @@ models meet come first.
   A Kerr edge now takes the mean of its cells: the phase a weak `chi3` adds in a slab was 9.1,
   5.1 and 2.7 % too small on 5, 10 and 20 cells, now 1.1, 0.3 and 0.1 % (#3816). The poles
   and `chi3` of a metal no longer act beside it (#3893).
+- **A port pin with a declared `radius`** (#3858). Its current now holds the electric storage of its own
+  edge. Between plates in permittivity 2 the largest impedance error is 1.9, 0.32 and 0.06 % on 0.5,
+  0.25 and 0.125 mm cells; it was 0.94, 0.27 and 0.06 %, so on coarse cells the result is less exact.
 - **Lumped parts.** A large capacitor could end a float32 run in NaN, 1 µF on 1 mm cells for
   one (#3406). A source on the edge of an inductor or series RLC now drives it (#3697).
 - **Round bodies and CAD files.** A sample on the surface of a sphere, cylinder or wire now counts on
@@ -144,7 +157,9 @@ models meet come first.
     where it was up to 20 % off, in the case measured (#3930). On one long record d(1/Q)/dσ
     was 46.7 % too small (#3814).
   - `field_softmax` could return a gradient of the wrong sign (#3810).
-  - `target_impedance` assumed a 50 Ω port, so a 75 Ω target was met at 112.5 Ω (#3817).
+  - `target_impedance` assumed a 50 Ω port: with a 75 Ω port a 75 Ω target was met at
+    112.5 Ω (#3817). Ports of 50 Ω were right.
+  - A reverse-mode gradient with `precision="mixed"` could be 0 or NaN and is now refused (#3801).
   - `sparam_time_records` and `dft_time_records` had a gradient of 0 (#2627), and so had
     `chi3` at 0 (#3756). A pole map of zero density gave a wrong one (#3691).
   - `topology_optimize` ignored poles, `chi3` and `mu_r` of its two materials (#3710) and lost
@@ -155,9 +170,10 @@ models meet come first.
   gave every model the last mesh (#3966). A resumed batch could miss a changed frequency
   (#3685). `SimulationDataset.from_results` could repeat the last row (#3787).
 - **S-parameters and records handled after a run.** `replay_smatrix_from_vi_dump` returned no
-  transmission for terminal voltages and currents (#3873). `deembed_thru` read |S11| up to
-  0.91 for a matched line behind mirrored launches (#3780). `read_touchstone` could take noise
-  data for S (#3702), and `write_touchstone` could write two close frequencies as one (#3712).
+  transmission for terminal voltages and currents (#3873). `deembed_thru` is wrong behind mirrored or
+  unlike launches, |S11| up to 0.91 for a matched line. Pass the new `s_launch`, the S-matrix of the
+  left launch alone; without it the result stays wrong (#3780). `read_touchstone` could take noise data
+  for S (#3702), and `write_touchstone` could write two close frequencies as one (#3712).
   `oblique_reflection_coefficient` returned the conjugate phase (#3813).
 - **Resonances and material fits.** `find_resonances()` could list the pulse (#3833), report
   growth on a short record (#3777) or fold in a mode from above the band (#3806).
@@ -175,18 +191,28 @@ models meet come first.
 
 **A record called settled may not be.** On several devices with two or more driven ports the
 verdict came from a point probe and not from the ports (#3954). A plasma record (#3765) and a
-coaxial line whose S is NaN (#3726) passed as well. Look at `settling_witness` again. An S
+coaxial line whose S is NaN (#3726) passed as well. Run these again with 2.3.2 and
+read the new `settling_witness`; the one stored with a 2.3.1 result can be the wrong verdict. An S
 with no incident wave now reads NaN, where it read 0 or −1 (#3655).
 
-**Still wrong in 2.3.2.** Four cases on the 2.3.1 list of
-[Known limitations](/rfx/support/known-limitations/) remain:
+**Also run again** a model that is now under Refused requests below and ran on 2.3.1.
+Two examples: a waveguide drawn inside the domain with `normalize=True` or `"flux"` read |S11| 0.29
+where 0.51 is right (#3966), and a microstrip line with a 50 Ω resistor 3 mm from its feed read below
+0.1 where 0.33 is right (#3746).
+
+**Still wrong in 2.3.2.** Of the cases found after 2.3.1 was finished, four remain:
 
 - Microstrip S on a board with poles or `mu_r` other than 1 is still referred with the line
   of another board (#3800). rfx now warns.
-- A `ModulatedGaussian` wider than 0.35 on `add_source` leaves a static field that falsifies
-  spectra: 9 % at the default bandwidth of 0.5 in one empty box (#1668). Ports are not affected.
+- A `ModulatedGaussian` wider than 0.35 on `add_source` or `add_polarized_source` leaves a static field
+  that falsifies spectra: 9 % at half the centre frequency, at the default bandwidth of 0.5 in one empty
+  box (#1668). Ports are not affected.
 - A strong probe can hide a weak one from the settling check (#2030).
 - With `subpixel_smoothing=True` a dielectric face does not follow a traced mesh (#2755).
+
+Older entries of [Known limitations](/rfx/support/known-limitations/) apply where the current list
+still has them. One is S between microstrip ports on strips of different width, where S21 and S12
+are up to 5 % apart (#2393).
 
 New on the 2.3.2 list are, among others, a metal `CurvedPatch`, solved one cell thick (#3890),
 the excess loss of a resistive film that carries current along a free edge (#3912) and metal
@@ -200,16 +226,17 @@ between mesh lines in an openEMS script (#3967).
   meshes (#3837). `Result.drive_fields` keeps the far field of each lumped or wire drive (#3837).
 - **Plane waves on a periodic slab** at any `angle_deg` and `phi_deg`, for both polarizations
   (#1422, #3906). Flux monitors and DFT planes read them (#3584), and `rfx.slab_coefficients`
-  returns the complex T and R (#3837, #3906).
+  returns the complex T and R for `phi_deg=0` (#3837, #3906).
 - **Thin PEC wires keep their declared radius** (#3785), and a port pin with a radius may stand
   in a dispersive medium (#3858).
 - **`rfx.constant_loss_tangent`** gives poles that hold a datasheet loss tangent over a band
-  within 1 % (#3828). `subpixel_smoothing=True` now takes Debye and Lorentz materials (#3913)
-  and `Box` shapes with a permeability (#3792).
+  within 1 % (#3828). `subpixel_smoothing=True` now takes Debye and Lorentz
+  materials (#3913).
 - **Metal with `add_wall_loss` may run into the absorber** (#2527), so a lossy guide or line can
   leave the domain.
-- **Sheets at their drawn size on any cell shape**: `edge_aware_profiles(normal_cell=...,
-  equal_normal_cells=True)` (#3188). `rfx.sheet_current` reads the current on a PEC sheet (#3837).
+- **Sheets at their drawn size** on cells up to 3.8 times as high as wide:
+  `edge_aware_profiles(normal_cell=..., equal_normal_cells=True)` (#3188). `rfx.sheet_current` reads the
+  current on a PEC sheet (#3837).
 - **`open_stub_resonances`** estimates where an open stub notches a microstrip line, without a
   run (#3820).
 - **More gradients.** Microstrip S by a dimension of the line (#2755) or by the substrate (#3866),
@@ -235,7 +262,8 @@ between mesh lines in an openEMS script (#3967).
 - **S from `forward()` costs one solve per port** (#3271, #3837). The columns of ports with
   `excite=False` were NaN and now hold S.
 - **`run()` returns default S in more cases** (#3885, #3828): on a graded mesh with several driven
-  lumped ports or a periodic axis, on several devices, and for a single passive port. Each further port adds a solve.
+  lumped ports or a periodic axis, on several devices, and for a single passive port. With two
+  or more ports, each port adds a solve.
   `compute_s_params=False` keeps the old run.
 - **The solved size of a sheet follows the shape of its cells** (#3678). With cells twice as high as
   wide each free edge counts 0.21 cell more. No field changes, but `snap="strict"` can now refuse a
@@ -277,13 +305,13 @@ Most of these used to run and return a wrong or incomplete result. What to do in
 - **A far-field box** that does not span the period where material reaches it (#3855).
 - **Thin wires** with two successive points on one node (#3785).
 - **Reverse-mode gradients with `precision="mixed"`** (#3801). They could be 0 or NaN.
-- **Traced inputs that rfx reads as fixed numbers**, by name (#2755): counts, node indices, traced shape sizes
-  and a derivative by a metal mask (#3885).
+- **Traced inputs that rfx reads as fixed numbers**, by name (#2755): counts, node indices, traced shape
+  sizes and a derivative by a metal mask (#3885).
 - **`topology_optimize`** with poles, `chi3` or unlike `mu_r` in its two materials (#3710).
 - **Smoothing** of a cut magnetic interface when a body is not a `Box` (#3792), and `sigma_override` with
   `"full_tensor"` (#3583). A series element or inductor on an edge with `chi3` (#3816).
-- **Files that would lose data:** a double-precision checkpoint read without x64 (#3700), `save_materials` with
-  tensor operands (#3770), complex fields in ASCII VTK (#3752).
+- **Files that would lose data:** a double-precision checkpoint read without x64 (#3700),
+  `save_materials` with tensor operands (#3770), complex fields in ASCII VTK (#3752).
 - **`ntff_sweep`** in several batches with `until_decay` (#3758).
 
 ## v2.3.1 — December 26, 2026

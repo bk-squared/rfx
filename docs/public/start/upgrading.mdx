@@ -65,15 +65,16 @@ puts an error of the same size back.
 | A `Cylinder` axis, smoothing word, conformal word or boundary key that rfx does not know | Correct the spelling. To switch smoothing off, pass `False`; `"off"` was solved as `True`. |
 | An unknown key of a body or film in a YAML or dictionary model | Put `sigma` in the material, and `thickness` in metres in the film. |
 | A resistive film or a sheet that `snap="strict"` took on 2.3.1 and refuses now | Build the mesh with `edge_aware_profiles(..., equal_normal_cells=True)`, or pass `snap="declared"`. |
-| A metal `Via` whose barrel is thinner than a cell, or whose pad is solved more than 1 % too large | Refine the mesh or pass `snap="declared"`. |
+| A metal `Via` whose barrel is thinner than a cell | Refine the mesh there, or draw the via as a `PolylineWire` with `radius=0` and its pads as `Box` sheets of zero thickness. `snap="declared"` does not help. |
+| A metal `Via` whose pad is solved more than 1 % too large | Refine the mesh or pass `snap="declared"`. |
 | A lumped part, another port or a change of the line between a port and its measurement plane | Move it beyond the plane, or bring the plane closer. |
-| S from `forward()` or `run()` with a lumped or wire port beside a magnetic wall on which another port stands | Replace the other ports by resistors, `add_lumped_rlc(R=Z0)` on one cell. |
+| S from `forward()` or `run()` with a lumped or wire port beside a magnetic wall on which another port stands | Solve the whole structure without the wall. For S11 of the port on the wall alone, replace each other port without `radius` by resistors: `add_lumped_rlc(R=Z0)` for a port of one cell, `R=Z0/m` on each of the m live edges of a wire port. |
 | `forward(port_s11_freqs=...)` in a model with `chi3` | Leave the frequencies out and read probes. |
 | `compute_waveguide_s_matrix` with `normalize=True` or `"flux"` for a guide drawn inside the domain | Give `port_reference_sims`, or use `normalize=False` on a uniform mesh. |
 | `compute_rcs(phi_inc=...)` other than 0 | Turn the target. |
 | A target that the wave or the collecting surface of `compute_rcs` does not cover | Use the largest `ntff_offset` the message names, or a larger domain. |
 | A default plane wave or an `"ez"` source in `mode="2d_tez"` | `polarization="ey"`, or a source along x or y. |
-| A far-field box beside an open plane wave without declared periodic faces, or one that cuts material at a periodic face | Declare the faces periodic and let the box span the period. For slabs use flux monitors or DFT planes. |
+| A far-field box beside an open plane wave without declared periodic faces, or one that cuts material at a periodic face | For one finite body use `closed_box=True` on a uniform mesh. For an array declare the faces periodic and let the box span the period. For slabs use flux monitors or DFT planes. |
 | `jax.grad` through fields with `precision="mixed"` | `precision="float32"`. |
 | `jax.grad` of a number-valued `pec_mask_override` | `pec_occupancy_override` or `design_occupancy_override`. |
 | `vmap_material_sweep(num_periods=...)` where the automatic mesh gives the values different step counts | Set `dx=` or `n_steps=`. |
@@ -84,13 +85,14 @@ puts an error of the same size back.
 
 | What | 2.3.1 | 2.3.2 | To keep the 2.3.1 behaviour |
 |---|---|---|---|
-| `forward(port_s11_freqs=...)` with N ports | one solve, NaN in the columns of undriven ports | N solves, or N + 1 | For one S11 alone, replace the other ports by resistors. |
-| `run()` without an S argument on a graded mesh, with several driven lumped ports or a periodic axis | no S | S on 50 frequencies, one more solve for each further port | `compute_s_params=False`. |
+| `forward(port_s11_freqs=...)` with N ports | one solve, NaN in the columns of undriven ports | N solves, or N + 1 | For one S11 alone, replace the other ports by resistors: `R=Z0` for one cell, `R=Z0/m` on each of the m live edges of a wire port. |
+| `run()` without an S argument on a graded mesh, with several driven lumped ports or a periodic axis | no S | S on 50 frequencies; with two or more ports, one more solve for each port | `compute_s_params=False`. |
+| `deembed_thru` behind mirrored or unlike launches | wrong | right with `s_launch=`, the S-matrix of the left launch alone; without it as before | Leave `s_launch` out. |
 | Automatic mesh with poles, permeability or conductivity | cells from `eps_r` alone | 20 cells per shortest wavelength, more cells | Give `dx=`. |
 | `boundary="upml"` | an absorber of its own | the same as `"cpml"`; the module `rfx.boundaries.upml` is gone | None. |
 | An open plane wave on a graded mesh, side faces not declared | absorbing | periodic | Declare them with a `BoundarySpec`. |
 | The load of `compute_coaxial_line_reflection(termination="matched")` with only `feed_impedance` given | the feed's value | the line's impedance | `dut_impedance=`. |
-| S, or a gain without known input power | 0, −1 or a very large number | NaN | None. Leave NaN bins out of sums and losses. |
+| S at a frequency without an incident wave; a gain without a known input power | 0, −1 or a very large number | NaN | None. Leave NaN bins out of sums and losses. |
 | A starting design (`init_latent`, `init_density`) for a region that ends at a period or, with the filter, at a closed wall | the old number of layers | one layer more at the period, one less at the wall | None. Rebuild the array; the old shape is refused. |
 | `topology_optimize` without `beta_schedule` | starts at sharpness 1 | starts at the region's `beta_projection` | None if you left `beta_projection` at 1. |
 | `materials.eps_r` and `materials.sigma` of the low-level API | with lumped elements | without them | `rfx.core.yee.cell_totals`. |
