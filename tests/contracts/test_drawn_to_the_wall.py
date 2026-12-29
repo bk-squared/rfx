@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 
 from rfx import Box, Cylinder, Simulation
+from rfx._traced_refusal import TracedStructureRefusal
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.errors import RfxUnsupported
-from rfx.model.graded_admission import NominalProfile
 
 CELL, CELLS = 1e-3, 25
 SOLVED = CELL * CELLS
@@ -25,13 +25,11 @@ def widths():
     return cells
 
 
-def scene(shape, axis, profile, length, top, boundary="pec", buried=None, window=None):
+def scene(shape, axis, profile, length, top, boundary="pec", buried=None):
     side = (axis + 1) % 3
     size, lo, hi, centre = [12e-3] * 3, [4e-3] * 3, [8e-3] * 3, [6e-3] * 3
     size[axis], lo[axis], hi[axis], centre[axis] = length, 0., top, top / 2
     mesh = {} if profile is None else {f"d{'xyz'[axis]}_profile": profile}
-    if window is not None:
-        mesh["nominal_profiles"] = {"xyz"[axis]: NominalProfile(widths(), window)}
     faces = {a: "pec" for a in "xyz"} | {"xyz"[axis]: boundary}
     sim = Simulation(freq_max=12e9, domain=tuple(size), dx=CELL, boundary=faces, cpml_layers=8,
                      snap="declared", **mesh)
@@ -100,17 +98,26 @@ def test_a_traced_profile_solves_the_model_of_the_same_numbers(axis, length):
 
 
 @pytest.mark.parametrize("shape, axis, length", [
-    ("dielectric box", 0, 24.2e-3), ("dielectric box", 0, SOLVED), ("dielectric box", 0, 21e-3),
+    ("dielectric box", 0, 24.2e-3), ("dielectric box", 0, SOLVED),
     ("dielectric box", 2, 24.2e-3), ("dielectric cylinder", 0, 24.2e-3)])
 def test_a_traced_profile_continues_a_smoothed_body_into_the_absorber(shape, axis, length):
     def run(profile):
-        fixed = (21, 24) if length == 21e-3 and isinstance(profile, jax.core.Tracer) else None
-        sim = scene(shape, axis, profile, length, length, boundary="cpml", window=fixed)
+        sim = scene(shape, axis, profile, length, length, boundary="cpml")
         return sim.forward(n_steps=240, subpixel_smoothing=True, skip_preflight=True).time_series
 
     numbers = np.asarray(run(widths()))
     traced, _ = jax.jvp(run, (jnp.asarray(widths()),), (jnp.zeros(CELLS),))
     assert np.max(abs(traced - numbers)) <= 1e-4 * np.max(abs(numbers))
+
+
+def test_a_smoothed_body_that_ends_four_cells_inside_a_longer_traced_profile_is_refused():
+    """The cells past the body's end can change width, and smoothing would keep the drawn 21 mm."""
+    def run(profile):
+        sim = scene("dielectric box", 0, profile, 21e-3, 21e-3, boundary="cpml")
+        return sim.forward(n_steps=2, subpixel_smoothing=True, skip_preflight=True).time_series
+
+    with pytest.raises(TracedStructureRefusal, match="ends at x=0.021 m"):
+        jax.jvp(run, (jnp.asarray(widths()),), (jnp.zeros(CELLS),))
 
 
 @pytest.mark.parametrize("axis", range(3), ids="xyz")
