@@ -136,9 +136,8 @@ Tracker: #3583
 
 The permittivity follows the drawn face, `sigma` does not, so the Q of a lossy dielectric is off by some per cent in
 either direction: 1.3 to 7.8 % too low at 30 cells per wavelength in one cavity, 3 to 4 % too high in another. It falls
-more slowly than the cell, and smoothing off is no better. The difference
-between two meshes is no bound: in one cavity it was 0.06 % while 1 % of error was left. Such a
-Q from 2.3.1 is good to some per cent only.
+more slowly than the cell, and smoothing off is no better. The difference between two meshes is no bound: in one cavity
+it was 0.06 % while 1 % of error was left. Such a Q from 2.3.1 is good to some per cent only.
 
 ### `subpixel_smoothing=True` on a graded mesh weighs the two sides of a face equally.
 
