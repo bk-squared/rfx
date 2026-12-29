@@ -330,7 +330,7 @@ class Simulation(
         if stencil_order not in (2, 4):
             raise ValueError(f"stencil_order must be 2 or 4, got {stencil_order}")
         from rfx.model import admit_graded_profiles
-        from rfx.model.graded_admission import own_profile
+        from rfx.core.jax_utils import own_profile
         domain, self._nominal_profiles = admit_graded_profiles(
             domain, dx_profile, dy_profile, dz_profile, dt=dt, snap=snap,
             dt_min_cell=dt_min_cell, nominal_profiles=nominal_profiles,

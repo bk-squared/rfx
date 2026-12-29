@@ -230,11 +230,6 @@ def admit_graded_profiles(domain, dx_profile, dy_profile, dz_profile, *,
     return result, nominal
 
 
-def own_profile(widths):
-    """The model's own copy of declared cell widths, so that a caller may reuse the array for the next model."""
-    return widths.copy() if isinstance(widths, (np.ndarray, list)) else widths
-
-
 def warn_abrupt_grading(dx_profile, dy_profile, dz_profile,
                         multiband_ratio_cap, inplane_ratio_cap):
     """Warn when adjacent cells of a concrete profile differ by more than its axis cap.
