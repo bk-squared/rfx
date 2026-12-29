@@ -51,7 +51,7 @@ def _fixed_and_far_end(sim, axis, grid):
     return start, reach if absorber and drawn is not None else None, node_tie_tol(reach, cell)
 
 
-def _check_far_end(grid, axis, drawn, band):
+def _check_far_end(grid, axis, drawn, band, body):
     """Refuse a run whose cells end more than one cell past the declared length.
 
     There the declared end is a plane inside the model (:func:`rfx.geometry.rasterize_grid.volume_domain_faces`), and a
@@ -70,8 +70,9 @@ def _check_far_end(grid, axis, drawn, band):
         if float(total) - drawn > float(cell) + band:
             raise TracedStructureRefusal(
                 f"subpixel_smoothing with a traced d{name}_profile: the cells end at {name}={float(total):.6g} m and the "
-                f"domain was declared to {drawn:.6g} m, so a body drawn to that length does not reach the absorber. Make "
-                "the declared length, and nominal_profiles if given, match the cell widths of the run.")
+                f"domain was declared to {drawn:.6g} m, so the absorber does not start at the declared "
+                f"length, where {body} is taken to enter it. Make the declared length, and nominal_profiles if given, "
+                "match the cell widths of the run.")
 
     traced_check("subpixel_smoothing", "end of the traced axis", check, jnp.sum(widths), widths[-1])
 
@@ -96,8 +97,9 @@ def refuse_smoothed_body_that_moves(sim, grid):
     entries = [e for e in section_entries(sim, grid) if not assembled_as_pec(sim, e)]
     for axis in traced:
         start, far, band = _fixed_and_far_end(sim, axis, grid)
-        name, through = "xyz"[axis], False
+        name, through = "xyz"[axis], None
         for entry in entries:
+            body = f"the {type(entry.shape).__name__} of {entry.material_name!r}"
             bounds = declared_bounds(entry.shape)
             ends = None if bounds is None else [side[axis] for side in bounds]
             unread = ends is None or any(map(is_tracer, ends))
@@ -107,20 +109,20 @@ def refuse_smoothed_body_that_moves(sim, grid):
                     continue
                 flat = span(entry.shape, axis) is not None
                 if flat and low <= start + band and far is not None and high >= far - band:
-                    through = True
+                    through = through or body
                     continue
-                at = high if low <= start + band else low
+                at = high if low <= start + band < high else low
             where = "has an end that cannot be read here" if unread else f"has a surface at {name}={at:.9g} m"
             declare = f"nominal_profiles={{{name!r}: NominalProfile(cells, traced_cells=(first, last))}}"
             raise TracedStructureRefusal(
-                f"subpixel_smoothing with a traced d{name}_profile: the {type(entry.shape).__name__} of "
-                f"{entry.material_name!r} {where}, and a traced cell width can move the mesh there. Smoothing keeps "
+                f"subpixel_smoothing with a traced d{name}_profile: {body} {where}, "
+                "and a traced cell width can move the mesh there. Smoothing keeps "
                 "the drawn coordinate, so the derivative would not be the one of the changed body. Use "
                 f"subpixel_smoothing=False, where a body follows its cells. A body keeps its smoothing in two cases: "
                 f"the cells up to its end stay fixed, declared with {declare}, or it is a Box or a Cylinder along "
                 f"{name} that starts on fixed cells or at the low end and is drawn to the declared length at an absorber.")
         if through:
-            _check_far_end(grid, axis, far, band)
+            _check_far_end(grid, axis, far, band, through)
 
 
 def _bounds_overlap(bounds, box, grid):

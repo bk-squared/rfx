@@ -109,16 +109,17 @@ def test_a_body_drawn_to_the_low_absorber_solves_the_same_model_in_every_calling
 
 
 def test_a_body_in_the_low_absorber_moves_with_the_first_cell():
-    with pytest.raises(TracedStructureRefusal, match="has a surface at z="):
+    with pytest.raises(TracedStructureRefusal, match="has a surface at z=-0.002 m"):
         slope(box(-2, -1), boundary="cpml")
 
 
-@pytest.mark.parametrize("cells, width, declared, top, refusal", [
-    (8, 1.25, 10., 8.75, "has a surface at z="), (12, 1.0334, 12.4, 12., "has a surface at z="),
-    (12, 1., 10., 10., "the cells end at z=|has a surface at z="), (12, 1., 10., 11., "the cells end at z=|has a surface at z=")],
+@pytest.mark.parametrize("cells, width, declared, top, at_absorber", [
+    (8, 1.25, 10., 8.75, "'board' has a surface at z=0.00875 m"), (12, 1.0334, 12.4, 12., "'board' has a surface at z=0.012 m"),
+    (12, 1., 10., 10., "the cells end at z=0.012 m .* the Box of 'board'"),
+    (12, 1., 10., 11., "the cells end at z=0.012 m .* the Box of 'board'")],
                          ids=["cells wider than dx", "body short of the domain", "profile past the domain", "body past the domain"])
 @pytest.mark.parametrize("boundary", ["pec", "cpml"])
-def test_the_end_of_the_axis_is_the_declared_one(cells, width, declared, top, refusal, boundary):
+def test_the_end_of_the_axis_is_the_declared_one(cells, width, declared, top, at_absorber, boundary):
     def run(delta):
         sim = Simulation(freq_max=20e9, domain=(4*D, 4*D, declared*D), dx=D, dt=.4*D/299792458., dt_min_cell=.8*D, cpml_layers=4,
                          boundary=BoundarySpec(x="pec", y="pec", z=boundary), dz_profile=jnp.full(cells, width*D).at[4].add(delta))
@@ -127,6 +128,7 @@ def test_the_end_of_the_axis_is_the_declared_one(cells, width, declared, top, re
         sim.add_probe((2*D, 2*D, 0.), "ez")
         return sim.forward(n_steps=2, skip_preflight=True, subpixel_smoothing=True).time_series
 
+    refusal = at_absorber if boundary == "cpml" else f"'board' has a surface at z={top*D:.9g} m"
     with pytest.raises(TracedStructureRefusal, match=refusal):
         jax.jvp(run, (0.,), (1.,))
 
