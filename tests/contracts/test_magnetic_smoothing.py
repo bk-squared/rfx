@@ -7,6 +7,7 @@ import pytest
 from scipy.optimize import brentq, minimize_scalar
 
 from rfx import Box, Cylinder, GaussianPulse, Simulation, Sphere, slab_coefficients
+from rfx._traced_refusal import TracedStructureRefusal
 from rfx.boundaries.spec import BoundarySpec
 from rfx.errors import AccuracyWarning, RfxUnsupported
 from rfx.geometry.smoothing import smoothed_shape_pairs
@@ -954,6 +955,10 @@ def test_a_box_that_ends_beside_an_absorber_is_continued_into_it(mesh, side, mat
     aligned = np.asarray(call(0., widths))
     assert np.abs(aligned).max() > 0
     np.testing.assert_array_equal(call(1e-8, widths), aligned)
+    if mesh == "traced" and side == "hi":
+        with pytest.raises(TracedStructureRefusal, match="ends at x=0.0079999 m"):
+            call(1e-7, widths)
+        return
     assert np.abs(np.asarray(call(1e-7, widths)) - aligned).max() > .1 * np.abs(aligned).max()
 
 
