@@ -724,11 +724,11 @@ probes downstream of each feed.
   600 µm line with one 12 mm open stub, on εr 3.66, h 254 µm. The cells are
   h/2, h/4 and h/6 in z. In the plane of the metal the mesh is graded by
   `edge_aware_profiles`, so the last nodes of the trace, the stub width and the
-  12 mm stub lie 0.35 cell inside their drawn edges on every rung. The notch converges: 3.6680,
-  3.6705 and 3.6722 GHz, steps +0.068 % and +0.047 %. The order of convergence
-  is not established: where the notch falls between frequency bins moves the
-  notch estimator's own offset by about 0.1 % over the ladder, more than either
-  step. On a uniform mesh the same board
+  12 mm stub lie 0.35 cell inside their drawn edges on every rung. The notch reads 3.6680,
+  3.6705 and 3.6722 GHz, steps +0.068 % and +0.047 %. Both steps are smaller than
+  the notch estimator's own offset, which moves by about 0.1 % over the ladder with
+  where the notch falls between frequency bins, so no order of convergence is
+  established. On a uniform mesh the same board
   solves the trace 470, 552 and 580 µm wide, and the notch does not converge
   (steps +0.002 % and −0.380 %). Grade such a board with
   `edge_aware_profiles`, which places the last node of each conductor edge
@@ -757,7 +757,8 @@ probes downstream of each feed.
   −20 dB, both zeros are within 0.53 % (−0.46 % and +0.53 %) and the −3 dB
   stopband edges within 0.31 %. Against openEMS the lower zero differs by
   1.33 %; HFSS places it between the two FDTD solvers (rfx −0.46 %, openEMS
-  +0.86 %). The group delay misses the 1 % bar; see the known limitations.
+  +0.86 %). The absolute error of the group delay is not established; see
+  the known limitations.
 
 Nonuniform `mode="laplace"` and `mode="uniform"` have internal regression
 coverage. The specific notch cases above do not establish general accuracy
