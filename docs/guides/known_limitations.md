@@ -781,7 +781,7 @@ objective) so that the compile is paid once.
 
 ### Under a caller's `jax.jit`, a multi-device run holds more whole-domain setup arrays on every device for dispersive materials and graded meshes
 
-Tracker: none — accepted limitation (pinned: tests/unit/runners/test_distributed_nu_forward_multiprocess.py::test_no_whole_domain_buffer_at_loop)
+Tracker: #2486
 
 Wrapping a multi-device run in `jax.jit` (`run(devices=...)` or `forward(distributed=True)` inside a caller's jit) puts some of its setup arrays into every device's compiled program as constants of the whole domain, not of the device's slab (#2486). Field values are unchanged; device memory and program size grow. A plain multi-device call, with no enclosing `jax.jit`, holds none. This is accepted, not queued for repair: JAX turns every concrete array that a caller's `jax.jit` meets into a constant of the whole program, and a setting of JAX, below, removes it.
 
