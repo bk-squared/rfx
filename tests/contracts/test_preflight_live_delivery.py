@@ -456,6 +456,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/model/thin_conductors.py', 'warn_dc_films', 1, 'film findings collected at :501'),
     ('rfx/preflight/_impl.py', '_preflight_impl_body', 3, 'warn_dc_films, warn_wall_staircase and preflight_drive_band collected at :91'),
     ('rfx/topology.py', '_name_partly_metal_cells', 1, 'a warning on the returned design, after the solves'),
+    ('rfx/measurement/rcs_settling.py', 'warn_unsettled', 1, 'a warning on the returned cross section, after the solve'),
     ('rfx/preflight/mesh.py', '_warn_small_curved_body', 1, 'mesh checks collected by _impl.py:85'),
     ('rfx/preflight/_mesh_import.py', 'warn_lost_mesh_features', 1, 'mesh checks collected by _impl.py:85'),
     ('rfx/preflight/negative_permittivity.py', 'warn_curved_negative_permittivity', 1, 'mesh checks collected by _impl.py:85'),
