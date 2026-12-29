@@ -1709,7 +1709,11 @@ Tracker: #2030
 `compute_rcs` checks that its record covers the plane-wave pulse, its launch and the trip of the scattered field to the
 farthest corner of its NTFF box. A shorter record returns `settling_witness["status"] == "undetermined"` with one
 `AccuracyWarning`. After that trip a resonant target can still radiate. For `monostatic_rcs` the far-field record-end
-check judges this at every requested frequency, and one warning names those that are not shown to be settled. The angles
+check judges this at every requested frequency, and one warning names those that are not shown to be settled. A
+frequency stays `"undetermined"` without a warning when the check cannot exclude that a small remainder grows, while its
+bound and what the second half of the record added are both at most 1 % of the value. A static remainder near 1e-5 of
+the peak often causes this in settled records. An instability that is still that small at the record's end would also
+pass without a warning, so read `settling_witness["status_per_frequency"]` where one is possible. The angles
 of `theta_obs` and `phi_obs` are not judged: in a null of the pattern the part after the record can be a larger share.
 What to do: for a pattern, run `compute_rcs` with two record lengths, for example `n_steps` and twice `n_steps`, and use
 the angles where the two agree.

@@ -13,7 +13,7 @@ from rfx.measurement.record_end import holds_echoes, steps_that_hold_echoes
 FREQS = np.array([5e9, 6e9, 7e9])
 
 
-def _backscatter(n_steps, *, eps=1., sigma=0.):
+def _backscatter(n_steps, *, eps=1., sigma=0., **options):
     grid = Grid(freq_max=10e9, domain=(.024,)*3, dx=.002, cpml_layers=6)
     cells = (slice(10, 15),)*3
     m = init_materials(grid.shape)
@@ -21,7 +21,7 @@ def _backscatter(n_steps, *, eps=1., sigma=0.):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = compute_rcs(grid, m, n_steps, f0=5e9, bandwidth=.8, cpml_layers=6, freqs=FREQS,
-                             theta_obs=np.array([np.pi/2]), phi_obs=np.array([np.pi]))
+                             theta_obs=np.array([np.pi/2]), phi_obs=np.array([np.pi]), **options)
     return result, [str(w.message) for w in caught
                     if issubclass(w.category, AccuracyWarning) and "monostatic_rcs" in str(w.message)]
 
@@ -47,6 +47,23 @@ def test_a_settled_metal_target_passes_without_a_warning():
     result, said = _backscatter(1500, sigma=1e7)
     assert result.settling_witness["status"] == "pass" and result.settling_db <= -40
     assert not said
+
+
+def _judged(growth):
+    from rfx.measurement.rcs_settling import warn_unsettled
+    witness = dict(freqs_hz=[5e9, 6e9], status_per_frequency=["undetermined", "pass"], share_per_frequency=[1e-5, 1e-5],
+                   second_half_per_frequency=[growth, 1e-5], reason_per_frequency=["growth required by fit", ""],
+                   enough_steps=None)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warn_unsettled(witness, 2000)
+    return [str(w.message) for w in caught]
+
+
+def test_an_undecided_frequency_warns_only_when_its_late_record_matters():
+    assert not _judged(1e-4)
+    said, = _judged(.05)
+    assert "5 GHz" in said and "6 GHz" not in said
 
 
 @pytest.mark.parametrize("source_end", [0, 451, 5000])

@@ -6,3 +6,5 @@
   number of steps that is enough.
 - `settling_db` and `settling_witness` hold the verdict; before, the witness advised a probe that `compute_rcs` cannot
   take. The returned values do not change. The other angles are not judged.
+- The far-field check compares its record with the returned field vector instead of each polarization by itself, so an
+  empty polarization at oblique incidence no longer refuses a correct record.

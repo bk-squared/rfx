@@ -228,3 +228,22 @@ def test_model_bound_reaches_power_and_directivity_verdicts(monkeypatch, tail_fr
     for output in ('power', 'directivity'):
         assert row[output]['status'] == status, row[output]
         assert row[output]['verdict'].startswith('witnessed (model tail)' if status == 'witnessed' else 'cannot judge:')
+
+
+@pytest.mark.parametrize('polarization', [0, 1])
+@pytest.mark.parametrize('miss, refused', [(3e-6, False), (3e-5, True)])
+def test_record_must_reproduce_the_field_vector_also_beside_an_empty_polarization(polarization, miss, refused):
+    from types import SimpleNamespace
+    from rfx.measurement.farfield import FarFieldResult
+    from rfx.measurement.ntff_witness import NTFFWitness, ProjectionPlan, judge_far_field
+
+    n, dt, frequency = 256, .01, 3.
+    y = (np.exp(np.arange(n)[:, None]*dt*(-4+2j*np.pi*frequency))*np.array([[1., 1e-9]])).astype(np.complex64)
+    E = plain_dft(y, dt, [frequency])[0]
+    E[polarization] += miss*np.linalg.norm(E)
+    ff = FarFieldResult(E[:1].reshape(1, 1, 1), E[1:].reshape(1, 1, 1),
+                        np.array([.7]), np.array([.2]), np.array([frequency]))
+    plan = ProjectionPlan(NTFFWitness((0,), ((.7, .2),)), dt, n, 10., 0,
+                          dict(tau_max=.01, reason=''), (), **identification_settings())
+    entry = judge_far_field(ff, SimpleNamespace(witness_channels=y.reshape(n, 1, 1, 2)), plan)['bins'][0]['E'][0]
+    assert (entry['reason'] == 'ntff:witness-reproduction') == refused

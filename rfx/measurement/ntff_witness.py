@@ -172,7 +172,7 @@ def judge_far_field(ff, data, plan):
         y = channels[:, k].reshape(len(channels), -1)
         replay = plain_dft(y, plan.dt, [frequency])[0].reshape(-1, 2)
         rel, floor = (1e-10, 1e-12) if channels.dtype == np.complex128 else (1e-5, 1e-7)
-        limit = rel * abs(values) + floor * np.max(abs(values))
+        limit = rel * np.linalg.norm(values, axis=1, keepdims=True) + floor * np.max(abs(values))
         if not np.isfinite(y).all() or not np.isfinite(values).all():
             reason = reason or 'ntff:witness-nonfinite-or-unrequested-direction'
         elif np.any(abs(replay-values) > limit):

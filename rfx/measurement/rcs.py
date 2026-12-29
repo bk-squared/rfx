@@ -217,7 +217,8 @@ def compute_rcs(
         the farfield r_hat convention; it does not depend on
         theta_obs/phi_obs). ``settling_witness`` says for each frequency
         whether the record was long enough for ``monostatic_rcs``, and one
-        ``AccuracyWarning`` names those for which this is not shown. The
+        ``AccuracyWarning`` names those that may still change; one that is
+        undetermined only for a remainder below 1 % is not named. The
         other angles are not judged.
         With ``phase_reference`` set, ``ScatteringResponse.rcs`` holds the
         RCS normalized by the incident measured at that reference, consistent

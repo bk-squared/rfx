@@ -16,6 +16,7 @@ SCOPE = ("monostatic_rcs only; the angles of theta_obs and phi_obs are not judge
          "part after the record can be a larger share")
 _TAIL = "ntff:witness-E-tail"
 _NAMED = 40
+_SMALL = 1e-2
 
 
 class BackscatterRecord:
@@ -32,7 +33,7 @@ class BackscatterRecord:
 
         self.box, self.n_steps, self.reason, self.enough_steps = box, int(n_steps), "", None
         self.freqs = np.asarray(box.freqs, dtype=float)
-        dt = float(grid.dt)
+        self.dt = dt = float(grid.dt)
         bound = realized_echo_bound(grid, materials, freqs=self.freqs)
         if not holds_echoes(self.n_steps, source_end, bound, dt):
             self.reason = echo_bound_reason(bound)
@@ -51,11 +52,14 @@ class BackscatterRecord:
     def judge(self, far_field, *runs):
         """Return ``(settling_db, witness)`` for the far field of the first run, less that of a second one if given."""
         rows = [("undetermined", self.reason, np.nan)] * len(self.freqs)
+        late = np.full(len(self.freqs), np.nan)
         if not self.reason:
             channels = np.asarray(runs[0].witness_channels)
             for run in runs[1:]:
                 channels = channels - np.asarray(run.witness_channels)
             bins = judge_far_field(far_field, SimpleNamespace(witness_channels=channels), self.box.witness)["bins"]
+            late = np.linalg.norm(np.abs(channels[self.n_steps // 2:, :, 0]).sum(axis=0), axis=-1) * self.dt
+            late = late / np.maximum([row["E"][0]["amplitude"] for row in bins], np.finfo(float).tiny)
             rows = []
             for entry in (row["E"][0] for row in bins):
                 share = entry["bound"] / entry["amplitude"] if entry["amplitude"] > 0 else np.inf
@@ -68,6 +72,7 @@ class BackscatterRecord:
         db = None if status == "undetermined" else float(20 * np.log10(max(max(row[2] for row in rows), 1e-30)))
         return db, dict(status=status, reason=reason, scope=SCOPE, freqs_hz=self.freqs.tolist(),
                         status_per_frequency=found, share_per_frequency=[float(row[2]) for row in rows],
+                        second_half_per_frequency=late.tolist(),
                         reason_per_frequency=[row[1] for row in rows], enough_steps=self.enough_steps)
 
 
@@ -77,9 +82,15 @@ def _named(freqs):
 
 
 def warn_unsettled(witness, n_steps):
-    """One warning that names every frequency whose backscatter is not shown to be settled."""
+    """One warning for the frequencies whose backscatter may still change.
+
+    An undetermined frequency is left out when the bound and what the second half of the record added are both small:
+    the check then only fails to exclude that a remainder far below the value grows. The witness still says so.
+    """
     freqs, found = np.asarray(witness["freqs_hz"]), np.asarray(witness["status_per_frequency"])
     share, parts = np.asarray(witness["share_per_frequency"]), []
+    quiet = (share <= _SMALL) & (np.asarray(witness["second_half_per_frequency"]) <= _SMALL)
+    found = np.where((found == "undetermined") & quiet, "small", found)
     if (found == "fail").any():
         worst = np.flatnonzero(found == "fail")[np.argmax(share[found == "fail"])]
         parts.append(f"at {_named(freqs[found == 'fail'])} the target still rings when the record ends, and what "
