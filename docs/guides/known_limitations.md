@@ -1,5 +1,8 @@
 # rfx Known Limitations
 
+**This is the list of the current `main`.** Defects of a release that `main` has repaired are not on it. For 2.3.1 read
+[its own list](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md).
+
 Defects and limits that a user can hit today, on the current `main`. This page
 is the companion to the [support matrix](support_matrix.md): that page says what
 is supported and within what limits, this one says what is known to be wrong or
@@ -291,9 +294,9 @@ mesh, it read 17 % too high.
 Preflight names every metal sheet of this kind that does not fill its plane of the domain (`sheet_strip_loss`), a ground
 plane that ends inside it as well: whether the field lies on one side, where the resistance of one face is the right one,
 is a matter of the solution and not of the drawing. For the loss of a line, draw the strip as a PEC `Box` of its thickness
-with `add_wall_loss(shape=...)`; such metal must not reach into an absorber. On a line of 44.5 ohm its loss per length is within 4 % of the static
-current calculation on three meshes, and on a measured gold line 0.93 of the measured mean (support matrix, "Wall loss
-on PEC faces").
+with `add_wall_loss(shape=...)`; such metal must not reach into an absorber. On a line of 44.5 ohm its loss per length reads 3 % below the static
+current calculation from the power along the line and 8 % below from S21, and on a measured gold line 0.93 of the
+measured mean (support matrix, "Wall loss on PEC faces").
 
 ### `add_wall_loss` on shapes without stated normals keeps the loss of the staircase
 

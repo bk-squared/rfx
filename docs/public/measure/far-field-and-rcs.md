@@ -396,7 +396,7 @@ Both solvers read slightly above the closed form: rfx by 0.41–0.61 % and
 The filament's pattern at 10 GHz, from rfx's far-field transform, follows the
 closed form for a uniform segment, sin²θ·[sin(½kl·cosθ)/(½kl·cosθ)]², to
 0.30 % of the peak. At this length that closed form differs from sin²θ by
-0.99 % of the peak. The directivity rfx integrates from its own pattern is
+0.82 % of the peak. The directivity rfx integrates from its own pattern is
 1.811 dBi, against 1.789 dBi from the closed form.
 
 <figure data-rfx="media">
