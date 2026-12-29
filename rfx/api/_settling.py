@@ -4,7 +4,7 @@ from rfx.api._spec import ForwardResult
 from rfx.sparams._record_selection import s_read_records, build_settling_witness
 
 
-def run_settling_witness(self, result):
+def run_settling_witness(self, result, coverage=None):
     """Judge retained records at the result's spectral read bins.
 
     sensitivities are judged by a separate witness
@@ -30,7 +30,7 @@ def run_settling_witness(self, result):
         probe_info=self._settling_probe_selection(result),
         source_end=self._settling_source_end(result),
         port_source_end=self._settling_source_end(result, records=self._ports),
-        prior_rows=rows)
+        prior_rows=rows, coverage=coverage)
     return db, {**detail, 'run_records_scored': True}
 
 def settling_source_end(self, result, records=None, *, return_detail=False):

@@ -250,6 +250,8 @@ def _with_static(selected, scale_groups, dt, freqs, source_end, worst, detail):
     """Count what a field standing after the source adds beyond the record, for each probe that is judged at a bin."""
     from rfx.measurement.static_tail import BAR, standing_shares, with_static_share, without_falling
 
+    rounding = {row["name"] for row in detail.get("skipped_records") or ()}
+    selected = [(name, record) for name, record in selected if name not in rounding]
     bins = np.asarray(freqs, dtype=float).reshape(-1) if freqs is not None else np.zeros(0)
     lengths = {len(record) for _, record in selected}
     if detail["status"] == "absent" or source_end is None or not bins.size or len(lengths) != 1:

@@ -47,7 +47,7 @@ def without_falling(shares, counted):
 
 
 def _sheet_samples(result):
-    """``(name, kind, freqs, transforms, last samples)`` of each DFT plane and flux monitor with its last fields."""
+    """``((what, name), kind, freqs, transforms, last samples)`` of each DFT plane and flux monitor with its last fields."""
     from rfx.measurement.accumulators import flux_samples, plane_sample
     from rfx.measurement.flux_weights import flux_regions
     from rfx.probes.probes import _FLUX_COMPONENTS
@@ -55,7 +55,7 @@ def _sheet_samples(result):
     state = result.state
     for name, plane in (getattr(result, "dft_planes", None) or {}).items():
         if not plane.tilt:
-            yield (f"DFT plane {name!r}", plane.component[0], plane.freqs, (plane.accumulator,),
+            yield (("DFT plane", name), plane.component[0], plane.freqs, (plane.accumulator,),
                    (plane_sample(state, plane.component, plane.axis, plane.index, plane.region),))
     for name, monitor in (getattr(result, "flux_monitors", None) or {}).items():
         if getattr(monitor, "window", "rect") != "rect":
@@ -65,28 +65,30 @@ def _sheet_samples(result):
                             monitor.normal_h_weights, monitor.normal_periodic)
         for kind in "eh":
             own = [i for i, c in enumerate(components) if c[0] == kind]
-            yield (f"flux monitor {name!r}", kind, monitor.freqs, tuple(monitor[i] for i in own),
+            yield (("flux monitor", name), kind, monitor.freqs, tuple(monitor[i] for i in own),
                    tuple(last[i] for i in own))
 
 
-def sheet_shares(result, dt):
+def sheet_shares(result, dt, coverage=None):
     """Missing static part of each recorded plane: rows of name, frequencies and share, by the fields of the last step.
 
     A share is the root sum of squares over the plane, tangential components of one kind together. A plane that holds
-    less than 1 % of the strongest plane of its kind and frequency is left out, as a null among probes is.
+    less than 1 % of the strongest plane of its kind and frequency is left out, as a null among probes is. So is a
+    plane that the drive has not passed when the record ends: its last field is the drive, not a standing one.
     """
     from rfx.core.jax_utils import is_tracer
 
     if getattr(result, "state", None) is None or dt is None or is_tracer(dt):
         return []
     rows, largest = [], {}
-    for name, kind, freqs, transforms, last in _sheet_samples(result):
-        if any(is_tracer(a) for a in (freqs, *transforms, *last)):
+    passing = {row["name"] for row in coverage.rows() if row["verdict"] != "covered"} if coverage is not None else set()
+    for (what, name), kind, freqs, transforms, last in _sheet_samples(result):
+        if f"{what} {name}" in passing or any(is_tracer(a) for a in (freqs, *transforms, *last)):
             continue
         freqs = np.asarray(freqs, dtype=float).reshape(-1)
         power = sum(np.sum(np.abs(np.asarray(t, dtype=complex))**2, axis=tuple(range(1, np.ndim(t)))) for t in transforms)
         standing = np.sqrt(sum(float(np.sum(np.abs(np.asarray(f, dtype=complex))**2)) for f in last))
-        rows.append((name, kind, freqs, np.sqrt(power), missing_factor(freqs, dt) * standing))
+        rows.append((f"{what} {name!r}", kind, freqs, np.sqrt(power), missing_factor(freqs, dt) * standing))
         for f, a in zip(freqs, np.sqrt(power)):
             largest[kind, f] = max(largest.get((kind, f), 0.), float(a))
     shares = []
@@ -97,13 +99,13 @@ def sheet_shares(result, dt):
     return shares
 
 
-def with_sheet_shares(detail, result, dt, bins):
+def with_sheet_shares(detail, result, dt, bins, coverage=None):
     """Judge the recorded planes of a run whose probes are settled: there the last field on a plane is the standing one."""
     if detail.get("status") != "pass" and "static_reason" not in detail:
         return detail
     bins = np.asarray(bins, dtype=float).reshape(-1)
     share, where = np.zeros(bins.size), [""] * bins.size
-    for row in sheet_shares(result, dt):
+    for row in sheet_shares(result, dt, coverage):
         for f, value in zip(row["freqs"], row["share"]):
             for k in np.flatnonzero(bins == f):
                 if value > share[k]:

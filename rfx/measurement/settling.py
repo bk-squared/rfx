@@ -330,7 +330,7 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             and all(row["verdict"] == "covered" for row in coverage.rows())):
         return result
     from rfx.measurement import decay_stop_first
-    settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result))
+    settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result, coverage))
     tail_status = witness["status"]
     settling_db, witness = with_coverage(settling_db, witness, coverage)
     dt = getattr(result, 'dt', None)
@@ -410,10 +410,7 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
                 n_steps=realized_n_steps,
                 num_periods=None if realized_n_steps is not None else num_periods,
                 drive_labels=(
-                    row["static_where"] if "static_where" in row else
-                    f"worst probe record {row.get('worst_record')}"
-                    + (_LONE_PROBE_NOTE if row.get('worst_record')
-                       in row.get('lone_records', ()) else ""),),
+                    _worst_label(row),),
                 consequence=(
                     f"every DFT-derived quantity of this {operation} — {names}, "
                     "Harminv modes — integrates a cut transient"),
@@ -441,6 +438,14 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
                 stacklevel=user_stacklevel(),
             )
     return result
+
+
+def _worst_label(row):
+    """What the warning names: the plane or probe whose static field fails, else the worst probe record."""
+    where = row.get("static_where") or row.get("worst_record")
+    if where is not None and not str(where).startswith("probe"):
+        return where
+    return f"worst probe record {where}" + (_LONE_PROBE_NOTE if where in row.get("lone_records", ()) else "")
 
 
 def _warning_groups(result, witness, every_output, groups=None):

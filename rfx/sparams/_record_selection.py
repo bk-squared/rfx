@@ -142,7 +142,7 @@ def forward_settling_witness(result):
 
 
 def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
-                           source_end, port_source_end, prior_rows=(), warn=True):
+                           source_end, port_source_end, prior_rows=(), warn=True, coverage=None):
     """Judge selected records once, retaining each contributing witness row.
 
     The caller supplies timing and any verdict from separately driven scans;
@@ -185,7 +185,9 @@ def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
         closing_bound=getattr(result, 'settling_echo_bound', None))
     if field_reads:
         from rfx.measurement.static_tail import with_sheet_shares
-        probe_detail = with_sheet_shares(probe_detail, result, dt, field_bins)
+        if coverage is None:
+            coverage = getattr(result, 'settling_coverage', None)
+        probe_detail = with_sheet_shares(probe_detail, result, dt, field_bins, coverage)
         probe_db = probe_detail['db']
     if field_bins is not bins:
         probe_detail = aligned_detail(probe_detail, np.isin(bins, field_bins))
