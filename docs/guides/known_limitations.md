@@ -247,8 +247,8 @@ part in a run with its probe alone.
 Tracker: #2755
 
 `forward()` with a traced `dx_profile`, `dy_profile` or `dz_profile` leaves the face where it was drawn, and the derivative
-by the thickness of a layer is wrong. In a closed box with a layer of permittivity 3 the resonance moved by +0.003 per mm of
-thickness, relative to itself, where -0.044 is right. Leave smoothing off for such a derivative.
+by the thickness of a layer is wrong. In a closed metal box with a layer of permittivity 3 the resonance changed by +0.048 per
+mm of thickness, relative to itself, where -0.094 is right. Leave smoothing off for such a derivative.
 
 ### A microstrip port that looks to -x or -y reads the substrate behind its feed.
 
@@ -310,6 +310,16 @@ The script writes metal as it was drawn, and openEMS makes a mesh edge metal whe
 face lies between mesh lines that differs from rfx: a sheet whose edge lies more than half a cell past a line comes out one cell
 wider at that edge, a block whose face stops short of a line one cell shorter, and a round pin thinner. Put the edges of metal
 on mesh lines before exporting, and compare the metal of both models before the results.
+
+### `topology_optimize` with a filter on a periodic design: the filter stops at the periodic face.
+
+Tracker: #3970
+
+The filter that keeps a minimum feature size does not reach across a periodic face, so a feature smaller than the filter radius
+can stay there, and no message says so. A line one cell wide in a period of 12 cells, with a radius of 2.5 cells, keeps a
+filtered density of 0.56 at the face and 0.39 in the middle of the period.
+
+What to do: keep the design one filter radius away from the periodic face, or check the cells beside it.
 
 ### The gradient of a ratio of two flux powers can be `NaN` in single precision.
 
