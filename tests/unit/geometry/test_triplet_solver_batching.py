@@ -62,10 +62,10 @@ def _assert_bits(actual, expected):
 
 
 @pytest.mark.parametrize('isolated', [False, True], ids=['full', 'one-among-identities'])
-@pytest.mark.parametrize('operation', ['inv', 'eigh', 'eigvalsh'])
+@pytest.mark.parametrize('operation', ['det', 'inv', 'eigh', 'eigvalsh'])
 def test_fixed_solver_batches_equal_bits(monkeypatch, isolated, operation):
     matrix, _ = fixed_inputs(isolated)
-    if operation != 'inv':
+    if operation.startswith('eig'):
         matrix = (matrix + jnp.swapaxes(matrix, -1, -2)) / 2
     outputs = []
     for batch in (2**20, 64):
@@ -90,7 +90,7 @@ def test_fixed_inverse_jvp_batches_equal_bits(monkeypatch, isolated):
 
 
 @pytest.mark.parametrize('isolated', [False, True], ids=['full', 'one-among-identities'])
-@pytest.mark.parametrize('operation', ['inv', 'eigh', 'eigvalsh', 'inverse-jvp'])
+@pytest.mark.parametrize('operation', ['det', 'inv', 'eigh', 'eigvalsh', 'inverse-jvp'])
 def test_fixed_solver_serial_and_sliced_equal_bits(monkeypatch, isolated, operation):
     """The same batch-64 solves retain every bit with slices or serial map."""
     matrix, tangent = fixed_inputs(isolated)
@@ -107,3 +107,35 @@ def test_fixed_solver_serial_and_sliced_equal_bits(monkeypatch, isolated, operat
                        if operation == 'inverse-jvp' else solve(matrix))
     _assert_bits(outputs[1], outputs[0])
     jax.clear_caches()
+
+
+def _solves(jaxpr):
+    """Name and batch of every matrix solve in a traced program, inner programs included."""
+    for eqn in jaxpr.eqns:
+        if eqn.primitive.name in ('eigh', 'lu', 'triangular_solve'):
+            yield eqn.primitive.name, int(np.prod(eqn.invars[0].aval.shape[:-2]))
+        for inner in jax.tree.leaves(eqn.params, is_leaf=lambda p: hasattr(p, 'eqns') or hasattr(p, 'jaxpr')):
+            if hasattr(inner, 'eqns') or hasattr(inner, 'jaxpr'):
+                yield from _solves(getattr(inner, 'jaxpr', inner))
+
+
+def test_no_cpu_solve_waits_for_the_pool_it_runs_on(monkeypatch):
+    """jaxlib before 0.11.1 splits a CPU solve of batch x cost >= 2e5 over the pool that runs it, and can wait forever.
+
+    The costs are those of its ``lapack_kernels.cc``: n^3 for LU and the triangular solve, 5 n^3 for ``eigh``.
+    The mesh has more nodes than the 7,407 matrices of one LU call that stay in one piece.
+    """
+    from rfx import Sphere
+    from rfx.geometry.node_tensor import compute_node_tensor_eps
+    from rfx.grid import Grid
+
+    monkeypatch.setattr(triplet, '_JAXLIB_VERSION', '0.10.2')
+    monkeypatch.setattr(jax, 'default_backend', lambda: 'cpu')
+    grid = Grid(20e9, (.024, .020, .020), dx=.001, cpml_layers=0)
+    assert np.prod(grid.shape) > 7407
+
+    def build(radius):
+        return compute_node_tensor_eps(grid, [(Sphere((.0064, .0051, .0048), radius), 6.)])
+    solves = list(_solves(jax.make_jaxpr(lambda r: jax.jvp(build, (r,), (jnp.ones_like(r),)))(jnp.float32(.0033)).jaxpr))
+    assert {name for name, _ in solves} == {'eigh', 'lu', 'triangular_solve'}
+    assert max(batch * (135 if name == 'eigh' else 27) for name, batch in solves) < 200_000
