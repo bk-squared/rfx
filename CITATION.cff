@@ -28,8 +28,11 @@ preferred-citation:
       affiliation: "REMI Lab, Chungnam National University"
   journal: "IEEE Transactions on Microwave Theory and Techniques"
   year: 2026
-  start: 1
-  end: 15
+  month: 10
+  volume: 74
+  issue: 10
+  start: 8796
+  end: 8810
   doi: "10.1109/TMTT.2026.3729863"
 references:
   - type: article

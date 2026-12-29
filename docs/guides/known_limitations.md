@@ -1,5 +1,9 @@
 # rfx Known Limitations
 
+> **Using an installed release?** This list is for the current `main`. The release has
+> limits that `main` has since repaired: read the [list of 2.3.1](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md),
+> which also gains the limits found after the release.
+
 Defects and limits that a user can hit today, on the current `main`. This page
 is the companion to the [support matrix](support_matrix.md): that page says what
 is supported and within what limits, this one says what is known to be wrong or
