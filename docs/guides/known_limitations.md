@@ -1,6 +1,6 @@
 # rfx Known Limitations
 
-Defects and limits that a user can hit today, on the current `main`. This page
+Defects and limits that a user of rfx 2.3.1 can hit. This page
 is the companion to the [support matrix](support_matrix.md): that page says what
 is supported and within what limits, this one says what is known to be wrong or
 unevidenced inside those limits.
@@ -42,8 +42,9 @@ Tracker: #3800
 cell under the strip, and neither its Debye and Lorentz poles nor `mu_r`. The fields are right, S is not. On 1 mm of
 board with relative permittivity 4.4, written as 2.0 and a Debye step of 2.4 with its pole at 2 THz, the phase of S21 is
 off by 8 degrees at 2 GHz and 38 to 40 degrees at 8 GHz, on 1 mm cells by 55, and |S11| by up to 0.37. A finer mesh does
-not help. On a dispersive board pass `eps_r_sub=` to the ports, the permittivity at the read frequency: with it the two
-agree within 0.02 degrees. For a magnetic board there is no way around.
+not help. On a dispersive board pass `eps_r_sub=` to the ports, the permittivity at the frequency you read; with the
+pole at 2 THz the two then agree within 0.03 degrees. It is one number for all frequencies, so with a pole inside the
+band make one run for each frequency you read. For a magnetic board there is no way around.
 
 ### `compute_coaxial_two_port` can return NaN with `status="passed"`.
 
@@ -51,18 +52,29 @@ Tracker: #3726
 
 A line with a record of 600 steps, which ended before the wave reached the far port, returned NaN in every S-parameter
 and the status `"passed"`; `compute_coaxial_line_reflection` shares the check. With 1,800 steps the values are finite.
-Test S with `np.isfinite` before you read the status.
+Test S with `np.isfinite`, and since finite values can come from too short a record as well, compare them with a run
+that is 1.5 to 2 times longer.
+
+### A run on several devices can call S-parameters settled that one device rejects.
+
+Tracker: #2030
+
+This concerns `run(devices=...)` on a uniform mesh with two or more driven lumped or wire ports, or with one lumped port
+and `s_param_n_steps`, when the model has a point probe. The S-parameters are those of one device. Their verdict
+(`settling_db`, `settling_witness`) comes from the point probe in the run that drives all ports together, not from the
+port records. In a strip resonator, a record that leaves S21 up to 0.78 dB off gets "fail" at -20 dB on one device and
+"pass" at -89 dB, without a warning, on two. Take the record length from a run of the same model on one device.
 
 ### The gradient of a ring-down completion can be off by tens of per cent on a short record.
 
 Tracker: #3930
 
 `forward(ringdown=...)` leaves a growing pole out of the completion, and its derivative ignores that part of the record.
-Values are right. In a closed box of 12 x 11 x 5 mm with one port, 575 steps, the gradient of |S11|² is off by 11 %, of
-the resonance frequency by 25 % and of 1/Q by 23 %; with 800 steps by 5, 5 and 2 %; beside a growing pole close to the
-mode by more than 100 %. Records above about 4,500 steps, with at least 8 time steps per period of `freq_max`, are
-filtered and decimated first and are right. `rfx.ringdown.gradient_witness` catches most of the wrong gradients, not
-all; `report.ok` alone does not.
+The completed values do not have this error. In a closed box of 12 x 11 x 5 mm with one port, 575 steps, the gradient of
+|S11|² is off by 11 %, of the resonance frequency by 25 % and of 1/Q by 23 %; with 800 steps by 5, 5 and 2 %; beside a
+growing pole close to the mode by more than 100 %. Records above about 4,500 steps, with at least 8 time steps per
+period of `freq_max`, are filtered and decimated first and do not have this error. `rfx.ringdown.gradient_witness`
+catches most of the wrong gradients, not all; `report.ok` alone does not.
 
 ### `jax.grad` of a frequency-domain plane is exactly 0 with `precision="mixed"`.
 
@@ -83,26 +95,27 @@ structure. Add the sheet to the script by hand.
 
 Tracker: #3829
 
-Two ports of 30 and 120 Ω that are connected directly read S21 = 1.6 and S12 = 0.4 instead of 0.8. Reflections, and ports
-of equal impedance, are right. Multiply S_ij by sqrt(Z_j / Z_i), where j is the driven port.
+Two ports of 30 and 120 Ω that are connected directly read S21 = 1.6 and S12 = 0.4 instead of 0.8. Reflections, and
+ports of equal impedance, are right. Multiply S_ij by sqrt(Z_j / Z_i), where j is the driven port.
 
 ### A misspelt key of a film or a body in a YAML model is dropped.
 
 Tracker: #3799
 
 `simulation_from_yaml` and `simulation_from_dict` refuse an unknown key everywhere except in an entry of
-`thin_conductors` or `geometry`. A film with `thickness_m` for `thickness` is solved 35 µm thick, with 0.143 Ω per square
-instead of 50; a `sigma` written in a `geometry` entry does nothing. A film takes `shape`, `bounds`, `sigma_bulk`,
-`thickness`, `eps_r` and `surface_impedance_f0`, a body `shape`, `bounds` and `material`: check the spelling, and always
-give a film's `thickness`.
+`thin_conductors` or `geometry`. A film with `thickness_m` for `thickness` is solved 35 µm thick, with 0.143 Ω per
+square instead of 50; a `sigma` written in a `geometry` entry does nothing. A film takes `shape`, `bounds`,
+`sigma_bulk`, `thickness`, `eps_r` and `surface_impedance_f0`, a body `shape`, `bounds` and `material`: check the
+spelling, and always give a film's `thickness`.
 
 ### Half a microstrip model with the magnetic wall at the high end of an axis returns the S-parameters of another line.
 
 Tracker: #3795
 
-A symmetric line of 2 mm on 1 mm of relative permittivity 4.4, solved as its lower half, read |S11| 8 dB too low at
-2 GHz and 2.7 dB too high at 4 GHz. Two warnings appear, on the distance to the side wall and on the line impedance;
-neither says this. At the low end of the axis the call stops with an internal error. Run the whole model.
+A line 2 mm wide with a section 6 mm wide and 8 mm long, on 1 mm of relative permittivity 4.4 and 0.5 mm cells, solved
+as its lower half, read |S11| 8 dB too low at 2 GHz and 2.7 dB too high at 4 GHz. Two warnings appear, on the distance
+to the side wall and on the line impedance; neither says this. At the low end of the axis the call stops with an
+internal error. Run the whole model.
 
 ### With subpixel smoothing, the last digit of a coordinate on a mesh plane can move a resonance.
 
@@ -113,8 +126,9 @@ permittivity when the coordinate misses the plane by one digit, as `13*1e-3` mis
 resonance of a plate with a hole read between 10.006 and 10.113 GHz, and the second of a puck on a board -0.5 to +0.9 %
 with `True` and -0.55 to +1.4 % with `"full_tensor"`; first resonances moved by 0.2 % or less. That is as large as the
 error of that mesh and falls with the cell. The changelog of 2.3.1 calls such faces symmetric: they are only where the
-coordinate equals the plane to the last digit. Switch smoothing off, or solve the drawing again moved by 1e-12 m and take
-the difference as the uncertainty.
+coordinate equals the plane to the last digit. Switch smoothing off, or solve the drawing twice more, with the face
+moved by +1e-12 m and by -1e-12 m, and take the spread of the three as the uncertainty. One direction alone can show no
+difference.
 
 ### Subpixel smoothing leaves the conductivity of a dielectric on whole cells.
 
@@ -122,22 +136,25 @@ Tracker: #3583
 
 The permittivity follows the drawn face, `sigma` does not, so the Q of a lossy dielectric is off by some per cent in
 either direction: 1.3 to 7.8 % too low at 30 cells per wavelength in one cavity, 3 to 4 % too high in another. It falls
-more slowly than the cell, and smoothing off is no better. Compare two meshes before you read a Q.
+more slowly than the cell, and smoothing off is no better. The difference
+between two meshes is no bound: in one cavity it was 0.06 % while 1 % of error was left. Such a
+Q from 2.3.1 is good to some per cent only.
 
 ### `subpixel_smoothing=True` on a graded mesh weighs the two sides of a face equally.
 
 Tracker: #3545
 
 Between cells of 0.75 h and 1.25 h with permittivity 2 and 10 the edge gets 6 instead of 7, and resonances converge at
-first order: 0.12 to 0.14 % off with 64 cells, 0.03 to 0.05 % with 256. Use `"full_tensor"`, which weighs them right, or keep the cells
-beside a face equal.
+first order: 0.12 to 0.14 % off with 64 cells, 0.03 to 0.05 % with 256. Use `"full_tensor"`, which weighs them right, or
+keep the cells beside a face equal.
 
-### Subpixel smoothing treats two mirror-image edges differently where a hole's wall passes through mesh nodes beside a face.
+### Subpixel smoothing treats two mirror-image edges differently where a hole's wall passes through nodes or cell centres beside a face.
 
 Tracker: #3641
 
-The permittivity of the two edges differed by up to 2.7 for a hole in a plate of 11.7. Choose the hole's radius or centre
-so that its wall misses the nodes by a thousandth of a cell.
+In a plate of permittivity 11.7 the two edges differed by 2.7 for a hole of 2 cells radius, whose wall passes through
+nodes, and by 8.5 for 1.5 cells, whose wall passes through cell centres. Draw the radius a thousandth of a cell larger.
+Moving the centre by that much does not help.
 
 ### On a graded mesh the echo time of `forward()` ignores the design region.
 
@@ -153,8 +170,9 @@ the region still arrive. Multiply the bound by the index of the region, or write
 Tracker: #3777
 
 Both subtract the mean of the record before the fit. For a mode at 5 GHz with Q = 50,000 and 208 samples the frequency
-is right to a part per million, the decay has the wrong sign and Q reads 91,000. It happens where the record holds only a
-small part of the decay. Use `rfx.matrix_pencil` on the record itself, or a longer record.
+is right to a part per million, the decay has the wrong sign and Q reads 91,000. It happens where the record holds only
+a small part of the decay; with `max_modes=2` already for Q = 200 and 90 samples. Use `rfx.matrix_pencil` on the record
+from the end of the source on, without subtracting its mean, or a longer record.
 
 ### Two readings of the far field: polarization of a weak field, and a sweep in batches with `until_decay`.
 
@@ -163,7 +181,8 @@ Tracker: #3755, #3758
 `axial_ratio_dB`, `polarization_sense` and `polarization_tilt` read a circular wave as linear when the far field comes
 from `compute_far_field_jax` and is below about 4e-19 V s, as in models at 300 GHz and above driven by 1 V/m: use
 `compute_far_field`. `ntff_sweep` with `until_decay` in `run_kwargs` integrates each batch of frequencies over another
-time; one frequency read in two batches differed by 1 % in the fields: use a fixed `n_steps`, or one batch.
+time; one frequency read in two batches differed by 1 % in the fields: use a fixed `n_steps` and no
+`radiated_flux_box`, or one batch.
 
 ## General constraints
 

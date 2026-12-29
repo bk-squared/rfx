@@ -43,7 +43,7 @@ When you upgrade rfx, pip can keep compatible versions of JAX and jaxlib.
 On Python 3.12, for example, both can stay at 0.10.2. If both are at
 0.12.1, pip must replace them to meet the 2.3.1 requirements.
 Check the versions with `rfx-diagnose`. If jaxlib is below 0.11.1, see the
-[CPU limitation for traced full-tensor builds](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md#traced-full-tensor-cpu-builds-on-older-jaxlib-issue-pieces-serially).
+[CPU limitation for traced full-tensor builds](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md#traced-full-tensor-cpu-builds-on-older-jaxlib-issue-pieces-serially).
 
 A newer JAX installed by hand still imports. jaxlib 0.11.2 and 0.12.0 run
 the CPU time step 2.3–3× slower.
