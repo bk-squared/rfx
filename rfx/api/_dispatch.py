@@ -129,7 +129,8 @@ def _dispatch_plan(
                     edges=not (distributed or (devices is not None and len(devices) > 1)))
     admit_ntff(self, lane=f"{mode} dispatch")
     if getattr(self, '_ntff_witness', None) is not None:
-        if mode != 'run' or self._refinement is not None or _staged_by_an_outer_trace():
+        several = distributed or (devices is not None and len(devices) > 1)
+        if mode != 'run' or self._refinement is not None or (several and _run_is_traced(self)):
             from rfx.errors import RfxRefusal
             raise RfxRefusal('ntff:witness-lane: concrete fixed-length run required')
 
@@ -293,6 +294,14 @@ def _staged_by_an_outer_trace() -> bool:
     """
     from rfx.core.jax_utils import is_tracer
     return is_tracer(jnp.zeros(()))
+
+
+def _run_is_traced(sim) -> bool:
+    """Whether a transform reaches this call: an outer compilation, whose set-up
+    region hides it from ``_staged_by_an_outer_trace``, or a traced declaration."""
+    from rfx._traced_inputs import _has_tracer
+    from rfx.core.jax_utils import _REGION
+    return _REGION.get() is not None or _staged_by_an_outer_trace() or _has_tracer(vars(sim))
 
 
 def _setup_evaluated_at_trace_time(*, distributed: bool) -> bool:
