@@ -45,7 +45,7 @@ def _evaluate(y, identify=_identify):
     bins, aux = rj.completion(y, DT, BINS, START, s0, mask.astype(jnp.float64), arg,
                               factors=factors, return_aux=True, guard=guard)
     inv_q = rd.select_pole(aux["s"], jnp.where(mask == 3, 0, mask), TARGET, (N-START)*DT)[1]
-    return (inv_q, bins[0]), (status, jnp.sum(mask == 3), aux["derivative_status"])
+    return (inv_q, bins[0]), (status, jnp.sum(mask == 3), aux.get("derivative_status", 0))
 
 
 @jax.jit
