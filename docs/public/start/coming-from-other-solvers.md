@@ -124,10 +124,7 @@ so the solved guide is the declared 22.86 × 10.16 mm. A cell size that misses
 a PEC- or PMC-walled length by more than 1 % is refused (`snap="declared"`
 accepts it with a warning). The example runs in seconds on a CPU. The
 calculator's warnings name the absorber depth and simulation time it needs; 26
-layers and 60 periods satisfy them here. With the default `normalize=False` an
-empty guide like this one does not pass the settling check at any length: its S11
-is rounding noise of about 1e-6, and the check compares what the record leaves out
-with S11 itself. The S values are right all the same. `normalize=False` is the
+layers and 60 periods satisfy them here. The default `normalize=False` is the
 modal V/I decomposition from one run per port; `normalize=True` divides every
 entry by the incident wave of an empty-guide reference run and subtracts that
 guide's own reflection from S11, while S21 keeps the grid's one-way dispersion,

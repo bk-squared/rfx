@@ -172,7 +172,8 @@ pulse width. Its spectrum peaks at `f0 * bandwidth / √2`, not at `f0`: at 0.35
 `f0` for a bandwidth of 0.5, where `f0` itself is 21 dB below the peak, and at
 0.57 `f0` for 0.8 (4 dB below). To drive a band centred on one frequency, use
 `ModulatedGaussian` with that frequency as `f0` (for a plane wave,
-`waveform="modulated_gaussian"`). When a frequency you name lies more than 40 dB below the peak of
+`waveform="modulated_gaussian"`); on a soft source keep its `bandwidth` at most 0.35
+([why](/rfx/check/simulation-time/#how-the-checks-work)). When a frequency you name lies more than 40 dB below the peak of
 the drive, `run()`, `forward()` and `optimize()` warn and name the pulse to use instead: a longer
 record removes that error only slowly. They read the S frequencies of the call, those of a
 waveguide port, and those of a DFT plane, flux, far-field or current-moment monitor; ring-down probe
