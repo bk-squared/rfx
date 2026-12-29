@@ -121,7 +121,7 @@ def test_another_resonance_does_not_hide_a_missing_mode(cells):
     assert bend > .5 and straight == 0.
     assert fit([0., 0.], 1e-9)[1] == fit([0., 0.], 1e-6)[1] == 0.
     assert fit([2e-4, 1e-3], 1e-6)[1] > .5
-    assert fit([1.5e-4, 0.], 1e-6, ((1., .01), (.05, .2)))[1] > .5
+    assert fit([1.5e-5, 0.], 1e-7, ((1., .01), (.05, .2)))[1] > .5
 
 
 def test_a_wire_port_record():
