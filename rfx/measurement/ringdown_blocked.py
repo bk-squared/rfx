@@ -198,9 +198,9 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
     Opting into guard data for D>1 pairs the usual result with a separate
     derivative status. ``turns`` and ``guard_turns`` are the host's phase
     words of ``s0`` and of the guard poles (:func:`step_exponential`).
-    ``growing`` is for D=1 (:func:`_with_growing`): the discarded growing
-    poles, their flags and phase words. The result is then paired with their
-    step.
+    ``growing(y, ds)``, for D=1, returns the step with the derivative that
+    accounts for discarded growing poles, and those poles' own step; the
+    result is then paired with the latter.
     """
     if factors:
         clock = {} if turns is None else {'turns': turns, 'guard_turns': guard_turns}
@@ -219,8 +219,9 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
     else:
         _, q2 = _project(y, frozen_s, dt, mask, blocks, plan, turns)
         ds = pole_step(q2, ghat, weights, mask)
+    others = None
     if growing is not None:
-        ds, others = _with_growing(y, ds, frozen_s, dt, mask, growing, pole_step, constant_poles)
+        ds, others = growing(y, ds)
     s = s0 + ds
     c = _refit(y, s, frozen_s, dt, mask, blocks, c0, plan, turns)
     return (s, c, c0, ds) if growing is None else ((s, c, c0, ds), others)
@@ -512,64 +513,12 @@ def _guarded_step_jvp(primals, tangents):
     return _guarded_step(original, selected, refused), tangents[1]*factor
 
 
-def _whole_step(b, poles, active, dt, turns, length, factors, pole_step, constant_poles):
-    """The frozen step of every column in ``active``; whether it is non-finite; whether it is rank deficient."""
-    from rfx.ringdown._jax import STATUS_OK, STATUS_TRACED_FIT_NONFINITE
-
-    safe = _filtered_safe(poles)
-    raw = _filtered_geometry(safe, dt, length, factors, *turns)
-    finite = (jnp.all(jnp.isfinite(poles)) & jnp.all(jnp.isfinite(raw[0]))
-              & jnp.all(jnp.isfinite(raw[1])))
-    geom = (_filtered_safe(raw[0]), _filtered_safe(raw[1]), *raw[2:])
-    step, _, _, _, code = _filtered_step(b, safe, dt, active, geom, pole_step, constant_poles)
-    bad = ~finite | ~jnp.all(jnp.isfinite(step)) | (code == STATUS_TRACED_FIT_NONFINITE)
-    return step, bad, code != STATUS_OK
-
-
-def _apart(poles, others, flags, span):
-    """The flagged poles whose own columns the frozen step can tell from those of every other pole.
-
-    Two poles a distance d apart span their columns and slopes with a condition that grows as 1/(d span)**3,
-    and the step loses its square. The limit on d span is 1.2 in single and 0.04 in double precision; there
-    the damping slope of an equally strong pair is still right to about 1 %.
-    """
-    limit = (5e3*float(jnp.finfo(poles.dtype).eps)**.5)**(1/3)
-    distance = jnp.abs(poles[:, None] - poles[None, :])*span
-    near = (others | flags)[None, :] & ~jnp.eye(len(poles), dtype=bool) & (distance < limit)
-    return flags & ~jnp.any(near, axis=1)
-
-
-def _with_growing(y, ds, s0, dt, mask, growing, pole_step, constant_poles):
-    """D=1: the value fits the kept poles alone, its derivative also the discarded growing ones.
-
-    A discarded component still moves with the design. Fitted without its
-    column, that motion lands on the kept poles. ``growing`` is ``(poles,
-    flags, turns)`` over all slots. The zero step ``ds`` stays the value.
-    Return it and the zero step of the growing poles. A growing pole that is
-    not :func:`_apart`, and every one of a rank-deficient or non-finite fit,
-    stays out: the derivative is then that of the kept poles alone.
-    """
-    poles, flags, turns = growing
-    poles = jax.lax.stop_gradient(jnp.where(flags, poles, s0))
-    flags = _apart(poles, mask != 0, flags, (len(y)-1)*dt)
-    alone = jnp.zeros_like(ds)
-
-    def whole():
-        active = ((mask != 0) | flags).astype(mask.dtype)
-        clock = () if turns is None else (turns,)
-        step, bad, short = _whole_step(y, poles, active, dt, clock, len(y), (), pole_step, constant_poles)
-        failed = bad | short
-        return jnp.where(failed | flags, ds, step), jnp.where(~failed & flags, step, alone)
-
-    kept, others = jax.lax.cond(jnp.any(flags), whole, lambda: (ds, alone))
-    return _guarded_step(ds, kept, False), _guarded_step(alone, others, False)
-
-
 def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False, *,
                     guard=None, length=None, factors=(), guard_turns=None):
     """Refit with the original blocks, moving only the original joint poles."""
     from rfx.ringdown._jax import (
-        STATUS_GUARD_CAPACITY, STATUS_GUARD_NONFINITE, STATUS_GUARD_RANK, STATUS_OK,
+        STATUS_GUARD_CAPACITY, STATUS_GUARD_NONFINITE, STATUS_GUARD_RANK,
+        STATUS_OK, STATUS_TRACED_FIT_NONFINITE,
     )
 
     s = jax.lax.stop_gradient(s0)
@@ -580,9 +529,16 @@ def _filtered_solve(b, s0, dt, mask, geometry, pole_step, constant_poles=False, 
         def augmented():
             poles = jax.lax.stop_gradient(jnp.where(guard_mask > 0, s_guard, s))
             active = ((mask > 0) | (guard_mask > 0)).astype(mask.dtype)
+            safe = _filtered_safe(poles)
             clock = () if guard_turns is None else (jnp.where(guard_mask > 0, guard_turns, geometry[6]),)
-            step, bad, short = _whole_step(b, poles, active, dt, clock, length, factors, pole_step, constant_poles)
-            reason = jnp.where(bad, STATUS_GUARD_NONFINITE, jnp.where(short, STATUS_GUARD_RANK, STATUS_OK))
+            raw = _filtered_geometry(safe, dt, length, factors, *clock)
+            finite = (jnp.all(jnp.isfinite(poles)) & jnp.all(jnp.isfinite(raw[0]))
+                      & jnp.all(jnp.isfinite(raw[1])))
+            geom = (_filtered_safe(raw[0]), _filtered_safe(raw[1]), *raw[2:])
+            step, _, _, _, code = _filtered_step(b, safe, dt, active, geom, pole_step, constant_poles)
+            bad = ~finite | ~jnp.all(jnp.isfinite(step)) | (code == STATUS_TRACED_FIT_NONFINITE)
+            reason = jnp.where(code != STATUS_OK, STATUS_GUARD_RANK, STATUS_OK)
+            reason = jnp.where(bad, STATUS_GUARD_NONFINITE, reason)
             reason = jnp.where(overflow, STATUS_GUARD_CAPACITY, reason)
             return jnp.where(mask > 0, step, 0), reason.astype(jnp.int32)
 

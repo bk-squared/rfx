@@ -177,8 +177,10 @@ def _weak_port_arms(arms):
     not a power of two moved the probe-assisted error between 0.22 % and
     3.45 % through float32 rounding of which poles sit at the keep boundary
     (the completion itself is scale-invariant: powers of two are
-    bit-identical). At 1200 steps the error is 0.18-0.20 % for six scales
-    and WE tracks it (ratio 0.94-1.0). The short arms run at two
+    bit-identical). At 1200 steps the error was 0.18-0.20 % for six scales
+    while the derivative left the discarded growing poles out (#3930); with
+    them it is 0.02 to 0.14 %, near the float32 noise, so WE is asked to be no
+    less than half the error, not to follow it. The short arms run at two
     source scales, one of them not a power of two, so a configuration that
     is again rounding-marginal shows here.
     The reference is port-only to remain independent of the probe code under test.
@@ -226,7 +228,7 @@ def _weak_port_arms(arms):
             assert w.judged
             if probes:
                 assert w.ok and w.value <= .01 and error <= .01, (amplitude, w.value, error)
-                assert .5 <= w.value / error <= 2., (amplitude, w.value, error)
+                assert w.value >= .5*error, (amplitude, w.value, error)
             else:
                 assert error <= .01 or not w.ok, (amplitude, w.value, error)
 

@@ -436,14 +436,14 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     the frozen Gauss-Newton rule agrees on model tangents, without claiming
     the derivative of a host pencil on arbitrary residual content.
     ``aux['fit_status']`` is private; callback poles and masks survive a
-    residue refusal. D1 computes its value on its own path without checks.
+    residue refusal. D1 executes its existing numerical path without checks.
 
     Derivatives. For D>1, ``guard`` is the four extra outputs of
     ``host_poles(guard=True)``. If any eigenvalues were dropped, the frozen
     pole derivative jointly fits them with the original columns. On D=1
-    nothing is dropped there, but the value fits no discarded growing pole;
-    the pole derivative jointly fits those with the kept ones, except where
-    one is too close to another pole for the working precision. The
+    nothing is dropped, but the value fits no discarded growing pole; the
+    pole derivative jointly fits those with the kept ones
+    (:mod:`rfx.ringdown._growing_step`). The
     residue refit and tail use only the original columns. Capacity, rank
     or finiteness failure of the augmented step gives a NaN derivative
     and a separate ``aux['derivative_status']``, preserving the value.
@@ -485,10 +485,15 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
         tail_arg, turns, guard_turns = tail_arg
         clock = {'turns': jnp.where(mask > 0, turns, 0), 'guard_turns': guard_turns}
     fit_poles = jnp.where(mask > 0, s0, jnp.log(INERT_LAMBDA)/dt)
+    growing = None
+    if not factors:
+        from rfx.ringdown._growing_step import with_growing
+
+        def growing(y, ds):
+            return with_growing(y, ds, s0, dt, mask > 0, role == 1, turns)
     fitted = fit_window(Yw, fit_poles, dt, mask_c, pole_step=_pole_step,
                         constant_poles=mutation == "poles_constant", factors=factors,
-                        return_bounded=bool(factors), guard=guard,
-                        growing=None if factors else (s0, role == 1, turns), **clock)
+                        return_bounded=bool(factors), guard=guard, growing=growing, **clock)
     if factors and guard is not None:
         fitted, derivative_status = fitted
     if factors:
