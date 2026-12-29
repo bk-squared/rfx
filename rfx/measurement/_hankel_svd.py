@@ -109,8 +109,8 @@ def _partial_svd(y, columns, sv_rel, fits: Callable[[int], bool], *, full_fits=F
     bound, with at least ten discarded Ritz values present in the sketch.
     A block starts only if its shortest pass fits the budget. Without memory for the
     full SVD the budget is that SVD's count. With it (``full_fits``) the budget is
-    ``FULL_SVD_SPEED`` times smaller, so an attempt that fails costs about as long as the
-    full SVD; one that would have succeeded just beyond the budget is lost. The first
+    ``FULL_SVD_SPEED`` times smaller, so an attempt that fails takes about one to two times
+    as long as the full SVD; one that would have succeeded just beyond the budget is lost. The first
     sketch bounds the singular values from below and the spectra bound the largest from
     above, so a block shown to be full grows without iterating.
     """
