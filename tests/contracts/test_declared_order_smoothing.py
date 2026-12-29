@@ -243,7 +243,7 @@ def test_forward_refuses_smoothed_bodies_that_a_traced_mesh_can_move(before_step
             sim.add(shape, material='low' if eps == 4. else 'high')
         return sim.forward(n_steps=2, skip_preflight=True, subpixel_smoothing=True).time_series
 
-    with pytest.raises(RfxUnsupported, match=r'traced dz_profile.*ends at z=.*nominal_profiles'):
+    with pytest.raises(RfxUnsupported, match=r'traced dz_profile.*has a surface at z=.*nominal_profiles'):
         jax.jit(forward)(0.)
 
 

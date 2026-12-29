@@ -956,7 +956,7 @@ def test_a_box_that_ends_beside_an_absorber_is_continued_into_it(mesh, side, mat
     assert np.abs(aligned).max() > 0
     np.testing.assert_array_equal(call(1e-8, widths), aligned)
     if mesh == "traced" and side == "hi":
-        with pytest.raises(TracedStructureRefusal, match="ends at x=0.0079999 m"):
+        with pytest.raises(TracedStructureRefusal, match="surface at x=0.0079999 m"):
             call(1e-7, widths)
         return
     assert np.abs(np.asarray(call(1e-7, widths)) - aligned).max() > .1 * np.abs(aligned).max()
@@ -1160,13 +1160,16 @@ def test_traced_widths_take_a_face_in_the_band(gap, runs, wall):
         return field(widths, nominal_profiles={"z": np.full(8, MM)})
 
     widths = jnp.full(8, MM)
-    if runs:
+    if wall == "pec":
+        with pytest.raises(TracedStructureRefusal, match="traced dz_profile.*'mag' has a surface at z="):
+            jax.jit(traced)(widths)
+    elif runs:
         plain = np.asarray(field(np.full(8, MM)))
         found = jax.jit(jax.value_and_grad(traced))(widths)[0], jax.vmap(traced)(widths[None])[0]
         assert plain != 0
         np.testing.assert_allclose(found, plain, rtol=0, atol=9 * np.spacing(np.abs(plain)))
     else:
-        with pytest.raises(RfxUnsupported, match="traced mesh dimension dz_profile"):
+        with pytest.raises(RfxUnsupported, match="traced (mesh dimension )?dz_profile"):
             jax.jit(traced)(widths)
 
 

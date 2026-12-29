@@ -6,25 +6,27 @@ import pytest
 
 from rfx import Box, Cylinder, GaussianPulse, Simulation, Sphere
 from rfx._traced_refusal import TracedStructureRefusal
+from rfx.boundaries.spec import BoundarySpec
 from rfx.core.jax_utils import is_tracer
 from rfx.model.graded_admission import NominalProfile
 
 D, CELLS, MOVED = 1e-3, 12, 4
 
 
-def record(delta, body, smoothing=True, *, follow=False, window=None, nominal=True, entry="forward"):
+def record(delta, body, smoothing=True, *, follow=False, window=None, nominal=True, boundary="pec"):
     traced = is_tracer(delta)
     cells = np.full(CELLS, D)
     widths = jnp.asarray(cells).at[MOVED].add(delta) if traced else cells + delta*(np.arange(CELLS) == MOVED)
     declared = {"z": NominalProfile(cells, window) if window else cells} if traced and nominal else None
-    sim = Simulation(freq_max=20e9, domain=(4*D, 4*D, CELLS*D if traced else 0.), dx=D, boundary="pec",
+    faces = BoundarySpec(x="pec", y="pec", z=boundary)
+    sim = Simulation(freq_max=20e9, domain=(4*D, 4*D, CELLS*D if traced else 0.), dx=D, boundary=faces, cpml_layers=4,
                      dz_profile=widths, dt=.4*D/299792458., dt_min_cell=.8*D, nominal_profiles=declared)
     sim.add_material("board", eps_r=4.)
     shift = delta if follow else 0.
     sim.add(body(lambda k: k*D + (shift if k > MOVED else 0.)), material="board")
     sim.add_source((2*D, 2*D, 2*D), "ex", waveform=GaussianPulse(f0=10e9, bandwidth=.8))
     sim.add_probe((2*D, 2*D, 3*D), "ex")
-    return getattr(sim, entry)(n_steps=300, skip_preflight=True, subpixel_smoothing=smoothing).time_series[:, 0]
+    return sim.forward(n_steps=300, skip_preflight=True, subpixel_smoothing=smoothing).time_series[:, 0]
 
 
 def box(lo, hi):
@@ -50,7 +52,7 @@ def slope(body, smoothing=True, **options):
                                       (ball, "0.0039")],
                          ids=["top on a node", "bottom on a node", "top between nodes", "rod", "ball"])
 def test_a_body_that_can_move_is_refused_in_every_calling_mode(body, at, call):
-    with pytest.raises(TracedStructureRefusal, match=f"'board' ends at z={at} m.*subpixel_smoothing=False.*traced_cells"):
+    with pytest.raises(TracedStructureRefusal, match=f"'board' has a surface at z={at} m.*subpixel_smoothing=False.*traced_cells"):
         call(lambda d: record(d, body))
 
 
@@ -62,15 +64,54 @@ def test_the_refusal_covers_every_way_to_declare_the_mesh(options):
         slope(box(0, 5), **options)
 
 
-def central(body, smoothing=True):
-    h = 5e-3*D
-    return (np.asarray(record(h, body, smoothing, follow=True)) - np.asarray(record(-h, body, smoothing, follow=True)))/(2*h)
+def central(body, smoothing=True, **options):
+    h = 2e-2*D
+    up, down = (np.asarray(record(s*h, body, smoothing, follow=True, **options)) for s in (1, -1))
+    return (up - down)/(2*h)
 
 
 @pytest.mark.parametrize("body", [box(0, 3), box(0, 3.4), box(0, 4)], ids=["on a node", "between nodes", "where the window starts"])
 def test_a_body_before_the_window_keeps_its_smoothed_derivative(body):
     truth = central(body)
     assert np.max(abs(slope(body, window=(4, 6)) - truth)) <= 2e-2*np.max(abs(truth))
+
+
+@pytest.mark.parametrize("body", [box(0, 12), lambda z: Cylinder((2*D, 2*D, z(12)/2), 1.4*D, z(12), axis="z")], ids=["box", "rod"])
+def test_a_body_through_the_whole_axis_passes_into_an_absorber_and_not_to_a_metal_wall(body):
+    """The absorber continues the body behind the moving wall; a metal wall leaves its drawn end behind."""
+    truth = central(body, boundary="cpml")
+    assert np.max(abs(slope(body, boundary="cpml") - truth)) <= 2e-2*np.max(abs(truth))
+    with pytest.raises(TracedStructureRefusal, match="surface at z=0.012 m"):
+        slope(body)
+
+
+def test_a_curved_surface_that_passes_the_end_of_the_axis_is_refused():
+    with pytest.raises(TracedStructureRefusal, match="the Sphere of 'board'"):
+        slope(lambda z: Sphere((2*D, 2*D, 6*D), 7*D), boundary="cpml")
+
+
+def test_a_radius_hidden_by_jit_is_refused():
+    def both(delta, radius):
+        return record(delta, lambda z: Sphere((2*D, 2*D, 5.3*D), radius))
+
+    with pytest.raises(TracedStructureRefusal, match="an end that cannot be read here"):
+        jax.jit(lambda radius: jax.jvp(lambda d: both(d, radius), (0.,), (1.,)))(1.4*D)
+
+
+@pytest.mark.parametrize("cells, width, declared, top", [(8, 1.25, 10., 8.75), (12, 1., 10., 10.), (12, 1., 10., 11.)],
+                         ids=["cells wider than dx", "profile past the domain", "body past the domain"])
+@pytest.mark.parametrize("boundary", ["pec", "cpml"])
+def test_without_nominal_widths_the_end_of_the_axis_is_not_guessed(cells, width, declared, top, boundary):
+    def run(delta):
+        sim = Simulation(freq_max=20e9, domain=(4*D, 4*D, declared*D), dx=D, dt=.4*D/299792458., dt_min_cell=.8*D, cpml_layers=4,
+                         boundary=BoundarySpec(x="pec", y="pec", z=boundary), dz_profile=jnp.full(cells, width*D).at[4].add(delta))
+        sim.add_material("board", eps_r=4.)
+        sim.add(Box((0., 0., 0.), (4*D, 4*D, top*D)), material="board")
+        sim.add_probe((2*D, 2*D, 0.), "ez")
+        return sim.forward(n_steps=2, skip_preflight=True, subpixel_smoothing=True).time_series
+
+    with pytest.raises(TracedStructureRefusal, match="has a surface at z="):
+        jax.jvp(run, (0.,), (1.,))
 
 
 def test_without_smoothing_the_derivative_is_that_of_the_thicker_body():
