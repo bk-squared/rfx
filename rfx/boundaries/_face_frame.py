@@ -32,9 +32,10 @@ def write_plane(field, axis, row, value, when):
     kernel read the field that it writes, and XLA then rebuilds the whole field
     on a GPU for one plane, once per write and step.
     """
-    edge = tuple(row if a == axis else slice(None) for a in range(field.ndim))
-    plane = _optimization_barrier(jnp.where(when, value, field[edge]))
-    return field.at[edge].set(plane)
+    at = _optimization_barrier(jnp.int32(row % field.shape[axis]))
+    old = jax.lax.dynamic_slice_in_dim(field, at, 1, axis)
+    new = value if jnp.ndim(value) == 0 else jnp.expand_dims(value, axis)
+    return jax.lax.dynamic_update_slice_in_dim(field, jnp.where(when, new, old).astype(field.dtype), at, axis)
 
 
 def needs_face_frame(shape, faces, frame, owned):
