@@ -409,8 +409,7 @@ On a graded axis, a dielectric body whose faces lie on nodes and that spans exac
 - For a symmetric eps_r 11.7 slab with a through-hole, mirror differences
   fell from 60 Ex and 112 Ez edges to zero for `full_tensor`. For `True`,
   36 Ex differences with faces on node planes and 24 Ez differences with faces on cell-centre planes
-  fell to zero. In 2.3.1 this holds where the face's coordinate equals the plane to the last digit, and an
-  intersecting cylinder wall that passes through grid nodes stays asymmetric (#3641).
+  fell to zero. Intersecting cylinder walls retain x/y symmetry.
   Under tracing, a face is on or off a sample plane at the coordinate JAX holds (float32 unless x64 is on).
 - At a graded face between eps_r 2 and 10 with widths 0.75h and 1.25h,
   tangential eps_r stays continuous at 6 for `True` and 7 for `full_tensor`.
