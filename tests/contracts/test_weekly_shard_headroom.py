@@ -47,11 +47,12 @@ When this fails, add shards to `validation.yml` (`group:` and `--splits`).
 """
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 from pytest_split.algorithms import Algorithms
+
+from scripts.ci.merge_test_durations import load_durations
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER_SPREAD = 1.78
@@ -94,7 +95,7 @@ def projected_shard_seconds(largest_recorded_s: float) -> float:
 
 def test_the_largest_weekly_shard_fits_its_budget():
     shards, limit_s, fraction = _weekly_shards_limit_fraction()
-    durations = json.loads((REPO_ROOT / ".test_durations_weekly").read_text(encoding="utf-8"))
+    durations = load_durations(REPO_ROOT / ".test_durations_weekly")
     largest = largest_group_seconds(durations, shards)
     projected = projected_shard_seconds(largest)
     assert projected <= fraction * limit_s, (

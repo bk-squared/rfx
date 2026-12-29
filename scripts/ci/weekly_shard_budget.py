@@ -8,9 +8,9 @@ import time
 from pathlib import Path
 
 if __name__ == "__main__" and not __package__:
-    from merge_test_durations import round_price
+    from merge_test_durations import load_durations, round_price
 else:
-    from scripts.ci.merge_test_durations import round_price
+    from scripts.ci.merge_test_durations import load_durations, round_price
 
 # pytest-split 0.11 drops a setup or teardown phase longer than this from a stored price.
 SETUP_TEARDOWN_LIMIT_S = 600
@@ -120,7 +120,7 @@ def main() -> int:
         f"shard wall time: {elapsed / 60:.1f} min of a {args.limit_minutes:g} min "
         f"limit ({elapsed / limit * 100:.1f} %)"
     )
-    recorded = json.loads(args.recorded.read_text(encoding="utf-8"))
+    recorded = load_durations(args.recorded)
     ran = None
     try:
         measured = json.loads(args.measured.read_text(encoding="utf-8"))
