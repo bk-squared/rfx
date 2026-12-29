@@ -65,7 +65,9 @@ The far field is a Fourier transform of the recorded surface fields, so the
 run must last until the fields have died out. rfx judges that from your probe
 records: when a run has an NTFF box, it warns if a probe is still ringing at
 the end, and warns that the check is missing if you added no probe. Put the
-probe where the field is live but not on the source cell.
+probe where the field is live but not on the source cell. To judge the far field in
+the directions you read instead of a probe, declare an `NTFFWitness`
+([how it works](/rfx/check/simulation-time/#how-the-checks-work)).
 
 ### Placing the box
 

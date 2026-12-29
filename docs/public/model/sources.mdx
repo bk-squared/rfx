@@ -130,9 +130,9 @@ outside is the structure's response alone.
 | Argument | Default | Meaning |
 |---|---|---|
 | `direction` | `"+x"` | `"+x"` or `"-x"` |
-| `polarization` | `"ez"` | `"ez"` or `"ey"`, the E component of the incident wave; `"s"` or `"p"` for an oblique closed box |
+| `polarization` | `"ez"` | `"ez"` or `"ey"`, the E component of the incident wave; for an oblique wave `"s"` (TE) or `"p"` (TM) |
 | `angle_deg` | 0 | angle from the x axis, below 90°, for the plane wave without a closed box |
-| `theta_deg`, `phi_deg` | 0, 0 | the direction of an oblique wave in a closed box (`closed_box=True`), about x; rfx takes the nearest lattice direction within `direction_tol_deg` (0.1°), and `sim.tfsf_incidence()` reports the direction it realized |
+| `theta_deg`, `phi_deg` | 0, 0 | the direction of an oblique wave in a closed box (`closed_box=True`), about x; rfx takes the nearest lattice direction within `direction_tol_deg` (0.1°), and `sim.tfsf_incidence()` reports the direction it realized. With `angle_deg` on a periodic slab, `phi_deg` alone turns the plane of incidence about x (uniform 3-D mesh, `method="bloch"`): 0 is the xy plane, 90 the xz plane |
 | `method` | `"bloch"` | for oblique incidence: `"bloch"` makes the side axis periodic with the matching phase; `"methodB"` absorbs on it |
 | `closed_box` | `False` | `True`: a finite box with six faces around the structure, for a single scatterer; `False`: two planes across the domain |
 | `f0`, `bandwidth`, `amplitude` | `freq_max/2`, 0.5, 1 | the pulse |
@@ -153,6 +153,8 @@ Flux monitors in front of and behind a periodic slab then give its reflected and
 transmitted power at θ(f). Subtract the same run without the slab with
 `subtract_flux_monitors` before you read the reflected power, use the same fixed
 `n_steps` in both runs, and read only frequencies where θ(f) is below 90°.
+For the complex coefficients at `phi_deg=0`, record DFT planes and call
+[`slab_coefficients`](/rfx/api/results/).
 
 ### Waveforms
 
@@ -160,6 +162,7 @@ transmitted power at θ(f). Subtract the same run without the slab with
 |---|---|---|
 | `GaussianPulse` | derivative of a Gaussian, no carrier, corrected so that it starts at exactly zero and its time integral is zero | `f0`, `bandwidth=0.5`, `amplitude=1.0`, `cutoff=3.0` (at least 2.5) |
 | `ModulatedGaussian` | a carrier at `f0` under a Gaussian envelope | `f0`, `bandwidth=0.5`, `amplitude=1.0`, `cutoff=5.0` |
+| `SinSquaredPulse` | a carrier at `f0` under a sin² envelope, exactly zero after `duration` seconds | `f0`, `duration`, `amplitude=1.0` |
 | `CWSource` | a sine at `f0`, switched on over `ramp_steps` cycles of `f0` (not time steps) | `f0`, `amplitude=1.0`, `ramp_steps=50` |
 | `CustomWaveform` | your function of time, `func(t)` with t in seconds ([when it acts](#when-the-waveform-acts)) | `func` |
 

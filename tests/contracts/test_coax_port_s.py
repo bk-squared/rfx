@@ -14,7 +14,8 @@ import pytest
 from rfx import Simulation
 from rfx.geometry import Cylinder
 from tests._coax_calculator_stand_in import open_end
-from tests.contracts.test_coax_port_model_and_drive import scene, capture, actual_layout
+from tests.contracts.test_coax_port_model_and_drive import (
+    scene, capture, actual_layout, without_the_end_correction)
 
 
 BINS = np.array([4e9, 5e9, 6e9])
@@ -103,13 +104,16 @@ def open_observation(result, *, include_records):
 @pytest.fixture(scope='module')
 def a1_results():
     with pytest.MonkeyPatch.context() as patch:
+        without_the_end_correction(patch)
         expected_model = capture(patch, scene(), 'calculator')
     with pytest.MonkeyPatch.context() as patch:
         actual_model = capture(patch, scene(), 'run')
     identity(actual_model, expected_model, 'A1 identity',
              ('materials', 'pec_edge_masks', 'sources', 'mag_sources'))
-    expected = scene().compute_coaxial_line_reflection(
-        termination='open', n_steps=STEPS, freqs=BINS)
+    with pytest.MonkeyPatch.context() as patch:
+        without_the_end_correction(patch)
+        expected = scene().compute_coaxial_line_reflection(
+            termination='open', n_steps=STEPS, freqs=BINS)
     result = scene().run(n_steps=STEPS, s_param_freqs=BINS, skip_preflight=True)
     return open_observation(result, include_records=True), deepcopy(expected)
 

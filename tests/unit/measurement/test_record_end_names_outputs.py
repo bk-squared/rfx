@@ -79,6 +79,13 @@ def test_run_names_every_unguarded_record(scene, statuses, reads, spoken, monkey
     assert [r['status'] for r in rows] == statuses
     assert [r['reads'] for r in rows] == reads
     _assert_names(_messages(caught), spoken)
+    if scene == 6:
+        from rfx.measurement.farfield import compute_far_field
+
+        coverage = result.settling_witness['coverage']
+        assert any(c['name'] == 'NTFF box' and c['verdict'] == 'covered' for c in coverage)
+        ff = compute_far_field(result.ntff_data, result.ntff_box, result.grid, [0.], [0.])
+        assert ff.witness is None
 
 
 def _row(status, reads):

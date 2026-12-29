@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from rfx import GaussianPulse, NTFFWitness, Simulation
 from rfx.grid import Grid
 from rfx.measurement.drive_fields import (
     drive_field, normalized_far_fields, reference_plane_fields,
@@ -78,3 +79,34 @@ def test_unmatched_or_duplicate_bins_keep_raw_faces(freqs):
     with pytest.raises(ValueError, match="unique realized S bin"):
         normalized_far_fields((field,), grid, [.3], [.5])
     np.testing.assert_array_equal(field.ntff_data.x_lo[:, 0, 0, 0], [1j, 1j])
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("ports", [1, 2])
+def test_a_witness_leaves_the_drive_fields_as_they_are(graded, ports):
+    """A witness declared for the whole run neither stops nor changes the pattern read from each drive."""
+    angles = (np.array([.5, 1.2]), np.array([.3]))
+
+    def patterns(**witness):
+        mesh = {"dz_profile": np.array([1e-3] * 6 + [.8e-3] * 5 + [1.2e-3] * 5)} if graded else {}
+        sim = Simulation(freq_max=10e9, domain=(.016, .016, 0 if graded else .016), dx=1e-3,
+                         boundary="cpml", cpml_layers=6, **mesh)
+        for x in (.006, .010)[:ports]:
+            sim.add_port((x, .008, .008), "ez", impedance=50.,
+                         waveform=GaussianPulse(f0=6e9, bandwidth=.8))
+        sim.add_ntff_box((.002, .002, .002), (.014, .014, .013), freqs=np.array([5e9, 7e9]), **witness)
+        result = sim.run(n_steps=700, skip_preflight=True, compute_s_params=True,
+                         s_param_freqs=np.array([5e9, 7e9]))
+        assert len(result.drive_fields) == ports
+        raw = [compute_far_field(f.ntff_data, f.ntff_box, result.grid, *angles) for f in result.drive_fields]
+        return result, [*raw, *normalized_far_fields(result.drive_fields, result.grid, *angles)]
+
+    directions = tuple((float(t), float(p)) for t in angles[0] for p in angles[1])
+    plain, expected = patterns()
+    judged, measured = patterns(witness=NTFFWitness((0, 1), directions))
+    assert judged.ntff_box.witness is not None
+    for got, want in zip(measured, expected, strict=True):
+        assert got.witness is None
+        assert np.max(np.abs(want.E_theta)) > 0
+        np.testing.assert_array_equal(got.E_theta, want.E_theta)
+        np.testing.assert_array_equal(got.E_phi, want.E_phi)

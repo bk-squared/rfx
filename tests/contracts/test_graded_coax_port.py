@@ -230,7 +230,7 @@ def test_the_absorber_reads_the_fixed_end_width_beside_a_window():
 
 
 def test_the_derivative_of_s11_follows_the_solved_difference():
-    """The plate's edge moves by one eighth of a cell to either side."""
+    """The plate's edge moves by a quarter of a cell to either side; on a shorter step the float32 rounding of S11 shows."""
     plate = ((3 * H, .003, .001), (.0105, .009, .0015))
 
     def power(delta, traced):
@@ -239,6 +239,6 @@ def test_the_derivative_of_s11_follows_the_solved_difference():
         return jnp.stack([s11.real, s11.imag]) @ jnp.asarray([1., 2., 3.], jnp.float32)
 
     _, slope = jax.jvp(lambda d: power(d, True), (jnp.float32(0),), (jnp.float32(1),))
-    solved = (np.asarray(power(H / 8, False), float) - np.asarray(power(-H / 8, False), float)) / (H / 4)
+    solved = (np.asarray(power(H / 4, False), float) - np.asarray(power(-H / 4, False), float)) / (H / 2)
     print('dS11/dx', np.asarray(slope).tolist(), 'solved', solved.tolist())
     assert np.max(np.abs(np.asarray(slope) - solved)) <= 1e-2 * np.max(np.abs(solved))

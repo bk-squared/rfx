@@ -575,7 +575,16 @@ def add_tfsf_source(
     refusal threshold; max_component bounds the exhaustive integer search.
 
     For a Bloch slab, ``angle_deg`` tilts the carrier in xy for ``ez``
-    (TE) or ``p`` (TM), and in xz for ``ey`` (TE). The 3D uniform
+    (TE) or ``p`` (TM), and in xz for ``ey`` (TE). On a uniform 3D
+    mesh, ``phi_deg`` turns the plane of incidence of ``s`` (TE) or
+    ``p`` (TM) about x from xy (0) toward xz (90): the transverse
+    wavevector is k_t (cos phi, sin phi), E of ``s`` points along
+    (-sin phi, cos phi) and the transverse E of ``p`` along
+    (cos phi, sin phi) in (y, z), on fine cells: on coarse ones
+    they follow the wavevector of the mesh. A wave at nonzero
+    ``phi_deg`` whose phases per cell along y and z, both without sign,
+    add up to more than 0.9999 of half a wavelength is refused.
+    ``s`` at zero phi is ``ez``. The
     xy TM wave has Ex, Ey and Hz. At zero angle ``p`` uses the ordinary
     Ey line and its default differentiated Gaussian. At oblique incidence
     ``amplitude`` is the size of the whole E vector.
@@ -660,8 +669,8 @@ def add_tfsf_source(
     if closed_box:
         validate_declaration(self, theta_deg, phi_deg, direction_tol_deg,
                              max_component, polarization, direction, angle_deg, waveform, margin)
-    elif (theta_deg, phi_deg, direction_tol_deg, max_component) != (0.0, 0.0, 0.1, 100):
-        raise ValueError("theta_deg/phi_deg/direction_tol_deg/max_component require closed_box=True")
+    elif (theta_deg, direction_tol_deg, max_component) != (0.0, 0.1, 100):
+        raise ValueError("theta_deg/direction_tol_deg/max_component require closed_box=True")
     waveform = resolve_waveform(waveform, angle_deg, method)
     from rfx.boundaries.tfsf import validate_source_boundary
     validate_source_boundary(self, closed_box=closed_box)
@@ -671,11 +680,11 @@ def add_tfsf_source(
         raise ValueError(
             f"TFSF plane-wave source requires mode='3d', '2d_tmz', or '2d_tez', got {self._mode!r}"
         )
-    if not closed_box and polarization == "p":
-        from rfx.sources.tfsf import validate_slab_tm
-        validate_slab_tm(angle_deg, method, phi_deg)
-        if self._mode != "3d":
-            raise RfxUnsupported("Slab polarization='p' requires a uniform 3D grid.")
+    if not closed_box:
+        from rfx.sources.tfsf import validate_slab_tilt
+        validate_slab_tilt(polarization, angle_deg, method, phi_deg)
+        if self._mode != "3d" and (polarization in ("s", "p") or phi_deg != 0):
+            raise RfxUnsupported("Slab polarization='s' or 'p' requires a uniform 3D grid.")
     transverse = "" if closed_box else (
         "z" if method == "methodB" and is_oblique(angle_deg) else "yz")
     if any(axis not in transverse for axis in self._periodic_axes):
@@ -689,8 +698,8 @@ def add_tfsf_source(
         raise ValueError(f"bandwidth must be positive, got {bandwidth}")
     if margin < 1:
         raise ValueError(f"margin must be >= 1, got {margin}")
-    if polarization not in (("ez", "ey", "s", "p") if closed_box else ("ez", "ey", "p")):
-        raise ValueError(f"Expected 'ez', 'ey' or 'p' on the slab, got polarization={polarization!r}")
+    if polarization not in ("ez", "ey", "s", "p"):
+        raise ValueError(f"Expected polarization 'ez', 'ey', 's' or 'p', got {polarization!r}")
     if direction not in ("+x", "-x"):
         raise ValueError(f"direction must be '+x' or '-x', got {direction!r}")
     if abs(angle_deg) >= 90.0:

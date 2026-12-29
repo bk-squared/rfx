@@ -77,15 +77,25 @@ def is_oblique(angle_deg):
 
 def slab_electric_component(polarization):
     """Tangential electric component at the x faces of a plane-wave slab."""
-    return "ey" if polarization == "p" else polarization
+    return {"p": "ey", "s": "ez"}.get(polarization, polarization)
 
 
-def validate_slab_tm(angle_deg, method, phi_deg):
-    """Keep an unsupported tilt from falling through to the Ey line."""
-    if method != "bloch" or phi_deg != 0:
-        raise RfxUnsupported("Slab polarization='p' requires method='bloch' and phi_deg=0 (xy incidence).")
-    if not np.isfinite(angle_deg) or (angle_deg != 0 and not is_oblique(angle_deg)):
-        raise ValueError("Slab polarization='p' needs angle_deg=0 or 0.01 < |angle_deg| < 90.")
+def validate_slab_tilt(polarization, angle_deg, method, phi_deg):
+    """Keep a tilt that a slab line does not carry from falling through to another line."""
+    if polarization in ("s", "p"):
+        if method != "bloch":
+            raise RfxUnsupported(f"Slab polarization={polarization!r} requires method='bloch'.")
+        if not np.isfinite(angle_deg) or (angle_deg != 0 and not is_oblique(angle_deg)):
+            raise ValueError(f"Slab polarization={polarization!r} needs angle_deg=0 or 0.01 < |angle_deg| < 90.")
+    if phi_deg != 0:
+        if polarization not in ("s", "p"):
+            raise RfxUnsupported("phi_deg on the slab requires polarization='s' or 'p': 'ez' tilts in xy "
+                                 "and 'ey' in xz.")
+        if not np.isfinite(phi_deg):
+            raise ValueError(f"phi_deg must be finite, got {phi_deg}")
+        if not is_oblique(angle_deg):
+            raise ValueError("phi_deg turns the plane of incidence, which angle_deg=0 does not have; "
+                             "give a tilt in angle_deg or leave phi_deg at 0.")
 
 
 def resolve_waveform(waveform, angle_deg, method):
@@ -418,10 +428,9 @@ def init_tfsf(
             polarization=polarization, direction=direction, theta_deg=theta_deg,
             phi_deg=phi_deg, direction_tol_deg=direction_tol_deg,
             max_component=max_component, waveform=waveform, n_steps=n_steps, dtype=dtype)
-    if polarization == "p":
-        validate_slab_tm(angle_deg, method, phi_deg)
-        if angle_deg == 0:
-            polarization = slab_electric_component(polarization)
+    validate_slab_tilt(polarization, angle_deg, method, phi_deg)
+    if polarization == "s" or angle_deg == 0:
+        polarization = slab_electric_component(polarization) if phi_deg == 0 else polarization
     if waveform == "continuous_wave" and is_oblique(angle_deg):
         raise ValueError(
             "waveform='continuous_wave' is only supported at normal incidence "
@@ -485,6 +494,7 @@ def init_tfsf(
             aux_cpml_r_asymptotic=aux_cpml_r_asymptotic,
             far_wall=far_wall,
             peak_shift=peak_shift,
+            phi_deg=phi_deg,
         )
     if nx <= 0:
         raise ValueError(f"nx must be positive, got {nx}")
@@ -670,10 +680,10 @@ def _realize_tfsf(entry, grid, freq_max, *, angle_override, dtype, n_steps=None,
     if bounds_only and entry.closed_box:
         from rfx.sources.tfsf_discrete_plane_wave import box_bounds
         return box_bounds(grid.shape, grid.cpml_layers, entry.margin, face_pads=pads), None
-    if not entry.closed_box and entry.polarization == "p":
+    if not entry.closed_box and (entry.polarization == "p" or entry.phi_deg != 0):
         from rfx.grid import Grid
         if not isinstance(grid, Grid) or grid.mode != "3d":
-            raise RfxUnsupported("Slab polarization='p' requires a uniform 3D grid.")
+            raise RfxUnsupported("Slab polarization='p' or nonzero phi_deg requires a uniform 3D grid.")
     refuse_graded_propagation_axis(entry, grid)
     if bounds_only and entry.method == "bloch" and is_oblique(entry.angle_deg):
         from types import SimpleNamespace
@@ -692,7 +702,7 @@ def _realize_tfsf(entry, grid, freq_max, *, angle_override, dtype, n_steps=None,
     if angle_override is not None:
         from rfx.sources.tfsf_2d import _build_bloch
         return _build_bloch(grid.nx, dx=dx, dt=grid.dt, theta_deg=entry.angle_deg,
-                            angle_override=angle_override, **common)
+                            phi_deg=entry.phi_deg, angle_override=angle_override, **common)
     pair = init_tfsf(
         grid.nx, dx, grid.dt, **common,
         angle_deg=entry.angle_deg, method=entry.method, closed_box=entry.closed_box,

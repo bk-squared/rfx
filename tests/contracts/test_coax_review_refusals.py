@@ -477,3 +477,14 @@ def test_realized_coax_refusal_before_run(monkeypatch, entry):
     error = refusal(monkeypatch, sim, entry, r'user PEC in front.*pin.s tip node')
     print(row)
     check_realized_coax_refusal(row, error)
+
+
+def test_the_transition_refuses_a_magnetic_medium_in_its_line():
+    """The line's fill carries the drawn impedance in its permeability; a declared one would be multiplied by it."""
+    from tests._coax_msl_instrument_fixture import FEED_X, GROUND, Y_C, build_instrument_junction, instrument_kwargs
+    sim = build_instrument_junction()
+    x, _, z = sim._coaxial_ports[0].position
+    sim.add_material('magnetic', eps_r=2.1, mu_r=4.)
+    sim.add(Box((x-1e-3, Y_C-1e-3, z-6e-3), (x+1e-3, Y_C+1e-3, z-4e-3)), material='magnetic')
+    with pytest.raises(RfxUnsupported, match='mu_r != 1 inside the bore'):
+        sim.compute_coax_msl_transition(**instrument_kwargs(1))

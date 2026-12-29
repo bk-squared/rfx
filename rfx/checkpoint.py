@@ -266,12 +266,11 @@ def save_materials(path: str | Path, materials: MaterialArrays) -> None:
     a material raises ``RfxUnsupported`` before creating or replacing a file.
     """
     from rfx.errors import RfxUnsupported
-    from rfx.model.tensor_operands import step_tensor
     if materials.eps_r_cells_xyz is not None or materials.sigma_cells_xyz is not None:
         raise ValueError("save_materials cannot store CellComponents. Save the override arrays "
                          "separately and supply them again to forward().")
     _require_h5py()
-    if step_tensor(materials, None) is not None:
+    if materials.components is not None and materials.components.has_tensor:
         raise RfxUnsupported(
             "save_materials cannot store attached tensor operands in HDF5. "
             "Reuse the original material or rebuild it with the same grid and tensor inputs."

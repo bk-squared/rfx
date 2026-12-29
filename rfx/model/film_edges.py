@@ -36,11 +36,15 @@ FED_IN_PART = ("a conductor or a port joins part of an end of the film, so curre
 
 
 class FilmSheet(NamedTuple):
-    """One Box film with its solved in-plane spans, like a PEC sheet's."""
+    """One Box film with its solved in-plane spans, like a PEC sheet's.
+
+    ``along`` says for each axis whether current can run along a free edge of the film that lies across it.
+    """
 
     entry: int
     sheet: object
     ohms: float
+    along: tuple
 
 
 def film_ohms(conductor):
@@ -279,18 +283,20 @@ def film_sheets(ctx) -> tuple:
         unchecked = unchecked_film_edge(
             ohms, max((cell for cell in beside if cell is not None), default=0.0), ctx.sim._freq_max)
         result: list = [None, None, None]
+        along = [False] * 3
         for a, other in zip(tangents, tangents[::-1]):
             span, across = spans[a], spans[other]
             if span is None:
                 continue
-            reason = unchecked or (
-                FED_IN_PART if in_part else
-                "" if across is not None and across.free_lo and across.free_hi else CURRENT_ALONG)
+            fed_reason = (FED_IN_PART if in_part else
+                          "" if across is not None and across.free_lo and across.free_hi else CURRENT_ALONG)
+            along[a] = bool(fed_reason and (span.free_lo or span.free_hi))
+            reason = unchecked or fed_reason
             result[a] = (span if not reason else
                          _covered(span, ctx.nodes[a][:ctx.grid.shape[a]], ctx.sim._domain[a], reason))
         sheet = RealizedSheet(**{f.name: getattr(spec, f.name) for f in fields(spec)},
                               entity_id=f"thin_conductor[{i}]", solved_spans=tuple(result))
-        out.append(FilmSheet(i, sheet, ohms))
+        out.append(FilmSheet(i, sheet, ohms, tuple(along)))
     return tuple(out)
 
 

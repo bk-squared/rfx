@@ -125,13 +125,14 @@ def test_a_admitted_host_calls(monkeypatch, eps, form):
         argument = jnp.stack([value] * 4)
         expected = 4
     executions = []
-    count_nonzero = np.count_nonzero
+    products = pole_stability._products
 
-    def count_host(value, *args, **kwargs):
-        executions.append(1)
-        return count_nonzero(value, *args, **kwargs)
+    def count_host(module, *args):
+        if module is np:
+            executions.append(1)
+        return products(module, *args)
 
-    with patch.object(np, 'count_nonzero', count_host):
+    with patch.object(pole_stability, '_products', count_host):
         jax.block_until_ready(program(argument))
         jax.effects_barrier()
     assert len(executions) == expected, (form, eps, len(executions))

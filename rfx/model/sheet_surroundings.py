@@ -13,7 +13,8 @@ from rfx.backend import backend_class
 from rfx.core.jax_utils import is_tracer
 from rfx.mesh_edges import EDGE_OFFSET, EDGE_RULE_TEXT, EdgeOffset, judged_edge_offset
 
-DIELECTRIC_FACE = "the sheet ends on a dielectric face"
+DIELECTRIC_FACE = ("the sheet ends on a dielectric face. This offset is that of a thin sheet lying in a face, "
+                   "not of a wall that ends on one")
 THICK_METAL = "the metal is one cell thick or thicker at the edge"
 ONE_CELL_GAP = "the gap beside the edge is one cell wide"
 CLOSED_GAP = "the gap beside the edge is one cell wide and the rule would close it"

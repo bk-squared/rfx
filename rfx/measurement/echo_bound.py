@@ -53,6 +53,72 @@ def _response(pole, frequency, lorentz):
     return xp.where(active, strength / xp.where(active, denominator, 1.), 0.)
 
 
+def _edge_bound(grid, medium, mu, freqs, configs):
+    """Invert the stored ADE rows and bound each edge before taking the spatial maximum.
+
+    In x = 4 sin(omega dt / 2)^2 the squared oscillator denominator is
+    (r - (1-d/2)x)^2 + d^2 x (1 - x/4). Its minimum, with the last factor at the band's end, is the vertex
+    clipped to the read band, or DC. Include the rounding of the stored
+    restoring term when testing a band endpoint. A Debye row and Ohmic current
+    fall with the frequency and are read at the lowest bin: conductivity
+    averaged across a face is a Debye row of long relaxation, and its value at
+    DC would grow without limit as the face nears a mesh plane.
+    A band extending to DC has no finite delay for a conductor, just as
+    for Drude. The energy guard still uses the finite background index.
+    """
+    from rfx.core.yee import EPS_0
+    from rfx.model.pole_stability import live_maximum
+    if freqs is None or not len(freqs):
+        raise ValueError('the dispersive material read band is unavailable')
+    traced = _live((medium, freqs))
+    xp, dtype = (jnp, jnp.float32) if traced else (np, np.float64)
+    bins = xp.asarray(freqs, dtype)
+    lo, hi = 2 * xp.pi * bins.min(), 2 * xp.pi * bins.max()
+    unit = xp.finfo(dtype).eps
+    left = (lo * grid.dt)**2
+    responses = []
+    unbounded = resonance = False
+    for axis in range(3):
+        def read(values):
+            return xp.asarray(values[axis], dtype)
+
+        sigma = xp.abs(read(medium.sigma))
+        unbounded |= (lo <= 0) & xp.any(sigma != 0)
+        response = xp.abs(read(medium.eps)) + sigma / xp.where(lo > 0, lo * EPS_0, xp.inf)
+        if medium.debye:
+            rate, beta = map(read, medium.debye)
+            unbounded |= (lo <= 0) & xp.any((beta != 0) & (rate == 0))
+            below = xp.hypot(rate, (1 - rate / 2) * xp.sqrt(left))
+            response += xp.sum(2 * xp.abs(beta) / EPS_0 / xp.where((beta != 0) & (below > 0), below, xp.inf), axis=0)
+        if medium.lorentz:
+            d, r, b = map(read, medium.lorentz)
+            active = b != 0
+            unbounded |= xp.any(active & (r == 0))
+            guard = (np.finfo(np.float32).eps + 8 * unit) * r
+            low, high = (4 * xp.sin(w * grid.dt / 2)**2 for w in (lo, hi))
+            resonance |= xp.any(active & (r > 0) & (d == 0) & (r + guard >= low) & (r - guard <= high))
+            a = 1 - d / 2
+            x = xp.clip((r - .5 * d**2 / a) / a, low, high)
+            residual = xp.maximum(0., xp.abs(r - a*x) - 8 * unit * (r + a*x))
+            minimum = xp.minimum(r, xp.hypot(residual, d * xp.sqrt(x * (1 - high / 4))))
+            size = xp.abs(b) / EPS_0 / xp.where(active & (r > 0), minimum, 1.)
+            response += xp.sum(xp.where(active & (r > 0), size, 0.), axis=0)
+        responses.append(response)
+    largest = xp.max(live_maximum(xp, responses, grid))
+    if medium.lorentz:
+        from rfx._traced_check import traced_check
+
+        def check(inside):
+            if inside:
+                raise ValueError('an undamped Lorentz resonance lies inside the read band')
+
+        traced_check("smoothed Lorentz poles", "read band", check, resonance)
+    count = sum(rows[-1][0].shape[0] for rows in (medium.debye, medium.lorentz) if rows)
+    index = jnp.sqrt(jnp.asarray(largest * (1 + (16 + count) * unit), jnp.float32) * jnp.max(jnp.abs(mu)))
+    bound = bound_on_grid(grid, _up(jnp.maximum(1., index), 2), configs)
+    return dict(bound, tau_max=jnp.where(unbounded, jnp.float32(jnp.inf), bound['tau_max']))
+
+
 def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
                         smoothing_eps=(), waveguide_ports=(), valid=None, design_box=None):
     """Bound the volume index over {0} union [f_lo, f_hi] for any pole count.
@@ -69,8 +135,8 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     The magnetic wall behind a coaxial feed resistor is not entered either.
     The matching layer in front of that resistor is entered, so the bound of a
     PTFE line is 11 % longer than its fill alone gives.
-    Smoothing includes every dielectric shape's eps and the largest volume
-    permeability over the H samples, before any wire correction.
+    Smoothed poles use the realized ADE laws in _edge_bound. Ordinary
+    smoothing also retains the dielectric shape envelope.
     Concrete pole maxima are evaluated in host float64; traced poles use
     float32 with relative margin eps32*(1+w0/(2*delta))
     per Lorentz pole. Traced read bins use device float32 samples and band
@@ -101,19 +167,28 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     errors plus the one-ULP n_max increment.
     """
     from rfx.core.yee import CellComponents
-    from rfx.model.volume_medium import largest_permeability, wave_permittivity
+    from rfx.model.pole_stability import live_maximum
+    from rfx.model.volume_medium import largest_permeability, smoothed_volume, wave_permittivity
+    mu = jax.lax.stop_gradient(jnp.asarray(largest_permeability(materials), jnp.float32))
+    configs = tuple(waveguide_ports.values() if hasattr(waveguide_ports, 'values')
+                    else waveguide_ports or ())
+    medium = smoothed_volume(materials)
+    if medium is not None and (medium.debye or medium.lorentz):
+        return _edge_bound(grid, medium, mu, freqs, configs)
     cells = wave_permittivity(materials)
     eps = jax.lax.stop_gradient(jnp.asarray(cells, jnp.float32))
     if isinstance(cells, CellComponents):
-        eps = jnp.max(jnp.abs(eps), axis=0)
-    mu = jax.lax.stop_gradient(jnp.asarray(largest_permeability(materials), jnp.float32))
+        if medium is not None and freqs is not None and len(freqs):
+            from rfx.core.yee import EPS_0
+            omega = 2 * jnp.pi * jnp.min(jnp.asarray(freqs, jnp.float32))
+            loss = jnp.abs(jnp.asarray(medium.sigma, jnp.float32)) / jnp.where(omega > 0, omega * EPS_0, jnp.inf)
+            eps = jnp.abs(eps) + loss
+        eps = jnp.max(jnp.abs(eps), axis=0) if medium is None else live_maximum(jnp, jnp.abs(eps), grid)
     if design_box is not None:
         b = design_box.bounds
         window = tuple(slice(b[2*d], b[2*d+1]) for d in range(3))
         eps = eps.at[window].set(jnp.asarray(jax.lax.stop_gradient(design_box.eps_r), eps.dtype))
     dp, lp = _poles(debye), _poles(lorentz)
-    configs = tuple(waveguide_ports.values() if hasattr(waveguide_ports, 'values')
-                    else waveguide_ports or ())
     traced_bins = bool(dp or lp) and _live(freqs)
     xp = jnp if traced_bins else np
     bins = xp.asarray(() if freqs is None or not (dp or lp) else freqs,
@@ -241,7 +316,7 @@ def with_resolved_ports(bound, built, resolved):
 def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=None,
                       smoothing=False, waveguide_ports=(), valid=None, design_box=None,
                       declaration=False):
-    """Use precisely the smoothing shape reader and physical pole specs.
+    """Use the attached edge law where available and cell specs on staircase runs.
 
     None for a design of another shape than its box, which the step setup refuses by name.
     """
@@ -249,9 +324,17 @@ def runner_echo_bound(sim, grid, materials, *, freqs=None, debye=None, lorentz=N
             hi - lo for lo, hi in zip(design_box.bounds[::2], design_box.bounds[1::2])):
         return None
     shapes: tuple = ()
-    if smoothing:
+    if smoothing and not getattr(getattr(materials, "components", None), "smoothed_poles", False):
         from rfx.geometry.smoothing import smoothed_shape_pairs
-        shapes = tuple(eps for _, eps in smoothed_shape_pairs(sim, grid)[0])
+        pairs = smoothed_shape_pairs(sim, grid)[0]
+        shapes = tuple(eps for _, eps in pairs)
+        if declaration and pairs and freqs is not None and len(freqs) and np.min(freqs) > 0:
+            from rfx.model.materials import assembled_as_pec, with_components
+            from rfx.model.tensor_operands import TensorOperands, _electric_edges
+            if any(sim._resolve_material(e.material_name).sigma for e in sim._geometry if not assembled_as_pec(sim, e)):
+                edges = _electric_edges(sim, grid, materials, pairs, True, sigma_given=False)
+                materials = with_components(materials, grid, periodic=sim._periodic_flags(),
+                                            tensor=TensorOperands.of(edges))
         if declaration or getattr(getattr(materials, "components", None), "smoothed_mu", False):
             shapes = (1., *shapes)
     if (freqs is None or not len(freqs)) and not waveguide_ports:
@@ -269,7 +352,8 @@ def runner_echo_and_decay_bounds(sim, grid, materials, *, freqs, energy_stop, **
     and keeps the spectral bound. Never attach the guard to the spectral result.
     """
     bound = runner_echo_bound(sim, grid, materials, freqs=freqs, **inputs)
-    if energy_stop and inputs.get('lorentz') is not None and not bound.get('reason'):
+    poles = getattr(getattr(materials, "components", None), "smoothed_poles", False)
+    if energy_stop and (poles or inputs.get('lorentz') is not None) and not bound.get('reason'):
         return bound, bound_on_grid(grid, bound['n_max'], group=bound['g'])
     return bound, bound
 
