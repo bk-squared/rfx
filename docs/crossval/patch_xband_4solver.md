@@ -107,12 +107,10 @@ modeled the metal at its physical t = 35 µm; the others use sheet or one-cell
 metal.
 
 **Lower modes.** Two of July's rfx lines, 6.627 and 6.791 GHz, are real modes:
-CST finds them at 6.73 and 6.81 GHz. The lowest mode was not compared then. rfx
-gives 6.13 GHz for it, a moment method with the exact Green's function of the box
-6.128, 6.130 and 6.131 GHz on three refinements, and a second CST run of the drawn
-board, in September 2026, 6.029, 6.129 and 6.130 GHz. July's CST value for it,
-6.45 GHz, is 5 % higher and has not been reproduced; its project file is not kept.
-Palace was asked for modes near 8 GHz and above only.
+CST finds them at 6.73 and 6.81 GHz. The lowest mode was not compared then; rfx
+gives 6.13 GHz for it. July's CST value for it, 6.45 GHz, has not been reproduced,
+and its project file is not kept. Palace was asked for modes near 8 GHz and above
+only.
 
 ## 4. Tier-2 results — radiating |S11|
 
