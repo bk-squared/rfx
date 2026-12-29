@@ -1465,6 +1465,28 @@ Tracker: none — accepted limitation (warns at default: tests/unit/autodiff/tes
 (b) Provisional, on one wider-clearance fixture and one 50.8 µm mesh: placing both first V/I probes at 12h or 16h keeps C within 0.3% of one at all 81 frequencies from 20 to 40 GHz.
 (c) For current calculations, set n_probe_offset so the first V/I plane is at least 12 substrate heights from each feed, and check |S11|²+|S21|² against one on a lossless line; this first-column check does not establish full-network passivity.
 
+### Above a waveguide port's second cutoff, `normalize="flux"` with one mode reports the power of every mode.
+
+Tracker: #3966
+
+`compute_waveguide_s_matrix(normalize="flux")` takes |S| from the whole power through the port's plane. With the default
+`n_modes=1`, a device that turns part of the wave into a second propagating mode then reads too large: a guide 22 mm wide
+with a block at one side wall gives |S11| 0.60 where 0.35 is right, and |S21| 0.80 for 0.55, at 18 GHz (TE20 propagates from
+13.6 GHz). Below the second cutoff it is right. The result is called not passive only where the powers add up to more than one.
+
+What to do: give the ports `n_modes=2`, or as many as propagate, or use `normalize=False` on a uniform mesh.
+
+### The exported openEMS script can hold other metal than rfx solves.
+
+Tracker: #3967
+
+The script writes metal as it was drawn, and openEMS makes a mesh edge metal when its midpoint lies in the drawn shape. Where a
+face lies between mesh lines that differs from rfx: a sheet whose edge lies more than half a cell past a line comes out one cell
+wider at that edge, a block whose face stops short of a line one cell shorter, a round pin thinner, and a thin wire further from
+a line than its radius is missing. The header of the script names the four cases, not where they occur.
+
+What to do: put the edges of metal on mesh lines before exporting, and compare the metal of both models before the results.
+
 ### Weak waveguide reflections depend on the DFT summation order
 
 Tracker: #3358
@@ -1980,6 +2002,17 @@ decays. A longer record does not help.
 conductivity design (`design_sigma_override`), lossy or not, and returns
 settled-spectrum gradients only.
 `forward()` now attaches an advisory record `conductivity_gradient_record_length` to `result.diagnostics` when a conductivity design is supplied.
+
+### In single precision the gradient of a flux ratio is `NaN`, and that of one small power can be wrong without a message.
+
+Tracker: #3968
+
+Flux powers of a port driven with 1 V lie near 1e-26. `jax.grad` of `out / incident` divides by the square of such a number, which
+float32 cannot hold, and returns `NaN`. The gradient of one such power loses digits in the reverse time loop: 11 % low at 77 GHz
+on 0.15 mm cells, right at 5.8 and 28 GHz. With a weaker source it can have the wrong sign. The powers themselves are right.
+
+What to do: differentiate `jnp.log(out) - jnp.log(incident)` for two planes of one run, or divide by the power of a reference run
+taken as a constant.
 
 ### With `precision="mixed"` a small forward derivative can be rounded off.
 

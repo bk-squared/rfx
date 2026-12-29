@@ -852,7 +852,12 @@ def flux_spectrum(mon: FluxMonitor, *, exact_f64: bool = False) -> jnp.ndarray:
     The per-cell E×H* products of weak fields on fine cells lie below the
     float32 minimum normal (~1.18e-38), where XLA flushes them to zero. The
     sum is therefore formed from fields scaled to order one at each frequency
-    and the scale goes back in afterwards, also under jit/grad.
+    and the scale goes back in afterwards, also under jit.
+
+    In single precision do not differentiate a ratio of two small powers: its
+    ``jax.grad`` is NaN, and the gradient of one power near 1e-26 can be wrong
+    without a message. Differentiate ``log(out) - log(incident)``, or divide by
+    the power of a reference run taken as a constant.
 
     With x64 disabled a power that is itself below ~1.18e-38 still returns
     0.0. Eager calls compare the zeros with a float64 NumPy recompute of the
