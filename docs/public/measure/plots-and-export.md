@@ -250,6 +250,16 @@ can rebuild the simulation.
   built. `simulation_from_design` exports the rebuilt simulation again and
   compares it with the document, and a difference raises
   `UnsupportedDesignFeature` instead of returning a different model.
+- A guide with an explicit boundary records `boundary.faces_declared: true`.
+  On reload a full-aperture guide still refuses an absorbing side wall and
+  names the face. A missing or false marker keeps the historical behavior.
+  The writer omits a false marker. On the uniform mesh a zero-depth CPML side wall can then act as
+  PEC. Rebuild from the original declaration if the distinction matters.
+- For a model with six CPML faces, the same marker distinguishes an explicit
+  `BoundarySpec.uniform("cpml")` from scalar `boundary="cpml"`. The scalar
+  leaves the sides available for periodic wrapping by an open plane wave,
+  even one added after import. An older unmarked all-CPML document uses
+  the scalar interpretation.
 - The CST and HFSS scripts carry the model, not rfx's grid: each tool meshes on
   its own. The header of each script lists what that tool does differently, and a
   design with a part neither tool can take raises `UnsupportedDesignFeature`.

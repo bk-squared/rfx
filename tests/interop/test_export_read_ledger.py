@@ -65,3 +65,53 @@ def test_an_entry_left_out_of_the_script_is_named_in_its_header(section, key, va
     section(doc)[key] = value
     added = set(plan_openems_projection(doc).approximations) - set(before)
     assert [note for note in added if note.startswith("not carried: ") and f"{key}={value!r}" in note]
+
+
+@pytest.mark.parametrize("tool", ["cst", "hfss"])
+def test_guide_face_provenance_keeps_the_same_script_for_pec_walls(tool):
+    from rfx.interop import emit_cst_script, emit_hfss_script
+    from rfx.interop.emitters._commercial import document_sha256
+    from tests.interop.test_interop_cst_emitter import _waveguide
+
+    emit = emit_cst_script if tool == "cst" else emit_hfss_script
+    doc = design_to_dict(_waveguide())
+    marked = emit(doc).replace(document_sha256(doc), "<design>")
+    assert doc["boundary"].pop("faces_declared") is True
+    assert emit(doc).replace(document_sha256(doc), "<design>") == marked
+    doc["boundary"]["faces_declared"] = 1
+    with pytest.raises(UnsupportedDesignFeature, match="boundary.faces_declared"):
+        emit(doc)
+
+
+@pytest.mark.parametrize("tool", ["cst", "hfss"])
+def test_guide_face_provenance_refuses_an_open_side(tool):
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+    from rfx.interop import plan_cst_projection, plan_hfss_projection
+
+    plan = plan_cst_projection if tool == "cst" else plan_hfss_projection
+    sim = Simulation(15e9, (.060, .022, .010), dx=.001, cpml_layers=8,
+                     boundary=BoundarySpec(x="cpml", y=Boundary("cpml", "pec"), z="pec"))
+    sim.add_waveguide_port(.010, direction="+x", f0=10e9)
+    doc = design_to_dict(sim)
+    with pytest.raises(UnsupportedDesignFeature, match="boundary.spec.y.lo.*declared absorbing"):
+        plan(doc)
+    doc["boundary"].pop("faces_declared")
+    with pytest.raises(UnsupportedDesignFeature, match="boundary.spec.y.lo.*unknown"):
+        plan(doc)
+
+
+def test_guide_face_provenance_keeps_six_declared_absorbers_without_a_guide():
+    from rfx.boundaries.spec import BoundarySpec
+    from rfx.interop import plan_meep_projection
+
+    def model():
+        return Simulation(10e9, (.03, .02, .015), dx=.001, cpml_layers=8,
+                          boundary=BoundarySpec.uniform("cpml"))
+
+    sim = model()
+    sim.add_port((.01, .01, .005), "ez", waveform=GaussianPulse(f0=5e9, bandwidth=.8))
+    assert plan_openems_projection(design_to_dict(sim)).boundary == ("PML_8",) * 6
+    sim = model()
+    sim.add_source((.01, .01, .005), "ez", amplitude_kind="current", waveform=GaussianPulse(f0=5e9, bandwidth=.8))
+    sim.add_probe((.02, .01, .005), "ez")
+    assert len(plan_meep_projection(design_to_dict(sim)).pml) == 6

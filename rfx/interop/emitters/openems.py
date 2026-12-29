@@ -148,6 +148,7 @@ _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 _SUPPORTED_SHAPE_KINDS = ("box", "cylinder", "polyline_wire")
 
 _RESTATED = {
+    "boundary.faces_declared": "projection_grid rebuilds the declaration. Waveguides and TF/SF sources are refused.",
     "boundary.legacy.boundary": "boundary.spec names the kind of every face",
     "boundary.legacy.pec_faces": "boundary.spec names the kind of every face",
     "non_portable": "remarks derived from the other sections",

@@ -673,7 +673,7 @@ def _msl(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces, s
 
 
 def _waveguide(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces,
-               walls: dict[int, tuple[float, float]], freq_max: float, notes: Notes):
+               walls: dict[int, tuple[float, float]], freq_max: float, notes: Notes, *, faces_declared: bool):
     what = f"excitations.waveguide_ports[{k}]"
     entry = rd.mapping(raw, what)
     name = rd.text(entry, "name", what)
@@ -724,11 +724,10 @@ def _waveguide(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, fa
         if full and absorbing:
             raise rd.refuse(
                 f"waveguide port {name!r} spanning the absorbing {AXES[a]} faces ({', '.join(absorbing)})",
-                "rfx keeps electric walls there for a guide whose boundary was "
-                "not declared or whose provenance is unknown "
-                "(rfx.boundaries.features, rfx.boundaries.serialization), and "
-                "the document does not record which, so the realized wall "
-                "cannot be shown",
+                "a declared absorbing side cannot serve as an electric waveguide wall"
+                if faces_declared else
+                "the wall declaration is unknown in this older design. A uniform guide "
+                "can resolve a zero-depth absorber as PEC, so the wall is ambiguous",
             )
     a_len = spans[0][1] - spans[0][0]
     b_len = spans[1][1] - spans[1][0]
@@ -885,9 +884,12 @@ def plan_ports(rd: Reader, doc: dict, mesh: Mesh, domain, faces: dict[str, str],
                                bool(walls), notes))
     for k, raw in enumerate(msl):
         planned.append(_msl(rd, raw, k, len(planned) + 1, mesh, domain, faces, solids, sheets, notes))
+    boundary = doc["boundary"]
+    declared = "faces_declared" in boundary and rd.flag(boundary, "faces_declared", "boundary")
     grid: set[float] = set()
     for k, raw in enumerate(guides):
-        port, values = _waveguide(rd, raw, k, len(planned) + 1, mesh, domain, faces, walls, freq_max, notes)
+        port, values = _waveguide(rd, raw, k, len(planned) + 1, mesh, domain, faces, walls, freq_max, notes,
+                                  faces_declared=declared)
         grid.update(values)
         planned.append((port, (min(values), max(values)) if values else None))
     bands = [band for _, band in planned if band is not None]
