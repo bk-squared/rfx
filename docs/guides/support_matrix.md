@@ -1261,6 +1261,9 @@ Judging includes the weights, the drives, the records (two where a reference
 run is subtracted), a double-precision copy of one bin's record, and the
 largest pencil stage or, if larger, the subtraction, DFT replay or filtering.
 These estimates cover array storage and exclude compiler and runtime overhead.
+They do not cover the time-stepping run, which carries the record as well: on
+the CPU, a 256 MB record raised the peak memory of the process by about 630 MB
+over the same run without a witness, where the estimate is 290 MB.
 Float64 compact-dipole reproduction on both grids and
 synthetic exact-tail and named-refusal cases have regression coverage in
 `tests/unit/farfield/test_ntff_tail_witness.py`.
