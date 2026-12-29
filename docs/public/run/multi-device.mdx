@@ -44,8 +44,8 @@ def build():
     return sim
 
 
-one = build().run(n_steps=300, skip_preflight=True)
-two = build().run(n_steps=300, skip_preflight=True, devices=jax.devices()[:2])
+one = build().run(n_steps=1300, skip_preflight=True)
+two = build().run(n_steps=1300, skip_preflight=True, devices=jax.devices()[:2])
 a, b = np.asarray(one.time_series), np.asarray(two.time_series)
 print(len(jax.devices()), float(np.max(np.abs(a - b)) / np.max(np.abs(a))))
 s1, s2 = np.asarray(one.s_params), np.asarray(two.s_params)
@@ -185,7 +185,7 @@ restrictions in the table above (combinations, ports, precision) still apply.
 |---|---|---|---|---|
 | `surface_impedance_f0` | admitted | admitted | admitted | admitted |
 | `add_msl_port` | admitted | admitted | admitted | admitted |
-| `add_lumped_rlc` (R and series RL) | admitted | admitted | admitted | admitted |
+| `add_lumped_rlc` (series or parallel R, L, C) | admitted | admitted | admitted | admitted |
 
 ## Accuracy
 

@@ -143,9 +143,9 @@ the concrete widths at the evaluated point (relative tolerance 1e-9);
 otherwise it is not checked.
 
 Keep the interfaces on node planes, as the `assert` above checks. A sheet
-conductor lands on the nearest node plane, so a substrate face between nodes
-leaves a gap between the copper and the dielectric. A dielectric `Box` face
-between nodes also goes to the nearest node plane, and a dielectric layer with no
+conductor lands on the nearest node plane, and so does a dielectric `Box` face:
+copper drawn on a substrate face between nodes stays on it, but the face moves by
+up to half a cell, and the layer's thickness with it. And a dielectric layer with no
 cell centre inside it is refused before the run: refine until one lies inside.
 Preflight's
 `graded_box_rasterization` warning fires when a thin `Box` gets far fewer

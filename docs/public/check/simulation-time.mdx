@@ -54,7 +54,7 @@ def build():
     return sim
 
 
-for n in (200, 300, 400):
+for n in (200, 400, 1300, 2000):
     result = build().run(n_steps=n, s_param_freqs=np.linspace(2e9, 4e9, 11),
                          skip_preflight=True)
     check = result.settling_witness
@@ -63,8 +63,9 @@ for n in (200, 300, 400):
 
 ```text
 200 undetermined nan dB
-300 pass -103.4 dB
-400 pass -96.1 dB
+400 undetermined nan dB
+1300 pass -104.6 dB
+2000 pass -97.8 dB
 ```
 
 <figure data-rfx="media">
@@ -74,15 +75,19 @@ for n in (200, 300, 400):
 
 <figure data-rfx="media">
   <img src="/rfx/check/assets/simulation-time/s11.png" loading="lazy" alt="Three plots: the probe's field with the ends of the three runs marked, the largest field still to come falling with time, and the spectra of the three records, with the 200-step one slightly off." />
-  <figcaption>When the run is long enough. (a) Field at the probe, with the ends of the 200, 300 and 400-step runs. (b) Largest field still to come after each instant, relative to the peak. (c) Spectrum of the probe record. The 200-step run stops while 9 % of the peak is still to come and its spectrum is up to 2 % off that of a 1200-step run, which the code above does not include; the 300-step run lies on the 1200-step curve.</figcaption>
+  <figcaption>What the end of the run cuts off. (a) Field at the probe, with the ends of runs of 200, 300 and 400 steps. (b) Largest field still to come after each instant, relative to the peak. (c) Spectrum of the probe record. The 200-step run stops while 9 % of the peak is still to come and its spectrum is up to 2 % off that of a 1200-step run; the 300-step run already lies on the 1200-step curve. The code above does not include the runs of 300 and 1200 steps.</figcaption>
 </figure>
 
 At 200 steps the source pulse has not ended inside the run, so the check
 cannot be formed and says `undetermined` (its `reason` says the source end is
-unavailable, once for each signal judged). From 300 steps on it passes. Both
-values are far below −40 dB. The 300-step value changes with the CPU: it read
-−103.4 dB on one and −71.8 dB on another. The dB figure does not measure
-convergence. Read the status, not the number.
+unavailable, once for each signal judged). At 400 steps the source has ended,
+but the check still says `undetermined`: after the source it needs a record of
+2.05 longest round trips of the domain and materials, 2.4 ns here, because a
+reflection still on its way is not visible in a shorter one. This model passes from about 1300 steps
+on. That the check cannot judge a run does not say its values are wrong: the
+300-step spectrum in the figure is already right, but only the longer run shows it.
+The dB figure does not measure convergence and its last digits change with the
+CPU. Read the status, not the number.
 Near 1 % the status itself can differ between machines: the fields stepped
 on two CPUs differ in the last float32 digit, and in the cases measured that
 moved one entry's estimated share by as much as 36 % (one entry read `fail`

@@ -38,8 +38,8 @@ sim.add_port((0.018, 0.025, 0.020), "ez", impedance=50.0,
              waveform=GaussianPulse(f0=3e9, bandwidth=0.8))
 sim.add_probe((0.044, 0.025, 0.020), "ez")
 
-ran = sim.run(n_steps=300, skip_preflight=True)
-fwd = sim.forward(n_steps=300, skip_preflight=True)
+ran = sim.run(n_steps=1300, skip_preflight=True)
+fwd = sim.forward(n_steps=1300, skip_preflight=True)
 a, b = np.asarray(ran.time_series), np.asarray(fwd.time_series)
 print(a.shape, b.shape, float(np.max(np.abs(a - b)) / np.max(np.abs(a))))
 
@@ -50,7 +50,7 @@ hi = grid.position_to_index((0.036, 0.031, 0.026))
 
 def energy(eps_slab):
     eps = jnp.ones(grid.shape).at[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]].set(eps_slab)
-    out = sim.forward(eps_override=eps, n_steps=300, skip_preflight=True)
+    out = sim.forward(eps_override=eps, n_steps=1300, skip_preflight=True)
     return jnp.sum(out.time_series[:, 0] ** 2)
 
 
@@ -59,12 +59,12 @@ print(f"{float(value):.4g} {float(grad):.4g}")
 ```
 
 ```text
-(300, 1) (300, 1) 0.0
+(1300, 1) (1300, 1) 0.0
 0.2705 -0.01126
 ```
 
 On this model the two probe records are identical. The gradient comes from
-automatic differentiation through all 300 steps; before you use one, check it
+automatic differentiation through all 1300 steps; before you use one, check it
 against a longer run ([Checking a gradient](/rfx/check/gradients/)).
 
 ### What each call gives
@@ -243,7 +243,7 @@ finds them equal for every combination both calls accept
 |---|---|---|
 | `precision="float64"` outside `jax.enable_x64()` | all | build and run inside the block |
 | `precision="float64"` | multi-device, subgridded | one device, on a uniform or graded mesh |
-| `until_decay` | multi-device, subgridded, a graded mesh with closed boundaries, a plane wave at an angle | `n_steps` |
+| `until_decay` | multi-device, subgridded, a graded mesh with closed boundaries, a plane wave at `angle_deg` with the default `method="bloch"` | `n_steps` |
 | `forward(distributed=True)` with checkpoint arguments, `n_warmup`, `emit_time_series=False`, port S inside `jax.jit`, or with a gradient through port S | multi-device on a uniform mesh | one device |
 | conformal PEC (`Boundary(conformal=True)`, or `run(conformal_pec=True)`) | graded mesh, multi-device, subgridded | a uniform mesh on one device |
 | `snapshot=...` | subgridded, an oblique plane wave on the Bloch path | a fixed-length run of the standard solver without an oblique Bloch wave |

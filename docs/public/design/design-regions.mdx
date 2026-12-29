@@ -73,6 +73,8 @@ design cells (3, 3, 3)
 The two gradients agree to float32 rounding; the exact figure changes between CPUs. Both corners of the box are
 inclusive, so the design array has one entry per realized cell from the cell
 at `BOX_LO` to the cell at `BOX_HI`; compute its shape from the grid as above.
+The grid of a graded mesh has no `position_to_index` method: import
+`position_to_index` from `rfx.nonuniform` and call `position_to_index(grid, BOX_LO)`.
 Pass `checkpoint=False` with a design box: the default checkpointing saves the
 whole grid's fields every step and hides the memory the box saves.
 

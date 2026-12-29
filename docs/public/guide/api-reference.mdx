@@ -64,9 +64,10 @@ Each port family has its own calculator:
 | microstrip `add_msl_port` | `compute_msl_s_matrix()` | `MSLSMatrixResult` |
 | waveguide `add_waveguide_port` | `compute_waveguide_s_matrix()` | `WaveguideSMatrixResult` |
 | coaxial `add_coaxial_port` | `compute_coaxial_line_reflection()` or `compute_coaxial_two_port()` | `CoaxialLineReflectionResult`, `CoaxialTwoPortResult` |
+| coaxial `add_coaxial_port`, one port on a device (experimental) | `run(compute_s_params=True, s_param_freqs=...)` | `Result.s_params`, `Result.freqs` |
 
 `sim.compute_s_matrix()` chooses the calculator from the registered ports, and
-`sim.s_matrix_lane()` tells you which one it would use. Microstrip and coaxial
+`sim.s_matrix_lane()` tells you which one it would use. Microstrip
 ports are not computed by `run(compute_s_params=True)`. Details:
 [Sources and Ports API](/rfx/api/sources-ports/#s-parameter-calculators).
 

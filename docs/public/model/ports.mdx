@@ -166,8 +166,8 @@ modulated Gaussian centred on `f0`. Declare
 for an open domain. Every modulated Gaussian the plane wave launches peaks at
 t0 = 5τ, oblique Bloch included.
 
-TFSF cannot share a simulation with any port, and `add_tfsf_source` also
-refuses when a point source is already declared. It is not a port and gives no
+TFSF cannot share a simulation with any port. It can share one with a point
+source, declared before or after it. It is not a port and gives no
 S-parameters. For RCS, see [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
 
 ## Lumped and wire ports
@@ -551,9 +551,8 @@ Getting an accurate result:
   `forward(port_s11_freqs=...)` works on either mesh; over
   several devices see [Multi-device runs](/rfx/run/multi-device/).
   Wire ports on a graded mesh are experimental.
-- **Microstrip** `mode="eigenmode"` runs only for an x-directed port on a
-  uniform mesh on one device and is refused elsewhere. Its S-parameters are
-  not validated; use the default `"laplace"`. Graded-mesh microstrip has
+- **Microstrip** `mode="eigenmode"` does not run: its solver is not wired in, and
+  every call raises `NotImplementedError`. Use the default `"laplace"`. Graded-mesh microstrip has
   no external comparison yet. Subgridding and TFSF are refused.
 - **Coax** calculators are checked on one
   geometry family, and only azimuthally symmetric discontinuities.

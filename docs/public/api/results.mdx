@@ -44,7 +44,7 @@ sim.add_dft_plane_probe(axis="z", coordinate=0.015, component="ez",
                         freqs=freqs, name="mid")
 
 result = sim.run(
-    n_steps=500,
+    n_steps=1500,
     snapshot=SnapshotSpec(interval=50, components=("ez",), slice_axis=2,
                           slice_index=20),
 )
