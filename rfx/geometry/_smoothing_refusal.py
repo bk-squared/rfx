@@ -51,7 +51,7 @@ def refuse_smoothed_body_that_moves(sim, grid):
 
     Smoothing reads a body in the metres it was drawn in, so the cells leave it behind and the derivative is not the
     one of the changed body. Without smoothing the cells of the body move with their nodes. An end at the first node
-    or at the end of the axis stays with its wall.
+    or at the end of the axis stays with its wall, within the band in which the averages put it there.
     """
     from rfx._internal._grid_metric import node_tie_tol
     from rfx._traced_refusal import TracedStructureRefusal
@@ -65,15 +65,14 @@ def refuse_smoothed_body_that_moves(sim, grid):
     entries = [e for e in section_entries(sim, grid) if not assembled_as_pec(sim, e)]
     for axis in traced:
         start, end, cell = _span_that_moves(sim, axis, grid)
+        band = node_tie_tol(end, cell)
         name = "xyz"[axis]
         for entry in entries:
             bounds = declared_bounds(entry.shape)
             faces = (None,) if bounds is None else [side[axis] for side in bounds if not is_tracer(side[axis])]
             for face in faces:
-                if face is not None:
-                    band = node_tie_tol(float(face), cell)
-                    if not start + band < face < end - band:
-                        continue
+                if face is not None and not start + band < face < end - band:
+                    continue
                 where = "has no end that can be read" if face is None else f"ends at {name}={float(face):.9g} m"
                 raise TracedStructureRefusal(
                     f"subpixel_smoothing with a traced d{name}_profile: the {type(entry.shape).__name__} of "

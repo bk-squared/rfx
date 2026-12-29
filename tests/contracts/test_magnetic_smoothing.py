@@ -12,6 +12,7 @@ from rfx.errors import AccuracyWarning, RfxUnsupported
 from rfx.geometry.smoothing import smoothed_shape_pairs
 from rfx.grid import C0
 from rfx.sources.wire_radius import LATTICE_RADIUS
+from rfx.model.graded_admission import NominalProfile
 from rfx.model.materials import with_components
 from rfx.model.tensor_operands import attach_run_tensor, finish_tensor_operands, smoothed_eps
 
@@ -935,7 +936,7 @@ def test_a_box_that_ends_beside_an_absorber_is_continued_into_it(mesh, side, mat
     def field(gap, widths):
         options = {} if mesh == "uniform" else dict(dx_profile=widths)
         if mesh == "traced":
-            options.update(dt=1e-12, dt_min_cell=.0008, nominal_profiles={"x": np.full(8, MM)})
+            options.update(dt=1e-12, dt_min_cell=.0008, nominal_profiles={"x": NominalProfile(np.full(8, MM), (5, 8))})
         sim = Simulation(6e9, (.008,) * 3, dx=MM, snap="declared", boundary=BoundarySpec(x="cpml", y="pec", z="pec"),
                          cpml_layers=8, **options)
         sim.add_material("mag", **material)
