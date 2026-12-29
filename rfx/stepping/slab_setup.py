@@ -604,7 +604,8 @@ def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, deby
         coeffs = uniform_apply(local, inputs, indices, staged_masks, widths, mesh=mesh, row_count=(layout.nx_local + 1,) if held is None else (layout.nx_local + 1, held.shape[0]))
         coeffs = type(coeffs)(*(held if name == 'box' else jax.tree.map(
             lambda a: product_rows(a, layout, mesh, family + '_' + name, dt=dt,
-                pole_rows=name not in spatial, box=None if name in spatial else held), value)
+                pole_rows=name not in spatial, box=None if name in spatial else held,
+                reach=None if name in spatial or held is None else box.bounds[0]), value)
             for name, value in zip(coeffs._fields, coeffs)))
     return coeffs, _zero_state(family, len(poles), layout, grid, mesh, box)
 

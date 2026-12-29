@@ -288,10 +288,11 @@ def _cut_map(layout, mesh, outside):
         out_specs=P('x'), check_rep=False))
 
 
-def product_rows(array, layout, mesh, kind, *, row_axis=1, dt=None, pole_rows=False, box=None):
+def product_rows(array, layout, mesh, kind, *, row_axis=1, dt=None, pole_rows=False, box=None, reach=None):
     """Drop the extra input row and apply the step's exact named fill policy.
 
-    Rows formed on a box have no extra row; ``box`` places them in the slab.
+    Rows formed on a box have no extra row; ``box`` places them in the slab. ``reach`` holds the grid rows a pole
+    reaches: the slabs share one box, so on some of them it also covers rows without a pole, which take the fill.
     """
     from rfx.stepping.slab import pole_fill
     if array is None:
@@ -303,7 +304,11 @@ def product_rows(array, layout, mesh, kind, *, row_axis=1, dt=None, pole_rows=Fa
         row_axis = 2
     lo, hi = (0, layout.nx_local) if box is None else box.bounds[0]
     shape[0], shape[row_axis] = layout.n_devices, hi - lo
-    outside = place(jnp.asarray(rows.outside[:, 1 + lo:1 + hi].reshape(shape)), NamedSharding(mesh, P('x')))
+    empty = rows.outside[:, 1 + lo:1 + hi]
+    if reach is not None:
+        held = rows.indices[:, 1 + lo:1 + hi]
+        empty = empty | (held < reach[0]) | (held >= reach[1])
+    outside = place(jnp.asarray(empty.reshape(shape)), NamedSharding(mesh, P('x')))
     alignment = place(jnp.asarray(rows.alignment[:, 1 + lo:1 + hi].reshape(shape)), NamedSharding(mesh, P('x')))
     stage = _product_map(mesh, row_axis, pole_rows, fill.alignment, fill.physical, int(box is None))
     return jax.checkpoint(stage)(array, outside, alignment)
