@@ -359,6 +359,15 @@ def _by_code(rep, code):
 
 
 
+def test_a_two_dimensional_model_has_no_extent_along_z():
+    """Its metal goes on for ever along z; an end off the mesh in the plane is still named."""
+    for right, named in ((10., False), (10.3, True)):
+        sim = Simulation(domain=(12*MM, 8*MM, 1*MM), dx=1*MM, freq_max=10e9, boundary="pec", mode="2d_tez", snap="declared")
+        sim.add(Box((2*MM, 3*MM, 0.), (right*MM, 5*MM, 1*MM)), material="pec")
+        found = [str(issue) for issue in sim.preflight() if "sit off-lattice" in str(issue)]
+        assert len(found) == named and not any(" z: extent" in text for text in found)
+
+
 class TestCongruenceParity:
     def test_off_lattice_mirror_pair_fires_once_with_basis(self):
         """The incident class: mirror plane 0.26 cells off-lattice.

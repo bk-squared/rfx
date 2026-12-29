@@ -214,3 +214,27 @@ def test_wall_loss_s_measurements_refused(entry, before_step):
     sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, faces=("y_lo",))
     with pytest.raises(RfxRefusal, match="add_wall_loss"):
         measure(sim, entry, skip_preflight=True)
+
+
+@pytest.mark.parametrize("again", ["all walls", "one wall", "the same solid"])
+def test_a_wall_has_one_metal(again):
+    """Two calls for one wall would lie in parallel: the same call twice would halve the loss."""
+    sim = model()
+    solid = Box((.003,)*3, (.006,)*3)
+    sim.add(solid, material="pec")
+    first = dict(shape=solid) if again == "the same solid" else dict(faces=("x_lo", "y_lo", "y_hi"))
+    second = dict(faces=("z_lo", "y_hi")) if again == "one wall" else first
+    sim.add_wall_loss(sigma_bulk=3.5e5, f0=8e9, **first)
+    with pytest.raises(RfxRefusal, match="Box" if again == "the same solid" else "y_hi"):
+        sim.add_wall_loss(sigma_bulk=1.4e4, f0=8e9, **second)
+    assert len(sim._wall_losses) == 1
+
+
+def test_different_walls_and_solids_may_have_different_metals():
+    sim = model()
+    solids = Box((.003,)*3, (.0045,)*3), Box((.006,)*3, (.0075,)*3)
+    for solid in solids:
+        sim.add(solid, material="pec")
+    for n, wall in enumerate((dict(faces=("x_lo", "x_hi")), dict(faces="y_lo"), dict(shape=solids[0]), dict(shape=solids[1]))):
+        sim.add_wall_loss(sigma_bulk=1e5*(n + 1), f0=8e9, **wall)
+    assert len(sim._wall_losses) == 4
