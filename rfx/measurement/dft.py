@@ -270,6 +270,16 @@ def compensated_add(total, compensation, term):
     return new_total, new_compensation
 
 
+def compensated_product(left, right):
+    """``left.T @ right``, for terms much larger than their sum: the rounding of each addition is carried along."""
+    def add(carry, rows):
+        (total, lost), (a, b) = carry, rows
+        return compensated_add(total, lost, a[:, None]*b), None
+
+    zero = jnp.zeros((left.shape[1], right.shape[1]), jnp.result_type(left, right))
+    return jax.lax.scan(add, (zero, zero), (left, right))[0][0]
+
+
 def accumulate(acc, sample, step, freqs, dt, kind='E', *, total_steps=1,
                window='rect', alpha=.5, window_step=None, time_shift=0.):
     """Add one sampled channel; field dimensions follow the frequency axis."""

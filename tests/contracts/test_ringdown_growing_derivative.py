@@ -95,11 +95,8 @@ def test_the_host_call_keeps_double_precision_in_another_thread(monkeypatch):
     test_damping_derivative_beside_a_discarded_growing_pole(1.)
 
 
-def _slopes(record, dtype, target, K, unit_tol, sv_rel, identify=None, completed=False):
-    """d(1/Q) at ``target``, or d(Re S) of its completed bin, forward and reverse mode over the central difference.
-
-    The last entry is the number of growing poles found.
-    """
+def _damping(target, K, unit_tol, sv_rel, identify=None, completed=False):
+    """A record's 1/Q at ``target``, or Re S of its completed bin, with the number of growing poles found."""
     start, n = 23, 215
 
     def found(window):
@@ -113,6 +110,15 @@ def _slopes(record, dtype, target, K, unit_tol, sv_rel, identify=None, completed
         inverse_q = rd.select_pole(aux["s"], jnp.where(mask == 3, 0, mask), target, (n-start)*DT)[1]
         return 1e9*spectrum[0, 0].real if completed else inverse_q, jnp.sum(mask == 3)
 
+    return damping
+
+
+def _slopes(record, dtype, *identification, **options):
+    """The derivative of :func:`_damping`, forward and reverse mode over the central difference.
+
+    The last entry is the number of growing poles found.
+    """
+    damping = _damping(*identification, **options)
     y = jnp.asarray(record(0.), dtype)
     tangent = jnp.asarray((record(1e-6)-record(-1e-6))/2e-6, dtype)
     _, forward, growing = jax.jvp(damping, (y,), (tangent,), has_aux=True)
@@ -213,6 +219,20 @@ def test_magnified_rounding_does_not_replace_a_right_slope():
     *ratios, growing = _slopes(record, jnp.float32, 100e9, 16, 1e-6, 1e-6)
     assert growing == 2
     np.testing.assert_allclose(ratios, 1., rtol=.05)
+
+
+@pytest.mark.parametrize("amplitude, size", [(10, .02), (20, .1), (20, .005)])
+def test_the_gradient_does_not_carry_the_rounding_of_a_fast_amplitude(amplitude, size):
+    """The amplitude's motion does not change 1/Q, but it is by far the largest part of the record's motion."""
+    rate = 2e-4
+
+    def record(p):
+        return ((1+amplitude*p)*_line(-rate, 0, .3)(p) + size*_line(1e-3, .075, .8, moves=0.)(p))[:, None]
+
+    gradient, growing = jax.grad(_damping(100e9, 16, 1e-6, 1e-6), has_aux=True)(jnp.asarray(record(0.), jnp.float32))
+    assert growing == 2
+    slope = np.sum(np.asarray(gradient, float)*(record(1e-6)-record(-1e-6))/2e-6)
+    np.testing.assert_allclose(slope, rate/(.1*np.pi), rtol=5e-3)
 
 
 def test_a_growing_pole_that_moves_less_than_the_rounding_is_left_out():

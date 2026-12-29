@@ -7,12 +7,11 @@ ill-conditioned where poles are close, so the host solves it in float64, and
 the device applies two constant matrices to the record's tangent.
 """
 
-from functools import partial
-
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.measurement.dft import compensated_product
 from rfx.ringdown import _jax as rj
 
 NOISE_FLOOR = 1e-9
@@ -28,28 +27,31 @@ The amplitudes may move several times as much as the poles, and the rounding of 
 def solve(y, exponent, kept, growing, dt, unit):
     """Factors of the joint Gauss-Newton step, ``ds = sum_c M[:, :, c] Q^H dy[:, c]``, and whether to take it.
 
-    Returns ``(U, Q, M, joint)``. ``U`` spans the poles' exponentials and ``Q``
-    is orthogonal to it. The motion of the amplitudes lies in ``U`` and is often
-    much larger than what the poles' motion leaves in ``Q``.
+    Returns ``(Q, M, joint)``. ``Q`` spans what the poles' own columns hold
+    outside the space of their exponentials. The motion of the amplitudes lies
+    in that space and is often much larger than what the poles' motion leaves
+    in ``Q``, so the space is taken out of ``Q`` here, in float64: neither the
+    derivative nor its transpose subtracts it in the record's own precision.
 
     ``y (n, C)`` is the window, ``exponent (K,)`` the poles times ``dt``. With
     ``e_k = exp(exponent_k m)`` and its amplitudes ``a_k``, a pole's own column is
     ``a_k m e_k``. Directions in which poles cannot be told apart above the noise
-    are left out: their common motion stays, their difference does not move.
+    are left out. The motion of such a pole is not determined; the completed
+    value's is, because the amplitudes are fitted again to the moved poles.
 
     ``joint`` compares two errors, each summed over its poles with their share of
     the record. The joint step magnifies the record's noise, its rounding ``unit``.
     Without it, the motion of the growing poles is missed; their rates say how
-    large that is, up to :data:`MARGIN`. All poles take the step or none: a completed value depends on
-    the motion of all of them together, and two rules in one record do not add up.
+    large that is, up to :data:`MARGIN`. All poles take the step or none: a
+    completed value depends on the motion of all of them together, and two rules
+    in one record do not add up.
     """
     (n, channels), k = y.shape, len(exponent)
-    fields, q = np.zeros((2, n, k), complex)
-    m = np.zeros((k, k, channels), complex)
+    q, m = np.zeros((n, k), complex), np.zeros((k, k, channels), complex)
     active = np.flatnonzero(kept | growing)
     rms = np.sqrt(np.mean(np.abs(y)**2, axis=0))
     if not growing.any() or not np.all(np.isfinite(rms) & (rms > 0)):
-        return fields, q, m, False
+        return q, m, False
     s = exponent[active]
     step = np.arange(n)[:, None]
     e = np.exp(s*step - np.maximum(s.real, 0)*(n-1))
@@ -74,29 +76,27 @@ def solve(y, exponent, kept, growing, dt, unit):
     rank = np.count_nonzero(size > max(cut, noise)*size[0])
     inverse = (vh[:rank].conj().T/size[:rank]) @ left[:, :rank].conj().T
 
-    fields[:, :u.shape[1]], q[:, active] = u, own
+    q[:, active] = own - u @ (u.conj().T @ own)
     steps = np.moveaxis(inverse.reshape(len(s), channels, len(s)), 1, 2)/length[:, None, None]
     m[np.ix_(active, active)] = steps/rms/dt
     share, late = np.linalg.norm(amplitude/rms, axis=1), growing[active]
     magnified = np.sum((share*np.linalg.norm(inverse, axis=1))[~late])*noise
     missed = np.sum((share*np.abs(s.real)*n)[late])
-    return fields, q, m, bool(MARGIN*magnified < missed)
+    return q, m, bool(MARGIN*magnified < missed)
 
 
 @jax.custom_jvp
-def _joint_step(y, fields, q, m):
+def _joint_step(y, q, m):
     """Zero in value; ``ds`` of :func:`solve` in the first derivative, NaN in a second one."""
     return jnp.zeros(m.shape[0], m.dtype)
 
 
 @_joint_step.defjvp
 def _joint_step_jvp(primals, tangents):
-    y, fields, q, m = primals
-    times = partial(jnp.matmul, precision="highest")
+    y, q, m = primals
     dy = tangents[0]*rj._first_order_only(y, jnp.ones(y.shape[1], y.dtype))
-    dy = dy - times(fields, times(jnp.conj(fields).T, dy))
-    z = times(jnp.conj(q).T, dy)
-    return _joint_step(y, fields, q, m), jnp.sum(jnp.einsum("kjc,jc->kc", m, z, precision="highest"), axis=1)
+    step = jnp.einsum("kjc,jc->kc", m, compensated_product(jnp.conj(q), dy), precision="highest")
+    return _joint_step(y, q, m), jnp.sum(step, axis=1)
 
 
 @jax.custom_jvp
@@ -123,7 +123,7 @@ def with_growing(y, ds, s0, dt, kept, growing, turns):
     real, unit = y.real.dtype, float(jnp.finfo(y.real.dtype).eps)
     n, channels = y.shape
     k = len(s0)
-    shapes = (n, k), (n, k), (k, k, channels)
+    shapes = (n, k), (k, k, channels)
     width = np.dtype(real).itemsize//4
 
     def words(v):
@@ -140,13 +140,13 @@ def with_growing(y, ds, s0, dt, kept, growing, turns):
             high, low = np.asarray(turns[0], np.float64)[:2]
             phase = -2*np.pi*(high/2**32 + low/2**64)
         try:
-            fields, own, steps, joint = solve(
+            own, steps, joint = solve(
                 re + 1j*im, s_re*dt + 1j*phase, np.asarray(kept), np.asarray(growing), dt, unit)
         except np.linalg.LinAlgError:
-            fields, own, steps = (np.zeros(shape, complex) for shape in shapes)
+            own, steps = (np.zeros(shape, complex) for shape in shapes)
             joint = False
         return *(np.ascontiguousarray(part.astype(real)).view(np.uint32).reshape(*part.shape, width)
-                 for a in (fields, own, steps) for part in (a.real, a.imag)), np.bool_(joint)
+                 for a in (own, steps) for part in (a.real, a.imag)), np.bool_(joint)
 
     def fitted():
         parts = tuple(jax.ShapeDtypeStruct((*shape, width), jnp.uint32) for shape in shapes for _ in range(2))
