@@ -62,6 +62,7 @@ def prepare_projection(box, grid, declaration, n_steps, *, freq_max, source_end=
     """
     from rfx.measurement.farfield import ntff_accum_dtype
     from rfx.measurement import matrix_pencil as mp
+    from rfx.measurement.record_end import window_starts
     bins = np.asarray(declaration.bins)
     directions = np.asarray(declaration.directions, dtype=float)
     if (bins.ndim != 1 or not bins.size or not np.issubdtype(bins.dtype, np.integer)
@@ -88,8 +89,7 @@ def prepare_projection(box, grid, declaration, n_steps, *, freq_max, source_end=
     if resident > bound:
         raise RfxRefusal(f'ntff:witness-memory: record={storage} projection={weights} '
                          f'total={resident} > IDENTIFY_MEMORY_BOUND_BYTES={bound}')
-    start = max(int(source_end or 0), round(.5 * n_steps))
-    check_start = start // 2 if start // 2 >= (source_end or 0) else start
+    start, check_start = window_starts(n_steps, int(source_end or 0))
     check_stop = n_steps if check_start != start else start + round(.9*(n_steps-start))
     stages: list[int] = []
     for lo, hi in ((start, n_steps), (check_start, check_stop)):

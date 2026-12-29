@@ -130,13 +130,13 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
 def model_tail(y, dt, source_end, frequency, *, freq_max, denominator,
                identify_memory_bound_bytes, pencil_parameter):
     """Keep both window bounds and every refusal; never certify unmodelled content."""
+    from rfx.measurement.record_end import window_starts
     from rfx.ringdown._pencil import IdentificationMemoryRefused
 
     y = np.asarray(y, dtype=np.complex128)
     denominator = np.where(np.any(y != 0, axis=0), denominator, np.inf)
     N = len(y)
-    start = max(source_end, round(.5*N))
-    other = start//2 if start//2 >= source_end else start
+    start, other = window_starts(N, source_end)
     stop = N if other != start else start+round(.9*(N-start))
     windows = []
     for lo, hi in ((start, N), (other, stop)):

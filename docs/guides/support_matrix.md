@@ -1243,8 +1243,9 @@ For a field verdict, declare `NTFFWitness` before the run and inspect
 The E test compares the norm of the two polarization bounds with 1% of
 the complex field vector norm. A missing entry or a `None` witness means
 **cannot judge**. `compute_far_field_jax` returns no tail verdict, even
-with projection records. Neither `compute_rcs` nor `scattering_response`
-receives a scattering verdict from this check.
+with projection records. `compute_rcs` applies the check to
+`monostatic_rcs` by itself and reports it in `settling_witness`; its other
+angles and `scattering_response` receive no verdict.
 
 The optional `NTFFWitness` declaration is **experimental** on concrete,
 fixed-length, single-device uniform and graded runs with an analytic source

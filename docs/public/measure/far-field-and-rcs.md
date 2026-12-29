@@ -415,10 +415,12 @@ part of this repository.
   patterns.
 - **`compute_rcs` warns that the record ends before the drive has passed the
   NTFF box** → raise `n_steps`. The step it names is the drive's end plus a
-  light-speed transit to the box, a geometric bound. Without that warning a
-  resonant target can still be ringing at the end of the record;
-  `compute_rcs` does not check this, so compare the RCS from two record
-  lengths.
+  light-speed transit to the box, a geometric bound.
+- **`compute_rcs` warns that the steps may be too few for `monostatic_rcs`** →
+  the target still rings at the frequencies it names, or the record is too
+  short to tell. Raise `n_steps`, to the number in the warning if it gives
+  one. `settling_witness` holds the verdict for each frequency. Only the
+  backscatter is judged; for other angles compare two record lengths.
 - **Directivity looks wrong** → sample the full sphere; a single cut gives
   the wrong total power.
 - **Box too close to the radiator or touching the absorber** → preflight
