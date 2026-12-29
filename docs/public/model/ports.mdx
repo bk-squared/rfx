@@ -54,7 +54,7 @@ sweep = CustomWaveform(func=chirp)                   # any JAX-traceable f(t)
 | Waveform | Spectrum | Use it for |
 |---|---|---|
 | `GaussianPulse` | differentiated Gaussian; broad, extends well below `f0` | the default; broadband S-parameters |
-| `ModulatedGaussian` | Gaussian centred on `f0`, width `f0·bandwidth` | a band away from DC; resonance searches |
+| `ModulatedGaussian` | Gaussian centred on `f0`, width `f0·bandwidth` | a band away from DC; resonance searches. On a soft source keep `bandwidth` at most 0.35: a wider one leaves a static field that falsifies spectra ([why](/rfx/check/simulation-time/#how-the-checks-work)) |
 | `CWSource` | one frequency | steady-state field pictures |
 | `CustomWaveform` | whatever `func` gives | chirps, measured drive signals |
 
@@ -149,10 +149,9 @@ scatter.add_tfsf_source(f0=5e9, bandwidth=0.4, polarization="ez",
 For oblique incidence, set `angle_deg` and choose `method`:
 
 - `method="bloch"` (default): a periodic unit cell, for infinite arrays and
-  surfaces. Its fields are complex, so an NTFF box, DFT planes, flux monitors,
-  `snapshot=` and `until_decay=` are refused with it; probes and the final
-  `state` come back as physical fields. For monitor data around a compact
-  scatterer, use method B.
+  surfaces. Its fields are complex, so an NTFF box,
+  `snapshot=` and `until_decay=` are refused with it. DFT planes, flux monitors,
+  probes and the final `state` work.
 - `method="methodB"`: an open domain around a compact scatterer. It needs
   `polarization="ez"`, `direction="+x"` and a uniform grid.
 
@@ -166,8 +165,9 @@ modulated Gaussian centred on `f0`. Declare
 for an open domain. Every modulated Gaussian the plane wave launches peaks at
 t0 = 5τ, oblique Bloch included.
 
-TFSF cannot share a simulation with any port, and `add_tfsf_source` also
-refuses when a point source is already declared. It is not a port and gives no
+TFSF cannot share a simulation with any port. With `closed_box=True` it can
+share one with a soft source (`add_source`), declared before or after it; a plane
+wave across the domain does so only when the side faces are declared periodic. It is not a port and gives no
 S-parameters. For RCS, see [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
 
 ## Lumped and wire ports
@@ -551,9 +551,8 @@ Getting an accurate result:
   `forward(port_s11_freqs=...)` works on either mesh; over
   several devices see [Multi-device runs](/rfx/run/multi-device/).
   Wire ports on a graded mesh are experimental.
-- **Microstrip** `mode="eigenmode"` runs only for an x-directed port on a
-  uniform mesh on one device and is refused elsewhere. Its S-parameters are
-  not validated; use the default `"laplace"`. Graded-mesh microstrip has
+- **Microstrip** `mode="eigenmode"` does not run: its solver is not wired in, and
+  every call raises `NotImplementedError`. Use the default `"laplace"`. Graded-mesh microstrip has
   no external comparison yet. Subgridding and TFSF are refused.
 - **Coax** calculators are checked on one
   geometry family, and only azimuthally symmetric discontinuities.

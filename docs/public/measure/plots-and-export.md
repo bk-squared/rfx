@@ -33,7 +33,7 @@ sim.add_ntff_box(corner_lo=(0.012, 0.012, 0.012),
                  corner_hi=(0.048, 0.048, 0.048),
                  freqs=np.array([12e9]))
 
-result = sim.run(n_steps=800, compute_s_params=True)
+result = sim.run(n_steps=1000, compute_s_params=True)
 ```
 
 <figure data-rfx="media">

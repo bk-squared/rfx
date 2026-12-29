@@ -98,8 +98,8 @@ The patch's lines in the report now read (abridged):
 
 ```text
 thin_conductor[0] ... PEC sheet on node plane z = 5000.00 um
-  x: declared [5000.0, 15000.0] um -> realized [5000.0, 15000.0] um | ... extent 10000.0 -> 10000.0 um
-  y: declared [5000.0, 15200.0] um -> realized [5000.0, 15200.0] um | ... extent 10200.0 -> 10200.0 um
+  x: declared [5000.0, 15000.0] um -> realized [4995.3, 15004.7] um | ... extent 10000.0 -> 10009.5 um
+  y: declared [5000.0, 15200.0] um -> realized [4993.0, 15207.0] um | ... extent 10200.0 -> 10214.1 um
 ```
 
 For a sheet, "realized" in this report is the span preflight predicts from the
@@ -142,7 +142,7 @@ Preflight's findings that compare the drawing with the grid:
 | a PEC shape thinner than one cell but not zero (error) | It is neither a sheet nor a resolved volume. | Declare a sheet, or resolve the thickness. See [Conductors](/rfx/model/conductors/). |
 | a PEC shape that covers no cell (error) | Metal would vanish. | Make it larger than a cell, or use a wire. |
 | a sheet drawn on a plane that is not a node plane, such as a dielectric face that falls between nodes (`sheet_plane_realized`, info; warning on an exact half-cell tie; `realization` error under `snap="strict"` when the plane miss exceeds 1 % of the thinner adjacent layer) | The plane is not a node plane, so the sheet or lossy film lands on the nearest node plane, up to half a cell away; a tie goes to the lower plane. On every mesh (an explicit `dx=` included), a plane miss above 1 % of the thinner adjacent layer is refused under `snap="strict"` (a warning under `snap="declared"`). | Put the face on a node plane (or pass `snap="declared"` to accept the warning). |
-| body flush on an absorber (`body_flush_on_absorber`, warning) | A body lies within half a cell of an absorbing face, and its size along that face's normal is its smallest dimension, such as a slab lying flat against the face. The absorber continues the body's material outward, so the thin body is solved as a half-space. | Leave free space between the body and the face, or declare that half-space on purpose. PEC and vacuum bodies are excluded. |
+| body flush on an absorber (`body_flush_on_absorber`, warning) | A body lies on an absorbing face or less than a cell from it, and its size along that face's normal is its smallest dimension, such as a slab lying flat against the face. The absorber continues the body's material outward, so the thin body is solved as a half-space. A `Box` drawn up to half a cell inside a low face (x, y or z = 0) lands on it and is solved the same way without this warning. At a high face the warning also comes for a `Box` that ends half a cell to one cell inside, where the gap is kept. | Leave free space between the body and the face, or declare that half-space on purpose. PEC and vacuum bodies are excluded. |
 | geometry in the absorber, grading that reaches the absorber (`geometry_in_absorber`, `nu_grading_reaches_absorber`, warnings) | The absorber may no longer see a uniform medium in the direction normal to its face. The first warning says what the layers hold instead of the drawn body. | Keep the structure clear of the absorber, and keep the cells next to each absorbing face uniform over as many cells as the face has absorber layers. |
 
 Other findings are about the setup rather than the grid: cell size against
@@ -160,8 +160,10 @@ of [simulation time](/rfx/check/simulation-time/),
 ## Inputs rfx refuses
 
 An error-severity finding stops `run()` and `forward()` with a `ValueError`
-before the first time step. The error carries the findings as `rfx.Diagnostic`
-records (`error.diagnostics`), each with a `code`, a `severity`, a `message` and
+before the first time step. That error does not always carry the findings as
+data. To read them in code, use `sim.preflight().diagnostics`, a tuple of
+`rfx.Diagnostic` records; the error of `sim.preflight().raise_for_failure()` or
+`sim.preflight(strict=True)` carries the same tuple as `error.diagnostics`. Each has a `code`, a `severity`, a `message` and
 the numbers behind it in `values`. These records use `"refusal"` for an error,
 `"advisory"` for a warning and `"info"` for information. A fourth severity,
 `"warning"`, marks the record of an `until_decay` run that stopped at

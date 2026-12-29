@@ -1043,7 +1043,8 @@ resonance, far-field or flux result directly; do not use them as ports.
 An S-parameter request outside its calculator raises; it never returns `None`
 or drops a feature:
 
-- `run(compute_s_params=True)` accepts only lumped and wire `add_port(...)`.
+- `run(compute_s_params=True)` accepts lumped and wire `add_port(...)`, or one
+  coaxial port (experimental).
 - `compute_msl_s_matrix(...)` accepts only microstrip ports.
 - `compute_waveguide_s_matrix(...)` accepts only waveguide ports.
 - `compute_coaxial_line_reflection(...)` accepts exactly one `face="top"`

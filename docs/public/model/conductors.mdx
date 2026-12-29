@@ -450,7 +450,9 @@ longer than declared on each in-plane axis, inside its 1 % limit. The z rows rea
 ```
 
 A floor at a round `z = 4 mm` would not be a node plane (4 mm / 196.75 µm =
-20.33). The sheet would land at node 20, 65 µm below the dielectric. Drawing
+20.33). The sheet and the laminate's floor would both land at node 20, so the
+whole board would sit 65 µm lower than drawn, with no gap between them. The default
+`snap="strict"` refuses that run. Drawing
 the foil as a one-cell `Box` is also wrong: it becomes a volume that takes the
 laminate's bottom cell, and the report flags that 25 % of the dielectric's
 cells are also PEC.

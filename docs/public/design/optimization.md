@@ -135,8 +135,9 @@ bits, so a jitted optimization path can drift slightly from an eager one.
 ## Choose an objective
 
 Objectives are functions `objective(result) -> scalar`, minimized by the
-optimizer. There are two families, and only one of them works inside the
-gradient loop.
+optimizer. There are two families: one made for the gradient loop, and one that
+reads the S-parameters of a finished run and also works inside the loop when
+`optimize()` gets `port_s11_freqs=`.
 
 ### Objectives that work inside `optimize()`
 
