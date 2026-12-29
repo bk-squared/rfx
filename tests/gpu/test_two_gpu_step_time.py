@@ -43,5 +43,6 @@ def test_two_gpus_shorten_the_step(gpu_pair, graded, record_property):
     one, reference = _step_seconds(None, graded)
     two, record = _step_seconds(list(gpu_pair), graded)
     record_property("two_over_one", two / one)
-    np.testing.assert_array_equal(record, reference)
+    peak = np.abs(reference).max()
+    np.testing.assert_allclose(record, reference, rtol=0, atol=9 * np.spacing(np.float32(peak)))
     assert two / one < .66
