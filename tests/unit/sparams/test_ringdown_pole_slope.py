@@ -94,24 +94,26 @@ def test_a_missing_mode_too_close_to_be_fitted_fails_the_witness():
     assert wrong.witness.value <= wrong.witness.bar and wrong.residual <= 1e-4 and wrong.bend > .9
 
 
-def test_another_resonance_does_not_hide_a_missing_mode():
+@pytest.mark.parametrize("cells", [10, 4])
+def test_another_resonance_does_not_hide_a_missing_mode(cells):
     """Two resonances of Q 1000, each strong in one channel, and 0.1 cells above both a mode only the derivative holds."""
-    line = np.pi*np.array([.1, .15])*(2j - 1e-3)
-    step = 2j*np.pi*np.array([-.005, -.0075])
+    line = np.pi*np.array([.1, .1 + cells/200])*(2j - 1e-3)
+    step = -.1j*np.pi*np.array([.1, .1 + cells/200])
     share, m = np.array([[1., .05], [.05, 1.]]), np.arange(200, 400)[:, None]
 
-    def fit(missing):
+    def fit(missing, noise=0.):
         waves = np.exp(m*line)
         near = np.exp(m*(line + 2j*np.pi*.1/200))*np.exp(-.125j*np.pi)
         poles = np.concatenate([line, line.conj()])
         ds, resolved, residual, _, bend, added = refit(
-            (waves @ share).real, ((waves*m*step - 1j*near*missing) @ share).real, poles, 0, sv_rel=1e-6, unit_tol=1e-6)
+            (waves @ share).real + noise*np.random.default_rng(71).normal(size=(200, 2)), ((waves*m*step - 1j*near*missing) @ share).real, poles, 0, sv_rel=1e-6, unit_tol=1e-6)
         assert resolved and residual < 1e-4 and not len(added)
         return abs(ds.real)/abs(ds.imag), bend
 
     (wrong, bend), (right, straight) = fit([.002, .01]), fit([0., .01])
-    assert wrong > 100*right
+    assert wrong > 50*right
     assert bend > .5 and straight == 0.
+    assert fit([0., 0.], 1e-9)[1] == fit([0., 0.], 1e-6)[1] == 0.
 
 
 def test_a_wire_port_record():

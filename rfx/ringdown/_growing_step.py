@@ -19,10 +19,13 @@ from rfx.ringdown import _jax as rj
 NOISE_FLOOR = 1e-9
 """Least relative noise assumed of a record: a pole search in float64 leaves about that much."""
 
-MARGIN = 3.
-"""The joint step is taken when it can gain this many times the noise that it magnifies.
+MARGIN = 100.
+"""The joint step is taken when it can gain this many times the record's rounding that it magnifies.
 
-The amplitudes may move several times as much as the poles, and the rounding of their motion is magnified too.
+The amplitudes often move tens of times as much as the poles. The rounding of that motion is magnified too, in the
+step and in the caller's own sum over the record. In single precision a bar of 30 made the slope worse more often than
+better where the growing part was weak. A bar of 300 left out the growing pole of a small one-port box at some record
+lengths, and its gradient was up to 5 % off instead of 0.1 %.
 """
 
 
@@ -89,9 +92,8 @@ def solve(y, exponent, kept, growing, dt, unit):
 
     ``y (n, C)`` is the window, ``exponent (K,)`` the poles times ``dt``; the
     columns are those of :func:`joint_factors`. Directions in which poles cannot
-    be told apart above the noise are left out. The motion of such a pole is not
-    determined; the completed value's is, because the amplitudes are fitted
-    again to the moved poles.
+    be told apart above the noise are left out: the record determines neither the
+    motion of such a pole nor the part of a completed value that rests on it.
 
     ``joint`` compares two errors, each summed over its poles with their share of
     the record. The joint step magnifies the record's noise, its rounding ``unit``.
@@ -110,9 +112,9 @@ def solve(y, exponent, kept, growing, dt, unit):
     fit = joint_factors(y, exponent[active], np.ones(len(active), bool), noise)
     q[:, active] = fit.own - fit.fields @ (fit.fields.conj().T @ fit.own)
     m[np.ix_(active, active)] = fit.steps/dt
-    magnified = np.sum((fit.share*fit.amplification)[~late])*noise
+    magnified = np.sum((fit.share*fit.amplification)[~late])
     missed = np.sum((fit.share*np.abs(exponent[active].real)*n)[late])
-    return q, m, bool(MARGIN*magnified < missed)
+    return q, m, bool(max(MARGIN*unit, 3*NOISE_FLOOR)*magnified < missed)
 
 
 @jax.custom_jvp

@@ -21,8 +21,8 @@ ROUNDING = 1.0e-12
 BEND_SHARE, BEND_CHANCE = .05, 1.0e-8
 """A bend at the pole is real when it explains more than this share of the rest and white noise would do so more rarely."""
 
-HIGHER = 6
-"""Powers of the sample number above the bend's that count as the rest near the pole."""
+BEND_NOISE, BEND_LEAST = 10., 1.0e-8
+"""Smallest bend that counts: this many times the one that the record's noise makes, and this share of the pole's own step."""
 
 
 class PoleSlope(NamedTuple):
@@ -47,32 +47,35 @@ def _project(fit, dy):
     return ds, left - fit.own @ np.einsum("jkc,k->jc", fit.columns, ds)
 
 
-def bend_share(fit, left, s_k):
-    """Share of the rest ``left (n, C)`` that bends at the pole ``s_k`` (per sample), 0 where noise could do so.
+def bend_share(fit, y, left, s, k, ds):
+    """Share of the rest ``left (n, C)`` that bends at the pole ``s[k]`` (per sample), 0 where noise could do so.
 
     Beside ``exp(s_k m)`` a mode ``b exp((s_k + d) m)`` is ``b (1 + d m + (d m)**2/2 + ...) exp(s_k m)``. The fit
-    takes the first term for a motion of the amplitude and the second for a step of the pole. The bend stays. It is
-    compared with the whole rest, and with the higher powers of ``m`` alone. These see only a few resolution cells
-    around the pole, and a taper keeps the tails of farther poles out, so that another resonance does not hide it.
+    takes the first term for a motion of the amplitude and the second for a step of the pole. The bend stays. The
+    larger of two shares counts: of the whole rest, and of the rest without the bends of the record's other poles,
+    beside which modes can be missing too.
+
+    The noise of the record ``y`` displaces the fitted poles, and a displaced pole that moves by ``ds[k]`` bends the
+    rest too. A bend below :data:`BEND_NOISE` times that size is not counted.
     """
     from scipy.special import betainc
 
     n, channels = left.shape
     m = np.linspace(-1, 1, n)[:, None]
-    powers = np.polynomial.legendre.legvander(m[:, 0], 2 + HIGHER)[:, 2:]*np.exp(s_k*(n - 1)/2*m)
+    bends = (1.5*m**2 - .5)*np.exp(s*(n - 1)/2*m)
+    over = np.linalg.norm(y - fit.fields @ (fit.fields.conj().T @ y))/math.sqrt(max(n - fit.fields.shape[1], 1)*channels)
+    least = max(BEND_NOISE*over*(n - 1)/4, BEND_LEAST*np.linalg.norm(fit.columns[:, k]))*abs(ds[k])
     found = 0.
-    for taper, local in ((1., False), ((1 - m**2)**3, True)):
-        taken, _ = np.linalg.qr(taper*np.concatenate([fit.fields, fit.own], axis=1))
-        free, near, rest = n - taken.shape[1], taper*powers, taper*left
-        if free <= near.shape[1]:
-            return 0.
+    for others in (bends[:, :0], np.delete(bends, k, axis=1)):
+        taken, _ = np.linalg.qr(np.concatenate([fit.fields, fit.own, others], axis=1))
+        free, bend, rest = n - taken.shape[1], bends[:, k], left
+        if free <= 2:
+            continue
         for _ in range(2):
-            near, rest = near - taken @ (taken.conj().T @ near), rest - taken @ (taken.conj().T @ rest)
-        q, _ = np.linalg.qr(near)
-        part = np.sum(np.abs(q.conj().T @ rest)**2, axis=1)
-        whole, others = (np.sum(part), HIGHER) if local else (np.sum(np.abs(rest)**2)/2, free/2 - 1)
-        share = float(min(part[0]/whole, 1.))
-        if share > BEND_SHARE and betainc(channels*others, channels, 1 - share) < BEND_CHANCE:
+            bend, rest = bend - taken @ (taken.conj().T @ bend), rest - taken @ (taken.conj().T @ rest)
+        size = np.sum(np.abs(bend.conj() @ rest)**2)/np.sum(np.abs(bend)**2)
+        share = float(min(2*size/np.sum(np.abs(rest)**2), 1.))
+        if size > least**2 and share > BEND_SHARE and betainc(channels*(free/2 - 1), channels, 1 - share) < BEND_CHANCE:
             found = max(found, share)
     return found
 
@@ -106,7 +109,7 @@ def refit(y, dy, s, k, *, sv_rel, unit_tol):
         fit = joint_factors(y, np.concatenate((s, added)), moving)
         ds, left = _project(fit, dy)
     residual = float(np.linalg.norm(left)/np.linalg.norm(dy))
-    bend = bend_share(fit, left, s[k]) if residual > ROUNDING else 0.
+    bend = bend_share(fit, y, left, s, k, ds) if residual > ROUNDING else 0.
     return ds[k], bool(fit.resolved[k]), residual, alone, bend, added
 
 
@@ -161,18 +164,19 @@ def pole_slope(result, tangent, f_target, *, bar=None):
     spreads. The witness fails above ``bar`` (default ``GRADIENT_WITNESS_BAR``).
     It also fails where the main fit leaves over more than 1e-4 of the
     derivative's record (``residual``), and where what is left bends at the
-    pole (``bend``, the share explained by t**2 times its exponential, else 0):
-    a missing mode less than half a resolution cell away does that. A cell is
-    the inverse length of the main window.
+    pole: a missing mode less than half a resolution cell away does that. A cell
+    is the inverse length of the main window. ``bend`` is then the share of the
+    rest that t**2 times the pole's exponential explains, with or without the
+    bends of the other poles taken out first, and else 0.
 
-    A failed witness shows that the slope is not supported. A passed one does
-    not prove it. The bend of a mode very close to the pole, as in a nearly
-    square cavity, can lie below the record's rounding. The slope is then the
-    one that the recorded points see together, and a difference of two runs
-    gives the same. A second identification probe where the two modes have
-    another ratio shows the mismatch in ``residual``.
-    Two structures can also agree up to the stop and differ after it. In a
-    record with many weak modes the slope of 1/Q can be off by several percent.
+    A failed witness shows that the record does not support the slope; the slope
+    can still be right. A passed one does not prove it. The bend of a mode very
+    close to the pole, as in a nearly square cavity, can lie below the record's
+    rounding. The slope is then the one that the recorded points see of both
+    together. A second identification probe where the two modes have another
+    ratio shows the mismatch in ``residual``. Two structures can also agree up
+    to the stop and differ after it. In a record with many weak modes the slope
+    of 1/Q can be off by several percent.
 
     The fit needs the derivative's record in the direction of the parameter,
     so reverse mode has none. Cell widths that move with the parameter are
@@ -216,7 +220,7 @@ def pole_slope(result, tangent, f_target, *, bar=None):
     note = (f"the fit leaves {residual:.1e} of the derivative's record; "
             f"{retained:.1e} without the {len(added)} poles found in it alone")
     if bend:
-        note += f"; {bend:.0%} of the rest bends at this pole, as a missing mode too close to be fitted would"
+        note += f"; the rest bends at this pole (share {bend:.2f}), as a missing mode too close to be fitted would do"
     return PoleSlope(float(pole.imag/(2*np.pi)), float(-2*pole.real/pole.imag), slopes[0][0], slopes[0][1],
                      residual, retained, bend, added, slopes,
                      rd.RingdownWitness("derivative_record", spread, bar, ok, rule, note))

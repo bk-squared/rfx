@@ -221,18 +221,18 @@ def test_magnified_rounding_does_not_replace_a_right_slope():
     np.testing.assert_allclose(ratios, 1., rtol=.05)
 
 
-@pytest.mark.parametrize("amplitude, size", [(10, .02), (20, .1), (20, .005)])
-def test_the_gradient_does_not_carry_the_rounding_of_a_fast_amplitude(amplitude, size):
+@pytest.mark.parametrize("size", [.005, .1])
+def test_the_gradient_does_not_carry_the_rounding_of_a_fast_amplitude(size):
     """The amplitude's motion does not change 1/Q, but it is by far the largest part of the record's motion."""
-    rate = 2e-4
+    rate = 1e-5
 
     def record(p):
-        return ((1+amplitude*p)*_line(-rate, 0, .3)(p) + size*_line(1e-3, .075, .8, moves=0.)(p))[:, None]
+        return ((1+20*p)*_line(-rate, 0, .3)(p) + size*_line(1e-3, .8, .8, moves=0.)(p))[:, None]
 
     gradient, growing = jax.grad(_damping(100e9, 16, 1e-6, 1e-6), has_aux=True)(jnp.asarray(record(0.), jnp.float32))
     assert growing == 2
     slope = np.sum(np.asarray(gradient, float)*(record(1e-6)-record(-1e-6))/2e-6)
-    np.testing.assert_allclose(slope, rate/(.1*np.pi), rtol=5e-3)
+    np.testing.assert_allclose(slope, rate/(.1*np.pi), rtol=1e-3)
 
 
 def test_a_growing_pole_that_moves_less_than_the_rounding_is_left_out():
