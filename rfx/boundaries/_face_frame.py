@@ -8,6 +8,8 @@ high pad on any axis (``rfx.stepping.vector_pad``).
 import jax
 import jax.numpy as jnp
 
+from rfx.stepping.scan import _optimization_barrier
+
 
 class HighPadFrame(dict):
     """``{axis: (0, n_phys)}`` of an array allocated with cells beyond ``n_phys``.
@@ -21,6 +23,18 @@ class HighPadFrame(dict):
 
 jax.tree_util.register_pytree_node(
     HighPadFrame, lambda f: ((), tuple(sorted(f.items()))), lambda rows, _: HighPadFrame(rows))
+
+
+def write_plane(field, axis, row, value, when):
+    """``field`` with ``value`` on one plane where ``when`` holds, and its own values otherwise.
+
+    The plane is selected before the write. Selecting inside the write makes the
+    kernel read the field that it writes, and XLA then rebuilds the whole field
+    on a GPU for one plane, once per write and step.
+    """
+    edge = tuple(row if a == axis else slice(None) for a in range(field.ndim))
+    plane = _optimization_barrier(jnp.where(when, value, field[edge]))
+    return field.at[edge].set(plane)
 
 
 def needs_face_frame(shape, faces, frame, owned):
@@ -59,11 +73,10 @@ def apply_framed_faces(state, faces, frame, owned, normal_ghost_faces=()):
                 if component == letter and face != "z_hi":
                     continue
                 key = prefix + component
-                new = 0.0
-                if owner is not True:
-                    old = fields[key][edge]
-                    new = jnp.where(owner, jnp.zeros_like(old), old)
-                fields[key] = fields[key].at[edge].set(new)
+                if owner is True:
+                    fields[key] = fields[key].at[edge].set(0.0)
+                else:
+                    fields[key] = write_plane(fields[key], axis, row, 0.0, owner)
     for face in (normal_ghost_faces if getattr(frame, "high_pad", False) else ()):
         letter, side = face.split("_")
         if side != "hi":
