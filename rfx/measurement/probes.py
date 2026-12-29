@@ -752,7 +752,8 @@ def init_flux_monitor(
     sub-region of the tangential plane.  -1 means "full extent".
 
     ``d1`` / ``d2`` are tangential cell widths for low-level callers.
-    Grid constructors supply canonical ``node_coords``. Finite windows use
+    Grid constructors supply canonical ``node_coords``, and ``None`` for the
+    width of an axis whose cells are traced. Finite windows use
     clipped dual widths on nodes lo..hi and primal widths on cells lo..hi-1.
     Full non-periodic planes end at the last stored node; the high cell ghost
     has zero weight. Periodic planes cover one period, and a collapsed axis
@@ -776,12 +777,12 @@ def init_flux_monitor(
     import numpy as np
     from rfx.measurement.flux_weights import flux_weights
     tangential = [a for a in range(3) if a != axis]
-    widths = [np.broadcast_to(np.asarray(d, dtype=float), (n,))
+    widths = [None if d is None else np.broadcast_to(np.asarray(d, dtype=float), (n,))
               for d, n in zip((d1, d2), (full1, full2))]
     if node_coords is None:
         node_coords = tuple(np.r_[0., np.cumsum(w)][:n + int('xyz'[a] in periodic_axes)]
                             for w, n, a in zip(widths, (full1, full2), tangential))
-    extrusions = tuple(float(w[0]) if n == 1 else None
+    extrusions = tuple(float(w[0]) if n == 1 and w is not None else None
                        for w, n in zip(widths, (full1, full2)))
     dA, dA2 = (jnp.asarray(a, dtype=jnp.float32) for a in flux_weights(
         node_coords, ((lo1, hi1), (lo2, hi2)), tangential,

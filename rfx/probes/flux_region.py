@@ -89,6 +89,25 @@ def flux_region_message(record):
             f"realized {record['realized_coordinate_m']:.12g} m: " + "; ".join(parts) + suffix)
 
 
+def _region_grid(grid):
+    """The mesh a finite region is laid on: the declared nominal widths where the cells are traced."""
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.model.graded_admission import nominal_cells
+    fields = {}
+    for axis, (store, exact) in enumerate((("dx_arr", "dx_arr_f64"), ("dy_arr", "dy_arr_f64"), ("dz", "dz_f64"))):
+        if not grid.is_traced(axis):
+            continue
+        widths = nominal_cells(grid, axis, padded=True)
+        if widths is None:
+            name = "xyz"[axis]
+            raise TracedStructureRefusal(
+                f"A flux monitor on a mesh with traced cell widths along {name} finds its cells on the "
+                f"declared nominal widths. Give Simulation(nominal_profiles={{{name!r}: widths}}), or use "
+                "a concrete mesh.")
+        fields.update({store: widths, exact: widths})
+    return grid._replace(**fields) if fields else grid
+
+
 def resolve_flux_region(grid, entry, domain, *, warn=True):
     """Return a JSON-native finite-region record, or None for legacy full plane.
 
@@ -108,6 +127,8 @@ def resolve_flux_region(grid, entry, domain, *, warn=True):
     tangential = [i for i in range(3) if i != axis]
     point = tuple(float(entry.coordinate) if i == axis else 0.0 for i in range(3))
     index = int(position_to_index(grid, point)[axis] if nonuniform else grid.position_to_index(point)[axis])
+    if nonuniform:
+        grid = _region_grid(grid)
     coords = coords_from_nonuniform_grid(grid) if nonuniform else coords_from_uniform_grid(grid)
     axes = []
     for n, t in enumerate(tangential):

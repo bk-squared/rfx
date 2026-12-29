@@ -1,6 +1,8 @@
 """Path-independent plane sampling and streaming DFT accumulation."""
 import jax.numpy as jnp
 
+from rfx.core.jax_utils import is_tracer
+
 from .dft import accumulate
 from .flux_weights import normal_h_neighbor
 from .oblique import ObliquePhase
@@ -77,8 +79,12 @@ def flux_samples(state, axis, index, components, regions, normal_h_zero=False,
             left = plane_sample(state, component, axis, below, region)
             if phase is not None:
                 left = phase.physical_plane(left, axis, index - 1 if normal_periodic else below, region)
-            value = ((left + value) * .5 if normal_h_weights == (.5, .5) else
-                     left * normal_h_weights[0] + value * normal_h_weights[1])
+            if any(map(is_tracer, normal_h_weights)):
+                lower, upper = (w.astype(value.real.dtype) for w in normal_h_weights)
+                value = left * lower + value * upper
+            else:
+                value = ((left + value) * .5 if normal_h_weights == (.5, .5) else
+                         left * normal_h_weights[0] + value * normal_h_weights[1])
         values.append(value)
     return tuple(values)
 
@@ -132,7 +138,9 @@ def validate_flux_prefix(sim, grid, plan, monitors):
         expected = build_flux_monitor_cfgs_nu(sim, grid, plan.time_base.record_length)
     from .flux_weights import flux_regions
     for i, (actual, ref) in enumerate(zip(monitors, expected)):
-        keys = ('axis', 'index', 'normal_h_zero', 'normal_h_weights', 'normal_periodic', 'total_steps')
+        keys = ['axis', 'index', 'normal_h_zero', 'normal_periodic', 'total_steps']
+        if not any(map(is_tracer, (*actual.normal_h_weights, *ref.normal_h_weights))):
+            keys.append('normal_h_weights')
         if (any(getattr(actual, k) != getattr(ref, k) for k in keys)
                 or flux_regions(actual) != flux_regions(ref)):
             raise ValueError(f'flux_plane:{i}: runner prefix mismatch')
@@ -179,9 +187,9 @@ def plan_accumulator_meta(plan, dtype, *, grid, dft_planes, flux_monitors, allow
                       ((normal_h_neighbor(index, grid.shape[axis], periodic), weights[0]),
                        (index, weights[1])))
         expanded = _join_node_arrays([
-            replace(p, weight=np.full(len(p), weight), area=None)
+            replace(p, weight=(jnp if is_tracer(weight) else np).full(len(p), weight))
             for plane, weight in planes
-            for p in (_plane_nodes(grid, axis, plane, channel.name, region),)])
+            for p in (_plane_nodes(grid, axis, plane, channel.name, region, metric=False),)])
         actual = node_arrays(channel.nodes)
         weights = not (_traced(expanded.weight) or _traced(actual.weight))
         if (expanded.content_key() != actual.content_key()

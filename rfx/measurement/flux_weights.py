@@ -1,12 +1,27 @@
 """Flux quadrature on realized nodes, including full-plane storage conventions."""
 
+from typing import NamedTuple
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.core.jax_utils import is_tracer
 from rfx.core.scale import Scaled, over_power_of_two
 from rfx.model.graded_admission import host_cells, refuse_window_cells
 from rfx.model.host_assembly import commit_to_device, single_committed_device
+
+
+class TracedNodes(NamedTuple):
+    """An axis with traced cells, by the widths between its consecutive nodes.
+
+    A node position is a running sum, and its difference loses the digits of a
+    single precision width. The width itself is therefore kept.
+    """
+    widths: jax.Array
+
+    def __len__(self):
+        return self.widths.shape[0] + 1
 
 
 def axis_weights(nodes, lo, hi, *, nodal, periodic=False, extrusion=None):
@@ -15,19 +30,22 @@ def axis_weights(nodes, lo, hi, *, nodal, periodic=False, extrusion=None):
     Periodic coordinates include the closing node, supplied by the grid adapter.
     A collapsed axis carries only its extruded width and is not a quadrature axis.
     """
+    traced = isinstance(nodes, TracedNodes)
+    xp = jnp if traced else np
     if extrusion is not None:
         return np.asarray([extrusion], dtype=float)
-    nodes = np.asarray(nodes, dtype=float)
+    if not traced:
+        nodes = np.asarray(nodes, dtype=float)
     size = len(nodes) - int(periodic)
-    widths = np.diff(nodes)
+    widths = nodes.widths if traced else np.diff(nodes)
     if periodic and lo == 0 and hi == size:
-        return .5 * (np.roll(widths, 1) + widths) if nodal else widths
+        return .5 * (xp.roll(widths, 1) + widths) if nodal else widths
     full = hi == size and not periodic
     end = hi - 1 if full else hi
     cells = widths[lo:end]
     if nodal:
-        return np.r_[.5*cells[0], .5*(cells[:-1]+cells[1:]), .5*cells[-1]]
-    return np.r_[cells, 0.] if full else cells
+        return xp.r_[.5*cells[0], .5*(cells[:-1]+cells[1:]), .5*cells[-1]]
+    return xp.r_[cells, 0.] if full else cells
 
 
 def flux_weights(nodes, bounds, tangential, components,
@@ -101,8 +119,42 @@ def normal_weights(nodes, index, *, uniform=False):
     """
     if uniform or index == 0 or len(nodes) <= 2:
         return (.5, .5)
+    if isinstance(nodes, TracedNodes):
+        left, right = nodes.widths[index-1], nodes.widths[index]
+        return (right/(left+right), left/(left+right))
     left, right = np.diff(np.asarray(nodes, dtype=float)[index-1:index+2])
     return (float(right/(left+right)), float(left/(left+right)))
+
+
+def _monitor_nodes(grid, axis, index):
+    """The three node lines of a monitor on a mesh with traced cells."""
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.geometry.rasterize_grid import GridCoords, _axis_node_positions
+    from rfx.model.graded_admission import nominal_cells
+    from rfx.model.waveguide_mesh import _flux_entry
+    live = [a for a in range(3) if grid.is_traced(a)]
+    if _flux_entry.get():
+        if any(a != axis for a in live):
+            raise TracedStructureRefusal(
+                "A waveguide port's flux monitor on a mesh with traced cell widths needs fixed cells "
+                "across the guide. Trace the widths along the guide only, with nominal_profiles=.")
+        refuse_window_cells(grid, axis, slice(max(0, index - 1), index + 1),
+                            "waveguide ports flux monitor")
+        live = []
+    for a in live:
+        name = "xyz"[a]
+        if nominal_cells(grid, a) is None:
+            raise TracedStructureRefusal(
+                f"A flux monitor on a mesh with traced cell widths along {name} finds its cells on the "
+                f"declared nominal widths. Give Simulation(nominal_profiles={{{name!r}: widths}}), or use "
+                "a concrete mesh.")
+        if name in grid.periodic_axes:
+            raise TracedStructureRefusal(
+                f"A flux monitor does not take traced cell widths along the periodic axis {name}. "
+                "Use a concrete mesh on that axis.")
+    return GridCoords(*(TracedNodes(jnp.asarray(grid.cells(a))) if a in live else
+                        _axis_node_positions(host_cells(grid, a), getattr(grid, f"pad_{'xyz'[a]}_lo"))
+                        for a in range(3)), grid.shape)
 
 
 def grid_flux_monitor(grid, *, axis, index, freqs, pmc_faces=(), periodic=None, **kwargs):
@@ -111,39 +163,36 @@ def grid_flux_monitor(grid, *, axis, index, freqs, pmc_faces=(), periodic=None, 
     from rfx.model.graded_grid import NonUniformGrid
     from rfx.probes.probes import init_flux_monitor
 
-    traced = isinstance(grid, NonUniformGrid) and any(grid.is_traced(a) for a in range(3))
-    if traced:
-        from rfx.model.waveguide_mesh import _flux_entry
-        from rfx._traced_refusal import TracedStructureRefusal
-        if not _flux_entry.get() or any(grid.is_traced(a) for a in range(3) if a != axis):
-            raise TracedStructureRefusal(
-                "A flux monitor on a mesh with traced cell widths cannot assemble "
-                "its area and normal weights. Use a concrete mesh; waveguide ports "
-                "require nominal_profiles= and fixed monitor cells.")
-        refuse_window_cells(grid, axis, slice(max(0, index - 1), index + 1),
-                            "waveguide ports flux monitor")
-        from rfx.geometry.rasterize_grid import GridCoords, _axis_node_positions
-        coords = GridCoords(*(_axis_node_positions(host_cells(grid, a), getattr(grid, f"pad_{a}_lo"))
-                              for a in "xyz"), grid.shape)
+    if isinstance(grid, NonUniformGrid) and any(grid.is_traced(a) for a in range(3)):
+        coords = _monitor_nodes(grid, axis, index)
     else:
         coords = (coords_from_nonuniform_grid(grid) if isinstance(grid, NonUniformGrid)
                   else coords_from_uniform_grid(grid))
     tangential = [a for a in range(3) if a != axis]
     periodic_axes = (getattr(grid, 'periodic_axes', '') if periodic is None else
                      ''.join(a for a, enabled in zip('xyz', periodic) if enabled))
+    def closed(a):
+        x = getattr(coords, 'xyz'[a])
+        return x if isinstance(x, TracedNodes) else np.asarray(x, dtype=float)
+
     nodes = []
     for a in tangential:
-        x = np.asarray(getattr(coords, 'xyz'[a]), dtype=float)
-        if 'xyz'[a] in periodic_axes and len(x) > 1:
+        x = closed(a)
+        if isinstance(x, TracedNodes):
+            x = TracedNodes(x.widths[:-1])
+        elif 'xyz'[a] in periodic_axes and len(x) > 1:
             x = np.r_[x, x[-1] + np.asarray(host_cells(grid, a))[-1]]
         nodes.append(x)
-    normal = np.asarray(getattr(coords, 'xyz'[axis]), dtype=float)
-    normal_cells = np.asarray(host_cells(grid, axis))
-    normal = np.r_[normal, normal[-1] + normal_cells[-1]]
-    h_weights = normal_weights(normal, index, uniform=np.all(normal_cells == normal_cells[0]))
-    return commit_to_device(init_flux_monitor(axis, index, freqs, grid.shape,
-                             np.asarray(host_cells(grid, tangential[0])),
-                             np.asarray(host_cells(grid, tangential[1])),
+    normal = closed(axis)
+    if isinstance(normal, TracedNodes):
+        h_weights = normal_weights(normal, index)
+    else:
+        normal_cells = np.asarray(host_cells(grid, axis))
+        normal = np.r_[normal, normal[-1] + normal_cells[-1]]
+        h_weights = normal_weights(normal, index, uniform=np.all(normal_cells == normal_cells[0]))
+    widths = [None if isinstance(x, TracedNodes) else np.asarray(host_cells(grid, a))
+              for x, a in zip(nodes, tangential)]
+    return commit_to_device(init_flux_monitor(axis, index, freqs, grid.shape, *widths,
                              node_coords=tuple(nodes), periodic_axes=periodic_axes,
                              pmc_faces=pmc_faces, normal_h_weights=h_weights, **kwargs),
                             single_committed_device(freqs))

@@ -336,14 +336,16 @@ def _index(grid, position):
     return tuple(int(i) for i in indices)
 
 
-def _plane_nodes(grid, axis, index, component, region=None, weights=None):
+def _plane_nodes(grid, axis, index, component, region=None, weights=None, *, metric=True):
+    """The nodes of a plane; ``metric=False`` leaves out the cell areas, which need widths on the host."""
     axes = [a for a in range(3) if a != axis]
     sizes = tuple(len(host_cells(grid, a)) for a in axes)
     lo, hi, low, high = region or (0, sizes[0], 0, sizes[1])
     from rfx.model.graded_admission import refuse_window_cells
-    for a, start, stop in zip(axes, (lo, low), (hi, high)):
-        refuse_window_cells(grid, a, slice(start, stop), "waveguide ports plane owner")
-    cells = [np.asarray(host_cells(grid, a)) for a in axes]
+    if metric:
+        for a, start, stop in zip(axes, (lo, low), (hi, high)):
+            refuse_window_cells(grid, a, slice(start, stop), "waveguide ports plane owner")
+        cells = [np.asarray(host_cells(grid, a)) for a in axes]
     u = np.repeat(np.arange(lo, hi, dtype=np.int32), high-low) % sizes[0]
     v = np.tile(np.arange(low, high, dtype=np.int32), hi-lo) % sizes[1]
     indices = [None] * 3
@@ -353,7 +355,7 @@ def _plane_nodes(grid, axis, index, component, region=None, weights=None):
     return NodeArrays(component=np.full(len(u), _COMPONENTS.index(component), dtype=np.int8),
                       i=i, j=j, k=k,
                       weight=np.ones(len(u)) if weights is None else np.asarray(weights).ravel(),
-                      area=cells[0][u] * cells[1][v])
+                      area=cells[0][u] * cells[1][v] if metric else None)
 
 
 def _pec_edges(sim, grid):
@@ -376,7 +378,7 @@ def flux_owner(grid, i, cfg, frequencies, *, availability, periodic):
 
     from .flux_weights import flux_regions, normal_h_neighbor
     axis, index = cfg.axis, cfg.index
-    areas = (np.asarray(cfg.dA), np.asarray(cfg.dA2))
+    areas = [a.ravel() if _traced(a) else np.asarray(a).ravel().astype(np.float64) for a in (cfg.dA, cfg.dA2)]
     regions = flux_regions(cfg)
     channels = []
     for c, component in enumerate(_FLUX_COMPONENTS[axis]):
@@ -385,10 +387,9 @@ def flux_owner(grid, i, cfg, frequencies, *, availability, periodic):
                   ((index, 0.0),) if cfg.normal_h_zero else
                   ((normal_h_neighbor(index, grid.shape[axis], cfg.normal_periodic), cfg.normal_h_weights[0]), (index, cfg.normal_h_weights[1])))
         nodes = _join_node_arrays([
-            replace(p, weight=np.full(len(p), weight),
-                    area=area.ravel().astype(np.float64))
+            replace(p, weight=(jnp if _traced(weight) else np).full(len(p), weight), area=area)
             for plane, weight in planes
-            for p in (_plane_nodes(grid, axis, plane, component, regions[c]),)])
+            for p in (_plane_nodes(grid, axis, plane, component, regions[c], metric=False),)])
         channels.append(field_channel(component, nodes, box=(axis, index, regions[c]),
                                 e_time_offset=0., h_time_offset=0.))
     return Owner(f'flux_plane:{i}', 'flux', tuple(channels), frequencies,
