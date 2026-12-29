@@ -116,26 +116,30 @@ def _continue_on_traced_axes(shape, node_coords, pads, faces):
     from rfx.geometry._smoothing_stack import keep_end_rounding
     from rfx.geometry._smoothing_support import double_number, in_double, keep_double
 
-    moved = _continued(shape, node_coords, pads, faces)
+    axes = [axis for axis, nodes in enumerate(node_coords) if is_tracer(nodes)]
+    moved = _continued(shape, node_coords, pads, faces, axes)
     if moved is shape:
         return shape
     drawn = in_double(shape)
     with jax.enable_x64():
         exact = _continued(drawn, [double_number(nodes) if is_tracer(nodes) else nodes
-                                              for nodes in node_coords], pads, faces)
+                                              for nodes in node_coords], pads, faces, axes)
     return keep_double(keep_end_rounding(moved, shape, (exact, drawn)), exact)
 
 
-def _continued(shape, node_coords, pads, faces):
-    """:func:`_continue_on_traced_axes` in the precision of the numbers given."""
+def _continued(shape, node_coords, pads, faces, axes):
+    """:func:`_continue_on_traced_axes` in the precision of the numbers given.
+
+    ``axes`` are the traced ones. The double-precision nodes carry no derivative, so outside ``jit`` they are plain
+    numbers and do not tell.
+    """
     import jax.numpy as jnp
 
-    from rfx.core.jax_utils import is_tracer
     from rfx.geometry.csg import Box, Cylinder
 
     for axis, nodes in enumerate(node_coords):
         along = isinstance(shape, Box) or isinstance(shape, Cylinder) and "xyz".index(shape.axis) == axis
-        if not is_tracer(nodes) or not along or not any(pads[axis]):
+        if axis not in axes or not along or not any(pads[axis]):
             continue
         if isinstance(shape, Box):
             lo, hi = shape.corner_lo[axis], shape.corner_hi[axis]

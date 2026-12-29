@@ -98,10 +98,27 @@ def test_a_radius_hidden_by_jit_is_refused():
         jax.jit(lambda radius: jax.jvp(lambda d: both(d, radius), (0.,), (1.,)))(1.4*D)
 
 
-@pytest.mark.parametrize("cells, width, declared, top", [(8, 1.25, 10., 8.75), (12, 1., 10., 10.), (12, 1., 10., 11.)],
-                         ids=["cells wider than dx", "profile past the domain", "body past the domain"])
+@pytest.mark.parametrize("low", [0, -2])
+@pytest.mark.parametrize("call", [lambda f: jax.jvp(f, (0.,), (1.,))[0], lambda f: jax.jit(f)(0.)], ids=["jvp", "jit"])
+def test_a_body_drawn_to_the_low_absorber_solves_the_same_model_in_every_calling_mode(low, call):
+    def run(delta):
+        return record(delta, box(low, 12), boundary="cpml")
+
+    numbers = np.asarray(run(0.))
+    assert np.max(abs(np.asarray(call(run)) - numbers)) <= 1e-4*np.max(abs(numbers))
+
+
+def test_a_body_in_the_low_absorber_moves_with_the_first_cell():
+    with pytest.raises(TracedStructureRefusal, match="has a surface at z="):
+        slope(box(-2, -1), boundary="cpml")
+
+
+@pytest.mark.parametrize("cells, width, declared, top, refusal", [
+    (8, 1.25, 10., 8.75, "has a surface at z="), (12, 1.0334, 12.4, 12., "has a surface at z="),
+    (12, 1., 10., 10., "the cells end at z=|has a surface at z="), (12, 1., 10., 11., "the cells end at z=|has a surface at z=")],
+                         ids=["cells wider than dx", "body short of the domain", "profile past the domain", "body past the domain"])
 @pytest.mark.parametrize("boundary", ["pec", "cpml"])
-def test_without_nominal_widths_the_end_of_the_axis_is_not_guessed(cells, width, declared, top, boundary):
+def test_the_end_of_the_axis_is_the_declared_one(cells, width, declared, top, refusal, boundary):
     def run(delta):
         sim = Simulation(freq_max=20e9, domain=(4*D, 4*D, declared*D), dx=D, dt=.4*D/299792458., dt_min_cell=.8*D, cpml_layers=4,
                          boundary=BoundarySpec(x="pec", y="pec", z=boundary), dz_profile=jnp.full(cells, width*D).at[4].add(delta))
@@ -110,7 +127,15 @@ def test_without_nominal_widths_the_end_of_the_axis_is_not_guessed(cells, width,
         sim.add_probe((2*D, 2*D, 0.), "ez")
         return sim.forward(n_steps=2, skip_preflight=True, subpixel_smoothing=True).time_series
 
-    with pytest.raises(TracedStructureRefusal, match="has a surface at z="):
+    with pytest.raises(TracedStructureRefusal, match=refusal):
+        jax.jvp(run, (0.,), (1.,))
+
+
+def test_nominal_widths_that_the_run_has_left_behind_are_refused():
+    def run(delta):
+        return record(delta + 1.2*D, box(-2, 12), boundary="cpml")
+
+    with pytest.raises(TracedStructureRefusal, match="the cells end at z=0.0132 m"):
         jax.jvp(run, (0.,), (1.,))
 
 

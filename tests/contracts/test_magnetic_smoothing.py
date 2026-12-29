@@ -1160,7 +1160,7 @@ def test_traced_widths_take_a_face_in_the_band(gap, runs, wall):
         return field(widths, nominal_profiles={"z": np.full(8, MM)})
 
     widths = jnp.full(8, MM)
-    if wall == "pec":
+    if wall == "pec" and runs:
         with pytest.raises(TracedStructureRefusal, match="traced dz_profile.*'mag' has a surface at z="):
             jax.jit(traced)(widths)
     elif runs:
