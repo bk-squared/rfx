@@ -280,15 +280,20 @@ other margins `"flux"` read up to 1.7. A slab with loss in this guide read 0.52 
 What to do: make the domain as wide as the guide and declare its faces PEC. Where the walls must be drawn, use
 `normalize=False`, or `normalize="flux"` with `port_reference_sims` that keep the walls (one mode per port, no `eps_override`).
 
-### Above a waveguide port's second cutoff, `normalize="flux"` with one mode reports the power of every mode.
+### Above a waveguide port's second cutoff, S of a device that excites the second mode is wrong.
 
-Tracker: #3966
+Tracker: #3966, #3288
 
-|S| is taken from the whole power through the port's plane. Where the device turns part of the wave into a second propagating
-mode it reads too large: a guide 22 mm wide with a block at one side wall gives |S11| 0.57 where 0.32 is right, and |S21| 0.82
-for 0.60, at 18 GHz on 1 mm cells (TE20 propagates from 13.6 GHz). The result can be called not passive, without the cause. The
-same holds for a port driven in TE20 while TE10 travels. Use `normalize=True`; on a uniform mesh `normalize=False`, or
-`n_modes=2` or as many as propagate, are right too.
+`normalize="flux"` with one mode takes |S| from the whole power through the port's plane, in every mode that propagates. A
+guide 22 mm wide with a block at one side wall gives |S11| 0.57 where 0.35 is right, and |S21| 0.82 for 0.55, at 18 GHz on 1
+mm cells (TE20 propagates from 13.6 GHz). The result can be called not passive, without the cause. The same holds for a port
+driven in TE20 while TE10 travels.
+
+The other settings, `True`, `False` and `n_modes=2`, have a smaller error: the port launches and reads a little TE20. The
+same block gives |S11| 0.32, and its mirror image 0.41; on 0.5 mm cells 0.33 and 0.38.
+
+What to do: use one of the other settings, and compute a device and its mirror image too. Their difference shows the size of
+the error, which falls with the cell size. Where only the first mode propagates, neither error is there.
 
 ### A conformal wall fills the wider part of a guide beside a narrower port.
 
