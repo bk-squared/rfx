@@ -183,7 +183,8 @@ measure current outside the window. Declare `traced_cells` on each moving
 axis and preserve each window's total length, including in the derivative
 direction. For example, to move an edge by `delta`, give the `n` cells before it
 the width `h + delta/n` and the `n` cells after it `h - delta/n`, with `n * h` the
-same length on every mesh. The nominal mesh locates the fixed planes. The field update uses
+same length on every mesh. A strip's edge is the edge of a thin sheet, for which the
+statement on refinement above was not tested. The nominal mesh locates the fixed planes. The field update uses
 the varying widths.
 
 A coaxial port on such a mesh gives S11 of `forward(port_s11_freqs=...)` and its

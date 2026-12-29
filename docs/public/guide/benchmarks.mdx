@@ -33,8 +33,8 @@ solver, version and mesh produced them.
 | Structure | A 39.7 × 49.25 mm patch on 3.175 mm RT/Duroid 5880 (εr 2.2, tan δ 0.001) over a 55.6 × 65.1 mm ground, fed by a 50 Ω probe 8.73 mm off centre. |
 | Reference | openEMS, the same board on three meshes, judged against its finest one. |
 | rfx meshes | three graded meshes with h/4, h/8 and h/12 through the substrate (4, 8 and 12 cells) and h/4, h/8 and h/11 in the plane. Each free edge of the patch is placed so all three meshes realize the drawn patch, and the test refuses a mesh that does not. |
-| Judged | on the finest mesh, the TM010 resonance (where Re(Z_in) peaks) and the `\|S11\|` dip within 1 %, and the input resistance at resonance within 2 %; on every mesh, the `\|S11\|` curve within 2 dB after both dips are aligned and both probes are referred to one wire radius. The three meshes must converge, and the record must ring down to −40 dB. |
-| Reported, not judged | `\|S11\|` as solved, the reactance at resonance and the −10 dB band edges. Neither solver declares a probe radius, so each feed cell sets the probe's series reactance, and that moves the dip. |
+| Judged | on the finest mesh, the TM010 resonance (where Re(Z_in) peaks) and the `\|S11\|` dip within 1 %, and the input resistance at resonance within 2 %; on every mesh, the `\|S11\|` curve within 2 dB after both dips are aligned and both probes are referred to one wire radius (below −20 dB only the dip's position counts), and the reactance at resonance with the reference's sign. The three meshes must converge, and the record must ring down to −40 dB. |
+| Reported, not judged | `\|S11\|` as solved, the value of the reactance at resonance and the −10 dB band edges. Neither solver declares a probe radius, so each feed cell sets the probe's series reactance, and that moves the dip. |
 | Result | not repeated under the current settling check, which judges each frequency a result reads; no agreement figure is given. |
 | Test | [`test_rt5880_patch.py`](https://github.com/bk-squared/rfx/blob/main/tests/crossval/rt5880_patch/test_rt5880_patch.py) |
 

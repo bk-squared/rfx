@@ -220,8 +220,9 @@ resonances and, below, shows ring-down completion, not a converged S11.
 ## S-parameters: pick the calculator for your port
 
 S-parameters need a **port**: something that injects a signal and terminates
-the line in a known impedance. Each port family has its own calculator, and
-only that calculator gives S-parameters for it:
+the line in a known impedance. Each port family has its own calculator. No
+other call gives its S-parameters, except that `run()` and `forward()` also give S11 of a
+coaxial port:
 
 | Port | Calculator | Result |
 |---|---|---|

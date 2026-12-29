@@ -44,7 +44,7 @@ sim = Simulation(
 | `boundary` | `"cpml"` (default; `"upml"` is another name for it), `"pec"`, or a `BoundarySpec` for per-face control, including `"pmc"` and `"periodic"`. See [Core Concepts](/rfx/start/concepts/#boundaries). |
 | `cpml_layers` | Absorber thickness in cells (default 16). rfx adds the absorber **outside** `domain` on each CPML face, so the whole domain is interior. Keep sources and structures a few cells from its edge. |
 | `dx_profile`, `dy_profile`, `dz_profile` | Cell sizes along an axis, for a graded mesh. See [Non-Uniform Mesh](/rfx/model/domain-mesh/). |
-| `mode` | `"3d"` (default), `"2d_tmz"` (Ez, Hx, Hy) or `"2d_tez"` (Hz, Ex, Ey). A 2-D model is one cell thick in z, whatever z extent you declare; no message says so. |
+| `mode` | `"3d"` (default), `"2d_tmz"` (Ez, Hx, Hy) or `"2d_tez"` (Hz, Ex, Ey). On a uniform mesh a 2-D model is one cell thick in z, whatever z extent you declare, and no message says so. A graded mesh is refused, also one that rfx chose because `dx` was left out: pass `dx=`. |
 | `precision` | `"float32"` (default), `"float64"` (enable JAX x64 first) or `"mixed"` (float16 fields). Float64 runs on one device on a uniform or graded mesh. Mixed supports ordinary runs and forward-mode derivatives on a uniform mesh on one device. Use `"float32"` for reverse mode. |
 | `pec_occupancy_model` | How a relaxed metal occupancy (`pec_occupancy_override` in `forward()`) enters the update. `"edge_keep"` (default) scales the E-edge update; `"kottke"` converts occupancy to an inverse-permittivity tensor on single-device uniform `forward()` and `topology_optimize()`. Graded `forward()` (including distributed) refuses `"kottke"` with an occupancy input. Uniform distributed `forward()` takes `pec_occupancy_override` with `"edge_keep"` only; `run()` has no occupancy input. |
 | `solver` | `"yee"` (default). `"adi"` was removed in 2.1 and is refused by name. |
@@ -348,7 +348,7 @@ edge conductivities directly inside a design box. It skips the cell mean.
 | `eps_override`, `sigma_override`, `mu_r_override` | whole-grid material arrays, shape `grid.shape`; they replace the registered materials everywhere |
 | `design_box=` with `design_eps_override=` / `design_sigma_override=` / `design_occupancy_override=` | a box-sized design region; far less reverse-mode memory than a whole-grid override (pass `checkpoint=False` with it) |
 | `pec_occupancy_override` | relaxed metal occupancy in [0, 1] |
-| `port_s11_freqs=` | lumped/wire S at these frequencies, shape (ports, ports, frequencies). On one device every column is filled, in [N or N + 1 solves for N ports](/rfx/measure/s-parameters/#lumped-and-wire-ports); with `ringdown=`, or on a uniform mesh over several devices, only the driven port's. Over several devices see [Multi-device runs](/rfx/run/multi-device/) |
+| `port_s11_freqs=` | lumped/wire S, or S11 of one coaxial port (experimental, one device), at these frequencies, shape (ports, ports, frequencies). On one device every column is filled, in [N or N + 1 solves for N ports](/rfx/measure/s-parameters/#lumped-and-wire-ports); with `ringdown=`, or on a uniform mesh over several devices, only the driven port's. Over several devices see [Multi-device runs](/rfx/run/multi-device/) |
 | `rlc_values_override={index: {"R": ..., "L": ..., "C": ...}}` | values of registered `add_lumped_rlc` elements |
 
 `forward(distributed=True, ringdown=...)` supports one wire port on either

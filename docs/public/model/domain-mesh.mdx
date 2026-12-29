@@ -145,7 +145,9 @@ otherwise it is not checked.
 Keep the interfaces on node planes, as the `assert` above checks. A sheet
 conductor lands on the nearest node plane, and so does a dielectric `Box` face:
 copper drawn on a substrate face between nodes stays on it, but the face moves by
-up to half a cell, and the layer's thickness with it. And a dielectric layer with no
+up to half a cell, and the layer's thickness with it. The default `snap="strict"`
+refuses the run when the copper's plane moves by more than 1 % of the thinner
+adjacent layer; `snap="declared"` runs the moved model with a warning. A dielectric layer with no
 cell centre inside it is refused before the run: refine until one lies inside.
 Preflight's
 `graded_box_rasterization` warning fires when a thin `Box` gets far fewer

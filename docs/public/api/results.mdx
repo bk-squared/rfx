@@ -210,7 +210,7 @@ f_max, ...)` or `matrix_pencil_from_probe(...)`.
 global step window as `run()`.
 
 `forward()` returns a smaller named tuple: `time_series`, `s_params` and
-`freqs` (with `port_s11_freqs=`, lumped/wire S of shape (ports, ports,
+`freqs` (with `port_s11_freqs=`, lumped/wire S or S11 of one coaxial port, of shape (ports, ports,
 frequencies): every column; with `ringdown=`, or on a uniform mesh over several
 devices, the driven port's column and NaN in the others),
 `lumped_port_sparams`, `wire_port_sparams`, `dft_planes`, `ntff_data`,

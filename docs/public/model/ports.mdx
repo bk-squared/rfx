@@ -149,10 +149,9 @@ scatter.add_tfsf_source(f0=5e9, bandwidth=0.4, polarization="ez",
 For oblique incidence, set `angle_deg` and choose `method`:
 
 - `method="bloch"` (default): a periodic unit cell, for infinite arrays and
-  surfaces. Its fields are complex, so an NTFF box, DFT planes, flux monitors,
-  `snapshot=` and `until_decay=` are refused with it; probes and the final
-  `state` come back as physical fields. For monitor data around a compact
-  scatterer, use method B.
+  surfaces. Its fields are complex, so an NTFF box,
+  `snapshot=` and `until_decay=` are refused with it. DFT planes, flux monitors,
+  probes and the final `state` work.
 - `method="methodB"`: an open domain around a compact scatterer. It needs
   `polarization="ez"`, `direction="+x"` and a uniform grid.
 
@@ -166,8 +165,9 @@ modulated Gaussian centred on `f0`. Declare
 for an open domain. Every modulated Gaussian the plane wave launches peaks at
 t0 = 5τ, oblique Bloch included.
 
-TFSF cannot share a simulation with any port. It can share one with a point
-source, declared before or after it. It is not a port and gives no
+TFSF cannot share a simulation with any port. With `closed_box=True` it can
+share one with a soft source (`add_source`), declared before or after it; a plane
+wave across the domain does so only when the side faces are declared periodic. It is not a port and gives no
 S-parameters. For RCS, see [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
 
 ## Lumped and wire ports
