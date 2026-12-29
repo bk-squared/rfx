@@ -693,6 +693,55 @@ def _single_lorentz_estimate(freqs, susceptibility, f_max):
     return np.array([log_c - log_a, scale + log_a / 2, scale + log_b])
 
 
+def _lorentz_linear_start(freqs, eps_measured, n_poles, eps_inf, weights, bounds, passes=4):
+    """Resonances from a ratio of two real polynomials in i f, then nonnegative strengths.
+
+    A sum of oscillators is such a ratio, so an exact table gives its own
+    resonances back. Each pass divides by the last denominator, so that the
+    residual of a measured table counts as in the fit.
+    """
+    if not np.all(np.isfinite(eps_measured)):
+        return None
+    f_max = freqs.max()
+    powers = (1j * freqs / f_max)[:, None] ** np.arange(2 * n_poles + 1)
+    target = eps_measured if eps_inf is None else eps_measured - eps_inf
+    numerator = powers if eps_inf is None else powers[:, :2 * n_poles - 1]
+    w_re, w_im = weights
+    scale = np.ones(len(freqs))
+    try:
+        for _ in range(passes):
+            rows = np.column_stack((numerator, -target[:, None] * powers[:, :-1], target * powers[:, -1])) / scale[:, None]
+            rows = np.vstack((rows.real / w_re, rows.imag / w_im))
+            size = np.linalg.norm(rows[:, :-1], axis=0)
+            size[size == 0] = 1.
+            solved = np.linalg.lstsq(rows[:, :-1] / size, rows[:, -1], rcond=None)[0] / size
+            denominator = np.append(solved[numerator.shape[1]:], 1.)
+            scale = np.abs(powers @ denominator)
+            if not np.all(np.isfinite(scale) & (scale > 0)):
+                return None
+        roots = np.roots(denominator[::-1])
+        real = np.sort(-roots[roots.imag == 0].real)
+        pairs = [(abs(r), -2 * r.real) for r in roots[roots.imag > 0]]
+        pairs += [(np.sqrt(a * b), a + b) for a, b in zip(real[::2], real[1::2]) if a > 0]
+        if len(pairs) != n_poles:
+            return None
+        lows, highs = np.asarray(bounds[-3:]).T
+        resonances = [(np.clip(np.log10(2 * np.pi * f_max * w), lows[1], highs[1]),
+                       np.clip(np.log10(2 * np.pi * f_max * max(g, 1e-12)), lows[2], highs[2])) for w, g in sorted(pairs)]
+        columns = [_lorentz_model(freqs, 0., [(1., 10. ** w, 10. ** g)]) for w, g in resonances]
+        if eps_inf is None:
+            columns, target = [np.ones(len(freqs)), *columns], target - _EPS_INF_FLOOR
+        table = np.column_stack((*columns, target))
+        table = np.vstack((table.real / w_re, table.imag / w_im))
+        strengths = nnls(table[:, :-1], table[:, -1])[0]
+    except (np.linalg.LinAlgError, RuntimeError, ValueError):
+        return None
+    start = [] if eps_inf is not None else [_EPS_INF_FLOOR + strengths[0]]
+    for strength, (w, g) in zip(strengths[len(start):], resonances):
+        start += [np.log10(np.clip(strength, 1e-4, 1e4)), w, g]
+    return np.array(start)
+
+
 def fit_lorentz(
     freqs: np.ndarray,
     eps_measured: np.ndarray,
@@ -711,10 +760,11 @@ def fit_lorentz(
     A comb of log-spaced resonances covers the span with
     max(1, ceil(ln(f_hi/f_lo)/(2*ln(1.1)))) starts; the lowest objective
     wins, with relative ties within 1e-12 retaining the first start.
-    With one pole and fixed ``eps_inf``, the fit also tests a bounded
-    estimate from the full complex table before and after refinement.
-    An AccuracyWarning reports when the bounds prevent recovery of
-    an otherwise exact single pole.
+    The fit also tests an estimate from the full complex table before and
+    after refinement: a table that is an exact sum of ``n_poles`` oscillators
+    within the bounds gives them back.
+    An AccuracyWarning reports a fit whose weighted RMS residual exceeds
+    0.1, and bounds that prevent recovery of an otherwise exact single pole.
 
     Model:
         eps(f) = eps_inf + sum_k delta_eps_k * omega_k^2 /
@@ -841,6 +891,11 @@ def fit_lorentz(
         estimate = _single_lorentz_estimate(freqs, eps_measured - eps_inf, f_max)
     if estimate is None:
         candidates = [(res.x, res.fun) for res in results]
+        start = None
+        if n_poles > 1 or eps_inf is None:
+            start = _lorentz_linear_start(freqs, eps_measured, n_poles, eps_inf, (w_re, w_im), bounds)
+        if start is not None:
+            candidates += [(x, _objective(x)) for x in (start, _fit(start).x)]
     else:
         start = np.clip(estimate, *np.asarray(bounds).T)
         if not np.array_equal(start, estimate):
@@ -867,6 +922,9 @@ def fit_lorentz(
              for k, (de, _, _) in enumerate(poles_opt) if de / 1e-4 - 1 <= 1e-6]
     if outside is not None and best_score > 1e-8 and _objective(outside) <= 1e-8:
         flags.append("Lorentz fit failed to recover the single pole within the fit bounds")
+    if best_score > 0.1:
+        flags.append(f"Lorentz weighted RMS residual {best_score:.3g} exceeds 0.1; "
+                     "compare eval_lorentz with the measured permittivity and loss")
     _warn_fit_bounds(ei_opt, free_eps_inf=fit_eps_inf, flags=flags)
 
     eps_fitted = _lorentz_model(freqs, ei_opt, poles_opt)
