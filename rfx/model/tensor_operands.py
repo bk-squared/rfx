@@ -205,10 +205,12 @@ def _constant_conductivity(grid, pairs, sigmas):
 def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_given=False,
                  mu_r_override=None, conformal=False):
     """A diagonal H operand is present only when a magnetic interface cuts cells."""
-    from rfx.geometry._smoothing_refusal import admitted_magnetic_cut
+    from rfx.geometry._smoothing_refusal import admitted_magnetic_cut, refuse_smoothed_face_on_moving_node
     from rfx.geometry.magnetic_smoothing import smoothed_mu
     from rfx.geometry.node_tensor import SmoothedEps
 
+    if smoothing:
+        refuse_smoothed_face_on_moving_node(sim, grid)
     cut = admitted_magnetic_cut(sim, grid, shape_eps_pairs, smoothing, conformal, mu_r_override)
     mu = None
     if cut is not None:

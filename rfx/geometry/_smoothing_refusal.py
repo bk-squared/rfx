@@ -26,6 +26,60 @@ def refuse_unsmoothable_dielectrics(pairs, sim, grid):
                 "or Cylinder; see docs/guides/support_matrix.md, \"Refused inputs\".")
 
 
+def _first_moving_node(sim, axis, grid):
+    """Interior nodes on the declared mesh, and the first that a traced width can move.
+
+    A window fixes the cells before it only: nothing holds its total, so every node after its start can move.
+    """
+    from rfx.model.graded_admission import window_mask
+    from rfx.model.graded_grid import _traced_fallback_width
+
+    entry = (getattr(sim, "_nominal_profiles", None) or {}).get("xyz"[axis])
+    _, size, pad_lo, pad_hi = grid._axis_layout(axis)
+    cells = size - pad_lo - pad_hi - int("xyz"[axis] not in grid.periodic_axes)
+    widths = (np.full(cells, _traced_fallback_width(grid, axis)) if entry is None else
+              np.asarray(getattr(entry, "cells", entry), dtype=float))
+    window = getattr(entry, "traced_cells", None)
+    start = 0 if window is None else int(np.argmax(window_mask(window, len(widths))))
+    return np.r_[0., np.cumsum(widths)], widths, start + 1
+
+
+def refuse_smoothed_face_on_moving_node(sim, grid):
+    """Refuse a flat dielectric face on a node that a traced cell width can move.
+
+    Smoothing reads the face in the metres it was drawn in, so the node leaves it behind and the derivative by the
+    body's size is close to zero. Without smoothing the cells of the body move with their nodes.
+    """
+    from rfx._internal._grid_metric import node_tie_tol
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.geometry.cross_section import section_entries
+    from rfx.geometry.csg import Box, Cylinder
+    from rfx.model.materials import assembled_as_pec
+
+    traced = [a for a in range(3) if hasattr(grid, "is_traced") and grid.is_traced(a)]
+    if not traced:
+        return
+    entries = [e for e in section_entries(sim, grid) if not assembled_as_pec(sim, e)]
+    for axis in traced:
+        nodes, widths, first = _first_moving_node(sim, axis, grid)
+        for entry in entries:
+            shape = entry.shape
+            if not (isinstance(shape, Box) or isinstance(shape, Cylinder) and shape.axis == "xyz"[axis]):
+                continue
+            for face in (side[axis] for side in shape.bounding_box()):
+                if is_tracer(face):
+                    continue
+                near = int(np.argmin(np.abs(nodes - float(face))))
+                if first <= near < len(widths) and abs(nodes[near] - float(face)) <= node_tie_tol(
+                        float(face), min(widths[near - 1], widths[near])):
+                    name = "xyz"[axis]
+                    raise TracedStructureRefusal(
+                        f"subpixel_smoothing with a traced d{name}_profile: the {type(shape).__name__} of "
+                        f"{entry.material_name!r} ends at {name}={float(face):.9g} m, on a mesh node that can move. "
+                        "Smoothing keeps the drawn coordinate while the node moves, so the derivative by the body's "
+                        "size would be close to zero. Use subpixel_smoothing=False, where the body follows its nodes.")
+
+
 def _bounds_overlap(bounds, box, grid):
     """Bodies that touch, within the band of a drawn end, do not overlap."""
     lo, hi = bounds
