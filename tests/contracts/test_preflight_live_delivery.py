@@ -523,6 +523,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/measurement/identification.py', 'resolve_identification_probes', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/msl_planes.py', 'warn_msl_line_materials', 2, 'non-preflight runtime warning'),
     ('rfx/measurement/probes.py', '_warn_if_flux_subnormal_flush', 1, 'non-preflight runtime warning'),
+    ('rfx/measurement/settling.py', '_warn_growing_probes', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/settling.py', 'warn_postrun_energy_witness', 3, 'non-preflight runtime warning'),
     ('rfx/measurement/settling.py', 'attach_run_settling_witness', 3, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_msl_wave_split_unreliable', 1, 'non-preflight runtime warning'),

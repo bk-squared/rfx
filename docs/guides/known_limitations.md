@@ -1727,6 +1727,19 @@ settling. The settling witness reports this growth, and the warning names the
 identified growing pole, its e-folding time in steps and its largest share.
 A passive structure cannot gain energy after its source ends.
 
+`run()` on one device with an explicit record length, with `num_periods` or with `until_decay` names the growing pole of
+a probe record in the same words, on uniform and graded meshes. It judges a probe whose level rises over the last half
+of the record, by at least 1 % and by more than twice the scatter about that rise. It names a pole that makes up at
+least half of the rise and that the third and the last quarter of the record each show on their own. Not named:
+
+- a run without a probe, on several devices, or under `jit` or `grad`
+- a record shorter than 1,024 steps, or one whose source is still on in its last half
+- a growth still below the rest of the field, or at a frequency above `freq_max`
+- a growth without oscillation, or with fewer than 8 periods in the last half of the record
+- any probe after the three that rise fastest
+
+What to do: compare with a deeper absorber, or end the record before the growth matters. A longer record is worse.
+
 For waveguide records that supply S, the check also looks for a discarded growing
 term below the mode cutoff. Both overlapping fit windows must find it in the
 same channel, with frequency and growth agreeing within 0.01% and 1%. In each
