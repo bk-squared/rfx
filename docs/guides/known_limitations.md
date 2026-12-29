@@ -1554,12 +1554,17 @@ The settling verdict reads the S entry's record-end error: a channel's tail shar
 Tracker: #3930
 
 A growing pole is left out of the completed value, and the derivative accounts for its motion by fitting it together
-with the kept poles. On a record that is not decimated for pole identification, this fit is not used for a pole that
-lies so close to others that the fit would magnify the rounding of the record too much: about 840 times in single
-precision, 100 000 times in double precision. The derivative of that pole then ignores the growing part, and is off by
-an amount that follows its size: up to 0.3 % for a growing part of 1e-3 of the kept mode, 60 to 140 % for an equally
-strong one. A single growing pole beside a single kept one does not reach the limit down to 0.05 of a resolution cell;
-several poles within one cell can. The value is not affected. Double precision or a longer record separates the poles.
+with the kept poles. On a record that is not decimated for pole identification, a pole does not get this fit where
+- it lies so close to others that the fit would magnify the rounding of the record more than about 840 times in single
+  or 100 000 times in double precision, or it overlaps with such a pole in the window; or
+- the growing part is so weak that the magnified rounding could weigh as much as its effect.
+
+The derivative then ignores the growing part. In the second case the error stays about as small as the share of the
+growing part: at most 0.3 % for a share of 1e-3. In the first it can be as large as the slope. In a sweep of about
+1,000 groups of two to four poles with neighbours 0.03 to 1.5 resolution cells apart, and growing parts of 1e-3 to 10
+times the kept mode, the slope of 1/Q was more than 1 % off in 37 groups in single precision, all with neighbours less
+than 0.3 of a cell apart, and in 3 in double precision, less than 0.05 apart. The value is not affected. Double
+precision or a longer record separates the poles.
 
 ### Mode amplitude and phase after decimation
 
