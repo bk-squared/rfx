@@ -21,7 +21,7 @@ PAIRS = ((0, 1), (0, 2), (1, 2))
 MATRIX_BATCH_SIZE = 2**20
 _JAXLIB_VERSION = jaxlib.__version__
 _FIRST_JAXLIB_WITHOUT_CPU_DEADLOCK = "0.11.1"
-CPU_SOLVE_PIECE = {"det": 4096, "inv": 4096, "eigh": 1024, "eigvalsh": 1024}
+CPU_SOLVE_PIECE = {"inv": 4096, "eigh": 1024, "eigvalsh": 1024}
 
 
 def _serial_pieces():
@@ -39,7 +39,6 @@ def _linalg(xp, operation, matrix):
     if xp is np:
         return solve(matrix)
     flat = matrix.reshape((-1, 3, 3))
-    tail = {"det": (), "eigvalsh": (3,)}.get(operation, (3, 3))
     n, size = flat.shape[0], min(CPU_SOLVE_PIECE[operation], MATRIX_BATCH_SIZE)
     if n > size and _serial_pieces():
         k = -(-n // size)
@@ -50,6 +49,7 @@ def _linalg(xp, operation, matrix):
         if operation == "eigh":
             w, v = out
             return (w.reshape((-1, 3))[:n].reshape(matrix.shape[:-1]), v.reshape((-1, 3, 3))[:n].reshape(matrix.shape))
+        tail = (3,) if operation == "eigvalsh" else (3, 3)
         return out.reshape((-1,) + tail)[:n].reshape(matrix.shape[:-2] + tail)
     pieces = [solve(flat[start:start + MATRIX_BATCH_SIZE])
               for start in range(0, flat.shape[0], MATRIX_BATCH_SIZE)]
@@ -57,6 +57,7 @@ def _linalg(xp, operation, matrix):
         w, v = zip(*pieces)
         return (jnp.concatenate(w).reshape(matrix.shape[:-1]),
                 jnp.concatenate(v).reshape(matrix.shape))
+    tail = (3,) if operation == "eigvalsh" else (3, 3)
     return jnp.concatenate(pieces).reshape(matrix.shape[:-2] + tail)
 
 
@@ -174,7 +175,7 @@ def accurate_tensor(xp, normal, lengths, areas, eps1, eps2):
                               (1 - areas[..., :, None]) * face * (eye + (1 / face - 1) * nn),
                               (1 - areas[..., :, None]) * face_map)
         pi = areas[..., :, None] * e1 * g1 + outside_pi
-    singular = _linalg(xp, "det", pi) == 0
+    singular = xp.linalg.det(pi) == 0
     safe_pi = xp.where(singular[..., None, None], eye, pi)
     return _matmul(xp, gamma, _linalg(xp, "inv", safe_pi)), singular
 

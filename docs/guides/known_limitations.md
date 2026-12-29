@@ -70,8 +70,9 @@ Tracker: #2095
 
 On a CPU with jaxlib before 0.11.1, `forward(subpixel_smoothing="full_tensor")` with traced geometry or permittivity
 solves its 3 x 3 matrices in pieces of 1,024 to 4,096, one after another. A larger call would hand its parts to the
-threads that run it, and several such calls at once could wait for each other forever. The results keep every bit. On
-10 threads a build with its derivative takes three to four times as long: 4.5 instead of 1.3 s at 275,000 nodes.
+threads that run it, and several such calls at once could wait for each other forever. The tensors keep every bit. The
+derivative of a compiled build can change in its last bits. On 10 threads such a build takes three to four times as
+long with its derivative: 4.5 instead of 1.3 s at 275,000 nodes.
 
 A `jax.vmap` around the build multiplies the size of a piece, so a batch of builds can still stop. Set `PJRT_NPROC` to
 a number larger than the CPU count before JAX starts, which makes that less likely, or run the builds one by one.

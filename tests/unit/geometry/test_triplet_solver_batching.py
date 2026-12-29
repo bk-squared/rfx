@@ -62,10 +62,10 @@ def _assert_bits(actual, expected):
 
 
 @pytest.mark.parametrize('isolated', [False, True], ids=['full', 'one-among-identities'])
-@pytest.mark.parametrize('operation', ['det', 'inv', 'eigh', 'eigvalsh'])
+@pytest.mark.parametrize('operation', ['inv', 'eigh', 'eigvalsh'])
 def test_fixed_solver_batches_equal_bits(monkeypatch, isolated, operation):
     matrix, _ = fixed_inputs(isolated)
-    if operation.startswith('eig'):
+    if operation != 'inv':
         matrix = (matrix + jnp.swapaxes(matrix, -1, -2)) / 2
     outputs = []
     for batch in (2**20, 64):
@@ -90,7 +90,7 @@ def test_fixed_inverse_jvp_batches_equal_bits(monkeypatch, isolated):
 
 
 @pytest.mark.parametrize('isolated', [False, True], ids=['full', 'one-among-identities'])
-@pytest.mark.parametrize('operation', ['det', 'inv', 'eigh', 'eigvalsh', 'inverse-jvp'])
+@pytest.mark.parametrize('operation', ['inv', 'eigh', 'eigvalsh', 'inverse-jvp'])
 def test_fixed_solver_serial_and_sliced_equal_bits(monkeypatch, isolated, operation):
     """The same batch-64 solves retain every bit with slices or serial map."""
     matrix, tangent = fixed_inputs(isolated)
