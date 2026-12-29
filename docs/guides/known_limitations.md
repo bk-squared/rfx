@@ -1553,13 +1553,13 @@ The settling verdict reads the S entry's record-end error: a channel's tail shar
 
 Tracker: #3930
 
-A growing pole is left out of the completed value, and the derivative accounts for its motion with a column of its own.
-On a record that is not decimated for pole identification, a growing pole too close to another pole for the working
-precision gets no such column: when the two complex frequencies (damping included) differ by less than 0.19 divided by
-the length of the identification window in single precision, or 0.007 in double precision. The derivative of 1/Q of the
-pole beside it is then off by an amount that follows the size of the growing part: 0.1 to 0.3 % for one of 1e-3 of the
-kept mode, 60 to 140 % for an equally strong one. The value is not affected. Double precision or a longer record
-separates the two.
+A growing pole is left out of the completed value, and the derivative accounts for its motion by fitting it together
+with the kept poles. On a record that is not decimated for pole identification, this fit is not used for a pole that
+lies so close to others that the fit would magnify the rounding of the record too much: about 840 times in single
+precision, 100 000 times in double precision. The derivative of that pole then ignores the growing part, and is off by
+an amount that follows its size: up to 0.3 % for a growing part of 1e-3 of the kept mode, 60 to 140 % for an equally
+strong one. A single growing pole beside a single kept one does not reach the limit down to 0.05 of a resolution cell;
+several poles within one cell can. The value is not affected. Double precision or a longer record separates the poles.
 
 ### Mode amplitude and phase after decimation
 

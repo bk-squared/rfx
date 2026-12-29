@@ -108,7 +108,7 @@ def _pair(rate, ratio, spacing, moves):
 
 
 @pytest.mark.parametrize("dtype, spacing, tolerance", [(jnp.float64, 10., 1e-6), (jnp.float64, .3, 1e-6),
-                                                       (jnp.float32, 10., 1e-3), (jnp.float32, 3., 1e-2)])
+                                                       (jnp.float32, 10., 1e-3), (jnp.float32, .3, 1e-3)])
 def test_a_strong_growing_neighbour_leaves_the_damping_slope_right(dtype, spacing, tolerance):
     """Fitted without the growing line's own column, the slope is wrong by 60 to 140 % here."""
     with jax.enable_x64(dtype is jnp.float64):
@@ -127,8 +127,8 @@ def _slow_neighbours(p):
     (_pair(1e-5, .001, 2*np.pi*5e-6*191, 0.), jnp.float64, 63, 1e-6, 1e-10),
     (_pair(.0005, .0005, 2*np.pi*3e-4*191, 0.), jnp.float32, 63, 1e-6, 1e-7),
     (_slow_neighbours, jnp.float32, 129, 1e-8, 1e-6)])
-def test_a_growing_pole_too_close_to_another_stays_out_of_the_fit(record, dtype, K, unit_tol, sv_rel):
-    """No fit in this precision separates the two; forced in, the slope changes sign or is not finite."""
+def test_a_growing_pole_right_beside_another_leaves_the_slope_right(record, dtype, K, unit_tol, sv_rel):
+    """A fit of the two in the working precision changes the sign of the slope or is not finite."""
     with jax.enable_x64(dtype is jnp.float64):
         *ratios, growing = _slopes(record, dtype, 100e9, K, unit_tol, sv_rel)
     assert growing
@@ -158,3 +158,21 @@ def test_kept_poles_that_coincide_do_not_cost_the_derivative_of_another():
 
         slopes = jax.jvp(damping, (y,), (tangent,))[1], jax.grad(lambda p: damping(y+p*tangent))(0.)
     np.testing.assert_allclose(slopes, .008/(.2*np.pi), rtol=1e-3)
+
+
+def test_a_pole_whose_fit_would_magnify_the_rounding_is_not_served():
+    """The same poles: apart, both precisions fit them; close, only double does; equal, neither."""
+    from rfx.ringdown import _growing_step
+
+    def served(spacing, dtype):
+        exponent = np.array([-.002+.2j*np.pi, .002+1j*(.2*np.pi+spacing/191), -.003+1j*(.2*np.pi-spacing/191)])
+        window = np.exp(exponent*np.arange(192)[:, None]) @ np.ones((3, 1))
+        kept = np.array([True, False, True])
+        return _growing_step.solve(window, exponent, kept, ~kept, DT, float(np.finfo(dtype).eps))[2]
+
+    assert served(10., np.float32).all() and served(10., np.float64).all()
+    assert not served(1., np.float32).any() and served(1., np.float64).all()
+    equal = np.array([-.002+.2j*np.pi]*2)
+    q, m, ok = _growing_step.solve(np.exp(equal[:1]*np.arange(192)[:, None]), equal, np.array([True, False]),
+                                   np.array([False, True]), DT, float(np.finfo(np.float64).eps))
+    assert not ok.any() and np.isfinite(q).all() and np.isfinite(m).all()
