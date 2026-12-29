@@ -820,8 +820,7 @@ class Simulation(
             (the thick-conductor surface resistance at ``f0``) of ONE metal
             face. That is right for a ground plane. A strip carries current on
             both faces, and its loss reads 1.4 to 4.2 times a foil's: draw it as
-            a PEC ``Box`` of its thickness with ``add_wall_loss(shape=...)``,
-            which must not reach into an absorber.
+            a PEC ``Box`` of its thickness with ``add_wall_loss(shape=...)``.
             The sheet is realized
             NODE-THIN: a per-step operator applies an exact
             exponential-stepping resistive update ``E = A*E + B*curlH``
