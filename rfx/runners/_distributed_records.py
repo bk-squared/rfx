@@ -194,9 +194,15 @@ class PlaneRecords(Packed):
                                 mesh=self.mesh, kind="flux" if self.flux else "planes",
                                 record_size=record_size, x_axis=axes[number])
                       for component, a in enumerate(t[:4] if self.flux else (t.accumulator,))]
-            result.append(accumulators.flux_result(t, values) if self.flux
+            result.append(self._on_mesh(accumulators.flux_result(t, values)) if self.flux
                           else accumulators.plane_result(t, values[0]))
         return tuple(result)
+
+    def _on_mesh(self, monitor):
+        """Traced areas beside the spectra, so that eager reverse mode returns their derivative to the traced widths."""
+        areas = {name: place(getattr(monitor, name), NamedSharding(self.mesh, P())) for name in ("dA", "dA2")
+                 if isinstance(getattr(monitor, name), jax.core.Tracer)}
+        return monitor._replace(**areas) if areas else monitor
 
     def _assemble_host(self, buffer):
         buffer = self.replicated(buffer)
