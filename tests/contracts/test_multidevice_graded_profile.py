@@ -113,6 +113,7 @@ def test_invalid_profile_inside_jit_raises_on_every_device(count, derivative):
 def test_flux_gradient_on_a_traced_mesh(count, axis, at):
     """The cell areas and the normal weights follow the traced widths on each device."""
     from rfx import GaussianPulse, Simulation
+    from rfx.core.jax_utils import is_tracer
     from rfx.model.graded_admission import NominalProfile
     from rfx.probes.probes import flux_spectrum
 
@@ -123,7 +124,7 @@ def test_flux_gradient_on_a_traced_mesh(count, axis, at):
             nominal[name] = NominalProfile(cells, (2, 7))
             widths[f'd{name}_profile'] = jnp.asarray(cells, shift.dtype).at[2].add(shift).at[6].add(-.5*shift)
         sim = Simulation(domain=(.012, .008, .008), dx=.001, freq_max=10e9, boundary='cpml', cpml_layers=4, dt=1.e-12,
-                         dt_min_cell=.88e-3, nominal_profiles=nominal, **widths)
+                         dt_min_cell=.88e-3, nominal_profiles=nominal if is_tracer(shift) else None, **widths)
         sim.add_source((.006, .004, .004), 'ez', waveform=GaussianPulse(f0=7e9, bandwidth=.9), amplitude_kind='current')
         sim.add_flux_monitor(axis=axis, coordinate=at, freqs=np.array([5e9, 7e9, 9e9]), name='out')
         out = sim.forward(n_steps=160, distributed=devices is not None, devices=devices, checkpoint=False,
