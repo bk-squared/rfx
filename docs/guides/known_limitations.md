@@ -68,17 +68,17 @@ records of about 2000 samples.
 
 Tracker: #2095
 
-On CPU with jaxlib < 0.11.1, `forward(subpixel_smoothing="full_tensor")` with traced geometry or permittivity
-could hang. When one linear-algebra call holds more than 2^20 matrices (grids above about 1 M nodes), rfx now
-issues its pieces one after another. At 1.48 M nodes the measured runs hung 0 of 8 times, against 6 of 11
-before, at about 1.5× the build time and about 1.24× host memory. Smaller grids keep the previous code and
-cost. This is a stopgap with an
-unproven bound: 56 independent `_linalg` sites remain concurrent in one build. If a build still hangs,
-set `PJRT_NPROC=1` before JAX starts, with one JAX device only; that workaround's cost is unmeasured. With two
-virtual CPU devices (`--xla_force_host_platform_device_count=2`) the same fault still stopped batched solves under
-`PJRT_NPROC=1`. jaxlib ≥ 0.11.1 keeps full speed.
-In a fresh environment, pip selects jaxlib 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11.
-An rfx upgrade can leave jaxlib at 0.10.2 even on Python 3.12. This limitation still applies in that case.
+On a CPU with jaxlib before 0.11.1, `forward(subpixel_smoothing="full_tensor")` with traced geometry or permittivity
+solves its 3 x 3 matrices in pieces of 1,024 to 4,096, one after another. A larger call would hand its parts to the
+threads that run it, and several such calls at once could wait for each other forever. The tensors agree
+with those of one large call to rounding. So does their derivative, except at a few nodes, where it can jump as it does
+for a one-step change of a radius. On 10 threads such a build takes three to four times as long with its derivative:
+4.5 instead of 1.3 s at 275,000 nodes.
+
+A `jax.vmap` around the build multiplies the size of a piece, so a batch of builds can still stop. Set `PJRT_NPROC` to
+a number larger than the CPU count before JAX starts, which makes that less likely, or run the builds one by one.
+jaxlib 0.11.1 and later has neither the fault nor the cost. In a fresh environment, pip selects it on Python 3.12 or
+newer, and 0.10.2 on Python 3.11. An rfx upgrade can leave jaxlib at 0.10.2 even on Python 3.12.
 
 ### One Python process that compiles many distinct grids can abort inside the JAX compiler on Linux hosts with the default vm.max_map_count
 
