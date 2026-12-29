@@ -44,25 +44,15 @@ Wire-port `forward(ringdown=...)` refuses the drive because it must verify
 that the source is off throughout the identification window. Repeat the
 solve with concrete waveform values to judge settling or complete ring-down.
 
-### The settling check's partial SVD can cost more than full SVD when it falls back
+### The settling check of a record that passes can take several seconds
 
-Tracker: #3135
-
-The partial SVD is attempted even on records where that attempt does not save work.
-If certification is unresolved, a full SVD follows, so both attempts count toward
-the settling check's time. On the synthetic noise grid, 454 of 600 calls fell back;
-their combined time was 3.14 times full SVD alone, with per-cell ratios from 1.39
-to 6.30, against the design's model of at most 2. On the five solver records,
-the partial path took 0.057 to 0.32 of full SVD's time. Budget for the fallback
-cost on noisy records; a rule for skipping an unprofitable partial attempt is
-reserved for design after the 12-07 tag. Direct public `matrix_pencil` calls
-retain full SVD. The numerical comparisons passed; cost is reported separately.
+Tracker: #2044
 
 Where the fit's plan thins no window although a factor would fit (windows of about 350 to 2260 samples), the check
 reads a thinned window first. That reading stands when it fails, or when the late-echo rule refuses the record anyway;
 otherwise the full windows decide. After a 3840-step dielectric slab run whose record is too short to judge, that takes
-0.3 to 0.6 s instead of 17 s on one core. A record that passes still costs the full fit: tens of seconds for two such
-records of about 2000 samples.
+0.3 to 0.6 s instead of 17 s on one core. A record that passes still costs the full fit of both windows: about 10 s in
+total for windows of about 2000 samples on one core of a desktop computer.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
