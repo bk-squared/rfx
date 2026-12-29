@@ -129,7 +129,8 @@ right. Two forms give the right gradient:
   the flux of a plane that the power crosses toward minus. Multiplying both powers
   by a constant instead does not help under `jax.jit`.
 - **Two runs:** divide by the power of the reference run as a fixed number,
-  computed before the gradient is taken. This also brings one power near one.
+  computed before the gradient is taken. This also brings one power near one. It
+  holds when the reference run does not depend on the design variable.
 
 ### Snapshots and final fields
 

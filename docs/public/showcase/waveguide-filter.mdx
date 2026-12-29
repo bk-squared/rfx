@@ -81,7 +81,9 @@ The checks below and their thresholds were fixed before any run.
   for both drives, on every mesh. rfx calls this check settling; CST's time-domain
   solver instead stops on the decay of the total field energy.
 - **Power**: the insert is lossless; |S11|² + |S21|² stays within 4×10⁻⁵ of 1 on every
-  mesh (the check allowed 0.98–1.01).
+  mesh (the check allowed 0.98–1.01). This shows that no power is lost between the
+  ports. It does not test |S11| itself: `normalize="flux"` takes the reflected power
+  as the incident power less the net power that enters the guide.
 - **Three meshes**: from a/36 to a/54 to a/72 the worst passband |S11| moves 0.15 then
   0.06 dB and the worst stopband |S21| 0.25 then 0.09 dB.
 
