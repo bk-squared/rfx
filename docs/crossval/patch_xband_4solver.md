@@ -61,7 +61,8 @@ The study deliberately separates **geometry fidelity** from **feed modeling**:
 - **Tier 1 — shielded eigenmode.** The identical structure enclosed in an
   all-PEC box, x 30.595 × y 30.129 × z 10.787 mm (ground = bottom face; the
   feed line shorted to the x = 0 wall). No ports, no absorbing boundaries —
-  a pure geometry/material equivalence check across solvers.
+  a check of geometry and material across solvers, apart from Palace's loss
+  tangent of 0.001.
 - **Tier 2 — radiating |S11|.** Open boundaries, each solver's native feed
   model. Because feed models differ, Tier-2 comparisons are made **within a
   common feed type** (see §4).
@@ -80,9 +81,14 @@ The study deliberately separates **geometry fidelity** from **feed modeling**:
 mesh was still rising ≈ +0.6 %/pass at pass 5, and CST alone modeled the
 metal at its physical t = 35 µm (the others use sheet/one-cell metal) — both
 push CST slightly high and account for its position at the top of the band.
-Bonus corroboration: CST finds modes at 6.45/6.73/6.81 GHz where rfx's
-below-window Harminv lines sat (6.627/6.791 GHz), confirming those were real
-modes rather than numerical artifacts.
+
+**Lower modes.** Two of July's rfx lines, 6.627 and 6.791 GHz, are real modes:
+CST finds them at 6.73 and 6.81 GHz. The lowest mode was not compared then. rfx
+gives 6.13 GHz for it, a moment method with the exact Green's function of the box
+6.128, 6.130 and 6.131 GHz on three refinements, and a second CST run of the drawn
+board, in September 2026, 6.029, 6.129 and 6.130 GHz. July's CST value for it,
+6.45 GHz, is 5 % higher and has not been reproduced; its project file is not kept.
+Palace was asked for modes near 8 GHz and above only.
 
 ## 4. Tier-2 results — radiating |S11|
 
