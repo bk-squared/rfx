@@ -216,7 +216,7 @@ the final result. See
 |-------|----------|
 | Positions are in metres, not millimetres or cells | Write `0.012`, not `12` |
 | `freq_max` is in hertz, not normalized frequency | `freq_max=5e9` for 5 GHz |
-| The absorber cells are added outside `domain=` | `domain=` is the region you model. Geometry drawn to a face continues into the absorber, as a board running off the edge should |
+| The absorber cells are added outside `domain=` | `domain=` is the region you model. Geometry drawn to a face continues into the absorber, as a board running off the edge should. A dispersive body that preflight names (`dispersive_pole_at_absorber_face`) does so without its dispersion and can reflect there |
 | `run()` returns a `Result`, not files | Read `result.time_series`, `result.s_params`, `result.find_resonances()` |
 | There is no mesh file | The solved grid is `result.grid`; `rfx.plan_simulation_mesh(sim)` inspects the mesh before a run |
 | An argument a path does not support raises | `run()` refuses, for example, `until_decay` on a closed graded mesh before the first step; the message says what to change |

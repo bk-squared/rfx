@@ -192,7 +192,8 @@ size of each change and the test that pins it.
   entry (`run()`, `forward()`, multi-device runs, waveguide calculators,
   oblique RCS); lossy and dispersive media in the absorber get the correction
   that includes their loss and poles; and conductors and dielectrics that
-  reach a face continue into the absorber. Results of open structures move,
+  reach a face continue into the absorber, but a dispersive body that preflight
+  names (`dispersive_pole_at_absorber_face`) does so without its dispersion. Results of open structures move,
   most where a conductor or a lossy material crosses the absorber.
 - **Material interfaces.** Each E component takes the average of the cells
   around its edge, weighted by cell size on a graded mesh, and H uses the
