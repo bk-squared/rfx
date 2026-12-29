@@ -345,6 +345,9 @@ jobs:
           lscpu | grep -E '^(Model name|CPU\(s\))'
           echo "SIMD flags: $(grep -m1 -oE 'avx512[a-z_0-9]*|avx2|fma' /proc/cpuinfo | sort -u | tr '\n' ' ')"
 
+      - name: Expand test durations for pytest-split
+        run: python scripts/ci/merge_test_durations.py --expand .test_durations
+
       - name: Contract tests — shard ${{ matrix.group }} of 20 (the diff is not code)
         if: needs.changes.outputs.code_changed == 'false'
         # The diff touches no file under rfx/, tests/, validation/ or examples/

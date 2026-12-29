@@ -32,7 +32,7 @@ reddening anything:
    lane loses their results.
 7. ``regen-durations.yml``'s ``slow`` job installs and selects what ``slow-tests``
    does, so the prices it measures are for the tests those shards actually run.
-8. Eight weekly shards store and upload their durations, record their start after
+8. The weekly shards store and upload their durations, record their start after
    checkout, and finish with an always-run check against 85 % of the job limit.
 9. The three-device cases run in their own job, outside the shards' balance, with
    the same kind of check against their own limit.
@@ -280,13 +280,13 @@ def _weekly_test_step(job: dict[str, Any]) -> dict[str, Any]:
     return steps[0]
 
 
-def test_weekly_uses_twenty_six_shards() -> None:
-    """Twenty-six weekly shards fit collection-order prices with the measured runner spread."""
+def test_weekly_shard_count() -> None:
+    """The weekly matrix and the test command must use the same 34 groups."""
     job = _workflow("validation.yml")["jobs"]["slow-tests"]
-    assert job["strategy"]["matrix"]["group"] == list(range(1, 27))
-    assert _slow_shards(job)["splits"] == 26
+    assert job["strategy"]["matrix"]["group"] == list(range(1, 35))
+    assert _slow_shards(job)["splits"] == 34
     step = _weekly_test_step(job)
-    assert step["name"] == "Run slow suite — shard ${{ matrix.group }} of 26"
+    assert step["name"] == "Run slow suite — shard ${{ matrix.group }} of 34"
     assert "--group ${{ matrix.group }}" in step["run"]
     assert job["timeout-minutes"] == 180
     assert _workflow("regen-durations.yml")["jobs"]["slow"]["timeout-minutes"] == 360
