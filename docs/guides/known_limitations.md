@@ -604,15 +604,6 @@ At or above 10⁶ S/m a volume or DC sheet selects PEC. Its conductivity is inac
 and tracing it is refused, including on a Via. With `surface_impedance_f0=`,
 sheet resistance depends on `sigma_bulk` even above that threshold.
 
-### With `subpixel_smoothing=True` a dielectric face does not follow a traced mesh
-
-Tracker: #2755
-
-`forward()` with a traced `dx_profile`, `dy_profile` or `dz_profile` leaves the face where it was drawn, and the derivative
-by the thickness of a layer comes out near zero without a message. In a closed metal box with a layer of permittivity 3 the
-resonance changed by +0.001 per mm of thickness, relative to itself, where -0.094 is right. Leave smoothing off for such a
-derivative.
-
 ### Subpixel smoothing with dispersive materials
 
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_smoothing_with_poles.py::test_cut_refusal)
