@@ -284,7 +284,7 @@ def _new_exit(monkeypatch, exit_name, s):
         from rfx.probes import sparam_driver
         monkeypatch.setattr(port_s, "main_record_port_s", lambda *a, **kw: None)
         monkeypatch.setattr(sparam_driver, "compute_lumped_wire_s_matrix_via_scan",
-                            lambda *a, **kw: (s, None))
+                            lambda *a, **kw: (s, FREQS, {"status": "pass", "db": -80., "per_drive": []}))
     else:
         monkeypatch.setattr(port_s, "port_s_from_record", lambda *a, **kw: s)
     options = dict(n_steps=1, skip_preflight=True)
