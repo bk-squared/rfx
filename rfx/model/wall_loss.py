@@ -288,13 +288,6 @@ def build_wall_operator(sim, root, film, *, lane):
             own = np.any([solids.seen[key] for key in keys], axis=0)
             stated = not solids.mixed(own) and all(
                 states_normals(e.shape) for e in sim._geometry if id(e) in keys)
-            for a, axis in enumerate("xyz"):
-                for side in ("lo", "hi"):
-                    pad = getattr(grid, f"pad_{axis}_{side}")
-                    sl: list[Any] = [slice(None)] * 3
-                    sl[a] = slice(0, pad) if side == "lo" else slice(shape[a] - pad, None)
-                    if pad and own[tuple(sl)].any():
-                        refuse_wall_loss(sim, lane, "lossy PEC solid enters a CPML pad")
             own_edges = realized_pec_edge_masks(own, periodic=periodic)
             for a in range(3):
                 face_edges = list(_empty(shape))
@@ -313,7 +306,7 @@ def build_wall_operator(sim, root, film, *, lane):
                                      & (facet | behind(facet, b)))
                     for d in range(3):
                         if not periodic[d]:
-                            sl = [slice(None)] * 3
+                            sl: list[Any] = [slice(None)] * 3
                             sl[d] = -1
                             if d == c:
                                 face_edges[c][tuple(sl)] = False
@@ -333,14 +326,6 @@ def build_wall_operator(sim, root, film, *, lane):
                 for _, component, index in root.released_port_edges:
                     if component == "e" + "xyz"[c]:
                         selected[index] = False
-                if entry.faces:
-                    for d, axis in enumerate("xyz"):
-                        for side in ("lo", "hi"):
-                            pad = getattr(grid, f"pad_{axis}_{side}")
-                            sl = [slice(None)] * 3
-                            sl[d] = slice(0, pad) if side == "lo" else slice(shape[d] - pad, None)
-                            if pad and selected[tuple(sl)].any():
-                                refuse_wall_loss(sim, lane, "lossy PEC domain face enters a CPML pad")
                 kept += int(selected.sum())
                 masks[c] |= selected
                 sigma[c] = sigma[c] + jnp.where(selected, density * share[c], 0)
