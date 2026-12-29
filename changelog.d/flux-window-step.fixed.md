@@ -1,4 +1,4 @@
-### Fixed — flux monitors with a window on a uniform mesh
+### Fixed — flux monitors with a window on a uniform mesh (#PR)
 
 - **A flux monitor with `dft_window="hann"` or `"tukey"` weighs each sample at its own step on a uniform mesh.** The
   weight was taken one step late there and right on a graded mesh. For a pulse of some 200 steps in a record of 1200
