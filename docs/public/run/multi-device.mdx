@@ -18,14 +18,16 @@ not carry is refused by name.
 
 For speed, split only a long run: each step is shorter, but the call starts
 later. Measured on two RTX PRO 4000 GPUs with one lossy block, one source and
-four probes, against one of them:
+four probes, against one of them, for the release after 2.3.1:
 
 | Mesh | Cells, million | One step is faster by | The whole call is faster from about |
 |---|---|---|---|
 | uniform | 10 / 42 / 121 | 1.8 / 1.9 / 2.0 times | 950 / 700 / 500 steps |
 | graded | 10 / 42 / 121 | 1.9 / 2.1 / 1.5 times | 3,200 / 2,400 / 2,600 steps |
 
-The step times of the two larger graded models vary by 6 to 7 % between repeats.
+The gains of the two larger graded models are provisional: their step times vary
+by 6 to 7 % between repeats. The 2,600 steps are extrapolated from a longest call
+of 1,650 steps, where two GPUs still took 58 s against 49 s.
 
 ## How to use it
 
@@ -112,10 +114,10 @@ What to know:
   of October 2026 a box whose longest axis was y ran 1.51 to 1.69 times slower per step on three RTX
   A6000 GPUs than the same box turned along x, and with CPML on two GPUs slower
   than on one. The cause was not measured, and the comparison was not repeated on
-  later versions. `run()` on both meshes and `forward()` on a uniform mesh carry
-  the advisory `multi_device_split_axis` in `result.diagnostics` for such a box,
-  with the realized cell counts; the run is not changed. `forward()` on a graded
-  mesh does not carry it (`tests/unit/runners/test_split_axis_advisory.py`).
+  later versions. For such a box `run()` on both meshes carries the advisory
+  `multi_device_split_axis` in `result.diagnostics`, with the realized cell counts
+  (`tests/unit/runners/test_split_axis_advisory.py`), and so does `forward()` on a
+  uniform mesh; the run is not changed. `forward()` on a graded mesh does not carry it.
 - A plane wave runs split over the devices only as a closed box
   (`closed_box=True`) at normal incidence, on a uniform mesh and on 2 to 4
   devices; 5 or more devices are refused by name. Its memory is then divided
