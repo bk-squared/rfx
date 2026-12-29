@@ -196,6 +196,10 @@ Puts an R, L and/or C in one cell, updated with the fields. `topology` is
 one non-zero value is folded into the cell's material, so give at least two
 to get the series circuit.
 
+An element one cell wide adds a series inductance that the real part does not
+have and that grows as the mesh is refined. Under a pad wider than one cell, spread the
+element over every edge row across the pad ([how](/rfx/model/ports/#lumped-circuit-elements)).
+
 `add_lumped_rlc` is **not** a port. It embeds a circuit element in the FDTD
 update, but it is not a reflection-referenced port: it fixes no reference
 impedance, so it gives no Z0-referenced S11. To measure what a load
