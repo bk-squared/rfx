@@ -410,6 +410,7 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
                 n_steps=realized_n_steps,
                 num_periods=None if realized_n_steps is not None else num_periods,
                 drive_labels=(
+                    row["static_where"] if "static_where" in row else
                     f"worst probe record {row.get('worst_record')}"
                     + (_LONE_PROBE_NOTE if row.get('worst_record')
                        in row.get('lone_records', ()) else ""),),

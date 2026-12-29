@@ -121,7 +121,7 @@ def with_static_share(detail, share, second, where, freqs):
     total = np.asarray(detail["share_per_bin"], dtype=float) + share
     peak = int(np.argmax(total))
     sentence = static_sentence(where[worst], share[worst], freqs[worst])
-    row.update(share_per_bin=total, worst_freq_hz=float(freqs[peak]), static_reason=sentence,
+    row.update(share_per_bin=total, worst_freq_hz=float(freqs[peak]), static_reason=sentence, static_where=where[worst],
                reason="; ".join(filter(None, (detail.get("reason"), sentence))))
     if np.any((share > BAR) != (second > BAR)):
         row.update(status="undetermined", db=float("nan"))
