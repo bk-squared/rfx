@@ -104,7 +104,7 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
         rate = pole.real*dt
         x = (frequency-pole.imag/(2*np.pi))*dt
         exact = abs(x-round(x)) <= 8*np.finfo(float).eps*max(1, abs(x))
-        abel = np.inf if exact else 3/abs(np.sin(np.pi*x))
+        abel = np.inf if exact else 1/abs(np.sin(np.pi*x))
         direct = -1/np.expm1(rate) if rate < 0 else np.inf
         factor = min(abel, direct)
         with np.errstate(over='ignore', divide='ignore', invalid='ignore'):

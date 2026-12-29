@@ -118,11 +118,25 @@ def test_decimated_identification_matches_independent_closed_form_bound():
         total = dt*abs(mean[channel])/abs(math.sin(math.pi*frequency*dt))
         for pole, residue in zip(model.s, model.c[:, channel]):
             z = complex(np.exp(pole*dt))
-            abel = 3/abs(math.sin(math.pi*(frequency-pole.imag/(2*math.pi))*dt))
+            abel = 1/abs(math.sin(math.pi*(frequency-pole.imag/(2*math.pi))*dt))
             direct = 1/(1-abs(z)) if abs(z) < 1 else math.inf
             total += dt*abs(residue)*abs(z)**(n-model.n_ref)*min(abel, direct)
         expected.append(total)
     np.testing.assert_allclose(result['bound'], expected, rtol=2e-11, atol=0)
+
+
+@pytest.mark.parametrize('n', [256, 4096])
+def test_bound_of_one_mode_is_its_tail_to_within_a_factor_of_root_five(n):
+    dt, frequency = .01, 3.
+    for loss in np.logspace(-6, 1, 29):
+        for offset in (.01, .1, 1., 5., 20.):
+            model = _model([-loss+2j*np.pi*(frequency+offset)], [[1., .7j]], n)
+            y = model.predict(np.arange(n))
+            result = _window(model, np.zeros(2), np.ones(2), y, n, frequency, np.ones(2))
+            z = np.exp((model.s[0]-2j*np.pi*frequency)*dt)
+            tail = dt*np.array([1., .7])*abs(z)**n/abs(1-z)
+            assert np.all(result['bound'] >= tail*(1-1e-9)), (loss, offset)
+            assert np.all(result['bound'] <= tail*np.sqrt(5)*(1+1e-9)), (loss, offset)
 
 
 def test_nonzero_window_mean_contributes_to_bound():
@@ -143,9 +157,9 @@ def test_accepted_clamp_keeps_original_first_unrecorded_amplitude():
     y = model.predict(np.arange(256))
     result = _window(model, np.zeros(2), np.ones(2), y, len(y), 3., np.full(2, 1e-10))
     amplitude = np.array([1e-9, 2e-9])*np.exp(.3*.01)**(256-37)
-    expected = .01*amplitude*3/abs(np.sin(np.pi*(3-8)*.01))
+    expected = .01*amplitude/abs(np.sin(np.pi*(3-8)*.01))
     expected += (.01*np.array([1., .7])*np.exp(-20*.01*(256-37))
-                 *min(3/abs(np.sin(np.pi*(3-5)*.01)), 1/(1-np.exp(-.2))))
+                 *min(1/abs(np.sin(np.pi*(3-5)*.01)), 1/(1-np.exp(-.2))))
     assert result['clamp_tests']
     assert not result['reasons'], result
     np.testing.assert_allclose(result['bound'], expected, rtol=1e-13)
