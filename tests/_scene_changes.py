@@ -404,7 +404,7 @@ class _MovedDocument:
 
     def _boundary(self):
         boundary, motion = self.out["boundary"], self.motion
-        _known(boundary, set(), {"spec", "legacy"}, "boundary")
+        _known(boundary, {"faces_declared"}, {"spec", "legacy"}, "boundary")
         faces = [boundary["spec"][a] for a in AXES]
         for face, name in zip(faces, AXES):
             _known(face, {"conformal"}, {"lo", "hi", "lo_thickness", "hi_thickness"}, f"boundary.spec.{name}")
