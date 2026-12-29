@@ -26,6 +26,7 @@ import jax.numpy as jnp
 import pytest
 
 from rfx.api import Simulation
+from rfx.errors import RfxRefusal
 from rfx.geometry.csg import Box
 from tests._realized_geometry import assert_wall_planes, realized
 
@@ -335,7 +336,7 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
 def test_compact_junction_balances_power_with_matched_references():
     """A lossless T-junction returns all the power below the second mode of its
     arms (7.49 GHz for 40 x 20 mm). The matched reference gives that balance;
-    the vacuum reference, which lacks the guide walls, does not. 8 GHz is left
+    the empty reference lacks the guide walls and is refused. 8 GHz is left
     out: three modes propagate there. After 30 periods 5.2 GHz is still 2.5 % off."""
     freqs = jnp.linspace(5.2e9, 6.6e9, 3)
 
@@ -345,7 +346,45 @@ def test_compact_junction_balances_power_with_matched_references():
         return float(np.max(np.abs(np.sum(np.abs(s) ** 2, axis=0) - 1)))
 
     assert imbalance(port_reference_sims=_tj_refs(freqs, 6e9)) < 0.02
-    assert imbalance() > 0.1
+    with pytest.raises(RfxRefusal, match="'left' is closed by metal drawn inside the domain.*port_reference_sims"):
+        imbalance()
+
+
+def _lossy_slab_guide(walls_drawn, slab=True):
+    """A 40 x 20 mm guide with a lossy slab, its side walls on the domain faces or drawn inside a wider domain."""
+    side = 0.02 if walls_drawn else 0.0
+    s = Simulation(freq_max=10e9, domain=(0.12, 0.04 + 2 * side, 0.02), dx=0.004, cpml_layers=8,
+                   boundary={"x": "cpml", "y": "cpml" if walls_drawn else "pec", "z": "pec"})
+    if walls_drawn:
+        s.add(Box((0, 0, 0), (0.12, side, 0.02)), material="pec")
+        s.add(Box((0, side + 0.04, 0), (0.12, 2 * side + 0.04, 0.02)), material="pec")
+    if slab:
+        s.add_material("lossy", eps_r=4.0, sigma=0.2)
+        s.add(Box((0.052, side, 0), (0.068, side + 0.04, 0.02)), material="lossy")
+    common = dict(mode=(1, 0), mode_type="TE", freqs=jnp.linspace(4.5e9, 6.5e9, 3), f0=5.5e9,
+                  y_range=(side, side + 0.04), z_range=(0, 0.02), ref_offset=2, probe_offset=5)
+    s.add_waveguide_port(0.012, direction="+x", name="left", **common)
+    s.add_waveguide_port(0.108, direction="-x", name="right", **common)
+    return s
+
+
+@pytest.mark.parametrize("normalize", [True, "flux"])
+def test_drawn_side_walls_are_refused_without_a_reference_that_keeps_them(normalize, before_step):
+    with pytest.raises(RfxRefusal, match=r"'left' is closed by metal drawn inside the domain \(y_lo node plane 20 mm; "
+                                         r"y_hi node plane 60 mm\).*normalize=False"):
+        _lossy_slab_guide(True).compute_waveguide_s_matrix(n_steps=20, normalize=normalize, skip_preflight=True)
+
+
+def test_the_two_ways_out_give_the_guide_with_its_walls_on_the_domain():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        def solve(walls_drawn, **kwargs):
+            return np.asarray(_lossy_slab_guide(walls_drawn).compute_waveguide_s_matrix(
+                n_steps=600, skip_preflight=True, **kwargs).s_params)
+        empty = _lossy_slab_guide(True, slab=False)
+        np.testing.assert_allclose(solve(True, normalize=False), solve(False, normalize=False), atol=1e-3)
+        np.testing.assert_allclose(solve(True, normalize="flux", port_reference_sims=[empty, empty]),
+                                   solve(False, normalize="flux"), atol=1e-3)
 
 
 def _stub_the_solve(monkeypatch):

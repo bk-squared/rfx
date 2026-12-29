@@ -76,7 +76,7 @@ see the same grid.
 |---|---|---|---|
 | `False` (default) | one per port | nothing; magnitudes carry a few-percent Yee impedance error | \|S11\| of strong reflectors (shorts, high-Q loads) on a uniform mesh |
 | `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed. Not for \|S11\| of strong reflectors (use `False`). |
-| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use; recommended on a graded mesh (`normalize=False` is refused there). Power and phase are both read at the reference plane, `ref_offset` cells inside the port |
+| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use below the second mode's cutoff (above it, \|S\| of a one-mode port holds the power of every mode: use `n_modes=2`); recommended on a graded mesh (`normalize=False` is refused there). Power and phase are both read at the reference plane, `ref_offset` cells inside the port |
 
 `normalize=True` divides every entry by the incident wave of an empty-guide
 reference run at the driven port, so reflection and transmission share the
@@ -172,8 +172,9 @@ outside the differentiable path.
 ## Junctions and interior walls
 
 The default references assume the guide walls are the domain boundary. A
-T-junction, branch or septum has interior PEC walls, and the empty reference
-then radiates into open space: |S| inflates (max |S| = 1.23 on the T below, 1.13 with its references). For these, pass `normalize="flux"` with one reference simulation
+guide whose side walls are drawn inside a larger domain, a T-junction or a branch
+has walls that the empty reference would lack, so `normalize=True` and `"flux"`
+are refused there. Use `normalize=False`, or pass `normalize="flux"` with one reference simulation
 per port: the straight continuation of that port's guide, with no junction.
 Every port runs on each reference model. A port that the straight guide would
 bury in its wall needs a closed air pocket there, because a port inside a PEC

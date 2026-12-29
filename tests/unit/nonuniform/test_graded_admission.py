@@ -47,3 +47,17 @@ def test_the_public_grid_factory_refuses_a_declared_z_its_profile_misses():
     grid = make_nonuniform_grid((.008, .008), np.full(8, .001), .001,
                                 domain=(.008, .008, .008))
     assert grid.domain[2] == .008
+
+
+def test_a_model_keeps_its_mesh_when_the_caller_reuses_the_array():
+    import numpy as np
+    from rfx import Simulation
+
+    widths = np.full(12, 1e-3)
+    models = []
+    for cell in (1e-3, 2e-3):
+        widths[4:8] = cell
+        models.append(Simulation(freq_max=10e9, domain=(0.01, 0.01), dx=1e-3, dz_profile=widths,
+                                 boundary="pec", cpml_layers=0))
+    built = [float(np.sum(np.asarray(model._build_nonuniform_grid().dz)[:12])) for model in models]
+    np.testing.assert_allclose(built, [0.012, 0.016], rtol=1e-6)

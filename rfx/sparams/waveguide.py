@@ -221,8 +221,9 @@ def compute_waveguide_s_matrix(
         come from ``pec_axes`` so that vacuum reference already carries the
         guided ``P_inc`` correctly. For a junction the interior PEC septum /
         branch is stripped from the vacuum reference, which then radiates
-        into free space: ``P_inc`` is mis-normalized and every ``|S|``
-        inflates (non-passive). Passing ``port_reference_sims[i]`` = the
+        into free space: ``P_inc`` is mis-normalized and ``|S|`` is wrong,
+        so ``normalize=True`` and ``'flux'`` are refused wherever drawn metal
+        closes a port's aperture. Passing ``port_reference_sims[i]`` = the
         matched straight guide for driven arm ``i`` moves ``P_inc`` toward
         the true single-mode guided incident power (PEC-folded identically
         to the device run).
@@ -435,6 +436,11 @@ def compute_waveguide_s_matrix(
         _reference_medium, debye, entries, freqs, grid, lorentz, materials,
         n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
     )
+    if normalize and port_reference_sims is None:
+        from rfx.boundaries.waveguide_edges import refuse_walls_missing_from_reference
+        refuse_walls_missing_from_reference(
+            self, grid, lambda: declaration_variant(
+                _empty_waveguide_reference(self), _waveguide_ports=list(self._waveguide_ports)), normalize=normalize)
 
     def _flatten_cfgs(cfgs):
         out = []

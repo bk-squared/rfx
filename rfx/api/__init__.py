@@ -330,6 +330,7 @@ class Simulation(
         if stencil_order not in (2, 4):
             raise ValueError(f"stencil_order must be 2 or 4, got {stencil_order}")
         from rfx.model import admit_graded_profiles
+        from rfx.model.graded_admission import own_profile
         domain, self._nominal_profiles = admit_graded_profiles(
             domain, dx_profile, dy_profile, dz_profile, dt=dt, snap=snap,
             dt_min_cell=dt_min_cell, nominal_profiles=nominal_profiles,
@@ -355,9 +356,7 @@ class Simulation(
         self._cpml_kappa_max = cpml_kappa_max
         self._dx = dx
         self._mode = mode
-        self._dz_profile = dz_profile
-        self._dx_profile = dx_profile
-        self._dy_profile = dy_profile
+        self._dx_profile, self._dy_profile, self._dz_profile = map(own_profile, (dx_profile, dy_profile, dz_profile))
         self._dt_pin = dt
         self._dt_min_cell = dt_min_cell
         self._precision = precision
