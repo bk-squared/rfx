@@ -58,6 +58,25 @@ otherwise the full windows decide. After a 3840-step dielectric slab run whose r
 0.3 to 0.6 s instead of 17 s on one core. A record that passes still costs the full fit of both windows: about 10 s in
 total for windows of about 2000 samples on one core of a desktop computer.
 
+### A `ModulatedGaussian` on a soft source leaves a static field that falsifies spectra
+
+Tracker: #1668
+
+`add_source` and `add_polarized_source` with any waveform whose time integral is not zero leave a field that never decays.
+DFT planes, flux, far field and probe spectra are then off, a longer run does not help, and the settling check says "pass".
+In an empty box, 18 mm from the source and at half the centre frequency, a plane was off by 0.1 % at bandwidth 0.35, 10 % at
+the default 0.5 and 23 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
+most 0.35. Ports are not affected.
+
+### A strong probe can hide a weak one from the settling check
+
+Tracker: #2030
+
+Of two probes of one field component the check leaves out, at each frequency, the one below 1 % of the other, wherever they
+stand. "pass" then says nothing about a weakly fed part. Behind a slot of 1 x 3 mm in a metal box the check read "pass" at
+-133 dB while a plane inside the box was 19 to 139 % off. Look at `settling_witness["dropped_per_bin"]`, or judge the weak
+part in a run with its probe alone.
+
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
 Tracker: #2095
@@ -583,6 +602,15 @@ is stepped as given and the permittivity is smoothed as if the shapes had no los
 At or above 10⁶ S/m a volume or DC sheet selects PEC. Its conductivity is inactive
 and tracing it is refused, including on a Via. With `surface_impedance_f0=`,
 sheet resistance depends on `sigma_bulk` even above that threshold.
+
+### With `subpixel_smoothing=True` a dielectric face does not follow a traced mesh
+
+Tracker: #2755
+
+`forward()` with a traced `dx_profile`, `dy_profile` or `dz_profile` leaves the face where it was drawn, and the derivative
+by the thickness of a layer comes out near zero without a message. In a closed box with a layer of permittivity 3 the
+resonance moved by +0.00002 per mm of thickness, relative to itself, where -0.044 is right. Leave smoothing off for such a
+derivative.
 
 ### Subpixel smoothing with dispersive materials
 
