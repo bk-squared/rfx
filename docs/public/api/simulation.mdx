@@ -465,6 +465,9 @@ results); `conductor_mask`.
   A point source in small cells can pass that; the run then returns non-finite
   values and warns. Lower the source amplitude or use `"float32"`. A field
   thousands of times weaker than the one near the source is lost in rounding.
+  A weak source loses digits in the same way: at 1/64 of the default amplitude
+  the S-parameters of a block in a waveguide were off by 3 to 27 % in the cases
+  measured, more on a finer mesh. rfx does not warn.
 - A completed run is not a converged run. Check `result.settling_db` and do a
   [convergence study](/rfx/check/mesh-convergence/) before you quote a
   number.

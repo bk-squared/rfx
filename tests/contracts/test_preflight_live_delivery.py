@@ -556,6 +556,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/model/thin_conductors.py', 'admit_thin_conductor', 2, 'non-preflight runtime warning'),
     ('rfx/optimize.py', '_jit_with_fallback.evaluate', 1, 'non-preflight runtime warning'),
     ('rfx/optimize.py', '_run_optimizer', 1, 'non-preflight runtime warning'),
+    ('rfx/optimize.py', '_warn_held_by_floor', 1, 'non-preflight runtime warning'),
     ('rfx/optimizers.py', '_mma_subproblem', 2, 'non-preflight runtime warning'),
     ('rfx/optimizers.py', '_GCMMA.tell', 1, 'non-preflight runtime warning'),
     ('rfx/probes/flux_region.py', 'resolve_flux_region', 1, 'non-preflight runtime warning'),
