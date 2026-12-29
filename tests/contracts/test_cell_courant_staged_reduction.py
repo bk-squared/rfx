@@ -51,6 +51,17 @@ def _plain_message(eps, grid, kwargs, mu=1., box=False):
     return None
 
 
+def _patch_traced_check(monkeypatch, replacement):
+    """Restore the target of references imported while the observer is active."""
+    target = SimpleNamespace(check=traced.traced_check)
+
+    def dispatch(*args, **kwargs):
+        return target.check(*args, **kwargs)
+
+    monkeypatch.setattr(traced, 'traced_check', dispatch)
+    monkeypatch.setattr(target, 'check', replacement)
+
+
 def _record_hosts(monkeypatch, *, swallow=False):
     original = traced.traced_check
     calls = []
@@ -73,8 +84,20 @@ def _record_hosts(monkeypatch, *, swallow=False):
 
         return original(feature, name, host, *operands, **kwargs)
 
-    monkeypatch.setattr(traced, 'traced_check', stage)
+    _patch_traced_check(monkeypatch, stage)
     return calls
+
+
+def test_check_imported_during_observation_still_refuses_after_teardown(monkeypatch):
+    with monkeypatch.context() as active:
+        _record_hosts(active, swallow=True)
+        from rfx._traced_check import traced_check
+
+    def require_clear():
+        raise RfxRefusal('plane blocked')
+
+    with pytest.raises(RfxRefusal, match='plane blocked'):
+        traced_check('Floquet port', 'clear plane', require_clear)
 
 
 def _loss(grid, kwargs=None):
@@ -318,7 +341,7 @@ def test_x_range_sharded_jit_reduces_globally(monkeypatch):
     sharding = NamedSharding(mesh, P('x'))
     grid, _ = _grid()
     values = jnp.full((4, 4, 4), 2., jnp.float32).at[-1].set(.5)
-    monkeypatch.setattr(traced, 'traced_check', lambda *a, **k: None)
+    _patch_traced_check(monkeypatch, lambda *a, **k: None)
     sums = []
     original_sum = jnp.sum
 
