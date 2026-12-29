@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from rfx.measurement.accumulators import plane_result, flux_result
+from rfx.measurement.accumulators import plane_result, plane_sums, flux_result
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 
 from typing import TYPE_CHECKING, Callable
@@ -860,8 +860,9 @@ def run_until_decay(
     final_dft_planes = None
     if use_dft_planes:
         final_dft_planes = tuple(
-            plane_result(probe, acc[0])
-            for probe, acc in zip(dft_planes, carry["dft_planes"])
+            plane_result(probe, total)
+            for probe, total in zip(dft_planes, plane_sums(
+                carry["dft_planes"], _step_ctx.dft_meta, _setup.dt, actual_steps))
         )
 
     final_waveguide_ports = None
