@@ -51,7 +51,7 @@ class SlabNTFF:
 
         if materials is None or any(d.process_index != jax.process_index() for d in self.mesh.devices.flat):
             raise RfxRefusal("ntff:witness-lane: concrete materials on one process required")
-        samples = [entry.waveform(jnp.zeros(())) for entry in sim._ports if callable(entry.waveform)]
+        samples = [entry.waveform(jnp.zeros(())) for entry in (*sim._ports, *sim._msl_ports) if callable(entry.waveform)]
         if any(isinstance(a, jax.core.Tracer) for a in jax.tree.leaves((materials, debye, lorentz, samples))):
             raise RfxRefusal("ntff:witness-lane: concrete materials and waveforms required")
         from rfx.runners._slab_projection import FaceExchange
