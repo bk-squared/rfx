@@ -766,7 +766,9 @@ Tracker: #2472
 On two RTX A6000 GPUs a 236³-cell (13 M) closed PEC box driven by a TF/SF plane wave takes 2.010 ms per step, against
 1.801 ms before the shared multi-device time step (medians of three processes). The same box with CPML is 3.4 %
 slower (3.293 to 3.405 ms per step). Field values are unchanged. Two whole-field copies before the PEC wall write take
-most of the difference; removing them recovered only 0.043 ms per step, for a reason not yet measured.
+most of the difference; removing them recovered only 0.043 ms per step, for a reason not yet measured. These times are
+from November 2026. Version 2.3.2 no longer makes the two copies, with field values bit for bit the same; whether its
+step is still slower than the old one is not measured yet.
 
 ### Each lumped RLC element adds its own block to the compiled time step, so compile time grows with the number of elements.
 
