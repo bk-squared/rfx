@@ -12,6 +12,7 @@ import pytest
 from rfx import Box, Cylinder, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.errors import RfxUnsupported
+from rfx.model.graded_admission import NominalProfile
 
 CELL, CELLS = 1e-3, 25
 SOLVED = CELL * CELLS
@@ -24,11 +25,13 @@ def widths():
     return cells
 
 
-def scene(shape, axis, profile, length, top, boundary="pec", buried=None):
+def scene(shape, axis, profile, length, top, boundary="pec", buried=None, window=None):
     side = (axis + 1) % 3
     size, lo, hi, centre = [12e-3] * 3, [4e-3] * 3, [8e-3] * 3, [6e-3] * 3
     size[axis], lo[axis], hi[axis], centre[axis] = length, 0., top, top / 2
     mesh = {} if profile is None else {f"d{'xyz'[axis]}_profile": profile}
+    if window is not None:
+        mesh["nominal_profiles"] = {"xyz"[axis]: NominalProfile(widths(), window)}
     faces = {a: "pec" for a in "xyz"} | {"xyz"[axis]: boundary}
     sim = Simulation(freq_max=12e9, domain=tuple(size), dx=CELL, boundary=faces, cpml_layers=8,
                      snap="declared", **mesh)
@@ -101,7 +104,8 @@ def test_a_traced_profile_solves_the_model_of_the_same_numbers(axis, length):
     ("dielectric box", 2, 24.2e-3), ("dielectric cylinder", 0, 24.2e-3)])
 def test_a_traced_profile_continues_a_smoothed_body_into_the_absorber(shape, axis, length):
     def run(profile):
-        sim = scene(shape, axis, profile, length, length, boundary="cpml")
+        fixed = (21, 24) if length == 21e-3 and isinstance(profile, jax.core.Tracer) else None
+        sim = scene(shape, axis, profile, length, length, boundary="cpml", window=fixed)
         return sim.forward(n_steps=240, subpixel_smoothing=True, skip_preflight=True).time_series
 
     numbers = np.asarray(run(widths()))

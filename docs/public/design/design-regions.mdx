@@ -145,6 +145,13 @@ On a traced axis with an absorber, every conductor with a finite extent on that
 axis needs `nominal_profiles` for the axis, even one clear of every face;
 without it the run is refused before stepping.
 
+Keep `subpixel_smoothing=False` (the default) for a derivative by the size of a
+dielectric: its cells move with their nodes. Smoothing reads a body at its drawn
+coordinates, so a smoothed dielectric that ends where the mesh can move is refused.
+A body that ends before the first cell of a declared `NominalProfile(cells,
+traced_cells=(first, last))` keeps its smoothing. Cells after a window can move
+too, because nothing holds its total length.
+
 Ports, probes and sources given in metres on a traced axis need the concrete
 cell widths at the point being differentiated:
 `Simulation(nominal_profiles={"x": widths, ...})`. Positions resolve to the

@@ -1,10 +1,10 @@
-"""A flat dielectric face on a node that a traced cell width moves, with subpixel smoothing."""
+"""A dielectric body that ends where a traced cell width moves the mesh, with subpixel smoothing."""
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, Cylinder, GaussianPulse, Simulation
+from rfx import Box, Cylinder, GaussianPulse, Simulation, Sphere
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.core.jax_utils import is_tracer
 from rfx.model.graded_admission import NominalProfile
@@ -35,6 +35,10 @@ def rod(z):
     return Cylinder((2*D, 2*D, z(5)/2), 1.4*D, z(5), axis="z")
 
 
+def ball(z):
+    return Sphere((2*D, 2*D, 5.3*D), 1.4*D)
+
+
 def slope(body, smoothing=True, **options):
     return np.asarray(jax.jvp(lambda d: record(d, body, smoothing, **options), (0.,), (1.,))[1])
 
@@ -42,28 +46,33 @@ def slope(body, smoothing=True, **options):
 @pytest.mark.parametrize("call", [
     lambda f: jax.jvp(f, (0.,), (1.,)), lambda f: jax.grad(lambda d: jnp.sum(f(d)**2))(0.), lambda f: jax.jit(f)(0.)],
     ids=["jvp", "grad", "jit"])
-@pytest.mark.parametrize("body", [box(0, 5), box(5, 12), rod], ids=["top", "bottom", "rod"])
-def test_a_face_on_a_moving_node_is_refused_in_every_calling_mode(body, call):
-    with pytest.raises(TracedStructureRefusal, match="'board' ends at z=0.005 m.*subpixel_smoothing=False"):
+@pytest.mark.parametrize("body, at", [(box(0, 5), "0.005"), (box(5, 12), "0.005"), (box(0, 5.4), "0.0054"), (rod, "0.005"),
+                                      (ball, "0.0039")],
+                         ids=["top on a node", "bottom on a node", "top between nodes", "rod", "ball"])
+def test_a_body_that_can_move_is_refused_in_every_calling_mode(body, at, call):
+    with pytest.raises(TracedStructureRefusal, match=f"'board' ends at z={at} m.*subpixel_smoothing=False.*traced_cells"):
         call(lambda d: record(d, body))
 
 
-@pytest.mark.parametrize("options", [dict(nominal=False), dict(window=(4, 6)), dict(smoothing="full_tensor")],
-                         ids=["no nominal mesh", "window", "full tensor"])
+@pytest.mark.parametrize("options", [dict(nominal=False), dict(window=(4, 6)), dict(window=((1, 2), (9, 10))),
+                                     dict(smoothing="full_tensor")],
+                         ids=["no nominal mesh", "window", "behind the first window", "full tensor"])
 def test_the_refusal_covers_every_way_to_declare_the_mesh(options):
     with pytest.raises(TracedStructureRefusal, match="subpixel_smoothing"):
         slope(box(0, 5), **options)
 
 
-@pytest.mark.parametrize("body, options", [(box(0, 3), dict(window=(4, 6))), (box(0, 5.4), {}), (box(0, 4), dict(window=(4, 6)))],
-                         ids=["before the window", "between nodes", "where the window starts"])
-def test_a_face_that_no_node_leaves_behind_keeps_its_smoothed_derivative(body, options):
-    h = 2e-3*D
-    central = (np.asarray(record(h, body)) - np.asarray(record(-h, body)))/(2*h)
-    assert np.max(abs(slope(body, **options) - central)) <= 2e-2*np.max(abs(central))
+def central(body, smoothing=True):
+    h = 5e-3*D
+    return (np.asarray(record(h, body, smoothing, follow=True)) - np.asarray(record(-h, body, smoothing, follow=True)))/(2*h)
+
+
+@pytest.mark.parametrize("body", [box(0, 3), box(0, 3.4), box(0, 4)], ids=["on a node", "between nodes", "where the window starts"])
+def test_a_body_before_the_window_keeps_its_smoothed_derivative(body):
+    truth = central(body)
+    assert np.max(abs(slope(body, window=(4, 6)) - truth)) <= 2e-2*np.max(abs(truth))
 
 
 def test_without_smoothing_the_derivative_is_that_of_the_thicker_body():
-    h = 2e-3*D
-    central = (np.asarray(record(h, box(0, 5), False, follow=True)) - np.asarray(record(-h, box(0, 5), False, follow=True)))/(2*h)
-    assert np.max(abs(slope(box(0, 5), False) - central)) <= 2e-2*np.max(abs(central))
+    truth = central(box(0, 5), False)
+    assert np.max(abs(slope(box(0, 5), False) - truth)) <= 2e-2*np.max(abs(truth))
