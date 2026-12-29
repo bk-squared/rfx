@@ -1279,6 +1279,33 @@ def test_s4_deep_null_fails():
           f'e_Q={result["record_end_error_per_bin"]}')
 
 
+@pytest.mark.parametrize('case,status', [('rounding', 'pass'), ('rounding, long tail', 'fail'),
+                                         ('null of 1e-3', 'fail'), ('weak wave', 'fail')])
+def test_a_wave_cancelled_into_rounding_is_judged_against_its_records(case, status):
+    """V - ZI of an empty guide is rounding of V, so its error counts against V. A null or a weak wave that the
+    record resolves, and a cancelled one whose tail is above the rounding, keep the error of their own value."""
+    from rfx.measurement.record_end import record_end_error
+    from rfx.sparams._tail_witness import _IDENTIFICATION
+    n, dt, bins = 1500, 1e-12, np.array([9e9])
+    decay = 300. if case == 'rounding, long tail' else 3e4
+    poles = -np.log(decay)/(n*dt) + 2j*np.pi*np.array([9e9])
+    left = 1e-3 if case == 'null of 1e-3' else 1e-6
+    v, vd, vt = _s4_closed_record(n, dt, poles, np.ones(1), bins)
+    slow = -np.log(3.)/(n*dt) + 2j*np.pi*np.array([9e9])
+    out, od, ot = _s4_closed_record(n, dt, slow, np.array([1e-5]), bins)
+    records = [(name, y.astype(np.complex64)) for name, y in (('v', v), ('i', (1 - left)*v), ('out', out))]
+    weak = case == 'weak wave'
+    wave = {'out': 1.} if weak else {'v': .5, 'i': -.5}
+    result = record_end_error(records, dt, 0, bins, identification=_IDENTIFICATION, freq_max=12e9,
+        scale_groups={'v': 'V', 'i': 'V', 'out': 'O'},
+        reader={'entries': {'S': (wave, {'v': .5, 'i': .5})}, 'sampling': {k: ('E', 1.) for k in ('v', 'i', 'out')}})
+    share, own = abs(vt[0]/vd[0]), abs(ot[0]/od[0])
+    assert result.status == status, result
+    expected = share + (own if weak else share if case == 'rounding' else 2*share/left)
+    if case != 'rounding, long tail':
+        np.testing.assert_allclose(result.record_end_error_per_bin, expected, rtol=.1)
+
+
 @pytest.mark.parametrize('seed', range(20))
 def test_s4_noisy_two_poles_nonpass(seed):
     from rfx.sparams._tail_witness import tail_share_witness

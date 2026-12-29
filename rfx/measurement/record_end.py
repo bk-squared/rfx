@@ -506,6 +506,9 @@ from rfx.measurement.ringdown_resolution import (_group_growing_poles, _group_un
 
 _ROUNDING_ONLY_EPS_MULTIPLE = 2e4
 _ROUNDING_TAIL_EPS_MULTIPLE = 2.4e3
+_CANCELLED_EPS_MULTIPLE = 1e3
+"""A wave below this many rounding steps of the records it is the difference of (1.2e-4 in float32) is judged against
+those records: 1 % of it is ten rounding steps, which no record length could confirm."""
 _MINUS_40_DB_AMPLITUDE = 1e-2
 
 
@@ -926,6 +929,9 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     preserving the host record's double precision without another E/H phase
     formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
+    An operand's error is relative to its value, or to the sum of its terms' magnitudes where they cancel, with all
+    that is missing from the record, to within ``_CANCELLED_EPS_MULTIPLE`` rounding steps: the reflection of an empty
+    guide is rounding. A null above that, and a weak wave whose terms do not cancel, keep their own scale.
     Where the plan thins no window although a factor fits, a thinned reading comes
     first. It stands when it fails, or when ``closing_bound``, the late-echo bound,
     refuses every pass; otherwise the full windows decide.
@@ -1040,20 +1046,24 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
         read = reader.get('entry_bins', {}).get(entry, slice(None))
         for operand in operands:
             weights = {name: w[read] if np.ndim(w) else w for name, w in operand.items()}
-            q = sum(w * spectra[name][read] for name, w in weights.items())
+            q = abs(sum(w * spectra[name][read] for name, w in weights.items()))
+            terms = sum(abs(w) * abs(spectra[name][read]) for name, w in weights.items())
             numerator = sum(abs(w) * abs(aligned_tails[name][0][read])
                             for name, w in weights.items() if name not in skip)
             alternate = sum(abs(w) * abs(aligned_tails[name][1][read])
                             for name, w in weights.items() if name not in skip)
+            unread = {name: np.where(np.asarray(w) != 0, abs(w) * residual[name][read], 0.)
+                      for name, w in weights.items() if name in screen.amount and name not in skip}
+            missing = np.maximum(numerator, alternate) + sum(unread.values()) + terms * drive[read]
+            eps = max((np.finfo(columns[name].real.dtype).eps for name in weights if name in columns), default=0.)
+            q = np.where((q > 0) & (q + missing <= _CANCELLED_EPS_MULTIPLE * eps * terms), terms, q)
             with np.errstate(divide='ignore', invalid='ignore'):
-                for name, w in weights.items():
-                    if name in screen.amount and name not in skip:
-                        term = np.where(np.asarray(w) != 0, abs(w) * residual[name][read] / abs(q), 0.)
-                        extra.setdefault(name, np.zeros(bins.size))[read] += term
-                error[read] += numerator / abs(q)
-                other[read] += alternate / abs(q)
-                kappa[read] += sum(abs(w) * abs(spectra[name][read]) for name, w in weights.items()) / abs(q)
-                floor[read] += sum(abs(w) * sigma[name] for name, w in weights.items()) / abs(q)
+                for name, amount in unread.items():
+                    extra.setdefault(name, np.zeros(bins.size))[read] += amount / q
+                error[read] += numerator / q
+                other[read] += alternate / q
+                kappa[read] += terms / q
+                floor[read] += sum(abs(w) * sigma[name] for name, w in weights.items()) / q
         error[read] += kappa[read] * drive[read]
         other[read] += kappa[read] * drive[read]
         errors[entry], kappas[entry], floors[entry] = error, kappa, floor
