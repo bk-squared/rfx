@@ -136,7 +136,7 @@ def test_a_growing_pole_right_beside_another_leaves_the_slope_right(record, dtyp
 
 
 def test_kept_poles_that_coincide_do_not_cost_the_derivative_of_another():
-    """Two equal kept poles make the wider fit rank deficient; the derivative is then the kept poles' own."""
+    """Two equal kept poles make the wider fit rank deficient; the others still take their step from it."""
     with jax.enable_x64():
         def found(window):
             slow = -1e8*np.ones(2)
@@ -168,11 +168,11 @@ def test_a_pole_whose_fit_would_magnify_the_rounding_is_not_served():
         exponent = np.array([-.002+.2j*np.pi, .002+1j*(.2*np.pi+spacing/191), -.003+1j*(.2*np.pi-spacing/191)])
         window = np.exp(exponent*np.arange(192)[:, None]) @ np.ones((3, 1))
         kept = np.array([True, False, True])
-        return _growing_step.solve(window, exponent, kept, ~kept, DT, float(np.finfo(dtype).eps))[2]
+        return _growing_step.solve(window, exponent, kept, ~kept, DT, float(np.finfo(dtype).eps))[-1]
 
     assert served(10., np.float32).all() and served(10., np.float64).all()
     assert not served(1., np.float32).any() and served(1., np.float64).all()
     equal = np.array([-.002+.2j*np.pi]*2)
-    q, m, ok = _growing_step.solve(np.exp(equal[:1]*np.arange(192)[:, None]), equal, np.array([True, False]),
-                                   np.array([False, True]), DT, float(np.finfo(np.float64).eps))
-    assert not ok.any() and np.isfinite(q).all() and np.isfinite(m).all()
+    *factors, ok = _growing_step.solve(np.exp(equal[:1]*np.arange(192)[:, None]), equal, np.array([True, False]),
+                                      np.array([False, True]), DT, float(np.finfo(np.float64).eps))
+    assert not ok.any() and all(np.isfinite(part).all() for part in factors)
