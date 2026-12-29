@@ -7,11 +7,13 @@ import pytest
 from scipy.optimize import brentq, minimize_scalar
 
 from rfx import Box, Cylinder, GaussianPulse, Simulation, Sphere, slab_coefficients
+from rfx._traced_refusal import TracedStructureRefusal
 from rfx.boundaries.spec import BoundarySpec
 from rfx.errors import AccuracyWarning, RfxUnsupported
 from rfx.geometry.smoothing import smoothed_shape_pairs
 from rfx.grid import C0
 from rfx.sources.wire_radius import LATTICE_RADIUS
+from rfx.model.graded_admission import NominalProfile
 from rfx.model.materials import with_components
 from rfx.model.tensor_operands import attach_run_tensor, finish_tensor_operands, smoothed_eps
 
@@ -935,7 +937,7 @@ def test_a_box_that_ends_beside_an_absorber_is_continued_into_it(mesh, side, mat
     def field(gap, widths):
         options = {} if mesh == "uniform" else dict(dx_profile=widths)
         if mesh == "traced":
-            options.update(dt=1e-12, dt_min_cell=.0008, nominal_profiles={"x": np.full(8, MM)})
+            options.update(dt=1e-12, dt_min_cell=.0008, nominal_profiles={"x": NominalProfile(np.full(8, MM), (5, 8))})
         sim = Simulation(6e9, (.008,) * 3, dx=MM, snap="declared", boundary=BoundarySpec(x="cpml", y="pec", z="pec"),
                          cpml_layers=8, **options)
         sim.add_material("mag", **material)
@@ -953,6 +955,10 @@ def test_a_box_that_ends_beside_an_absorber_is_continued_into_it(mesh, side, mat
     aligned = np.asarray(call(0., widths))
     assert np.abs(aligned).max() > 0
     np.testing.assert_array_equal(call(1e-8, widths), aligned)
+    if mesh == "traced" and side == "hi":
+        with pytest.raises(TracedStructureRefusal, match="surface at x=0.0079999 m"):
+            call(1e-7, widths)
+        return
     assert np.abs(np.asarray(call(1e-7, widths)) - aligned).max() > .1 * np.abs(aligned).max()
 
 
@@ -1154,13 +1160,16 @@ def test_traced_widths_take_a_face_in_the_band(gap, runs, wall):
         return field(widths, nominal_profiles={"z": np.full(8, MM)})
 
     widths = jnp.full(8, MM)
-    if runs:
+    if wall == "pec" and runs:
+        with pytest.raises(TracedStructureRefusal, match="traced dz_profile.*'mag' has a surface at z="):
+            jax.jit(traced)(widths)
+    elif runs:
         plain = np.asarray(field(np.full(8, MM)))
         found = jax.jit(jax.value_and_grad(traced))(widths)[0], jax.vmap(traced)(widths[None])[0]
         assert plain != 0
         np.testing.assert_allclose(found, plain, rtol=0, atol=9 * np.spacing(np.abs(plain)))
     else:
-        with pytest.raises(RfxUnsupported, match="traced mesh dimension dz_profile"):
+        with pytest.raises(RfxUnsupported, match="traced (mesh dimension )?dz_profile"):
             jax.jit(traced)(widths)
 
 
