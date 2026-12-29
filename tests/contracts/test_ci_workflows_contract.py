@@ -288,11 +288,13 @@ JAX_PINS = {"jax": "==0.10.2", "jaxlib": "==0.10.2"}
         ("pr-tests.yml", "guards-and-preflight", "3.11", "dev", JAX_PINS),
         ("validation.yml", "slow-tests", "3.11", "dev", JAX_PINS),
         ("validation.yml", "three-device", "3.11", "dev", JAX_PINS),
+        ("validation.yml", "device-coverage", "3.11", "dev", JAX_PINS),
+        ("validation.yml", "device-recovery", "3.11", "dev", JAX_PINS),
         ("validation.yml", "docs-blocks", "3.11", "dev,cad,visualization", JAX_PINS),
         ("regen-durations.yml", "fast", "3.11", "dev,cad", JAX_PINS),
         ("regen-durations.yml", "slow", "3.11", "dev", JAX_PINS),
     ],
-    ids=["required-fast", "guards", "weekly-slow", "weekly-three-device", "weekly-docs-blocks", "durations-fast", "durations-slow"],
+    ids=["required-fast", "guards", "weekly-slow", "weekly-three-device", "weekly-device-coverage", "weekly-device-recovery", "weekly-docs-blocks", "durations-fast", "durations-slow"],
 )
 def test_cpu_suite_python_and_jax_pins(
     workflow: str, job_name: str, python_version: str, extras: str, expected_pins: dict,
@@ -307,9 +309,17 @@ def test_cpu_suite_python_and_jax_pins(
         step.get("with", {}).get("python-version") for step in steps
         if str(step.get("uses", "")).startswith("actions/setup-python@")
     ]
-    assert versions == [
-        "${{ matrix.python-version }}" if job_name == "fast-suite" else python_version
-    ]
+    if workflow == "validation.yml":
+        assert versions == ["${{ inputs.release_sha && '3.12' || '3.11' }}"]
+        pinned, = [step for step in steps if "pip install" in step.get("run", "")]
+        assert pinned["if"] == "${{ !inputs.release_sha }}"
+        release, = [step for step in steps if step.get("run") == "bash scripts/ci/install_supported_jax.sh"]
+        assert release["if"] == "${{ inputs.release_sha != '' }}"
+        assert release["env"]["RELEASE_SHA"] == "${{ inputs.release_sha }}"
+        assert steps.index(release) < next(i for i, step in enumerate(steps) if "pytest" in step.get("run", "")
+                                           or "weekly_devices" in step.get("run", ""))
+    else:
+        assert versions == ["${{ matrix.python-version }}" if job_name == "fast-suite" else python_version]
     installs = [step["run"] for step in steps if "pip install" in step.get("run", "")]
     assert len(installs) == 1, installs
     args = shlex.split(installs[0], comments=True)
@@ -385,7 +395,7 @@ def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011(tmp_path: Path) ->
     The latest-JAX lane caps XLA at AVX2 because earlier test outcomes varied with the runner's CPU.
     """
     jobs = load(WORKFLOW_DIR / "validation.yml")["jobs"]
-    assert "if" not in jobs["latest-jax"]
+    assert jobs["latest-jax"]["if"] == "${{ !inputs.release_sha || inputs.only_latest_jax }}"
     steps = jobs["latest-jax"]["steps"]
     versions = [step.get("with", {}).get("python-version") for step in steps
                 if str(step.get("uses", "")).startswith("actions/setup-python@")]
@@ -407,7 +417,8 @@ def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011(tmp_path: Path) ->
     assert "model name" in cpu[0]["run"] and "avx512f" in cpu[0]["run"], cpu[0]["run"]
     cap = [i for i, s in enumerate(steps) if s.get("name", "").startswith("Cap XLA's CPU instruction set at AVX2")]
     assert len(cap) == 1 and "if" not in steps[cap[0]], cap
-    cap_run = steps[cap[0]]["run"]
+    assert steps[cap[0]]["run"] == "bash scripts/ci/cap_xla_cpu.sh"
+    cap_run = (REPO / "scripts/ci/cap_xla_cpu.sh").read_text()
     assert "sitecustomize.py" in cap_run and '_cap = "--xla_cpu_max_isa=AVX2"' in cap_run, cap_run
     assert cap[0] < next(i for i, s in enumerate(steps) if "pytest " in str(s.get("run", "")))
     tests = [str(step["run"]) for step in steps if "pytest " in str(step.get("run", ""))]

@@ -19,11 +19,8 @@ reddening anything:
    too. Adding one is allowed; doing it without re-reading what it starts is
    not. (Until 2026-09-21 the reason was a 120-minute Meep job, ``crossval-external``; it left with the last scheduled
    cross-validation case.)
-4. The notifier counts ``skipped`` as not green. No job here is supposed to skip
-   on either trigger, so a skip means the lane quietly stopped covering
-   something. The one exception is a dispatch with ``only_latest_jax`` set:
-   only ``latest-jax`` runs. All other jobs skip, including the notifier, so no
-   verdict is written for that run. Only that exact switch may skip a job.
+4. The notifier counts skipped jobs as missing. Only the manual newest-only
+   and supported-install modes omit jobs and the weekly notifier.
 5. A denied ``issues: write`` is annotated (``core.error``), not only warned.
    That branch degrades the notifier back to the pre-#717 status quo — a job
    summary nobody reads — so it has to be visible on the run page.
@@ -295,24 +292,24 @@ def test_weekly_shard_count() -> None:
 ONLY_LATEST_JAX_SKIP = "${{ !inputs.only_latest_jax }}"
 
 
-def test_only_the_latest_jax_dispatch_switch_skips_a_job() -> None:
-    """On a scheduled run ``inputs`` is empty, so ``!inputs.only_latest_jax`` is true and every job runs.
-
-    A dispatch with the switch set runs latest-jax alone and skips the notifier with the slow shards,
-    so that run writes no verdict and files no issue. Any other job-level condition is refused.
-    """
+def test_only_explicit_manual_modes_skip_weekly_jobs() -> None:
+    """Scheduled runs always include every job. Conflicting manual inputs must fail."""
     workflow = _workflow("validation.yml")
     switch = _triggers(workflow)["workflow_dispatch"]["inputs"]["only_latest_jax"]
     assert switch["type"] == "boolean" and switch["default"] is False
+    release = _triggers(workflow)["workflow_dispatch"]["inputs"]["release_sha"]
+    assert release["type"] == "string" and release["default"] == ""
+    conflict = workflow["jobs"]["latest-jax"]["steps"][0]
+    assert conflict["if"] == "${{ inputs.release_sha != '' }}" and "exit 1" in conflict["run"]
     conditions = {name: job.get("if") for name, job in workflow["jobs"].items()}
     assert conditions == {
         "slow-tests": ONLY_LATEST_JAX_SKIP,
         "three-device": ONLY_LATEST_JAX_SKIP,
         "device-coverage": ONLY_LATEST_JAX_SKIP,
         "device-recovery": "${{ !cancelled() && !inputs.only_latest_jax }}",
-        "latest-jax": None,
+        "latest-jax": "${{ !inputs.release_sha || inputs.only_latest_jax }}",
         "docs-blocks": ONLY_LATEST_JAX_SKIP,
-        "notify": "${{ always() && !inputs.only_latest_jax }}",
+        "notify": "${{ always() && !inputs.only_latest_jax && !inputs.release_sha }}",
     }
 
 
@@ -330,7 +327,7 @@ def test_three_device_cases_run_in_their_own_job() -> None:
     assert runs
     counts = {"three": 3, "four": 4, "five": 5}
     for step in runs:
-        assert step["if"] == "${{ !cancelled() }}", step["name"]
+        assert step["if"] == "${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}", step["name"]
         n = counts[step["name"].split()[1].removesuffix("-device")]
         assert step["env"] == {"JAX_PLATFORMS": "cpu", "XLA_FLAGS": f"--xla_force_host_platform_device_count={n}"}
     assert sum("three-device" in s["name"] for s in runs) >= 4

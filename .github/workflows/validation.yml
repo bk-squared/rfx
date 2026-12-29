@@ -5,6 +5,10 @@ on:
     - cron: '0 6 * * 1'  # Every Monday 06:00 UTC
   workflow_dispatch:  # Manual trigger
     inputs:
+      release_sha:
+        description: "Full commit on the selected ref for the Python 3.12 supported CPU suite (leave empty for weekly validation)"
+        type: string
+        default: ""
       only_latest_jax:
         # The latest-jax job alone (its timing runs), without the 34 slow shards or the tracking issue.
         description: "Run only the Python 3.12 / newest JAX job"
@@ -88,10 +92,17 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ inputs.release_sha && '3.12' || '3.11' }}
 
       - name: Install package with dev dependencies
+        if: ${{ !inputs.release_sha }}
         run: pip install -e ".[dev]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Check the release commit and supported install
+        id: supported
+        if: ${{ inputs.release_sha != '' }}
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: bash scripts/ci/install_supported_jax.sh
 
       # -v (not -q): per-test result lines stream to the log as each test
       # finishes, so when a runner is shut down mid-run (2026-07-27, shards 1+3)
@@ -213,13 +224,20 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ inputs.release_sha && '3.12' || '3.11' }}
 
       - name: Install package with dev dependencies
+        if: ${{ !inputs.release_sha }}
         run: pip install -e ".[dev]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Check the release commit and supported install
+        id: supported
+        if: ${{ inputs.release_sha != '' }}
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: bash scripts/ci/install_supported_jax.sh
 
       - name: Run three-device x-wall alignment cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -229,7 +247,7 @@ jobs:
           -k pad_3
 
       - name: Run three-device one-vs-several occupancy cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -238,7 +256,7 @@ jobs:
           tests/contracts/path_equivalence/test_one_vs_several_devices_occupancy.py
 
       - name: Run three-device high-wall producer contract (wall row on the last rank)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -247,7 +265,7 @@ jobs:
           tests/unit/runners/test_high_wall_producer_contract.py
 
       - name: Run three-device graded wrapped-step cases (2 vs 3 devices, slab views, slab cut)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -260,7 +278,7 @@ jobs:
           tests/contracts/test_slab_cut.py
 
       - name: Run three-device closed-box TF/SF wrapped-step cases (one-device bar, 2 vs 3 devices, ghost poison)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -271,7 +289,7 @@ jobs:
       - name: Run three-device PMC hold-entry cases (graded slab, padded short last slab, jvp/vjp)
         # Only the 3-device cases (32); the 1- and 2-device cases run in the PR lane.
         # 18.5 min for all 102 cases on a 16-CPU cluster node (job dist-pmc-r3-ts2k8).
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -280,7 +298,7 @@ jobs:
           tests/contracts/test_pmc_hold_entry.py -k "-3- or jvp-3 or vjp-3"
 
       - name: Run three-device uniform record cases (DFT planes, flux, snapshots, NTFF, current moments)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -300,7 +318,7 @@ jobs:
           tests/unit/runners/test_distributed_tfsf_slab.py
 
       - name: Run three-device owned record join cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -309,7 +327,7 @@ jobs:
           tests/unit/runners/test_record_join.py
 
       - name: Run three-device uniform and graded CPML lumped RLC S4 contracts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -318,7 +336,7 @@ jobs:
           tests/contracts/test_multidevice_lumped_rlc.py -k "cpml and S4"
 
       - name: Run four-device closed-box TF/SF cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=4"
@@ -327,7 +345,7 @@ jobs:
           tests/unit/runners/test_distributed_tfsf_multiseam.py
 
       - name: Run five-device closed-box TF/SF refusal cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=5"
@@ -337,7 +355,7 @@ jobs:
           tests/unit/runners/test_distributed_admission_refusals.py::test_closed_box_device_limit_without_mesh
 
       - name: Run three-device graded record cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -354,7 +372,7 @@ jobs:
           pytest -q -p no:cacheprovider -o addopts="" tests/unit/runners/test_distributed_graded_records_one_device.py
 
       - name: Run three-device microstrip port cases
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
           XLA_FLAGS: "--xla_force_host_platform_device_count=3"
@@ -503,9 +521,16 @@ jobs:
         run: sudo sysctl -w vm.max_map_count=262144
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ inputs.release_sha && '3.12' || '3.11' }}
       - name: Install package with dev dependencies
+        if: ${{ !inputs.release_sha }}
         run: pip install -e ".[dev]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Check the release commit and supported install
+        id: supported
+        if: ${{ inputs.release_sha != '' }}
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: bash scripts/ci/install_supported_jax.sh
       - name: Run device-specific cases
         env:
           JAX_PLATFORMS: cpu
@@ -556,9 +581,16 @@ jobs:
         run: sudo sysctl -w vm.max_map_count=262144
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ inputs.release_sha && '3.12' || '3.11' }}
       - name: Install package with dev dependencies
+        if: ${{ !inputs.release_sha }}
         run: pip install -e ".[dev]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Check the release commit and supported install
+        id: supported
+        if: ${{ inputs.release_sha != '' }}
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: bash scripts/ci/install_supported_jax.sh
       - name: Run three-device cases missed by the existing selections
         env:
           JAX_PLATFORMS: cpu
@@ -573,6 +605,7 @@ jobs:
   # Ten shards balanced on .test_durations. Run 48809089969 (jax 0.12.1, 2026-12-11) took about 467 min single-process
   # with installs; six shards ran 35-120 min, and two hit the 90 min limit before their summary.
   latest-jax:
+    if: ${{ !inputs.release_sha || inputs.only_latest_jax }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -580,6 +613,11 @@ jobs:
       matrix:
         group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
+      - name: Reject conflicting manual modes
+        if: ${{ inputs.release_sha != '' }}
+        run: |
+          echo "::error::Choose either release_sha or only_latest_jax"
+          exit 1
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -627,21 +665,7 @@ jobs:
       # as the local gate does. A sitecustomize.py in site-packages appends the cap to a
       # child's own XLA_FLAGS too (about 25 tests start a child with XLA_FLAGS replaced).
       - name: Cap XLA's CPU instruction set at AVX2 in every process
-        run: |
-          site=$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
-          test ! -e "$site/sitecustomize.py"
-          cat > "$site/sitecustomize.py" <<'PY'
-          import os
-          _cap = "--xla_cpu_max_isa=AVX2"
-          _flags = os.environ.get("XLA_FLAGS", "")
-          if not _flags.strip():
-              os.environ["XLA_FLAGS"] = _cap
-          elif "--xla_cpu_max_isa=" not in _flags and _flags.lstrip().startswith("--"):
-              os.environ["XLA_FLAGS"] = _flags.rstrip() + " " + _cap
-          os.environ.setdefault("ONEDNN_MAX_CPU_ISA", "AVX2")
-          PY
-          env -u XLA_FLAGS python -c 'import os; f = os.environ["XLA_FLAGS"]; assert f == "--xla_cpu_max_isa=AVX2", f'
-          XLA_FLAGS=--xla_force_host_platform_device_count=2 python -c 'import os; f = os.environ["XLA_FLAGS"]; assert f == "--xla_force_host_platform_device_count=2 --xla_cpu_max_isa=AVX2", f'
+        run: bash scripts/ci/cap_xla_cpu.sh
 
       - name: Expand test durations for pytest-split
         run: python scripts/ci/merge_test_durations.py --expand .test_durations
@@ -684,10 +708,17 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ inputs.release_sha && '3.12' || '3.11' }}
 
       - name: Install package with documentation dependencies
+        if: ${{ !inputs.release_sha }}
         run: pip install -e ".[dev,cad,visualization]" "jax==0.10.2" "jaxlib==0.10.2"
+      - name: Check the release commit and supported install
+        id: supported
+        if: ${{ inputs.release_sha != '' }}
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: bash scripts/ci/install_supported_jax.sh
 
       - name: Check Plotly and PyVista with the installed visualization extra
         env:
@@ -706,7 +737,7 @@ jobs:
           if grep -q '^SKIPPED ' plot-results.log; then exit 1; else test "$?" -eq 1; fi
 
       - name: Run public documentation Python blocks
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (!inputs.release_sha || steps.supported.outcome == 'success') }}
         env:
           JAX_PLATFORMS: cpu
         run: python scripts/docs/check_public_docs_blocks.py --output-dir docs-blocks --grep-deprecations --timeout 900 --strict
@@ -747,13 +778,7 @@ jobs:
   # hand-cancelled scheduled run also gets a comment.
   #
   # `skipped` also counts as not-green (issue #717 review, 2026-09-13). No job
-  # in this workflow is supposed to skip on either trigger. The one job-level `if:`
-  # is the dispatch switch only_latest_jax, which skips slow-tests, three-device,
-  # device-coverage, docs-blocks and this job together, so that run writes no verdict. A skip here means the
-  # lane quietly stopped covering something — the exact silent-gap class #717
-  # exists to close — and the notifier must say so instead of printing "all
-  # green". tests/contracts/test_validation_workflow_signal.py pins both halves
-  # of that argument.
+  # in a complete weekly run should skip. The two partial dispatch modes omit this notifier.
   #
   # This job must never be the reason the workflow is red — a notifier that
   # fails the run it reports on is worse than no notifier — so the summary step
@@ -765,7 +790,7 @@ jobs:
   # red the job on its own, so the "never red the run" rule still holds.
   notify:
     needs: [slow-tests, three-device, device-coverage, device-recovery, latest-jax, docs-blocks]
-    if: ${{ always() && !inputs.only_latest_jax }}
+    if: ${{ always() && !inputs.only_latest_jax && !inputs.release_sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
