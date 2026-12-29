@@ -131,8 +131,11 @@ Release changes are in [CHANGELOG.md](https://github.com/bk-squared/rfx/blob/mai
   author = {Byungkwan Kim},
   title = {rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave Engineering},
   journal = {IEEE Transactions on Microwave Theory and Techniques},
+  volume = {74},
+  number = {10},
+  pages = {8796--8810},
+  month = oct,
   year = {2026},
-  pages = {1--15},
   doi = {10.1109/TMTT.2026.3729863}
 }
 ```

@@ -1,5 +1,6 @@
 ---
 title: "Far-Field & Radar Cross Section"
+description: Radiation patterns, directivity, realized gain and radar cross section from a near-to-far-field transform, and which RCS numbers to trust.
 sidebar:
   order: 3
 ---
