@@ -429,7 +429,7 @@ The former 2.2-times advice was exceeded by the measured 16-output row (2.25 tim
 Since rfx 2.0, on a single-device graded run on a GPU, `estimate_ad_memory(..., compiled=True)` compiles the gradient program without running it and returns its device peak in `compiled_total_bytes`: 0.992 to 1.000 of the measured peak on four graded rows on two GPU models, for one compile of 9 to 31 s.
 It refuses wherever it was not measured: uniform, multi-device and subgridded runs, other backends, a preallocated GPU memory pool (`XLA_PYTHON_CLIENT_PREALLOCATE` must be "false"), design boxes, float64, warmup steps, plans that do not segment the run, and outputs other than probe and waveguide-port records.
 
-### With subpixel smoothing, the first gradient by a drawn size or position compiles for a long time
+### The first gradient of `compute_smoothed_eps` by a drawn size or position compiles for a long time
 
 Tracker: #3984
 
