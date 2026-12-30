@@ -423,7 +423,7 @@ Left out of these tables, each for one reason:
 | Stored energy and Ohmic loss (`add_energy_windows`) | `_energy_windows/energy` | supported | supported | refused | refused (topology_optimize) | Use fixed-step, single-device `run()` or `forward()`. Uniform meshes support 3-D, TMz and TEz. Graded meshes support 3-D. Use staircase PEC or CPML and second-order Yee updates. See the restrictions below. |
 | A flux monitor (`add_flux_monitor`) | `_flux_monitors/flux` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
 | A far-field box (`add_ntff_box`) | `_ntff/ntff_box` | supported | supported | supported | — | The joined record is returned on every device, so the record must fit on one device. |
-| An NTFF tail witness (`add_ntff_box(..., witness=...)`) | `_ntff_witness/tail` | supported (run); refused (forward) | supported (run); refused (forward) | refused | refused (topology_optimize) | Use a fixed-length `run()` with concrete inputs on one device. Omit `devices`, even for a single device. See [NTFF model-tail witness](#ntff-model-tail-witness) for source and output limits. |
+| An NTFF tail witness (`add_ntff_box(..., witness=...)`) | `_ntff_witness/tail` | supported (run); refused (forward) | supported (run); refused (forward) | supported (run); refused (forward) | refused (topology_optimize) | Use a fixed-length `run()` with concrete inputs in one process. See [NTFF model-tail witness](#ntff-model-tail-witness) for source and output limits. |
 | A current-moment monitor (`add_current_moment_monitor`) | `_current_moments/block_moments` | supported | supported | supported | refused (vmap_sweep_batched) | The batched `vmap_material_sweep` refuses it. The joined record is returned on every device, so the record must fit on one device. |
 
 `sim.add_energy_windows("periods", [(10, 30, None)], loss=("film", "thin_conductor[0]"))`
@@ -1247,9 +1247,13 @@ with projection records. Neither `compute_rcs` nor `scattering_response`
 receives a scattering verdict from this check.
 
 The optional `NTFFWitness` declaration is **experimental** on concrete,
-fixed-length, single-device uniform and graded runs with an analytic source
+fixed-length uniform and graded runs with an analytic source
 end (SinSquaredPulse or GaussianPulse with its envelope bound). Forward,
-multi-device and subgridded runs refuse the declaration. Topology optimization
+multi-process and subgridded runs refuse the declaration. On several devices of
+one process, each step exchanges the surface samples and projects whole faces in
+the order one device uses; the time record is split over the devices, and
+admission counts the padded operands, the exchange and the record. The match
+with one device is checked on two and three simulated CPU devices. Topology optimization
 also refuses it because its objective receives a forward result. Design
 export and `ntff_sweep` refuse an active witness because they cannot
 preserve the selection and its projection records. The witness records

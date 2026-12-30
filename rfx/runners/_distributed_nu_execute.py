@@ -224,6 +224,8 @@ def execute_from_materials(
     echo_bound = sharded_echo_bound(self, grid, sharded_materials, sharded_grid, mesh,
         freqs=declared_read_bins(self, None if port_plan is None else port_plan.sp_freqs),
         debye=debye_spec, lorentz=lorentz_spec)
+    tail_inputs = None if getattr(self, "_ntff_witness", None) is None else dict(
+        materials=materials, debye=debye_spec, lorentz=lorentz_spec)
     del materials
 
     sharded_pec_mask = _conductors.stage_distributed_edges(
@@ -263,7 +265,8 @@ def execute_from_materials(
     from rfx.runners._distributed_records import SlabRecords
     records = SlabRecords(self, grid, sharded_grid.nx_per_rank, mesh,
                           sharded_materials.eps_r.dtype, n_steps, snapshot,
-                          product=stepping_product)
+                          product=stepping_product, tail_inputs=tail_inputs)
+    del tail_inputs
     _require_wrapped_records(records, sharded_grid.step_kind)
 
     prepared_step.stage(stepping_product, grid=sharded_grid, materials=sharded_materials, pec_edges=sharded_pec_mask)

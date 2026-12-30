@@ -623,9 +623,12 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
         SimpleNamespace(step_kind='wrapped', layout=layout), mesh,
         freqs=declared_read_bins(sim, port_freqs if compute_s_params else None), debye=debye_spec, lorentz=lorentz_spec)
     del echo_materials
+    tail_inputs = None if getattr(sim, "_ntff_witness", None) is None else dict(
+        materials=materials, debye=debye_spec, lorentz=lorentz_spec)
     del materials, pec_edges, pec_mask, pec_shapes, debye_spec, lorentz_spec
     records = SlabRecords(sim, grid, nx_per, mesh, jnp.float32, n_steps, snapshot, overrides=overrides,
-                          product=stepping_product)
+                          product=stepping_product, tail_inputs=tail_inputs)
+    del tail_inputs
     final_carry, probe_ts, final_state_sharded, records = prepared_step.advance(
         stepping_product, run_wrapped_uniform, sources, probes, layout, mesh, records,
         _operand_layout="wrapped_uniform_slab", n_steps=n_steps,

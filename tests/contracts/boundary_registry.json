@@ -647,22 +647,22 @@
     },
     {
       "file": "rfx/measurement/farfield.py",
-      "function": "accumulate_ntff._ahead",
+      "function": "_ntff_step._ahead",
       "kind": "roll/diff"
     },
     {
       "file": "rfx/measurement/farfield.py",
-      "function": "accumulate_ntff._x_face",
+      "function": "_ntff_step._x_face",
       "kind": "neighbour"
     },
     {
       "file": "rfx/measurement/farfield.py",
-      "function": "accumulate_ntff._y_face",
+      "function": "_ntff_step._y_face",
       "kind": "neighbour"
     },
     {
       "file": "rfx/measurement/farfield.py",
-      "function": "accumulate_ntff._z_face",
+      "function": "_ntff_step._z_face",
       "kind": "neighbour"
     },
     {

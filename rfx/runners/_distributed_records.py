@@ -421,7 +421,8 @@ def _host_arrays(value):
 
 
 class SlabRecords:
-    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None, product=None):
+    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None, product=None,
+                 tail_inputs=None):
         from rfx.measurement.setup import build_planes
         from rfx.measurement.flux_weights import build_flux_monitor_cfgs
         from rfx.current_moments import monitor_for_simulation
@@ -456,7 +457,9 @@ class SlabRecords:
             accumulators.validate_monitor_presence((box, monitor), declared)
         self.ntff_box = box
         if box is not None:
-            self.layouts["ntff"] = SlabNTFF(box, grid.shape, nx_per, mesh, field_dtype)
+            ntff = self.layouts["ntff"] = SlabNTFF(box, grid.shape, nx_per, mesh, field_dtype)
+            if tail_inputs is not None:
+                self.ntff_box = ntff.prepare_witness(sim, grid, n_steps, field_dtype, **tail_inputs)
         plane_meta, flux_meta = (
             (accumulators.plane_metadata(planes), accumulators.flux_metadata(flux, window=True)) if plan is None else
             accumulators.plan_accumulator_meta(plan, field_dtype, grid=grid, dft_planes=planes, flux_monitors=flux))
@@ -483,7 +486,10 @@ class SlabRecords:
         return self.layouts["moments"].prepare(state, ranks=ranks) if "moments" in self.layouts else None
 
     def operands(self):
-        return {"moments": self.layouts["moments"].operands()} if "moments" in self.layouts else {}
+        result = {"moments": self.layouts["moments"].operands()} if "moments" in self.layouts else {}
+        if "ntff" in self.layouts and self.layouts["ntff"].weights is not None:
+            result["ntff"] = self.layouts["ntff"].weights
+        return result
 
     def update(self, buffer, state, dt, step, *, ranks, previous, operands, materials):
         if "moments" in operands:
@@ -492,7 +498,8 @@ class SlabRecords:
             if mu is not None:
                 operands = dict(operands, moments=dict(operands["moments"], mu=mu))
         return {kind: layout.update(buffer[kind], state, dt, step, ranks=ranks,
-                                    **({"previous": previous, "operands": operands[kind]} if kind == "moments" else {}))
+                                    **({"previous": previous} if kind == "moments" else {}),
+                                    **({"operands": operands[kind]} if kind in operands else {}))
                 for kind, layout in self.layouts.items()}
 
     def assemble(self, buffers, *, multi_process):

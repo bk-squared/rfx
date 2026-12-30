@@ -774,6 +774,23 @@ def accumulate_ntff(
     them exact. (Before this was fixed E was stamped at ``n*dt`` — a full
     step early, so E ran half a step BEHIND H instead of half a step ahead.)
     """
+    weights = None
+    channels = ntff_data.witness_channels
+    if box.witness is not None:
+        weights = getattr(box.witness, "weights", ())
+        if channels is None or len(weights) != 6:
+            raise RfxRefusal('ntff:witness-unprepared: initialize the admitted projection record before stepping')
+    faces, samples = _ntff_step(ntff_data, state, box, dt, step_idx, x_offset=x_offset,
+                              owned_x=owned_x, owned_x_faces=owned_x_faces)
+    if weights is None:
+        return faces
+    from rfx.measurement.ntff_witness import project_face
+    value = sum(project_face(w, x) for w, x in zip(weights, samples, strict=True))
+    return _ntff_record(channels.at[step_idx].set(value), **faces._asdict())
+
+
+def _ntff_step(ntff_data, state, box, dt, step_idx, *, x_offset, owned_x, owned_x_faces):
+    """Sample each owned face once for its DFT and optional instantaneous projection."""
     _cdtype = ntff_data.x_lo.dtype
     from rfx.measurement.dft import phase
     phase_e = phase(step_idx, box.freqs, dt, 'E', dtype=_cdtype)
@@ -872,24 +889,13 @@ def accumulate_ntff(
 
     x_top, y_top, z_top = (lo if whole else hi for whole, lo, hi in zip(
         box.whole_period, (box.i_lo, j0, k0), (box.i_hi, j1, k1)))
-    xl_val = (ph * _x_face(box.i_lo - x_offset, box.w_x_lo)[None]
-              if owned_x_faces[0] else jnp.zeros_like(ntff_data.x_lo))
-    xh_val = (ph * _x_face(x_top - x_offset, box.w_x_hi)[None]
-              if owned_x_faces[1] else jnp.zeros_like(ntff_data.x_hi))
-    yl_val = ph * _y_face(j0, box.w_y_lo)[None]
-    yh_val = ph * _y_face(y_top, box.w_y_hi)[None]
-    zl_val = ph * _z_face(k0, box.w_z_lo)[None]
-    zh_val = ph * _z_face(z_top, box.w_z_hi)[None]
-
-    channels = ntff_data.witness_channels
-    if box.witness is not None:
-        from rfx.measurement.ntff_witness import record_projection
-        channels = record_projection(box.witness, channels, state, step_idx,
-            (_x_face(box.i_lo - x_offset, box.w_x_lo),
-             _x_face(x_top - x_offset, box.w_x_hi),
-             _y_face(j0, box.w_y_lo), _y_face(y_top, box.w_y_hi),
-             _z_face(k0, box.w_z_lo), _z_face(z_top, box.w_z_hi)))
-
+    empty = jnp.zeros((0, k1 - k0, 4), dtype=state.ey.dtype)
+    samples = (
+        _x_face(box.i_lo - x_offset, box.w_x_lo) if owned_x_faces[0] else empty,
+        _x_face(x_top - x_offset, box.w_x_hi) if owned_x_faces[1] else empty,
+        _y_face(j0, box.w_y_lo), _y_face(y_top, box.w_y_hi),
+        _z_face(k0, box.w_z_lo), _z_face(z_top, box.w_z_hi))
+    xl_val, xh_val, yl_val, yh_val, zl_val, zh_val = (ph * x[None] for x in samples)
     c_xl = ntff_data.c_x_lo if ntff_data.c_x_lo is not None else jnp.zeros_like(ntff_data.x_lo)
     c_xh = ntff_data.c_x_hi if ntff_data.c_x_hi is not None else jnp.zeros_like(ntff_data.x_hi)
     c_yl = ntff_data.c_y_lo if ntff_data.c_y_lo is not None else jnp.zeros_like(ntff_data.y_lo)
@@ -904,14 +910,14 @@ def accumulate_ntff(
     new_zl, new_c_zl = _kahan_add(ntff_data.z_lo, c_zl, zl_val)
     new_zh, new_c_zh = _kahan_add(ntff_data.z_hi, c_zh, zh_val)
 
-    return _ntff_record(channels,
+    return NTFFData(
         x_lo=new_xl, x_hi=new_xh,
         y_lo=new_yl, y_hi=new_yh,
         z_lo=new_zl, z_hi=new_zh,
         c_x_lo=new_c_xl, c_x_hi=new_c_xh,
         c_y_lo=new_c_yl, c_y_hi=new_c_yh,
         c_z_lo=new_c_zl, c_z_hi=new_c_zh,
-    )
+    ), samples
 
 
 

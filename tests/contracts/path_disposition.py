@@ -888,8 +888,8 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         run_uniform=carries("fixed-length projection channels"),
         run_nonuniform=carries("fixed-length projection channels"),
         run_subgridded=refuses("reflecting faces", raises="an NTFF box radiates its surface currents into free space"),
-        run_distributed=refuses(raises="ntff:witness-lane"),
-        run_distributed_nu=refuses(raises="ntff:witness-lane"),
+        run_distributed=carries("joined fixed-length projection channels"),
+        run_distributed_nu=carries("joined fixed-length projection channels"),
         fwd_uniform=refuses(raises="ntff:witness-lane"),
         fwd_nonuniform=refuses(raises="ntff:witness-lane"),
         fwd_distributed_nu=refuses(raises="ntff:witness-lane"),
@@ -1649,6 +1649,7 @@ for _features in TABLE.values():
     for _cells in _features.values():
         if "run_distributed" in _cells:
             _cells["fwd_distributed"] = _cells["run_distributed"]
+TABLE["_ntff_witness"]["tail"]["fwd_distributed"] = refuses(raises="ntff:witness-lane")
 TABLE["_msl_ports"]["msl_port"]["fwd_distributed"] = carries(
     "laplace/uniform forward with material overrides; eigenmode refused")
 TABLE["_coaxial_ports"]["coax_port"]["fwd_distributed"] = FWD_COAX
