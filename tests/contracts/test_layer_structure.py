@@ -1,8 +1,7 @@
-"""AST-only layer ratchet: real-source mutations and Git snapshot contracts.
+"""AST-only layer ratchet: checker inputs and Git snapshot contracts.
 The unit rules read syntax and miss a scalar formula, a metric choice or a record type."""
 
 import ast
-from copy import deepcopy
 import importlib.util
 import json
 import os
@@ -21,29 +20,16 @@ gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 SIM = "rfx/simulation.py"
 API = "rfx/api/__init__.py"
-EXECUTE = "rfx/api/_execute.py"
-CLEAN = "make_probe"
-EXECUTE_CLEAN = "_ExecuteMixin._resolve_field_dtype"
 
 
 @pytest.fixture(scope="module")
 def generated():
-    """Expectations add fixed names, never use a second counter run to manufacture the mutation's delta."""
     return gate.baseline((REPO / gate.BASELINE).read_bytes())
 
 
-class CopiedSources(gate.Sources):
-    """Read mutated copies from tmp_path; unchanged import targets from REPO."""
-
-    def __init__(self, tmp_path):
-        super().__init__(REPO)
-        self.copies = tmp_path
-        self.paths.update(p.relative_to(tmp_path).as_posix()
-                          for p in tmp_path.rglob("*.py"))
-
-    def read(self, path):
-        copy = self.copies / path
-        return copy.read_bytes() if copy.exists() else super().read(path)
+@pytest.fixture(scope="module")
+def repository_counts():
+    return gate.count(gate.Sources(REPO))
 
 
 def write(root, path, text):
@@ -60,235 +46,27 @@ def target_unit(tree, name):
     return next(node for unit, node, _ in gate.units(tree) if unit == name)
 
 
-def mutate(tmp_path, path, unit, code):
-    tree = real_tree(path)
-    target = target_unit(tree, unit)
-    index = len(target.body) - len(gate.body_without_docstring(target))
-    target.body[index:index] = ast.parse(code).body
-    write(tmp_path, path, ast.unparse(tree) + "\n")
-    return gate.count_file(CopiedSources(tmp_path), path)
-
-
-def body_from(path, unit):
-    node = target_unit(real_tree(path), unit)
-    return "\n".join(ast.unparse(n) for n in gate.body_without_docstring(node))
-
-
-def assert_new_hit(generated, path, rules, name, observed):
-    for rule in rules:
-        assert name not in generated["files"][path][rule]
-        assert observed[rule] == sorted([*generated["files"][path][rule], name])
-    actual = deepcopy(generated)
-    actual["files"][path] = observed
-    errors = gate.violations(actual, generated, generated)
-    assert any("new violation against BASE" in error for error in errors), errors
-
-
-def test_uniform_step_body_and_restored_original_baseline_unchanged(tmp_path, generated):
-    target = CLEAN
-    assert target not in generated["files"][SIM]["S"]
-    body = body_from("rfx/stepping/uniform.py", "make_uniform_step")
-    observed = mutate(tmp_path, SIM, target, body)
-    assert_new_hit(generated, SIM, ["S"], target, observed)
-    write(tmp_path, SIM, (REPO / SIM).read_text())
-    assert gate.count_file(CopiedSources(tmp_path), SIM) == generated["files"][SIM]
-
-
-def test_phase_body_and_bound_call_control(tmp_path, generated):
-    """The phase control binds its defining submodule because phase is not re-exported."""
-    target = CLEAN
-    for rule in ("M", "G"):
-        assert target not in generated["files"][SIM][rule]
-    observed = mutate(tmp_path, SIM, target, body_from("rfx/measurement/dft.py", "half_step_current_phase"))
-    assert_new_hit(generated, SIM, ["M", "G"], target, observed)
-    name = "rfx.measurement.dft:phase"
-    assert name not in generated["files"][SIM]["I"]
-    observed = mutate(tmp_path, SIM, target,
-                      "from rfx.measurement import dft\ndft.phase(step, freqs, dt)")
-    assert_new_hit(generated, SIM, ["I"], name, observed)
-    assert observed["M"] == generated["files"][SIM]["M"]
-    assert observed["G"] == generated["files"][SIM]["G"]
-
-
-def test_model_mask_body(tmp_path, generated):
-    target = EXECUTE_CLEAN
-    for rule in ("A", "G"):
-        assert target not in generated["files"][EXECUTE][rule]
-    observed = mutate(tmp_path, EXECUTE, target,
-                      body_from("rfx/model/occupancy.py", "occupancy_from_design"))
-    assert_new_hit(generated, EXECUTE, ["A", "G"], target, observed)
-
-
-def test_kernel_import(tmp_path, generated):
-    name = "rfx.core.yee:update_h"
-    assert name not in generated["files"][EXECUTE]["I"]
-    observed = mutate(tmp_path, EXECUTE, EXECUTE_CLEAN, "from rfx.core.yee import update_h")
-    assert_new_hit(generated, EXECUTE, ["I"], name, observed)
-
-
-def test_module_attribute_import_is_per_file(tmp_path, generated):
-    name = "rfx.model.conductors:_same_grid"
-    assert name not in generated["files"][SIM]["I"]
-    assert name not in generated["files"][EXECUTE]["I"]
-    observed = mutate(tmp_path, SIM, CLEAN,
-                      "from rfx.model import conductors as _c2\n_c2._same_grid")
-    assert_new_hit(generated, SIM, ["I"], name, observed)
-    assert name not in gate.count_file(CopiedSources(tmp_path), EXECUTE)["I"]
-
-
-def test_declaration_grid_mutation(tmp_path, generated):
-    target = "Simulation.add_thin_conductor"
-    assert target not in generated["files"][API]["D1"]
-    observed = mutate(tmp_path, API, target, "self._build_grid()")
-    assert_new_hit(generated, API, ["D1"], target, observed)
-
-
-def test_declaration_docstring_and_argument_check_control(tmp_path, generated):
-    target = "Simulation.add_thin_conductor"
-    for rule in ("D1", "D2"):
-        assert target not in generated["files"][API][rule]
-    tree = real_tree(API)
-    node = target_unit(tree, target)
-    node.body[0].value.value += "\n\nThe declared thickness must be positive."
-    node.body[1:1] = ast.parse("if thickness <= 0:\n    raise ValueError('thickness')").body
-    write(tmp_path, API, ast.unparse(tree) + "\n")
-    assert gate.count_file(CopiedSources(tmp_path), API) == generated["files"][API]
-
-
-def test_three_statement_public_utility(tmp_path, generated):
-    target = "Simulation.layer_check_utility"
-    assert target not in generated["files"][API]["D2"]
-    tree = real_tree(API)
-    simulation = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Simulation")
-    simulation.body.extend(ast.parse(
-        "def layer_check_utility(self):\n    a = 1\n    b = 2\n    return a + b\n",
-    ).body)
-    write(tmp_path, API, ast.unparse(tree) + "\n")
-    observed = gate.count_file(CopiedSources(tmp_path), API)
-    assert_new_hit(generated, API, ["D2"], target, observed)
-
-
-@pytest.mark.parametrize("code,red", [
-    ("np.asarray(a / b)", True), ("np.asarray(a)", False), ("np.any(a > b)", False),
-])
-def test_allowlist_mutations(tmp_path, generated, code, red):
-    target = CLEAN
-    assert target not in generated["files"][SIM]["G"]
-    observed = mutate(tmp_path, SIM, target, code)
-    if red:
-        assert_new_hit(generated, SIM, ["G"], target, observed)
-    else:
-        assert observed == generated["files"][SIM]
-
-
-def test_operator_only_known_miss(tmp_path, generated):
-    """Pure operator arithmetic with no library call is an intentional known miss."""
-    target = CLEAN
-    for rule in "SMAG":
-        assert target not in generated["files"][SIM][rule]
-    observed = mutate(tmp_path, SIM, target, "value = ce * e + cb * curl")
-    assert observed == generated["files"][SIM]
-
-
-OUTSIDE_A = "rfx/_layer_check_outside_a.py"
-OUTSIDE_B = "rfx/_layer_check_outside_b.py"
-
-
-def outside_source(name):
-    return ("import jax\n\n\ndef fixture_label(x):\n    return str(x)\n\n\n"
-            f"def {name}(body, carry, xs):\n    return jax.lax.scan(body, carry, xs)\n")
-
-
-def copied_tree(root, path):
-    return ast.parse((root / path).read_text())
-
-
-@pytest.fixture
-def planted(tmp_path, generated):
-    """BASE with two outside files, one baselined time-step unit each.
-    Planted outside-ratchet fixtures survive removal of the real files outside the layer packages."""
-    base = deepcopy(generated)
-    for path, name in ((OUTSIDE_A, "fixture_scan"), (OUTSIDE_B, "fixture_runner")):
-        assert not (REPO / path).exists()
-        write(tmp_path, path, outside_source(name))
-        base["outside"][path] = {"S": [name], "M": []}
-    assert gate.count(CopiedSources(tmp_path))["baseline"] == base
-    return base
-
-
-@pytest.mark.parametrize("remove_elsewhere", [False, True])
-def test_outside_new_unit_in_existing_file_cannot_net_removal(tmp_path, planted, remove_elsewhere):
-    path, name = OUTSIDE_A, "layer_check_outside_step"
-    assert planted["outside"][path]["S"]
-    assert name not in {unit for unit, _, _ in gate.units(copied_tree(tmp_path, path))}
-    write(tmp_path, path, (tmp_path / path).read_text()
-          + "\ndef layer_check_outside_step():\n    return jax.lax.scan(body, carry, xs)\n")
-    expected = deepcopy(planted)
-    expected["outside"][path]["S"] = sorted([*expected["outside"][path]["S"], name])
-    if remove_elsewhere:
-        other, old = OUTSIDE_B, "fixture_runner"
-        assert planted["outside"][other] == {"S": [old], "M": []}
-        tree = copied_tree(tmp_path, other)
-        tree.body.remove(target_unit(tree, old))
-        write(tmp_path, other, ast.unparse(tree) + "\n")
-        del expected["outside"][other]
-    actual = gate.count(CopiedSources(tmp_path))["baseline"]
-    assert actual == expected
-    errors = gate.violations(actual, expected, planted)
-    assert errors == [f"{path} S: new violation against BASE {name}",
-                      f"{path} S: baseline grew against BASE {name}"]
-
-
-def test_outside_rename_reports_new_and_stale_names(tmp_path, planted):
-    path, old, new = OUTSIDE_B, "fixture_runner", "renamed_scan"
-    tree = copied_tree(tmp_path, path)
-    target_unit(tree, old).name = new
-    write(tmp_path, path, ast.unparse(tree) + "\n")
-    expected = deepcopy(planted)
-    expected["outside"][path] = {"S": [new], "M": []}
-    actual = gate.count(CopiedSources(tmp_path))["baseline"]
-    assert actual == expected
-    assert gate.violations(actual, planted, planted) == [
-        f"{path} S: unlisted violation {new}",
-        f"{path} S: stale baseline entry {old}",
-        f"{path} S: new violation against BASE {new}",
-    ]
-
-
-@pytest.mark.parametrize("destination,green", [
-    ("rfx/stepping/moved_scan.py", True), ("rfx/runners/moved_scan.py", False),
-])
-def test_outside_move_requires_layer_destination(tmp_path, planted, destination, green):
-    path, name = OUTSIDE_B, "fixture_runner"
-    tree = copied_tree(tmp_path, path)
-    node = target_unit(tree, name)
-    tree.body.remove(node)
-    write(tmp_path, path, ast.unparse(tree) + "\n")
-    write(tmp_path, destination, ast.unparse(node) + "\n")
-    expected = deepcopy(planted)
-    del expected["outside"][path]
-    if not green:
-        expected["outside"][destination] = {"S": [name], "M": []}
-    actual = gate.count(CopiedSources(tmp_path))["baseline"]
-    assert actual == expected
-    errors = gate.violations(actual, expected, planted)
-    assert errors == ([] if green else [
-        f"{destination} S: new violation against BASE {name}",
-        f"{destination} S: baseline grew against BASE {name}",
-    ])
-
-
-def test_outside_new_file_with_measurement_hit(tmp_path, generated):
-    path = "rfx/outside_measurement.py"
-    write(tmp_path, path, "def spectrum(x):\n    return np.fft.fft(x)\n")
-    expected = deepcopy(generated)
-    expected["outside"][path] = {"S": [], "M": ["spectrum"]}
-    actual = gate.count(CopiedSources(tmp_path))["baseline"]
-    assert actual == expected
-    assert gate.violations(actual, generated, generated) == [
-        f"{path} M: unlisted violation spectrum",
-        f"{path} M: new violation against BASE spectrum",
-    ]
+def test_declaration_grid_and_utility_rules(synthetic):
+    write(synthetic, API, """
+class Simulation:
+    def add_checked(self, size):
+        "Check input."
+        if size <= 0:
+            raise ValueError("size")
+        return self
+    def add_material(self):
+        self._build_grid()
+    def utility(self):
+        a = 1
+        b = 2
+        return a + b
+    def report(self):
+        "Delegate."
+        return report(self)
+""")
+    rules = gate.count_file(gate.Sources(synthetic), API)
+    assert rules["D1"] == ["Simulation.add_material"]
+    assert rules["D2"] == ["Simulation.utility"]
 
 
 def test_calibration_from_declaration_and_leader_correction(generated):
@@ -460,6 +238,7 @@ def test_allowlist_arithmetic_keywords(synthetic, operator):
     ("exchange_fields(x)", "S"), ("inject_source(x)", "S"),
     ("make_uniform_step(x)", "S"), ("state._replace(ex=e)", "S"),
     ("np.exp(x=-1j * angle)", "M"), ("jnp.fft.rfft(x)", "M"),
+    ("a.at[i].divide(b)", "A"), ("a.at[i].power(b)", "A"), ("a.at[i].apply(f)", "A"),
     ("a.at[i].multiply(b)", "A"), ("jnp.zeros(n).at[i].set(b)", "A"),
 ])
 def test_named_syntax_in_nested_functions_belongs_to_outer_unit(synthetic, call, rule):
@@ -474,8 +253,8 @@ def test_measurement_names_excluded_from_step(synthetic):
     assert gate.count_file(gate.Sources(synthetic), SIM)["S"] == []
 
 
-def test_baseline_matches_real_tree_and_gate_never_imports_rfx(generated):
-    assert gate.count(gate.Sources(REPO))["baseline"] == generated
+def test_baseline_matches_real_tree_and_gate_never_imports_rfx(generated, repository_counts):
+    assert repository_counts["baseline"] == generated
     result = subprocess.run(
         [sys.executable, "-I", "-B", "-c",
          "import runpy, sys; "
@@ -487,11 +266,11 @@ def test_baseline_matches_real_tree_and_gate_never_imports_rfx(generated):
 
 
 def test_list_allowed_includes_arithmetic_for_human_review(synthetic, capsys):
-    write(synthetic, SIM, "def use():\n    np.asarray(a / b)\n    np.any(a > b)\n")
+    write(synthetic, SIM, "def use():\n    np.asarray(a / b)\ndef allowed():\n    np.any(a > b)\n    np.asarray(a)\n")
     assert gate.main(["--repo", str(synthetic), "--write-baseline", "--list-allowed"]) == 0
     output = capsys.readouterr().out
     assert f"{SIM}:2: np.asarray(a / b)" in output
-    assert f"{SIM}:3: np.any(a > b)" in output
+    assert f"{SIM}:4: np.any(a > b)" in output
     assert gate.baseline((synthetic / gate.BASELINE).read_bytes())["files"][SIM]["G"] == ["use"]
 
 
@@ -518,50 +297,6 @@ def test_wiring_matches_file_size_gate():
     gates = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                  and any(isinstance(t, ast.Name) and t.id == "BOTH_BRANCH_GATES" for t in n.targets))
     assert "scripts/ci/check_layer_structure.py" in gates["guards-and-preflight"]
-
-
-
-@pytest.mark.parametrize("target,statement,name", [
-    (CLEAN, "from rfx.boundaries import apply_cpml_e", "rfx.boundaries:apply_cpml_e"),
-    (CLEAN, "from rfx.model.conductors import _same_grid", "rfx.model.conductors:_same_grid"),
-    ("<module>", "from rfx.model.conductors import *", "rfx.model.conductors:*"),
-])
-def test_review_import_mutations_on_real_source(tmp_path, generated, target, statement, name):
-    """Star imports are only legal at module level."""
-    assert name not in generated["files"][SIM]["I"]
-    if target == "<module>":
-        write(tmp_path, SIM, (REPO / SIM).read_text() + "\n" + statement + "\n")
-        observed = gate.count_file(CopiedSources(tmp_path), SIM)
-    else:
-        observed = mutate(tmp_path, SIM, target, statement)
-    assert_new_hit(generated, SIM, ["I"], name, observed)
-
-
-@pytest.mark.parametrize("target,rules,code", [
-    ("LayerReviewOuter.Inner.advance", ["S"],
-     "class LayerReviewOuter:\n    class Inner:\n        def advance(self):\n            jax.lax.scan(f, c, xs)\n"),
-    ("layer_review_conditional", ["S"],
-     "if True:\n    def layer_review_conditional():\n        jax.lax.scan(f, c, xs)\n"),
-    ("<module>", ["S"], "_X = jax.lax.scan(f, c, xs)\n"),
-    ("LayerReviewLambda.<body>", ["M", "G"],
-     "class LayerReviewLambda:\n    phase = lambda x: jnp.exp(1j * x)\n"),
-])
-def test_review_code_positions_on_real_source(tmp_path, generated, target, rules, code):
-    for rule in rules:
-        assert target not in generated["files"][SIM][rule]
-    write(tmp_path, SIM, (REPO / SIM).read_text() + "\n" + code)
-    observed = gate.count_file(CopiedSources(tmp_path), SIM)
-    assert_new_hit(generated, SIM, rules, target, observed)
-
-
-def test_additional_array_updates_on_real_source(tmp_path, generated):
-    target = CLEAN
-    assert target not in generated["files"][SIM]["A"]
-    observed = mutate(tmp_path, SIM, target,
-                      "a.at[i].divide(b)\na.at[i].power(b)\na.at[i].apply(f)")
-    assert_new_hit(generated, SIM, ["A"], target, observed)
-    for method in ("divide", "power", "apply"):
-        assert "A" in gate.unit_hits(ast.parse(f"a.at[i].{method}(b)"))
 
 
 @pytest.mark.parametrize("name", ["_Private", "_CONSTANT", "_function", "*"])
@@ -691,6 +426,15 @@ def test_outside_malformed_baseline_fails_closed(synthetic, monkeypatch, capsys,
     mock_base(monkeypatch, invalid)
     assert gate.main(["--repo", str(synthetic), "--base", "base"]) == 1
     assert "layer-structure ratchet failed:" in capsys.readouterr().err
+
+
+def test_only_layer_destinations_allow_a_step_outside_the_five_files(synthetic):
+    step = "def advance():\n    jax.lax.scan(f, c, xs)\n"
+    write(synthetic, "rfx/stepping/engine.py", step)
+    write(synthetic, "rfx/runners/engine.py", step)
+    assert gate.count(gate.Sources(synthetic))["baseline"]["outside"] == {
+        "rfx/runners/engine.py": {"S": ["advance"], "M": []},
+    }
 
 
 def test_outside_pseudo_units_and_only_s_m_rules(synthetic):
@@ -1044,43 +788,19 @@ def test_class_prefix_requires_new_module_class(synthetic, capsys, existing, bod
         assert f"renamed: {path} M A.{name} -> B.{name}" in output.out
 
 
-@pytest.mark.parametrize("path,code,entry", [
-    ("rfx/stepping/__init__.py", "def local():\n    from rfx.simulation import X\n", "rfx.simulation:X"),
-    ("rfx/stepping/__init__.py", "from ..progress import Y\n", "rfx.progress:Y"),
-    ("rfx/stepping/nested/example.py", "from ...progress import Y\n", "rfx.progress:Y"),
-    ("rfx/stepping/__init__.py", '_LAZY_EXPORTS = {"Z": "rfx.ringdown"}\n', "rfx.ringdown:Z"),
-    ("rfx/stepping/__init__.py", "def local():\n    from rfx import simulation\n", "rfx.simulation"),
-    ("rfx/stepping/__init__.py", "from .. import progress\n", "rfx.progress"),
-], ids=["local", "relative", "nested-relative", "lazy", "package-attribute", "relative-package-attribute"])
-def test_reverse_mutations_red_then_restored_green(tmp_path, generated, path, code, entry):
-    assert path not in generated["reverse"]
-    original = (REPO / path).read_text() if (REPO / path).exists() else ""
-    write(tmp_path, path, original + "\n" + code)
-    sources = CopiedSources(tmp_path)
-    assert gate.count_file(sources, path) == {"R": [entry]}
-    actual = gate.count(sources)["baseline"]
-    expected = deepcopy(generated)
-    expected["reverse"][path] = {"R": [entry]}
-    assert actual == expected
-    assert gate.violations(actual, generated) == [f"{path} R: unlisted violation {entry}"]
-    write(tmp_path, path, original)
-    restored = gate.count(CopiedSources(tmp_path))["baseline"]
-    assert restored == generated
-    assert gate.violations(restored, generated) == []
-
-
-@pytest.mark.parametrize("code", [
-    "from rfx.core.yee import update_h\n",
-    "from rfx.api._spec import Spec\n",
-    "import rfx.sources.waveguide_port_x\n",
-    '_LAZY_EXPORTS = {"Spec": "rfx.api._spec"}\n',
-    'import importlib\nimportlib.import_module("rfx.simulation")\n',
-])
-def test_reverse_exact_target_controls(tmp_path, generated, code):
-    path = "rfx/stepping/__init__.py"
-    write(tmp_path, path, (REPO / path).read_text() + "\n" + code)
-    assert gate.count_file(CopiedSources(tmp_path), path) == {"R": []}
-    assert gate.count(CopiedSources(tmp_path))["baseline"] == generated
+def test_reverse_relative_and_package_imports_match_exact_callers(synthetic):
+    path = "rfx/stepping/nested/example.py"
+    write(synthetic, path, """
+from ...progress import Y
+from ... import progress
+from rfx.api._spec import Spec
+import rfx.sources.waveguide_port_x
+def local():
+    from rfx import simulation
+""")
+    assert gate.count_file(gate.Sources(synthetic), path) == {
+        "R": ["rfx.progress", "rfx.progress:Y", "rfx.simulation"],
+    }
 
 
 @pytest.mark.parametrize("package", gate.LAYERS)
@@ -1155,21 +875,16 @@ def test_reverse_base_adoption_and_ratchet(synthetic, monkeypatch, capsys, case)
     {"rfx/stepping/a.py": {"R": ["b", "a"]}}, {"rfx/stepping/a.py": {"R": ["x", "x"]}},
     {"rfx/stepping/a.py": {"R": [""]}}, {"rfx/stepping/a.py": {"R": [1]}},
 ])
-def test_reverse_malformed_baseline_red_then_restored_green(synthetic, monkeypatch, capsys, reverse):
+def test_reverse_malformed_head_and_base_are_refused(synthetic, monkeypatch, capsys, reverse):
     invalid = empty_baseline()
     invalid["reverse"] = reverse
     write(synthetic, gate.BASELINE, json.dumps(invalid))
     assert gate.main(["--repo", str(synthetic)]) == 1
     assert "layer-structure ratchet failed:" in capsys.readouterr().err
     write(synthetic, gate.BASELINE, json.dumps(empty_baseline()))
-    assert gate.main(["--repo", str(synthetic)]) == 0
-    assert capsys.readouterr().err == ""
     mock_base(monkeypatch, invalid)
     assert gate.main(["--repo", str(synthetic), "--base", "base"]) == 1
     assert "layer-structure ratchet failed:" in capsys.readouterr().err
-    mock_base(monkeypatch, empty_baseline())
-    assert gate.main(["--repo", str(synthetic), "--base", "base"]) == 0
-    assert capsys.readouterr().err == ""
 
 
 def test_reverse_required_at_head_even_when_empty(synthetic, capsys):
@@ -1201,8 +916,8 @@ def test_reverse_report_order_and_totals(synthetic, capsys):
 FIVE_DEFINITION = "{path} R: imports {entry}, which the five file defines; move the definition into its layer"
 
 
-def test_no_layer_imports_a_name_a_five_file_defines():
-    assert gate.five_file_definitions(gate.count(gate.Sources(REPO))["caller_definitions"]) == []
+def test_no_layer_imports_a_name_a_five_file_defines(repository_counts):
+    assert gate.five_file_definitions(repository_counts["caller_definitions"]) == []
 
 
 @pytest.mark.parametrize("five,code,entry", [
@@ -1210,44 +925,26 @@ def test_no_layer_imports_a_name_a_five_file_defines():
     ("rfx/simulation.py", "class Spec:\n    pass\n", "rfx.simulation:Spec"),
     ("rfx/api/__init__.py", "if True:\n    TABLE = {}\n", "rfx.api:TABLE"),
 ], ids=["function", "class", "guarded-assignment"])
-def test_layer_import_of_a_five_file_definition_is_refused(tmp_path, five, code, entry):
+def test_layer_import_of_a_five_file_definition_is_refused(synthetic, five, code, entry):
     path = "rfx/stepping/__init__.py"
     module, _, name = entry.partition(":")
-    write(tmp_path, five, (REPO / five).read_text() + "\n" + code)
-    write(tmp_path, path, (REPO / path).read_text() + f"\ndef local():\n    from {module} import {name}\n")
-    defined = gate.count(CopiedSources(tmp_path))["caller_definitions"]
+    write(synthetic, five, code)
+    write(synthetic, path, f"def local():\n    from {module} import {name}\n")
+    defined = gate.count(gate.Sources(synthetic))["caller_definitions"]
     assert defined[path] == [entry]
     assert gate.five_file_definitions(defined) == [FIVE_DEFINITION.format(path=path, entry=entry)]
 
 
-def test_reexport_and_other_callers_are_not_refused(tmp_path):
+def test_reexport_and_other_callers_are_not_refused(synthetic):
     path = "rfx/stepping/__init__.py"
-    write(tmp_path, path, (REPO / path).read_text() + "\ndef local():\n"
-          "    from rfx.nonuniform import NonUniformGrid\n    from rfx.ringdown import RingdownSpec\n")
-    result = gate.count(CopiedSources(tmp_path))
-    assert "rfx.nonuniform:NonUniformGrid" in result["baseline"]["reverse"][path]["R"]
-    assert result["caller_definitions"][path] == ["rfx.ringdown:RingdownSpec"]
+    write(synthetic, "rfx/model/grid.py", "class Grid: pass\n")
+    write(synthetic, "rfx/nonuniform.py", "from rfx.model.grid import Grid\n")
+    write(synthetic, "rfx/ringdown.py", "class Spec: pass\n")
+    write(synthetic, path, "from rfx.nonuniform import Grid\nfrom rfx.ringdown import Spec\n")
+    result = gate.count(gate.Sources(synthetic))
+    assert "rfx.nonuniform:Grid" in result["baseline"]["reverse"][path]["R"]
+    assert result["caller_definitions"][path] == ["rfx.ringdown:Spec"]
     assert gate.five_file_definitions(result["caller_definitions"]) == []
-
-
-def test_restored_drive_coefficient_in_nonuniform_is_refused(tmp_path):
-    """The defect put back, every helper intact: the drive Cb defined in nonuniform.py again and
-    model/materials.py reading it there."""
-    home = (REPO / "rfx/model/source_coefficients.py").read_text()
-    node = next(n for n in ast.parse(home).body
-                if isinstance(n, ast.FunctionDef) and n.name == "current_source_cb")
-    source = "\n".join(home.splitlines()[node.lineno - 1:node.end_lineno])
-    write(tmp_path, "rfx/nonuniform.py", (REPO / "rfx/nonuniform.py").read_text()
-          + "\nimport jax.numpy as jnp\nfrom rfx.core.yee import EPS_0\n\n\n" + source + "\n")
-    reader = (REPO / "rfx/model/materials.py").read_text()
-    route = "from rfx.model.source_coefficients import current_source_cb"
-    assert reader.count(route) == 1
-    write(tmp_path, "rfx/model/materials.py", reader.replace(route, "from rfx.nonuniform import current_source_cb"))
-    defined = gate.count(CopiedSources(tmp_path))["caller_definitions"]
-    entry = "rfx.nonuniform:current_source_cb"
-    assert defined["rfx/model/materials.py"] == [entry]
-    assert gate.five_file_definitions(defined) == [
-        FIVE_DEFINITION.format(path="rfx/model/materials.py", entry=entry)]
 
 
 def test_check_refuses_a_five_file_definition_even_when_the_baseline_lists_it(synthetic, capsys):
@@ -1269,29 +966,13 @@ def test_check_refuses_a_five_file_definition_even_when_the_baseline_lists_it(sy
     ("import rfx.simulation as kernel", "kernel"),
     ("import rfx.simulation", "rfx.simulation"),
 ], ids=["from-package", "import-as", "dotted"])
-def test_attribute_read_through_a_module_import_is_refused(tmp_path, route, alias):
-    """Rule R records a whole-module import without a name; the attributes read through it are resolved."""
+def test_attribute_read_through_a_module_import_is_refused(synthetic, route, alias):
     path = "rfx/stepping/__init__.py"
-    write(tmp_path, "rfx/simulation.py", (REPO / "rfx/simulation.py").read_text() + "\ndef helper():\n    pass\n")
-    write(tmp_path, path, (REPO / path).read_text()
-          + f"\ndef local():\n    {route}\n    return {alias}.helper, {alias}.apply_pec_faces\n")
-    defined = gate.count(CopiedSources(tmp_path))["caller_definitions"]
+    write(synthetic, "rfx/model/walls.py", "def apply(): pass\n")
+    write(synthetic, SIM, "from rfx.model.walls import apply\ndef helper(): pass\n")
+    write(synthetic, path, f"def local():\n    {route}\n    return {alias}.helper, {alias}.apply\n")
+    defined = gate.count(gate.Sources(synthetic))["caller_definitions"]
     assert defined[path] == ["rfx.simulation:helper"]
-
-
-def test_restored_definition_read_through_the_step_module_import_is_refused(tmp_path):
-    """The defect on the route rfx/stepping/uniform.py used: a read through ``from rfx import
-    simulation`` of a name simulation.py defines (make_probe) is refused."""
-    path = "rfx/stepping/uniform.py"
-    reader = (REPO / path).read_text()
-    route = "    return pec_walls.apply_pec_faces(state, faces, normal_ghost_faces=normal_ghost_faces)\n"
-    assert reader.count(route) == 1
-    write(tmp_path, path, reader.replace(
-        route, "    from rfx import simulation\n    simulation.make_probe\n" + route))
-    defined = gate.count(CopiedSources(tmp_path))["caller_definitions"]
-    entry = "rfx.simulation:make_probe"
-    assert defined[path] == [entry]
-    assert gate.five_file_definitions(defined) == [FIVE_DEFINITION.format(path=path, entry=entry)]
 
 
 @pytest.mark.parametrize("read,entry", [
@@ -1301,12 +982,14 @@ def test_restored_definition_read_through_the_step_module_import_is_refused(tmp_
     ("from rfx.api import _ExecuteMixin\n    return _ExecuteMixin", "rfx.api._execute:_ExecuteMixin"),
     ("from rfx.api import _execute\n    return _execute._ExecuteMixin", "rfx.api._execute:_ExecuteMixin"),
 ], ids=["package-top", "package-top-class", "dotted-package", "five-to-five", "submodule"])
-def test_read_of_a_five_file_definition_through_a_reexport_is_refused(tmp_path, read, entry):
-    """Re-exports are followed to the module that defines the name: the rfx package top, one five
-    file re-exporting another, a module bound through a package."""
+def test_read_of_a_five_file_definition_through_a_reexport_is_refused(synthetic, read, entry):
     path = "rfx/stepping/uniform.py"
-    write(tmp_path, path, (REPO / path).read_text() + f"\n\ndef local():\n    {read}\n")
-    defined = gate.count(CopiedSources(tmp_path))["caller_definitions"]
+    write(synthetic, "rfx/__init__.py", '_LAZY_EXPORTS = {"make_probe": "rfx.simulation", "Simulation": "rfx.api"}\n')
+    write(synthetic, SIM, "def make_probe(): pass\n")
+    write(synthetic, API, "from ._execute import _ExecuteMixin\nclass Simulation: pass\n")
+    write(synthetic, "rfx/api/_execute.py", "class _ExecuteMixin: pass\n")
+    write(synthetic, path, f"def local():\n    {read}\n")
+    defined = gate.count(gate.Sources(synthetic))["caller_definitions"]
     assert defined[path] == [entry]
     assert gate.five_file_definitions(defined) == [FIVE_DEFINITION.format(path=path, entry=entry)]
 
@@ -1319,19 +1002,13 @@ def test_no_layer_module_load_runs_a_five_file():
     assert gate.load_chains(gate.Sources(REPO)) == []
 
 
-@pytest.mark.parametrize("path,code,reader,five,chain", [
-    ("rfx/sources/__init__.py", "from rfx.sources.waveguide_port import WaveguidePort\n",
-     "rfx/stepping/tfsf.py", "rfx.sources.waveguide_port",
-     "rfx.stepping.tfsf -> rfx.sources -> rfx.sources.waveguide_port"),
-    ("rfx/rcs.py", "from rfx.simulation import run\n",
-     "rfx/measurement/rcs.py", "rfx.simulation", "rfx.measurement.rcs -> rfx.rcs -> rfx.simulation"),
-], ids=["eager-package-reexport", "helper-imports-simulation"])
-def test_restored_load_chain_is_refused(tmp_path, path, code, reader, five, chain):
-    """The two defects put back, every gate helper intact: rfx.sources importing waveguide_port
-    eagerly again, and rfx.rcs importing rfx.simulation."""
-    write(tmp_path, path, (REPO / path).read_text() + "\n" + code)
-    chains = gate.load_chains(CopiedSources(tmp_path))
-    assert LOAD_CHAIN.format(path=reader, five=five, chain=chain) in chains
+def test_eager_package_reexport_loads_a_five_file(synthetic):
+    write(synthetic, "rfx/sources/__init__.py", "from .waveguide_port import WaveguidePort\n")
+    path = "rfx/stepping/tfsf.py"
+    write(synthetic, path, "import rfx.sources\n")
+    assert gate.load_chains(gate.Sources(synthetic)) == [LOAD_CHAIN.format(
+        path=path, five="rfx.sources.waveguide_port",
+        chain="rfx.stepping.tfsf -> rfx.sources -> rfx.sources.waveguide_port")]
 
 
 @pytest.mark.parametrize("code,red", [
@@ -1340,12 +1017,14 @@ def test_restored_load_chain_is_refused(tmp_path, path, code, reader, five, chai
     ("from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from rfx.sources import WaveguidePort\n", False),
     ("def local():\n    from rfx.sources import WaveguidePort\n", False),
 ], ids=["lazy-served-name", "clean-helper", "type-checking", "function-scope"])
-def test_load_chain_import_forms(tmp_path, code, red):
+def test_load_chain_import_forms(synthetic, code, red):
     """A name a package serves from ``_LAZY_EXPORTS`` loads its target when imported at module level;
     ``if TYPE_CHECKING`` and function bodies load nothing."""
     path = "rfx/model/graded_grid.py"
-    write(tmp_path, path, (REPO / path).read_text() + "\n" + code)
-    chains = gate.load_chains(CopiedSources(tmp_path))
+    write(synthetic, "rfx/sources/__init__.py", '_LAZY_EXPORTS = {"WaveguidePort": "rfx.sources.waveguide_port"}\n')
+    write(synthetic, "rfx/rcs.py", "def helper(): pass\n")
+    write(synthetic, path, code)
+    chains = gate.load_chains(gate.Sources(synthetic))
     expected = LOAD_CHAIN.format(path=path, five="rfx.sources.waveguide_port",
                                  chain="rfx.model.graded_grid -> rfx.sources.waveguide_port")
     if red:

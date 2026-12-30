@@ -531,7 +531,7 @@ def caller_definitions(sources: Sources, paths) -> dict:
 
 
 def count_file(sources: Sources, path: str, public: dict | None = None) -> dict:
-    """The same per-file counter used by the CLI and real-source mutations."""
+    """Count the rules that apply to one source file."""
     if any(path.startswith(p.replace(".", "/") + "/") for p in LAYERS):
         return {"R": reverse_imports(sources, path)}
     rules = {rule: set() for rule in RULES}
