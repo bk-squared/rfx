@@ -86,3 +86,28 @@ def test_a_traced_radius_of_a_lossy_body_under_full_tensor(graded, body):
     plain = build(float(np.float32(radius)))
     assert max(float(np.max(s)) for s in plain[1]) > 0.2 and SIDE > 2 * radius
     near(traced(build, radius), plain)
+
+
+def rods(size, count):
+    h = 1e-3
+    grid = Grid(10e9, (7 * h, 17 * h, 17 * h), dx=h, cpml_layers=0)
+    drawn = [(Cylinder((3.3 * h, y * h, z * h), size * 1.8 * h, 4 * h, "x"), eps)
+             for y, z, eps in ((4.8, 5.1, 4.), (5.0, 11.8, 4.), (12.0, 4.9, 6.), (11.9, 12.1, 6.))]
+    return sum(jnp.sum(edge ** 2) for edge in compute_smoothed_eps(grid, drawn[:count], dtype=jnp.float32))
+
+
+def test_the_compiled_gradient_by_a_radius_holds_no_barrier():
+    """A GPU compiler can refuse a program with one: "HloEvaluator does not implement the opt-barrier opcode"."""
+    program = jax.jit(jax.grad(rods), static_argnums=1).lower(jnp.float32(1.), 1).as_text()
+    assert "stablehlo.while" in program
+    assert "optimization_barrier" not in program
+
+
+@pytest.mark.gpu
+def test_a_gradient_by_the_radius_of_four_rods_compiles_on_a_card():
+    slopes = []
+    for platform in ("gpu", "cpu"):
+        with jax.default_device(jax.devices(platform)[0]):
+            slopes.append(float(jax.jit(jax.grad(rods), static_argnums=1)(jnp.float32(1.013), 4)))
+    assert slopes[1] != 0
+    np.testing.assert_allclose(slopes[0], slopes[1], rtol=1e-4)

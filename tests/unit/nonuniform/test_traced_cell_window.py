@@ -5,9 +5,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx import GaussianPulse, Simulation
+from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.model import NominalProfile, admit_graded_profiles, traced_cell_mask
 from rfx.model.graded_admission import admit_nominal_profiles, admit_traced_windows
 from rfx.model.graded_grid import make_nonuniform_grid
+from tests._x64_compat import enable_x64
 
 
 CELLS = np.array([1., 1.25, 0.75, 1.])
@@ -224,3 +227,27 @@ def test_two_windows_feed_cells_stay_fixed(moved, refused):
         with pytest.raises(ValueError, match=(
                 rf"traced x axis interior cell {refused}.*window \(\(1, 3\), \(5, 7\)\)")):
             derivative(jnp.asarray(widths)).block_until_ready()
+
+
+def test_a_slope_by_an_end_cell_beside_a_window_reaches_the_absorber():
+    """The absorber copies the end cells, which this window leaves out. A slope by them still counts every copy."""
+    h, steps = 1e-3, 300
+    widths = np.full(12, h)
+    weights = np.random.default_rng(1).standard_normal(steps)
+
+    def record(profile, **declared):
+        sim = Simulation(freq_max=30e9, domain=(4 * h, 4 * h, 12 * h), dx=h, dz_profile=profile, dt=1.5e-12,
+                         dt_min_cell=.9 * h, cpml_layers=4, precision="float64", **declared,
+                         boundary=BoundarySpec(x="pec", y="pec", z=Boundary(lo="cpml", hi="cpml")))
+        sim.add_source((2 * h, 2 * h, 4 * h), "ex", amplitude_kind="field",
+                       waveform=GaussianPulse(f0=15e9, bandwidth=.8))
+        sim.add_probe((2 * h, 2 * h, 8 * h), "ex")
+        return weights @ sim.forward(n_steps=steps, skip_preflight=True).time_series[:, 0]
+
+    with enable_x64():
+        slope = jax.grad(lambda p: record(p, nominal_profiles={"z": NominalProfile(widths, (3, 5))}))(jnp.asarray(widths))
+        for cell in (0, 5, 11):
+            step = np.zeros(12)
+            step[cell] = 1e-9
+            solved = (float(record(widths + step)) - float(record(widths - step))) / 2e-9
+            assert float(slope[cell]) == pytest.approx(solved, rel=1e-4)
