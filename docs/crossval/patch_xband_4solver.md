@@ -99,7 +99,9 @@ elsewhere at 0.125 mm moves the value by 0.4 MHz.
 **Four-solver spread.** July 2026 rows as first published: 1.0 %. With July's
 Palace value replaced by the closed box on the same mesh (9.229 GHz): 1.1 %.
 With the December rows of rfx and Palace: 0.9 %, from openEMS at 9.194 GHz to
-rfx at 9.278 GHz.
+rfx at 9.278 GHz. This last figure sets two refined values beside July's openEMS and
+CST values, which are not shown to be converged, so the spread of four converged
+solvers is not known. rfx and Palace, both refined, agree within 0.1 %.
 
 **Known systematic residuals.** CST's value was still rising by about 0.6 % per
 mesh pass at pass 5, so its converged value lies above 9.221 GHz. CST alone
@@ -150,9 +152,10 @@ hidden, and must not be used in comparisons.
 
 ## 5. Data and reproduction
 
-- **Campaign scripts and evidence** (including both
-  CST Touchstone files) are not part of this repository. The current rfx
-  Tier-1 numbers reproduce from
+- **Campaign scripts and raw results** of rfx, openEMS and Palace (July 2026) are on
+  the branch [`research/calibration-inverse`](https://github.com/bk-squared/rfx/tree/research/calibration-inverse/scripts/research/calibration/crossval),
+  with the commands in its `REPRODUCE.md`. The CST result files are not included there.
+- **The current rfx Tier-1 numbers** reproduce from
   `validation/crossval/patch_xband/rfx_tier1_shielded.py`.
 - **Figure-source copies** used by the paper's Fig. 2 ship with the paper's
   figure script (`figures/generate_patch4solver_figure.py` +
