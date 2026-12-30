@@ -233,7 +233,9 @@ plane-wave box and from there to that record, so an echo from the target is not 
 does not ring, but a spectrum read from a finite record misses its part after the
 end: at frequency f a constant a is short by a/(2πf). The check adds that share for
 each probe (`static_share_per_bin`), and in `run()` also for each DFT plane and
-rectangular-window flux monitor, from the field of the last step. A longer
+rectangular-window flux monitor, from the field of the last step and at most
+what the net time integral of the pulse can leave. Together with the ringing part
+it must stay below 1 %; the `settling_db` of a run that passes gives the ringing part alone. A longer
 record does not make it smaller; a pulse whose time integral is zero, such as
 `GaussianPulse`, leaves no such field, and a `ModulatedGaussian` of bandwidth at most 0.35 one that is
 too weak to matter in the band. `forward()` judges its planes by the probes alone

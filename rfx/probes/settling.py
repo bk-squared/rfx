@@ -229,7 +229,7 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
         selected, return_detail=True, dt=dt, freqs=freqs, freq_max=freq_max,
         source_end_index=source_end_index, rounding_groups=groups,
         scale_groups=scale_groups, closing_bound=closing_bound)
-    worst, detail = _with_static(selected, scale_groups, dt, freqs, source_end_index, worst, detail)
+    worst, detail = _with_static(selected, scale_groups, dt, freqs, worst, detail)
     worst, detail = _with_left_out(selected, dict(
         return_detail=True, dt=dt, freqs=freqs, freq_max=freq_max, source_end_index=source_end_index), worst, detail)
     per_record = detail["per_record_db"]
@@ -246,28 +246,46 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
         "qualifier": qualifier}
 
 
-def _with_static(selected, scale_groups, dt, freqs, source_end, worst, detail):
-    """Count what a field standing after the source adds beyond the record, for each probe that is judged at a bin."""
-    from rfx.measurement.static_tail import BAR, standing_shares, with_static_share, without_falling
+def _with_static(selected, scale_groups, dt, freqs, worst, detail):
+    """Count what a field standing after the source adds beyond the record, for each probe that is judged at a bin.
 
-    rounding = {row["name"] for row in detail.get("skipped_records") or ()}
-    selected = [(name, record) for name, record in selected if name not in rounding]
+    The constant is the one of the pole fit, so a level that still falls is a pole there and is not counted again.
+    ``moving_per_bin`` is what the end of the record shows besides the constant, and ``probe_transforms`` the largest
+    transform, both per field kind, for the planes that keep one step only.
+    """
+    from rfx.measurement.ringdown_tail import plain_dft
+    from rfx.measurement.static_tail import BAR, missing_transform, with_static
+
+    levels, tails = detail.get("levels_per_channel") or {}, detail.get("tails_per_channel") or {}
+    seconds = detail.get("second_tails_per_channel") or {}
+    selected = [(name, np.asarray(record)) for name, record in selected if name in levels]
     bins = np.asarray(freqs, dtype=float).reshape(-1) if freqs is not None else np.zeros(0)
-    lengths = {len(record) for _, record in selected}
-    if detail["status"] == "absent" or source_end is None or not bins.size or len(lengths) != 1:
-        return worst, detail
-    n = lengths.pop()
-    start = max(int(source_end), n // 2)
-    if n - start < 20:
+    if detail["status"] == "absent" or not selected or not bins.size:
         return worst, detail
     names = [name for name, _ in selected]
-    shares, spectrum = standing_shares(np.stack([np.asarray(record) for _, record in selected], axis=1), dt, bins,
-                                       (start, (start + n) // 2))
+    series = np.stack([record.reshape(-1) for _, record in selected], axis=1)
+    n = len(series)
+    spectrum = np.abs(plain_dft(series, dt, bins))
     keys = [scale_groups.get(name, name) for name in names]
     strongest = np.stack([spectrum[:, [k == key for k in keys]].max(axis=1) for key in keys], axis=1)
-    shares = without_falling(np.where(spectrum >= BAR * strongest, shares, 0.), detail["share_per_bin"])
-    row = with_static_share(detail, shares[0].max(axis=1), shares[1].max(axis=1),
-                            [names[i] for i in shares[0].argmax(axis=1)], bins)
+    read = (spectrum >= BAR * strongest) & (spectrum > 0)
+    missing = missing_transform(bins, dt, n)[:, None]
+
+    def shares(values):
+        return np.divide(np.abs(values), spectrum, out=np.zeros(spectrum.shape), where=read)
+
+    level = np.array([levels[name] for name in names]).T
+    static = shares(missing * level[0])
+    total = shares(missing * level[0] + np.stack([tails[name] for name in names], axis=1))
+    second = shares(missing * level[1] + np.stack([seconds[name] for name in names], axis=1))
+    late = np.abs(series[-max(n // 10, 1):] - level[0]).max(axis=0)
+    moving, transforms = {}, {}
+    for kind in {name[name.index("(") + 1] for name in names if "(" in name}:
+        own = [name[name.index("(") + 1] == kind for name in names]
+        moving[kind] = shares(missing * late)[:, own].max(axis=1)
+        transforms.update({(kind, f): float(a) for f, a in zip(bins, spectrum[:, own].max(axis=1))})
+    row = with_static({**detail, "moving_per_bin": moving, "probe_transforms": transforms}, total.max(axis=1),
+                      static.max(axis=1), [names[i] for i in static.argmax(axis=1)], bins, second.max(axis=1))
     return (row["db"] if "static_reason" in row else worst), row
 
 
@@ -275,8 +293,10 @@ def _with_left_out(selected, options, worst, detail):
     """A probe too weak to be judged at any frequency withdraws a pass, unless it passes by itself.
 
     The strongest probe of a component sets the level below which another is not judged. A part of the structure that
-    still rings behind a weak probe would then stay out of a verdict that says ``pass`` for the whole run.
+    still rings behind a weak probe would then stay out of a verdict that says ``pass`` for the whole run. A record at
+    the rounding level of the strongest one of its component says nothing of that part and leaves the pass.
     """
+    from rfx.measurement.record_end import _ROUNDING_TAIL_EPS_MULTIPLE
     from rfx.sources.waveguide_port import settling_db_from_named_records
 
     rows = detail.get("dropped_per_bin") or ()
@@ -284,10 +304,12 @@ def _with_left_out(selected, options, worst, detail):
         return worst, detail
     left_out = sorted(set.intersection(*(set(row["channels"]) for row in rows)))
     failed = []
+    peaks = {name: float(np.max(np.abs(np.asarray(record)))) for name, record in selected}
+    margin = _ROUNDING_TAIL_EPS_MULTIPLE * np.finfo(np.asarray(selected[0][1]).dtype).eps
     for name, record in selected:
-        if name in left_out:
+        if name in left_out and peaks[name] > margin * max(peaks[other] for other in peaks if other[-3:] == name[-3:]):
             db, own = settling_db_from_named_records([(name, record)], **options)
-            _, own = _with_static([(name, record)], {}, options["dt"], options["freqs"], options["source_end_index"], db, own)
+            _, own = _with_static([(name, record)], {}, options["dt"], options["freqs"], db, own)
             if own["status"] != "pass":
                 failed.append(f"{name} (alone: {own['status']})")
     detail = {**detail, "left_out_records": left_out}

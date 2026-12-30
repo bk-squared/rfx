@@ -8,42 +8,45 @@ from __future__ import annotations
 import numpy as np
 
 BAR = 1e-2
-STEADY = 2e-2
+DRIVE_MARGIN = 2.
 
 
-def missing_factor(freqs, dt):
-    """Magnitude of ``dt / (1 - z)`` per read frequency; zero at 0 Hz, where a standing field has no transform."""
+def missing_transform(freqs, dt, n):
+    """``dt * z**n / (1 - z)`` per read frequency; zero at 0 Hz, where a standing field has no transform."""
     freqs = np.asarray(freqs, dtype=float).reshape(-1)
-    gap = np.abs(np.expm1(-2j * np.pi * freqs * dt))
-    return np.divide(dt, gap, out=np.zeros(freqs.size), where=(gap > 0) & (freqs != 0))
+    turn = -2j * np.pi * freqs * dt
+    gap = -np.expm1(turn)
+    return np.divide(dt * np.exp(turn * n), gap, out=np.zeros(freqs.size, complex), where=(np.abs(gap) > 0) & (freqs != 0))
 
 
-def standing_level(series, start):
-    """The constant left in ``series`` from ``start`` on. The weight falls to zero at both ends, so a ring averages out."""
-    window = np.asarray(series)[start:]
-    weight = np.hanning(len(window) + 2)[1:-1]
-    return np.tensordot(weight / weight.sum(), window, axes=(0, 0))
+def drive_ratios(sim, dt, n, freqs):
+    """Net time integral of the drives over their transform, per field kind and read frequency; None if it is unknown.
 
-
-def standing_shares(series, dt, freqs, starts):
-    """Missing static part over the recorded transform, ``(start, frequency, column)``, and that transform's magnitude."""
+    A soft source leaves the charge that its pulse sums to. Near it the field at ``f`` is that of the same charge moved
+    at ``f``, and farther out the wave falls off more slowly, so a static field is about this share of a spectrum at
+    most. Electric sources leave an electric field, magnetic ones a magnetic field.
+    """
+    from rfx.api._port_kind import is_soft_source
+    from rfx.measurement.record_end import _drive_samples
     from rfx.measurement.ringdown_tail import plain_dft
 
-    spectrum = np.abs(plain_dft(series, dt, np.asarray(freqs, dtype=float).reshape(-1)))
-    factor = missing_factor(freqs, dt)
-    missing = np.stack([factor[:, None] * np.abs(standing_level(series, start))[None] for start in starts])
-    return np.divide(missing, spectrum, out=np.zeros(missing.shape), where=missing > 0), spectrum
-
-
-def without_falling(shares, counted):
-    """Leave out a level that still falls from the first window to the second where the verdict counts it already.
-
-    That is the slow end of a decay: a longer record makes it smaller, and the poles of the record hold it.
-    ``counted`` is the share per frequency that the verdict has without a static part.
-    """
-    first, second = shares
-    falling = np.abs(first - second) > STEADY * first
-    return np.where(falling & (np.asarray(counted, dtype=float)[:, None] > BAR), 0., shares)
+    freqs = np.asarray(freqs, dtype=float).reshape(-1)
+    ratios = {kind: np.zeros(freqs.size) for kind in "eh"}
+    drives = [(entry, entry.component[0]) for entry in sim._ports if is_soft_source(entry)]
+    drives += [(entry, "e") for entry in getattr(sim, "_msl_ports", ())]
+    for entry, kind in drives:
+        if not getattr(entry, "excite", True):
+            continue
+        try:
+            samples = np.asarray(_drive_samples(entry.waveform, n, dt), dtype=float).reshape(-1)
+        except (TypeError, ValueError, AttributeError):
+            return None
+        if len(samples) < 2 or not np.isfinite(samples).all():
+            return None
+        size = np.abs(plain_dft(samples[:, None], dt, freqs))[:, 0]
+        net = abs(float(samples.sum())) * dt
+        ratios[kind] = np.maximum(ratios[kind], np.divide(net, size, out=np.full(freqs.size, np.inf), where=size > 0))
+    return ratios
 
 
 def _sheet_samples(result):
@@ -69,14 +72,17 @@ def _sheet_samples(result):
                    tuple(last[i] for i in own))
 
 
-def sheet_shares(result, dt, coverage=None):
+def sheet_shares(result, dt, coverage=None, ratios=None, probes=None):
     """Missing static part of each recorded plane: rows of name, frequencies and share, by the fields of the last step.
 
-    A share is the root sum of squares over the plane, tangential components of one kind together. A plane that holds
-    less than 1 % of the strongest plane of its kind and frequency is left out, as a null among probes is. So is a
-    plane that the drive has not passed when the record ends: its last field is the drive, not a standing one.
+    A share is the root sum of squares over the plane, tangential components of one kind together. It is at most
+    ``DRIVE_MARGIN`` times what the net integral of the drives can leave (``ratios``). A plane that holds less than 1 %
+    of the strongest plane of its kind and frequency is left out, as a null among probes is, and so is one at the
+    rounding level of the strongest probe of its kind (``probes``: transform per kind). So is a plane that the drive
+    has not passed when the record ends: its last field is the drive, not a standing one.
     """
     from rfx.core.jax_utils import is_tracer
+    from rfx.measurement.record_end import _ROUNDING_TAIL_EPS_MULTIPLE
 
     if getattr(result, "state", None) is None or dt is None or is_tracer(dt):
         return []
@@ -89,57 +95,83 @@ def sheet_shares(result, dt, coverage=None):
         freqs = np.asarray(freqs, dtype=float).reshape(-1)
         power = sum(np.sum(np.abs(np.asarray(t, dtype=complex))**2, axis=tuple(range(1, np.ndim(t)))) for t in transforms)
         standing = np.sqrt(sum(float(np.sum(np.abs(np.asarray(f, dtype=complex))**2)) for f in last))
-        rows.append((f"{what} {name!r}", kind, freqs, np.sqrt(power), missing_factor(freqs, dt) * standing))
-        for f, a in zip(freqs, np.sqrt(power)):
+        size = np.sqrt(power)
+        margin = _ROUNDING_TAIL_EPS_MULTIPLE * np.finfo(np.asarray(transforms[0]).dtype).eps
+        cells = sum(np.size(f) for f in last)
+        floor = np.array([margin * np.sqrt(cells) * (probes or {}).get((kind, f), 0.) for f in freqs])
+        rows.append((f"{what} {name!r}", kind, freqs, size, floor, np.abs(missing_transform(freqs, dt, 0)) * standing))
+        for f, a in zip(freqs, size):
             largest[kind, f] = max(largest.get((kind, f), 0.), float(a))
     shares = []
-    for name, kind, freqs, size, missing in rows:
-        read = np.array([a > BAR * largest[kind, f] for f, a in zip(freqs, size)], dtype=bool)
-        shares.append(dict(name=name, freqs=freqs,
-                           share=np.divide(missing, size, out=np.zeros(freqs.size), where=read & (size > 0))))
+    for name, kind, freqs, size, floor, missing in rows:
+        read = np.array([a > BAR * largest[kind, f] for f, a in zip(freqs, size)], dtype=bool) & (size > floor)
+        share = np.divide(missing, size, out=np.zeros(freqs.size), where=read & (size > 0))
+        if ratios is not None:
+            share = np.minimum(share, DRIVE_MARGIN * np.array([ratios[kind].get(f, np.inf) for f in freqs]))
+        shares.append(dict(name=name, kind=kind, freqs=freqs, share=share, left_out=not read.any()))
     return shares
 
 
-def with_sheet_shares(detail, result, dt, bins, coverage=None):
-    """Judge the recorded planes of a run whose probes are settled: there the last field on a plane is the standing one."""
+def with_sheet_shares(detail, result, dt, bins, coverage=None, ratios=None):
+    """Judge the recorded planes of a run whose probes pass or fail by a static field alone.
+
+    One step of a plane is kept, and it holds what still rings or relaxes besides the standing field. ``moving_per_bin``
+    says how much that is at the probes: a plane fails if the rest is above 1 %, and withdraws a pass if only both are.
+    """
     if detail.get("status") != "pass" and "static_reason" not in detail:
         return detail
     bins = np.asarray(bins, dtype=float).reshape(-1)
-    share, where = np.zeros(bins.size), [""] * bins.size
-    for row in sheet_shares(result, dt, coverage):
+    if ratios is not None:
+        ratios = {kind: dict(zip(bins, row)) for kind, row in ratios.items()}
+    moving = {kind: np.asarray(row) for kind, row in (detail.get("moving_per_bin") or {}).items()}
+    share, sure, where = np.zeros(bins.size), np.zeros(bins.size), [""] * bins.size
+    rows = sheet_shares(result, dt, coverage, ratios, detail.get("probe_transforms"))
+    for row in rows:
+        rest = moving.get(row["kind"], np.zeros(bins.size))
         for f, value in zip(row["freqs"], row["share"]):
             for k in np.flatnonzero(bins == f):
                 if value > share[k]:
-                    share[k], where[k] = value, row["name"]
-    probes = np.asarray(detail.get("static_share_per_bin", np.zeros(bins.size)))
-    if not np.any(share > np.maximum(probes, BAR)):
+                    share[k], sure[k], where[k] = value, max(value - rest[k], 0.), row["name"]
+    left_out = [row["name"] for row in rows if row["left_out"]]
+    detail = {**detail, **({"left_out_planes": left_out} if left_out else {})}
+    before = np.asarray(detail["share_per_bin"], dtype=float)
+    if not np.any(share > np.maximum(before, BAR)):
         return detail
-    base = {**detail, "share_per_bin": np.asarray(detail["share_per_bin"], dtype=float) - ("static_reason" in detail) * probes,
-            "reason": "" if "static_reason" in detail else detail.get("reason", "")}
-    return with_static_share(base, share, share, where, bins)
+    if np.any(sure > BAR):
+        return with_static(detail, np.maximum(before, share), sure, where, bins)
+    if "static_reason" in detail:
+        return detail
+    worst = int(np.argmax(share))
+    return {**detail, "status": "undetermined", "db": float("nan"), "static_where": where[worst],
+            "static_reason": (reason := f"the last field on {where[worst]} leaves up to {share[worst]:.3g} of its spectrum "
+                              f"at {bins[worst]:.6g} Hz out of the record, and part of it still rings or decays, so the "
+                              "static part is not known: use a longer record, or a pulse whose time integral is zero, "
+                              "such as GaussianPulse"),
+            "reason": "; ".join(filter(None, (detail.get("reason"), reason)))}
 
 
 def static_sentence(where, share, freq):
     return (f"a static field left after the source keeps {share:.3g} of the spectrum of {where} at {freq:.6g} Hz out of "
-            "the record. A longer record does not add it: drive with a pulse whose time integral is zero, such as "
+            "the record. A longer record does not add it in a lossless model: drive with a pulse whose time integral is zero, such as "
             "GaussianPulse")
 
 
-def with_static_share(detail, share, second, where, freqs):
-    """Add a static share per frequency to a verdict row; ``second`` is its value from the later window."""
-    if not np.size(share) or detail.get("status") == "absent":
-        return detail
-    worst = int(np.argmax(share))
-    row = {**detail, "static_share_per_bin": share}
-    if max(share[worst], np.max(second)) <= BAR:
+def with_static(detail, total, static, where, freqs, second=None):
+    """Raise a row's share per frequency to ``total``, of which ``static`` stands; ``second`` is ``total`` by the other window."""
+    before = np.asarray(detail["share_per_bin"], dtype=float)
+    total = np.maximum(before, total)
+    second = total if second is None else np.maximum(before, second)
+    row = {**detail, "static_share_per_bin": np.maximum(static, detail.get("static_share_per_bin", 0.))}
+    tips = (np.maximum(total, second) > BAR) & ((static > BAR) | (before <= BAR))
+    if not np.any(tips):
         return row
-    total = np.asarray(detail["share_per_bin"], dtype=float) + share
+    worst = int(np.argmax(np.where(tips, static, -1.)))
     peak = int(np.argmax(total))
-    sentence = static_sentence(where[worst], share[worst], freqs[worst])
+    sentence = static_sentence(where[worst], static[worst], freqs[worst])
+    reason = "" if "static_reason" in detail else detail.get("reason")
     row.update(share_per_bin=total, worst_freq_hz=float(freqs[peak]), static_reason=sentence, static_where=where[worst],
-               reason="; ".join(filter(None, (detail.get("reason"), sentence))))
-    if np.any((share > BAR) != (second > BAR)):
-        row.update(status="undetermined", db=float("nan"))
-    elif detail["status"] in ("pass", "fail") or "static_reason" in detail:
-        row.update(status="fail", db=float(20 * np.log10(total[peak])))
+               reason="; ".join(filter(None, (reason, sentence))))
+    if detail["status"] in ("pass", "fail"):
+        agree = np.array_equal(total > BAR, second > BAR)
+        row.update(status="fail" if agree else "undetermined", db=float(20 * np.log10(total[peak])) if agree else float("nan"))
     return row

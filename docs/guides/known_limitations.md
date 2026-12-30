@@ -67,6 +67,7 @@ DFT planes, flux, far field and probe spectra are then off, and a longer run doe
 part that is missing for each probe, and in `run()` for DFT planes and flux monitors with a rectangular window. It can still
 say "pass" without a word on the rest: a plane or monitor of `forward()`, a tilted plane, a monitor with another window and
 the far-field box are judged only by the probes, and a static field falls off faster than the wave, so a far probe misses it.
+A plane or monitor below 1 % of the strongest one of its field kind is not judged either; `left_out_planes` names it.
 In an empty box, 18 mm from the source and at half the centre frequency of 3 GHz, a plane was off by 0.1 % at bandwidth 0.35,
 9 % at the default 0.5 and 19 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
 most 0.35. A circular source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by
@@ -79,7 +80,8 @@ Tracker: #2030
 Of two probes of one field component the check leaves out, at each frequency, the one below 1 % of the other, wherever they
 stand. A probe left out at every frequency that does not pass alone makes the check read "undetermined" by name. A probe left
 out at only some of the frequencies is not named, and "pass" then says nothing about its part at those frequencies. Look at
-`settling_witness["dropped_per_bin"]`, or judge the weak part in a run with its probe alone.
+`settling_witness["dropped_per_bin"]`, or judge the weak part in a run with its probe alone. In single precision a probe that
+peaks below 0.03 % of the strongest one cannot be told from rounding: it leaves the "pass", and `left_out_records` lists it.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 

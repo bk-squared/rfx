@@ -50,6 +50,36 @@ def test_a_field_that_still_decays_slowly_is_counted_once_and_not_called_static(
     assert "static field" not in (detail.get("reason") or "")
 
 
+@pytest.mark.parametrize("records", [.3, 1., 10., 20.])
+def test_a_slow_decay_that_misses_less_than_one_percent_passes(records):
+    z = np.exp(-2j * np.pi * FREQS * DT)
+    decay, pole = np.exp(-np.arange(STEPS) / (records * STEPS)), np.exp(-1 / (records * STEPS))
+    kernel, tail, size = np.exp(-2j * np.pi * np.outer(FREQS, np.arange(STEPS)) * DT), (pole * z)**STEPS / (1 - pole * z), 0.
+    for _ in range(60):
+        size = .009 / np.max(abs(tail) / abs(kernel @ (ring() + size * decay)))
+    _, detail = verdict((ring() + size * decay).astype(np.float32))
+    assert detail["status"] == "pass"
+
+
+def test_a_ring_and_a_standing_field_of_almost_one_percent_each_fail_together():
+    z, pole = np.exp(-2j * np.pi * FREQS * DT), np.exp(-1 / (.25 * STEPS) + 2j * np.pi * 5e9 * DT)
+    recorded = abs(np.exp(-2j * np.pi * np.outer(FREQS, np.arange(STEPS)) * DT) @ ring())
+    tail = .5 * sum(p**STEPS / (1 - p * z) for p in (pole, pole.conjugate())) * z**STEPS
+    still, level = tail * .0095 / np.max(abs(tail) / recorded), z**STEPS / (1 - z)
+    level *= -.0095 / np.max(abs(level) / recorded)
+    assert np.max(abs(still + level) / recorded) > .015
+    sizes = [np.max(np.abs(part) / np.abs(whole)) for part, whole in ((still, tail), (level, z**STEPS / (1 - z)))]
+    series = ring() + sizes[0] * np.real(pole**np.arange(STEPS)) - sizes[1]
+    _, detail = verdict(series)
+    assert detail["status"] == "fail" and detail["static_share_per_bin"].max() < 1e-2
+
+
+def test_a_weak_probe_that_holds_only_rounding_keeps_the_pass():
+    noise = 1e-5 * np.random.default_rng(0).normal(size=STEPS)
+    _, detail = verdict(ring().astype(np.float32), noise.astype(np.float32))
+    assert detail["status"] == "pass" and detail["left_out_records"] == ["probe1(ez)"]
+
+
 def test_a_weak_probe_that_still_rings_withdraws_the_pass_by_name():
     db, detail = verdict(ring(), ring(decay=8000., size=1e-5))
     assert detail["status"] == "undetermined" and np.isnan(db)
@@ -77,6 +107,30 @@ def test_a_plane_near_the_source_is_judged_where_a_far_probe_misses_the_static_f
     assert bool(said) == (status == "fail")
     if said:
         assert "DFT plane 'near'" in said[0] and "Increase n_steps" not in said[0]
+
+
+def test_a_ring_on_a_plane_is_not_called_a_static_field():
+    sim = Simulation(freq_max=8e9, domain=(.05, .04, .03), dx=.0025, boundary="pec")
+    sim.add_material("lossy air", eps_r=1., sigma=.005)
+    sim.add(Box((0, 0, 0), (.05, .04, .03)), material="lossy air")
+    sim.add_source((.015, .015, .015), "ez", waveform=GaussianPulse(f0=4e9, bandwidth=.8), amplitude_kind="current")
+    sim.add_probe((.0175, .015, .015), "ez")
+    sim.add_dft_plane_probe(axis="x", coordinate=.035, component="ez", freqs=np.array([.8e9, 1.2e9, 2e9]), name="far")
+    short, long = (sim.run(n_steps=n) for n in (4170, 16000))
+    planes = [np.asarray(r.dft_planes["far"].accumulator) for r in (short, long)]
+    off = np.sqrt(np.sum(abs(planes[0] - planes[1])**2, axis=(1, 2)) / np.sum(abs(planes[1])**2, axis=(1, 2)))
+    assert .003 < off.max() < .01
+    assert short.settling_witness["status"] == "pass"
+
+
+def test_a_plane_that_holds_only_rounding_keeps_the_pass():
+    sim = Simulation(freq_max=6e9, domain=(.06, .05, .05), dx=.0025, boundary="cpml", cpml_layers=8)
+    sim.add_source((.02, .025, .025), "ez", waveform=ModulatedGaussian(f0=3e9, bandwidth=.35), amplitude_kind="current")
+    sim.add_probe((.04, .03, .025), "ez")
+    for component in ("hz", "ey"):
+        sim.add_dft_plane_probe(axis="y" if component == "ey" else "x", coordinate=.025 if component == "ey" else .035,
+                                component=component, freqs=np.array([1.5e9, 3e9]), name=component)
+    assert sim.run(n_steps=1500).settling_witness["status"] == "pass"
 
 
 def tee():
