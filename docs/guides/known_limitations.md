@@ -609,12 +609,21 @@ sheet resistance depends on `sigma_bulk` even above that threshold.
 Tracker: #2755
 
 `NominalProfile(cells, traced_cells=(first, last))` declares that all other cells keep their width, so a body among those
-cells keeps its smoothing. Smoothing leaves the body where it was drawn, so a derivative by the width of a cell below its
-end would be wrong. `jax.jvp` in such a direction stops and names the cell. `jax.grad` cannot know which entries you use, so
-it returns NaN for these cells and the right number for the others. A design that reaches all cells through a mask, such as
+cells keeps its smoothing. Smoothing leaves the body where it was drawn, so a derivative by the width of a cell that holds it in
+place would be wrong. `jax.jvp` in such a direction stops and names the cell. `jax.grad` cannot know which entries you use, so
+it returns NaN for these cells and leaves the others as they are. `jax_debug_nans` stops at that NaN. A design that reaches all cells through a mask, such as
 `widths + delta * mask`, multiplies that NaN by zero and gets NaN too: write `widths.at[first:last].add(delta)`, or
 join the fixed and the moving cells with `jnp.concatenate`. To differentiate by such a cell, put it into `traced_cells`
 and leave smoothing off.
+
+### A gradient by the cell next to an absorber misses the absorber where `traced_cells` leaves that cell out
+
+Tracker: #2755
+
+The absorber copies the width of the last cell before it. With `NominalProfile(cells, traced_cells=(first, last))` and a window
+that leaves this cell out, the absorber takes the declared width, and the derivative by this cell lacks that part without a
+message, with and without smoothing. In a box of 12 cells with an absorber at both ends it was 1.3 % off at the first cell and 27 %
+at the last. The other cells are not affected. To differentiate by such a cell, put it into `traced_cells`.
 
 ### Subpixel smoothing with dispersive materials
 

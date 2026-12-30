@@ -133,6 +133,13 @@ def refuse_smoothed_body_that_moves(sim, grid):
                     last = max(last, high)
                     continue
                 flat = span(entry.shape, axis) is not None
+                if (flat and low <= start + band and high >= (far or wall or np.inf) - band
+                        and any(f"{name}_{side}" in grid.pmc_faces for side in ("lo", "hi"))
+                        and _magnetic(sim._resolve_material(entry.material_name).mu_r)):
+                    raise TracedStructureRefusal(
+                        f"subpixel_smoothing with a traced d{name}_profile: {body} has mu_r other than 1 and passes a magnetic "
+                        f"wall of the {name} axis, where its mirror image needs concrete cell widths. Use "
+                        f"subpixel_smoothing=False, a metal wall, or a concrete d{name}_profile.")
                 if flat and low <= start + band and far is not None and high >= far - band:
                     through, last = through or body, max(last, low)
                     continue
@@ -179,13 +186,13 @@ def one_with_held_cells(grid, held):
                 cell = int(np.argmax(np.asarray(change) != 0))
                 raise TracedStructureRefusal(
                     f"subpixel_smoothing with a traced d{name}_profile: the derivative asks for a change of cell {cell}, "
-                    "which lies outside traced_cells below the end of a smoothed dielectric. Smoothing keeps the drawn "
+                    "which lies outside traced_cells and holds a smoothed dielectric in place. Smoothing keeps the drawn "
                     "coordinate, so the derivative would not be the one of the changed body. Put every cell that changes "
                     "inside traced_cells, or use subpixel_smoothing=False.")
 
         def forward(_, change):
             traced_check("subpixel_smoothing", "change of a fixed cell", check, change)
-            return jnp.where(change != 0, jnp.nan, 0.)
+            return jnp.where(change != 0, jnp.nan, 0.).astype(change.dtype)
 
         @jax.custom_jvp
         def one(cells):
