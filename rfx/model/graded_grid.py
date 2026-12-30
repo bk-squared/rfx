@@ -355,9 +355,9 @@ class NonUniformGrid(NamedTuple):
         them, so on a built grid both sides equal that scalar; z has no
         scalar and this is the only way to ask.
 
-        ``cpml.py`` fills its six per-face slots from this accessor, on a
-        traced axis from the cell itself. Beside a declared window that
-        leaves the end cell out, this returns the declared width.
+        ``cpml.py`` fills its six per-face slots from this accessor. Beside
+        a declared window that leaves the end cell out, this returns the
+        declared width; the absorber takes its derivative from the cell.
         """
         if side not in ("lo", "hi"):
             raise ValueError(f"side must be 'lo' or 'hi', got {side!r}")

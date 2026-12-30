@@ -212,17 +212,27 @@ def _cpml_profile(
 
 
 def _get_axis_cell_sizes(grid):
-    """Return the six face cell widths, preserving traced mesh entries.
+    """Return the six face cell widths, preserving traced mesh entries."""
+    return tuple(grid.boundary_cell(axis, side)
+                 for axis in "xyz" for side in ("lo", "hi"))
 
-    Where a declared window leaves an end cell out, ``boundary_cell`` gives host readers its declared width.
-    The pads copy the cell itself, so a derivative by it has to reach the absorber.
+
+def _of_end_cell(profile, grid, face, width):
+    """``profile(dt, width)`` of one face, with the derivative by the end cell that the pads copy.
+
+    Where a declared window leaves that cell out, ``width`` is its declared number. The profile is then formed on the
+    host and the step divides by the number, so every execution path holds the same bits. The step multiplies each
+    curl over the width by c or by 1/κ - 1 and by nothing else, so the derivative of the division goes with c and κ.
     """
-    def width(axis, side):
-        if hasattr(grid, "cells") and is_tracer(cells := grid.cells(axis)):
-            return cells[0 if side == "lo" else -1]
-        return grid.boundary_cell(axis, side)
+    if is_tracer(width) or not hasattr(grid, "cells") or not is_tracer(cells := grid.cells(face[0])):
+        return profile(grid.dt, width)
 
-    return tuple(width(axis, side) for axis in "xyz" for side in ("lo", "hi"))
+    def at_cell(dt, cell):
+        p, ratio = profile(dt, cell), width / cell
+        return p._replace(c=p.c * ratio, kappa=1.0 / (1.0 + (1.0 / p.kappa - 1.0) * ratio))
+
+    return si_value_eps_r_grad(lambda dt, _: profile(dt, width), at_cell, grid.dt,
+                               cells[0 if face.endswith("lo") else -1])
 
 
 def _pad_profile_at_end(p: CPMLParams, n_active: int, n_alloc: int) -> CPMLParams:
@@ -499,13 +509,17 @@ def init_cpml(grid, *, kappa_max: float | None = None,
         if face_name[0] not in grid_axes and face_name not in noop_faces:
             depths[face_name] = int(face_layers.get(face_name, n))
 
+    def _face_profile(n_active, cell_size, face_name, sample_offset):
+        return _of_end_cell(
+            lambda dt, width: _cpml_profile(n_active, dt, width, kappa_max=kappa_max, sample_offset=sample_offset,
+                                            dtype=dtype, alpha_max=alpha_max), grid, face_name, cell_size)
+
     def _lo_face_profile(is_noop: bool, cell_size, face_name: str,
                          sample_offset: float = 0.0) -> CPMLParams:
         n_active = depths[face_name]
         if is_noop or n_active == 0:
             return noop
-        p = _cpml_profile(n_active, grid.dt, cell_size, kappa_max=kappa_max,
-                          sample_offset=sample_offset, dtype=dtype, alpha_max=alpha_max)
+        p = _face_profile(n_active, cell_size, face_name, sample_offset)
         return _pad_profile_at_end(p, n_active, n)
 
     def _hi_face_profile(is_noop: bool, cell_size, face_name: str,
@@ -513,8 +527,7 @@ def init_cpml(grid, *, kappa_max: float | None = None,
         n_active = depths[face_name]
         if is_noop or n_active == 0:
             return noop
-        base = _cpml_profile(n_active, grid.dt, cell_size, kappa_max=kappa_max,
-                             sample_offset=sample_offset, dtype=dtype, alpha_max=alpha_max)
+        base = _face_profile(n_active, cell_size, face_name, sample_offset)
         return _pad_profile_at_start(_flip_profile(base), n_active, n)
 
     prof_x_lo = _lo_face_profile("x_lo" in noop_faces, dx_x_lo, "x_lo")

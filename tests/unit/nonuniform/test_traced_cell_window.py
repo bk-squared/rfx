@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from rfx import GaussianPulse, Simulation
+from rfx.boundaries.cpml import init_cpml
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.model import NominalProfile, admit_graded_profiles, traced_cell_mask
 from rfx.model.graded_admission import admit_nominal_profiles, admit_traced_windows
@@ -251,3 +252,24 @@ def test_a_slope_by_an_end_cell_beside_a_window_reaches_the_absorber():
             step[cell] = 1e-9
             solved = (float(record(widths + step)) - float(record(widths - step))) / 2e-9
             assert float(slope[cell]) == pytest.approx(solved, rel=1e-4)
+
+
+def test_beside_a_window_the_absorber_holds_the_declared_mesh_to_the_last_bit():
+    """Coefficients formed inside a compiled call round differently on one and on several devices."""
+    widths = np.array([1., 1.1, 1.25, 1.1, 1., .9]) * 1e-3
+
+    def absorber(profile, **declared):
+        return init_cpml(make_nonuniform_grid((4e-3, 4e-3), profile, 1e-3, 4, dt=1.4e-12, dt_min_cell=.8e-3,
+                                              **declared), kappa_max=4.)[0]
+
+    def inside(profile):
+        params = absorber(profile, nominal_profiles={"z": NominalProfile(widths, (2, 4))})
+        ends = (params.dz_lo, params.dz_hi, params.magnetic.dz_lo, params.magnetic.dz_hi)
+        assert all(isinstance(width, float) for width in ends), "an end width is a value of the compiled call"
+        assert ends == (widths[0], widths[-1]) * 2
+        return params.z_lo, params.z_hi, params.magnetic.z_lo, params.magnetic.z_hi
+
+    traced, declared = jax.jit(inside)(jnp.asarray(widths)), absorber(widths)
+    for got, want in zip(traced, (declared.z_lo, declared.z_hi, declared.magnetic.z_lo, declared.magnetic.z_hi)):
+        assert np.any(np.asarray(want.c))
+        jax.tree.map(np.testing.assert_array_equal, got, want)
