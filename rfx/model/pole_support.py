@@ -40,6 +40,8 @@ def _pad(value, room, fill):
     """Pad by ``room``. ``jnp.pad`` would compile a value and its derivative as one program: a zero derivative then lies
     whole on every device, and the next step reads its device number to split it.
     """
+    if min(min(pair) for pair in room) < 0:
+        raise ValueError(f"cannot pad by negative widths {room}")
     if isinstance(value, np.ndarray):
         return np.pad(value, room, constant_values=fill)
     return jax.lax.pad(value, jnp.asarray(fill, value.dtype), [(lo, hi, 0) for lo, hi in room])
@@ -132,8 +134,8 @@ class BoxWindow:
 
     def wire_factors(self, factors):
         """The box's edge factors, with ones on the row that only fed the averages."""
-        return replace(factors, electric=tuple(None if f is None else jnp.pad(
-            on_box(f, self.box), ((1, 0),) * 3, constant_values=1) for f in factors.electric))
+        return replace(factors, electric=tuple(None if f is None else _pad(
+            on_box(f, self.box), ((1, 0),) * 3, 1) for f in factors.electric))
 
     @staticmethod
     def edges(tree):

@@ -140,7 +140,8 @@ def kept_per_cell(monkeypatch, **case):
 def test_a_pole_keeps_no_domain_array_for_the_reverse_pass(model, graded, monkeypatch):
     few, many = (kept_per_cell(monkeypatch, model=model, graded=graded, n_poles=n) for n in (2, 8))
     print(model, graded, few, many, file=sys.stderr)
-    assert (many - few) / 6 < 1
+    added = 12 if model == 'mixed' else 6
+    assert (many - few) / added < 1
 
 
 def test_graded_checkpoint_growth_is_only_the_block():

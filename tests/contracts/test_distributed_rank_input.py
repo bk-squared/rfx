@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, DebyePole, LorentzPole, Simulation, SnapshotSpec
+from rfx.model import NominalProfile
 
 
 CASES = [
@@ -36,7 +37,7 @@ CASES = [
 CASES += [(lane, "msl", "cpml") for lane in ("uniform", "graded")]
 
 
-def model(lane, mode, boundary):
+def model(lane, mode, boundary, stretch=0.):
     if mode == "msl":
         from tests.unit.runners.test_distributed_msl_ports import observed_scene
         return observed_scene("T1", lane, "laplace", 2)[0]
@@ -45,8 +46,13 @@ def model(lane, mode, boundary):
     profile = np.full(15, 1e-3)
     if lane == "graded":
         profile[3:5] *= [0.9, 1.1]
+    nominal = {}
+    if mode == "widths":
+        nominal = dict(nominal_profiles={"x": NominalProfile(profile, traced_cells=(6, 8))},
+                       dt=1.2e-12, dt_min_cell=8e-4)
+        profile = jnp.asarray(profile).at[6].add(stretch).at[7].add(-stretch)
     sim = Simulation(freq_max=15e9, domain=(15e-3, 7e-3, 7e-3), dx=1e-3,
-                     boundary=boundary, cpml_layers=2, precision="float32",
+                     boundary=boundary, cpml_layers=2, precision="float32", **nominal,
                      **({"dx_profile": profile} if lane == "graded" or mode in ("forward", "gradient") else {}))
     pos = (6e-3, 3e-3, 3e-3)
     if mode == "lumped":
@@ -88,6 +94,7 @@ PROGRAM_GROUPS = {
     **{f"existing-{k}": PROGRAMS[k::WORKERS] for k in range(WORKERS)},
     "record-join": [("uniform", kind, "cpml") for kind in
                     ("planes", "flux", "moments", "snapshots", "farfield")],
+    "traced-widths": [("graded", "widths-debye", "cpml"), ("graded", "widths-lorentz", "cpml")],
 }
 
 
@@ -95,8 +102,18 @@ def exercise_programs(group):
     devices = jax.devices("cpu")
     assert len(devices) == 2, devices
     for lane, mode, boundary in PROGRAM_GROUPS[group]:
-        sim = model(lane, mode, boundary)
         kwargs = dict(n_steps=4, devices=devices, skip_preflight=True)
+        if mode.startswith("widths"):
+            def stretched(stretch):
+                trace = model(lane, mode, boundary, stretch).forward(distributed=True, **kwargs).time_series
+                return jnp.sum(trace ** 2)
+
+            value = jax.value_and_grad(stretched)(jnp.float32(1e-5))
+            jax.block_until_ready(value)
+            assert all(np.isfinite(np.asarray(a)).all() for a in value) and value[1] != 0
+            print(f"completed {lane}-{mode}-{boundary}", flush=True)
+            continue
+        sim = model(lane, mode, boundary)
         if mode == "snapshots":
             kwargs["snapshot"] = SnapshotSpec(interval=1, components=("ez",))
         if mode == "farfield":
