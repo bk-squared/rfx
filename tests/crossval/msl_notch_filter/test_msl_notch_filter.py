@@ -48,9 +48,10 @@ References (``reference/``, provenance in ``reference/PROVENANCE.md``):
 
 The ladder is dx = h_sub/n so the substrate top always lands on a node plane
 (issue #723): 127 µm (n = 2), 63.5 µm (n = 4), 42.33 µm (n = 6).  In the
-plane of the metal each rung is graded by ``edge_aware_profiles``, placing
-the last node 0.35 of a cell inside each free edge. The size check uses
-the realized in-plane and normal spacings to locate the solved edges.
+plane of the metal each rung is graded by ``edge_aware_profiles`` with the
+cell normal to the sheet, which places the last node 1/4*sqrt(h_t^2 + h_n^2)
+inside each free edge. The size check reads the solved edges from the
+realized in-plane and normal spacings.
 On the uniform ladder the notch did not converge (steps +0.002 %, then
 −0.380 %); the realized geometry predicted −0.378 % of that second step.
 On the graded ladder the measured steps were +0.068 % and +0.047 %.  The
@@ -98,7 +99,7 @@ import pytest
 from rfx import Box, Simulation
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.grid import cells_spanning
-from rfx.mesh_edges import EDGE_OFFSET, edge_aware_profiles
+from rfx.mesh_edges import edge_aware_profiles
 
 from tests._realized_geometry import _node_line, realized
 from tests.crossval._v2_judging import (
@@ -184,14 +185,15 @@ def _board(arm_length_m: float = ARM_LENGTH_M) -> tuple[Box, Box, Box]:
 
 
 def _edge_aware(dx: float, arm_length_m: float = ARM_LENGTH_M,
-                edge_offset: float = EDGE_OFFSET) -> dict:
+                edge_offset: float | None = None) -> dict:
     """The rung's cell profiles: x and y from ``edge_aware_profiles`` on the
     drawn trace, stub, substrate and the two port planes; z uniform at ``dx``,
     so the substrate top stays on a node plane.
 
     A warning from the profile builder means an edge could not be honoured,
-    and is raised here as an error.  ``edge_offset`` is the builder's own
-    parameter; only the mutation test passes anything but the default.
+    and is raised here as an error.  Every free edge lies 1/4*sqrt(h_t^2 + h_n^2)
+    past its last node (``normal_cell``).  ``edge_offset`` puts it a fixed share
+    of a cell past the node instead; only the refusal test passes it.
     """
     domain_x, _ = _x_geometry(arm_length_m)
     substrate, trace, stub = _board(arm_length_m)
@@ -201,13 +203,14 @@ def _edge_aware(dx: float, arm_length_m: float = ARM_LENGTH_M,
             (domain_x, DOMAIN_Y_M, DOMAIN_Z_M), dx,
             sheets=[trace, stub], solids=[substrate],
             faces={"x": [PORT_MARGIN_M, PORT_MARGIN_M + 2.0 * arm_length_m]},
-            axes="xy", edge_offset=edge_offset)
+            axes="xy", **({"normal_cell": dx} if edge_offset is None
+                          else {"edge_offset": edge_offset}))
     profiles["dz_profile"] = np.full(cells_spanning(DOMAIN_Z_M, dx), dx)
     return profiles
 
 
 def build(dx: float, arm_length_m: float = ARM_LENGTH_M, *,
-          uniform: bool = False, edge_offset: float = EDGE_OFFSET) -> Simulation:
+          uniform: bool = False, edge_offset: float | None = None) -> Simulation:
     """The reference structure on the rung's edge-aware mesh.
 
     Substrate is a lossless dielectric slab filling the board; the trace and
