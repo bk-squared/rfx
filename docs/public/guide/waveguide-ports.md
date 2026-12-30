@@ -307,7 +307,13 @@ absorber.
 ## Gradients and memory
 
 `compute_waveguide_s_matrix` accepts `eps_override=` / `sigma_override=` for
-differentiation with `normalize=False` or `"flux"`, single-mode only. On a
+differentiation with `normalize=False` or `"flux"`, single-mode only. In
+2.3.1, call it outside `jax.jit`: under `jax.jit` it stops with
+`TracerArrayConversionError`
+([#3872](https://github.com/bk-squared/rfx/issues/3872)), and so does
+`jax.jit(jax.grad(...))` around it. `jax.grad` without `jax.jit` works, but
+prepares the solve again at every call. `forward()` with one driven waveguide
+port works under `jax.jit`. On a
 graded mesh, `normalize="flux"` also differentiates S with respect to the widths
 of a declared window of x cells, `nominal_profiles={"x": NominalProfile(cells,
 traced_cells=(i0, i1))}`: the window's cells grow and the air cells after it
