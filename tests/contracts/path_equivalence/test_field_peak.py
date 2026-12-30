@@ -5,9 +5,9 @@ from .comparison import compare
 from .execution import _tree
 
 
-def check(a, b, name, kind, *, paired_impedance=None):
+def check(a, b, name, kind):
     report = dict(failures=[], measurements=[])
-    _tree(a, b, name, kind, report, paired_impedance=paired_impedance)
+    _tree(a, b, name, kind, report)
     return report
 
 

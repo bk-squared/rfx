@@ -121,7 +121,7 @@ a fingerprint preserve which failures each cell accepts. `cells` maps records
 to cause IDs, with a witness-variant reference only when it differs from the
 default. The loader expands this into the existing strict-finding checks.
 Historical measurement records, timings and DFT step dumps are in the lab's private records.
-See `FINDINGS.md` and `MUTATIONS.md` for short review summaries.
+See `FINDINGS.md` for a short review summary.
 
 `builders.py` constructs scenes; `generation.py` enumerates cells; `execution.py`
 runs comparisons; `reporting.py` formats findings. `worker.py` and
