@@ -16,6 +16,8 @@ from rfx.geometry.smoothing import continued_conductor_shape
 from rfx.model.conductors import solve_conductors
 from tests.unit.nonuniform import test_traced_graded_axis_nominal_profile as board
 
+LEFT_ITS_CELLS = "outermost layer at x-hi.*nominal_profiles.*axis concrete|traced mesh: the Box .*nominal_profiles="
+
 
 def board_scene(delta, *, stale=False, inset=False, nominal=True, cpml=4):
     with patch.object(board, "CPML", cpml):
@@ -127,7 +129,7 @@ def test_noncandidate_checks_realized_layer(k, delta, jit):
     call = jax.jit(go) if jit else lambda d: jax.jvp(go, (d,), (jnp.float32(1),))[0]
     equal_arrays(jax.block_until_ready(call(jnp.float32(0))), arrays(scene(0.)))
     error = jax.errors.JaxRuntimeError if jit else TracedStructureRefusal
-    with pytest.raises(error, match="outermost layer at x-hi.*nominal_profiles.*axis concrete") as caught:
+    with pytest.raises(error, match=LEFT_ITS_CELLS) as caught:
         jax.block_until_ready(call(jnp.float32(delta)))
     if jit:
         assert "TracedStructureRefusal" in str(caught.value)
@@ -164,7 +166,7 @@ def test_nominally_unoccupied_candidate_checks_realized_layer(jit):
 
     call = jax.jit(go) if jit else lambda d: jax.jvp(go, (d,), (jnp.float32(1),))[0]
     equal_arrays(jax.block_until_ready(call(jnp.float32(0))), arrays(scene(0.)))
-    with pytest.raises(Exception, match="outermost layer at x-hi.*nominal_profiles.*axis concrete"):
+    with pytest.raises(Exception, match=LEFT_ITS_CELLS):
         jax.block_until_ready(call(jnp.float32(-1e-4)))
 
 
@@ -331,7 +333,7 @@ def test_impedance_box_sheet_matches_concrete_and_checks_drift(inset):
     actual, _ = jax.jvp(go, (jnp.float32(0),), (jnp.float32(1),))
     equal_arrays(actual, go(0.))
     delta = .00065 if inset else -.00065
-    with pytest.raises(TracedStructureRefusal, match="outermost layer at x-hi.*axis concrete"):
+    with pytest.raises(TracedStructureRefusal, match=LEFT_ITS_CELLS):
         jax.jvp(go, (jnp.float32(delta),), (jnp.float32(1),))
 
 

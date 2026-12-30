@@ -209,7 +209,7 @@ design box over such an element can be refused, and `topology_optimize` refuses 
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_film_drawn_size.py::test_t1_box_area_strict_refusal_and_declared_warning)
 
 Box DC films retain their fold on traced coordinates; the area comparison runs on the concrete realized grid in
-preflight. Its drawn rectangle is clipped to the sampled tangential extent, including absorber padding (one period
+preflight, and with traced widths on `nominal_profiles`. Its drawn rectangle is clipped to the sampled tangential extent, including absorber padding (one period
 on periodic axes). Non-Box films retain their existing admission rule. Surface-impedance sheets use the same
 `sheet_effective_size` check and solved-edge model as PEC sheets.
 
@@ -603,6 +603,22 @@ is stepped as given and the permittivity is smoothed as if the shapes had no los
 At or above 10⁶ S/m a volume or DC sheet selects PEC. Its conductivity is inactive
 and tracing it is refused, including on a Via. With `surface_impedance_f0=`,
 sheet resistance depends on `sigma_bulk` even above that threshold.
+
+### On a traced mesh a body does not follow its nodes past half a cell
+
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_moved_bodies_on_traced_mesh.py::test_a_face_on_another_node_stops_the_run_in_every_calling_mode)
+
+A body keeps the metres it was drawn in, and a cell belongs to it when its centre lies inside. Traced cell widths may differ
+from `nominal_profiles` as long as every body keeps its cells; then a run equals the one with the body drawn on the moved
+nodes (within 2×10⁻⁵ of the record's peak in a closed 24 × 14 × 6 mm box on 1 mm cells, moves up to 0.4 mm). A run whose
+mesh puts a face on another node is refused in every calling mode, also with `skip_preflight=True`. In that box a slab of
+permittivity 4 moved by 0.8 mm had come out 37 % off, where the move itself changes the record by 23 %.
+
+A round body is refused as soon as one of its cells changes sides, and a sheet with `surface_impedance_f0=` as soon as it covers
+other mesh edges. Drawn exactly on nodes, such a sheet allows no move: draw its edges between nodes. A thin metal sheet stays on
+its nodes and is not refused. To go on after a refusal, set `nominal_profiles` to the current widths and draw the bodies at their
+current place. Not judged: a traced axis without `nominal_profiles`, where there is nothing to compare with, and the part of a
+body inside an absorber.
 
 ### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
 

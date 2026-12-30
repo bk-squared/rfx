@@ -166,7 +166,23 @@ refused. To say which cells move, pass a
 `rfx.model.NominalProfile(cells, traced_cells=(i0, i1))` instead of plain
 widths; several windows, `traced_cells=((i0, i1), (j0, j1))`, let the cells on
 both sides of a feed move while the feed's own cells keep their width. A cell
-that moves outside every window is refused. A wire port with a radius runs on
+that moves outside every window is refused.
+
+The same rule holds for bodies. A body keeps the metres it was drawn in, and a
+cell belongs to it when its centre lies inside. While the nodes move by less than
+about half a cell, the body moves with its cells. A run whose mesh puts a face of a
+body on a different node than `nominal_profiles` does is refused, in every calling
+mode, also with `skip_preflight=True`:
+
+- a dielectric or metal body, a round one as soon as one of its cells changes sides;
+- a resistive film, by its in-plane cells;
+- a sheet with a surface impedance, by its mesh edges. Drawn exactly on nodes it
+  allows no move, so draw its edges between nodes.
+
+A thin metal sheet stays on its nodes and is never refused. After such a refusal, or
+at each step of a design loop, set `nominal_profiles` to the current widths and draw
+the bodies at their current place. Without `nominal_profiles` a moved body is not
+judged. Where preflight judges geometry on such a mesh, it reads the nominal widths. A wire port with a radius runs on
 such a mesh only when a moving range is declared and keeps off the pin and the
 cell next to it. A flux monitor cannot form its area weights from traced cell
 widths and is refused on such a mesh: read probes instead.

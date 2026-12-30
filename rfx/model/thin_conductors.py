@@ -612,6 +612,17 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             normal = sheet_normal_axis(lo, hi)
         traced = any(is_tracer(c) for c in coords[:3])
         if f0 is not None and traced:
+            from rfx.geometry.moved_bodies import refuse_moved_sheet
+
+            def covered(mesh):
+                nodes = GridCoords(*_grid_coords(mesh), shape=tuple(mesh.shape))
+                held, _, *edges, _ = sheet_footprint_traced(
+                    conductor.shape, nodes, normal, cell_sizes_from_nonuniform_grid(mesh), with_edges=True, grid=mesh)
+                tangents = (t for t in range(3) if t != normal)
+                return [(held, (False,) * 3), *((jnp.expand_dims(edge, normal), tuple(a == t for a in range(3)))
+                                                for t, edge in zip(tangents, edges))]
+
+            refuse_moved_sheet(grid, name, covered)
             mask, drawn, edge_u, edge_v, unwrapped = sheet_footprint_traced(
                 conductor.shape, coords, normal, sizes, with_edges=True, grid=grid)
             plane = None
@@ -652,6 +663,13 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
                 f"a lossy thin-conductor film on a traced graded mesh with periodic axes {grid.periodic_axes!r} "
                 "is not implemented (its footprint would get no seam image); use a concrete mesh profile")
         admit_dc_plane(conductor, grid)
+        from rfx.geometry.moved_bodies import refuse_moved_sheet
+
+        def held(mesh):
+            sampled = admit_dc_film(conductor.shape, mesh, snap='declared', emit=False, judge_area=False)
+            return [(sampled.mask, tuple(a != sampled.normal for a in range(3)))]
+
+        refuse_moved_sheet(grid, name, held)
         film = film_geometry
         from rfx.model.film_edges import film_ohms
         if film is None:
