@@ -48,14 +48,12 @@ References (``reference/``, provenance in ``reference/PROVENANCE.md``):
 
 The ladder is dx = h_sub/n so the substrate top always lands on a node plane
 (issue #723): 127 µm (n = 2), 63.5 µm (n = 4), 42.33 µm (n = 6).  In the
-plane of the metal each rung is graded by ``edge_aware_profiles``, the
-preflight's own remedy: a sheet's edge is solved 0.35 of a cell beyond its
-last node, so the profiles put that last node 0.35 of a cell inside every
-drawn edge, and the trace and the stub are solved at their drawn 600 µm on
-every rung.  On the uniform ladder they were not: the trace was solved 470,
-552 and 580 µm wide and the notch did not converge (steps +0.002 %, then
+plane of the metal each rung is graded by ``edge_aware_profiles``, placing
+the last node 0.35 of a cell inside each free edge. The size check uses
+the realized in-plane and normal spacings to locate the solved edges.
+On the uniform ladder the notch did not converge (steps +0.002 %, then
 −0.380 %); the realized geometry predicted −0.378 % of that second step.
-With the edges held the steps are +0.068 % and +0.047 %.  The
+On the graded ladder the measured steps were +0.068 % and +0.047 %.  The
 thresholds are the v2 accuracy bar (1 % in frequency, 2 dB in magnitude) and
 the three rules: the mesh statement
 (the last two rungs within 1 %), the deep-null exclusion (a bin where either
@@ -324,15 +322,14 @@ def realized_geometry(sim: Simulation) -> dict:
     """What the lattice built, read from the product's own realization owner.
 
     ``tests/_realized_geometry.realized`` assembles the simulation without a
-    time step and hands back the realized PEC edge masks, so every number here
-    is the solver's, not a rule re-derived in the test.
+    time step and hands back the realized PEC edge masks and grid.
 
     A zero-thickness sheet IS its set of tangential edges, and *n* footprint
     node rows carry *n* − 1 edges.  Each span is reported twice:
     ``*_node_span_m`` is the geometric extent between the outermost node rows,
-    and ``*_solved_m`` adds ``EDGE_OFFSET`` of the adjacent cell at each free
-    edge, where the solver places a sheet's edge — the width the preflight's
-    sheet-size check reads, on any cell profile.  The stub length is measured
+    and ``*_solved_m`` adds a quarter of the local cell diagonal at each
+    free edge, using the cell just outside the metal and the mean spacing
+    above and below the sheet. The stub length is measured
     from the main line's far node row to the open end; its solved length adds
     the offset at the open end only (the other end is the joint).
     Ey[i, j, k] spans node row j -> j+1 on column i.
@@ -364,6 +361,10 @@ def realized_geometry(sim: Simulation) -> dict:
     k = planes[0]
     out["sheet_plane_k"] = k
     out["sheet_plane_z_m"] = float(zs[k])
+    h_n = 0.5 * (zs[k + 1] - zs[k - 1])
+
+    def edge_offset(h_t):
+        return 0.25 * np.hypot(h_t, h_n)
 
     ex_per_row = mx[:, :, k].sum(axis=0)
     if not ex_per_row.any():
@@ -375,8 +376,9 @@ def realized_geometry(sim: Simulation) -> dict:
         n_trace_rows=int(rows.size),
         trace_y_m=(float(ys[j0]), float(ys[j1])),
         trace_width_node_span_m=float(ys[j1] - ys[j0]),
-        trace_width_solved_m=float(ys[j1] - ys[j0] + EDGE_OFFSET
-                                   * (ys[j0] - ys[j0 - 1] + ys[j1 + 1] - ys[j1])),
+        trace_width_solved_m=float(ys[j1] - ys[j0]
+                                   + edge_offset(ys[j0] - ys[j0 - 1])
+                                   + edge_offset(ys[j1 + 1] - ys[j1])),
     )
 
     stub_cols = np.flatnonzero(my[:, j1:, k].any(axis=1))
@@ -392,8 +394,9 @@ def realized_geometry(sim: Simulation) -> dict:
         n_stub_cols=int(stub_cols.size),
         stub_x_m=(float(xs[i0]), float(xs[i1])),
         stub_width_node_span_m=float(xs[i1] - xs[i0]),
-        stub_width_solved_m=float(xs[i1] - xs[i0] + EDGE_OFFSET
-                                  * (xs[i0] - xs[i0 - 1] + xs[i1 + 1] - xs[i1])),
+        stub_width_solved_m=float(xs[i1] - xs[i0]
+                                  + edge_offset(xs[i0] - xs[i0 - 1])
+                                  + edge_offset(xs[i1 + 1] - xs[i1])),
         stub_first_edge_row=first_j,
         stub_gap_rows=first_j - j1,
         stub_contiguous=contiguous,
@@ -401,8 +404,8 @@ def realized_geometry(sim: Simulation) -> dict:
         stub_open_row=open_j,
         stub_open_y_m=float(ys[open_j]),
         stub_length_m=float(ys[open_j] - ys[j1]),
-        stub_length_solved_m=float(ys[open_j] - ys[j1] + EDGE_OFFSET
-                                   * (ys[open_j + 1] - ys[open_j])),
+        stub_length_solved_m=float(ys[open_j] - ys[j1]
+                                   + edge_offset(ys[open_j + 1] - ys[open_j])),
     )
     return out
 
@@ -442,17 +445,21 @@ def assert_realized(sim: Simulation, dx: float) -> dict:
             f"{g['trace_rows'][1]}"
             + ("" if g["stub_contiguous"] else ", and its edges are not contiguous")
             + ". A floating strip beside a through line is not a shunt stub.")
+    size_errors = []
     for key, declared, what in (
             ("stub_length_solved_m", STUB_LENGTH_M, "stub length"),
             ("trace_width_solved_m", TRACE_WIDTH_M, "trace width"),
             ("stub_width_solved_m", TRACE_WIDTH_M, "stub width")):
-        if abs(g[key] / declared - 1.0) > SOLVED_SIZE_TOL:
-            raise AssertionError(
-                f"dx={dx*1e6:.2f}µm: solved {what} {g[key]*1e6:.1f}µm is "
-                f"{100.0*(g[key]/declared - 1.0):+.2f} % from the drawn "
-                f"{declared*1e6:.0f}µm (bar {SOLVED_SIZE_TOL*100:.0f} %; node span "
-                f"plus {EDGE_OFFSET} of the adjacent cell at each free edge). "
-                "Grade the in-plane mesh with edge_aware_profiles.")
+        error = g[key] / declared - 1.0
+        if abs(error) > SOLVED_SIZE_TOL:
+            size_errors.append(
+                f"solved {what} {g[key]*1e6:.1f}µm is {100.0*error:+.2f} % "
+                f"from the drawn {declared*1e6:.0f}µm")
+    if size_errors:
+        raise AssertionError(
+            f"dx={dx*1e6:.2f}µm: {', '.join(size_errors)} "
+            f"(bar {SOLVED_SIZE_TOL*100:.0f} %; node span plus "
+            "1/4*sqrt(h_t^2 + h_n^2) at each free edge).")
     if g["n_ports"] != 2:
         raise AssertionError(
             f"dx={dx*1e6:.2f}µm: {g['n_ports']} MSL port(s) registered, expected 2.")
