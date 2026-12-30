@@ -1,4 +1,4 @@
-### Fixed — settled results that were refused, saved guides with an open side, training archives (#3957)
+### Fixed — settled results that were refused, saved guides with an open side, training archives (#PR)
 
 - **An empty or matched waveguide with one mode per port passes the settling check again.** Its |S11| is the rounding of
   the records, about 1e-6. A wave that cancels to within 1.2e-4 of its records, with all that is missing, is now judged
@@ -9,3 +9,4 @@
 - A saved full-aperture guide refuses a declared open side wall by name after import. A uniform guide could run with that
   wall replaced by PEC. Older files, without `boundary.faces_declared`, keep their defaults.
 - `export_training_data` writes `dt` in seconds, one per sample. Older archives lack this key.
+- A refusal names the wall it means: `boundary.spec.z.lo` under a microstrip port, magnetic faces with subgridding.
