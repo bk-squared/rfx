@@ -36,13 +36,21 @@ def coefficient_box(box):
     return box
 
 
+def _pad(value, room, fill):
+    """Pad by ``room``. ``jnp.pad`` would compile a value and its derivative as one program: a zero derivative then lies
+    whole on every device, and the next step reads its device number to split it.
+    """
+    if isinstance(value, np.ndarray):
+        return np.pad(value, room, constant_values=fill)
+    return jax.lax.pad(value, jnp.asarray(fill, value.dtype), [(lo, hi, 0) for lo, hi in room])
+
+
 def on_grid(value, box, shape, fill=0):
     """Write a box array back to a field of this shape, ``fill`` on the rest."""
     if box is None or value.shape[-3:] == tuple(shape):
         return value
-    xp = np if isinstance(value, np.ndarray) else jnp
-    return xp.pad(value, ((0, 0),) * (value.ndim - 3)
-                  + tuple((lo, n - hi) for n, (lo, hi) in zip(shape, box.bounds)), constant_values=fill)
+    return _pad(value, ((0, 0),) * (value.ndim - 3)
+                + tuple((lo, n - hi) for n, (lo, hi) in zip(shape, box.bounds)), fill)
 
 
 def on_box(value, box):
@@ -84,8 +92,7 @@ class BoxOperand:
             inner.append(slice(max(first - lo, 0), max(last - lo, 0)))
             pad.append((first - start, stop - last))
         value = self.value[(*cut[:-3], *inner)]
-        xp = np if isinstance(value, np.ndarray) else jnp
-        return xp.pad(value, (*((0, 0),) * (value.ndim - 3), *pad), constant_values=self.fill)
+        return _pad(value, (*((0, 0),) * (value.ndim - 3), *pad), self.fill)
 
 
 class BoxWindow:
