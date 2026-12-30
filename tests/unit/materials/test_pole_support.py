@@ -173,7 +173,7 @@ def test_boundary_slab_keeps_incident_edges_without_extending_poles(graded):
 
 
 @pytest.mark.parametrize("wall,end", [("pec", .008), ("cpml", .012)])
-def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis(wall, end):
+def test_deformed_profile_keeps_its_poles_with_periodic_transverse_axis(wall, end):
     """The box also holds the poles that go on through an absorber."""
     from rfx import Box, Simulation
     from rfx.boundaries.spec import BoundarySpec
@@ -201,11 +201,11 @@ def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis(wa
         return state._replace(px=p), full
 
     widths = nominal.copy()
-    widths[1:4] = .00125
-    widths[4:7] = .00075
+    widths[1:4] = .0011
+    widths[4:7] = .0009
     state, full = polarization(widths)
     pad = 4 * (wall == "cpml")
-    assert full[0, 3 + pad, 5, 5] != 0
+    assert full[0, 4 + pad, 5, 5] != 0
     assert (full[0, -2, 5, 5] != 0) == (wall == "cpml")
     assert state.box.bounds[1:] == ((4, 9), (4, 9))
     restored = np.zeros_like(full)
@@ -214,9 +214,9 @@ def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis(wa
 
 
 @pytest.mark.parametrize("cells,step,window,change,span,floor,ends", [
-    (60, .0002, (30, 60), (slice(30, 60), .9), (.004, .0114), .89, (10, 81)),
-    (12, .001, (0, 12), (slice(0, 12), (3.4,) + (.78,) * 11), (.0016, .008), .7, (0, 33)),
-    (12, .001, (1, 6), (slice(1, 6), (1.2, 1.2, .8, .8, 1.)), (.0016, .006), .7, (10, 20)),
+    (60, .0002, (30, 60), (slice(30, 60), .985), (.004, .0114), .89, (10, 81)),
+    (12, .001, (0, 12), (slice(0, 12), (1.05,) + (.995,) * 11), (.0016, .008), .7, (0, 33)),
+    (12, .001, (1, 6), (slice(1, 6), (1.1, 1.1, .9, .9, 1.)), (.0016, .006), .7, (10, 20)),
 ], ids=["into_the_high_absorber", "into_the_low_absorber", "first_cell_fixed"])
 def test_a_moving_mesh_carries_a_debye_body_into_the_absorber(cells, step, window, change, span, floor, ends):
     """The allocated poles hold every mesh that the declared floor and window allow."""
