@@ -10,4 +10,4 @@
   and a `PolylineWire` of radius 0 stay on their nodes.
 - Metal that owned no cell on a traced mesh was left out without a word: a wire of radius 0, or a ball, a rod or a Box thinner
   than a cell. The record was that of the model without it, 110 % off in one case. The wire now runs on the nodes of
-  `nominal_profiles`; the others are refused, as on a concrete mesh.
+  `nominal_profiles`; the others are refused, as on a concrete mesh (#3981).
