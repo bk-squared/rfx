@@ -111,3 +111,24 @@ def test_a_gradient_by_the_radius_of_four_rods_compiles_on_a_card():
             slopes.append(float(jax.jit(jax.grad(rods), static_argnums=1)(jnp.float32(1.013), 4)))
     assert slopes[1] != 0
     np.testing.assert_allclose(slopes[0], slopes[1], rtol=1e-4)
+
+
+@pytest.mark.parametrize("copies", [[(-1, 1, -1), (2, 1, 1), (0, -1, 2)],
+                                    [(-1, 1, -1), (-2, 1, 1), (-2, 0, -1), (0, -2, 1)]], ids=["three", "four"])
+@pytest.mark.parametrize("plain", [True, False], ids=["plain", "compiled"])
+def test_copies_of_one_rod_that_differ_in_the_last_digit_give_that_rod(copies, plain):
+    """Each copy lies in the next one within the rounding, and the last in the first: one of them has to stay."""
+    h = 2.**-10
+    grid = Grid(1e9, (7 * h,) * 3, dx=h, cpml_layers=0)
+
+    def moved(value, units):
+        return float(value * h + units * np.spacing(value * h))
+
+    def build(height, copies):
+        rods = [Cylinder((moved(3.3, x), moved(3.6, y), height), moved(1.2, r), 2.3 * h) for x, y, r in copies]
+        return jnp.stack(compute_smoothed_eps(grid, [(rod, 4.5) for rod in rods], dtype=jnp.float32))
+
+    one = np.asarray(build(3.4 * h, [(0, 0, 0)]))
+    assert np.count_nonzero(one > 1.) > 50
+    got = build(3.4 * h, copies) if plain else traced(lambda height: build(height, copies), 3.4 * h)
+    np.testing.assert_allclose(got, one, rtol=0, atol=1e-5 * one.max())
