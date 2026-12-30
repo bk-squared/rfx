@@ -81,6 +81,13 @@ def test_a_field_monitor_is_judged_on_the_strongest_drive():
     assert CODE not in [issue.code for issue in sim.preflight()]
 
 
+def test_a_soft_source_is_not_sent_to_a_pulse_that_leaves_a_static_field():
+    sim = _sim(LOW, port=False)
+    sim.add_dft_plane_probe(axis="z", coordinate=0.036, component="ez", freqs=BAND)
+    text, = [str(issue) for issue in sim.preflight() if issue.code == CODE]
+    assert "ModulatedGaussian(f0=" not in text and "GaussianPulse with f0*bandwidth" in text and "static field" in text
+
+
 def test_a_position_given_as_an_array_is_named_not_refused():
     sim = Simulation(freq_max=1.5e9, domain=(0.06, 0.06, 0.06), dx=6e-3, cpml_layers=4)
     sim.add_port(np.array([0.03, 0.03, 0.03]), "ez", impedance=50.0, waveform=LOW)

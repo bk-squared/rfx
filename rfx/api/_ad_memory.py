@@ -215,7 +215,9 @@ class _AdMemoryMixin:
         phase residuals read from the realized measurement carry. The six far-field
         faces share one phase; JAX 0.12.1 keeps it once per face, and the estimate
         counts six from that version on. JAX 0.12.2 keeps whole-grid arrays at every
-        step, which the estimate does not count. The index of the step adds
+        step, which the estimate does not count. A traced conductivity with
+        ``subpixel_smoothing="full_tensor"`` holds about 250 to 350 numbers per cell once,
+        whatever ``n_steps`` is, where the fixed term counts 80: add about 1 kB per cell. The index of the step adds
         4 bytes per step to a tape that is not the bound named below, however it is
         segmented. Carried closed-box incident-line arrays add their realized resident bytes.
         A permittivity-only design on

@@ -63,9 +63,10 @@ def test_user_frame_is_judged_by_module_not_path(filename):
 def test_run_warning_origin(monkeypatch, case, text):
     """Each original fixed-count site is emitted by a real plain run().
 
-    DC census and the floor rule are deterministic inputs to their emitters;
-    the warning functions and the run/runner/loop call chain stay intact.
-    A one-step cap leaves E from injection and H=0 for both remnant branches.
+    DC census, the floor rule and the curl of E are deterministic inputs to their
+    emitters; the warning functions and the run/runner/loop call chain stay intact.
+    A one-step cap leaves E from injection and H=0 for both remnant branches. That
+    field has curl, so the branches get the curl of a static one, which is none.
     """
     PREPARED_OUTCOME_CHECK_INTERVAL = 1000
     sim = (_sim(boundary="pec", amplitude_kind="field") if case == "report-every"
@@ -93,6 +94,8 @@ def test_run_warning_origin(monkeypatch, case, text):
         rule.interval = PREPARED_OUTCOME_CHECK_INTERVAL
         monkeypatch.setattr("rfx.stepping.uniform_loop.make_decay_stop",
                             lambda *a, **k: (rule, lambda *a: 0.))
+    if case.startswith("remnant"):
+        monkeypatch.setattr("rfx.measurement.decay._curl_share", lambda *a, **k: 0.)
     monkeypatch.setattr("rfx.measurement.decay.dc_census", lambda *a, **k: rows)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

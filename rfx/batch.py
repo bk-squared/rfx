@@ -5,17 +5,19 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 import hashlib
-from importlib import metadata as importlib_metadata
 import itertools
 import json
 import platform
 from pathlib import Path
 import sys
 import time
+import warnings
 from typing import Callable, Any
 
 import jax
 import numpy as np
+
+from rfx.errors import ConfigurationWarning
 
 
 BATCH_MANIFEST_SCHEMA = "rfx-batch-manifest-v1"
@@ -127,12 +129,8 @@ def _utc_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _environment_metadata() -> dict[str, Any]:
-    """Return lightweight host metadata for manifest provenance."""
-    try:
-        rfx_version = importlib_metadata.version("rfx-fdtd")
-    except importlib_metadata.PackageNotFoundError:
-        rfx_version = None
+def _environment_metadata(rfx_version: str) -> dict[str, Any]:
+    """Return lightweight host metadata for the latest invocation."""
     return {
         "python_version": sys.version.split()[0],
         "platform": platform.platform(),
@@ -431,7 +429,14 @@ def run_batch_with_manifest(
     The runner automatically fingerprints ``run_kwargs`` so changing run
     settings (for example ``n_steps``) invalidates resume.  Pass
     ``run_fingerprint`` when simulation factory, metric semantics, or external
-    inputs changed but ``run_kwargs`` did not.  When ``resume=True``, a case is
+    inputs changed but ``run_kwargs`` did not. After upgrading rfx, use a new
+    ``run_fingerprint`` or ``resume=False`` to recompute the selected cases.
+    A version change alone warns on reuse and keeps the saved result.
+    Each case records its producing ``rfx_version`` even if ``include_environment``
+    is false. Older cases without this information have an unknown version.
+    The optional top-level environment describes only the latest invocation.
+
+    When ``resume=True``, a case is
     skipped only if the manifest record is completed, has the expected run
     fingerprint, contains at least one metric, and all declared artifact paths
     still exist. A timeout while validating saved artifacts propagates before
@@ -452,8 +457,16 @@ def run_batch_with_manifest(
         "user_fingerprint": run_fingerprint,
         "run_fingerprint": expected_run_fingerprint,
     }
+    from rfx import __version__ as rfx_version
+
     if include_environment:
-        manifest["environment"] = _environment_metadata()
+        manifest["environment"] = _environment_metadata(rfx_version)
+    else:
+        manifest.pop("environment", None)
+    for saved in manifest["cases"].values():
+        if isinstance(saved, dict):
+            saved.setdefault("rfx_version", None)
+    warned_versions = set()
     visits: list[dict[str, str]] = []
     manifest["last_run"] = {
         "started_at": _utc_now(),
@@ -487,6 +500,17 @@ def run_batch_with_manifest(
                 params_digest,
             )
         ):
+            source = existing["rfx_version"]
+            if not isinstance(source, str) or not source:
+                source = "unknown"
+            if source != rfx_version and source not in warned_versions:
+                warnings.warn(
+                    f"Reusing saved batch results from rfx version {source} "
+                    f"with current rfx {rfx_version}. Use a new run_fingerprint "
+                    "or resume=False to recompute the selected cases.",
+                    ConfigurationWarning, stacklevel=2,
+                )
+                warned_versions.add(source)
             visit["status"] = "skipped"
             _write_manifest_atomic(manifest_path, manifest)
             returned.append(BatchCaseResult(
@@ -505,6 +529,7 @@ def run_batch_with_manifest(
             "case_id": case_id,
             "params": params_json,
             "params_digest": params_digest,
+            "rfx_version": rfx_version,
             "run_fingerprint": expected_run_fingerprint,
             "run_config": manifest["run_config"],
             "status": "running",

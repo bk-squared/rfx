@@ -144,9 +144,9 @@ normal to the sheet):
 
 Rs is the resistance of one metal face. A real strip carries current on both
 faces, and its thickness spreads the current at its edges, so a strip declared
-with `surface_impedance_f0` reads too much conductor loss on any mesh: 1.6 to 3
-times that of a 17.5 or 35 µm copper foil on three microstrips calculated at 10
-and 20 GHz. Take its loss as an upper estimate, or draw the strip as a solid
+with `surface_impedance_f0` reads too much conductor loss on any mesh: 1.4 to 4.2
+times that of a 17.5 or 35 µm copper foil with 8 to 32 cells across, by the mesh,
+and 1.8 to 3.4 times on a fine one (three microstrips, calculated at 10 and 20 GHz). Take its loss as an upper estimate, or draw the strip as a solid
 ([Conductor loss of a strip](#conductor-loss-of-a-strip)). On a ground plane with
 the field on one side, Rs is right.
 
@@ -264,23 +264,21 @@ for x, direction in ((24 * dx, "+x"), (lx - 24 * dx, "-x")):
 the feed line is too short for a clean measurement, because the start of the
 copper counts as a reflector. S21 is not affected: all probe planes lie before it.
 
-- **Ends:** keep the strip lossless inside the absorber, where rfx refuses a
-  lossy solid, and from each port to its last probe plane.
+- **Ends:** keep the strip lossless from each port to its last probe plane. Without
+  a port the lossy strip may run into the absorber.
 - **Loss per length:** run two copper lengths and divide the change of |S21| in
   dB by the change of length. The ports cancel. On this line, with a surface
   resistance of 0.1 ohm, that gives 9.7 dB/m, 8 % less than the static current of
   the strip (10.55 dB/m). For a closer value read the power: put two
   `add_flux_monitor` planes across the copper, let the line run into the
   absorber, and take off the drop of the same line with a lossless strip. That
-  gives 10.2 dB/m.
+  gives 10.2 dB/m in the mean over the band, and 9.9 to 10.8 dB/m along it.
 - **Frequency:** the surface resistance is that of `f0` over the whole band. A
   small loss in dB at another frequency f is that value times √(f/f0).
-- **Ground:** a PEC domain face under an absorber on another axis cannot be
-  lossy. Draw a PEC plate of its own and give it wall loss in the same way.
+- **Ground:** a PEC domain face is given wall loss with `faces=`, also where it runs
+  into the absorber of another axis.
 - **Metal thickness:** the surface resistance assumes metal several skin depths
   thick. Thinner metal loses more.
-- **Round or slanted metal** loses 14 to 26 % too much in our cases, however fine
-  the mesh: its loss follows the steps the mesh makes of it.
 - **Rough foil is not modelled.** It loses more than smooth metal.
 
 **Accuracy.** On a gold strip 51 µm wide and 9 µm thick on 75 µm of GaAs (Rautio
@@ -452,7 +450,9 @@ longer than declared on each in-plane axis, inside its 1 % limit. The z rows rea
 ```
 
 A floor at a round `z = 4 mm` would not be a node plane (4 mm / 196.75 µm =
-20.33). The sheet would land at node 20, 65 µm below the dielectric. Drawing
+20.33). The sheet and the laminate's floor would both land at node 20, so the
+whole board would sit 65 µm lower than drawn, with no gap between them. The default
+`snap="strict"` refuses that run. Drawing
 the foil as a one-cell `Box` is also wrong: it becomes a volume that takes the
 laminate's bottom cell, and the report flags that 25 % of the dielectric's
 cells are also PEC.

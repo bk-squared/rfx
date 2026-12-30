@@ -157,7 +157,7 @@ through. [Refused inputs](/rfx/check/refusals/) explains how they read, and the
 | `precision="float64"` without JAX 64-bit mode | Build and run the model inside `with jax.enable_x64():`. |
 | `jax.jit` around a run on two or more GPUs | Call it without `jax.jit`, or start the process with `XLA_FLAGS=--xla_gpu_enable_command_buffer=`. |
 | `solver="adi"` | Removed. Use `solver="yee"`, on a graded mesh for thin layers. |
-| `mode="2d_tez"` on a graded mesh, or `mode="2d_tmz"` on more than one z cell between PEC walls | `mode="3d"`, an explicit uniform `dx=`, or the z cell count between walls the message gives. |
+| `mode="2d_tez"` or `mode="2d_tmz"` on a graded mesh | An explicit uniform `dx=`, or `mode="3d"` on the thin box the message describes. On a uniform mesh a 2-D model is one cell thick in z, whatever z extent you declare. |
 
 **Preflight reports**
 
@@ -192,7 +192,8 @@ size of each change and the test that pins it.
   entry (`run()`, `forward()`, multi-device runs, waveguide calculators,
   oblique RCS); lossy and dispersive media in the absorber get the correction
   that includes their loss and poles; and conductors and dielectrics that
-  reach a face continue into the absorber. Results of open structures move,
+  reach a face continue into the absorber, but a dispersive body that preflight
+  names (`dispersive_pole_at_absorber_face`) does so without its dispersion. Results of open structures move,
   most where a conductor or a lossy material crosses the absorber.
 - **Material interfaces.** Each E component takes the average of the cells
   around its edge, weighted by cell size on a graded mesh, and H uses the
@@ -241,7 +242,8 @@ size of each change and the test that pins it.
   move with it.
 - **The settling check** (`result.settling_witness`, `settling_db`) judges
   each frequency a result reads from the poles still ringing after the source
-  ends, and ignores a static field the source leaves behind. A run that passed
+  ends, and ignores a static field the source leaves behind, although that field
+  changes the spectra (soft source with a `ModulatedGaussian` wider than 0.35). A run that passed
   in 1.x can fail now, and the reverse. See
   [Is the run long enough?](/rfx/check/simulation-time/).
 - **Rectangular waveguide ports** in `run()` report S at the port's own plane,

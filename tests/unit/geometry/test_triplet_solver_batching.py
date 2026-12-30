@@ -15,6 +15,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx._runtime_floor import _version_key
 from rfx.geometry import triplet_tensor as triplet
 
 _MATRIX = (
@@ -119,6 +120,9 @@ def _solves(jaxpr):
                 yield from _solves(getattr(inner, 'jaxpr', inner))
 
 
+@pytest.mark.skipif(
+    _version_key(triplet._JAXLIB_VERSION) >= _version_key(triplet._FIRST_JAXLIB_WITHOUT_CPU_DEADLOCK),
+    reason='this jaxlib does not split a CPU solve over the pool that runs it')
 def test_no_cpu_solve_waits_for_the_pool_it_runs_on(monkeypatch):
     """jaxlib before 0.11.1 splits a CPU solve of batch x cost >= 2e5 over the pool that runs it, and can wait forever.
 
@@ -129,7 +133,6 @@ def test_no_cpu_solve_waits_for_the_pool_it_runs_on(monkeypatch):
     from rfx.geometry.node_tensor import compute_node_tensor_eps
     from rfx.grid import Grid
 
-    monkeypatch.setattr(triplet, '_JAXLIB_VERSION', '0.10.2')
     monkeypatch.setattr(jax, 'default_backend', lambda: 'cpu')
     grid = Grid(20e9, (.024, .020, .020), dx=.001, cpml_layers=0)
     assert np.prod(grid.shape) > 7407

@@ -7,14 +7,9 @@ import pytest
 
 from rfx import Box, DebyePole, GaussianPulse, LorentzPole, Simulation, Sphere
 from rfx.boundaries.spec import BoundarySpec
-from rfx.core.yee import init_materials
-from rfx.grid import Grid
-from rfx.materials.debye import init_debye
-from rfx.materials.lorentz import init_lorentz
 from rfx.materials.lorentz import drude_pole, lorentz_pole_map
 from rfx.errors import RfxRefusal
 from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
-from rfx.sources.sources import WirePort, setup_wire_port
 
 
 D = 1e-3
@@ -141,22 +136,22 @@ def test_pole_beside_the_pin_edge_runs_on_every_lane(lane, kind, monkeypatch):
     assert_records(expected, solve(scene(kind, graded=graded, near=True), lane, monkeypatch))
 
 
-def board(kind, graded, *, plain_box=False):
-    sim = scene(kind, graded=graded)
-    sim.add(Box((D, D, 2*D), (6*D, 6*D, 6*D)), material="block")
-    if plain_box:
-        sim.add_material("plain", eps_r=2.)
-        sim.add(Box((2*D, 2*D, 2*D), (4*D, 4*D, 6*D)), material="plain")
+def board(kind, graded):
+    sim = scene("plain", graded=graded)
+    sim.add_material("poled", eps_r=2., **(MEDIA[kind][0] if kind in MEDIA else {}))
+    sim.add(Box((D, D, 2*D), (6*D, 6*D, 6*D)), material="poled")
     return sim
 
 
 @pytest.mark.parametrize("lane", LANES[4:8])
 @pytest.mark.parametrize("kind", ["debye", "lorentz"])
-def test_several_devices_refuse_a_pole_on_the_pin_by_the_finished_cells(lane, kind, monkeypatch):
+def test_a_pole_on_the_pin_gives_the_same_records_on_several_devices(lane, kind, monkeypatch):
     graded = lane.endswith("_nu")
-    with pytest.raises(NotImplementedError, match=r"radius at port\[0\].*pin edge \(3, 3, 3\).*Use one device"):
-        solve(board(kind, graded), lane, monkeypatch)
-    assert all(np.isfinite(r).all() for r in solve(board(kind, graded, plain_box=True), lane, monkeypatch))
+    single = dict(zip(LANES[4:8], ("run_uniform", "fwd_uniform", "run_nonuniform", "fwd_nonuniform")))[lane]
+    expected = solve(board(kind, graded), single, monkeypatch)
+    assert_records(expected, solve(board(kind, graded), lane, monkeypatch))
+    bare = solve(board("plain", graded), single, monkeypatch)
+    assert max(np.max(np.abs(a - b)) / np.max(np.abs(b)) for a, b in zip(expected, bare)) > 1e-3
 
 
 MEDIA = {
@@ -191,34 +186,6 @@ def test_pin_in_a_dispersive_medium_equals_the_constant_medium_of_that_frequency
 
 
 @pytest.mark.parametrize("graded", [False, True])
-@pytest.mark.parametrize("kind", ["debye", "drude", "lorentz"])
-def test_edges_beside_the_pin_hold_a_quarter_of_its_pole(graded, kind):
-    grid = (scene("plain", graded=True)._build_nonuniform_grid() if graded else
-            Grid(freq_max=30e9, domain=(.008,) * 3, dx=D, cpml_layers=0))
-    port = WirePort((.004, .004, .002), (.004, .004, .005), "ez", radius=.0001)
-    materials = setup_wire_port(grid, port, init_materials(grid.shape))
-    mask = jnp.zeros(grid.shape, bool).at[2:4, 2:4, :].set(True)
-
-    def strength(mats):
-        if kind == "debye":
-            coeffs, _ = init_debye([DebyePole(delta_eps=1., tau=1e-11)], mats, grid.dt, mask=mask, grid=grid)
-            return np.asarray(coeffs.beta[2][0])
-        pole = (drude_pole(omega_p=2*np.pi*6e9, gamma=1e9) if kind == "drude" else
-                LorentzPole(omega_0=2*np.pi*6e9, delta=1e9, kappa=(2*np.pi*3e9)**2))
-        coeffs, _ = init_lorentz([pole], mats, grid.dt, mask=mask, grid=grid)
-        return np.asarray(coeffs.c[2][0])
-
-    held, bare = strength(materials), strength(init_materials(grid.shape))
-    added = np.zeros_like(bare)
-    for di, dj in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-        added[4 + di, 4 + dj, 2:5] = bare[4, 4, 2:5]/4
-    assert bare[4, 4, 3] > 0
-    np.testing.assert_allclose(held, bare + added, rtol=3e-7, atol=0)
-    with pytest.raises(NotImplementedError, match="rebuild the port with setup_wire_port"):
-        strength(materials._replace(mu_r_wire=tuple(materials.mu_r_wire)))
-
-
-@pytest.mark.parametrize("graded", [False, True])
 def test_traced_pole_geometry_over_the_pin_equals_the_concrete_one(graded):
     def forward(radius):
         sim = scene("plain", graded=graded)
@@ -230,13 +197,16 @@ def test_traced_pole_geometry_over_the_pin_equals_the_concrete_one(graded):
     assert np.max(np.abs(traced - concrete)) <= 1e-5*np.max(np.abs(concrete))
 
 
-def test_a_pole_that_varies_in_space_is_refused_on_the_pin():
-    sim = scene("plain")
-    sim.add_material("varying", eps_r=2., lorentz_poles=[
-        lorentz_pole_map(lambda x, y, z: 1. + x/D, 2*np.pi*12e9, 1e9)])
-    sim.add(Box((D, D, 2*D), (6*D, 6*D, 6*D)), material="varying")
-    with pytest.raises(NotImplementedError, match=r"radius at port\[0\].*varies in space"):
-        sim.run(n_steps=1, compute_s_params=False, skip_preflight=True)
+def test_a_pole_drawn_as_a_function_of_space_equals_the_constant_pole_on_the_pin(monkeypatch):
+    def pinned(pole):
+        sim = scene("plain")
+        sim.add_material("poled", eps_r=2., lorentz_poles=[pole])
+        sim.add(Box((D, D, 2*D), (6*D, 6*D, 6*D)), material="poled")
+        return solve(sim, "run_uniform", monkeypatch)
+
+    omega, gamma, strength = 2*np.pi*12e9, 1e9, 1.5
+    assert_records(pinned(LorentzPole(omega, gamma, strength*omega**2)),
+                   pinned(lorentz_pole_map(lambda x, y, z: strength + 0*x, omega, gamma)))
 
 
 def test_mixed_s_matrix_cannot_build_the_wire_only_scene():

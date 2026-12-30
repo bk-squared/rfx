@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from rfx.measurement.accumulators import plane_result, flux_result
+from rfx.measurement.accumulators import plane_result, plane_sums, flux_result
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 
 from typing import TYPE_CHECKING, Callable
@@ -31,6 +31,7 @@ import jax
 import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement.cut_fields import stored_sources
+from rfx.measurement.dft import refuse_windows_of_open_length, windows_over_record
 from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop, warn_unused_decay_monitor
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.host_assembly import commit_scan_rows
@@ -277,8 +278,8 @@ def run(
     loop = prepare_loop(
         grid, materials, n_steps, boundary=boundary, cpml_axes=cpml_axes, pec_axes=pec_axes,
         periodic=periodic, debye=debye, lorentz=lorentz, tfsf=tfsf,
-        _feature_tfsf=_feature_tfsf, sources=sources, probes=probes, dft_planes=dft_planes,
-        flux_monitors=flux_monitors, waveguide_ports=waveguide_ports, ntff=ntff,
+        _feature_tfsf=_feature_tfsf, sources=sources, probes=probes, dft_planes=windows_over_record(dft_planes, n_steps),
+        flux_monitors=windows_over_record(flux_monitors, n_steps), waveguide_ports=waveguide_ports, ntff=ntff,
         current_moments=current_moments, snapshot=snapshot, checkpoint=checkpoint,
         gradient=gradient, checkpoint_segments=checkpoint_segments, checkpoint_every=checkpoint_every,
         aniso_eps=aniso_eps,
@@ -498,8 +499,8 @@ def run_until_decay(
       :func:`run` does; axes in ``SimResult.snapshot_axes``.
     * ``checkpoint`` (``jax.checkpoint`` gradient tape) is accepted and has
       no effect on the host-driven decay path.
-    * Flux-monitor DFT accumulation uses a rectangular (no-window) weight
-      instead of the streaming Hann window used by :func:`run`.  Flux values
+    * Flux-monitor DFT accumulation uses a rectangular (no-window) weight; a
+      monitor or plane with another window is refused.  Flux values
       from the two paths are therefore not numerically identical even for
       the same step count.
 
@@ -557,6 +558,7 @@ def run_until_decay(
         raise ValueError(f"check_interval must be >= 1, got {check_interval}")
     if max_steps < 1:
         raise ValueError(f"max_steps must be >= 1, got {max_steps}")
+    refuse_windows_of_open_length(flux_monitors, dft_planes)
     sources = stored_sources(sources or [], materials, conformal_weights)
     probes = probes or []
     dft_planes = dft_planes or []
@@ -858,8 +860,9 @@ def run_until_decay(
     final_dft_planes = None
     if use_dft_planes:
         final_dft_planes = tuple(
-            plane_result(probe, acc[0])
-            for probe, acc in zip(dft_planes, carry["dft_planes"])
+            plane_result(probe, total)
+            for probe, total in zip(dft_planes, plane_sums(
+                carry["dft_planes"], _step_ctx.dft_meta, _setup.dt, actual_steps))
         )
 
     final_waveguide_ports = None

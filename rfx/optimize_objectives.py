@@ -378,7 +378,7 @@ def maximize_directivity(
     n_theta: int = 37,
     n_phi: int = 73,
     log_ratio: bool = True,
-    eps: float = 1e-37,
+    eps: float | None = None,
 ) -> Callable:
     """Maximize directivity in a target direction (ratio-based, scale-invariant).
 
@@ -423,12 +423,9 @@ def maximize_directivity(
         freedom (including power-changing ones). ``log_ratio=False`` is refused
         because it gives wrong-sign gradients for power-changing variables.
     eps : float, optional
-        Floor for the ``log_ratio`` log arguments (default 1e-37). It only
-        guards ``log(0)``; the log-ratio gradient ``U'/U`` is scale-invariant, so
-        eps must be BELOW the working U/P magnitude (rfx spectral NTFF U,P are
-        ~1e-27 in full antenna runs, ~1e-32 in small/early sims). A floor at or
-        above U/P (e.g. the old 1e-30 on a 1e-32 sim) clamps the log argument and
-        zeros the gradient — keep eps well below min(U, P).
+        Floor for the intensity and the power inside the logarithms, in their
+        own unit. Default ``None``: no floor but the one that guards ``log(0)``,
+        so the value and its slope do not depend on the strength of the drive.
 
     Notes
     -----
@@ -446,6 +443,7 @@ def maximize_directivity(
     phi_full = np.linspace(0.0, 2.0 * np.pi, n_phi)
 
     def objective(result) -> jnp.ndarray:
+        from rfx.core.scale import over_power_of_two, times_power_of_two
         from rfx.measurement.farfield import compute_far_field
         from rfx._radiated_power import integrate_radiated_power
 
@@ -468,22 +466,33 @@ def maximize_directivity(
             )
 
         ff_tgt = compute_far_field(ntff_data, ntff_box, grid, theta_arr, phi_arr)
-        u_target = (jnp.abs(ff_tgt.E_theta[:, 0, 0]) ** 2
-                    + jnp.abs(ff_tgt.E_phi[:, 0, 0]) ** 2)
+        target = (ff_tgt.E_theta[:, :, 0], ff_tgt.E_phi[:, :, 0])
 
         if ff_tgt.array_lobes is not None:
             _require_array_lobe(
                 (np.sin(theta_target) * np.cos(phi_target), np.sin(theta_target) * np.sin(phi_target),
                  np.cos(theta_target)), ntff_box, grid)
-            p_rad = ff_tgt.array_lobes.power
+            lobes = ff_tgt.array_lobes
+            leaves = lobes.solid_angle > 0
+            scaled, exponent = over_power_of_two(
+                *(jnp.where(leaves, field, 0) for field in (lobes.E_theta, lobes.E_phi)), *target, axis=1)
+            p_rad = lobes._replace(E_theta=scaled[0], E_phi=scaled[1]).power
         else:
             ff_sphere = compute_far_field(ntff_data, ntff_box, grid, theta_sphere, phi_full)
-            u_sphere = (jnp.abs(ff_sphere.E_theta) ** 2 + jnp.abs(ff_sphere.E_phi) ** 2)
+            scaled, exponent = over_power_of_two(
+                ff_sphere.E_theta, ff_sphere.E_phi, *(field[:, :, None] for field in target), axis=(1, 2))
+            u_sphere = sum(jnp.abs(field) ** 2 for field in scaled[:2])
             p_rad = integrate_radiated_power(
                 u_sphere, theta_sphere, phi_full, jax_trapezoid=True)
 
-        log_dir = (jnp.log(jnp.maximum(u_target, eps))
-                   - jnp.log(jnp.maximum(p_rad, eps)))
+        u_target = sum(jnp.abs(field.reshape(field.shape[0])) ** 2 for field in scaled[2:])
+        floor = jnp.finfo(u_target.dtype).tiny
+        if eps is not None:
+            given = jnp.full(u_target.shape, eps, u_target.dtype)
+            given = times_power_of_two(given, -2 * exponent.reshape(-1))
+            floor = jnp.clip(given, floor, jnp.finfo(u_target.dtype).max)
+        log_dir = (jnp.log(jnp.maximum(u_target, floor))
+                   - jnp.log(jnp.maximum(p_rad, floor)))
         return -jnp.mean(log_dir)
 
     return objective
@@ -516,7 +525,7 @@ def maximize_directivity_logratio(
     *,
     n_theta: int = 37,
     n_phi: int = 73,
-    eps: float = 1e-37,
+    eps: float | None = None,
 ) -> Callable:
     """Directivity objective with the full, sign-correct quotient gradient.
 

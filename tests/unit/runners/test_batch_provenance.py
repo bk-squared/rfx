@@ -841,3 +841,66 @@ def test_artifact_path_forms_preserve_selected_file(tmp_path: Path, style):
     third = run_batch_with_manifest(factory, sweep, tmp_path, artifact_fn=artifact)
     assert third[0].status == "completed"
     assert calls == [1.0, 1.0]
+
+
+@pytest.mark.parametrize("include_environment", [True, False])
+def test_resume_keeps_case_versions_across_upgrades(tmp_path, monkeypatch, include_environment):
+    import warnings
+
+    import rfx
+    from rfx.errors import ConfigurationWarning
+
+    calls = []
+
+    def run(widths, **options):
+        return run_batch_with_manifest(
+            lambda width: _FakeSimulation(width, calls), ParameterSweep(width=widths), tmp_path,
+            metric_fn=lambda result: {"width": result.value}, artifact_fn=_write_metric_artifact,
+            include_environment=include_environment, **options,
+        )
+
+    monkeypatch.setattr(rfx, "__version__", "2.3.1")
+    first = run([1, 2])
+    files = [tmp_path / case.artifacts["metrics"] for case in first]
+    original = [f.read_bytes() for f in files]
+    monkeypatch.setattr(rfx, "__version__", "2.3.2")
+    with pytest.warns(ConfigurationWarning, match=r"2\.3\.1.*2\.3\.2.*run_fingerprint") as caught:
+        rows = run([1, 2, 3])
+    assert len(caught) == 1
+    assert [r.status for r in rows] == ["skipped", "skipped", "completed"]
+    assert [r.metrics["width"] for r in rows] == [1, 2, 3]
+    assert [f.read_bytes() for f in files] == original
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    if include_environment:
+        assert manifest["environment"]["rfx_version"] == "2.3.2"
+    else:
+        assert "environment" not in manifest
+    assert [manifest["cases"][r.case_id]["rfx_version"] for r in rows] == ["2.3.1", "2.3.1", "2.3.2"]
+    with pytest.warns(ConfigurationWarning, match="2.3.1"):
+        run([2])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConfigurationWarning)
+        assert run([3])[0].skipped
+        assert not run([2], run_fingerprint="fresh")[0].skipped
+        assert not run([1], resume=False)[0].skipped
+    assert calls == [1, 2, 3, 2, 1]
+    refreshed = json.loads((tmp_path / "manifest.json").read_text())
+    assert {v["rfx_version"] for v in refreshed["cases"].values()} == {"2.3.2"}
+
+
+def test_resume_never_infers_legacy_case_version_from_last_environment(tmp_path):
+    from rfx.errors import ConfigurationWarning
+
+    path = tmp_path / "manifest.json"
+    args = (lambda width: _FakeSimulation(width, []), ParameterSweep(width=[1]), tmp_path)
+    row, = run_batch_with_manifest(*args)
+    old = json.loads(path.read_text())
+    old["cases"][row.case_id].pop("rfx_version", None)
+    old["environment"]["rfx_version"] = "2.3.1"
+    path.write_text(json.dumps(old))
+    with pytest.warns(ConfigurationWarning, match="unknown.*resume=False"):
+        skipped, = run_batch_with_manifest(*args, include_environment=False)
+    assert skipped.skipped
+    saved = json.loads(path.read_text())
+    assert saved["cases"][row.case_id]["rfx_version"] is None
+    assert "environment" not in saved

@@ -4,6 +4,7 @@ from __future__ import annotations
 from functools import partial
 from jax import lax
 from jax.sharding import PartitionSpec as P
+from rfx.boundaries._face_frame import write_plane
 from rfx.stepping.rank import rank_pair_exchange
 from rfx.stepping.rank import rank_shard_map
 import jax.numpy as jnp
@@ -24,8 +25,8 @@ def exchange_h_yee_shmap(state, mesh, n_devices, *, ranks, local=False):
         received = lax.ppermute(
             packed, "x", perm=[(i, i + 1) for i in range(n_devices - 1)])
         interior = rank > 0
-        hy = hy.at[0].set(jnp.where(interior, received[0], hy[0]))
-        hz = hz.at[0].set(jnp.where(interior, received[1], hz[0]))
+        hy = write_plane(hy, 0, 0, received[0], interior)
+        hz = write_plane(hz, 0, 0, received[1], interior)
         return hy, hz
 
     hy, hz = rank_pair_exchange(_exchange, mesh, ranks, state.hy, state.hz, local=local)
@@ -56,8 +57,8 @@ def exchange_e_yee_shmap(state, mesh, n_devices, *, ranks, local=False):
         received = lax.ppermute(
             packed, "x", perm=[(i, i - 1) for i in range(1, n_devices)])
         interior = rank < n_devices - 1
-        ey = ey.at[-1].set(jnp.where(interior, received[0], ey[-1]))
-        ez = ez.at[-1].set(jnp.where(interior, received[1], ez[-1]))
+        ey = write_plane(ey, 0, -1, received[0], interior)
+        ez = write_plane(ez, 0, -1, received[1], interior)
         return ey, ez
 
     ey, ez = rank_pair_exchange(_exchange, mesh, ranks, state.ey, state.ez, local=local)

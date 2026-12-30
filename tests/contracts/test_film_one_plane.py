@@ -315,6 +315,7 @@ SIGMA_READS = {
     ('rfx/measurement/echo_bound.py', 'runner_echo_bound', 'sim._resolve_material(e.material_name)'): (1, 'declared material number / smoothing pairs of the bound'),
     ('rfx/measurement/port_span.py', 'solved_line', 'medium'): (1, 'smoothed edge law of the line, volume only; films are compared as sheets'),
     ('rfx/measurement/rcs.py', '_volume_arrays', 'medium'): (1, 'vacuum test of the smoothed volume: finds the target cells, assembles no coefficient'),
+    ('rfx/model/smoothed_poles.py', '_cells', 'mat'): (1, 'declared material number, for the material choice at the absorber'),
     ('rfx/model/smoothed_poles.py', '_response', 'mat'): (1, 'declared material number of the reported response'),
     ('rfx/model/smoothed_poles.py', 'smooth_poles', 'base'): (1, 'fill slopes of the averages per material, not a conductivity'),
     ('rfx/model/smoothed_poles.py', 'smooth_poles', 'edges'): (1, 'averaged edge conductivity of the volume, returned for the film to be added after it'),

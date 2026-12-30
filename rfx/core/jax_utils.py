@@ -346,3 +346,8 @@ _LAZY_EXPORTS = {
 def __getattr__(name):
     from rfx._moved_names import resolve_moved
     return resolve_moved(__name__, _LAZY_EXPORTS, name)
+
+
+def own_profile(widths):
+    """The model's own copy of declared cell widths, so that a caller may reuse the array for the next model."""
+    return widths.copy() if isinstance(widths, (np.ndarray, list)) else widths

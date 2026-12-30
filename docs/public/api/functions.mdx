@@ -124,9 +124,9 @@ axis, and preflight flags larger ratios.
 
 - The plan is a starting point, not a validation. It has not run
   `Simulation.preflight()` for geometry you add later, nor a convergence study.
-- The cell count per wavelength in `accuracy` is a free-space figure. Check
-  that dielectrics still get enough cells: preflight warns below 15 per
-  wavelength in the material (20 with waveguide ports or flux monitors).
+- The cell count per wavelength in `accuracy` counts in the material with the
+  highest permittivity. `"draft"` is therefore usually below what preflight asks: it warns below
+  15 per wavelength in the material (20 with waveguide ports or flux monitors).
 - On a graded mesh, a `Box` whose faces fall between grid planes snaps to the
   nearest one. Preflight reports this as `graded_box_rasterization`. Align
   layers to the profile's cell edges.

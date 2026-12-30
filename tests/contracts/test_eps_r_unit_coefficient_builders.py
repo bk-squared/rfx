@@ -103,7 +103,7 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/model/phase_resolution.py", "_spectrum"):
         "the shortest wavelength of a material for the mesh planner, on host floats read by _number: EPS_0 turns "
         "sigma into a loss factor; no update coefficient is built",
-    ("rfx/core/node_tensor.py", "add_node_increment"):
+    ("rfx/core/node_tensor.py", "_node_increment"):
         "the full-tensor cross increment (#1632) is written in eps_r units: EPS_0 groups with dt as a "
         "Python float (dt/EPS_0, dt/(2 EPS_0)) and the loss term divides only the relative eps_r, so no SI permittivity "
         "is divided and the reverse pass stays in range",

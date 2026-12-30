@@ -41,6 +41,25 @@ def test_geometry_slice_draws_realized_cell_widths(graded_axis):
         plt.close(fig)
 
 
+def test_geometry_slice_draws_a_body_where_it_was_declared_behind_an_absorber():
+    from rfx.visualize import plot_geometry_2d_slice
+
+    sim = Simulation(freq_max=10e9, domain=(0.02, 0.016, 0.012), dx=1e-3, boundary="cpml", cpml_layers=6)
+    sim.add_material("dielectric", eps_r=4.0)
+    sim.add(Box((0.005, 0.004, 0), (0.012, 0.010, 0.012)), material="dielectric")
+    fig = plot_geometry_2d_slice(sim, axis=2)
+    try:
+        image = fig.axes[0].images[0]
+        x0, x1, y0, y1 = image.get_extent()
+        rows, columns = np.nonzero(np.asarray(image.get_array()) > 2)
+        ny, nx = image.get_array().shape
+        x = x0 + np.array([columns.min(), columns.max() + 1]) * (x1 - x0) / nx
+        y = y0 + np.array([rows.min(), rows.max() + 1]) * (y1 - y0) / ny
+        np.testing.assert_allclose([*x, *y], [5, 12, 4, 10], atol=1e-6)
+    finally:
+        plt.close(fig)
+
+
 def test_rasterized_slice_and_stack_exclude_bounding_nodes():
     from rfx.visualize import plot_rasterized_slice, plot_stack_profile
 

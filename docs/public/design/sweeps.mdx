@@ -206,6 +206,11 @@ How resume decides what to skip:
 - `run_kwargs` are fingerprinted, so changing `n_steps` reruns every case. If
   you change something the runner cannot see (the factory, the metric, an input
   file), pass a new `run_fingerprint="..."`.
+- After an update of rfx, also pass a new `run_fingerprint`, or `resume=False`. A new
+  version can change results, and a resumed sweep otherwise keeps the metrics that
+  the old version computed. rfx warns when a kept case comes from another version or
+  from an unknown one. The manifest names it per case in `rfx_version`, which is
+  `null` where an older sweep did not record it.
 - The runner stops at the first failure. Pass `continue_on_error=True` to record
   failed cases with `status="failed"` and carry on.
 

@@ -162,9 +162,9 @@ def plot_geometry_2d_slice(
         xlabel, ylabel = "x (mm)", "y (mm)"
 
     fig, ax = plt.subplots(figsize=figsize)
+    coords = _slice_coords(sim, grid)
+    keep = [a for a in (0, 1, 2) if a != axis]
     if nonuniform:
-        coords = _slice_coords(sim, grid)
-        keep = [a for a in (0, 1, 2) if a != axis]
         xe = _axis_edges(grid, keep[0], coords[keep[0]]) * 1e3
         ye = _axis_edges(grid, keep[1], coords[keep[1]]) * 1e3
         slc = slc[:xe.size - 1, :ye.size - 1]
@@ -173,7 +173,8 @@ def plot_geometry_2d_slice(
                            vmin=float(slc.min()), vmax=float(slc.max()))
     else:
         dx_mm = float(grid.dx) * 1e3
-        extent = [0.0, slc.shape[0] * dx_mm, 0.0, slc.shape[1] * dx_mm]
+        x0, y0 = (float(coords[a][0]) * 1e3 for a in keep)
+        extent = [x0, x0 + slc.shape[0] * dx_mm, y0, y0 + slc.shape[1] * dx_mm]
         im = ax.imshow(slc.T, origin="lower", cmap=cmap, aspect="auto",
                        extent=extent, vmin=float(slc.min()), vmax=float(slc.max()))
     fig.colorbar(im, ax=ax, label="relative permittivity εᵣ")

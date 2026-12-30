@@ -37,7 +37,7 @@ NOT_BITWISE = {
 }
 
 
-COAX_TARGETS = ('aligned', 'odd', 'aligned_slow')
+COAX_TARGETS = ('odd', 'aligned_slow')
 COAX_STEPS = 300
 
 

@@ -157,7 +157,9 @@ def test_static_remnant_counts_what_a_lumped_capacitor_holds(graded):
         sim.run(until_decay=.001, decay_max_steps=40, decay_check_interval=5, skip_preflight=True)
 
 
-def test_static_remnant_weighs_each_field_with_its_cell_volume():
+def test_static_remnant_weighs_each_field_with_its_cell_volume(monkeypatch):
+    """Two driven edges hold no static field, so the test of its curl is off: the energy share alone is judged."""
+    monkeypatch.setattr("rfx.measurement.decay._curl_share", lambda *args: 0.0)
     widths = np.array([.6, .6, .6, .6, .8, 1., 1.3, 1.5, 1.5, 1.5]) * 1e-3
     nodes = np.r_[0., np.cumsum(widths)]
     sim = Simulation(40e9, (.010,) * 3, dx=.001, boundary="cpml", cpml_layers=3, dz_profile=widths)

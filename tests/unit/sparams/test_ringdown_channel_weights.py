@@ -185,7 +185,7 @@ def test_the_partial_path_receives_the_same_weighted_record(monkeypatch):
     assert np.all(divisors[2:] > rms[2:]) and np.array_equal(divisors[:2], rms[:2])
     seen = {}
 
-    def spy(y, columns, sv_rel, fits):
+    def spy(y, columns, sv_rel, fits, **options):
         seen["y"] = y
         raise RuntimeError("stop after capture")
 

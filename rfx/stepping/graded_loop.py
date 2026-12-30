@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 from functools import partial
 
+from rfx.measurement.dft import refuse_windows_of_open_length, windows_over_record
 from rfx.measurement.plane_records import init_plane_records
 
 import jax
@@ -210,6 +211,7 @@ def prepare_loop(
     if isinstance(materials, list):
         materials = materials.pop()
     validate_graded_waveguide_ports(grid, waveguide_ports, pec_faces, pmc_faces)
+    dft_planes, flux_monitors = (windows_over_record(m, n_steps) for m in (dft_planes, flux_monitors))
     setup = _build_nu_scan(
         grid, materials, n_steps,
         cpml_axes=cpml_axes,
@@ -452,6 +454,7 @@ def run_nonuniform_until_decay(
     if isinstance(materials, list):
         materials = materials.pop()
     validate_graded_waveguide_ports(grid, waveguide_ports, pec_faces, pmc_faces)
+    refuse_windows_of_open_length(flux_monitors, dft_planes)
     setup = _build_nu_scan(
         grid, materials, max_steps,
         cpml_axes=cpml_axes,

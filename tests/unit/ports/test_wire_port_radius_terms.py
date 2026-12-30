@@ -1,4 +1,4 @@
-"""A declared lattice radius adds only the four contour E storage terms."""
+"""A declared radius changes the permeability beside the pin and no electric material."""
 
 import jax
 import numpy as np
@@ -45,40 +45,26 @@ def _assert_same_tree(actual, expected):
         np.testing.assert_array_equal(a, b)
 
 
-def test_lattice_radius_adds_only_four_contour_storage_terms(capsys):
-    """The uniform scene declaration supplies the oracle, independently of stamping."""
-    bare = _scene(None)
-    declared = _scene(LATTICE_RADIUS * D)
-    eps_c = declared._materials[declared._geometry[0].material_name].eps_r
-    with capsys.disabled():
-        for issue in bare.preflight():
-            if issue.code == "wire_port_no_radius":
-                print(str(issue))
-    bare_e, bare_h = _realize(bare)
-    declared_e, declared_h = _realize(declared)
+def test_lattice_radius_gives_the_port_without_a_radius():
+    """The lattice filament's own radius needs no correction, so both declarations are one model."""
+    bare_e, bare_h = _realize(_scene(None))
+    declared_e, declared_h = _realize(_scene(LATTICE_RADIUS * D))
     before, after = bare_e["materials"], declared_e["materials"]
-    shape = after.eps_r.shape
-
-    for part in _parts(after.mu_r_wire, shape):
-        np.testing.assert_array_equal(part, np.zeros(shape))
-    for part in _parts(before.mu_r_wire, shape):
-        np.testing.assert_array_equal(part, np.zeros(shape))
+    for part in _parts(after.mu_r_wire, after.eps_r.shape):
+        np.testing.assert_array_equal(part, np.zeros(after.eps_r.shape))
     _assert_same_tree(declared_h["mu_h"], bare_h["mu_h"])
-
-    expected = np.zeros((3, *shape))
-    neighbours = ((3, 4, 4), (5, 4, 4), (4, 4, 3), (4, 4, 5))
-    for cell in neighbours:
-        expected[(1, *cell)] = eps_c / 4
-    difference = (np.stack(_parts(after.eps_r_lumped, shape))
-                  - np.stack(_parts(before.eps_r_lumped, shape)))
-    with capsys.disabled():
-        for axis, i, j, k in np.argwhere(difference != 0):
-            print(f"cell={(int(i), int(j), int(k))}, component={'ex ey ez'.split()[axis]}, "
-                  f"delta_eps_r={difference[axis, i, j, k]:g}")
-    np.testing.assert_array_equal(difference, expected)
-    np.testing.assert_array_equal(
-        np.stack(declared_e["eps_e"]) - np.stack(bare_e["eps_e"]), expected)
-    _assert_same_tree(declared_e["sigma_e"], bare_e["sigma_e"])
+    for name in ("eps_e", "sigma_e"):
+        _assert_same_tree(declared_e[name], bare_e[name])
     for field in before._fields:
-        if field not in ("eps_r_lumped", "mu_r_wire"):
+        if field != "mu_r_wire":
             _assert_same_tree(getattr(after, field), getattr(before, field))
+
+
+def test_a_thin_pin_changes_the_eight_permeabilities_beside_it_only():
+    bare_e, bare_h = _realize(_scene(None))
+    thin_e, thin_h = _realize(_scene(.05 * D))
+    for name in ("eps_e", "sigma_e"):
+        _assert_same_tree(thin_e[name], bare_e[name])
+    changed = [np.argwhere(np.asarray(a) != np.asarray(b)).tolist()
+               for a, b in zip(thin_h["mu_h"], bare_h["mu_h"], strict=True)]
+    assert changed == [[[4, 4, 3], [4, 4, 4]], [], [[3, 4, 4], [4, 4, 4]]]

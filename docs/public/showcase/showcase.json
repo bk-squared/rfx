@@ -7,7 +7,7 @@
       "manifest_url": "https://remilab.cnu.ac.kr/share/f1abd0bff18d/manifest.json",
       "manifest_sha256": "7972b71036e0f383e25b6e14b88107dc51928444e04f18e2785473ed9bd468f8",
       "created": "2026-11-03",
-      "cite": "B. Kim, \"rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave Engineering,\" IEEE Trans. Microw. Theory Techn., 2026, doi:10.1109/TMTT.2026.3729863",
+      "cite": "B. Kim, \"rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave Engineering,\" IEEE Trans. Microw. Theory Techn., vol. 74, no. 10, pp. 8796-8810, Oct. 2026, doi:10.1109/TMTT.2026.3729863",
       "supersedes": {
         "batch": "28be71844b36",
         "added": ["patch-calibration/curves.npz", "patch-calibration/patch_calibration_film.mp4", "patch-calibration/patch_calibration_film_poster.png", "patch-calibration/result.json"],
@@ -20,7 +20,7 @@
       "manifest_url": "https://remilab.cnu.ac.kr/share/cd6e343367e3/manifest.json",
       "manifest_sha256": "859c807c5d8e1fa67de96a7041525722487ea9f67a14cfcc3e614b742486fcba",
       "created": "2026-11-24",
-      "cite": "B. Kim, \"rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave Engineering,\" IEEE Trans. Microw. Theory Techn., 2026, doi:10.1109/TMTT.2026.3729863",
+      "cite": "B. Kim, \"rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave Engineering,\" IEEE Trans. Microw. Theory Techn., vol. 74, no. 10, pp. 8796-8810, Oct. 2026, doi:10.1109/TMTT.2026.3729863",
       "supersedes": {
         "batch": "f1abd0bff18d",
         "cases": ["grin-lens", "grin-lens-fan"],

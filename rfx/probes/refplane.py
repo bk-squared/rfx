@@ -1,17 +1,13 @@
 """Reference-plane port waves for the lumped/wire S-matrix path.
 
-The closed-box flux measurement motivates reference planes: the
-port-cell wave definitions at a wire port are near-field-dominated (0 cells
-from the discontinuity) and do not conserve power against a leak-free
-closed-box referee, while line V/I measured a few cells outboard on the
-uniform line does — the zero-free-parameter conservation identity
-``(|f|^2 - |b|^2)/Re(Zc)`` closed at +1.19% -> -0.28% at all 9 bins and the
-implied |S21| landed within ~2.5% of the box referee at all bins (shipped
-port-cell extractor: 33-47% off).  This module measures port waves at
-reference planes instead of at the port cells, for the whole opted
-S-matrix block when at least two ports opt in.
+The default S of a lumped or wire port is referred to the port itself and to
+its declared resistance. This module measures port waves at reference planes
+on the line instead, referred to the measured line impedance, for the whole
+opted S-matrix block when at least two ports opt in. On a uniform line
+``(|f|^2 - |b|^2)/Re(Zc)`` agreed with the flux through a closed box within
+1.2 % at all 9 bins.
 
-Method (conventions anchored by the closed-box flux measurement above):
+Method (conventions anchored by that closed-box flux measurement):
 
 * Plane V = vertical-E GAP line integral at an integer Yee plane N cells
   outboard (into the DUT) along the line axis — over the port's

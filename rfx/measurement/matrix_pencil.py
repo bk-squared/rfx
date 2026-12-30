@@ -281,8 +281,8 @@ def _channel_divisors(Yd: np.ndarray, rms: np.ndarray, columns: int,
 
 
 def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
-            pencil_parameter: float, max_rank=None, svd="full", fits=None, leak: float = 0.0,
-            project_dc=False):
+            pencil_parameter: float, max_rank=None, svd="full", fits=None, full_fits=False,
+            leak: float = 0.0, project_dc=False):
     """Side-by-side stacked matrix pencil on ``Yd (Nd, C)``.
 
     ``leak`` is the norm below which a singular value cannot be told from
@@ -312,7 +312,7 @@ def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *,
     if svd == "partial":
         from rfx.measurement._hankel_svd import _partial_svd
 
-        result = _partial_svd(Yd.astype(np.complex128) / divisors, L, sv_rel, fits)
+        result = _partial_svd(Yd.astype(np.complex128) / divisors, L, sv_rel, fits, full_fits=full_fits)
         if result.cause:
             return result
         U, sv, Vh = result.u, result.s, result.vh
@@ -372,11 +372,8 @@ def _to_original_rate(lam_dec: np.ndarray, D: int, dt: float, guard):
     return np.log(lam_dec) / (int(D) * float(dt)), n_guard, lam_dec
 
 
-def _fit_residues(Y_win: np.ndarray, s: np.ndarray, dt: float, *,
-                  column_reference: bool = False) -> np.ndarray:
-    """Fit bounded exponential columns and return start- or column-referenced residues."""
-    if s.size == 0:
-        return np.zeros((0, Y_win.shape[1]), dtype=np.complex128)
+def _residue_triangle(Y_win: np.ndarray, s: np.ndarray, dt: float):
+    """Triangle of [normalized exponential columns, record] and the columns' norms."""
     length, channels = Y_win.shape
     rank = s.size
     plan = _residue_block_plan(length, rank, channels)
@@ -399,11 +396,22 @@ def _fit_residues(Y_win: np.ndarray, s: np.ndarray, dt: float, *,
         block = np.concatenate((rows(start, stop) / norms,
                                 Y_win[start:stop].astype(np.complex128)), axis=1)
         triangle = np.linalg.qr(np.concatenate((triangle, block)), mode="r")
+    return triangle, norms
+
+
+def _fit_residues(Y_win: np.ndarray, s: np.ndarray, dt: float, *,
+                  column_reference: bool = False) -> np.ndarray:
+    """Fit bounded exponential columns and return start- or column-referenced residues."""
+    if s.size == 0:
+        return np.zeros((0, Y_win.shape[1]), dtype=np.complex128)
+    length, rank = len(Y_win), s.size
+    triangle, norms = _residue_triangle(Y_win, s, dt)
     cutoff = np.finfo(np.float64).eps * max(length, rank)
     coef = np.linalg.lstsq(triangle[:rank, :rank], triangle[:rank, rank:], rcond=cutoff)[0]
     residues = coef / norms[:, None]
     if not column_reference:
-        residues[growing] *= np.exp(-end * s[growing])[:, None]
+        growing = s.real > 0
+        residues[growing] *= np.exp(-((length - 1) * float(dt)) * s[growing])[:, None]
     return residues
 
 

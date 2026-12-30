@@ -96,11 +96,8 @@ def compute_mixed_s_matrix(
     substrate poles. An AccuracyWarning names affected microstrip ports.
 
     MAGNITUDE CHANNEL (``magnitude_channel``, default ``"flux"``):
-    the mixed-family falsifier battery + an independent Poynting-flux referee
-    measured the port-cell V*I accounting undercounting delivered
-    power ~3x at a wire probe feed (near-field deflation) and
-    the analytic Hammerstad-Jensen Z0 anchor diverging from the
-    measured line ratio on an interface-aligned mesh. Off-diagonal
+    the analytic Hammerstad-Jensen Z0 of the microstrip waves differs from
+    the measured line ratio on an interface-aligned mesh. Off-diagonal
     MAGNITUDES are therefore taken from Poynting flux by default:
     each MSL port's share of its chamber at probe 0 gives the net power
     on that line, a receiving lumped or wire port takes the loss in its
@@ -120,9 +117,7 @@ def compute_mixed_s_matrix(
 
     * **Neither diagonal is verified on this lane, and the returned
       diagonal is not always the measured one.** Two separate
-      findings: (a) the wire port-cell V*I accounting was measured
-      undercounting delivered power ~3x against an independent
-      Poynting referee (at a near-field-dominated vertical probe), and on an end-fed
+      findings: (a) on an end-fed
       fixture the MSL probe plane's local ``V/I`` was ~591 ohm and
       strongly reactive while the reported ``|S22|`` was 0.03 — those
       cannot both be right. (b) With ``enforce_passivity=True`` (the
@@ -151,10 +146,10 @@ def compute_mixed_s_matrix(
       still detects power GAIN, i.e. ``P_arr > P_net``). The
       independent internal check on this channel is RECIPROCITY:
       ``S_ij`` and ``S_ji`` come from different runs with different
-      normalizations, so their agreement is real evidence. It runs
-      automatically on every extraction (see ``reciprocity_tol``),
-      audits the RAW matrix, and is the check that a wrong diagonal
-      trips.
+      normalizations, so their agreement is real evidence. It is judged
+      on the RAW matrix (see ``reciprocity_tol``) between two microstrip
+      ports only: the column driven at a lumped or wire port is refused
+      (NaN), so a model with one microstrip port has no such check.
     * The returned ``S`` warns (``AccuracyWarning``, nothing changed)
       where its largest singular value exceeds ``1 + 1e-2``; on a bin
       with a refused (NaN) column, the finite columns are judged as a

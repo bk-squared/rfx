@@ -171,7 +171,7 @@ def test_real_finite_monitor_uses_declared_axes_and_tukey_alpha(axis, component)
     np.testing.assert_allclose(np.sum(monitor.dA), .002 * .004, rtol=2e-6)
     np.testing.assert_allclose(np.sum(monitor.dA2), .002 * .004, rtol=2e-6)
     n = np.arange(1, 9)
-    weights = .5 * (1 - np.cos(2 * np.pi * n / 7))
+    weights = .5 * (1 - np.cos(2 * np.pi * (n - 1) / 7))
     expected = np.sum(np.asarray(result.time_series)[:, 0] * weights
                       * np.exp(-2j * np.pi * 3e9 * n * result.grid.dt)) * result.grid.dt
     assert abs(expected) > 0

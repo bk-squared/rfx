@@ -204,6 +204,11 @@
       "kind": "neighbour"
     },
     {
+      "file": "rfx/boundaries/_face_frame.py",
+      "function": "apply_framed_faces",
+      "kind": "boundary"
+    },
+    {
       "file": "rfx/boundaries/cpml.py",
       "function": "apply_cpml_e",
       "kind": "neighbour"
@@ -644,6 +649,16 @@
       "file": "rfx/measurement/current_moments.py",
       "function": "slab_curl_h",
       "kind": "difference"
+    },
+    {
+      "file": "rfx/measurement/decay.py",
+      "function": "_curl_share.slope",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/measurement/decay.py",
+      "function": "_curl_share.slope",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/measurement/farfield.py",
