@@ -343,7 +343,9 @@ Most of these used to run and return a wrong or incomplete result. What to do in
 - **A PEC `Cylinder` that ends flush on a PEC or PMC wall, or slightly past it, with
   conformal PEC** (#3194). In a test cavity its resonance read 0.9 to 1.7 % low.
 - **Smoothed dielectric faces that lie on a sample plane** (#3521). Symmetric
-  structures are now smoothed symmetrically.
+  structures are now smoothed symmetrically where the coordinate equals the plane to
+  the last digit. One digit off, a second body at that face still moved a resonance;
+  2.3.2 corrects this for coordinates that are off by rounding.
 - **Filled guides in `solve_waveguide_modes`** (#3151). For relative permittivity 4,
   the propagation constant became real at a quarter of the vacuum cutoff instead of
   at half.
