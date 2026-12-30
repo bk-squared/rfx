@@ -4,7 +4,7 @@ import warnings
 import numpy as np
 import pytest
 
-from rfx import Box, GaussianPulse, ModulatedGaussian, Simulation
+from rfx import Box, CWSource, GaussianPulse, ModulatedGaussian, Simulation
 from rfx.probes.settling import probe_record_settling_witness
 
 DT, FREQS, STEPS = 1e-12, np.array([4e9, 6e9, 8e9]), 4000
@@ -94,7 +94,8 @@ def test_a_weak_probe_that_is_settled_keeps_the_pass():
 
 @pytest.mark.parametrize("waveform, probe, status, warned", [
     (GaussianPulse(f0=3e9, bandwidth=.8), .08, "pass", False), (ModulatedGaussian(f0=3e9, bandwidth=.35), .08, "pass", False),
-    (ModulatedGaussian(f0=3e9, bandwidth=.42), .08, "pass", True), (ModulatedGaussian(f0=3e9, bandwidth=.42), .018, "fail", True)])
+    (ModulatedGaussian(f0=3e9, bandwidth=.42), .08, "pass", True), (ModulatedGaussian(f0=3e9, bandwidth=.42), .018, "fail", True),
+    (CWSource(f0=3e9), .08, "undetermined", False)])
 def test_the_static_field_of_a_pulse_fails_at_a_near_probe_and_is_named_for_a_plane_no_probe_sees(waveform, probe, status, warned):
     sim = Simulation(freq_max=6e9, domain=(.09, .06, .06), dx=.002, boundary="cpml", cpml_layers=8)
     sim.add_source((.014, .03, .03), "ez", waveform=waveform, amplitude_kind="current")

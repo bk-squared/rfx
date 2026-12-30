@@ -22,11 +22,12 @@ def drive_static_sentence(sim, dt, n, freqs, outputs):
     """What the drives leave standing near themselves, for outputs that no verdict covers; empty below 1 %.
 
     A soft source leaves the charge that its pulse sums to. Close to it the field at ``f`` is that of the same charge
-    moved at ``f``, so the share that is missing there is the net integral of the pulse over its transform.
+    moved at ``f``, so the static part there is the net integral of the pulse over its transform. A drive that is still on
+    when the record ends has no net integral yet and is left out.
     """
     from rfx.api._port_kind import is_soft_source
     from rfx.core.jax_utils import is_tracer
-    from rfx.measurement.record_end import _drive_samples
+    from rfx.measurement.record_end import _drive_samples, source_end_step
     from rfx.measurement.ringdown_tail import plain_dft
 
     if dt is None or n is None or is_tracer(dt) or is_tracer(freqs):
@@ -41,6 +42,8 @@ def drive_static_sentence(sim, dt, n, freqs, outputs):
             samples = np.asarray(_drive_samples(entry.waveform, int(n), dt), dtype=float).reshape(-1)
         except (TypeError, ValueError, AttributeError):
             continue
+        if source_end_step([(samples, 0.)], int(n), dt) is None:
+            continue
         size = np.abs(plain_dft(samples[:, None], dt, freqs))[:, 0]
         share = np.divide(abs(samples.sum()) * dt, size, out=np.zeros(freqs.size), where=size > 0)
         if np.isfinite(share).all() and share.max() > worst:
@@ -48,8 +51,9 @@ def drive_static_sentence(sim, dt, n, freqs, outputs):
     if at is None:
         return ""
     return (f"the pulse of the {at.component} source at {tuple(float(x) for x in at.position)} has a net time integral and leaves "
-            f"a static field. Close to it about {worst:.3g} of a spectrum at {freq:.6g} Hz is missing at any record length, less "
-            f"farther away, and in time none where a loss drains the charge. The settling check counts this at probes, "
+            f"a static field. Close to it a record of any length misses, at {freq:.6g} Hz, about {worst:.3g} of what it holds of this "
+            f"source alone. Farther away it is usually less, but a resonant structure can hold more; where a loss drains the charge it "
+            f"goes away in time. The settling check counts this at probes, "
             f"not for {outputs}. Use a pulse whose time integral is zero, such as GaussianPulse")
 
 
