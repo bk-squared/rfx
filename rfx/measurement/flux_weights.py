@@ -151,9 +151,9 @@ def _monitor_nodes(grid, axis, index):
             raise TracedStructureRefusal(
                 f"A flux monitor does not take traced cell widths along the periodic axis {name}. "
                 "Use a concrete mesh on that axis.")
-    return GridCoords(*(TracedNodes(jnp.asarray(grid.cells(a))) if a in live else
-                        _axis_node_positions(host_cells(grid, a), getattr(grid, f"pad_{'xyz'[a]}_lo"))
-                        for a in range(3)), grid.shape)
+    x, y, z = (TracedNodes(jnp.asarray(grid.cells(a))) if a in live else
+               _axis_node_positions(host_cells(grid, a), getattr(grid, f"pad_{'xyz'[a]}_lo")) for a in range(3))
+    return GridCoords(x, y, z, grid.shape)
 
 
 def grid_flux_monitor(grid, *, axis, index, freqs, pmc_faces=(), periodic=None, **kwargs):
@@ -189,9 +189,9 @@ def grid_flux_monitor(grid, *, axis, index, freqs, pmc_faces=(), periodic=None, 
         normal_cells = np.asarray(host_cells(grid, axis))
         normal = np.r_[normal, normal[-1] + normal_cells[-1]]
         h_weights = normal_weights(normal, index, uniform=np.all(normal_cells == normal_cells[0]))
-    widths = [None if isinstance(x, TracedNodes) else np.asarray(host_cells(grid, a))
-              for x, a in zip(nodes, tangential)]
-    return commit_to_device(init_flux_monitor(axis, index, freqs, grid.shape, *widths,
+    first, second = [None if isinstance(x, TracedNodes) else np.asarray(host_cells(grid, a))
+                     for x, a in zip(nodes, tangential)]
+    return commit_to_device(init_flux_monitor(axis, index, freqs, grid.shape, first, second,
                              node_coords=tuple(nodes), periodic_axes=periodic_axes,
                              pmc_faces=pmc_faces, normal_h_weights=h_weights, **kwargs),
                             single_committed_device(freqs))
