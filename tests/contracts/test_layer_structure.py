@@ -968,6 +968,7 @@ def test_check_refuses_a_five_file_definition_even_when_the_baseline_lists_it(sy
 ], ids=["from-package", "import-as", "dotted"])
 def test_attribute_read_through_a_module_import_is_refused(synthetic, route, alias):
     path = "rfx/stepping/__init__.py"
+    write(synthetic, "rfx/__init__.py", "")
     write(synthetic, "rfx/model/walls.py", "def apply(): pass\n")
     write(synthetic, SIM, "from rfx.model.walls import apply\ndef helper(): pass\n")
     write(synthetic, path, f"def local():\n    {route}\n    return {alias}.helper, {alias}.apply\n")
