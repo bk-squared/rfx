@@ -354,21 +354,23 @@ mesh into the same array changes the models built before, also one that has alre
 Tracker: #1958
 
 With `conformal_pec=True` or a `Boundary(conformal=True)`, both off by default, metal stands at its drawn face, but the
-dielectric below it ends at a mesh line. Where the contact lies less than half a cell past a mesh line, a layer of air that
-nobody drew stays between them, and resonances whose electric field stands on that face come out too high. Contact 0.2 mm
-past a line of a 1 mm mesh, relative permittivity 38:
+dielectric ends at a mesh line. Where less than half a cell of the dielectric lies between its last mesh line and the metal, a
+layer of air that nobody drew stays between them, and resonances whose electric field stands on that face come out too high.
+Relative permittivity 38, with 0.2 mm of it past the last line of a 1 mm mesh:
 
 | Model | Lowest resonance |
 |---|---:|
-| 2-D, metal lid on the dielectric | 14.8 % high |
-| 3-D, metal lid drawn as a `Box` or as a `Cylinder` | 9.3 % high |
-| 3-D, round metal post 14 mm across standing on the dielectric | 36 % high |
+| 2-D, metal lid on the dielectric | 15 % high (25 % with 0.4 mm past the line) |
+| 3-D, metal lid drawn as a `Box` or as a `Cylinder` | 9 % high |
+| 3-D, round metal post 14 mm across standing on the dielectric | about 35 % high |
 
-**A finer mesh does not show it:** the post gives 1.165 GHz on 1 mm cells and 1.160 GHz on 0.667 mm, where 0.854 GHz is
-right. For the post preflight says "All checks passed"; for a `Box` lid it names the metal's faces. No message names the
+**A finer mesh can hide it:** the post gives 1.165 GHz on 1 mm cells and 1.158 GHz on 0.5 mm, where about 0.86 GHz is right.
+On 0.333 mm cells more than half a cell lies there, and it gives 0.856 GHz. In `run()` preflight says "All checks passed" for
+the post and the `Cylinder` lid; for a `Box` lid, and in `sim.preflight()`, it names the metal's faces. No message names the
 dielectric.
 
-What to do: put the contact on a mesh line.
+What to do: choose `dx` so that the contact lies on a mesh line (a graded mesh refuses conformal metal), or draw the
+dielectric on into the metal to the next mesh line.
 
 ### One wall named in two `add_wall_loss` calls loses less, not more.
 
@@ -394,8 +396,10 @@ a block of 4 x 8 x 8 mm in a closed box of 20 mm:
 | 1e-9 | 99.6 % | 99.5 % |
 | 1e-12 | 100 %, the permittivity moved by 1e-5 | 100 % |
 
+The floor acts on the gradient of each cell, so a design with more cells meets it at a larger objective.
+
 What to do: divide the objective by a fixed reference in its own unit, such as the incident power or the value of the first
-design. `minimize` with `"gcmma"` or `"mma"` has [an entry of its
+design. `minimize` with its default method has the same floor; `"gcmma"` and `"mma"` have [an entry of their
 own](#minimize-with-gcmma-or-mma-leaves-a-minimum-when-the-objective-is-a-very-small-number).
 
 ### Three wrong results whose message names something else.
