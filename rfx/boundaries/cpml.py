@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -223,16 +224,20 @@ def _of_end_cell(profile, grid, face, width):
     Where a declared window leaves that cell out, ``width`` is its declared number. The profile is then formed on the
     host and the step divides by the number, so every execution path holds the same bits. The step multiplies each
     curl over the width by c or by 1/κ - 1 and by nothing else, so the derivative of the division goes with c and κ.
+    Outside a compiled call the values are put where the cell is, so a derivative finds its way back to the cell.
     """
     if is_tracer(width) or not hasattr(grid, "cells") or not is_tracer(cells := grid.cells(face[0])):
         return profile(grid.dt, width)
+
+    def declared(dt, cell):
+        p = profile(dt, width)
+        return p if is_tracer(cell) or not cell.committed else jax.device_put(p, cell.sharding)
 
     def at_cell(dt, cell):
         p, ratio = profile(dt, cell), width / cell
         return p._replace(c=p.c * ratio, kappa=1.0 / (1.0 + (1.0 / p.kappa - 1.0) * ratio))
 
-    return si_value_eps_r_grad(lambda dt, _: profile(dt, width), at_cell, grid.dt,
-                               cells[0 if face.endswith("lo") else -1])
+    return si_value_eps_r_grad(declared, at_cell, grid.dt, cells[0 if face.endswith("lo") else -1])
 
 
 def _pad_profile_at_end(p: CPMLParams, n_active: int, n_alloc: int) -> CPMLParams:
