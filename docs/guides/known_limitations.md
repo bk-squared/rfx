@@ -609,10 +609,11 @@ sheet resistance depends on `sigma_bulk` even above that threshold.
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_moved_bodies_on_traced_mesh.py::test_a_face_on_another_node_stops_the_run_in_every_calling_mode)
 
 A body keeps the metres it was drawn in, and a cell belongs to it when its centre lies inside. Traced cell widths may differ
-from `nominal_profiles` as long as every body keeps its cells; then a run equals the one with the body drawn on the moved
-nodes (within 1×10⁻⁴ of the record's peak in a closed 24 × 14 × 6 mm box on 1 mm cells, moves up to 0.4 mm). A run whose
-mesh puts a face on another node is refused in every calling mode, also with `skip_preflight=True`. In that box a slab of
-permittivity 4 moved by 0.8 mm had come out 37 % off, where the move itself changes the record by 23 %.
+from `nominal_profiles` as long as every body keeps its cells; then a run equals the one with the body drawn on the moved nodes
+(within 1×10⁻⁴ of the record's peak in a closed 24 × 14 × 6 mm box on 1 mm cells, moves up to 0.4 mm; more where the body hides
+the probe from the source and little field arrives). A run whose mesh puts a face on another node is refused in every calling
+mode, also with `skip_preflight=True`. In that box a slab of permittivity 4 moved by 0.8 mm had come out 37 % off, where the
+move itself changes the record by 23 %.
 
 A round body is refused as soon as one of its cells changes sides, and a sheet with `surface_impedance_f0=` as soon as it covers
 other mesh edges. Drawn exactly on nodes, such a sheet allows no move: draw its edges between nodes. A thin metal sheet stays on

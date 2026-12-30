@@ -1077,7 +1077,9 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     if pts is not None and radius is not None and traced and radius >= 0:
         if nominal_grid is not None and hasattr(nominal_grid, "is_traced"):
             from rfx.model.thin_wire import wire_widths
-            wire_sizes = wire_widths(nominal_grid)
+            from rfx.geometry.moved_bodies import nominal_mesh
+            declared = None if radius else nominal_mesh(nominal_grid)
+            wire_sizes = wire_widths(declared.grid if declared else nominal_grid)
             if not any(is_tracer(w) for w in wire_sizes):
                 node_axes = tuple(_axis_node_positions(w, getattr(nominal_grid, f"pad_{a}_lo"))
                                   for a, w in zip("xyz", wire_sizes))

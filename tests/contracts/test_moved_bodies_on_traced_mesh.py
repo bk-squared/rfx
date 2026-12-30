@@ -68,13 +68,15 @@ def empty(sim, x):
     pass
 
 
-def record(shift, body, *, entry="forward", steps=200, nominal=True, **options):
+def record(shift, body, *, entry="forward", steps=200, nominal=True, walls="pec", **options):
     """Traced widths leave the body where the nominal mesh has it; concrete ones draw it on the moved nodes."""
     traced = is_tracer(shift)
+    declared = {"x": CELLS if nominal == "plain" else NominalProfile(CELLS, ((3, 5), (7, 9)))} if nominal else None
+    absorber = {} if walls == "pec" else dict(cpml_layers=4)
     sim = Simulation(
-        freq_max=20e9, domain=(NX*D, 14*D, 6*D), dx=D, boundary=BoundarySpec(x="pec", y="pec", z="pec"),
+        freq_max=20e9, domain=(NX*D, 14*D, 6*D), dx=D, boundary=BoundarySpec(x=walls, y="pec", z="pec"),
         dx_profile=(jnp.asarray(CELLS) if traced else CELLS) + shift*STRETCH, dt=.36*D/299792458., dt_min_cell=.55*D,
-        nominal_profiles={"x": NominalProfile(CELLS, ((3, 5), (7, 9)))} if traced and nominal else None, snap="declared")
+        nominal_profiles=declared if traced else None, snap="declared", **absorber)
     body(sim, nodes(0. if traced else shift))
     sim.add_source((2*D, 6*D, 3*D), "ez", waveform=GaussianPulse(f0=15e9, bandwidth=.6))
     sim.add_probe((20*D, 8*D, 3*D), "ez")
@@ -125,6 +127,15 @@ def test_a_move_that_keeps_the_cells_runs_under_jit_and_equals_the_redrawn_model
 def test_metal_without_a_cell_is_refused_and_not_left_out(body, thing, nominal, call):
     with pytest.raises(Exception, match=f"PEC {thing} 'pec' is thinner than one cell|the {thing} of 'pec' holds no cell"):
         jax.block_until_ready(CALLS[call](lambda d: record(d, body, steps=8, nominal=nominal), 0.))
+
+
+@pytest.mark.parametrize("options", [dict(nominal="plain"), dict(walls="cpml"), dict(walls="cpml", skip_preflight=False)],
+                         ids=["plain widths", "absorber", "absorber and preflight"])
+def test_a_wire_of_radius_zero_follows_its_nodes_in_every_model(options):
+    options = dict(skip_preflight=True, **options) if "skip_preflight" not in options else options
+    moved = np.asarray(jax.jit(lambda d: record(d, wire, **options))(.8*D))
+    drawn = np.asarray(record(.8*D, wire, walls=options.get("walls", "pec")))
+    assert np.abs(moved - drawn).max() < 1e-4*np.abs(drawn).max()
 
 
 def test_a_wire_without_nominal_widths_is_refused():
