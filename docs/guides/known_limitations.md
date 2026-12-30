@@ -615,6 +615,15 @@ resonance changed by +0.001 per mm of layer thickness, relative to itself, where
 -0.093. Declare every cell you differentiate by in `traced_cells`, or leave smoothing off. A run in which the width of such a
 cell differs from the declared one is refused.
 
+### A gradient by the cell next to an absorber misses the absorber where `traced_cells` leaves that cell out
+
+Tracker: #2755
+
+The absorber copies the width of the last cell before it. With `NominalProfile(cells, traced_cells=(first, last))` and a window
+that leaves this cell out, the absorber takes the declared width, and the derivative by this cell lacks that part without a
+message, with and without smoothing. In a box of 12 cells with an absorber at both ends it was 1.3 % off at the first cell and 27 %
+at the last. The other cells are not affected. To differentiate by such a cell, put it into `traced_cells`.
+
 ### On a mesh with traced cell widths, metal that owns no cell is left out without a message
 
 Tracker: #3981
