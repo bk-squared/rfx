@@ -74,10 +74,45 @@ def test_a_ring_and_a_standing_field_of_almost_one_percent_each_fail_together():
     assert detail["status"] == "fail" and detail["static_share_per_bin"].max() < 1e-2
 
 
-def test_a_weak_probe_that_holds_only_rounding_keeps_the_pass():
-    noise = 1e-5 * np.random.default_rng(0).normal(size=STEPS)
-    _, detail = verdict(ring().astype(np.float32), noise.astype(np.float32))
-    assert detail["status"] == "pass" and detail["left_out_records"] == ["probe1(ez)"]
+NOISE = 1e-5 * np.random.default_rng(0).normal(size=STEPS)
+
+
+@pytest.mark.parametrize("weak", [NOISE, ring(decay=8000., size=1e-4)])
+def test_a_weak_probe_near_the_rounding_level_withdraws_the_pass_by_name(weak):
+    db, detail = verdict(ring().astype(np.float32), weak.astype(np.float32))
+    assert detail["status"] == "undetermined" and np.isnan(db)
+    assert detail["left_out_records"] == ["probe1(ez)"]
+    assert "probe1(ez) (peak " in detail["reason"] and "not told from rounding" in detail["reason"]
+
+
+def test_a_component_zero_by_symmetry_keeps_the_pass_where_its_cell_is_recorded():
+    series = np.stack([ring(), NOISE, ring()], axis=1).astype(np.float32)
+    options = dict(source_end_index=0, dt=DT, freqs=FREQS, freq_max=8e9)
+    _, lone = probe_record_settling_witness(series[:, :2], [(0, 2, 0, 1, 1, 1), (1, 2, 0, 9, 9, 9)], **options)
+    _, seen = probe_record_settling_witness(series, [(0, 2, 0, 1, 1, 1), (1, 2, 0, 9, 9, 9), (2, 0, 0, 9, 9, 9)], **options)
+    assert lone["status"] == "undetermined" and seen["status"] == "pass"
+    assert [row["name"] for row in seen["skipped_records"]] == ["probe1(ez)"]
+
+
+def test_a_strong_probe_does_not_hide_a_cavity_that_still_rings_behind_a_slot():
+    sim = Simulation(freq_max=18e9, domain=(.04, .02, .02), dx=1e-3, boundary="cpml", cpml_layers=10)
+    sim.add_material("lossy", eps_r=3., sigma=.02)
+    for lo, hi in (((.016, .002, .002), (.019, .009, .018)), ((.016, .012, .002), (.019, .018, .018)),
+                   ((.016, .009, .002), (.019, .012, .010)), ((.016, .009, .011), (.019, .012, .018)),
+                   ((.033, .002, .002), (.036, .018, .018)),
+                   ((.016, .002, .002), (.036, .005, .018)), ((.016, .015, .002), (.036, .018, .018)),
+                   ((.016, .002, .002), (.036, .018, .005)), ((.016, .002, .015), (.036, .018, .018))):
+        sim.add(Box(lo, hi), material="pec")
+    sim.add(Box((.028, .006, .006), (.032, .014, .014)), material="lossy")
+    sim.add_source((.006, .01, .01), "ez", waveform=GaussianPulse(f0=13e9, bandwidth=1.), amplitude_kind="current")
+    for x in (.010, .024):
+        sim.add_probe((x, .01, .01), "ez")
+    sim.add_dft_plane_probe(axis="x", coordinate=.024, component="ez", freqs=np.linspace(9e9, 17e9, 17), name="inside")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        witness = sim.run(n_steps=3000).settling_witness
+    assert witness["status"] == "undetermined" and "probe1(ez) (peak " in witness["reason"]
+    assert any("probe1(ez)" in str(w.message) for w in caught)
 
 
 def test_a_weak_probe_that_still_rings_withdraws_the_pass_by_name():

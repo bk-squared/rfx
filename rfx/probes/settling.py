@@ -285,8 +285,9 @@ def _with_left_out(selected, options, worst, detail):
     """A probe too weak to be judged at any frequency withdraws a pass, unless it passes by itself.
 
     The strongest probe of a component sets the level below which another is not judged. A part of the structure that
-    still rings behind a weak probe would then stay out of a verdict that says ``pass`` for the whole run. A record at
-    the rounding level of the strongest one of its component says nothing of that part and leaves the pass.
+    still rings behind a weak probe would then stay out of a verdict that says ``pass`` for the whole run. A record that
+    peaks near the rounding level of the strongest one of its component can hold a field or rounding, and its size does not
+    tell which, so it withdraws the pass without being judged.
     """
     from rfx.measurement.record_end import _ROUNDING_TAIL_EPS_MULTIPLE
     from rfx.sources.waveguide_port import settling_db_from_named_records
@@ -295,11 +296,17 @@ def _with_left_out(selected, options, worst, detail):
     if detail["status"] != "pass" or not rows:
         return worst, detail
     left_out = sorted(set.intersection(*(set(row["channels"]) for row in rows)))
-    failed = []
+    failed, advice = [], ""
     peaks = {name: float(np.max(np.abs(np.asarray(record)))) for name, record in selected}
     margin = _ROUNDING_TAIL_EPS_MULTIPLE * np.finfo(np.asarray(selected[0][1]).dtype).eps
     for name, record in selected:
-        if name in left_out and peaks[name] > margin * max(peaks[other] for other in peaks if other[-3:] == name[-3:]):
+        if name not in left_out:
+            continue
+        ratio = peaks[name] / max(peaks[other] for other in peaks if other[-3:] == name[-3:])
+        if ratio <= margin:
+            failed.append(f"{name} (peak {ratio:.2g} of the strongest, not told from rounding)")
+            advice = ". Where the component is zero by symmetry, add_vector_probe at that point shows it to be rounding"
+        else:
             db, own = settling_db_from_named_records([(name, record)], **options)
             _, own = _with_static([(name, record)], {}, options["dt"], options["freqs"], db, own)
             if own["status"] != "pass":
@@ -311,4 +318,4 @@ def _with_left_out(selected, options, worst, detail):
         **detail, "status": "undetermined", "db": float("nan"),
         "reason": f"{', '.join(failed)} stays below 1 % of the strongest probe of the same component at every frequency "
                   "read, so the verdict does not cover the part of the structure it stands in. Judge that part by a run "
-                  "with this probe alone, or remove the probe if nothing is read there"}
+                  "with this probe alone, or remove the probe if nothing is read there" + advice}

@@ -80,8 +80,11 @@ Tracker: #2030
 Of two probes of one field component the check leaves out, at each frequency, the one below 1 % of the other, wherever they
 stand. A probe left out at every frequency that does not pass alone makes the check read "undetermined" by name. A probe left
 out at only some of the frequencies is not named, and "pass" then says nothing about its part at those frequencies. Look at
-`settling_witness["dropped_per_bin"]`, or judge the weak part in a run with its probe alone. In single precision a probe that
-peaks below 0.03 % of the strongest one cannot be told from rounding: it leaves the "pass", and `left_out_records` lists it.
+`settling_witness["dropped_per_bin"]`, or judge the weak part in a run with its probe alone. In single precision a probe left out
+at every frequency that peaks below 0.03 % of the strongest one is not told from rounding, so the check reads "undetermined" and
+names it at any record length, also where it holds only rounding or has settled. Where the component is zero by symmetry, record its
+cell with `add_vector_probe`: the check then sees that it is rounding. Otherwise judge that part in a run with its probe alone or
+in double precision, or remove the probe if nothing is read there.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
@@ -1846,7 +1849,7 @@ The run ends when the energy in the box has fallen to the given share of its val
 A part that holds little of that energy can still ring then. In two metal rooms joined by a narrow opening, the source
 in the lossy one, `until_decay=1e-3` ends while the spectrum in the other room is 39 % of its peak off.
 The settling check of the finished run says so where a probe sees it, and without a probe the run says that nothing was judged.
-Where a stronger probe of the same field component stands elsewhere, the check says `undetermined` and names the weak probe, unless that probe passes alone.
+Where a stronger probe of the same field component stands elsewhere, the check says `undetermined` and names the weak probe, unless that probe is above the rounding level and passes alone.
 What to do: put a probe in the weakly fed part and read its verdict, or give a fixed `n_steps`.
 
 ### An open plane-wave scene can run `until_decay` far past its drive end.
