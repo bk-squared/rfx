@@ -642,11 +642,22 @@ class TailShareWitness(NamedTuple):
     growing_poles: tuple = ()
     echo_bound: object = None
     undamped_poles: tuple = ()
+    levels_per_channel: object = None
+
+
+def _constant_left(model, window, lo):
+    """What stays of each channel for ever: the mean of its window without the poles whose tail is counted.
+
+    Poles and constant then add up to the record however the fit splits a decay much longer than it.
+    """
+    steps = np.arange(lo, lo + len(window)) - model.n_ref
+    terms = np.exp(np.outer(steps, np.asarray(model.s) * model.dt)).mean(axis=0)
+    return np.mean(window, axis=0) - terms @ np.asarray(model.c)
 
 
 def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
-                       scale_groups=None, _channel_labels=None, _tails=None,
+                       scale_groups=None, _channel_labels=None, _tails=None, _levels=None,
                        _window_starts=None, _modal_read=None, _screen, _identity):
     """Judge per-bin pole tails by agreement between two source-free windows.
 
@@ -858,6 +869,11 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                 return replace(model, s=model.s[keep], c=model.c[keep])
 
             main, other = resolved_nonstatic(main), resolved_nonstatic(other)
+            if _levels is not None:
+                left = [_constant_left(model, y[lo:hi], lo)
+                        for model, lo, hi in ((main, start, n), (other, check_start, check_stop))]
+                for col, channel in enumerate(channel_names):
+                    _levels[channel] = tuple(level[col] * scale[col] for level in left)
             tail = tail_dft(main, n - 1, bins)
             alt = tail_dft(other, n - 1, bins)
             if _tails is not None:
@@ -1014,16 +1030,18 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
 
     records = tuple(records)
     tails: dict[str, tuple] = {}
+    levels: dict[str, tuple] = {}
     windows: dict[int, tuple] = {}
     result = _channel_tail_attempt(
         records, dt, source_end, freqs, identification=identification, freq_max=freq_max,
         rounding_groups=rounding_groups if reader is None else None,
         _record_results=_record_results, known_drives=known_drives,
         n_record=n_record, scale_groups=scale_groups, _channel_labels=_channel_labels,
-        _tails=tails, _window_starts=windows, _modal_read=_modal_read, _screen=screen,
+        _tails=tails, _levels=levels, _window_starts=windows, _modal_read=_modal_read, _screen=screen,
         _identity=reader is None)
     result = result._replace(tails_per_channel={k: v[0] for k, v in tails.items()},
                              second_tails_per_channel={k: v[1] for k, v in tails.items()},
+                             levels_per_channel=levels,
                              window_starts=windows)
     if reader is None:
         return result

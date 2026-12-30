@@ -65,7 +65,10 @@ including the circular presets, the default is
 `ramp_steps` counts cycles of `f0`, not time steps.
 
 `GaussianPulse` starts from zero and its time integral is zero, so a soft
-source driven by it leaves no static field behind. Both Gaussian pulses have
+source driven by it leaves no static field behind. A soft source driven by
+`ModulatedGaussian` leaves one: at its default bandwidth it was 9 % of the
+spectrum at half of `f0` on a plane 18 mm away. The settling check fails
+such a run where a probe sees it, and the run warns when it reads planes, flux or far fields; ports are not affected. Both Gaussian pulses have
 the width τ = 1/(π·f0·bandwidth) and an envelope centred at t0 = `cutoff`·τ
 after the start.
 For `GaussianPulse`, `cutoff` (default 3) must be at least 2.5; a smaller one

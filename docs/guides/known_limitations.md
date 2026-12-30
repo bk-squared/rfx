@@ -63,20 +63,30 @@ total for windows of about 2000 samples on one core of a desktop computer.
 Tracker: #1668
 
 `add_source` and `add_polarized_source` with any waveform whose time integral is not zero leave a field that never decays.
-DFT planes, flux, far field and probe spectra are then off, a longer run does not help, and the settling check says "pass".
+DFT planes, flux, far field and probe spectra are then off, and a longer run does not help. The settling check counts the
+part that is missing for each probe. It does not count it for a DFT plane, a flux monitor or a far-field box: a static field falls
+off faster than the wave, so a far probe can read "pass" while a plane near the source is off. A run with such an output warns when a pulse that has
+ended leaves more than 1 % close to its source, and gives that share, from the pulse alone. In a resonant structure a plane can
+be off by more than that share, and by more than 1 % without the warning. Put a probe where the plane is to have it judged.
 In an empty box, 18 mm from the source and at half the centre frequency of 3 GHz, a plane was off by 0.1 % at bandwidth 0.35,
 9 % at the default 0.5 and 19 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
 most 0.35. A circular source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by
 default: give it a `ModulatedGaussian` of at most 0.35. Ports are not affected.
 
-### A strong probe can hide a weak one from the settling check
+### A strong probe can hide a weak one from the settling check at single frequencies
 
 Tracker: #2030
 
 Of two probes of one field component the check leaves out, at each frequency, the one below 1 % of the other, wherever they
-stand. "pass" then says nothing about a weakly fed part. Behind a slot of 1 x 3 mm in a metal box the check read "pass" at
--142 dB while a plane inside the box was 34 to 130 % off. Look at `settling_witness["dropped_per_bin"]`, or judge the weak
-part in a run with its probe alone.
+stand. A probe left out at every frequency that does not pass alone makes the check read "undetermined" by name. A probe left
+out at only some of the frequencies is not named, and "pass" then says nothing about its part at those frequencies. Look at
+`settling_witness["dropped_per_bin"]`, or judge the weak part in a run with its probe alone. In single precision a probe left out
+at every frequency that peaks below 0.03 % of the strongest one is not told from rounding, so the check reads "undetermined" and
+names it at any record length, also where it holds only rounding or has settled. Where the component is zero by symmetry, record its
+cell with `add_vector_probe`: the check then sees that it is rounding. Otherwise judge that part in a run with its probe alone or
+in double precision, or remove the probe if nothing is read there. In a run that reads only S-parameters, a probe left
+out in this way does not withdraw the verdict of the ports. A probe that fails, or whose record cannot be fitted, still does: remove
+it if nothing is read there.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
@@ -1877,7 +1887,8 @@ The run ends when the energy in the box has fallen to the given share of its val
 A part that holds little of that energy can still ring then. In two metal rooms joined by a narrow opening, the source
 in the lossy one, `until_decay=1e-3` ends while the spectrum in the other room is 39 % of its peak off.
 The settling check of the finished run says so where a probe sees it, and without a probe the run says that nothing was judged.
-What to do: put a probe in the weakly fed part, or give a fixed `n_steps`.
+Where a stronger probe of the same field component stands elsewhere, the check says `undetermined` and names the weak probe, unless that probe is above the rounding level and passes alone.
+What to do: put a probe in the weakly fed part and read its verdict, or give a fixed `n_steps`.
 
 ### An open plane-wave scene can run `until_decay` far past its drive end.
 

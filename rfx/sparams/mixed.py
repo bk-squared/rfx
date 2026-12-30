@@ -231,6 +231,7 @@ def compute_mixed_s_matrix(
     else:
         freqs_arr = np.asarray(freqs)
     n_freqs_used = int(freqs_arr.shape[0])
+    declared_steps = n_steps
     if n_steps is None:
         from rfx.stepping.step_count import uniform_steps_for_periods
         n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
@@ -530,7 +531,8 @@ def compute_mixed_s_matrix(
         cond_a=cond_a,
     )
     _warn_if_ringdown_truncated(
-        settling_db_runs, port_names, num_periods=num_periods, witnesses=settling_details,
+        settling_db_runs, port_names, n_steps=declared_steps,
+        num_periods=None if declared_steps else num_periods, witnesses=settling_details,
     )
     if passivity_correction is not None and not is_tracer(passivity_correction):
         _warn_if_passivity_projected(passivity_correction, freqs_arr)

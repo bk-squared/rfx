@@ -98,8 +98,8 @@ The four states:
 | `status` | Meaning | What to do |
 |---|---|---|
 | `pass` | At every frequency the result reads, the estimated part of the value beyond the end of the run is at most 1 % of the value (−40 dB), and the identification window holds at least 2.05 longest round trips of the realized domain and materials. A wave that cancels into the rounding of its records, such as the reflection of an empty waveguide, is compared with those records instead: a reflection below about 1.2e-4 (−78 dB) then passes as small, and its digits are not a measured value. | Nothing for the simulation time. Check the mesh next. |
-| `fail` | At some frequency that share is above 1 %. `worst_freq_hz` names it. | Run longer, or use [tail extrapolation](#tail-extrapolation-by-matrix-pencil). |
-| `undetermined` | The check could not be formed: the source was still on at the end of the run, the record ended before the drive has passed a far-field box, DFT plane, flux monitor or current-moment monitor (the drive's end plus a light-speed transit; `coverage` names it, and `run()` warns once, combining coverage and echo-bound reasons when both refuse), the identification window holds fewer than 2.05 longest round trips of the realized domain and materials (which turns a `pass` into `undetermined` with NaN dB, while a `fail` stays `fail`), the part of the run after the source is too short to fit, no decaying term was found, a receiving port recorded no field throughout the run (it may be isolated, or the run may have ended before the wave arrived), the two fits disagree on whether a frequency passes, a growing term was found (the warning names each growing pole once and stops advising a longer record), or the fit would exceed its memory bound (when every reported row is refused only by the memory bound, the warning reads `"cannot judge (identification refused by the memory bound)"` rather than `"NOT PASSED"`). `reason` says which. | Not a pass. Run longer; if the reason is a growing term, look for an instability first (a longer record carries a larger error from it); if the reason is the memory bound, raise `IDENTIFY_MEMORY_BOUND_BYTES` or decimate/shorten the window. |
+| `fail` | At some frequency that share is above 1 %. `worst_freq_hz` names it. | Run longer, or use [tail extrapolation](#tail-extrapolation-by-matrix-pencil). If `reason` names a static field, change the pulse instead. |
+| `undetermined` | The check could not be formed: the source was still on at the end of the run, the record ended before the drive has passed a far-field box, DFT plane, flux monitor or current-moment monitor (the drive's end plus a light-speed transit; `coverage` names it, and `run()` warns once, combining coverage and echo-bound reasons when both refuse), the identification window holds fewer than 2.05 longest round trips of the realized domain and materials (which turns a `pass` into `undetermined` with NaN dB, while a `fail` stays `fail`), the part of the run after the source is too short to fit, no decaying term was found, a receiving port recorded no field throughout the run (it may be isolated, or the run may have ended before the wave arrived), the two fits disagree on whether a frequency passes, a probe stays below 1 % of the strongest probe of the same component at every frequency read and does not pass alone, or is so weak (below 0.03 % in single precision) that it is not told from rounding (`reason` names it; this one does not apply to a run that reads only S-parameters), a growing term was found (the warning names each growing pole once and stops advising a longer record), or the fit would exceed its memory bound (when every reported row is refused only by the memory bound, the warning reads `"cannot judge (identification refused by the memory bound)"` rather than `"NOT PASSED"`). `reason` says which. | Not a pass. Run longer; if the reason is a growing term, look for an instability first (a longer record carries a larger error from it); if the reason is the memory bound, raise `IDENTIFY_MEMORY_BOUND_BYTES` or decimate/shorten the window. |
 | `absent` | The run reads nothing at a frequency (no S-parameters, DFT planes, flux or far field; only probe time series), or a far-field box, DFT plane, flux monitor or current-moment monitor is read with no probe recording the fields it comes from. | Not a pass. With probe time series alone, judge their decay yourself, as in [Quick Start](/rfx/start/first-simulation/). For a far-field box, DFT plane, flux monitor or current-moment monitor, add a probe away from every source and port, somewhere the field is live. |
 
 `result.settling_db` is the worst share in dB; it is NaN or `None` when the
@@ -137,12 +137,16 @@ run used `until_decay` and the other a fixed `n_steps`.
 The threshold compares the energy of the whole box. A part that holds little of
 it, such as a weakly fed cavity, can still ring when the threshold is met. The
 settling check of the finished run reports that where a probe sees it. Put a
-probe there, or use a longer fixed `n_steps`.
+probe there, or use a longer fixed `n_steps`. If a stronger probe stands
+elsewhere, the check may read `undetermined` and name the weak one: the run is
+not judged there, so look at that probe alone.
 
 In a lossy dielectric the run can last longer than the field rings: charge
 moved onto the dielectric's surfaces during the drive relaxes with the time
-constant ε/σ afterwards. That field is quasi-static, outside the band, and the
-record stays correct; the stop record says what ended the run.
+constant ε/σ afterwards. After the default pulse that field is too weak in the
+band to change the result. After a pulse with a net time integral, such as
+`ModulatedGaussian`, it can be several percent of a spectrum; the settling check
+counts it. The stop record says what ended the run.
 
 Closed PEC boxes on the uniform mesh use the same after-drive energy rule.
 A lossy box can reach the threshold; a lossless box can reach `decay_max_steps`
@@ -226,10 +230,16 @@ round trips of the realized domain and materials (`settling_echo_bound`, with
 dispersive susceptibility bound, rounded up by 1 float32 ULP). For a plane wave, the source's end for each record is the end of the
 waveform plus the travel time from the source plane to each corner of the
 plane-wave box and from there to that record, so an echo from the target is not read as ringing. A term that does not change with time (a static field left by the source)
-is exempt, because it does not ring. It still enters DFT planes, flux, far fields and
-probe spectra: a soft source with a `ModulatedGaussian` of bandwidth 0.5 put a plane 8 to 10 % off at
-half its centre frequency while the check said `pass`, and a longer run did not help. Use `GaussianPulse`
-for such a source, or a bandwidth of at most 0.35 ([Known limitations](/rfx/support/known-limitations/)). A growing term above 1 % of a frequency's
+does not ring, but a spectrum read from a finite record misses its part after the
+end: at frequency f a constant a is short by a/(2πf). The check adds that share for
+each probe (`static_share_per_bin`). Together with the ringing part
+it must stay below 1 %; the `settling_db` of a run that passes gives the ringing part alone. DFT planes,
+flux and far fields are judged by the probes alone. For them the run warns when the pulse
+leaves more than 1 % close to its source: put a probe where you read the plane. A longer
+record does not make it smaller; a pulse whose time integral is zero, such as
+`GaussianPulse`, leaves no such field, and a `ModulatedGaussian` of bandwidth at most 0.35 one that is
+too weak to matter in the band
+([Known limitations](/rfx/support/known-limitations/)). A growing term above 1 % of a frequency's
 value makes the result `undetermined` (the warning lists each growing pole
 once and does not advise lengthening the record). A pole whose decay or growth per time
 step is too small for the fit to resolve (below ln(1 + 10⁻⁶) divided by the
