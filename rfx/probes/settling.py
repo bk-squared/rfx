@@ -152,7 +152,7 @@ def probe_record_info(time_series, entries, internal_indices=(),
 
 def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
                                   source_end_index=None, dt=None, freqs=None, freq_max=None,
-                                  closing_bound=None):
+                                  closing_bound=None, judge_left_out=True):
     """Return (dB or None, provenance) using the canonical record arithmetic.
 
     None provenance selects all columns with unknown component labels; an
@@ -166,6 +166,8 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
     independent scored record exists. When they are the only scored records,
     ``qualifier`` / ``source_dominated`` retain that spatial coverage caveat.
     sensitivities are judged by a separate witness
+    ``judge_left_out=False``, for a result whose outputs are not read through
+    the probes, lists a probe too weak to be judged without withdrawing a pass.
 
     A record whose component and cell are known is grouped with the records
     of the same field kind in the same cell, because its rounding level is
@@ -231,7 +233,8 @@ def probe_record_settling_witness(time_series, probe_info=None, *, warn=True,
         scale_groups=scale_groups, closing_bound=closing_bound)
     worst, detail = _with_static(selected, scale_groups, dt, freqs, worst, detail)
     worst, detail = _with_left_out(selected, dict(
-        return_detail=True, dt=dt, freqs=freqs, freq_max=freq_max, source_end_index=source_end_index), worst, detail)
+        return_detail=True, dt=dt, freqs=freqs, freq_max=freq_max, source_end_index=source_end_index), worst, detail,
+        judge_left_out)
     per_record = detail["per_record_db"]
     finite = {name: value for name, value in per_record.items() if np.isfinite(value)}
     qualifier = "" if independent else SOURCE_DOMINATED_QUALIFIER
@@ -281,7 +284,7 @@ def _with_static(selected, scale_groups, dt, freqs, worst, detail):
     return (row["db"] if "static_reason" in row else worst), row
 
 
-def _with_left_out(selected, options, worst, detail):
+def _with_left_out(selected, options, worst, detail, judge):
     """A probe too weak to be judged at any frequency withdraws a pass, unless it passes by itself.
 
     The strongest probe of a component sets the level below which another is not judged. A part of the structure that
@@ -300,7 +303,7 @@ def _with_left_out(selected, options, worst, detail):
     peaks = {name: float(np.max(np.abs(np.asarray(record)))) for name, record in selected}
     margin = _ROUNDING_TAIL_EPS_MULTIPLE * np.finfo(np.asarray(selected[0][1]).dtype).eps
     for name, record in selected:
-        if name not in left_out:
+        if name not in left_out or not judge:
             continue
         ratio = peaks[name] / max(peaks[other] for other in peaks if other[-3:] == name[-3:])
         if ratio <= margin:
@@ -315,7 +318,7 @@ def _with_left_out(selected, options, worst, detail):
     if not failed:
         return worst, detail
     return float("nan"), {
-        **detail, "status": "undetermined", "db": float("nan"),
+        **detail, "status": "undetermined", "db": float("nan"), "left_out_only": True,
         "reason": f"{', '.join(failed)} stays below 1 % of the strongest probe of the same component at every frequency "
                   "read, so the verdict does not cover the part of the structure it stands in. Judge that part by a run "
                   "with this probe alone, or remove the probe if nothing is read there" + advice}

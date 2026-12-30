@@ -84,7 +84,8 @@ out at only some of the frequencies is not named, and "pass" then says nothing a
 at every frequency that peaks below 0.03 % of the strongest one is not told from rounding, so the check reads "undetermined" and
 names it at any record length, also where it holds only rounding or has settled. Where the component is zero by symmetry, record its
 cell with `add_vector_probe`: the check then sees that it is rounding. Otherwise judge that part in a run with its probe alone or
-in double precision, or remove the probe if nothing is read there.
+in double precision, or remove the probe if nothing is read there. S-parameters are judged by the records of their ports: a weak
+probe does not change their verdict.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 

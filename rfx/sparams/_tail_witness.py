@@ -209,7 +209,7 @@ def combine_witness_details(*rows):
     if not required:
         return {**rows[0], 'runs': rows}
     missing = [row for row in required if row['status'] in {'absent', 'undetermined'}]
-    incomplete = [row for row in missing if not row.get('modal_growth_only')]
+    incomplete = [row for row in missing if not (row.get('modal_growth_only') or row.get('left_out_only'))]
     failures = [row for row in required if row['status'] == 'fail']
     if incomplete:
         worst = incomplete[0]
@@ -217,7 +217,8 @@ def combine_witness_details(*rows):
         worst = max(failures, key=lambda row: row['db'])
     else:
         worst = missing[0] if missing else max(required, key=lambda row: row['db'])
-    return {**worst, 'reason': '; '.join(row['reason'] for row in missing),
+    reasons = [row['reason'] for row in missing if worst['status'] != 'fail' or not row.get('left_out_only')]
+    return {**worst, 'reason': '; '.join(reasons),
             'growing_poles': merge_growing_poles(*(row.get('growing_poles', ()) for row in rows)),
             'undamped_poles': merge_undamped_poles(*(row.get('undamped_poles', ()) for row in rows)),
             'runs': rows}

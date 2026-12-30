@@ -1,11 +1,13 @@
 """What the settling check says of a field left standing, of a probe it cannot judge, and of ports on two axes."""
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from rfx import Box, CWSource, GaussianPulse, ModulatedGaussian, Simulation
 from rfx.probes.settling import probe_record_settling_witness
+from rfx.sparams._record_selection import build_settling_witness
 
 DT, FREQS, STEPS = 1e-12, np.array([4e9, 6e9, 8e9]), 4000
 
@@ -83,6 +85,22 @@ def test_a_weak_probe_near_the_rounding_level_withdraws_the_pass_by_name(weak):
     assert detail["status"] == "undetermined" and np.isnan(db)
     assert detail["left_out_records"] == ["probe1(ez)"]
     assert "probe1(ez) (peak " in detail["reason"] and "not told from rounding" in detail["reason"]
+
+
+@pytest.mark.parametrize("s_status, plane, status", [
+    ("pass", False, "pass"), ("pass", True, "undetermined"), ("fail", False, "fail"), ("fail", True, "fail")])
+def test_a_weak_probe_does_not_withdraw_or_hide_the_verdict_on_s_parameters(s_status, plane, status):
+    result = SimpleNamespace(time_series=np.stack([ring(), NOISE], axis=1).astype(np.float32),
+                             dft_planes={"p": SimpleNamespace(freqs=FREQS)} if plane else None)
+    ports = dict(status=s_status, db=-12. if s_status == "fail" else -90., reason="", share_per_bin=np.zeros(len(FREQS)),
+                 error_per_bin=np.zeros(len(FREQS)), worst_freq_hz=FREQS[0])
+    db, witness = build_settling_witness(
+        result, bins=FREQS, dt=DT, freq_max=8e9, probe_info=[(0, 2, 0, 1, 1, 1), (1, 2, 0, 9, 9, 9)], source_end=0,
+        port_source_end=0, prior_rows=[ports])
+    assert witness["status"] == status and witness["runs"][1]["left_out_records"] == ["probe1(ez)"]
+    assert witness["runs"][1]["status"] == ("undetermined" if plane else "pass")
+    assert db == -12. if status == "fail" else np.isnan(db) == (status == "undetermined")
+    assert ("probe1(ez)" in witness["reason"]) == (status == "undetermined")
 
 
 def test_a_component_zero_by_symmetry_keeps_the_pass_where_its_cell_is_recorded():
