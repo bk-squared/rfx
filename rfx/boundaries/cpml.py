@@ -14,11 +14,12 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.yee import EPS_0, MU_0, si_value_eps_r_grad, h_neighbor
-from rfx.boundaries._cpml_slab import ALL_FACES, selected_faces, slab_neighbor, apply_ordered, face_windows, store_psi, cpml_grid_metadata
+from rfx.boundaries._cpml_slab import ALL_FACES, selected_faces, slab_neighbor, apply_ordered, face_windows, owned_psi, store_psi, cpml_grid_metadata
 from rfx.core.jax_utils import is_tracer
 
 
@@ -215,6 +216,30 @@ def _get_axis_cell_sizes(grid):
     """Return the six face cell widths, preserving traced mesh entries."""
     return tuple(grid.boundary_cell(axis, side)
                  for axis in "xyz" for side in ("lo", "hi"))
+
+
+def _of_end_cell(profile, grid, face, width):
+    """``profile(dt, width)`` of one face, with the derivative by the end cell that the pads copy.
+
+    Where a declared window leaves that cell out, ``width`` is its declared number. The profile is then formed on the
+    host and the step divides by the number, so every execution path holds the same bits. The step multiplies each
+    curl over the width by c or by 1/κ - 1 and by nothing else, so the derivative of the division goes with c and κ.
+    Outside a compiled call the values are put where the cell is, so a derivative finds its way back to the cell.
+    """
+    if is_tracer(width) or not hasattr(grid, "cells") or not is_tracer(cells := grid.cells(face[0])):
+        return profile(grid.dt, width)
+
+    def declared(dt, cell):
+        p = profile(dt, width)
+        while hasattr(cell, "batch_dim"):
+            cell = cell.val
+        return p if is_tracer(cell) or not cell.committed else jax.device_put(p, cell.sharding)
+
+    def at_cell(dt, cell):
+        p, ratio = profile(dt, cell), width / cell
+        return p._replace(c=p.c * ratio, kappa=1.0 / (1.0 + (1.0 / p.kappa - 1.0) * ratio))
+
+    return si_value_eps_r_grad(declared, at_cell, grid.dt, cells[0 if face.endswith("lo") else -1])
 
 
 def _pad_profile_at_end(p: CPMLParams, n_active: int, n_alloc: int) -> CPMLParams:
@@ -491,13 +516,17 @@ def init_cpml(grid, *, kappa_max: float | None = None,
         if face_name[0] not in grid_axes and face_name not in noop_faces:
             depths[face_name] = int(face_layers.get(face_name, n))
 
+    def _face_profile(n_active, cell_size, face_name, sample_offset):
+        return _of_end_cell(
+            lambda dt, width: _cpml_profile(n_active, dt, width, kappa_max=kappa_max, sample_offset=sample_offset,
+                                            dtype=dtype, alpha_max=alpha_max), grid, face_name, cell_size)
+
     def _lo_face_profile(is_noop: bool, cell_size, face_name: str,
                          sample_offset: float = 0.0) -> CPMLParams:
         n_active = depths[face_name]
         if is_noop or n_active == 0:
             return noop
-        p = _cpml_profile(n_active, grid.dt, cell_size, kappa_max=kappa_max,
-                          sample_offset=sample_offset, dtype=dtype, alpha_max=alpha_max)
+        p = _face_profile(n_active, cell_size, face_name, sample_offset)
         return _pad_profile_at_end(p, n_active, n)
 
     def _hi_face_profile(is_noop: bool, cell_size, face_name: str,
@@ -505,8 +534,7 @@ def init_cpml(grid, *, kappa_max: float | None = None,
         n_active = depths[face_name]
         if is_noop or n_active == 0:
             return noop
-        base = _cpml_profile(n_active, grid.dt, cell_size, kappa_max=kappa_max,
-                             sample_offset=sample_offset, dtype=dtype, alpha_max=alpha_max)
+        base = _face_profile(n_active, cell_size, face_name, sample_offset)
         return _pad_profile_at_start(_flip_profile(base), n_active, n)
 
     prof_x_lo = _lo_face_profile("x_lo" in noop_faces, dx_x_lo, "x_lo")
@@ -843,6 +871,7 @@ def apply_cpml_e(
         curl_hz_dx_xlo = (hz_xlo - hz_shifted_xlo) / dx_x_lo
 
         new_psi_ey_xlo = b_x_lo * cpml_state.psi_ey_xlo[psi_windows["x_lo"]] + c_x_lo * curl_hz_dx_xlo
+        new_psi_ey_xlo = owned_psi(new_psi_ey_xlo, cpml_state.psi_ey_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_ey.append((windows["x_lo"], -ce_ey_xlo * new_psi_ey_xlo, owned.get("x_lo")))
         terms_ey.append((windows["x_lo"], -ce_ey_xlo * (1.0 / k_x_lo - 1.0) * curl_hz_dx_xlo, owned.get("x_lo")))
     else:
@@ -854,6 +883,7 @@ def apply_cpml_e(
         curl_hz_dx_xhi = (hz_xhi - hz_shifted_xhi) / dx_x_hi
 
         new_psi_ey_xhi = b_x_hi * cpml_state.psi_ey_xhi[psi_windows["x_hi"]] + c_x_hi * curl_hz_dx_xhi
+        new_psi_ey_xhi = owned_psi(new_psi_ey_xhi, cpml_state.psi_ey_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_ey.append((windows["x_hi"], -ce_ey_xhi * new_psi_ey_xhi, owned.get("x_hi")))
         terms_ey.append((windows["x_hi"], -ce_ey_xhi * (1.0 / k_x_hi - 1.0) * curl_hz_dx_xhi, owned.get("x_hi")))
     else:
@@ -865,6 +895,7 @@ def apply_cpml_e(
         curl_hy_dx_xlo = (hy_xlo - hy_shifted_xlo) / dx_x_lo
 
         new_psi_ez_xlo = b_x_lo * cpml_state.psi_ez_xlo[psi_windows["x_lo"]] + c_x_lo * curl_hy_dx_xlo
+        new_psi_ez_xlo = owned_psi(new_psi_ez_xlo, cpml_state.psi_ez_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_ez.append((windows["x_lo"], ce_ez_xlo * new_psi_ez_xlo, owned.get("x_lo")))
         terms_ez.append((windows["x_lo"], ce_ez_xlo * (1.0 / k_x_lo - 1.0) * curl_hy_dx_xlo, owned.get("x_lo")))
     else:
@@ -876,6 +907,7 @@ def apply_cpml_e(
         curl_hy_dx_xhi = (hy_xhi - hy_shifted_xhi) / dx_x_hi
 
         new_psi_ez_xhi = b_x_hi * cpml_state.psi_ez_xhi[psi_windows["x_hi"]] + c_x_hi * curl_hy_dx_xhi
+        new_psi_ez_xhi = owned_psi(new_psi_ez_xhi, cpml_state.psi_ez_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_ez.append((windows["x_hi"], ce_ez_xhi * new_psi_ez_xhi, owned.get("x_hi")))
         terms_ez.append((windows["x_hi"], ce_ez_xhi * (1.0 / k_x_hi - 1.0) * curl_hy_dx_xhi, owned.get("x_hi")))
     else:
@@ -995,13 +1027,13 @@ def apply_cpml_e(
     )
     cpml_state = cpml_state._replace(
         psi_ey_xlo=store_psi(cpml_state.psi_ey_xlo, new_psi_ey_xlo,
-            psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_ey_xlo,
+            psi_windows["x_lo"], None) if "x_lo" in faces else cpml_state.psi_ey_xlo,
         psi_ey_xhi=store_psi(cpml_state.psi_ey_xhi, new_psi_ey_xhi,
-            psi_windows["x_hi"], owned.get("x_hi")) if "x_hi" in faces else cpml_state.psi_ey_xhi,
+            psi_windows["x_hi"], None) if "x_hi" in faces else cpml_state.psi_ey_xhi,
         psi_ez_xlo=store_psi(cpml_state.psi_ez_xlo, new_psi_ez_xlo,
-            psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_ez_xlo,
+            psi_windows["x_lo"], None) if "x_lo" in faces else cpml_state.psi_ez_xlo,
         psi_ez_xhi=store_psi(cpml_state.psi_ez_xhi, new_psi_ez_xhi,
-            psi_windows["x_hi"], owned.get("x_hi")) if "x_hi" in faces else cpml_state.psi_ez_xhi,
+            psi_windows["x_hi"], None) if "x_hi" in faces else cpml_state.psi_ez_xhi,
         psi_ex_ylo=store_psi(cpml_state.psi_ex_ylo, new_psi_ex_ylo,
             psi_windows["y_lo"], owned.get("y_lo")) if "y_lo" in faces else cpml_state.psi_ex_ylo,
         psi_ex_yhi=store_psi(cpml_state.psi_ex_yhi, new_psi_ex_yhi,
@@ -1131,6 +1163,7 @@ def apply_cpml_h(
         curl_ez_dx_xlo = (ez_shifted_xlo - ez_xlo) / dx_x_lo
 
         new_psi_hy_xlo = b_x_lo * cpml_state.psi_hy_xlo[psi_windows["x_lo"]] + c_x_lo * curl_ez_dx_xlo
+        new_psi_hy_xlo = owned_psi(new_psi_hy_xlo, cpml_state.psi_hy_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_hy.append((windows["x_lo"], _h_face(1, 0, True) * new_psi_hy_xlo, owned.get("x_lo")))
         terms_hy.append((windows["x_lo"], _h_face(1, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ez_dx_xlo, owned.get("x_lo")))
     else:
@@ -1142,6 +1175,7 @@ def apply_cpml_h(
         curl_ez_dx_xhi = (ez_shifted_xhi - ez_xhi) / dx_x_hi
 
         new_psi_hy_xhi = b_x_hi * cpml_state.psi_hy_xhi[psi_windows["x_hi"]] + c_x_hi * curl_ez_dx_xhi
+        new_psi_hy_xhi = owned_psi(new_psi_hy_xhi, cpml_state.psi_hy_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_hy.append((windows["x_hi"], _h_face(1, 0, False) * new_psi_hy_xhi, owned.get("x_hi")))
         terms_hy.append((windows["x_hi"], _h_face(1, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ez_dx_xhi, owned.get("x_hi")))
     else:
@@ -1153,6 +1187,7 @@ def apply_cpml_h(
         curl_ey_dx_xlo = (ey_shifted_xlo - ey_xlo) / dx_x_lo
 
         new_psi_hz_xlo = b_x_lo * cpml_state.psi_hz_xlo[psi_windows["x_lo"]] + c_x_lo * curl_ey_dx_xlo
+        new_psi_hz_xlo = owned_psi(new_psi_hz_xlo, cpml_state.psi_hz_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_hz.append((windows["x_lo"], -_h_face(2, 0, True) * new_psi_hz_xlo, owned.get("x_lo")))
         terms_hz.append((windows["x_lo"], -_h_face(2, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ey_dx_xlo, owned.get("x_lo")))
     else:
@@ -1164,6 +1199,7 @@ def apply_cpml_h(
         curl_ey_dx_xhi = (ey_shifted_xhi - ey_xhi) / dx_x_hi
 
         new_psi_hz_xhi = b_x_hi * cpml_state.psi_hz_xhi[psi_windows["x_hi"]] + c_x_hi * curl_ey_dx_xhi
+        new_psi_hz_xhi = owned_psi(new_psi_hz_xhi, cpml_state.psi_hz_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_hz.append((windows["x_hi"], -_h_face(2, 0, False) * new_psi_hz_xhi, owned.get("x_hi")))
         terms_hz.append((windows["x_hi"], -_h_face(2, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ey_dx_xhi, owned.get("x_hi")))
     else:
@@ -1283,13 +1319,13 @@ def apply_cpml_h(
     )
     cpml_state = cpml_state._replace(
         psi_hy_xlo=store_psi(cpml_state.psi_hy_xlo, new_psi_hy_xlo,
-            psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_hy_xlo,
+            psi_windows["x_lo"], None) if "x_lo" in faces else cpml_state.psi_hy_xlo,
         psi_hy_xhi=store_psi(cpml_state.psi_hy_xhi, new_psi_hy_xhi,
-            psi_windows["x_hi"], owned.get("x_hi")) if "x_hi" in faces else cpml_state.psi_hy_xhi,
+            psi_windows["x_hi"], None) if "x_hi" in faces else cpml_state.psi_hy_xhi,
         psi_hz_xlo=store_psi(cpml_state.psi_hz_xlo, new_psi_hz_xlo,
-            psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_hz_xlo,
+            psi_windows["x_lo"], None) if "x_lo" in faces else cpml_state.psi_hz_xlo,
         psi_hz_xhi=store_psi(cpml_state.psi_hz_xhi, new_psi_hz_xhi,
-            psi_windows["x_hi"], owned.get("x_hi")) if "x_hi" in faces else cpml_state.psi_hz_xhi,
+            psi_windows["x_hi"], None) if "x_hi" in faces else cpml_state.psi_hz_xhi,
         psi_hx_ylo=store_psi(cpml_state.psi_hx_ylo, new_psi_hx_ylo,
             psi_windows["y_lo"], owned.get("y_lo")) if "y_lo" in faces else cpml_state.psi_hx_ylo,
         psi_hx_yhi=store_psi(cpml_state.psi_hx_yhi, new_psi_hx_yhi,

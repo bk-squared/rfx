@@ -29,6 +29,39 @@ from .plan import Channel, TimeBase
 _BLOCK = 256
 
 
+def admit_window(window: str) -> str:
+    """Return *window*; a name this module does not know is refused, an array stays with the caller."""
+    if isinstance(window, str) and window not in ("rect", "hann", "tukey"):
+        raise ValueError(f"dft_window must be 'rect', 'hann', or 'tukey', got {window!r}")
+    return window
+
+
+def windows_over_record(monitors, n_steps):
+    """Monitors of a loop of *n_steps*: a window without a length gets the loop's, one with another length is refused."""
+    if not monitors:
+        return monitors
+    out = []
+    for monitor in monitors:
+        if monitor.window != "rect" and monitor.total_steps != n_steps:
+            if monitor.total_steps:
+                raise ValueError(
+                    f"run(n_steps={n_steps}) cannot weigh a monitor whose dft_window={monitor.window!r} was made for "
+                    f"dft_total_steps={monitor.total_steps}. Leave dft_total_steps out, or give the run's own number.")
+            monitor = monitor._replace(total_steps=int(n_steps))
+        out.append(monitor)
+    return out
+
+
+def refuse_windows_of_open_length(*monitors):
+    """A loop that stops by itself does not know the length that a window is made for."""
+    windows = {monitor.window for group in monitors for monitor in group or ()} - {"rect"}
+    if windows:
+        raise ValueError(
+            f"run_until_decay cannot weigh a flux monitor or DFT plane with window={sorted(windows)[0]!r}: the window "
+            "needs the number of steps, which an early stop does not know. Use window='rect', or run() with a fixed "
+            "number of steps.")
+
+
 def dft_window_weight(step: int, total_steps: int, window: str, alpha: float) -> jnp.ndarray:
     """Streaming DFT window weight for a given timestep.
 
@@ -270,16 +303,25 @@ def compensated_add(total, compensation, term):
     return new_total, new_compensation
 
 
+def compensated_product(left, right):
+    """``left.T @ right``, for terms much larger than their sum: the rounding of each addition is carried along."""
+    def add(carry, rows):
+        (total, lost), (a, b) = carry, rows
+        return compensated_add(total, lost, a[:, None]*b), None
+
+    zero = jnp.zeros((left.shape[1], right.shape[1]), jnp.result_type(left, right))
+    return jax.lax.scan(add, (zero, zero), (left, right))[0][0]
+
+
 def accumulate(acc, sample, step, freqs, dt, kind='E', *, total_steps=1,
-               window='rect', alpha=.5, window_step=None, time_shift=0.):
+               window='rect', alpha=.5, time_shift=0.):
     """Add one sampled channel; field dimensions follow the frequency axis."""
     if not isinstance(acc, tuple) or len(acc) != 2 or any(
             not hasattr(a, 'shape') or not hasattr(a, 'dtype') for a in acc):
         raise TypeError('accumulate requires a tuple of two arrays')
     total, compensation = acc
     weight = phase(step, freqs, dt, kind, dtype=total.dtype, time_shift=time_shift)
-    weight *= dft_window_weight(step if window_step is None else window_step,
-                                total_steps, window, alpha)
+    weight *= dft_window_weight(step, total_steps, window, alpha)
     shape = weight.shape + (1,) * jnp.ndim(sample)
     term = (jnp.asarray(sample)[None, ...] * weight.reshape(shape)).astype(total.dtype)
     return compensated_add(total, compensation, term)

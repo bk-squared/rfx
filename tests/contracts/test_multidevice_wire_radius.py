@@ -226,12 +226,12 @@ def test_probe_records(mesh, boundary, name):
     assert not failures, failures
 
 
-def expected_stencil(ports, family):
+def expected_stencil(ports):
     expected = set()
     for axis, cell in declared_cells(ports):
         for transverse in set(range(3))-{axis}:
-            component = 3-axis-transverse if family == 'mu_r_wire' else axis
-            for offset in ((-1, 0) if family == 'mu_r_wire' else (-1, 1)):
+            component = 3-axis-transverse
+            for offset in (-1, 0):
                 index = list(cell)
                 index[transverse] += offset
                 expected.add((component, *index))
@@ -254,7 +254,7 @@ def test_realized_stencil(mesh, boundary, name):
         got, ownership_errors = set(), []
         for record in records:
             start, count = int(record['owned_start']), int(record['owned_count'])
-            for component, array in enumerate(getattr(record['materials'], family)):
+            for component, array in enumerate(getattr(record['materials'], family) or ()):
                 if array is None:
                     continue
                 for index in np.argwhere(np.asarray(array)[1:1+count] != 0):
@@ -262,7 +262,7 @@ def test_realized_stencil(mesh, boundary, name):
                     got.add((component, *cell))
                     if cell[0]//width != start//width:
                         ownership_errors.append((cell, start//width))
-        expected = expected_stencil(ports, family)
+        expected = expected_stencil(ports) if family == 'mu_r_wire' else set()
         diagnostic('B3', f'{mesh}/{boundary}/{name}/{family}', equal=got == expected,
                    actual=sorted(got), expected=sorted(expected),
                    missing=sorted(expected-got), extra=sorted(got-expected),
@@ -382,6 +382,9 @@ def test_published_increments(mesh):
             value = materials
             for part in name.split('.'):
                 value = getattr(value, part)
+            if expected is None:
+                assert value is None or all(part is None for part in value), name
+                continue
             for axis, (got, ref) in enumerate(zip(value, expected, strict=True)):
                 if got is None or ref is None:
                     assert got is None and ref is None

@@ -228,7 +228,8 @@ class MaterialPlan:
 @dataclass(frozen=True)
 class SolidPlan:
     """A solid in mm. ``shape`` is the rfx geometry object in metres it was read from, which rfx's
-    own realization rules sample; ``wall`` marks rfx's conformal PEC walls."""
+    own realization rules sample; ``wall`` marks rfx's conformal PEC walls, ``wire`` one leg of a
+    thin wire, whose metal in rfx is its mesh edges and not a volume."""
 
     ident: str
     source: str
@@ -244,6 +245,7 @@ class SolidPlan:
     axis: int | None = None
     owners: tuple[str, ...] = ()
     wall: bool = False
+    wire: bool = False
     shape: Any = dataclasses.field(default=None, compare=False, repr=False)
 
 

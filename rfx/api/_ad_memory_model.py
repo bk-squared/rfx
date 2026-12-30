@@ -35,20 +35,27 @@ def ntff_phase_faces():
     return NTFF_FACES if own else NTFF_FACES[:1]
 
 
+def _block_sums(leaf):
+    return leaf["name"].startswith("dft_planes[") and leaf["name"].endswith("[0]") and len(leaf["shape"]) == 4
+
+
 def box_observation_residual_bytes(excluded):
     """Read streaming observation phase sizes from the realized carry leaves.
 
     Each DFT-plane and flux accumulator is a (total, compensation) pair.
     print_saved_residuals on a box saves only the total's (nf, 1, 1) phase
-    per plane/flux component, not its spatial accumulator. The six NTFF faces share one (nf, 1, 1, 4)
+    per plane/flux component, not its spatial accumulator. A plane summed in blocks (its pair of sums is one
+    (2, nf, n1, n2) leaf) saves one step number in place of a phase. The six NTFF faces share one (nf, 1, 1, 4)
     phase, which the compiler keeps once or once per face (:func:`ntff_phase_faces`). Neither face sums
     nor Kahan compensation are per-step residuals. Frequency count and dtype come from read_carry.
     """
     size, faces = 0, ntff_phase_faces()
     for leaf in excluded:
-        if (leaf["name"].startswith(("dft_planes[", "flux_monitors["))
+        if _block_sums(leaf):
+            size += STEP_INDEX_BYTES
+        elif (leaf["name"].startswith(("dft_planes[", "flux_monitors["))
                 and leaf["name"].endswith("[0]")):
-            size += leaf["bytes"] // math.prod(leaf["shape"][1:])
+            size += leaf["bytes"] // math.prod(leaf["shape"]) * leaf["shape"][-3]
         elif leaf["name"] in faces:
             size += leaf["bytes"] // math.prod(leaf["shape"][1:-1])
     return size

@@ -117,7 +117,7 @@ def _msl_geometry(
             k_lo=span["n_lo"], k_hi=span["n_hi"],
             j_centre=span["w_centre"], j_substrate=span["w_substrate"], k_top=span["n_hi"],
             height=mp.z_hi - mp.z_lo,
-            i_feed=span["i_feed"],
+            i_feed=span["i_feed"], i_board=span["i_board"],
             prop_axis=span["prop_axis"], width_axis=span["width_axis"],
             normal_axis=span["normal_axis"], sign=span["sign"],
             prop_idx=span["prop_idx"], width_idx=span["width_idx"],
@@ -176,7 +176,7 @@ def _msl_geometry(
         else:
             k_mid = (meta["k_lo"] + meta["k_hi"]) // 2
             eps_cell = msl_cell(
-                pe.direction, meta["i_feed"], meta["j_substrate"], k_mid
+                pe.direction, meta["i_board"], meta["j_substrate"], k_mid
             )
             eps_r_ref = _msl_materials.eps_r[eps_cell]
             if is_tracer(eps_r_ref):

@@ -41,34 +41,62 @@ def _identify(y, dt, lo, hi, freq_max, *, identify_memory_bound_bytes, pencil_pa
     return model, mean, scale, edge
 
 
-def _columns(s, length, dt):
-    t = np.arange(length)*dt
-    return np.exp(t[:, None]*s-np.where(s.real > 0, (length-1)*dt*s, 0)[None, :])
+class _ClampTrials:
+    """Fits of one record with any of its growing poles held at zero growth.
+
+    One factorization that holds every growing pole twice serves all trials. Where it would need more than
+    ``memory_bound`` bytes, each trial is factorized by itself, in the memory of the plain fit.
+    """
+
+    def __init__(self, target, s, dt, scale, *, memory_bound=np.inf):
+        growing = np.flatnonzero(s.real > 0)
+        self.count, self.length = len(s), len(target)
+        self.record, self.s, self.dt = target/scale, s, dt
+        self.shared = mp._residue_memory_bytes(len(target), len(s)+len(growing), target.shape[1]) <= memory_bound
+        self.twin = {int(k): len(s)+i for i, k in enumerate(growing)}
+        columns = np.concatenate((s, 1j*s[growing].imag)) if self.shared else s
+        self.triangle, _ = mp._residue_triangle(self.record, columns, dt)
+        self.data = self.triangle[:, len(columns):]
+        self.last: tuple[tuple[int, ...], np.ndarray, np.ndarray] = ((), self.triangle[:, :self.count], self.data)
+
+    def _trial(self, clamped):
+        key = tuple(int(k) for k in clamped)
+        if self.shared:
+            return self.triangle[:, [self.twin[k] if k in key else k for k in range(self.count)]], self.data
+        if key != self.last[0]:
+            held = self.s.copy()
+            held[list(key)] = 1j*held[list(key)].imag
+            triangle, _ = mp._residue_triangle(self.record, held, self.dt)
+            self.last = (key, triangle[:, :self.count], triangle[:, self.count:])
+        return self.last[1:]
+
+    def full_rank(self, clamped=()):
+        if not self.count:
+            return True
+        if self.length < self.count:
+            return False
+        sv = np.linalg.svd(self._trial(clamped)[0], compute_uv=False)
+        return np.count_nonzero(sv > 1e-6*sv[0]) == self.count
+
+    def error(self, clamped=()):
+        columns, data = self._trial(clamped)
+        residual = data
+        if self.count:
+            cutoff = np.finfo(float).eps*max(self.length, self.count)
+            residual = columns@np.linalg.lstsq(columns, data, rcond=cutoff)[0]-data
+        residual, norm = np.linalg.norm(residual, axis=0), np.linalg.norm(data, axis=0)
+        return np.divide(residual, norm, out=np.where(residual == 0, 0., np.inf), where=norm > 0)
 
 
-def _full_rank(s, length, dt):
-    if not len(s):
-        return True
-    V = _columns(s, length, dt)
-    sv = np.linalg.svd(V/np.linalg.norm(V, axis=0), compute_uv=False)
-    return np.count_nonzero(sv > 1e-6*sv[0]) == len(s)
-
-
-def _error(target, s, dt, scale):
-    c = mp._fit_residues(target/scale, s, dt, column_reference=True)*scale
-    residual = np.linalg.norm(_columns(s, len(target), dt)@c-target, axis=0)
-    norm = np.linalg.norm(target, axis=0)
-    return np.divide(residual, norm, out=np.where(residual == 0, 0., np.inf), where=norm > 0)
-
-
-def _window(model, mean, scale, y, hi, frequency, denominator):
+def _window(model, mean, scale, y, hi, frequency, denominator, *, memory_bound=np.inf):
     from rfx.ringdown._growth_judge import judge_growing_poles
     N, dt, s = len(y), model.dt, model.s
     target = y[model.n_ref:hi]-mean
     reasons = []
-    if not _full_rank(s, len(target), dt):
+    trials = _ClampTrials(target, s, dt, scale, memory_bound=memory_bound)
+    if not trials.full_rank():
         reasons.append('edge content not separable')
-    free = _error(target, s, dt, scale)
+    free = trials.error()
     residues = model.c.copy()
     current = judge_growing_poles(model, N, [frequency], denominator[None, :])
     tested = []
@@ -78,9 +106,7 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
         if s[k].real <= 0 or k in tested:
             break
         tested.append(k)
-        trial = s.copy()
-        trial[k] = 1j*trial[k].imag
-        clamped_error = _error(target, trial, dt, scale)
+        clamped_error = trials.error((k,))
         clamp_tests.append(dict(index=k, e_clamped=clamped_error, difference=clamped_error-free))
         if np.max(clamped_error-free) > TAU_FIT:
             reasons.append('growth required by fit')
@@ -90,11 +116,9 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
     if not current.ok:
         reasons.append(current.reason)
     clamped = np.flatnonzero(s.real > 0)
-    joint = s.copy()
-    joint[clamped] = 1j*joint[clamped].imag
-    if not _full_rank(joint, len(target), dt):
+    if not trials.full_rank(clamped):
         reasons.append('edge content not separable')
-    joint_error = _error(target, joint, dt, scale)
+    joint_error = trials.error(clamped)
     if np.max(joint_error-free) > TAU_FIT:
         reasons.append('growth required by fit')
     x = frequency*dt
@@ -104,7 +128,7 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
         rate = pole.real*dt
         x = (frequency-pole.imag/(2*np.pi))*dt
         exact = abs(x-round(x)) <= 8*np.finfo(float).eps*max(1, abs(x))
-        abel = np.inf if exact else 3/abs(np.sin(np.pi*x))
+        abel = np.inf if exact else 1/abs(np.sin(np.pi*x))
         direct = -1/np.expm1(rate) if rate < 0 else np.inf
         factor = min(abel, direct)
         with np.errstate(over='ignore', divide='ignore', invalid='ignore'):
@@ -121,13 +145,13 @@ def _window(model, mean, scale, y, hi, frequency, denominator):
 def model_tail(y, dt, source_end, frequency, *, freq_max, denominator,
                identify_memory_bound_bytes, pencil_parameter):
     """Keep both window bounds and every refusal; never certify unmodelled content."""
+    from rfx.measurement.record_end import window_starts
     from rfx.ringdown._pencil import IdentificationMemoryRefused
 
     y = np.asarray(y, dtype=np.complex128)
     denominator = np.where(np.any(y != 0, axis=0), denominator, np.inf)
     N = len(y)
-    start = max(source_end, round(.5*N))
-    other = start//2 if start//2 >= source_end else start
+    start, other = window_starts(N, source_end)
     stop = N if other != start else start+round(.9*(N-start))
     windows = []
     for lo, hi in ((start, N), (other, stop)):
@@ -137,7 +161,8 @@ def model_tail(y, dt, source_end, frequency, *, freq_max, denominator,
             model, mean, scale, edge = _identify(y, dt, lo, hi, freq_max,
                 identify_memory_bound_bytes=identify_memory_bound_bytes,
                 pencil_parameter=pencil_parameter)
-            row = _window(model, mean, scale, y, hi, frequency, np.asarray(denominator))
+            row = _window(model, mean, scale, y, hi, frequency, np.asarray(denominator),
+                memory_bound=identify_memory_bound_bytes)
             row.update(edge_hz=edge, factors=model.factors)
             spectrum = np.fft.fft(y[lo:hi], axis=0)
             row['above_edge_energy'] = dt*np.sum(abs(spectrum[abs(np.fft.fftfreq(hi-lo, dt)) > edge])**2, axis=0)/(hi-lo)

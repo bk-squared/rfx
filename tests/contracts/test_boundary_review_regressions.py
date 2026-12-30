@@ -209,14 +209,19 @@ def test_guide_relabel_does_not_relabel_the_floquet_declaration():
 
 
 @pytest.mark.parametrize("skip", [False, True])
-def test_main_document_without_provenance_keeps_its_realized_walls(skip, monkeypatch):
+@pytest.mark.parametrize("marker", [None, False])
+def test_main_document_without_provenance_keeps_its_realized_walls(skip, marker, monkeypatch):
     from rfx.interop import design_to_dict, simulation_from_design
     document = design_to_dict(guide(boundary="cpml"))
+    document["boundary"].pop("faces_declared", None)
     assert document["boundary"] == {
         "spec": {a: {"lo": "cpml", "hi": "cpml"} for a in "xyz"},
         "legacy": {"boundary": "cpml", "cpml_layers": 4, "cpml_kappa_max": 1.,
                    "pec_faces": [], "periodic_axes": ""}}
-    rebuilt = simulation_from_design(document)
+    saved = {**document, "boundary": dict(document["boundary"])}
+    if marker is False:
+        saved["boundary"]["faces_declared"] = False
+    rebuilt = simulation_from_design(saved)
     assert design_to_dict(rebuilt) == document
     assert rebuilt._build_grid().shape == (49, 21, 11)
     stop_kernel(monkeypatch)
@@ -265,3 +270,54 @@ def test_nonuniform_explicit_absorbers_refused_without_default_warning(skip, mon
         "declare boundary={'x': 'cpml', 'y': 'pec', 'z': 'pec'} (absorber on the port axis).")
     assert reached == []
     assert not any(issubclass(w.category, WaveguideBoundaryWarning) for w in caught)
+
+
+@pytest.mark.parametrize("method", ["run", "forward", "compute_waveguide_s_matrix"])
+@pytest.mark.parametrize("graded", [False, True])
+def test_saved_guide_refuses_the_same_open_wall(method, graded):
+    import json
+    from rfx import RfxRefusal
+    from rfx.boundaries.spec import Boundary, BoundarySpec
+    from rfx.interop import design_to_json, simulation_from_design
+
+    mesh = {"dz_profile": np.full(10, .001)} if graded else {}
+    original = guide(BoundarySpec(x="cpml", y=Boundary("cpml", "pec"), z="pec"), **mesh)
+    if method == "compute_waveguide_s_matrix":
+        original.add_waveguide_port(.03, direction="-x", f0=8e9, probe_offset=2, ref_offset=1)
+    rebuilt = simulation_from_design(json.loads(design_to_json(original)))
+    for model in (original, rebuilt):
+        with pytest.raises(RfxRefusal, match="full-aperture waveguide requires PEC on y_lo;"):
+            getattr(model, method)(n_steps=2)
+
+
+def test_saved_guide_keeps_declared_pec_walls_distinct_from_defaults():
+    from rfx import RfxRefusal
+    from rfx.interop import design_to_dict, simulation_from_design
+    from tests._scene_changes import change_leaf
+
+    document = design_to_dict(guide({"x": "cpml", "y": "pec", "z": "pec"}))
+    document = change_leaf(document, "boundary.spec.y.lo")
+    with pytest.raises(RfxRefusal, match="full-aperture waveguide requires PEC on y_lo;"):
+        simulation_from_design(document).run(n_steps=1)
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_wave_added_after_load_keeps_boundary_shorthand(declared):
+    from rfx.boundaries.depths import Kind, simulation_face_depths
+    from rfx.boundaries.spec import BoundarySpec
+    from rfx.interop import design_to_dict, simulation_from_design
+
+    sim = Simulation(10e9, (.02, .01, .01), dx=.001, cpml_layers=2, dz_profile=np.full(10, .001),
+                     boundary=BoundarySpec.uniform("cpml") if declared else "cpml")
+    rebuilt = simulation_from_design(design_to_dict(sim))
+    rebuilt.add_tfsf_source(f0=5e9, margin=1)
+    sides = {face.kind for face in simulation_face_depths(rebuilt) if face.name[0] in "yz"}
+    assert sides == {Kind.ABSORBER if declared else Kind.PERIODIC}
+
+
+def test_unmarked_pec_guide_stays_unmarked():
+    from rfx.interop import design_to_dict, simulation_from_design
+
+    document = design_to_dict(guide())
+    assert "faces_declared" not in document["boundary"]
+    assert design_to_dict(simulation_from_design(document)) == document

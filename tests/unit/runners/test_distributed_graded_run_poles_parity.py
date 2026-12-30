@@ -9,7 +9,7 @@ pytestmark = pytest.mark.distributed
 
 
 @pytest.mark.parametrize("n_devices", [2, 3])
-@pytest.mark.parametrize("kind", ["debye", "lorentz"])
+@pytest.mark.parametrize("kind", ["debye", "lorentz", "mixed"])
 def test_graded_cpml_poles_match_one_device(kind, n_devices):
     devices = host_devices(n_devices)
     model = scene(kind, boundary="cpml", graded=True)

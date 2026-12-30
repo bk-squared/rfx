@@ -106,7 +106,9 @@ them off the result with `rfx.observables`:
 Composition is `lambda p: field_softmax(names)(sim.forward(eps_override=p))`
 — same factory-returns-`callable(Result)` style as `rfx.optimize_objectives`,
 plugging directly into a hand-rolled `jax.grad` descent loop (or `optimize()`
-with a `DesignRegion`). Works on single-device `run()`/`forward()` results on both
+with a `DesignRegion`). A leaked `|field|**2` is often far below 1e-8, where the
+fixed floors of `optimize()` hold the design at its start: divide the objective by a
+fixed reference, such as its value for the first design. Works on single-device `run()`/`forward()` results on both
 uniform and non-uniform meshes; refused on the two multi-device paths (neither
 accumulates DFT planes today).
 

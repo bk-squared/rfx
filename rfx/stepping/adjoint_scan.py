@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 import jax
 import jax.numpy as jnp
+from rfx.measurement.accumulators import plain_carry
 from rfx.measurement.dft import compensated_add, phase
 from rfx.measurement.wavelet import _wavelet_basis, _wavelet_sample
 from rfx.measurement.adjoint_targets import ntff_target_spectra
@@ -139,6 +140,8 @@ def design_adjoint_scan(ctx, initial, xs):
             step, (start, zeros, zeros if targets is None else (), jnp.zeros((), dtype), jnp.zeros((), dtype),
                    jnp.zeros((), dtype)), xs)
         if targets is None:
+            if "dft_planes" in last:
+                last = {**last, "dft_planes": plain_carry(last["dft_planes"], ctx.dft_meta, ctx.dt, last["fdtd"].step)}
             last = {**last, "adjoint_settling": jax.lax.stop_gradient(
                 jnp.where(peak > 0, tail / peak, jnp.nan))}
         return (last, tuple(a for a, _ in e), tuple(a for a, _ in h)), outputs
@@ -164,9 +167,8 @@ def design_adjoint_scan(ctx, initial, xs):
             raise NotImplementedError("gradient='adjoint' does not support time-domain objectives; register E/H DFT or NTFF bins")
         electric: list[tuple[str, tuple[int | slice, ...], jax.Array]] = []
         magnetic: list[tuple[str, tuple[int | slice, ...], jax.Array]] = []
-        for meta, a, b in zip(ctx.dft_meta, initial.get("dft_planes", ()),
-                              last_bar.get("dft_planes", ())):
-            target = jnp.zeros_like(a[0]) if isinstance(b[0], symbolic) else b[0]
+        for meta, b in zip(ctx.dft_meta, last_bar.get("dft_planes", ())):
+            target = jnp.zeros(b[0].aval.shape, b[0].aval.dtype) if isinstance(b[0], symbolic) else b[0]
             entry = (meta[0].name, _plane_slice(meta, ctx.grid.shape), target)
             (electric if meta[0].name.startswith("e") else magnetic).append(entry)
         if ctx.use_ntff:

@@ -112,7 +112,7 @@ nothing is left.
 | `n_steps` / `num_periods` | record length per iteration (default 20 periods at `freq_max`). Fewer steps use less memory, but the run must still contain the response you optimize. |
 | `jit` | default `None`: compile the loss and gradient once and reuse them in every iteration, on one device (`distributed=True` stays uncompiled). Much faster on real models. See the caveats below. |
 | `checkpoint_segments` | segmented checkpointing on a uniform mesh, for about `sqrt(n_steps)` memory at about 2x compute. Must divide `n_steps`. See [Reduce Memory Use](/rfx/run/memory-and-speed/). |
-| `checkpoint_every` | the non-uniform-mesh counterpart (a chunk size in steps). |
+| `checkpoint_every` | segmented checkpointing by a chunk length in steps, on a uniform or a non-uniform mesh. It need not divide `n_steps`. |
 | `n_starts=N`, `seed` | The first start uses your initial latent. The rest use the seed. With multiple starts, the default ranks final designs with one extra forward per eligible start. This can compile a separate function. The scores stay out of `loss_history`. |
 | `best_iterate=True` | return the lowest-loss iterate visited, not the last one. |
 | `step_clamp=value` | cap the L2 norm of each Adam step, to stop overshoot past a sharp minimum. |
@@ -135,8 +135,15 @@ bits, so a jitted optimization path can drift slightly from an eager one.
 ## Choose an objective
 
 Objectives are functions `objective(result) -> scalar`, minimized by the
-optimizer. There are two families, and only one of them works inside the
-gradient loop.
+optimizer. There are two families: one made for the gradient loop, and one that
+reads the S-parameters of a finished run and also works inside the loop when
+`optimize()` gets `port_s11_freqs=`.
+
+**Keep the objective near one.** The optimizers behind `optimize()`, `topology_optimize()` and `minimize()`
+hold fixed floors in the unit of the objective. A reflected power in watts for 1 nW incident, or a leaked
+`|field|**2`, is so small that the steps shrink and the design stays near its start. rfx then raises a
+`ConfigurationWarning`, but not for a start where the objective is flat to within 1 %, such as a density close
+to 0 or 1. Divide the objective by a fixed reference, such as the incident power or the value of a first design.
 
 ### Objectives that work inside `optimize()`
 

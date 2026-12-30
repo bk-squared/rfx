@@ -101,7 +101,7 @@ def _where(kind, entry):
     return kind
 
 
-def _message(where, waveform, peak, bins, levels, read):
+def _message(where, waveform, peak, bins, levels, read, soft):
     worst = int(np.argmin(levels))
     weak = bins[levels < DRIVE_LEVEL_LIMIT_DB]
     centre = 0.5 * (bins[0] + bins[-1])
@@ -113,8 +113,10 @@ def _message(where, waveform, peak, bins, levels, read):
         "What the strong part of the pulse leaves ringing or draining at the record end leaks into these "
         "frequencies, and a longer record removes it only slowly; result.settling_witness says whether this record "
         "was long enough. Better drive the band you read: "
-        f"ModulatedGaussian(f0={centre:.4g}), or a GaussianPulse with f0*bandwidth = sqrt(2) times the band "
-        f"centre ({math.sqrt(2.0) * centre:.4g} Hz)."
+        f"{'' if soft else f'ModulatedGaussian(f0={centre:.4g}), or '}a GaussianPulse with f0*bandwidth = sqrt(2) "
+        f"times the band centre ({math.sqrt(2.0) * centre:.4g} Hz)."
+        + (" On a soft source a ModulatedGaussian wider than bandwidth=0.35 leaves a static field in these spectra."
+           if soft else "")
     )
 
 
@@ -145,24 +147,25 @@ def preflight_drive_band(sim, warn, read_freqs=None) -> None:
         return
     spectra = [drive_spectrum(waveform) for _, _, waveform in rows]
 
+    def is_soft(kind, entry):
+        return kind in ("source/port", "TF/SF source") and not getattr(entry, "is_port", False)
+
     def report(row, peak, bins, levels, read):
         kind, entry, waveform = row
         loc = _where(kind, entry)
         warn.warn(PreflightWarning(
-            _message(loc, waveform, peak, bins, levels, read),
+            _message(loc, waveform, peak, bins, levels, read, is_soft(kind, entry) and kind == "source/port"),
             **finding_subjects(sim, objects=(entry,)),
             code="drive_far_below_peak", loc=loc, source=_NAME), stacklevel=3)
 
     reported = set()
     for row, bins, spectrum in zip(rows, port_bins, spectra):
-        kind, entry, _ = row
-        soft = kind in ("source/port", "TF/SF source") and not getattr(entry, "is_port", False)
-        if spectrum is None or soft or not bins.size:
+        if spectrum is None or is_soft(*row[:2]) or not bins.size:
             continue
         levels = spectrum[1](bins)
         if levels.min() < DRIVE_LEVEL_LIMIT_DB:
             report(row, spectrum[0], bins, levels, "S")
-            reported.add(id(entry))
+            reported.add(id(row[1]))
     if monitor_bins.size and rows and all(spectrum is not None for spectrum in spectra):
         table = np.stack([spectrum[1](monitor_bins) for spectrum in spectra])
         strongest = table.max(axis=0)

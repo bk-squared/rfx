@@ -604,3 +604,36 @@ def test_slab_contact_memory():
     finally:
         tracemalloc.stop()
     assert peak / 2**20 <= 20.37
+
+
+def test_the_contact_comparison_leaves_a_float32_derivative_alone():
+    """JAX 0.12.1 forms the masks of a maximum's derivative after a local float64 region has closed."""
+    from rfx.geometry._smoothing_contact import _near
+
+    @jax.jit
+    def read(x):
+        with jax.enable_x64():
+            hit = _near(jnp, jnp.asarray(x, jnp.float64), 1., 2.)
+        return jnp.where(hit, x, 2 * x)
+
+    assert jax.grad(read)(np.float32(1.)) == 1.
+    assert jax.grad(read)(np.float32(.5)) == 2.
+
+
+def test_a_jitted_loss_through_a_traced_mesh_has_a_derivative_in_float32():
+    """The rounding floor reads the traced cells in float64 and hands no derivative back to the float32 mesh."""
+    h = 2.0**-10
+    profile = np.array([1., 1., 1.125, 1.25, 1.125, 1.], np.float32)*h
+    with jax.enable_x64(False):
+        def loss(stretch):
+            grid = make_nonuniform_grid((6*h, 6*h), jnp.asarray(profile)*(1 + stretch), h, cpml_layers=0,
+                                        dt=1e-12, dt_min_cell=.9*h)
+            eps = compute_smoothed_eps_nonuniform(grid, [(Box((h, h, h), (4*h, 4*h, 3.375*h)), 4.)],
+                                                  dtype=jnp.float32, nominal_h_max=1.25*h)
+            return sum(jnp.sum(jnp.cos(jnp.arange(e.size, dtype=jnp.float32))*e.ravel()) for e in eps)
+
+        at = np.float32(0.)
+        outside, inside = jax.grad(jax.jit(loss))(at), jax.jit(jax.grad(loss))(at)
+    assert outside.dtype == jnp.float32
+    assert np.isfinite(outside) and outside != 0
+    np.testing.assert_allclose(outside, inside, rtol=1e-4)

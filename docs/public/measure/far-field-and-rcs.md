@@ -1,5 +1,6 @@
 ---
 title: "Far-Field & Radar Cross Section"
+description: Radiation patterns, directivity, realized gain and radar cross section from a near-to-far-field transform, and which RCS numbers to trust.
 sidebar:
   order: 3
 ---
@@ -38,7 +39,7 @@ report = sim.preflight()
 if report.by_code("absorber_overlap") or report.by_code("ntff_near_field"):
     raise RuntimeError("move the NTFF box before running:\n" + report.format())
 
-result = sim.run(n_steps=1000)
+result = sim.run(n_steps=1500)
 
 theta = np.linspace(0, np.pi, 91)            # radians
 phi = np.linspace(0, 2 * np.pi, 72, endpoint=False)
@@ -74,7 +75,7 @@ the directions you read instead of a probe, declare an `NTFFWitness`
 - Put every face between the radiator and the absorber, with clearance from
   both. Everything that is not vacuum must end inside the box, a dielectric
   board too: a face that passes through a board leaves the outer part of it out
-  of the pattern, and no message says so (see
+  of the pattern. The run then warns and names the body and the face (see
   [Known limitations](/rfx/support/known-limitations/)).
 - Preflight's `ntff_near_field` check warns when a face is closer than
   λ/2 to a source, port or tangentially overlapping geometry, and more
@@ -133,7 +134,7 @@ sim.add_port((.10, .10, .096), "ez", extent=.008, impedance=50.,
 sim.add_probe((.12, .10, .10), "ez")
 sim.add_ntff_box((.024,) * 3, (.176,) * 3, freqs=np.array([3e9]))
 meter = rfx.port_power(sim, port=0)
-result = sim.run(n_steps=1000, compute_s_params=False)
+result = sim.run(n_steps=1500, compute_s_params=False)
 theta = np.linspace(0, np.pi, 91)
 phi = np.linspace(0, 2 * np.pi, 72, endpoint=False)
 ff = rfx.compute_far_field(result.ntff_data, result.ntff_box, result.grid, theta, phi)
@@ -275,8 +276,9 @@ to that volume the staircase volume differs from the body's by up to ±0.3 dB,
 which moves the result by about as much,
 so a mesh series on such meshes need not converge (λ/40, λ/60, λ/80 did not show it);
 choose meshes whose filled-cell volume matches the body's. Above ka 1.00 the
-volume-matched meshes were not run. It is always taken from the plain run,
-whatever you set for `subtract_incident_reference`.
+volume-matched meshes were not run. It is taken from the plain run,
+whatever you set for `subtract_incident_reference`; only with
+`phase_reference` is the run without the target subtracted from it too.
 
 **Bistatic.** With the default `subtract_incident_reference=False`, the
 **bistatic pattern is not validated**: off-backscatter angles can be several
@@ -396,7 +398,7 @@ Both solvers read slightly above the closed form: rfx by 0.41–0.61 % and
 The filament's pattern at 10 GHz, from rfx's far-field transform, follows the
 closed form for a uniform segment, sin²θ·[sin(½kl·cosθ)/(½kl·cosθ)]², to
 0.30 % of the peak. At this length that closed form differs from sin²θ by
-0.99 % of the peak. The directivity rfx integrates from its own pattern is
+0.82 % of the peak. The directivity rfx integrates from its own pattern is
 1.811 dBi, against 1.789 dBi from the closed form.
 
 <figure data-rfx="media">
@@ -415,10 +417,15 @@ part of this repository.
   patterns.
 - **`compute_rcs` warns that the record ends before the drive has passed the
   NTFF box** → raise `n_steps`. The step it names is the drive's end plus a
-  light-speed transit to the box, a geometric bound. Without that warning a
-  resonant target can still be ringing at the end of the record;
-  `compute_rcs` does not check this, so compare the RCS from two record
-  lengths.
+  light-speed transit to the box, a geometric bound.
+- **`compute_rcs` warns that the steps may be too few for `monostatic_rcs`** →
+  the target may still ring at the frequencies it names, or the record is too
+  short to tell. A number of steps in the warning is the shortest record that
+  can be judged, not one that is sure to be settled: raise `n_steps` until the
+  warning goes or two record lengths agree. The bound behind the warning is
+  conservative, so a value that has already settled can get it too.
+  `settling_witness` holds the verdict for each frequency. Only the
+  backscatter is judged; for other angles compare two record lengths.
 - **Directivity looks wrong** → sample the full sphere; a single cut gives
   the wrong total power.
 - **Box too close to the radiator or touching the absorber** → preflight

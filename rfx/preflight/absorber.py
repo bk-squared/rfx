@@ -161,37 +161,24 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     self, _w, dx: float,
     cpml_thick_lo: list[float], cpml_thick_hi: list[float],
 ) -> None:
-    """Advisory: a resonance-risk dispersive material
-    touching a CPML face.
+    """Advisory: a material with a Lorentz or Drude pole touching a CPML face.
 
-    The pad extension replicates only the STATIC eps_r/sigma/mu_r into
-    the absorber — dispersion-pole masks are deliberately not
-    replicated — so a dispersive structure that
-    touches an absorbing face sees a pad matched at eps_inf only:
-    band-limited impedance mismatch (in-band reflections) near the
-    pole resonance. That is a fidelity limitation, not an
-    instability; the shipped configuration is stable.
+    The pad extension replicates eps_r, sigma, mu_r and Debye poles into the
+    absorber, and leaves Lorentz and Drude poles out. Such a body therefore
+    meets a pad matched at eps_inf only, which reflects near the resonance.
+    That is a fidelity limitation, not an instability.
 
-    Do NOT fix it by extending the pole masks into the pad. The
-    one-attempt factorial (b29f9de) measured: naive
-    extension diverges on a high-Q edge-touching Lorentz slab
-    (last/mid-decile 5.03 at 20k steps vs 0.21 shipped, growing mode
-    at 3.83 GHz inside the pole's eps<0 polariton gap with ~58% of
-    |E| in the pads, peaked at the slab's z-interface), and a Drude
-    (eps_inf=1) slab diverges even under the CFS-corner alpha rule
-    with 12 layers (+5.2e-4/step at 60k steps, 2.64 GHz, inside its
-    eps<0 band). The growing modes are interface (surface-polariton)
-    waves of the eps(omega)<0 band living on the extended structure's
-    boundaries inside the pad — a regime where stretched-coordinate
-    PMLs violate the geometric stability condition — so no CPML
-    parameter choice covered the factorial. Guarded by
+    Do NOT fix it by extending these pole masks into the pad. Measured: naive
+    extension diverges on a high-Q edge-touching Lorentz slab (growing mode at
+    3.83 GHz inside the pole's eps<0 gap, about 58 % of |E| in the pads), and
+    a Drude slab diverges even under the CFS-corner alpha rule with 12 layers.
+    The growing modes are interface waves of the eps(omega)<0 band inside the
+    pad, where stretched-coordinate absorbers are not stable. Guarded by
     tests/unit/boundaries/test_cpml_pad_material_extension.py.
 
-    Trigger: ANY pole family — Debye, Lorentz of any Q, Drude — whose geometry touches an absorbing face. Even a
-    non-resonant Debye material can move a recovery observable past its gate when the pad carries its statics without
-    its poles: a controlled pad-rule swap toggles the pinned and failing states digit-for-digit. The pad state is an input-fidelity fact for every
-    dispersive face-toucher; resonance-risk families additionally receive divergence wording. One aggregated advisory
-    per simulation.
+    A material with Debye poles only is continued whole and is not named. One
+    with both kinds keeps the rule above for all its poles. One aggregated
+    advisory per simulation.
     """
     if self._boundary != "cpml":
         return
@@ -203,11 +190,11 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     def _classify_poles(mat, entry):
         """Every declared pole with a short label, plus whether any
         of them is in the divergence-risk class (high-Q in-band
-        Lorentz, or Drude). Classify all families: the
-        statics-without-pole pad state is a property
-        of every dispersive face-toucher."""
+        Lorentz, or Drude). No label without a Lorentz or Drude pole."""
         texts: list[str] = []
         risk = False
+        if not getattr(mat, "lorentz_poles", None):
+            return texts, risk
         for pole in (getattr(mat, "lorentz_poles", None) or ()):
             w0 = float(pole.omega_0)
             from rfx.materials.pole_map import minimum_damping
@@ -230,7 +217,7 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
         return texts, risk
 
     from rfx.model.materials import assembled_as_pec
-    hits: list[tuple[int, str, str, str, bool, bool, bool]] = []
+    hits: list[tuple[int, str, str, str, bool, bool, bool, bool]] = []
     for idx, entry in enumerate(self._geometry):
         try:
             mat = self._resolve_material(entry.material_name)
@@ -250,22 +237,23 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
                 not_judged(None, "_validate_cfg_dispersive_pole_at_absorber_face")
             continue
         faces = []
-        hi_exact = overdraw = False
+        ends = hi_exact = overdraw = False
         for ax in range(min(3, len(self._domain))):
             d = self._domain[ax]
             if cpml_thick_lo[ax] > 0 and c1[ax] <= 0.5 * dx:
                 faces.append(f"{'xyz'[ax]}-lo")
                 overdraw |= c1[ax] < 0
+                ends |= c1[ax] >= 0
             if cpml_thick_hi[ax] > 0 and c2[ax] >= d - 0.5 * dx:
                 faces.append(f"{'xyz'[ax]}-hi")
                 if c2[ax] > d:
                     overdraw = True
                 else:
-                    hi_exact = True
+                    ends = hi_exact = True
         if not faces:
             continue
         hits.append((idx, entry.material_name, "+".join(faces),
-                     ", ".join(pole_txts), risk, hi_exact, overdraw))
+                     ", ".join(pole_txts), risk, hi_exact, overdraw, ends))
 
     if not hits:
         return
@@ -293,7 +281,9 @@ def _validate_cfg_dispersive_pole_at_absorber_face(
     )
     if any_risk:
         msg += "A material here belongs to this divergence-risk class. "
-    msg += "Leave at least one background cell before the absorber where possible."
+    if any(h[7] for h in hits):
+        msg += "A body that ends on a face and its mirror image on the opposite face give other fields. "
+    msg += ("Leave at least one background cell before the absorber where possible.")
     _w.warn(
         PreflightWarning(
             msg,
@@ -804,7 +794,7 @@ def _validate_cfg_geometry_in_cpml(
             msg += (
                 " In a staircase model the CPML layers do not hold the body as drawn. They continue the "
                 "material of the boundary nodes outward, so a solid body that fills those nodes goes on "
-                "beyond the face; a PEC wire, a curved shape, a dispersive or Kerr material or a "
+                "beyond the face; a PEC wire, a curved shape, a Lorentz, Drude or Kerr material or a "
                 "conductor that a port ends on can differ from that. With electric smoothing, a sphere or a "
                 "cylinder crossing a face parallel to its axis keeps its drawn curved surface. "
                 "Leave free space between "
@@ -833,9 +823,9 @@ def _validate_cfg_body_flush_on_absorber(
     (``_extend_lo``, ``rfx/geometry/rasterize_grid.py:1579``) and, for a body
     ending at a hi face, through the promotion (``_extend_hi``,
     ``:1587``); ``rfx/model/materials.py:353`` calls them. PEC is continued
-    too, but no field lies behind it, so PEC is skipped. A pole-carrying
-    body is skipped too: its hi pad stays background and its lo pad
-    carries the statics without the poles, which
+    too, but no field lies behind it, so PEC is skipped. A body with a
+    Lorentz or Drude pole is skipped too: its hi pad stays background and its
+    lo pad carries the statics without the poles, which
     ``dispersive_pole_at_absorber_face`` reports with that mechanism. Face
     distances and half-cell windows use the realized interior cells.
     A Box rasterizes half-open on nodes, holding its lo-face node and, at a hi face, the node one cell in, while other shapes sample cell centres.
@@ -851,8 +841,8 @@ def _validate_cfg_body_flush_on_absorber(
         if any(is_tracer(v) for v in values):
             not_judged(None, "_validate_cfg_body_flush_on_absorber")
             continue
-        if (values[1] >= 1e6 or values == (1.0, 0.0, 1.0)
-                or mat.debye_poles or mat.lorentz_poles):
+        if (values[1] >= 1e6 or mat.lorentz_poles
+                or values == (1.0, 0.0, 1.0) and not mat.debye_poles):
             continue
         try:
             lo, hi = entry.shape.bounding_box()
@@ -916,9 +906,9 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
 
     Silent where nothing is lost or another check owns it: a Box and an
     axis-aligned Cylinder ARE continued; a PEC volume is continued by neither
-    lane; a dispersive material at an absorber face is
-    ``_validate_cfg_dispersive_pole_at_absorber_face``'s subject (pole masks
-    are deliberately never continued -- pole-extension divergence and unmatched promoted statics); and a traced mesh
+    lane; a Lorentz or Drude material at an absorber face is
+    ``_validate_cfg_dispersive_pole_at_absorber_face``'s subject (those pole
+    masks are never continued, since continued ones diverge); and a traced mesh
     axis has no concrete node positions to test,
     the same precedent ``_validate_cfg_graded_box_rasterization`` sets.
 

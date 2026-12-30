@@ -163,6 +163,29 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
     return db, detail
 
 
+def _warn_growing_probes(sim, result, series) -> bool:
+    """Warn when a probe record grows after the drive has ended; True when it was named."""
+    from rfx.measurement.late_growth import growing_probe_poles
+    from rfx.sparams._settling_warning import growing_pole_text
+
+    dt = getattr(result, "dt", None)
+    if dt is None:
+        dt = getattr(getattr(result, "grid", None), "dt", None)
+    if dt is None or series.ndim > 2:
+        return False
+    poles = growing_probe_poles(series, float(dt), lambda: drive_end_index(sim, result), sim._freq_max)
+    if not poles:
+        return False
+    import warnings
+
+    warnings.warn(
+        "probe record: " + growing_pole_text(poles)
+        + "A dielectric near an absorber can hold such a field: compare with a deeper absorber, or end the record "
+        "before the growth matters.",
+        AccuracyWarning, stacklevel=user_stacklevel())
+    return True
+
+
 def warn_postrun_energy_witness(
     sim,
     result,
@@ -201,6 +224,8 @@ def warn_postrun_energy_witness(
             )
             return
 
+        if _warn_growing_probes(sim, result, series):
+            return
         pulsed = any(
             isinstance(getattr(source, "waveform", None), GaussianPulse)
             for source in (*sim._ports, *sim._msl_ports)

@@ -1585,6 +1585,8 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
         lo, hi = e.lo, e.hi
         for a in range(3):
             ext = float(hi[a] - lo[a])
+            if a == 2 and getattr(ctx.grid, "is_2d", False):
+                continue
             if e.kind == "sheet" and a == int(e.sheet.normal_axis):
                 n_normal_axes += 1
                 continue

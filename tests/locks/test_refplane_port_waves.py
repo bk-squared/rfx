@@ -670,7 +670,7 @@ def test_preflight_partial_optin_advisory():
     partial = report.by_code("refplane_partial_optin")
     assert partial, (
         f"expected refplane_partial_optin, got {[i.code for i in report]}")
-    assert any("legacy" in i for i in partial)
+    assert any("refuses" in i for i in partial)
 
 
 def test_preflight_silent_at_n10_all_opted():

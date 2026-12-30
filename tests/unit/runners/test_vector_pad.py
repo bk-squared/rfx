@@ -442,6 +442,8 @@ def test_pad_cells_hold_exact_zero_after_the_run(name, target, monkeypatch):
 def test_plan_targets():
     plan = vector_pad.plan_pad((20, 17, 15), target='aligned', periodic_axes=(False,) * 3)
     assert plan.padded == (20, 17, 16)
+    plan = vector_pad.plan_pad((32, 32, 113), target='aligned', periodic_axes=(False,) * 3)
+    assert plan.padded == (32, 32, 116)
     plan = vector_pad.plan_pad((20, 17, 14), target='odd', periodic_axes=(False,) * 3)
     assert plan.padded == (21, 17, 15)
     plan = vector_pad.plan_pad((10, 8, 6), target='odd', periodic_axes='x')

@@ -48,11 +48,13 @@ def export_training_data(
     From a ``SweepResult`` or ``VmapSweepResult``, creates arrays:
 
     - **inputs** : parameter values, shape ``(n_samples, 1)``
-    - **outputs** : time-series probe data, shape ``(n_samples, n_steps, n_probes)``
-      (``SweepResult``) or ``(n_samples, n_steps, n_probes)``
-      (``VmapSweepResult``).  When S-parameters are available (``SweepResult``
-      with ports), an ``s_params`` array is also stored.
-    - **metadata** : parameter name and frequency array (when available).
+    - **outputs** : time-series probe data, shape ``(n_samples, n_steps, n_probes)``.
+    - **dt** : time step in seconds for each output row, shape ``(n_samples,)``.
+      Two rows can have different time steps on an automatic mesh. Use
+      ``dt[i]`` for the sample spacing of ``outputs[i]``. If no row supplies
+      a time step, the archive omits ``dt``.
+    - **param_name** : name of the swept parameter.
+    - **s_params** and **freqs** : S-parameters and frequency axis when available.
 
     Supply S-parameters for every sweep sample or omit them for all samples.
     The archive has one shared frequency axis. Supplied vectors must agree
@@ -79,8 +81,9 @@ def export_training_data(
     ------
     ValueError
         If the format or sweep result type is unsupported, sample counts
-        disagree, only some samples have S-parameters, or the samples
-        cannot share one frequency axis.
+        disagree, supplied time steps do not give one finite positive
+        value per sample, only some samples have S-parameters, or the
+        samples cannot share one frequency axis.
     """
     if format != "npz":
         raise ValueError(f"Unsupported format {format!r}; use 'npz'")
@@ -97,11 +100,13 @@ def export_training_data(
 
     if hasattr(sweep_result, "results"):
         ts_list = []
+        dt_list = []
         s_params_list = []
         freqs = None
         missing_freqs = None
         for index, r in enumerate(sweep_result.results):
             ts_list.append(np.asarray(r.time_series))
+            dt_list.append(getattr(r, "dt", None))
             sp = getattr(r, "s_params", None)
             if sp is not None:
                 s_params_list.append(np.asarray(sp))
@@ -119,6 +124,7 @@ def export_training_data(
             freqs = axis
 
         save_dict["outputs"] = np.stack(ts_list, axis=0)
+        steps = dt_list if any(step is not None for step in dt_list) else None
 
         if s_params_list:
             if len(s_params_list) != len(ts_list):
@@ -135,6 +141,7 @@ def export_training_data(
 
     elif hasattr(sweep_result, "time_series"):
         save_dict["outputs"] = np.asarray(sweep_result.time_series)
+        steps = getattr(sweep_result, "dt", None)
     else:
         raise ValueError(
             f"Unrecognised sweep_result type: {type(sweep_result).__name__}"
@@ -148,6 +155,17 @@ def export_training_data(
             f"Sweep sample count mismatch (parameter values={inputs.shape[0]}, "
             f"output samples={outputs.shape[0]})"
         )
+
+    if steps is not None:
+        message = "Sweep dt must give one finite positive time step per sample"
+        try:
+            dt = np.asarray(steps)
+        except ValueError as exc:
+            raise ValueError(message) from exc
+        if (dt.shape != (outputs.shape[0],) or dt.dtype.kind not in "iuf"
+                or not np.all(np.isfinite(dt) & (dt > 0))):
+            raise ValueError(message)
+        save_dict["dt"] = dt
 
     from rfx.io import _save_npz
 
@@ -257,7 +275,7 @@ def export_geometry_sdf(
     - magnitude = approximate Euclidean distance to the nearest boundary
       (in metres). A shape that ends at a metal or magnetic wall of the
       domain has a boundary there; at an absorbing or periodic face it
-      continues, as in a run
+      continues
 
     This is suitable as input to geometry-conditioned neural operators
     (e.g., DeepONet, Fourier Neural Operator).

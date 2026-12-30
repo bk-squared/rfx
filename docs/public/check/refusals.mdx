@@ -53,7 +53,7 @@ else:
 ```
 
 ```text
-NotImplementedError
+RfxUnsupported
 The subgridded lane is unstable and unverified: an empty lossless PEC cavity's first resonance is 8 % high at a 1.5 mm coarse mesh and its field grows exponentially. Use a graded mesh (dx/dy/dz profiles) for local resolution. Or pass validation="research" to run it anyway.
 ```
 
@@ -69,8 +69,9 @@ ADI was removed in 2.1: its unmatched absorber, half-cell interface error and un
 
 What to expect:
 
-- The error is a `NotImplementedError` or a `ValueError` (including named
-  subclasses such as `EdgeAwareProfileRefusal` and `TracedStructureRefusal`).
+- The error is a `NotImplementedError` or a `ValueError`, often a named
+  subclass such as `RfxUnsupported` (a `NotImplementedError`), `RfxRefusal`,
+  `EdgeAwareProfileRefusal` or `TracedStructureRefusal`.
   Catch both if your script handles refusals. A gradient taken through
   `pinned_sheet_layout`, which is a switch and not a sensitivity, raises a
   `TypeError`.
@@ -86,7 +87,9 @@ What to expect:
   refused, because it does not change the result.
 
 Some refusals carry an explicit way to run anyway, such as
-`validation="research"` above. Such a run is outside what rfx validates, and
+`validation="research"` above. It lifts that one refusal only: the model above is
+then refused for its absorber, which the subgridded path does not carry, and runs
+only in a closed PEC box. Such a run is outside what rfx validates, and
 its result is yours to check.
 
 ## How rfx checks it

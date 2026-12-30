@@ -341,10 +341,7 @@ def _assemble_mixed_power_wave_s(
     committed internal falsifier for this normalization.
 
     Also returns the extractor-independent |S21| power witness for
-    lumped/wire-driven columns: the port-cell
-    off-diagonal wave MAGNITUDES are near-field polluted on the default
-    lumped/wire path (measured |S21| 0.52-0.67 vs flux-true 0.97-1.0 on
-    the canonical thru), so ``|a_drive|`` is re-derived from delivered
+    lumped/wire-driven columns: ``|a_drive|`` is re-derived from delivered
     power ``P_del = 0.5*Re(Z_in)*|I|^2`` and ``(1 - |S_jj|^2)`` via the
     real-Z0 power-wave identity ``P_del = 0.5*|a|^2*(1 - |S11|^2)``.
 

@@ -125,5 +125,5 @@ def _cell_stream(xp, step, carry, cells, scan=None):
         for cell in cells:
             carry = step(carry, cell)
         return carry
-    body = jax.checkpoint(step)
+    body = jax.checkpoint(step, prevent_cse=False)
     return jax.lax.scan(lambda c, cell: (body(c, cell), None), carry, jax.numpy.asarray(cells))[0]

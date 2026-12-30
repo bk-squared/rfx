@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, GaussianPulse, PolylineWire, Simulation
+from rfx import Box, CurvedPatch, GaussianPulse, PolylineWire, Simulation
 from rfx.boundaries.spec import BoundarySpec
 
 H, ACROSS, TALL = 1e-3, 4, 18
@@ -370,3 +370,20 @@ def test_the_joint_follows_a_traced_mesh():
     assert front > 0. and behind == 0.
     slope, step = float(jax.grad(lambda w: energy(w)[0])(0.)), 5e-5
     assert slope == pytest.approx(float(energy(step)[0] - energy(-step)[0])/(2*step), rel=.02)
+
+
+@pytest.mark.parametrize("start", [8, 9, 9.3, 13])
+def test_the_steps_of_a_bend_beside_an_upright_sheet_follow_the_cell(start, monkeypatch):
+    """On this mesh the nodes at 9 and 13 mm differ from the typed numbers in the last bit. The number of steps may not follow that."""
+    drawn, lengths = CurvedPatch.to_staircase, []
+
+    def steps(self, dx):
+        lengths.append(dx)
+        assert dx > H/100, "the bend would be cut into millions of steps"
+        return drawn(self, dx)
+
+    monkeypatch.setattr(CurvedPatch, "to_staircase", steps)
+    left = float(f"{start/1000:.4f}")
+    bend = CurvedPatch(center=(.009, .009, .004), length=.010, width=.008, radius=.006)
+    _solved([bend, Box((left, .0063, .0012), (left + .003, .0063, .0046))])
+    assert lengths

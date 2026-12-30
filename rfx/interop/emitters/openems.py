@@ -82,14 +82,11 @@ and defined inline below:
         lumped-port multi-cell averaging".  That is the floor on any agreement
         claim for an emitted lumped/wire setup, looser than the MSL notch filter's mean gate
         (0.13) and comparable to its max gate (0.25).
-        The two rfx port builders use **opposite** ``direction=`` conventions,
-        so the emitter resolves the sense per builder from the implementation:
-        ``add_port``'s ``direction`` is the outward normal (so a wire port
-        needs the negation openEMS's ``sign(stop-start)`` implies), while
-        ``add_msl_port``'s is the propagation direction (so the MSL span
-        extends *along* it, with no negation).  Both readings are cited at
-        their code sites and pinned by tests.  ``add_port``'s ``direction`` has
-        no openEMS counterpart at all and is itemised as not carried.
+        For ``add_port``, ``direction`` sets the outward normal for wire
+        reference planes. It leaves ordinary port waves unchanged and has
+        no openEMS counterpart. The emitter lists each omitted direction.
+        For ``add_msl_port``, the openEMS span follows the propagation
+        direction.
 ``D8``  Reference planes differ; only magnitudes are comparable without an
         explicit de-embedding contract, which no script in this repo has.
 ``D9``  Units — openEMS geometry is in mm via ``SetDeltaUnit(1e-3)``.
@@ -151,6 +148,7 @@ _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
 _SUPPORTED_SHAPE_KINDS = ("box", "cylinder", "polyline_wire")
 
 _RESTATED = {
+    "boundary.faces_declared": "projection_grid rebuilds the declaration. Waveguides and TF/SF sources are refused.",
     "boundary.legacy.boundary": "boundary.spec names the kind of every face",
     "boundary.legacy.pec_faces": "boundary.spec names the kind of every face",
     "non_portable": "remarks derived from the other sections",
@@ -884,26 +882,10 @@ def _plan_ports(
             "failure mode that the uf_inc guard catches."
         )
         notes.append(
-            "[D7] MSL span SENSE: rfx's two port builders use OPPOSITE "
-            "direction= conventions and this emitter follows the one that is "
-            "verified for the builder in hand. add_port() documents direction= "
-            "as the OUTWARD normal 'from the port cell into the external "
-            "world' (rfx/api/__init__.py:1116-1117), and rfx/probes/refplane.py "
-            ":196-198 confirms it — 'The reference planes go the OPPOSITE way "
-            "(into the DUT)', implemented as outboard_sign = -1 for '+'. "
-            "add_msl_port() is the reverse: direction= is 'the direction the "
-            "launched wave propagates away from the feed plane' "
-            "(rfx/sources/msl_port.py:50-51), and TWO independent "
-            "implementation sites agree — probe placement puts the "
-            "de-embedding probes at i_feed + sign*offset with sign=+1 for "
-            "'+x', i.e. downstream INTO the line (msl_port.py:865, 894), and "
-            "the TFSF injector places the auxiliary H plane BEHIND the feed "
-            "(i-1) for '+x', the pattern that launches a +x wave "
-            "(msl_port.py:733). So for an MSL port the span extends ALONG "
-            "rfx's direction=, with NO negation. Negating it here (correct for "
-            "a wire port, wrong for this one) would launch both ports away "
-            "from the shared trace and yield a plausible-looking S21 with the "
-            "wrong reference sense — see the test that pins this sign."
+            "[D7] MSL span SENSE: add_msl_port() defines direction= as the "
+            "propagation direction into the line. The openEMS span follows "
+            "it with NO negation. Reversing the span would launch both "
+            "ports away from the shared trace."
         )
 
     if not any(p.excite for p in plans):
@@ -917,16 +899,13 @@ def _plan_ports(
         notes.append(
             "[D7] rfx port direction= is NOT carried into openEMS: "
             + ", ".join(direction_drops)
-            + ". For add_port() it is the OUTWARD normal 'from the port cell "
-            "into the external world' (rfx/api/__init__.py:1116-1117) and rfx "
-            "uses it only to orient its own V/I → (incoming, outgoing) wave "
-            "decomposition. openEMS's AddLumpedPort has no such knob: it "
-            "derives its own sense from sign(stop - start) along the "
-            "EXCITATION axis (the vertical feed), not along the line, and "
-            "decomposes with its own convention. The port geometry is "
-            "therefore fully determined without direction=, but the reference "
-            "SENSE of the off-diagonal terms is openEMS's, not rfx's — do not "
-            "compare S21 phase or sign across the two on this basis."
+            + ". With reference_plane_cells, add_port() requires the wire "
+            "port's OUTWARD normal to place the planes in the opposite "
+            "direction, into the device. Without reference planes, direction= "
+            "has no effect on lumped or wire S-parameters. The openEMS "
+            "AddLumpedPort convention uses sign(stop - start) along the "
+            "excitation axis. Check the reference planes and conventions "
+            "before comparing S21 phase or sign."
         )
     if snap_shifts:
         notes.append(
@@ -1199,6 +1178,15 @@ def plan_openems_projection(
     notes.append(
         "[D5] Port edges are snapped to the rfx mesh. An off-grid port can be "
         "dropped by openEMS. Geometry faces do not add mesh lines."
+    )
+    notes.append(
+        "[D18] Metal is written as it was drawn. openEMS makes a mesh edge metal "
+        "when its midpoint lies in the drawn shape, and rfx follows its own rules. "
+        "A sheet whose edge lies more than half a cell past a mesh line comes out "
+        "up to one cell wider at that edge than in rfx, a block whose face stops "
+        "short of a mesh line up to one cell shorter, a round pin thinner, and a "
+        "thin wire further from a mesh line than its radius is missing. Compare the "
+        "metal of both models before the results."
     )
     notes.extend(port_notes)
 

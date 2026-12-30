@@ -93,7 +93,7 @@ def test_forward_and_vmap_override_values_and_derivatives(lane, field, batched):
 
 _WIRE_MAIN = {'eps_override': {'eps_update': [[1.84375, 1.90625, 1.875, 1.875, 1.90625],
                                  [1.90625, 1.875, 1.84375, 1.84375, 1.875],
-                                 [24.931930541992188, 2.9921875, 2.9609375, 2.9609375, 2.9921875]],
+                                 [24.931930541992188, 2.40625, 2.375, 2.375, 2.40625]],
                   'sigma_update': [[0.005000534001737833,
                                     0.004999999888241291,
                                     0.004999999888241291,
@@ -118,7 +118,7 @@ _WIRE_MAIN = {'eps_override': {'eps_update': [[1.84375, 1.90625, 1.875, 1.875, 1
                                  1.1111111640930176]]},
  'sigma_override': {'eps_update': [[1.5, 1.5, 1.5, 1.5, 1.5],
                                    [1.5, 1.5, 1.5, 1.5, 1.5],
-                                   [24.588180541992188, 2.5, 2.5, 2.5, 2.5]],
+                                   [24.588180541992188, 2.0, 2.0, 2.0, 2.0]],
                     'sigma_update': [[0.018748320639133453,
                                       0.02124999836087227,
                                       0.019999999552965164,
@@ -143,7 +143,7 @@ _WIRE_MAIN = {'eps_override': {'eps_update': [[1.84375, 1.90625, 1.875, 1.875, 1
                                    1.1111111640930176]]},
  'mu_r_override': {'eps_update': [[1.5, 1.5, 1.5, 1.5, 1.5],
                                   [1.5, 1.5, 1.5, 1.5, 1.5],
-                                  [24.588180541992188, 2.5, 2.5, 2.5, 2.5]],
+                                  [24.588180541992188, 2.0, 2.0, 2.0, 2.0]],
                    'sigma_update': [[0.005000534001737833,
                                      0.004999999888241291,
                                      0.004999999888241291,
@@ -180,10 +180,7 @@ _WIRE_MAIN = {'eps_override': {'eps_update': [[1.84375, 1.90625, 1.875, 1.875, 1
                                           ("sigma_override", "sigma"),
                                           ("mu_r_override", "mu_r")])
 def test_wire_radius_background_dependence_matches_main(keyword, field):
-    """Around the wire, mu is the harmonic value of the face times the factor of the uniform background.
-
-    The four edges beside the pin also hold a quarter of its conductivity, as they do of its permittivity.
-    """
+    """Around the wire, mu is the harmonic value of the face times the factor of the uniform background."""
     sim, grid = _model("uniform", wire=True)
     cells = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[0]
     idx = np.indices(grid.shape)
@@ -195,8 +192,6 @@ def test_wire_radius_background_dependence_matches_main(keyword, field):
         actual = np.asarray([[v[p] for p in points] for v in getattr(realized, name)])
         expected = np.asarray(expected)
         if name == "sigma_update":
-            port = 80.
-            expected[2, 1:] += (expected[2, 0] - port) / 4
             np.testing.assert_allclose(actual, expected, atol=3e-6, rtol=0)
         else:
             np.testing.assert_array_equal(actual, np.asarray(expected, np.float32))

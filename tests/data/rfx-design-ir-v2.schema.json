@@ -93,6 +93,10 @@
         "legacy"
       ],
       "properties": {
+        "faces_declared": {
+          "type": "boolean",
+          "description": "True for declared guide walls or an explicit all-CPML face declaration. False or absent selects the legacy interpretation. The writer omits false."
+        },
         "spec": {
           "type": "object",
           "description": "BoundarySpec.to_dict() verbatim; authoritative.",

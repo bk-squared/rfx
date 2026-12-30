@@ -99,6 +99,34 @@ def echo_delay_bound(grid, *, sim=None, materials=None, freqs=None, waveguide_po
                     reason=_echo_bound_unavailable_reason(exc))
 
 
+def window_starts(n_steps, source_end):
+    """First steps of the two identification windows of a record."""
+    start = max(source_end, round(.5*n_steps))
+    return start, start//2 if start//2 >= source_end else start
+
+
+def _echo_too_late(n_steps, start, bound, dt):
+    return (int(n_steps) - start) * float(dt) < ECHO_BOUND_FACTOR * bound['tau_max']
+
+
+def holds_echoes(n_steps, source_end, bound, dt):
+    """Whether the identification window of a record holds enough of the longest round trips."""
+    if bound.get('reason') or np.isnan(float(bound['tau_max'])):
+        return False
+    return not bool(_echo_too_late(n_steps, window_starts(n_steps, source_end)[0], bound, dt))
+
+
+def steps_that_hold_echoes(source_end, bound, dt):
+    """The shortest record whose identification window holds them; None without a finite bound."""
+    if bound.get('reason') or not np.isfinite(float(bound['tau_max'])):
+        return None
+    trips = int(ECHO_BOUND_FACTOR * float(bound['tau_max']) / float(dt))
+    n_steps = max(source_end + trips, 2 * trips, 4) - 3
+    while not holds_echoes(n_steps, source_end, bound, dt):
+        n_steps += 1
+    return n_steps
+
+
 def echo_bound_reason(bound):
     """Explain a refused identification window using the shared bound."""
     if bound.get('reason'):
@@ -144,8 +172,7 @@ def with_echo_bound(db, witness, bound, dt):
         windows = row.get('window_starts') or {}
         undefined = not bound.get('reason') and bool(np.isnan(float(bound['tau_max'])))
         unavailable = bound.get('reason') or dt is None or not windows or undefined
-        short = unavailable or any((int(n) - starts[0]) * float(dt)
-                                   < ECHO_BOUND_FACTOR * bound['tau_max']
+        short = unavailable or any(_echo_too_late(n, starts[0], bound, dt)
                                    for n, starts in windows.items())
         if short:
             refused = True
@@ -506,6 +533,9 @@ from rfx.measurement.ringdown_resolution import (_group_growing_poles, _group_un
 
 _ROUNDING_ONLY_EPS_MULTIPLE = 2e4
 _ROUNDING_TAIL_EPS_MULTIPLE = 2.4e3
+_CANCELLED_EPS_MULTIPLE = 1e3
+"""A wave below this many rounding steps of the records it is the difference of (1.2e-4 in float32) is judged against
+those records: 1 % of it is ten rounding steps, which no record length could confirm."""
 _MINUS_40_DB_AMPLITUDE = 1e-2
 
 
@@ -926,6 +956,9 @@ def record_end_error(records, dt, source_end, freqs, *, identification: Identifi
     preserving the host record's double precision without another E/H phase
     formula or a float32 conversion at a ratio's null.
     Identification operations are required; measurement imports no implementation.
+    An operand's error is relative to its value. For the outgoing wave b (or the one operand of a linear reading) it is
+    relative to the sum of its terms' magnitudes where they cancel, with all that is missing from the record, to within ``_CANCELLED_EPS_MULTIPLE`` rounding steps: the reflection of an empty
+    guide is rounding. A null above that, and a weak wave whose terms do not cancel, keep their own scale.
     Where the plan thins no window although a factor fits, a thinned reading comes
     first. It stands when it fails, or when ``closing_bound``, the late-echo bound,
     refuses every pass; otherwise the full windows decide.
@@ -1038,22 +1071,27 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
         error, other, kappa, floor = (np.zeros(bins.size) for _ in range(4))
         extra: dict[str, np.ndarray] = {}
         read = reader.get('entry_bins', {}).get(entry, slice(None))
-        for operand in operands:
+        for place, operand in enumerate(operands):
             weights = {name: w[read] if np.ndim(w) else w for name, w in operand.items()}
-            q = sum(w * spectra[name][read] for name, w in weights.items())
+            q = abs(sum(w * spectra[name][read] for name, w in weights.items()))
+            terms = sum(abs(w) * abs(spectra[name][read]) for name, w in weights.items())
             numerator = sum(abs(w) * abs(aligned_tails[name][0][read])
                             for name, w in weights.items() if name not in skip)
             alternate = sum(abs(w) * abs(aligned_tails[name][1][read])
                             for name, w in weights.items() if name not in skip)
+            unread = {name: np.where(np.asarray(w) != 0, abs(w) * residual[name][read], 0.)
+                      for name, w in weights.items() if name in screen.amount and name not in skip}
+            missing = np.maximum(numerator, alternate) + sum(unread.values()) + terms * drive[read]
+            eps = max((np.finfo(columns[name].real.dtype).eps for name in weights if name in columns), default=0.)
+            if place == 0:
+                q = np.where((q > 0) & (q + missing <= _CANCELLED_EPS_MULTIPLE * eps * terms), terms, q)
             with np.errstate(divide='ignore', invalid='ignore'):
-                for name, w in weights.items():
-                    if name in screen.amount and name not in skip:
-                        term = np.where(np.asarray(w) != 0, abs(w) * residual[name][read] / abs(q), 0.)
-                        extra.setdefault(name, np.zeros(bins.size))[read] += term
-                error[read] += numerator / abs(q)
-                other[read] += alternate / abs(q)
-                kappa[read] += sum(abs(w) * abs(spectra[name][read]) for name, w in weights.items()) / abs(q)
-                floor[read] += sum(abs(w) * sigma[name] for name, w in weights.items()) / abs(q)
+                for name, amount in unread.items():
+                    extra.setdefault(name, np.zeros(bins.size))[read] += amount / q
+                error[read] += numerator / q
+                other[read] += alternate / q
+                kappa[read] += terms / q
+                floor[read] += sum(abs(w) * sigma[name] for name, w in weights.items()) / q
         error[read] += kappa[read] * drive[read]
         other[read] += kappa[read] * drive[read]
         errors[entry], kappas[entry], floors[entry] = error, kappa, floor

@@ -271,11 +271,10 @@ Limits:
 - **No unique pole cannot be judged.** With `pole_target`, `gradient_witness`
   needs a unique pole in both windows. Otherwise `check.judged` and `check.ok`
   are False, `check.value` is NaN and `check.note` starts `cannot judge:`.
-- **A missing mode can pass by chance.** On a symmetric structure whose parameter
-  breaks the symmetry, the slopes of f and 1/Q are wrong when a mode has its node at
-  the probe. Both windows then give wrong slopes, which agree at a few record
-  lengths. Add an identification probe away from the node, and repeat the check at a
-  second record length.
+- **A missing mode can make the slope wrong, and can pass by chance.** On a symmetric structure whose parameter
+  breaks the symmetry, the slopes of f and 1/Q can be wrong when a mode has its node at the source or at every probe. The two
+  windows can then agree on a wrong slope. Use `pole_slope` (below) for this parameter,
+  or add an identification probe away from the node when only the probe lies on it.
 - **The two windows are matched by frequency only.** The match assumes isolated
   neighbours. `gradient_witness` is the check for a wrong match.
 - **Plain and `jax.jit` gradients agree once the witnesses pass.** On the 1.0 mm box above the pole
@@ -283,6 +282,41 @@ Limits:
   differs by up to 1.7e-2, and the pole outputs differ more; that record is too short, and both
   `report.ok` and the early-start `gradient_witness` reject it. From 1200 steps on that box, where both pass, the
   two agree within 5.5e-6. Read a gradient through `forward(ringdown=...)` only when its witnesses pass.
+
+### The slope when a parameter breaks a symmetry
+
+`rfx.ringdown.pole_slope` fits the slope of one pole to the derivative's own record, where a mode missing from
+the record can appear. It takes the result and its forward-mode tangent, so it gives one parameter per call:
+
+```text
+import jax
+from rfx.ringdown import RingdownSpec, pole_slope
+
+def solve(p):
+    return sim.forward(n_steps=n_steps, eps_override=eps * (1 + p * slab),
+                       ringdown=RingdownSpec(identification_probes=probes, probe_freqs=freqs))
+
+result, tangent = jax.jvp(solve, (0.0,), (1.0,))
+slope = pole_slope(result, tangent, f_target=9.95e9)
+slope.d_inv_q, slope.df            # per unit of p
+slope.witness.ok, slope.witness.note
+```
+
+`witness.value` is the largest relative spread of the two slopes over three windows of the record, against 1 %.
+`residual` is the share of the derivative's record that the fit leaves over, against 1e-4, and `added_poles` holds
+the poles found only there. `bend` is above 0 when a missing mode seems to lie closer to the resonance than half a
+resolution cell (the inverse length of the main window). The fit cannot separate the two, and the check fails.
+
+A failed check shows that the record does not support the slope; the slope can still be right. A passed one does not
+prove it: of about 3,100 random records whose slope was more than 2 % wrong, fewer than 2 % passed. Compare one case
+with a difference of two runs.
+
+In a nearly square cavity two modes can lie so close that even the bend is lost in the record's rounding. The slope
+is then the one that the probe sees of both, and a difference of two runs with the same probe gives that slope too.
+Add a second identification probe where the two modes have another ratio: `residual` then shows the mismatch.
+
+Pass the two values that one `jax.jvp` call returned. A tangent from another call of the same compiled function is not
+noticed.
 
 ## How the checks work
 
