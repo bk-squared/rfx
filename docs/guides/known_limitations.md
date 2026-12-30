@@ -701,6 +701,7 @@ With the default `skip_preflight=False`, `forward()` with a traced `eps_r` runs:
 Those checks judge the model only on a concrete value: run `sim.preflight()` once with a concrete `eps_r`.
 Under a trace the curved high-contrast check cannot judge a traced material; it warns (`CurvedSmoothingWarning`) that the check was not judged and names the material.
 Two materials given different tracers are smoothed as two media even when their values are equal; a concrete run merges equal values into one medium.
+Two touching or overlapping bodies of different shape then give another result than the concrete run: in a 20 mm metal box with permittivity 4 the eight lowest resonances differ by up to 0.32 %, 0.28 % and 0.07 % on cells of 1, 0.8 and 2/3 mm. The concrete run makes the same step where two permittivities stop being equal. Where two bodies are to have one permittivity, give both the same traced value.
 
 ### `subpixel_smoothing="full_tensor"` keeps the one-plane rule next to a sphere, a cylinder or another non-Box shape, and refuses traced coordinates beside a Box.
 
