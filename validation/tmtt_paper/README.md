@@ -31,7 +31,7 @@ The retained examples and related material are:
 | Current solver comparisons | [`tests/crossval/`](../../tests/crossval/) |
 | Retained comparison helpers, phase record and Palace setups | [`validation/crossval/`](../crossval/) |
 | Four-solver X-band patch record (geometry + port figure, protocol, results, exclusions) | [`docs/crossval/patch_xband_4solver.md`](../../docs/crossval/patch_xband_4solver.md) |
-| Raw patch-campaign data and reproduction guide | no longer published |
+| Raw patch-campaign data of rfx, openEMS and Palace, and reproduction guide | branch [`research/calibration-inverse`](https://github.com/bk-squared/rfx/tree/research/calibration-inverse/scripts/research/calibration/crossval) |
 | Release accompanying the paper | tag [`paper-tmtt-2026`](https://github.com/bk-squared/rfx/tree/paper-tmtt-2026) |
 
 Each script is self-contained and runs a real reverse-mode FDTD gradient.
