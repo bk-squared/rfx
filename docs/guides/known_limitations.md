@@ -1582,7 +1582,7 @@ the wave separation V − ZI. In JAX, enable 64-bit mode before creating the
 arrays so that complex128 inputs retain their precision. A longer record
 alone need not improve agreement.
 
-### A traced permittivity override can give a wrong waveguide gradient
+### A traced permittivity or conductivity override that reaches a port can give a wrong waveguide gradient
 
 When a design parameter changes the permittivity of a vacuum port section,
 `compute_waveguide_s_matrix` differentiates the fields while holding the port
@@ -1593,8 +1593,12 @@ the ratio of these two lengths. In an empty guide varied as a whole it was 20 % 
 reported planes at the ports and 60 mm apart, and up to 88 % too large with the planes 24 mm
 inside the ports. The error does not shrink with the mesh or a longer record.
 At a dielectric-filled port, the traced call instead raises a section error.
+A traced `sigma_override` that covers the port sections has the same fault. In an empty guide the slope of
+ln|S21| by a small uniform conductivity was the same for reported planes 36 mm and 12 mm apart, between 0.63 and
+2.82 times the exact one.
 
-For vacuum ports, keep the port sections independent of the design parameter.
+For vacuum ports, keep the port sections independent of the design parameter. A lossy or dielectric part between
+the port sections has a right gradient.
 To vary a homogeneous fill, use concrete solves at the perturbed values and
 check convergence with respect to both step size and record length.
 
