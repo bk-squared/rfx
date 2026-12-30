@@ -615,6 +615,16 @@ resonance changed by +0.001 per mm of layer thickness, relative to itself, where
 -0.093. Declare every cell you differentiate by in `traced_cells`, or leave smoothing off. A run in which the width of such a
 cell differs from the declared one is refused.
 
+### On a mesh with traced cell widths, metal that owns no cell is left out without a message
+
+Tracker: #3981
+
+A `PolylineWire` with `radius=0` and `material="pec"`, and a PEC `Cylinder`, `Sphere` or `Box` thinner than one cell, are missing
+from a run whose cell widths are traced (`jax.jit`, `jax.jvp`, `jax.grad`), with and without `nominal_profiles`. The record is
+that of the model without them: in a closed 24 x 14 x 6 mm box on 1 mm cells it was 98 % of its peak off for a wire across the
+box. With concrete widths the wire runs and the other bodies are refused. Before you trace the widths, run the model once with
+concrete ones, and draw a wire with a radius above 0 and give `nominal_profiles`.
+
 ### Subpixel smoothing with dispersive materials
 
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_smoothing_with_poles.py::test_cut_refusal)
