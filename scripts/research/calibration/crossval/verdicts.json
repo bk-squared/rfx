@@ -1,0 +1,82 @@
+{
+  "_meta": {
+    "purpose": "Falsification ledger for the crossval research lane (issue #273 revival). One row per hypothesis that was killed or kept during the 2026-07-04..07-07 patch cross-validation campaigns. Numbers were re-checked against the cited artifacts before writing (2026-07-10).",
+    "fields": {
+      "id": "stable row identifier",
+      "campaign": "which cross-validation campaign the hypothesis belongs to",
+      "hypothesis": "the claim under test, stated so it can be falsified",
+      "verdict": "KILL = falsified; KEEP = survived; KEEP-freq = survived for the dip FREQUENCY only",
+      "numbers": "the deciding numbers, verbatim from the artifacts",
+      "evidence": "lane-relative artifact paths (small copies live in evidence/; out_*/ is gitignored)",
+      "caveats": "honest scope limits, including anything still OPEN"
+    },
+    "conventions": "dip frequency is mesh-limited and an unstable argmin -> never a gate (tests/test_issue80_patch_s11_regression.py); dip depth is not comparable across solvers while loss models differ",
+    "copy": "Copy of December 2026: the X-band rows for rfx, openEMS and Palace. The four-solver record docs/crossval/patch_xband_4solver.md on the main branch gives all four solvers."
+  },
+  "verdicts": [
+    {
+      "id": "thru-one-port-cpml",
+      "campaign": "xband-inset-patch-3solver",
+      "hypothesis": "A one-port MSL line run into the far CPML is a valid matched-thru fixture for the X-band frame (the PR #272 wiring)",
+      "verdict": "KILL",
+      "numbers": "dip -0.567 dB, max|S11|=1.0053 over 1.5-15 GHz -- an essentially total reflection record with a marginal passivity overshoot, not a matched thru",
+      "evidence": [
+        "evidence/xband_inset_-1.0mm.json"
+      ],
+      "caveats": "PR #272 withdrawn. The pec-pad thru variant survives only as evidence/rfx_patch_inset_thru_pecpad.json (artifact-only; its reproducing thru branch was deleted in this correction -- no script regenerates it). The canonical matched-thru is scripts/diagnostics/msl_thru_mesh_convergence.py (two add_msl_port ends, z_lo PEC ground boundary; pattern of tests/test_msl_port_integration.py)."
+    },
+    {
+      "id": "metal-thickness",
+      "campaign": "xband-inset-patch-3solver",
+      "hypothesis": "rfx's 1-cell-thick metal (vs the openEMS zero-thickness sheet) explains the rfx-vs-openEMS dip disagreement",
+      "verdict": "KILL",
+      "numbers": "openEMS sheet: 9.2625 GHz / -9.46 dB; openEMS 197um-thick slab: 9.2625 GHz / -10.33 dB -- dip frequency unmoved, depth shift ~0.9 dB only",
+      "evidence": [
+        "evidence/openems_xband_inset_2.4mm.json",
+        "evidence/openems_xband_inset_2.4mm_mt0.197.json"
+      ],
+      "caveats": "Tested on the openEMS side (thickness added there); assumes the thickness effect is solver-portable."
+    },
+    {
+      "id": "coarse-dip-depth",
+      "campaign": "xband-inset-patch-3solver",
+      "hypothesis": "The rfx -30.25 dB @ 10.359 GHz deep match (dx=197um, interior-ground frame) is a physical 50-ohm match point",
+      "verdict": "KILL",
+      "numbers": "dx=197um: -30.25 dB @ 10.359 GHz -> dx=98.5um: -12.02 dB @ 10.106 GHz -> canonical frame (z_lo PEC ground): -7.04 dB @ 9.250 GHz. The deep null was a coarse-mesh + miswired-frame coincidence",
+      "evidence": [
+        "evidence/xband_inset_2.4mm.json",
+        "evidence/xband_inset_2.4mm_dx98um.json",
+        "evidence/rfx_cf_s11_dx197um.json"
+      ],
+      "caveats": "This retracts the 10.1 GHz claims that palace_patch/README.md originally set out to arbitrate. Dip depth is an unstable argmin observable; never gate on it."
+    },
+    {
+      "id": "level1-shielded-agreement",
+      "campaign": "xband-inset-patch-3solver",
+      "hypothesis": "In the shared shielded (all-PEC) box the three solvers agree on the fundamental resonance",
+      "verdict": "KEEP",
+      "numbers": "rfx Harminv 9.131 GHz / openEMS ring-down 9.194 GHz / Palace eigenmode 9.199 GHz; second mode 10.764 / 10.799 / 10.797-10.806 GHz",
+      "evidence": [
+        "evidence/rfx_cf_shielded-harminv_dx197um.json",
+        "evidence/palace_eig_shielded.csv",
+        "evidence/openems_xband_inset_2.4mm_shielded.json"
+      ],
+      "caveats": "The openEMS 9.194 GHz is the Harminv mode of the port-voltage ring-down tail (printed at run time; recorded in the campaign notes). It is NOT re-derivable from the committed shielded JSON, whose stored ratio-curve dip (~9.77 GHz) is a different observable -- the number's provenance is the run log. The shielded openEMS JSON's max|S11|=7.61 is NOT a passivity failure -- S11 is undefined for the closed-box ring-down (see openems_patch_inset_xband.py --shielded). The rfx artifact also carries below-window Harminv lines at 6.627/6.791 GHz (outside the requested 7-12 GHz band; Harminv conventionally returns out-of-band poles, and the Palace eigensolve Target=8 GHz could neither corroborate nor refute them -- uncharacterized, not part of the agreement claim).",
+      "correction_2026_12": "Palace's box had an open face under the feed's end (attribute 5 missing from the PEC list). With the box closed on the same mesh it reads 9.229 GHz."
+    },
+    {
+      "id": "level2-radiating-s11",
+      "campaign": "xband-inset-patch-3solver",
+      "hypothesis": "With open boundaries the three solvers agree on the radiating S11 dip",
+      "verdict": "KEEP-freq",
+      "numbers": "dip frequency: rfx 9.250 GHz (dx=197um canonical frame, -7.04 dB) / openEMS 9.2625 GHz (-9.46 dB) / Palace driven 9.05 GHz (-12.99 dB)",
+      "evidence": [
+        "evidence/rfx_cf_s11_dx197um.json",
+        "evidence/openems_xband_inset_2.4mm.json",
+        "evidence/palace_port-S.csv",
+        "evidence/palace_eig_radiating.csv"
+      ],
+      "caveats": "Palace uses a lumped port and the other two a microstrip port; the four-solver record names this feed model, not the absorbing boundary, as the main cause of Palace's lower dip. OPEN: the canonical-frame dx=98.5um rfx run shows max|S11|=1.3579 (evidence/rfx_cf_s11_dx98um.json) -- an unresolved fine-mesh passivity violation, carried here, not hidden. Depth is not comparable across solvers until the loss models are unified (board tan-delta ~0.0027; the FDTD legs and the corrected Palace config are lossless by convention). Dip frequency itself is mesh-limited and never a gate."
+    }
+  ]
+}
