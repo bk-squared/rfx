@@ -13,10 +13,11 @@ from rfx.model.graded_admission import NominalProfile
 D, CELLS, MOVED = 1e-3, 12, 4
 
 
-def record(delta, body, smoothing=True, *, follow=False, window=None, nominal=True, boundary="pec"):
+def record(delta, body, smoothing=True, *, follow=False, window=None, nominal=True, boundary="pec", widths=None):
     traced = is_tracer(delta)
     cells = np.full(CELLS, D)
-    widths = jnp.asarray(cells).at[MOVED].add(delta) if traced else cells + delta*(np.arange(CELLS) == MOVED)
+    if widths is None:
+        widths = jnp.asarray(cells).at[MOVED].add(delta) if traced else cells + delta*(np.arange(CELLS) == MOVED)
     declared = {"z": NominalProfile(cells, window) if window else cells} if traced and nominal else None
     faces = BoundarySpec(x="pec", y="pec", z=boundary)
     sim = Simulation(freq_max=20e9, domain=(4*D, 4*D, CELLS*D if traced else 0.), dx=D, boundary=faces, cpml_layers=4,
@@ -144,3 +145,34 @@ def test_nominal_widths_that_the_run_has_left_behind_are_refused():
 def test_without_smoothing_the_derivative_is_that_of_the_thicker_body():
     truth = central(box(0, 5), False)
     assert np.max(abs(slope(box(0, 5), False) - truth)) <= 2e-2*np.max(abs(truth))
+
+
+def by_width(cells, body=box(0, 3), smoothing=True, boundary="pec"):
+    return 1e6*jnp.sum(record(cells[0], body, smoothing, window=(4, 6), widths=cells, boundary=boundary)**2)
+
+
+@pytest.mark.parametrize("smoothing, body", [(True, box(0, 3)), ("full_tensor", lambda z: Sphere((2*D, 2*D, 2*D), 1.4*D))],
+                         ids=["layer", "ball in full tensor"])
+@pytest.mark.parametrize("call", [lambda f, w, t: jax.jvp(f, (w,), (t,)), lambda f, w, t: jax.jit(lambda t: jax.jvp(f, (w,), (t,)))(t)],
+                         ids=["jvp", "jit"])
+def test_a_forward_derivative_by_a_cell_under_a_smoothed_body_is_refused(call, smoothing, body):
+    widths = jnp.full(CELLS, D)
+    with pytest.raises(Exception, match="asks for a change of cell 1, which lies outside traced_cells"):
+        jax.block_until_ready(call(lambda w: by_width(w, body, smoothing), widths, jnp.zeros(CELLS).at[1].set(1.)))
+        jax.effects_barrier()
+
+
+@pytest.mark.parametrize("body, held, boundary", [(box(0, 3), 3, "pec"), (box(0, 2.4), 3, "pec"), (box(1, 12), 1, "cpml"),
+                                                  (box(0, 12), 0, "cpml")],
+                         ids=["on a node", "between nodes", "into the absorber", "whole axis"])
+def test_a_reverse_derivative_marks_the_cells_that_hold_a_smoothed_body(body, held, boundary):
+    grad = np.asarray(jax.grad(lambda w: by_width(w, body, boundary=boundary))(jnp.full(CELLS, D)))
+    assert np.all(np.isnan(grad[:held])) and np.all(np.isfinite(grad[held:])) and np.all(grad[held:-1] != 0)
+
+
+def test_a_design_that_adds_to_the_moving_cells_keeps_its_reverse_derivative():
+    widths = jnp.full(CELLS, D)
+    back = jax.grad(lambda d: by_width(widths.at[MOVED].add(d)))(0.)
+    ahead = jax.jvp(lambda d: by_width(widths.at[MOVED].add(d)), (0.,), (1.,))[1]
+    assert np.isfinite(back) and abs(back - ahead) <= 1e-3*abs(ahead)
+    assert np.all(np.isfinite(jax.grad(lambda w: by_width(w, smoothing=False))(widths)))

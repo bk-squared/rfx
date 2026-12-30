@@ -83,21 +83,23 @@ def refuse_smoothed_body_that_moves(sim, grid):
     Smoothing reads a body in the metres it was drawn in, so the cells leave it behind and the derivative is not the
     one of the changed body. Without smoothing the cells of the body move with their nodes. Two bodies pass: one that
     ends before the first cell that can change, and a Box or an axial Cylinder that starts there and is drawn to the
-    absorber, into which it is continued.
+    absorber, into which it is continued. Returned per axis: how many cells from the low end hold such a body in place.
     """
     from rfx._traced_refusal import TracedStructureRefusal
     from rfx.geometry._smoothing_support import span
     from rfx.geometry.cross_section import section_entries
     from rfx.geometry.csg import declared_bounds
+    from rfx.model.graded_admission import nominal_cells
     from rfx.model.materials import assembled_as_pec
 
     traced = [a for a in range(3) if hasattr(grid, "is_traced") and grid.is_traced(a)]
     if not traced:
-        return
+        return {}
     entries = [e for e in section_entries(sim, grid) if not assembled_as_pec(sim, e)]
+    held = {}
     for axis in traced:
         start, far, band = _fixed_and_far_end(sim, axis, grid)
-        name, through = "xyz"[axis], None
+        name, through, last = "xyz"[axis], None, 0.
         for entry in entries:
             body = f"the {type(entry.shape).__name__} of {entry.material_name!r}"
             bounds = declared_bounds(entry.shape)
@@ -106,10 +108,11 @@ def refuse_smoothed_body_that_moves(sim, grid):
             if not unread:
                 low, high = map(float, ends)
                 if start > 0 and high <= start + band:
+                    last = max(last, high)
                     continue
                 flat = span(entry.shape, axis) is not None
                 if flat and low <= start + band and far is not None and high >= far - band:
-                    through = through or body
+                    through, last = through or body, max(last, low)
                     continue
                 at = high if low <= start + band < high else low
             where = "has an end that cannot be read here" if unread else f"has a surface at {name}={at:.9g} m"
@@ -123,6 +126,59 @@ def refuse_smoothed_body_that_moves(sim, grid):
                 f"{name} that starts on fixed cells or at the low end and is drawn to the declared length at an absorber.")
         if through:
             _check_far_end(grid, axis, far, band, through)
+        if start > 0:
+            cells = nominal_cells(grid, axis)
+            held[axis] = int(np.sum(np.cumsum(cells) - cells < last - band))
+    return {axis: count for axis, count in held.items() if count}
+
+
+def one_with_held_cells(grid, held):
+    """The number 1, whose derivative by a held cell is refused, or not a number where it cannot be refused.
+
+    A smoothed body stays at its drawn coordinate, so the derivative by the width of a cell below it is wrong. A forward
+    derivative knows the direction and stops the run. A reverse one does not know which entries are used later: the
+    entries of the held cells become not-a-number, the others stay as they are.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from rfx._traced_check import traced_check
+    from rfx._traced_refusal import TracedStructureRefusal
+
+    def factor(widths, name):
+        def check(change):
+            if np.any(np.asarray(change) != 0):
+                cell = int(np.argmax(np.asarray(change) != 0))
+                raise TracedStructureRefusal(
+                    f"subpixel_smoothing with a traced d{name}_profile: the derivative asks for a change of cell {cell}, "
+                    "which lies outside traced_cells below the end of a smoothed dielectric. Smoothing keeps the drawn "
+                    "coordinate, so the derivative would not be the one of the changed body. Put every cell that changes "
+                    "inside traced_cells, or use subpixel_smoothing=False.")
+
+        def forward(_, change):
+            traced_check("subpixel_smoothing", "change of a fixed cell", check, change)
+            return jnp.where(change != 0, jnp.nan, 0.)
+
+        @jax.custom_jvp
+        def one(cells):
+            return jnp.ones((), cells.dtype)
+
+        @one.defjvp
+        def derivative(primals, tangents):
+            change = tangents[0]
+            if not is_tracer(change):
+                check(change)
+            marked = jax.lax.custom_linear_solve(lambda x: x, change, forward,
+                                                 transpose_solve=lambda _, ct: jnp.full_like(ct, jnp.nan))
+            return one(*primals), jnp.sum(marked)
+
+        return one(widths)
+
+    result = 1.
+    for axis, count in held.items():
+        low = grid._axis_layout(axis)[2]
+        result = result * factor(grid._axis_store(axis)[low:low + count], "xyz"[axis])
+    return result
 
 
 def _bounds_overlap(bounds, box, grid):

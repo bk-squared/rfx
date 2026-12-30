@@ -604,16 +604,17 @@ At or above 10⁶ S/m a volume or DC sheet selects PEC. Its conductivity is inac
 and tracing it is refused, including on a Via. With `surface_impedance_f0=`,
 sheet resistance depends on `sigma_bulk` even above that threshold.
 
-### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
+### With `subpixel_smoothing=True` a gradient by a fixed cell under a smoothed body is not a number
 
 Tracker: #2755
 
 `NominalProfile(cells, traced_cells=(first, last))` declares that all other cells keep their width, so a body among those
-cells keeps its smoothing. A derivative by the width of such a cell still runs, without a message, and leaves the body where
-it was drawn. In a closed metal box with a layer of permittivity 3 on its floor, the window declared above the layer, the
-resonance changed by +0.001 per mm of layer thickness, relative to itself, where -0.094 is right; without smoothing it was
--0.093. Declare every cell you differentiate by in `traced_cells`, or leave smoothing off. A run in which the width of such a
-cell differs from the declared one is refused.
+cells keeps its smoothing. Smoothing leaves the body where it was drawn, so a derivative by the width of a cell below its
+end would be wrong. `jax.jvp` in such a direction stops and names the cell. `jax.grad` cannot know which entries you use, so
+it returns NaN for these cells and the right number for the others. A design that reaches all cells through a mask, such as
+`widths + delta * mask`, multiplies that NaN by zero and gets NaN too: write `widths.at[first:last].add(delta)`, or
+join the fixed and the moving cells with `jnp.concatenate`. To differentiate by such a cell, put it into `traced_cells`
+and leave smoothing off.
 
 ### Subpixel smoothing with dispersive materials
 

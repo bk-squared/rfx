@@ -156,7 +156,9 @@ their smoothing: one that ends before the first cell of a declared
 the axis that starts on fixed cells, or at the low end of the axis, and is drawn
 to the declared length of an axis that ends in an absorber. If the cells of a run
 end more than one cell past that length, the run is refused. Cells after a window
-can move too, because nothing holds its total length.
+can move too, because nothing holds its total length. With a declared window, a
+derivative by a fixed cell below the end of a smoothed body is refused in forward mode and is NaN in reverse mode.
+Change only the cells of the window, with `widths.at[first:last].add(delta)`: a mask over all cells carries the NaN along.
 
 Ports, probes and sources given in metres on a traced axis need the concrete
 cell widths at the point being differentiated:
@@ -165,8 +167,8 @@ nodes of that profile, and a run whose mesh puts one on a different node is
 refused. To say which cells move, pass a
 `rfx.model.NominalProfile(cells, traced_cells=(i0, i1))` instead of plain
 widths; several windows, `traced_cells=((i0, i1), (j0, j1))`, let the cells on
-both sides of a feed move while the feed's own cells keep their width. A cell
-that moves outside every window is refused. A wire port with a radius runs on
+both sides of a feed move while the feed's own cells keep their width. A run
+in which a cell outside every window has another width is refused. A wire port with a radius runs on
 such a mesh only when a moving range is declared and keeps off the pin and the
 cell next to it. A flux monitor cannot form its area weights from traced cell
 widths and is refused on such a mesh: read probes instead.
