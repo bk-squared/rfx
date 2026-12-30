@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from rfx.model.dispersive_poles import on_whole_grid
 from rfx import Box, DebyePole, Simulation, drude_pole
 from rfx.errors import RfxUnsupported
 from tests.contracts.test_coax_port_model_and_drive import scene, capture, Captured
@@ -37,6 +38,7 @@ def check_drude_admitted(captured, error, box):
     assert captured['lorentz'] is not None
     coeffs, _ = captured['lorentz']
     cells = np.asarray(box.mask(captured['grid']))
+    coeffs = on_whole_grid(coeffs, cells.shape)
     assert cells.any()
     for axis, component in enumerate(coeffs.c):
         coupling = np.asarray(component)

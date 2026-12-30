@@ -281,7 +281,7 @@ def realized_operands(grid, materials, updates, localized) -> tuple[OperandRecor
             value = {key: (jax.tree.map(lambda leaf: leaf - 1, getattr(coeffs, key)) if key in ("damping", "restoring", "relax")
                            else getattr(coeffs, key)) for key in names}
             if coeffs.box is not None:
-                value = jax.tree.map(lambda leaf: BoxOperand(leaf, coeffs.box, 0), value)
+                value = {key: jax.tree.map(lambda leaf: BoxOperand(leaf, coeffs.box, 0), part) for key, part in value.items()}
             vacuum = 0
         elif vacuum == "sheet":
             value = {f"mask_e{a}": getattr(value, f"mask_e{a}") for a in "xyz"}
