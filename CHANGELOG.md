@@ -156,6 +156,7 @@ step on two GPUs, against 1.91 ms before this change and 1.81 ms with the older 
 - `run(devices=...)` with `snapshot=` or a time-recorded DFT plane no longer stops before the first step with
   `TypeError: index arguments to dynamic_update_slice must be integers of the same type` when `jax_enable_x64` is on.
   The frame index and the zero offsets now share one integer type, so two and three devices return the one-device frames.
+- Found and repaired by [@not0aag](https://github.com/not0aag) in #3933.
 
 ### Added — a run names the drive that is far below its own peak at a frequency you asked for (#3921)
 
