@@ -14,6 +14,13 @@ SemVer — **BREAKING** entries are flagged in upper-case.
   memory, 1.0 GB in 2.3.1. Later calls of the same function do not compile again. `run()` and `forward()` refuse a
   gradient by a drawn size, so they are not affected.
 
+### Fixed — two faults of subpixel smoothing that no release had (#3996)
+
+- With `subpixel_smoothing=True` or `"full_tensor"`, three or more cylinders of one material whose numbers differed only
+  in their last digits could all be left out, without a message (#3995). At least one of them now stays.
+- `compute_smoothed_eps` under `jax.jit` or `jax.grad` could give a few cells another permittivity, without a message,
+  where a traced face of a `Box` lay exactly on a half cell (#3998): 1.6 instead of 1.3 in 12 cells of one drawing.
+
 ### Fixed — waveguide S of a guide drawn inside a larger domain, reused mesh arrays, slice plots (#3966)
 
 - `compute_waveguide_s_matrix` with `normalize=True` or `"flux"` refuses a port whose guide walls are drawn inside the domain;
