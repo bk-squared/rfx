@@ -802,17 +802,6 @@ Tracker: none — accepted limitation (refused at default: tests/contracts/test_
 
 On one device, a fixed-step `run()` inside a user `jax.jit` stays within the cross-trace bar of plain `run()` on Linux CPU (9 float32 ULP of the probe peak per step, 1e-4 of the peak summed over the record) for a point current source and for a lumped or wire port, on uniform and graded meshes. The same holds for `forward()` with a traced `eps_override` and a point source or a lumped port, and for `run(devices=...)` and `forward(distributed=True)` with a point source or a lumped or wire port, on uniform and graded meshes (`tests/contracts/test_user_jit_drive_and_probe.py`). A scan with two driven lumped ports also returns its default S under `jax.jit` on one device on both meshes (`tests/contracts/test_lumped_default_scan.py`). On a uniform mesh, call `run()` outside `jax.jit` for S from a single driven port's main record, for S of two or more wire ports (`compute_s_params=False` keeps the compiled fields) or for multi-device S. The same restriction applies to a closed-box plane wave on several devices, `until_decay` and `report_every` (`test_host_control_keeps_its_user_jit_behavior`).
 
-### A closed PEC box with a TF/SF plane wave runs 11.6 % slower per step on two GPUs than before the shared multi-device time step.
-
-Tracker: #2472
-
-On two RTX A6000 GPUs a 236³-cell (13 M) closed PEC box driven by a TF/SF plane wave takes 2.010 ms per step, against
-1.801 ms before the shared multi-device time step (medians of three processes). The same box with CPML is 3.4 %
-slower (3.293 to 3.405 ms per step). Field values are unchanged. Two whole-field copies before the PEC wall write take
-most of the difference; removing them recovered only 0.043 ms per step, for a reason not yet measured. These times are
-from November 2026. Version 2.3.2 no longer makes the two copies, with field values bit for bit the same; whether its
-step is still slower than the old one is not measured yet.
-
 ### Each lumped RLC element adds its own block to the compiled time step, so compile time grows with the number of elements.
 
 Tracker: #1946
