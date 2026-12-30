@@ -209,7 +209,7 @@ def test_s_only_undetermined_warning_names_only_worst_bin_and_share(monkeypatch)
     sim = _sim(probe=False)
     detail = dict(status='undetermined', reason='identification error',
                   worst_freq_hz=2e9, share_per_bin=np.array([.02]))
-    monkeypatch.setattr(sim, '_run_settling_witness', lambda result, coverage=None: (np.nan, detail))
+    monkeypatch.setattr(sim, '_run_settling_witness', lambda result: (np.nan, detail))
     result = Result(state=None, time_series=None, s_params=np.zeros((1, 1, 1)),
                     freqs=np.array([2e9]))
     with pytest.warns(UserWarning, match=r'worst bin 2e\+09 Hz, share 0.02.*undetermined') as caught:

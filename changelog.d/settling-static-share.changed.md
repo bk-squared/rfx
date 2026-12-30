@@ -2,7 +2,8 @@
 
 - A static field left by a soft source with a net time integral, such as `ModulatedGaussian`, used to get `pass` although
   spectra, planes and flux missed several percent of it at any record length. Its share now counts at each frequency
-  (`static_share_per_bin`), in `run()` also on DFT planes and flux monitors, and the message says to change the pulse.
+  for every probe (`static_share_per_bin`), and the message says to change the pulse. For DFT planes, flux and far fields the
+  run warns with the share that is missing close to the source.
 - A probe below 1 % of the strongest probe of its component at every frequency read was left out without a word. If it does
   not pass alone, the check now reads `undetermined` and names it; `left_out_records` lists such probes.
 - `compute_waveguide_s_matrix` judges junctions with ports on two axes, which always read `undetermined (source end is

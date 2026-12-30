@@ -355,7 +355,7 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
             and all(row["verdict"] == "covered" for row in coverage.rows())):
         return result
     from rfx.measurement import decay_stop_first
-    settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result, coverage))
+    settling_db, witness = decay_stop_first(result, *sim._run_settling_witness(result))
     tail_status = witness["status"]
     settling_db, witness = with_coverage(settling_db, witness, coverage)
     dt = getattr(result, 'dt', None)
@@ -392,6 +392,14 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
 
     operation = "forward() call" if context == "forward" else "run"
     groups = _warning_groups(result, witness, every_output, groups)
+    fields = ", ".join(name for name in every_output if name != "S-parameters")
+    if fields and "static_reason" not in witness:
+        from rfx.measurement.static_tail import drive_static_sentence
+        from rfx.sparams._tail_witness import result_read_bins
+        left = drive_static_sentence(sim, dt, realized_n_steps, result_read_bins(result, fields_only=True), fields)
+        if left:
+            import warnings
+            warnings.warn(f"static field on this {operation}: {left}.", AccuracyWarning, stacklevel=user_stacklevel())
     s_untagged = has_s and not any("S-parameters" in g.get("reads", ()) for g in groups)
     for row in groups:
         if row.get('selection') == 'withheld':
@@ -466,10 +474,8 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
 
 
 def _worst_label(row):
-    """What the warning names: the plane or probe whose static field fails, else the worst probe record."""
+    """What the warning names: the probe whose static field fails, else the worst probe record."""
     where = row.get("static_where") or row.get("worst_record")
-    if where is not None and not str(where).startswith("probe"):
-        return where
     return f"worst probe record {where}" + (_LONE_PROBE_NOTE if where in row.get("lone_records", ()) else "")
 
 

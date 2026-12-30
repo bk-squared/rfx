@@ -250,8 +250,6 @@ def _with_static(selected, scale_groups, dt, freqs, worst, detail):
     """Count what a field standing after the source adds beyond the record, for each probe that is judged at a bin.
 
     The constant is the one of the pole fit, so a level that still falls is a pole there and is not counted again.
-    ``moving_per_bin`` is what the end of the record shows besides the constant, and ``probe_transforms`` the largest
-    transform, both per field kind, for the planes that keep one step only.
     """
     from rfx.measurement.ringdown_tail import plain_dft
     from rfx.measurement.static_tail import BAR, missing_transform, with_static
@@ -278,14 +276,8 @@ def _with_static(selected, scale_groups, dt, freqs, worst, detail):
     static = shares(missing * level[0])
     total = shares(missing * level[0] + np.stack([tails[name] for name in names], axis=1))
     second = shares(missing * level[1] + np.stack([seconds[name] for name in names], axis=1))
-    late = np.abs(series[-max(n // 10, 1):] - level[0]).max(axis=0)
-    moving, transforms = {}, {}
-    for kind in {name[name.index("(") + 1] for name in names if "(" in name}:
-        own = [name[name.index("(") + 1] == kind for name in names]
-        moving[kind] = shares(missing * late)[:, own].max(axis=1)
-        transforms.update({(kind, f): float(a) for f, a in zip(bins, spectrum[:, own].max(axis=1))})
-    row = with_static({**detail, "moving_per_bin": moving, "probe_transforms": transforms}, total.max(axis=1),
-                      static.max(axis=1), [names[i] for i in static.argmax(axis=1)], bins, second.max(axis=1))
+    row = with_static(detail, total.max(axis=1), static.max(axis=1), [names[i] for i in static.argmax(axis=1)], bins,
+                      second.max(axis=1))
     return (row["db"] if "static_reason" in row else worst), row
 
 

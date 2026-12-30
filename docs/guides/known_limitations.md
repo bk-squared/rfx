@@ -64,10 +64,9 @@ Tracker: #1668
 
 `add_source` and `add_polarized_source` with any waveform whose time integral is not zero leave a field that never decays.
 DFT planes, flux, far field and probe spectra are then off, and a longer run does not help. The settling check counts the
-part that is missing for each probe, and in `run()` for DFT planes and flux monitors with a rectangular window. It can still
-say "pass" without a word on the rest: a plane or monitor of `forward()`, a tilted plane, a monitor with another window and
-the far-field box are judged only by the probes, and a static field falls off faster than the wave, so a far probe misses it.
-A plane or monitor below 1 % of the strongest one of its field kind is not judged either; `left_out_planes` names it.
+part that is missing for each probe. It does not count it for a DFT plane, a flux monitor or a far-field box: a static field falls
+off faster than the wave, so a far probe can read "pass" while a plane near the source is off. A run with such an output then warns
+and gives the share that is missing close to the source, from the pulse alone. Put a probe where the plane is to have it judged.
 In an empty box, 18 mm from the source and at half the centre frequency of 3 GHz, a plane was off by 0.1 % at bandwidth 0.35,
 9 % at the default 0.5 and 19 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
 most 0.35. A circular source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by

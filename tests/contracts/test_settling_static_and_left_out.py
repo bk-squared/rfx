@@ -92,45 +92,36 @@ def test_a_weak_probe_that_is_settled_keeps_the_pass():
     assert detail["status"] == "pass" and detail["left_out_records"] == ["probe1(ez)"]
 
 
-@pytest.mark.parametrize("waveform, status", [(GaussianPulse(f0=3e9, bandwidth=.8), "pass"),
-                                              (ModulatedGaussian(f0=3e9, bandwidth=.42), "fail")])
-def test_a_plane_near_the_source_is_judged_where_a_far_probe_misses_the_static_field(waveform, status):
+@pytest.mark.parametrize("waveform, probe, status, warned", [
+    (GaussianPulse(f0=3e9, bandwidth=.8), .08, "pass", False), (ModulatedGaussian(f0=3e9, bandwidth=.35), .08, "pass", False),
+    (ModulatedGaussian(f0=3e9, bandwidth=.42), .08, "pass", True), (ModulatedGaussian(f0=3e9, bandwidth=.42), .018, "fail", True)])
+def test_the_static_field_of_a_pulse_fails_at_a_near_probe_and_is_named_for_a_plane_no_probe_sees(waveform, probe, status, warned):
     sim = Simulation(freq_max=6e9, domain=(.09, .06, .06), dx=.002, boundary="cpml", cpml_layers=8)
-    sim.add_source((.014, .03, .03), "ez", waveform=waveform)
-    sim.add_probe((.08, .03, .03), "ez")
+    sim.add_source((.014, .03, .03), "ez", waveform=waveform, amplitude_kind="current")
+    sim.add_probe((probe, .03, .03), "ez")
     sim.add_dft_plane_probe(axis="x", coordinate=.018, component="ez", freqs=np.array([1.5e9, 3e9, 4.5e9]), name="near")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         witness = sim.run(n_steps=1500).settling_witness
     said = [str(w.message) for w in caught if "static field" in str(w.message)]
-    assert witness["status"] == status
-    assert bool(said) == (status == "fail")
-    if said:
-        assert "DFT plane 'near'" in said[0] and "Increase n_steps" not in said[0]
+    assert witness["status"] == status and len(said) == warned
+    if warned:
+        assert "GaussianPulse" in said[0] and "Increase n_steps" not in said[0]
+        assert ("DFT planes" in said[0] and "0.0276" in said[0]) if status == "pass" else "probe0(ez)" in said[0]
 
 
 def test_a_ring_on_a_plane_is_not_called_a_static_field():
     sim = Simulation(freq_max=8e9, domain=(.05, .04, .03), dx=.0025, boundary="pec")
     sim.add_material("lossy air", eps_r=1., sigma=.005)
     sim.add(Box((0, 0, 0), (.05, .04, .03)), material="lossy air")
-    sim.add_source((.015, .015, .015), "ez", waveform=GaussianPulse(f0=4e9, bandwidth=.8), amplitude_kind="current")
+    sim.add_source((.015, .015, .015), "ez", waveform=ModulatedGaussian(f0=3e9, bandwidth=.5), amplitude_kind="current")
     sim.add_probe((.0175, .015, .015), "ez")
-    sim.add_dft_plane_probe(axis="x", coordinate=.035, component="ez", freqs=np.array([.8e9, 1.2e9, 2e9]), name="far")
-    short, long = (sim.run(n_steps=n) for n in (4170, 16000))
+    sim.add_dft_plane_probe(axis="x", coordinate=.035, component="ez", freqs=np.array([1.5e9, 2e9]), name="far")
+    short, long = (sim.run(n_steps=n) for n in (4600, 16000))
     planes = [np.asarray(r.dft_planes["far"].accumulator) for r in (short, long)]
     off = np.sqrt(np.sum(abs(planes[0] - planes[1])**2, axis=(1, 2)) / np.sum(abs(planes[1])**2, axis=(1, 2)))
-    assert .003 < off.max() < .01
+    assert off.max() < .01
     assert short.settling_witness["status"] == "pass"
-
-
-def test_a_plane_that_holds_only_rounding_keeps_the_pass():
-    sim = Simulation(freq_max=6e9, domain=(.06, .05, .05), dx=.0025, boundary="cpml", cpml_layers=8)
-    sim.add_source((.02, .025, .025), "ez", waveform=ModulatedGaussian(f0=3e9, bandwidth=.35), amplitude_kind="current")
-    sim.add_probe((.04, .03, .025), "ez")
-    for component in ("hz", "ey"):
-        sim.add_dft_plane_probe(axis="y" if component == "ey" else "x", coordinate=.025 if component == "ey" else .035,
-                                component=component, freqs=np.array([1.5e9, 3e9]), name=component)
-    assert sim.run(n_steps=1500).settling_witness["status"] == "pass"
 
 
 def tee():

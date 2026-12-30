@@ -254,9 +254,9 @@ class _ExecuteMixin:
         from rfx.measurement import warn_postrun_energy_witness
         return warn_postrun_energy_witness(self, result, fixed_num_periods=fixed_num_periods, until_decay=until_decay)
 
-    def _run_settling_witness(self, result, coverage=None):
+    def _run_settling_witness(self, result):
         from rfx.api._settling import run_settling_witness
-        return run_settling_witness(self, result, coverage)
+        return run_settling_witness(self, result)
 
     def _settling_source_end(self, result, records=None):
         from rfx.api._settling import settling_source_end

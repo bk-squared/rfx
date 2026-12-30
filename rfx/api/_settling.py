@@ -4,7 +4,7 @@ from rfx.api._spec import ForwardResult
 from rfx.sparams._record_selection import s_read_records, build_settling_witness
 
 
-def run_settling_witness(self, result, coverage=None):
+def run_settling_witness(self, result):
     """Judge retained records at the result's spectral read bins.
 
     sensitivities are judged by a separate witness
@@ -30,17 +30,8 @@ def run_settling_witness(self, result, coverage=None):
         probe_info=self._settling_probe_selection(result),
         source_end=self._settling_source_end(result),
         port_source_end=self._settling_source_end(result, records=self._ports),
-        prior_rows=rows, coverage=coverage, drive_ratios=_net_drives(self, result, dt))
+        prior_rows=rows)
     return db, {**detail, 'run_records_scored': True}
-
-
-def _net_drives(self, result, dt):
-    """How much of a static field the drives can leave per read frequency, sampled only when a plane is judged."""
-    from rfx.measurement.static_tail import drive_ratios
-
-    steps = getattr(getattr(result, "time_series", None), "shape", (0,))[0]
-    return lambda freqs: drive_ratios(self, dt, steps, freqs) if steps else None
-
 
 def settling_source_end(self, result, records=None, *, return_detail=False):
     from rfx.measurement.record_end import injection_end
