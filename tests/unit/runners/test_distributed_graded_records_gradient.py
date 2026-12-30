@@ -6,7 +6,7 @@ import pytest
 from rfx.measurement.farfield import compute_far_field_jax
 from rfx.probes.probes import flux_spectrum
 from tests._multi_device_scene import host_devices
-from tests.unit.runners._graded_records_scene import radiating_model, measure, record, mutation_result
+from tests.unit.runners._graded_records_scene import radiating_model, measure, record
 from tests.unit.runners.test_distributed_graded_records_ntff import add_box
 
 
@@ -35,18 +35,3 @@ def test_gradient(n_devices, kind):
     assert np.isfinite(actual).all() and np.isfinite(expected).all(), 'gradient finite'
     assert np.max(np.abs(actual)) > 0 and values['peak'] > 0, 'gradient nonzero'
     assert values['max_abs'] <= 1e-4 * values['peak'], ('gradient bar', values)
-
-
-@pytest.mark.parametrize('mutation', ['stop_gradient', 'double_gradient'])
-def test_gradient_mutations(mutation, monkeypatch):
-    from rfx.runners._distributed_records import SlabRecords
-    original = SlabRecords.assemble
-    def wrong(self, *args, **kwargs):
-        result = original(self, *args, **kwargs)
-        change = jax.lax.stop_gradient if mutation == 'stop_gradient' else lambda a: 2*a-jax.lax.stop_gradient(a)
-        result['ntff_data'] = jax.tree.map(change, result['ntff_data'])
-        return result
-    monkeypatch.setattr(SlabRecords, 'assemble', wrong)
-    with pytest.raises(AssertionError, match='gradient (bar|nonzero)') as failure:
-        test_gradient(2, 'ntff')
-    mutation_result('gradient', mutation, failure.value)

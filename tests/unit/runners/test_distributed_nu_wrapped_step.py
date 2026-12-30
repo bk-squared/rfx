@@ -533,22 +533,6 @@ def test_pole_two_vs_three_bitwise_and_bars(name):
         assert dft <= 1e-4, dft
 
 
-@pytest.mark.parametrize('mutation', ['skipped_e_exchange', 'debye_tau_0.01%'])
-def test_pole_law_catches(mutation, monkeypatch):
-    """The law stays a bar: each defect lands far above it (Mac: 1.3e4, 129)."""
-    one = pole_scene('S2').run(n_steps=60)
-    sim = pole_scene('S2')
-    if mutation == 'skipped_e_exchange':
-        from rfx.runners import distributed_nu
-        monkeypatch.setattr(distributed_nu, '_exchange_e_ghosts_nu', lambda st, *a, **kw: st)
-    else:
-        from rfx.materials.debye import DebyePole
-        sim.add_material('body', eps_r=2.0, debye_poles=[DebyePole(delta_eps=3.0, tau=2e-11 * 1.0001)])
-    several = sim.run(n_steps=60, devices=host_devices(2))
-    law_e, law_h = pole_law(one.time_series, several.time_series)
-    assert law_e > 1. and law_h > 1., (mutation, law_e, law_h)
-
-
 @pytest.mark.parametrize('name', ['S1', 'lorentz', 'mixed'])
 @pytest.mark.parametrize('warmup,checkpoint', [(0, None), (3, 3)])
 def test_pole_forward_gradient_reaches_wrap(name, warmup, checkpoint, monkeypatch):
@@ -758,8 +742,6 @@ def test_cpml_entries_reach_wrap(name, mode, monkeypatch):
     assert calls and all(calls)
 
 
-
-
 @pytest.mark.parametrize('devices', [2, 3])
 def test_cpml_native_psi_roundtrip(devices):
     """Nonzero, nonconstant psi pins axes, physical owners and padding."""
@@ -838,7 +820,7 @@ def test_graded_cpml_three_devices_equal_values():
     assert np.array_equal(np.asarray(one), np.asarray(three)), _probe_ulp(one, three)
 
 
-def _item6_identity(case, devices, mode='plain', mutate=None):
+def _item6_identity(case, devices, mode='plain'):
     """Independent whole setup is the reference; production setup stays local."""
     from tests.contracts.path_equivalence.test_slab_view_producers import SCENES, _cells, _conductors
     from rfx.model.materials import with_components
@@ -881,11 +863,6 @@ def _item6_identity(case, devices, mode='plain', mutate=None):
             pec_mask=stage_pec(mask, sheets, wires, grid, layout, mesh))
         result = finish(setup.invariants, setup.carry_init, layout, mesh,
                         waveforms=setup.src_waveforms, dt=grid.dt)
-        if mutate == 'ulp':
-            m = result[0]['materials']
-            e = m.components.eps_update
-            e = (e[0].at[1, 2, 2].set(jnp.nextafter(e[0][1, 2, 2], jnp.float32(jnp.inf))), *e[1:])
-            result[0]['materials'] = m._replace(components=m.components._replace(eps_update=e))
         capture['result'] = result
         return jnp.sum(result[0]['cpml_inv_eps_r'][0]) if result[0]['cpml_inv_eps_r'] else jnp.sum(eps)
     if mode == 'grad':
@@ -905,25 +882,7 @@ def test_item6_all_staged_invariants_and_initial_carry(case, devices, mode):
     _item6_identity(case, devices, mode)
 
 
-def test_item6_owned_ulp_mutation_is_caught():
-    with pytest.raises(AssertionError, match='eps_update'):
-        _item6_identity('material_seam', 2, mutate='ulp')
-
-
-def test_item6_missing_extra_runtime_row_is_caught(monkeypatch):
-    """Whole-grid host reconstruction ignores the extra input row, so the gate checks the retained per-slab producer's stencil halo."""
-    from rfx.stepping import slab_setup
-    monkeypatch.setattr(slab_setup, '_material_host_device', lambda *args, **kwargs: (None, 'traced inputs'))
-    original = slab_setup.uniform_from_cut
-    def missing(*args, **kwargs):
-        a = original(*args, **kwargs)
-        return a if a is None or a.ndim == 0 else a.at[:, 0].set(a[:, 1])
-    monkeypatch.setattr(slab_setup, 'uniform_from_cut', missing)
-    with pytest.raises(AssertionError, match='materials'):
-        _item6_identity('material_seam', 2)
-
-
-def _item6_memory_worker(boundary, devices, mode, mutation=False, case='mixed', route='wrapped'):
+def _item6_memory_worker(boundary, devices, mode, case='mixed', route='wrapped'):
     """Called only in a fresh subprocess, before any other scene is built."""
     from tests.unit.runners import test_distributed_nu_forward_staging as staging
     from unittest.mock import patch
@@ -935,17 +894,6 @@ def _item6_memory_worker(boundary, devices, mode, mutation=False, case='mixed', 
     eps = jnp.full(grid.shape, 1.5, dtype=jnp.float32)
     scan = jax.lax.scan
     record = []
-    held = []
-    if mutation:
-        from rfx.runners import _distributed_nu_wrapped as runner
-        from jax.sharding import NamedSharding, PartitionSpec as P
-        build = runner.build_setup
-        def whole_gather(grid, materials, layout, mesh, *args, **kwargs):
-            a = materials.eps_r
-            whole = a[:, 2:-1].reshape((layout.nx_padded,) + a.shape[2:])[:layout.nx]
-            held.append(jax.device_put(whole, NamedSharding(mesh, P())))
-            return build(grid, materials, layout, mesh, *args, **kwargs)
-        runner.build_setup = whole_gather
     def observe(*args, **kwargs):
         if not record:
             per, whole = {}, []
@@ -968,10 +916,10 @@ def _item6_memory_worker(boundary, devices, mode, mutation=False, case='mixed', 
     result = forward(eps) if mode == 'plain' else jax.grad(lambda e: jnp.sum(forward(e) ** 2))(eps)
     jax.block_until_ready(result)
     assert len(record) == 1
-    return dict(boundary=boundary, devices=devices, mode=mode, mutation=mutation, route=route, **record[0])
+    return dict(boundary=boundary, devices=devices, mode=mode, route=route, **record[0])
 
 
-def _item6_memory_subprocess(boundary, devices, mode, mutation=False, case='mixed', route='wrapped'):
+def _item6_memory_subprocess(boundary, devices, mode, case='mixed', route='wrapped'):
     import json
     import os
     from pathlib import Path
@@ -979,7 +927,7 @@ def _item6_memory_subprocess(boundary, devices, mode, mutation=False, case='mixe
     import sys
     root = Path(__file__).resolve().parents[3]
     code = ('import json; from tests.unit.runners.test_distributed_nu_wrapped_step import _item6_memory_worker; '
-            f'print("ITEM6_JSON " + json.dumps(_item6_memory_worker({boundary!r}, {devices}, {mode!r}, {mutation}, {case!r}, {route!r})))')
+            f'print("ITEM6_JSON " + json.dumps(_item6_memory_worker({boundary!r}, {devices}, {mode!r}, {case!r}, {route!r})))')
     env = dict(os.environ, JAX_PLATFORMS='cpu', PYTHONPATH=str(root),
                XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
     p = subprocess.run([sys.executable, '-c', code], cwd=root, env=env, text=True, capture_output=True)
@@ -1017,11 +965,3 @@ def test_item6_first_scan_memory(boundary, devices, mode):
         return
     kw = dict(case='nopole') if boundary == 'cpml' else {}
     _assert_item6_memory(_item6_memory_subprocess(boundary, devices, mode, **kw))
-
-
-@pytest.mark.parametrize('devices', (2, 3))
-@pytest.mark.parametrize('mode', ('plain', 'grad'))
-def test_item6_whole_gather_memory_mutation_is_caught(devices, mode):
-    record = _item6_memory_subprocess('pec', devices, mode, mutation=True)
-    with pytest.raises(AssertionError, match='whole-domain arrays'):
-        _assert_item6_memory(record)

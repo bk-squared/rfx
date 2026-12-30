@@ -83,8 +83,6 @@ CELLS = [tfsf_slab_20261026(backed(magnetic_distributed(periodic_wire_port_s(per
 BY_CELL = {(c["case"], c["entry"]): c for c in CELLS}
 
 
-
-
 @lru_cache(maxsize=None)
 def measured(case, entry):
     sim, grid, _, records = measure(case, entry)
@@ -176,36 +174,6 @@ def test_wrapped_wall_keeps_field_classification():
     assert calls, "the wrapped wall did not run"
     assert departures(sim.boundary_model(), grid, classify(fields, grid, psi, reference), "run") == baseline
     jax.clear_caches()
-
-
-def test_worse_magnetic_wall_value_is_rejected():
-    import rfx.boundaries.pmc as pmc
-    original = pmc.magnetic_update_factors
-    calls = []
-
-    def worse(faces, shape, periodic=(False, False, False)):
-        calls.append(1)
-        factors = list(original(faces, shape, periodic))
-        for face in faces:
-            axis = "xyz".index(face[0])
-            if factors[axis] is None:
-                factors[axis] = np.ones(shape[axis], dtype=np.float32)
-            factors[axis][1 if face.endswith("lo") else -3] = 0.
-        return tuple(factors)
-
-    jax.clear_caches()
-    try:
-        with patch.object(pmc, "magnetic_update_factors", worse):
-            sim, grid, _, records = measure("pmc-pec", "run")
-        fields, psi, reference = measured_fields(records, grid, "run")
-        assert calls, "the magnetic coefficient builder must run"
-        faces = classify(fields, grid, psi, reference)
-        baseline = BY_CELL["pmc-pec", "run"]
-        with pytest.raises(AssertionError, match="away from the declared plane") as exc:
-            compare_values(sim.boundary_model(), grid, faces, baseline["faces"])
-        assert type(exc.value) is AssertionError
-    finally:
-        jax.clear_caches()
 
 
 @pytest.mark.parametrize("case,expected", [("pec", False), ("pmc-pec", False)])

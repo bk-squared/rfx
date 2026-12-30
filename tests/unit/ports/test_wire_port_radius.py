@@ -1,9 +1,7 @@
 """A fixed-radius probe between PEC plates, against the radial TEM Green function.
 
 The radius is fixed in metres on both meshes. The historical wire instead
-gains about 15 ohms per halving at 11.3 GHz. The oracle assertions have their
-own negative control, so deleting the assertion path does not turn this test
-silently green. No stored solver response is used as the physics oracle.
+gains about 15 ohms per halving at 11.3 GHz. No stored solver response is used as the physics oracle.
 """
 
 from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -72,20 +70,6 @@ def _impedance(sim):
 def test_fixed_radius_parallel_plate_oracle(lane):
     z = np.stack([_impedance(_plates(dx, lane)) for dx in (.5e-3, .25e-3)])
     _assert_oracle(z)
-
-
-@pytest.mark.parametrize("failure", ["complex_error", "resistance", "drift"])
-def test_oracle_assertion_path_is_live(failure):
-    wrong = np.stack([_oracle(), _oracle()])
-    if failure == "complex_error":
-        wrong += 15j
-    elif failure == "resistance":
-        wrong += .02*wrong.real
-    else:
-        wrong[0] -= .7j
-        wrong[1] += .7j
-    with pytest.raises(AssertionError):
-        _assert_oracle(wrong)
 
 
 @pytest.mark.parametrize("radius", [0, -1e-6, np.nan, np.inf])

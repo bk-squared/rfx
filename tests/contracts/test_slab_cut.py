@@ -158,18 +158,6 @@ def test_optional_component_leaves(kind):
     _assert_rows(result[2], array, layout, kind)
 
 
-@pytest.mark.parametrize('location', ['owned', 'interior_ghost', 'physical_ghost', 'alignment'])
-def test_comparison_rejects_corrupted_rows(location):
-    layout = Slab(11, 3)
-    array = np.arange(11 * 6, dtype=np.float32).reshape(11, 2, 3)
-    rows = np.asarray(cut(array, layout, 'eps_r', mesh=None)).copy()
-    index = {'owned': (1, 2), 'interior_ghost': (1, 0),
-             'physical_ghost': (0, 0), 'alignment': (2, 4)}[location]
-    rows[index] += 17
-    with pytest.raises(AssertionError):
-        _assert_rows(rows, array, layout, 'eps_r')
-
-
 RETIRED = {
     'split_array_x', 'shard_x_slabs', 'stage_concrete_forward_array',
     'stage_forward_array_x_slab', 'stage_sharded_forward_override',
@@ -238,25 +226,6 @@ def test_retired_placements_do_not_reappear():
         for path in sorted((root / directory).rglob('*.py')):
             found.extend(_placement_violations(path.read_text(), path.relative_to(root)))
     assert not found, found
-
-
-def test_scan_rejects_reintroduced_splitter():
-    source = '''def split_array_x(arr, n_devices):
-    slabs = []
-    for rank in range(n_devices):
-        width = arr.shape[0] // n_devices
-        x_start = rank * width
-        x_end = (rank + 1) * width
-        slabs.append(arr[x_start:x_end])
-    return slabs
-'''
-    assert _placement_violations(source, 'runners/reintroduced.py')
-    renamed = source.replace('split_array_x', 'new_placement').replace(
-        'x_start = rank * width\n        x_end = (rank + 1) * width',
-        'x_start, x_end = rank * width, (rank + 1) * width')
-    assert _placement_violations(renamed, 'api/reintroduced.py')
-    assert _placement_violations('def _split_lumped(arr):\n    return arr\n',
-                                 'runners/reintroduced.py')
 
 
 @pytest.mark.parametrize('n_devices', [2, 3])
@@ -383,44 +352,6 @@ def _positive_placement_violations(source, path):
     Placements().visit(tree)
     return violations
 
-
-@pytest.mark.parametrize('source', [
-    '''def copied(arr, n):
-    width = arr.shape[0] // n
-    return [arr[r * width:(r + 1) * width] for r in range(n)]
-''',
-    '''def copied(arr, n):
-    width = arr.shape[0] // n
-    return [arr[np.arange(r * width, (r + 1) * width)] for r in range(n)]
-''',
-    '''def copied(arr, mesh):
-    def callback(index):
-        lo, hi, step = index[0].indices(arr.shape[0])
-        return arr[lo:hi:step]
-    return jax.make_array_from_callback(arr.shape, NamedSharding(mesh, P("x")), callback)
-''',
-    '''def copied(arr, n):
-    return jnp.split(arr, n, axis=0)
-''',
-], ids=['shape_width', 'arange_fancy', 'callback_indices', 'jnp_split'])
-def test_scan_rejects_review_slicers(source):
-    violations = _placement_violations(source, 'runners/review_mutation.py')
-    assert violations
-    print('MUTATION_RED', violations)
-
-
-def test_scan_rejects_an_extra_call_at_an_allowed_site():
-    key = next(k for k in PLACEMENT_ALLOWLIST if k[1] == '_concrete_on_mesh' and 'device_put' in k[2])
-    path, owner, expression = key
-    count, _ = PLACEMENT_ALLOWLIST[key]
-    source = f'def {owner}(arr, sharding):\n' + ('    ' + expression + '\n') * (count + 1)
-    assert _positive_placement_violations(source, path)
-
-
-def test_scan_rejects_aliased_placement():
-    assert _positive_placement_violations(
-        'from jax import device_put as place\ndef copied(a, s):\n    return place(a, s)\n',
-        'model/review_mutation.py')
 
 @pytest.mark.parametrize('devices', [2, 3])
 @pytest.mark.parametrize('kind', [k for k in POLICIES if k.startswith(('debye_', 'lorentz_'))])

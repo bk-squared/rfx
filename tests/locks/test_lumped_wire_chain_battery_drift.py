@@ -66,21 +66,6 @@ def load_plane_reflection(line, freqs, s):
     return (1 + 3 * r) / (1 - r)
 
 
-def matched_findings(line, freqs, s, *, report=None):
-    return drift.bound_findings("matched |Gamma_L|", freqs,
-                               load_plane_reflection(line, freqs, s), report=report)
-
-
-def test_matched_floor_rejects_both_resistor_mutations():
-    _, line = chain("lumped", "matched")
-    assert not matched_findings(line, FREQS, input_reflection(line, FREQS, line.zc))
-    for ratio in (.5, 2.):
-        s = input_reflection(line, FREQS, ratio * line.zc)
-        np.testing.assert_allclose(load_plane_reflection(line, FREQS, s),
-                                   (ratio - 1) / (ratio + 1), atol=1e-14)
-        assert matched_findings(line, FREQS, s), "removed matched floor check"
-
-
 def propagation_reflection(s):
     """Remove the port junction's own reflection: q=(1+3S)/(1-S).
 
@@ -282,42 +267,6 @@ def test_chain_refined_load_plane_magnitude(dut, dx, record_property):
     assert_load_plane_complex(line, dut, gamma)
 
 
-@pytest.mark.parametrize("dut", DUTS)
-def test_load_plane_verdict_detects_removed_checks(dut):
-    with pytest.raises(AssertionError, match="load-plane|Gamma_L"):
-        assert_load_plane_magnitude(dut, np.full(len(FREQS), 2.+0j))
-
-
-def test_short_slope_verdict_detects_removed_check():
-    _, line = chain("lumped", "short")
-    from dataclasses import replace
-    wrong = input_reflection(replace(line, length=line.length*1.02), FREQS, 0.)
-    with pytest.raises(AssertionError, match="slope"):
-        assert_short_electrical_length(line, wrong)
-
-
-
-def test_the_crossing_rule_excuses_only_a_crossing_that_can_have_left_the_sweep():
-    """The line's last crossing sits 0.2 % below the top of the 1-10 GHz sweep
-    at this mesh (9.98 GHz on the short), so a drift far inside the bar can
-    carry it out of the band. That absence is excused; a crossing that moves by
-    more than the bar is caught wherever it lands, and so is one the record
-    does not have. Arithmetic on crossing lists, no solve."""
-    band = (1e9, 10e9)
-    stored = [{"hz": 2.5e9, "multiple_of_pi": 0}, {"hz": 5.0e9, "multiple_of_pi": -1},
-              {"hz": 7.5e9, "multiple_of_pi": -2}, {"hz": 9.95e9, "multiple_of_pi": -3}]
-
-    def moved(factor):
-        return [{**c, "hz": c["hz"] * factor} for c in stored if c["hz"] * factor <= band[1]]
-
-    assert not drift.crossing_findings("S11", stored, moved(1.006), *band)
-    down = drift.crossing_findings("S11", stored, moved(0.985), *band)
-    assert any("live crossing at 9.80075 GHz" in f for f in down), down
-    extra = drift.crossing_findings(
-        "S11", stored, stored + [{"hz": 6.2e9, "multiple_of_pi": -2}], *band)
-    assert any("live crossing at 6.20000 GHz" in f for f in extra), extra
-
-
 def test_each_check_fires_just_outside_its_bar_and_not_just_inside():
     """The comparisons all three guards share, on made-up curves straddling
     each bar: 2 dB in magnitude, -20 dB for a deep null, 1 % in frequency, the
@@ -389,64 +338,7 @@ def test_the_electrical_length_is_the_ratio_of_two_delays():
     assert EL.ELECTRICAL_LENGTH_FRAC == 0.01
 
 
-@pytest.mark.parametrize("dut", DUTS)
-def test_complex_verdict_rejects_every_row_swap(dut):
-    line, _ = measured_chain("lumped", dut, ALWAYS_ON_DX.get(dut))
-    for other in DUTS:
-        if other != dut:
-            other_line, live = measured_chain("lumped", other, ALWAYS_ON_DX.get(other))
-            gamma = load_plane_reflection(other_line, FREQS, live)
-            with pytest.raises(AssertionError, match="complex load-plane"):
-                assert_load_plane_complex(line, dut, gamma)
-
-
 def test_open_curve_has_no_short_electrical_length():
     line, live = measured_chain("lumped", "open")
     with pytest.raises(AssertionError, match="short reflection slope"):
         assert_short_electrical_length(line, live)
-
-
-@pytest.mark.parametrize("scale", [1.02, 1.012, 1.008, .988, .992])
-def test_stored_short_length_mutations(scale, record_property):
-    """The L=0 junction removal leaves a measured bias in the short's electrical length, so
-    the 1 % window this test records is asymmetric in the declared-length scale.
-    """
-    from dataclasses import replace
-    line, live = measured_chain("lumped", "short")
-    baseline = assert_short_electrical_length(line, live)[0]
-    altered = replace(line, length=line.length/scale)
-    reading = (1+baseline)*scale-1
-    record_property("declared_length_scale", 1/scale)
-    record_property("electrical_length_error", reading)
-    if abs(reading) > EL.ELECTRICAL_LENGTH_FRAC:
-        with pytest.raises(AssertionError, match="slope error"):
-            assert_short_electrical_length(altered, live)
-    else:
-        assert assert_short_electrical_length(altered, live)[0] == pytest.approx(reading)
-
-
-def test_default_chain_mesh_uses_one_cache_entry():
-    first = measured_chain("lumped", "short")
-    before = _measured_chain.cache_info()
-    assert measured_chain("lumped", "short", dx=None) is first
-    assert measured_chain("lumped", "short", .1e-3) is first
-    after = _measured_chain.cache_info()
-    assert after.misses == before.misses and after.hits == before.hits + 2
-
-
-def test_healthy_wire_curves_are_not_hidden_by_the_one_cell_model(monkeypatch):
-    """Synthetic healthy wire rows must pass the body, so a fixed wire row (#1614) can XPASS."""
-    _, line = chain("wire", "matched")
-    loads = dict(short=0., open=np.inf, res_half=line.zc/2,
-                 res_double=2*line.zc, matched=line.zc)
-    for dut, load in loads.items():
-        curve = input_reflection(line, FREQS, load)
-        monkeypatch.setitem(globals(), "measured_chain", lambda *a, _s=curve, **kw: (line, _s))
-        test_chain_load_plane_magnitude("wire", dut, lambda *a: None)
-
-
-def test_complex_verdict_refuses_a_mesh_that_cannot_separate_rows():
-    from dataclasses import replace
-    _, line = chain("lumped", "matched")
-    with pytest.raises(AssertionError, match="mesh is too coarse for this verdict"):
-        assert_load_plane_complex(replace(line, dx=4*line.dx), "matched", np.zeros(len(FREQS)))

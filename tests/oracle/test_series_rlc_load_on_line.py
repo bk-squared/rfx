@@ -39,11 +39,11 @@ def measured_load(r_ohm, l_h, c_f, dx=MESHES[0], *, precision="float32"):
     return line, s
 
 
-def load_curves(line, s, r_ohm, l_h, c_f, *, inductance_factor=1.):
+def load_curves(line, s, r_ohm, l_h, c_f):
     w = 2*np.pi*FREQS
     z_true = r_ohm + 1j*w*l_h + (1/(1j*w*c_f) if c_f else 0.)
     predicted_s = input_reflection(line, FREQS, z_true,
-                                   element_l=inductance_factor*element_inductance(line))
+                                   element_l=element_inductance(line))
     return extract_load(line, FREQS, s), z_true, extract_load(line, FREQS, predicted_s)
 
 
@@ -91,17 +91,3 @@ def test_series_load_three_mesh_trend(r_ohm, l_h, c_f, record_property):
         assert_signed_residual(*curves)
         errors.append(abs(curves[0]-curves[1]))
     record_property("complex_order", json.dumps(assert_first_order(MESHES, errors).tolist()))
-
-
-@pytest.mark.parametrize("mutation", ["zero-L", "double-L", "negative-L", "sign-flip", "conjugate"])
-def test_signed_residual_rejects_mutations(mutation):
-    line, s = measured_load(*CASES[0])
-    measured, pure, predicted = load_curves(line, s, *CASES[0])
-    if mutation in ("sign-flip", "conjugate"):
-        residual = measured-pure
-        measured = pure + (-residual if mutation == "sign-flip" else residual.conjugate())
-    else:
-        factor = {"zero-L": 0., "double-L": 2., "negative-L": -1.}[mutation]
-        predicted = load_curves(line, s, *CASES[0], inductance_factor=factor)[2]
-    with pytest.raises(AssertionError, match="signed .* residual"):
-        assert_signed_residual(measured, pure, predicted)

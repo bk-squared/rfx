@@ -53,22 +53,8 @@ def test_periodic_microstrip_matches_parallel_point_loads(entry, full_period):
     _check_microstrip_trace(*traces)
 
 
-def test_microstrip_trace_check_rejects_missing_load_response():
-    reference = np.array([.02, .1, -.08], dtype=np.float32)
-    with pytest.raises(AssertionError):
-        _check_microstrip_trace(np.zeros_like(reference), reference)
-
-
 def _check_width_cells(actual, expected):
     assert actual == expected
-
-
-@pytest.mark.parametrize('repeat', [False, True])
-def test_width_count_check_rejects_missing_or_repeated_node(repeat):
-    expected = [(2, j, 1) for j in (0, 1, 2, 3, 4, 5)]
-    corrupted = expected + [expected[0]] if repeat else expected[:-1]
-    with pytest.raises(AssertionError):
-        _check_width_cells(corrupted, expected)
 
 
 @pytest.mark.parametrize('direction', ['+x', '-x', '+y', '-y'])

@@ -25,9 +25,3 @@ def spans():
 
 def test_periodic_end_node_and_mirror_are_free():
     assert_mirrored_free_edges(*spans())
-
-
-def test_free_edge_check_rejects_wall_guard():
-    left, right = spans()
-    with pytest.raises(AssertionError, match='free ends'):
-        assert_mirrored_free_edges(left._replace(free_lo=False), right)

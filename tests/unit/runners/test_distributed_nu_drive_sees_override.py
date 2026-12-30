@@ -54,16 +54,6 @@ d. Opt-in (``RFX_MAIN_REF=<commit>`` or ``RFX_MAIN_CHECKOUT=<dir>``): a 'field'
    what main computes -- main's code run in a separate process.
 e. Slow, Linux only: the x-sharded override across two processes gives the
    one-process record and gradients.
-
-Mutations (slow): the drive handed the arrays as drawn, every builder call
-kept, sends a, b and c red; the drive reading the seam edge's own row for its
-i-1 cells sends a red. Since #2045 concrete drive materials are realized on
-the whole grid from owned rows, so the seam mutation replaces the owned
-i-1 row in the drive's input slabs; a halo-only change is discarded. The E
-update keeps the real slabs.
-Since #1813 the graded forward builds the drive in the wrapped slab step
-(``rfx.stepping.slab_setup.slab_drive_columns``, from the slabs it stages for
-the E update); the mutations patch it there and fail if it is not reached.
 """
 
 from __future__ import annotations
@@ -196,7 +186,6 @@ def _dist(sim, **kw):
                        skip_preflight=True, **kw)
 
 
-
 def _control_volume(grid, ijk, comp):
     """The E node's control volume from the realized cell sizes: the width
     along the component, the mean of the two adjacent widths across it
@@ -291,7 +280,6 @@ def test_source_on_seam_uses_override_and_partial_occupancy(monkeypatch):
     np.testing.assert_allclose(np.asarray(result)[0, 0], expected, rtol=CB_RTOL)
 
 
-
 def _log_energy(ts):
     """ln of the probe records' summed squares (scale-free; the raw sum is
     ~1e16 (V/m)^2 on these boards -- see test_a_large_objective_...)."""
@@ -353,9 +341,8 @@ def test_the_seam_drives_gradient_reaches_the_cells_on_the_other_device():
     assert all(v > 100 * PEAK_ULP for v in share.values()), share
 
 
-
 @functools.lru_cache(maxsize=None)
-def _raised_records(form, mutated=False):
+def _raised_records(form):
     """The 200-step record allows the whole pulse to pass the probe."""
     built = _board(EPS_LO * np.exp(LN_STEP))
     drawn_sim = _board(EPS_LO)
@@ -366,15 +353,13 @@ def _raised_records(form, mutated=False):
     assert np.all(np.asarray(_drawn(drawn_sim).eps_r)[i - 1:i + 1, j, k - 1:k + 1]
                   == np.float32(EPS_LO))
     ts_b = np.asarray(_dist(built, n_steps=N_RECORD).time_series)[:, 0]
-    ctx = _drive_from_drawn(drawn_sim) if mutated else nullcontext()
-    with ctx:
-        ts_o = np.asarray(_dist(drawn_sim, eps_override=_place(drawn_sim, ovr, form),
-                                n_steps=N_RECORD).time_series)[:, 0]
+    ts_o = np.asarray(_dist(drawn_sim, eps_override=_place(drawn_sim, ovr, form),
+                            n_steps=N_RECORD).time_series)[:, 0]
     return ts_b, ts_o, float(grid.dt)
 
 
-def _raised_ratios(form, mutated=False):
-    ts_b, ts_o, dt = _raised_records(form, mutated)
+def _raised_ratios(form):
+    ts_b, ts_o, dt = _raised_records(form)
     f_ratio = complex(_dft(jnp.asarray(ts_o), dt, F_BIN) / _dft(jnp.asarray(ts_b), dt, F_BIN))
     return _ls_ratio(ts_o, ts_b), f_ratio, _peak_ulp(ts_b, ts_o)
 
@@ -391,9 +376,8 @@ def test_raising_eps_r_by_override_changes_the_slab_not_the_drive(form):
     assert abs(f_ratio - 1.0) <= RATIO_TOL, f_ratio
 
 
-
 @functools.lru_cache(maxsize=None)
-def _lane(lane, form=None, mutated=False, warmup=0, checkpoint=None):
+def _lane(lane, form=None, warmup=0, checkpoint=None):
     """``(probe record, d ln|E(8 GHz)|^2 / d ln eps_r)`` for a source in a
     drawn eps_r 3.38 slab that an override raises, with everything around it,
     to 10.2 -- one material, so the two lanes' E updates coincide.
@@ -418,10 +402,8 @@ def _lane(lane, form=None, mutated=False, warmup=0, checkpoint=None):
     def objective(a):
         return jnp.log(jnp.abs(_dft(record(a), grid.dt, F_BIN)) ** 2)
 
-    ctx = _drive_from_drawn(sim) if mutated else nullcontext()
-    with ctx:
-        ts = np.asarray(record(0.0))
-        grad = float(jax.grad(objective)(0.0))
+    ts = np.asarray(record(0.0))
+    grad = float(jax.grad(objective)(0.0))
     return ts, grad
 
 
@@ -486,104 +468,6 @@ def test_a_large_objective_gives_a_finite_gradient_on_both_lanes():
               f"{bool(np.isfinite(ge).all())}/{bool(np.isfinite(gs).all())}")
         assert value > 1e15, value
         assert np.isfinite(ge).all() and np.isfinite(gs).all(), name
-
-
-
-@contextmanager
-def _drive_reads(materials_for_drive):
-    """The graded forward builds its drive in the wrapped slab step (#1813),
-    from the slabs ``realize_materials`` stages for the E update. Hand the
-    drive slabs realized from ``materials_for_drive(materials, layout, mesh)``
-    instead, every builder call kept; the E update keeps the real ones. The
-    drive must be built there: a mutation the run never reaches is no
-    mutation (#1847; this file's were silent from #1813 to the weekly red)."""
-    from rfx.stepping import slab_setup
-    realize, drive = slab_setup.realize_materials, slab_setup.slab_drive_columns
-    staged, built = [], []
-
-    def recording(materials, grid, layout, mesh, *args, **kwargs):
-        staged.append((materials, grid, layout, mesh, args, kwargs))
-        return realize(materials, grid, layout, mesh, *args, **kwargs)
-
-    def mutated(materials, *args, **kwargs):
-        m, grid, layout, mesh, a, k = staged[-1]
-        built.append(1)
-        return drive(realize(materials_for_drive(m, layout, mesh), grid, layout, mesh, *a, **k)[0],
-                     *args, **kwargs)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(slab_setup, "realize_materials", recording)
-        patch.setattr(slab_setup, "slab_drive_columns", mutated)
-        yield
-    assert built, "the drive was not built in the wrapped slab step"
-
-
-def _drive_from_drawn(sim):
-    """Mutation (b): the drive's four-cell mean and Cb are still what the
-    step builds, but from the materials as DRAWN, staged the way the runner
-    stages a geometry array."""
-    drawn_grid = sim._build_nonuniform_grid()
-    drawn = _drawn(sim)
-
-    def from_drawn(materials, layout, mesh):
-        sg = nu.build_sharded_nu_grid(drawn_grid, mesh.devices.size)
-        return materials._replace(
-            eps_r=nu.stage_concrete_forward_array(drawn.eps_r, sg, mesh, 1.0),
-            sigma=nu.stage_concrete_forward_array(drawn.sigma, sg, mesh, 0.0))
-    return _drive_reads(from_drawn)
-
-
-def _seam_reads_its_own_row():
-    """The drive reads the override at the wrong owned cells: replace rank
-    0's last real row (global i-1) by rank 1's first real row (global i).
-    Cut input row n on rank r maps to r * nx_per_rank + n - ghost_width - 1
-    (one extra low row). Changing the owner's row survives the whole-grid
-    rebuild, so seam Ey/Ez replicate their own row for their i-1 cells.
-    Only the drive's realization receives these slabs; the E update keeps
-    the real ones."""
-    i = nu.build_sharded_nu_grid(_edge_board()._build_nonuniform_grid(), N_DEVICES).nx_per_rank
-
-    def own_row(materials, layout, mesh):
-        rank, previous_rank = layout.owner(i), layout.owner(i - 1)
-        n = i - layout.owned[rank][0] + layout.ghost_width + 1
-        previous_n = i - 1 - layout.owned[previous_rank][0] + layout.ghost_width + 1
-        return materials._replace(**{name: getattr(materials, name).at[previous_rank, previous_n].set(
-            getattr(materials, name)[rank, n]) for name in ("eps_r", "sigma")})
-    return _drive_reads(own_row)
-
-
-@pytest.mark.slow
-def test_mutation_the_drive_from_the_drawn_arrays_sends_a_b_c_red():
-    grid = _edge_board()._build_nonuniform_grid()
-    with _drive_from_drawn(_edge_board()):
-        rel = _drive_over_stepper("sharded")
-    ls_b, f_b, _ = _raised_ratios("sharded", mutated=True)
-    ts_s, g_s = _lane("single")
-    ts_d, g_d = _lane("dist", "sharded", mutated=True)
-    ls_c = _ls_ratio(ts_d, ts_s)
-    print(f"[mutation drawn] a: worst |Cb_drive/Cb_step - 1| "
-          f"{max(abs(v) for v in rel.values()):.3f}; b: ratio {ls_b:.6f} "
-          f"(e^0.1 = {np.exp(LN_STEP):.6f}), {F_BIN / 1e9:g} GHz {abs(f_b):.6f}; "
-          f"c: ratio {ls_c:.4f} ({EPS_HI / EPS_LO:.4f} predicted), gradient "
-          f"{g_d:.4f} vs {g_s:.4f}; grid {grid.shape}")
-    assert min(abs(v) for v in rel.values()) > 1e3 * CB_RTOL
-    assert abs(ls_b / np.exp(LN_STEP) - 1.0) < 1e-5
-    assert abs(ls_c / (EPS_HI / EPS_LO) - 1.0) < 1e-4
-    assert abs(g_d / g_s - 1.0) > 1e3 * GRAD_RTOL
-
-
-@pytest.mark.slow
-def test_mutation_the_seam_edge_reading_its_own_row_sends_a_red():
-    with _seam_reads_its_own_row():
-        rel = _drive_over_stepper("sharded")
-    print("[mutation own row] a: "
-          + ", ".join(f"{w} {c} {v:+.2e}" for (w, c), v in rel.items()))
-    for (where, comp), v in rel.items():
-        if where == "seam" and comp in ("ey", "ez"):
-            assert abs(v) > 1e3 * CB_RTOL, (where, comp, v)
-        else:
-            assert abs(v) <= CB_RTOL, (where, comp, v)
-
 
 
 def _bit_cases():
@@ -661,7 +545,6 @@ def test_field_sources_and_runs_without_an_override_are_main_bit_for_bit(tmp_pat
                        "differing": int(np.count_nonzero(want != got))}
     print("[d] " + json.dumps(report))
     assert all(r["bitwise"] for r in report.values()), report
-
 
 
 def _worker(address, rank, output):

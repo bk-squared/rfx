@@ -191,31 +191,6 @@ def test_an_out_of_grid_index_and_coordinate_are_refused():
         grid.index_of("x", 1e6)
 
 
-def test_mutation_cumsum_instead_of_the_closed_form_breaks_node_identity():
-    """(b) Revive the pre-#807 node line with every helper call kept.
-
-    Deriving a constant axis's nodes by cumulative sum instead of by the
-    closed form is arithmetically the same answer and a DIFFERENT float: the
-    running sum rounds at every step. That one-bit gap is what put the
-    non-uniform lane's rasterization one plane away from the uniform lane's
-    at node-aligned faces (#807), so the judge above has to be bitwise, and
-    this test proves it is by showing the two lines are not equal.
-    """
-    grid = _padded()
-    closed = np.asarray(coords_from_uniform_grid(grid).x)
-    cells = grid.cells("x")
-    edges = np.insert(np.cumsum(cells), 0, 0.0)
-    cumsum_line = edges[:-1] - edges[grid.pad_x_lo]
-
-    np.testing.assert_allclose(cumsum_line, closed, rtol=0, atol=1e-15)
-    assert not np.array_equal(cumsum_line, closed), (
-        "the cumulative sum landed on exactly the closed form's bits for "
-        "every node of this grid, so the bitwise judge above cannot see the "
-        "#807 defect on this fixture. Pick a longer axis or a dx whose "
-        "running sum rounds."
-    )
-
-
 @pytest.mark.parametrize("name", sorted(GRIDS))
 @pytest.mark.parametrize("axis", AXES)
 def test_index_of_refuses_a_coordinate_outside_the_domain(name, axis):

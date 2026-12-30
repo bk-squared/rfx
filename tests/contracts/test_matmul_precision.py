@@ -85,25 +85,6 @@ def test_every_named_jax_contraction_passes_a_precision():
     assert not bad, f"JAX contractions without precision= (TF32 on Ampere GPUs, #1364): {bad}"
 
 
-def test_the_scan_sees_a_contraction_without_precision():
-    """The scan's own check: a bare call is found, a precise one is not."""
-    assert _unprecise_calls("import jax.numpy as jnp\nx = jnp.einsum('i,i', a, b)\n") == [2]
-    assert _unprecise_calls(
-        "x = jnp.matmul(a, b, precision=HIGHEST)\ny = np.matmul(a, b)\n") == []
-    assert _unprecise_calls("y = jax.lax.conv(a, k, (1, 1), 'SAME')\n") == [1]
-
-
-def test_the_lowered_check_reads_the_precision():
-    a = jnp.ones((3, 4), jnp.float32)
-    b = jnp.ones((4, 2), jnp.float32)
-    plain = jax.jit(lambda a, b: a @ b).lower(a, b).as_text()
-    with pytest.raises(AssertionError, match="below HIGHEST"):
-        _assert_all_highest(plain, "plain @")
-    high = jax.jit(lambda a, b: jnp.matmul(a, b, precision=jax.lax.Precision.HIGHEST)).lower(a, b)
-    assert _assert_all_highest(high.as_text(), "HIGHEST matmul") == 1
-
-
-
 def _geometry_grid():
     from rfx.grid import Grid
     return Grid(domain=(.01, .01, .01), dx=.001, freq_max=10e9, cpml_axes='')

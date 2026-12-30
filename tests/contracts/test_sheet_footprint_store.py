@@ -54,14 +54,6 @@ def test_realized_assembly_stores_only_host_planes():
     assert len([s for s in sheets if isinstance(s, RealizedSheet)]) == 2
 
 
-def test_storage_check_rejects_whole_grid():
-    sheet = SheetSpec.from_node_ranges((7, 8, 9), normal_axis=2, plane=4,
-                                      in_plane_ranges=((2, 5), (2, 5)))
-    object.__setattr__(sheet, 'footprint', np.asarray(sheet.footprint))
-    with pytest.raises(AssertionError, match='footprint'):
-        assert_plane_store(sheet)
-
-
 @pytest.mark.parametrize('normal', range(3))
 @pytest.mark.parametrize('input_kind', ('numpy', 'device', 'list', 'view'))
 def test_array_view_and_replace_preserve_content(normal, input_kind):

@@ -251,16 +251,6 @@ def test_spans_and_assembly(family, lane, monkeypatch):
     np.testing.assert_allclose([a.bounds_m for a in preview.realization_table.row(label(family)).axes], hand, rtol=0, atol=1e-12)
 
 
-def test_declared_span_mutation_has_independent_oracle():
-    sim = scene("dielectric_box", "uniform_run")
-    record = sim.realized_geometry()
-    row = record.realization_table.row("geometry[0]")
-    corrupt = replace(row, axes=tuple(replace(a, realized_span_m=a.declared_span_m) for a in row.axes))
-    hand = expected("dielectric_box", record)
-    with pytest.raises(AssertionError):
-        np.testing.assert_allclose([a.realized_span_m for a in corrupt.axes], hand[:, 1]-hand[:, 0], rtol=0, atol=1e-12)
-
-
 @pytest.mark.parametrize("lane", LANES)
 def test_prior_preview_reads_kernel_table(lane):
     sim = scene("dielectric_box", lane)

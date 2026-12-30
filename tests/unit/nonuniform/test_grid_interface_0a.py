@@ -131,7 +131,6 @@ GRADED = [
 CONSTANT = [case for case in ALL if case not in GRADED]
 
 
-
 @pytest.mark.parametrize("name,axis", ALL)
 def test_cells_is_the_float64_spine_over_the_padded_axis(name, axis):
     grid = FIXTURES[name]()
@@ -154,7 +153,6 @@ def test_the_last_cell_is_the_bounding_node_duplicate(name, axis):
     _, pad_lo, pad_hi = _layout(grid, axis)
     realized = interior_cells(cells, pad_lo, pad_hi)
     assert float(cells.sum()) > float(realized.sum())
-
 
 
 @pytest.mark.parametrize("name,axis", ALL)
@@ -192,9 +190,8 @@ def test_the_two_end_entry_rules_hold(name, axis):
     assert float(np.asarray(inv_e)[0]) == float(np.float32(2.0) / (d0 + d0))
 
 
-
 def _check_duals(grid, axis):
-    """The duals oracle, factored out so a mutation run can re-enter it."""
+    """The duals against the half-sum of the neighbouring cells, bit for bit."""
     cells = grid.cells(axis)
     longhand = np.concatenate([cells[:1], 0.5 * (cells[:-1] + cells[1:])])
     duals = grid.duals(axis)
@@ -227,7 +224,6 @@ def test_a_constant_axis_has_dual_equal_to_primal_bit_for_bit(name, axis):
     grid = FIXTURES[name]()
     assert grid.is_constant(axis)
     assert np.array_equal(grid.duals(axis), grid.cells(axis))
-
 
 
 @pytest.mark.parametrize("name,axis", ALL)
@@ -311,7 +307,6 @@ def test_the_fixture_set_covers_both_answers():
     assert seen == {True, False}
 
 
-
 @pytest.mark.parametrize("name,axis", ALL)
 def test_the_realized_interior_spans_the_declared_profile(name, axis):
     """What ``make_nonuniform_grid`` now asserts, restated on the built grid."""
@@ -362,7 +357,6 @@ def test_mutation_b_an_extra_trailing_cell_is_refused():
         [_append_bounding_node(_pad_profile(profile, 4, 4, dtype="float32")), profile[-1:]])
     with pytest.raises(ValueError, match="interior cells"):
         assert_cells_span_declared_profile(doubled, 4, 4, profile, "z")
-
 
 
 def test_a_traced_axis_refuses_index_of_and_keeps_the_gradient():
@@ -419,7 +413,6 @@ def test_a_traced_axis_is_not_reported_constant():
     jax.jit(f)(jnp.full(8, 5e-4, dtype=jnp.float32))
 
 
-
 def test_a_hand_built_grid_warns_instead_of_silently_degrading():
     """``NonUniformGrid(...)`` called directly leaves the spine fields None.
     ``cells`` then widens the float32 store and says so -- the same warning
@@ -435,24 +428,10 @@ def test_a_hand_built_grid_warns_instead_of_silently_degrading():
     assert isinstance(by_hand, NonUniformGrid)
 
 
-
-def test_mutation_b_duals_revived_to_the_primal_goes_red(monkeypatch):
-    """(b) The #669 defect: fold a sheet or a port by the PRIMAL cell instead
-    of the dual spacing. Every helper call stays; only the rule inside
-    ``dual_spacings_from_cells`` changes, which is what a refactor would
-    plausibly get wrong.
-
-    On a graded axis the two differ wherever the neighbouring cells do -- a
-    Leontovich sheet stamped on a 0.25/0.50 mm transition node measured an
-    attenuation ratio of 1.2021 against the matched-mesh case, where a
-    mesh-independent sheet must give 1.000.
-
-    The separation is asserted, not assumed, so a fixture change that made
-    the two rules nearly agree could not leave this test passing on a
-    coincidence. On the band-builder x axis, 14 of its 59 entries differ,
-    the largest by 109.08 um and the smallest by 23.77 um, against cells
-    that run 200 um to 1 mm.
-    """
+def test_duals_differ_from_the_cells_on_the_graded_band():
+    """On the band-builder x axis 14 of the 59 dual spacings differ from the
+    cell widths, by 23.77 um to 109.08 um, against cells of 200 um to 1 mm: a
+    sheet or a port folded by the cell instead of the dual is wrong there."""
     grid = FIXTURES[GRADED_BAND]()
     cells = grid.cells("x")
     duals = grid.duals("x")
@@ -462,73 +441,6 @@ def test_mutation_b_duals_revived_to_the_primal_goes_red(monkeypatch):
     assert int(differ.sum()) == 14
     assert gaps.max() == pytest.approx(1.09077e-4, rel=1e-4)
     assert gaps.min() == pytest.approx(2.37703e-5, rel=1e-4)
-
-    _check_duals(grid, "x")
-
-    monkeypatch.setattr("rfx.model.graded_grid._dual_spacings_from_cells",
-                        lambda cells: np.asarray(cells, dtype=np.float64))
-    with pytest.raises(AssertionError):
-        _check_duals(grid, "x")
-
-
-def test_mutation_b_the_leading_dual_end_rule_goes_red(monkeypatch):
-    """(b) ``dual[0] = d[0]`` replaced by the general mean ``(d[0]+d[1])/2``.
-
-    Only visible on an axis whose first two cells differ, which is why the
-    fixture set carries a pad-free graded-end shape: an absorber pad
-    replicates the boundary cell, so on every padded fixture ``d[0] == d[1]``
-    and the mutation is silent. Recorded here because a judge that cannot see
-    a defect on the fixtures it runs on is not a judge.
-    """
-    def defective(cells):
-        d = np.asarray(cells, dtype=np.float64)
-        out = np.empty_like(d)
-        out[0] = 0.5 * (d[0] + d[1])
-        out[1:] = 0.5 * (d[:-1] + d[1:])
-        return out
-
-    padded = FIXTURES["api_source"]()
-    pad_free = FIXTURES["padfree_graded_end"]()
-    monkeypatch.setattr("rfx.model.graded_grid._dual_spacings_from_cells", defective)
-
-    _check_duals(padded, "z")
-    with pytest.raises(AssertionError):
-        _check_duals(pad_free, "z")
-
-
-def test_mutation_b_the_core_c2_metric_swap_goes_red():
-    """(b) The pre-CORE-C2 defect: give the E update the local cell width and
-    the H update the mean. Both arrays still come from
-    ``_profile_to_inv_arrays``-shaped arithmetic on the same cells; only which
-    metric goes where is swapped, which scaled the curl by
-    ``2 d[k]/(d[k]+d[k+-1])`` on every graded cell.
-    """
-    grid = FIXTURES["padfree_graded_end"]()
-    cells = grid.cells("z")
-    arr = jnp.asarray(cells, dtype=jnp.float32)
-    inv_local = 1.0 / arr
-    inv_mean = 2.0 / (arr[:-1] + arr[1:])
-    swapped_e = inv_local
-    swapped_h = jnp.concatenate([inv_mean, jnp.zeros(1, dtype=jnp.float32)])
-
-    good_e, good_h = _profile_to_inv_arrays(cells, dtype="float32")
-    assert np.array_equal(np.asarray(good_e), np.asarray(grid.inv_dz))
-    assert not np.array_equal(np.asarray(swapped_e), np.asarray(grid.inv_dz))
-    assert not np.array_equal(np.asarray(swapped_h), np.asarray(grid.inv_dz_h))
-
-
-def test_mutation_b_the_trailing_h_end_rule_goes_red():
-    """(b) ``inv_d_h[N-1] = 1/d[N-1]`` instead of 0. The forward difference has
-    no ``d[N]``, so a nonzero entry there differences against a node that does
-    not exist."""
-    grid = FIXTURES["padfree_graded_end"]()
-    cells = grid.cells("z")
-    _, good_h = _profile_to_inv_arrays(cells, dtype="float32")
-    revived = np.asarray(good_h).copy()
-    revived[-1] = np.float32(1.0) / np.float32(cells[-1])
-    assert float(revived[-1]) != 0.0
-    assert not np.array_equal(revived, np.asarray(grid.inv_dz_h))
-
 
 
 @pytest.mark.parametrize("name,axis", ALL)

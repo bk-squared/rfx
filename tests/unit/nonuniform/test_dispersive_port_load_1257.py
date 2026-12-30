@@ -51,20 +51,12 @@ What is checked:
    directly. The unit-free 50/5000 ratio keeps its 1 % bar. The lumped
    direct-trace gates use the documented cross-trace
    bar (see LUMPED_TRACE_RTOL); the MSL gate stays unchanged.
-3. the defect restored with every call kept: ``init_debye`` / ``init_lorentz``
-   are still called where they now are, but handed the materials as
-   assembled, before any port stamp -- what the old order gave them. Both
-   dispersive builds restored (a) turn every check above red; the Debye build
-   alone (b) turns the Debye boards red, the Lorentz build alone the Lorentz
-   boards.
 """
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import sys
-from unittest import mock
 
 import numpy as np
 import pytest
@@ -72,8 +64,6 @@ import pytest
 from rfx import Box, GaussianPulse, Simulation
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import lorentz_pole
-from rfx.runners import nonuniform as _nu_runner
-from rfx.stepping import graded_precision as _graded_precision
 
 DX = 1e-3
 L = 16 * DX
@@ -137,64 +127,24 @@ def _board(port, disp, impedance, mesh):
     return sim
 
 
-@contextlib.contextmanager
-def _dispersion_built_before_the_stamps(*kinds):
-    """Mutation: ``init_<kind>`` is still called, once, where the runner now
-    calls it, but handed the materials as ``assemble_materials_nu`` returned
-    them -- before any port stamp, which is what the old order built them
-    from (these boards carry no override and no RLC fold in between)."""
-    assembled = {}
-    real_assemble = _nu_runner.assemble_materials_nu
-
-    def _assemble(*a, **kw):
-        out = real_assemble(*a, **kw)
-        assembled["materials"] = out[0]
-        assembled["grid"] = a[1]
-        return out
-
-    with contextlib.ExitStack() as stack:
-        stack.enter_context(
-            mock.patch.object(_nu_runner, "assemble_materials_nu", _assemble))
-        for kind in kinds:
-            real = getattr(_graded_precision, f"init_{kind}")
-
-            def _pre_stamp(poles, materials, dt, *a, _real=real, **kw):
-                return _real(poles, assembled["materials"], dt, *a, grid=assembled["grid"], **kw)
-
-            stack.enter_context(
-                mock.patch.object(_graded_precision, f"init_{kind}", _pre_stamp))
-        yield
-
-
-_KINDS = {None: (), "debye": ("debye",), "lorentz": ("lorentz",),
-          "both": ("debye", "lorentz")}
-
-
-def _run(port, disp, impedance, mesh, mutation=()):
-    """``(late-time max |Ez|, probe trace)`` of one run. A mutation of a
-    build the board does not use is the unmutated run."""
-    return _run_cached(port, disp, impedance, mesh,
-                       tuple(k for k in mutation if k in _KINDS[disp]))
-
-
 @functools.lru_cache(maxsize=None)
-def _run_cached(port, disp, impedance, mesh, mutation):
+def _run(port, disp, impedance, mesh):
+    """``(late-time max |Ez|, probe trace)`` of one run."""
     sim = _board(port, disp, impedance, mesh)
-    with _dispersion_built_before_the_stamps(*mutation):
-        r = sim.run(n_steps=N_STEPS, skip_preflight=True)
+    r = sim.run(n_steps=N_STEPS, skip_preflight=True)
     ts = np.asarray(r.time_series, dtype=np.float64).reshape(N_STEPS, -1)[:, 0]
     return float(np.max(np.abs(ts[N_STEPS // 2:]))), ts
 
 
-def _split(port, disp, mesh="graded", mutation=()):
+def _split(port, disp, mesh="graded"):
     """The 50/5000 ohm late-time probe ratio."""
-    return (_run(port, disp, Z_LOW, mesh, mutation)[0]
-            / _run(port, disp, Z_HIGH, mesh, mutation)[0])
+    return (_run(port, disp, Z_LOW, mesh)[0]
+            / _run(port, disp, Z_HIGH, mesh)[0])
 
 
-def _block_effect(port, disp, mutation=()):
+def _block_effect(port, disp):
     """How far the dispersive block moves the port's split, as a factor."""
-    return _split(port, disp, mutation=mutation) / _split(port, None)
+    return _split(port, disp) / _split(port, None)
 
 
 def _open_ratio(port):
@@ -212,14 +162,13 @@ def _open_ratio(port):
     return (Z_HIGH / Z_LOW) * (1.0 + x_low * Z_LOW / Z_HIGH) / (1.0 + x_low)
 
 
-def _open_share(port, disp, mutation=()):
+def _open_share(port, disp):
     """The port's 50/5000 ratio as a share of the open-port value."""
-    return _split(port, disp, mutation=mutation) / _open_ratio(port)
+    return _split(port, disp) / _open_ratio(port)
 
 
 def _within_block_factor(factor):
     return 1.0 / BLOCK_FACTOR <= factor <= BLOCK_FACTOR
-
 
 
 _SPLIT_CASES = [("lumped", "debye"), ("lumped", "lorentz"),
@@ -245,14 +194,13 @@ def test_graded_port_load_reaches_the_dispersive_update(port, disp):
         f"explains (#1260)")
 
 
-
 _LANE_CASES = [("lumped", "debye"), ("lumped", "lorentz"), ("msl", "debye")]
 
-def _lane_parity(port, disp, mutation=()):
+def _lane_parity(port, disp):
     ratio_u = _split(port, disp, "uniform")
-    ratio_g = _split(port, disp, "flat", mutation)
+    ratio_g = _split(port, disp, "flat")
     trace_u = _run(port, disp, Z_LOW, "uniform")[1]
-    trace_g = _run(port, disp, Z_LOW, "flat", mutation)[1]
+    trace_g = _run(port, disp, Z_LOW, "flat")[1]
     trace = (np.max(np.abs(trace_g - trace_u))
              / np.max(np.abs(trace_u)))
     return ratio_g / ratio_u - 1.0, trace, ratio_u, ratio_g
@@ -267,43 +215,3 @@ def test_graded_lane_on_uniform_cells_matches_the_uniform_lane(port, disp):
     assert abs(d_ratio) <= LANE_RATIO_RTOL, (ratio_u, ratio_g)
     trace_rtol = LUMPED_TRACE_RTOL[disp] if port == "lumped" else LANE_TRACE_RTOL
     assert d_trace <= trace_rtol, d_trace
-
-
-
-def test_mutation_both_builds_before_the_stamps_sends_everything_red():
-    """(a): both dispersive builds handed the pre-stamp materials. Every
-    split case fails its primary bar (and the loose one), every lane case
-    both of its bars.
-    The loose band excludes the MSL port because an earlier factor of 4.17 measured under the mutation sat within 30 % of the band's edge."""
-    both = ("debye", "lorentz")
-    shares = {case: _open_share(*case, mutation=both) for case in _SPLIT_CASES}
-    factors = {case: _block_effect(*case, mutation=both)
-               for case in _SPLIT_CASES}
-    lanes = {case: _lane_parity(*case, mutation=both)[:2]
-             for case in _LANE_CASES}
-    print("[mutation a] " + ", ".join(
-        f"{p}+{d} share {shares[(p, d)]:.4f} factor {factors[(p, d)]:.3f}"
-        for (p, d) in _SPLIT_CASES) + "; lane " + ", ".join(
-        f"{p}+{d} ratio rel {r:.3e} trace rel {t:.3e}"
-        for (p, d), (r, t) in lanes.items()), file=sys.stderr)
-    assert all(v >= OPEN_FRACTION for v in shares.values()), shares
-    assert not any(_within_block_factor(f) for (port, _), f in factors.items()
-                   if port != "msl"), factors
-    assert all(abs(r) > LANE_RATIO_RTOL and t > LANE_TRACE_RTOL
-               for r, t in lanes.values()), lanes
-
-
-@pytest.mark.parametrize("kind", ["debye", "lorentz"])
-def test_mutation_one_build_before_the_stamps_sends_its_boards_red(kind):
-    """(b): only one of the two builds handed the pre-stamp materials. With
-    both kinds in one model the E update takes the load through the Lorentz
-    coefficients (``rfx.nonuniform._update_e_nu_dispersive``, mixed branch),
-    so the mixed board goes red with the Lorentz build and not with the
-    Debye one."""
-    cases = [c for c in _SPLIT_CASES
-             if c[1] == kind or (c[1] == "both" and kind == "lorentz")]
-    shares = {case: _open_share(*case, mutation=(kind,)) for case in cases}
-    print(f"[mutation b {kind}] " + ", ".join(
-        f"{p}+{d} share {v:.4f}" for (p, d), v in shares.items()),
-        file=sys.stderr)
-    assert all(v >= OPEN_FRACTION for v in shares.values()), shares

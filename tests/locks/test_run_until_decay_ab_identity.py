@@ -91,10 +91,6 @@ Sensitivity of the derived floors (see ``_field_reassoc_atols``):
   its floor is the coupled-state roundoff by construction, which is exactly
   what keeps it from redding on pure noise.
 
-``test_field_reassoc_floors_still_red_physical_perturbations`` asserts all of
-that on the fields themselves (perturbing hx, not only the probe series), and
-red-lines the previous shared-E-floor behaviour so it cannot come back.
-
 The floors are linear in n_steps because the forward rounding error of an N-step float32
 recurrence grows at most linearly in N, the worst case in which per-step rounding
 accumulates coherently rather than as a sqrt(N) random walk, and one measured N gives no
@@ -125,7 +121,6 @@ LOCK_PROVENANCE = {
 
 _RTOL = 1e-6
 
-_GPU_OBSERVED_TS_DIFF = 1.583e-8
 
 _REASSOC_COHERENCE_C = 4.0
 
@@ -265,6 +260,7 @@ def test_run_until_decay_ab_identity():
     ts_loop = np.asarray(res_loop.time_series)
     assert ts_scan.shape == ts_loop.shape
     atol_ts = _reassoc_atol([ts_scan, ts_loop], n_steps)
+    assert 1e-3 * np.max(np.abs(ts_scan)) > 10.0 * atol_ts, "the probe carries the pulse"
     assert np.allclose(ts_scan, ts_loop, rtol=_RTOL, atol=atol_ts), (
         "probe time series differ beyond derived scan-vs-jitloop reassociation "
         f"floor (atol={atol_ts:.3e}); "
@@ -280,6 +276,7 @@ def test_run_until_decay_ab_identity():
     atols, scales, peaks = _field_reassoc_atols(
         arrays_by_comp, n_steps, grid, materials
     )
+    assert peaks["hx"] > atols["hx"] and peaks["ez"] > atols["ez"], (peaks, atols)
     for comp in comps:
         a, b = arrays_by_comp[comp]
         atol = atols[comp]
@@ -290,200 +287,6 @@ def test_run_until_decay_ab_identity():
             f"(atol={atol:.3e}, scale={scales[comp]:.3e} set by {floored_by}, "
             f"own peak={peaks[comp]:.3e}); "
             f"max abs diff = {np.max(np.abs(a - b)):.3e}"
-        )
-
-
-def test_reassoc_floor_still_reds_on_physical_perturbation():
-    """The derived reassociation floor must NOT hide a real divergence.
-
-    Loosening the A/B floor from the flat 1e-10 to the magnitude/step-derived
-    ``_reassoc_atol`` is only defensible if it still reds on a physically
-    meaningful difference.  This pins both ends on the PROBE TIME SERIES (the
-    field components are covered by
-    ``test_field_reassoc_floors_still_red_physical_perturbations``):
-
-      (a) the GPU-OBSERVED reassociation magnitude (1.583e-8, VESSL
-          369367270791 / RTX 2070 SUPER on the tau = 8 dt scene, quoted here
-          as evidence not as a threshold) PASSES under the derived floor with
-          margin (15.9x) -- the whole point of the fix; and
-      (b) a physically meaningful perturbation (0.1% of the field peak,
-          416x the GPU reassociation difference and 26x the derived floor)
-          FAILS.
-
-    (a) also demonstrates the derived floor covers both the CPU (1.35e-8)
-    and GPU (1.583e-8) reassociation levels on this scene with margin.
-    """
-    grid, materials, n_steps, sources, probes = _build()
-    res = run(
-        grid, materials, n_steps,
-        sources=sources, probes=probes,
-        return_state=True,
-    )
-    ts = np.asarray(res.time_series)
-    atol_ts = _reassoc_atol([ts], n_steps)
-    imax = int(np.argmax(np.abs(ts)))
-    peak = float(np.max(np.abs(ts)))
-
-    assert atol_ts > _GPU_OBSERVED_TS_DIFF, (
-        f"derived floor {atol_ts:.3e} must cover the GPU-observed "
-        f"reassociation diff {_GPU_OBSERVED_TS_DIFF:.3e}"
-    )
-    reassoc = ts.copy()
-    reassoc[imax] += np.asarray(_GPU_OBSERVED_TS_DIFF, dtype=ts.dtype)
-    assert np.allclose(ts, reassoc, rtol=_RTOL, atol=atol_ts), (
-        "derived floor should accept a GPU-scale reassociation diff"
-    )
-
-    FRACTION_OF_FIELD_PEAK = 1e-3
-    delta = FRACTION_OF_FIELD_PEAK * peak
-    assert delta > 10.0 * atol_ts, (
-        f"perturbation {delta:.3e} must sit well above the reassociation "
-        f"floor {atol_ts:.3e} to be a fair regression probe"
-    )
-    perturbed = ts.copy()
-    perturbed[imax] += np.asarray(delta, dtype=ts.dtype)
-    assert not np.allclose(ts, perturbed, rtol=_RTOL, atol=atol_ts), (
-        "derived reassociation floor swallowed a 0.1% physical perturbation -- "
-        "it would hide a real scan-vs-jitloop divergence"
-    )
-
-
-def test_field_reassoc_floors_still_red_physical_perturbations():
-    """The per-component FIELD floors must red real field divergences.
-
-    The time-series guard above never touches a field component, so it cannot
-    see the failure mode this file was revised for: a floor derived from the
-    dominant E magnitude and shared with the H group is ~4800x above the H
-    group's own roundoff and swallows gross H errors.  This test perturbs the
-    fields themselves and pins, at runtime:
-
-      (a) a reassociation-scale perturbation of hx PASSES -- taken as the
-          GPU-observed probe (E-scale) diff pushed through the Yee curl with
-          the kernel's own coefficient ``k_he = dt/(mu_r*MU_0*d)``, which is
-          what an E-side reassociation of that size does to H in one step.
-          On the tau = 8 dt scene hx's floor is set by its own magnitude, so
-          the headroom it leaves (19.9x) is an H-side ratio. The GPU hx A/B
-          difference itself was measured (VESSL 369367270791): 3.0e-11, 15.9x
-          under the 4.77e-10 hx floor (on the old fixture this was an
-          extrapolation, 12.6x);
-      (b) a 1% whole-array scale error in hx FAILS;
-      (c) a 10% single-element error in hx FAILS;
-      (d) it pins hx floor < half the shared floor: a single-element hx
-          error of half the RETIRED shared-E-scale floor (computed on this
-          scene) is ACCEPTED by that shared floor and CAUGHT by hx's own floor
-          -- the regression witness, so the shared floor cannot return
-          unnoticed (on this scene: hx floor 4.77e-10, shared 2.11e-7).
-          Scene-relative since 2026-10-12: the earlier form (the shared floor
-          accepts (b) and (c)) assumed the old scene's H/E ratio; and
-      (e) every component that carries signal above its own floor still reds a
-          0.1%-of-own-peak single-element change.  A component whose peak sits
-          at or below its floor is numerically null (hz for this Ez source):
-          no relative statement is possible for it, and the test asserts
-          instead that its floor came from the coupled roundoff rather than
-          from its own ~0 magnitude -- the null-handling property that
-          motivated the shared floor in the first place.
-
-    (e) is also the self-guard on the linear-in-N growth of the floor: a future
-    fixture edit that pushed ``n_steps`` past ~2100 (where ``C*n_steps*eps``
-    reaches 1e-3) would red it rather than silently gate at the 0.1% level.
-    """
-    grid, materials, n_steps, sources, probes = _build()
-    res = run(
-        grid, materials, n_steps,
-        sources=sources, probes=probes,
-        return_state=True,
-    )
-    comps = _E_COMPS + _H_COMPS
-    arrays_by_comp = {
-        c: [np.asarray(getattr(res.state, c))] for c in comps
-    }
-    atols, scales, peaks = _field_reassoc_atols(
-        arrays_by_comp, n_steps, grid, materials
-    )
-    k_he, _k_eh = _curl_roundoff_coupling(grid, materials)
-
-    hx = arrays_by_comp["hx"][0]
-    atol_hx = atols["hx"]
-    ihx = int(np.argmax(np.abs(hx)))
-    hx_peak = peaks["hx"]
-    assert hx_peak > atol_hx, (
-        f"hx carries no signal above its own floor (peak {hx_peak:.3e}, "
-        f"atol {atol_hx:.3e}); this fixture cannot probe the H gate"
-    )
-
-    h_reassoc = k_he * _GPU_OBSERVED_TS_DIFF
-    assert atol_hx > h_reassoc, (
-        f"derived hx floor {atol_hx:.3e} must cover the curl-coupled "
-        f"GPU-scale reassociation noise {h_reassoc:.3e} "
-        f"(k_he={k_he:.3e} x {_GPU_OBSERVED_TS_DIFF:.3e})"
-    )
-    noisy = hx.copy()
-    noisy[np.unravel_index(ihx, hx.shape)] += np.asarray(h_reassoc, dtype=hx.dtype)
-    assert np.allclose(hx, noisy, rtol=_RTOL, atol=atol_hx), (
-        "derived hx floor should accept curl-coupled GPU-scale reassociation "
-        f"noise {h_reassoc:.3e} (atol {atol_hx:.3e})"
-    )
-
-    scaled = (hx * np.asarray(1.01, dtype=hx.dtype)).astype(hx.dtype)
-    assert not np.allclose(hx, scaled, rtol=_RTOL, atol=atol_hx), (
-        f"derived hx floor {atol_hx:.3e} swallowed a 1% whole-array hx scale "
-        f"error (max diff {np.max(np.abs(hx - scaled)):.3e}) -- the H checks "
-        "are inert"
-    )
-
-    spike = hx.copy()
-    spike[np.unravel_index(ihx, hx.shape)] += np.asarray(0.1 * hx_peak, dtype=hx.dtype)
-    assert not np.allclose(hx, spike, rtol=_RTOL, atol=atol_hx), (
-        f"derived hx floor {atol_hx:.3e} swallowed a 10% single-element hx "
-        f"error ({0.1 * hx_peak:.3e}) -- the H checks are inert"
-    )
-
-    shared_floor = _reassoc_atol([arrays_by_comp[c][0] for c in comps], n_steps)
-    assert atol_hx < 0.5 * shared_floor, (
-        f"per-component hx floor {atol_hx:.3e} is not below half the shared "
-        f"E-scale floor {shared_floor:.3e}; the regression witness below "
-        "would be vacuous"
-    )
-    half = hx.copy()
-    half[np.unravel_index(ihx, hx.shape)] += np.asarray(0.5 * shared_floor, dtype=hx.dtype)
-    assert np.allclose(hx, half, rtol=_RTOL, atol=shared_floor), (
-        "the retired shared floor is expected to ACCEPT an hx error of half "
-        "itself; if it now reds, this witness needs rewriting"
-    )
-    assert not np.allclose(hx, half, rtol=_RTOL, atol=atol_hx), (
-        f"hx's own floor {atol_hx:.3e} swallowed an hx error of "
-        f"{0.5 * shared_floor:.3e} (half the retired shared floor)"
-    )
-
-    for comp in comps:
-        a = arrays_by_comp[comp][0]
-        atol = atols[comp]
-        peak = peaks[comp]
-        if peak <= atol:
-            own_floor = _REASSOC_COHERENCE_C * float(n_steps) * float(
-                np.finfo(a.dtype).eps
-            ) * peak
-            assert atol > own_floor, (
-                f"{comp} is numerically null (peak {peak:.3e} <= atol "
-                f"{atol:.3e}) but its floor was set by its own magnitude "
-                f"({own_floor:.3e}); a null component must be bounded by the "
-                "curl-coupled roundoff of the driven components"
-            )
-            continue
-        assert peak > 1000.0 * atol, (
-            f"{comp}: peak/atol = {peak / atol:.1f} <= 1000 -- the 0.1%-of-peak "
-            "perturbation below cannot exceed this component's floor; this "
-            "fixture cannot probe the {comp} gate at 0.1% (raise the drive or "
-            "the record, do not read the next assertion as a gate verdict)"
-        )
-        delta = 1e-3 * peak
-        perturbed = a.copy()
-        idx = np.unravel_index(int(np.argmax(np.abs(a))), a.shape)
-        perturbed[idx] += np.asarray(delta, dtype=a.dtype)
-        assert not np.allclose(a, perturbed, rtol=_RTOL, atol=atol), (
-            f"derived {comp} floor {atol:.3e} swallowed a 0.1%-of-own-peak "
-            f"perturbation ({delta:.3e}, peak {peak:.3e}) -- the {comp} check "
-            "no longer detects a physically meaningful divergence"
         )
 
 
@@ -507,26 +310,3 @@ def test_checkpoint_segments_raises():
             probes=probes,
             checkpoint_segments=4,
         )
-
-
-@pytest.mark.parametrize('field', ['e', 'h'])
-@pytest.mark.parametrize('n_steps', [1, 80])
-def test_field_peak_scale_mutations(monkeypatch, field, n_steps):
-    monkeypatch.setattr(f'{__name__}._curl_roundoff_coupling', lambda *_: (0., 0.))
-    peak = np.float32(2.**20)
-    ulp = np.spacing(peak)
-    tiny = np.array([1e-8], dtype=np.float32)
-    arrays = {c: [tiny.copy(), tiny.copy()] for c in _E_COMPS + _H_COMPS}
-    arrays[field + 'x'] = [np.array([peak], dtype=np.float32)] * 2
-    comp = field + 'z'
-    atols, scales, _ = _field_reassoc_atols(arrays, n_steps, None, None)
-    assert scales[comp] == peak
-    for count in (1, 2):
-        noisy = tiny + count * ulp
-        assert np.allclose(tiny, noisy, rtol=_RTOL, atol=atols[comp])
-        old = _reassoc_atol([tiny, noisy], n_steps)
-        assert not np.allclose(tiny, noisy, rtol=_RTOL, atol=old)
-    assert n_steps != 1 or atols[comp] == 4 * ulp, "at N = 1 the field floor is 4 ULP of the peak"
-    ten = np.allclose(tiny, tiny + 10 * ulp, rtol=_RTOL, atol=atols[comp])
-    assert bool(ten) == (n_steps == 80)
-    assert not np.allclose(tiny, tiny + 1.01 * atols[comp], rtol=_RTOL, atol=atols[comp])

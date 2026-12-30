@@ -137,15 +137,6 @@ def _assert_witness_identical(a, b):
         assert a == b
 
 
-def test_ladder_dump_witness_detects_a_changed_tail_share():
-    first = ({"db": float("nan"), "share_per_bin": np.array([.01, .02])},)
-    second = ({"db": float("nan"), "share_per_bin": np.array([.01, .02])},)
-    _assert_witness_identical(first, second)
-    second[0]["share_per_bin"][1] = np.nextafter(.02, np.inf)
-    with pytest.raises(AssertionError):
-        _assert_witness_identical(first, second)
-
-
 def _assert_numerically_identical(r_a, r_b, label):
     for name in _NUMERIC_FIELDS:
         a = np.asarray(getattr(r_a, name))

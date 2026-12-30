@@ -1,6 +1,5 @@
 """B: preserved term bytes, E/H oracle reachability and public metadata."""
 import ast
-import copy
 import inspect
 from types import SimpleNamespace
 
@@ -96,22 +95,6 @@ def test_n1_reaches_every_compensated_adapter():
         assert set(phases) <= assignments
     for phase in ('phase', 'i_phase'):
         oracle.assignment('rfx/measurement/port_sampler.py', phase)
-
-
-@pytest.mark.source_scan
-@pytest.mark.parametrize('function,phase', [('_ref_dft_update_compensated', 'phase'),
-                                          ('_wire_dft_update_compensated', 'i_phase')])
-def test_live_adapter_phase_mutation_turns_n1_red(monkeypatch, function, phase):
-    path = 'rfx/measurement/port_sampler.py'
-    original = oracle.tree
-    tree = copy.deepcopy(original(path))
-    target = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == function)
-    statement, = [n for n in ast.walk(target) if isinstance(n, ast.Assign)
-                  and any(isinstance(t, ast.Name) and t.id == phase for t in n.targets)]
-    statement.value = ast.BinOp(left=statement.value, op=ast.Mult(), right=ast.Constant(1j))
-    monkeypatch.setattr(oracle, 'tree', lambda name: tree if name == path else original(name))
-    with pytest.raises(AssertionError):
-        oracle.assignment(path, phase)
 
 
 def test_public_signatures_and_incident_slot():

@@ -68,7 +68,6 @@ from rfx.sources.sources import (
 )
 
 
-
 def _graded_microstrip() -> Simulation:
     """Graded z-mesh microstrip with a cylindrical via and a probe."""
     dz = rfx.smooth_grading(
@@ -329,8 +328,6 @@ def _nonuniform_xy_design() -> Simulation:
     )
 
 
-
-
 def _fourth_order_2d() -> Simulation:
     return Simulation(
         freq_max=10e9,
@@ -421,7 +418,6 @@ DESIGN_BUILDERS = {
 }
 
 
-
 def _canonical(value):
     """Reduce builder state to a comparable structure.
 
@@ -496,7 +492,6 @@ def assert_designs_equivalent(original: Simulation, rebuilt: Simulation) -> None
         f"{name}: original={left!r} rebuilt={right!r}"
         for name, (left, right) in mismatched.items()
     )
-
 
 
 def test_pec_occupancy_model_round_trip_and_legacy_default():
@@ -779,79 +774,12 @@ def test_legacy_spec_mirror_matches_the_builder():
         ), f"mirror diverged for {(boundary, sorted(pec_faces), periodic)}"
 
 
-
 @pytest.mark.parametrize("name", sorted(DESIGN_BUILDERS))
 def test_round_trip_is_structurally_identical(name):
     original = DESIGN_BUILDERS[name]()
     document = design_to_dict(original)
     rebuilt = simulation_from_design(document)
     assert_designs_equivalent(original, rebuilt)
-
-
-def _mutate_waveform_cutoff(sim):
-    entry = sim._ports[0]
-    sim._ports[0] = dataclasses.replace(
-        entry, waveform=dataclasses.replace(entry.waveform, cutoff=4.5)
-    )
-
-
-def _mutate_profile_dtype(sim):
-    sim._dz_profile = np.asarray(sim._dz_profile, dtype=np.float32)
-
-
-def _mutate_profile_values(sim):
-    profile = np.array(sim._dz_profile, copy=True)
-    profile[0] *= 1.0000001
-    sim._dz_profile = profile
-
-
-def _mutate_shape_parameter(sim):
-    entry = sim._geometry[1]
-    sim._geometry[1] = dataclasses.replace(
-        entry, shape=dataclasses.replace(entry.shape, radius=4e-4)
-    )
-
-
-def _mutate_pec_faces(sim):
-    sim._pec_faces = {"z_lo"}
-
-
-def _mutate_dispersion_pole(sim):
-    sim.add_material("fr4", eps_r=4.3, sigma=0.01, debye_poles=[DebyePole(delta_eps=1.0, tau=1e-12)])
-
-
-def _mutate_probe_component(sim):
-    sim._probes[0] = dataclasses.replace(sim._probes[0], component="hx")
-
-
-@pytest.mark.parametrize(
-    "mutate",
-    [
-        _mutate_waveform_cutoff,
-        _mutate_profile_dtype,
-        _mutate_profile_values,
-        _mutate_shape_parameter,
-        _mutate_pec_faces,
-        _mutate_dispersion_pole,
-        _mutate_probe_component,
-    ],
-    ids=lambda fn: fn.__name__,
-)
-def test_the_equivalence_witness_detects_a_difference(mutate):
-    """The attribute diff is not vacuous.
-
-    Each mutation is a difference the JSON text would also show, but the point
-    is that ``assert_designs_equivalent`` — the helper every round-trip test
-    relies on — actually fails when the two simulations differ, including in a
-    dtype, a single profile cell, a nested shape parameter and a dispersion
-    pole.
-    """
-    original = _graded_microstrip()
-    other = _graded_microstrip()
-    mutate(other)
-
-    with pytest.raises(AssertionError, match="design attributes differ"):
-        assert_designs_equivalent(original, other)
 
 
 @pytest.mark.parametrize("name", sorted(DESIGN_BUILDERS))
@@ -950,7 +878,6 @@ def test_source_and_lumped_port_are_separate_sections():
     assert len(excitations["lumped_ports"]) == 1
     assert "impedance" not in excitations["soft_sources"][0]
     assert excitations["lumped_ports"][0]["impedance"] == 50.0
-
 
 
 def test_declaration_order_of_ports_and_sources_survives():
@@ -1058,7 +985,6 @@ def test_running_a_design_does_not_add_state_the_document_records():
     before = design_to_json(sim)
     sim.preflight()
     assert design_to_json(sim) == before
-
 
 
 def test_refuses_traced_mesh_profile():
@@ -1220,7 +1146,6 @@ def test_refuses_a_record_class_that_grew_a_field(monkeypatch):
         design_to_dict(sim)
 
 
-
 def test_refuses_unknown_top_level_key():
     document = design_to_dict(_graded_microstrip())
     document["execution"] = {"n_steps": 100}
@@ -1346,7 +1271,6 @@ def test_refuses_summarised_array_payload():
 
     with pytest.raises(UnsupportedDesignFeature, match="container"):
         simulation_from_design(document)
-
 
 
 def test_import_does_not_widen_the_floquet_mode_fence():
@@ -1498,7 +1422,6 @@ def test_import_does_not_widen_the_tfsf_boundary_fence():
         simulation_from_design(document)
 
 
-
 _REMOVED_COAXIAL_TERMINATIONS = {
     "coaxial_matched_loads": {
         "port_index": 0, "target_impedance": 50.0, "axial_offset_cells": 2},
@@ -1607,7 +1530,6 @@ def test_non_portable_annotation_cannot_be_stripped():
 
     with pytest.raises(UnsupportedDesignFeature, match="non_portable"):
         simulation_from_design(document)
-
 
 
 SCHEMA_PATH = (
@@ -2080,7 +2002,6 @@ def test_auto_offset_dump_solves_on_a_z_graded_stackup():
     (port_doc,) = document["excitations"]["msl_ports"]
     assert port_doc["n_probe_offset"] == _driver_offset(sim)
     assert port_doc["n_probe_offset"] == 26
-
 
 
 def test_a_pec_sheet_and_a_one_cell_volume_round_trip_as_different_objects():

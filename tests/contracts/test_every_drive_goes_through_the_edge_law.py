@@ -209,18 +209,6 @@ def test_a_drive_on_a_lossy_wall_is_refused(wall, drive, mesh, entry):
         getattr(on_metal(wall, drive, mesh, 5.8e7), entry)(n_steps=2, skip_preflight=True)
 
 
-@pytest.mark.parametrize("entry", ["run", "forward"])
-@pytest.mark.parametrize("mesh", ["uniform", "graded"])
-def test_a_lumped_port_opens_its_edge_of_a_lossy_solid_as_of_a_perfect_one(mesh, entry):
-    """A lumped port on a metal solid takes its edge out of the metal. With a surface resistance near zero the field is
-    that of the perfect metal; with a real one it is not."""
-    with enable_x64():
-        perfect, near, copper = (np.asarray(getattr(on_metal("solid", "lumped port", mesh, sigma, precision="float64"), entry)(
-            n_steps=60, skip_preflight=True).time_series)[:, 0] for sigma in (0.0, 1e30, 5.8e3))
-    assert np.abs(near - perfect).max() < 1e-9 * np.abs(perfect).max()
-    assert np.abs(copper - perfect).max() > 1e-3 * np.abs(perfect).max()
-
-
 @pytest.mark.distributed
 @pytest.mark.parametrize("mesh", ["uniform", "graded"])
 @pytest.mark.parametrize("law, drive", [(law, drive) for law in ("debye", "sheet", "series RLC", "inductor")

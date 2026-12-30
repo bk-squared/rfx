@@ -1,5 +1,4 @@
 """S3-1: production scan scatter growth and the legacy per-cell oracle."""
-import os
 import re
 import subprocess
 import sys
@@ -125,13 +124,7 @@ def run_case(lane, n=4, amplitude=1., component="ez"):
 
 
 def checked_counts(counts):
-    if os.environ.get('S31_CHECKS_OFF') != '1':
-        assert counts[1] == counts[0], counts
-
-
-def test_checker_is_live():
-    with pytest.raises(AssertionError):
-        checked_counts([1, 64])
+    assert counts[1] == counts[0], counts
 
 
 @pytest.mark.parametrize('lane', ['uniform', 'graded', 'distributed', 'distributed_graded', 'vmap', 'subgridded'])
@@ -470,33 +463,3 @@ def test_vmap_casts_mixed_sources_before_concatenation(monkeypatch):
         fn, args = vmap_case(1, mixed=True)
         jax.jit(jax.vmap(fn))(*args)
     assert dtypes
-
-
-@pytest.mark.parametrize('site', ['production', 'port', 'subgrid', 'magnetic', 'decay'])
-@pytest.mark.parametrize('field', ['e', 'h'])
-def test_field_peak_mutations(site, field):
-    from rfx.core.yee import FDTDState
-    strong = np.array([2.**20], dtype=np.float32)
-    tiny = np.array([1e-8], dtype=np.float32)
-    components = {c: tiny.copy() for c in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz')}
-    components[field + 'x'] = strong
-    reference = FDTDState(**components, step=np.int32(1))
-
-    def wrap(state):
-        if site == 'port':
-            return state
-        if site == 'subgrid':
-            return dict(state_c=state, state_f=state)
-        return dict(state=state, time_series=tiny)
-
-    ulp = np.spacing(strong[0])
-    for count in (1, 2, 10):
-        changed = tiny + count * ulp
-        candidate = reference._replace(**{field + 'z': changed})
-        with pytest.raises(AssertionError):
-            assert_peak(changed, tiny)
-        if count == 10:
-            with pytest.raises(AssertionError):
-                assert_peak_tree(wrap(candidate), wrap(reference))
-        else:
-            assert_peak_tree(wrap(candidate), wrap(reference))

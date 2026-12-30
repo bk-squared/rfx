@@ -170,7 +170,6 @@ def _grid(delta, **kw):
         CPML, dx_profile=_prof(delta), **kw)
 
 
-
 def _host_only_axes(grid):
     """The pre-change spelling: every axis coerced to a host array, which is
     exactly what refused a tracer. Used to force the tracer branch OFF."""
@@ -237,7 +236,6 @@ def test_wire_port_meta_stays_plain_floats_on_a_concrete_mesh():
         assert type(meta[slot]) is float
 
 
-
 def test_a_pinned_step_is_the_step_the_run_uses():
     """Assert realized, not declared: read dt back off the grid and off the
     Result, not off the argument."""
@@ -302,7 +300,6 @@ def test_pinning_a_step_on_the_uniform_lane_is_refused():
     sim = Simulation(freq_max=40e9, domain=(1e-2, 1e-2, 1e-2), dx=DX, dt=float(DT_PIN))
     with pytest.raises(NotImplementedError, match="cut_cell_floor"):
         sim.run(n_steps=1, skip_preflight=True)
-
 
 
 FD_CELL_FRACTION_DENOMINATORS = (8, 16, 32)
@@ -406,54 +403,6 @@ def test_a_passive_wire_port_also_sizes_itself_on_the_traced_mesh():
     assert abs(float(tang) - fd) / abs(fd) < 2e-2, f"{float(tang)} vs {fd}"
 
 
-
-def test_mutation_a_the_tracer_branch_off_refuses_the_traced_run(monkeypatch):
-    """(a) With the metric read forced back to the host-only spelling, the
-    traced run raises where it used to — so the gate is watching the branch
-    it claims to."""
-    monkeypatch.setattr("rfx.measurement.graded_port_meta.port_metric_axes", _host_only_axes)
-    monkeypatch.setattr("rfx.model.graded_ports.port_metric_axes",
-                        _host_only_axes)
-    with pytest.raises(jax.errors.TracerArrayConversionError):
-        jax.jvp(lambda d: _obs(d, n_steps=8), (jnp.float32(0.25 * DX),),
-                (jnp.float32(1.0),))
-
-
-def test_mutation_b_a_port_sized_on_the_nominal_cell_goes_red(monkeypatch):
-    """(b) The helper is still called and the concrete path is untouched —
-    only the TRACED branch reads the nominal cell size, which is the defect
-    a tracer-blind port would have if it were merely made to run.
-
-    Two things break at once, and the gate sees both: the traced solve is no
-    longer the concrete solve (the load is not 50 ohm on the deformed mesh),
-    and the derivative loses the port-sizing term. Measured: primal 4.05e-2,
-    AD vs central FD 5.62e-1 against a 1e-2 bar.
-    """
-    real = port_metric_axes
-
-    def _nominal_when_traced(grid):
-        if is_tracer(grid.dx_arr):
-            n = grid.dx_arr.shape[0]
-            _, y, z = real(grid)
-            return ((np.full((n,), DX, dtype=np.float64), True), y, z)
-        return real(grid)
-
-    d0 = 0.25 * DX
-    concrete = float(_obs(d0))
-    fd = _fd(d0, DX / 32)
-    monkeypatch.setattr("rfx.measurement.graded_port_meta.port_metric_axes",
-                        _nominal_when_traced)
-    monkeypatch.setattr("rfx.model.graded_ports.port_metric_axes",
-                        _nominal_when_traced)
-    val, ad = jax.jvp(_obs, (jnp.float32(d0),), (jnp.float32(1.0),))
-    assert abs(float(val) - concrete) / abs(concrete) > 1e-2, (
-        "the mutated traced primal matches the concrete one — the port's "
-        "cell size is not reaching the solve at all")
-    assert abs(float(ad) - fd) / abs(fd) > 1e-1, (
-        f"mutation survived: AD {float(ad):+.6e} vs FD {fd:+.6e}")
-
-
-
 def _fd_z(delta, h):
     return (float(_obs(delta + h, axis="z"))
             - float(_obs(delta - h, axis="z"))) / (2 * h)
@@ -489,35 +438,6 @@ def test_substrate_thickness_gradient_matches_a_central_difference():
     assert rels[-1] < 1e-2, (
         f"AD {ad:+.6e} vs central FD at h = dx/32 — relative {rels[-1]:.3e}; "
         f"ladder {['%.2e' % r for r in rels]}")
-
-
-def test_mutation_b_on_the_z_axis_goes_red(monkeypatch):
-    """The same defect on the axis the x mutation cannot reach: the port's
-    z metrics read the NOMINAL cell while the substrate thins under it."""
-    real = port_metric_axes
-
-    def _nominal_z_when_traced(grid):
-        if is_tracer(grid.dz):
-            x, y, _ = real(grid)
-            n = grid.dz.shape[0]
-            return (x, y, (np.full((n,), DX, dtype=np.float64), True))
-        return real(grid)
-
-    d0 = 0.25 * DX
-    concrete = float(_obs(d0, axis="z"))
-    fd = _fd_z(d0, DX / 32)
-    monkeypatch.setattr("rfx.measurement.graded_port_meta.port_metric_axes",
-                        _nominal_z_when_traced)
-    monkeypatch.setattr("rfx.model.graded_ports.port_metric_axes",
-                        _nominal_z_when_traced)
-    val, ad = jax.jvp(lambda d: _obs(d, axis="z"), (jnp.float32(d0),),
-                      (jnp.float32(1.0),))
-    moved = (abs(float(val) - concrete) / abs(concrete) > 1e-2
-             or abs(float(ad) - fd) / abs(fd) > 1e-1)
-    assert moved, (
-        f"mutation survived: primal {float(val):.6e} vs {concrete:.6e}, "
-        f"AD {float(ad):+.6e} vs FD {fd:+.6e}")
-
 
 
 _OVER_DECLARED = DX

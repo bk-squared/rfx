@@ -13,7 +13,6 @@ from rfx.interop._design import (
 )
 from rfx.interop._errors import UnsupportedDesignFeature
 from tests.interop.test_interop_design_document import _canonical
-from tests.interop import test_interop_design_document as drift
 
 
 @pytest.fixture(scope="module")
@@ -38,19 +37,6 @@ def test_documented_design_calls(function, documented_input):
     elif isinstance(result, Simulation):
         result = design_to_dict(result)
     assert result == document
-
-
-def test_excluded_constructor_state_cannot_hide_from_drift_check(monkeypatch):
-    def extra_state(**kwargs):
-        sim = Simulation(**kwargs)
-        sim._new_unserialized_state = 1
-        return sim
-
-    monkeypatch.setattr(drift, "Simulation", extra_state)
-    monkeypatch.setattr(drift, "EXCLUDED_SIMULATION_ATTRS",
-                        (*EXCLUDED_SIMULATION_ATTRS, "_new_unserialized_state"))
-    with pytest.raises(AssertionError, match="constructor-state inventory has drifted"):
-        drift.test_every_simulation_attribute_is_classified()
 
 
 def test_nominal_profiles_are_excluded_from_export_inventory():

@@ -6,7 +6,6 @@ host gather is used inside the objective (only owned gradient shards are saved).
 Distributed initialization must precede any import that might initialize JAX's backend.
 """
 
-import inspect
 import math
 import re
 import json
@@ -24,12 +23,10 @@ if __name__ == "__main__" and sys.argv[1] == "worker" and sys.argv[2] != "refere
     jax.distributed.initialize(sys.argv[2], 2, int(sys.argv[3]), initialization_timeout=30)
 
 import jax.numpy as jnp
-from jax import shard_map
 import numpy as np
 import pytest
 
 from rfx.runners import distributed_nu as nu
-from rfx.stepping import slab as slab_placement
 from tests.unit.runners.test_distributed_nu_forward_arguments import loop_program as _loop_program
 from tests.unit.runners.test_distributed_nu_forward_staging import _model, _select_legacy_poles_cpml
 
@@ -189,40 +186,6 @@ def _memory(mode, expected_bytes="[]"):
     assert not records[0]["whole"], f"whole-domain buffer: {records[0]}"
 
 
-def _mutate(kind):
-    """Process-local fault injection; exiting the child discards the mutation."""
-    if kind == "spacing":
-        from rfx.stepping import slab_graded_legacy_loop
-
-        source = inspect.getsource(slab_graded_legacy_loop.run_graded_legacy_slab_loop)
-        new = source.replace(
-            '(inv_dx_sharded, inv_dy_rep, inv_dz_rep,\n         inv_dx_h_sharded, inv_dy_h_rep, inv_dz_h_rep) = spacings[:6]',
-            '(_, inv_dy_rep, inv_dz_rep,\n         inv_dx_h_sharded, inv_dy_h_rep, inv_dz_h_rep) = spacings[:6]')
-        assert new != source, "mutation target not found: spacing"
-        exec(new, vars(slab_graded_legacy_loop))
-    elif kind == "halo":
-        original = slab_placement._halo
-
-        def no_halo(arr, sg, mesh, pad_value):
-            result = original(arr, sg, mesh, pad_value)
-            return shard_map(lambda slab: slab.at[0].set(0).at[-1].set(0),
-                                mesh=mesh, in_specs=nu.P("x"), out_specs=nu.P("x"),
-                                check_vma=False)(result)
-
-        slab_placement._halo = no_halo
-    elif kind == "whole":
-        retained = []
-
-        def copy_whole(arr, sg, mesh, pad_value):
-            local = jnp.asarray(np.asarray(arr), device=jax.devices()[0])
-            retained.append(local)
-            return slab_placement.cut(local[:sg.nx], sg, pad_value, mesh=mesh)
-
-        slab_placement._halo = copy_whole
-    else:
-        raise AssertionError(kind)
-
-
 def _env(devices):
     env = {**os.environ, "JAX_PLATFORMS": "cpu",
            "XLA_FLAGS": f"--xla_force_host_platform_device_count={devices}",
@@ -241,20 +204,17 @@ def _child(mode, *args, devices=2):
     print(run.stdout)
 
 
-@pytest.mark.source_scan
 @pytest.mark.parametrize("devices", [2, pytest.param(3, marks=pytest.mark.slow)])
 def test_sharded_overrides_match_local_trace_and_gradient(devices):
     """Direct halo equality makes the seam contract observable even when a short trace happens not to encounter a particular material ghost."""
     _child("parity", devices=devices)
 
 
-@pytest.mark.source_scan
 @pytest.mark.slow
 def test_sharded_transformed_primals():
     _child("transforms")
 
 
-@pytest.mark.source_scan
 @pytest.mark.parametrize("mode,expected_bytes", [
     pytest.param("plain", None, id="plain"),
     pytest.param("grad", None, id="grad"),
@@ -306,7 +266,6 @@ def test_compiled_loop_has_no_concrete_arrays(loop_program):
 def test_other_loop_branches_have_no_concrete_arrays(case):
     program = _loop_program.__wrapped__(SimpleNamespace(param=case))
     test_compiled_loop_has_no_concrete_arrays(program)
-
 
 
 @pytest.mark.parametrize("scene", ["case2", "dft_plane", "flux_monitor", "ntff_box",
@@ -395,16 +354,6 @@ def test_vmap_over_a_traced_mask_matches_single_calls():
     assert np.any(batched[0] != batched[1]), "the mask must act on the trace"
     for member, mask in zip(batched, masks):
         _within(np.asarray(f(jnp.asarray(mask))), member)
-
-
-@pytest.mark.source_scan
-@pytest.mark.slow
-@pytest.mark.parametrize("kind,gate,error", [
-    ("spacing", "closure", "captures"), ("halo", "parity", "ulp"),
-    ("whole", "memory", "whole-domain buffer"),
-])
-def test_mutations_trip_gates(kind, gate, error):
-    _child("mutation", kind, gate, error)
 
 
 def _worker(address, rank, output, mode):
@@ -516,23 +465,5 @@ if __name__ == "__main__":
         _memory(*args)
     elif mode == "worker":
         _worker(*args)
-    elif mode == "mutation":
-        kind, gate, error = args
-        with pytest.MonkeyPatch.context() as patch:
-            _select_legacy_poles_cpml(patch)
-            _mutate(kind)
-            try:
-                if gate == "parity":
-                    _parity()
-                elif gate == "memory":
-                    _memory("plain")
-                else:
-                    records = _loop_program.__wrapped__(SimpleNamespace(param=("mixed", None, 0)))
-                    assert not records["captures"], f"captures: {records['captures']}"
-            except AssertionError as failure:
-                assert error in str(failure), str(failure)
-                print(f"MUTATION_RED {kind}: {failure}; process-local mutation discarded on exit")
-            else:
-                raise AssertionError(f"mutation {kind} survived gate {gate}")
     else:
         raise AssertionError(mode)

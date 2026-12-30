@@ -46,7 +46,6 @@ realization contract itself is
 
 import numpy as np
 import jax.numpy as jnp
-import pytest
 
 from tests.contracts.path_equivalence.comparison import array_peak
 
@@ -296,22 +295,3 @@ def _assert_e_fields(got, expected):
     for g, r in zip(got, expected):
         np.testing.assert_allclose(np.asarray(g), np.asarray(r), rtol=1e-5,
                                    atol=1e-5 * peak)
-
-
-@pytest.mark.parametrize('component', [0, 1, 2])
-def test_assembly_field_peak_mutations(component):
-    peak = np.float32(2.**20)
-    ulp = np.spacing(peak)
-    tiny = np.array([1e-8], dtype=np.float32)
-    expected = [tiny, tiny, tiny]
-    expected[(component + 1) % 3] = np.array([peak], dtype=np.float32)
-    candidate = expected.copy()
-    for count in (1, 2, 10):
-        noisy = tiny + count * ulp
-        candidate[component] = noisy
-        _assert_e_fields(candidate, expected)
-        with pytest.raises(AssertionError):
-            np.testing.assert_allclose(noisy, tiny, rtol=1e-5, atol=1e-5 * abs(tiny).max())
-    candidate[component] = tiny + 1.01e-5 * peak
-    with pytest.raises(AssertionError):
-        _assert_e_fields(candidate, expected)

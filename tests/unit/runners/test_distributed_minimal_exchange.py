@@ -194,7 +194,7 @@ def _assert_same_fields(actual, expected):
         assert np.any(expected[name]), f"zero {name} cannot witness coupling"
 
 
-def _poison(st, mesh, n_devices, *, live=False, local=False):
+def _poison(st, mesh, n_devices, *, local=False):
     mapper = (lambda f: f) if local else partial(
         shard_map, mesh=mesh, in_specs=(P("x"),) * 6,
         out_specs=(P("x"),) * 6, check_vma=False)
@@ -203,7 +203,7 @@ def _poison(st, mesh, n_devices, *, live=False, local=False):
         rank = lax.axis_index("x")
         result = []
         for name, field in zip(_FIELDS, fields):
-            if name in ("ex", "hx", "ey", "ez") or (live and name == "hz"):
+            if name in ("ex", "hx", "ey", "ez"):
                 field = field.at[0].set(jnp.where(rank > 0, jnp.nan, field[0]))
             if name in ("ex", "hx", "hy", "hz"):
                 field = field.at[-1].set(jnp.where(rank < n_devices - 1, jnp.nan, field[-1]))
@@ -213,13 +213,13 @@ def _poison(st, mesh, n_devices, *, live=False, local=False):
     return st._replace(**dict(zip(_FIELDS, fields)))
 
 
-def _install_poison(patch, *, live=False):
+def _install_poison(patch):
     for name in ("exchange_h_yee_shmap", "exchange_e_yee_shmap"):
         original = getattr(runner, name)
 
         def poisoned(st, mesh, n_devices, original=original, *, ranks=None, local=False):
             return _poison(original(st, mesh, n_devices, ranks=ranks, local=local),
-                           mesh, n_devices, live=live, local=local)
+                           mesh, n_devices, local=local)
 
         patch.setattr(runner, name, poisoned)
 

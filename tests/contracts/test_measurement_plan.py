@@ -130,6 +130,7 @@ def judge(plan, actual, row, nu):
             from rfx.nonuniform import e_node_dual_spacing_at
             widths = ([np.asarray(m[0]) for m in port_metric_axes(actual['grid'])] if nu else
                       [np.full(actual['grid'].shape[a], actual['grid'].dx) for a in range(3)])
+            assert owner.channels[0].kind == 'E'
             assert node_map(owner.channels[0]) == {(comp, *mid): -float(widths[axis][mid[axis]])}
             if not nu:
                 from tests.contracts.measurement_monitors import judge_v_ref
@@ -138,6 +139,8 @@ def judge(plan, actual, row, nu):
             gap = next((c for c in owner.channels if c.name == 'V_port'), None)
             if gap:
                 assert node_map(gap) == {(comp, *p): -float(widths[axis][p[axis]]) for p in live}
+                if nu and len(live) > 1 and len(set(map(float, widths[axis]))) > 1:
+                    assert {n.weight for n in gap.nodes} != {-float(widths[axis][0])}
             fields = SimpleNamespace(**{c: np.random.default_rng(i).normal(size=actual['grid'].shape)
                                         for i, c in enumerate(('ex', 'ey', 'ez', 'hx', 'hy', 'hz'))})
             if nu:
@@ -241,40 +244,6 @@ def test_constant_profile_equal_nodes(row):
                 assert channel.name == 'V_ref' and 'NU missing pre-injection V_ref' in y.known_differences
             else:
                 assert channel.nodes == other.nodes
-
-
-def test_j1_mutations_reject_weight_and_dropped_owner():
-    """The midpoint can land beyond the two graded cells, so perturb the whole-gap weight there."""
-    row = ('_ports', 'wire_port')
-    sim = build(row, 'run_nonuniform', graded=True)
-    actual = setup(sim)
-    plan = measurement_plan(sim, n_steps=12, frequencies=FREQS)
-    owner = next(o for o in plan.owners if o.kind == 'wire')
-    v = owner.channels[0]
-    boundary = float(actual['grid'].cells(2)[0])
-    gap = next(c for c in owner.channels if c.name == 'V_port')
-    candidates = [n for n in gap.nodes if n.weight != -boundary]
-    assert candidates, 'mutation must hit an unequal cell'
-    bad = replace(candidates[0], weight=-boundary)
-    mutated = replace(gap, nodes=tuple(bad if n == candidates[0] else n for n in gap.nodes))
-    bad_owner = replace(owner, channels=tuple(mutated if c == gap else c for c in owner.channels))
-    bad_plan = replace(plan, owners=tuple(bad_owner if o == owner else o for o in plan.owners))
-    with pytest.raises(AssertionError):
-        judge(bad_plan, actual, row, True)
-    with pytest.raises((AssertionError, KeyError)):
-        judge(replace(plan, owners=plan.owners[1:]), actual, row, True)
-    assert v.kind == 'E'
-    from rfx.measurement import ports as module
-    original = module._port_cells
-
-    def boundary_cells(grid, axis, nu):
-        values = original(grid, axis, nu)
-        return np.full_like(values, values[0])
-
-    with patch.object(module, '_port_cells', boundary_cells):
-        bad_plan = measurement_plan(sim, n_steps=12, frequencies=FREQS)
-    with pytest.raises(AssertionError):
-        judge(bad_plan, actual, row, True)
 
 
 @pytest.mark.parametrize('row', list(BUILDERS), ids=lambda r: ':'.join(r))

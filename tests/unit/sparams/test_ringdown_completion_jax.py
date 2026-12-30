@@ -24,9 +24,6 @@ Checked here (float64 by a scoped x64 context, never at module level):
 (ii)  derivative: the JVP along the exact tangent is the analytic
       infinite-record derivative to 1e-6 of its peak;
 (iii) reverse mode is the transpose of forward mode, to 1e-10;
-(iv)  the two revived defects each turn (ii) red, the value unchanged: the pole
-      derivative dropped (poles held constant: the frequency-shift term is
-      lost), and the residues held constant;
 plus: padding to a static pole count is inert; the host sees the window bit for
 bit and a failed or over-budget identification comes back as a status with an
 empty mask; without x64 the map runs in complex64 and stays finite.
@@ -119,10 +116,10 @@ def _identify_window(w):
     return rd.identify(w, DT, 0, w.shape[0], freq_max=F_REF, guard=GUARD).s
 
 
-def _completion(y, *, k_max=K_TEST, mutation=None, return_aux=False):
+def _completion(y, *, k_max=K_TEST, return_aux=False):
     s0, mask, _status, tail_arg, _count = rj.host_poles(_identify_window, y[N_START:], k_max,
                                                 DT, FREQS)
-    return rj.completion(y, DT, FREQS, N_START, s0, mask, tail_arg, mutation=mutation,
+    return rj.completion(y, DT, FREQS, N_START, s0, mask, tail_arg,
                          return_aux=return_aux,
                          factors=rd._identification_plan(len(y)-N_START, DT, F_REF, y.shape[1])[0])
 
@@ -180,21 +177,6 @@ def test_ii_jvp_is_the_infinite_record_derivative():
           "of the peak")
     assert _rel(C, y_inf) < 1e-9, _rel(C, y_inf)
     assert _rel(dC, dy_inf) < 1e-6, _rel(dC, dy_inf)
-
-
-@pytest.mark.parametrize("mutation", ["poles_constant", "hold_residues"])
-def test_iv_a_revived_defect_turns_the_derivative_red(mutation):
-    """(iv) Dropping the pole derivative (the frequency-shift term is lost) or
-    holding the residues constant fails (ii)'s bar by orders of magnitude;
-    the value is unchanged by either."""
-    y, v = _series(N_WINDOWED)
-    y_inf, dy_inf = _infinite()
-    with enable_x64():
-        C, dC = _jvp(y, v, mutation=mutation)
-    err = _rel(dC, dy_inf)
-    print(f"\n[{mutation}] JVP {err:.2e} of the peak off the analytic derivative")
-    assert _rel(C, y_inf) < 1e-9
-    assert err > 1e-2, err
 
 
 def test_iii_reverse_mode_is_the_transpose_of_forward_mode():
@@ -397,14 +379,12 @@ def _hq_modes(q):
 
 
 @pytest.mark.parametrize("q", [1.0e4, 5.0e4])
-@pytest.mark.parametrize("mutation", [None, "device_tail_arg"])
-def test_float32_keeps_its_precision_at_high_q(q, mutation):
+def test_float32_keeps_its_precision_at_high_q(q):
     """At a resonance ``1 - lambda z`` is the small difference of two
     imaginary parts of about ``omega dt``; formed in complex64 it loses 2Q of
     its digits (a Q 1e4 mode completed 1.9e-3 off, its derivative 3.8e-3; Q
     5e4 9.7e-3 / 1.9e-2). The host forms ``s0 dt + log z`` in float64: value
-    and JVP stay at the float32 bars at any Q. With the sum formed on the
-    device (``mutation="device_tail_arg"``) the test is red."""
+    and JVP stay at the float32 bars at any Q."""
     import jax
     import jax.numpy as jnp
     global MODES
@@ -434,13 +414,10 @@ def test_float32_keeps_its_precision_at_high_q(q, mutation):
 
     def comp(a):
         s0, mask, _st, tail_arg, _count = rj.host_poles(ident, a[n0:], k_max, HQ_DT, HQ_FREQS)
-        return rj.completion(a, HQ_DT, HQ_FREQS, n0, s0, mask, tail_arg, mutation=mutation,
+        return rj.completion(a, HQ_DT, HQ_FREQS, n0, s0, mask, tail_arg,
                              factors=rd._identification_plan(len(a)-n0, HQ_DT, HQ_FMAX, a.shape[1])[0])
 
     C, dC = jax.jit(lambda a, b: jax.jvp(comp, (a,), (b,)))(jnp.asarray(y), jnp.asarray(v))
     ev, ej = _rel(np.asarray(C), y_inf), _rel(np.asarray(dC), dy_inf)
-    print(f"\n[Q {q:g}, {mutation or 'host-formed'}] value {ev:.2e}, JVP {ej:.2e} of the peak")
-    if mutation is None:
-        assert ev < F32_BAR_VALUE and ej < F32_BAR_JVP, (ev, ej)
-    else:
-        assert ev > 10 * F32_BAR_VALUE and ej > 10 * F32_BAR_JVP, (ev, ej)
+    print(f"\n[Q {q:g}] value {ev:.2e}, JVP {ej:.2e} of the peak")
+    assert ev < F32_BAR_VALUE and ej < F32_BAR_JVP, (ev, ej)

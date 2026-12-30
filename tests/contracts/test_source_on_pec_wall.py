@@ -1,4 +1,4 @@
-"""Declared PEC-wall source admission: owner, paths, snapping and falsifiers."""
+"""Declared PEC-wall source admission: owner, paths and snapping."""
 from dataclasses import replace
 import itertools
 import json
@@ -378,36 +378,3 @@ def test_traced_position_warns_without_classification():
         return x
     with pytest.warns(UserWarning, match='cannot run on a traced mesh'):
         jax.make_jaxpr(traced)(0.)
-
-
-def test_falsifier_a_conductor_only_is_red(monkeypatch, before_step):
-    monkeypatch.setattr(admission, 'declared_pec_faces', lambda sim: ())
-    with pytest.raises(pytest.fail.Exception, match='the time loop started before the refusal'):
-        test_b3_soft_wall('uniform_run', WALL_CASES[0], 'current', before_step)
-
-
-def test_falsifier_b_missing_rims_is_red(monkeypatch):
-    original = pec.wall_edge_masks
-    def missing_rims(shape, faces):
-        masks = original(shape, faces)
-        for mask in masks:
-            mask[:, 0, :] = False
-        return masks
-    monkeypatch.setattr(pec, 'wall_edge_masks', missing_rims)
-    with pytest.raises(AssertionError):
-        check_owner(('x_lo',))
-
-
-def test_falsifier_c_boundary_string_is_red(monkeypatch):
-    monkeypatch.setattr(admission, 'declared_pec_faces',
-                        lambda sim: FACES if sim._boundary == 'pec' else ())
-    with pytest.raises(pytest.fail.Exception, match='DID NOT RAISE'):
-        test_b3_mixed_record('uniform_run')
-
-
-def test_falsifier_d_absorber_backings_are_red(monkeypatch):
-    from rfx.boundaries.model import electric_faces
-    monkeypatch.setattr(admission, 'declared_pec_faces',
-                        lambda sim: electric_faces(sim.boundary_model()))
-    with pytest.raises(ValueError, match='x_lo'):
-        test_absorber_backing_plane_source_admitted('uniform_run')

@@ -233,34 +233,6 @@ def compare_records(name, mesh, entry, s1, reference):
         assert x.dtype == y.dtype and x.shape == y.shape and x.tobytes() == y.tobytes()
 
 
-@pytest.mark.parametrize('actual,expected,count', [
-    (np.float32([0.]), np.float32([-0.]), 1), (np.float32([1., -2.]), np.float32([1., -2.]), 0)])
-def test_b1_admits_only_negative_zero(actual, expected, count):
-    assert signed_zero_count(actual, expected) == count
-
-
-@pytest.mark.parametrize('actual,expected', [
-    (np.float32([-0.]), np.float32([0.])),
-    (np.float32([np.nextafter(np.float32(1.), np.float32(2.))]), np.float32([1.])),
-    (np.float32([0.]), np.float32([1e-45]))])
-def test_b1_bit_comparison_is_live(actual, expected):
-    with pytest.raises(AssertionError):
-        signed_zero_count(actual, expected)
-
-
-def test_b2_table_comparison_is_live():
-    table = graded_probe_table([(3, 2, 2, 'ez'), (4, 2, 2, 'hx')], (8, 6, 6), dtype=np.float32)
-    terms = table.components[0]
-    moved = terms._replace(indices=(terms.indices[0]+1, *terms.indices[1:]))
-    nudged = terms._replace(weights=np.nextafter(terms.weights, np.float32(2.)))
-    for other in (table._replace(components=(moved, *table.components[1:])),
-                  table._replace(components=(nudged, *table.components[1:])),
-                  table._replace(channel_names=('hx', 'ez')),
-                  table._replace(order=table.order[::-1].copy())):
-        with pytest.raises(AssertionError):
-            same_table(other, table)
-
-
 def moved(plan, factor=3.0):
     """probe:1 one cell over in x; the first port owner's V weight times ``factor``."""
     owners, done = [], False

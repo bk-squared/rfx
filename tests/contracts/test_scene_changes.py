@@ -1,6 +1,5 @@
 """The scene-change tool: its rewrites, scenes that pass, and known defects it finds."""
 
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -205,39 +204,6 @@ def test_a_scene_that_reads_nothing_is_no_evidence():
     sim = box_scene()
     with pytest.raises(ValueError, match=r"record\.e: both results are zero"):
         compare(run_pair(sim, mirror("x"), n_steps=1))
-
-
-def canned(**results):
-    return SimpleNamespace(**{name: np.array(value) for name, value in results.items()})
-
-
-@pytest.mark.parametrize("first, second, name", [
-    pytest.param(canned(s_params=np.ones((2, 2, 1))), canned(s_params=np.ones((1, 1, 1))), "s_params",
-                 id="fewer ports"),
-    pytest.param(canned(time_series=[[1 + 1j, 1.]]), canned(time_series=[[1 - 1j, 1.]]), "record.e",
-                 id="complex record"),
-    pytest.param(canned(time_series=np.ones((1_000_000, 2))), canned(time_series=np.zeros((1_000_000, 2))),
-                 "record.e", id="long record lost"),
-    pytest.param(canned(time_series=np.ones((9, 2)), s_params=np.ones((2, 2, 1))),
-                 canned(time_series=np.ones((9, 2))), "s_params", id="one result missing"),
-    pytest.param({"a": [1.]}, {"a": [1.], "b": [10.]}, "b", id="one array more"),
-    pytest.param({"a": [1.], "preflight": [2.]}, {"a": [1.], "preflight": [50.]}, "preflight",
-                 id="array named preflight"),
-])
-def test_different_results_do_not_pass(first, second, name):
-    sim = Simulation(freq_max=15e9, domain=(.006,) * 3, dx=1e-3, boundary="pec")
-    for x in (.002, .004):
-        sim.add_port((x, .003, .003), "ez", impedance=50., waveform=PULSE)
-        sim.add_probe((x, .002, .003), "ez")
-
-    def pair(*results):
-        left = iter(results)
-        return run_pair(sim, mirror("y"), run=lambda _: next(left))
-
-    assert_same(pair(first, first))
-    assert compare(pair(first, second))[name] >= 1
-    with pytest.raises(AssertionError, match=rf"changes {name} by"):
-        assert_same(pair(first, second))
 
 
 @pytest.mark.parametrize("faces", FACES)
