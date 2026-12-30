@@ -43,10 +43,11 @@ setting reaches. You do not need it to use rfx.
 
 ## Where the paths still differ
 
-On several devices, the probe and port samples come through the shared step,
-but DFT planes, flux, current moments, far field and snapshots are recorded
-in the slab code (`rfx/runners/_distributed_records.py`), not from the
-measurement plan. The dashed part of the figure marks this. The recorded quantities are
+On several devices, the probe and port samples come through the shared step.
+DFT planes, flux, current moments and the far field are read from the
+measurement plan, but recorded in the slab code
+(`rfx/runners/_distributed_records.py`). Snapshots do not come from the
+measurement plan there. The dashed part of the figure marks this. The recorded quantities are
 the same; the code that records them is not yet shared.
 
 Paths the figure leaves out:
