@@ -759,7 +759,33 @@ Declaring a PEC `Sphere` or `Cylinder` under `"kottke_pec"` warns before the run
 with these measured errors and the advice below (`ConfigurationWarning`). After the run `run()` warns "no ring-down
 settling witness" and names the outputs read from that record, but does not refuse the run.
 Until a fix lands, use the staircase on a closed curved PEC body.
-Conformal PEC was not measured on this sphere, and it cannot be combined with `"kottke_pec"` (next entry).
+Conformal PEC was not measured on this sphere, and it cannot be combined with `"kottke_pec"` (see the entry on conformal PEC below).
+
+### With `subpixel_smoothing="kottke_pec"`, the last digit of a metal body's coordinate can move a resonance by several percent.
+
+Tracker: #2291
+
+This setting makes an E edge that runs along a metal surface metal when its centre lies less than half a cell from it, and leaves it free at half a cell.
+An edge that stands across the surface is metal on the surface and keeps half its inverse permittivity just outside it.
+A drawing in round numbers can put many edges at exactly these distances. Rounding then decides their class, and a change of 1e-12 m switches them.
+The run warns against this setting for metal, but does not name this jump.
+The table gives the error of the lowest resonance in a closed PEC box against its exact value.
+The rod has a radius of 4.5 mm and joins the floor and lid of a 20 mm × 20 mm box; its radius is drawn 1e-12 m smaller, 1e-12 m larger and one whole cell larger.
+The wall is a PEC `Box` whose face lies half a cell off the nodes; the face is drawn 1e-12 m to either side.
+
+| cells | rod 1e-12 m smaller | rod 1e-12 m larger | rod one cell larger | wall, one side | wall, other side |
+|---|---:|---:|---:|---:|---:|
+| 1 mm | −3.16 % | +3.71 % | +15.97 % | +1.37 % | −1.43 % |
+| 1/3 mm | +0.26 % | +0.58 % | +5.00 % | +0.46 % | −0.47 % |
+| 1/5 mm | +0.15 % | +0.27 % | +2.82 % | +0.28 % | −0.28 % |
+
+The jump falls with the cell. At the flat wall it is almost as large as the effect of moving the wall by one whole cell.
+The default size check refuses these two drawings on all three meshes; they run with `snap="declared"`.
+It admits others: beside a sphere of radius 3 mm and a cylinder of radius 2 mm and length 4 mm, both centred on a node, the field changed by up to 140 %, 3.4 % and 3.3 %, and by up to 74 %, 26 % and 0.5 % of its peak on the three meshes.
+A tolerance in the comparison does not remove the jump; it moves it to another distance.
+For a `Box`, put every face on a grid node: the field at a probe then stayed the same on all three meshes.
+For a `Cylinder` or a `Sphere` that does not help, also with flat ends on nodes. Use `subpixel_smoothing=False`, which gave the same field for every body tried on all three meshes.
+With `conformal_pec=True` the field beside a `Cylinder` or a `Sphere` changes too: by up to 10 %, 1.6 % and 1.0 % of its peak on the 1, 1/3 and 1/5 mm cells.
 
 ### Conformal PEC on a curved metal body converges only first order.
 
