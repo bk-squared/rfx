@@ -115,15 +115,36 @@ def test_the_two_foils_realize_as_sheets_and_leave_the_substrate_whole(simple_si
     assert float(np.asarray(mats.eps_r)[i, j, k_gnd]) == pytest.approx(4.4)
 
 
-def test_plot_geometry_3d_mpl_renders_all_box_entries(simple_sim):
+def _box_bounds_mm(sim, axes):
+    return sorted(
+        tuple(corner[a] * 1e3 for corner in (entry.shape.corner_lo, entry.shape.corner_hi)
+              for a in axes)
+        for entry in sim._geometry
+    )
+
+
+def test_plot_geometry_3d_mpl_renders_all_box_entries(simple_sim, monkeypatch):
     """Matplotlib 3D geometry plot renders a Poly3DCollection for every Box entry."""
     import matplotlib.pyplot as plt
+    import numpy as np
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
+    bounds = {}
+    set_verts = Poly3DCollection.set_verts
+
+    def capture(collection, verts, *args, **kwargs):
+        points = np.asarray(verts).reshape(-1, 3)
+        bounds[collection] = (*points.min(axis=0), *points.max(axis=0))
+        return set_verts(collection, verts, *args, **kwargs)
+
+    monkeypatch.setattr(Poly3DCollection, "set_verts", capture)
     fig = plot_geometry_3d(
         simple_sim, show_domain=False, show_ports=False, backend="matplotlib",
     )
     try:
-        assert len(fig.axes[0].collections) == len(simple_sim._geometry)
+        collections = fig.axes[0].collections
+        assert len(collections) == len(simple_sim._geometry)
+        assert sorted(bounds[c] for c in collections) == _box_bounds_mm(simple_sim, (0, 1, 2))
     finally:
         plt.close(fig)
 
@@ -140,8 +161,10 @@ def test_plot_geometry_3d_mpl_2d_fallback_renders_all_box_entries(
     )
     try:
         assert len(fig.axes) == 3
-        for ax in fig.axes:
+        for ax, axes in zip(fig.axes, ((0, 1), (0, 2), (1, 2)), strict=True):
             assert len(ax.patches) == len(simple_sim._geometry)
+            drawn = sorted(tuple(patch.get_bbox().extents) for patch in ax.patches)
+            assert drawn == _box_bounds_mm(simple_sim, axes)
     finally:
         plt.close(fig)
 

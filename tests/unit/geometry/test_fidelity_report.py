@@ -18,11 +18,14 @@ The DOMAIN row must count grid CELLS, not NODES.
 """
 from __future__ import annotations
 
-from tests._wall_axis_declaration import assert_declared_wall_warning
+import warnings
+
 import numpy as np
 import pytest
 
 from rfx import Simulation, Box
+from tests._wall_axis_declaration import assert_declared_wall_warning
+from tests._x64_compat import enable_x64
 
 
 def _fixture(*, include_unresolved=False):
@@ -399,13 +402,6 @@ def test_2d_not_solved_axis_note_reaches_the_printed_report(capsys):
     assert "note" not in dom["axes"][0] and "note" not in dom["axes"][1]
 
 
-
-import contextlib
-import warnings
-
-
-from tests._x64_compat import enable_x64
-
 _DX_WR90 = 0.3048e-3
 _D_HALF_MM = 0.5e-3
 
@@ -650,10 +646,17 @@ def test_fidelity_report_print_handles_pinned_sheet(capsys):
     assert len(pinned) == 1
     row = pinned[0]
     assert row["entity"] == "pinned_sheet[0] 'ground'"
-    assert "pinned_sheet[0] 'ground'" in out
+    assert sorted((ax["axis"], ax["node_indices"]) for ax in row["axes"]) == [
+        ("x", (6, 11)), ("y", (7, 12)),
+    ]
+    blocks = [block for block in out.split("\n\n") if block.lstrip().startswith(row["entity"])]
+    assert len(blocks) == 1
+    lines = [line.strip() for line in blocks[0].splitlines()]
     for ax in row["axes"]:
         lo_idx, hi_idx = ax["node_indices"]
-        assert f"[{lo_idx}, {hi_idx}]" in out
-        assert f"{ax['realized_lo_um']:.1f}" in out
-        assert f"{ax['realized_hi_um']:.1f}" in out
-        assert f"{ax['realized_extent_um']:.1f}" in out
+        axis = ax["axis"]
+        assert [line for line in lines if line.startswith(f"{axis}:")] == [
+            f"{axis}: nodes [{lo_idx}, {hi_idx}] -> realized "
+            f"[{ax['realized_lo_um']:.1f}, {ax['realized_hi_um']:.1f}] um "
+            f"| extent {ax['realized_extent_um']:.1f} um"
+        ]
