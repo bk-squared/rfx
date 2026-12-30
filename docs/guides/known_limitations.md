@@ -433,7 +433,8 @@ It refuses wherever it was not measured: uniform, multi-device and subgridded ru
 
 Tracker: #3984
 
-With `subpixel_smoothing` on, the first gradient by a drawn size or position of a shape can compile for a minute or more, even on a small grid.
+The first gradient of `rfx.geometry.smoothing.compute_smoothed_eps` by a drawn size or position of a shape can compile for a minute or more, even on a small grid.
+`run()` and `forward()` refuse such a gradient, so a gradient through `Simulation` does not meet this wait. `jax.jit` or `jax.vmap` over the radius of a rod in `forward()` with `subpixel_smoothing` traces the same smoothing.
 With two boxes on 12 × 26 × 26 nodes, the smoothing alone takes 26 s to trace and compile on one Mac and 85 s on 8 cores of one Linux node, with 2.7 GB of host memory.
 On the same node rfx 2.3.1 takes 21 s and 1.0 GB, and rfx 2.0.0 takes 1 s and 0.4 GB.
 The compiled program grows faster than the number of bodies: eight boxes trace about ten times the operations of two.
@@ -632,6 +633,28 @@ it was drawn. In a closed metal box with a layer of permittivity 3 on its floor,
 resonance changed by +0.001 per mm of layer thickness, relative to itself, where -0.094 is right; without smoothing it was
 -0.093. Declare every cell you differentiate by in `traced_cells`, or leave smoothing off. A run in which the width of such a
 cell differs from the declared one is refused.
+
+### With `subpixel_smoothing=True` a traced radius can give another permittivity than the same number where a round body and Boxes meet
+
+Tracker: #3987
+
+This needs four things together: a `Cylinder` or `Sphere` with a traced size, a touching `Box` of the same material, further
+Boxes of another material that share a corner with that Box, and a surface that passes the corner within a cell. In some
+drawing orders one edge at the corner is then averaged across another face than in a run with the same size as a plain
+number, and no message appears. In a model with permittivities 6 and 4.5 one edge was 4.22 with a traced radius and 3.99
+with the number, where the content of the cell gives 4.19; in another order 5.6 and 6.0, for 5.65. In a closed metal box the
+probe records of the two runs were 2 % and 1.4 % of their peak apart. It concerns `jax.jit` and `jax.vmap` over such a size,
+and gradients of `rfx.geometry.smoothing.compute_smoothed_eps`; `run()` and `forward()` refuse a gradient by it. To check a
+model, run it once with the number and once with the same value under `jax.jit`: where it is not affected the two records
+agree within about 1e-4 of their peak.
+
+### The gradient of `compute_smoothed_eps` by the place of a rod or ball is NaN when a field sample lies on its axis or centre
+
+Tracker: #3988
+
+A rod drawn on a grid line is enough. The permittivity itself and the gradient by the radius are right. `run()` and
+`forward()` refuse a gradient by a drawn place, so only a caller of `rfx.geometry.smoothing.compute_smoothed_eps` meets this.
+Move the rod or ball by a small part of a cell: 0.1 cell beside the grid line the gradient was finite.
 
 ### On a mesh with traced cell widths, metal that owns no cell is left out without a message
 

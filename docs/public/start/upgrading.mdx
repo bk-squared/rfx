@@ -103,10 +103,11 @@ puts an error of the same size back.
 | `ConvergenceResult.errors` at a limit of exactly 0 | a ratio without meaning | NaN | Use `absolute_errors`. |
 | `rfx run --num-periods` with `n_steps` in the file | no effect | sets the length | Leave the option out. |
 
-**A longer first gradient.** With `subpixel_smoothing`, the first gradient by a drawn size or position
-of a shape can compile for a minute or more. For two boxes on 8 CPU cores it took 85 s and 2.7 GB of host
-memory, where 2.3.1 took 21 s and 1.0 GB. The gradient is right, and later calls of the same compiled
-function do not compile again. A design with fixed geometry does not meet this.
+**A longer first gradient of the smoothing.** If you call `rfx.geometry.smoothing.compute_smoothed_eps`
+yourself, its first gradient by a drawn size or position of a shape can compile for a minute or more. For
+two boxes on 8 CPU cores it took 85 s and 2.7 GB of host memory, where 2.3.1 took 21 s and 1.0 GB. The
+gradient is right, and later calls of the same compiled function do not compile again. `run()` and
+`forward()` refuse a gradient by a drawn size, so a gradient through `Simulation` does not meet this.
 
 **Saved files.** Loss values of `sparam_loss` cannot be compared with earlier ones. A batch whose
 manifest holds JAX arrays runs once more. Material files written by 2.3.2 with lumped elements give wrong
