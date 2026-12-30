@@ -422,6 +422,17 @@ The former 2.2-times advice was exceeded by the measured 16-output row (2.25 tim
 Since rfx 2.0, on a single-device graded run on a GPU, `estimate_ad_memory(..., compiled=True)` compiles the gradient program without running it and returns its device peak in `compiled_total_bytes`: 0.992 to 1.000 of the measured peak on four graded rows on two GPU models, for one compile of 9 to 31 s.
 It refuses wherever it was not measured: uniform, multi-device and subgridded runs, other backends, a preallocated GPU memory pool (`XLA_PYTHON_CLIENT_PREALLOCATE` must be "false"), design boxes, float64, warmup steps, plans that do not segment the run, and outputs other than probe and waveguide-port records.
 
+### With subpixel smoothing, the first gradient by a drawn size or position compiles for a long time
+
+Tracker: #3984
+
+With `subpixel_smoothing` on, the first gradient by a drawn size or position of a shape can compile for a minute or more, even on a small grid.
+With two boxes on 12 × 26 × 26 nodes, the smoothing alone takes 26 s to trace and compile on one Mac and 85 s on 8 cores of one Linux node, with 2.7 GB of host memory.
+On the same node rfx 2.3.1 takes 21 s and 1.0 GB, and rfx 2.0.0 takes 1 s and 0.4 GB.
+The compiled program grows faster than the number of bodies: eight boxes trace about ten times the operations of two.
+The gradient itself is right: it agrees with a central difference in float64.
+Later calls of the same compiled function do not compile again. A design with fixed geometry is not affected.
+
 ### jax 0.11.2 and 0.12.0 run the time step slower than jax 0.10.2, on CPU at every measured size and on GPU on a large grid
 
 Tracker: #2125
