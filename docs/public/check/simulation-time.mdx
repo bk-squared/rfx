@@ -108,6 +108,27 @@ time matters to a result you report, read the result itself over at least three
 simulation times and say how it moves, as the
 [terms for agreement with a reference](/rfx/check/agreement/) ask.
 
+## A field that grows after the source has ended
+
+A dielectric near an absorber can hold a field that grows slowly after the source
+has ended. A passive structure cannot gain energy, so this field is an error of
+the absorber, and a longer run makes it worse. `run()` on one device warns when a
+probe record shows it, whether you set `n_steps`, `num_periods` or `until_decay`:
+
+```text
+probe record: The recorded fields contain a term growing after the source ended. ...
+Growing poles (largest growth first): 8.30108 GHz, e-folding 16,352.7 steps, ...
+```
+
+The frequency can lie above `freq_max`. This example is a guide of 18 × 12 mm with a
+small block of εr 2.4 and 40,000 steps; the first 4,000 steps of the same run give
+no warning, because the growth is still below the rest of the field. Compare the
+result with a deeper absorber, or end the record before the growth matters.
+
+`forward()`, a run without a probe and a run on several devices do not name the
+growth. [Known limitations](/rfx/support/known-limitations/) lists the other cases
+that are not named.
+
 ## The decay stop
 
 `run(until_decay=1e-3)` steps in chunks, sampling the field energy stored in

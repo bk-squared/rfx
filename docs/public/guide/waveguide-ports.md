@@ -76,7 +76,7 @@ see the same grid.
 |---|---|---|---|
 | `False` (default) | one per port | nothing | general use on a uniform mesh with one mode per port, gradients included; guides whose walls are drawn as metal inside the domain, as in a junction |
 | `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed. Refused for guide walls drawn inside the domain (use `False`) |
-| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use where the guide walls are faces of the domain, below the second mode's cutoff (above it, \|S\| of a one-mode port holds the power of every mode: use `n_modes=2`). Guide walls drawn inside the domain need `port_reference_sims`, see [Junctions and interior walls](#junctions-and-interior-walls). Recommended on a graded mesh (`normalize=False` is refused there). Power and phase are both read at the reference plane, `ref_offset` cells inside the port |
+| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use where the guide walls are faces of the domain, below the second mode's cutoff (above it, \|S\| of a one-mode port holds the power of every mode: use `n_modes=2`, see [Several modes](#several-modes)). Guide walls drawn inside the domain need `port_reference_sims`, see [Junctions and interior walls](#junctions-and-interior-walls). Recommended on a graded mesh (`normalize=False` is refused there). Power and phase are both read at the reference plane, `ref_offset` cells inside the port |
 
 `normalize=True` divides every entry by the incident wave of an empty-guide
 reference run at the driven port, so reflection and transmission share the
@@ -170,8 +170,23 @@ pair.add_waveguide_port(0.01, y_range=(0.06, 0.10), direction="+x", name="hi")
 The metal between these two guides is drawn inside the domain, so compute their S
 with `normalize=False`; see [Junctions and interior walls](#junctions-and-interior-walls).
 
+### Several modes
+
 `n_modes > 1` records several modes per port. Multimode results are assembled
 outside the differentiable path.
+
+With `"flux"`, a port with one mode counts the power of every mode that travels as
+its own. rfx then warns and names the `n_modes` that gives S of the port's own mode
+apart from the others. Modes count from the lowest cutoff up, so for TE10 it is
+`n_modes=2`. Ask for more only if you need S of the higher modes too. In a
+23 × 10 mm guide at 18 GHz, where five modes travel, |S11| of two dielectric blocks
+was the same with two modes, with five, and with one mode and `normalize=False`, to
+within 0.002 after 10,000 steps.
+
+With five modes that guide's ports also record TM modes. rfx stops with
+`incident table did not converge` when the source spectrum reaches the cutoff of a
+recorded TM mode, 16.3 GHz here. Use fewer modes, or a narrower source above
+the cutoff.
 
 ## Junctions and interior walls
 
