@@ -999,6 +999,7 @@ def _item6_memory_subprocess(boundary, devices, mode, mutation=False, case='mixe
     return json.loads(next(s[11:] for s in p.stdout.splitlines() if s.startswith('ITEM6_JSON ')))
 
 
+_ITEM6_POLES_LEGACY = {'cpu:0': 1375667, 'cpu:1': 1221263, 'cpu:2': 1221263}
 _ITEM6_LEGACY_MAX = {
     ('pec', 2, 'plain'): 1298821, ('pec', 2, 'grad'): 1298833,
     ('pec', 3, 'plain'): 935612, ('pec', 3, 'grad'): 935624,
@@ -1025,7 +1026,8 @@ def test_item6_first_scan_memory(boundary, devices, mode):
         record(dict(entry='memory', kind='mixed', mode=mode, devices=devices, rows=rows))
         assert not rows['wrapped']['whole'], rows['wrapped']
         for device, live in rows['wrapped']['bytes'].items():
-            assert live <= 2 * rows['legacy']['bytes'][device], rows
+            assert live <= 2 * _ITEM6_POLES_LEGACY[device], rows
+            assert rows['legacy']['bytes'][device] <= _ITEM6_POLES_LEGACY[device] + 64, rows
         return
     kw = dict(case='nopole') if boundary == 'cpml' else {}
     _assert_item6_memory(_item6_memory_subprocess(boundary, devices, mode, **kw))
