@@ -231,6 +231,8 @@ def _of_end_cell(profile, grid, face, width):
 
     def declared(dt, cell):
         p = profile(dt, width)
+        while hasattr(cell, "batch_dim"):
+            cell = cell.val
         return p if is_tracer(cell) or not cell.committed else jax.device_put(p, cell.sharding)
 
     def at_cell(dt, cell):
