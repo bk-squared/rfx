@@ -222,12 +222,19 @@ of low sheet resistance acts longer than drawn, as a metal sheet does. A square 
 over a metal plate, with its edges on mesh lines, was solved at normal incidence. At 10 and 35 ohm per square its
 reflection dip near 11.5 GHz reads 6.9 and 6.6 % low with 12 cells across, 3.6 and 3.5 % with 24, and 1.8 % with 48,
 against the value extrapolated to zero cell size. That is 0.42 cell at each edge. At 100 ohm per square the dip is
-another, flatter one, and no offset was drawn from it.
+another, flatter one, and no offset was drawn from it. On long strips, which have no corners, the edge lies 0.34 to 0.36
+cell out at 10 and 35 ohm per square.
 The size check now judges a Box film that nothing joins by its solved size, and `run()` refuses one that is more than
-1 % off. `edge_aware_profiles(..., equal_normal_cells=True)` builds a mesh that solves it at its drawn size. This holds up
-to 35 ohm per square with cells up to 1/30 of the free-space wavelength. With a high sheet resistance, coarse cells or a
-high frequency the edge lies closer to its last node: the size is then known to about 0.25 cell at each edge, not to 1 %,
-and the reports say so. Refine the in-plane mesh there until the result settles. A film that the current runs along
+1 % off. `edge_aware_profiles(..., equal_normal_cells=True)` builds a mesh that solves it at its drawn size. The check
+uses this rule up to 35 ohm per square with cells up to 1/30 of the free-space wavelength.
+
+Beyond that range the reports give the size the film covers, but where its current ends the film is still solved longer.
+How much depends on s = 2π (R / 377 Ω) (h / λ) (e1 + e2), with R the sheet resistance, h the cell, λ the free-space
+wavelength, and e1 and e2 the relative permittivities on the two sides. With square cells each such edge lies 0.33 to 0.36
+cell out up to s = 0.1, about 0.30 at s = 0.4 and 0.24 at s = 1.1. This was measured on strips at normal incidence, from
+10 to 1000 ohm per square with cells up to 1/75 of the wavelength, in vacuum and on 0.8 mm of relative permittivity 3.9.
+With mesh lines on its edges such a film is therefore about 0.7 cell too long, and its length is right to 1 % from about
+70 cells on. The message printed there still says that the size is known to about 0.25 cell. A film that the current runs along
 conducts over its drawn width when its edges lie on mesh lines.
 
 ### A curved lossy film's absorption still changes with the mesh at its rim
@@ -422,11 +429,12 @@ The former 2.2-times advice was exceeded by the measured 16-output row (2.25 tim
 Since rfx 2.0, on a single-device graded run on a GPU, `estimate_ad_memory(..., compiled=True)` compiles the gradient program without running it and returns its device peak in `compiled_total_bytes`: 0.992 to 1.000 of the measured peak on four graded rows on two GPU models, for one compile of 9 to 31 s.
 It refuses wherever it was not measured: uniform, multi-device and subgridded runs, other backends, a preallocated GPU memory pool (`XLA_PYTHON_CLIENT_PREALLOCATE` must be "false"), design boxes, float64, warmup steps, plans that do not segment the run, and outputs other than probe and waveguide-port records.
 
-### With subpixel smoothing, the first gradient by a drawn size or position compiles for a long time
+### The first gradient of `compute_smoothed_eps` by a drawn size or position compiles for a long time
 
 Tracker: #3984
 
-With `subpixel_smoothing` on, the first gradient by a drawn size or position of a shape can compile for a minute or more, even on a small grid.
+The first gradient of `rfx.geometry.smoothing.compute_smoothed_eps` by a drawn size or position of a shape can compile for a minute or more, even on a small grid.
+`run()` and `forward()` refuse such a gradient, so a gradient through `Simulation` does not meet this wait. `jax.jit` or `jax.vmap` over the radius of a rod in `forward()` with `subpixel_smoothing` traces the same smoothing.
 With two boxes on 12 × 26 × 26 nodes, the smoothing alone takes 26 s to trace and compile on one Mac and 85 s on 8 cores of one Linux node, with 2.7 GB of host memory.
 On the same node rfx 2.3.1 takes 21 s and 1.0 GB, and rfx 2.0.0 takes 1 s and 0.4 GB.
 The compiled program grows faster than the number of bodies: eight boxes trace about ten times the operations of two.
@@ -625,6 +633,28 @@ it was drawn. In a closed metal box with a layer of permittivity 3 on its floor,
 resonance changed by +0.001 per mm of layer thickness, relative to itself, where -0.094 is right; without smoothing it was
 -0.093. Declare every cell you differentiate by in `traced_cells`, or leave smoothing off. A run in which the width of such a
 cell differs from the declared one is refused.
+
+### With `subpixel_smoothing=True` a traced radius can give another permittivity than the same number where a round body and Boxes meet
+
+Tracker: #3987
+
+This needs four things together: a `Cylinder` or `Sphere` with a traced size, a touching `Box` of the same material, further
+Boxes of another material that share a corner with that Box, and a surface that passes the corner within a cell. In some
+drawing orders one edge at the corner is then averaged across another face than in a run with the same size as a plain
+number, and no message appears. In a model with permittivities 6 and 4.5 one edge was 4.22 with a traced radius and 3.99
+with the number, where the content of the cell gives 4.19; in another order 5.6 and 6.0, for 5.65. In a closed metal box the
+probe records of the two runs were 2 % and 1.4 % of their peak apart. It concerns `jax.jit` and `jax.vmap` over such a size,
+and gradients of `rfx.geometry.smoothing.compute_smoothed_eps`; `run()` and `forward()` refuse a gradient by it. To check a
+model, run it once with the number and once with the same value under `jax.jit`: where it is not affected the two records
+agree within about 1e-4 of their peak.
+
+### The gradient of `compute_smoothed_eps` by the place of a rod or ball is NaN when a field sample lies on its axis or centre
+
+Tracker: #3988
+
+A rod drawn on a grid line is enough. The permittivity itself and the gradient by the radius are right. `run()` and
+`forward()` refuse a gradient by a drawn place, so only a caller of `rfx.geometry.smoothing.compute_smoothed_eps` meets this.
+Move the rod or ball by a small part of a cell: 0.1 cell beside the grid line the gradient was finite.
 
 ### On a mesh with traced cell widths, metal that owns no cell is left out without a message
 

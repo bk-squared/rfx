@@ -168,9 +168,11 @@ reads about 7 % low with 12 cells across it, 3.5 % with 24 and 1.8 % with 48.
 Preflight therefore judges such a film by its solved size. `run()` refuses it
 when that size is more than 1 % off, and the mesh of
 [`edge_aware_profiles(..., equal_normal_cells=True)`](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)
-solves it at its drawn size. This holds up to 35 ohm per square with cells up
-to 1/30 of the free-space wavelength; beyond that the size of a film is known
-to about 0.25 cell at each edge. A round or slanted edge of such a film
+solves it at its drawn size. Preflight does so up to 35 ohm per square with cells
+up to 1/30 of the free-space wavelength. Beyond that it reports the size the film
+covers, but the film is still solved about 0.35 cell longer at each edge where its
+current ends, and by less only where a high sheet resistance meets coarse cells
+([the rule](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)). A round or slanted edge of such a film
 is solved as steps of whole cells, and there it is the loss that comes out too
 high, about in proportion to the cell. Preflight says so (`film_edge_loss`) and
 gives an upper value for a film that is compact and alone in its plane.
