@@ -615,7 +615,8 @@ def fold_thin_conductor(grid, conductor, materials, pec_mask=None, *,
             from rfx.geometry.moved_bodies import refuse_moved_sheet
 
             def covered(mesh):
-                nodes = GridCoords(*_grid_coords(mesh), shape=tuple(mesh.shape))
+                x, y, z = _grid_coords(mesh)[:3]
+                nodes = GridCoords(x, y, z, tuple(mesh.shape))
                 held, _, *edges, _ = sheet_footprint_traced(
                     conductor.shape, nodes, normal, cell_sizes_from_nonuniform_grid(mesh), with_edges=True, grid=mesh)
                 tangents = (t for t in range(3) if t != normal)

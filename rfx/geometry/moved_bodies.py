@@ -122,8 +122,8 @@ class MovedBodies:
         nominal = lines(drawn)
 
         def check(built, counts):
-            for body, axis, *ends in boxes:
-                run, plan = ((line, box_axis_volume(line, *ends, sizes, face)[here[axis]])
+            for body, axis, low, high in boxes:
+                run, plan = ((line, box_axis_volume(line, low, high, sizes, face)[here[axis]])
                              for line, sizes, face in (built[axis], nominal[axis]))
                 moved = _moved(run[0], plan[0], nominal[axis][1])[here[axis]]
                 if not np.any((run[1] != plan[1]) & moved):
@@ -131,7 +131,7 @@ class MovedBodies:
                 was, now = ((np.argmax(cells), len(cells) - np.argmax(cells[::-1])) for cells in (plan[1], run[1]))
                 side = int(now[0] == was[0])
                 raise TracedStructureRefusal(
-                    f"traced mesh: {body} has its {('low', 'high')[side]} face at {'xyz'[axis]}={ends[side]:.9g} m on "
+                    f"traced mesh: {body} has its {('low', 'high')[side]} face at {'xyz'[axis]}={(low, high)[side]:.9g} m on "
                     f"interior node {was[side]} of the declared nominal_profiles= profile, but on node {now[side]} "
                     f"of the mesh the run built, {REMEDY}")
             for body, count in zip(names, counts):
