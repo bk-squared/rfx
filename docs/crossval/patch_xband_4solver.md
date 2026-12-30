@@ -19,14 +19,15 @@ what it found.
 > by 9.0 and then 2.6 MHz: an observed order of 2.5 with the largest cell as
 > the step (2.4 to 3.3 with the smallest cell along x, y or z), at or above
 > the scheme's second order, extrapolating to 9.281 GHz (9.2807 to 9.2813 GHz
-> over those step measures). The finest mesh is 0.9 % above
-> Palace and openEMS and 0.6 % above CST (extrapolated: 0.9 % and 0.7 %).
-> The second mode reads 10.799, 10.800 and 10.801 GHz, between Palace's
-> 10.797 and 10.806 GHz and within 0.02 % of openEMS. It is weakly excited
-> and not cleanly identified (a fitted Q of about 500 in a lossless box), and
-> it may be the pair Palace finds 9 MHz apart, which this census cannot
-> report as two modes because it merges poles closer than 0.2 % (about
-> 22 MHz); this agreement is diagnostic. Script:
+> over those step measures). The finest mesh is 0.1 % above
+> Palace's finest (December 2026, Section 3), 0.9 % above openEMS and 0.6 %
+> above CST; extrapolated, rfx and Palace differ by 0.03 %.
+> The second mode reads 10.799, 10.800 and 10.801 GHz, beside the lower of
+> Palace's 10.800 and 10.817 GHz and within 0.02 % of openEMS. It is weakly
+> excited and not cleanly identified (a fitted Q of about 500 in a lossless
+> box), and it may be the pair Palace finds 17 MHz apart, which this census
+> cannot report as two modes because it merges poles closer than 0.2 %
+> (about 22 MHz); this agreement is diagnostic. Script:
 > `validation/crossval/patch_xband/rfx_tier1_shielded.py`. The radiating
 > (Tier-2) rfx rows have not been re-measured.
 
@@ -61,7 +62,8 @@ The study deliberately separates **geometry fidelity** from **feed modeling**:
 - **Tier 1 — shielded eigenmode.** The identical structure enclosed in an
   all-PEC box, x 30.595 × y 30.129 × z 10.787 mm (ground = bottom face; the
   feed line shorted to the x = 0 wall). No ports, no absorbing boundaries —
-  a pure geometry/material equivalence check across solvers.
+  a check of geometry and material across solvers, apart from Palace's loss
+  tangent of 0.001.
 - **Tier 2 — radiating |S11|.** Open boundaries, each solver's native feed
   model. Because feed models differ, Tier-2 comparisons are made **within a
   common feed type** (see §4).
@@ -72,17 +74,43 @@ The study deliberately separates **geometry fidelity** from **feed modeling**:
 |---|---|---|---|
 | rfx | FDTD + harmonic inversion (Harminv) | 9.131 | 10.764 |
 | openEMS | FDTD ring-down | 9.194 | 10.799 |
-| Palace | FEM eigenmode | 9.199 | 10.797 / 10.806 |
+| Palace, wall open under the feed's end (see below) | FEM eigenmode | 9.199 | 10.797 / 10.806 |
 | CST | eigenmode solver | 9.221 | 10.777 |
 | rfx, December 2026 (98 µm, edge-offset mesh) | FDTD + matrix pencil | 9.278 | 10.801 |
+| Palace, December 2026 (box closed, 0.0625 mm at the metal edges) | FEM eigenmode | 9.269 | 10.800 / 10.817 |
 
-**Four-solver spread (July 2026 rows): 1.0 %.** Known systematic residuals: CST's adaptive
-mesh was still rising ≈ +0.6 %/pass at pass 5, and CST alone modeled the
-metal at its physical t = 35 µm (the others use sheet/one-cell metal) — both
-push CST slightly high and account for its position at the top of the band.
-Bonus corroboration: CST finds modes at 6.45/6.73/6.81 GHz where rfx's
-below-window Harminv lines sat (6.627/6.791 GHz), confirming those were real
-modes rather than numerical artifacts.
+**Correction, December 2026: July's Palace box was not closed.** The face under
+the feed's end (1.80 × 0.787 mm, attribute 5 of the mesh) was missing from the
+metal list, and Palace treats an outer face without a condition as a perfect
+magnetic wall. With the same mesh and Palace 0.16.0, the open wall gives 9.200 GHz
+again and the closed wall 9.229 GHz: the opening lowered the resonance by 29 MHz
+(0.3 %). With the box closed, finer elements at the metal edges raise it further:
+
+| Element size at the metal edges | Tetrahedra | f0 (GHz) | Change |
+|---|---|---|---|
+| 0.25 mm (July's mesh) | 53,580 | 9.2288 | |
+| 0.125 mm | 118,301 | 9.2555 | +26.7 MHz |
+| 0.0625 mm | 252,237 | 9.2691 | +13.6 MHz |
+
+The change halves with the element size, as the field singularity at a thin
+metal edge predicts, and extrapolates to 9.283 GHz. Halving the elements
+elsewhere at 0.125 mm moves the value by 0.4 MHz.
+
+**Four-solver spread.** July 2026 rows as first published: 1.0 %. With July's
+Palace value replaced by the closed box on the same mesh (9.229 GHz): 1.1 %.
+With the December rows of rfx and Palace: 0.9 %, from openEMS at 9.194 GHz to
+rfx at 9.278 GHz.
+
+**Known systematic residuals.** CST's value was still rising by about 0.6 % per
+mesh pass at pass 5, so its converged value lies above 9.221 GHz. CST alone
+modeled the metal at its physical t = 35 µm; the others use sheet or one-cell
+metal.
+
+**Lower modes.** Two of July's rfx lines, 6.627 and 6.791 GHz, are real modes:
+CST finds them at 6.73 and 6.81 GHz. The lowest mode was not compared then; rfx
+gives 6.13 GHz for it. July's CST value for it, 6.45 GHz, has not been reproduced,
+and its project file is not kept. Palace was asked for modes near 8 GHz and above
+only.
 
 ## 4. Tier-2 results — radiating |S11|
 
@@ -106,8 +134,8 @@ non-comparable across solvers wherever loss models differ).
 \* **Palace-driven caveat.** Excluded from radiating-tier comparisons (and from
 the paper's Fig. 2) for a **configuration** reason that is clean: its record was
 produced with a pre-correction `LossTan = 1e-3` setting. Palace corroborates the
-study at the shielded tier, where the same mesh's eigenmode agrees with the FDTD
-runs at 9.199 GHz.
+study at the shielded tier, where the same mesh's eigenmode, with the box closed, is
+9.229 GHz (Section 3).
 
 The Palace run also used a tight (~10 mm) radiation box with a first-order absorbing
 boundary, and an earlier reading of this campaign made that the explanation for
