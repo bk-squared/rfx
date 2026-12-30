@@ -336,8 +336,8 @@ several percent (#2291).
 
 ### Refused requests
 
-Most of these used to run and return a wrong or incomplete result. What to do instead is in
-[Upgrading](/rfx/start/upgrading/#from-231-to-232).
+Most of these used to run and return a wrong or incomplete result. For most of them,
+[Upgrading](/rfx/start/upgrading/#from-231-to-232) says what to do instead.
 
 - **Words rfx does not know:** a `Cylinder` axis other than `"x"`, `"y"` or `"z"`, another smoothing or
   conformal word such as `"off"`, an unknown boundary key (#3847), an unknown key of a body or film in a
@@ -345,8 +345,8 @@ Most of these used to run and return a wrong or incomplete result. What to do in
 - **Ports.** A change of the line, a lumped part or another port between a port and its measurement plane
   (#3746). A lumped or wire port beside a magnetic wall on which another port stands, and S from
   `forward()` with a Kerr material (#3271). A drive that vanishes in float16 (#3720, #3852).
-- **Waveguide S with `normalize=True` or `"flux"`** where the guide's walls are drawn inside the domain and
-  no `port_reference_sims` holds them (#3966).
+- **Waveguide S with `normalize=True`** where the guide's walls are drawn inside the domain, and with
+  `"flux"` unless `port_reference_sims` holds them (#3966).
 - **A waveguide port along -x, -y or -z** whose `probe_plane` lies behind its `reference_plane` (#3715).
   2.3.1 took only that order. Exchange the two planes.
 - **Coaxial lines** whose pin holds no cell centre (#3683), a short with `dut_offset_cells` below 1 (#3264),
