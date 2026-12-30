@@ -75,6 +75,9 @@ puts an error of the same size back.
 | A target that the wave or the collecting surface of `compute_rcs` does not cover | Use the largest `ntff_offset` the message names, or a larger domain. |
 | A default plane wave or an `"ez"` source in `mode="2d_tez"` | `polarization="ey"`, or a source along x or y. |
 | A far-field box beside an open plane wave without declared periodic faces, or one that cuts material at a periodic face | For one finite body use `closed_box=True` on a uniform mesh. For an array declare the faces periodic and let the box span the period. For slabs use flux monitors or DFT planes. |
+| The same wall or solid in two `add_wall_loss` calls | Name each wall once, with its one metal. On 2.3.1 the same call twice doubled Q. |
+| `subpixel_smoothing` with a traced `dx_profile`, `dy_profile` or `dz_profile` that can move a dielectric body | `subpixel_smoothing=False`, or declare the cells that move with `NominalProfile(cells, traced_cells=(first, last))` when the body ends before them. |
+| `rfx.run_until_decay` with a windowed DFT plane or flux monitor | The window `"rect"`, or `rfx.run` with a fixed number of steps. |
 | `jax.grad` through fields with `precision="mixed"` | `precision="float32"`. |
 | `jax.grad` of a number-valued `pec_mask_override` | `pec_occupancy_override` or `design_occupancy_override`. |
 | `vmap_material_sweep(num_periods=...)` where the automatic mesh gives the values different step counts | Set `dx=` or `n_steps=`. |

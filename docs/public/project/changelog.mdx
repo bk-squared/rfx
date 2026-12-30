@@ -61,14 +61,17 @@ models meet come first.
   - A `Box` that missed the absorber by a rounding error is now continued into it (#3792).
     For `eps_r=4`, a face 10 nm short changed a pulse by 14 % of its peak.
   - With `"full_tensor"`, a dielectric within a cell of a magnetic wall was 1.7 to 4 % off
-    (#3707). Lumped parts and ports at a curved surface no longer feed the field, and S12
+    (#3707). A cylinder cap 0.15 to 0.7 of a cell from such a wall still differs by up to 1 % of the
+    peak. Lumped parts and ports at a curved surface no longer feed the field, and S12
     equals S21 there (#3773, #3774, #3775).
 - **An open boundary** in one of three cases. `boundary="upml"` returned 17 % of a wave at
   normal incidence and up to 33 % at 45°; it is now another name for `"cpml"` and returns
   less than 0.02 % (#3671). Water and other Debye materials that touch the absorber
   reflected -8 to -28 dB, now less than -60 dB (#3687), and a body drawn to the face goes
   on through it (#3928). With `freq_max` below 1 GHz the absorber now follows the band: at
-  80 MHz on 1 mm cells its predicted reflection falls from 10.3 % to 0.00091 % (#3744).
+  80 MHz on 1 mm cells its predicted reflection falls from 10.3 % to 0.00091 % (#3744). In
+  exchange, more metal guides partly filled with a dielectric hold a field there that grows after the
+  source has ended; `run()` names it when a probe sees it (#3034).
 - **A metal `Via`** (#3840). Its pads were one cell thick. In a closed box with one via the
   first resonance was up to 12.4 % off on 1 mm cells and 4.6 % on 0.33 mm.
 - **A waveguide port.**
@@ -112,7 +115,8 @@ models meet come first.
   now follows the drawn surface (#3827). A lossy piece drawn into perfect metal had no loss
   (#3862). A `surface_impedance_f0` strip conducted over a width up to 12.4 % too large or
   6.2 % too small (#3677), and a source or lumped part on such a sheet acted up to 15 000
-  times too strongly (#3690).
+  times too strongly (#3690). A wall or solid named in two `add_wall_loss` calls lost too little:
+  the same call twice doubled Q. The second call is now refused (#3957).
 - **A resistive film on a board** (#3866). On εr 4.4, a 377 Ω film had its frequency of no
   reflection 6.3, 3.2 and 1.6 % off on 6, 12 and 24 cells.
 - **Antenna readings.** `half_power_beamwidth()` gave half the width of a beam along z
@@ -162,6 +166,13 @@ models meet come first.
   - A reverse-mode gradient with `precision="mixed"` could be 0 or NaN and is now refused (#3801).
   - `sparam_time_records` and `dft_time_records` had a gradient of 0 (#2627), and so had
     `chi3` at 0 (#3756). A pole map of zero density gave a wrong one (#3691).
+  - With `subpixel_smoothing` and a traced mesh profile, a dielectric body stayed where it was drawn
+    while its cells moved, so the derivative by its thickness was wrong. A body that can move is now
+    refused (#2755).
+  - `maximize_directivity` returned 0 with a zero slope for fields below about 1e-5 V/m (#3949).
+  - `optimize`, `topology_optimize` and `minimize` can hand back the start of a design when the
+    objective is very small, such as a reflected power for 1 nW incident. They still do, and now
+    warn (#3947). Divide the objective by a fixed reference.
   - `topology_optimize` ignored poles, `chi3` and `mu_r` of its two materials (#3710) and lost
     a small conductivity beside a large one (#3790). Its cone filter broke mirror symmetry at closed
     walls (#3802).
@@ -200,7 +211,7 @@ Two examples: a waveguide drawn inside the domain with `normalize=True` or `"flu
 where 0.51 is right (#3966), and a microstrip line with a 50 Ω resistor 3 mm from its feed read below
 0.1 where 0.33 is right (#3746).
 
-**Still wrong in 2.3.2.** Of the cases found after 2.3.1 was finished, four remain:
+**Still wrong in 2.3.2.** Of the cases found after 2.3.1 was finished, five remain:
 
 - Microstrip S on a board with poles or `mu_r` other than 1 is still referred with the line
   of another board (#3800). rfx now warns.
@@ -208,15 +219,22 @@ where 0.51 is right (#3966), and a microstrip line with a 50 Ω resistor 3 mm fr
   that falsifies spectra: 9 % at half the centre frequency, at the default bandwidth of 0.5 in one empty
   box (#1668). Ports are not affected.
 - A strong probe can hide a weak one from the settling check (#2030).
-- With `subpixel_smoothing=True` a dielectric face does not follow a traced mesh (#2755).
+- With conformal PEC a layer of background can stay between a dielectric and the flat end of a
+  round or turned metal body, or any metal in a 2-D model, where the contact lies less than half a cell above a grid plane (#1651). One
+  round post on a slab of εr 38 resonates 36 % high, the same on three meshes. Choose `dx` so that the
+  contact lies on a grid plane. A metal `Box` in 3-D is repaired (#3888).
+- With `subpixel_smoothing=True` a derivative by a cell outside the declared `traced_cells` is wrong,
+  without a message (#2755).
 
 Older entries of [Known limitations](/rfx/support/known-limitations/) apply where the current list
 still has them. One is S between microstrip ports on strips of different width, where S21 and S12
 are up to 5 % apart (#2393).
 
 New on the 2.3.2 list are, among others, a metal `CurvedPatch`, solved one cell thick (#3890),
-the excess loss of a resistive film that carries current along a free edge (#3912) and metal
-between mesh lines in an openEMS script (#3967).
+the excess loss of a resistive film that carries current along a free edge (#3912), metal
+between mesh lines in an openEMS script (#3967), the default load of a microstrip port on a graded
+mesh or under a strip narrower than its substrate is thick, which is weaker than declared (#3962), and
+the filter of `topology_optimize`, which stops at a periodic face (#3970).
 
 ### Added
 
@@ -251,7 +269,7 @@ between mesh lines in an openEMS script (#3967).
   two tools one waveguide model with metal fins has been run so far.
 - **Far-field tail check** `NTFFWitness` (#3489), and `incident_table_tol` on waveguide ports (#3298).
 - **New notices, which change no result:** a drive more than 40 dB below its peak at a frequency you
-  ask for (`drive_far_below_peak`, #3917); a metal strip with `surface_impedance_f0`, which loses 1.4 to
+  ask for (`drive_far_below_peak`, #3921); a metal strip with `surface_impedance_f0`, which loses 1.4 to
   4.2 times as much as a copper foil (#3676); a resistive film with current along its edge (#3912) or
   with a round or slanted edge (#1958); a body that reaches beyond the far-field box (#3788); a
   microstrip line beside a thin absorber (#3068); a round body of negative permittivity (#3850); a
@@ -270,12 +288,19 @@ between mesh lines in an openEMS script (#3967).
   model it took, or take one it refused.
 - **Settling.** A wrongly passed record can now fail, and a check that cannot pass ends sooner (#3093).
   `compute_rcs` says when its record is too short (#2030). A field that grows after the source ends is
-  named in a probe record (#3034). `gradient_witness` fails when a mode is missing (#3719).
+  named in a probe record, also above `freq_max` (#3034). `gradient_witness` fails when a mode is missing (#3719).
 - **An open plane wave with no side faces declared** is periodic on a graded mesh too (#1961).
 - **Speed and memory.** Two GPUs take a step 1.9 times faster than one, before 1.3 times, on 41.9
-  million cells (#3939), and need 0.45 to 0.55 of the one-GPU peak on each in four models (#3896).
-  `"full_tensor"` takes a third of the memory (#3566). Gradients with local dispersive media or a Kerr
+  million cells (#3939); a closed box with a plane wave of 13 million cells takes 1.43 ms, before
+  1.91 ms (#2472). They need 0.45 to 0.55 of the one-GPU peak on each in four models (#3896).
+  On a CPU, field planes of 32 or more frequencies cost less per step, and their sums change
+  within rounding (#3869). `"full_tensor"` takes a third of the memory (#3566). A gradient with
+  `checkpoint=False` through one Debye pole keeps 6.1 numbers per cell and step, as the memory plan
+  counts, before 9.0 (#3948). Gradients with local dispersive media or a Kerr
   material store much less (#1825, #1424). A lossy body with smoothing takes longer to set up (#3583).
+- **Meshes and messages.** `edge_aware_profiles` meshes a patch drawn in several pieces like the
+  whole one, and preflight no longer reports metal of a 2-D model as 50 % off the grid along z (#3957).
+  A refused microstrip or subgridded model names the wall it means (#3957).
 - **Files say more.** Data sets, reports and geometry files hold the whole design (#1961) and the kind of
   each face (#3748). Each batch case records its rfx version (#1961).
 - **`sparam_loss` and `differentiable_material_fit`** divide each error by the peak of its curve (#1324).
@@ -303,13 +328,16 @@ Most of these used to run and return a wrong or incomplete result. What to do in
 - **`compute_rcs`** with `phi_inc` other than 0 (#3808), on a graded grid (#3464), or with a target that the
   wave or the far-field box does not cover (#3711). A second source in `scattering_response` (#3866).
 - **A far-field box** that does not span the period where material reaches it (#3855).
+- **A second `add_wall_loss`** for a wall or solid that an earlier call named (#3957).
+- **A window on a flux monitor or field plane** in a low-level loop that stops by decay, or with a length
+  other than the run's (#3957). Without `dft_total_steps` such a loop ignored the window.
 - **Thin wires** with two successive points on one node (#3785).
 - **Reverse-mode gradients with `precision="mixed"`** (#3801). They could be 0 or NaN.
 - **Traced inputs that rfx reads as fixed numbers**, by name (#2755): counts, node indices, traced shape
   sizes and a derivative by a metal mask (#3885).
 - **`topology_optimize`** with poles, `chi3` or unlike `mu_r` in its two materials (#3710).
-- **Smoothing** of a cut magnetic interface when a body is not a `Box` (#3792), and `sigma_override` with
-  `"full_tensor"` (#3583). A series element or inductor on an edge with `chi3` (#3816).
+- **Smoothing** of a dielectric body that a traced mesh profile can move (#2755), of a cut magnetic
+  interface when a body is not a `Box` (#3792), and `sigma_override` with `"full_tensor"` (#3583). A series element or inductor on an edge with `chi3` (#3816).
 - **Files that would lose data:** a double-precision checkpoint read without x64 (#3700),
   `save_materials` with tensor operands (#3770), complex fields in ASCII VTK (#3752).
 - **`ntff_sweep`** in several batches with `until_decay` (#3758).
