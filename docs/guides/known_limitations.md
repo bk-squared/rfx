@@ -619,8 +619,8 @@ sheet resistance depends on `sigma_bulk` even above that threshold.
 Tracker: #2755
 
 The absorber copies the width of the last cell before it. With `NominalProfile(cells, traced_cells=(first, last))` and a window
-that leaves this cell out, the absorber takes the declared width, and the derivative by this cell lacks that part without a
-message, with and without smoothing. In a box of 12 cells with an absorber at both ends it was 1.3 % off at the first cell and 27 %
+that leaves this cell out, the loss of the absorber is computed from the declared width, and the derivative by this cell lacks
+that part without a message, with and without smoothing. In a box of 12 cells with an absorber at both ends it was 1.3 % off at the first cell and 27 %
 at the last. The other cells are not affected. To differentiate by such a cell, put it into `traced_cells`.
 
 ### On a traced mesh a body does not follow its nodes past half a cell
@@ -641,17 +641,17 @@ current place. Not judged: a traced axis without `nominal_profiles`, where there
 body inside an absorber. Without `nominal_profiles` the size of metal is compared with the traced cells, as on a concrete mesh: a
 plate one cell thick is refused once its cell grows past it. With `nominal_profiles` the plate follows its cell.
 
-### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
+### With `subpixel_smoothing=True` a gradient by a fixed cell under a smoothed body is not a number
 
 Tracker: #2755
 
 `NominalProfile(cells, traced_cells=(first, last))` declares that all other cells keep their width, so a body among those
-cells keeps its smoothing. A derivative by the width of such a cell still runs, without a message, and leaves the body where
-it was drawn. In a closed metal box with a layer of permittivity 3 on its floor, the window declared above the layer, the
-resonance changed by +0.001 per mm of layer thickness, relative to itself, where -0.094 is right; without smoothing it was
--0.093. Declare every cell you differentiate by in `traced_cells`, or leave smoothing off. A run in which the width of such a
-cell differs from the declared one is refused.
-
+cells keeps its smoothing. Smoothing leaves the body where it was drawn, so a derivative by the width of a cell that holds it in
+place would be wrong. `jax.jvp` in such a direction stops and names the cell. `jax.grad` cannot know which entries you use, so
+it returns NaN for these cells and leaves the others as they are. `jax_debug_nans` stops at that NaN. A design that reaches all cells through a mask, such as
+`widths + delta * mask`, multiplies that NaN by zero and gets NaN too: write `widths.at[first:last].add(delta)`, or
+join the fixed and the moving cells with `jnp.concatenate`. To differentiate by such a cell, put it into `traced_cells`
+and leave smoothing off.
 
 ### Subpixel smoothing with dispersive materials
 
