@@ -23,8 +23,8 @@ If you already run 2.3.1, read [From 2.3.1 to 2.3.2](#from-231-to-232) alone.
   newer and 0.10.2 on Python 3.11. Python 3.10 users stay on rfx 1.x
   (1.7.0 from PyPI or 1.8.0 from the GitHub releases).
 - From an older version, including an editable 2.1.0 install,
-  **`pip install --upgrade rfx-fdtd`** installs 2.3.1 from PyPI (also a
-  [GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.1)).
+  **`pip install --upgrade rfx-fdtd`** installs 2.3.2 from PyPI (also a
+  [GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.2)).
   If your JAX and jaxlib versions already meet the requirements, pip can
   keep them. For example, both can stay at 0.10.2 on Python 3.12.
   If jaxlib is below 0.11.1, see the
@@ -47,7 +47,7 @@ puts an error of the same size back.
 
 | If your script has | On 2.3.2 |
 |---|---|
-| A plane-wave `amplitude` raised, or fields divided, because `add_tfsf_source` launched about 0.875 of it | The wave has the declared `amplitude`. To repeat a 2.3.1 run with the default pulse, multiply it by `dx/(2*c*dt)`. |
+| A plane-wave `amplitude` raised, or fields divided, because `add_tfsf_source` launched about 0.875 of it | The wave is `amplitude` times the waveform; the default pulse itself peaks at 0.858. To repeat a 2.3.1 run with the default pulse, multiply it by `dx/(2*c*dt)`. |
 | `z_target` of `target_impedance` scaled by 50 over the port impedance | Pass the target itself. Without port records, pass `z0=`. |
 | The conjugate of `oblique_reflection_coefficient` | Use the result as it is. |
 | The voltages of undriven ports negated before `replay_smatrix_from_vi_dump` | Pass terminal voltages. For older lumped records see the frames `"driven_terminal"` and `"negated_receive"`. |
@@ -67,10 +67,10 @@ puts an error of the same size back.
 | A resistive film or a sheet that `snap="strict"` took on 2.3.1 and refuses now | Build the mesh with `edge_aware_profiles(..., equal_normal_cells=True)`, or pass `snap="declared"`. |
 | A metal `Via` whose barrel is thinner than a cell | Refine the mesh there, or draw the via as a `PolylineWire` with `radius=0` and its pads as `Box` sheets of zero thickness. `snap="declared"` does not help. |
 | A metal `Via` whose pad is solved more than 1 % too large | Refine the mesh or pass `snap="declared"`. |
-| A lumped part, another port or a change of the line between a port and its measurement plane | Move it beyond the plane, or bring the plane closer. |
+| A lumped part, another port or a change of the line between a port and its measurement plane | Move it beyond the plane (for `reference_plane_cells=N`, beyond 2N cells), or bring the plane closer. |
 | S from `forward()` or `run()` with a lumped or wire port beside a magnetic wall on which another port stands | Solve the whole structure without the wall. For S11 of the port on the wall alone, replace each other port without `radius` by resistors: `add_lumped_rlc(R=Z0)` for a port of one cell, `R=Z0/m` on each of the m live edges of a wire port. |
 | `forward(port_s11_freqs=...)` in a model with `chi3` | Leave the frequencies out and read probes. |
-| `compute_waveguide_s_matrix` with `normalize=True` or `"flux"` for a guide drawn inside the domain | Give `port_reference_sims`, or use `normalize=False` on a uniform mesh. |
+| `compute_waveguide_s_matrix` with `normalize=True` or `"flux"` for a guide drawn inside the domain | Use `normalize=False`, or `normalize="flux"` with `port_reference_sims`. Both need a uniform mesh. |
 | `reference_plane` and `probe_plane` of a waveguide port along -x, -y or -z in the order 2.3.1 took | Exchange them: the wave must reach `reference_plane` first. |
 | `compute_rcs(phi_inc=...)` other than 0 | Turn the target. |
 | A target that the wave or the collecting surface of `compute_rcs` does not cover | Use the largest `ntff_offset` the message names, or a larger domain. |
@@ -98,7 +98,7 @@ puts an error of the same size back.
 | The load of `compute_coaxial_line_reflection(termination="matched")` with only `feed_impedance` given | the feed's value | the line's impedance | `dut_impedance=`. |
 | S at a frequency without an incident wave; a gain without a known input power | 0, −1 or a very large number | NaN | None. Leave NaN bins out of sums and losses. |
 | A starting design (`init_latent`, `init_density`) for a region that ends at a period or, with the filter, at a closed wall | the old number of layers | one layer more at the period, one less at the wall | None. Rebuild the array; the old shape is refused. |
-| `topology_optimize` without `beta_schedule` | starts at sharpness 1 | starts at the region's `beta_projection` | None if you left `beta_projection` at 1. |
+| `topology_optimize` without `beta_schedule` | starts at sharpness 1 | starts at the region's `beta_projection` | `beta_schedule=[(0, 1), (30, 4), (60, 16), (80, 64)]`. Nothing to do if `beta_projection` is 1. |
 | `materials.eps_r` and `materials.sigma` of the low-level API | with lumped elements | without them | `rfx.core.yee.cell_totals`. |
 | `ConvergenceResult.errors` at a limit of exactly 0 | a ratio without meaning | NaN | Use `absolute_errors`. |
 | `rfx run --num-periods` with `n_steps` in the file | no effect | sets the length | Leave the option out. |

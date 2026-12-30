@@ -1,7 +1,7 @@
 # rfx Known Limitations
 
 > **Using an installed release?** This list is for the current `main`. The release has
-> limits that `main` has since repaired: read the [list of 2.3.1](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md),
+> limits that `main` has since repaired: read the [list of 2.3.2](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md),
 > which also gains the limits found after the release.
 
 Defects and limits that a user can hit today, on the current `main`. This page
@@ -655,6 +655,27 @@ Tracker: #3988
 A rod drawn on a grid line is enough. The permittivity itself and the gradient by the radius are right. `run()` and
 `forward()` refuse a gradient by a drawn place, so only a caller of `rfx.geometry.smoothing.compute_smoothed_eps` meets this.
 Move the rod or ball by a small part of a cell: 0.1 cell beside the grid line the gradient was finite.
+
+### With `subpixel_smoothing` a rod drawn inside a Box of its own material can change the permittivity beside another body
+
+Tracker: #3990
+
+A `Cylinder` that lies wholly inside a `Box` of the same material adds nothing, so it must change nothing. With a third body
+within about a cell of the Box's surface it can still change the permittivity of a few edges there, without a message. It
+depends on how the ends of the Box round: 14 of 60 random Boxes had it. The largest change on one edge was 0.047 beside
+permittivities of 4.5 and 2, and a probe moved by 7.6e-4 of its peak in a whole run. In 2.3.1 the same was more frequent and
+larger: 0.35 on an edge, 1.9e-2 of a probe's peak. Leave such a rod out of the drawing: the Box already holds its material.
+A Box inside a Box is right.
+
+### `compute_smoothed_eps` with traced ends of a Box over a whole period smooths the Box as if it ended inside the cell
+
+Tracker: #3991
+
+In a periodic cell a `Box` over the whole period continues into its own image and has no end there. Where `jax.jit` or a
+gradient traces its two ends, `rfx.geometry.smoothing.compute_smoothed_eps` still takes them for surfaces, without a
+message. Beside a rod one edge was 4.5 in the compiled call and 3.8, the right value, in the plain one. `run()` and
+`forward()` refuse a `Box` with traced corners, so only a direct caller meets this. Give the ends over the period as plain
+numbers and trace only the others.
 
 ### On a mesh with traced cell widths, metal that owns no cell is left out without a message
 

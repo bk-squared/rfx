@@ -1,7 +1,7 @@
 # rfx Support Matrix
 
 > **Using an installed release?** This page is for the current `main`: read the
-> [support matrix of 2.3.1](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md).
+> [support matrix of 2.3.2](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md).
 
 This page describes what can be used now. It does not treat a passing unit test
 as RF validation, and it does not infer support for one combination from support
