@@ -209,6 +209,8 @@ def assemble_cells(
     drawn_metal: list = []
     pinned: list = []
 
+    from rfx.geometry.moved_bodies import MovedBodies
+    bodies = MovedBodies(grid, _coords, _centres, _cell_sizes, domain_faces)
     sections = realize_sections(sim._geometry, grid)
     for declared_entry, entry in zip(sim._geometry, sections, strict=True):
         mat = sim._resolve_material(entry.material_name)
@@ -223,6 +225,7 @@ def assemble_cells(
             if assembly_entries is not None:
                 assembly_entries.append((id(declared_entry), cells, sheet, wire, solved_shape))
             drawn_metal.append((solved_shape, sheet if wire is None else wire))
+            bodies.add_metal(solved_shape, cells, entry.material_name, getattr(entry, "part", None))
             if cells is not None:
                 with contact_context():
                     pec_mask = pec_mask | cells
@@ -238,6 +241,7 @@ def assemble_cells(
         mask = _material_cell_mask(entry.shape, _coords, _centres,
                                    grid=sampling_grid, cell_sizes=_cell_sizes, domain_faces=domain_faces,
                                    name=entry.material_name)
+        bodies.add(entry.shape, mask, entry.material_name)
         if _check_pad_fill and not is_tracer(mask):
             assert_declared_span_is_filled(
                 entry.material_name, entry.shape, mask, grid,
@@ -263,6 +267,7 @@ def assemble_cells(
         order = jnp.where(mask, rank, 0 if order is None else order)
         accumulate_poles(debye_masks_by_pole, mat.debye_poles, mask)
         accumulate_poles(lorentz_masks_by_pole, mat.lorentz_poles, mask)
+    bodies.refuse()
 
     if nonuniform:
         with contact_context():

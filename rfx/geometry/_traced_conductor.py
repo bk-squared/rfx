@@ -103,7 +103,7 @@ def _realized_lattice(sim, grid, shape, coords):
         from rfx.materials.thin_conductor import _thin_conductor_cell_mask
         return [(_thin_conductor_cell_mask(shape, grid), (False,) * 3)]
     centres = cell_centres_from_nodes(coords, sizes)
-    cells, sheet, wire = classify_pec_entry(shape, coords, centres, sizes, grid=grid)
+    cells, sheet, wire = classify_pec_entry(shape, coords, centres, sizes, grid=grid, nominal_grid=grid)
     if cells is not None:
         return [(cells, (True,) * 3)]
     if sheet is not None:

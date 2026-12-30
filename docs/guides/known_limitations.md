@@ -219,7 +219,7 @@ design box over such an element can be refused, and `topology_optimize` refuses 
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_film_drawn_size.py::test_t1_box_area_strict_refusal_and_declared_warning)
 
 Box DC films retain their fold on traced coordinates; the area comparison runs on the concrete realized grid in
-preflight. Its drawn rectangle is clipped to the sampled tangential extent, including absorber padding (one period
+preflight, and with traced widths on `nominal_profiles`. Its drawn rectangle is clipped to the sampled tangential extent, including absorber padding (one period
 on periodic axes). Non-Box films retain their existing admission rule. Surface-impedance sheets use the same
 `sheet_effective_size` check and solved-edge model as PEC sheets.
 
@@ -623,6 +623,24 @@ that leaves this cell out, the absorber takes the declared width, and the deriva
 message, with and without smoothing. In a box of 12 cells with an absorber at both ends it was 1.3 % off at the first cell and 27 %
 at the last. The other cells are not affected. To differentiate by such a cell, put it into `traced_cells`.
 
+### On a traced mesh a body does not follow its nodes past half a cell
+
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_moved_bodies_on_traced_mesh.py::test_a_face_on_another_node_stops_the_run_in_every_calling_mode)
+
+A body keeps the metres it was drawn in, and a cell belongs to it when its centre lies inside. Traced cell widths may differ
+from `nominal_profiles` as long as every body keeps its cells; then a run equals the one with the body drawn on the moved nodes
+(within 1×10⁻⁴ of the record's peak in a closed 24 × 14 × 6 mm box on 1 mm cells, moves up to 0.4 mm; more where the body hides
+the probe from the source and little field arrives). A run whose mesh puts a face on another node is refused in every calling
+mode, also with `skip_preflight=True`. In that box a slab of permittivity 4 moved by 0.8 mm had come out 37 % off, where the
+move itself changes the record by 23 %.
+
+A round body is refused as soon as one of its cells changes sides, and a sheet with `surface_impedance_f0=` as soon as it covers
+other mesh edges. Drawn exactly on nodes, such a sheet allows no move: draw its edges between nodes. A thin metal sheet stays on
+its nodes and is not refused. To go on after a refusal, set `nominal_profiles` to the current widths and draw the bodies at their
+current place. Not judged: a traced axis without `nominal_profiles`, where there is nothing to compare with, and the part of a
+body inside an absorber. Without `nominal_profiles` the size of metal is compared with the traced cells, as on a concrete mesh: a
+plate one cell thick is refused once its cell grows past it. With `nominal_profiles` the plate follows its cell.
+
 ### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
 
 Tracker: #2755
@@ -634,16 +652,6 @@ resonance changed by +0.001 per mm of layer thickness, relative to itself, where
 -0.093. Declare every cell you differentiate by in `traced_cells`, or leave smoothing off. A run in which the width of such a
 cell differs from the declared one is refused.
 
-### On a mesh with traced cell widths, metal that owns no cell is left out without a message
-
-Tracker: #3981
-
-A `PolylineWire` with `radius=0` and `material="pec"`, and a PEC `Cylinder`, `Sphere` or `Box` that covers no cell centre, are
-missing from a run whose cell widths are traced (`jax.jit`, `jax.jvp`, `jax.grad`), with and without `nominal_profiles`. The
-record is that of the model without them: in a closed 24 x 14 x 6 mm box on 1 mm cells it was 98 % of its peak off for a wire
-across the box. A thin `Box` that covers a cell centre becomes one cell thick. With concrete widths the wire runs, and a body
-thinner than a cell is refused. Before you trace the widths, run the model once with concrete ones, and draw a wire with a
-radius above 0 and give `nominal_profiles`.
 
 ### Subpixel smoothing with dispersive materials
 

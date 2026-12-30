@@ -1,4 +1,4 @@
-"""The absorber advice where the geometry check could not place the mesh lines (a design mesh off its nominal one)."""
+"""The absorber advice where the geometry check could not place the mesh lines."""
 import numpy as np
 
 from rfx import Simulation
@@ -7,7 +7,7 @@ from rfx.preflight import realization
 
 def test_the_absorber_advice_is_given_where_the_mesh_has_no_known_nodes(monkeypatch):
     def refused(context):
-        context.error = "nominal_profiles['x'] differs from the realized cell widths used by the geometry check"
+        context.error = "the geometry check could not place the mesh lines"
 
     monkeypatch.setattr(realization._CampaignStaticsContext, "_build", refused)
     sim = Simulation(freq_max=10e9, domain=(0.024, 0.024, 0.024), dx=1e-3, cpml_layers=4, dx_profile=np.full(24, 1e-3))

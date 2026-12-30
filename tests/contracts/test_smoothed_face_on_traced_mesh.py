@@ -137,7 +137,7 @@ def test_nominal_widths_that_the_run_has_left_behind_are_refused():
     def run(delta):
         return record(delta + 1.2*D, box(-2, 12), boundary="cpml")
 
-    with pytest.raises(TracedStructureRefusal, match="the cells end at z=0.0132 m"):
+    with pytest.raises(TracedStructureRefusal, match="high face at z=0.012 m on interior node 12 .* on node 11 "):
         jax.jvp(run, (0.,), (1.,))
 
 
