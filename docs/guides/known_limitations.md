@@ -619,7 +619,8 @@ A round body is refused as soon as one of its cells changes sides, and a sheet w
 other mesh edges. Drawn exactly on nodes, such a sheet allows no move: draw its edges between nodes. A thin metal sheet stays on
 its nodes and is not refused. To go on after a refusal, set `nominal_profiles` to the current widths and draw the bodies at their
 current place. Not judged: a traced axis without `nominal_profiles`, where there is nothing to compare with, and the part of a
-body inside an absorber.
+body inside an absorber. Without `nominal_profiles` the size of metal is compared with the traced cells, as on a concrete mesh: a
+plate one cell thick is refused once its cell grows past it. With `nominal_profiles` the plate follows its cell.
 
 ### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
 
