@@ -83,6 +83,18 @@ puts an error of the same size back.
 | `jax.grad` of a number-valued `pec_mask_override` | `pec_occupancy_override` or `design_occupancy_override`. |
 | `vmap_material_sweep(num_periods=...)` where the automatic mesh gives the values different step counts | Set `dx=` or `n_steps=`. |
 | `topology_optimize` between materials with poles, `chi3` or unlike `mu_r` | Use materials that differ in permittivity and conductivity only. |
+| A source or port drive with `precision="mixed"` that rounds to zero in float16 fields | Scale the waveform up, or use `precision="float32"`. |
+| A coaxial line whose pin holds no cell centre | Refine to the `dx` the message names, or put the axis on a cell centre. |
+| `compute_coaxial_line_reflection(termination="short")` with `dut_offset_cells` below 1 | `dut_offset_cells=1` or more. |
+| `probe_spacing_cells` of a coaxial calculator at half a wavelength or more on the mesh | At most the number the message names, or leave it out. |
+| `compute_rcs` on a graded grid | A uniform `Grid`. |
+| `scattering_response` of a run with a second source beside the plane wave | Run again with the plane wave alone. |
+| A thin wire with two successive points on one mesh node | Leave one of them out, or refine the mesh. |
+| `forward(sigma_override=...)` with `subpixel_smoothing="full_tensor"` | Declare `sigma` in the material, or leave the smoothing out. |
+| `load_state` or `load_materials` of a double-precision file without 64-bit JAX | Read it inside `with jax.enable_x64():`. |
+| `save_materials` with an attached permittivity tensor | Build the material again from the same grid and inputs. |
+| A complex field in an ASCII VTK file | Export the real and the imaginary part separately. |
+| `ntff_sweep` in several batches with `until_decay` | One batch, or a fixed `n_steps` without `until_decay`. |
 | A saved design that holds the old value of a changed library material | Declare that material under your own name. |
 
 **Defaults and shapes that moved**
