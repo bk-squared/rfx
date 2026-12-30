@@ -63,20 +63,23 @@ total for windows of about 2000 samples on one core of a desktop computer.
 Tracker: #1668
 
 `add_source` and `add_polarized_source` with any waveform whose time integral is not zero leave a field that never decays.
-DFT planes, flux, far field and probe spectra are then off, a longer run does not help, and the settling check says "pass".
+DFT planes, flux, far field and probe spectra are then off, and a longer run does not help. The settling check counts the
+part that is missing for each probe, and in `run()` for DFT planes and flux monitors with a rectangular window. It can still
+say "pass" without a word on the rest: a plane or monitor of `forward()`, a tilted plane, a monitor with another window and
+the far-field box are judged only by the probes, and a static field falls off faster than the wave, so a far probe misses it.
 In an empty box, 18 mm from the source and at half the centre frequency of 3 GHz, a plane was off by 0.1 % at bandwidth 0.35,
 9 % at the default 0.5 and 19 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
 most 0.35. A circular source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by
 default: give it a `ModulatedGaussian` of at most 0.35. Ports are not affected.
 
-### A strong probe can hide a weak one from the settling check
+### A strong probe can hide a weak one from the settling check at single frequencies
 
 Tracker: #2030
 
 Of two probes of one field component the check leaves out, at each frequency, the one below 1 % of the other, wherever they
-stand. "pass" then says nothing about a weakly fed part. Behind a slot of 1 x 3 mm in a metal box the check read "pass" at
--142 dB while a plane inside the box was 34 to 130 % off. Look at `settling_witness["dropped_per_bin"]`, or judge the weak
-part in a run with its probe alone.
+stand. A probe left out at every frequency that does not pass alone makes the check read "undetermined" by name. A probe left
+out at only some of the frequencies is not named, and "pass" then says nothing about its part at those frequencies. Look at
+`settling_witness["dropped_per_bin"]`, or judge the weak part in a run with its probe alone.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
@@ -1841,7 +1844,8 @@ The run ends when the energy in the box has fallen to the given share of its val
 A part that holds little of that energy can still ring then. In two metal rooms joined by a narrow opening, the source
 in the lossy one, `until_decay=1e-3` ends while the spectrum in the other room is 39 % of its peak off.
 The settling check of the finished run says so where a probe sees it, and without a probe the run says that nothing was judged.
-What to do: put a probe in the weakly fed part, or give a fixed `n_steps`.
+Where a stronger probe of the same field component stands elsewhere, the check says `undetermined` and names the weak probe, unless that probe passes alone.
+What to do: put a probe in the weakly fed part and read its verdict, or give a fixed `n_steps`.
 
 ### An open plane-wave scene can run `until_decay` far past its drive end.
 

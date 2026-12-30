@@ -138,7 +138,7 @@ def aligned_detail(row, selected):
         return aligned
 
     for key in ('share_per_bin', 'error_per_bin', 'drive_share_per_bin',
-                'record_end_error_per_bin', 'kappa_per_bin', 'record_end_floor_per_bin'):
+                'record_end_error_per_bin', 'kappa_per_bin', 'record_end_floor_per_bin', 'static_share_per_bin'):
         if key in ('share_per_bin', 'error_per_bin') or len(row.get(key, ())):
             row[key] = restore(row[key])
     for key in ('pole_contributions', 'record_end_error_per_entry',

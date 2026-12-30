@@ -106,7 +106,7 @@ def test_rows_warn_for_their_own_outputs(s_status, field_status, spoken):
     sim._ntff, sim._dft_planes = object(), [object()]
     sim._flux_monitors, sim._current_moments = [object()], object()
     witness = combine_witness_details(_row(s_status, S), _row(field_status, FIELDS))
-    sim._run_settling_witness = lambda result: (witness['db'], witness)
+    sim._run_settling_witness = lambda result, coverage=None: (witness['db'], witness)
     grid = sim._build_realized_grid()
     from rfx.measurement.echo_bound import runner_echo_bound
     materials, debye, lorentz, *_ = sim._assemble_materials(grid)
@@ -130,7 +130,7 @@ def test_s_without_an_s_row_still_warns(status, reads):
         sim._flux_monitors, sim._current_moments = [object()], object()
     row = _row(status, reads)
     witness = {**row, 'runs': [row], 'groups': [row]}
-    sim._run_settling_witness = lambda result: (witness['db'], witness)
+    sim._run_settling_witness = lambda result, coverage=None: (witness['db'], witness)
     result = Result(state=None, time_series=None, s_params=np.ones((1, 1, 1)), freqs=SBINS)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')

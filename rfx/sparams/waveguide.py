@@ -421,6 +421,7 @@ def compute_waveguide_s_matrix(
     ref_materials_per_port, ref_pec_edge_masks_per_port, ref_pec_masks, ref_tensors_per_port = (
         _waveguide_stages._prepare_waveguide_references(grid, port_reference_sims, subpixel_smoothing))
 
+    declared_steps = n_steps
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
     from rfx.model.pole_stability import courant_budget
@@ -522,7 +523,8 @@ def compute_waveguide_s_matrix(
             self, waveguide_plane_positions, debye_spec, lorentz_spec, subpixel_smoothing,
         )
         _warn_if_ringdown_truncated(
-            settling_db_mm, tuple(port_names_mm), num_periods=float(num_periods),
+            settling_db_mm, tuple(port_names_mm), n_steps=declared_steps,
+            num_periods=None if declared_steps else float(num_periods),
             witnesses=settling_details_mm)
         _res_mm = realization_result(
             realized_geometry=realization_record,
@@ -662,7 +664,8 @@ def compute_waveguide_s_matrix(
     _port_names = tuple(entry.name for entry in entries)
     settling_db = np.asarray(settling_db, dtype=float)
     _warn_if_ringdown_truncated(
-        settling_db, _port_names, num_periods=float(num_periods), witnesses=settling_details,
+        settling_db, _port_names, num_periods=None if declared_steps else float(num_periods),
+        n_steps=declared_steps, witnesses=settling_details,
     )
     _ph_rms, _ph_meta = _waveguide_s21_phase_residual(
         s_params, freqs, reference_planes, device_cfgs, normalize=normalize,
@@ -808,6 +811,7 @@ def _compute_waveguide_s_matrix_nu(
         and not _axis_fully_closed(ax)
     )
     grid = self._build_nonuniform_grid(cpml_axes=cpml_axes)
+    declared_steps = n_steps
     if n_steps is None:
         n_steps = steps_for_periods(grid.dt, self._freq_max, num_periods)
 
@@ -947,7 +951,8 @@ def _compute_waveguide_s_matrix_nu(
     settling_db = np.asarray(settling_runs, dtype=float)
     _warn_if_ringdown_truncated(
         settling_db, tuple(e.name for e in original_entries), witnesses=settling_details,
-        num_periods=float(num_periods),
+        num_periods=None if declared_steps else float(num_periods),
+        n_steps=declared_steps,
     )
     _s_params_nu = jnp.stack(
         [jnp.stack(col) for col in s_columns], axis=1)
