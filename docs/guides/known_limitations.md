@@ -222,12 +222,19 @@ of low sheet resistance acts longer than drawn, as a metal sheet does. A square 
 over a metal plate, with its edges on mesh lines, was solved at normal incidence. At 10 and 35 ohm per square its
 reflection dip near 11.5 GHz reads 6.9 and 6.6 % low with 12 cells across, 3.6 and 3.5 % with 24, and 1.8 % with 48,
 against the value extrapolated to zero cell size. That is 0.42 cell at each edge. At 100 ohm per square the dip is
-another, flatter one, and no offset was drawn from it.
+another, flatter one, and no offset was drawn from it. On long strips, which have no corners, the edge lies 0.34 to 0.36
+cell out at 10 and 35 ohm per square.
 The size check now judges a Box film that nothing joins by its solved size, and `run()` refuses one that is more than
-1 % off. `edge_aware_profiles(..., equal_normal_cells=True)` builds a mesh that solves it at its drawn size. This holds up
-to 35 ohm per square with cells up to 1/30 of the free-space wavelength. With a high sheet resistance, coarse cells or a
-high frequency the edge lies closer to its last node: the size is then known to about 0.25 cell at each edge, not to 1 %,
-and the reports say so. Refine the in-plane mesh there until the result settles. A film that the current runs along
+1 % off. `edge_aware_profiles(..., equal_normal_cells=True)` builds a mesh that solves it at its drawn size. The check
+uses this rule up to 35 ohm per square with cells up to 1/30 of the free-space wavelength.
+
+Beyond that range the reports give the size the film covers, but where its current ends the film is still solved longer.
+How much depends on s = 2π (R / 377 Ω) (h / λ) (e1 + e2), with R the sheet resistance, h the cell, λ the free-space
+wavelength, and e1 and e2 the relative permittivities on the two sides. With square cells each such edge lies 0.33 to 0.36
+cell out up to s = 0.1, about 0.30 at s = 0.4 and 0.24 at s = 1.1. This was measured on strips at normal incidence, from
+10 to 1000 ohm per square with cells up to 1/75 of the wavelength, in vacuum and on 0.8 mm of relative permittivity 3.9.
+With mesh lines on its edges such a film is therefore about 0.7 cell too long, and its length is right to 1 % from about
+70 cells on. The message printed there still says that the size is known to about 0.25 cell. A film that the current runs along
 conducts over its drawn width when its edges lie on mesh lines.
 
 ### A curved lossy film's absorption still changes with the mesh at its rim
@@ -1582,7 +1589,7 @@ the wave separation V − ZI. In JAX, enable 64-bit mode before creating the
 arrays so that complex128 inputs retain their precision. A longer record
 alone need not improve agreement.
 
-### A traced permittivity override can give a wrong waveguide gradient
+### A traced permittivity or conductivity override that reaches a port can give a wrong waveguide gradient
 
 When a design parameter changes the permittivity of a vacuum port section,
 `compute_waveguide_s_matrix` differentiates the fields while holding the port
@@ -1593,8 +1600,12 @@ the ratio of these two lengths. In an empty guide varied as a whole it was 20 % 
 reported planes at the ports and 60 mm apart, and up to 88 % too large with the planes 24 mm
 inside the ports. The error does not shrink with the mesh or a longer record.
 At a dielectric-filled port, the traced call instead raises a section error.
+A traced `sigma_override` that covers the port sections has the same fault. In an empty guide the slope of
+ln|S21| by a small uniform conductivity was the same for reported planes 36 mm and 12 mm apart, between 0.63 and
+2.82 times the exact one.
 
-For vacuum ports, keep the port sections independent of the design parameter.
+For vacuum ports, keep the port sections independent of the design parameter. A lossy or dielectric part between
+the port sections has a right gradient.
 To vary a homogeneous fill, use concrete solves at the perturbed values and
 check convergence with respect to both step size and record length.
 
