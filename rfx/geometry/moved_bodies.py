@@ -3,19 +3,23 @@
 A body keeps the metres it was drawn in, and a cell belongs to it when its centre lies inside. A face of a Box
 therefore sits on its nearest node, the lower one at a tie, as a probe or a port does. While the nodes move less than
 that, the body moves with its cells; past it, the run would solve a body with a cell more or less. A thin metal sheet
-is not judged: it is resolved on the nominal mesh and stays on its nodes.
+or wire is not judged: it is resolved on the nominal mesh and stays on its nodes. Metal that the nominal mesh cannot
+hold, or that gets no cell on the mesh of the run, is refused as on a concrete mesh.
 
 A trace needs ``nominal_profiles`` for an axis to be judged on it; without them there is nothing to compare with.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
 from rfx._internal._grid_metric import node_tie_tol
 from rfx._traced_refusal import TracedStructureRefusal
+from rfx.core.jax_utils import is_tracer
 from rfx.geometry.coverage import box_axis_volume
 from rfx.geometry.csg import Box
 
@@ -57,12 +61,31 @@ def _moved(line, nominal, widths):
 
 
 def _changed(mask, nominal, moved):
-    """How many samples changed sides, of those that moved. ``moved`` holds a line per axis, None where it is fixed."""
+    """How many samples changed sides, of those that moved. ``moved`` holds a line per axis, None where it is fixed.
+
+    Only the block of ``nominal`` that holds the body enters the compiled program.
+    """
     any_moved = jnp.zeros((1,) * np.ndim(mask), bool)
     for axis, line in enumerate(moved):
         if line is not None:
             any_moved = any_moved | line.reshape([-1 if a == axis else 1 for a in range(np.ndim(mask))])
-    return jnp.sum((mask != nominal) & any_moved)
+    if is_tracer(nominal):
+        return jnp.sum((mask != nominal) & any_moved)
+    held = np.asarray(nominal)
+    spans = [np.flatnonzero(held.any(axis=tuple(b for b in range(held.ndim) if b != a))) for a in range(held.ndim)]
+    block = tuple(slice(int(s[0]), int(s[-1]) + 1) if len(s) else slice(0, 0) for s in spans)
+    live = mask & any_moved
+    moved_block = jnp.broadcast_to(any_moved, mask.shape)[block]
+    return jnp.sum(live) - jnp.sum(live[block]) + jnp.sum((mask[block] != held[block]) & moved_block)
+
+
+def _traced_shape(shape):
+    return any(is_tracer(leaf) for part in (shape, getattr(shape, "declared", shape))
+               for leaf in jax.tree.leaves(getattr(part, "__dict__", {})))
+
+
+def _named(shape, name):
+    return f"the {type(getattr(shape, 'declared', shape)).__name__} of {name!r}"
 
 
 class MovedBodies:
@@ -74,6 +97,7 @@ class MovedBodies:
     def __init__(self, grid, coords, centres, cell_sizes, domain_faces):
         self.nominal = nominal_mesh(grid)
         self.live = grid, coords, centres, cell_sizes, domain_faces
+        self.metal: list = []
         self.boxes: list = []
         self.counts: list = []
         self.names: list = []
@@ -87,12 +111,25 @@ class MovedBodies:
         self.drawn = (drawn, nodes, centres_from_nonuniform_grid(drawn, nodes),
                       cell_sizes_from_nonuniform_grid(drawn), volume_domain_faces(drawn, nodes))
 
+    def add_metal(self, shape, mask, name, part=None):
+        """A metal volume: the size rules of a concrete mesh on the nominal one, and a cell at least in the run."""
+        grid = self.live[0]
+        if mask is None or not (hasattr(grid, "is_traced") and any(grid.is_traced(a) for a in "xyz")):
+            return
+        if self.nominal is not None and not _traced_shape(shape):
+            from rfx.geometry.rasterize_grid import classify_pec_entry
+            drawn, nodes, middles, sizes, faces = self.drawn
+            classify_pec_entry(shape, nodes, middles, sizes, name=name, part=part,
+                               grid=drawn if drawn.periodic_axes else None, domain_faces=faces)
+        self.metal.append((_named(shape, name), jnp.any(mask)))
+        self.add(shape, mask, name)
+
     def add(self, shape, mask, name):
         """Compare the cells ``mask`` of a volume with those it has on the nominal mesh."""
         if self.nominal is None or mask is None:
             return
-        body = f"the {type(getattr(shape, 'declared', shape)).__name__} of {name!r}"
-        if type(shape) is Box:
+        body = _named(shape, name)
+        if type(shape) is Box and not _traced_shape(shape):
             self.boxes.extend((body, axis, float(shape.corner_lo[axis]), float(shape.corner_hi[axis]))
                               for axis in self.nominal.axes)
             return
@@ -100,14 +137,27 @@ class MovedBodies:
         grid, _, centres, _, _ = self.live
         drawn, nodes, middles, sizes, faces = self.drawn
         here = tuple(_interior(grid, a, cells=True) if a in self.nominal.axes else slice(None) for a in range(3))
-        nominal = _material_cell_mask(shape, nodes, middles, grid=drawn if drawn.periodic_axes else None,
-                                      cell_sizes=sizes, domain_faces=faces, name=name, refuse_empty=False)
+        with nullcontext() if _traced_shape(shape) else jax.ensure_compile_time_eval():
+            nominal = _material_cell_mask(shape, nodes, middles, grid=drawn if drawn.periodic_axes else None,
+                                          cell_sizes=sizes, domain_faces=faces, name=name, refuse_empty=False)
         moved = [_moved(centres[a], middles[a], sizes[a])[here[a]] if a in self.nominal.axes else None for a in range(3)]
         self.counts.append(_changed(mask[here], nominal[here], moved))
         self.names.append(body)
 
     def refuse(self):
-        """Stop the run in every calling mode when a body changed its cells."""
+        """Stop the run in every calling mode when a body changed its cells, or a metal volume has none."""
+        if self.metal:
+            metal, held = zip(*self.metal)
+
+            def judge(*held):
+                for body, any_cell in zip(metal, held):
+                    if not any_cell:
+                        raise TracedStructureRefusal(
+                            f"traced mesh: {body} holds no cell of the mesh the run built, so the metal would be missing. "
+                            "Resolve it with cells no wider than its smallest thickness, or draw a zero-thickness Box "
+                            "for a sheet and a PolylineWire for a wire.")
+
+            _stop("metal volume", judge, *held)
         if not (self.boxes or self.counts):
             return
         boxes, names, axes = tuple(self.boxes), tuple(self.names), self.nominal.axes
@@ -128,6 +178,11 @@ class MovedBodies:
                 moved = _moved(run[0], plan[0], nominal[axis][1])[here[axis]]
                 if not np.any((run[1] != plan[1]) & moved):
                     continue
+                if not (np.any(plan[1]) and np.any(run[1])):
+                    raise TracedStructureRefusal(
+                        f"traced mesh: {body} between {'xyz'[axis]}={low:.9g} and {high:.9g} m holds no cell on "
+                        f"{'the mesh the run built' if np.any(plan[1]) else 'the declared nominal_profiles= profile'}, "
+                        f"but holds one on the other of the two meshes, {REMEDY}")
                 was, now = ((np.argmax(cells), len(cells) - np.argmax(cells[::-1])) for cells in (plan[1], run[1]))
                 side = int(now[0] == was[0])
                 raise TracedStructureRefusal(

@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, GaussianPulse, Simulation, Sphere
+from rfx import Box, Cylinder, GaussianPulse, PolylineWire, Simulation, Sphere
 from rfx.boundaries.spec import BoundarySpec
 from rfx.core.jax_utils import is_tracer
 from rfx.model.graded_admission import NominalProfile
@@ -52,17 +52,29 @@ def impedance_sheet(sim, x):
                            thickness=1e-6, surface_impedance_f0=10e9)
 
 
+def wire(sim, x):
+    sim.add(PolylineWire(((x[7], 7*D, 0.), (x[7], 7*D, 4*D)), radius=0.), material="pec")
+
+
+def pin(sim, x):
+    sim.add(Cylinder((x[7], 7*D, 2*D), .4*D, 4*D, axis="z"), material="pec")
+
+
+def plate(sim, x):
+    sim.add(Box((x[7] + .6*D, 3*D, 0.), (x[7] + .9*D, 11*D, 4*D)), material="pec")
+
+
 def empty(sim, x):
     pass
 
 
-def record(shift, body, *, entry="forward", steps=200, **options):
+def record(shift, body, *, entry="forward", steps=200, nominal=True, **options):
     """Traced widths leave the body where the nominal mesh has it; concrete ones draw it on the moved nodes."""
     traced = is_tracer(shift)
     sim = Simulation(
         freq_max=20e9, domain=(NX*D, 14*D, 6*D), dx=D, boundary=BoundarySpec(x="pec", y="pec", z="pec"),
         dx_profile=(jnp.asarray(CELLS) if traced else CELLS) + shift*STRETCH, dt=.36*D/299792458., dt_min_cell=.55*D,
-        nominal_profiles={"x": NominalProfile(CELLS, ((3, 5), (7, 9)))} if traced else None, snap="declared")
+        nominal_profiles={"x": NominalProfile(CELLS, ((3, 5), (7, 9)))} if traced and nominal else None, snap="declared")
     body(sim, nodes(0. if traced else shift))
     sim.add_source((2*D, 6*D, 3*D), "ez", waveform=GaussianPulse(f0=15e9, bandwidth=.6))
     sim.add_probe((20*D, 8*D, 3*D), "ez")
@@ -99,12 +111,25 @@ def test_a_body_that_changes_its_cells_is_refused(body, shift):
 
 
 @pytest.mark.parametrize("body, shift", [(empty, .4), (dielectric, .4), (metal, .4), (between_nodes, .4), (ball, .2),
-                                         (film, .4), (impedance_sheet, .2), (sheet, .8)])
+                                         (film, .4), (impedance_sheet, .2), (sheet, .8), (wire, .8)])
 def test_a_move_that_keeps_the_cells_runs_under_jit_and_equals_the_redrawn_model(body, shift):
     redrawn = np.asarray(record(shift*D, body))
     traced = np.asarray(jax.jit(lambda d: record(d, body))(shift*D))
     assert np.max(abs(traced - redrawn)) <= 1e-4*np.max(abs(redrawn))
     assert np.max(abs(np.asarray(record(0., body)) - redrawn)) > 1e-3*np.max(abs(redrawn))
+
+
+@pytest.mark.parametrize("body, thing", [(pin, "Cylinder"), (plate, "Box")])
+@pytest.mark.parametrize("nominal", [True, False], ids=["nominal widths", "none"])
+@pytest.mark.parametrize("call", ["jvp", "jit"])
+def test_metal_without_a_cell_is_refused_and_not_left_out(body, thing, nominal, call):
+    with pytest.raises(Exception, match=f"PEC {thing} 'pec' is thinner than one cell|the {thing} of 'pec' holds no cell"):
+        jax.block_until_ready(CALLS[call](lambda d: record(d, body, steps=8, nominal=nominal), 0.))
+
+
+def test_a_wire_without_nominal_widths_is_refused():
+    with pytest.raises(NotImplementedError, match="PolylineWire 'pec' of radius 0 on a traced mesh needs nominal_profiles="):
+        jax.jit(lambda d: record(d, wire, steps=8, nominal=False))(0.)
 
 
 def test_the_nominal_mesh_is_never_refused_for_rounding():

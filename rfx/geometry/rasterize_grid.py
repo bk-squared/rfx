@@ -1074,7 +1074,7 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     wire_traced, wire_sizes = traced, cell_sizes
     if pts is not None and radius is not None and not is_tracer(radius):
         radius = float(radius)
-    if pts is not None and radius is not None and traced and radius > 0:
+    if pts is not None and radius is not None and traced and radius >= 0:
         if nominal_grid is not None and hasattr(nominal_grid, "is_traced"):
             from rfx.model.thin_wire import wire_widths
             wire_sizes = wire_widths(nominal_grid)
@@ -1082,6 +1082,10 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
                 node_axes = tuple(_axis_node_positions(w, getattr(nominal_grid, f"pad_{a}_lo"))
                                   for a, w in zip("xyz", wire_sizes))
                 wire_traced = False
+        if wire_traced and not radius:
+            raise NotImplementedError(
+                f"PEC PolylineWire {name!r} of radius 0 on a traced mesh needs nominal_profiles= for the traced axis: "
+                "the declared widths tell which nodes it runs through")
         if wire_traced and radius < .5 * _static_wire_min_cell(pts, node_axes, wire_sizes):
             raise NotImplementedError("PEC PolylineWire radius requires static nodes at the wire on a traced mesh")
     if pts is not None and radius is not None and not wire_traced:

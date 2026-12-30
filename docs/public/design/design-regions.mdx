@@ -179,7 +179,7 @@ mode, also with `skip_preflight=True`:
 - a sheet with a surface impedance, by its mesh edges. Drawn exactly on nodes it
   allows no move, so draw its edges between nodes.
 
-A thin metal sheet stays on its nodes and is never refused. After such a refusal, or
+A thin metal sheet or a wire of radius 0 stays on its nodes and is never refused. After such a refusal, or
 at each step of a design loop, set `nominal_profiles` to the current widths and draw
 the bodies at their current place. Without `nominal_profiles` a moved body is not
 judged. Where preflight judges geometry on such a mesh, it reads the nominal widths. A wire port with a radius runs on

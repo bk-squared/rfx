@@ -225,7 +225,7 @@ def assemble_cells(
             if assembly_entries is not None:
                 assembly_entries.append((id(declared_entry), cells, sheet, wire, solved_shape))
             drawn_metal.append((solved_shape, sheet if wire is None else wire))
-            bodies.add(solved_shape, cells, entry.material_name)
+            bodies.add_metal(solved_shape, cells, entry.material_name, getattr(entry, "part", None))
             if cells is not None:
                 with contact_context():
                     pec_mask = pec_mask | cells
