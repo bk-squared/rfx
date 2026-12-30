@@ -61,12 +61,13 @@ def face_label(sim):
 
 
 def restore_legacy_boundary(sim):
-    """Main's documents cannot say whether cpml was explicitly passed.
+    """Keep unmarked guides unmarked, including the resolved PEC walls of a default guide.
 
-    None records that unknown provenance internally, without a format field.
-    Keep the historical document on re-export, and its zero-depth walls on
-    execution. Rebuilds receive the equivalent resolved PEC declaration.
+    Older uniform guides stored CPML even for zero-depth default walls. Only
+    those ambiguous walls need unknown provenance for admission.
     """
+    if sim._waveguide_ports:
+        sim._legacy_guide_faces = True
     if resolved_guide_spec(sim) != sim._boundary_spec:
         sim._boundary_explicit = None
     return sim
@@ -86,24 +87,21 @@ def predict_legacy_spec(boundary, pec_faces, periodic_axes):
 
 
 def declared_side_faces(sim) -> dict:
-    """The design entry that tells absorbing faces declared one by one from ``boundary="cpml"``.
+    """Record explicit guide walls and explicit CPML faces that look like scalar CPML.
 
-    An open plane wave solves its side faces periodic only where none is declared. The two
-    declarations give one face spec, so the document names the first; it is empty otherwise.
+    The latter distinction still matters when a plane wave is added after import.
+    A guide treats even an explicit scalar boundary as a wall declaration.
     """
-    open_tfsf = sim._tfsf is not None and not sim._tfsf.closed_box
-    ambiguous = (open_tfsf and sim._boundary_spec is not scalar_spec(sim) and sim._boundary == "cpml"
-                 and predict_legacy_spec("cpml", (), "") == sim._boundary_spec)
-    return {"faces_declared": True} if ambiguous else {}
+    if sim._waveguide_ports:
+        declared = sim._boundary_explicit is True and not getattr(sim, "_legacy_guide_faces", False)
+    else:
+        declared = (sim._boundary_spec is not scalar_spec(sim) and sim._boundary == "cpml"
+                    and predict_legacy_spec("cpml", (), "") == sim._boundary_spec)
+    return {"faces_declared": True} if declared else {}
 
 
 def design_constructor_boundary(spec, scalar, pec_faces, *, keeps_shorthand):
-    """Preserve absorber shorthand for Floquet and open TF/SF design documents.
-
-    Both replace the shorthand's lateral faces (Floquet registration adds
-    periodic axes later). Rebuilding this scalar as an explicit spec would
-    invent a declaration of absorbing lateral faces.
-    """
+    """Preserve lateral auto-fill for scalar CPML even before the source is added."""
     if (keeps_shorthand and scalar == "cpml" and not pec_faces
             and predict_legacy_spec(scalar, pec_faces, "") == spec):
         return scalar

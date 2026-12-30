@@ -75,7 +75,7 @@ def test_finding_2_planar_face_keeps_diagonal_ez(lane, monkeypatch):
         reference = float(diagonal.tensor.eps[2][edge])
         if i == grid.pad_x_lo + 9:
             assert bool(nodes.active[2][edge])
-            assert reference == pytest.approx(2.75, abs=4*np.spacing(np.float32(2.5)))
+            assert reference == pytest.approx(2.5, abs=4*np.spacing(np.float32(2.5)))
         tol = 4*np.spacing(np.float32(full.eps[2][edge]))
         assert abs(float(full.tensor.eps[2][edge]) - reference) <= tol
     for axis in (0, 1):
@@ -165,7 +165,7 @@ def test_finding_6_remote_box_changes_material_outside_feed(monkeypatch):
 
 @pytest.mark.parametrize("lane", ("uniform", "graded"))
 @pytest.mark.parametrize("smoothing", (True, "full_tensor"))
-def test_finding_7_radius_electric_and_magnetic_increments(lane, smoothing, monkeypatch):
+def test_finding_7_radius_changes_the_permeability_beside_the_pin_only(lane, smoothing, monkeypatch):
     def scene(radius):
         sim = _plates(D, lane, radius=radius)
         sim.add_material("fill", eps_r=4.)
@@ -174,17 +174,14 @@ def test_finding_7_radius_electric_and_magnetic_increments(lane, smoothing, monk
 
     _, bare = _operands(scene(None), smoothing, monkeypatch)
     grid, pin = _operands(scene(RADIUS), smoothing, monkeypatch)
-    electric = np.zeros(grid.shape)
     hx, hy = np.zeros(grid.shape), np.zeros(grid.shape)
     i, j = grid.pad_x_lo + 8, grid.pad_y_lo + 8
     z = slice(grid.pad_z_lo, grid.pad_z_lo + 3)
-    electric[[i-1, i+1], j, z] = 4./4
-    electric[i, [j-1, j+1], z] = 4./4
     delta = (2/math.pi) * math.log(math.exp(-np.euler_gamma)*D/(math.sqrt(8)*RADIUS))
     hx[i, j-1:j+1, z] = delta
     hy[i-1:i+1, j, z] = delta
-    np.testing.assert_allclose(pin.tensor.eps[2] - bare.tensor.eps[2], electric,
-                               rtol=0, atol=4*np.spacing(np.float32(4.)))
+    for with_radius, without in zip(pin.tensor.eps, bare.tensor.eps, strict=True):
+        np.testing.assert_array_equal(with_radius, without)
     for axis, expected in enumerate((hx, hy)):
         np.testing.assert_allclose(pin.mu_update[axis] - bare.mu_update[axis], expected,
                                    rtol=0, atol=4*np.spacing(np.float32(1. + delta)))

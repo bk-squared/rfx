@@ -118,11 +118,25 @@ def test_decimated_identification_matches_independent_closed_form_bound():
         total = dt*abs(mean[channel])/abs(math.sin(math.pi*frequency*dt))
         for pole, residue in zip(model.s, model.c[:, channel]):
             z = complex(np.exp(pole*dt))
-            abel = 3/abs(math.sin(math.pi*(frequency-pole.imag/(2*math.pi))*dt))
+            abel = 1/abs(math.sin(math.pi*(frequency-pole.imag/(2*math.pi))*dt))
             direct = 1/(1-abs(z)) if abs(z) < 1 else math.inf
             total += dt*abs(residue)*abs(z)**(n-model.n_ref)*min(abel, direct)
         expected.append(total)
     np.testing.assert_allclose(result['bound'], expected, rtol=2e-11, atol=0)
+
+
+@pytest.mark.parametrize('n', [256, 4096])
+def test_bound_of_one_mode_is_its_tail_to_within_a_factor_of_root_five(n):
+    dt, frequency = .01, 3.
+    for loss in np.logspace(-6, 1, 29):
+        for offset in (.01, .1, 1., 5., 20.):
+            model = _model([-loss+2j*np.pi*(frequency+offset)], [[1., .7j]], n)
+            y = model.predict(np.arange(n))
+            result = _window(model, np.zeros(2), np.ones(2), y, n, frequency, np.ones(2))
+            z = np.exp((model.s[0]-2j*np.pi*frequency)*dt)
+            tail = dt*np.array([1., .7])*abs(z)**n/abs(1-z)
+            assert np.all(result['bound'] >= tail*(1-1e-9)), (loss, offset)
+            assert np.all(result['bound'] <= tail*np.sqrt(5)*(1+1e-9)), (loss, offset)
 
 
 def test_nonzero_window_mean_contributes_to_bound():
@@ -143,9 +157,9 @@ def test_accepted_clamp_keeps_original_first_unrecorded_amplitude():
     y = model.predict(np.arange(256))
     result = _window(model, np.zeros(2), np.ones(2), y, len(y), 3., np.full(2, 1e-10))
     amplitude = np.array([1e-9, 2e-9])*np.exp(.3*.01)**(256-37)
-    expected = .01*amplitude*3/abs(np.sin(np.pi*(3-8)*.01))
+    expected = .01*amplitude/abs(np.sin(np.pi*(3-8)*.01))
     expected += (.01*np.array([1., .7])*np.exp(-20*.01*(256-37))
-                 *min(3/abs(np.sin(np.pi*(3-5)*.01)), 1/(1-np.exp(-.2))))
+                 *min(1/abs(np.sin(np.pi*(3-5)*.01)), 1/(1-np.exp(-.2))))
     assert result['clamp_tests']
     assert not result['reasons'], result
     np.testing.assert_allclose(result['bound'], expected, rtol=1e-13)
@@ -214,3 +228,95 @@ def test_model_bound_reaches_power_and_directivity_verdicts(monkeypatch, tail_fr
     for output in ('power', 'directivity'):
         assert row[output]['status'] == status, row[output]
         assert row[output]['verdict'].startswith('witnessed (model tail)' if status == 'witnessed' else 'cannot judge:')
+
+
+@pytest.mark.parametrize('polarization', [0, 1])
+@pytest.mark.parametrize('miss, refused', [(3e-6, False), (3e-5, True)])
+def test_record_must_reproduce_the_field_vector_also_beside_an_empty_polarization(polarization, miss, refused):
+    from types import SimpleNamespace
+    from rfx.measurement.farfield import FarFieldResult
+    from rfx.measurement.ntff_witness import NTFFWitness, ProjectionPlan, judge_far_field
+
+    n, dt, frequency = 256, .01, 3.
+    y = (np.exp(np.arange(n)[:, None]*dt*(-4+2j*np.pi*frequency))*np.array([[1., 1e-9]])).astype(np.complex64)
+    E = plain_dft(y, dt, [frequency])[0]
+    E[polarization] += miss*np.linalg.norm(E)
+    ff = FarFieldResult(E[:1].reshape(1, 1, 1), E[1:].reshape(1, 1, 1),
+                        np.array([.7]), np.array([.2]), np.array([frequency]))
+    plan = ProjectionPlan(NTFFWitness((0,), ((.7, .2),)), dt, n, 10., 0,
+                          dict(tau_max=.01, reason=''), (), **identification_settings())
+    entry = judge_far_field(ff, SimpleNamespace(witness_channels=y.reshape(n, 1, 1, 2)), plan)['bins'][0]['E'][0]
+    assert (entry['reason'] == 'ntff:witness-reproduction') == refused
+
+
+def test_trials_without_memory_for_one_factorization_decide_the_same():
+    from rfx.measurement import matrix_pencil as mp
+    from rfx.measurement.ntff_model_tail import _ClampTrials
+    rng = np.random.default_rng(3)
+    n, dt = 400, .01
+    s = np.array([-.4+18j, .02+25j, .3-31j, -.1-7j, .05+44j])
+    y = np.exp(np.outer(np.arange(n)*dt, s))@(rng.normal(size=(5, 2))+1j*rng.normal(size=(5, 2)))
+    y = y+1e-3*(rng.normal(size=y.shape)+1j*rng.normal(size=y.shape))
+    plain = mp._residue_memory_bytes(n, len(s), 2)
+    shared, single = (_ClampTrials(y, s, dt, np.ones(2), memory_bound=b) for b in (np.inf, plain))
+    assert shared.shared and not single.shared
+    for clamped in ((), (1,), (2,), np.array([1, 2, 4])):
+        np.testing.assert_allclose(single.error(clamped), shared.error(clamped), rtol=1e-9, atol=1e-13)
+        assert single.full_rank(clamped) == shared.full_rank(clamped)
+
+
+def test_a_record_near_the_memory_limit_is_admitted_at_the_rank_of_its_fit():
+    from rfx.grid import Grid
+    from rfx.measurement.farfield import make_ntff_box
+    from rfx.measurement.ntff_witness import NTFFWitness, prepare_projection
+    grid = Grid(freq_max=10e9, domain=(.03,)*3, dx=.003, cpml_layers=3)
+    box = make_ntff_box(grid, (.006,)*3, (.024,)*3, np.array([3e9]))
+    plan = prepare_projection(box, grid, NTFFWitness((0,), ((.7, .2),)), 17000, freq_max=10e9, source_end=100,
+                              **identification_settings()).witness
+    assert plan.memory["peak_bytes"] < 1.4e9
+
+
+def _plan(n, *, bins=1, directions=1, records=1, source_end=100, **settings):
+    from rfx.grid import Grid
+    from rfx.measurement.farfield import make_ntff_box
+    from rfx.measurement.ntff_witness import NTFFWitness, prepare_projection
+    grid = Grid(freq_max=10e9, domain=(.03,)*3, dx=.003, cpml_layers=3)
+    freqs = np.array([3e9, 5e9, 7e9])[:bins]
+    box = make_ntff_box(grid, (.006,)*3, (.024,)*3, freqs)
+    declared = NTFFWitness(tuple(range(bins)), tuple((np.pi/2, .2*(k+1)) for k in range(directions)))
+    return freqs, prepare_projection(
+        box, grid, declared, n, freq_max=10e9, source_end=source_end, echo_bound=dict(tau_max=1e-12),
+        known_drives=(np.zeros(2*n, dtype=np.float32),), records=records, **{**identification_settings(), **settings}).witness
+
+
+@pytest.mark.parametrize("n,bins,directions,records,source_end", [
+    (4096, 1, 1, 1, 4091), (4096, 1, 3, 2, 4091), (40000, 1, 1, 2, 39850), (1500, 3, 2, 2, 300)])
+def test_judging_holds_no_more_memory_than_was_admitted(n, bins, directions, records, source_end):
+    import tracemalloc
+    from types import SimpleNamespace
+    from rfx.measurement.ntff_witness import judge_far_field
+    freqs, plan = _plan(n, bins=bins, directions=directions, records=records, source_end=source_end)
+    rng = np.random.default_rng(1)
+    ring = np.exp((2j*np.pi*2.3e9*plan.dt-6/n)*np.arange(n))[:, None, None, None]
+    runs = [SimpleNamespace(witness_channels=((k == 0)*ring + 1e-7*rng.normal(size=(n, bins, directions, 2)))
+                            .astype(np.complex64)) for k in range(records)]
+    y = runs[0].witness_channels - (runs[1].witness_channels if records > 1 else 0)
+    field = np.stack([plain_dft(y[:, k].reshape(n, -1), plan.dt, [f])[0].reshape(-1, 2) for k, f in enumerate(freqs)])
+    ff = SimpleNamespace(freqs=freqs, theta=np.array([np.pi/2]), E_theta=field[:, None, :, 0], E_phi=field[:, None, :, 1],
+                         phi=np.array([phi for _, phi in plan.declaration.directions]))
+    tracemalloc.start()
+    judge_far_field(ff, runs[0], plan, reference=runs[1] if records > 1 else None)
+    traced = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    before = sum(run.witness_channels.nbytes for run in runs) + plan.memory["projection_bytes"]
+    assert before + traced <= plan.memory["peak_bytes"]
+
+
+def test_a_memory_refusal_survives_pickling():
+    import pickle
+    from rfx.measurement.ntff_witness import WitnessMemoryRefused
+    with pytest.raises(WitnessMemoryRefused) as caught:
+        _plan(17000, identify_memory_bound_bytes=1e6)
+    back = pickle.loads(pickle.dumps(caught.value))
+    assert type(back) is WitnessMemoryRefused and str(back) == str(caught.value)
+    assert (back.needed_bytes, back.fewer_outputs_help) == (caught.value.needed_bytes, False)

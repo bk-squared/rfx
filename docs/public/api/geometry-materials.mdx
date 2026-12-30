@@ -111,11 +111,9 @@ guarantee.
 
 Each pole adds about ten full-grid arrays to a run. With cell occupancy traced
 under `jax.jit` or `jax.vmap`, more than 8 distinct poles in one model are
-refused, which one band wider than 2.5 decades already exceeds. A pole material
-that touches an absorbing face draws the absorber-pad advisory, because the pad
-carries `eps_inf` without the poles: leave at least one cell of background
-between the laminate and the face. The fit runs on the host, so a traced
-argument is refused.
+refused, which one band wider than 2.5 decades already exceeds. A laminate drawn
+to an absorbing face continues through the absorber with its poles. The fit runs
+on the host, so a traced argument is refused.
 
 When a face of the laminate lies between mesh planes, run with
 `subpixel_smoothing=True`. For a four-pole laminate with both faces 0.4 cell off the
@@ -210,8 +208,8 @@ sim.add_thin_conductor(patch, surface_impedance_f0=3e9)
   matched at `f0`. The sheet keeps exactly the same footprint, so `f0` changes
   the loss and never the geometry. Combinations the loss model does not
   support raise. The sheet has the resistance of one metal face: right for a
-  ground plane with the field on one side, but a strip reads 1.6 to 3 times the
-  loss of a copper foil. For a strip, use a solid with `add_wall_loss`
+  ground plane with the field on one side, but a strip reads 1.4 to 4.2 times the
+  loss of a copper foil, by the mesh. For a strip, use a solid with `add_wall_loss`
   ([Conductor loss of a strip](/rfx/model/conductors/#conductor-loss-of-a-strip)).
 - `sigma_bulk < 1e6` makes a resistive sheet whose sheet conductance is
   `sigma_bulk * thickness`.

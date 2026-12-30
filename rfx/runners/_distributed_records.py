@@ -99,10 +99,9 @@ def _cut(axis, index, region, start, end, nx_per):
 
 
 class PlaneRecords(Packed):
-    def __init__(self, mesh, templates, shape, nx_per, *, metadata=None, flux=False, window_from_state=True):
+    def __init__(self, mesh, templates, shape, nx_per, *, metadata=None, flux=False):
         """Empty flux products retain zero-width regions in metadata order."""
         self.templates, self.flux = templates, flux
-        self.window_from_state = window_from_state
         if metadata is None:
             metadata = (accumulators.flux_metadata(templates, window=True) if flux
                         else accumulators.plane_metadata(templates))
@@ -149,8 +148,7 @@ class PlaneRecords(Packed):
                 meta = [entry[1] for entry in part]
                 if self.flux:
                     grouped = [tuple(arrays[i:i + 4]) for i in range(0, len(arrays), 4)]
-                    values = accumulators.flux(fields, grouped, meta, dt, n,
-                                               window_step=fields.step if self.window_from_state else None)
+                    values = accumulators.flux(fields, grouped, meta, dt, n)
                     arrays = [a for group in values for a in group]
                 else:
                     arrays, _ = accumulators.planes(fields, arrays, meta, dt, n)
@@ -230,8 +228,9 @@ class TimePlaneRecords:
                  in_specs=(P("x"), _field_specs(state), P()), out_specs=P("x"), check_rep=False)
         def apply(local, fields, n, *, rank):
             frames = lax.switch(rank, branches, fields)
+            zero = jnp.zeros((), n.dtype)
             return tuple(lax.dynamic_update_slice(
-                history, value[None, None], (0, n, 0, 0))
+                history, value[None, None], (zero, n, zero, zero))
                 for history, value in zip(local, frames))
         return apply(ranks, buffer, state, step)
 
@@ -316,12 +315,13 @@ class SnapshotRecords:
             owned, frames = lax.switch(rank, branches, fields)
             write = owned & ((n + 1) % self.spec.interval == 0)
             row = jnp.minimum(n // self.spec.interval, self.frames - 1)
+            zero = jnp.zeros((), row.dtype)
             arrays = []
             for history, value in zip(local, frames):
                 old = lax.dynamic_index_in_dim(history[0], row, 0, keepdims=False)
                 value = jnp.where(write, value, old)
                 arrays.append(lax.dynamic_update_slice(
-                    history, value[None, None], (0, row) + (0,) * value.ndim))
+                    history, value[None, None], (zero, row) + (zero,) * value.ndim))
             return tuple(arrays)
         return apply(ranks, buffer, state, step)
 
@@ -468,8 +468,7 @@ class SlabRecords:
             self.layouts["time_planes"] = TimePlaneRecords(
                 mesh, templates, grid.shape, nx_per, n_steps, field_dtype, metadata=metadata)
         if flux:
-            self.layouts["flux"] = PlaneRecords(mesh, flux, grid.shape, nx_per, metadata=flux_meta, flux=True,
-                window_from_state=not sim._uses_nonuniform_mesh)
+            self.layouts["flux"] = PlaneRecords(mesh, flux, grid.shape, nx_per, metadata=flux_meta, flux=True)
         self.monitor = _host_arrays(monitor)
         if self.monitor is not None:
             self.layouts["moments"] = MomentRecords(mesh, self.monitor, nx_per, field_dtype)

@@ -10,4 +10,4 @@ EXCLUDED_SIMULATION_ATTRS: tuple[str, ...] = (
 )
 
 
-EXPORTED_LAZY_SIMULATION_ATTRS: tuple[str, ...] = ("_dft_plane_regions",)
+EXPORTED_LAZY_SIMULATION_ATTRS: tuple[str, ...] = ("_dft_plane_regions", "_legacy_guide_faces")

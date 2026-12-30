@@ -138,8 +138,9 @@ def plan_hfss_projection(document: Any) -> HFSSPlan:
 
 
 def _tiles(common: CommercialPlan) -> tuple[HFSSTile, ...]:
-    """Each domain face's boundary as rectangles cut around its port sheets and, on an absorbing face,
-    around the footprint of rfx's conformal PEC walls, whose PEC face carries no radiation boundary."""
+    """Each domain face's boundary as rectangles cut around its port sheets, around metal sheets that lie in an
+    absorbing or magnetic face, and, on an absorbing face, around the footprint of rfx's conformal PEC walls. HFSS
+    keeps one boundary per rectangle, so one over metal would hide it."""
     out = []
     for face in FACES:
         axis = AXES.index(face[0])
@@ -149,6 +150,8 @@ def _tiles(common: CommercialPlan) -> tuple[HFSSTile, ...]:
         if common.faces[face] == "absorbing":
             holes += [(s.lo, s.hi) for s in common.solids
                       if s.wall and s.lo[axis] - TOL_MM <= plane <= s.hi[axis] + TOL_MM]
+        if common.faces[face] != "pec":
+            holes += [(s.lo, s.hi) for s in common.sheets if s.normal == axis and abs(s.lo[axis] - plane) <= TOL_MM]
         cuts_u = sorted({0.0, common.domain[u]} | {h[0][u] for h in holes} | {h[1][u] for h in holes})
         cuts_v = sorted({0.0, common.domain[v]} | {h[0][v] for h in holes} | {h[1][v] for h in holes})
         count = 0

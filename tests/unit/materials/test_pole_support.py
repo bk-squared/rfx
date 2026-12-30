@@ -165,14 +165,16 @@ def test_boundary_slab_keeps_incident_edges_without_extending_poles(graded):
     )
 
     assemble = _assemble_nu if graded else _assemble_uniform
-    materials, (poles, masks), lo, hi, _, _ = assemble(_build_uniform(dispersive=True))
-    _, state = init_debye(poles, materials, 1e-12, masks, high_wall=WALL)
+    materials, (poles, masks), lo, hi, _, _ = assemble(_build_uniform(dispersive="lorentz"))
+    _, state = init_lorentz(poles, materials, 1e-12, masks, high_wall=WALL)
     assert not np.any(np.asarray(masks[0])[:lo])
     assert not np.any(np.asarray(masks[0])[-hi:])
     assert state.box.bounds == numpy_bounds(masks, materials.eps_r.shape)
 
 
-def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis():
+@pytest.mark.parametrize("wall,end", [("pec", .008), ("cpml", .012)])
+def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis(wall, end):
+    """The box also holds the poles that go on through an absorber."""
     from rfx import Box, Simulation
     from rfx.boundaries.spec import BoundarySpec
     from rfx.materials.debye import debye_e_component
@@ -183,12 +185,12 @@ def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis():
     @jax.jit
     def polarization(widths):
         sim = Simulation(freq_max=18e9, domain=(.012,) * 3, dx=.001,
-                         boundary=BoundarySpec(x="pec", y="periodic", z="pec"),
+                         boundary=BoundarySpec(x=wall, y="periodic", z="pec"), cpml_layers=4,
                          dx_profile=widths, dy_profile=nominal, dz_profile=nominal,
                          nominal_profiles={'x': NominalProfile(nominal, traced_cells=(1, 7))},
                          dt=1e-12, dt_min_cell=.0007)
         sim.add_material('insert', eps_r=2., debye_poles=[DebyePole(2., 1e-10)])
-        sim.add(Box((.004,) * 3, (.008,) * 3), material='insert')
+        sim.add(Box((.004,) * 3, (end, .008, .008)), material='insert')
         grid = sim._build_nonuniform_grid()
         mats, (poles, masks), _, _ = sim._assemble_materials_nu(grid)
         coeffs, state = init_debye(poles, mats, grid.dt, masks, grid=grid,
@@ -202,8 +204,44 @@ def test_deformed_profile_crosses_material_face_with_periodic_transverse_axis():
     widths[1:4] = .00125
     widths[4:7] = .00075
     state, full = polarization(widths)
-    assert full[0, 3, 5, 5] != 0
+    pad = 4 * (wall == "cpml")
+    assert full[0, 3 + pad, 5, 5] != 0
+    assert (full[0, -2, 5, 5] != 0) == (wall == "cpml")
     assert state.box.bounds[1:] == ((4, 9), (4, 9))
     restored = np.zeros_like(full)
     restored[(slice(None),) + state.box.slices] = state.px
     np.testing.assert_array_equal(restored, full)
+
+
+@pytest.mark.parametrize("cells,step,window,change,span,floor,ends", [
+    (60, .0002, (30, 60), (slice(30, 60), .9), (.004, .0114), .89, (10, 81)),
+    (12, .001, (0, 12), (slice(0, 12), (3.4,) + (.78,) * 11), (.0016, .008), .7, (0, 33)),
+    (12, .001, (1, 6), (slice(1, 6), (1.2, 1.2, .8, .8, 1.)), (.0016, .006), .7, (10, 20)),
+], ids=["into_the_high_absorber", "into_the_low_absorber", "first_cell_fixed"])
+def test_a_moving_mesh_carries_a_debye_body_into_the_absorber(cells, step, window, change, span, floor, ends):
+    """The allocated poles hold every mesh that the declared floor and window allow."""
+    from rfx import Box, Simulation
+    from rfx.boundaries.spec import BoundarySpec
+    from rfx.model import NominalProfile
+
+    nominal, side = np.full(cells, step), np.full(6, step)
+    seen = {}
+
+    @jax.jit
+    def poles(widths):
+        sim = Simulation(freq_max=18e9, domain=(cells * step, 6 * step, 6 * step), dx=step, cpml_layers=10,
+                         boundary=BoundarySpec(x="cpml", y="pec", z="pec"), dx_profile=widths,
+                         dy_profile=side, dz_profile=side, dt=1e-13, dt_min_cell=floor * step,
+                         nominal_profiles={"x": NominalProfile(nominal, traced_cells=window)})
+        sim.add_material("body", eps_r=2., debye_poles=[DebyePole(2., 1e-10)])
+        sim.add(Box((span[0], 0, 0), (span[1], 6 * step, 6 * step)), material="body")
+        _, (_, masks), _, _ = sim._assemble_materials_nu(sim._build_nonuniform_grid())
+        seen["box"] = masks.box.bounds[0] if hasattr(masks, "box") else (0, masks[0].shape[0])
+        return masks[0].any(axis=(1, 2))
+
+    widths = nominal.copy()
+    widths[change[0]] *= change[1]
+    held = np.flatnonzero(np.asarray(poles(jnp.asarray(widths, jnp.float32))))
+    jax.effects_barrier()
+    assert seen["box"] == ends
+    assert ends[0] <= held[0] and held[-1] < ends[1]

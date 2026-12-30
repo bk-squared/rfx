@@ -446,7 +446,7 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
             span = msl_cross_section_span(grid, mp)
             k_mid = (span["n_lo"] + span["n_hi"]) // 2
             eps_cell = msl_cell(
-                pe.direction, span["i_feed"], span["w_substrate"], k_mid
+                pe.direction, span["i_board"], span["w_substrate"], k_mid
             )
             if pe.eps_r_sub is not None:
                 eps_r_sub = float(pe.eps_r_sub)
@@ -940,7 +940,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         rlc_states_init = tuple(init_rlc_state(dtype=rlc_carry_dtype(rlc_metas, field_dtype)) for _ in sim._lumped_rlc)
 
     debye, lorentz = init_graded_dispersion(
-        materials, source_grid.dt, grid.periodic_axes, debye_spec, lorentz_spec, field_dtype)
+        materials, source_grid.dt, grid.step_periodic, debye_spec, lorentz_spec, field_dtype)
 
     wg_flux_monitors = []
     if attach_waveguide_flux and waveguide_port_cfgs:

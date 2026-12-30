@@ -231,8 +231,8 @@ def test_traced_mesh_without_nominal_names_entries():
     np.testing.assert_array_equal(groups, [0, 0])
 
 
-def test_forward_traced_mesh_requires_nominal_for_join(before_step):
-    """Joining two regions across another medium needs the traced mesh's nominal widths."""
+def test_forward_refuses_smoothed_bodies_that_a_traced_mesh_can_move(before_step):
+    """The refusal of the moving bodies comes before the one of a join without nominal widths."""
     def forward(delta):
         widths = jnp.full(12, .001).at[4].add(delta).at[5].add(-delta)
         sim = Simulation(freq_max=20e9, domain=(.012,) * 3, dx=.001, boundary='pec',
@@ -243,7 +243,7 @@ def test_forward_traced_mesh_requires_nominal_for_join(before_step):
             sim.add(shape, material='low' if eps == 4. else 'high')
         return sim.forward(n_steps=2, skip_preflight=True, subpixel_smoothing=True).time_series
 
-    with pytest.raises(RfxUnsupported, match=r'nominal_profiles.*entries 1 .* and 2 '):
+    with pytest.raises(RfxUnsupported, match=r'traced dz_profile.*has a surface at z=.*nominal_profiles'):
         jax.jit(forward)(0.)
 
 

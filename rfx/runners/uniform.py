@@ -399,7 +399,7 @@ def run_uniform(
                 span = msl_cross_section_span(grid, mp)
                 k_mid = (span["n_lo"] + span["n_hi"]) // 2
                 eps_cell = msl_cell(
-                    pe.direction, span["i_feed"], span["w_substrate"], k_mid
+                    pe.direction, span["i_board"], span["w_substrate"], k_mid
                 )
                 if pe.eps_r_sub is not None:
                     eps_r_sub = float(pe.eps_r_sub)

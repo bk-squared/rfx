@@ -26,7 +26,8 @@ The map, ``y (n, C) -> completed spectra (nf, C)``, is the research lane's E3':
   D>1 the optional guard data restore dropped eigenvalues to B, D and the
   frozen residue solve for this step only. Only the original joint poles
   move in the refit. This agrees with model tangents at zero residual
-  in the augmented fit. D1 retains its original-window arithmetic.
+  in the augmented fit. D1 retains its original-window arithmetic for the
+  value; its derivative also fits the growing poles the value leaves out.
   The original zero step supplies the value even if the guard derivative
   is refused, so ``s(y) == s0`` bit for bit.
 * RESIDUES re-fitted differentiably at ``s(y)`` (QR of the traced basis).
@@ -439,7 +440,10 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
 
     Derivatives. For D>1, ``guard`` is the four extra outputs of
     ``host_poles(guard=True)``. If any eigenvalues were dropped, the frozen
-    pole derivative jointly fits them with the original columns. The
+    pole derivative jointly fits them with the original columns. On D=1
+    nothing is dropped, but the value fits no discarded growing pole; the
+    pole derivative jointly fits those with the kept ones
+    (:mod:`rfx.ringdown._growing_step`). The
     residue refit and tail use only the original columns. Capacity, rank
     or finiteness failure of the augmented step gives a NaN derivative
     and a separate ``aux['derivative_status']``, preserving the value.
@@ -481,17 +485,23 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
         tail_arg, turns, guard_turns = tail_arg
         clock = {'turns': jnp.where(mask > 0, turns, 0), 'guard_turns': guard_turns}
     fit_poles = jnp.where(mask > 0, s0, jnp.log(INERT_LAMBDA)/dt)
+    growing = None
+    if not factors:
+        from rfx.ringdown._growing_step import with_growing
+
+        def growing(y, ds):
+            return with_growing(y, ds, s0, dt, mask > 0, role == 1, turns)
     fitted = fit_window(Yw, fit_poles, dt, mask_c, pole_step=_pole_step,
                         constant_poles=mutation == "poles_constant", factors=factors,
-                        return_bounded=bool(factors), guard=guard, **clock)
+                        return_bounded=bool(factors), guard=guard, growing=growing, **clock)
     if factors and guard is not None:
         fitted, derivative_status = fitted
     if factors:
         s, c, c0, ds, fit_status = fitted[:5]
     else:
-        s, c, c0, ds = fitted
+        (s, c, c0, ds), others = fitted
         fit_status = jnp.asarray(STATUS_OK, jnp.int32)
-        s = jnp.where(role == 1, s0, s)
+        s = jnp.where(role == 1, s0 + others, s)
     from rfx.measurement.ringdown_joint import JointCoefficients
     reference = jax.lax.stop_gradient(jnp.where(s0.real > 0, (len(Yw)-1)*dt, 0.))
     filtered = fitted[5] if len(fitted) == 6 else c*jnp.exp(s*reference)[:, None]

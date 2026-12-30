@@ -96,7 +96,9 @@ What an absorber needs from the model:
   layers (see Accuracy). Preflight warns below 8 layers (`thin_absorber`),
   and when a face returns more than 1 % of the lowest frequency you read
   (`absorber_low_frequency`). Set `freq_max` to your band: below 1 GHz the
-  absorber follows it.
+  absorber follows it. A microstrip line needs at least 12 layers on a side
+  face closer than 3 substrate heights to the strip
+  (`line_beside_thin_absorber`).
 - **Room.** Keep shapes inside the domain: a shape that reaches past the
   domain edge enters the absorber (`geometry_in_absorber`). Preflight also
   warns when a probe, source or port is within two cells of the absorber

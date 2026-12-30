@@ -531,7 +531,7 @@ def make_uniform_step(
                 st, frame.carry["dft_planes"], ctx.dft_meta, dt, frame.step_idx)
         if ctx.use_flux_monitors:
             frame.new_flux_accs = flux(st, frame.carry["flux_monitors"], ctx.flux_meta, dt,
-                                 frame.step_idx, window_step=frame.st.step)
+                                 frame.step_idx)
 
     def step_end(frame: UniformFrame):
         """Advance auxiliary incident E and expose end-of-step extras."""

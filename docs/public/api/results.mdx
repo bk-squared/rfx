@@ -44,7 +44,7 @@ sim.add_dft_plane_probe(axis="z", coordinate=0.015, component="ez",
                         freqs=freqs, name="mid")
 
 result = sim.run(
-    n_steps=500,
+    n_steps=1500,
     snapshot=SnapshotSpec(interval=50, components=("ez",), slice_axis=2,
                           slice_index=20),
 )
@@ -210,7 +210,7 @@ f_max, ...)` or `matrix_pencil_from_probe(...)`.
 global step window as `run()`.
 
 `forward()` returns a smaller named tuple: `time_series`, `s_params` and
-`freqs` (with `port_s11_freqs=`, lumped/wire S of shape (ports, ports,
+`freqs` (with `port_s11_freqs=`, lumped/wire S or S11 of one coaxial port, of shape (ports, ports,
 frequencies): every column; with `ringdown=`, or on a uniform mesh over several
 devices, the driven port's column and NaN in the others),
 `lumped_port_sparams`, `wire_port_sparams`, `dft_planes`, `ntff_data`,
@@ -265,12 +265,13 @@ the same derivative as the completion. The main window is
 Under `jax.vmap` the four arrays gain a leading batch axis, and `pole()` raises
 `ValueError`; take one element first. A mask 2 pole is never selected.
 
-Two functions in `rfx.ringdown` go with them:
+Three functions in `rfx.ringdown` go with them:
 
 | Function | Returns |
 |---|---|
 | `select_pole(poles, mask, f_target, window_s)` | the same `(f, inv_q)` from arrays you pass, with radius `1/window_s`; use the main window's length for either window. The choice of pole is not differentiated; the chosen pole keeps its derivative. |
 | `pole_selection_reason(poles, mask, f_target, window_s, status=None)` | on the host, `None` when a unique pole is selected, otherwise a string such as `"none within delta"`, or `"failed window: ..."` when `status` names a failed window |
+| `pole_slope(result, tangent, f_target, *, bar=None)` | on the host, a `PoleSlope` with the slopes `df` and `d_inv_q` fitted to the derivative's own record, and its `witness`; `result, tangent` come from `jax.jvp`. See [The slope when a parameter breaks a symmetry](/rfx/check/gradients/#the-slope-when-a-parameter-breaks-a-symmetry). |
 
 `gradient_witness(grad, grad_other, *, against="early_start", ringdown=None,
 bar=1e-2, bin_axis=None, pole_target=None)` takes the gradients of a selected
@@ -321,10 +322,10 @@ two-port result carries `reference_impedances` and `line_impedances`, the latter
 those of the drawn radii.
 
 **Waveguide.** Each port splits its waves with its own medium's discrete modal
-impedance. Between ports in one medium, S is the ratio of modal voltage waves,
-which equals a power-wave S when the ports also share one cross-section.
-Between ports in different media (an empty port facing a filled one),
-`normalize=False` returns the power-wave ratio `(b_i / a_j)·√(Z_j / Z_i)`;
+impedance. With `normalize=False`, S between two modes that differ in type,
+cutoff or medium (two modes of one port, guides of different width, an empty
+port facing a filled one) is the power-wave ratio `(b_i / a_j)·√(Z_j / Z_i)`;
+between equal modes that is the ratio of the voltage waves.
 `normalize=True` and `"flux"` refuse unequal media. `s21_phase_residual_deg_rms` is the RMS difference
 between the S21 phase and `−βL` for a single-mode two-port. On an empty or
 matched guide it measures the port's discretization error. With a device

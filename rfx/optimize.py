@@ -29,8 +29,9 @@ from rfx.stepping.step_count import steps_for_periods, uniform_steps_for_periods
 from rfx._internal._precision import resolve_field_dtype
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx._traced_inputs import NotJudgedTraced, host_loop
-from rfx.optimizers import _Adam
+from rfx.optimizers import _Adam, _Request
 
+import copy
 import math
 import operator
 import warnings
@@ -162,13 +163,52 @@ def _adam_update(
     return step, m, v
 
 
+def _first_step(opt, state, value, grad):
+    """The step ``opt`` takes from ``state``, and whether it is only a trial, from a copy that keeps no record."""
+    request = _Request(state.x, need_grad=True, iterate=True)
+    moved = copy.deepcopy(opt).tell(state, request, value, grad, None, None)
+    trial = getattr(moved, "trial", None)
+    step = np.asarray(moved.x if trial is None else trial, dtype=np.float64) - np.asarray(state.x, dtype=np.float64)
+    return float(np.linalg.norm(step)), trial is not None
+
+
+def _warn_held_by_floor(name, opt, state, loss, grad):
+    """Say when a small objective meets a fixed floor of the optimizer and shortens its first step.
+
+    The reference is the step for the same objective divided by its own size. The limit is half of it. The first
+    point of GCMMA is a trial that it may shorten itself, by about ten for one variable, so its limit is a
+    twentieth. An objective that is flat at the start, where the slopes of all variables together are below 1e-2
+    of its size, is not judged: the start may be its minimum. Nor is one whose typical slope exceeds 1e-4, ten
+    times the largest floor.
+    Return whether the warning was given.
+    """
+    from rfx._warning_origin import user_stacklevel
+    size, slopes = abs(float(loss)), jnp.abs(grad)
+    if not 0 < size < 1 or float(jnp.sum(slopes)) < 1e-2 * size or float(jnp.median(slopes)) > 1e-4:
+        return False
+    step, _ = _first_step(opt, state, loss, grad)
+    free, trial = _first_step(opt, state, loss / size, grad / size)
+    if not step < (0.05 if trial else 0.5) * free:
+        return False
+    share = f"about {step / free:.2g}" if step >= 1e-3 * free else "less than 0.001"
+    warnings.warn(
+        f"{name}: the objective is a small number ({float(loss):.3g} at the start), and fixed floors in the optimizer "
+        f"shorten its steps: the first {'trial ' if trial else ''}step is {share} of the step for the same objective "
+        f"divided by {size:.3g}. If the design stays near its start, divide the objective by a fixed reference in its "
+        "own units, such as the incident power or the value of a first design.", ConfigurationWarning,
+        stacklevel=user_stacklevel())
+    return True
+
+
 def _run_optimizer(
     opt, fun, x0, bounds, *, n_iters, m=0, jacobian="rev", jit,
     verbose=False, it_count=None, keep_iterates=False, name="optimize", point_map=None,
+    held=None,
 ):
     """Run one start, returning x, f0 history, optional iterates and solve counts.
 
     With point_map, record the physical input alongside each objective value.
+    Several starts share the list ``held``, so that one of them warns of a small objective.
     The optimizer and its gradients stay in the original coordinates.
     Solve counts measure mathematical solves including non-finite evaluations, excluding tracing and retries.
     """
@@ -269,6 +309,10 @@ def _run_optimizer(
         loss_history.append(loss_val)
         if iterates is not None:
             iterates.append(point)
+        if it == 0 and m == 0 and not (held and any(held)):
+            warned = _warn_held_by_floor(name, opt, state, loss, grad)
+            if held is not None:
+                held.append(warned)
 
         state = opt.tell(state, req, loss, grad, cons_values, cons_grads)
         latent = state.x
@@ -366,11 +410,13 @@ def _adam_multistart(
                                    fallback=fallback),
     )
 
+    held: list[bool] = []
+
     def _run_one(init_lat):
         latent, loss_history, latents, _solves = _run_optimizer(
             _Adam(lr, beta1, beta2, eps_adam, step_clamp), cost_fn, init_lat, None,
             n_iters=n_iters, m=0, jit=jit, verbose=verbose, it_count=it_count,
-            keep_iterates=best_iterate,
+            keep_iterates=best_iterate, held=held,
         )
 
         if loss_history:
@@ -447,6 +493,10 @@ def optimize(
 
     Refuses simulations with refinement, as the underlying ``forward()``
     path has no subgridded solve.
+
+    The optimizer holds fixed floors in the unit of the objective. For an objective far below one they shorten
+    the steps, and the design can stay at its start; a ``ConfigurationWarning`` says so. Divide such an
+    objective by a fixed reference.
 
     Parameters
     ----------

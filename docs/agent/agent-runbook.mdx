@@ -325,7 +325,7 @@ before a release. Record pass/fail
 counts in tracked release notes or a committed validation artifact suitable
 for the claim.
 
-**Before a release**, the `crossval-ladder` kind in the merge train's runner (the `crossval_ladder` cases this suite excludes, monthly and on request on remi `gpu-24gb`; results to the maintainers, records in the lab's CI record folder) must be green on the commit being released.
+**Before a release**, the `crossval-ladder` kind in the merge train's runner (the `crossval_ladder` cases this suite excludes, monthly and on request on remi `gpu-24gb`; results to the maintainers, records in the lab's CI record folder) must be green on the commit being released. So must the `highmem` tests, the GPU tests that need two cards, and the suite with the Python and JAX that `pip` gives a user of the newest Python (JAX 0.11.1 on Python 3.12). All four are run on that commit before it is tagged. A weekly result on another commit, or a run that the tag starts, does not count.
 
 The `distributed` pytest marker is declared but has zero tests; distributed coverage runs
 in the fast suite via in-file XLA host-device sentinels.

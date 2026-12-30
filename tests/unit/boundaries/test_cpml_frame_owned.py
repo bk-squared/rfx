@@ -33,7 +33,7 @@ import numpy as np
 import pytest
 
 from rfx.boundaries import cpml
-from rfx.boundaries._cpml_slab import apply_ordered, store_psi
+from rfx.boundaries._cpml_slab import apply_ordered, owned_psi
 from rfx.boundaries.electric_coefficient import material_loss_operands, in_loop_loss, dispersive_curl
 from rfx.core.yee import CurlBoundary, init_state, init_materials
 from rfx.grid import Grid
@@ -202,10 +202,10 @@ def test_frame_owned_matches_global(devices, case, medium, monkeypatch, record_p
                 def make_call(apply, kwargs, own):
                     def call(st, aux):
                         flags = []
-                        def observed_psi(old, new, window, owner):
+                        def observed_psi(new, old, owner):
                             if owner is not None:
                                 flags.append(jnp.all(jnp.isfinite(new)))
-                            return store_psi(old, new, window, owner)
+                            return owned_psi(new, old, owner)
                         def observed_ordered(field, terms):
                             for term in terms:
                                 sl,value=term[:2]
@@ -214,7 +214,7 @@ def test_frame_owned_matches_global(devices, case, medium, monkeypatch, record_p
                                 field=apply_ordered(field,[term])
                             return field
                         with monkeypatch.context() as patch:
-                            patch.setattr(cpml,'store_psi',observed_psi)
+                            patch.setattr(cpml,'owned_psi',observed_psi)
                             patch.setattr(cpml,'apply_ordered',observed_ordered)
                             state, psi=apply(st,params,aux,grid,frame=frame,owned=own,**kwargs)
                         return state,psi,jnp.stack(flags)

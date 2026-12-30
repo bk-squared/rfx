@@ -155,6 +155,16 @@ def face_windows(shape, depths, frame, periodic, grid):
     return frame, windows, psi_windows, face_depths
 
 
+def owned_psi(new, old, owner):
+    """``new`` on the shard that owns the face, ``old`` elsewhere.
+
+    Select once, before the field update reads the value. Reading the unselected
+    value there makes XLA compute psi a second time with no order against the E
+    update, and on a GPU it then copies the whole tangential E at every step.
+    """
+    return new if owner is None else jnp.where(owner, new, old)
+
+
 def store_psi(old, new, window, owner):
     """Select only the active psi rows, leaving identity padding untouched."""
     new = new.astype(old.dtype)

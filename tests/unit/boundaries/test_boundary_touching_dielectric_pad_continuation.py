@@ -368,7 +368,8 @@ def test_continuation_is_an_identity_without_absorbing_pads():
     assert pairs[0][0] is section
 
 
-def test_the_pad_beside_a_dispersive_body_holds_no_pole():
+@pytest.mark.parametrize("family", ["debye", "lorentz"])
+def test_the_smoothed_pad_beside_a_dispersive_body_holds_only_debye_poles(family):
     """A resonant pole in the pad makes a stable run diverge. The last edge inside is that of the continued body."""
     from rfx.geometry.smoothing import smoothed_shape_pairs
     from rfx.model.tensor_operands import dielectric_edges
@@ -376,14 +377,17 @@ def test_the_pad_beside_a_dispersive_body_holds_no_pole():
     sim = Simulation(freq_max=0.25 * C0 / A, domain=(SX, SY, DX), dx=DX, cpml_layers=CPML_LAYERS, mode="2d_tmz",
                      boundary=BoundarySpec.uniform("cpml"))
     w0 = 2.0 * np.pi * FCEN
-    sim.add_material("lossy", eps_r=4.0, lorentz_poles=[rfx.lorentz_pole(delta_eps=1.0, omega_0=w0, delta=w0 / 60)])
+    poles = (dict(debye_poles=[rfx.DebyePole(delta_eps=1.0, tau=1 / w0)]) if family == "debye" else
+             dict(lorentz_poles=[rfx.lorentz_pole(delta_eps=1.0, omega_0=w0, delta=w0 / 60)]))
+    sim.add_material("lossy", eps_r=4.0, **poles)
     sim.add(Box((0, WG_Y - W_WG / 2, 0), (SX, WG_Y + W_WG / 2, DX)), material="lossy")
     grid = sim._build_grid()
     pairs, _ = smoothed_shape_pairs(sim, grid)
     edges = dielectric_edges(sim, grid, sim._assemble_materials(grid)[0], pairs, (0.,), True)
-    held = np.asarray(edges.poles[1][-1][2])[:, :, grid.position_to_index((0, WG_Y, 0))[1], 0].any(axis=0)
+    held = np.asarray(edges.poles[family == "lorentz"][-1][2])[:, :, grid.position_to_index((0, WG_Y, 0))[1], 0].any(axis=0)
     low, high = grid.pad_x_lo, grid.nx - grid.pad_x_hi
-    assert held[low:high - 1].all() and not held[:low].any() and not held[high:].any()
+    assert held[low:high - 1].all() and held[:low].all() == held[high:-1].all() == (family == "debye")
+    assert family == "debye" or not (held[:low].any() or held[high:].any())
 
 
 def test_a_traced_axis_is_skipped_but_its_concrete_siblings_are_not():

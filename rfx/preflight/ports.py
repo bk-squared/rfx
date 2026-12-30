@@ -40,10 +40,8 @@ def _validate_cfg_refplane_placement(self, _w) -> None:
     planes (N and 2N cells) >= 10 cells from every port.
 
     (b) When SOME but not ALL impedance-carrying wire ports opt in, the
-    off-diagonal S entries involving a non-opted port silently stay on
-    the legacy port-cell path (only pairs where both ports opt in use
-    the plane waves) — surface that at preflight instead of letting the
-    mixed matrix pass unremarked.
+    plane waves cover only the pairs where both ports opt in. An S request
+    then refuses the model; preflight says so first.
     """
     wire_ports = [
         pe for pe in self._ports
@@ -82,9 +80,7 @@ def _validate_cfg_refplane_placement(self, _w) -> None:
             PreflightWarning(
                 f"{len(opted)} of {len(wire_ports)} impedance-carrying "
                 "wire ports opt into reference_plane_cells — "
-                "off-diagonal S entries involving a non-opted port "
-                "SILENTLY stay on the legacy port-cell path (only "
-                "pairs where BOTH ports opt in use the plane waves). "
+                "an S request then refuses the model. "
                 "Opt in every wire port of the S-matrix, or none.",
                 **finding_subjects(self, objects=wire_ports),
                 code="refplane_partial_optin",
@@ -1074,13 +1070,9 @@ def preflight_wire_port_radius(sim, warn) -> None:
         "The radius sets only the port's own pin: give a PolylineWire arm joined to it its physical "
         "radius as well, or draw the arm as a Box, because an arm with radius=0 gets thinner with "
         "every refinement. "
-        "A declared radius also adds the port contour's electric storage on the four E edges "
-        "around each port cell, which the port without a radius lacks, so S changes even at a = 0.20*d "
-        "(by up to 0.027 in S11 and S21 on a microstrip thru at d = 0.5 mm); "
-        "the declared port is the closer of the two to the parallel-plate closed form. "
         "The model needs square, "
         "locally uniform transverse cells at the port and uniform spacing "
-        "along it, and is supported on single-device run()/forward(); "
+        "along it, and is supported in run() and forward(); "
         "elsewhere it refuses.",
         **finding_subjects(sim, objects=tuple(("_ports", f["index"]) for f in findings)),
         code="wire_port_no_radius",

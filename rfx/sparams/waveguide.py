@@ -27,7 +27,7 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.measurement.waveguide_power import (
-    power_wave_defined, power_wave_pair, flux_reflection, flux_scattering, warn_power_waves,
+    power_wave_defined, power_wave_pair, flux_reflection, flux_scattering, warn_other_modes, warn_power_waves,
 )
 from rfx.measurement.waveguide_s import (
     assemble_normalized_waveguide_column,
@@ -118,11 +118,8 @@ def compute_waveguide_s_matrix(
         Controls the S-parameter extraction algorithm:
 
         ``False`` (default) — modal V/I decomposition, no reference
-        run.  Magnitude includes Yee impedance mismatch
-        (Z_TE_num/Z_TE_exact ≈ 3 % at dx/λ = 0.07).  Use for
-        |S11| of strong reflectors (PEC short, high-Q resonators)
-        where this error is smaller than the ±10–20 % round-trip
-        dispersion error introduced by ``normalize=True``.  On the
+        run.  On a settled record of an 8 or 12 cell wide guide, |S11| of a
+        metal short is 1 within 1e-4, as with ``True`` and ``"flux"``.  On the
         differentiable chain: a traced ``eps_override`` /
         ``sigma_override`` flows through it.
 
@@ -144,9 +141,9 @@ def compute_waveguide_s_matrix(
         Poynting-vector DFT (|S|² = P_flux / P_inc), phase from
         modal V/I. Both use the section at ref_offset. The reporting
         shift changes phase after sampling. The auxiliary probe_offset
-        plane does not set the matrix power. Corrects the Z_TE impedance-mismatch error
-        in S11 and the round-trip dispersion error in the
-        ``normalize=True`` diagonal formula.  Costs 2 × N_ports
+        plane does not set the matrix power. The magnitudes need no
+        mode impedance, except a reflection well below 0.03, whose size
+        is that of the modal wave.  Costs 2 × N_ports
         FDTD runs (same as ``normalize=True``).  On the
         differentiable chain like ``False``. On the uniform lane the
         result promotes field, frequency, and JAX default float precision,
@@ -157,16 +154,19 @@ def compute_waveguide_s_matrix(
         complex64 by default, complex128 under ``JAX_ENABLE_X64``.
 
         **Reference impedance.** Each port decomposes waves with its own
-        medium's Yee-discrete modal impedance. On ``False``, unequal
-        media use the power-wave ratio ``(b_i / a_j) * sqrt(Z_j / Z_i)``.
-        Equal media retain the voltage-wave ratio exactly. ``True`` and
+        medium's Yee-discrete modal impedance. Two modes that differ in
+        type, cutoff or medium use the power-wave ratio
+        ``(b_i / a_j) * sqrt(Z_j / Z_i)``; between equal modes that ratio
+        is the voltage-wave ratio exactly. ``True`` and
         ``"flux"`` require equal port media and use a homogeneous reference
         filled with that medium. ``"flux"`` takes |S_ij| from
         the power ratio and its phase from the same modal waves.
-        The returned matrix therefore equals a power-wave S only
-        when every port shares one cross-section and mode — the
-        validated scope (straight guides and same-guide junctions).
-        Ports with dissimilar cross-sections are outside it.
+        Validated on straight guides and same-guide junctions; ports
+        of different cross-section are tested on one width step with
+        ``False`` (column power within 1 % of 1). ``True`` and ``"flux"``
+        refuse a port whose guide walls are drawn inside the domain,
+        because the empty reference run lacks them; ``"flux"`` takes
+        ``port_reference_sims`` that keep them.
 
         **Multimode.**  ``n_modes > 1`` on any port is assembled on
         the host for every ``normalize`` value and is outside the
@@ -221,8 +221,9 @@ def compute_waveguide_s_matrix(
         come from ``pec_axes`` so that vacuum reference already carries the
         guided ``P_inc`` correctly. For a junction the interior PEC septum /
         branch is stripped from the vacuum reference, which then radiates
-        into free space: ``P_inc`` is mis-normalized and every ``|S|``
-        inflates (non-passive). Passing ``port_reference_sims[i]`` = the
+        into free space: ``P_inc`` is mis-normalized and ``|S|`` is wrong,
+        so ``normalize=True`` and ``'flux'`` are refused wherever drawn metal
+        closes a port's aperture. Passing ``port_reference_sims[i]`` = the
         matched straight guide for driven arm ``i`` moves ``P_inc`` toward
         the true single-mode guided incident power (PEC-folded identically
         to the device run).
@@ -285,10 +286,7 @@ def compute_waveguide_s_matrix(
             "compute_waveguide_s_matrix(normalize=False): S21 and "
             "S-parameter phase include Yee numerical dispersion. "
             "normalize=True also retains propagation between the declared "
-            "planes, using the reference incident wave for every entry. "
-            "For |S11| of strong reflectors (PEC short, resonators) "
-            "normalize=False is more accurate — see the normalize "
-            "parameter docstring.", AccuracyWarning,
+            "planes, using the reference incident wave for every entry.", AccuracyWarning,
             stacklevel=2,
         )
     entries = _waveguide_stages._validate_waveguide_ports(
@@ -435,6 +433,13 @@ def compute_waveguide_s_matrix(
         _reference_medium, debye, entries, freqs, grid, lorentz, materials,
         n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
     )
+    if normalize and port_reference_sims is None:
+        from rfx.boundaries.waveguide_edges import refuse_walls_missing_from_reference
+        refuse_walls_missing_from_reference(
+            self, grid, lambda: declaration_variant(
+                _empty_waveguide_reference(self), _waveguide_ports=list(self._waveguide_ports)), normalize=normalize)
+    if normalize == "flux" and not has_multimode:
+        warn_other_modes(raw_cfgs, [entry.name for entry in entries])
 
     def _flatten_cfgs(cfgs):
         out = []
@@ -814,7 +819,12 @@ def _compute_waveguide_s_matrix_nu(
     medium_cfgs = resolve_preflight_port_configs(
         self, grid, medium_cfgs, eps_override=eps_override, sigma_override=sigma_override)
     warn_power_waves(medium_cfgs)
+    if _flux_mode:
+        warn_other_modes(medium_cfgs, [entry.name for entry in entries])
     reference = _empty_waveguide_reference(self, _reference_medium(medium_cfgs, normalize))
+    from rfx.boundaries.waveguide_edges import refuse_walls_missing_from_reference
+    refuse_walls_missing_from_reference(
+        self, grid, lambda: declaration_variant(reference, _waveguide_ports=entries), normalize=normalize)
 
     port_freqs = resolve_waveguide_port_freqs(self, entries[0])
     for entry in entries[1:]:

@@ -9,7 +9,9 @@ def refuse_other_s_drives(sim):
     if sim._coaxial_ports and sim._ports:
         names = [f'_ports[{i}] ({"add_source/add_polarized_source" if p.is_soft_source else "add_port"}, impedance={p.impedance})'
                  for i, p in enumerate(sim._ports)]
-        raise RfxUnsupported('add_coaxial_port(): S request refuses other excitations: ' + '; '.join(names) + '; use compute_s_params=False to run without S')
+        way = ('use compute_s_params=False to run without S' if all(p.is_soft_source for p in sim._ports)
+               else 'a model with a coaxial port takes no other port, with or without S: remove it')
+        raise RfxUnsupported('add_coaxial_port(): S request refuses other excitations: ' + '; '.join(names) + '; ' + way)
 
 
 def refuse_off_record_steps(sim, steps):

@@ -1090,7 +1090,8 @@ def replay_smatrix_from_port_vi_dump(dump: PortVIDump) -> PortSMatrixObservable:
             f"this V/I dump {reason}, so the sign of its "
             "stored voltages is unknown. Call replay_smatrix_from_vi_dump with its arrays and "
             "diagonal_frame='port_branch' for terminal voltages and currents into the DUT, or "
-            "'negated_receive' for an older rfx lumped dump")
+            "'driven_terminal' or 'negated_receive' for a lumped dump of an older rfx: the first where its stored "
+            "voltage has the opposite sign at the driven port too")
     power_wave = diagonal_frame == "power_wave"
     return replay_smatrix_from_vi_dump(
         dump.voltages,

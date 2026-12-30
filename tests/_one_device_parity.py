@@ -47,12 +47,12 @@ def scene(kind, *, boundary="pec", graded=False, drop=False, seam=None):
                            ((source_x, .004, .004), "ez")):
         sim.add_probe(pos, component)
     poles = {}
-    if kind == "debye" and not drop:
+    if kind in ("debye", "mixed") and not drop:
         poles["debye_poles"] = [DebyePole(delta_eps=1., tau=1e-11)]
-    if kind == "lorentz" and not drop:
+    if kind in ("lorentz", "mixed") and not drop:
         poles["lorentz_poles"] = [LorentzPole(
             omega_0=2*np.pi*8e9, delta=2*np.pi*1e9, kappa=(2*np.pi*8e9)**2)]
-    if kind in ("debye", "lorentz"):
+    if kind in ("debye", "lorentz", "mixed"):
         sim.add_material("pole", eps_r=3., **poles)
         sim.add(Box((-1., .002, .002), (1., .006, .006)), material="pole")
     if kind == "film" and not drop:

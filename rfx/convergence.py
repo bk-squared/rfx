@@ -288,28 +288,28 @@ class ConvergenceResult:
         return {"two_point": " (assumed: two meshes)",
                 "roundoff": " (assumed: two of the finest meshes agree to rounding)"}.get(source or "", "")
 
-    def _distance_from_finest(self) -> np.ndarray:
-        finest = self.metrics[int(np.argmin(self.dx_values))]
-        return np.abs(self.metrics - finest) / (abs(finest) or 1.0)
-
     @property
     def absolute_errors(self) -> np.ndarray:
         """Absolute differences from the extrapolate in the metric's units."""
         return np.abs(self.metrics - self.extrapolated)
 
-    def _error_column(self) -> tuple[np.ndarray, str]:
-        """The errors that the report shows, and whether they are relative, absolute or against the finest mesh."""
+    def _error_column(self) -> tuple[np.ndarray, bool]:
+        """Return distances and whether they use the metric's original units."""
         if self._no_limit() is not None:
-            return self._distance_from_finest(), "finest"
+            finest = self.metrics[int(np.argmin(self.dx_values))]
+            distances = np.abs(self.metrics - finest)
+            if finest == 0:
+                return distances, True
+            return distances / abs(finest), False
         if self.extrapolated == 0:
-            return self.absolute_errors, "absolute"
-        return self.errors, "relative"
+            return self.absolute_errors, True
+        return self.errors, False
 
     def plot(self, *, ax=None, title: str = "Mesh Convergence"):
         """Plot the metric and error against cell size.
 
-        A zero limit uses absolute errors. If any of these are zero,
-        linear axes keep those samples visible.
+        A zero limit or zero finest-mesh reference uses absolute distances.
+        Linear axes keep zero distances visible in metric units.
 
         Parameters
         ----------
@@ -356,10 +356,10 @@ class ConvergenceResult:
         ax1.legend()
         ax1.grid(True, alpha=0.3)
 
-        errors, column = self._error_column()
-        scale = 1 if column == "absolute" else 100
+        errors, in_metric_units = self._error_column()
+        scale = 1 if in_metric_units else 100
         nonzero = errors > 0
-        if column == "absolute" and np.any(errors == 0):
+        if in_metric_units and np.any(errors == 0):
             ax2.plot(self.dx_values * 1e3, errors, "s-", color="C1")
         elif np.any(nonzero):
             ax2.loglog(self.dx_values[nonzero] * 1e3,
@@ -371,9 +371,13 @@ class ConvergenceResult:
                            label=f"Order {self.order:.1f} slope{self._order_origin()}")
                 ax2.legend()
         ax2.set_xlabel("Cell size dx (mm)")
-        ax2.set_ylabel({"relative": "Relative error (%)", "absolute": "Absolute error (metric units)",
-                        "finest": "Difference from the finest mesh (%)"}[column])
-        ax2.set_title("Relative error undefined at zero limit" if column == "absolute" else "Convergence Rate")
+        if no_limit is not None:
+            units = "metric units" if in_metric_units else "%"
+            ax2.set_ylabel(f"Distance from the finest mesh ({units})")
+        else:
+            ax2.set_ylabel("Absolute error (metric units)" if in_metric_units else "Relative error (%)")
+        ax2.set_title("Relative error undefined at zero limit"
+                      if in_metric_units and no_limit is None else "Convergence Rate")
         ax2.grid(True, alpha=0.3, which="both")
 
         fig.tight_layout()
@@ -392,19 +396,25 @@ class ConvergenceResult:
             Multi-line summary table.
         """
         no_limit = self._no_limit()
-        errors, column = self._error_column()
-        heading = {"relative": "Rel. Error", "absolute": "Abs. Error", "finest": "vs. finest"}[column]
-        lines = ["Mesh Convergence Summary", "=" * 50]
+        errors, in_metric_units = self._error_column()
+        heading = "Abs. Error" if in_metric_units else "Rel. Error"
+        if no_limit is not None:
+            heading = "Distance from the finest mesh"
+        header = f"{'dx (mm)':>10s}  {'Metric':>14s}  {heading:>12s}"
+        rule_width = max(50, len(header))
+        lines = ["Mesh Convergence Summary", "=" * rule_width]
         if self.tracked is not None:
             lines.append(self.tracked)
-        if column == "absolute":
-            lines.append("Relative error is undefined at zero. Absolute errors use metric units.")
-        lines.append(f"{'dx (mm)':>10s}  {'Metric':>14s}  {heading:>12s}")
-        lines.append("-" * 50)
+        if in_metric_units:
+            lines.append("The finest mesh gives zero. Distances use metric units." if no_limit is not None
+                         else "Relative error is undefined at zero. Absolute errors use metric units.")
+        width = max(12, len(heading))
+        lines.append(header)
+        lines.append("-" * rule_width)
         for dx, m, e in zip(self.dx_values, self.metrics, errors):
-            value = f"{e:12.6g}" if column == "absolute" else f"{e*100:11.4f}%"
+            value = f"{e:{width}.6g}" if in_metric_units else f"{e*100:{width-1}.4f}%"
             lines.append(f"{dx*1e3:10.4f}  {m:14.6g}  {value}")
-        lines.append("-" * 50)
+        lines.append("-" * rule_width)
         if no_limit is None:
             lines.append(f"Extrapolated value : {self.extrapolated:.6g}")
             lines.append(f"Convergence order  : {self.order:.2f}{self._order_origin()}")

@@ -214,7 +214,7 @@ def test_a_negative_pin_length_is_refused(options):
         sim.run(n_steps=2, skip_preflight=True)
 
 
-def test_the_absorber_reads_the_fixed_end_width_beside_a_window():
+def test_a_host_reader_gets_the_fixed_end_width_beside_a_window():
     nominal = np.full(24, H)
 
     def ends(delta):

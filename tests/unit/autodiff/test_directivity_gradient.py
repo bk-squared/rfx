@@ -209,3 +209,29 @@ def test_maximize_directivity_logratio_factory_matches_flag():
     assert float(fac(r)) == float(flag(r))
     g = float(jax.grad(lambda s: maximize_directivity_logratio(np.pi / 2, 0.0)(_forward_lossy(s)))(jnp.asarray(_S0)))
     assert np.isfinite(g) and abs(g) > 1e-7
+
+
+@pytest.mark.parametrize("periodic", (False, True))
+def test_value_and_slope_do_not_depend_on_the_drive(periodic):
+    from rfx import Simulation
+    from rfx.boundaries.spec import BoundarySpec
+
+    objective = maximize_directivity(0.0, 0.0)
+    corners = (((0., 0., .004), (.02, .02, .016)) if periodic else ((.004,) * 3, (.016,) * 3))
+
+    def read(amplitude):
+        boundary = BoundarySpec(x="periodic", y="periodic", z="cpml") if periodic else "cpml"
+        sim = Simulation(freq_max=10e9, domain=(.02,) * 3, dx=2e-3, boundary=boundary, cpml_layers=4)
+        sim.add_source((.01,) * 3, "ex", waveform=GaussianPulse(f0=6e9, bandwidth=.6, amplitude=amplitude))
+        sim.add_ntff_box(corner_lo=corners[0], corner_hi=corners[1], freqs=np.array([6e9]))
+        shape = sim.freeze_mesh().shape
+
+        def loss(value):
+            eps = jnp.ones(shape, jnp.float32).at[5:8, 5:8, 9:].set(value)
+            return objective(sim.forward(eps_override=eps, n_steps=150, skip_preflight=True))
+
+        return np.array(jax.value_and_grad(loss)(jnp.float32(2.0)))
+
+    strong, weak = read(1.0), read(2.0 ** -40)
+    assert strong[1] != 0
+    np.testing.assert_allclose(weak, strong, rtol=1e-6)

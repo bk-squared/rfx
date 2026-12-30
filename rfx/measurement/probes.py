@@ -16,7 +16,7 @@ import jax.numpy as jnp
 
 from rfx.core.dft_utils import dft_window_weight as _dft_window_weight
 from rfx.core.scale import Scaled, scaled_sums, wave_ratio
-from rfx.measurement.dft import phase as _dft_phase, accumulate as _accumulate, compensated_add
+from rfx.measurement.dft import admit_window, phase as _dft_phase, accumulate as _accumulate, compensated_add
 from rfx.measurement.plan import field_channel
 from rfx.measurement.plane_records import dft_plane_shape
 from rfx.grid import Grid
@@ -84,7 +84,7 @@ def init_dft_probe(
         index=idx,
         component=component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
     )
 
@@ -97,12 +97,15 @@ def update_dft_probe(
     """Accumulate one timestep into the running DFT.
 
     X(f) += x(t) * exp(-j*2π*f*t) * dt
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
     """
     field = getattr(state, probe.component)
     value = field[probe.index[0], probe.index[1], probe.index[2]]
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, field_channel(probe.component)) / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     compensation = jnp.zeros_like(probe.accumulator) if probe.compensation is None else probe.compensation
     new_acc, compensation = compensated_add(probe.accumulator, compensation, value * phase * dt * weight)
 
@@ -394,7 +397,7 @@ def init_sparam_probe(
         port_index=idx,
         component=port.component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         v_ref_dft=zeros,
     )
@@ -461,7 +464,7 @@ def update_sparam_probe(
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
     i_phase = (_dft_phase(state.step-1, probe.freqs, dt, 'H') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     new_v = probe.v_dft + v * phase * dt * weight
     new_i = probe.i_dft + i * i_phase * dt * weight
     new_vinc = probe.v_inc_dft + v_inc * phase * dt * weight
@@ -493,7 +496,7 @@ def update_lumped_drive_ref_probe(
     """
     v_ref = port_voltage(state, grid, port)
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window,
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window,
                                 probe.window_alpha)
     old_ref = probe.v_ref_dft if probe.v_ref_dft is not None else 0.0
     return probe._replace(v_ref_dft=old_ref + v_ref * phase * dt * weight)
@@ -652,21 +655,24 @@ def init_dft_plane_probe(
         accumulator=acc, compensation=jnp.zeros_like(acc), freqs=freqs,
         component=component, axis=axis, index=index,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         region=region, image=int(image),
     )
 
 
 def update_dft_plane_probe(probe: DFTPlaneProbe, state, dt: float) -> DFTPlaneProbe:
-    """Accumulate a plane with its physical component clock."""
+    """Accumulate a plane with its physical component clock.
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
+    """
     from rfx.measurement.accumulators import plane_sample
     sample = plane_sample(state, probe.component, probe.axis, probe.index, probe.region)
     compensation = jnp.zeros_like(probe.accumulator) if probe.compensation is None else probe.compensation
     total, compensation = _accumulate(
         (probe.accumulator, compensation), sample, state.step-1, probe.freqs, dt, field_channel(probe.component),
-        total_steps=probe.total_steps, window=probe.window, alpha=probe.window_alpha,
-        window_step=state.step)
+        total_steps=probe.total_steps, window=probe.window, alpha=probe.window_alpha)
     return probe._replace(accumulator=total, compensation=compensation)
 
 
@@ -802,7 +808,7 @@ def init_flux_monitor(
         dA=dA, dA2=dA2, normal_h_zero=normal_h_zero,
         normal_h_weights=normal_h_weights, normal_periodic="xyz"[axis] in periodic_axes,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2, image=image,
     )
@@ -811,7 +817,11 @@ def init_flux_monitor(
 def update_flux_monitor(
     mon: FluxMonitor, state, dt: float,
 ) -> FluxMonitor:
-    """Accumulate one timestep of E and H tangential fields."""
+    """Accumulate one timestep of E and H tangential fields.
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
+    """
     from rfx.measurement.accumulators import flux_samples
     from rfx.measurement.flux_weights import flux_regions
     values = flux_samples(state, mon.axis, mon.index, _FLUX_COMPONENTS[mon.axis],
@@ -824,7 +834,7 @@ def update_flux_monitor(
         updates[name], updates['c_' + name] = _accumulate(
             (total, compensation), value, state.step-1, mon.freqs, dt,
             'E' if k < 2 else 'H', total_steps=mon.total_steps,
-            window=mon.window, alpha=mon.window_alpha, window_step=state.step)
+            window=mon.window, alpha=mon.window_alpha)
     return mon._replace(**updates)
 
 
@@ -842,7 +852,12 @@ def flux_spectrum(mon: FluxMonitor, *, exact_f64: bool = False) -> jnp.ndarray:
     The per-cell E×H* products of weak fields on fine cells lie below the
     float32 minimum normal (~1.18e-38), where XLA flushes them to zero. The
     sum is therefore formed from fields scaled to order one at each frequency
-    and the scale goes back in afterwards, also under jit/grad.
+    and the scale goes back in afterwards, also under jit.
+
+    In single precision do not differentiate a ratio of two small powers: its
+    ``jax.grad`` is NaN, and the gradient of one power near 1e-26 can be wrong
+    without a message. Differentiate ``log(out) - log(incident)``, or divide by
+    the power of a reference run taken as a constant.
 
     With x64 disabled a power that is itself below ~1.18e-38 still returns
     0.0. Eager calls compare the zeros with a float64 NumPy recompute of the
@@ -1159,7 +1174,7 @@ def init_wire_sparam_probe(
         port_index=mid_idx,
         component=port.component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         v_port_dft=zeros,
         v_ref_dft=zeros,
@@ -1211,7 +1226,7 @@ def update_wire_sparam_probe(
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
     i_phase = (_dft_phase(state.step-1, probe.freqs, dt, 'H') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     new_v = probe.v_dft + v * phase * dt * weight
     new_i = probe.i_dft + i_val * i_phase * dt * weight
     new_vinc = probe.v_inc_dft + v_inc * phase * dt * weight
@@ -1244,7 +1259,7 @@ def update_wire_drive_ref_probe(
     """
     v_ref = wire_port_voltage(state, grid, port, pec_edge_masks=pec_edge_masks)
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window,
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window,
                                 probe.window_alpha)
     old_ref = probe.v_ref_dft if probe.v_ref_dft is not None else 0.0
     return probe._replace(v_ref_dft=old_ref + v_ref * phase * dt * weight)

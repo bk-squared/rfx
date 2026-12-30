@@ -6,6 +6,7 @@ import itertools
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.extend.core import get_opaque_trace_state
 from jax.sharding import NamedSharding, PartitionSpec as P
 
 from rfx._traced_check import _callback_transport, _host_with_concrete_leaves, host_flag
@@ -21,7 +22,7 @@ class _Pending:
     """
 
     def __init__(self, outer=None):
-        self.trace = jax.core.get_opaque_trace_state()
+        self.trace = get_opaque_trace_state()
         self.flags = []
         self.failures = {} if outer is None else outer.failures
         self.tickets = itertools.count(1) if outer is None else outer.tickets
@@ -94,7 +95,7 @@ def collecting():
     is not collected.
     """
     pending = _pending.get()
-    return pending is not None and pending.trace == jax.core.get_opaque_trace_state()
+    return pending is not None and pending.trace == get_opaque_trace_state()
 
 
 def ask(question, *operands):

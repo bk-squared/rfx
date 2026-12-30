@@ -122,6 +122,10 @@ def minimize(
 ) -> MinimizeResult:
     """Minimise a JAX-traceable objective over a few scalar parameters.
 
+    The optimizer holds fixed floors in the unit of the objective. For an objective far below one they shorten
+    the steps, and the design can stay at its start; a ``ConfigurationWarning`` says so. Divide such an
+    objective by a fixed reference.
+
     Parameters
     ----------
     fun : callable

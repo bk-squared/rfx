@@ -79,8 +79,9 @@ the xz plane. Use `polarization="s"` for TE and `"p"` for TM; `"s"` at 0 is `"ez
 
 Use zero degrees for the normal Ey source (default differentiated Gaussian).
 For oblique TM use a magnitude above 0.01° and below 90°.
-The modulated Gaussian drives a magnetic sheet with peak increment
-`amplitude` divided by the vacuum impedance, signed by the x direction.
+With the modulated Gaussian, `amplitude` is the peak of |E| of the arriving wave,
+at every angle, for a narrow pulse. For TM its Ey part is `amplitude` times the
+cosine of the angle.
 
 **Uniform 2-D drives.** Every active source and driven port must use a field
 carried by the model. For normal incidence in `mode="2d_tez"` (Ex, Ey, Hz),
@@ -143,9 +144,11 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
   permittivity with a smoothed pin.
 - `excite=False`: a matched load only, no source. Use it for ports that only
   receive.
-- `direction`: outward normal of the port (`"+x"`, `"-x"`, `"+y"`, `"-y"`),
-  used to split V and I into incoming and outgoing waves. Detected from the
-  nearest face if omitted.
+- `direction` (`"+x"`, `"-x"`, `"+y"`, `"-y"`): with `reference_plane_cells`,
+  specify the wire port's outward normal. rfx places the reference planes
+  in the opposite direction, into the device. Without reference planes,
+  changing `direction` leaves the S-parameters of lumped and wire ports
+  unchanged. Resumable runs accept only `None` or `"-x"`.
 - `terminates`: the conductor(s) this port ends, given as the shape or the
   number of its `add(...)` call, counted from 0. A line should end at its ports, not in the
   absorber.
@@ -169,7 +172,7 @@ lp.add_lumped_rlc((0.015, 0.015, 0.016), "ez", R=50.0, C=1e-12,
 
 print(lp.s_matrix_lane())                                   # run(compute_s_params=True)
 print(lp.preflight_sparameters(calculator="run").ok)
-result = lp.run(n_steps=600, compute_s_params=True,
+result = lp.run(n_steps=1000, compute_s_params=True,
                 s_param_freqs=np.linspace(1e9, 5e9, 9))
 print(result.s_params.shape)                                # (n_ports, n_ports, n_freqs)
 ```
@@ -193,6 +196,10 @@ Puts an R, L and/or C in one cell, updated with the fields. `topology` is
 `"series"` or `"parallel"`. Set unused values to 0. A series element with only
 one non-zero value is folded into the cell's material, so give at least two
 to get the series circuit.
+
+An element one cell wide adds a series inductance that the real part does not
+have and that grows as the mesh is refined. Under a pad wider than one cell, spread the
+element over every edge row across the pad, with its values scaled ([how](/rfx/model/ports/#lumped-circuit-elements)).
 
 `add_lumped_rlc` is **not** a port. It embeds a circuit element in the FDTD
 update, but it is not a reflection-referenced port: it fixes no reference
@@ -226,9 +233,10 @@ a short probe array downstream of the feed.
   z.
 - `impedance`: the port's reference impedance in ohms. S is referred to it;
   the line's analytic impedance is reported as `line_impedances`.
-- `mode`: `"laplace"` (default, quasi-TEM) or `"uniform"`. `"eigenmode"`
-  runs only for an x-directed port on a uniform mesh on one device, and its
-  S-parameters are not validated.
+- `mode`: `"laplace"` (default, quasi-TEM) or `"uniform"`. On a graded mesh
+  `"uniform"` gives the declared load; the default does not. `"eigenmode"`
+  does not run: its solver is not wired in, and every call raises
+  `NotImplementedError`.
 - `n_probe_offset`, `n_probe_spacing`: in cells. Left at `None`, each is set
   from a length and counted again at run time in the cells where the probes
   lie. The offset starts at the larger of five substrate heights, over which
@@ -341,8 +349,9 @@ A port measures at `freqs`, or at `n_freqs` points from `freq_max/10` to
 `freq_max` when `freqs` is not given (50 by default), on every path.
 Every path that takes several waveguide ports (`forward()`, a graded `run()`
 and `compute_waveguide_s_matrix()`) refuses ports whose bins differ: declare
-the same `freqs`, or the same `n_freqs`, on every port. A uniform `run()` takes
-one waveguide port.
+the same `freqs`, or the same `n_freqs`, on every port. One
+`run()` or `forward()` record drives at most one waveguide port: declare the
+others with `amplitude=0.0`, or use `compute_waveguide_s_matrix()` for the full matrix.
 
 ```python
 wg = Simulation(freq_max=12e9, domain=(0.10, 0.023, 0.010), dx=1e-3,
@@ -394,8 +403,9 @@ See the complete example below.
 | coax, two-port | `compute_coaxial_two_port(*, n_steps=6000, freqs=None, n_freqs=11, cpml_axes=None, probe_count=None, probe_start_cells=None, probe_spacing_cells=None, feed_impedance=None, eps_scale=None, ...)` | `CoaxialTwoPortResult` |
 
 Result fields are listed on [Results & Observables](/rfx/api/results/#s-parameter-results).
-`run(compute_s_params=True)` handles lumped and wire ports only. It does not
-dispatch to the other families.
+`run(compute_s_params=True)` handles lumped and wire ports, and S11 of one coaxial
+port ([above](#ports); experimental, one device). It does not dispatch to the calculators of
+the other families.
 
 **Let rfx choose.** `sim.compute_s_matrix(method=None, **kwargs)` reads the
 registered ports, calls the matching calculator and forwards your keyword
