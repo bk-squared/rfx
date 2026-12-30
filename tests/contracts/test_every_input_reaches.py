@@ -1,8 +1,8 @@
 """Change one declared input at a time and look at every consumer of the design (#1961).
 
-For each leaf of a design document a consumer (a run path, an exporter, a file that describes a run) must do one of
-four things: give another output, refuse the design, give a new message that names the input, or have its reason in
-``unread`` below. A consumer that does none of them drops the input without a word.
+For every changeable position in each scene, require a changed output or a refusal naming the input.
+A documented non-use applies only to the specified consumer or scene. Warnings alone cannot show use.
+Print each untested path and its reason with pytest -s. Unset options need their own scenes.
 
 Only measured quantities of a run count as its output. A result also repeats some inputs (a monitor holds its window and
 its frequencies, a script the hash of the design), and an input that reaches nothing but its own copy is dropped all the
@@ -12,9 +12,6 @@ same.
 import dataclasses
 import re
 import warnings
-import zlib
-from collections import defaultdict
-from functools import partial
 from typing import Any, Callable, NamedTuple
 
 import jax
@@ -47,7 +44,7 @@ def bodies(**mesh):
     sim.add_material("lossy", eps_r=4., sigma=.02, debye_poles=[DebyePole(delta_eps=1., tau=1e-11)])
     sim.add_material("ferrite", eps_r=2., mu_r=1.5)
     sim.add(Box((.003, .002, .002), (.005, .004, .004)), material="lossy")
-    sim.add(Cylinder((.008, .007, .003), .0015, .002, axis="z"), material="ferrite")
+    sim.add(Cylinder((.008, .007, .003), .0015, .004, axis="z"), material="ferrite")
     sim.add(Sphere((.009, .003, .006), .0015), material="ferrite")
     sim.add(Box((.007, .002, .002), (.009, .003, .003)), material="pec")
     sim.add_thin_conductor(Box((.002, .006, .007), (.005, .008, .007)), sigma_bulk=1e4, thickness=1e-6)
@@ -145,13 +142,14 @@ def wave():
 
 
 def cell(*, n_freqs=3, **analysis):
-    """The Kerr slab ends inside the cell so moving the probe across the incident plane changes its trace."""
+    """End the slab inside both periodic axes and sample the default frequency band."""
     sim = Simulation(freq_max=15e9, domain=(.006, .006, .014), dx=1e-3, cpml_layers=4,
                      boundary=BoundarySpec(x="periodic", y="periodic", z="cpml"))
     sim.add_material("slab", eps_r=3., chi3=1e3)
-    sim.add(Box((0, 0, .007), (.006, .004, .009)), material="slab")
+    sim.add(Box((0, 0, .007), (.004, .004, .009)), material="slab")
     sim.add_floquet_port(.004, axis="z", f0=8e9, bandwidth=.8, n_freqs=n_freqs, **analysis)
     sim.add_probe((.003, .003, .011), "ex")
+    sim.add_dft_plane_probe(axis="z", coordinate=.011, component="ex", n_freqs=3, name="band")
     return sim
 
 
@@ -164,11 +162,11 @@ def coax():
 
 
 def driven_guide():
-    """A short guide with a slab, a driven waveguide port and a listening one."""
+    """A partial slab breaks the transverse symmetry of the driven guide."""
     sim = Simulation(freq_max=20e9, domain=(.030, .012, .006), dx=1e-3, cpml_layers=4,
                      boundary=BoundarySpec(x="cpml", y="pec", z="pec"))
     sim.add_material("slab", eps_r=2.)
-    sim.add(Box((.013, 0, 0), (.016, .012, .006)), material="slab")
+    sim.add(Box((.013, 0, 0), (.016, .009, .004)), material="slab")
     for x, direction, name, amplitude in ((.006, "+x", "left", 1.), (.024, "-x", "right", 0.)):
         sim.add_waveguide_port(x, direction=direction, n_freqs=3, f0=15e9, bandwidth=.5, probe_offset=4, ref_offset=2,
                                amplitude=amplitude, name=name)
@@ -218,9 +216,11 @@ def _measured(run):
         planes = getattr(result, "dft_planes", None) or {}
         fluxes = getattr(result, "flux_monitors", None) or {}
         guides = getattr(result, "waveguide_sparams", None) or {}
+        ports = getattr(result, "waveguide_ports", None) or {}
         far = getattr(result, "ntff_data", None)
         return {"far": {} if far is None else {name: getattr(far, name) for name in BOX_FACES},
                 "guides": {name: [guide.s11, guide.s21, guide.s_driven] for name, guide in guides.items()},
+                "guide_probes": {name: [port.v_probe_t, port.i_probe_t] for name, port in ports.items()},
                 "time_series": result.time_series, "s_params": getattr(result, "s_params", None),
                 "state": {} if state is None else {n: getattr(state, n) for n in state._fields if n[:2] in FIELDS},
                 "planes": {name: plane.accumulator for name, plane in planes.items()},
@@ -242,13 +242,16 @@ MONITORS = {"boundary.legacy": NO_ABSORBER, "observables.flux_monitors[].n_freqs
 ON_AXIS = "an oblique direction is matched to the mesh within it, and this wave runs along an axis"
 LOSSLESS = "add_pinned_sheet: the sheet is lossless metal whatever this value is"
 LISTENS = "this port has amplitude 0, so its pulse is never sent"
-GUIDE = {"geometry[0].shape.params.corner_hi[2]": BOARD_EDGE,
+GUIDE_FACES = {"boundary.faces_declared": "these side walls remain PEC whether declared explicitly or inherited"}
+GUIDE = {**GUIDE_FACES,
          "excitations.waveguide_ports[1].f0": LISTENS, "excitations.waveguide_ports[1].bandwidth": LISTENS}
 REFINED = {**PULSE_GIVEN, "boundary.legacy": NO_ABSORBER,
            "refinement.validation": "it decides which checks come before the run, not what is solved"}
 WAVE = {"excitations.tfsf.direction_tol_deg": ON_AXIS, "excitations.tfsf.max_component": ON_AXIS,
         "pinned_sheets[].sigma_bulk": LOSSLESS, "pinned_sheets[].thickness": LOSSLESS}
-FEED_SCENES = {wave: WAVE, cell: {}, coax: {}, driven_guide: GUIDE}
+FLOQUET = {"excitations.floquet_ports[].n_freqs": "the run returns fields without a Floquet spectrum",
+           "excitations.floquet_ports[].scan_phi": "azimuth is unused at normal incidence"}
+FEED_SCENES = {wave: WAVE, cell: FLOQUET, coax: {}, driven_guide: GUIDE}
 RUN_SCENES = {
     bodies: {**PULSE_GIVEN, "thin_conductors[].shape.params.corner_hi[2]":
              "a sheet of up to one cell takes the node plane nearest its middle, and one cell more is a tie"},
@@ -266,12 +269,7 @@ class Consumer(NamedTuple):
     scenes: dict
     unread: dict[str, str] = {}
     marks: tuple = ()
-    all_positions: bool = False
 
-
-file_consumer = partial(Consumer, all_positions=True)
-FACES_IN_SPEC = {"boundary.faces_declared": "boundary.spec names the kind of every face, and an absorbing side beside a "
-                 "full guide is refused either way; the flag only words that refusal"}
 
 CONSUMERS = {
     "run": Consumer(_measured(lambda sim: sim.run(n_steps=STEPS)), RUN_SCENES, NOT_READ_BY_A_RUN),
@@ -288,25 +286,25 @@ CONSUMERS = {
                                   n_steps=_steps(sim), port_s11_freqs=FREQS if sim._coaxial_ports else None)),
                               FEED_SCENES, NOT_READ_BY_A_RUN,
                               (pytest.mark.slow,)),
-    "openems": file_consumer(_script("emit_openems_script"), {
+    "openems": Consumer(_script("emit_openems_script"), {
         board: {},
         microstrip: {"geometry[0].shape.params.corner_hi[0]": BOARD_EDGE,
                      "geometry[0].shape.params.corner_hi[1]": BOARD_EDGE}},
         {"domain.freq_max": "the ports' pulses and dx= are given; the script takes its band from the pulses"}),
-    "meep": file_consumer(_script("emit_meep_script"), {cavity: {
+    "meep": Consumer(_script("emit_meep_script"), {cavity: {
         "boundary.legacy.cpml_kappa_max": NO_ABSORBER,
         "*.allow_in_absorber": "every script says that the flag only admits an entry and changes no field",
         "observables.flux_monitors[].n_freqs": COUNT_WITH_FREQS,
         "observables.flux_monitors[].dft_window_alpha": "only the rect window is exported, and it has no taper"}}),
-    "cst": file_consumer(_script("emit_cst_script"), {guide: FACES_IN_SPEC, dipole: {}, board: {}}),
-    "hfss": file_consumer(_script("emit_hfss_script"), {guide: FACES_IN_SPEC, dipole: {}, board: {}}),
-    "sdf": file_consumer(lambda document, sim, folder: export_geometry_sdf(sim, resolution=.5e-3), {bodies: {}}, {
+    "cst": Consumer(_script("emit_cst_script"), {guide: GUIDE_FACES, dipole: {}, board: {}}),
+    "hfss": Consumer(_script("emit_hfss_script"), {guide: GUIDE_FACES, dipole: {}, board: {}}),
+    "sdf": Consumer(lambda document, sim, folder: export_geometry_sdf(sim, resolution=.5e-3), {bodies: {}}, {
         "domain.freq_max": SHAPES_ONLY, "mesh": "the field has its own resolution", "solver": SHAPES_ONLY,
         "boundary": "a wall matters only to a shape that ends at it", "materials": SHAPES_ONLY,
         "geometry[].material_name": SHAPES_ONLY, "thin_conductors[].sigma_bulk": SHAPES_ONLY,
         "thin_conductors[].thickness": SHAPES_ONLY, "thin_conductors[].eps_r": SHAPES_ONLY,
         "excitations": SHAPES_ONLY, "observables": SHAPES_ONLY}),
-    **{kind: file_consumer(_record(kind), {bodies: {}, monitors: {}}) for kind in RECORDS},
+    **{kind: Consumer(_record(kind), {bodies: {}, monitors: {}}) for kind in RECORDS},
 }
 
 
@@ -329,16 +327,8 @@ def flat(value, path=""):
 
 
 def kind_of(path):
-    """The entry a leaf stands for: list positions, coordinates and faces stand for one another."""
+    """Normalize indices only for looking up documented non-uses."""
     return re.sub(r"\[\d+\]", "[]", re.sub(r"spec\.[xyz]\.(lo|hi)", "spec", path))
-
-
-def one_of_each(document):
-    """One leaf for each kind of entry. Which axis or list position it takes differs from entry to entry."""
-    groups = defaultdict(list)
-    for path, _ in leaves(document):
-        groups[kind_of(path)].append(path)
-    return [members[zlib.crc32(kind.encode()) % len(members)] for kind, members in groups.items()]
 
 
 def names_of(path):
@@ -357,56 +347,72 @@ def words_for(path, document):
     words = {path, [key for key in keys if not key.isdigit()][-1]}
     if path.startswith(("excitations.", "observables.")) and "]" in path:
         words.add(path[:path.index("]") + 1])
+    if path.endswith(".excite"):
+        words.add("no excited port")
     if path.startswith("excitations.coaxial_ports["):
         words.add("add_coaxial_port()")
-    if path.startswith("boundary.spec."):
-        words.add("on all six faces")
-    if path.rpartition(".")[2] in ("material_name", "mode_type"):
-        words.add(f" {dict(leaves(document))[path]}")
+    if path.startswith("boundary.spec.") and keys[-1] in ("lo", "hi"):
+        words = {path, "_".join(keys[-2:]), "on all six faces"}
+    if path.endswith(".material_name"):
+        words.add(str(dict(leaves(document))[path]))
+    if path.startswith("excitations.waveguide_ports[") and path.endswith(".mode_type"):
+        port = document["excitations"]["waveguide_ports"][int(keys[2])]
+        m, n = port["mode"]
+        words.add(f"{port['mode_type']}{m}{n}")
+        if port["mode_type"] == "TM":
+            words.add(f"TM modes require m >= 1 and n >= 1, got ({m}, {n})")
     if path.startswith(("geometry[", "thin_conductors[")):
+        if ".shape." in path:
+            words.add(f"{keys[0]}[{keys[1]}].shape")
         entry = document[keys[0]][int(keys[1])]
         words |= {f"{keys[0]}[{keys[1]}]", entry["shape"]["kind"], repr(entry.get("material_name", ""))}
     words |= {"solver.precision": {"float16"}, "solver.snap": {"realized"}}.get(path, set())
-    return {word.lower() for word in words}
+    return {word.lower().strip() for word in words if word.strip()}
+
+
+def names_input(refusal, path, document):
+    text = str(refusal).lower()
+    return any(re.search(rf"(?<![\w.]){re.escape(word)}(?!\w|\.\w|\[)", text)
+               for word in words_for(path, document))
 
 
 def outcome(consumer, document, folder):
-    """``(output, messages)``, or the refusal itself as the output."""
-    with warnings.catch_warnings(record=True) as caught:
+    """Measure output or return the refusal. Preflight may echo even unused inputs."""
+    with warnings.catch_warnings(record=True):
         warnings.simplefilter("always")
         try:
-            output = dict(flat(consumer.read(document, simulation_from_design(document), folder)))
+            return dict(flat(consumer.read(document, simulation_from_design(document), folder)))
         except (ValueError, TypeError, NotImplementedError) as refusal:
-            output = refusal
-    return output, {str(warning.message) for warning in caught}
+            return refusal
 
 
 def silent_inputs(consumer, unread, document, folder):
-    first, said = outcome(consumer, document, folder)
+    first = outcome(consumer, document, folder)
     assert not isinstance(first, Exception), f"the scene itself is refused: {first}"
     assert first, "the scene gives no output"
     wrong = []
-    paths = (path for path, _ in leaves(document)) if consumer.all_positions else one_of_each(document)
-    for number, path in enumerate(paths):
+    for number, (path, _) in enumerate(leaves(document)):
         if number % CACHED == CACHED - 1:
             jax.clear_caches()
         try:
             changed = change_leaf(document, path)
-        except Unmapped:
+        except Unmapped as exc:
+            print(f"untested {path} ({exc})")
             continue
         place = folder / str(number)
         place.mkdir()
-        output, now = outcome(consumer, changed, place)
-        words = words_for(path, changed)
+        output = outcome(consumer, changed, place)
         why = reason_for(path, unread)
         if isinstance(output, Exception):
-            if not any(word in f" {output}".lower() for word in words):
+            if not names_input(output, path, changed):
                 wrong.append(f"{path}: refused without its name: {type(output).__name__}: {str(output)[:200]}")
         elif output != first:
             if why and set(names_of(path)[:3]) & set(unread):
                 wrong.append(f"{path}: it moves the output, but `unread` says: {why}")
-        elif why is None and not any(word in message.lower() for message in now - said for word in words):
-            wrong.append(f"{path}: another value gives the same output and no message")
+        elif why is None:
+            wrong.append(f"{path}: another value gives the same output without refusal")
+        else:
+            print(f"documented non-use {path} ({why})")
     jax.clear_caches()
     return wrong
 
@@ -431,12 +437,50 @@ def test_full_slab_refuses_unused_tau():
         refined(tau=.7).run(n_steps=1)
 
 
+def test_refinement_refusal_names_the_magnetic_wall():
+    document = change_leaf(design_to_dict(refined()), "boundary.spec.y.hi")
+    with pytest.raises(RfxUnsupported, match=r"\by_hi\b"):
+        simulation_from_design(document).run(n_steps=1)
+
+
+def test_refusal_names_the_requested_mode():
+    path = "excitations.waveguide_ports[0].mode_type"
+    doc = change_leaf(design_to_dict(driven_guide()), path)
+    assert names_input(ValueError("TM modes require m >= 1 and n >= 1, got (1, 0)"), path, doc)
+    assert not names_input(ValueError("TM modes require m >= 1 and n >= 1, got (0, 1)"), path, doc)
+    assert not names_input(ValueError("TM mode unavailable"), path, doc)
+
+
+def test_refusal_names_the_wall():
+    path = "boundary.spec.y.hi"
+    assert names_input(ValueError("requires PEC on y_hi"), path, {})
+    assert not names_input(ValueError("within tolerance"), path, {})
+    assert not names_input(ValueError("boundary.spec.x.hi is invalid"), path, {})
+    assert not names_input(ValueError("excitations.waveguide_ports[0].direction invalid"),
+                           "excitations.waveguide_ports[0].bandwidth", {})
+    field = "excitations.waveguide_ports[0].bandwidth"
+    assert names_input(ValueError("invalid bandwidth"), field, {})
+    assert names_input(ValueError(f"{field} invalid"), field, {})
+    assert not names_input(ValueError("excitations.waveguide_ports[1].bandwidth invalid"), field, {})
+
+
 def test_a_dropped_input_is_found(tmp_path):
     """The check itself: a consumer that reads only the first probe is caught at other inputs."""
     consumer = Consumer(lambda document, sim, folder: {"x": document["observables"]["probes"][0]["position"]}, {})
     wrong = silent_inputs(consumer, {}, design_to_dict(monitors()), tmp_path)
     assert any(line.startswith("domain.extent") for line in wrong)
     assert any(line.startswith("excitations.lumped_ports[") for line in wrong)
+
+
+def test_preflight_echo_cannot_replace_a_material_response(tmp_path, capsys):
+    def probe(document, sim, folder):
+        warnings.warn(f"eps_r={document['materials']['lossy']['eps_r']}", ConfigurationWarning)
+        return {"x": document["observables"]["probes"][0]["position"]}
+
+    consumer = Consumer(probe, {})
+    wrong = silent_inputs(consumer, {}, design_to_dict(bodies()), tmp_path)
+    assert any(line.startswith("materials.lossy.eps_r:") for line in wrong)
+    assert "untested mesh.dx_profile" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("options", [{}, {"boundary": "cpml"}], ids=["default", "cpml"])

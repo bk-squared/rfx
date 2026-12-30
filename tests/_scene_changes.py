@@ -13,7 +13,7 @@ results as they were. ``leaf`` changes one declared input, so a result must move
 
 ``run=`` replaces ``sim.run``: any function of a ``Simulation`` that returns a
 result, an array or a mapping of arrays. An entry that a change has no rule for
-raises :class:`Unmapped` with the path of the entry. Nothing is skipped.
+raises :class:`Unmapped` with the path of the entry. Callers that continue must report the untested path and reason.
 
 Positions. A point entry sits on the edge or face its component names, half a cell
 beyond the nearest node along a displaced axis. ``mirror`` keeps that place: a
@@ -959,6 +959,11 @@ def change_leaf(document: dict, path: str) -> dict:
         node = out
         for key in keys[:-1]:
             node = node[key]
+        if names == ["thin_conductors", "shape", "params", "corner_lo"]:
+            upper = document["thin_conductors"][keys[1]]["shape"]["params"]["corner_hi"]
+            if other > upper[keys[-1]]:
+                said = "the lower film corner would exceed the upper corner"
+                continue
         node[keys[-1]] = other
         _settle(out, names)
         try:
@@ -977,6 +982,9 @@ def _other_values(document, names, value):
         if last == "material_name":
             known = [*document["materials"], "pec", "vacuum"]
             return [n for n in known if n != value]
+        if names[:2] == ["boundary", "spec"] and last in ("lo", "hi") and value == "pec":
+            if document["boundary"]["legacy"]["cpml_layers"] == 0:
+                return ["pmc"]
         return [c for c in CHOICES.get(last, ()) if c != value]
     if isinstance(value, int):
         return [value + 1, value - 1, value + 2]
