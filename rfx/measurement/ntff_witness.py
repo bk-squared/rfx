@@ -207,9 +207,11 @@ def judge_far_field(ff, data, plan, *, reference=None):
     it is taken off one bin at a time.
 
     The record and the far field add the same samples in two orders, so they
-    may differ by rounding: in single precision by at most 4.4 units in the
-    last place of the size of the terms, measured up to 8 wavelengths. The
-    limit is 16 units, and at most 1e-3 of the field.
+    may differ by rounding. In single precision that was at most 4.4 units in
+    the last place of the size of the terms in the band of the pulse, and more
+    where the pulse is weak. Up to 16 units count as rounding: they refuse only
+    a direction of which they are more than 1e-3. A larger difference refuses
+    the frequency.
 
     The larger component tail from the two windows is propagated through
     power and grid-peak directivity. Hidden modes remain unobservable.
@@ -255,13 +257,17 @@ def judge_far_field(ff, data, plan, *, reference=None):
         rel, floor = (1e-10, 1e-12) if channels.dtype == np.complex128 else (1e-5, 1e-7)
         limit = rel * np.linalg.norm(values, axis=1, keepdims=True) + floor * np.max(abs(values))
         finite = np.isfinite(y).all() and np.isfinite(values).all()
-        if finite and channels.dtype != np.complex128 and np.any(abs(replay-values) > limit):
+        off = abs(replay-values)
+        rounded = np.zeros(len(values), dtype=bool)
+        if finite and channels.dtype != np.complex128 and np.any(off > limit):
             runs = (data,) if reference is None else (data, reference)
             rounding = 16 * 2.**-24 * _size_of_terms(runs, plan, k, bin_index)
-            limit = np.maximum(limit, np.minimum(rounding, 1e-3 * np.linalg.norm(values, axis=1, keepdims=True)))
+            usable = np.maximum(limit, 1e-3 * np.linalg.norm(values, axis=1, keepdims=True))
+            limit = np.maximum(limit, rounding)
+            rounded = np.any(off > usable, axis=1)
         if not finite:
             reason = reason or 'ntff:witness-nonfinite-or-unrequested-direction'
-        elif np.any(abs(replay-values) > limit):
+        elif np.any(off > limit):
             reason = reason or 'ntff:witness-reproduction'
         if not reason:
             share = drive_tail_share(plan.known_drives, plan.dt, len(y), [frequency])
@@ -281,11 +287,13 @@ def judge_far_field(ff, data, plan, *, reference=None):
                 reason = '; '.join(detail['reasons'])
             tails = detail['bound'].reshape(-1, 2)
         norm = np.linalg.norm(values, axis=1)
-        b = np.linalg.norm(tails, axis=1)
+        b = np.linalg.norm(tails, axis=1) + np.where(rounded, np.linalg.norm(off, axis=1), 0.)
         for d, direction in enumerate(directions):
             why = reason
             if norm[d] < 1e-6 * np.max(norm) or norm[d] == 0:
                 why = why or 'ntff:witness-absolute-floor'
+            if rounded[d]:
+                why = why or 'ntff:witness-rounding exceeds 1e-3 of the field in this direction'
             if not np.isfinite(b[d]):
                 why = why or 'ntff:witness-nonfinite-tail'
             if b[d] > 1e-2 * norm[d]:
