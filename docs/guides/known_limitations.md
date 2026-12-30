@@ -513,6 +513,26 @@ from `compute_far_field_jax` and is below about 4e-19 V s, as in models at 300 G
 time; one frequency read in two batches differed by 1 % in the fields: use a fixed `n_steps` and no
 `radiated_flux_box`, or one batch.
 
+### On a mesh with traced cell widths, metal that owns no cell is left out without a message.
+
+Tracker: #3981
+
+A `PolylineWire` with `radius=0` and `material="pec"`, and a PEC `Cylinder`, `Sphere` or `Box` that covers no cell centre,
+are missing from a run whose cell widths are traced (`jax.jit`, `jax.jvp`, `jax.grad`), with and without
+`nominal_profiles`. The record is that of the model without them: in a closed 24 x 14 x 6 mm box on 1 mm cells it was 98 %
+of its peak off for a wire across the box. With concrete widths the wire runs, and a body thinner than a cell is refused.
+Before you trace the widths, run the model once with concrete ones, and draw a wire with a radius above 0 and give
+`nominal_profiles`.
+
+### With `precision="mixed"` a weak drive loses digits without a message.
+
+Tracker: #3696
+
+Half precision keeps all its digits only above 6.1e-5, and the magnetic field of a wave (A/m) is its electric field (V/m)
+over 377. Against `precision="float32"`, at 6 GHz on 1 mm cells, the record of a probe 7 cells from a point source was 3 to
+5 % of its peak off at 1 to 100 V/m, about 20 % at 0.1 V/m and unusable at 0.01 V/m. A plane wave was 0.6 % off at 1 V/m,
+1.8 % at 0.01 V/m and 14 % at 0.001 V/m. Use `precision="float32"`, the default, wherever a weak field is read.
+
 ## General constraints
 
 ### Small conductivity losses can give biased decay and Q in float32
