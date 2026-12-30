@@ -64,6 +64,14 @@ def plate(sim, x):
     sim.add(Box((x[7] + .6*D, 3*D, 0.), (x[7] + .9*D, 11*D, 4*D)), material="pec")
 
 
+def plate_over_a_centre(sim, x):
+    sim.add(Box((x[7] + .35*D, 3*D, 0.), (x[7] + .65*D, 11*D, 4*D)), material="pec")
+
+
+def one_cell(sim, x):
+    sim.add(Box((x[7], 3*D, 0.), (x[8], 11*D, 4*D)), material="pec")
+
+
 def empty(sim, x):
     pass
 
@@ -121,10 +129,10 @@ def test_a_move_that_keeps_the_cells_runs_under_jit_and_equals_the_redrawn_model
     assert np.max(abs(np.asarray(record(0., body)) - redrawn)) > 1e-3*np.max(abs(redrawn))
 
 
-@pytest.mark.parametrize("body, thing", [(pin, "Cylinder"), (plate, "Box")])
+@pytest.mark.parametrize("body, thing", [(pin, "Cylinder"), (plate, "Box"), (plate_over_a_centre, "Box")])
 @pytest.mark.parametrize("nominal", [True, False], ids=["nominal widths", "none"])
 @pytest.mark.parametrize("call", ["jvp", "jit"])
-def test_metal_without_a_cell_is_refused_and_not_left_out(body, thing, nominal, call):
+def test_metal_thinner_than_a_cell_is_refused_and_not_left_out(body, thing, nominal, call):
     with pytest.raises(Exception, match=f"PEC {thing} 'pec' is thinner than one cell|the {thing} of 'pec' holds no cell"):
         jax.block_until_ready(CALLS[call](lambda d: record(d, body, steps=8, nominal=nominal), 0.))
 
@@ -136,6 +144,11 @@ def test_a_wire_of_radius_zero_follows_its_nodes_in_every_model(options):
     moved = np.asarray(jax.jit(lambda d: record(d, wire, **options))(.8*D))
     drawn = np.asarray(record(.8*D, wire, walls=options.get("walls", "pec")))
     assert np.abs(moved - drawn).max() < 1e-4*np.abs(drawn).max()
+
+
+def test_metal_one_cell_thick_runs_without_nominal_widths():
+    drawn = np.asarray(record(0., one_cell))
+    assert np.abs(np.asarray(jax.jit(lambda d: record(d, one_cell, nominal=False))(0.)) - drawn).max() < 1e-4*np.abs(drawn).max()
 
 
 def test_a_wire_without_nominal_widths_is_refused():

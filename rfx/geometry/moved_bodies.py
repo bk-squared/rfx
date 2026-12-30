@@ -98,6 +98,7 @@ class MovedBodies:
         self.nominal = nominal_mesh(grid)
         self.live = grid, coords, centres, cell_sizes, domain_faces
         self.metal: list = []
+        self.unsized: list = []
         self.boxes: list = []
         self.counts: list = []
         self.names: list = []
@@ -116,11 +117,14 @@ class MovedBodies:
         grid = self.live[0]
         if mask is None or not (hasattr(grid, "is_traced") and any(grid.is_traced(a) for a in "xyz")):
             return
-        if self.nominal is not None and not _traced_shape(shape):
-            from rfx.geometry.rasterize_grid import classify_pec_entry
-            drawn, nodes, middles, sizes, faces = self.drawn
-            classify_pec_entry(shape, nodes, middles, sizes, name=name, part=part,
-                               grid=drawn if drawn.periodic_axes else None, domain_faces=faces)
+        if not _traced_shape(shape):
+            if self.nominal is not None:
+                from rfx.geometry.rasterize_grid import classify_pec_entry
+                drawn, nodes, middles, sizes, faces = self.drawn
+                classify_pec_entry(shape, nodes, middles, sizes, name=name, part=part,
+                                   grid=drawn if drawn.periodic_axes else None, domain_faces=faces)
+            if getattr(shape, "points", None) is None and (self.nominal is None or any(map(is_tracer, self.drawn[3]))):
+                self.unsized.append((shape, name, part))
         self.metal.append((_named(shape, name), jnp.any(mask)))
         self.add(shape, mask, name)
 
@@ -146,6 +150,18 @@ class MovedBodies:
 
     def refuse(self):
         """Stop the run in every calling mode when a body changed its cells, or a metal volume has none."""
+        if self.unsized:
+            from rfx.geometry.rasterize_grid import _refuse_subcell, _subcell_axes
+            from rfx.materials.thin_conductor import sheet_bounds
+            thin = tuple((*sheet_bounds(shape), shape, name, part) for shape, name, part in self.unsized)
+
+            def size(nodes, sizes):
+                for low, high, *body in thin:
+                    if low is not None and (short := _subcell_axes(low, high, nodes, sizes)):
+                        _refuse_subcell(short, *body)
+
+            _, nodes, _, sizes, _ = self.live
+            _stop("size of a metal volume", size, (nodes.x, nodes.y, nodes.z), tuple(sizes))
         if self.metal:
             metal, held = zip(*self.metal)
 
