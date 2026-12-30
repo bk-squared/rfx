@@ -160,7 +160,7 @@ def export_training_data(
         message = "Sweep dt must give one finite positive time step per sample"
         try:
             dt = np.asarray(steps)
-        except (TypeError, ValueError) as exc:
+        except ValueError as exc:
             raise ValueError(message) from exc
         if (dt.shape != (outputs.shape[0],) or dt.dtype.kind not in "iuf"
                 or not np.all(np.isfinite(dt) & (dt > 0))):

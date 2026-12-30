@@ -87,3 +87,20 @@ def test_invalid_dt_preserves_existing_archive(tmp_path, vmapped, steps):
     with pytest.raises(ValueError, match="dt"):
         export_training_data(sweep, output_path=path)
     assert path.read_bytes() == before
+
+
+def test_traced_dt_preserves_the_host_conversion_error(tmp_path):
+    import jax
+    import jax.numpy as jnp
+
+    path = tmp_path / "training.npz"
+
+    def export(dt):
+        sweep = VmapSweepResult(np.ones((2, 3, 1)), "width", np.arange(2), dt=dt)
+        export_training_data(sweep, output_path=path)
+        return dt
+
+    steps = jnp.asarray([1e-12, 2e-12])
+    with pytest.raises(jax.errors.TracerArrayConversionError):
+        jax.jvp(export, (steps,), (jnp.ones_like(steps),))
+    assert not path.exists()
