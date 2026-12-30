@@ -621,8 +621,8 @@ and leave smoothing off.
 Tracker: #2755
 
 The absorber copies the width of the last cell before it. With `NominalProfile(cells, traced_cells=(first, last))` and a window
-that leaves this cell out, the absorber takes the declared width, and the derivative by this cell lacks that part without a
-message, with and without smoothing. In a box of 12 cells with an absorber at both ends it was 1.3 % off at the first cell and 27 %
+that leaves this cell out, the loss of the absorber is computed from the declared width, and the derivative by this cell lacks
+that part without a message, with and without smoothing. In a box of 12 cells with an absorber at both ends it was 1.3 % off at the first cell and 27 %
 at the last. The other cells are not affected. To differentiate by such a cell, put it into `traced_cells`.
 
 ### Subpixel smoothing with dispersive materials
