@@ -364,7 +364,7 @@ Relative permittivity 38, with 0.2 mm of it past the last line of a 1 mm mesh:
 | 3-D, metal lid drawn as a `Box` or as a `Cylinder` | 9 % high |
 | 3-D, round metal post 14 mm across standing on the dielectric | about 35 % high |
 
-**A finer mesh can hide it:** the post gives 1.165 GHz on 1 mm cells and 1.158 GHz on 0.5 mm, where about 0.86 GHz is right.
+A finer mesh can hide it: the post gives 1.165 GHz on 1 mm cells and 1.158 GHz on 0.5 mm, where about 0.86 GHz is right.
 On 0.333 mm cells more than half a cell lies there, and it gives 0.856 GHz. In `run()` preflight says "All checks passed" for
 the post and the `Cylinder` lid; for a `Box` lid, and in `sim.preflight()`, it names the metal's faces. No message names the
 dielectric.
