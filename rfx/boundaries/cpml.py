@@ -218,8 +218,9 @@ def _get_axis_cell_sizes(grid):
     The pads copy the cell itself, so a derivative by it has to reach the absorber.
     """
     def width(axis, side):
-        cells = grid.cells(axis) if hasattr(grid, "cells") else None
-        return cells[0 if side == "lo" else -1] if is_tracer(cells) else grid.boundary_cell(axis, side)
+        if hasattr(grid, "cells") and is_tracer(cells := grid.cells(axis)):
+            return cells[0 if side == "lo" else -1]
+        return grid.boundary_cell(axis, side)
 
     return tuple(width(axis, side) for axis in "xyz" for side in ("lo", "hi"))
 
