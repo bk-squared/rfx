@@ -67,13 +67,13 @@ def _stage_bytes(n, shape, pencil_parameter, rank=None):
     return 0
 
 
-def _judging_bytes(n_steps, channels, itemsize, windows, drives, *, subtracted):
+def _judging_bytes(n_steps, channels, itemsize, windows, drives, *, subtracted, face_cells=0):
     """``(held, fit, passing)``: arrays of judging one bin, beside its records, weights and pencil stages.
 
     ``held`` is the complex128 working copy, alive throughout, and the drives. ``fit`` is the detrended window with its
     thinned or rescaled copy, alive with a stage. ``passing`` is the largest of what comes and goes without a stage:
-    the subtracted record, one block of the replay, the drives in float64, the scale of the record, the filter
-    cascade and the spectrum of the window.
+    the subtracted record, one block of the replay, the terms of one direction on the largest face, the drives in
+    float64, the scale of the record, the filter cascade and the spectrum of the window.
     """
     from rfx.measurement.ringdown_tail import DFT_CHUNK
 
@@ -84,6 +84,7 @@ def _judging_bytes(n_steps, channels, itemsize, windows, drives, *, subtracted):
     fit = 32*longest*channels
     passing = max(itemsize*n_steps*channels if subtracted else 0,
                   block*max(40, 24 + 16*channels),
+                  18*itemsize*face_cells,
                   18*n_steps + 48*block if drives else 0,
                   26*n_steps*channels,
                   16*longest*channels + 48*(longest + filters)*(channels + 1))
@@ -118,9 +119,9 @@ def prepare_projection(box, grid, declaration, n_steps, *, freq_max, source_end=
     if int(n_steps) != n_steps or n_steps < 1:
         raise ValueError('ntff:witness-record: positive integer n_steps required')
     nf, nd = len(bins), len(directions)
-    A = 2 * ((box.i_hi-box.i_lo)*(box.j_hi-box.j_lo)
-             + (box.i_hi-box.i_lo)*(box.k_hi-box.k_lo)
-             + (box.j_hi-box.j_lo)*(box.k_hi-box.k_lo))
+    faces = ((box.i_hi-box.i_lo)*(box.j_hi-box.j_lo), (box.i_hi-box.i_lo)*(box.k_hi-box.k_lo),
+             (box.j_hi-box.j_lo)*(box.k_hi-box.k_lo))
+    A = 2 * sum(faces)
     itemsize = np.dtype(ntff_accum_dtype(field_dtype)).itemsize
     storage = int(2 * nf * nd * n_steps * itemsize) * records
     weights = int(A * nf * nd * 4 * 2 * itemsize)
@@ -150,7 +151,8 @@ def prepare_projection(box, grid, declaration, n_steps, *, freq_max, source_end=
     setup = setup_bytes(box, grid, nf, nd, itemsize)
     memory['setup_workspace_bytes'] = setup
     drives = tuple(np.asarray(drive) for drive in known_drives)
-    held, fit, passing = _judging_bytes(int(n_steps), 2*nd, itemsize, windows, drives, subtracted=records > 1)
+    held, fit, passing = _judging_bytes(int(n_steps), 2*nd, itemsize, windows, drives, subtracted=records > 1,
+                                         face_cells=max(faces))
     judging = held + max(passing, fit + max(stages, default=0))
     memory['judging_bytes'], memory['fit_bytes'] = held, fit
     peak = max(weights + setup, resident + judging)
@@ -182,11 +184,32 @@ def allocate_projection(plan, dtype):
                       len(plan.declaration.directions), 2), dtype=dtype)
 
 
+def _size_of_terms(runs, plan, k, bin_index):
+    """Sum of the magnitudes added for each component: face terms of the far field, and steps of its record.
+
+    The rounding of a sum follows this size, not the size of the sum, which is small near a null of the pattern.
+    """
+    faces = ('x_lo', 'x_hi', 'y_lo', 'y_hi', 'z_lo', 'z_hi')
+    size = np.zeros((len(plan.declaration.directions), 2))
+    for run in runs:
+        size += plan.dt * np.abs(np.asarray(run.witness_channels)[:, k]).sum(axis=0, dtype=float)
+        for weights, name in zip(plan.weights, faces):
+            spectrum = jnp.abs(getattr(run, name)[bin_index].reshape(-1, 4))
+            for d in range(len(size)):
+                size[d] += np.asarray(jnp.einsum('scp,sc->p', jnp.abs(weights[k, d]), spectrum))
+    return size
+
+
 def judge_far_field(ff, data, plan, *, reference=None):
     """Judge each declared output with the conditional in-band model bound.
 
     ``reference`` is the record of a run that ``ff`` already has subtracted;
     it is taken off one bin at a time.
+
+    The record and the far field add the same samples in two orders, so they
+    may differ by rounding: in single precision by at most 4.4 units in the
+    last place of the size of the terms, measured up to 8 wavelengths. The
+    limit is 16 units, and at most 1e-3 of the field.
 
     The larger component tail from the two windows is propagated through
     power and grid-peak directivity. Hidden modes remain unobservable.
@@ -231,7 +254,12 @@ def judge_far_field(ff, data, plan, *, reference=None):
         replay = plain_dft(y, plan.dt, [frequency])[0].reshape(-1, 2)
         rel, floor = (1e-10, 1e-12) if channels.dtype == np.complex128 else (1e-5, 1e-7)
         limit = rel * np.linalg.norm(values, axis=1, keepdims=True) + floor * np.max(abs(values))
-        if not np.isfinite(y).all() or not np.isfinite(values).all():
+        finite = np.isfinite(y).all() and np.isfinite(values).all()
+        if finite and channels.dtype != np.complex128 and np.any(abs(replay-values) > limit):
+            runs = (data,) if reference is None else (data, reference)
+            rounding = 16 * 2.**-24 * _size_of_terms(runs, plan, k, bin_index)
+            limit = np.maximum(limit, np.minimum(rounding, 1e-3 * np.linalg.norm(values, axis=1, keepdims=True)))
+        if not finite:
             reason = reason or 'ntff:witness-nonfinite-or-unrequested-direction'
         elif np.any(abs(replay-values) > limit):
             reason = reason or 'ntff:witness-reproduction'

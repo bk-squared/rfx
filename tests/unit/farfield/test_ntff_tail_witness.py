@@ -335,3 +335,22 @@ def test_projection_setup_refused_before_weights_when_only_resident_arrays_fit(m
         with pytest.raises(RfxRefusal, match="ntff:witness-memory: .*setup_workspace="):
             prepare_projection(box, grid, spec, 8, freq_max=10e9,
                                field_dtype=np.float64, **settings)
+
+
+def test_rounding_near_a_null_of_a_large_box_is_not_taken_for_a_fault():
+    import rfx
+
+    directions = ((np.pi/2, 0.), (.001, .2))
+    sim = rfx.Simulation(freq_max=80e9/3, domain=(.2,)*3, dx=4e-3, boundary='cpml', cpml_layers=8)
+    sim.add_source((.1,)*3, 'ez', waveform=rfx.GaussianPulse(f0=16e9, bandwidth=.5), amplitude_kind='current')
+    sim.add_ntff_box((.045,)*3, (.155,)*3, np.array([16e9]), witness=rfx.NTFFWitness((0,), directions))
+    result = sim.run(n_steps=300, compute_s_params=False, skip_preflight=True)
+
+    def reasons(data):
+        far = rfx.compute_far_field(data, result.ntff_box, result.grid, np.array([.001, np.pi/2]), np.array([0., .2]))
+        return [entry['reason'] for entry in far.witness['bins'][0]['E']]
+
+    record = np.asarray(result.ntff_data.witness_channels)
+    late = np.concatenate([np.zeros_like(record[:1]), record[:-1]])
+    assert 'ntff:witness-reproduction' not in reasons(result.ntff_data)
+    assert reasons(result.ntff_data._replace(witness_channels=late)) == ['ntff:witness-reproduction']*2
