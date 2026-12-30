@@ -677,6 +677,16 @@ message. Beside a rod one edge was 4.5 in the compiled call and 3.8, the right v
 `forward()` refuse a `Box` with traced corners, so only a direct caller meets this. Give the ends over the period as plain
 numbers and trace only the others.
 
+### `export_geometry_sdf` gives no derivative, and exports a hole as solid while one is taken
+
+Tracker: #2755
+
+The exported distance field is right for plain values. Under `jax.jvp` or `jax.grad` two things are wrong without a message.
+The slope by the size of a shape is 0: for a ball of 3.2 mm radius on 1 mm samples the sum of all distances really changes
+by -1960 m per metre of radius. And a vacuum shape inside a dielectric becomes solid when its permittivity is the value the
+derivative is taken by: in a block with a hole of 3 mm radius 88 of 1728 samples changed their sign. Call it on plain values
+only, and take a slope from the difference of two plain calls, with a step of about one sample.
+
 ### On a mesh with traced cell widths, metal that owns no cell is left out without a message
 
 Tracker: #3981
