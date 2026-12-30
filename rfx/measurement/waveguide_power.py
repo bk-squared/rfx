@@ -177,11 +177,12 @@ def warn_other_modes(cfgs, names):
         if not others:
             continue
         (kind, m, n), first = min(others.items(), key=lambda item: item[1])
+        needed = max(2, sum(f <= cutoffs[own] for f in cutoffs.values()))
         warnings.warn(AccuracyWarning(
             f"compute_waveguide_s_matrix(normalize='flux') takes |S| from the whole power through a port's plane. At "
             f"port {name!r} {kind}{m}{n} travels as well as {own[0]}{own[1]}{own[2]}, from {first / 1e9:.4g} GHz: above "
             "that, power the device puts into it is counted as that of the port's own mode. Give the ports "
-            f"n_modes={len(others) + 1} to have S of each mode, or read the wave of the port's own mode with "
+            f"n_modes={needed} to have S mode by mode, lowest cutoff first, or read the wave of the port's own mode with "
             "normalize=False (normalize=True on a graded mesh)."), stacklevel=user_stacklevel())
 
 

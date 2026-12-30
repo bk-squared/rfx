@@ -401,10 +401,13 @@ def test_drawn_side_walls_are_refused_for_ports_with_two_modes(before_step):
 
 
 @pytest.mark.parametrize("graded", [False, True])
-@pytest.mark.parametrize("mode, top, named", [((1, 0), 18e9, "TE20 travels as well as TE10, from 13.6"),
-                                              ((2, 0), 18e9, "TE10 travels as well as TE20, from 6.8"),
-                                              ((1, 0), 13e9, None)])
-def test_flux_with_one_mode_names_another_mode_that_travels(graded, mode, top, named, monkeypatch):
+@pytest.mark.parametrize("mode, top, height, named, modes", [
+    ((1, 0), 18e9, 0.004, "TE20 travels as well as TE10, from 13.6", 2),
+    ((2, 0), 18e9, 0.004, "TE10 travels as well as TE20, from 6.8", 2),
+    ((1, 0), 18e9, 0.010, "TE20 travels as well as TE10, from 13.6", 2),
+    ((0, 1), 18e9, 0.010, "TE10 travels as well as TE01, from 6.8", 3),
+    ((1, 0), 13e9, 0.004, None, None)])
+def test_flux_with_one_mode_names_another_mode_that_travels(graded, mode, top, height, named, modes, monkeypatch):
     import jax
 
     class Stepped(Exception):
@@ -415,7 +418,7 @@ def test_flux_with_one_mode_names_another_mode_that_travels(graded, mode, top, n
 
     monkeypatch.setattr(jax.lax, "scan", scan)
     kwargs = dict(dy_profile=np.full(22, 1e-3)) if graded else {}
-    sim = Simulation(freq_max=20e9, domain=(0.080, 0.022, 0.004), dx=1e-3, cpml_layers=10,
+    sim = Simulation(freq_max=20e9, domain=(0.080, 0.022, height), dx=1e-3, cpml_layers=10,
                      boundary={"x": "cpml", "y": "pec", "z": "pec"}, **kwargs)
     for x, direction in ((0.020, "+x"), (0.060, "-x")):
         sim.add_waveguide_port(x, direction=direction, mode=mode, name=direction, freqs=np.array([12.9e9, top]), f0=13e9)
@@ -425,7 +428,7 @@ def test_flux_with_one_mode_names_another_mode_that_travels(graded, mode, top, n
             sim.compute_waveguide_s_matrix(n_steps=20, normalize="flux", skip_preflight=True)
     said = [str(w.message) for w in seen if "whole power" in str(w.message)]
     assert len(said) == (2 if named else 0)
-    assert all(named in text and "n_modes=2" in text for text in said)
+    assert all(named in text and f"n_modes={modes} " in text for text in said)
 
 
 def test_the_two_ways_out_give_the_guide_with_its_walls_on_the_domain():
