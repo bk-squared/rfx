@@ -108,6 +108,36 @@ def _region_grid(grid):
     return grid._replace(**fields) if fields else grid
 
 
+def _refuse_moved_region(grid, axis, nodes, center, size, name):
+    """Refuse a run whose mesh puts an edge of the region on another node than the nominal widths do.
+
+    The edges are laid on the realized mesh as a concrete run lays them, its own middle for a default ``center`` and its
+    own ends included. An edge midway between two nodes may take either, within the rounding of the traced widths.
+    """
+    from rfx._traced_check import traced_check
+    from rfx._traced_refusal import TracedStructureRefusal
+
+    widths, letter = grid._axis_store(axis), "xyz"[axis]
+    pad_lo, pad_hi = (int(getattr(grid, f"pad_{letter}_{side}")) for side in ("lo", "hi"))
+
+    def check(realized):
+        realized = np.asarray(realized)
+        edges = np.r_[0., np.cumsum(realized[:-1], dtype=float)]
+        edges = (edges - edges[pad_lo])[pad_lo:len(realized) - pad_hi]
+        middle = (edges[0] + edges[-1]) / 2 if center is None else center
+        for side, node, end in zip(("low", "high"), nodes, (middle - size / 2, middle + size / 2)):
+            distance = abs(edges - np.clip(end, edges[0], edges[-1]))
+            now = int(np.argmin(distance))
+            if distance[node] - distance[now] > 16 * np.finfo(realized.dtype).eps * edges[-1]:
+                raise TracedStructureRefusal(
+                    f"flux monitor {name!r}: the {side} edge of its region at {letter}={end:.9g} m is on interior node "
+                    f"{node} of the declared nominal_profiles= profile, but on node {now} of the mesh the run built, so "
+                    "the run would read other cells. Set nominal_profiles to the cell widths of this run, or draw the "
+                    "region at the place it has now.")
+
+    traced_check("graded mesh", f"flux region on {letter}", check, widths)
+
+
 def resolve_flux_region(grid, entry, domain, *, warn=True):
     """Return a JSON-native finite-region record, or None for legacy full plane.
 
@@ -127,6 +157,7 @@ def resolve_flux_region(grid, entry, domain, *, warn=True):
     tangential = [i for i in range(3) if i != axis]
     point = tuple(float(entry.coordinate) if i == axis else 0.0 for i in range(3))
     index = int(position_to_index(grid, point)[axis] if nonuniform else grid.position_to_index(point)[axis])
+    built = grid
     if nonuniform:
         grid = _region_grid(grid)
     coords = coords_from_nonuniform_grid(grid) if nonuniform else coords_from_uniform_grid(grid)
@@ -158,6 +189,9 @@ def resolve_flux_region(grid, entry, domain, *, warn=True):
             indices = (nearest_uniform_index(c / cell - size[n] / (2 * cell)),
                        nearest_uniform_index(c / cell + size[n] / (2 * cell)))
         axes.append(resolve_flux_axis(edges, pad_lo, c, size[n], indices=indices))
+        if nonuniform and built.is_traced(t):
+            nodes = [cell - pad_lo for cell in axes[-1]["cell_slice"]]
+            _refuse_moved_region(built, t, nodes, c, size[n], entry.name)
     record = dict(
         name=entry.name, axis=entry.axis, lane="nonuniform" if nonuniform else "uniform",
         requested_coordinate_m=float(entry.coordinate),

@@ -155,8 +155,13 @@ widths; several windows, `traced_cells=((i0, i1), (j0, j1))`, let the cells on
 both sides of a feed move while the feed's own cells keep their width. A cell
 that moves outside every window is refused. A wire port with a radius runs on
 such a mesh only when a moving range is declared and keeps off the pin and the
-cell next to it. A flux monitor cannot form its area weights from traced cell
-widths and is refused on such a mesh: read probes instead.
+cell next to it.
+
+A flux monitor on such a mesh gives the derivative of the power through its plane,
+with `nominal_profiles` for each traced axis. The plane stays on its node and moves
+with the mesh. The edges of a finite region (`size=`) keep their nodes too: a run whose
+mesh puts one on a different node is refused. The derivative is that of the discrete
+model on this mesh, so repeat it on finer meshes before you use its value or its sign.
 
 `forward(distributed=True)`, also with `ringdown=`, takes a traced mesh on several
 devices of one process. Pin `dt=` and `dt_min_cell=`, and give `nominal_profiles`
