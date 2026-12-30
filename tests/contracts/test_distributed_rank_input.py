@@ -164,6 +164,10 @@ def exercise_programs(group):
         print(f"completed {lane}-{mode}-{boundary}", flush=True)
 
 
+class DeviceIdentityError(AssertionError):
+    """An optimized module in which a device asks for its own number."""
+
+
 def assert_clean_dumps(directory):
     modules = sorted(directory.rglob("*after_optimizations*.txt"))
     assert modules, "no optimized XLA modules were dumped"
@@ -173,12 +177,18 @@ def assert_clean_dumps(directory):
         for op in ("partition-id", "replica-id", "partition_id", "replica_id"):
             if op in text:
                 violations.append(f"{module.name}: {op}")
-    assert not violations, "device identity in optimized modules:\n" + "\n".join(violations)
+    if violations:
+        raise DeviceIdentityError("device identity in optimized modules:\n" + "\n".join(violations))
     assert any(" while(" in m.read_text() for m in modules), "no time loop was compiled"
     return len(modules)
 
 
-@pytest.mark.parametrize("group", PROGRAM_GROUPS)
+KNOWN = pytest.mark.xfail(strict=True, raises=DeviceIdentityError, reason=(
+    "bk-squared/rfx#3980: single operations on spread arrays in the gradient by cell widths ask for the device number"))
+
+
+@pytest.mark.parametrize("group", [pytest.param(group, marks=KNOWN) if group == "traced-widths" else group
+                                   for group in PROGRAM_GROUPS])
 def test_distributed_programs_have_no_device_identity(tmp_path, record_property, group):
     """A persistent compilation cache would hide the optimized modules inspected by the test."""
     root = Path(__file__).resolve().parents[2]
