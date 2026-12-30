@@ -2069,6 +2069,24 @@ these cases.
 What to do: differentiate `jnp.log(out) - jnp.log(incident)` for two planes of one run, or divide by the power of a reference run
 taken as a constant. Where the wave travels toward the low end of its axis both powers are negative: change their signs first.
 
+### With `precision="mixed"` a weak drive loses digits without a message.
+
+Tracker: #3696
+
+Half precision keeps all its digits only above 6.1e-5, and the magnetic field of a wave (A/m) is its electric field (V/m) over
+377. Largest error of a probe record against `precision="float32"`, as a share of its peak, for a plane wave at 6 GHz in an empty
+30 mm box on 1 mm cells:
+
+| Wave, V/m | 1 | 0.125 | 0.03 | 0.01 | 0.003 | 0.001 |
+|---|---|---|---|---|---|---|
+| Error | 0.2 % | 0.4 % | 0.6 % | 1.8 % | 6 % | 17 % |
+
+A point source is worse, because the field in its own cell is far stronger than the field around it: 7 cells away the record was
+4 to 5 % off at every `amplitude_kind="field"` drive from 1 to 1000 V/m a step, 19 % at 0.1 and unusable at 0.01. A port or point
+source that rounds to zero is refused; a plane wave that rounds to zero runs and warns only that no field energy was recorded.
+
+What to do: use `precision="float32"`, the default, wherever a weak field is read. Otherwise launch at least 0.1 V/m.
+
 ### With `precision="mixed"` a small forward derivative can be rounded off.
 
 Tracker: #3696
