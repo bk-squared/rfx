@@ -1077,7 +1077,7 @@ or wire port's own resistor.
 
 | Aspect | Status |
 |---|---|
-| off-diagonal magnitude | experimental; its only independent internal check is reciprocity, which warns above `reciprocity_tol` (default 0.06) |
+| off-diagonal magnitude | experimental; its only independent internal check is reciprocity between two microstrip ports, which warns above `reciprocity_tol` (default 0.06). A model with one microstrip port has no such check, because the column driven at a lumped or wire port is refused (NaN) |
 | absolute magnitude | not compared with another solver |
 | off-diagonal phase | provisional: it mixes two reference-plane conventions |
 | column power | an identity of the flux normalization, not a passivity check |
