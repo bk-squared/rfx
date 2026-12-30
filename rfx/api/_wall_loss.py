@@ -34,6 +34,8 @@ class _WallLossMixin:
         Where metal solids overlap, the one added last owns the cells, as with
         other materials: a lossy solid added after the metal it lies in keeps
         its loss. A lossy solid with no surface left is refused.
+        One wall has one metal: a face or solid that an earlier call named is
+        refused. For another metal build the model anew.
         Loss is evaluated on the grid faces, the stairs of a curved or
         slanted wall. For Cylinder, Sphere, PolylineWire, OrientedBox and
         MeshShape each stair counts for its part of the drawn surface.
@@ -72,6 +74,14 @@ class _WallLossMixin:
             faces = tuple(dict.fromkeys(faces))
         if not hasattr(self, "_wall_losses"):
             self._wall_losses = []
+        again = [f for f in faces or () if any(f in loss.faces for loss in self._wall_losses)]
+        if shape is not None and any(loss.shape is shape for loss in self._wall_losses):
+            again = [f"the {type(shape).__name__} given as shape"]
+        if again:
+            raise RfxRefusal(
+                f"add_wall_loss: {' and '.join(again)} already has a loss from an earlier call, and one wall has one "
+                "metal. Name each wall once: leave it out of the call for the others, and for a sweep over metals "
+                "build the model anew for each")
         self._wall_losses.append(WallLoss(sigma_bulk, f0, shape, tuple(faces or ())))
         return self
 

@@ -65,13 +65,16 @@ def refuse_walls_missing_from_reference(sim, grid, reference, *, normalize):
         refuse_bare_waveguide_edges(reference(), grid, lane="reference")
     except ValueError:
         name, bare = next(_bare_edges(sim, grid, {}))
+        way = ("Make the domain as wide as the guide and declare its faces PEC, or use a uniform mesh with "
+               "normalize=False." if sim._uses_nonuniform_mesh else
+               "Use normalize=False, or normalize='flux' with port_reference_sims=[...]: one model per port that "
+               "keeps that port's guide walls, carried straight through, and leaves out the device. Where the guides "
+               "at the ports differ in width there is no such model; use normalize=False.")
         raise RfxRefusal(
             f"compute_waveguide_s_matrix(normalize={normalize!r}) divides by a second run of the empty guide, "
             f"and that run has only the walls of the domain. Waveguide port {name!r} is closed by metal drawn "
             "inside the domain (" + "; ".join(edge.partition(",")[0] for edge in bare)
-            + "), so the reference wave would spread past those walls and S would be wrong. Use "
-            "normalize=False, or normalize='flux' with port_reference_sims=[...]: one model per port that "
-            "keeps that port's guide walls, carried straight through, and leaves out the device.") from None
+            + f"), so the reference wave would spread past those walls and S would be wrong. {way}") from None
 
 
 def default_conformal_weights(sim, grid, root=None):

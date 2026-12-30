@@ -44,6 +44,16 @@ def test_every_record_length_names_the_growth(length):
     assert "more periods" not in text and "record stays correct" not in text
 
 
+def test_a_growth_above_the_band_is_named():
+    """A 190 mm wide metal guide used below its cutoff, with a dielectric plug: the growing field is at 687 MHz."""
+    sim = Simulation(100e6, (.190, .020, .105), dx=5e-3, boundary=dict(x="pec", y="pec", z="cpml"), snap="declared")
+    sim.add_material("plug", eps_r=4.4)
+    sim.add(Box((0, 0, .040), (.190, .020, .065)), material="plug")
+    sim.add_source((.075, .010, .045), "ey", waveform=GaussianPulse(660e6, 1.2), amplitude_kind="current")
+    sim.add_probe((.115, .010, .065), "ey")
+    assert "Growing poles (largest growth first): 0.687" in _messages(sim, n_steps=30000)
+
+
 def test_an_empty_guide_is_not_called_growing():
     assert "Growing poles" not in _messages(_guide(1.0), n_steps=40000)
 
@@ -99,6 +109,17 @@ def _line(f, rate=0.0, size=1.0):
 ], ids=["grows", "grows under a falling mode", "steady", "falls", "beats", "late echo"])
 def test_records_of_known_poles(record, named):
     poles = growing_probe_poles(record[:, None], DT, lambda: 200, 15e9)
+    assert bool(poles) is named
+    if named:
+        assert poles[0]["frequency_hz"] == pytest.approx(8.3e9, rel=1e-4)
+        assert poles[0]["e_folding_steps"] == pytest.approx(16000, rel=1e-2)
+
+
+@pytest.mark.parametrize("record,named", [
+    (_line(8.3e9, 1 / 16000), True), (_line(8.3e9) + _line(8.4e9), False)], ids=["grows", "beats"])
+@pytest.mark.parametrize("freq_max", [8.2e9, 1e9, 1e8])
+def test_a_line_above_the_band_is_judged_like_one_inside(record, named, freq_max):
+    poles = growing_probe_poles(record[:, None], DT, lambda: 200, freq_max)
     assert bool(poles) is named
     if named:
         assert poles[0]["frequency_hz"] == pytest.approx(8.3e9, rel=1e-4)

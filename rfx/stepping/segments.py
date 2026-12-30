@@ -17,7 +17,7 @@ from rfx.core.drives import StepDrives
 from rfx.core.yee import MaterialArrays
 from rfx.grid import Grid
 from rfx.measurement import init_uniform_records, uniform_records
-from rfx.measurement.accumulators import plane_result, flux_result
+from rfx.measurement.accumulators import plane_result, plane_sums, flux_result
 from rfx.measurement.coax_port import init_coax_records, coax_records
 from rfx.measurement.plane_records import init_plane_records
 from rfx.model.source_coefficients import drive_table
@@ -601,8 +601,9 @@ def assemble_uniform(
     final_dft_planes = None
     if use_dft_planes:
         final_dft_planes = tuple(
-            plane_result(probe, acc[0])
-            for probe, acc in zip(dft_planes, final_carry["dft_planes"])
+            plane_result(probe, total)
+            for probe, total in zip(dft_planes, plane_sums(
+                final_carry["dft_planes"], _step_ctx.dft_meta, dt, final_carry["fdtd"].step))
         )
 
     plane_records = final_carry.get("dft_time_records", ())

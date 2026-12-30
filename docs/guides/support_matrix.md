@@ -555,7 +555,8 @@ cell centre after overlaps. End Lorentz and Drude bodies at the domain face. See
 | A probe, point source, lumped port or wire port inside the CPML pad | `admission:absorber-point` | every run, forward, sweep and material-fit path, and preflight | Move it to the interior, or pass `allow_in_absorber=True` on that `add_*` call to keep the pad position (its fields are absorber-attenuated). A position beyond the grid is always refused. | `tests/contracts/test_absorber_placement_one_rule.py::test_every_solve_lane_refuses_before_stepping`, `::test_material_paths_apply_pad_probe_rule`, `::test_point_placement`, `::test_located_pad_refusal` |
 | A PEC `Box` or `Sphere`, sheet, film, wire or wall axis whose solved extent misses its drawing by more than 1 % on an interior axis, under strict snap | `admission:realization-miss` | every run and forward path; on a traced mesh or shape it is judged on `nominal_profiles` | Move the edge to a node, refine, or place nodes on the drawn edges with `rfx.mesh_edges.edge_aware_profiles`. Under declared snap it warns; dielectric and other material volumes only warn. | `tests/contracts/test_realization_one_rule.py::test_verdict_boundary` |
 | A microstrip port declared `mode="uniform"` or `mode="eigenmode"` in a coax-to-microstrip transition | `admission:coax-msl-port-mode` | `compute_coax_msl_transition(...)` — not supported (deprecated); removed after 2.3 | Declare the microstrip port with `mode="laplace"`, the default. | `tests/contracts/test_coax_msl_mode_refusal.py::test_coax_msl_mode_contract` |
-| `subpixel_smoothing` on traced cell widths without `nominal_profiles`, when a later shape repeats an earlier permittivity and joining them depends on their distance | `admission:smoothing-traced-join` | `forward()` with a traced mesh profile | Declare `nominal_profiles` for every traced mesh axis. | `tests/contracts/test_declared_order_smoothing.py::test_traced_mesh_without_nominal_names_entries`, `::test_forward_traced_mesh_requires_nominal_for_join` |
+| `subpixel_smoothing` on traced cell widths without `nominal_profiles`, when a later shape repeats an earlier permittivity and joining them depends on their distance | `admission:smoothing-traced-join` | `forward()` with a traced mesh profile | Declare `nominal_profiles` for every traced mesh axis. | `tests/contracts/test_declared_order_smoothing.py::test_traced_mesh_without_nominal_names_entries` |
+| `subpixel_smoothing` on traced cell widths with a dielectric body that has a surface where the mesh can move, a body that ends at a metal or magnetic wall at the end of the axis included: smoothing keeps the drawn coordinate, so the derivative would not be that of the changed body | `admission:smoothing-traced-surface` | `run()` and `forward()` with a traced mesh profile | `subpixel_smoothing=False`, where a body follows its cells; or declare with `NominalProfile(cells, traced_cells=(first, last))` that the cells up to the body's end stay fixed. A Box or a Cylinder along the axis keeps its smoothing if it starts on fixed cells or at the low end of the axis and is drawn to the declared length at an absorber; the run is refused if its cells end more than one cell past that length. | `tests/contracts/test_smoothed_face_on_traced_mesh.py::test_a_body_that_can_move_is_refused_in_every_calling_mode` |
 | `subpixel_smoothing=True`, `"kottke_pec"` or `"full_tensor"` with a dielectric shape that has no signed distance function: `MeshShape`, `Via`, `PolylineWire`, `CurvedPatch` or a custom shape that gives only a mask (#3633). Smoothing has no surface for such a body. | `admission:smoothing-no-signed-distance` | `run()` and `forward()`, uniform and graded. Not refused: `compute_smoothed_eps` and its graded and inverse forms called with bare pairs, which paint the body as its cell-centre mask | Use `subpixel_smoothing=False` for the scene, or declare the body as a `Box`, `Sphere` or `Cylinder`. | `tests/contracts/test_smoothing_refuses_no_sdf_dielectric.py::test_smoothing_refuses_dielectric_without_sdf` |
 | A traced probe, port, DFT plane, flux monitor, far-field box or current-moment position, or traced PEC geometry that sets a wire port's live cells | `admission:traced-measurement-position` | every run and forward path | Declare these positions outside the traced function; differentiate material or source parameters instead. `optimize(jit=True)` falls back to its eager route. | `tests/contracts/test_measurement_plan_seam.py::test_b5_refuses_nodes` |
 | `add_port(...)` or `add_msl_port(...)` with an impedance that is NaN or infinite | `admission:port-impedance` | `Simulation.add_port`, `Simulation.add_msl_port` | Give a positive, finite impedance. | `tests/contracts/test_soft_source_not_port.py::test_port_constructors_refuse_nonfinite_impedance` |
@@ -899,9 +900,10 @@ Setup:
   (`tests/oracle/test_wr90_inductive_iris_mode_matching.py`).
 - Keep slab lengths an integer number of cells and frequency points away from
   Airy reflection nulls.
-- Multimode `normalize=True` is refused. Branches, T-junctions and septa need a
-  matched straight-guide reference per port and far-port placement; compact
-  arbitrary junctions are not covered.
+- Multimode `normalize=True` is refused. With `normalize="flux"`, branches
+  and T-junctions whose guide walls are drawn inside the domain need a matched
+  straight-guide reference per port and far-port placement; `normalize=False`
+  needs no reference. Compact arbitrary junctions are not validated.
 
 ### Coaxial port
 
@@ -1075,7 +1077,7 @@ or wire port's own resistor.
 
 | Aspect | Status |
 |---|---|
-| off-diagonal magnitude | experimental; its only independent internal check is reciprocity, which warns above `reciprocity_tol` (default 0.06) |
+| off-diagonal magnitude | experimental; its only independent internal check is reciprocity between two microstrip ports, which warns above `reciprocity_tol` (default 0.06). A model with one microstrip port has no such check, because the column driven at a lumped or wire port is refused (NaN) |
 | absolute magnitude | not compared with another solver |
 | off-diagonal phase | provisional: it mixes two reference-plane conventions |
 | column power | an identity of the flux normalization, not a passivity check |

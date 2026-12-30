@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from rfx.measurement.accumulators import plane_result, flux_result
+from rfx.measurement.accumulators import plane_result, plane_sums, flux_result
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 
 from typing import TYPE_CHECKING, Callable
@@ -31,7 +31,7 @@ import jax
 import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement.cut_fields import stored_sources
-from rfx.measurement.dft import windows_over_record
+from rfx.measurement.dft import refuse_windows_of_open_length, windows_over_record
 from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop, warn_unused_decay_monitor
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.host_assembly import commit_scan_rows
@@ -558,12 +558,7 @@ def run_until_decay(
         raise ValueError(f"check_interval must be >= 1, got {check_interval}")
     if max_steps < 1:
         raise ValueError(f"max_steps must be >= 1, got {max_steps}")
-    windows = {m.window for m in (*(flux_monitors or ()), *(dft_planes or ()))} - {"rect"}
-    if windows:
-        raise ValueError(
-            f"run_until_decay cannot weigh a flux monitor or DFT plane with window={sorted(windows)[0]!r}: the window "
-            "needs the number of steps, which an early stop does not know. Use window='rect', or run() with a fixed "
-            "number of steps.")
+    refuse_windows_of_open_length(flux_monitors, dft_planes)
     sources = stored_sources(sources or [], materials, conformal_weights)
     probes = probes or []
     dft_planes = dft_planes or []
@@ -865,8 +860,9 @@ def run_until_decay(
     final_dft_planes = None
     if use_dft_planes:
         final_dft_planes = tuple(
-            plane_result(probe, acc[0])
-            for probe, acc in zip(dft_planes, carry["dft_planes"])
+            plane_result(probe, total)
+            for probe, total in zip(dft_planes, plane_sums(
+                carry["dft_planes"], _step_ctx.dft_meta, _setup.dt, actual_steps))
         )
 
     final_waveguide_ports = None

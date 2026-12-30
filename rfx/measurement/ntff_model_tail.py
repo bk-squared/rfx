@@ -57,7 +57,7 @@ class _ClampTrials:
         columns = np.concatenate((s, 1j*s[growing].imag)) if self.shared else s
         self.triangle, _ = mp._residue_triangle(self.record, columns, dt)
         self.data = self.triangle[:, len(columns):]
-        self.last = ((), self.triangle[:, :self.count], self.data)
+        self.last: tuple[tuple[int, ...], np.ndarray, np.ndarray] = ((), self.triangle[:, :self.count], self.data)
 
     def _trial(self, clamped):
         key = tuple(int(k) for k in clamped)

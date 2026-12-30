@@ -224,6 +224,41 @@ def test_a_feed_line_butting_a_wider_patch_keeps_the_patch_edge():
     assert (20e-3 - lo) / (hi - lo) == pytest.approx(EDGE_OFFSET, abs=1e-6)
 
 
+@pytest.mark.parametrize("options", [{}, {"normal_cell": 1e-3}])
+def test_a_patch_drawn_in_pieces_is_meshed_like_the_whole_one(options):
+    """The seams lie inside the width of the feed; a slot there, or a bare part of the feed's end, is still refused."""
+    from rfx import Box
+
+    def profiles(*cuts, low=5e-3):
+        pieces = [Box((14e-3, lo, 0.), (33.4e-3, hi, 0.)) for lo, hi in zip((low, *(c[1] for c in cuts)),
+                                                                           (*(c[0] for c in cuts), 20.6e-3))]
+        feed = Box((4e-3, 11e-3, 0.), (14e-3, 14.2e-3, 0.))
+        return edge_aware_profiles((45e-3, 26e-3, 5e-3), 1e-3, sheets=[feed, *pieces], axes="xy", **options)
+
+    whole = profiles()
+    for cuts in ([(12.6e-3, 12.6e-3)], [(11.8e-3, 11.8e-3), (13.3e-3, 13.3e-3)], [(8e-3, 8e-3)]):
+        drawn = profiles(*cuts)
+        for name in whole:
+            np.testing.assert_allclose(drawn[name], whole[name], rtol=0, atol=1e-12)
+    for refused in (dict(cuts=[(12.1e-3, 13.1e-3)]), dict(cuts=[], low=12e-3)):
+        with pytest.raises(ValueError, match="upper end of one sheet"):
+            profiles(*refused.pop("cuts"), **refused)
+
+
+def test_a_feed_that_ends_partly_at_a_seam_and_partly_inside_another_piece_has_no_free_end():
+    """The same feed drawn one cell farther ends inside both pieces."""
+    from rfx import Box
+
+    def profiles(end):
+        return edge_aware_profiles((45e-3, 26e-3, 5e-3), 1e-3, axes="xy", normal_cell=1e-3, sheets=[
+            Box((4e-3, 11e-3, 0.), (end, 14.2e-3, 0.)), Box((14e-3, 5e-3, 0.), (33.4e-3, 12.6e-3, 0.)),
+            Box((10.3e-3, 12.6e-3, 0.), (33.4e-3, 20.6e-3, 0.))])
+
+    met, over = profiles(14e-3), profiles(15e-3)
+    for name in over:
+        np.testing.assert_allclose(met[name], over[name], rtol=0, atol=1e-12)
+
+
 def test_two_staggered_sheets_meeting_end_to_end_are_refused_in_words():
     with pytest.raises(ValueError, match="cannot sit inside both"):
         edge_aware_profiles(_DOM, 1e-3, sheets=[

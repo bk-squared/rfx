@@ -139,6 +139,12 @@ optimizer. There are two families: one made for the gradient loop, and one that
 reads the S-parameters of a finished run and also works inside the loop when
 `optimize()` gets `port_s11_freqs=`.
 
+**Keep the objective near one.** The optimizers behind `optimize()`, `topology_optimize()` and `minimize()`
+hold fixed floors in the unit of the objective. A reflected power in watts for 1 nW incident, or a leaked
+`|field|**2`, is so small that the steps shrink and the design stays near its start. rfx then raises a
+`ConfigurationWarning`, but not for a start where the objective is flat to within 1 %, such as a density close
+to 0 or 1. Divide the objective by a fixed reference, such as the incident power or the value of a first design.
+
 ### Objectives that work inside `optimize()`
 
 `forward()` returns probe time series, NTFF data and, with `port_s11_freqs=`, the

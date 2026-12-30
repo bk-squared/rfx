@@ -70,9 +70,7 @@ def test_snapshots(n_devices, boundary, interval, axis, tmp_path):
 
 def _equations(value):
     """Visit shard maps, rank switches and nested jit wrappers in a scan body."""
-    if hasattr(value, "jaxpr"):
-        yield from _equations(value.jaxpr)
-    elif hasattr(value, "eqns"):
+    if hasattr(value, "eqns"):
         for equation in value.eqns:
             yield equation
             yield from _equations(equation.params)

@@ -204,6 +204,7 @@ class _NUScanSetup(NamedTuple):
     probes: list
     wire_ports: list
     dft_planes: list
+    dft_meta: tuple
     flux_monitors: list
     waveguide_meta: tuple
     wp_meta: list
@@ -457,7 +458,8 @@ def _build_nu_scan(
         carry_init['_graded_sparam_comp'] = jax.tree.map(jnp.zeros_like, carry_init['wire_sparams'])
 
     if use_dft_planes:
-        carry_init["dft_planes"] = plane_carry(dft_planes)
+        carry_init["dft_planes"] = plane_carry(
+            dft_planes, real_samples=not jnp.issubdtype(state.ex.dtype, jnp.complexfloating))
         from rfx.measurement.accumulators import plane_metadata
         dft_meta = plane_metadata(dft_planes)
     else:
@@ -654,6 +656,7 @@ def _build_nu_scan(
         probes=probes,
         wire_ports=graded_s_ports(wire_ports),
         dft_planes=dft_planes,
+        dft_meta=dft_meta,
         flux_monitors=flux_monitors,
         waveguide_meta=waveguide_meta,
         wp_meta=wp_meta,

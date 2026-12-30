@@ -60,7 +60,7 @@ def growing_probe_poles(series, dt, source_end, freq_max):
 
     def growing(record, start, frequency):
         _, detail = settling_db_from_named_records(
-            [("probe record", record)], dt=dt, freqs=np.array([frequency]), freq_max=freq_max,
+            [("probe record", record)], dt=dt, freqs=np.array([frequency]), freq_max=max(freq_max, frequency),
             source_end_index=int(start), record_noun="probe records", return_detail=True)
         return detail.get("growing_poles", ())
 
@@ -87,7 +87,7 @@ def growing_probe_poles(series, dt, source_end, freq_max):
     found = []
     for channel in suspect:
         frequency = late_frequency(series[:, channel], dt)
-        if frequency is None or frequency > freq_max:
+        if frequency is None:
             continue
         record = series[:, channel]
         found.append(tuple(pole for pole in growing(record, source_end, frequency)

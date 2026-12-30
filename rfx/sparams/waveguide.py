@@ -822,6 +822,9 @@ def _compute_waveguide_s_matrix_nu(
     if _flux_mode:
         warn_other_modes(medium_cfgs, [entry.name for entry in entries])
     reference = _empty_waveguide_reference(self, _reference_medium(medium_cfgs, normalize))
+    from rfx.boundaries.waveguide_edges import refuse_walls_missing_from_reference
+    refuse_walls_missing_from_reference(
+        self, grid, lambda: declaration_variant(reference, _waveguide_ports=entries), normalize=normalize)
 
     port_freqs = resolve_waveguide_port_freqs(self, entries[0])
     for entry in entries[1:]:

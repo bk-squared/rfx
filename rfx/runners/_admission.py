@@ -1076,6 +1076,8 @@ def message(lane: str, rows, sim, run_args=None, grid=None) -> str:
              if carriers else
              "No time-stepping lane carries every input of this model apart from the ones that "
              "choose the lane (solver, mesh profiles, refinement).")
+    if ("_boundary_spec", "pmc_face") in rows:
+        where += f" Declared PMC faces: {', '.join(sorted(sim._boundary_spec.pmc_faces()))}."
     if ("_boundary_spec", "conformal_s_matrix") in rows:
         where += (" Use compute_s_params=False for conformal probe fields, or "
                   "conformal_pec=False for a staircase S-matrix.")

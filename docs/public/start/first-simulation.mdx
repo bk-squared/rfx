@@ -117,7 +117,9 @@ sim = Simulation(
 - The CPML absorber is added **outside** the `domain` you give, so `domain`
   is the region you model. Structures that reach the domain edge continue into
   the absorber, which is how an infinite slab or a line leaving the box is
-  modelled. Keep sources and probes a few cells in from the edge.
+  modelled. A body of a dispersive material that preflight names
+  (`dispersive_pole_at_absorber_face`) continues at most with its static
+  permittivity and conductivity, without its dispersion, and can reflect there. Keep sources and probes a few cells in from the edge.
 
 ## 2. Materials and geometry
 

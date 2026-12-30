@@ -451,6 +451,7 @@ def test_source_inventory_ignores_blank_line_in_listed_file(tmp_path, source_cen
 CENSUS_ALLOWANCES = (
     ('rfx/api/_preflight.py', '_PreflightMixin.preflight_sparameters', 2, 'collecting preflight_sparameters at :512,:533; config hub under _impl.py:85'),
     ('rfx/api/_preflight.py', '_PreflightMixin._validate_simulation_config', 1, 'collecting preflight_sparameters at :512,:533; config hub under _impl.py:85'),
+    ('rfx/batch.py', 'run_batch_with_manifest', 1, 'non-preflight runtime warning'),
     ('rfx/model/coax.py', 'stamp_check_findings', 1, 'sheet findings collected at :57'),
     ('rfx/model/realization_verdict.py', 'replay_legacy_findings', 1, 'legacy replay uses the collecting reader sink'),
     ('rfx/model/thin_conductors.py', 'warn_dc_films', 1, 'film findings collected at :501'),
@@ -535,6 +536,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/measurement/sparam_advisories.py', '_warn_if_nonpassive_smatrix', 3, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_ntff_box_dropped', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_thin_absorber_vs_guide_wavelength', 1, 'non-preflight runtime warning'),
+    ('rfx/measurement/waveguide_power.py', 'warn_other_modes', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/waveguide_power.py', 'warn_power_waves.emit', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/waveguide_power.py', 'warn_power_waves', 1, 'non-preflight runtime warning'),
     ('rfx/mesh_edges.py', '_rule_profiles', 1, 'ConfigurationWarning for sheet normal cells that differ from the given one'),
@@ -554,6 +556,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/model/thin_conductors.py', 'admit_thin_conductor', 2, 'non-preflight runtime warning'),
     ('rfx/optimize.py', '_jit_with_fallback.evaluate', 1, 'non-preflight runtime warning'),
     ('rfx/optimize.py', '_run_optimizer', 1, 'non-preflight runtime warning'),
+    ('rfx/optimize.py', '_warn_held_by_floor', 1, 'non-preflight runtime warning'),
     ('rfx/optimizers.py', '_mma_subproblem', 2, 'non-preflight runtime warning'),
     ('rfx/optimizers.py', '_GCMMA.tell', 1, 'non-preflight runtime warning'),
     ('rfx/probes/flux_region.py', 'resolve_flux_region', 1, 'non-preflight runtime warning'),

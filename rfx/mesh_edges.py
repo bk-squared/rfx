@@ -674,6 +674,15 @@ def _box_corners(shape):
     return tuple(float(v) for v in lo), tuple(float(v) for v in hi)
 
 
+def _spanned(start, stop, tol, pieces):
+    """Whether the ``(lo, hi)`` pieces together cover ``start`` to ``stop`` without a gap."""
+    for lo, hi in sorted(pieces):
+        if lo > start + tol:
+            break
+        start = max(start, hi)
+    return start >= stop - tol
+
+
 def edge_aware_profiles(
     domain,
     dx: float,
@@ -707,6 +716,7 @@ def edge_aware_profiles(
         sheet in the same plane over its whole width (a seam inside one
         conductor), and an end that lies on a perpendicular sheet over its
         whole width (a junction: a shorting wall on its patch or ground).
+        Several sheets may cover the width together.
         Two free ends of opposite sense at one coordinate -- on
         one plane or on different planes of a multilayer board -- cannot
         share a mesh line and are refused. The sheet's own plane becomes a
@@ -846,23 +856,16 @@ def edge_aware_profiles(
                     ends.append((pos, side, plane, (lo[t], hi[t]), lo[n]))
         axis_edges = {}
         for pos, side, plane, (t0, t1), c in ends:
-            seam = any(
-                abs(p2 - pos) <= tol and s2 == -side and pl2 == plane
-                and u0 <= t0 + tol and u1 >= t1 - tol
-                for p2, s2, pl2, (u0, u1), _ in ends)
             n = plane[0]
             t = 3 - k - n
-            covered = by_rule and any(
-                hi[n] - lo[n] <= tol and abs(lo[n] - c) <= tol
-                and lo[k] + tol < pos < hi[k] - tol
-                and lo[t] <= t0 + tol and hi[t] >= t1 - tol
-                for lo, hi in map(_box_corners, sheets))
-            junction = any(
-                abs(hi[k] - lo[k]) <= tol and abs(lo[k] - pos) <= tol
-                and lo[n] - tol <= c <= hi[n] + tol
-                and lo[t] <= t0 + tol and hi[t] >= t1 - tol
-                for lo, hi in map(_box_corners, sheets))
-            if not seam and not junction and not covered:
+            seams = [span for p2, s2, pl2, span, _ in ends if abs(p2 - pos) <= tol and s2 == -side and pl2 == plane]
+            overlaps = [(lo[t], hi[t]) for lo, hi in map(_box_corners, sheets)
+                        if by_rule and hi[n] - lo[n] <= tol and abs(lo[n] - c) <= tol
+                        and lo[k] + tol < pos < hi[k] - tol]
+            junctions = [(lo[t], hi[t]) for lo, hi in map(_box_corners, sheets)
+                         if abs(hi[k] - lo[k]) <= tol and abs(lo[k] - pos) <= tol
+                         and lo[n] - tol <= c <= hi[n] + tol]
+            if not _spanned(t0, t1, tol, [*seams, *overlaps, *junctions]):
                 axis_edges[(round(pos / tol), side)] = SheetEdge(pos, side)
                 where = (a, round(pos / tol), side)
                 edge_planes.setdefault(where, {})[plane] = ("xyz"[n], c)

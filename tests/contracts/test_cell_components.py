@@ -162,8 +162,8 @@ def test_stamps_radius_drive_and_rlc(graded):
                                    den, rtol=5e-7)
         np.testing.assert_allclose(e_update_material_at(m, point, "e"+axis, grid=grid),
                                    [eps, sig], rtol=5e-7)
-    np.testing.assert_allclose(final.components.eps_update[2][5, 4, 4], 12.5)
-    np.testing.assert_allclose(final.components.sigma_update[2][5, 4, 4], .0375, rtol=5e-7)
+    np.testing.assert_allclose(final.components.eps_update[2][5, 4, 4], 10., rtol=5e-7)
+    np.testing.assert_allclose(final.components.sigma_update[2][5, 4, 4], .03, rtol=5e-7)
     view = kernel_materials(final)
     assert view.eps_r_cells_xyz is None and view.sigma_cells_xyz is None
     from rfx.boundaries.electric_coefficient import in_loop_loss, material_loss_operands
@@ -398,7 +398,7 @@ def test_large_stamp_leaves_transverse_volumes_intact():
     np.testing.assert_allclose(edges.eps_update[0][point], 2 + 1e-6/(EPS_0*grid.dx), rtol=1e-7)
     np.testing.assert_allclose(edges.sigma_update[0][point], 1 + 1/(1e-6*grid.dx), rtol=1e-7)
     wire = stamp_wire_radius(grid, m, "ex", .00005, [point])
-    np.testing.assert_array_equal(wire.eps_r_lumped[0][4, 5, 4], 2./4)
+    np.testing.assert_array_equal(wire.eps_r_lumped[0][4, 5, 4], 0.)
 
 
 def test_weak_x64_identical_cells():

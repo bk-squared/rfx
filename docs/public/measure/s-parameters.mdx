@@ -148,6 +148,7 @@ def panel_run(f0, angle, polarization, with_panel):
     if with_panel:
         s.add_material("panel", eps_r=2.2, sigma=1e-3)
         s.add(Box((0.03, 0, 0), (0.04, 4e-3, 4e-3)), material="panel")
+        s.add_probe((0.042, 2e-3, 2e-3), "ez" if polarization == "ez" else "ey")
     s.add_tfsf_source(f0=f0, bandwidth=0.05, polarization=polarization, angle_deg=angle)
     s.add_flux_monitor(axis="x", coordinate=0.02, freqs=[f0], name="refl")
     s.add_flux_monitor(axis="x", coordinate=0.05, freqs=[f0], name="trans")
@@ -165,6 +166,18 @@ print("TE", panel_r_t(8e9, 30.0, "ez"), "TM", panel_r_t(8e9, 30.0, "p"))
 Keep the bandwidth small. The pulse must hold little power near `f0 * sin(angle_deg)`,
 where the wave runs along the panel and dies out slowly. A finer mesh needs
 more steps for the same record: twice as many at half the cell size.
+
+Do not make the record much longer than the fields need to die out. A dielectric
+layer can hold a field in front of the absorber that grows after the pulse has passed.
+How soon it spoils R depends on the layer, the angle, the mesh, the absorber and the
+pulse, so no one length is safe for every model. One example at `f0` = 10 GHz: 3.2 mm of
+FR-4 over metal behind 8 mm of air, 0.4 mm cells, the default 16 layers, a TM wave at 30°
+and `bandwidth=0.05`. There R is right to 0.001 after 50 ns (500 periods of `f0`) and off
+by up to 0.06 either way after 115 ns, depending on the last step. A wider pulse shortens
+that time: with `bandwidth=0.15` R is off by up to about 0.1 after 80 ns, with the default
+of 0.5 by up to 0.3 after 15 ns. The probe beside the panel lets `run()` warn of such a
+field. After that warning, compare R with a shorter record that still holds the whole
+pulse, or use a deeper absorber: 128 layers stop the growth in this example, 64 do not.
 
 This panel was checked against the closed form at 30° and 60°, TE and TM, from 8 to
 13 GHz. With 1 mm cells the error of R and of T is at most 0.008 of the incident
