@@ -27,6 +27,14 @@ def _assert_fields_match(whole, chunked, *, cross_polar_null=False):
         assert relative_error <= 1e-4, (name, reference.dtype, relative_error)
 
 
+def _scanned_operands(scan):
+    """The operands a ``scan`` equation walks along: jax 0.10 counts those before them, jax 0.11 gives their tree."""
+    if "ft_in" in scan.params:
+        consts, carry, _ = scan.params["ft_in"].unpack()
+        return scan.invars[len(consts) + len(carry):]
+    return scan.invars[scan.params["num_consts"] + scan.params["num_carry"]:]
+
+
 def _equations(program, primitive):
     if hasattr(program, "eqns"):
         for equation in program.eqns:
@@ -150,8 +158,7 @@ def test_default_budget_chunks_a_large_problem():
 
         found = []
         for scan in _equations(program, "scan"):
-            first_x = scan.params["num_consts"] + scan.params["num_carry"]
-            if any(from_theta(v, set()) for v in scan.invars[first_x:]
+            if any(from_theta(v, set()) for v in _scanned_operands(scan)
                    if not hasattr(v, "val")):
                 found.append(scan)
         return found
@@ -161,7 +168,7 @@ def test_default_budget_chunks_a_large_problem():
     scan = scans[0]
     assert scan.params["length"] == expected_length, (
         f"realized {scan.params['length']} chunks; expected {expected_length}")
-    direction_operand = scan.invars[scan.params["num_consts"] + scan.params["num_carry"]]
+    direction_operand = _scanned_operands(scan)[0]
     chunk_shape = direction_operand.aval.shape[1:]
     assert chunk_shape == (expected_width, 3), (
         f"realized direction chunk shape {chunk_shape}; expected {(expected_width, 3)}")
