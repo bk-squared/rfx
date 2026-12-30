@@ -349,14 +349,65 @@ Tracker: #3957
 `Simulation` keeps the array given as `dx_profile`, `dy_profile` or `dz_profile` and not a copy. A sweep that writes the next
 mesh into the same array changes the models built before, also one that has already run. Pass `profile.copy()`.
 
-### Four wrong results whose message names something else.
+### With conformal metal, a dielectric drawn up to the metal ends in a layer of air.
 
-Tracker: #3870, #3888, #3881, #3859
+Tracker: #1958
+
+With `conformal_pec=True` or a `Boundary(conformal=True)`, both off by default, metal stands at its drawn face, but the
+dielectric ends at a mesh line. Where less than half a cell of the dielectric lies between its last mesh line and the metal, a
+layer of air that nobody drew stays between them, and resonances whose electric field stands on that face come out too high.
+Relative permittivity 38, with 0.2 mm of it past the last line of a 1 mm mesh:
+
+| Model | Lowest resonance |
+|---|---:|
+| 2-D, metal lid on the dielectric | 15 % high (25 % with 0.4 mm past the line) |
+| 3-D, metal lid drawn as a `Box` or as a `Cylinder` | 9 % high |
+| 3-D, round metal post 14 mm across standing on the dielectric | about 35 % high |
+
+A finer mesh can hide it: the post gives 1.165 GHz on 1 mm cells and 1.158 GHz on 0.5 mm, where about 0.86 GHz is right.
+On 0.333 mm cells more than half a cell lies there, and it gives 0.856 GHz. In `run()` preflight says "All checks passed" for
+the post and the `Cylinder` lid; for a `Box` lid, and in `sim.preflight()`, it names the metal's faces. No message names the
+dielectric.
+
+What to do: choose `dx` so that the contact lies on a mesh line (a graded mesh refuses conformal metal), or draw the
+dielectric on into the metal to the next mesh line.
+
+### One wall named in two `add_wall_loss` calls loses less, not more.
+
+Tracker: #3953
+
+The two metals count as lying in parallel, and no message says so. Loss on the two y walls of a cavity of 30 x 12 x 24 mm
+gives Q = 1260, where the closed form gives 1262; the same call twice gives 2520. A second call with a poorer metal lowers the
+loss too, and so does a sweep that calls it again on the same model.
+
+What to do: name each wall and each solid once, and build the model anew for each value of a sweep.
+
+### `optimize` and `topology_optimize` return the starting design when the objective is a very small number.
+
+Tracker: #3947
+
+The optimizer has fixed floors in the unit of the objective, and no message says when they hold the design. Thirty steps on
+a block of 4 x 8 x 8 mm in a closed box of 20 mm:
+
+| Objective at the start, about | Left of it after 30 steps, `optimize` | `topology_optimize` |
+|---|---:|---:|
+| 1 | 33 % | 33 % |
+| 1e-6 | 48 % | 46 % |
+| 1e-9 | 99.6 % | 99.5 % |
+| 1e-12 | 100 %, the permittivity moved by 1e-5 | 100 % |
+
+The floor acts on the gradient of each cell, so a design with more cells meets it at a larger objective.
+
+What to do: divide the objective by a fixed reference in its own unit, such as the incident power or the value of the first
+design. `minimize` with its default method has the same floor; `"gcmma"` and `"mma"` have [an entry of their
+own](#minimize-with-gcmma-or-mma-leaves-a-minimum-when-the-objective-is-a-very-small-number).
+
+### Three wrong results whose message names something else.
+
+Tracker: #3870, #3881, #3859
 
 - A slot of one cell between two sheets of a periodic metal screen is closed: 0 behind the screen instead of 0.13 of the
   field in front. The message says that coupling may be under-resolved. Use two cells in the slot.
-- A dielectric under a metal lid that lies between mesh lines, with `conformal_pec=True`, resonates 6.5 to 8.3 % too high.
-  Put the lid on a mesh line.
 - A metal bar from wall to wall on a graded x or y axis ends one cell short when the cells add up to more than the declared
   length: 2.5 instead of 6.0 GHz for a shorted line. Declare the sum of the
   cells as the length. Metal sheets, cylinders and imported solids do so on every axis, on a uniform mesh too.
@@ -2585,8 +2636,8 @@ S-parameters from a record of such a structure change with record length without
 growth, and the warning names the identified growing pole, its e-folding time in steps and its largest share at the read
 bins. A passive structure cannot gain energy after its source ends; a longer record carries a larger error from this term.
 
-In a WR-90-size guide with a 22.86 × 2.406 mm cross-section, an eps_r 10 slab 2.406 mm thick and 2.0 mm from the CPML face
-holds a TE10 field near 4.76 GHz that grows by a factor e about every 3,050 steps at dt 0.765 ps. The measured TE10 growth
+In a WR-90-size guide with a 22.86 × 2.406 mm cross-section, an eps_r 10 slab 2.406 mm thick and 2.0 mm from the face of a
+12-layer CPML holds a TE10 field near 4.76 GHz that grows by a factor e about every 3,050 steps at dt 0.765 ps. The measured TE10 growth
 rate falls with distance d close to exp(-2 alpha d), where alpha is the mode's evanescent attenuation constant, so a mode
 near its cutoff falls slowly with distance.
 
