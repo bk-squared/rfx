@@ -5,3 +5,5 @@
   the resonance changed by +0.001 per mm where -0.094 is right. `jax.jvp` now stops and names the cell. `jax.grad`
   returns NaN for the cells below the end of a smoothed body, and the other entries are unchanged.
 - A design that reaches the window through a mask over all cells now gets NaN. Use `widths.at[first:last].add(delta)`.
+- A Box or a Cylinder along the axis that is drawn past a metal or magnetic wall keeps its smoothing on a traced mesh. It was
+  refused, although no surface of it is left inside.

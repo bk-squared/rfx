@@ -154,7 +154,8 @@ refused, also at a metal or magnetic wall at the end of the axis. Two bodies kee
 their smoothing: one that ends before the first cell of a declared
 `NominalProfile(cells, traced_cells=(first, last))`, and a Box or a Cylinder along
 the axis that starts on fixed cells, or at the low end of the axis, and is drawn
-to the declared length of an axis that ends in an absorber. If the cells of a run
+to the declared length of an axis that ends in an absorber, or past a metal or
+magnetic wall. A body that ends exactly at such a wall is refused. If the cells of a run
 end more than one cell past that length, the run is refused. Cells after a window
 can move too, because nothing holds its total length. With a declared window, a
 derivative by a fixed cell below the end of a smoothed body is refused in forward mode and is NaN in reverse mode.

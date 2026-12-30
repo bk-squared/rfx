@@ -6,7 +6,7 @@ import pytest
 
 from rfx import Box, Cylinder, GaussianPulse, Simulation, Sphere
 from rfx._traced_refusal import TracedStructureRefusal
-from rfx.boundaries.spec import BoundarySpec
+from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.core.jax_utils import is_tracer
 from rfx.model.graded_admission import NominalProfile
 
@@ -84,6 +84,15 @@ def test_a_body_through_the_whole_axis_passes_into_an_absorber_and_not_to_a_meta
     assert np.max(abs(slope(body, boundary="cpml") - truth)) <= 2e-2*np.max(abs(truth))
     with pytest.raises(TracedStructureRefusal, match="surface at z=0.012 m"):
         slope(body)
+
+
+@pytest.mark.parametrize("wall", ["pec", "pmc"])
+def test_a_box_drawn_past_a_wall_keeps_its_smoothed_derivative(wall):
+    faces = Boundary(lo="pec", hi=wall)
+    truth = central(box(-2, 14), boundary=faces)
+    assert np.max(abs(slope(box(-2, 14), boundary=faces) - truth)) <= 2e-2*np.max(abs(truth))
+    with pytest.raises(TracedStructureRefusal, match="'board' has a surface at z=0.014 m"):
+        jax.jvp(lambda d: record(d + 2.1*D, box(-2, 14), nominal=False, boundary=faces), (0.,), (1.,))
 
 
 def test_a_curved_surface_that_passes_the_end_of_the_axis_is_refused():
