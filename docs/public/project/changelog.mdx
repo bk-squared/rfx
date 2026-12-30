@@ -282,6 +282,8 @@ several percent (#2291).
   a waveguide reflection by the port's place (#3417), probes by a port's waveform (#3828), the
   slope of a resonance when a parameter breaks a symmetry (`rfx.ringdown.pole_slope`, #3719), and
   a permittivity or conductivity for each field component (`rfx.CellComponents`, #3405).
+  `compute_waveguide_s_matrix` compiles under `jax.jit` together with its design again; 2.3.1 stopped
+  with `TracerArrayConversionError` (#3872).
 - **Several devices.** `forward(distributed=True)` takes whole-grid overrides on a uniform mesh
   (#3049) and gradients by a graded mesh profile (#3888). Ring-down completion runs there too (#3866).
 - **Long runs.** `rfx.resumable` saves a fixed-length solve in intervals and goes on in a new
