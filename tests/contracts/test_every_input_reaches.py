@@ -137,6 +137,7 @@ def wave():
     sim.add_pinned_sheet(plane_index=9, i_range=(8, 10), j_range=(8, 10), normal_axis=0)
     sim.add_tfsf_source(f0=8e9, bandwidth=.8, margin=5, closed_box=True)
     sim.add_ntff_box((.001, .001, .001), (.023, .017, .017), freqs=[6e9, 9e9])
+    sim.add_dft_plane_probe(axis="x", coordinate=.008, component="ez", n_freqs=3, name="band")
     sim.add_probe((.008, .008, .008), "ez")
     return sim
 
