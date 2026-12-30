@@ -212,9 +212,16 @@ def _cpml_profile(
 
 
 def _get_axis_cell_sizes(grid):
-    """Return the six face cell widths, preserving traced mesh entries."""
-    return tuple(grid.boundary_cell(axis, side)
-                 for axis in "xyz" for side in ("lo", "hi"))
+    """Return the six face cell widths, preserving traced mesh entries.
+
+    Where a declared window leaves an end cell out, ``boundary_cell`` gives host readers its declared width.
+    The pads copy the cell itself, so a derivative by it has to reach the absorber.
+    """
+    def width(axis, side):
+        cells = grid.cells(axis) if hasattr(grid, "cells") else None
+        return cells[0 if side == "lo" else -1] if is_tracer(cells) else grid.boundary_cell(axis, side)
+
+    return tuple(width(axis, side) for axis in "xyz" for side in ("lo", "hi"))
 
 
 def _pad_profile_at_end(p: CPMLParams, n_active: int, n_alloc: int) -> CPMLParams:
