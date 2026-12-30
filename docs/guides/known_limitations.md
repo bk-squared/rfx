@@ -604,6 +604,15 @@ At or above 10⁶ S/m a volume or DC sheet selects PEC. Its conductivity is inac
 and tracing it is refused, including on a Via. With `surface_impedance_f0=`,
 sheet resistance depends on `sigma_bulk` even above that threshold.
 
+### A gradient by the cell next to an absorber misses the absorber where `traced_cells` leaves that cell out
+
+Tracker: #2755
+
+The absorber copies the width of the last cell before it. With `NominalProfile(cells, traced_cells=(first, last))` and a window
+that leaves this cell out, the absorber takes the declared width, and the derivative by this cell lacks that part without a
+message, with and without smoothing. In a box of 12 cells with an absorber at both ends it was 1.3 % off at the first cell and 27 %
+at the last. The other cells are not affected. To differentiate by such a cell, put it into `traced_cells`.
+
 ### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
 
 Tracker: #2755
