@@ -1253,9 +1253,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                    nominal_h_max, capture, contacts, region=None, *, lattice, media=None):
     """Smooth one region: the permittivities, or for each table of encoded media those and their derivatives.
 
-    ``lattice`` is the region's :class:`ContactGrid`; ``contacts`` is it where a face touches a line. In a compiled
-    call a body whose nearest face enters a support by no more than rounding stays out: any share, however small, puts
-    the content along its normal in the place of what the bodies before it left there.
+    ``lattice`` is the region's :class:`ContactGrid`; ``contacts`` is it where a face touches a line.
     """
     from rfx.geometry._smoothing_cells import box_fill, box_support, read_cells
     from rfx.model.realization_integrals import recording
@@ -1308,7 +1306,6 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             normal_source, normal_image = surface.source, surface.image
             support = normal_support(xp, cell, normal)
             f = support.fill(xp, sdf_union)
-            outside = None if xp is np else f * support.length <= entry_rounding(grid)
             pieces = _outside_pieces(
                 xp, groups, key, (Xc, Yc, Zc), sdf_union,
                 normal, support, background[comp], masks, grid,
@@ -1317,8 +1314,6 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 contacts=contacts, component=component, readers=readers)
             if pieces.own is not None:
                 f = xp.where(pieces.own.thin, pieces.own.fill, f)
-            if outside is not None:
-                f = xp.where(outside, 0., f)
             f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
             cells = None if corner is not None else read_cells(
                 xp, lattice, contacts, component, normal, support, f, medium, background[comp], pieces,
@@ -1330,9 +1325,12 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
 
             inside = f >= 1.0
             bnd = (f > 0.0) & (f < 1.0)
+            touched = None
+            if xp is not np and corner is None:
+                touched = f * support.length <= entry_rounding(surface, sdf_shapes)
             for n, table in enumerate(edges):
                 table.cut(comp, medium, pieces, bnd, inside, (support, f, normal, corner),
-                          None if cells is None else cells._replace(table=n))
+                          None if cells is None else cells._replace(table=n), touched)
             del pieces
 
     results = [table.result() for table in edges]

@@ -263,25 +263,36 @@ class MidpointEdges:
         for sigma, table in zip(self.changes, self.directions):
             sigma[comp] = self.xp.where(mask, table[medium], sigma[comp])
 
-    def cut(self, comp, medium, pieces, bnd, inside, surface, cells):
-        """The declared medium in bulk, the midpoint rule on cut edges, ``cells`` where a face cuts beside the line."""
+    def cut(self, comp, medium, pieces, bnd, inside, surface, cells, touched=None):
+        """The declared medium in bulk, the midpoint rule on cut edges, ``cells`` where a face cuts beside the line.
+
+        The midpoint rule reads the bulk content along the normal, so the smallest share takes away what the bodies
+        before left in a cell. Where a compiled call finds a body ``touched`` by rounding alone, that stays, and only
+        what the share adds to the bulk content is painted.
+        """
         xp, media, eps_r = self.xp, self.media, self.permittivity(medium)
         midpoint = partial(midpoint_value, axis=("ex", "ey", "ez").index(comp))
 
         def value(of, geometry, table):
             plane, line = geometry
             return midpoint(of, plane, table[medium], decode(line, table))
+
+        def painted(old, new):
+            return new if touched is None else xp.where(touched, old + new[0] - new[1], new[0])
+        if touched is not None:
+            support, share, normal, corner = surface
+            surface = support, xp.stack([share, xp.zeros_like(share)]), normal, corner
         filled = with_empty_pieces(pieces, 16) if self.directions and xp is np else None
         for n, (sigma, table) in enumerate(zip(self.changes, self.directions)):
             if xp is np:
                 sigma[comp] = sampled_tangent(value, (surface, filled), (media.eps,), (table,), sigma[comp], bnd)
             else:
-                tangent = material_tangent(xp, value, (surface, pieces), (media.eps,), (table,))
+                tangent = painted(sigma[comp], material_tangent(xp, value, (surface, pieces), (media.eps,), (table,)))
                 sigma[comp] = xp.where(bnd, tangent, sigma[comp])
             sigma[comp] = xp.where(inside, table[medium], sigma[comp])
             if cells is not None:
                 sigma[comp] = cells.tangent(n, sigma[comp])
-        smooth = midpoint(xp, surface, eps_r, pieces if media is None else decode(pieces, media.eps))
+        smooth = painted(self.eps[comp], midpoint(xp, surface, eps_r, pieces if media is None else decode(pieces, media.eps)))
         self.eps[comp] = xp.where(inside, eps_r, xp.where(bnd, smooth, self.eps[comp]))
         if cells is not None:
             self.eps[comp] = cells.edge(self.eps[comp])

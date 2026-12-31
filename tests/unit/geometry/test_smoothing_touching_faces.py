@@ -233,6 +233,15 @@ def test_a_body_that_only_touches_a_cell_leaves_it_alone_in_a_compiled_call(abov
     np.testing.assert_allclose(jax.jit(eps)(jnp.float32(.97)), plain, rtol=2e-4)
 
 
+def test_the_top_of_a_rod_that_only_touches_a_cell_keeps_its_slope_in_a_compiled_call():
+    """The top is a millionth of a cell above the end of a cell; without the cells it touches the slope is 0 there."""
+    def total(top):
+        rod = Cylinder((3.5e-3, 3.4e-3, (1e-3 + top) / 2), 1.7e-3, top - 1e-3, "z")
+        return sum(jnp.sum(eps) for eps in compute_smoothed_eps(_cube(7), [(rod, 4.)], 1., dtype=jnp.float32))
+    rise = (float(total(3.501e-3)) - float(total(3.5e-3))) / 1e-6
+    np.testing.assert_allclose(jax.jit(jax.grad(total))(jnp.float32(3.500001e-3)), rise, rtol=.06)
+
+
 def test_a_compiled_call_ends_where_the_images_of_a_wide_body_cover_a_joint():
     """25 images of the body between the two rods may cover the lower one; each named the end before it twice."""
     unit = 1e-3

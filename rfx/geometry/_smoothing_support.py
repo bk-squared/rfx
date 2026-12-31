@@ -50,10 +50,18 @@ def rounding(*places):
     return jax.lax.stop_gradient(4 * float(np.finfo(size.dtype).eps) * size)
 
 
-def entry_rounding(grid):
-    """How far rounding alone can carry the end of a body past the end of a cell in a compiled call."""
-    from rfx.geometry.smoothing import _normal_tie
-    return _normal_tie(grid) / 8
+def entry_rounding(surface, shapes):
+    """How far rounding alone can carry the face that each sample sees past the end of its cell in a compiled call."""
+    from rfx.geometry.csg import declared_bounds
+    size = 0.
+    bounds = [declared_bounds(shape) or ((0.,) * 3,) * 2 for shape in shapes]
+    for axis, (n, points, image) in enumerate(zip(surface.normal, surface.coords, surface.image)):
+        ends = jnp.stack([jnp.abs(jnp.asarray(low[axis])) + jnp.abs(jnp.asarray(high[axis])) for low, high in bounds])
+        ends = jnp.where(jnp.isfinite(ends), ends, 0.)[surface.source]
+        if getattr(surface.grid, "domain", None) is not None:
+            ends = ends + jnp.abs(image) * float(surface.grid.domain[axis])
+        size = size + jnp.abs(n) * (jnp.abs(points) + ends)
+    return rounding(size) / 2
 
 
 def ranked(marks, step):
