@@ -1293,46 +1293,18 @@ the port's `layout_tolerance`, and returns NaN at a bin whose fitted wave does n
 line of 100 mm because the port now refuses the shorter ones, reads |S11| within 7e-6 of 1 at each of 735 bins on all
 three meshes, with no NaN. S11 of a coax port on a fine mesh from 2.3.0 or earlier must be computed again.
 
-### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by up to 4.9e-3.
+### On an open device end, `compute_coaxial_line_reflection`'s S11 changes with the line length by about 1e-3.
 
 Tracker: #2975
 
-`compute_coaxial_line_reflection` drives its line with a one-sided TEM plane source and reads S11
-from probe planes between the source and the device. With `termination="open"` the returned S11
-changes when the line, and the domain with it, is lengthened behind the probes. On lines long
-enough that the source's modelled contribution to the fitted S11 is below 1e-6, doubling the
-source's distance from the probes changed S11 by as much as 1.5e-3 to 3.0e-3 (the largest value of
-each case) on a coax of radii 1 mm / 6 mm (three meshes, 0.45-4.5 and 1.5-4.5 GHz) and by 4.4e-3 to
-4.9e-3 on an SMA-size coax of radii 0.635 / 2.055 mm (two meshes, 1-18 and 1.8-18 GHz), both filled
-with eps_r 2.1. That is up to 0.04 dB on |S11| near 1. In nine of the ten cases the largest value
-sits at or near the top of the band; below 0.6 of the band's top frequency, where the calculator's
-default bins stop, the largest values are 6.4e-4 to 1.9e-3 and 9.3e-4 to 1.4e-3. The change does not fall as the mesh is refined (on the
-1 mm / 6 mm line it rises by up to 1.4 times over three meshes) and does not shrink as the source
-moves farther away. With `termination="short"` the same doubling changed S11 by at most 2.1e-6 on
-all ten cases. With `termination="matched"`, which leaves the line open behind its resistor, it
-was 2.8e-5 to 2.5e-4 across the bins of the one case measured (the 1 mm / 6 mm line on 1 mm
-cells, 1.5-4.5 GHz).
-
-These runs had the first probe 25 to 97 cells, 24 to 33 mm, from the device end on the 1 mm / 6 mm line and 110 or 195
-cells on the SMA-size line, spaced 4 to 16 cells, and read bins up to the band's top. With the placement that this
-release takes by itself, 25 cells to the first probe on the 1 mm / 6 mm line on 1 mm cells, S11 of an open end moved by
-1.2e-3 from a 150 to a 250 mm line, and on the SMA-size line by 8.8e-4 from 50 to 80 mm; with a shorted end by 4e-6.
-
-Four changes of one case (the 1 mm / 6 mm line on 1 mm cells, 39 bins at 1.5-4.5 GHz) were run.
-The box width ran on the calculator itself; the other three were built in a test copy of it, since
-the calculator refuses added geometry:
-- The feed end closed by a shielded section and a PEC cap (since 2.3.1 the calculator closes it so by itself): the
-  change stays, at a median 0.66 of the uncapped line's, but its shape changes: 0.06 to 1.8 times
-  the uncapped value per bin, and 0.06 to 0.16 times above 4.2 GHz, where the uncapped line has
-  its largest value.
-- The matched end closed by a shield (the shell and fill continue past the resistor to a PEC cap):
-  the change falls to 2e-9 to 5e-7, below the shorted line's.
-- A box 40 mm or 92 mm wide instead of 24 mm: the open line's S11 moves by at most 0.13 % of the
-  change, so the box width has no effect.
-- A PEC ground plane at the device plane, ending 1 mm short of the absorbing layers, with the
-  absorber 4 mm below it: the change stays at 0.32 to 0.70 of the open line's (median 0.61), at
-  most 9.26e-4 and under 1e-3 at every bin; its largest value is at the band's top bin and still
-  rising there.
+With `termination="open"` the returned S11 changes when the line, and the domain with it, is lengthened behind the probes.
+With the probe planes that the calculator chooses, S11 moved by up to 1.3e-3 over six lengths from 120 to 300 mm of a coax of
+radii 1 mm / 6 mm (1 mm cells, 1.5-4.5 GHz), and by up to 9.3e-4 over six lengths from 45 to 110 mm of an SMA-size coax of
+radii 0.635 / 2.055 mm (0.355 mm cells, 1.8-18 GHz), both filled with eps_r 2.1. That is about 0.01 dB on |S11| near 1. The
+largest change sits at the top of the band, and each further length changes S11 by about as much as the one before. With
+`termination="short"` S11 moved by at most 4e-6. With `termination="matched"`, which leaves the line open behind its resistor,
+it moved by 3.5e-4 from a 150 to a 250 mm line of the first kind. Finer meshes were not measured on this release. Before
+2.3.1, when the calculator left its feed end open, the change was up to 4.9e-3 and did not fall as the mesh was refined.
 
 The wave that carries the change travels outside the shell. On the SMA-size line at 4-12 GHz, lengthened
 in four steps of 9.94 mm, S11 changes by at most 8.1e-4 per step, and its phase turns with the added
@@ -1341,12 +1313,10 @@ give 1.45. This holds on 4, 6 and 9 cells across the filling. With a shorted end
 most 1.4e-6. An open coax of finite length has this wave on its outer surface, so the change belongs to the
 modelled device, line length included.
 
-On this case the change therefore enters at the open device end, not at the calculator's open
-feed end; the other lines were not tested this way. Whether it passes through the 1 mm slot
-between the ground plane's rim and the absorbers or arises at the opening itself is not decided.
-On the SMA-size line's finest mesh one open line per band reaches |S11| = 1.0003 at one bin near
-3.6-3.8 GHz, so at least 3.2e-4 of that line's change there is an extraction or normalization
-error; how much of the rest is of that kind is not known. A radiating device such as an antenna was not measured.
+The change therefore enters at the open device end. In runs before 2.3.1 on the 1 mm / 6 mm line, a shield and a cap over the
+matched end brought it down to 2e-9 to 5e-7, a box 40 or 92 mm wide instead of 24 mm did not change it, and a PEC ground plane
+at the device plane left 0.32 to 0.70 of it. Whether it passes through the slot between that ground plane's rim and the
+absorber or arises at the opening itself is not decided. A radiating device such as an antenna was not measured.
 
 The S11 of `compute_coaxial_line_reflection` and of the `run()` coax port, both referred to the line's own impedance,
 differ on an open end of the SMA-size line with 0.5 mm cells by 0.007 at 4 GHz and 0.010 at 6 GHz. The calculator
@@ -1555,13 +1525,14 @@ In float64 runs of two of these layouts (feed-to-face 3.6 and 6.6 cells, 16 CPML
 
 Tracker: #2270
 
-On a synthetic matched straight microstrip (εr 2.2, h 0.8 mm, 60 mm, no discontinuity), `compute_msl_s_matrix(...)` with the first probe plane 5 mm from each feed plane returns `|S21|` up to +0.096 dB above 10 GHz (largest singular value of S up to 1.015), and `|S21|` spreads by 0.19 dB across first-probe positions of 5, 12 and 20 mm.
+On a synthetic matched straight microstrip (εr 2.2, h 0.8 mm, 60 mm, no discontinuity) whose strip runs on behind both ports, `compute_msl_s_matrix(...)` with the first probe plane 5 mm from each feed plane returns `|S21|` up to +0.096 dB above 10 GHz (largest singular value of S up to 1.015), and `|S21|` spreads by 0.19 dB across first-probe positions of 5, 12 and 20 mm.
 At default `compute_msl_s_matrix` warns that S is not passive, with the number of such bins and the worst one (`sigma_max_excess` holds the per-bin amounts).
 The spread does not fall with the cell (0.186 dB at 0.2 mm, 0.172 dB at 0.1 mm), and doubling the lateral and top air margins and the absorber changes neither number by more than 5 %.
 The solved field carries no gain: between the two first-probe planes the real power flux falls by 0.08 to 0.41 dB at those bins.
 The excess comes from the port's V·I* reading of power near its plane: at 10–12 GHz it differs from the real flux by up to 10 % within about 10 mm of each feed plane, and by at most 2.5 % below 9 GHz.
 The port splits V and I into waves at a constant closed-form Z0, and on matched lines that split moves the reading with the probe position (next entry, #2393).
 Workaround on lines like this one: place the first probe plane 12 mm or more from the feed plane (`add_msl_port(..., n_probe_offset=...)`, in cells: 60 cells at 0.2 mm); with it at 12 mm the same line's `|S21|` exceeds 0 dB by at most 0.017 dB (largest singular value up to 1.0034).
+With the strip ended at the port planes the excess is 0.03 dB and the spread 0.06 dB.
 This is one line's evidence (record kept with the project); a clearance rule or default waits for a sweep over several lines.
 On a one-stub line, moving only the probes changes `|S21|` by up to 0.47 dB on the null's upper shoulder (1.28 dB on a 45 mm feed) and the null depth by 2.8–3.4 dB; at bins where S stays passive no message reports it.
 The automatic first-probe offset is at least five substrate heights (4 mm at h = 0.8 mm), inside the zone above.
@@ -1920,14 +1891,14 @@ poles fitted to the record after the source ends. A second fit over a check wind
 window, or in a long enough record a window that starts earlier) gives the identification-error indicator
 `settling_witness["error_per_bin"]`; the check window does not enter the printed level. A rounding-level change of
 the record (a code change, or another host's arithmetic) can change which poles the main-window fit returns, and the
-printed level follows. Measured before 2.3.1 on the scene of `examples/tutorials/antenna_farfield_pattern.py` (a point source in a
+printed level follows. Measured before 2.3.0 on the scene of `examples/tutorials/antenna_farfield_pattern.py` (a point source in a
 60 mm vacuum cube with a CPML, one probe, read at 8 GHz) with 400 steps instead of its 1040 across one rfx change that moved the probe's field
 by at most 1.1e-5 of its peak (7.5e-3 of the decayed field's peak inside the main window): the fit over the 0.55 ns
 main window returned a slow non-oscillating pole (time constant 5.1 ns) before and not after, so the level moved from
 -66.8 to -80.2 dB (share 4.6e-4 to 9.8e-5), while the check-window fit returned it on both sides (5.1046e-4 against
 5.1053e-4) and the directivity stayed 1.761 dBi. After the change the error indicator read 4.15e-4, 4.2 times the share it qualifies,
 and the status stayed "pass"; the same version read -80.2 dB on one host and -79.7 dB on another. At 800 and 1600
-steps the two versions' shares agree within 15 % and 8 %. This release answers "undetermined" at 400 and 800 steps, because
+steps the two versions' shares agree within 15 % and 8 %. Since 2.3.0 the check answers "undetermined" at 400 and 800 steps, because
 the record ends before a late reflection could be seen. At the −40 dB rule (a share of 1e-2), if the main window
 crosses it and the check window does not, the status is "undetermined" with `settling_db` nan, not the opposite
 verdict.
