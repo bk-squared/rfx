@@ -632,8 +632,9 @@ At the rim of a round body that ends at the face it does not, and no message app
 cells, with a puck of permittivity 11.7 on a board of 4.4, one resonance is at 8.830 GHz with the board's face on the
 plane, at 8.791 with the face 1e-12 m above it and at 8.899 with the face 1e-12 m below it. For a slab with a hole that
 ends at its face the shifts were -0.12 and +0.28 %. Offsets from 1e-16 m on do this, so a coordinate from a `float32`
-number does; the rounding of a sum or product of plain Python numbers did not. Give the face as a whole number of cells:
-`3 * dx`, or `round(z / dx) * dx`.
+number does; the rounding of a sum or product of plain Python numbers did not. A compiled call with a traced size works in
+single precision, so beside a round body it can take another side of such a step than the plain call: 2.72 for 1.83 at one
+edge where a rod and two Boxes meet. Give the face as a whole number of cells: `3 * dx`, or `round(z / dx) * dx`.
 
 ### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
 
@@ -678,6 +679,16 @@ Tracker: #4014
 The first call takes about 3.5 times as long as in 2.3.1 and needs 2.3 to 3.4 times the memory: 21 s and 2 GB for two pads of
 traced width on a board, 139 s and 17 GB for nine. Later calls with other sizes use the compiled function again. To make it
 cheaper, pass the sizes that do not change as plain numbers.
+
+### On Apple silicon with JAX 0.10.2 a compiled smoothing call with a traced size can end Python with a bus error
+
+Tracker: #4018
+
+The compiler of `jaxlib` 0.10.2 can generate machine code that writes past the end of a field; the program it gets from rfx is
+correct. It needs `subpixel_smoothing`, a size or position traced through `jax.jit`, `jax.vmap` or a gradient, and several
+bodies that touch. Of 25 random drawings of two to four such bodies on a graded mesh one ended the process, of 120 on a
+uniform mesh none did, and with JAX 0.11.1 none of 22 did. Use JAX 0.11.1, which needs Python 3.12 or newer, or set
+`XLA_FLAGS=--xla_cpu_use_fusion_emitters=false` before Python starts.
 
 ### The gradient of `compute_smoothed_eps` by a face that lies exactly on the end of a cell is too small
 
