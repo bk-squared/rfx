@@ -28,6 +28,7 @@ from rfx.boundaries.pec import (
 )
 from rfx.materials.debye import close_debye_polarization
 from rfx.probes import probes as observers
+from .scan import separate_h
 from .sequence import HookPoint, Kernel, compose
 
 if TYPE_CHECKING:
@@ -238,6 +239,8 @@ def make_uniform_step(
     def e_update(frame: UniformFrame):
         """Advance E to n+1, including dispersive and design-box updates."""
         if not ctx.use_fast_he:
+            if not ctx.use_cpml and not slab:
+                frame.st = separate_h(frame.st)
             frame.e_prev_sheet = (
                 (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_sheet_impedance else None)
             frame.st_prev_design = frame.st if ctx.use_design_box else None

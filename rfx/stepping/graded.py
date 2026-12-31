@@ -25,6 +25,7 @@ from rfx.core.drives import inject_drives
 from rfx.core.yee import CurlBoundary
 from rfx.materials.debye import close_debye_polarization
 from rfx.stepping.yee import update_e_nu, update_h_nu
+from .scan import separate_h
 from .sequence import HookPoint, Kernel, compose
 
 if TYPE_CHECKING:
@@ -227,6 +228,8 @@ def make_graded_step(
                                  frame.src_vals[-magnetic_count:])
 
     def e_update(frame: GradedFrame):
+        if not ctx.use_cpml and 'owns_x' not in frame.invariants:
+            frame.st = separate_h(frame.st)
         frame.e_prev_sheet = (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_sheet_impedance else None
         frame.st_prev_design = frame.st if ctx.use_design_box else None
 

@@ -14,6 +14,17 @@ def _optimization_barrier(values):
     return barrier(values)
 
 
+def separate_h(state):
+    """``state`` with H behind one ``optimization_barrier``, bit for bit the same.
+
+    Without an absorber between them, XLA may join the H and E updates of a
+    large grid into one GPU kernel. That kernel cannot write in place, so whole
+    fields are copied at every step. The barrier keeps two kernels.
+    """
+    hx, hy, hz = _optimization_barrier((state.hx, state.hy, state.hz))
+    return state._replace(hx=hx, hy=hy, hz=hz)
+
+
 def _opaque(tree, anchor):
     """``tree`` with every concrete array behind one ``optimization_barrier``.
 
