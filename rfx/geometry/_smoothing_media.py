@@ -135,7 +135,8 @@ def with_empty_pieces(line, least):
         return np.concatenate([values, np.repeat(last[-1:], rounded_count(len(values), least) - len(values), axis=0)])
     paint = line.sides
     if paint is not None:
-        paint = paint._replace(**{name: longer(getattr(paint, name), paint.high) for name in ("low", "high", "mid")})
+        paint = paint._replace(low=longer(paint.low, paint.high), high=longer(paint.high, paint.high),
+                               covers=[longer(inside, np.zeros_like(inside)) for inside in paint.covers])
     return line._replace(lo=longer(line.lo, line.hi), hi=longer(line.hi, line.hi), eps=longer(line.eps, line.eps),
                          sides=paint, bodies=())
 

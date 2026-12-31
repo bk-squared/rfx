@@ -1,6 +1,7 @@
 ### Fixed — subpixel smoothing where bodies touch, lie level or run into each other (#PR)
 
 The first four faults are new since 2.3.1; no release has them.
+
 - With `subpixel_smoothing`, a rod in two pieces with a plate between them in drawing order could fill the plate again:
   where the first piece ended inside the plate, an edge had 8.3 instead of 3.5 (#4004). What is drawn later now covers it.
 - A block with sides flush to its host gave wrong cells beside the shared side for many cell sizes, 7.5 instead of 4.8.
