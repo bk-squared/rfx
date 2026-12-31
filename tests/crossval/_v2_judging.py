@@ -322,6 +322,8 @@ def _local_slope(f, db, f_cross, n_fit):
                          "off the curve")
     fw, dw = f[lo:hi], db[lo:hi]
     x = fw - f_cross
+    if np.isfinite(dw[0]) and np.all(dw == dw[0]):
+        return 0.0, (float(fw[0]), float(fw[-1])), 0.0, 0.0
     slope, intercept = np.polyfit(x, dw, 1)
     residual = float(np.max(np.abs(dw - (slope * x + intercept))))
     change = abs(float(slope)) * float(fw[-1] - fw[0])
