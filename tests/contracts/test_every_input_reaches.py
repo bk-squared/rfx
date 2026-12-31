@@ -184,11 +184,17 @@ def refined(*, tau=.5):
     return sim
 
 
-GRADED = {"domain": (.012, .010, 0), "dz_profile": np.array([1e-3] * 3 + [.9e-3] * 3 + [1e-3] * 3)}
+GRADED_DOMAIN = (.012, .010, 0)
 
 
-def _graded(scene):
-    return lambda: scene(**GRADED)
+def graded_monitors():
+    return monitors(domain=GRADED_DOMAIN, dz_profile=np.array([1e-3] * 3 + [.9e-3] * 3 + [1e-3] * 3))
+
+
+def graded_bodies():
+    """Resolve the PEC volume after a width change and both displacements of the film midpoint."""
+    widths = np.array([1., 1., .9, 1.1, 1., 1.1, .9, .9, .8]) * 1e-3
+    return bodies(domain=GRADED_DOMAIN, dz_profile=widths)
 
 
 def _record(kind):
@@ -259,8 +265,9 @@ RUN_SCENES = {
     monitors: MONITORS,
 }
 GRADED_SCENES = {
-    _graded(bodies): PULSE_GIVEN,
-    _graded(monitors): {**MONITORS, "solver.interface_eps": "the box holds one medium, so it has no interface"},
+    graded_bodies: {**PULSE_GIVEN, "domain.extent[2]":
+                    "with snap='declared' the z profile sets the solved height and no probe uses the declared height"},
+    graded_monitors: {**MONITORS, "solver.interface_eps": "the box holds one medium, so it has no interface"},
 }
 
 
