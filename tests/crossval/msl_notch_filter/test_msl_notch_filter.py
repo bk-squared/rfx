@@ -54,7 +54,7 @@ inside each free edge. The size check reads the solved edges from the
 realized in-plane and normal spacings.
 On the uniform ladder the notch did not converge (steps +0.002 %, then
 −0.380 %); the realized geometry predicted −0.378 % of that second step.
-On the graded ladder the measured steps were +0.068 % and +0.047 %.  The
+On the graded ladder the measured steps were +0.060 % and +0.048 %.  The
 thresholds are the v2 accuracy bar (1 % in frequency, 2 dB in magnitude) and
 the three rules: the mesh statement
 (the last two rungs within 1 %), the deep-null exclusion (a bin where either
@@ -221,7 +221,7 @@ def build(dx: float, arm_length_m: float = ARM_LENGTH_M, *,
     ``arm_length_m`` lengthens the line either side of the stub and the box
     with it; nothing else moves.  Only the arm-length witness passes anything
     but the default.  ``uniform=True`` builds the old uniform ``dx`` mesh and
-    ``edge_offset`` moves the profiles' nodes; only the mutation test uses
+    ``edge_offset`` moves the profiles' nodes; only the refusal test uses
     either.
     The clearance is evaluated at the coarsest rung and held for every rung.
     """

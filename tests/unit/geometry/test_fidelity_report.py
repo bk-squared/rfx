@@ -649,6 +649,10 @@ def test_fidelity_report_print_handles_pinned_sheet(capsys):
     assert sorted((ax["axis"], ax["node_indices"]) for ax in row["axes"]) == [
         ("x", (6, 11)), ("y", (7, 12)),
     ]
+    realized = {ax["axis"]: (ax["realized_lo_um"], ax["realized_hi_um"], ax["realized_extent_um"])
+                for ax in row["axes"]}
+    assert realized["x"] == pytest.approx((2000.0, 7000.0, 5000.0)), realized
+    assert realized["y"] == pytest.approx((3000.0, 8000.0, 5000.0)), realized
     blocks = [block for block in out.split("\n\n") if block.lstrip().startswith(row["entity"])]
     assert len(blocks) == 1
     lines = [line.strip() for line in blocks[0].splitlines()]

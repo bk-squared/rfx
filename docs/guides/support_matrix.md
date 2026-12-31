@@ -770,16 +770,17 @@ probes downstream of each feed.
   a mesh-ladder case run monthly on a GPU and required before a release). One
   600 µm line with one 12 mm open stub, on εr 3.66, h 254 µm. The cells are
   h/2, h/4 and h/6 in z. In the plane of the metal the mesh is graded by
-  `edge_aware_profiles`, so the last nodes of the trace, the stub width and the
-  12 mm stub lie 0.35 cell inside their drawn edges on every rung. The notch reads 3.6680,
-  3.6705 and 3.6722 GHz, steps +0.068 % and +0.047 %. Both steps are smaller than
+  `edge_aware_profiles` with `normal_cell=`, so the last nodes of the trace, the stub width
+  and the 12 mm stub lie `1/4*sqrt(h_t^2 + h_n^2)` inside their drawn edges on every rung.
+  The notch reads 3.6684, 3.6706 and 3.6724 GHz, steps +0.060 % and +0.048 %. Both steps are smaller than
   the notch estimator's own offset, which moves by about 0.1 % over the ladder with
   where the notch falls between frequency bins, so no order of convergence is
   established. On a uniform mesh the same board
   solves the trace 470, 552 and 580 µm wide, and the notch does not converge
   (steps +0.002 % and −0.380 %). Grade such a board with
   `edge_aware_profiles`, which places the last node of each conductor edge
-  0.35 of a cell inside the drawn edge, the offset of square cells. The raw S exceeds unit
+  inside the drawn edge: 0.35 of a cell by default, the offset of square cells, and by
+  the rule above with `normal_cell=`. The raw S exceeds unit
   column power by up to 0.22 % here; see the known limitation on a close, thin absorber above the line.
 - **Open-stub zero at a T junction** (by-hand comparison with openEMS,
   2026-10; not a CI test). One feed line (2.38 mm) meeting a wider line
