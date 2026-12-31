@@ -2,6 +2,7 @@
 import jax
 
 from rfx._host_limits import check_map_count
+from rfx.backend import backend_class
 from rfx.core.jax_utils import _REGION, compile_time_switch, is_tracer
 
 
@@ -15,12 +16,14 @@ def _optimization_barrier(values):
 
 
 def separate_h(state):
-    """``state`` with H behind one ``optimization_barrier``, bit for bit the same.
+    """``state`` with H behind one ``optimization_barrier`` on a GPU, bit for bit the same.
 
-    Without an absorber between them, XLA may join the H and E updates of a
-    large grid into one GPU kernel. That kernel cannot write in place, so whole
-    fields are copied at every step. The barrier keeps two kernels.
+    Without an absorber between them, XLA may join the H and E updates into one
+    GPU kernel. That kernel cannot write in place, so whole fields are copied at
+    every step. The barrier keeps two kernels. Other backends keep their program.
     """
+    if backend_class().name != "gpu":
+        return state
     hx, hy, hz = _optimization_barrier((state.hx, state.hy, state.hz))
     return state._replace(hx=hx, hy=hy, hz=hz)
 

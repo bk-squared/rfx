@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 
 from rfx import Box, GaussianPulse, Simulation
+from rfx.backend import backend_class
+from rfx.stepping import scan
 
 
 def _sim(nodes, graded, boundary):
@@ -49,12 +51,14 @@ def _field_barriers(jaxpr, shape, in_loop=False):
 
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-@pytest.mark.parametrize("boundary", ["pec", "cpml"])
-def test_only_a_step_without_absorber_separates_h_from_e(graded, boundary):
+@pytest.mark.parametrize("backend, boundary, expected", [
+    ("gpu", "pec", 1), ("gpu", "cpml", 0), ("cpu", "pec", 0)])
+def test_only_a_gpu_step_without_absorber_separates_h_from_e(monkeypatch, graded, backend, boundary, expected):
+    monkeypatch.setattr(scan, "backend_class", lambda: backend_class(backend))
     sim = _sim(13, graded, boundary)
     shape = sim.run(n_steps=1, compute_s_params=False, skip_preflight=True).state.ex.shape
     traced = jax.make_jaxpr(_record(sim, 4))(0.)
-    assert _field_barriers(traced.jaxpr, shape) == (1 if boundary == "pec" else 0)
+    assert _field_barriers(traced.jaxpr, shape) == expected
 
 
 @pytest.mark.gpu_gate
