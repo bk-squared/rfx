@@ -132,7 +132,7 @@ step on two GPUs, against 1.91 ms before this change and 1.81 ms with the older 
 - With `subpixel_smoothing=True`, a dielectric face drawn 1e-13 to 1e-7 of a cell off a mesh plane, as rounding leaves it,
   could give edges beside it the material of the wrong side. In a cavity with a slab of permittivity 11.7 the third
   resonance differed between `run()` and a compiled `forward()` by up to 0.66 % in 2.3.1. It is now the same on both,
-  and the same as with the face on the plane.
+  and the same as with the face on the plane, except at the rim of a round body that ends at the face (#2441).
 - Faces exactly on a plane, and faces further from it, keep their result.
 
 ### Fixed — the derivative of a completed ring-down when a growing pole is left out (#3930)
