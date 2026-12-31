@@ -52,8 +52,8 @@ models meet come first.
     `True`.
   - On a graded mesh `True` now weighs the two sides of a face by their cells (#3545).
   - The last digit of a coordinate on a mesh plane no longer changes the material beside
-    it (#3521, #3931). In one cavity the third resonance differed by up to 0.66 %
-    between `run()` and a compiled `forward()`. With `"full_tensor"` this holds for float64
+    it (#3521, #3931), except at the rim of a round body that ends at the face (#2441). In one
+    cavity the third resonance differed by up to 0.66 % between `run()` and a compiled `forward()`. With `"full_tensor"` this holds for float64
     rounding only: a face from a float32 coordinate is still solved as off the plane.
   - A `Box` with `mu_r` now has its permeability averaged too (#3792). One matched slab off the
     mesh lines reflected 0.082, 0.041 and 0.020 on 1, 0.5 and 0.25 mm cells and now at most
