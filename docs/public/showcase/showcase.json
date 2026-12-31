@@ -25,7 +25,8 @@
         "batch": "f1abd0bff18d",
         "cases": ["grin-lens", "grin-lens-fan"],
         "note": "The two lens cases redesigned on a mesh graded so that the ground plate's edge cells are cubes (1.0 mm for the design; re-solved on 1.0, 0.75 and 0.5 mm over 9-11 GHz). Descents: rfx 120868e624 on an NVIDIA A100 80GB PCIe; re-solves: rfx 120868e624 on an NVIDIA RTX A6000, the best uniform block's re-solve at twice the record on rfx 59482fdff8. lens-page-values.json holds every value on the page and in its figures, per design, mesh and frequency. Scrubbed before upload: source.rfx_path in result.json (a container path) set to rfx/__init__.py; run.platform in result.json corrected from a stale label to AICC; resolve_contexts.*.*.design_record in lens-page-values.json (an NFS path) set to the batch folder of that descent. No other value changed (the JSON files are re-serialised); the iterations.npz files are byte copies."
-      }
+      },
+      "correction": "The directivities in lens-page-values.json and iterations.npz count one azimuth twice and are 0.03 to 0.07 dB low; scripts/showcase/lens_directivity.json holds the values on the page."
     }
   ],
   "cases": [
@@ -130,9 +131,9 @@
         }
       ],
       "headlines": [
-        {"quantity": "boresight directivity at 10 GHz with the designed lens, 0.5 mm mesh", "printed": "19.0", "value": 18.95463472485945, "unit": "dBi", "routes": ["/rfx/showcase/grin-lens/", "/rfx/showcase/", "/rfx/"], "from": "grin-lens/lens-page-values.json boresight.reported[\"0.0005\"].design_bins_dbi[1]"},
-        {"quantity": "feed boresight directivity at 10 GHz, 0.5 mm mesh", "printed": "7.4", "value": 7.40513129832585, "unit": "dBi", "routes": ["/rfx/showcase/grin-lens/", "/rfx/"], "from": "grin-lens/lens-page-values.json boresight.no_lens[\"0.0005\"].design_bins_dbi[1]"},
-        {"quantity": "designed minus feed directivity at 9.5, 10 and 10.5 GHz, 0.5 mm mesh", "printed": "+11.0 to +11.5", "value": [10.995339569003578, 11.5495034265336], "unit": "dB", "routes": ["/rfx/showcase/grin-lens/"], "from": "grin-lens/lens-page-values.json [lens_minus_feed_db.min_9p5_10p5, lens_minus_feed_db.max_9p5_10p5]"}
+        {"quantity": "boresight directivity at 10 GHz with the designed lens, 0.5 mm mesh", "printed": "19.0", "value": 18.999032, "unit": "dBi", "routes": ["/rfx/showcase/grin-lens/", "/rfx/showcase/", "/rfx/"], "from": "scripts/showcase/lens_directivity.json boresight.reported[\"0.0005\"].design_bins_dbi[1]"},
+        {"quantity": "feed boresight directivity at 10 GHz, 0.5 mm mesh", "printed": "7.4", "value": 7.441857, "unit": "dBi", "routes": ["/rfx/showcase/grin-lens/", "/rfx/"], "from": "scripts/showcase/lens_directivity.json boresight.no_lens[\"0.0005\"].design_bins_dbi[1]"},
+        {"quantity": "designed minus feed directivity at 9.5, 10 and 10.5 GHz, 0.5 mm mesh", "printed": "+11.0 to +11.6", "value": [11.001941, 11.557175], "unit": "dB", "routes": ["/rfx/showcase/grin-lens/"], "from": "scripts/showcase/lens_directivity.json [lens_minus_feed_db.min_9p5_10p5, lens_minus_feed_db.max_9p5_10p5]"}
       ]
     }
   ]

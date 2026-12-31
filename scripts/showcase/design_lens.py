@@ -431,20 +431,19 @@ class Model(common.ModelBase):
         return 1 / cells if self.boundary == "harm" else cells
 
     def response_fn(self, n_steps, normalize="flux"):
+        """Directivity on a 73 x 73 grid of directions; row 0 is evaluated at exactly theta = 0, not at 1e-4."""
         import jax
         import jax.numpy as jnp
-        from rfx.measurement.farfield import compute_far_field_jax
+        from rfx.measurement.farfield import compute_far_field_jax, integrate_radiated_power
         from rfx.farfield import make_ntff_box
         if n_steps in self._functions:
             return self._functions[n_steps]
         dtype = jnp.float64 if self.precision == "float64" else jnp.float32
         box = make_ntff_box(self.grid, *self.sim._ntff)
         box = box._replace(freqs=np.asarray(box.freqs))
-        # Beam module's 73 x 73 grid and rectangular quadrature. Evaluate
-        # boresight separately at exactly theta=0 rather than claiming 1e-4 is 0.
-        th = jnp.asarray(np.linspace(1e-4, np.pi - 1e-4, 73), dtype=dtype)
-        ph = jnp.asarray(np.linspace(0., 2 * np.pi, 73), dtype=dtype)
-        w = jnp.sin(th)[:, None] * jnp.gradient(th)[:, None] * jnp.gradient(ph)[None, :]
+        theta = np.linspace(1e-4, np.pi - 1e-4, 73).astype(dtype)
+        phi = np.linspace(0., 2 * np.pi, 73).astype(dtype)
+        th, ph = jnp.asarray(theta), jnp.asarray(phi)
 
         # Design-box formulation (#1179): reverse mode stores box-shaped
         # fields per step instead of grid-shaped ones; the same gradient
@@ -466,7 +465,7 @@ class Model(common.ModelBase):
 
         def transform(r):
             p = jnp.moveaxis(jax.lax.map(lambda t: row_power(r.ntff_data, t), th), 0, 1)
-            prad = jnp.sum(p * w[None, :, :], axis=(1, 2))
+            prad = integrate_radiated_power(p, theta, phi)
             bore = compute_far_field_jax(r.ntff_data, box, self.grid, jnp.zeros(1, dtype=dtype), ph)
             p0 = (jnp.abs(bore.E_theta) ** 2 + jnp.abs(bore.E_phi) ** 2) * 1e27
             d = 4 * jnp.pi * p / jnp.maximum(prad[:, None, None], 1e-30)
