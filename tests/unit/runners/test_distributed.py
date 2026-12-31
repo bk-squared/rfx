@@ -239,15 +239,15 @@ class TestDistributedCPML:
         """Distributed CPML should match single-device CPML."""
         sim = Simulation(
             freq_max=3e9,
-            domain=(0.13, 0.04, 0.04),
+            domain=(0.2, 0.04, 0.04),
             boundary="cpml",
         )
         sim.add_source(
-            position=(0.065, 0.02, 0.02),
+            position=(0.1, 0.02, 0.02),
             component="ez",
             waveform=GaussianPulse(f0=1.5e9, bandwidth=0.8),
         )
-        sim.add_probe(position=(0.065, 0.02, 0.02), component="ez")
+        sim.add_probe(position=(0.1, 0.02, 0.02), component="ez")
 
         n_steps = 200
 
@@ -278,15 +278,15 @@ class TestDistributedCPML:
         """
         sim = Simulation(
             freq_max=3e9,
-            domain=(0.13, 0.04, 0.04),
+            domain=(0.2, 0.04, 0.04),
             boundary="cpml",
         )
         sim.add_source(
-            position=(0.065, 0.02, 0.02),
+            position=(0.1, 0.02, 0.02),
             component="ez",
             waveform=GaussianPulse(f0=1.5e9, bandwidth=0.8),
         )
-        sim.add_probe(position=(0.065, 0.02, 0.02), component="ez")
+        sim.add_probe(position=(0.1, 0.02, 0.02), component="ez")
 
         n_steps = 500
         devices = jax.devices()[:_N_MULTI]
