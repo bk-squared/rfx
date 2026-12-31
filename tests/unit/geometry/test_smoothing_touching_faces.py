@@ -185,6 +185,26 @@ def test_a_compiled_call_gives_the_plain_values_of_two_boxes_of_one_traced_size(
                 np.testing.assert_allclose(slope, (eps(size + 1e-6) - eps(size - 1e-6)) / 2e-6, atol=2e-5)
 
 
+@pytest.mark.parametrize("beside", (False, True), ids=("two rods", "a block beside"))
+@pytest.mark.parametrize("double", (False, True), ids=("float32", "float64"))
+def test_a_traced_joint_at_the_end_of_a_cell_leaves_the_cell_to_the_rod_that_fills_it(double, beside):
+    """The next rod enters the cell by a rounding error only."""
+    unit, dtype = 1e-3, jnp.float64 if double else jnp.float32
+
+    def eps(size):
+        joint = 2.55 * unit + 1.95 * unit * size
+        ends = (.6 * unit, joint, 4.), (joint, 6.6 * unit, 2.2)
+        bodies = [(Cylinder((3.75 * unit, 3.09 * unit, (low + high) / 2), 2.08 * unit, high - low, "z"), medium)
+                  for low, high, medium in ends]
+        if beside:
+            bodies.insert(1, (_box((5.65, 4.17, .3), (6.5, 4.67, 6.7), unit), 6.5))
+        return jnp.stack(compute_smoothed_eps(_cube(7), bodies, 1., dtype=dtype))
+    with jax.enable_x64(double):
+        size = jnp.asarray(1., dtype)
+        for traced in (jax.jvp(eps, (size,), (size,))[0], jax.jit(eps)(size)):
+            np.testing.assert_allclose(traced, eps(1.), rtol=1e-6 if double else 2e-4)
+
+
 def _rod(x, y, radius, low, high):
     return Cylinder((x * 1e-3, y * 1e-3, (low + high) * 5e-4), radius * 1e-3, (high - low) * 1e-3, "z")
 

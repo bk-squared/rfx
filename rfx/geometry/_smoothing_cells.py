@@ -781,7 +781,8 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
                 xp.where(positive, xp.maximum(own_most, held_by), own_most))
 
     sums, widths, share, least, most, own_least, own_most = _cell_stream(xp, step, start, cells)
-    varies = hit & (xp.any(most > least, axis=0) | (own_most > own_least))
+    other_owner = xp.maximum(own_most, own_label) > xp.minimum(own_least, own_label)
+    varies = hit & (xp.any(most > least, axis=0) | other_owner)
     by_column = normal[component] == 0
     if boxes is not None:
         varies = varies | boxes

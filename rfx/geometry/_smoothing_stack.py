@@ -414,14 +414,17 @@ class _CarriedOn:
         return state[0], state[1], state[4]
 
     def apply(self, sample):
-        xp = self.xp
+        """Distance and normal of the piece. One that ends where the cell does leaves the cell to the partner in it."""
+        from rfx.geometry.smoothing import _normal_tie
+        xp, tie = self.xp, _normal_tie(self.stacks.grid)
         distance, normal = sample(None) if self.contact is None else self.contact.apply(sample)
         taken = False
         points = self.points
         for axis, partners in self.partners.items():
             left, right = self._support(axis)
             start, end = span(self.shape, axis)
-            seen = (start < right) & (end > left) & ~xp.asarray(taken)
+            above, below = start >= right - tie, end <= left + tie
+            seen = ~above & ~below & ~xp.asarray(taken)
             sections = [_sections(xp, self.shape, p, axis, self._support) for p in partners]
             agree = [(p.index, one & two) for p, (one, two) in zip(partners, sections)]
             covers = [self._covers(axis, p, agree) for p in partners]
@@ -439,6 +442,8 @@ class _CarriedOn:
                 distance = xp.where(solid, s, distance)
                 normal = tuple(xp.where(solid, new, old) for new, old in zip(n, normal))
             low, high, touching = self._reach(axis, partners, sections, covers, start, end)
+            gone = ((above & (low < start)) | (below & (high > end))) & ~xp.asarray(taken)
+            distance = xp.where(gone, xp.maximum(distance, 0.) + 2 * tie, distance)
             near = seen & (((low < solid_low) & (solid_low > left)) | ((high > solid_high) & (solid_high < right)))
             s, n = self._solid(axis, low, high, planes, wall)
             support = normal_support(xp, self.cell, n)
