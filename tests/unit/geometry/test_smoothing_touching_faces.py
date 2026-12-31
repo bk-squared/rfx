@@ -137,3 +137,18 @@ def test_the_gradient_at_a_level_face_is_a_slope_of_the_overlap(moved):
         overlap = (eps(jnp.asarray(step)) - value) / step
         np.testing.assert_allclose(slope * 1e-3, overlap * 1e-3, atol=2e-5)
         assert moved == "lower" or np.max(np.abs(slope)) > 1e3
+
+
+@pytest.mark.parametrize("graded", (False, True))
+@pytest.mark.parametrize("top", (2.2, 2.6))
+def test_a_compiled_call_with_one_moving_face_gives_the_plain_values(graded, top):
+    """Two blocks stand on one plane inside a cell, and only the top of the second moves."""
+    unit = 1e-3
+    grid = make_nonuniform_grid((6 * unit, 6 * unit), unit * HEIGHT, unit, cpml_layers=0) if graded else _cube(6)
+
+    def bodies(end):
+        return [(_box((1, 1, 1.7), (3.3, 5, 4), unit), 3.), (Box((3.3 * unit, unit, 1.7 * unit), (5 * unit, 5 * unit, end)), 9.)]
+
+    smooth = compute_smoothed_eps_nonuniform if graded else compute_smoothed_eps
+    compiled = jax.jit(lambda end: smooth(grid, bodies(end), 1., dtype=jnp.float32))(jnp.float32(top * unit))
+    np.testing.assert_allclose(np.stack([np.asarray(v) for v in compiled]), _smoothed(grid, bodies(top * unit)), rtol=2e-5)

@@ -55,14 +55,14 @@ def _touches(lattice, axis, end, line):
 
 
 def _cut_lines(lattice, component, axis, bodies):
-    """The positions of an axis whose support holds a flat face, those where it lies off the sample, and the
-    largest number of faces in one support as far as the drawing tells it before compilation.
+    """The positions of an axis whose support holds a flat face, those where it lies off the sample, the largest
+    number of faces in one support as far as the drawing tells it before compilation, and which faces can move.
 
     A traced face within rounding of the end of two supports counts for the first: each end takes one position.
     """
     below, above = support_ends(lattice, component, axis)
     crossed = beside = None
-    fixed, moving = [], 0
+    fixed, moving = [], {}
     for body in bodies:
         ends = span(body.shape, axis)
         if ends is None:
@@ -76,12 +76,12 @@ def _cut_lines(lattice, component, axis, bodies):
             off = inside & ((abs(offset) > _ON_LINE * above) if is_tracer(offset) else ~_touches(lattice, axis, end, line))
             crossed = inside if crossed is None else crossed | inside
             beside = off if beside is None else beside | off
-            if is_tracer(offset) or is_tracer(inside):
-                moving += 1
-            else:
+            moves = is_tracer(offset) or is_tracer(inside)
+            moving.setdefault((body.index, body.image), []).append(moves)
+            if not moves:
                 near = (offset > -below - _NEAR * above) & (offset < above + _NEAR * above)
                 fixed.append(np.where(near, offset, np.inf))
-    most = moving
+    most = sum(map(sum, moving.values()))
     if fixed:
         table = np.sort(np.stack(np.broadcast_arrays(*fixed)), axis=0)
         there = np.isfinite(table)
@@ -116,10 +116,12 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
     """The faces of one axis inside each support, of bodies that enter it.
 
     ``at_sample`` marks the supports that count a face through the sample itself, ``everywhere`` those that count
-    any face. The host bounds their count from the fixed positions plus the number of moving faces.
+    any face. The host bounds their count from the fixed positions plus the number of moving faces, and says which
+    faces those are: in a compiled call every sample point is traced.
     """
     below, above = ends[axis]
     faces, keys, moves = [], [], []
+    most, moving = limits
     for body in bodies:
         flat = span(body.shape, axis)
         if flat is None:
@@ -135,14 +137,13 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
             offset = end - at[axis]
             counts = there & (everywhere | (xp.abs(offset) <= _ON_LINE * above))
             faces.append(xp.where(counts & (offset > -below) & (offset < above), offset, above))
-            moves.append(is_tracer(end) or is_tracer(body.points[axis]))
         keys.append((body.index, body.image))
+        moves += moving[keys[-1]]
     if not faces:
         return _Line(xp.stack(xp.broadcast_arrays(-below, above)))
     faces = xp.broadcast_arrays(*faces)
-    most, moving = limits
     limit = min(len(faces), most)
-    if moving and any(map(is_tracer, faces)):
+    if any(moves) and any(map(is_tracer, faces)):
         return _moving_cuts(xp, faces, keys, moves, below, above, limit)
     table = _apart(xp, xp.sort(xp.stack(faces), axis=0), above)
     if not is_tracer(table):
