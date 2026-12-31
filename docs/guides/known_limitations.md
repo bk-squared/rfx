@@ -1621,7 +1621,10 @@ the ratio of these two lengths. In an empty guide with the ports 60 mm apart, va
 20 % too small with the reported planes at the ports and 4.0 times too large with the planes 24 mm inside them. The probe
 planes stand a fixed number of cells from the port, so with the planes at the ports a finer mesh makes the error smaller
 (10 % on 1 mm cells), and with the planes inside it does not (4.5 times). A longer record does not help.
-At a dielectric-filled port, the traced call instead raises a section error.
+At a dielectric-filled port, the traced call instead raises a section error, with one exception that gives a wrong S and a
+wrong derivative without a message: a graded mesh, `normalize="flux"`, a guide drawn with a fill and a traced override that
+puts vacuum over the ports. With a guide drawn with permittivity 2.25, |S11| read 0.90 inside `jax.jvp` where the plain call
+gives 0.77, and its slope 0.065 where 0.168 is right. Draw the guide with the medium that the override puts over the ports.
 A traced `sigma_override` that covers the port sections has the same fault. In an empty guide the slope of
 ln|S21| by a small uniform conductivity was the same for reported planes 36 mm and 12 mm apart, between 0.63 and
 2.82 times the exact one.
