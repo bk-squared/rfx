@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, Cylinder
+from rfx import Box, Cylinder, Sphere
 from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
 from rfx.grid import Grid
 from rfx.model.graded_grid import make_nonuniform_grid
@@ -169,6 +169,24 @@ def test_a_body_beside_the_edge_leaves_two_rods_end_to_end(between):
     else:
         eps = _smoothed(_cube(8), [low, (_box((5, .5, 2), (7.5, 7.5, 4), 1e-3), 2.5), high])
         assert 2.649 < eps[1, 5, 2, 4] < 5.084
+
+
+@pytest.mark.parametrize("body,component,edge,limits", (
+    (_rod(5.5, 6, 1, 2, 4), 1, (5, 5, 4), (2.70, 4.99)),
+    (_rod(4.5, 6, 1.6, 2, 4), 0, (5, 5, 4), (2.44, 4.87)),
+    (Sphere((5.5e-3, 5.5e-3, 3e-3), 1.2e-3), 1, (5, 5, 4), (2.73, 4.94))), ids=("rod", "wider rod", "ball"))
+def test_a_round_body_covers_only_what_it_holds(body, component, edge, limits):
+    """The first rod still shows in this cell beside the round body, so the side of the two rods counts."""
+    eps = _smoothed(_cube(8), [(_rod(4, 4, 2, 1, 4), 4.), (body, 2.5), (_rod(4, 4, 2, 4, 7), 9.8)])[component][edge]
+    assert limits[0] < eps < limits[1]
+
+
+@pytest.mark.parametrize("cover", (_rod(4, 4, 2.4, 2, 5), Sphere((4e-3, 4e-3, 3.5e-3), 2.9e-3)), ids=("wider rod", "ball"))
+def test_a_round_body_that_holds_the_end_of_a_rod_ends_it(cover):
+    """The rod ends inside the cover, so where it ends there does not matter."""
+    full, cut = (_smoothed(_cube(9), [(_rod(4, 4, 1.7, 1, top), 4.), (cover, 1.), (_rod(4, 4, 1.7, 5, 8), 9.8)])
+                 for top in (5, 4))
+    np.testing.assert_allclose(full[:, :, :, 5], cut[:, :, :, 5], rtol=1e-6)
 
 
 def test_a_long_rod_with_a_plate_through_it_is_two_rods():

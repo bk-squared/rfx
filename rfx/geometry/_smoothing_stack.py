@@ -118,6 +118,35 @@ def _sections(xp, shape, partner, axis, support):
     return tuple(_agrees(xp, shape, partner, b, *support(b)) for b in others)
 
 
+def _held(xp, shape, axis, moves, section, disk):
+    """Where a Box, a rod or a ball holds a whole section, and half its chord there if it is round along ``axis``.
+
+    ``moves`` shifts the body and ``section`` gives the two ends of the section, both by axis. ``disk`` is the centre
+    and the radius of a round section.
+    """
+    def root(value):
+        return xp.where(value > 0, xp.sqrt(xp.where(value > 0, value, 1.)), 0.)
+
+    held: Any = True
+    curved = [] if type(shape) is Box else [b for b in range(3) if type(shape) is Sphere or span(shape, b) is None]
+    for b in moves:
+        if b not in curved:
+            low, high = (v + moves[b] for v in span_or_bounds(shape, b))
+            start, end = section[b]
+            slack = _slack(xp, start, end)
+            held = held & (low <= start + slack) & (high >= end - slack)
+    across = [b for b in moves if b in curved]
+    if not across:
+        return held, None
+    centre = {b: shape.center[b] + moves[b] for b in across}
+    far = sum(xp.maximum(abs(section[b][0] - centre[b]), abs(section[b][1] - centre[b])) ** 2 for b in across)
+    if disk is not None and len(across) == 2:
+        far = xp.minimum(far, (root(sum((disk[0][b] - centre[b]) ** 2 for b in across)) + disk[1]) ** 2)
+    slack = _slack(xp, *(v for b in across for v in (*section[b], centre[b])))
+    held = held & (root(far) <= shape.radius + slack)
+    return held, root(shape.radius ** 2 - far) if axis in curved else None
+
+
 class Stacks:
     """The pieces that lie end to end, found on concrete bounds; a traced bound keeps its pair.
 
@@ -296,36 +325,42 @@ class _CarriedOn:
         """Where on an axis other bodies painted since cover an earlier partner's whole section in the edge's support.
 
         Each row holds the two ends of the covered part and where it is one. ``sections`` holds the bodies of the
-        same run with the truth of their sections: they are layered with the piece and cover nothing.
+        same run with the truth of their sections: they are layered with the piece and cover nothing. Nor does a
+        body other than a Box, a Cylinder or a Sphere.
         """
-        from rfx.geometry.csg import declared_bounds
-        xp, stacks, rows = self.xp, self.stacks, []
+        xp, stacks = self.xp, self.stacks
+        rows: list = []
+        others = [b for b in range(3) if b != axis]
+        section = {b: tuple(xp.clip(v + partner.shift[b], *self._support(b)) for v in span_or_bounds(partner.shape, b))
+                   for b in others}
+        disk = None
+        if type(partner.shape) is Cylinder:
+            disk = {b: partner.shape.center[b] + partner.shift[b] for b in others}, partner.shape.radius
         for k in stacks.between.get((self.index, partner.index), ()):
             shape = stacks.groups.declared[k][0]
-            where: Any = True
+            if type(shape) not in (Box, Cylinder, Sphere):
+                continue
+            free: Any = True
             for index, agrees in sections:
                 if index == k:
-                    where = where & ~agrees
+                    free = free & ~agrees
             if (hidden := omitted(shape)) is not None:
-                where = where & ~hidden
-            if declared_bounds(shape) is None:
-                rows.append((-np.inf, np.inf, where))
-                continue
-            for a in (*(b for b in range(3) if b != axis), axis):
+                free = free & ~hidden
+            moves = []
+            for a in range(3):
                 low, high = span_or_bounds(shape, a)
                 held = self.image[a] * float(stacks.grid.domain[a]) if self.image[a] else 0.
-                ends = [(low + held - turn, high + held - turn) if held or turn else (low, high)
-                        for turn in whole_periods(stacks.grid, a, low, high, stacks.reach)]
-                if a == axis:
-                    rows.extend((*pair, where) for pair in ends)
-                    continue
-                left, right = self._support(a)
-                start, end = (xp.clip(v + partner.shift[a], left, right) for v in span_or_bounds(partner.shape, a))
-                slack = _slack(xp, left, right)
-                whole: Any = False
-                for low, high in ends:
-                    whole = whole | ((low <= start + slack) & (high >= end - slack))
-                where = where & whole
+                moves.append([held - turn for turn in whole_periods(stacks.grid, a, low, high, stacks.reach)])
+            flat: Any = False
+            for one, two in product(*(moves[b] for b in others)):
+                holds, half = _held(xp, shape, axis, dict(zip(others, (one, two))), section, disk)
+                if half is None:
+                    flat = flat | holds
+                else:
+                    rows.extend((shape.center[axis] - half + move, shape.center[axis] + half + move, free & holds)
+                                for move in moves[axis])
+            if (ends := span(shape, axis)) is not None:
+                rows.extend((*((v + move if move else v) for v in ends), free & flat) for move in moves[axis])
         return rows
 
     def _solid(self, axis, low, high, planes, wall):
