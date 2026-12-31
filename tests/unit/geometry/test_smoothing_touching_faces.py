@@ -241,6 +241,29 @@ def test_a_body_that_only_touches_a_cell_leaves_it_alone_in_a_compiled_call(last
     np.testing.assert_allclose(jax.jit(eps)(jnp.float32(.97)), plain, rtol=2e-4)
 
 
+def test_a_board_drawn_from_far_below_the_grid_reads_its_top_as_exactly_as_before():
+    """The far end, 100,000 cells away, counted as rounding of the near one: 1.36 for 1.01."""
+    unit = 1e-3
+
+    def eps(size):
+        board = Box((1.5 * unit, 1.5 * unit, -1e5 * unit), ((3.5 + 2 * size) * unit, 5.5 * unit, 3.01 * unit))
+        return jnp.stack(compute_smoothed_eps(_cube(7), [(_rod(3.5, 3.5, 1.2, 1.2, 5.2), 4.), (board, 2.5)], 1.,
+                                              dtype=jnp.float32))
+    np.testing.assert_allclose(jax.jit(eps)(jnp.float32(.97)), eps(.97), rtol=6e-3)
+
+
+def test_a_patch_on_a_substrate_without_an_end_never_gives_less_than_vacuum():
+    """The sum that keeps the slope of a touching face gave -3.1 between a substrate of 4 and a patch of 9.8."""
+    unit, far = 1e-3, 1e9
+
+    def eps(size):
+        patch = Box((1.2 * unit, 1.5 * unit, 2.3 * unit), (5.1 * size * unit, 5.2 * unit, 2.8 * unit))
+        return jnp.stack(compute_smoothed_eps(_cube(7), [(Box((-far,) * 3, (far, far, 2.3 * unit)), 4.), (patch, 9.8)],
+                                              1., dtype=jnp.float32))
+    compiled = np.asarray(jax.jit(eps)(jnp.float32(.97)))
+    assert compiled.min() > .999 and compiled.max() < 9.801
+
+
 def test_the_top_of_a_rod_that_only_touches_a_cell_keeps_its_slope_in_a_compiled_call():
     """The top is a millionth of a cell above the end of a cell; without the cells it touches the slope is 0 there."""
     def total(top):

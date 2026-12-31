@@ -50,18 +50,35 @@ def rounding(*places):
     return jax.lax.stop_gradient(4 * float(np.finfo(size.dtype).eps) * size)
 
 
-def entry_rounding(surface, shapes):
-    """How far rounding alone can carry the face that each sample sees past the end of its cell in a compiled call."""
+def end_rounding(shape, point, low, high, width):
+    """The rounding of each end of a body as a compiled call sees it from ``point``, in a cell of this width.
+
+    A Box is read from the end itself, so one that lies far beyond the grid leaves the other as exact as it is. The
+    ends of other bodies are formed from a centre and a size, and both numbers count. It never exceeds one percent of the cell.
+    """
+    first, last = (rounding(point, end) for end in (low, high))
+    if type(shape) is not Box:
+        first = last = rounding(point, low, high)
+    return tuple(jnp.minimum(jnp.where(jnp.isfinite(end), end, 0.), .01 * width) for end in (first, last))
+
+
+def entry_rounding(surface, shapes, length):
+    """How far rounding alone can carry the face that each sample sees past the end of its cell in a compiled call.
+
+    ``length`` is the reach of the cell along the normal. More than one percent of it is never rounding.
+    """
     from rfx.geometry.csg import declared_bounds
     size = 0.
     bounds = [declared_bounds(shape) or ((0.,) * 3,) * 2 for shape in shapes]
+    round_body = jnp.asarray([type(shape) is not Box for shape in shapes])[surface.source]
     for axis, (n, points, image) in enumerate(zip(surface.normal, surface.coords, surface.image)):
-        ends = jnp.stack([jnp.abs(jnp.asarray(low[axis])) + jnp.abs(jnp.asarray(high[axis])) for low, high in bounds])
-        ends = jnp.where(jnp.isfinite(ends), ends, 0.)[surface.source]
+        low, high = (jnp.stack([jnp.abs(jnp.asarray(ends[side][axis])) for ends in bounds]) for side in (0, 1))
+        low, high = (jnp.where(jnp.isfinite(end), end, 0.)[surface.source] for end in (low, high))
+        ends = jnp.where(round_body, low + high, jnp.where(n > 0, high, low))
         if getattr(surface.grid, "domain", None) is not None:
             ends = ends + jnp.abs(image) * float(surface.grid.domain[axis])
         size = size + jnp.abs(n) * (jnp.abs(points) + ends)
-    return rounding(size) / 2
+    return jnp.minimum(rounding(size) / 2, .01 * length)
 
 
 def ranked(marks, step):

@@ -26,7 +26,7 @@ from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx.geometry._smoothing_contact import _near
 from rfx.geometry._smoothing_stack import ENDLESS, span_or_bounds, support_ends, with_span
-from rfx.geometry._smoothing_support import double_number, omitted, ranked, rounding, span
+from rfx.geometry._smoothing_support import double_number, end_rounding, omitted, ranked, rounding, span
 from rfx.geometry.csg import Box, Cylinder, Sphere, declared_bounds
 from rfx.model.line_streams import _cell_stream
 
@@ -115,8 +115,8 @@ def _enters(xp, shape, at, ends):
     """Whether the box around a body reaches into each support, in a compiled call by more than rounding."""
     inside = xp.ones((), dtype=bool)
     for point, (below, above), low, high in zip(at, ends, *declared_bounds(shape)):
-        slack = 0. if xp is np else rounding(point, low, high)
-        inside = inside & (low - point < above - slack) & (high - point > slack - below)
+        first, last = (0., 0.) if xp is np else end_rounding(shape, point, low, high, below + above)
+        inside = inside & (low - point < above - first) & (high - point > last - below)
     return inside
 
 
@@ -372,12 +372,12 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
         for a, (below, above) in enumerate(ends):
             low, high = span_or_bounds(body.shape, a)
             left, right = low - body.points[a], high - body.points[a]
-            slack = _ON_LINE * (above + below)
-            begins = begins & (left < above - slack) & (right > slack - below)
+            first = last = _ON_LINE * (above + below)
+            begins = begins & (left < above - first) & (right > last - below)
             if xp is not np:
-                slack = xp.maximum(slack, rounding(body.points[a], low, high))
-            inside = inside & (left < above - slack) & (right > slack - below)
-            cuts.append((left > slack - below) | (right < above - slack))
+                first, last = (xp.maximum(first, end) for end in end_rounding(body.shape, body.points[a], low, high, above + below))
+            inside = inside & (left < above - first) & (right > last - below)
+            cuts.append((left > first - below) | (right < above - last))
         if body.index in positions:
             entered = entered | begins
         if type(body.shape) is not Box:

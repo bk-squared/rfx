@@ -1317,7 +1317,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
             touched, entered = None, f
             if xp is not np and corner is None:
-                touched = f * support.length <= entry_rounding(surface, sdf_shapes)
+                touched = f * support.length <= entry_rounding(surface, sdf_shapes, support.length)
                 entered = xp.where(touched, 0., f)
             cells = None if corner is not None else read_cells(
                 xp, lattice, contacts, component, normal, support, entered, medium, background[comp], pieces,

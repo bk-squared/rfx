@@ -278,7 +278,11 @@ class MidpointEdges:
             return midpoint(of, plane, table[medium], decode(line, table))
 
         def painted(old, new):
-            return new if touched is None else xp.where(touched, old + new[0] - new[1], new[0])
+            if touched is None:
+                return new
+            added, least = old + new[0] - new[1], xp.minimum(old, new[0])
+            least = least - abs(least) / 2
+            return xp.where(touched, xp.where(added < least, least, added), new[0])
         if touched is not None:
             support, share, normal, corner = surface
             surface = support, xp.stack([share, xp.zeros_like(share)]), normal, corner
