@@ -430,9 +430,10 @@ class _CarriedOn:
     def _reach(self, axis, sections, covers, low, high):
         """The ends of the piece carried on through its partners, and which of them it meets.
 
-        A partner that another body covers is carried on up to that body only. Each new end enters once: XLA asks of
-        every end whether it can be negative and walks all steps before it, twice over where a step names the end
-        before it twice. A compiled call loops over more than ``_WRITTEN_OUT`` partners instead of writing out n passes.
+        A partner that another body covers is carried on up to that body only. Each step names the end before it once,
+        however many bodies cover the partner: XLA asks of every end whether it can be negative and walks all steps
+        before it, twice over where a step names the end before it twice. A compiled call loops over more than
+        ``_WRITTEN_OUT`` partners instead of writing out n passes.
         """
         xp = self.xp
         slack = _slack(xp, *self._support(axis))
@@ -443,10 +444,16 @@ class _CarriedOn:
             touching = []
             for (p, agrees), covered in zip(sections, covers):
                 first, last = (v + p.shift[axis] for v in span(p.shape, axis))
+                left_open, right_open = xp.asarray(False), xp.asarray(False)
                 for start, end, where in covered:
                     below, above = where & (start < low - slack), where & (end > high + slack)
-                    first = xp.where(below, xp.maximum(first, xp.where(end < low - slack, end, low)), first)
-                    last = xp.where(above, xp.minimum(last, xp.where(start > high + slack, start, high)), last)
+                    ends_before, begins_after = end < low - slack, start > high + slack
+                    first = xp.maximum(first, xp.where(below & ends_before, end, -xp.inf))
+                    last = xp.minimum(last, xp.where(above & begins_after, start, xp.inf))
+                    left_open, right_open = left_open | below & ~ends_before, right_open | above & ~begins_after
+                if covered:
+                    first = xp.maximum(first, xp.where(left_open, low, -xp.inf))
+                    last = xp.minimum(last, xp.where(right_open, high, xp.inf))
                 left, right = (side[axis] for side in p.error)
                 met = agrees & (first <= high + (upper + left)) & (last >= low - (lower + right))
                 if (hidden := omitted(p.shape)) is not None:

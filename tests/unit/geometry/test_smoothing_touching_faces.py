@@ -216,6 +216,18 @@ def test_a_compiled_call_ends_where_a_board_meets_many_images_of_a_block():
         np.testing.assert_allclose(compiled(jnp.float32(size)), eps(size), rtol=2e-4)
 
 
+def test_a_compiled_call_ends_where_the_images_of_a_wide_body_cover_a_joint():
+    """25 images of the body between the two rods may cover the lower one; each named the end before it twice."""
+    unit = 1e-3
+    grid = Grid(10e9, (7 * unit,) * 3, dx=unit, cpml_layers=0, cpml_axes="", periodic_axes="xy")
+    low, high = (_rod(3.5, 3.5, 1.2, 1, 3.7), 4.), (_rod(3.5, 3.5, 1.2, 3.6, 6), 9.)
+
+    def eps(size):
+        between = Sphere((3.5 * unit, 3.5 * unit, 3.4 * unit), 2 * unit * size), 2.5
+        return jnp.stack(compute_smoothed_eps(grid, [low, between, high], 1., dtype=jnp.float32))
+    np.testing.assert_allclose(jax.jit(eps)(jnp.float32(.97)), eps(.97), rtol=2e-4)
+
+
 def test_a_rod_that_starts_where_a_cell_does_reads_there_like_an_undivided_one():
     """The joint of two rods lies on the end of a cell that a box beside their rim shares."""
     unit = 1e-3
