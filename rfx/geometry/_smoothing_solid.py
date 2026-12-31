@@ -443,6 +443,23 @@ def _overpainted(declared, group_of, key, members, rounding, xp=np):
     return blocked
 
 
+def _needless(held, real, xp=np):
+    """The pieces that another one of the solid holds; of pieces that hold each other, the first drawn stays.
+
+    ``held`` allows for rounding, so of three copies of one piece the first can hold the second and the second the
+    third while the third holds the first. A piece therefore counts as held through others too, which leaves one
+    piece of every such ring in place.
+    """
+    holds = held & real[:, None] & real[None, :]
+    for _ in range(len(real).bit_length()):
+        count = holds.astype(np.float32)
+        further = holds | ((count @ count if xp is np else jnp.matmul(count, count, precision="highest")) > 0)
+        if xp is np and np.array_equal(further, holds):
+            break
+        holds = further
+    return xp.any(holds & (~holds.T | np.triu(np.ones(holds.shape, dtype=bool), 1)), axis=0)
+
+
 def _extended(grid, declared, group_of, key, ids, images, rounding, xp):
     """A later piece may extend through an earlier one only where that preserves the paint order."""
     shapes = [declared[i][0] for i in ids]
@@ -480,9 +497,7 @@ def _traced_ends(grid, declared, group_of, key, ids, images, exact, dtype):
             pieces.turns = pieces.turns.at[:, a].add(-back[:, None])
             fills = fills.at[:, a].set(full)
     held = pieces.held()
-    real = np.asarray([i not in images for i in ids])
-    earlier = np.triu(np.ones(held.shape, dtype=bool), 1)
-    omit = real & jnp.any(real[:, None] & held & (~held.T | earlier), axis=0)
+    omit = _needless(held, np.asarray([i not in images for i in ids]), jnp)
     omit = omit & (changed | jnp.any(allowed & held))
     return pieces, pieces.turns.astype(dtype), fills, omit
 
@@ -581,12 +596,11 @@ def join_pieces(grid, declared, group_of, images, rounding, exact):
         joined = seamless(grid, [pieces.shape(n) for n in range(len(ids))])
         if all(new is bodies[i] for new, i in zip(joined, ids)) and not np.any(allowed & pieces.held()):
             continue
-        held = _Pieces(grid, joined, pieces.errors).held()
+        needless = _needless(_Pieces(grid, joined, pieces.errors).held(), np.asarray([i not in images for i in ids]))
         for n, i in enumerate(ids):
             bodies[i] = joined[n]
             errors[i] = pieces.errors[n]
-            others = [m for m in range(len(ids)) if m != n and ids[m] not in images and held[m, n]]
-            if i not in images and any(not held[n, m] or m < n for m in others):
+            if needless[n]:
                 left_out.add(i)
     if all(new is old for new, (old, _) in zip(bodies, declared)) and not left_out:
         return None
