@@ -245,16 +245,26 @@ def span(shape, axis):
 
 
 def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
-    """The face that cuts most off the cell, where the nearest face of a body around the sample lies outside it.
+    """The face that cuts most off the cell, where the nearest faces of a body around the sample miss it.
 
     On unequal cells a farther face can cut the wide side while the nearest one misses the narrow side. Faces of
     different axes that cut equally much within ``tie`` share the normal, as equally near ones do. Of equally near
-    faces of which one alone cuts the cell, this one has the normal.
+    faces of which one alone cuts the cell, this one has the normal. A cell that no face cuts is full: a normal
+    between two near faces would take some of it away, so there one of them has the normal. Beside the body the
+    normal to its edge or corner can reach a cell that lies wholly past one of its faces, and that cell is empty.
     """
+    support = normal_support(xp, cell, normal)
+    fill = support.fill(xp, distance)
+    past = xp.zeros((), dtype=bool)
+    for a in range(3):
+        ends = span(shape, a)
+        if ends is not None:
+            below, above = cell.halves[a]
+            past = past | (ends[0] - points[a] >= above - tie) | (points[a] - ends[1] >= below - tie)
+    empty = past & (fill > 0) & ~kept
     around = (distance < 0) & ~kept
     if xp is np and not np.any(around):
-        return distance, normal
-    bulk = around & (normal_support(xp, cell, normal).fill(xp, distance) >= 1)
+        return np.where(empty, support.inner + tie, distance), normal
     faces = []
     for a in range(3):
         ends = span(shape, a)
@@ -264,32 +274,39 @@ def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
             upper = above - up >= below - down
             sign = xp.where(upper, 1., -1.)
             faces.append((xp.where(upper, up, down), xp.maximum(above - up, below - down) / width, width,
-                          tuple(sign * (b == a) for b in range(3))))
+                          tuple(sign * (b == a) for b in range(3)), xp.minimum(up, down)))
     if type(shape) is Cylinder:
         offset = [0. if span(shape, a) is not None else points[a] - shape.center[a] for a in range(3)]
         square = sum(d ** 2 for d in offset)
         radial = xp.sqrt(xp.where(square > 0, square, 1.))
         outward = tuple(d / radial for d in offset)
-        support = normal_support(xp, cell, outward)
+        across = normal_support(xp, cell, outward)
         depth = shape.radius - radial
-        faces.append((depth, xp.where(square > 0, (support.outer - depth) / support.length, 0.), support.length,
-                      outward))
+        faces.append((depth, xp.where(square > 0, (across.outer - depth) / across.length, 0.), across.length,
+                      outward, depth))
     largest, near, cutting, alone = 0., 0, 0, False
-    for depth, share, width, _ in faces:
-        close, cut = depth <= tie - distance, share > tie / width
+    outer, single = 0., (0., 0., 0.)
+    for depth, share, width, outward, nearest in reversed(faces):
+        close, cut = nearest <= tie - distance, share > tie / width
         near, cutting, alone = near + close, cutting + cut, alone | (close & cut)
         largest = xp.maximum(largest, share)
+        outer = xp.where(close, xp.maximum(depth, depth + share * width), outer)
+        single = tuple(xp.where(close, n, d) for d, n in zip(single, outward))
     count, reach, direction = 0, 0., (0., 0., 0.)
-    for depth, share, width, outward in faces:
+    for depth, share, width, outward, _ in faces:
         tied = (share > 0) & (share >= largest - tie / width)
         count = count + tied
         reach = reach + xp.where(tied, depth, 0.)
         direction = tuple(d + xp.where(tied, n, 0.) for d, n in zip(direction, outward))
-    cuts = (bulk | (around & alone & (near > 1) & (cutting == 1))) & (count > 0)
+    misses = fill >= 1 - tie / support.length
+    cuts = around & xp.where(alone & ~misses, (near > 1) & (cutting == 1), cutting > 0)
+    full = around & (near > 1) & (cutting == 0)
     square = sum(d ** 2 for d in direction)
     size = xp.sqrt(xp.where(cuts, square, 1.))
-    distance = xp.where(cuts, -reach / xp.maximum(count, 1), distance)
-    return distance, tuple(xp.where(cuts, new / size, old) for new, old in zip(direction, normal))
+    distance = xp.where(cuts, -reach / xp.maximum(count, 1), xp.where(full, -outer - tie, distance))
+    distance = xp.where(empty, support.inner + tie, distance)
+    return distance, tuple(xp.where(cuts, new / size, xp.where(full, one, old))
+                           for new, one, old in zip(direction, single, normal))
 
 
 class Surface:

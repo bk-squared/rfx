@@ -1,0 +1,139 @@
+"""Smoothed permittivity where faces of two bodies touch, lie level or end where a cell ends.
+
+The reference is the exact mix of an edge's own cell for flat faces: the media act side by side across the edge and
+one after the other along it, each with its share of the cell.
+"""
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from rfx import Box, Cylinder
+from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
+from rfx.grid import Grid
+from rfx.model.graded_grid import make_nonuniform_grid
+
+LINE = np.array([1, .5, .5, 1, 1, .5, .5, 1])
+HEIGHT = np.array([1, 1, .5, .5, .25, .25, .5, 1, 1])
+
+
+def _box(low, high, unit):
+    return Box(tuple(unit * v for v in low), tuple(unit * v for v in high))
+
+
+def _cube(cells, unit=1e-3):
+    return Grid(10e9, (cells * unit,) * 3, dx=unit, cpml_layers=0)
+
+
+def _smoothed(grid, bodies):
+    smooth = compute_smoothed_eps_nonuniform if hasattr(grid, "dx_arr") else compute_smoothed_eps
+    return np.stack([np.asarray(v) for v in smooth(grid, bodies, 1., dtype=jnp.float32)])
+
+
+def _exact(cells, bodies, component):
+    parts, shares = [], []
+    for a, width in enumerate(cells):
+        node = np.concatenate([[0.], np.cumsum(width)[:-1]])
+        before = np.concatenate([width[:1], width[:-1]])
+        ends = (node, node + width) if a == component else (node - before / 2, node + width / 2)
+        faces = {body[side][a] for body, _ in bodies for side in (0, 1)}
+        cuts = [sorted({low, high, *(f for f in faces if low < f < high)}) for low, high in zip(*ends)]
+        most = max(map(len, cuts))
+        cuts = np.array([cut + [cut[-1]] * (most - len(cut)) for cut in cuts])
+        parts.append((cuts[:, 1:] + cuts[:, :-1]) / 2)
+        shares.append(np.diff(cuts) / (cuts[:, -1:] - cuts[:, :1]))
+    x, y, z = (part.reshape(shape) for part, shape in zip(parts, ((-1, 1, 1), (1, -1, 1), (1, 1, -1))))
+    eps = np.ones(tuple(part.size for part in parts))
+    for (low, high), medium in bodies:
+        here = True
+        for a, place in enumerate((x, y, z)):
+            here = here & (low[a] <= place) & (place < high[a])
+        eps = np.where(here, medium, eps)
+    eps = eps.reshape([n for part in parts for n in part.shape])
+    across = [a for a in range(3) if a != component]
+    letters = "aibjck"
+    side = np.einsum(f"{letters},{','.join(letters[2 * a:2 * a + 2] for a in across)}->abc{letters[2 * component + 1]}",
+                     eps, *(shares[a] for a in across))
+    along = shares[component].reshape([-1 if a == component else 1 for a in range(3)] + [shares[component].shape[1]])
+    return 1 / np.sum(along / side, axis=-1)
+
+
+def _flush_boxes(rng, top):
+    """Boxes with faces on quarter cells, most of them made from an earlier one by moving one or two faces."""
+    bodies = []
+    while len(bodies) < 3:
+        if bodies and rng.random() < .75:
+            low, high = map(list, bodies[rng.integers(len(bodies))][0])
+            for a in rng.choice(3, rng.integers(1, 3), replace=False):
+                if rng.random() < .3:
+                    low[a], high[a] = high[a], min(top, high[a] + rng.integers(2, 9) / 4)
+                else:
+                    (low if rng.random() < .5 else high)[a] = rng.integers(int(4 * low[a]), int(4 * high[a]) + 1) / 4
+        else:
+            low = (rng.integers(0, int(4 * top) - 5, 3) / 4).tolist()
+            high = [rng.integers(int(4 * v) + 2, int(4 * top) + 1) / 4 for v in low]
+        if all(a < b for a, b in zip(low, high)):
+            bodies.append(((tuple(low), tuple(high)), float(rng.choice([1., 2.5, 4., 9., 12.]))))
+    return bodies
+
+
+@pytest.mark.parametrize("graded", (False, True))
+def test_flush_boxes_give_the_exact_mix(graded):
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        unit = (1e-3, 2e-4, 3e-4, 2.**-10)[seed % 4]
+        cells = [LINE, LINE, HEIGHT] if graded else [np.ones(7)] * 3
+        grid = (make_nonuniform_grid((LINE.sum() * unit,) * 2, HEIGHT * unit, unit, cpml_layers=0,
+                                     dx_profile=LINE * unit, dy_profile=LINE * unit) if graded else _cube(6, unit))
+        bodies = _flush_boxes(rng, 6.)
+        found = _smoothed(grid, [(_box(low, high, unit), eps) for (low, high), eps in bodies])
+        inner = tuple(slice(1, n - 2) for n in found.shape[1:])
+        for component in range(3):
+            np.testing.assert_allclose(found[component][inner], _exact(cells, bodies, component)[inner], rtol=2e-3,
+                                       err_msg=f"seed {seed}, component {component}: {bodies}")
+
+
+@pytest.mark.parametrize("unit", (2e-4, 1e-3, 3e-4, 1e-4))
+def test_a_block_with_flush_sides_does_not_depend_on_the_unit(unit):
+    def level(unit):
+        return _smoothed(_cube(7, unit), [(_box((1, 1, 2), (4, 5, 5.5), unit), 3.),
+                                          (_box((1, 1, 2.5), (3.5, 4.5, 5.5), unit), 12.)])
+    np.testing.assert_allclose(level(unit), level(2.**-10), rtol=1e-5)
+
+
+@pytest.mark.parametrize("graded", (False, True))
+def test_a_rod_that_runs_into_a_later_plate_ends_at_it(graded):
+    grid = (make_nonuniform_grid((8e-3,) * 2, np.array([1, 1, .5, .5, .5, .5, 1, 1, 1, 1]) * 1e-3, 1e-3, cpml_layers=0)
+            if graded else _cube(8))
+    plate = _box((.5, .5, 3), (7.5, 7.5, 4.3), 1e-3)
+
+    def rod(low, high):
+        return Cylinder((4.3e-3, 4.1e-3, (low + high) / 2 * 1e-3), 1.7e-3, (high - low) * 1e-3, "z")
+    drawn, cut = (_smoothed(grid, [(rod(.6, end), 9.), (plate, 2.5), (rod(3.6, 7), 9.)]) for end in (3.7, 3))
+    np.testing.assert_allclose(drawn, cut, rtol=1e-5)
+
+
+def test_a_box_that_ends_with_the_cell_fills_it():
+    grid = make_nonuniform_grid((6e-3,) * 2, np.array([1, 1, .25, .25, .25, .25, 1, 1]) * 1e-3, 1e-3, cpml_layers=0)
+    for low in (1.4999, 1.5):
+        found = _smoothed(grid, [(_box((1, 1, low), (5, 5, 3), 1e-3), 9.)])
+        np.testing.assert_allclose(found[0, 1, 1:5, 2], (5, 9, 9, 9), rtol=1e-6)
+
+
+@pytest.mark.parametrize("moved", ("upper", "lower", "side"))
+def test_the_gradient_at_a_level_face_is_a_slope_of_the_overlap(moved):
+    """Of two level faces the derivative by one is that of the bodies pushed into each other, at every edge."""
+    grid = _cube(6)
+
+    def eps(shift):
+        with_shift = {name: shift if name == moved else 0. for name in ("upper", "lower", "side")}
+        board = Box((.7e-3, .6e-3, .3e-3), (5.2e-3, 5.3e-3, 1.3e-3 + with_shift["lower"]))
+        patch = Box((1.6e-3, 1.7e-3, 1.3e-3 - with_shift["upper"]), (4.3e-3, 4.4e-3, 3.4e-3))
+        beside = Box((4.3e-3 - with_shift["side"], 1.7e-3, 1.3e-3), (5.2e-3, 4.4e-3, 2.6e-3))
+        return jnp.stack(compute_smoothed_eps(grid, [(board, 3.), (patch, 9.), (beside, 5.)], 1., dtype=jnp.float64))
+    with jax.enable_x64():
+        step = 1e-9
+        value, slope = jax.jvp(eps, (jnp.asarray(0.),), (jnp.asarray(1.),))
+        overlap = (eps(jnp.asarray(step)) - value) / step
+        np.testing.assert_allclose(slope * 1e-3, overlap * 1e-3, atol=2e-5)
+        assert moved == "lower" or np.max(np.abs(slope)) > 1e3
