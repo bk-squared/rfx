@@ -89,7 +89,7 @@ markers = [
     "tooling: tests of scripts/ci and scripts/dev tooling (process checks, not rfx); deselected from the required shards by ci and run by the path-filtered tooling job (ci 2026-10-30)",
     "reads_docs_for_gate(reason): a required test that reads a file under docs/ because the file is part of a gate (a pre-declaration's frozen sections, a known-limitations entry that must exist); tests/_prose_reads.py fails any other required test that reads prose, and fails this marker without a reason",
     "crossval_ladder: a full mesh-ladder cross-validation case (hours on one GPU); ADDITIVE to gpu/slow, excluded from the weekly a6000 lane and the per-release GPU suite, run monthly on remi gpu-24gb by the merge train's runner (kind crossval-ladder) and required green before a release",
-    "highmem: memory-heavy weekly-lane tests (issue #545, 3-24 GB RSS high-water each); run serially on remi gpu-a6000 by the merge train's runner, weekly and per release tag, ADDITIVE to slow/slow_physics/gpu (never excludes from the default fast lane on its own — addopts above only filters not gpu/slow/slow_physics)",
+    "highmem: memory-heavy tests run separately on CPU by the merge train each week and per release tag. The default fast selection still includes cases without gpu, slow or slow_physics",
 ]
 
 [tool.mypy]
