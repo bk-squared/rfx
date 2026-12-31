@@ -26,7 +26,7 @@ from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx.geometry._smoothing_contact import _near
 from rfx.geometry._smoothing_stack import ENDLESS, span_or_bounds, support_ends, with_span
-from rfx.geometry._smoothing_support import double_number, omitted, ranked, rounding, span
+from rfx.geometry._smoothing_support import double_number, entry_rounding, omitted, ranked, rounding, span
 from rfx.geometry.csg import Box, Cylinder, Sphere
 from rfx.model.line_streams import _cell_stream
 
@@ -354,6 +354,7 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
     if not any(body.index in positions and type(body.shape) is Box for body in bodies):
         return fraction, None, None
     ends = [support_ends(lattice, component, a) for a in range(3)]
+    rounded = 0. if xp is np else entry_rounding(lattice.grid)
     own = entered = False
     blocked = np.bool_(False)
     axes = [False] * 3
@@ -367,7 +368,7 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
         for a, (below, above) in enumerate(ends):
             low, high = span_or_bounds(body.shape, a)
             left, right = low - body.points[a], high - body.points[a]
-            slack = _ON_LINE * (above + below)
+            slack = xp.maximum(_ON_LINE * (above + below), rounded)
             inside = inside & (left < above - slack) & (right > slack - below)
             cuts.append((left > slack - below) | (right < above - slack))
         if body.index in positions:

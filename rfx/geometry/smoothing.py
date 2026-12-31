@@ -48,7 +48,7 @@ from rfx.geometry._smoothing_pads import (
     end_on_the_wall, pad_values)
 from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
 from rfx.geometry._smoothing_stack import bound_rounding, keep_end_rounding
-from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support, omitted, wall_end
+from rfx.geometry._smoothing_support import Surface, edge_supports, entry_rounding, normal_support, omitted, wall_end
 
 
 def _exterior_norm(xp, *terms):
@@ -1253,7 +1253,9 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                    nominal_h_max, capture, contacts, region=None, *, lattice, media=None):
     """Smooth one region: the permittivities, or for each table of encoded media those and their derivatives.
 
-    ``lattice`` is the region's :class:`ContactGrid`; ``contacts`` is it where a face touches a line.
+    ``lattice`` is the region's :class:`ContactGrid`; ``contacts`` is it where a face touches a line. In a compiled
+    call a body whose nearest face enters a support by no more than rounding stays out: any share, however small, puts
+    the content along its normal in the place of what the bodies before it left there.
     """
     from rfx.geometry._smoothing_cells import box_fill, box_support, read_cells
     from rfx.model.realization_integrals import recording
@@ -1306,6 +1308,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             normal_source, normal_image = surface.source, surface.image
             support = normal_support(xp, cell, normal)
             f = support.fill(xp, sdf_union)
+            outside = None if xp is np else f * support.length <= entry_rounding(grid)
             pieces = _outside_pieces(
                 xp, groups, key, (Xc, Yc, Zc), sdf_union,
                 normal, support, background[comp], masks, grid,
@@ -1314,6 +1317,8 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                 contacts=contacts, component=component, readers=readers)
             if pieces.own is not None:
                 f = xp.where(pieces.own.thin, pieces.own.fill, f)
+            if outside is not None:
+                f = xp.where(outside, 0., f)
             f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
             cells = None if corner is not None else read_cells(
                 xp, lattice, contacts, component, normal, support, f, medium, background[comp], pieces,

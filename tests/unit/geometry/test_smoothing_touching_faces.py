@@ -216,6 +216,23 @@ def test_a_compiled_call_ends_where_a_board_meets_many_images_of_a_block():
         np.testing.assert_allclose(compiled(jnp.float32(size)), eps(size), rtol=2e-4)
 
 
+@pytest.mark.parametrize("above", ("board", "rod"))
+def test_a_body_that_only_touches_a_cell_leaves_it_alone_in_a_compiled_call(above):
+    """By rounding it held 7e-9 of the cells below it, and the smoothed side of the body there was lost: 1.0 for 1.36."""
+    unit = 1e-3
+
+    def eps(size):
+        if above == "board":
+            bodies = [(_rod(3.5, 3.5, 1.2, 1, 3.7), 4.), (_box((1.5, 1.5, 3), (5.5, 5.5, 4.4 * size), unit), 2.5)]
+        else:
+            block = Box((1.95 * unit, 2.712 * unit, unit), (3.558 * unit, 4.32 * unit * size, 5 * unit))
+            bodies = [(block, 2.5), (_rod(2.733, 3.335, 1.856, 3, 5.438), 4.)]
+        return jnp.stack(compute_smoothed_eps(_cube(7), bodies, 1., dtype=jnp.float32))
+    plain, edge = eps(.97), (2, 2, 3, 2)
+    np.testing.assert_allclose(plain[edge], 1.3565835 if above == "board" else 1.6501, rtol=1e-4)
+    np.testing.assert_allclose(jax.jit(eps)(jnp.float32(.97)), plain, rtol=2e-4)
+
+
 def test_a_compiled_call_ends_where_the_images_of_a_wide_body_cover_a_joint():
     """25 images of the body between the two rods may cover the lower one; each named the end before it twice."""
     unit = 1e-3

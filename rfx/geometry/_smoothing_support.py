@@ -50,6 +50,12 @@ def rounding(*places):
     return jax.lax.stop_gradient(4 * float(np.finfo(size.dtype).eps) * size)
 
 
+def entry_rounding(grid):
+    """How far rounding alone can carry the end of a body past the end of a cell in a compiled call."""
+    from rfx.geometry.smoothing import _normal_tie
+    return _normal_tie(grid) / 8
+
+
 def ranked(marks, step):
     """The ends of bodies on a traced line in their order, the end at each place, and the rank of each end.
 
