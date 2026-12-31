@@ -178,9 +178,14 @@ sheet. That is 0.354 of the in-plane cell for square cells, 0.280 at
 `h_n/h_t` = 1/2 and 0.559 at 2. A resistive film follows the same rule at an
 edge where its current ends, as on a patch that nothing joins. This was checked
 up to 35 ohm per square with cells up to 1/30 of the free-space wavelength.
-With a high sheet resistance, coarse cells or a high frequency the edge lies
-closer to the last node, and the film's size is then known to about 0.25 cell
-at each edge, not to 1 %. A film that metal or a port joins conducts over the
+Beyond that the reports give the size the film covers, but the film is still
+solved longer where its current ends. How much depends on
+`s = 2π (R / 377 Ω) (h / λ) (e1 + e2)`, with `R` the sheet resistance, `h` the
+cell, `λ` the free-space wavelength, and `e1` and `e2` the relative
+permittivities on the two sides. With square cells each such edge lies 0.33 to
+0.36 cell out up to `s` = 0.1, about 0.30 at 0.4 and 0.24 at 1.1 (strips at normal
+incidence, 10 to 1000 ohm per square, cells up to 1/75 of the wavelength).
+A film that metal or a port joins conducts over the
 squares it covers, so put mesh nodes on its edges.
 
 Preflight, `fidelity_report()` and `realized_geometry()` predict each sheet's

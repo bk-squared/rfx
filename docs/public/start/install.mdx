@@ -8,8 +8,8 @@ sidebar:
 ## Install
 
 rfx needs Python 3.11 or newer. The PyPI package is `rfx-fdtd`, and the import
-name is `rfx`. Version 2.3.1 is on PyPI and is published as a
-[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.1).
+name is `rfx`. Version 2.3.2 is on PyPI and is published as a
+[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.2).
 
 In a fresh Python environment, run
 
@@ -27,21 +27,21 @@ pip install --upgrade rfx-fdtd
 Switching sources or working in an editable checkout?
 [Check which copy runs](#check-the-install).
 
-You can also install 2.3.1 from its GitHub tag with
-`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.1"`.
+You can also install 2.3.2 from its GitHub tag with
+`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.2"`.
 
-These pages describe rfx 2.3.1 (the 2.x release line).
+These pages describe rfx 2.3.2 (the 2.x release line).
 rfx 1.x (1.7.0 on PyPI) stays installable as
 `pip install "rfx-fdtd<2"`; these pages do not describe it.
 
 pip installs JAX and jaxlib (CPU), NumPy, SciPy, matplotlib, h5py and PyYAML.
-rfx 2.3.1 requires JAX and jaxlib versions of at least 0.10.2 and below
+rfx 2.3.2 requires JAX and jaxlib versions of at least 0.10.2 and below
 0.11.2. In a fresh environment, pip selects 0.11.1 on Python 3.12 or newer
 and 0.10.2 on Python 3.11.
 
 When you upgrade rfx, pip can keep compatible versions of JAX and jaxlib.
 On Python 3.12, for example, both can stay at 0.10.2. If both are at
-0.12.1, pip must replace them to meet the 2.3.1 requirements.
+0.12.1, pip must replace them to meet the 2.3.2 requirements.
 Check the versions with `rfx-diagnose`. If jaxlib is below 0.11.1, see the
 [CPU limitation for traced full-tensor builds](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md#traced-full-tensor-cpu-builds-on-older-jaxlib-issue-pieces-serially).
 
@@ -70,10 +70,10 @@ Replace `<extra>` below with `optimization`, `visualization`, `cad`,
 pip install "rfx-fdtd[<extra>]"
 ```
 
-To use the development tools with the 2.3.1 release, check out `v2.3.1`:
+To use the development tools with the 2.3.2 release, check out `v2.3.2`:
 
 ```bash
-git clone --branch v2.3.1 https://github.com/bk-squared/rfx.git
+git clone --branch v2.3.2 https://github.com/bk-squared/rfx.git
 cd rfx
 pip install -e ".[dev]"
 ```
@@ -177,7 +177,7 @@ the scoped block.
 ## Development install
 
 To work on rfx itself, clone `main`, the development branch. It can be ahead of
-2.3.1, the release these pages describe.
+2.3.2, the release these pages describe.
 
 ```bash
 git clone https://github.com/bk-squared/rfx.git
