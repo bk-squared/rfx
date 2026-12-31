@@ -44,10 +44,28 @@ class _Pending:
 
 
     def raise_on(self, flags, mesh):
-        """0 on every device of ``mesh``, each of which raises the failures itself."""
+        """0 on every device of ``mesh``, each of which raises the failures itself.
+
+        A program can hold several solves, and nothing orders the refusal of one
+        against an exchange of another. A device that raised there would leave its
+        partner waiting until the process is ended. XLA runs the exchanges of a
+        program one at a time, in one order on all devices, and counts a loop that
+        holds an exchange as one. So the refusal runs in such a loop: every device
+        passes the exchange, then raises. The flags are the state of the loop and
+        its end is the answer of the host, or XLA would move both out of it.
+        """
         from rfx.stepping.slab import place
-        return jax.shard_map(lambda flags: host_flag(self.refuse, flags)[None], mesh=mesh, in_specs=P(),
-                             out_specs=P('x'))(place(flags, NamedSharding(mesh, P())))
+        ring = [(i, (i + 1) % mesh.size) for i in range(mesh.size)]
+
+        def refuse(state):
+            flags, _ = state
+            passed = host_flag(lambda own, _: self.refuse(own), flags, jax.lax.ppermute(flags, 'x', ring))
+            return flags * passed, passed
+
+        def local(flags):
+            return jax.lax.while_loop(lambda state: jnp.any(state[0] != 0), refuse, (flags, jnp.int32(0)))[1][None]
+
+        return jax.shard_map(local, mesh=mesh, in_specs=P(), out_specs=P('x'))(place(flags, NamedSharding(mesh, P())))
 
     def attach(self, result):
         """Multiply every traced number of the result by the 1 its checks return.
