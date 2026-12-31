@@ -671,6 +671,14 @@ permittivities 4 and 2.2 in the rods and 6.5 beside them one edge stepped from 2
 2.26. A gradient by the place of the joint is right on each side and does not contain the step. To avoid it, keep a moving
 joint within one cell, or keep third bodies one cell away from the rim there.
 
+### With subpixel smoothing a drawing with several traced bodies takes long to compile
+
+Tracker: #4014
+
+The first call takes about 3.5 times as long as in 2.3.1 and needs 2.3 to 3.4 times the memory: 21 s and 2 GB for two pads of
+traced width on a board, 139 s and 17 GB for nine. Later calls with other sizes use the compiled function again. To make it
+cheaper, pass the sizes that do not change as plain numbers.
+
 ### The gradient of `compute_smoothed_eps` by the place of a rod or ball is NaN when a field sample lies on its axis or centre
 
 Tracker: #3988

@@ -202,6 +202,20 @@ def test_a_traced_joint_at_the_end_of_a_cell_leaves_the_cell_to_the_rod_that_fil
         np.testing.assert_allclose(jax.jit(eps)(jnp.asarray(1., dtype)), eps(1.), rtol=1e-6 if double else 2e-4)
 
 
+def test_a_compiled_call_ends_where_a_board_meets_many_images_of_a_block():
+    """For the sign of each end XLA walked 2 to the power of 25 steps: more than 90 s to compile, now 13 s."""
+    unit = 1e-3
+    grid = Grid(10e9, (9 * unit,) * 3, dx=unit, cpml_layers=0, cpml_axes="", periodic_axes="x")
+
+    def eps(size):
+        block = Box((1.2 * unit, 1.3 * unit, 3 * unit), (4.4 * unit * size, 4.6 * unit, 3.6 * unit))
+        return jnp.stack(compute_smoothed_eps(grid, [(_box((0, 0, 2), (9, 9, 3), unit), 4.), (block, 9.8)], 1.,
+                                              dtype=jnp.float32))
+    compiled = jax.jit(eps)
+    for size in (1.01, .955, 1.13):
+        np.testing.assert_allclose(compiled(jnp.float32(size)), eps(size), rtol=2e-4)
+
+
 def test_a_rod_that_starts_where_a_cell_does_reads_there_like_an_undivided_one():
     """The joint of two rods lies on the end of a cell that a box beside their rim shares."""
     unit = 1e-3
