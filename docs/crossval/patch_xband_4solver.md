@@ -162,9 +162,9 @@ hidden, and must not be used in comparisons.
   `figures/data/patch4solver/` in the paper repository).
 - CST runs: CST Studio Suite (FIT time-domain for S11; eigenmode solver for
   Tier 1), performed in REMI Lab, 2026-07-12.
-- Follow-on: fabrication and VNA measurement of this exact board are in
-  progress; the measured `.s1p` will be compared against the guided-feed
-  cluster (SMA end-launch is a physically guided feed).
+- **Not measured.** The comparison is between solvers only: no measurement of
+  this board is available. A measured |S11| would belong with the guided-feed
+  results (an SMA end-launch is a physically guided feed).
 
 ## 6. Documented limits (do not un-learn)
 
