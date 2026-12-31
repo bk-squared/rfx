@@ -292,36 +292,41 @@ class _CarriedOn:
         below, above = support_ends(self.stacks.lattice, self.component, axis)
         return self.points[axis] - below, self.points[axis] + above
 
-    def _open(self, partner, sections):
-        """Where no other body covers a part of an earlier partner inside the edge's support.
+    def _covers(self, axis, partner, sections):
+        """Where on an axis other bodies painted since cover an earlier partner's whole section in the edge's support.
 
-        ``sections`` holds the bodies of the same run with the truth of their sections: they are layered with it.
+        Each row holds the two ends of the covered part and where it is one. ``sections`` holds the bodies of the
+        same run with the truth of their sections: they are layered with the piece and cover nothing.
         """
         from rfx.geometry.csg import declared_bounds
-        xp, stacks = self.xp, self.stacks
-        free: Any = True
+        xp, stacks, rows = self.xp, self.stacks, []
         for k in stacks.between.get((self.index, partner.index), ()):
-            bounds = declared_bounds(stacks.groups.declared[k][0])
-            covers: Any = True
-            for a in range(3):
-                left, right = self._support(a)
-                start, end = (v + partner.shift[a] for v in span_or_bounds(partner.shape, a))
-                start, end = xp.maximum(start, left), xp.minimum(end, right)
-                slack = _slack(xp, left, right)
-                if bounds is None:
-                    covers = covers & (end - start > slack)
-                    continue
-                first, last = bounds[0][a], bounds[1][a]
-                here: Any = False
-                for turn in whole_periods(stacks.grid, a, first, last, stacks.reach):
-                    moved = self.image[a] * float(stacks.grid.domain[a]) - turn if turn or self.image[a] else 0.
-                    here = here | (xp.minimum(end, last + moved) - xp.maximum(start, first + moved) > slack)
-                covers = covers & here
+            shape = stacks.groups.declared[k][0]
+            where: Any = True
             for index, agrees in sections:
                 if index == k:
-                    covers = covers & ~agrees
-            free = free & ~covers
-        return free
+                    where = where & ~agrees
+            if (hidden := omitted(shape)) is not None:
+                where = where & ~hidden
+            if declared_bounds(shape) is None:
+                rows.append((-np.inf, np.inf, where))
+                continue
+            for a in (*(b for b in range(3) if b != axis), axis):
+                low, high = span_or_bounds(shape, a)
+                held = self.image[a] * float(stacks.grid.domain[a]) if self.image[a] else 0.
+                ends = [(low + held - turn, high + held - turn) if held or turn else (low, high)
+                        for turn in whole_periods(stacks.grid, a, low, high, stacks.reach)]
+                if a == axis:
+                    rows.extend((*pair, where) for pair in ends)
+                    continue
+                left, right = self._support(a)
+                start, end = (xp.clip(v + partner.shift[a], left, right) for v in span_or_bounds(partner.shape, a))
+                slack = _slack(xp, left, right)
+                whole: Any = False
+                for low, high in ends:
+                    whole = whole | ((low <= start + slack) & (high >= end - slack))
+                where = where & whole
+        return rows
 
     def _solid(self, axis, low, high, planes, wall):
         """Distance and normal of the piece with its two ends on an axis moved."""
@@ -336,16 +341,24 @@ class _CarriedOn:
                                  distance, normal, xp.asarray(False), _normal_tie(self.stacks.grid))
         return distance, normal
 
-    def _reach(self, axis, partners, sections, low, high):
-        """The ends of the piece carried on through its partners, and which of them it meets."""
+    def _reach(self, axis, partners, sections, covers, low, high):
+        """The ends of the piece carried on through its partners, and which of them it meets.
+
+        A partner that another body covers is carried on up to that body only.
+        """
         xp = self.xp
+        slack = _slack(xp, *self._support(axis))
         lower, upper = (side[axis] for side in self.stacks.groups.rounding[self.index])
 
         def advance(state, _):
             low, high, lower, upper, _ = state
             touching = []
-            for p, (one, two) in zip(partners, sections):
+            for p, (one, two), covered in zip(partners, sections, covers):
                 first, last = (v + p.shift[axis] for v in span(p.shape, axis))
+                for start, end, where in covered:
+                    below, above = where & (start < low - slack), where & (end > high + slack)
+                    first = xp.where(below, xp.maximum(first, xp.where(end < low - slack, end, low)), first)
+                    last = xp.where(above, xp.minimum(last, xp.where(start > high + slack, start, high)), last)
                 left, right = (side[axis] for side in p.error)
                 met = one & two & (first <= high + (upper + left)) & (last >= low - (lower + right))
                 if (hidden := omitted(p.shape)) is not None:
@@ -373,7 +386,7 @@ class _CarriedOn:
             seen = (start < right) & (end > left) & ~xp.asarray(taken)
             sections = [_sections(xp, self.shape, p, axis, self._support) for p in partners]
             agree = [(p.index, one & two) for p, (one, two) in zip(partners, sections)]
-            sections = [(one & self._open(p, agree), two) for p, (one, two) in zip(partners, sections)]
+            covers = [self._covers(axis, p, agree) for p in partners]
             planes = {} if self.contact is None else dict(self.contact.planes)
             own_ends = planes.pop(axis, None)
             wall = None if self.contact is None else self.contact.wall
@@ -381,12 +394,13 @@ class _CarriedOn:
             joined = [n for n, p in enumerate(partners) if p.joined]
             if joined:
                 solid_low, solid_high, _ = self._reach(axis, [partners[n] for n in joined],
-                                                       [sections[n] for n in joined], start, end)
+                                                       [sections[n] for n in joined],
+                                                       [covers[n] for n in joined], start, end)
                 solid = seen & (((solid_low < start) & (start > left)) | ((solid_high > end) & (end < right)))
                 s, n = self._solid(axis, solid_low, solid_high, planes, wall)
                 distance = xp.where(solid, s, distance)
                 normal = tuple(xp.where(solid, new, old) for new, old in zip(n, normal))
-            low, high, touching = self._reach(axis, partners, sections, start, end)
+            low, high, touching = self._reach(axis, partners, sections, covers, start, end)
             near = seen & (((low < solid_low) & (solid_low > left)) | ((high > solid_high) & (solid_high < right)))
             s, n = self._solid(axis, low, high, planes, wall)
             support = normal_support(xp, self.cell, n)

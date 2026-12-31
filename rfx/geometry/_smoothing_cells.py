@@ -62,7 +62,8 @@ def _cut_lines(lattice, component, axis, bodies):
     """
     below, above = support_ends(lattice, component, axis)
     crossed = beside = None
-    fixed, moving = [], {}
+    fixed: list = []
+    moving: dict[tuple, list] = {}
     for body in bodies:
         ends = span(body.shape, axis)
         if ends is None:
@@ -81,7 +82,7 @@ def _cut_lines(lattice, component, axis, bodies):
             if not moves:
                 near = (offset > -below - _NEAR * above) & (offset < above + _NEAR * above)
                 fixed.append(np.where(near, offset, np.inf))
-    most = sum(map(sum, moving.values()))
+    most = sum(sum(marks) for marks in moving.values())
     if fixed:
         table = np.sort(np.stack(np.broadcast_arrays(*fixed)), axis=0)
         there = np.isfinite(table)
@@ -365,8 +366,9 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
         for a, (below, above) in enumerate(ends):
             low, high = span_or_bounds(body.shape, a)
             left, right = low - body.points[a], high - body.points[a]
-            inside = inside & (left < above) & (right > -below)
-            cuts.append((left > -below) | (right < above))
+            slack = _ON_LINE * (above + below)
+            inside = inside & (left < above - slack) & (right > slack - below)
+            cuts.append((left > slack - below) | (right < above - slack))
         if body.index in positions:
             entered = entered | inside
         if type(body.shape) is not Box:

@@ -152,3 +152,36 @@ def test_a_compiled_call_with_one_moving_face_gives_the_plain_values(graded, top
     smooth = compute_smoothed_eps_nonuniform if graded else compute_smoothed_eps
     compiled = jax.jit(lambda end: smooth(grid, bodies(end), 1., dtype=jnp.float32))(jnp.float32(top * unit))
     np.testing.assert_allclose(np.stack([np.asarray(v) for v in compiled]), _smoothed(grid, bodies(top * unit)), rtol=2e-5)
+
+
+def _rod(x, y, radius, low, high):
+    return Cylinder((x * 1e-3, y * 1e-3, (low + high) * 5e-4), radius * 1e-3, (high - low) * 1e-3, "z")
+
+
+@pytest.mark.parametrize("between", ("pin", "block"))
+def test_a_body_beside_the_edge_leaves_two_rods_end_to_end(between):
+    """Within the two means of the cell; a pin that touches neither rod changes nothing at their common side."""
+    low, high = (_rod(4, 4, 2, 1, 4), 4.), (_rod(4, 4, 2, 4, 7), 9.8)
+    if between == "pin":
+        pin = _rod(6, 6, .7, .5, 7.5), 2.5
+        eps, alone = (_smoothed(_cube(8), bodies)[0, 5, 5, 4] for bodies in ([low, pin, high], [pin, low, high]))
+        assert eps == alone and 2.605 < eps < 5.223
+    else:
+        eps = _smoothed(_cube(8), [low, (_box((5, .5, 2), (7.5, 7.5, 4), 1e-3), 2.5), high])
+        assert 2.649 < eps[1, 5, 2, 4] < 5.084
+
+
+def test_a_long_rod_with_a_plate_through_it_is_two_rods():
+    """A short rod inside a long one is read with the part of the long one that the plate leaves in contact with it."""
+    plate, short = (_box((1, 1, 4.2), (7, 7, 4.6), 1e-3), 1.), (_rod(4, 4, 1.7, 4.5, 5.2), 2.2)
+    long, parts = (_rod(4, 4, 1.7, 1, 8), 12.), [(_rod(4, 4, 1.7, 1, 4.2), 12.), (_rod(4, 4, 1.7, 4.6, 8), 12.)]
+    eps, same = (_smoothed(_cube(9), bodies)[0, 5, 4, 5] for bodies in ([long, plate, short], [*parts, plate, short]))
+    assert eps == pytest.approx(same, rel=1e-6)
+    assert 1.796 < eps < 3.795
+
+
+@pytest.mark.parametrize("unit", (1e-3, 3e-4, 2e-4))
+def test_a_rod_that_ends_where_the_cell_begins_is_not_in_it(unit):
+    box, rod = ((2, .5, .5), (4, 4.6, 3.2)), Cylinder((2.6 * unit, 3 * unit, 1.4 * unit), 2.1 * unit, 2.2 * unit, "z")
+    eps = _smoothed(_cube(6, unit), [(_box(*box, unit), 4.), (rod, 9.8)])
+    assert eps[1, 2, 4, 3] == pytest.approx(_exact([np.ones(6)] * 3, [(box, 4.)], 1)[2, 4, 3], rel=1e-5)
