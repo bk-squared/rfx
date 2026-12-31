@@ -18,7 +18,7 @@ hand:
   through the same estimators the cross-validation tests judge with), then
   formatted.  A value that no longer rounds to what the page prints makes the
   page and the catalog disagree; the lens directivities come from
-  ``scripts/showcase/lens_directivity.json``, because the share host's
+  ``docs/public/showcase/lens_directivity.json``, because the share host's
   ``lens-page-values.json`` counts one azimuth twice; no test compares
   the two, so compare each ``printed`` string with its page after a regeneration.
 
@@ -50,7 +50,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 CATALOG = REPO / "docs/public/showcase/showcase.json"
-LENS_DIRECTIVITY = REPO / "scripts/showcase/lens_directivity.json"
+LENS_DIRECTIVITY = REPO / "docs/public/showcase/lens_directivity.json"
 OCTOBER_SHARE = "https://remilab.cnu.ac.kr/share/f1abd0bff18d/"
 LENS_SHARE = "https://remilab.cnu.ac.kr/share/cd6e343367e3/"
 CITE = ('B. Kim, "rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave Engineering," '
@@ -58,7 +58,7 @@ CITE = ('B. Kim, "rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF an
         "doi:10.1109/TMTT.2026.3729863")
 CORRECTIONS = {
     LENS_SHARE: "The directivities in lens-page-values.json and iterations.npz count one azimuth twice and are "
-                "0.03 to 0.07 dB low; scripts/showcase/lens_directivity.json holds the values on the page.",
+                "0.03 to 0.07 dB low; docs/public/showcase/lens_directivity.json holds the values on the page.",
 }
 FOLDER_SHARES = {
     "patch-calibration": OCTOBER_SHARE,
@@ -199,7 +199,7 @@ def headlines(share: Share) -> dict[str, list[dict]]:
         raise SystemExit("lens_directivity.json: lens_minus_feed_db ends differ "
                          "from min/max of reported minus no_lens design bins at 0.5 mm")
     route = "/rfx/showcase/grin-lens/"
-    src = "scripts/showcase/lens_directivity.json "
+    src = "docs/public/showcase/lens_directivity.json "
     out["grin-lens"] = [
         h("boresight directivity at 10 GHz with the designed lens, 0.5 mm mesh", designed[1], "dBi",
           fixed(1), (route, INDEX, HOME), src + 'boresight.reported["0.0005"].design_bins_dbi[1]'),
