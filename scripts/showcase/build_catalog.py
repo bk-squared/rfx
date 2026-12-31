@@ -5,19 +5,22 @@ The catalog is what an assistant reads to find each showcase case: its page, the
 question it answers, every file on the share host with its URL, size and
 SHA-256, the rfx commit that produced each record, and the numbers the pages
 print, each with its unit, its full-precision value and where the value comes
-from.  Nothing in it is typed by hand:
+from.  Apart from the citation, nothing in it is typed by
+hand:
 
 * file names, sizes, hashes and commits are copied from the share host's
-  ``manifest.json``;
+  ``manifest.json``; the citation is ``CITE``, because the manifests hold the
+  paper's early-access form;
 * titles and case questions are the pages' own front matter; source questions
   come from result records (falling back to their example name);
 * each printed number is computed here from the share host's files (the
-  ``result.json`` records, ``lens-page-values.json`` for the lens, and for the
-  two forward comparisons the curves,
+  ``result.json`` records, and for the two forward comparisons the curves,
   through the same estimators the cross-validation tests judge with), then
   formatted.  A value that no longer rounds to what the page prints makes the
-  page and the catalog disagree; no test compares the two, so compare each
-  ``printed`` string with its page after a regeneration.
+  page and the catalog disagree; the lens directivities come from
+  ``docs/public/showcase/lens_directivity.json``, because the share host's
+  ``lens-page-values.json`` counts one azimuth twice; no test compares
+  the two, so compare each ``printed`` string with its page after a regeneration.
 
 Every file this script reads from the share host is checked against the
 manifest's SHA-256 before it is used.
@@ -47,8 +50,16 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 CATALOG = REPO / "docs/public/showcase/showcase.json"
+LENS_DIRECTIVITY = REPO / "docs/public/showcase/lens_directivity.json"
 OCTOBER_SHARE = "https://remilab.cnu.ac.kr/share/f1abd0bff18d/"
 LENS_SHARE = "https://remilab.cnu.ac.kr/share/cd6e343367e3/"
+CITE = ('B. Kim, "rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave Engineering," '
+        "IEEE Trans. Microw. Theory Techn., vol. 74, no. 10, pp. 8796-8810, Oct. 2026, "
+        "doi:10.1109/TMTT.2026.3729863")
+CORRECTIONS = {
+    LENS_SHARE: "The directivities in lens-page-values.json and iterations.npz count one azimuth twice and are "
+                "0.03 to 0.07 dB low; docs/public/showcase/lens_directivity.json holds the values on the page.",
+}
 FOLDER_SHARES = {
     "patch-calibration": OCTOBER_SHARE,
     "waveguide-filter": OCTOBER_SHARE,
@@ -144,7 +155,7 @@ def _printed(value, fmt) -> str:
 
 
 # ------------------------------------------------------------------ numbers
-def headlines(share: Share, lens_share: Share) -> dict[str, list[dict]]:
+def headlines(share: Share) -> dict[str, list[dict]]:
     """Calibration, lens and filter numbers printed on the public pages."""
     def h(quantity, value, unit, fmt, routes, source, range_ok=False, separator="–"):
         if range_ok:
@@ -176,19 +187,19 @@ def headlines(share: Share, lens_share: Share) -> dict[str, list[dict]]:
           src + "band_hz / 1e9", range_ok=True),
     ]
 
-    lens = lens_share.json("grin-lens", "lens-page-values.json")
+    lens = json.loads(LENS_DIRECTIVITY.read_text())
     designed = lens["boresight"]["reported"]["0.0005"]["design_bins_dbi"]
     feed = lens["boresight"]["no_lens"]["0.0005"]["design_bins_dbi"]
     if len(designed) != 3 or len(feed) != 3:
-        raise SystemExit("grin-lens/lens-page-values.json: expected three design bins at 0.5 mm")
+        raise SystemExit("lens_directivity.json: expected three design bins at 0.5 mm")
     differences = [d - f for d, f in zip(designed, feed)]
     ends = [lens["lens_minus_feed_db"][key] for key in ("min_9p5_10p5", "max_9p5_10p5")]
-    if not all(math.isclose(stored, computed, rel_tol=0, abs_tol=1e-9)
+    if not all(math.isclose(stored, computed, rel_tol=0, abs_tol=2e-6)
                for stored, computed in zip(ends, (min(differences), max(differences)))):
-        raise SystemExit("grin-lens/lens-page-values.json: lens_minus_feed_db ends differ "
+        raise SystemExit("lens_directivity.json: lens_minus_feed_db ends differ "
                          "from min/max of reported minus no_lens design bins at 0.5 mm")
     route = "/rfx/showcase/grin-lens/"
-    src = "grin-lens/lens-page-values.json "
+    src = "docs/public/showcase/lens_directivity.json "
     out["grin-lens"] = [
         h("boresight directivity at 10 GHz with the designed lens, 0.5 mm mesh", designed[1], "dBi",
           fixed(1), (route, INDEX, HOME), src + 'boresight.reported["0.0005"].design_bins_dbi[1]'),
@@ -257,7 +268,7 @@ def front_matter(path: Path) -> dict:
 
 
 def build(shares: dict[str, Share]) -> dict:
-    numbers = headlines(shares[OCTOBER_SHARE], shares[LENS_SHARE])
+    numbers = headlines(shares[OCTOBER_SHARE])
     cases = []
     for case, (page, folders) in CASES.items():
         meta = front_matter(REPO / page)
@@ -289,8 +300,9 @@ def build(shares: dict[str, Share]) -> dict:
     return {"schema": SCHEMA, "generator": "scripts/showcase/build_catalog.py",
             "shares": [{"base_url": share.base_url, "manifest_url": share.base_url + "manifest.json",
                       "manifest_sha256": share.manifest_sha256,
-                      "created": share.manifest["created"], "cite": share.manifest["cite"],
-                      **({"supersedes": share.manifest["supersedes"]} if "supersedes" in share.manifest else {})}
+                      "created": share.manifest["created"], "cite": CITE,
+                      **({"supersedes": share.manifest["supersedes"]} if "supersedes" in share.manifest else {}),
+                      **({"correction": CORRECTIONS[share.base_url]} if share.base_url in CORRECTIONS else {})}
                        for share in shares.values()],
             "cases": cases}
 

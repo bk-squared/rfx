@@ -29,13 +29,13 @@ holds its centre.
 
 <div data-rfx="tiles">
   <div><strong>19.0 dBi</strong> <span>boresight directivity at 10 GHz on the 0.5 mm mesh (feed alone 7.4 dBi)</span></div>
-  <div><strong>+11.0 to +11.5 dB</strong> <span>over the feed alone at 9.5, 10 and 10.5 GHz</span></div>
+  <div><strong>+11.0 to +11.6 dB</strong> <span>over the feed alone at 9.5, 10 and 10.5 GHz</span></div>
 </div>
 
 ## What happened
 
 At the start every pixel has εr = 1.85, the middle of the printable range. This
-uniform block gives 12.5 / 12.1 / 12.3 dBi at 9.5 / 10 / 10.5 GHz on the 1.0 mm
+uniform block gives 12.6 / 12.1 / 12.3 dBi at 9.5 / 10 / 10.5 GHz on the 1.0 mm
 mesh the optimiser runs on. The gradient at the start already says where to
 change: raising the permittivity near the axis raises the boresight
 directivity, and raising it toward the corners lowers it.
@@ -69,7 +69,7 @@ lens gives 18.5 / 19.0 / 18.8 dBi at 9.5 / 10 / 10.5 GHz on the 0.5 mm mesh. At
 each of the 21 frequencies from 9 to 11 GHz the value falls as the mesh is
 refined and converges by the rule below: it changes by at most 0.048 dB from
 1.0 to 0.75 mm and by at most 0.034 dB from 0.75 to 0.5 mm. The feed alone gives
-7.5 / 7.4 / 7.3 dBi, so the lens adds 11.0 / 11.5 / 11.5 dB (differences of the
+7.5 / 7.4 / 7.3 dBi, so the lens adds 11.0 / 11.6 / 11.5 dB (differences of the
 unrounded values). The uniform-aperture
 bound 4πA/λ² for the lens's 90 × 90 mm face, the directivity of a uniformly
 illuminated aperture of that size, is 20.1 / 20.5 / 21.0 dBi.
@@ -115,8 +115,9 @@ these directivities.
   1.41 |d₁| + 0.01 dB and at most 0.3 dB. An error that falls as any positive power of
   the cell size gives d₁ and d₂ the same sign and |d₂| ≤ 1.41 |d₁| on these
   meshes, so a sign change or a larger ratio is not convergence. All four
-  boresight curves converge at all 21 frequencies. The curves on all three meshes are in the downloaded
-  `lens-page-values.json`, so each verdict can be recomputed from it.
+  boresight curves converge at all 21 frequencies. The curves on all three meshes are in
+  [`lens_directivity.json`](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/public/showcase/lens_directivity.json),
+  so each verdict can be recomputed from it.
 - **Gradient against central differences**, at the start of the design, with a
   step of 0.05 in the εr of one pixel and its three mirror images: the relative
   difference is at most 1.1×10⁻³ on the two pixels judged (the limit
@@ -127,9 +128,20 @@ these directivities.
 
 An earlier version of this page used a uniform mesh, on which the plate was
 solved at 30.70 mm instead of 30.00 mm. Solved on both meshes at 1.0 mm, the
-earlier designs give 0.038 to 0.056 dB less boresight directivity on the graded
-mesh, and the feed alone 0.071 to 0.075 dB less. How much of that comes from the
+earlier designs give about 0.04 to 0.06 dB less boresight directivity on the graded
+mesh, and the feed alone about 0.07 dB less. How much of that comes from the
 mesh and how much from the plate size was not separated.
+
+Until January 2027 the directivities on this page were 0.03 to 0.07 dB lower. The
+script's sum for the radiated power counted the azimuths 0° and 360°, which are one
+direction, twice, so the power came out too high and the directivity too low. The
+values here are computed again from the stored patterns with that direction
+counted once; the fields and the lens are unchanged. Only the comparison with the
+earlier uniform mesh, just above, is not computed again; it is rounded to two decimals. Of the printed values, the
+uniform block's at 9.5 GHz rose from 12.5 to 12.6 dBi and the gain over the feed
+at 10 GHz from 11.5 to 11.6 dB. The optimiser and the two gradient checks used
+the earlier sum. The two directivity plots and the downloads `iterations.npz` and
+`lens-page-values.json` still hold the earlier values; in the plots the difference is less than the width of a line.
 
 <p data-rfx="note">Computed with rfx 2.3.0.dev0. The feed is a soft source, a current impressed on the grid with no feed line, so these are directivities, not realized gains; the lens is a lossless dielectric.</p>
 
@@ -138,7 +150,7 @@ mesh and how much from the plate size was not separated.
 <ul data-rfx="downloads">
   <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/result.json">result.json</a></li>
   <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/iterations.npz">iterations.npz</a></li>
-  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/lens-page-values.json">lens-page-values.json</a> (every value over 9–11 GHz on the three meshes and the checks; the layer maps and the descent are in <code>iterations.npz</code>)</li>
+  <li><a href="https://remilab.cnu.ac.kr/share/cd6e343367e3/grin-lens/lens-page-values.json">lens-page-values.json</a> (the values over 9–11 GHz on the three meshes and the checks; the layer maps and the descent are in <code>iterations.npz</code>). The directivities in <code>iterations.npz</code> and <code>lens-page-values.json</code> are the earlier ones; the corrected curves are in <a href="https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/public/showcase/lens_directivity.json">lens_directivity.json</a>.</li>
 </ul>
 
 ## Run it
@@ -146,6 +158,9 @@ mesh and how much from the plate size was not separated.
 ```bash
 python scripts/showcase/design_lens.py --stage describe --out out/lens   # builds the three meshes, no solve
 ```
+
+The script in the release tags up to `v2.3.1` still uses the earlier sum and gives
+directivities 0.03 to 0.07 dB lower; take it from the `docs/v2.3.x` branch.
 
 The design itself needs a GPU and runs in three stages, each reading the
 previous stage's output folder and writing a new one; a second `resolve` gives
