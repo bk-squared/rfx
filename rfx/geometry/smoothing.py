@@ -1315,8 +1315,12 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             if pieces.own is not None:
                 f = xp.where(pieces.own.thin, pieces.own.fill, f)
             f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
+            touched, entered = None, f
+            if xp is not np and corner is None:
+                touched = f * support.length <= entry_rounding(surface, sdf_shapes)
+                entered = xp.where(touched, 0., f)
             cells = None if corner is not None else read_cells(
-                xp, lattice, contacts, component, normal, support, f, medium, background[comp], pieces,
+                xp, lattice, contacts, component, normal, support, entered, medium, background[comp], pieces,
                 (positions, normal_source, normal_image), readers, media=media, boxes=boxes)
             drawn = f if cells is None or owner is None else cells.fill(f)
             if corner is None and recording(grid):
@@ -1325,9 +1329,6 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
 
             inside = f >= 1.0
             bnd = (f > 0.0) & (f < 1.0)
-            touched = None
-            if xp is not np and corner is None:
-                touched = f * support.length <= entry_rounding(surface, sdf_shapes)
             for n, table in enumerate(edges):
                 table.cut(comp, medium, pieces, bnd, inside, (support, f, normal, corner),
                           None if cells is None else cells._replace(table=n), touched)

@@ -27,7 +27,7 @@ from rfx.errors import RfxUnsupported
 from rfx.geometry._smoothing_contact import _near
 from rfx.geometry._smoothing_stack import ENDLESS, span_or_bounds, support_ends, with_span
 from rfx.geometry._smoothing_support import double_number, omitted, ranked, rounding, span
-from rfx.geometry.csg import Box, Cylinder, Sphere
+from rfx.geometry.csg import Box, Cylinder, Sphere, declared_bounds
 from rfx.model.line_streams import _cell_stream
 
 MAX_TRACED_CUTS = 4
@@ -111,6 +111,15 @@ class _Line(NamedTuple):
         return start & ~stop
 
 
+def _enters(xp, shape, at, ends):
+    """Whether the box around a body reaches into each support, in a compiled call by more than rounding."""
+    inside = xp.ones((), dtype=bool)
+    for point, (below, above), low, high in zip(at, ends, *declared_bounds(shape)):
+        slack = 0. if xp is np else rounding(point, low, high)
+        inside = inside & (low - point < above - slack) & (high - point > slack - below)
+    return inside
+
+
 def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
     """The faces of one axis inside each support, of bodies that enter it.
 
@@ -129,9 +138,7 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
         there = everywhere | at_sample
         if (hidden := omitted(body.shape)) is not None:
             there = there & ~hidden
-        for a in range(3):
-            low, high = span_or_bounds(body.shape, a)
-            there = there & (low - at[a] < ends[a][1]) & (high - at[a] > -ends[a][0])
+        there = there & _enters(xp, body.shape, at, ends)
         for end in flat:
             offset = end - at[axis]
             counts = there & (everywhere | (xp.abs(offset) <= _ON_LINE * above))
@@ -200,9 +207,7 @@ def _unjudged(xp, contacts, component, axis, bodies, points, ends, tiny, take):
         contact = None if contacts is None else contacts.contact(component, body.shape, body.image)
         plane = None if contact is None else contact.planes.get(axis)
         there = xp.ones((), dtype=bool) if omitted(body.shape) is None else ~omitted(body.shape)
-        for a in range(3):
-            low, high = span_or_bounds(body.shape, a)
-            there = there & (low - at[a] < ends[a][1]) & (high - at[a] > -ends[a][0])
+        there = there & _enters(xp, body.shape, at, ends)
         for side, end in enumerate(flat):
             held = False if plane is None else take((plane.lower, plane.upper)[side])
             found = found | (there & (xp.abs(end - at[axis]) <= tiny) & ~xp.asarray(held))
@@ -361,22 +366,22 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
     for body in bodies:
         if type(body.shape) not in (Box, Cylinder, Sphere):
             return fraction, None, None
-        inside, cuts, shows = True, [], True
+        inside, cuts, begins = True, [], True
         if (hidden := omitted(body.shape)) is not None:
-            inside = ~hidden
+            inside = begins = ~hidden
         for a, (below, above) in enumerate(ends):
             low, high = span_or_bounds(body.shape, a)
             left, right = low - body.points[a], high - body.points[a]
             slack = _ON_LINE * (above + below)
-            inside = inside & (left < above - slack) & (right > slack - below)
+            begins = begins & (left < above - slack) & (right > slack - below)
             if xp is not np:
                 slack = xp.maximum(slack, rounding(body.points[a], low, high))
-                shows = shows & (left < above - slack) & (right > slack - below)
+            inside = inside & (left < above - slack) & (right > slack - below)
             cuts.append((left > slack - below) | (right < above - slack))
         if body.index in positions:
-            entered = entered | inside
+            entered = entered | begins
         if type(body.shape) is not Box:
-            blocked = blocked | (inside & shows & _round_shows(xp, body, ends, boxes if body.index in positions else []))
+            blocked = blocked | (inside & _round_shows(xp, body, ends, boxes if body.index in positions else []))
             continue
         if body.index in positions:
             own = own | (inside & (cuts[0] | cuts[1] | cuts[2]))

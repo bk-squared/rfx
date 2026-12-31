@@ -216,20 +216,28 @@ def test_a_compiled_call_ends_where_a_board_meets_many_images_of_a_block():
         np.testing.assert_allclose(compiled(jnp.float32(size)), eps(size), rtol=2e-4)
 
 
-@pytest.mark.parametrize("above", ("board", "rod"))
-def test_a_body_that_only_touches_a_cell_leaves_it_alone_in_a_compiled_call(above):
+@pytest.mark.parametrize("last, edge, value", [
+    ("board", (2, 2, 3, 2), 1.3565835), ("rod", (2, 2, 3, 2), 1.6501), ("block", (1, 4, 2, 3), 1.126),
+    ("block below", (1, 2, 4, 3), 1.7343)])
+def test_a_body_that_only_touches_a_cell_leaves_it_alone_in_a_compiled_call(last, edge, value):
     """By rounding it held 7e-9 of the cells below it, and the smoothed side of the body there was lost: 1.0 for 1.36."""
     unit = 1e-3
 
     def eps(size):
-        if above == "board":
+        if last == "board":
             bodies = [(_rod(3.5, 3.5, 1.2, 1, 3.7), 4.), (_box((1.5, 1.5, 3), (5.5, 5.5, 4.4 * size), unit), 2.5)]
-        else:
+        elif last == "rod":
             block = Box((1.95 * unit, 2.712 * unit, unit), (3.558 * unit, 4.32 * unit * size, 5 * unit))
             bodies = [(block, 2.5), (_rod(2.733, 3.335, 1.856, 3, 5.438), 4.)]
+        elif last == "block":
+            bodies = [(_rod(3.5, 3.5, 1, 2, 5), 9.8), (_box((1.5, 2, 4.5), (5, 4.5, 6.5), unit), 4.),
+                      (_box((3.5, 2.5, 3.5 * size), (4.5, 6, 6.5), unit), 2.2), (_box((3, 3, 2.5), (4.5, 6.5, 5.5), unit), 6.5)]
+        else:
+            bodies = [(_rod(3.5, 3.8, 1.5, 1, 3), 12.), (_box((2.5, 4.5, 3), (3.5, 6.5, 6.6 * size), unit), 9.8),
+                      (_rod(3.5, 3.5, 1.5, 1.5, 5), 2.2)]
         return jnp.stack(compute_smoothed_eps(_cube(7), bodies, 1., dtype=jnp.float32))
-    plain, edge = eps(.97), (2, 2, 3, 2)
-    np.testing.assert_allclose(plain[edge], 1.3565835 if above == "board" else 1.6501, rtol=1e-4)
+    plain = eps(.97)
+    np.testing.assert_allclose(plain[edge], value, rtol=1e-4)
     np.testing.assert_allclose(jax.jit(eps)(jnp.float32(.97)), plain, rtol=2e-4)
 
 
