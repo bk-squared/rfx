@@ -679,6 +679,17 @@ The first call takes about 3.5 times as long as in 2.3.1 and needs 2.3 to 3.4 ti
 traced width on a board, 139 s and 17 GB for nine. Later calls with other sizes use the compiled function again. To make it
 cheaper, pass the sizes that do not change as plain numbers.
 
+### The gradient of `compute_smoothed_eps` by a face that lies exactly on the end of a cell is too small
+
+Tracker: #4017
+
+The averaging cells end on grid planes and halfway between them, so a face drawn at a round number of cells is enough. There
+the smoothed permittivity has a kink: its slope below the face differs from the one above. The gradient should lie between the
+two, but it can lose a part of both. For the top of a box at 3.5 cells it was 28.9 per cell for 99.6 below and 115.5 above, and
+2.3.1 gives 30.7. The permittivity itself is right. `run()` and `forward()` refuse a gradient by a drawn face, so only a caller
+of `rfx.geometry.smoothing.compute_smoothed_eps` meets this. Move the face by 0.001 cell before you differentiate: at 3.499
+and 3.501 cells the gradients were 99.8 and 115.5.
+
 ### The gradient of `compute_smoothed_eps` by the place of a rod or ball is NaN when a field sample lies on its axis or centre
 
 Tracker: #3988
