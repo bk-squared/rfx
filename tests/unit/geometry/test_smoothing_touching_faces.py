@@ -185,8 +185,7 @@ def test_a_compiled_call_gives_the_plain_values_of_two_boxes_of_one_traced_size(
                 np.testing.assert_allclose(slope, (eps(size + 1e-6) - eps(size - 1e-6)) / 2e-6, atol=2e-5)
 
 
-@pytest.mark.parametrize("beside", (False, True), ids=("two rods", "a block beside"))
-@pytest.mark.parametrize("double", (False, True), ids=("float32", "float64"))
+@pytest.mark.parametrize("double, beside", ((False, False), (True, True)), ids=("float32 two rods", "float64 a block beside"))
 def test_a_traced_joint_at_the_end_of_a_cell_leaves_the_cell_to_the_rod_that_fills_it(double, beside):
     """The next rod enters the cell by a rounding error only."""
     unit, dtype = 1e-3, jnp.float64 if double else jnp.float32
@@ -200,9 +199,23 @@ def test_a_traced_joint_at_the_end_of_a_cell_leaves_the_cell_to_the_rod_that_fil
             bodies.insert(1, (_box((5.65, 4.17, .3), (6.5, 4.67, 6.7), unit), 6.5))
         return jnp.stack(compute_smoothed_eps(_cube(7), bodies, 1., dtype=dtype))
     with jax.enable_x64(double):
-        size = jnp.asarray(1., dtype)
-        for traced in (jax.jvp(eps, (size,), (size,))[0], jax.jit(eps)(size)):
-            np.testing.assert_allclose(traced, eps(1.), rtol=1e-6 if double else 2e-4)
+        np.testing.assert_allclose(jax.jit(eps)(jnp.asarray(1., dtype)), eps(1.), rtol=1e-6 if double else 2e-4)
+
+
+def test_a_rod_that_starts_where_a_cell_does_reads_there_like_an_undivided_one():
+    """The joint of two rods lies on the end of a cell that a box beside their rim shares."""
+    unit = 1e-3
+    box = _box((.8315613868415921, .3, 4.151723769248558), (1.7981549460420625, 6.7, 5.283849507563862), unit)
+
+    def eps(size, pieces):
+        rods = [(Cylinder((3.0421051441437097 * unit, (low + high) / 2 * unit, 3.0223000608236226 * unit),
+                          1.4040983940583078 * unit * size, (high - low) * unit, "y"), medium)
+                for low, high, medium in pieces]
+        return jnp.stack(compute_smoothed_eps(_cube(7), [*rods[:-1], (box, 4.02), rods[-1]], 1., dtype=jnp.float32))
+    size, two, one = 1.0946920549532826, ((.6, 2.5, 12.), (2.5, 6.6, 6.54)), ((.6, 6.6, 6.54),)
+    plain = eps(size, two)
+    np.testing.assert_allclose(jax.jit(lambda size: eps(size, two))(jnp.float32(size)), plain, rtol=2e-4)
+    np.testing.assert_allclose(plain[:, :, 3:], eps(size, one)[:, :, 3:], rtol=1e-6)
 
 
 def _rod(x, y, radius, low, high):

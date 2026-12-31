@@ -216,12 +216,11 @@ def _few_faces(count):
             f"on one axis, and at most {MAX_TRACED_CUTS} are read. Use a finer mesh there, or concrete coordinates")
 
 
-def _holds(xp, shape, points, axis, ends, normal):
+def _holds(xp, shape, points, axis, ends, normal, slack):
     """Whether the surface of a body goes on across the whole support on an axis; a curved one as its tangent plane."""
     flat = span(shape, axis)
     if flat is not None:
         below, above = ends[axis]
-        slack = _ON_LINE * above
         return (flat[0] <= points[axis] - below + slack) & (flat[1] >= points[axis] + above - slack)
     if type(shape) is not Cylinder:
         return True
@@ -564,7 +563,8 @@ def _edge_value(xp, geometry, mean, columns, own):
 
 def _read_block(xp, samples, lattice, contacts, component, normal, support, fraction, medium, background,
                 pieces, source, layers, media, limits, boxes):
-    take = samples.take
+    from rfx.geometry.smoothing import _normal_tie
+    take, tie = samples.take, _normal_tie(lattice.grid)
     tables = [lambda painted: painted] if media is None else [
         table.__getitem__ for sample in media for table in (sample.eps, *sample.sigma)]
     normal = tuple(take(n) for n in normal)
@@ -592,7 +592,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
         if type(body.shape) in (Box, Cylinder, Sphere):
             curved = curved | (match & (type(body.shape) is not Box))
             for a in range(3):
-                held[a] = xp.where(match, _holds(xp, body.shape, at, a, ends, normal), held[a])
+                held[a] = xp.where(match, _holds(xp, body.shape, at, a, ends, normal, tie), held[a])
         for index, image, _, layer in layers:
             if (index, image) != (body.index, body.image):
                 continue
@@ -603,10 +603,10 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             stacked[a] = stacked[a] | mask
             ranges[a] = (xp.where(mask, xp.maximum(low, -ends[a][0]), ranges[a][0]),
                          xp.where(mask, xp.minimum(high, ends[a][1]), ranges[a][1]))
-            held[a] = xp.where(mask, (low <= -ends[a][0] + tiny[a]) & (high >= ends[a][1] - tiny[a]), held[a])
+            held[a] = xp.where(mask, (low <= -ends[a][0] + tie) & (high >= ends[a][1] - tie), held[a])
             solid = take(layer.solid) & match & ~mask
             first, last = take(layer.solid_low) - at[a], take(layer.solid_high) - at[a]
-            held[a] = xp.where(solid, (first <= -ends[a][0] + tiny[a]) & (last >= ends[a][1] - tiny[a]), held[a])
+            held[a] = xp.where(solid, (first <= -ends[a][0] + tie) & (last >= ends[a][1] - tie), held[a])
             for other, piece, eps, shift, met in layer.members:
                 start, end = span(piece, a)
                 turns = round(shift / float(lattice.grid.domain[a])) if shift else 0
@@ -700,6 +700,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
     total = xp.sum(depth, axis=0)
     depth = xp.where(total > 0, depth / xp.where(total > 0, total, 1), (lower <= face) & (face < upper))
     base = xp.broadcast_to(take(background), f.shape)
+    counted = (depth > 0) & (xp.minimum(upper, outer) - xp.maximum(lower, face) > tie)
 
     counts = [line.shape[0] - 1 for line in lines]
     cells = np.asarray(list(product(*(range(n) for n in counts))), dtype=np.int32)
@@ -720,7 +721,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
     if np.any(slanted) if xp is np else any(type(body.shape) in (Cylinder, Sphere) for body in pieces.bodies
                                             if body.index in source[0]):
         tilted = _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth,
-                                     xp.maximum(xp.stack([lower, upper]), face), tables)
+                                     xp.maximum(xp.stack([lower, upper]), face), tables, counted, tie)
     others = [a for a in range(3) if a != component]
     whole = [xp.maximum(high - low, 0) for low, high in ranges]
     whole = [xp.where(w > 0, w, 1) for w in whole]
@@ -732,7 +733,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
 
     def step(carry, cell):
         sums, widths, share, least, most, own_least, own_most = carry
-        centre, probe, weight = [], [], []
+        centre, probe, weight, wide = [], [], [], True
         for a in range(3):
             left, right = lines[a][cell[a]], lines[a][cell[a] + 1]
             middle_a = (left + right) / 2
@@ -740,6 +741,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             probe.append(xp.where(active[a], middle_a, xp.where(middle_a < 0, -tiny[a], tiny[a])))
             within = (middle_a > ranges[a][0]) & (middle_a < ranges[a][1])
             weight.append(xp.where(within, right - left, 0) / whole[a])
+            wide = wide & (right - left > tie)
         values, kinds = paint(cell, probe)
         if boxes is not None:
             painted = base
@@ -773,8 +775,8 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
                        else columns.at[k].add(column))
             added.append((mean + area * line, columns, own_mean + area * body))
         widths = [*widths[:k], weight[component], *widths[k + 1:]] if xp is np else widths.at[k].set(weight[component])
-        positive = area > 0
-        seen = positive & (depth > 0)
+        positive = (area > 0) & wide
+        seen = positive & counted
         return (tuple(added), widths, share + area * mine,
                 xp.where(seen, xp.minimum(least, kinds), least), xp.where(seen, xp.maximum(most, kinds), most),
                 xp.where(positive, xp.minimum(own_least, held_by), own_least),
@@ -830,12 +832,12 @@ def _with_empty_cells(values, mode):
     return jax.tree.map(longer, values)
 
 
-def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, portions, tables):
+def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, portions, tables, counted, tie):
     """The content beside an oblique tangent plane, whose outer side is cut by flat faces of other bodies.
 
     Each cut cell weighs with its exact share of the support in each portion of the outer side; a share too
     small to be divided by in single precision is left out. Returns what :func:`_plane_value` needs, the
-    content per table, and where the content is of more than one medium.
+    content per table, and where the content is of more than one medium; what is thinner than ``tie`` is rounding.
     """
     counts = [line.shape[0] - 1 for line in lines]
     extent = [line[-1] - line[0] for line in lines]
@@ -858,7 +860,7 @@ def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, po
 
         def add(slices, new):
             return [*slices[:k], slices[k] + new, *slices[k + 1:]] if xp is np else slices.at[k].add(new)
-        seen = (part > 0) & (depth > 0)
+        seen = (part > 0) & counted & (width[0] > tie) & (width[1] > tie) & (width[2] > tie)
         return (add(volume, part), tuple(add(mass, part * table(values)) for mass, table in zip(masses, tables)),
                 xp.where(seen, xp.minimum(least, kinds), least), xp.where(seen, xp.maximum(most, kinds), most))
 

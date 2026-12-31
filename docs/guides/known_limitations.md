@@ -660,6 +660,17 @@ and gradients of `rfx.geometry.smoothing.compute_smoothed_eps`; `run()` and `for
 model, run it once with the number and once with the same value under `jax.jit`: where it is not affected the two records
 agree within about 1e-4 of their peak.
 
+### With subpixel smoothing an edge at the rim of two stacked rods steps when their joint enters its cell
+
+Tracker: #4011
+
+It needs three bodies in one cell: two coaxial `Cylinder`s of different permittivity, joined end to end, and a third body
+beside their rim. While the joint lies outside the cell, the cell is read along the tangent plane of the rim. With the joint
+inside, it is read in layers. Both values lie within the limits that the content of the cell sets, but they differ. With
+permittivities 4 and 2.2 in the rods and 6.5 beside them one edge stepped from 2.21 to 1.90, where the content allows 1.77 to
+2.26. A gradient by the place of the joint is right on each side and does not contain the step. To avoid it, keep a moving
+joint within one cell, or keep third bodies one cell away from the rim there.
+
 ### The gradient of `compute_smoothed_eps` by the place of a rod or ball is NaN when a field sample lies on its axis or centre
 
 Tracker: #3988

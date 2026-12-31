@@ -437,14 +437,14 @@ class _CarriedOn:
                 solid_low, solid_high, _ = self._reach(axis, [partners[n] for n in joined],
                                                        [sections[n] for n in joined],
                                                        [covers[n] for n in joined], start, end)
-                solid = seen & (((solid_low < start) & (start > left)) | ((solid_high > end) & (end < right)))
+                solid = seen & (((solid_low < start) & (start > left + tie)) | ((solid_high > end) & (end < right - tie)))
                 s, n = self._solid(axis, solid_low, solid_high, planes, wall)
                 distance = xp.where(solid, s, distance)
                 normal = tuple(xp.where(solid, new, old) for new, old in zip(n, normal))
             low, high, touching = self._reach(axis, partners, sections, covers, start, end)
             gone = ((above & (low < start)) | (below & (high > end))) & ~xp.asarray(taken)
             distance = xp.where(gone, xp.maximum(distance, 0.) + 2 * tie, distance)
-            near = seen & (((low < solid_low) & (solid_low > left)) | ((high > solid_high) & (solid_high < right)))
+            near = seen & (((low < solid_low) & (solid_low > left + tie)) | ((high > solid_high) & (solid_high < right - tie)))
             s, n = self._solid(axis, low, high, planes, wall)
             support = normal_support(xp, self.cell, n)
             fill = support.fill(xp, s)
