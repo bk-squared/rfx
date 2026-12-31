@@ -56,7 +56,10 @@ def _touches(lattice, axis, end, line):
 
 def _cut_lines(lattice, component, axis, bodies):
     """The positions of an axis whose support holds a flat face, those where it lies off the sample, and the
-    largest number of faces in one support as far as the drawing tells it before compilation."""
+    largest number of faces in one support as far as the drawing tells it before compilation.
+
+    A traced face within rounding of the end of two supports counts for the first: each end takes one position.
+    """
     below, above = support_ends(lattice, component, axis)
     crossed = beside = None
     fixed, moving = [], 0
@@ -68,6 +71,8 @@ def _cut_lines(lattice, component, axis, bodies):
         for end in ends:
             offset = end - line
             inside = (offset > -below) & (offset < above)
+            if is_tracer(inside):
+                inside = inside & (jnp.cumsum(inside.ravel()).reshape(inside.shape) == 1)
             off = inside & ((abs(offset) > _ON_LINE * above) if is_tracer(offset) else ~_touches(lattice, axis, end, line))
             crossed = inside if crossed is None else crossed | inside
             beside = off if beside is None else beside | off

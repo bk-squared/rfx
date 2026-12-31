@@ -132,3 +132,16 @@ def test_copies_of_one_rod_that_differ_in_the_last_digit_give_that_rod(copies, p
     assert np.count_nonzero(one > 1.) > 50
     got = build(3.4 * h, copies) if plain else traced(lambda height: build(height, copies), 3.4 * h)
     np.testing.assert_allclose(got, one, rtol=0, atol=1e-5 * one.max())
+
+
+@pytest.mark.parametrize("cell", [4.5, 5.5, 6.5])
+def test_a_traced_face_on_a_half_cell_leaves_every_cell_read(cell):
+    h = 3e-4
+    grid = Grid(1e9, (24 * h,) * 3, dx=h, cpml_layers=0)
+
+    def edges(low):
+        slab = Box((0.,) * 3, (24 * h, 24 * h, 4.3 * h))
+        body = Box((3.3 * h, low, 4.3 * h), (15.7 * h, low + 6 * h, 13.6 * h))
+        return jnp.stack(tuple(compute_smoothed_eps(grid, [(slab, 2.2), (body, 4.)], dtype=jnp.float32)))
+
+    np.testing.assert_allclose(jax.jit(edges)(jnp.float32(cell * h)), edges(cell * h), atol=3e-4)
