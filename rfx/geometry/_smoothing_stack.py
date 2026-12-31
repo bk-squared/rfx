@@ -128,7 +128,7 @@ def _held(xp, shape, axis, moves, section, disk):
         return xp.where(value > 0, xp.sqrt(xp.where(value > 0, value, 1.)), 0.)
 
     held: Any = True
-    curved = [] if type(shape) is Box else [b for b in range(3) if type(shape) is Sphere or span(shape, b) is None]
+    curved = [b for b in range(3) if span(shape, b) is None]
     for b in moves:
         if b not in curved:
             low, high = (v + moves[b] for v in span_or_bounds(shape, b))
@@ -325,9 +325,10 @@ class _CarriedOn:
         """Where on an axis other bodies painted since cover an earlier partner's whole section in the edge's support.
 
         Each row holds the two ends of the covered part and where it is one. ``sections`` holds the bodies of the
-        same run with the truth of their sections: they are layered with the piece and cover nothing. Nor does a
-        body other than a Box, a Cylinder or a Sphere.
+        same run with the truth of their sections: they are layered with the piece and cover nothing. A body other
+        than a Box, a Cylinder or a Sphere counts by its bounds.
         """
+        from rfx.geometry.csg import declared_bounds
         xp, stacks = self.xp, self.stacks
         rows: list = []
         others = [b for b in range(3) if b != axis]
@@ -338,14 +339,16 @@ class _CarriedOn:
             disk = {b: partner.shape.center[b] + partner.shift[b] for b in others}, partner.shape.radius
         for k in stacks.between.get((self.index, partner.index), ()):
             shape = stacks.groups.declared[k][0]
-            if type(shape) not in (Box, Cylinder, Sphere):
-                continue
             free: Any = True
             for index, agrees in sections:
                 if index == k:
                     free = free & ~agrees
             if (hidden := omitted(shape)) is not None:
                 free = free & ~hidden
+            if type(shape) not in (Box, Cylinder, Sphere):
+                if (bounds := declared_bounds(shape)) is None:
+                    continue
+                shape = Box(*bounds)
             moves = []
             for a in range(3):
                 low, high = span_or_bounds(shape, a)

@@ -26,7 +26,7 @@ from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx.geometry._smoothing_contact import _near
 from rfx.geometry._smoothing_stack import ENDLESS, span_or_bounds, support_ends, with_span
-from rfx.geometry._smoothing_support import double_number, omitted, span
+from rfx.geometry._smoothing_support import double_number, omitted, ranked, rounding, span
 from rfx.geometry.csg import Box, Cylinder, Sphere
 from rfx.model.line_streams import _cell_stream
 
@@ -95,21 +95,19 @@ class _Line(NamedTuple):
 
     Where a face can move, faces at one place are marks of their own with no length between them. Lower ends come
     first there and upper ends last, so that a body that touches another one has the slope of the two pushed into
-    each other. ``order`` holds the number of the face at the lower mark of each cell, ``number`` that of each
-    face; fixed faces at one place share a mark.
+    each other. ``place`` then holds for each body whether its two faces are marks, and which; fixed faces at one
+    place share a mark.
     """
     marks: Any
     faces: tuple = ()
-    order: Any = None
-    number: Any = None
+    place: Any = None
 
     def covers(self, xp, cell, probe, key, first, last):
         """Whether the body with these two ends holds the point ``probe`` of a cell."""
         start, stop = first <= probe, last <= probe
-        if self.order is not None and key in self.number:
-            mark, face = self.marks[cell], self.order[cell]
-            start, stop = (xp.where(inside, (end < mark) | ((end == mark) & (number <= face)), plain)
-                           for end, plain, (inside, number) in zip((first, last), (start, stop), self.number[key]))
+        if self.place is not None and key in self.place:
+            start, stop = (xp.where(marked, place <= cell, plain)
+                           for plain, (marked, place) in zip((start, stop), self.place[key]))
         return start & ~stop
 
 
@@ -145,7 +143,8 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
     faces = xp.broadcast_arrays(*faces)
     limit = min(len(faces), most)
     if any(moves) and any(map(is_tracer, faces)):
-        return _moving_cuts(xp, faces, keys, moves, below, above, limit)
+        far = jnp.max(jnp.stack(xp.broadcast_arrays(*(xp.abs(points[key][axis]) for key in keys))), axis=0)
+        return _moving_cuts(faces, keys, moves, below, above, limit, rounding(far, above))
     table = _apart(xp, xp.sort(xp.stack(faces), axis=0), above)
     if not is_tracer(table):
         limit = int(xp.max(xp.sum(table < above, axis=0), initial=0))
@@ -159,29 +158,32 @@ def _apart(xp, table, above):
     return xp.sort(xp.where(first & (table < above), table, above), axis=0)
 
 
-def _moving_cuts(xp, faces, keys, moves, below, above, limit):
+def _moving_cuts(faces, keys, moves, below, above, limit, step):
     """The marks of an axis on which a face can move, with their numbers; see :class:`_Line`."""
     lower = [n for n, moving in enumerate(moves) if moving and n % 2 == 0]
     fixed = [n for n, moving in enumerate(moves) if not moving]
-    upper = [n for n, moving in enumerate(moves) if moving and n % 2 == 1]
-    held = list(_apart(xp, xp.sort(xp.stack([faces[n] for n in fixed]), axis=0), above)) if fixed else []
-    table = xp.stack([faces[n] for n in lower] + held + [faces[n] for n in upper])
-    order = xp.argsort(table, axis=0)
-    marks = xp.take_along_axis(table, order, axis=0)
+    listed = lower + fixed + [n for n, moving in enumerate(moves) if moving and n % 2 == 1]
+    marks, order, rank = ranked(jnp.stack([faces[n] for n in listed]), step)
+    inside = kept = marks < above
+    if len(fixed) > 1:
+        still = inside & (order >= len(lower)) & (order < len(lower) + len(fixed))
+        latest = jax.lax.cummax(jax.lax.stop_gradient(jnp.where(still, marks, -below)), axis=0)
+        first = jnp.cumsum(still, axis=0) == 1
+        kept = inside & ~(still & ~first & jnp.concatenate([still[:1], marks[1:] <= latest[:-1] + step]))
+        marks = jnp.take_along_axis(jnp.where(kept, marks, above), jnp.argsort(~kept, axis=0), axis=0)
+    inside, place = (jnp.take_along_axis(v, rank, axis=0) for v in (inside, jnp.cumsum(kept, axis=0)))
     if limit > MAX_TRACED_CUTS and host_callbacks_admitted():
-        inside = marks < above
-        apart = xp.sum(inside[:1], axis=0) + xp.sum(inside[1:] & (marks[1:] > marks[:-1]), axis=0)
+        there = marks < above
+        apart = jnp.sum(there[:1], axis=0) + jnp.sum(there[1:] & (marks[1:] > marks[:-1] + step), axis=0)
         most = 2 * MAX_TRACED_CUTS
-        crowded = xp.max(xp.where(xp.sum(inside, axis=0) > most, xp.sum(inside, axis=0), apart), initial=0)
+        crowded = jnp.max(jnp.where(jnp.sum(there, axis=0) > most, jnp.sum(there, axis=0), apart), initial=0)
         traced_check("subpixel smoothing", "flat faces in one cell", _few_faces, crowded)
         limit = min(limit, most)
-    number = {n: k for k, n in enumerate(lower)} | dict.fromkeys(fixed, len(lower))
-    number |= {n: len(lower) + len(held) + k for k, n in enumerate(upper)}
-    numbers = {key: tuple((faces[n] < above, number[n]) for n in (2 * m, 2 * m + 1)) for m, key in enumerate(keys)}
-    marks, order = marks[:limit], order[:limit]
-    low, high = (xp.broadcast_to(v, faces[0].shape)[None] for v in (-below, above))
-    return _Line(xp.concatenate([low, marks, high]), tuple(xp.where(m < above, m, -below) for m in marks),
-                 xp.concatenate([xp.full_like(order[:1], len(faces)), order]), numbers)
+    at = {n: k for k, n in enumerate(listed)}
+    places = {key: tuple((inside[at[n]], place[at[n]]) for n in (2 * m, 2 * m + 1)) for m, key in enumerate(keys)}
+    low, high = (jnp.broadcast_to(v, faces[0].shape)[None] for v in (-below, above))
+    return _Line(jnp.concatenate([low, marks[:limit], high]),
+                 tuple(jnp.where(m < above, m, -below) for m in marks[:limit]), places)
 
 
 def _unjudged(xp, contacts, component, axis, bodies, points, ends, tiny, take):
@@ -688,11 +690,13 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             label = xp.where(take(background) == body.eps, 0, label)
         intervals.append((low, high, body.eps, label, tests, (body.index, body.image)))
     from rfx.geometry.outside_content import _portion_weight, line_pieces
-    lower, upper, covers = line_pieces(xp, reach * xp.ones(f.shape, dtype=f.dtype), [entry[:2] for entry in intervals])
-    depth = _portion_weight(xp, lower, upper, face, outer)
+    rounded = 0. if xp is np else take(pieces.step)
+    lower, upper, covers = line_pieces(xp, reach * xp.ones(f.shape, dtype=f.dtype), [entry[:2] for entry in intervals],
+                                       rounded)
+    depth = _portion_weight(xp, lower, upper, face, outer, step=rounded)
     if pieces.own is not None:
         gaps = [(take(a), take(b)) for a, b in pieces.own.gaps]
-        depth = xp.where(take(pieces.own.thin), _portion_weight(xp, lower, upper, face, outer, gaps=gaps), depth)
+        depth = xp.where(take(pieces.own.thin), _portion_weight(xp, lower, upper, face, outer, gaps=gaps, step=rounded), depth)
     total = xp.sum(depth, axis=0)
     depth = xp.where(total > 0, depth / xp.where(total > 0, total, 1), (lower <= face) & (face < upper))
     base = xp.broadcast_to(take(background), f.shape)

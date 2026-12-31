@@ -44,6 +44,25 @@ class NormalSupport(NamedTuple):
         return xp.clip(xp.where((self.inner == half) & (self.outer == half), centred, shifted), 0.0, 1.0)
 
 
+def rounding(*places):
+    """The rounding of a length that a compiled call forms from these places, for every sample."""
+    size = sum(jnp.abs(place) for place in places)
+    return jax.lax.stop_gradient(4 * float(np.finfo(size.dtype).eps) * size)
+
+
+def ranked(marks, step):
+    """The ends of bodies on a traced line in their order, the end at each place, and the rank of each end.
+
+    A compiled call can form one number twice and round it differently. So no end is compared a second time: a body
+    covers what lies between the ranks of its ends. Ends closer than ``step`` keep the order in which they are given.
+    """
+    number = jnp.arange(marks.shape[0]).reshape((-1,) + (1,) * (marks.ndim - 1))
+    order = jnp.argsort(jax.lax.stop_gradient(marks + step * number), axis=0)
+    marks = jnp.take_along_axis(marks, order, axis=0)
+    marks = marks + jax.lax.stop_gradient(jax.lax.cummax(marks, axis=0) - marks)
+    return marks, order, jnp.argsort(order, axis=0)
+
+
 def node_support(lengths):
     """The dual cell of a node, from the (preceding, following) primal widths on each axis."""
     return CellSupport(tuple((minus + plus) / 2 for minus, plus in lengths),

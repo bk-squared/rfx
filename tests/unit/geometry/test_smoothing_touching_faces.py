@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, Cylinder, Sphere
+from rfx.geometry.mesh_import import MeshShape
 from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
 from rfx.grid import Grid
 from rfx.model.graded_grid import make_nonuniform_grid
@@ -101,11 +102,21 @@ def test_a_block_with_flush_sides_does_not_depend_on_the_unit(unit):
     np.testing.assert_allclose(level(unit), level(2.**-10), rtol=1e-5)
 
 
+class _Plate(Box):
+    """A Box under another name."""
+
+
+@pytest.mark.parametrize("kind", (Box, _Plate, "mesh"), ids=("box", "subclass", "mesh"))
 @pytest.mark.parametrize("graded", (False, True))
-def test_a_rod_that_runs_into_a_later_plate_ends_at_it(graded):
+def test_a_rod_that_runs_into_a_later_plate_ends_at_it(graded, kind):
     grid = (make_nonuniform_grid((8e-3,) * 2, np.array([1, 1, .5, .5, .5, .5, 1, 1, 1, 1]) * 1e-3, 1e-3, cpml_layers=0)
             if graded else _cube(8))
-    plate = _box((.5, .5, 3), (7.5, 7.5, 4.3), 1e-3)
+    if kind == "mesh":
+        solid = pytest.importorskip("trimesh").creation.box(extents=(7e-3, 7e-3, 1.3e-3))
+        solid.apply_translation((4e-3, 4e-3, 3.65e-3))
+        plate = MeshShape(solid)
+    else:
+        plate = kind((.5e-3, .5e-3, 3e-3), (7.5e-3, 7.5e-3, 4.3e-3))
 
     def rod(low, high):
         return Cylinder((4.3e-3, 4.1e-3, (low + high) / 2 * 1e-3), 1.7e-3, (high - low) * 1e-3, "z")
@@ -152,6 +163,26 @@ def test_a_compiled_call_with_one_moving_face_gives_the_plain_values(graded, top
     smooth = compute_smoothed_eps_nonuniform if graded else compute_smoothed_eps
     compiled = jax.jit(lambda end: smooth(grid, bodies(end), 1., dtype=jnp.float32))(jnp.float32(top * unit))
     np.testing.assert_allclose(np.stack([np.asarray(v) for v in compiled]), _smoothed(grid, bodies(top * unit)), rtol=2e-5)
+
+
+@pytest.mark.parametrize("double", (False, True), ids=("float32", "float64"))
+def test_a_compiled_call_gives_the_plain_values_of_two_boxes_of_one_traced_size(double):
+    """All faces are formed from one traced number, and both boxes reach into the cells between them."""
+    grid, unit = Grid(20e9, (4e-3, 5.5e-3, 5.5e-3), dx=5e-4, cpml_layers=0), 5e-4
+
+    def eps(size, dtype=jnp.float64 if double else jnp.float32):
+        half = .28 * 11 * unit * size
+        low, high = 5.5 * unit - half, 5.5 * unit + half
+        return jnp.stack(compute_smoothed_eps(
+            grid, [(Box((3 * unit, low, low), (5 * unit, high, high)), 3.),
+                   (Box((3 * unit, low + 7 * unit, low), (5 * unit, high + 7 * unit, high)), 4.)], 1., dtype=dtype))
+    with jax.enable_x64(double):
+        both = jax.jit(lambda size: jax.jvp(eps, (size,), (jnp.ones_like(size),)))
+        for size in (.93, .97, 1.013, 1.021, 1.05, 1.07):
+            found, slope = both(jnp.asarray(size))
+            np.testing.assert_allclose(found, eps(size), rtol=1e-9 if double else 3e-5)
+            if double:
+                np.testing.assert_allclose(slope, (eps(size + 1e-6) - eps(size - 1e-6)) / 2e-6, atol=2e-5)
 
 
 def _rod(x, y, radius, low, high):
