@@ -57,6 +57,12 @@ def _require(cfg: dict, key: str, ctx: str):
     return cfg[key]
 
 
+def _as_bool(value, ctx: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise TypeError(f"{ctx} must be a boolean, got {type(value).__name__} ({value!r})")
+
+
 def _as_xyz(value, ctx: str) -> tuple[float, float, float]:
     """Coerce a 3-element list/tuple to a float ``(x, y, z)`` tuple."""
     try:
@@ -300,7 +306,7 @@ def _add_sources(sim: Simulation, sources_cfg) -> None:
         if "radius" in entry and entry["radius"] is not None:
             port_kwargs["radius"] = float(entry["radius"])
         if "excite" in entry:
-            port_kwargs["excite"] = bool(entry["excite"])
+            port_kwargs["excite"] = _as_bool(entry["excite"], f"{ctx} 'excite'")
         if "direction" in entry and entry["direction"] is not None:
             port_kwargs["direction"] = str(entry["direction"])
         if waveform is not None:
@@ -366,7 +372,9 @@ def execution_to_run_kwargs(execution_cfg) -> dict:
     if "num_periods" in execution_cfg:
         run_kwargs["num_periods"] = float(execution_cfg["num_periods"])
     if "compute_s_params" in execution_cfg:
-        run_kwargs["compute_s_params"] = bool(execution_cfg["compute_s_params"])
+        run_kwargs["compute_s_params"] = _as_bool(
+            execution_cfg["compute_s_params"], "execution 'compute_s_params'"
+        )
     if "s_param_n_steps" in execution_cfg and execution_cfg["s_param_n_steps"] is not None:
         run_kwargs["s_param_n_steps"] = int(execution_cfg["s_param_n_steps"])
 
