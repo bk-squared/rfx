@@ -82,16 +82,20 @@ def test_each_declaration_changes_key(name):
 
 
 @pytest.mark.parametrize("axis", "xyz")
-def test_in_place_profile_edit_misses_both_caches(axis):
-    profile = np.full(12, 0.001)
+@pytest.mark.parametrize("as_list", [False, True])
+def test_only_edits_to_the_models_profile_invalidate_both_caches(axis, as_list):
+    profile = [0.001] * 12 if as_list else np.full(24, 0.001)[::2]
     sim = model(**{f"d{axis}_profile": profile})
     before = sim._campaign_ctx()
     record = sim.realized_geometry()
     nodes = before.nodes["xyz".index(axis)].copy()
     assert sim._campaign_ctx() is before
     assert sim.realized_geometry() is record
-    profile[4] += 0.0001
-    profile[5] -= 0.0001
+    profile[4:6] = 0.0011, 0.0009
+    assert sim._campaign_ctx() is before
+    assert sim.realized_geometry() is record
+    owned = getattr(sim, f"_d{axis}_profile")
+    owned[4:6] = 0.0009, 0.0011
     after = sim._campaign_ctx()
     assert after is not before
     assert sim.realized_geometry() is not record

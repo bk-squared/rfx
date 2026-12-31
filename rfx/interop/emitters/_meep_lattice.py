@@ -36,8 +36,8 @@ _TOL = 1.0e-9
 _VACUUM = (1.0, 1.0, 0.0, 0.0)
 _PAD_RULE = (
     "rfx copies cell 0 through a lo pad and cell n through a hi pad, or cell n-1 where cell n is vacuum in the "
-    "composite and cell n-1 is neither vacuum nor a pole medium, per transverse cell, axis by axis in x, y, z "
-    "order; it copies eps_r, sigma, mu_r and chi3, leaving pole masks in place")
+    "composite and cell n-1 is neither vacuum nor a Lorentz or Drude medium, per transverse cell, axis by axis in x, y, z "
+    "order; it copies eps_r, sigma, mu_r and chi3, leaving Lorentz and Drude pole masks in place")
 
 
 def refuse(construct: str, reason: str) -> UnsupportedDesignFeature:

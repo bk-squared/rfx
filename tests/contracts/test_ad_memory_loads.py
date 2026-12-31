@@ -62,7 +62,7 @@ def test_tape_of_three_loads_beside_a_pole():
     sizes = [_compiled_bytes(sim, dict(R=50.), n, transform, loads=3, checkpoint=False)
              for transform in (jax.value_and_grad, lambda objective: objective) for n in (400, 800)]
     compiled = (sizes[1] - sizes[0] - sizes[3] + sizes[2]) / 400
-    assert compiled > 1.2 * estimate.carry_bytes
+    assert compiled == pytest.approx(estimate.carry_bytes, rel=1e-3)
     assert estimate.tape_step_bytes == pytest.approx(compiled, rel=1e-3)
 
 

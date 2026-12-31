@@ -458,3 +458,17 @@ def test_metal_along_the_mesh_keeps_every_bit(mesh, monkeypatch):
             patch.setattr("rfx.model.wall_loss.stair_area", lambda *a: None)
             plain, _ = conductance(shape, (12,) * 3, **mesh)
         np.testing.assert_array_equal(now, plain)
+
+
+@pytest.mark.parametrize("mesh", [{}, {"dz_profile": np.full(12, H)}], ids=["uniform", "graded"])
+def test_a_rod_keeps_its_loss_inside_the_absorber(mesh):
+    """The rod is solved on through the pads with the section it was drawn with, so each cell of its length loses the
+    same."""
+    layers = 8
+    rod = Cylinder((6e-3, 6e-3, 3e-3), 2e-3, 6e-3, axis="z")
+    sigma, _ = conductance(rod, (24, 24, 12), boundary=BoundarySpec(x="pec", y="pec", z="cpml"),
+                           cpml_layers=layers, **mesh)
+    inside = sigma[2][:, :, layers + 6]
+    assert inside.max() > 0
+    for k in (1, layers - 1, layers, layers + 11, layers + 14):
+        np.testing.assert_allclose(sigma[2][:, :, k], inside, rtol=1e-5)

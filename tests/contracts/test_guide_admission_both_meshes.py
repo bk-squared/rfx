@@ -12,12 +12,9 @@ with ref/probe offsets one cell. Four broad-wall cells keep TE10 below
 All public entries use one step. Public run/forward refuse two ports via
 require_isolated_s_drive (#2449); direct boundary admission remains separate.
 
-The imported-graded-cpml row compares a real graded import with the explicit
-uniform cpml declaration: a uniform import instead restores unknown provenance.
-The real importer calls restore_legacy_boundary at rfx/interop/_design.py:2010.
-rfx/boundaries/serialization.py:15-16,38-39 leaves graded imports explicit;
-there is no public graded import producing None. Only its unknown-provenance
-row sets _boundary_explicit=None; the uniform None row uses the real import.
+Explicit guides keep their wall declarations on import. The unknown-provenance
+row removes the marker to stand for an older document. Only the uniform import
+can treat a zero-depth CPML wall as a default, so the graded None row is synthetic.
 Each expectation is (answer, exception, message without '<lane>: ').
 """
 import gc
@@ -181,7 +178,10 @@ def guide(declaration, *, graded):
                                freqs=np.array([9e9, 10e9, 11e9]), f0=10e9, bandwidth=.4,
                                ref_offset=1, probe_offset=1, name=name)
     if declaration == "unknown-provenance" or (declaration == "imported-graded-cpml" and graded):
-        sim = simulation_from_design(design_to_dict(sim))
+        document = design_to_dict(sim)
+        if declaration == "unknown-provenance":
+            document["boundary"].pop("faces_declared", None)
+        sim = simulation_from_design(document)
         assert sim._boundary_explicit is (True if graded else None)
         if declaration == "unknown-provenance" and graded:
             sim._boundary_explicit = None

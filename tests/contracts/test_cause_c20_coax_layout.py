@@ -244,13 +244,7 @@ def test_shielded_end_closure(monkeypatch,entry):
         _closure(grid,port,cells,entities,k,source,face)
 
 
-@pytest.mark.parametrize("dz,minimum,entry", [
-    pytest.param(1e-3, L_MIN_T1E3_1MM, "both", id="0.001-141"),
-    pytest.param(.5e-3, 276, "both", id="0.0005-276", marks=pytest.mark.slow),
-    pytest.param(.25e-3, L_MIN_T1E3_025MM, "run", id="0.00025-546-run", marks=pytest.mark.slow),
-    pytest.param(.25e-3, L_MIN_T1E3_025MM, "calculator", id="0.00025-546-calculator", marks=pytest.mark.slow),
-])
-def test_lossless_short_spectral_pin(dz, minimum, entry):
+def _checked_short(dz, minimum):
     from rfx.model.coax_planes import coax_plane_rule
     assert coax_plane_rule(inner_radius=.001,outer_radius=.006,eps_r=2.1,dz=dz,
         freq_max=4.5e9,freq_min=1.5e9,kappa=1.09,tolerance=1e-3).min_line_cells==minimum
@@ -260,18 +254,24 @@ def test_lossless_short_spectral_pin(dz, minimum, entry):
     if dz==.5e-3:
         assert realized.plane_indices[0]-realized.reference_index==56
         assert np.diff(realized.plane_indices).tolist()==[16]*11
+    return sim
+
+
+def test_shortest_line_layout_at_quarter_millimetre():
+    _checked_short(.25e-3, L_MIN_T1E3_025MM)
+
+
+@pytest.mark.parametrize("dz,minimum", [
+    (1e-3, L_MIN_T1E3_1MM), pytest.param(.5e-3, 276, marks=pytest.mark.slow)])
+def test_lossless_short_spectral_pin(dz, minimum):
+    sim = _checked_short(dz, minimum)
     steps=100*int(np.ceil(.6*minimum))
-    assert entry in ("both", "run", "calculator")
-    if entry in ("both", "run"):
-        run = sim.run(n_steps=steps, s_param_freqs=np.linspace(1.5e9, 4.5e9, 11), skip_preflight=True)
-    if entry in ("both", "calculator"):
-        calculator = scene(dz=dz, length=(minimum+6)*dz, tolerance=1e-3).compute_coaxial_line_reflection(
-            termination="short", n_steps=steps, freqs=np.linspace(1.5e9, 4.5e9, 11))
-    if entry in ("both", "run"):
-        _check_short_spectrum(dz, "run", run.s_params)
-    if entry in ("both", "calculator"):
-        _check_short_spectrum(dz, "calculator", calculator.s11)
-        assert calculator.settling_db <= -40
+    run = sim.run(n_steps=steps, s_param_freqs=np.linspace(1.5e9, 4.5e9, 11), skip_preflight=True)
+    calculator = scene(dz=dz, length=(minimum+6)*dz, tolerance=1e-3).compute_coaxial_line_reflection(
+        termination="short", n_steps=steps, freqs=np.linspace(1.5e9, 4.5e9, 11))
+    _check_short_spectrum(dz, "run", run.s_params)
+    _check_short_spectrum(dz, "calculator", calculator.s11)
+    assert calculator.settling_db <= -40
 
 
 def _check_short_spectrum(dz, name, s11):

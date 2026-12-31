@@ -71,6 +71,13 @@ def manufactured(monkeypatch):
     return [record(), record(7e9)]
 
 
+def power_factor(receiving, driving, f=9e9):
+    """sqrt(Z_driving / Z_receiving) of two TE modes, from the closed form."""
+    zi, zj = (np.sqrt(1.25663706212e-6 / (8.8541878128e-12 * cfg.medium.eps_r)) / np.sqrt(1 - (cfg.f_cutoff / f) ** 2)
+              for cfg in (receiving, driving))
+    return np.sqrt(zj / zi)
+
+
 @pytest.mark.parametrize("lane", ["single", "unequal", "multi", "flux", "multi_flux", "normalized"])
 def test_matrix_assemblers(lane, manufactured):
     """The reflected wave made up here is 0.25 where the power says sqrt(0.75), so the flux lanes show the wave's small weight."""
@@ -98,11 +105,8 @@ def test_matrix_assemblers(lane, manufactured):
             expected = .25 if lane == "normalized" and i == j else .5
             if lane in ("flux", "multi_flux") and i == j:
                 expected = np.sqrt(.75)
-            if lane == "unequal" and i != j:
-                f = 9e9
-                zi = np.sqrt(1.25663706212e-6 / (8.8541878128e-12 * cfgs[i].medium.eps_r)) / np.sqrt(1-(cfgs[i].f_cutoff/f)**2)
-                zj = np.sqrt(1.25663706212e-6 / (8.8541878128e-12 * cfgs[j].medium.eps_r)) / np.sqrt(1-(cfgs[j].f_cutoff/f)**2)
-                expected *= np.sqrt(zj/zi)
+            if lane in ("single", "unequal", "multi", "normalized") and i != j:
+                expected *= power_factor(cfgs[i], cfgs[j])
             rtol = FLUX_REFLECTION_RTOL if lane in ("flux", "multi_flux") and i == j else 2e-6
             np.testing.assert_allclose(got[i, j, defined], expected, rtol=rtol)
 
@@ -218,7 +222,9 @@ def test_defined_objective_gradient(manufactured, monkeypatch):
         warnings.simplefilter("ignore")
         got = jax.grad(objective)(jnp.float32(1.))
     assert np.isfinite(got)
-    np.testing.assert_allclose(got, -2., rtol=1e-6)
+    impedances = [1 / np.sqrt(1 - (cfg.f_cutoff / 9e9) ** 2) for cfg in cfgs]
+    between = np.sqrt(impedances[0] / impedances[1])
+    np.testing.assert_allclose(got, -(1. + between / 2 + 1 / between / 2), rtol=1e-6)
 
 
 @pytest.mark.parametrize("normalize", [True, "flux"])
@@ -274,6 +280,8 @@ def test_nonuniform_assemblers(normalize, manufactured, monkeypatch):
             defined = np.array([False, False, i == j == 0, True])
             assert np.isnan(s[i, j, ~defined]).all()
             expected = .5 if i != j else (.25 if normalize is True else np.sqrt(.75))
+            if normalize is True and i != j:
+                expected *= power_factor(manufactured[i], manufactured[j])
             rtol = FLUX_REFLECTION_RTOL if normalize == "flux" and i == j else 2e-6
             np.testing.assert_allclose(s[i, j, defined], expected, rtol=rtol)
 

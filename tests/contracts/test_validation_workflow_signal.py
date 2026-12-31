@@ -407,16 +407,24 @@ def test_device_coverage_reports_each_selection_even_after_a_failure(tmp_path: P
     assert f"$(( {job['timeout-minutes']} * 60 * 85 / 100 ))" in check["run"]
 
 
-def test_weekly_stores_and_always_uploads_durations() -> None:
+def test_weekly_stores_and_always_uploads_durations(tmp_path: Path) -> None:
     """An unseeded durations path would price every test the same and undo the shard balance."""
     job = _workflow("validation.yml")["jobs"]["slow-tests"]
     step = _weekly_test_step(job)
     assert "--store-durations" in shlex.split(step["run"])
     assert "--durations-path durations/weekly_${{ matrix.group }}.json" in step["run"]
     assert "|| true" not in step["run"], "a failing test must turn the weekly shard red"
-    seed = "cp .test_durations_weekly durations/weekly_${{ matrix.group }}.json &&"
-    assert seed in step["run"]
-    assert step["run"].index(seed) < step["run"].index("pytest ")
+    script = step["run"].replace("${{ matrix.group }}", "34")
+    seed = tmp_path / ".test_durations_weekly"
+    seed.write_text('{"previous": 42}', encoding="utf-8")
+    output = tmp_path / "durations/weekly_34.json"
+    stub = 'pytest() { cmp .test_durations_weekly durations/weekly_34.json || return 99; return "$STATUS"; }\n'
+    for status in (0, 1, 2, 3, 4, 5, 137):
+        result = subprocess.run(["bash", "-ec", stub + script], cwd=tmp_path, env=dict(os.environ, STATUS=str(status)))
+        assert result.returncode == (0 if status == 5 else status)
+        if status == 5:
+            assert json.loads(output.read_text(encoding="utf-8")) == {}
+    assert subprocess.run(["bash", "-ec", "cp() { return 5; }\n" + stub + script], cwd=tmp_path).returncode == 5
     assert step["env"]["RFX_WEEKLY_RSS"] == "1"
     assert step["env"]["RFX_S0_FULL"] == "1"
     assert step["env"]["RFX_CLEAR_JAX_CACHES_PER_MODULE"] == "1"

@@ -115,7 +115,7 @@ sim = Simulation(freq_max=12e9, domain=(0.10, 0.02286, 0.01016),
 sim.add_waveguide_port(0.024, direction="+x", freqs=freqs, f0=9.75e9, name="in")
 sim.add_waveguide_port(0.076, direction="-x", freqs=freqs, f0=9.75e9, name="out")
 
-result = sim.compute_waveguide_s_matrix(num_periods=48)
+result = sim.compute_waveguide_s_matrix(num_periods=60, normalize="flux")
 s11 = result.s_params[0, 0, :]   # shape (n_ports, n_ports, n_freqs)
 ```
 
@@ -124,14 +124,15 @@ so the solved guide is the declared 22.86 × 10.16 mm. A cell size that misses
 a PEC- or PMC-walled length by more than 1 % is refused (`snap="declared"`
 accepts it with a warning). The example runs in seconds on a CPU. The
 calculator's warnings name the absorber depth and simulation time it needs; 26
-layers and 48 periods satisfy them here. `normalize=False` (the default) is the
+layers and 60 periods satisfy them here. The default `normalize=False` is the
 modal V/I decomposition from one run per port; `normalize=True` divides every
 entry by the incident wave of an empty-guide reference run and subtracts that
 guide's own reflection from S11, while S21 keeps the grid's one-way dispersion,
 as with `normalize=False`; `normalize="flux"` takes every |S|, S11
 included, from the Poynting flux and the phase from the modal V/I. The last two
 cost 2 × N_ports runs. There is no single `CalcPort` equivalent:
-`run(compute_s_params=True)` is only for lumped and wire `add_port(...)` ports.
+`run(compute_s_params=True)` is for lumped and wire `add_port(...)` ports and for
+S11 of one coaxial port (experimental).
 See [Probes and S-Parameters](/rfx/measure/s-parameters/).
 
 ### Meep adjoint: inverse design
@@ -192,11 +193,11 @@ the final result. See
 - **Preflight checks the setup before you spend time on a solve.** Read
   `sim.preflight()`. `run()` repeats it and prints the warnings.
 - **Snapshots.** `run(snapshot=SnapshotSpec(...))` records field frames on
-  the uniform grid, with a fixed `n_steps` or with `until_decay`. The frames
+  a uniform or graded mesh, on one device or several, with a fixed `n_steps`.
+  On one device a uniform mesh also takes `until_decay`. The frames
   are `interval` steps apart (default 10); read their times from
-  `result.snapshot_axes`. Multi-device runs record them on both meshes. On one
-  device, a graded mesh and a subgridded run do not, and raise
-  if you ask for them.
+  `result.snapshot_axes`. A subgridded run records none and raises if you ask
+  for them.
 - **A built-in material library.** `fr4`, `rogers4003c`, `rogers4350b`,
   `rt_duroid_5880`, `alumina`, `ptfe`, `silicon`, `copper`, `aluminum`, `pec`,
   `air`, `vacuum` and `water_20c` work by name. Their values are nominal: use
@@ -212,7 +213,7 @@ the final result. See
 |-------|----------|
 | Positions are in metres, not millimetres or cells | Write `0.012`, not `12` |
 | `freq_max` is in hertz, not normalized frequency | `freq_max=5e9` for 5 GHz |
-| The absorber cells are added outside `domain=` | `domain=` is the region you model. Geometry drawn to a face continues into the absorber, as a board running off the edge should |
+| The absorber cells are added outside `domain=` | `domain=` is the region you model. Geometry drawn to a face continues into the absorber, as a board running off the edge should. A dispersive body that preflight names (`dispersive_pole_at_absorber_face`) does so without its dispersion and can reflect there |
 | `run()` returns a `Result`, not files | Read `result.time_series`, `result.s_params`, `result.find_resonances()` |
 | There is no mesh file | The solved grid is `result.grid`; `rfx.plan_simulation_mesh(sim)` inspects the mesh before a run |
 | An argument a path does not support raises | `run()` refuses, for example, `until_decay` on a closed graded mesh before the first step; the message says what to change |

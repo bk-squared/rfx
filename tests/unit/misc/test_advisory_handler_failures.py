@@ -102,6 +102,6 @@ def test_advisory_exception_boundaries():
 
     grid = Grid(freq_max=4e9, domain=(.02, .02, .02), dx=.002, cpml_layers=4)
     state = init_state(grid.shape)
-    state = state._replace(ez=state.ez.at[grid.nx // 2, grid.ny // 2, grid.nz // 2].set(1.))
+    state = state._replace(ez=state.ez + 1.)
     with pytest.warns(AccuracyWarning, match="DC not evaluated: RuntimeError: user waveform failed"):
         static_remnant_advisory(state, init_materials(grid.shape), grid, rows[:1])

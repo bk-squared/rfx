@@ -527,7 +527,7 @@ def extend_shapes_into_cpml_pad(
         The pairs the smoothing is about to be handed, a shape whose material
         carries a dispersion pole among them. Such a shape is continued for
         its last edge inside; the edges of the pad read the cells there, and
-        those hold no continued pole.
+        those hold continued Debye poles and no Lorentz or Drude pole.
     node_coords : (x, y, z)
         1-D E-NODE coordinate arrays over the FULL array, pads included --
         ``coords_from_uniform_grid`` / ``coords_from_nonuniform_grid``.
@@ -960,7 +960,7 @@ def smoothed_shape_pairs(sim, grid):
     disagree today; a future caller that wants the flag honoured here has to
     thread it. A material with poles is continued like any other, so its last edge before the absorber does not
     depend on a gap within the face tolerance; the edges of the pad itself read its cells
-    (:func:`rfx.model.smoothed_poles.smooth_poles`), which hold no continued pole.
+    (:func:`rfx.model.smoothed_poles.smooth_poles`), which hold continued Debye poles and no Lorentz or Drude pole.
 
     Conductors leave the dielectric average: the field inside metal is
     zero, and the realized PEC edge masks / ``pec_shapes`` carry the metal.
@@ -999,12 +999,11 @@ def smoothed_shape_pairs(sim, grid):
     for idx, entry in enumerate(entries):
         shape = entry.shape
         mat = sim._resolve_material(entry.material_name)
-        has_poles = (getattr(mat, "debye_poles", None)
-                     or getattr(mat, "lorentz_poles", None))
+        resonant = getattr(mat, "lorentz_poles", None)
         if assembled_as_pec(sim, entry):
             unext: list[UnextendableShape] = []
             continued_conductor_shape(sim, grid, shape, entry=entry, unextendable=unext)
-            if not has_poles:
+            if not (resonant or getattr(mat, "debye_poles", None)):
                 unextendable.extend(u._replace(entry_index=idx,
                                               material_name=entry.material_name)
                                     for u in unext)
@@ -1019,7 +1018,7 @@ def smoothed_shape_pairs(sim, grid):
         unextendable.extend(
             u._replace(shape=shape, entry_index=idx, material_name=entry.material_name,
                        mu_r=_concrete_eps(mat.mu_r))
-            for u in unext if not has_poles)
+            for u in unext if not resonant)
     for idx, tc in enumerate(getattr(sim, "_thin_conductors", ())):
         unext = []
         continued_conductor_shape(sim, grid, tc.shape, entry=tc, unextendable=unext)

@@ -165,6 +165,8 @@ __all__ = [
     "RingdownForwardResult",
     "static_pole_bound",
     "gradient_witness",
+    "pole_slope",
+    "PoleSlope",
     "select_pole",
     "pole_selection_reason",
     "GRADIENT_WITNESS_BAR",
@@ -714,6 +716,7 @@ def _lane_resolver(lane: str, grid):
 
 from rfx.ringdown._geometry import _user_geometry
 from rfx.ringdown._host_bins import host_bins
+from rfx.ringdown._pole_slope import PoleSlope, pole_slope
 
 
 def _node_position(grid, idx) -> tuple:

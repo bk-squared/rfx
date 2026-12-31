@@ -330,6 +330,7 @@ class Simulation(
         if stencil_order not in (2, 4):
             raise ValueError(f"stencil_order must be 2 or 4, got {stencil_order}")
         from rfx.model import admit_graded_profiles
+        from rfx.core.jax_utils import own_profile
         domain, self._nominal_profiles = admit_graded_profiles(
             domain, dx_profile, dy_profile, dz_profile, dt=dt, snap=snap,
             dt_min_cell=dt_min_cell, nominal_profiles=nominal_profiles,
@@ -355,9 +356,7 @@ class Simulation(
         self._cpml_kappa_max = cpml_kappa_max
         self._dx = dx
         self._mode = mode
-        self._dz_profile = dz_profile
-        self._dx_profile = dx_profile
-        self._dy_profile = dy_profile
+        self._dx_profile, self._dy_profile, self._dz_profile = map(own_profile, (dx_profile, dy_profile, dz_profile))
         self._dt_pin = dt
         self._dt_min_cell = dt_min_cell
         self._precision = precision
@@ -819,9 +818,8 @@ class Simulation(
             sheet of sheet resistance ``Rs0 = sqrt(pi*f0*mu0/sigma_bulk)``
             (the thick-conductor surface resistance at ``f0``) of ONE metal
             face. That is right for a ground plane. A strip carries current on
-            both faces, and its loss reads 1.6 to 3 times that of a foil: draw it as
-            a PEC ``Box`` of its thickness with ``add_wall_loss(shape=...)``,
-            which must not reach into an absorber.
+            both faces, and its loss reads 1.4 to 4.2 times a foil's: draw it as
+            a PEC ``Box`` of its thickness with ``add_wall_loss(shape=...)``.
             The sheet is realized
             NODE-THIN: a per-step operator applies an exact
             exponential-stepping resistive update ``E = A*E + B*curlH``
@@ -981,7 +979,7 @@ class Simulation(
             local self-field model requires a square, locally uniform
             transverse mesh, uniform spacing along the pin, and radius
             <= 0.2 times the transverse spacing. Supported
-            on single-device, nondispersive 3-D second-order Yee run/forward;
+            on 3-D second-order Yee run/forward, also in a medium with poles;
             unsupported solvers and material updates raise before stepping.
         excite : bool (default True)
             When True the port has BOTH a resistive termination AND a
@@ -992,11 +990,11 @@ class Simulation(
             extraction: excite one port at a time and probe V/I at the
             others to fill off-diagonal entries of the S matrix.
         direction : {"+x", "-x", "+y", "-y"} or None
-            Outward-normal direction of the port (from the port cell
-            into the external world). Used by the S-matrix post-
-            processing to orient the V/I → (incoming, outgoing) wave
-            decomposition. When None, the runner auto-detects from the
-            port's position (closest boundary face).
+            With ``reference_plane_cells``, specify the wire port's outward
+            normal. The reference planes lie in the opposite direction,
+            into the device. Without reference planes, ``direction`` has
+            no effect on the wave split or S-parameters of lumped or wire
+            ports. Resumable runs accept only ``None`` or ``"-x"``.
         reference_plane_cells : int or None
             Opt-in reference-plane port waves for the wire-port S-matrix.
             Fewer than two opted wire ports are refused. When set to an integer
@@ -1012,15 +1010,18 @@ class Simulation(
             ``Zc^2 = (V1^2 - V2^2)/(I1^2 - I2^2)`` (never the nominal
             port impedance) and phase-only de-embedding to the port plane
             with the MEASURED per-bin beta from the same two planes.
-            The Phase-0 closed-box flux referee showed the port-cell wave
-            pair does not conserve power (the port plane is near-field
-            dominated) while the plane waves close the power budget at
-            all bins; the plane path removes the drive-side |S21|
-            deflation kappa(f) = 1.49-1.86.
-            ``None`` (default) keeps the shipped port-cell behaviour,
-            byte-identical. Opted ``S_jj`` uses the same Re Zc plane waves as S21,
-            unlike the default; ``forward()`` refuses the option, use
-            ``run(compute_s_params=True)``. Requires a wire port
+            ``None`` (default) forms S from each port's gap voltage and
+            its drive, referred to the port itself. That S conserves power
+            where the gap voltage divides equally across the port's edges,
+            as on a pin that fills the gap between two conductors. A pin over
+            part of a gap can miss it: 3 of 5 cells at relative permittivity
+            3 gave a column power of 0.90 at 8 GHz. The planes move the
+            reference into the line. With planes, S11 of a short or
+            an open has a wrong phase around certain frequencies (see the
+            known limitations). Opted ``S_jj`` uses the same Re Zc plane waves as S21,
+            unlike the default. ``forward(port_s11_freqs=...)`` returns the
+            same S, with derivatives, on one device and a uniform mesh, for
+            wire ports only and without ``ringdown=``. Requires a wire port
             (``extent=``) with an explicit ``direction`` transverse to
             the port component, a PEC signal trace uniform across both
             planes, and the uniform-mesh ``run()`` lane: the

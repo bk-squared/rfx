@@ -24,8 +24,9 @@ import numpy as np
 from rfx._traced_check import host_callbacks_admitted, traced_check
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
+from rfx.geometry._smoothing_contact import _near
 from rfx.geometry._smoothing_stack import ENDLESS, span_or_bounds, support_ends, with_span
-from rfx.geometry._smoothing_support import omitted, span
+from rfx.geometry._smoothing_support import double_number, omitted, span
 from rfx.geometry.csg import Box, Cylinder, Sphere
 from rfx.model.line_streams import _cell_stream
 
@@ -48,6 +49,11 @@ class LineBody(NamedTuple):
     excluded: Any
 
 
+def _touches(lattice, axis, end, line):
+    """Whether a fixed face lies on the samples of an axis by the rule of the contacts."""
+    return _near(np, np.asarray(line, dtype=np.float64), double_number(end), lattice.floor(axis))
+
+
 def _cut_lines(lattice, component, axis, bodies):
     """The positions of an axis whose support holds a flat face, those where it lies off the sample, and the
     largest number of faces in one support as far as the drawing tells it before compilation."""
@@ -62,7 +68,7 @@ def _cut_lines(lattice, component, axis, bodies):
         for end in ends:
             offset = end - line
             inside = (offset > -below) & (offset < above)
-            off = inside & (abs(offset) > _ON_LINE * above)
+            off = inside & ((abs(offset) > _ON_LINE * above) if is_tracer(offset) else ~_touches(lattice, axis, end, line))
             crossed = inside if crossed is None else crossed | inside
             beside = off if beside is None else beside | off
             if is_tracer(offset) or is_tracer(inside):
@@ -117,12 +123,12 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
     return [xp.where(face < above, face, -below) for face in table[:limit]]
 
 
-def _unjudged(contacts, component, axis, bodies, points, ends, tiny, take):
+def _unjudged(xp, contacts, component, axis, bodies, points, ends, tiny, take):
     """The samples on a face in the field arithmetic whose contact, judged in double precision, is not there.
 
     The line through such a sample does not share the face between its two sides, so its cell must be read.
     """
-    found = jnp.zeros((), dtype=bool)
+    found = xp.zeros((), dtype=bool)
     for body in bodies:
         flat = span(body.shape, axis)
         if flat is None:
@@ -130,13 +136,13 @@ def _unjudged(contacts, component, axis, bodies, points, ends, tiny, take):
         at = points[body.index, body.image]
         contact = None if contacts is None else contacts.contact(component, body.shape, body.image)
         plane = None if contact is None else contact.planes.get(axis)
-        there = jnp.ones((), dtype=bool) if omitted(body.shape) is None else ~omitted(body.shape)
+        there = xp.ones((), dtype=bool) if omitted(body.shape) is None else ~omitted(body.shape)
         for a in range(3):
             low, high = span_or_bounds(body.shape, a)
             there = there & (low - at[a] < ends[a][1]) & (high - at[a] > -ends[a][0])
         for side, end in enumerate(flat):
             held = False if plane is None else take((plane.lower, plane.upper)[side])
-            found = found | (there & (jnp.abs(end - at[axis]) <= tiny) & ~jnp.asarray(held))
+            found = found | (there & (xp.abs(end - at[axis]) <= tiny) & ~xp.asarray(held))
     return found
 
 
@@ -562,8 +568,8 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             hit = hit | (active[a] & (face > -below) & (xp.abs(face) > tiny[a]))
             slanted = slanted | (whole_surface & oblique[a] & (face > -below))
         lines.append(xp.sort(xp.stack(xp.broadcast_arrays(-below, above, *cut)), axis=0))
-        if xp is not np and cut:
-            hit = hit | (active[a] & _unjudged(contacts, component, a, pieces.bodies, points, ends, tiny[a], take))
+        if cut:
+            hit = hit | (active[a] & _unjudged(xp, contacts, component, a, pieces.bodies, points, ends, tiny[a], take))
     hit = (hit | slanted) & mixed
     if boxes is not None:
         hit = hit | boxes

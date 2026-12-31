@@ -514,16 +514,11 @@ def test_refplane_requires_pec_trace_at_plane():
         _raw_drive(sim)
 
 
-def test_forward_bitwise_unaffected_by_optin():
-    """#2454: the former bitwise lock pinned an accepted, dropped input."""
-    with pytest.raises(ValueError) as error:
-        _build_thru(reference_plane_cells=3).forward(
-            n_steps=64, port_s11_freqs=_FREQS, skip_preflight=True)
-    assert str(error.value) == (
-        "forward() does not form reference-plane S-parameters: "
-        "add_port(reference_plane_cells=...) is set on port 0; "
-        "use run(compute_s_params=True) for reference-plane S, "
-        "or remove the option for forward()")
+def test_forward_reads_the_planes():
+    """#2454: forward() once accepted the option and dropped it, then refused it; now the planes are read."""
+    plain, planes = (np.asarray(_build_thru(reference_plane_cells=cells).forward(
+        n_steps=64, port_s11_freqs=_FREQS, skip_preflight=True).s_params) for cells in (None, 3))
+    assert np.max(np.abs(planes[1, 0] - plain[1, 0])) > 1e-6
 
 
 def test_run_short_diagonals_byte_frozen_offdiagonals_move():
@@ -675,7 +670,7 @@ def test_preflight_partial_optin_advisory():
     partial = report.by_code("refplane_partial_optin")
     assert partial, (
         f"expected refplane_partial_optin, got {[i.code for i in report]}")
-    assert any("legacy" in i for i in partial)
+    assert any("refuses" in i for i in partial)
 
 
 def test_preflight_silent_at_n10_all_opted():

@@ -73,6 +73,8 @@ design cells (3, 3, 3)
 The two gradients agree to float32 rounding; the exact figure changes between CPUs. Both corners of the box are
 inclusive, so the design array has one entry per realized cell from the cell
 at `BOX_LO` to the cell at `BOX_HI`; compute its shape from the grid as above.
+The grid of a graded mesh has no `position_to_index` method: import
+`position_to_index` from `rfx.nonuniform` and call `position_to_index(grid, BOX_LO)`.
 Pass `checkpoint=False` with a design box: the default checkpointing saves the
 whole grid's fields every step and hides the memory the box saves.
 
@@ -110,7 +112,12 @@ occupancy box combines with `eps_override` and `pec_occupancy_override`.
 Values in between are a smooth path for the optimizer, not a physical
 material: an edge of partial occupancy behaves as an artificial loss. Drive
 the design to 0 and 1 before you read its performance; `rfx.topology` has a
-density filter and a smooth threshold projection for that. See the
+density filter and a smooth threshold projection for that. With the default
+`pec_occupancy_model="edge_keep"` the loss grows as the
+mesh is refined, so a partly metal design does not converge. `topology_optimize()`
+warns when its result still holds such cells and gives their number; an
+array you pass yourself is not checked. Go on with a larger beta or set each cell to 0 or 1,
+and check that design with `forward(pec_occupancy_override=...)`. See the
 [known limitations](/rfx/support/known-limitations/) on partly metal cell edges.
 
 Design metal never covers what was declared at a cell edge. Under a
@@ -140,6 +147,17 @@ On a traced axis with an absorber, every conductor with a finite extent on that
 axis needs `nominal_profiles` for the axis, even one clear of every face;
 without it the run is refused before stepping.
 
+Keep `subpixel_smoothing=False` (the default) for a derivative by the size of a
+dielectric: its cells move with their nodes. Smoothing reads a body at its drawn
+coordinates, so a smoothed dielectric with a surface where the mesh can move is
+refused, also at a metal or magnetic wall at the end of the axis. Two bodies keep
+their smoothing: one that ends before the first cell of a declared
+`NominalProfile(cells, traced_cells=(first, last))`, and a Box or a Cylinder along
+the axis that starts on fixed cells, or at the low end of the axis, and is drawn
+to the declared length of an axis that ends in an absorber. If the cells of a run
+end more than one cell past that length, the run is refused. Cells after a window
+can move too, because nothing holds its total length.
+
 Ports, probes and sources given in metres on a traced axis need the concrete
 cell widths at the point being differentiated:
 `Simulation(nominal_profiles={"x": widths, ...})`. Positions resolve to the
@@ -153,6 +171,15 @@ such a mesh only when a moving range is declared and keeps off the pin and the
 cell next to it. A flux monitor cannot form its area weights from traced cell
 widths and is refused on such a mesh: read probes instead.
 
+**To move a metal edge, stretch a fixed width on both sides of it.** The gradient
+is exact for the mesh you give. For it to approach the derivative of the real
+structure as you refine, the cells that grow on one side and shrink on the other
+must fill the same physical width on every mesh, so a finer mesh moves more
+cells. When only the two cells that touch the edge change, the error of the
+derivative hardly falls with refinement: the smaller those cells are, the more
+the same shift distorts them. This was measured on one waveguide structure with
+its walls on grid lines; curved metal and the edges of thin sheets were not tested.
+
 `forward(distributed=True)`, also with `ringdown=`, takes a traced mesh on several
 devices of one process. Pin `dt=` and `dt_min_cell=`, and give `nominal_profiles`
 for each traced axis. PMC faces are refused there. On GPUs, take the gradient
@@ -165,8 +192,10 @@ port an explicit `n_probe_offset` and `n_probe_spacing`. Keep the launch, any
 rear stub, the line to the last probe and the neighbouring cells used to
 measure current outside the window. Declare `traced_cells` on each moving
 axis and preserve each window's total length, including in the derivative
-direction. For example, vary two adjacent widths as `h + delta` and
-`h - delta`. The nominal mesh locates the fixed planes. The field update uses
+direction. For example, to move an edge by `delta`, give the `n` cells before it
+the width `h + delta/n` and the `n` cells after it `h - delta/n`, with `n * h` the
+same length on every mesh. A strip's edge is the edge of a thin sheet, for which the
+statement on refinement above was not tested. The nominal mesh locates the fixed planes. The field update uses
 the varying widths.
 
 A coaxial port on such a mesh gives S11 of `forward(port_s11_freqs=...)` and its

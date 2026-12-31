@@ -11,7 +11,7 @@ from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.measurement.accumulators import plane_carry, flux_carry
 
 
-def linear_accumulators(sim, grid, n_steps):
+def linear_accumulators(sim, grid, n_steps, *, real_samples=True):
     """Abstract shapes from the features' own linear-accumulator initializers.
 
     Forward's default request has no port_s11_freqs, hence no in-scan port
@@ -42,7 +42,7 @@ def linear_accumulators(sim, grid, n_steps):
         add("ntff", lambda: init_ntff_data(make_ntff_box(grid, lo, hi, freqs), field_dtype=dtype))
     if sim._dft_planes:
         from rfx.measurement.setup import build_planes
-        add("dft_planes", lambda: plane_carry(build_planes(sim, grid, n_steps)))
+        add("dft_planes", lambda: plane_carry(build_planes(sim, grid, n_steps), real_samples=real_samples))
     if sim._flux_monitors:
         from rfx.measurement.flux_weights import build_flux_monitor_cfgs
         add("flux_monitors", lambda: flux_carry(build_flux_monitor_cfgs(sim, grid, n_steps, periodic=sim._periodic_flags())))
@@ -180,7 +180,8 @@ def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
                       if sum(tuple(a.shape) in extents for a in leaves) >= 6]
         carry = max(candidates, key=lambda leaves: len(leaves))
         declared = defaultdict(deque)
-        accumulators, warnings = linear_accumulators(sim, grid, n_steps)
+        accumulators, warnings = linear_accumulators(sim, grid, n_steps, real_samples=not any(
+            tuple(a.shape) in extents and jnp.issubdtype(a.dtype, jnp.complexfloating) for a in carry))
         for record in accumulators:
             declared[tuple(record["shape"]), record["dtype"]].append(record)
         saved, excluded = [], []

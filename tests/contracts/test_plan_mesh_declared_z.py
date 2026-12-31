@@ -74,8 +74,8 @@ def test_msl_substrate_through_x_absorber_is_silent():
 
 
 @pytest.mark.parametrize("family", ["debye", "lorentz"])
-def test_a_pole_carrying_board_on_the_absorber_is_left_to_the_dispersive_advisory(family):
-    """The pole-carrying board's lo pad drops the poles, so 'continues this body's material' would misstate the pad."""
+def test_a_board_on_the_absorber_is_named_by_what_the_pad_does_with_its_poles(family):
+    """The pad drops Lorentz poles and continues Debye poles, so only the Debye board is said to be continued."""
     from rfx.materials.debye import DebyePole
     from rfx.materials.lorentz import LorentzPole
     poles = (dict(debye_poles=[DebyePole(delta_eps=1.0, tau=1e-11)]) if family == "debye"
@@ -85,8 +85,8 @@ def test_a_pole_carrying_board_on_the_absorber_is_left_to_the_dispersive_advisor
     sim.add_material("board", eps_r=4.4, **poles)
     sim.add(Box((0, 0, 0), (.02, .02, .0016)), material="board")
     codes = [i.code for i in sim.preflight()]
-    assert "dispersive_pole_at_absorber_face" in codes
-    assert "body_flush_on_absorber" not in codes
+    assert ("dispersive_pole_at_absorber_face" in codes) == (family == "lorentz")
+    assert ("body_flush_on_absorber" in codes) == (family == "debye")
 
 
 @pytest.mark.parametrize("face, z_lo, fires", [

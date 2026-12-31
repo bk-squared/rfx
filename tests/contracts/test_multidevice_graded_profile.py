@@ -140,6 +140,27 @@ def test_profile_gradient_outside_jit(count, port):
     np.testing.assert_allclose(several, one, rtol=1e-4)
 
 
+def test_profile_gradients_of_a_batch_outside_jit():
+    """`vmap` of the gradient without `jax.jit` gives each design the gradient it has alone."""
+    from rfx import GaussianPulse, Simulation
+    from rfx.model.graded_admission import NominalProfile
+    cells = np.full(8, .001)
+
+    def loss(shift):
+        profile = jnp.asarray(cells, shift.dtype).at[2].add(shift).at[3].add(-shift)
+        sim = Simulation(domain=(.012, .008, .008), dx=.001, freq_max=10e9, boundary='cpml', cpml_layers=3, dt=1.e-12,
+                         dt_min_cell=.88e-3, dz_profile=profile, nominal_profiles={'z': NominalProfile(cells, (2, 4))})
+        sim.add_source((.006, .004, .004), 'ez', waveform=GaussianPulse(f0=7e9, bandwidth=.9), amplitude_kind='current')
+        sim.add_probe((.008, .004, .004), 'ez')
+        result = sim.forward(n_steps=40, distributed=True, devices=host_devices(2), checkpoint=False, skip_preflight=True)
+        return jnp.sum(result.time_series ** 2)
+
+    shifts, compiled = jnp.asarray([.02e-3, -.03e-3], jnp.float32), jax.jit(jax.grad(loss))
+    alone = np.array([compiled(shift) for shift in shifts])
+    assert np.all(np.isfinite(alone)) and alone[0] != alone[1]
+    np.testing.assert_allclose(jax.vmap(jax.grad(loss))(shifts), alone, rtol=1e-4)
+
+
 @pytest.mark.parametrize('count', [2, 3])
 def test_a_jacobian_by_reverse_mode_on_a_graded_mesh(count):
     """The batch axis of the returning derivatives and an odd record both divide into no equal slabs."""

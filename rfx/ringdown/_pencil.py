@@ -216,8 +216,14 @@ def _pencil(Yd: np.ndarray, sv_rel: float, unit_tol: float, *, svd="full", n_win
     if svd == "partial":
         from rfx.measurement._hankel_svd import _PartialSVD
 
+        try:
+            rd._check_identification_memory(
+                n_win, Yd.shape, bound=rd.IDENTIFY_MEMORY_BOUND_BYTES, pencil_parameter=parameter)
+            full_fits = True
+        except IdentificationMemoryRefused:
+            full_fits = False
         result = _core_pencil(Yd, sv_rel, unit_tol, pencil_parameter=parameter,
-                              svd=svd, fits=lambda b: _partial_fits(Yd.shape, b))
+                              svd=svd, fits=lambda b: _partial_fits(Yd.shape, b), full_fits=full_fits)
         if not isinstance(result, _PartialSVD):
             return result
         result.operator = None

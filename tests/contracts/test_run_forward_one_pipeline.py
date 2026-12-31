@@ -725,7 +725,9 @@ def check_fields(declaration, path, direction=None, *, platform='cpu'):
     if port_s:
         for value in values.values():
             value['arrays'].pop('s_params', None)
-        if declaration == 'P-lumped2' and path == 'graded':
+        if declaration == 'P-lumped2' and not path.startswith('multi-device'):
+            if path == 'uniform':
+                assert port_drive_witness_leaves(BUILDERS[declaration](path), pair['run']['result'], pair['forward']['result']) == ()
             from rfx.measurement.time_records import _without_v_ref
             from rfx.sources.sources import GaussianPulse
             from tests.contracts.run_forward_census import SOURCE, base_scene
@@ -742,8 +744,10 @@ def check_fields(declaration, path, direction=None, *, platform='cpu'):
                     (pair['run']['result'], control), drives, strict=True)):
                 records, metadata, _, echo = evidence
                 prefix = f'sparam_read_ids/drives/{column}'
-                for k, (expected, actual) in enumerate(zip(
-                        _without_v_ref(reference.sparam_time_records), records, strict=True)):
+                expected_records = reference.sparam_time_records
+                if path == 'graded':
+                    expected_records = _without_v_ref(expected_records)
+                for k, (expected, actual) in enumerate(zip(expected_records, records, strict=True)):
                     assert (expected.id, expected.channels) == (actual.id, actual.channels)
                     *port, source = metadata[actual.id]
                     assert port == [50., 1, k == column]
@@ -1089,18 +1093,15 @@ def test_msl_s_devices_is_keyword_only():
 ])
 @pytest.mark.parametrize('skip_preflight', [True, False])
 def test_port_s_refplane_refusals(entry, skip_preflight):
-    """Partial reference-plane opt-in is intentionally refused at different raising sites by the two public entries."""
+    """Both public entries refuse a partial reference-plane opt-in with the same message."""
+    request = {'port_s11_freqs': np.array([5e9])} if entry == 'forward' else {}
     record = run_l2(BUILDERS['P-wire-refplane'], entry, 'uniform', n_steps=1,
-                    entry_options={'skip_preflight': skip_preflight})
+                    entry_options={'skip_preflight': skip_preflight, **request})
     assert record['outcome'] == 'raised'
     assert record['type'] in ('ValueError', 'RfxRefusal')
     assert raised_in_rfx(record)
     assert 'reference_plane_cells' in record['message']
-    expected = {
-        'forward': 'forward() does not form reference-plane S-parameters',
-        'run': 'reference_plane_cells must be set on every wire port of the S-parameter solve',
-    }
-    assert expected[entry] in record['message']
+    assert 'reference_plane_cells must be set on every wire port of the S-parameter solve' in record['message']
 
 
 def test_default_port_probes_equal_requests():

@@ -82,6 +82,33 @@ def test_zero_limit_plot_keeps_zero_residuals(coarse):
         plt.close(fig)
 
 
+@pytest.mark.parametrize("values, distances", [
+    ((1e-19, 2e-19, 0.), [1e-19, 2e-19, 0.]),
+    ((0.1, 0.2, 0.), [0.1, 0.2, 0.]),
+    ((-1., -1e-5, 0.), [1., 1e-5, 0.]),
+])
+def test_report_uses_metric_units_at_zero_finest_value(values, distances):
+    """A reversal or a bounded order leaves the finest mesh as the reference."""
+    import matplotlib.pyplot as plt
+
+    study = convergence_study(
+        lambda h: SimpleNamespace(run=lambda: h),
+        [4., 2., 1.], dict(zip((4., 2., 1.), values)).__getitem__,
+    )
+    text = study.summary()
+    assert "finest mesh" in text and "metric units" in text and "%" not in text
+    reported = [float(row.split()[-1]) for row in text.splitlines() if len(row.split()) == 3 and row[0].isspace()]
+    np.testing.assert_allclose(reported, distances, atol=0)
+    fig = study.plot()
+    try:
+        panel = fig.axes[1]
+        label = panel.get_ylabel()
+        assert "finest mesh" in label and "metric units" in label and "%" not in label
+        np.testing.assert_allclose(panel.lines[0].get_ydata(), distances, atol=0)
+    finally:
+        plt.close(fig)
+
+
 def test_micrometre_quadratic_refines_initial_order():
     """The polynomial (h / 10 um)^2 has order two and limit zero."""
     extrapolated, order = richardson_extrapolation(

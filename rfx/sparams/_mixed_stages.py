@@ -185,7 +185,7 @@ def _prepare_mixed_indices(
     for mp in msl_ports:
         span = msl_cross_section_span(grid, mp, require_contiguous_width=True)
         port_idx_meta.append(dict(
-            i_feed=span["i_feed"], j_lo=span["w_lo"], j_hi=span["w_hi"],
+            i_feed=span["i_feed"], i_board=span["i_board"], j_lo=span["w_lo"], j_hi=span["w_hi"],
             k_lo=span["n_lo"], k_hi=span["n_hi"],
             j_centre=span["w_centre"], j_substrate=span["w_substrate"], k_top=span["n_hi"], half=span["half"],
         ))
@@ -208,9 +208,8 @@ def _prepare_mixed_anchors(
             eps_r_ref = float(pe.eps_r_sub)
         else:
             k_mid = (meta["k_lo"] + meta["k_hi"]) // 2
-            i_feed_p = _msl_yz_cells(grid, msl_ports[p_idx])[0][0]
             eps_r_ref = float(np.asarray(
-                materials.eps_r[i_feed_p, meta["j_substrate"], k_mid]
+                materials.eps_r[meta["i_board"], meta["j_substrate"], k_mid]
             ))
         eps_r_ref_per_port.append(eps_r_ref)
         z0_hj, eps_eff_hj = hammerstad_jensen_z0_eps_eff(
@@ -278,8 +277,7 @@ def _check_mixed_flux(
                 f"{sorted(_pec_faces) or 'not PEC'}, so the box would "
                 "not be closed and P_net would be wrong. Use "
                 "BoundarySpec(z=Boundary(lo='pec', ...)), or pass "
-                "magnitude_channel='wave' (which carries the "
-                "port-cell deflation instead)."
+                "magnitude_channel='wave' (diagnostic)."
             ), _diagnostics)
         _bad = [pe for pe in lw_entries if pe.component != "ez"]
         if _bad:
@@ -322,7 +320,17 @@ def _prepare_mixed_observers(
 
     flux_faces_lw: list[list[tuple[str, float]]] = []
     flux_names_msl: list[tuple[str, ...]] = []
+    lw_edges: list[tuple[slice, tuple[float, ...]]] = []
     if magnitude_channel == "flux":
+        from rfx.measurement.plan import build_measurement_plan
+        from rfx.measurement.port_power import _add_edge_probes, _probe_sites
+        plan = build_measurement_plan(self, grid, n_steps=0)
+        for index, pe in enumerate(self._ports):
+            positions, weights = zip(*_probe_sites(self, grid, index, pe, plan))
+            start = len(observers._probes)
+            _add_edge_probes(observers, positions, pe)
+            lw_edges.append((slice(start, start + len(weights)), weights))
+        observers._internal_probe_indices.update(range(_witness_base + _witness_total, len(observers._probes)))
         _m = 3.0 * float(grid.dx)
         for p, pe in enumerate(lw_entries):
             x0_p, y0_p, _z0p = (float(c) for c in pe.position)
@@ -354,7 +362,7 @@ def _prepare_mixed_observers(
                     freqs=jnp.asarray(freqs_arr), name=nm, **window,
                 )
             flux_names_msl.append(tuple(pieces))
-    return observers, _witness_base, _witness_total, flux_faces_lw, flux_names_msl
+    return observers, _witness_base, _witness_total, flux_faces_lw, flux_names_msl, lw_edges
 
 
 def _prepare_mixed_drive(
@@ -460,24 +468,39 @@ def _run_mixed_drive(
     return _diagnostics, raw, planes, v_lw, i_lw, box_lw, plane_msl
 
 
-def _single_line_fluxes(flux_runs, weights, box_lw, plane_msl, flux_faces_lw, flux_names_msl, drive_plan):
-    """The powers of a wave on one microstrip line alone, in place of those of each microstrip drive.
+def _lumped_edge_voltages(raw, lw_edges, freqs_arr):
+    """Voltage phasors of each lumped or wire port's live edges in one drive, per port ``(freq, edge)``."""
+    from rfx.measurement.port_power import edge_voltages
+    series = np.asarray(raw["time_series"])
+    return [edge_voltages(series[:, columns], np.asarray(freqs_arr, dtype=np.float64), float(raw["dt"]), weights)
+            for columns, weights in lw_edges]
 
-    ``flux_runs`` holds the surface fields of every microstrip drive in port
-    order. A power is quadratic in the field, so the fields are summed first.
+
+def _lumped_losses(voltages, lw_entries, freqs_arr, dt):
+    """Loss ``(port, freq)`` in each undriven lumped or wire port's own resistor."""
+    from rfx.measurement.port_power import resistor_loss
+    freqs = np.asarray(freqs_arr, dtype=np.float64)
+    return np.stack([resistor_loss(v, freqs, float(dt), float(pe.impedance))
+                     for v, pe in zip(voltages, lw_entries, strict=True)])
+
+
+def _single_line_powers(flux_runs, edge_runs, weights, plane_msl, flux_names_msl, drive_plan, losses):
+    """Line powers and port losses of a wave on one microstrip line alone, for each microstrip drive.
+
+    ``flux_runs`` and ``edge_runs`` hold the surface fields and the port edge
+    voltages of every microstrip drive in port order. A power is quadratic in
+    the field, so the fields are summed first. ``losses(voltages)`` gives the
+    loss of each lumped or wire port.
     """
     from rfx.measurement.sparam_assembly import _combined_flux, _msl_drive_runs
-    box, plane = box_lw.copy(), plane_msl.copy()
-
-    def power(name, line):
-        return _combined_flux([run[name] for run in flux_runs], weights[:, line])
-
+    plane, loss = plane_msl.copy(), {}
     for line, run in enumerate(_msl_drive_runs(drive_plan)):
-        for p, faces in enumerate(flux_faces_lw):
-            box[run, p] = sum(sign * power(name, line) for name, sign in faces)
         for p, pieces in enumerate(flux_names_msl):
-            plane[run, p] = sum(power(name, line) for name in pieces)
-    return box, plane
+            plane[run, p] = sum(_combined_flux([fields[name] for fields in flux_runs], weights[:, line])
+                                for name in pieces)
+        loss[run] = losses([sum(w[:, None] * v for w, v in zip(weights[:, line], port, strict=True))
+                            for port in zip(*edge_runs, strict=True)])
+    return plane, loss
 
 
 def _score_mixed_record(

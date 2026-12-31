@@ -54,7 +54,7 @@ def warn_sheet_strip_loss(sim, warn) -> None:
         f"surface_impedance_f0 on {listed}{more}: the sheet has the resistance of one metal face. That is right where "
         "the field lies on one side of it, as on a ground plane. A strip carries current on both faces, and its sheet "
         "has no thickness that spreads the current at the edges: for microstrip 0.1 to 1 mm wide its conductor loss "
-        "reads 1.6 to 3 times that of a copper foil, on any mesh. For the loss of a line, draw the strip as a PEC Box "
-        "of its thickness with add_wall_loss(shape=...); such metal must not reach into an absorber.",
+        "reads 1.4 to 4.2 times that of a copper foil, by the mesh. For the loss of a line, draw the strip as a PEC Box "
+        "of its thickness with add_wall_loss(shape=...).",
         code=CODE, severity="warning", source=SOURCE,
         **finding_subjects(sim, objects=tuple(conductor for _, conductor in named))))

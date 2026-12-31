@@ -204,6 +204,11 @@
       "kind": "neighbour"
     },
     {
+      "file": "rfx/boundaries/_face_frame.py",
+      "function": "apply_framed_faces",
+      "kind": "boundary"
+    },
+    {
       "file": "rfx/boundaries/cpml.py",
       "function": "apply_cpml_e",
       "kind": "neighbour"
@@ -252,6 +257,11 @@
       "file": "rfx/boundaries/pec.py",
       "function": "apply_pec_mask",
       "kind": "boundary"
+    },
+    {
+      "file": "rfx/boundaries/pec.py",
+      "function": "joined_footprint",
+      "kind": "neighbour"
     },
     {
       "file": "rfx/boundaries/pec.py",
@@ -541,6 +551,26 @@
       "kind": "roll/diff"
     },
     {
+      "file": "rfx/geometry/sheet_contacts.py",
+      "function": "_DrawnMetal._sampled",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/sheet_contacts.py",
+      "function": "_Edges.sheet",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/sheet_contacts.py",
+      "function": "_Piece._blocks",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/geometry/sheet_contacts.py",
+      "function": "_Piece.wire_nodes",
+      "kind": "roll/diff"
+    },
+    {
       "file": "rfx/geometry/sheet_width.py",
       "function": "_axis_weights",
       "kind": "roll/diff"
@@ -619,6 +649,16 @@
       "file": "rfx/measurement/current_moments.py",
       "function": "slab_curl_h",
       "kind": "difference"
+    },
+    {
+      "file": "rfx/measurement/decay.py",
+      "function": "_curl_share.slope",
+      "kind": "difference"
+    },
+    {
+      "file": "rfx/measurement/decay.py",
+      "function": "_curl_share.slope",
+      "kind": "roll/diff"
     },
     {
       "file": "rfx/measurement/farfield.py",
@@ -800,6 +840,16 @@
     {
       "file": "rfx/model/graded_profile.py",
       "function": "make_band_profile",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/mesh_stairs.py",
+      "function": "MeshLines._crossings",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/model/mesh_stairs.py",
+      "function": "MeshLines._spans",
       "kind": "roll/diff"
     },
     {

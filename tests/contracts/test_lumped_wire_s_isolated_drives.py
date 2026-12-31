@@ -46,20 +46,6 @@ PATHS = [("uniform_forward", False, True), ("uniform_forward", False, False),
          ("graded_forward", True, True), ("graded_forward", True, False)]
 
 
-@pytest.mark.parametrize("path,graded,wire", [row for row in PATHS if not row[1]])
-def test_several_excited_ports_refused_before_step(monkeypatch, path, graded, wire):
-    sim = _model(graded, True, wire)
-
-    def stepping(*args, **kwargs):
-        pytest.fail("stepping started before refusing mixed S")
-
-    monkeypatch.setattr(jax.lax, "scan", stepping)
-    monkeypatch.setattr(jax.lax, "while_loop", stepping)
-    with pytest.raises(ValueError) as error:
-        _call(sim, path)
-    _assert_message(str(error.value))
-
-
 @pytest.mark.parametrize("second_excited", [False, True])
 def test_graded_run_drives_each_port(second_excited):
     S = np.asarray(_call(_model(True, second_excited), "graded_run").s_params)
@@ -81,18 +67,15 @@ def test_graded_forward_ringdown_without_bins_refused_before_step(monkeypatch):
 
 @pytest.mark.parametrize("path,graded,wire", PATHS)
 def test_one_drive_and_passive_receiver_forms_s(path, graded, wire):
-    """The graded scan measures even the passive port. Uniform forward reads one drive."""
+    """The scan measures even the passive port, on both meshes."""
     result = _call(_model(graded, False, wire), path)
     assert result.s_params is not None
     S = np.asarray(result.s_params)
     assert S.shape == (2, 2, len(FREQS))
-    assert np.all(np.isfinite(S[:, 0]))
+    assert np.isfinite(S).all()
     if graded:
         expected = _call(_model(True, False, wire), "graded_run")
-        assert np.isfinite(S).all()
         np.testing.assert_array_equal(S, expected.s_params)
-    else:
-        assert np.isnan(S[:, 1]).all()
 
 
 def test_graded_forward_implicit_s_omitted_once():

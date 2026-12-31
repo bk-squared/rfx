@@ -86,7 +86,9 @@ class GaussianPulse:
     f*exp(-(f/(f0*bandwidth))^2). It peaks at f0*bandwidth/sqrt(2), not at f0:
     at 0.35*f0 for bandwidth 0.5, where f0 itself is 21 dB below the peak, and
     at 0.57*f0 for bandwidth 0.8 (4 dB below). To centre the drive on f_c, use
-    ModulatedGaussian(f0=f_c), or choose f0*bandwidth = sqrt(2)*f_c.
+    ModulatedGaussian(f0=f_c), or choose f0*bandwidth = sqrt(2)*f_c. On a
+    soft source keep the ModulatedGaussian's bandwidth at most 0.35: a wider
+    one leaves a static field that falsifies the spectra.
 
     s(t) = -2 * x * exp(-x^2) - exp(-c^2) * exp(-u^2) * (2c + (4c^2 - 2) u - 4c u^2 - 4c^2 u^3)
     for t >= 0 and 0 before, with x = (t - t0)/tau, u = t/tau, c = cutoff.
