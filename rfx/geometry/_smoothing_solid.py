@@ -452,13 +452,10 @@ def _needless(held, real, xp=np):
     """
     holds = held & real[:, None] & real[None, :]
     for _ in range(len(real).bit_length()):
-        if xp is np:
-            count = holds.astype(np.float32)
-            further = holds | (count @ count > 0)
-            if np.array_equal(further, holds):
-                break
-        else:
-            further = holds | jnp.any(holds[:, :, None] & holds[None], axis=1)
+        count = holds.astype(np.float32)
+        further = holds | ((count @ count if xp is np else jnp.matmul(count, count, precision="highest")) > 0)
+        if xp is np and np.array_equal(further, holds):
+            break
         holds = further
     return xp.any(holds & (~holds.T | np.triu(np.ones(holds.shape, dtype=bool), 1)), axis=0)
 
