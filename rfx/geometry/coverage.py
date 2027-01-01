@@ -292,12 +292,17 @@ def declared_area(shape, normal_axis):
 
 
 class SheetSizeMetrics(NamedTuple):
-    """Effective and declared areas, with optional per-axis Box comparisons."""
+    """Effective and declared areas, with optional per-axis Box comparisons.
+
+    ``stepped_cell`` is the largest cell across a sheet, in metres, where its outline is round or slanted.
+    Such a sheet has no effective area: the mesh gives it steps, and where the fields end on them depends on the mode.
+    """
 
     realized_area: float | None
     declared_area: float | None
     axis_misses: tuple = ()
     edge_offsets: tuple = ()
+    stepped_cell: float | None = None
 
     @property
     def linear_miss(self):
@@ -306,9 +311,22 @@ class SheetSizeMetrics(NamedTuple):
         return np.sqrt(self.realized_area / self.declared_area) - 1.
 
 
+SHEET_REMEDIES = {
+    "sheet_effective_size": "refine the local cell size across the sheet so its enclosed faces follow the drawn outline",
+    "sheet_outline_unjudged": "compare the result on three cell sizes; only edges along the grid axes have a known solved size",
+    "sheet_size_unjudged": "the sheet encloses no face of the mesh, or its shape reports no drawn area: refine the local cell "
+                           "size or enlarge the sheet until it encloses a face, or draw it as an axial Cylinder or a mesh",
+}
+
+
 def sheet_area_finding(metrics, snap, tolerance):
     """Return the shared verdict for an area-equivalent sheet dimension."""
     miss = metrics.linear_miss
+    if metrics.stepped_cell is not None:
+        return ("sheet_outline_unjudged", "warning",
+                "its outline is round or slanted, so the size at which it is solved is not known. The mesh gives such an "
+                "edge steps, and where the fields end on them depends on the mode. Its cells are up to "
+                f"{1e3 * metrics.stepped_cell:.4g} mm wide. Compare the result on three cell sizes.")
     if miss is None:
         return ("sheet_size_unjudged", "warning", "sheet size unjudged. "
                 "A positive declared area and at least one enclosed face are required.")
@@ -324,14 +342,19 @@ def sheet_area_finding(metrics, snap, tolerance):
 
 
 def straight_outline(shape, normal_axis) -> bool:
-    """Whether a mesh's outline in the sheet plane runs along the grid axes.
+    """Whether a sheet's outline in its plane runs along the grid axes.
 
-    The outline is the set of directed triangle sides that no neighbouring
-    triangle runs back along. A disc or a slanted side makes it False.
+    The outline of a mesh is the set of directed triangle sides that no
+    neighbouring triangle runs back along. It is straight where these sides
+    leave the axes by less than 1e-3 of the sheet's size, added up, as an
+    exported drawing rounds its corners. A shape without triangles is read
+    from its mask.
     """
+    if isinstance(shape, Cylinder):
+        return False
     triangles = getattr(shape, "_projected_triangles", None)
     if triangles is None:
-        return False
+        return not _mask_leaves_axes(shape, normal_axis)
     corners = np.asarray(triangles(normal_axis), dtype=float)
     size = float(np.max(np.ptp(corners.reshape(-1, 2), axis=0), initial=0.0))
     if size <= 0.0:
@@ -344,7 +367,47 @@ def straight_outline(shape, normal_axis) -> bool:
     sides = {(tuple(p), tuple(q)) for tri in points.tolist()
              for p, q in zip(tri, tri[1:] + tri[:1])}
     outline = [(p, q) for p, q in sides if (q, p) not in sides]
-    return bool(outline) and all(min(abs(p[0] - q[0]), abs(p[1] - q[1])) <= 2 for p, q in outline)
+    offs = np.sort(np.abs([np.subtract(p, q) for p, q in outline]).reshape(-1, 2), axis=1)
+    return bool(outline) and bool(np.sum(offs[:, 0]) <= 1e6)
+
+
+def _mask_leaves_axes(shape, normal_axis) -> bool:
+    """Whether the outline of a shape's mask is round or slanted, read on a thousand lines along each axis of its plane.
+
+    Nine finer lines go into every interval in which the mask changes. A straight side moves once between them, a round or
+    slanted one on most of them, however narrow the part is that it belongs to.
+    """
+    lo, hi = (np.asarray(end, dtype=float) for end in shape.bounding_box())
+    plane = [a for a in range(3) if a != normal_axis]
+    lines = [lo[a] + (hi[a] - lo[a]) * (np.arange(-1, 1001) + 0.5) / 1000 for a in plane]
+    sampler = getattr(shape, "mask_on_sheet_coords", shape.mask_on_coords)
+
+    def held(first, second):
+        at = [first, second]
+        at.insert(normal_axis, np.array([(lo[normal_axis] + hi[normal_axis]) / 2]))
+        return np.squeeze(np.asarray(sampler(*at)), axis=normal_axis)
+
+    whole = held(*lines)
+    if not whole.any():
+        return True
+    for axis, rows in enumerate((whole, whole.T)):
+        own, across = lines[axis], lines[1 - axis]
+        changed = rows[1:] != rows[:-1]
+        intervals = np.flatnonzero(changed.any(axis=1))
+        for first in range(0, intervals.size, 16):
+            owner, points = [], []
+            for k in intervals[first:first + 16]:
+                cells = np.flatnonzero(changed[k])
+                for run in np.split(cells, np.flatnonzero(np.diff(cells) > 1) + 1):
+                    owner.append(np.linspace(own[k], own[k + 1], 9))
+                    points.append(np.linspace(across[max(run[0] - 1, 0)], across[min(run[-1] + 1, across.size - 1)], 17))
+            between, row = np.unique(owner, return_inverse=True)
+            at, place = np.unique(points, return_inverse=True)
+            finer = held(between, at) if axis == 0 else held(at, between).T
+            finer = finer[row.reshape(-1, 9, 1), place.reshape(-1, 1, 17)]
+            if np.any(np.sum(np.any(finer[:, 1:] != finer[:, :-1], axis=2), axis=1) > 3):
+                return True
+    return False
 
 
 def _judged_fringe(faces, along, across, axis, spec, surroundings, walls):
@@ -390,11 +453,10 @@ def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=
                                 surroundings=None):
     """Judge Box spans or the effective area of enclosed non-Box faces.
 
-    A mesh whose outline runs along the grid axes uses the edge offset that
+    A shape whose outline runs along the grid axes uses the edge offset that
     ``surroundings`` finds at each free side. Where a traced material leaves
     two offsets open, the area between them that lies closest to the drawn
-    one counts. A curved or slanted outline keeps ``EDGE_OFFSET`` on its
-    steps.
+    one counts. A curved or slanted outline gets no area.
     """
     if isinstance(shape, Box):
         rows = []
@@ -417,7 +479,11 @@ def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=
     area = float(np.sum(faces * du[:, None] * dv[None, :]))
     if not area:
         return SheetSizeMetrics(None, drawn)
-    if surroundings is not None and straight_outline(shape, normal_axis):
+    straight = straight_outline(shape, normal_axis)
+    if drawn is not None and not straight:
+        held = [w[faces.any(axis=1 - i)] for i, w in enumerate(widths)]
+        return SheetSizeMetrics(None, drawn, stepped_cell=max(float(np.max(w)) for w in held))
+    if straight and surroundings is not None:
         least = most = 0.
         used: list = []
         for f, along, across, axis in ((faces, du, dv, v), (faces.T, dv, du, u)):

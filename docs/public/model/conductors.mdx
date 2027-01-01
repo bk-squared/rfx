@@ -590,6 +590,7 @@ Preflight checks every conductor against the grid before the first step:
 | `pec_box_subcell` | error | a PEC shape thicker than zero but thinner than one cell on some axis |
 | `pec_zero_cells` | error | a PEC shape or sheet that reaches no cell or node |
 | `sheet_effective_size` | error, or warning with `snap="declared"` | a sheet solved more than 1 % off its drawn size; see [Check the model on the grid](/rfx/check/model-on-grid/) |
+| `sheet_outline_unjudged` | warning | a sheet with a round or slanted edge, for which rfx knows no solved size; compare the result on three cell sizes |
 | `sheet_cavity_spacing` | error, or warning with `snap="declared"` | a cavity between parallel PEC faces solved more than 1 % off its drawn spacing; see [Check the model on the grid](/rfx/check/model-on-grid/) |
 | `mesh_resolution` | warning | a gap between `material="pec"` volumes under three cells |
 | `film_edge_loss` | warning | a resistive film whose round or slanted edge can make its loss more than about 10 % too high; the message gives an upper value, or says why it gives none |

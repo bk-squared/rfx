@@ -29,6 +29,7 @@ Three design improvements over the original rfx linear-SDF scheme:
 from __future__ import annotations
 from rfx._warning_origin import user_stacklevel
 
+from rfx.backend import backend_class
 from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxRefusal, RfxUnsupported
 
 from functools import partial
@@ -46,10 +47,9 @@ from rfx.geometry._smoothing_contact import ContactGrid
 from rfx.geometry._smoothing_pads import (
     _PAD_CONTINUE_CELLS, _PAD_REACH_TOL_CELLS, _axis_cells, _continue_on_traced_axes, _reaches_pad_face,
     _drop_unseen, end_on_the_wall, pad_values)
-from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
+from rfx.geometry._smoothing_solid import join_groups, solver_media, solver_pairs
 from rfx.geometry._smoothing_stack import bound_rounding, keep_end_rounding
-from rfx.geometry._smoothing_support import (
-    Surface, _cell_width_pairs, edge_supports, entry_rounding, normal_support, omitted, wall_end)
+from rfx.geometry._smoothing_support import _cell_width_pairs, edge_supports, omitted, wall_end
 
 
 def _exterior_norm(xp, *terms):
@@ -1178,7 +1178,7 @@ def _bulk_outside(xp, groups, current, coords, distance, normal, outer,
 
 from rfx.geometry.outside_content import (  # noqa: E402
     _LinePieces as _LinePieces, _SegmentContent as _SegmentContent, _line_interval as _line_interval,
-    _outside_pieces, _depth_cdf as _depth_cdf,
+    _depth_cdf as _depth_cdf, _outside_pieces as _outside_pieces,
     _segment_content as _segment_content, _support_content as _support_content,
 )
 
@@ -1251,19 +1251,29 @@ def _kottke_smooth(xp, shapes, sample_coords, cell_len, eps, masks, *, grid, con
     return result
 
 
+def _compiles_for_a_cpu():
+    """A GPU starts each block of the shared calculation separately: two boxes then take twice as long in every call."""
+    device = jax.config.jax_default_device
+    return backend_class(device if device is None or isinstance(device, str) else device.platform).name == "cpu"
+
+
 def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
                    nominal_h_max, capture, contacts, region=None, *, lattice, media=None):
     """Smooth one region: the permittivities, or for each table of encoded media those and their derivatives.
 
     ``lattice`` is the region's :class:`ContactGrid`; ``contacts`` is it where a face touches a line.
     """
-    from rfx.geometry._smoothing_cells import box_fill, box_support, read_cells
-    from rfx.model.realization_integrals import recording
+    from rfx.geometry._smoothing_component import smooth_component
     from rfx.geometry._smoothing_media import MidpointEdges
     from rfx.geometry._smoothing_stack import Stacks
     if groups.stacks is None:
         groups.stacks = Stacks(grid, groups, lattice, nominal_h_max)
     stacks = groups.stacks.on(lattice)
+    if xp is jnp and media is None and region is None and _compiles_for_a_cpu():
+        from rfx.geometry._smoothing_fold import fold_edges
+        folded = fold_edges(groups, sample_coords, cell_len, eps, grid, lattice, contacts, stacks)
+        if folded is not None:
+            return folded
     eps = dict(zip(("ex", "ey", "ez"), eps))
     background = eps if media is None else dict.fromkeys(eps, 0)
     edges = [MidpointEdges(xp, table, eps) for table in ((None,) if media is None else media)]
@@ -1287,54 +1297,12 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
         positions = [i for i, owner_key in enumerate(groups.declaration_groups) if owner_key == key
                      and i not in groups.images and _has_sdf(groups.declared[i][0])]
 
-        for comp, (Xc, Yc, Zc) in sample_coords.items():
+        for comp, points in sample_coords.items():
             component = ("ex", "ey", "ez").index(comp)
-            contact_fn = None if contacts is None else partial(contacts.contact, component)
             cell = cell_len[comp] if isinstance(cell_len, dict) else cell_len
-            surface = Surface(xp, grid, (Xc, Yc, Zc), cell)
-            readers = {}
-            for shape_index, shape in enumerate(sdf_shapes):
-                from rfx._internal._periodic import periodic_sdf
-                normal_fn = _grid_normal_fn(grid, shape)
-                lookup, carried = stacks.reader(xp, component, positions[shape_index], (Xc, Yc, Zc), cell,
-                                                contact_fn, normal_fn)
-                s, n, image = periodic_sdf(
-                    grid, shape, (Xc, Yc, Zc), _get_sdf_fn(shape), xp=xp,
-                    normal_fn=normal_fn, return_image=True, contact_fn=lookup)
-                readers.update({(positions[shape_index], k): reader for k, reader in carried.items()})
-                surface.add(shape_index, shape, s, n, image, carried.values())
-
-            sdf_union, normal, owner = surface.distance, surface.normal, surface.owner
-            normal_source, normal_image = surface.source, surface.image
-            support = normal_support(xp, cell, normal)
-            f = support.fill(xp, sdf_union)
-            pieces = _outside_pieces(
-                xp, groups, key, (Xc, Yc, Zc), sdf_union,
-                normal, support, background[comp], masks, grid,
-                normal_source=normal_source, normal_image=normal_image,
-                nominal_h_max=nominal_h_max, own_fill=True,
-                contacts=contacts, component=component, readers=readers)
-            if pieces.own is not None:
-                f = xp.where(pieces.own.thin, pieces.own.fill, f)
-            f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
-            touched, entered = None, f
-            if xp is not np and corner is None:
-                touched = f * support.length <= entry_rounding(surface, sdf_shapes, support.length)
-                entered = xp.where(touched, 0., f)
-            cells = None if corner is not None else read_cells(
-                xp, lattice, contacts, component, normal, support, entered, medium, background[comp], pieces,
-                (positions, normal_source, normal_image), readers, media=media, boxes=boxes)
-            drawn = f if cells is None or owner is None else cells.fill(f)
-            if corner is None and recording(grid):
-                drawn = box_fill(lattice, component, pieces.bodies, positions, boxes, drawn)
-            capture_solid(grid, lattice, capture, groups, key, sdf_shapes, drawn, owner, normal, component)
-
-            inside = f >= 1.0
-            bnd = (f > 0.0) & (f < 1.0)
-            for n, table in enumerate(edges):
-                table.cut(comp, medium, pieces, bnd, inside, (support, f, normal, corner),
-                          None if cells is None else cells._replace(table=n), touched)
-            del pieces
+            smooth_component(xp, groups, key, sdf_shapes, positions, medium, grid, points, cell, lattice,
+                             contacts, stacks, component, background[comp], edges, comp, masks, nominal_h_max,
+                             capture, media)
 
     results = [table.result() for table in edges]
     return results[0] if media is None else results

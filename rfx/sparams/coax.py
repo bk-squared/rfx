@@ -1180,7 +1180,8 @@ def compute_coax_msl_transition(
                        for f in findings if isinstance(f.message, PreflightWarning))
         self._run_preflight_gate(issues, context="compute_coax_msl_transition")
         if ctx.error is None:
-            sheet_findings = tuple(f for f in issues if f.code in ("sheet_effective_size", "sheet_size_unjudged"))
+            sheet_findings = tuple(f for f in issues if f.code in (
+                "sheet_effective_size", "sheet_outline_unjudged", "sheet_size_unjudged"))
             for sheet_finding in sheet_findings:
                 setattr(sheet_finding, "_realization_delivered", True)
 

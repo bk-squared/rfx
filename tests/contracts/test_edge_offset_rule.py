@@ -515,7 +515,7 @@ class Outline:
         return float(np.sum(np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])) / 2)
 
 
-def test_a_mesh_outline_along_the_axes_uses_the_rule_and_a_slanted_one_does_not():
+def test_a_mesh_outline_along_the_axes_uses_the_rule_and_a_slanted_one_gets_no_size():
     from rfx.boundaries.pec import SheetSpec
     from rfx.geometry.coverage import realized_sheet_size_metrics, straight_outline
     from rfx.geometry.rasterize_grid import coords_from_uniform_grid, sheet_spec_from_shape
@@ -530,12 +530,24 @@ def test_a_mesh_outline_along_the_axes_uses_the_rule_and_a_slanted_one_does_not(
                      [(0, 1, 2), (0, 3, 2)])
     slanted = Outline([(4 * MM, 5 * MM), (12 * MM, 5 * MM), (12 * MM, 11 * MM), (4 * MM, 10 * MM)],
                       [(0, 1, 2), (0, 2, 3)])
-    assert straight_outline(square, 2) and not straight_outline(slanted, 2)
+    exported = Outline([(4 * MM, 5 * MM), (12 * MM, 5.0004 * MM), (12.0003 * MM, 11 * MM), (4 * MM, 11 * MM)],
+                       [(0, 1, 2), (0, 3, 2)])
+    flat = np.array([(4., 5.), (12., 5.), (12., 11.), (4., 11.)]) * MM
+    lid = flat + np.array([(3., -2.), (-2., 1.), (1., 3.), (-3., -1.)]) * 1e-9
+    walls = [side for k in range(4) for side in ((k, (k + 1) % 4, 4 + (k + 1) % 4), (k, 4 + (k + 1) % 4, 4 + k))]
+    slab = Outline(np.concatenate([flat, lid]), [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), *walls])
+    notched = Outline([(4 * MM, 5 * MM), (12 * MM, 5 * MM), (12.0001 * MM, 5.5 * MM), (12 * MM, 11 * MM), (4 * MM, 11 * MM)],
+                      [(0, 1, 2), (0, 2, 3), (0, 3, 4)])
+    turn = np.linspace(0, 2 * np.pi, 40001)
+    disc = Outline(np.vstack([8 * MM * np.column_stack([np.cos(turn), np.sin(turn)]), [(0., 0.)]]),
+                   [(k, k + 1, 40001) for k in range(40000)])
+    assert all(straight_outline(shape, 2) for shape in (square, exported, slab, notched))
+    assert not straight_outline(slanted, 2) and not straight_outline(disc, 2)
     around = SheetSurroundings(tuple(coords)[:3], grid.shape, (False,) * 3, grid.domain)
     judged = realized_sheet_size_metrics(square, spec, grid, normal_axis=2, surroundings=around)
     fixed = realized_sheet_size_metrics(slanted, spec, grid, normal_axis=2, surroundings=around)
     perimeter = 2 * (8 + 6) * MM * MM
     assert judged.realized_area == pytest.approx(48 * MM**2 + 0.35355 * perimeter, rel=1e-5)
     assert {offset.basis for offset in judged.edge_offsets} == {"rule"}
-    assert fixed.realized_area == pytest.approx(48 * MM**2 + EDGE_OFFSET * perimeter, rel=1e-9)
-    assert not fixed.edge_offsets
+    assert fixed.realized_area is None and not fixed.edge_offsets
+    assert fixed.stepped_cell == pytest.approx(MM)

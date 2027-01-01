@@ -212,7 +212,7 @@ def _preflight_impl_body(
         )
 
     for finding in verdict_findings:
-        if finding.code in {"sheet_effective_size", "sheet_cavity_spacing", "port_aperture_snap"}:
+        if finding.code in {"sheet_effective_size", "sheet_outline_unjudged", "sheet_cavity_spacing", "port_aperture_snap"}:
             for index, issue in enumerate(issues):
                 if issue.code == finding.code and str(issue) == str(finding):
                     issues[index] = finding

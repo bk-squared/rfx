@@ -378,16 +378,14 @@ Preflight names the two films and the place (`conductor_gap_joined`). It reads t
 see a gap below about a tenth of a cell, and is silent for a film thinner than that. Use smaller cells, or draw the films
 two cells apart there.
 
-### The solved size that rfx reports for sheet metal with slanted edges is 0.2 to 0.7 cell too small
+### The size at which sheet metal with a round or slanted edge is solved is not known
 
 Tracker: #1958
 
-The figure is `sheet_effective_size`, by which `run()` refuses a sheet solved more than 1 % off its drawn size. A square
-patch of 16 mm resonates at the same frequency however it is turned, so its resonance shows its real size. Turned by 45
-degrees it was solved 3.5 % too large on 0.75 mm cells, where rfx said +0.5 % and accepted it. On 0.5 mm cells it was right
-within 0.1 %, and rfx said -2.0 % and refused it. At 15 and 30 degrees the figure was 0.24 to 0.57 cell too small. The solved
-field is not affected, and a sheet with edges along the axes is judged correctly. A round edge follows the same rule and was
-not measured. Judge such metal by its resonance on three meshes; `snap="declared"` turns the refusal into a warning.
+The mesh gives such an edge steps, and where the fields end on them depends on the mode. So rfx states no solved size for the
+sheet and does not refuse it. Preflight names every such sheet (`sheet_outline_unjudged`). A
+square patch of 16 mm turned by 45 degrees was solved 3.5 % too large on 0.75 mm cells and right within 0.1 % on 0.5 mm.
+Compare the result on three cell sizes. A sheet with edges along the axes is judged by its size (`sheet_effective_size`).
 
 ### A sheet that ends on a round, slanted or imported metal solid inside a cell can stay open
 
@@ -446,11 +444,13 @@ It refuses wherever it was not measured: uniform, multi-device and subgridded ru
 
 Tracker: #3984
 
-The first gradient of `rfx.geometry.smoothing.compute_smoothed_eps` by a drawn size or position of a shape can compile for a minute or more, even on a small grid.
+The first gradient of `rfx.geometry.smoothing.compute_smoothed_eps` by a drawn size or position takes about half a minute or more to trace and compile for two or more boxes or rods, even on a small grid.
 `run()` and `forward()` refuse such a gradient, so a gradient through `Simulation` does not meet this wait. `jax.jit` or `jax.vmap` over the radius of a rod in `forward()` with `subpixel_smoothing` traces the same smoothing.
-With two boxes on 12 × 26 × 26 nodes, the smoothing alone takes 26 s to trace and compile on one Mac and 85 s on 8 cores of one Linux node, with 2.7 GB of host memory.
-On the same node rfx 2.3.1 takes 21 s and 1.0 GB, and rfx 2.0.0 takes 1 s and 0.4 GB.
-The compiled program grows faster than the number of bodies: eight boxes trace about ten times the operations of two.
+With two boxes on 12 × 26 × 26 nodes, the smoothing alone takes 27 s on one Linux node, where rfx 2.3.1 takes 40 s and rfx 2.0.0 took 2 s. A later call takes 0.13 s, where rfx 2.3.1 takes 0.09 s.
+On 12 × 41 × 41 nodes three boxes take 36 s, four 48 s and eight 103 s, with 2.5, 3.2 and 5.9 GB of host memory. A later call takes 0.8, 1.4 and 7.9 s.
+What remains is the smoothing calculation with its backward pass, one copy for boxes or rods of traced size that follow each other, one for each other body. rfx 2.0.0 did not have it.
+Bodies that touch share a copy only if each meets the same neighbours on the same sides, and if their fixed faces lie on sample planes in the same way. Otherwise each is compiled by itself: on one Mac 15 s instead of 9 s for two touching boxes. Values do not depend on it.
+On a GPU each body keeps its own copy, because the shared one made later calls slower there. Measured before the repairs of #4007 on an RTX PRO 4000, the first gradient takes 84 s for two boxes on 65 nodes a side and 189 s for four rods on 49.
 The gradient itself is right: it agrees with a central difference in float64.
 Later calls of the same compiled function do not compile again. A design with fixed geometry is not affected.
 
@@ -720,13 +720,14 @@ the end above the cell; 2.3.1 gives 4.5 in both. A gradient by the place of the 
 These cells end on mesh planes and halfway between them. Between two such places this step does not occur, but another one can,
 as in 2.3.1: where the end is as far from a sample as the round side, an edge went from 2.6 to 6.6.
 
-### With subpixel smoothing a drawing with several traced bodies takes long to compile
+### On a GPU, with subpixel smoothing a drawing with several traced bodies takes long to compile
 
 Tracker: #4014
 
-The first call takes about 3.5 times as long as in 2.3.1 and needs about 2.6 to 3.6 times the memory: about 2.3 GB for two pads
-of traced width on a board, about 19 GB and some minutes for nine. Later calls with other sizes use the compiled function
-again. To make it cheaper, pass the sizes that do not change as plain numbers.
+On a GPU every body keeps its own copy of the smoothing calculation, as in rfx 2.3.2. Compiled for a CPU, that form took about
+3.5 times as long as in 2.3.1 and about 2.6 to 3.6 times the memory: about 2.3 GB for two pads of traced width on a board, about
+19 GB and some minutes for nine. It was not timed on a GPU. Later calls with other sizes use the compiled function again. To make
+it cheaper, pass the sizes that do not change as plain numbers. On a CPU alike pads share one copy: nine compile in 8 s with 1.9 GB.
 
 ### On Apple silicon with JAX 0.10.2 a compiled smoothing call with a traced size can end the Python process
 

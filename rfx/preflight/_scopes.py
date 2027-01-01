@@ -90,6 +90,7 @@ CODE_SCOPE = {
     'sheet_effective_size': 'object',
     'sheet_plane_realized': 'object',
     'sheet_open_at_period': 'object',
+    'sheet_outline_unjudged': 'object',
     'sheet_size_unjudged': 'model',
     'sheet_strip_loss': 'object',
     'conductor_gap_joined': 'object',

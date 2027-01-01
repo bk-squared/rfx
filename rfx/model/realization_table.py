@@ -64,6 +64,7 @@ class RealizationRow:
     node_check_inputs: tuple = ()
     filled_extents_m: tuple | None = None
     edge_offsets: tuple = ()
+    stepped_cell: float | None = None
 
     @property
     def edge_offsets_text(self) -> str:
@@ -208,7 +209,7 @@ def realization_table(prepared) -> RealizationTable:
             area_equivalent_length_m=None if realized is None else float(np.sqrt(realized)),
             area_miss_percent=None if not declared or realized is None or entity.kind == "compound" else
             100 * (float(np.sqrt(realized / declared)) - 1),
-            record_axes=entity.axes, edge_offsets=entity.edge_offsets,
+            record_axes=entity.axes, edge_offsets=entity.edge_offsets, stepped_cell=entity.stepped_cell,
             declared_area_equivalent_length_m=None if declared is None else float(np.sqrt(declared)),
             area_miss_cells=None if declared is None or realized is None or not area_cell or entity.kind == "compound" else
             (float(np.sqrt(realized)) - float(np.sqrt(declared))) / area_cell,

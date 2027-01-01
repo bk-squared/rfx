@@ -48,6 +48,10 @@ def emitting_sites():
             return set()
 
         for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == 'sheet_area_finding':
+                sites += [(str(path.relative_to(ROOT)), step.lineno, code) for step in ast.walk(node)
+                          if isinstance(step, ast.Return) and isinstance(step.value, ast.Tuple)
+                          for code in codes(step.value.elts[0])]
             if not isinstance(node, ast.Call):
                 continue
             name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, 'attr', '')
@@ -74,9 +78,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 120
+    assert len(CODE_SCOPE) == 121
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 90, 'place': 3, 'model': 25, 'mixed': 2}
+        'object': 91, 'place': 3, 'model': 25, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):

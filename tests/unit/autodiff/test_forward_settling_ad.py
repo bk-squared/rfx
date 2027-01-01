@@ -73,12 +73,13 @@ def test_each_public_forward_dispatch_exposes_the_probe_witness(lane, recorded, 
     sim.add_dft_plane_probe(axis="z", coordinate=.004, component="ez", n_freqs=1)
     plan = SimpleNamespace(lane=lane, n_steps=100)
     monkeypatch.setattr(sim, "_dispatch_plan", lambda **kwargs: plan)
+    grid = sim._build_grid()
     records = jnp.ones((100, 1 if recorded else 0), dtype=jnp.float32)
     calls = []
 
     def backend(*args, **kwargs):
         calls.append(kwargs)
-        return ForwardResult(time_series=records)
+        return ForwardResult(time_series=records, grid=grid)
 
     target = {
         "fwd_uniform": "_forward_from_materials",
@@ -94,7 +95,7 @@ def test_each_public_forward_dispatch_exposes_the_probe_witness(lane, recorded, 
     assert settling_verdict(result.settling_db) == "absent"
     assert result.settling_witness["status"] == "absent"
     assert result.settling_witness["reason"]
-    assert result.settling_probe_info == (((0, 2, 0),) if recorded else ())
+    assert result.settling_probe_info == (((0, 2, 0, 6, 6, 7),) if recorded else ())
     scoped = [str(w.message) for w in caught
               if "settling witness" in str(w.message)]
     assert len(scoped) == 1 and "forward()" in scoped[0]

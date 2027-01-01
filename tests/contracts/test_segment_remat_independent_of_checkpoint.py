@@ -106,7 +106,15 @@ def test_segment_remat_independent_of_checkpoint(path):
         sim = Simulation(freq_max=7.5e9, domain=(.024,) * 3, dx=.0015,
                          boundary="cpml", cpml_layers=4)
         sim.add_source((.003, .012, .012), "ez", amplitude_kind="current")
-        for knobs in ({"checkpoint": True}, {"checkpoint_every": 4}, {"checkpoint_segments": 4}):
+        sim.add_probe((.009, .012, .012), "ez")
+
+        def forward(**knobs):
+            return sim.forward(n_steps=8, distributed=True, devices=jax.devices("cpu"),
+                               skip_preflight=True, **knobs)
+
+        for knobs in ({"checkpoint": True}, {"checkpoint_segments": 4}):
             with pytest.raises(NotImplementedError, match="checkpoint"):
-                sim.forward(n_steps=8, distributed=True, devices=jax.devices("cpu"),
-                            skip_preflight=True, **knobs)
+                forward(**knobs)
+        records = [forward(**knobs).time_series for knobs in ({}, {"checkpoint_every": 4})]
+        _bit_identical(*records)
+        assert np.any(np.asarray(records[0]) != 0)

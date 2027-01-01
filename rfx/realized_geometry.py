@@ -86,6 +86,8 @@ class EntityGeometry:
     declared_footprint_area_m2: float | None = None
     edge_note: str | None = None
     edge_offsets: tuple = ()
+    stepped_cell: float | None = None
+    """Largest cell across a round or slanted sheet, in metres; such a sheet has no realized area."""
     n_edges_in_absorber: int = 0
     """PEC edges of a conductor that lies wholly in the absorber, 0 for one with a part inside the domain."""
 
@@ -533,6 +535,7 @@ def _build_record(sim, ctx, *, compact=False):
                                   if section_bounds[side][a] != solved_bounds[side][a])
         areas: tuple = (None, None)
         area_offsets: tuple = ()
+        stepped_cell = None
         tc_index = index - len(sim._geometry)
         if tc_index >= 0:
             tc = sim._thin_conductors[tc_index]
@@ -553,6 +556,7 @@ def _build_record(sim, ctx, *, compact=False):
             metrics = realized_sheet_size_metrics(
                 shape, area_spec, ctx.grid, normal_axis=area_spec.normal_axis, surroundings=around)
             areas, area_offsets = (metrics.realized_area, metrics.declared_area), metrics.edge_offsets
+            stepped_cell = metrics.stepped_cell
         if kind == "compound":
             from rfx.boundaries.pec import metal_faces
             areas = (sum(float(np.einsum("ijk,i,j,k->", faces.astype(float), *(
@@ -576,7 +580,7 @@ def _build_record(sim, ctx, *, compact=False):
             edge_counts, edge_ranges, realized_footprint_area_m2=areas[0],
             declared_footprint_area_m2=areas[1],
             edge_note=None if f0_spec is None else f0_edge_note(f0_spec),
-            edge_offsets=area_offsets, n_edges_in_absorber=beyond))
+            edge_offsets=area_offsets, stepped_cell=stepped_cell, n_edges_in_absorber=beyond))
         if compact and e is not None:
             e._edges = None
     domain = []

@@ -477,6 +477,11 @@
     },
     {
       "file": "rfx/geometry/coverage.py",
+      "function": "_mask_leaves_axes",
+      "kind": "roll/diff"
+    },
+    {
+      "file": "rfx/geometry/coverage.py",
       "function": "box_axis_sheet_nodes",
       "kind": "roll/diff"
     },
