@@ -26,8 +26,8 @@ from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
 from rfx.geometry._smoothing_contact import _near
 from rfx.geometry._smoothing_stack import ENDLESS, span_or_bounds, support_ends, with_span
-from rfx.geometry._smoothing_support import double_number, omitted, span
-from rfx.geometry.csg import Box, Cylinder, Sphere
+from rfx.geometry._smoothing_support import double_number, end_rounding, omitted, ranked, rounding, span
+from rfx.geometry.csg import Box, Cylinder, Sphere, declared_bounds
 from rfx.model.line_streams import _cell_stream
 
 MAX_TRACED_CUTS = 4
@@ -55,14 +55,15 @@ def _touches(lattice, axis, end, line):
 
 
 def _cut_lines(lattice, component, axis, bodies):
-    """The positions of an axis whose support holds a flat face, those where it lies off the sample, and the
-    largest number of faces in one support as far as the drawing tells it before compilation.
+    """The positions of an axis whose support holds a flat face, those where it lies off the sample, the largest
+    number of faces in one support as far as the drawing tells it before compilation, and which faces can move.
 
     A traced face within rounding of the end of two supports counts for the first: each end takes one position.
     """
     below, above = support_ends(lattice, component, axis)
     crossed = beside = None
-    fixed, moving = [], 0
+    fixed: list = []
+    moving: dict[tuple, list] = {}
     for body in bodies:
         ends = span(body.shape, axis)
         if ends is None:
@@ -76,12 +77,12 @@ def _cut_lines(lattice, component, axis, bodies):
             off = inside & ((abs(offset) > _ON_LINE * above) if is_tracer(offset) else ~_touches(lattice, axis, end, line))
             crossed = inside if crossed is None else crossed | inside
             beside = off if beside is None else beside | off
-            if is_tracer(offset) or is_tracer(inside):
-                moving += 1
-            else:
+            moves = is_tracer(offset) or is_tracer(inside)
+            moving.setdefault((body.index, body.image), []).append(moves)
+            if not moves:
                 near = (offset > -below - _NEAR * above) & (offset < above + _NEAR * above)
                 fixed.append(np.where(near, offset, np.inf))
-    most = moving
+    most = sum(sum(marks) for marks in moving.values())
     if fixed:
         table = np.sort(np.stack(np.broadcast_arrays(*fixed)), axis=0)
         there = np.isfinite(table)
@@ -89,14 +90,46 @@ def _cut_lines(lattice, component, axis, bodies):
     return crossed, beside, (most, moving)
 
 
+class _Line(NamedTuple):
+    """The marks that cut the supports along one axis, and the faces inside them.
+
+    Where a face can move, faces at one place are marks of their own with no length between them. Lower ends come
+    first there and upper ends last, so that a body that touches another one has the slope of the two pushed into
+    each other. ``place`` then holds for each body whether its two faces are marks, and which; fixed faces at one
+    place share a mark.
+    """
+    marks: Any
+    faces: tuple = ()
+    place: Any = None
+
+    def covers(self, xp, cell, probe, key, first, last):
+        """Whether the body with these two ends holds the point ``probe`` of a cell."""
+        start, stop = first <= probe, last <= probe
+        if self.place is not None and key in self.place:
+            start, stop = (xp.where(marked, place <= cell, plain)
+                           for plain, (marked, place) in zip((start, stop), self.place[key]))
+        return start & ~stop
+
+
+def _enters(xp, shape, at, ends):
+    """Whether the box around a body reaches into each support, in a compiled call by more than rounding."""
+    inside = xp.ones((), dtype=bool)
+    for point, (below, above), low, high in zip(at, ends, *declared_bounds(shape)):
+        first, last = (0., 0.) if xp is np else end_rounding(shape, point, low, high, below + above)
+        inside = inside & (low - point < above - first) & (high - point > last - below)
+    return inside
+
+
 def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
-    """The faces of one axis inside each support, of bodies that enter it: sorted, and padded with its lower end.
+    """The faces of one axis inside each support, of bodies that enter it.
 
     ``at_sample`` marks the supports that count a face through the sample itself, ``everywhere`` those that count
-    any face. The host bounds their count from the fixed positions plus the number of moving faces.
+    any face. The host bounds their count from the fixed positions plus the number of moving faces, and says which
+    faces those are: in a compiled call every sample point is traced.
     """
     below, above = ends[axis]
-    faces = []
+    faces, keys, moves = [], [], []
+    most, moving = limits
     for body in bodies:
         flat = span(body.shape, axis)
         if flat is None:
@@ -105,27 +138,59 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
         there = everywhere | at_sample
         if (hidden := omitted(body.shape)) is not None:
             there = there & ~hidden
-        for a in range(3):
-            low, high = span_or_bounds(body.shape, a)
-            there = there & (low - at[a] < ends[a][1]) & (high - at[a] > -ends[a][0])
+        there = there & _enters(xp, body.shape, at, ends)
         for end in flat:
             offset = end - at[axis]
             counts = there & (everywhere | (xp.abs(offset) <= _ON_LINE * above))
             faces.append(xp.where(counts & (offset > -below) & (offset < above), offset, above))
+        keys.append((body.index, body.image))
+        moves += moving[keys[-1]]
     if not faces:
-        return []
-    table = xp.sort(xp.stack(xp.broadcast_arrays(*faces)), axis=0)
-    first = xp.concatenate([xp.ones_like(table[:1], dtype=bool), table[1:] > table[:-1]])
-    table = xp.sort(xp.where(first & (table < above), table, above), axis=0)
-    most, moving = limits
+        return _Line(xp.stack(xp.broadcast_arrays(-below, above)))
+    faces = xp.broadcast_arrays(*faces)
     limit = min(len(faces), most)
+    if any(moves) and any(map(is_tracer, faces)):
+        far = jnp.max(jnp.stack(xp.broadcast_arrays(*(xp.abs(points[key][axis]) for key in keys))), axis=0)
+        return _moving_cuts(faces, keys, moves, below, above, limit, rounding(far, above))
+    table = _apart(xp, xp.sort(xp.stack(faces), axis=0), above)
     if not is_tracer(table):
         limit = int(xp.max(xp.sum(table < above, axis=0), initial=0))
-    elif moving and limit > MAX_TRACED_CUTS and host_callbacks_admitted():
-        count = xp.max(xp.sum(table < above, axis=0), initial=0)
-        traced_check("subpixel smoothing", "flat faces in one cell", _few_faces, count)
-        limit = MAX_TRACED_CUTS
-    return [xp.where(face < above, face, -below) for face in table[:limit]]
+    cut = tuple(xp.where(face < above, face, -below) for face in table[:limit])
+    return _Line(xp.sort(xp.stack(xp.broadcast_arrays(-below, above, *cut)), axis=0), cut)
+
+
+def _apart(xp, table, above):
+    """A sorted table with each place once, padded with ``above``."""
+    first = xp.concatenate([xp.ones_like(table[:1], dtype=bool), table[1:] > table[:-1]])
+    return xp.sort(xp.where(first & (table < above), table, above), axis=0)
+
+
+def _moving_cuts(faces, keys, moves, below, above, limit, step):
+    """The marks of an axis on which a face can move, with their numbers; see :class:`_Line`."""
+    lower = [n for n, moving in enumerate(moves) if moving and n % 2 == 0]
+    fixed = [n for n, moving in enumerate(moves) if not moving]
+    listed = lower + fixed + [n for n, moving in enumerate(moves) if moving and n % 2 == 1]
+    marks, order, rank = ranked(jnp.stack([faces[n] for n in listed]), step)
+    inside = kept = marks < above
+    if len(fixed) > 1:
+        still = inside & (order >= len(lower)) & (order < len(lower) + len(fixed))
+        latest = jax.lax.cummax(jax.lax.stop_gradient(jnp.where(still, marks, -below)), axis=0)
+        first = jnp.cumsum(still, axis=0) == 1
+        kept = inside & ~(still & ~first & jnp.concatenate([still[:1], marks[1:] <= latest[:-1] + step]))
+        marks = jnp.take_along_axis(jnp.where(kept, marks, above), jnp.argsort(~kept, axis=0), axis=0)
+    inside, place = (jnp.take_along_axis(v, rank, axis=0) for v in (inside, jnp.cumsum(kept, axis=0)))
+    if limit > MAX_TRACED_CUTS and host_callbacks_admitted():
+        there = marks < above
+        apart = jnp.sum(there[:1], axis=0) + jnp.sum(there[1:] & (marks[1:] > marks[:-1] + step), axis=0)
+        most = 2 * MAX_TRACED_CUTS
+        crowded = jnp.max(jnp.where(jnp.sum(there, axis=0) > most, jnp.sum(there, axis=0), apart), initial=0)
+        traced_check("subpixel smoothing", "flat faces in one cell", _few_faces, crowded)
+        limit = min(limit, most)
+    at = {n: k for k, n in enumerate(listed)}
+    places = {key: tuple((inside[at[n]], place[at[n]]) for n in (2 * m, 2 * m + 1)) for m, key in enumerate(keys)}
+    low, high = (jnp.broadcast_to(v, faces[0].shape)[None] for v in (-below, above))
+    return _Line(jnp.concatenate([low, marks[:limit], high]),
+                 tuple(jnp.where(m < above, m, -below) for m in marks[:limit]), places)
 
 
 def _unjudged(xp, contacts, component, axis, bodies, points, ends, tiny, take):
@@ -142,9 +207,7 @@ def _unjudged(xp, contacts, component, axis, bodies, points, ends, tiny, take):
         contact = None if contacts is None else contacts.contact(component, body.shape, body.image)
         plane = None if contact is None else contact.planes.get(axis)
         there = xp.ones((), dtype=bool) if omitted(body.shape) is None else ~omitted(body.shape)
-        for a in range(3):
-            low, high = span_or_bounds(body.shape, a)
-            there = there & (low - at[a] < ends[a][1]) & (high - at[a] > -ends[a][0])
+        there = there & _enters(xp, body.shape, at, ends)
         for side, end in enumerate(flat):
             held = False if plane is None else take((plane.lower, plane.upper)[side])
             found = found | (there & (xp.abs(end - at[axis]) <= tiny) & ~xp.asarray(held))
@@ -158,12 +221,11 @@ def _few_faces(count):
             f"on one axis, and at most {MAX_TRACED_CUTS} are read. Use a finer mesh there, or concrete coordinates")
 
 
-def _holds(xp, shape, points, axis, ends, normal):
+def _holds(xp, shape, points, axis, ends, normal, slack):
     """Whether the surface of a body goes on across the whole support on an axis; a curved one as its tangent plane."""
     flat = span(shape, axis)
     if flat is not None:
         below, above = ends[axis]
-        slack = _ON_LINE * above
         return (flat[0] <= points[axis] - below + slack) & (flat[1] >= points[axis] + above - slack)
     if type(shape) is not Cylinder:
         return True
@@ -304,16 +366,20 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
     for body in bodies:
         if type(body.shape) not in (Box, Cylinder, Sphere):
             return fraction, None, None
-        inside, cuts = True, []
+        inside, cuts, begins = True, [], True
         if (hidden := omitted(body.shape)) is not None:
-            inside = ~hidden
+            inside = begins = ~hidden
         for a, (below, above) in enumerate(ends):
             low, high = span_or_bounds(body.shape, a)
             left, right = low - body.points[a], high - body.points[a]
-            inside = inside & (left < above) & (right > -below)
-            cuts.append((left > -below) | (right < above))
+            first = last = _ON_LINE * (above + below)
+            begins = begins & (left < above - first) & (right > last - below)
+            if xp is not np:
+                first, last = (xp.maximum(first, end) for end in end_rounding(body.shape, body.points[a], low, high, above + below))
+            inside = inside & (left < above - first) & (right > last - below)
+            cuts.append((left > first - below) | (right < above - last))
         if body.index in positions:
-            entered = entered | inside
+            entered = entered | begins
         if type(body.shape) is not Box:
             blocked = blocked | (inside & _round_shows(xp, body, ends, boxes if body.index in positions else []))
             continue
@@ -498,14 +564,15 @@ def _edge_value(xp, geometry, mean, columns, own):
     inverse = xp.sum(depth / mean, axis=0)
     content = _SegmentContent(outside, inverse, xp.zeros(f.shape, dtype=bool), None, None)
     projected = _kottke_tensor_eps(f, own, outside, *normal, outside_content=content, xp=xp)[component]
-    used = widths > 0
+    used = columns > 0
     series = xp.sum(xp.where(used, widths / xp.where(used & varies, columns, 1.), 0.), axis=0)
     return xp.where(by_column, 1 / xp.where(series > 0, series, 1.), projected)
 
 
 def _read_block(xp, samples, lattice, contacts, component, normal, support, fraction, medium, background,
                 pieces, source, layers, media, limits, boxes):
-    take = samples.take
+    from rfx.geometry.smoothing import _normal_tie
+    take, tie = samples.take, _normal_tie(lattice.grid)
     tables = [lambda painted: painted] if media is None else [
         table.__getitem__ for sample in media for table in (sample.eps, *sample.sigma)]
     normal = tuple(take(n) for n in normal)
@@ -533,7 +600,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
         if type(body.shape) in (Box, Cylinder, Sphere):
             curved = curved | (match & (type(body.shape) is not Box))
             for a in range(3):
-                held[a] = xp.where(match, _holds(xp, body.shape, at, a, ends, normal), held[a])
+                held[a] = xp.where(match, _holds(xp, body.shape, at, a, ends, normal, tie), held[a])
         for index, image, _, layer in layers:
             if (index, image) != (body.index, body.image):
                 continue
@@ -544,14 +611,16 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             stacked[a] = stacked[a] | mask
             ranges[a] = (xp.where(mask, xp.maximum(low, -ends[a][0]), ranges[a][0]),
                          xp.where(mask, xp.minimum(high, ends[a][1]), ranges[a][1]))
-            held[a] = xp.where(mask, (low <= -ends[a][0] + tiny[a]) & (high >= ends[a][1] - tiny[a]), held[a])
+            held[a] = xp.where(mask, (low <= -ends[a][0] + tie) & (high >= ends[a][1] - tie), held[a])
             solid = take(layer.solid) & match & ~mask
             first, last = take(layer.solid_low) - at[a], take(layer.solid_high) - at[a]
-            held[a] = xp.where(solid, (first <= -ends[a][0] + tiny[a]) & (last >= ends[a][1] - tiny[a]), held[a])
+            held[a] = xp.where(solid, (first <= -ends[a][0] + tie) & (last >= ends[a][1] - tie), held[a])
             for other, piece, eps, shift, met in layer.members:
                 start, end = span(piece, a)
+                turns = round(shift / float(lattice.grid.domain[a])) if shift else 0
                 members.append((mask & take(met), a, start + shift - at[a], end + shift - at[a],
-                                medium if eps is None else eps, media_of[other], other == index))
+                                medium if eps is None else eps, media_of[other], other == index,
+                                (other, tuple(k - turns * (b == a) for b, k in enumerate(image)))))
     active = [(normal[a] == 0) & held[a] for a in range(3)]
     mixed = (f > 0) & (f < 1)
     if boxes is not None:
@@ -566,14 +635,13 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
                   mixed & (normal[a] == 0)) for a in range(3)]
     hit = layered
     slanted = xp.zeros(f.shape, dtype=bool)
-    lines = []
-    for a, cut in enumerate(cuts):
+    lines = [line.marks for line in cuts]
+    for a, line in enumerate(cuts):
         below, above = ends[a]
-        for face in cut:
+        for face in line.faces:
             hit = hit | (active[a] & (face > -below) & (xp.abs(face) > tiny[a]))
             slanted = slanted | (whole_surface & oblique[a] & (face > -below))
-        lines.append(xp.sort(xp.stack(xp.broadcast_arrays(-below, above, *cut)), axis=0))
-        if cut:
+        if line.faces:
             hit = hit | (active[a] & _unjudged(xp, contacts, component, a, pieces.bodies, points, ends, tiny[a], take))
     hit = (hit | slanted) & mixed
     if boxes is not None:
@@ -628,32 +696,30 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
         label = labels[body.medium]
         if _host_path(body.eps, background):
             label = xp.where(take(background) == body.eps, 0, label)
-        intervals.append((low, high, body.eps, label, tests))
-    marks = [-reach * xp.ones(f.shape, dtype=f.dtype), reach * xp.ones(f.shape, dtype=f.dtype)]
-    marks = xp.sort(xp.stack(marks + [xp.broadcast_to(v, f.shape) for low, high, *_ in intervals
-                                      for v in (low, high)]), axis=0)
-    lower, upper = marks[:-1], marks[1:]
-    middle = lower + (upper - lower) / 2
-    from rfx.geometry.outside_content import _portion_weight
-    depth = _portion_weight(xp, lower, upper, face, outer)
+        intervals.append((low, high, body.eps, label, tests, (body.index, body.image)))
+    from rfx.geometry.outside_content import _portion_weight, line_pieces
+    rounded = 0. if xp is np else take(pieces.step)
+    lower, upper, covers = line_pieces(xp, reach * xp.ones(f.shape, dtype=f.dtype), [entry[:2] for entry in intervals],
+                                       rounded)
+    depth = _portion_weight(xp, lower, upper, face, outer, step=rounded)
     if pieces.own is not None:
         gaps = [(take(a), take(b)) for a, b in pieces.own.gaps]
-        depth = xp.where(take(pieces.own.thin), _portion_weight(xp, lower, upper, face, outer, gaps=gaps), depth)
+        depth = xp.where(take(pieces.own.thin), _portion_weight(xp, lower, upper, face, outer, gaps=gaps, step=rounded), depth)
     total = xp.sum(depth, axis=0)
     depth = xp.where(total > 0, depth / xp.where(total > 0, total, 1), (lower <= face) & (face < upper))
     base = xp.broadcast_to(take(background), f.shape)
+    counted = (depth > 0) & (xp.minimum(upper, outer) - xp.maximum(lower, face) > tie)
 
     counts = [line.shape[0] - 1 for line in lines]
     cells = np.asarray(list(product(*(range(n) for n in counts))), dtype=np.int32)
 
-    def paint(probe):
-        """The medium on every part of the normal line beside one point of the cell, and what tells media apart."""
-        values = xp.broadcast_to(base, middle.shape)
-        kinds = xp.zeros(middle.shape, dtype=xp.int32)
-        for low, high, eps, label, tests in intervals:
-            here = (low <= middle) & (middle < high)
+    def paint(cell, probe):
+        """The medium on every part of the normal line beside one point of a cell, and what tells media apart."""
+        values = xp.broadcast_to(base, lower.shape)
+        kinds = xp.zeros(lower.shape, dtype=xp.int32)
+        for here, (_, _, eps, label, tests, key) in zip(covers, intervals):
             for a, along, first, last in tests:
-                here = here & (~along | ((first <= probe[a]) & (probe[a] < last)))
+                here = here & (~along | cuts[a].covers(xp, cell[a], probe[a], key, first, last))
             values = xp.where(here, eps, values)
             kinds = xp.where(here, label, kinds)
         return values, kinds
@@ -663,7 +729,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
     if np.any(slanted) if xp is np else any(type(body.shape) in (Cylinder, Sphere) for body in pieces.bodies
                                             if body.index in source[0]):
         tilted = _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth,
-                                     xp.maximum(xp.stack([lower, upper]), face), tables)
+                                     xp.maximum(xp.stack([lower, upper]), face), tables, counted, tie)
     others = [a for a in range(3) if a != component]
     whole = [xp.maximum(high - low, 0) for low, high in ranges]
     whole = [xp.where(w > 0, w, 1) for w in whole]
@@ -675,7 +741,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
 
     def step(carry, cell):
         sums, widths, share, least, most, own_least, own_most = carry
-        centre, probe, weight = [], [], []
+        centre, probe, weight, wide = [], [], [], True
         for a in range(3):
             left, right = lines[a][cell[a]], lines[a][cell[a] + 1]
             middle_a = (left + right) / 2
@@ -683,22 +749,23 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             probe.append(xp.where(active[a], middle_a, xp.where(middle_a < 0, -tiny[a], tiny[a])))
             within = (middle_a > ranges[a][0]) & (middle_a < ranges[a][1])
             weight.append(xp.where(within, right - left, 0) / whole[a])
-        values, kinds = paint(probe)
+            wide = wide & (right - left > tie)
+        values, kinds = paint(cell, probe)
         if boxes is not None:
             painted = base
-            for body, (_, _, eps, _, tests) in zip(pieces.bodies, intervals):
+            for body, (_, _, eps, _, tests, key) in zip(pieces.bodies, intervals):
                 if type(body.shape) is Box:
                     here = boxes
                     if (hidden := omitted(body.shape)) is not None:
                         here = here & ~hidden
                     for a, _, first, last in tests:
-                        here = here & (first <= centre[a]) & (centre[a] < last)
+                        here = here & cuts[a].covers(xp, cell[a], centre[a], key, first, last)
                     painted = xp.where(here, eps, painted)
         own = xp.broadcast_to(xp.asarray(medium, dtype=f.dtype if media is None else None), f.shape)
         held_by = xp.full(f.shape, own_label, dtype=xp.int32)
         mine = xp.ones(f.shape, dtype=f.dtype)
-        for mask, a, first, last, eps, kind, itself in members:
-            here = mask & (first <= centre[a]) & (centre[a] < last)
+        for mask, a, first, last, eps, kind, itself, key in members:
+            here = mask & cuts[a].covers(xp, cell[a], centre[a], key, first, last)
             own = xp.where(here, eps, own)
             held_by = xp.where(here, labels.get(kind, 0), held_by)
             mine = xp.where(here, float(itself), mine)
@@ -716,15 +783,16 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
                        else columns.at[k].add(column))
             added.append((mean + area * line, columns, own_mean + area * body))
         widths = [*widths[:k], weight[component], *widths[k + 1:]] if xp is np else widths.at[k].set(weight[component])
-        positive = area > 0
-        seen = positive & (depth > 0)
+        positive = (area > 0) & wide
+        seen = positive & counted
         return (tuple(added), widths, share + area * mine,
                 xp.where(seen, xp.minimum(least, kinds), least), xp.where(seen, xp.maximum(most, kinds), most),
                 xp.where(positive, xp.minimum(own_least, held_by), own_least),
                 xp.where(positive, xp.maximum(own_most, held_by), own_most))
 
     sums, widths, share, least, most, own_least, own_most = _cell_stream(xp, step, start, cells)
-    varies = hit & (xp.any(most > least, axis=0) | (own_most > own_least))
+    other_owner = xp.maximum(own_most, own_label) > xp.minimum(own_least, own_label)
+    varies = hit & (xp.any(most > least, axis=0) | other_owner)
     by_column = normal[component] == 0
     if boxes is not None:
         varies = varies | boxes
@@ -772,12 +840,12 @@ def _with_empty_cells(values, mode):
     return jax.tree.map(longer, values)
 
 
-def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, portions, tables):
+def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, portions, tables, counted, tie):
     """The content beside an oblique tangent plane, whose outer side is cut by flat faces of other bodies.
 
     Each cut cell weighs with its exact share of the support in each portion of the outer side; a share too
     small to be divided by in single precision is left out. Returns what :func:`_plane_value` needs, the
-    content per table, and where the content is of more than one medium.
+    content per table, and where the content is of more than one medium; what is thinner than ``tie`` is rounding.
     """
     counts = [line.shape[0] - 1 for line in lines]
     extent = [line[-1] - line[0] for line in lines]
@@ -795,12 +863,12 @@ def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, po
         low, high = _plane_share(xp, portions - along, spreads)
         part = xp.maximum(high - low, 0.) * (width[0] / extent[0]) * (width[1] / extent[1]) * (width[2] / extent[2])
         part = xp.where(part > _SLIVER, part, 0.)
-        values, kinds = paint(centre)
+        values, kinds = paint(cell, centre)
         k = cell[component]
 
         def add(slices, new):
             return [*slices[:k], slices[k] + new, *slices[k + 1:]] if xp is np else slices.at[k].add(new)
-        seen = (part > 0) & (depth > 0)
+        seen = (part > 0) & counted & (width[0] > tie) & (width[1] > tie) & (width[2] > tie)
         return (add(volume, part), tuple(add(mass, part * table(values)) for mass, table in zip(masses, tables)),
                 xp.where(seen, xp.minimum(least, kinds), least), xp.where(seen, xp.maximum(most, kinds), most))
 

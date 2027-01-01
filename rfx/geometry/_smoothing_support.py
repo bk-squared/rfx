@@ -44,6 +44,56 @@ class NormalSupport(NamedTuple):
         return xp.clip(xp.where((self.inner == half) & (self.outer == half), centred, shifted), 0.0, 1.0)
 
 
+def rounding(*places):
+    """The rounding of a length that a compiled call forms from these places, for every sample."""
+    size = sum(jnp.abs(place) for place in places)
+    return jax.lax.stop_gradient(4 * float(np.finfo(size.dtype).eps) * size)
+
+
+def end_rounding(shape, point, low, high, width):
+    """The rounding of each end of a body as a compiled call sees it from ``point``, in a cell of this width.
+
+    A Box is read from the end itself, so one that lies far beyond the grid leaves the other as exact as it is. The
+    ends of other bodies are formed from a centre and a size, and both numbers count. It never exceeds one percent of the cell.
+    """
+    first, last = (rounding(point, end) for end in (low, high))
+    if type(shape) is not Box:
+        first = last = rounding(point, low, high)
+    return tuple(jnp.minimum(jnp.where(jnp.isfinite(end), end, 0.), .01 * width) for end in (first, last))
+
+
+def entry_rounding(surface, shapes, length):
+    """How far rounding alone can carry the face that each sample sees past the end of its cell in a compiled call.
+
+    ``length`` is the reach of the cell along the normal. More than one percent of it is never rounding.
+    """
+    from rfx.geometry.csg import declared_bounds
+    size = 0.
+    bounds = [declared_bounds(shape) or ((0.,) * 3,) * 2 for shape in shapes]
+    round_body = jnp.asarray([type(shape) is not Box for shape in shapes])[surface.source]
+    for axis, (n, points, image) in enumerate(zip(surface.normal, surface.coords, surface.image)):
+        low, high = (jnp.stack([jnp.abs(jnp.asarray(ends[side][axis])) for ends in bounds]) for side in (0, 1))
+        low, high = (jnp.where(jnp.isfinite(end), end, 0.)[surface.source] for end in (low, high))
+        ends = jnp.where(round_body, low + high, jnp.where(n > 0, high, low))
+        if getattr(surface.grid, "domain", None) is not None:
+            ends = ends + jnp.abs(image) * float(surface.grid.domain[axis])
+        size = size + jnp.abs(n) * (jnp.abs(points) + ends)
+    return jnp.minimum(rounding(size) / 2, .01 * length)
+
+
+def ranked(marks, step):
+    """The ends of bodies on a traced line in their order, the end at each place, and the rank of each end.
+
+    A compiled call can form one number twice and round it differently. So no end is compared a second time: a body
+    covers what lies between the ranks of its ends. Ends closer than ``step`` keep the order in which they are given.
+    """
+    number = jnp.arange(marks.shape[0]).reshape((-1,) + (1,) * (marks.ndim - 1))
+    order = jnp.argsort(jax.lax.stop_gradient(marks + step * number), axis=0)
+    marks = jnp.take_along_axis(marks, order, axis=0)
+    marks = marks + jax.lax.stop_gradient(jax.lax.cummax(marks, axis=0) - marks)
+    return marks, order, jnp.argsort(order, axis=0)
+
+
 def node_support(lengths):
     """The dual cell of a node, from the (preceding, following) primal widths on each axis."""
     return CellSupport(tuple((minus + plus) / 2 for minus, plus in lengths),
@@ -245,16 +295,26 @@ def span(shape, axis):
 
 
 def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
-    """The face that cuts most off the cell, where the nearest face of a body around the sample lies outside it.
+    """The face that cuts most off the cell, where the nearest faces of a body around the sample miss it.
 
     On unequal cells a farther face can cut the wide side while the nearest one misses the narrow side. Faces of
     different axes that cut equally much within ``tie`` share the normal, as equally near ones do. Of equally near
-    faces of which one alone cuts the cell, this one has the normal.
+    faces of which one alone cuts the cell, this one has the normal. A cell that no face cuts is full: a normal
+    between two near faces would take some of it away, so there one of them has the normal. Beside the body the
+    normal to its edge or corner can reach a cell that lies wholly past one of its faces, and that cell is empty.
     """
+    support = normal_support(xp, cell, normal)
+    fill = support.fill(xp, distance)
+    past = xp.zeros((), dtype=bool)
+    for a in range(3):
+        ends = span(shape, a)
+        if ends is not None:
+            below, above = cell.halves[a]
+            past = past | (ends[0] - points[a] >= above - tie) | (points[a] - ends[1] >= below - tie)
+    empty = past & (fill > 0) & ~kept
     around = (distance < 0) & ~kept
     if xp is np and not np.any(around):
-        return distance, normal
-    bulk = around & (normal_support(xp, cell, normal).fill(xp, distance) >= 1)
+        return np.where(empty, support.inner + tie, distance), normal
     faces = []
     for a in range(3):
         ends = span(shape, a)
@@ -264,32 +324,39 @@ def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
             upper = above - up >= below - down
             sign = xp.where(upper, 1., -1.)
             faces.append((xp.where(upper, up, down), xp.maximum(above - up, below - down) / width, width,
-                          tuple(sign * (b == a) for b in range(3))))
+                          tuple(sign * (b == a) for b in range(3)), xp.minimum(up, down)))
     if type(shape) is Cylinder:
         offset = [0. if span(shape, a) is not None else points[a] - shape.center[a] for a in range(3)]
         square = sum(d ** 2 for d in offset)
         radial = xp.sqrt(xp.where(square > 0, square, 1.))
         outward = tuple(d / radial for d in offset)
-        support = normal_support(xp, cell, outward)
+        across = normal_support(xp, cell, outward)
         depth = shape.radius - radial
-        faces.append((depth, xp.where(square > 0, (support.outer - depth) / support.length, 0.), support.length,
-                      outward))
+        faces.append((depth, xp.where(square > 0, (across.outer - depth) / across.length, 0.), across.length,
+                      outward, depth))
     largest, near, cutting, alone = 0., 0, 0, False
-    for depth, share, width, _ in faces:
-        close, cut = depth <= tie - distance, share > tie / width
+    outer, single = 0., (0., 0., 0.)
+    for depth, share, width, outward, nearest in reversed(faces):
+        close, cut = nearest <= tie - distance, share > tie / width
         near, cutting, alone = near + close, cutting + cut, alone | (close & cut)
         largest = xp.maximum(largest, share)
+        outer = xp.where(close, xp.maximum(depth, depth + share * width), outer)
+        single = tuple(xp.where(close, n, d) for d, n in zip(single, outward))
     count, reach, direction = 0, 0., (0., 0., 0.)
-    for depth, share, width, outward in faces:
+    for depth, share, width, outward, _ in faces:
         tied = (share > 0) & (share >= largest - tie / width)
         count = count + tied
         reach = reach + xp.where(tied, depth, 0.)
         direction = tuple(d + xp.where(tied, n, 0.) for d, n in zip(direction, outward))
-    cuts = (bulk | (around & alone & (near > 1) & (cutting == 1))) & (count > 0)
+    misses = fill >= 1 - tie / support.length
+    cuts = around & xp.where(alone & ~misses, (near > 1) & (cutting == 1), cutting > 0)
+    full = around & (near > 1) & (cutting == 0)
     square = sum(d ** 2 for d in direction)
     size = xp.sqrt(xp.where(cuts, square, 1.))
-    distance = xp.where(cuts, -reach / xp.maximum(count, 1), distance)
-    return distance, tuple(xp.where(cuts, new / size, old) for new, old in zip(direction, normal))
+    distance = xp.where(cuts, -reach / xp.maximum(count, 1), xp.where(full, -outer - tie, distance))
+    distance = xp.where(empty, support.inner + tie, distance)
+    return distance, tuple(xp.where(cuts, new / size, xp.where(full, one, old))
+                           for new, one, old in zip(direction, single, normal))
 
 
 class Surface:

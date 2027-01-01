@@ -23,7 +23,8 @@ from typing import Any, NamedTuple
 import jax
 import numpy as np
 
-from rfx.geometry._smoothing_support import omitted
+from rfx.core.jax_utils import is_tracer
+from rfx.geometry._smoothing_support import omitted, ranked, rounding
 from rfx.model.line_streams import _merge_stream, _own_stream
 
 
@@ -40,6 +41,7 @@ class _LinePieces(NamedTuple):
     sides: Any = None
     bodies: Any = ()
     reach: Any = None
+    step: Any = 0.
 
 
 class _OwnRuns(NamedTuple):
@@ -67,12 +69,13 @@ class _SidePaint(NamedTuple):
     """Unmerged intervals shared by every support of the current slab."""
     low: Any
     high: Any
-    mid: Any
+    covers: list
     background: Any
     intervals: list
     widths: tuple
     axes: dict
     second: tuple
+    step: Any = 0.
 
 
 def _slab_interval(xp, p, n, center, half, low, high, reach, plane=None):
@@ -286,29 +289,45 @@ def _outside_pieces(xp, groups, current, coords, distance, normal, support,
             if own_fill:
                 bodies.append(LineBody(declared_index, image, shape, shifted, eps, key, lo, hi, excluded))
     broadcast = xp.broadcast_arrays(distance, background, *coords, *normal)[0]
-    ends = [xp.full_like(broadcast, -reach), xp.full_like(broadcast, reach)]
-    ends += [xp.broadcast_to(end, broadcast.shape) for lo, hi, _, _, _ in intervals for end in (lo, hi)]
-    ends = xp.sort(xp.stack(ends), axis=0)
-    low, high = ends[:-1], ends[1:]
-    mid = low + (high - low) / 2
+    step = 0. if xp is np else rounding(reach, *coords)
+    low, high, covers = line_pieces(xp, xp.full_like(broadcast, reach), [entry[:2] for entry in intervals], step)
     paint = None
     if axes:
         widths = tuple(contacts.widths_at(component, a) for a in range(3))
         x, y, z = (n == 0 for n in normal)
         second = (False, x & y, (x | y) & z)
-        paint = _SidePaint(low, high, mid, background, intervals, widths, axes, second)
-    merged = _paint_line(xp, low, high, mid, background, intervals)
+        paint = _SidePaint(low, high, covers, background, intervals, widths, axes, second, step)
+    merged = _paint_line(xp, low, high, covers, background, intervals)
     own = _own_runs(xp, own_lines, support, reach, broadcast.shape) if own_lines else None
     lo, hi, eps = merged
-    return _LinePieces(lo, hi, eps, face, own, paint, bodies if own_fill else (), reach)
+    return _LinePieces(lo, hi, eps, face, own, paint, bodies if own_fill else (), reach, step)
 
 
-def _paint_line(xp, low, high, mid, background, intervals, signed=None, axes=None):
+def line_pieces(xp, reach, spans, step):
+    """The pieces that the ends of the ``spans`` cut a line into, and which of them each span covers.
+
+    On a traced line two bodies that touch leave a piece of no length between their ends. It counts as the place
+    where they overlap, so that a face that moves there has the slope of the bodies pushed into each other. ``step``
+    is the rounding of an end on such a line.
+    """
+    ends = [xp.broadcast_to(end, reach.shape) for span in spans for end in span]
+    if not any(map(is_tracer, (reach, *ends))):
+        marks = xp.sort(xp.stack([-reach, reach, *ends]), axis=0)
+        low, high = marks[:-1], marks[1:]
+        middle = low + (high - low) / 2
+        return low, high, [(lo <= middle) & (middle < hi) for lo, hi in spans]
+    count = len(spans)
+    marks, _, rank = ranked(xp.stack([-reach, *ends[::2], *ends[1::2], reach]), step)
+    piece = xp.arange(2 * count + 1).reshape((-1,) + (1,) * reach.ndim)
+    return marks[:-1], marks[1:], [(rank[n] <= piece) & (piece < rank[n + count]) & (lo < hi)
+                                   for n, (lo, hi) in enumerate(spans, 1)]
+
+
+def _paint_line(xp, low, high, covers, background, intervals, signed=None, axes=None):
     """Paint a reference line, choosing the axial side of a signed edge."""
-    values = xp.broadcast_to(background, mid.shape)
-    codes = xp.zeros(mid.shape, dtype=xp.int32)
-    for lo, hi, eps, code, sides in intervals:
-        inside = (lo <= mid) & (mid < hi)
+    values = xp.broadcast_to(background, low.shape)
+    codes = xp.zeros(low.shape, dtype=xp.int32)
+    for inside, (_, _, eps, code, sides) in zip(covers, intervals):
         for a, blocked in sides.items():
             if signed is not None and isinstance(a, tuple):
                 positive = axes[a][signed[0]] * signed[1] > 0
@@ -429,15 +448,21 @@ def _select(xp, mask, yes, no):
     return _SegmentContent(*(xp.where(mask, a, b) for a, b in zip(yes, no)))
 
 
-def _portion_weight(xp, low, high, face, end, start=None, cdf=None, gaps=None):
-    """Measure a painted run or a contact on the same consumed portion."""
+def _portion_weight(xp, low, high, face, end, start=None, cdf=None, gaps=None, step=0.):
+    """Measure a painted run or a contact on the same consumed portion.
+
+    A run that ends where the portion does takes the portion's end: the own face, painted last, moves over it.
+    ``step`` is the rounding of an end in a compiled call.
+    """
+    def cut(lo, hi, start, end):
+        lo = xp.where(lo > start + step, lo, start)
+        hi = xp.where(hi < end - step, hi, end)
+        return lo, xp.where(hi > lo, hi, lo)
+
     if gaps is not None:
-        return sum(xp.maximum(xp.minimum(high, b) - xp.maximum(low, a), 0)
-                   for a, b in gaps)
+        return sum(hi - lo for lo, hi in (cut(low, high, a, b) for a, b in gaps))
     start = face if start is None else xp.maximum(face, start)
-    end = xp.maximum(start, end)
-    lo = xp.maximum(low, start)
-    hi = xp.maximum(lo, xp.minimum(high, end))
+    lo, hi = cut(low, high, start, xp.maximum(start, end))
     return hi - lo if cdf is None else cdf(hi) - cdf(lo)
 
 
@@ -461,14 +486,14 @@ def _support_content(xp, pieces, face, end, *, start=None, cdf=None, signed=None
         return integrate(pieces), {}
     if signed is not None and (signed[0] in paint.axes or
                                any(isinstance(k, tuple) and signed[0] in k[:2] for k in paint.axes)):
-        line = _paint_line(xp, paint.low, paint.high, paint.mid, paint.background,
+        line = _paint_line(xp, paint.low, paint.high, paint.covers, paint.background,
                            paint.intervals, signed, paint.axes)
         lo, hi, eps = line
-        pieces = _LinePieces(lo, hi, eps, face)
+        pieces = _LinePieces(lo, hi, eps, face, step=paint.step)
     ordinary = integrate(pieces)
-    depth = _portion_weight(xp, paint.low, paint.high, face, end, start, cdf)
+    depth = _portion_weight(xp, paint.low, paint.high, face, end, start, cdf, step=paint.step)
     if own is not None:
-        gaps = _portion_weight(xp, paint.low, paint.high, face, end, gaps=own.gaps)
+        gaps = _portion_weight(xp, paint.low, paint.high, face, end, gaps=own.gaps, step=paint.step)
         depth = xp.where(own.thin, gaps, depth)
     total = xp.sum(depth, axis=0)
     right = (paint.low <= face) & (paint.high > face)
@@ -519,8 +544,7 @@ def _paint_half(xp, paint, cuts, fraction, depth, targets):
     mean = 0.
     below = dict.fromkeys(targets, 0.)
     visible: dict = {}
-    for lo, hi, eps, _, sides in reversed(paint.intervals):
-        inside = (lo <= paint.mid) & (paint.mid < hi)
+    for inside, (_, _, eps, _, sides) in zip(reversed(paint.covers), reversed(paint.intervals)):
         start, stop = left, right
         for a, (lower, upper) in sides.items():
             start = xp.where(lower, xp.maximum(start, cuts[a]), start)
@@ -616,7 +640,7 @@ def _segment_content(xp, pieces, face, end, *, start=None, cdf=None, gaps=None):
 
     Portions outside the finite window may be requested only for bulk nodes whose results are discarded.
     """
-    weight = _portion_weight(xp, pieces.lo, pieces.hi, face, end, start, cdf, gaps)
+    weight = _portion_weight(xp, pieces.lo, pieces.hi, face, end, start, cdf, gaps, pieces.step)
     right = (pieces.lo <= face) & (pieces.hi > face)
     fallback = xp.sum(xp.where(right, pieces.eps, 0), axis=0)
     fallback = xp.where(xp.any(right, axis=0), fallback, pieces.eps[-1])
