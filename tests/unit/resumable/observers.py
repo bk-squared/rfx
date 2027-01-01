@@ -48,7 +48,7 @@ def normalize_uniform(carry, pad):
 
 def partition_observation(carry):
     """Independently split record buffers from frequency state."""
-    records = {key: value for key, value in carry.items() if key in ("dft_time_records", "sparam_time_records", "coax_time_records")}
+    records = {key: value for key, value in carry.items() if key in ("dft_time_records", "sparam_time_records", "coax_time_records", "msl_time_records")}
     persisted = {key: value for key, value in carry.items() if key not in records}
     return persisted, records
 

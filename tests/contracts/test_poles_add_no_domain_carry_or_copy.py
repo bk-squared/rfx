@@ -1,4 +1,5 @@
-"""Pole footprint in forward and transposed steps and in the AD planner."""
+"""Pole footprint in forward and transposed steps, before the first step and in the AD planner."""
+import gc
 import math
 import re
 import sys
@@ -27,7 +28,7 @@ def domain_copies(compiled, cells):
     return count
 
 
-def scene(n, model, widths=None):
+def scene(n, model, widths=None, n_poles=1):
     options = {}
     if widths is not None:
         nominal = {a: NominalProfile(np.full(n, .001), traced_cells=(4, 6))
@@ -38,9 +39,9 @@ def scene(n, model, widths=None):
                      boundary='cpml', cpml_layers=4, **options)
     poles = {}
     if model in ('debye', 'mixed'):
-        poles['debye_poles'] = [DebyePole(2., 1e-10)]
+        poles['debye_poles'] = [DebyePole(2. / (i + 1), 1e-10 / (i + 1)) for i in range(n_poles)]
     if model in ('lorentz', 'mixed'):
-        poles['lorentz_poles'] = [lorentz_pole(2., 1e10, 1e9)]
+        poles['lorentz_poles'] = [lorentz_pole(2. / (i + 1), 1e10 * (i + 1), 1e9) for i in range(n_poles)]
     if model == 'drude':
         poles['lorentz_poles'] = [drude_pole(1e10, 1e9)]
     sim.add_material('insert', eps_r=2., **poles)
@@ -51,11 +52,11 @@ def scene(n, model, widths=None):
     return sim
 
 
-def loss(x, y, *, n=12, model='debye', steps=8, graded=True):
+def loss(x, y, *, n=12, model='debye', steps=8, graded=True, n_poles=1, **options):
     def widths(delta):
         return jnp.full(n, .001).at[4].add(delta).at[5].add(-delta)
-    sim = scene(n, model, (widths(x), widths(y)) if graded else None)
-    kwargs = {} if graded else {'eps_override': jnp.ones(sim._build_grid().shape) * (2. + x)}
+    sim = scene(n, model, (widths(x), widths(y)) if graded else None, n_poles)
+    kwargs = options if graded else {**options, 'eps_override': jnp.ones(sim._build_grid().shape) * (2. + x)}
     out = sim.forward(n_steps=steps, checkpoint=True, skip_preflight=True, **kwargs)
     return jnp.sum(out.time_series ** 2)
 
@@ -107,6 +108,40 @@ def test_poles_add_no_domain_carry_or_copy(graded, differentiated):
             assert direction == ref
             assert leaves <= limit
             assert copies <= budget
+
+
+class LoopReached(BaseException):
+    pass
+
+
+def kept_per_cell(monkeypatch, **case):
+    """float32 values per cell that a gradient holds when its time loop starts, setup residuals included."""
+    cells = np.prod([20] * 3)
+    original, kept = jax.lax.scan, []
+
+    def scan(step, init, *args, **kwargs):
+        if sum(np.ndim(v) == 3 and np.size(v) >= cells // 2 for v in jax.tree.leaves(init)) < 6:
+            return original(step, init, *args, **kwargs)
+        gc.collect()
+        kept.append(sum(a.nbytes for a in jax.live_arrays()))
+        raise LoopReached
+
+    gc.collect()
+    before = sum(a.nbytes for a in jax.live_arrays())
+    with monkeypatch.context() as patch:
+        patch.setattr(jax.lax, 'scan', scan)
+        with pytest.raises(LoopReached):
+            jax.grad(lambda x, y: loss(x, y, **case), argnums=(0, 1))(.00004, -.00003)
+    return (kept[0] - before) / 4 / cells
+
+
+@pytest.mark.parametrize('graded', (False, True))
+@pytest.mark.parametrize('model', ('debye', 'lorentz', 'mixed'))
+def test_a_pole_keeps_no_domain_array_for_the_reverse_pass(model, graded, monkeypatch):
+    few, many = (kept_per_cell(monkeypatch, model=model, graded=graded, n_poles=n) for n in (2, 8))
+    print(model, graded, few, many, file=sys.stderr)
+    added = 12 if model == 'mixed' else 6
+    assert (many - few) / added < 1
 
 
 def test_graded_checkpoint_growth_is_only_the_block():

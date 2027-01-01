@@ -7,7 +7,7 @@ from rfx.measurement.flux_weights import monitor_periodic_flags
 
 def coax_plane_measurement(sim, grid, n_steps, *, plane_indices, center_xy,
                            pin_radius, outer_radius, frequencies, pec_cell_mask,
-                           probes, planes, flux_monitors):
+                           probes, planes, flux_monitors, line_owners=()):
     """Return the coax owner and calculator plan for the supplied plane measurements."""
     owner = coax_owner(
         grid, port_id=0, plane_indices=plane_indices, center_xy=center_xy,
@@ -16,5 +16,5 @@ def coax_plane_measurement(sim, grid, n_steps, *, plane_indices, center_xy,
     plan = calculator_plan(
         grid, n_steps, probes=probes, planes=planes,
         flux_monitors=flux_monitors,
-        flux_periodic=monitor_periodic_flags(sim, grid), extra_owners=(owner,))
+        flux_periodic=monitor_periodic_flags(sim, grid), extra_owners=(owner, *line_owners))
     return owner, plan

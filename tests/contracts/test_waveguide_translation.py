@@ -314,9 +314,12 @@ def test_runtime_guards_before_stepping(delta, balance, reason):
         )
 
 
-def test_default_preflight_requires_current_nominal_profile():
-    with pytest.raises(ValueError, match="differs from the realized cell widths"):
-        jax.jvp(lambda d: _spectrum(10, d, 2, traced=True), (0.05 * B / 10,), (1.0,))
+def test_default_preflight_takes_a_move_that_keeps_the_aperture_nodes():
+    """The load reaches both walls and stays on its cells, so 0.05 of a cell gives the S11 of the mesh drawn there."""
+    delta = 0.05 * B / 4
+    drawn = np.asarray(_spectrum(4, delta, 400))
+    moved = np.asarray(jax.jit(lambda d: _spectrum(4, d, 400, traced=True))(delta))
+    assert np.max(np.abs(moved - drawn)) <= 1e-4 * np.max(np.abs(drawn))
 
 
 def test_traced_preflight_still_sees_a_hidden_dielectric_face():

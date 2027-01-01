@@ -46,6 +46,8 @@ CODE_SCOPE = {
     'lumped.terminal_missing_contact': 'object',
     'mesh_import_underresolved': 'object',
     'mesh_resolution': 'object',
+    'msl_mode_absorber_depth': 'object',
+    'msl_mode_waveform_band': 'object',
     'msl_port_conductor_planes': 'object',
     'msl_port_geometry': 'mixed',
     'no_sources': 'model',

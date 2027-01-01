@@ -48,6 +48,7 @@ from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole, LorentzPoleMap
 from rfx.materials.nonlinear import refuse_complex_chi3
 from rfx.lumped import LumpedRLCSpec
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.materials.thin_conductor import (  # noqa: F401
     _PEC_SIGMA_THRESHOLD,
     ThinConductor,
@@ -110,6 +111,7 @@ from rfx.sources.tfsf_discrete_plane_wave import _bloch_cutoff_level_db  # noqa:
 from rfx._traced_inputs import refuse_hidden_choice  # noqa: E402
 from rfx.api._validators import (  # noqa: E402
     _admit_declaration,
+    _require_flag,
     _require_integral_param,
     _require_positive_finite_scalar,
     _positive_divisors,
@@ -510,13 +512,13 @@ class Simulation(
         mu_r: float = 1.0,
         debye_poles: list[DebyePole] | None = None,
         lorentz_poles: list[LorentzPole | LorentzPoleMap] | None = None,
-        chi3: float = 0.0,
+        chi3: float | None = None,
     ) -> "Simulation":
         """Register a named material.
 
         Parameters
         ----------
-        chi3 : float
+        chi3 : float, optional
             Third-order (Kerr) susceptibility in m^2/V^2: the material
             follows D = eps0 (eps_r + chi3 |E|^2) E, solved for E in every
             cell at every step. A positive value is solved at any field
@@ -529,11 +531,16 @@ class Simulation(
             Conductivity, poles, a port, a resistor and an impedance
             sheet are part of the law on their edge. A series lumped
             element, an inductor and an oblique Bloch plane wave are refused.
+            A given ``chi3``, zero included, marks the material as Kerr where
+            a microstrip port chooses its wave reader, so that a sweep through
+            zero keeps one reader. Leave it out of a linear material.
         """
+        zero_given = chi3 is not None and not traced_or_nonzero(chi3)
+        chi3 = 0.0 if chi3 is None else chi3
         refuse_complex_chi3(chi3)
         self._materials[name] = MaterialSpec(
             eps_r=eps_r, sigma=sigma, mu_r=mu_r,
-            debye_poles=debye_poles, lorentz_poles=lorentz_poles, chi3=chi3)
+            debye_poles=debye_poles, lorentz_poles=lorentz_poles, chi3=chi3, chi3_zero_given=zero_given)
         rebuild_pieces(self)
         return self
 
@@ -741,6 +748,9 @@ class Simulation(
         terminates: object = None, freq_min: float | None = None, layout_tolerance: float = 1e-2,
     ) -> "Simulation":
         """Add an SMA-style coaxial probe port.
+
+        Its line is filled with lossless PTFE (eps_r 2.1). ``run()`` and ``forward()`` refuse any other filling
+        drawn between pin and shell; leave the bore empty or draw PTFE there.
 
         Parameters
         ----------
@@ -1005,23 +1015,36 @@ class Simulation(
             planes plus dual adjacent Ampere loops around the PEC signal
             trace, accumulated in the production scan. With >= 2 opted ports,
             the whole opted block is computed as ``S = B A^-1`` over drive passes
-            from the plane waves — forward/backward split with the
-            MEASURED two-plane line impedance
-            ``Zc^2 = (V1^2 - V2^2)/(I1^2 - I2^2)`` (never the nominal
-            port impedance) and phase-only de-embedding to the port plane
-            with the MEASURED per-bin beta from the same two planes.
+            from the plane waves. The line impedance that splits the waves
+            and the propagation constant that carries them to the port
+            plane come from the line's own discrete mode, solved per
+            frequency on the realized cross-section at the near plane, never
+            from the nominal port impedance. A warning names the port and
+            the frequencies where the waves at the two planes miss each other
+            by more than 1 %, as in the near field of the port.
+            The section is solved for a port along z whose strip and return
+            are the only conductors and whose return reaches the edge of the
+            domain (a metal wall or the absorber). Otherwise a warning names
+            the port and the reason (a port along x or y, a finite ground
+            sheet, a third conductor, a magnetic wall at the section,
+            conformal metal, smoothing, conductor occupancy at the near
+            plane, a frequency without a mode; the known limitations
+            list all), and impedance and beta are measured
+            from the two planes, ``Zc^2 = (V1^2 - V2^2)/(I1^2 - I2^2)``.
+            With that reading S11 of a short or an open has a wrong phase
+            around certain frequencies (see the known limitations), and planes
+            nearly half a wavelength apart or more are refused.
             ``None`` (default) forms S from each port's gap voltage and
             its drive, referred to the port itself. That S conserves power
             where the gap voltage divides equally across the port's edges,
             as on a pin that fills the gap between two conductors. A pin over
             part of a gap can miss it: 3 of 5 cells at relative permittivity
             3 gave a column power of 0.90 at 8 GHz. The planes move the
-            reference into the line. With planes, S11 of a short or
-            an open has a wrong phase around certain frequencies (see the
-            known limitations). Opted ``S_jj`` uses the same Re Zc plane waves as S21,
+            reference into the line. Opted ``S_jj`` uses the same Re Zc plane waves as S21,
             unlike the default. ``forward(port_s11_freqs=...)`` returns the
             same S, with derivatives, on one device and a uniform mesh, for
-            wire ports only and without ``ringdown=``. Requires a wire port
+            wire ports only and without ``ringdown=``. A solved line has
+            first derivatives only. Requires a wire port
             (``extent=``) with an explicit ``direction`` transverse to
             the port component, a PEC signal trace uniform across both
             planes, and the uniform-mesh ``run()`` lane: the
@@ -1032,9 +1055,9 @@ class Simulation(
             it).
 
             Choosing N: place BOTH planes (N and 2N cells) roughly >= 10
-            cells from every port so the two-plane Zc/beta measurement
-            sits outside the port near-fields — the Phase-0
-            pre-registration rule. Measured on the canonical 16 mm thru
+            cells from every port so that they
+            sit outside the port near-fields — the Phase-0
+            pre-registration rule. Measured with the two-plane reading on the canonical 16 mm thru
             (dx = 0.5 mm, gap-trimmed V): N=3 planes
             read beta/(w/c) = 1.16-1.20 and Zc = 52-53 ohm with Im/Re up
             to 8.2% (near-field contaminated; |S21| closed-box-referee
@@ -1089,6 +1112,7 @@ class Simulation(
                 )
             reference_plane_cells = int(reference_plane_cells)
 
+        excite = _require_flag("excite", excite)
         if waveform is None and excite:
             waveform = GaussianPulse(f0=self._freq_max / 2, bandwidth=0.8)
         if waveform is not None and not excite:
@@ -1133,11 +1157,10 @@ class Simulation(
     ) -> "Simulation":
         """Add a microstrip-line (MSL) port spanning the full trace cross-section.
 
-        Unlike :meth:`add_port` with ``extent=...`` (a one-cell-transverse
-        wire port), this port covers the full ``width × height``
-        cross-section under the trace and uses 3-probe numerical
-        de-embedding to extract β and Z0 empirically downstream of the
-        feed plane.
+        Laplace and uniform feeds drive the gap under the trace. The
+        experimental eigenmode feed drives a transverse electric current
+        over the entire plane, including the surrounding dielectric and air.
+        Use :meth:`compute_msl_s_matrix` to read the waves downstream.
 
         Parameters
         ----------
@@ -1178,16 +1201,24 @@ class Simulation(
             Accepting it would return a z-normal answer for a board that
             is not oriented that way.
 
-            ``mode="eigenmode"`` remains ``"+x"``/``"-x"`` only.
+        mode : str
+            The default is ``"laplace"``. Experimental ``"eigenmode"`` drives the
+            discrete line mode on one device, on uniform or graded meshes.
+            The waveform is the outgoing voltage. The same wave leaves
+            backwards. Neither driven nor passive ports add a resistor.
+            Impedance is only the S reference for this mode.
+        terminates : optional
+            For ``"eigenmode"``, omit this or pass an empty list. Extend the
+            strip and substrate unchanged to the rear domain edge so they
+            continue through the absorber. Use at least 16 absorber cells.
         impedance : float
-            Target Z0 in ohms (default 50). Used for the σ distribution.
+            Target Z0 in ohms (default 50). Sets the load for Laplace and uniform feeds.
         waveform : GaussianPulse or callable, optional
             Excitation waveform. Defaults to
             ``GaussianPulse(f0=freq_max/2, bandwidth=0.8)``, whose spectrum
             peaks near ``0.28*freq_max``. Ignored when ``excite=False``.
         excite : bool
-            ``True`` → resistive termination + active source; ``False``
-            → passive matched termination only.
+            Enable the drive. Laplace and uniform ports retain their load when passive.
         n_probe_offset : int, optional
             Distance (cells) from the feed plane to the first probe plane.
             Automatic values are estimated from the full declaration when
@@ -1246,7 +1277,7 @@ class Simulation(
         name : str, optional
             Port label used in result dicts. Auto-generated when omitted.
         eps_r_sub : float, optional
-            Substrate relative permittivity. Used both for the eigenmode
+            Substrate relative permittivity. Used both for the Laplace
             source and as ``eps_r_sub_estimate`` for the wavelength-bound
             probe-placement defaults. When ``None`` the
             estimate is resolved from the full dielectric declaration when
@@ -1267,14 +1298,9 @@ class Simulation(
             raise ValueError(f"impedance must be positive and finite, got {impedance}")
         if mode not in ("eigenmode", "laplace", "uniform"):
             raise ValueError(f"mode must be 'eigenmode', 'laplace', or 'uniform', got {mode!r}")
-        if mode == "eigenmode" and direction not in ("+x", "-x"):
-            raise NotImplementedError(
-                f"add_msl_port(mode='eigenmode', direction={direction!r}) is "
-                "not supported: the Schelkunoff J+M launch hard-codes the "
-                "x-axis TFSF correction pair and rides on the FDFD eigenmode "
-                "solver, which is a documented dead-end kept under a strict "
-                "xfail. Use mode='laplace' (the default) for a y-directed " "port."
-            )
+        if mode == "eigenmode":
+            from rfx.geometry.port_termination import admit_mode_termination
+            admit_mode_termination(terminates)
         from rfx.preflight._msl_probe_rules import msl_auto_probe_declaration
         _offset_is_auto = n_probe_offset is None
         _spacing_is_auto = n_probe_spacing is None
@@ -1305,6 +1331,7 @@ class Simulation(
                 f"{n_probes}"
             )
 
+        excite = _require_flag("excite", excite)
         if waveform is None and excite:
             waveform = GaussianPulse(f0=self._freq_max / 2, bandwidth=0.8)
 
@@ -1388,7 +1415,7 @@ class Simulation(
             raise ValueError("At least one of R, L, C must be non-zero")
 
         if topology == "series":
-            n_comp = (R > 0) + (L > 0) + (C > 0)
+            n_comp = bool(R > 0) + bool(L > 0) + bool(C > 0)
             if n_comp == 1:
                 import warnings
                 active = "R" if R > 0 else ("L" if L > 0 else "C")

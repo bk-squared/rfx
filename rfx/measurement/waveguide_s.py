@@ -22,6 +22,9 @@ import jax.numpy as jnp
 import numpy as np
 from rfx.boundaries.axes import resolve_cpml_axes
 from rfx.core.jax_utils import is_tracer
+from rfx.model.waveguide_medium import (
+    declared_drive, follow_flux, follow_magnitude, follow_waves, launched_change,
+)
 from rfx.model.waveguide_modes import (
     port_light_speed, propagation_pitch,
     WaveguidePortConfig,
@@ -452,6 +455,8 @@ def _extract_waveguide_sparams(
     a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
     a_probe, b_probe = _shift_modal_waves(
         a_probe, b_probe, beta_beside(cfg, cfg.probe_x, probe_shift), probe_shift, step_sign)
+    a_ref, b_ref = follow_waves(cfg, a_ref, b_ref, cfg.ref_x, ref_shift)
+    a_probe, b_probe = follow_waves(cfg, a_probe, b_probe, cfg.probe_x, probe_shift)
     if warn_cutoff:
         warn_power_waves([cfg])
     s11 = power_wave_ratio(b_ref, a_ref, cfg, cfg)
@@ -507,7 +512,8 @@ def _port_waves(cfg, *, ref_shift=0.0):
     a_ref, b_ref = _extract_port_waves_from_time_series(
         cfg, cfg.v_ref_t, cfg.i_ref_t,
     )
-    return _shift_modal_waves(a_ref, b_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
+    a_ref, b_ref = _shift_modal_waves(a_ref, b_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
+    return follow_waves(cfg, a_ref, b_ref, cfg.ref_x, ref_shift)
 
 
 def _s_matrix_dtypes(field_dtype, port_cfgs):
@@ -546,6 +552,16 @@ def extract_waveguide_s_column(configs, drive_idx, ref_shifts):
         drive_cfg = configs[drive_idx]
         col_slices.append(power_wave_ratio(b_recv, a_drive, cfg, drive_cfg))
     return jnp.stack(col_slices, axis=0)
+
+
+def refuse_another_reference_medium(reference_cfgs, device_cfgs):
+    """The incident wave of a reference guide is the device's only when both ports are solved for one medium."""
+    for idx, (reference, device) in enumerate(zip(reference_cfgs, device_cfgs)):
+        if not np.allclose(reference.medium, device.medium, rtol=1e-6, atol=0.):
+            raise ValueError(
+                f"waveguide S-matrix: port {idx}'s reference guide resolved medium {reference.medium} but the "
+                f"device port resolved {device.medium}; a reference run must share its port's medium "
+                "(fill the reference guide like the device's port section)")
 
 
 def extract_waveguide_s_matrix(
@@ -860,7 +876,7 @@ def extract_waveguide_s_matrix_flux(
 
     for drive_idx in range(n_ports):
         ref_cfgs = [
-            _reset_cfg(cfg, drive_enabled=(idx == drive_idx))
+            declared_drive(_reset_cfg(cfg, drive_enabled=(idx == drive_idx)))
             for idx, cfg in enumerate(template_cfgs)
         ]
         ref_mat_drive = (
@@ -926,12 +942,7 @@ def extract_waveguide_s_matrix_flux(
         dev_final_mons = dev_result.flux_monitors or ()
         if len(dev_final_cfgs) != n_ports:
             raise RuntimeError("waveguide S-matrix extraction expected one final config per port")
-        for idx, (ref_cfg, dev_cfg) in enumerate(zip(ref_final_cfgs, dev_final_cfgs)):
-            if ref_cfg.medium != dev_cfg.medium:
-                raise ValueError(
-                    f"waveguide S-matrix: port {idx}'s reference guide resolved medium {ref_cfg.medium} but the "
-                    f"device port resolved {dev_cfg.medium}; a reference run must share its port's medium "
-                    "(fill the reference guide like the device's port section)")
+        refuse_another_reference_medium(ref_final_cfgs, dev_final_cfgs)
         if return_settling:
             value, detail = _paired_column_settling(
                 dev_final_cfgs, ref_final_cfgs, drive_index=drive_idx,
@@ -946,18 +957,9 @@ def extract_waveguide_s_matrix_flux(
             if settling_details is not None:
                 settling_details.append(detail)
 
-        col_entries = []
-        for recv_idx, dev_cfg in enumerate(dev_final_cfgs):
-            _, b_recv_dev = _s_matrix_port_waves(
-                dev_cfg, ref_shift=ref_shifts[recv_idx]
-            )
-            defined = power_wave_pair(dev_cfg, ref_final_cfgs[drive_idx])
-            P_num = scaled_flux(dev_final_mons[recv_idx])
-            if recv_idx == drive_idx:
-                col_entries.append(flux_reflection(
-                    P_inc.minus(P_num).over(P_inc), b_recv_dev - b_own_ref, a_inc_ref, defined))
-            else:
-                col_entries.append(flux_scattering(P_num.root_over(P_inc), b_recv_dev, a_inc_ref, defined))
+        col_entries = flux_column(
+            dev_final_cfgs, [scaled_flux(monitor) for monitor in dev_final_mons], ref_final_cfgs[drive_idx], P_inc,
+            (a_inc_ref, b_own_ref), drive_idx, ref_shifts, _s_matrix_port_waves)
 
         s_columns.append(jnp.stack(col_entries, axis=0))
 
@@ -965,6 +967,27 @@ def extract_waveguide_s_matrix_flux(
     if return_settling:
         return s_matrix, np.asarray(settling_runs, dtype=float)
     return s_matrix
+
+
+def flux_column(device, fluxes, reference, incident_flux, reference_waves, drive_idx, ref_shifts, waves_of):
+    """One column of S: sizes from the fluxes of the device over the incident one, phases from the modal waves."""
+    incident, own = reference_waves
+    launched = launched_change(device[drive_idx], ref_shifts[drive_idx])
+    if launched is not None:
+        incident, own = (wave * (1 + launched).astype(wave.dtype) for wave in reference_waves)
+    column = []
+    for index, (cfg, flux, shift) in enumerate(zip(device, fluxes, ref_shifts)):
+        waves = waves_of(cfg, ref_shift=shift)
+        defined = power_wave_pair(cfg, reference)
+        if index == drive_idx:
+            power = follow_flux(incident_flux.minus(flux).over(incident_flux), cfg, shift, waves, incident, launched,
+                                defined, reflected=True)
+            column.append(flux_reflection(power, waves[1] - own, incident, defined))
+        else:
+            size = follow_magnitude(flux.root_over(incident_flux), cfg, shift, waves, incident, launched, defined,
+                                    relative=between_modes(cfg, reference, defined) ** 2)
+            column.append(flux_scattering(size, waves[1], incident, defined))
+    return column
 
 
 def assemble_normalized_waveguide_column(

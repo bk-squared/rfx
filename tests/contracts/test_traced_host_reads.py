@@ -82,39 +82,23 @@ def test_film_on_traced_graded_mesh(transform, declared):
         assert observed[0] is None
 
 
-def test_nominal_geometry_width_mismatch_refuses():
+def test_film_size_is_judged_on_the_nominal_mesh_while_the_widths_move():
     from rfx.model.thin_conductors import admit_dc_film
 
     nominal = np.array([.0005, .0005, .0003, .0007, .0003, .0007, .0005, .0005])
+    areas = []
 
     def run(profile):
         sim = Simulation(12e9, (.004, .004, .004), dx=.0005,
                          dx_profile=profile, nominal_profiles={"x": nominal},
                          boundary="pec", cpml_layers=0)
-        admit_dc_film(Box((.0013, .001, .002), (.003, .003, .002)),
-                      sim._build_nonuniform_grid(), snap="declared")
+        areas.append(admit_dc_film(Box((.0013, .001, .002), (.003, .003, .002)),
+                                   sim._build_nonuniform_grid(), snap="declared").realized_area)
         return profile.sum()
 
     changed = np.array([.0005, .0005, .0004, .0006, .0003, .0007, .0005, .0005])
-    with pytest.raises(jax.errors.JaxRuntimeError, match="nominal_profiles.*realized cell widths"):
-        jax.jit(run)(jnp.asarray(changed)).block_until_ready()
-
-
-def test_preflight_nominal_geometry_width_mismatch_refuses():
-    nominal = np.array([.0005, .0005, .0003, .0007, .0003, .0007, .0005, .0005])
-
-    def run(profile):
-        sim = Simulation(12e9, (.004, .004, .004), dx=.0005,
-                         dx_profile=profile, nominal_profiles={"x": nominal},
-                         boundary="pec", cpml_layers=0)
-        sim.add_material("metal", eps_r=1., sigma=1e10)
-        sim.add(Box((.001, .001, .001), (.003, .003, .00125)), material="metal")
-        sim.preflight(check_ntff=False, check_resolution=False)
-        return profile.sum()
-
-    changed = np.array([.0005, .0005, .0004, .0006, .0003, .0007, .0005, .0005])
-    with pytest.raises(jax.errors.JaxRuntimeError, match="nominal_profiles.*realized cell widths"):
-        jax.jit(run)(jnp.asarray(changed)).block_until_ready()
+    jax.jit(run)(jnp.asarray(changed)).block_until_ready()
+    assert areas == [pytest.approx(3.4e-6, rel=1e-6)]
 
 
 def test_traceable_host_read_is_not_judged_in_preflight():

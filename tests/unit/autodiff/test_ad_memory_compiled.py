@@ -92,7 +92,8 @@ def harness(monkeypatch):
                 return SimpleNamespace(memory_analysis=lambda: state.analysis)
 
             return SimpleNamespace(lower=lambda: SimpleNamespace(compile=compile_only))
-        return SimpleNamespace(trace=trace)
+        jitted = type("Jitted", (), dict(trace=staticmethod(trace), __call__=staticmethod(real_jit(function))))
+        return jitted()
 
     monkeypatch.setattr(api.jax, "jit", jit)
     return state

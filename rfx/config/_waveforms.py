@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from rfx.sources.sources import GaussianPulse, ModulatedGaussian
 
+from ._values import as_number
+
 WAVEFORM_REGISTRY = {
     "gaussian_pulse": GaussianPulse,
     "modulated_gaussian": ModulatedGaussian,
@@ -63,4 +65,4 @@ def waveform_from_config(cfg: dict):
         )
     if "f0" not in kwargs:
         raise KeyError(f"waveform {wtype!r} is missing required key 'f0'")
-    return cls(**{k: float(v) for k, v in kwargs.items()})
+    return cls(**{k: as_number(v, f"waveform {wtype!r} {k!r}") for k, v in kwargs.items()})

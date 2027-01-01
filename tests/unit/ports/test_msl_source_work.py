@@ -38,8 +38,8 @@ def test_source_load_work_and_material_gradient(direction, shaped, x64):
         cells = [(3, w, z) if along_x else (w, 3, z)
                  for w in (2, 3) for z in (2, 3)]
         indices = tuple(np.asarray(cells).T)
-        profile_e = np.array([.2, .1, .5, .5]) if shaped else np.full(4, .5)
-        assert not shaped or np.ptp(profile_e) > 0, "Unequal shaped entries distinguish uniform conductivity from profile-squared loading"
+        profile_e = np.array([.7, .3, .5, .5]) if shaped else np.full(4, .5)
+        assert not shaped or np.ptp(profile_e) > 0, "Unequal shares in one column distinguish the source shape from the load"
         profile = dict(
             ez_profile=profile_e.reshape(2, 2), cell_indices=cells,
             j_grid_lo=2, k_grid_lo=2, n_z_sub=2,
@@ -59,13 +59,13 @@ def test_source_load_work_and_material_gradient(direction, shaped, x64):
         loaded = setup_msl_port(grid, port, base, mode_profile=profile)
         volume = grid.dx**3
         norm = volume * np.sum(profile_e**2)
-        expected_sigma = 1 / (resistance * norm)
+        expected_sigma = 1 / resistance
         np.testing.assert_allclose(np.asarray(cell_totals(loaded, "sigma"))[indices], expected_sigma,
                                    rtol=8 * np.finfo(dtype).eps)
         assert np.count_nonzero(cell_totals(loaded, "sigma")) == len(cells)
 
         old = init_state(grid.shape, field_dtype=dtype)
-        fringe = np.array([.1, -.2, 0., 0.]) if shaped else np.array([.1, -.1, 0., 0.])
+        fringe = np.array([.06, -.14, 0., 0.]) if shaped else np.array([.1, -.1, 0., 0.])
         assert np.isclose(np.dot(profile_e, fringe), 0.0, atol=1e-15), "Orthogonal fringe preserves centre voltage while exercising extra loss"
         values = np.stack((np.full(4, .3), np.full(4, -.2), profile_e + fringe))
         for name, value in zip(("ex", "ey", "ez"), values):

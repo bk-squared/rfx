@@ -25,7 +25,7 @@ LO, HI = (.002,) * 3, (.006,) * 3
 
 
 def scene(path='uniform', eps=.5, mu=1., pole=None, *, impulse=False, dt=None, lo=LO, hi=HI):
-    options = dict(dz_profile=np.full(8, H)) if path in ('graded', 'distributed_graded', 'legacy') else {}
+    options = dict(dz_profile=np.full(8, H)) if path in ('graded', 'distributed_graded') else {}
     if dt is not None:
         options['dt'] = dt
     if path == 'order4':
@@ -46,7 +46,7 @@ def scene(path='uniform', eps=.5, mu=1., pole=None, *, impulse=False, dt=None, l
 
 
 def grid_of(sim, path):
-    return sim._build_nonuniform_grid() if path in ('graded', 'distributed_graded', 'legacy') else sim._build_grid()
+    return sim._build_nonuniform_grid() if path in ('graded', 'distributed_graded') else sim._build_grid()
 
 
 def invoke(sim, path, entry='run', *, n=2, **overrides):
@@ -55,7 +55,7 @@ def invoke(sim, path, entry='run', *, n=2, **overrides):
         options['compute_s_params'] = False
     else:
         options.update(checkpoint=False, emit_time_series=True)
-    if path.startswith('distributed') or path == 'legacy':
+    if path.startswith('distributed'):
         devices = jax.devices('cpu')
         if len(devices) < 2:
             pytest.skip('requires two virtual CPU devices')
@@ -101,13 +101,10 @@ def assert_cell_message(message, grid, eps, mu=1., *, order=2, lo=LO, hi=HI,
         assert 'declare a dx_profile/dy_profile/dz_profile' in message
 
 
-@pytest.mark.parametrize('path', ['uniform', 'graded', 'distributed_uniform', 'distributed_graded', 'legacy'])
+@pytest.mark.parametrize('path', ['uniform', 'graded', 'distributed_uniform', 'distributed_graded'])
 @pytest.mark.parametrize('eps,mu,pole', [(.5, 1., None), (.5, 1., 'debye'), (.1, 1., 'lorentz'), (1., .5, None)],
                          ids=['plain', 'debye', 'lorentz', 'mu'])
-def test_declared_cells_refused(path, eps, mu, pole, monkeypatch):
-    if path == 'legacy':
-        from rfx.stepping import slab_wrap
-        monkeypatch.setattr(slab_wrap, 'select_step', lambda **kw: 'legacy')
+def test_declared_cells_refused(path, eps, mu, pole):
     messages = []
     for entry in ('run', 'forward'):
         sim = scene(path, eps, mu, pole)
@@ -203,7 +200,7 @@ def test_boundary_refused(path, eps):
 
 
 @pytest.mark.parametrize('path,kind', [('uniform', 'eps'), ('graded', 'eps'), ('uniform', 'mu'),
-                                      ('uniform', 'box'), ('graded', 'box')])
+                                      ('graded', 'mu'), ('uniform', 'box'), ('graded', 'box')])
 def test_forward_override_refused(path, kind):
     """A design box cannot contain a source, so the box case moves the source
     outside the box; design-box coordinates include both endpoint nodes."""
@@ -494,7 +491,7 @@ def test_conformal_floor_refusal():
         invoke(sim, 'uniform', 'forward', conformal_pec='cut_cell_floor')
 
 
-@pytest.mark.parametrize('path', ['graded', 'distributed_uniform', 'distributed_graded'])
+@pytest.mark.parametrize('path', ['distributed_uniform', 'distributed_graded'])
 def test_mu_override_unreachable(path):
     sim = scene(path, eps=1.)
     with pytest.raises(NotImplementedError, match='mu_r_override'):

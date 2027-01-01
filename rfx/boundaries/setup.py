@@ -74,12 +74,13 @@ def nonuniform_boundaries(grid, cpml_axes, pec_faces, pmc_faces, *, field_dtype=
     cpml_axes_eff = cpml_axes
 
     if use_cpml:
-        from rfx.boundaries.cpml import init_cpml
+        from rfx.boundaries.cpml import init_cpml, without_unit_kappa
 
         cpml_params, cpml_state_init = init_cpml(
             grid, pec_faces=pec_faces, pmc_faces=pmc_faces,
             **({} if field_dtype is None else {"field_dtype": field_dtype}),
         )
+        cpml_params = without_unit_kappa(cpml_params)
         cpml_grid = grid
         cpml_axes_eff = padded_axes(grid, cpml_axes)
 

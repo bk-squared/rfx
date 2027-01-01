@@ -25,6 +25,7 @@ import numpy as np
 
 from rfx.core.jax_utils import is_tracer
 from rfx.measurement.msl_planes import readable_values
+from rfx.measurement.msl_mode_reader import MSLReader, solve_by_bin, solve_drives
 
 
 def _reported(x, shape):
@@ -66,8 +67,8 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
                                 n_probes_per_port, probe_xs, h_stencils, dz_arr,
                                 port_idx_meta, beta0_per_port, z0_hj_per_port,
                                 eps_r_ref_per_port, line_eps_per_port,
-                                trace_k_per_port, raw_3probe_dump_path=None):
-    """Assemble the calculator's unchanged S and diagnostics from drive planes.
+                                trace_k_per_port, raw_3probe_dump_path=None, mode=None):
+    """Assemble S and voltage-ladder diagnostics from drive planes.
 
     Integrate per-port V/I from (variant, electric names, magnetic names, planes) records.
     No time stepping or per-step witness is performed here.
@@ -114,15 +115,15 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
                 raw_fit_span_phase, raw_fit_amplification,
             )
             if p_idx == driven:
+                Z0_per_run = Z0_per_run.at[driven, :].set(z0_fit)
+                if driven == 0:
+                    beta_first = jnp.asarray(res_p["beta"], dtype=_complex_dtype)
                 v0_d = v_per_port[driven][0]
                 z0hj_d = z0_hj_per_port[driven]
                 a_fwd_d = 0.5 * (v0_d + z0hj_d * i_f)
                 b_ref_d = 0.5 * (v0_d - z0hj_d * i_f)
                 S = S.at[driven, driven, :].set(wave_ratio(b_ref_d, a_fwd_d).astype(_complex_dtype))
-                Z0_per_run = Z0_per_run.at[driven, :].set(z0_fit)
                 alpha_d = a_fwd_d * power_scales[driven]
-                if driven == 0:
-                    beta_first = jnp.asarray(res_p["beta"], dtype=_complex_dtype)
 
         for j in range(n_ports):
             if j == driven:
@@ -143,51 +144,40 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
             wave_b[driven][j] = jnp.asarray(
                 0.5 * (v0_j - z0_j * i_j) * power_scales[j], dtype=_complex_dtype)
 
-    msl_assembly: str | None = None
-    msl_cond_a = None
-    single_ratio_bins: list[int] = []
-    if all(wave_a[d][j] is not None
-           for d in range(n_ports) for j in range(n_ports)):
+    vi_waves = wave_a, wave_b, S
+    if mode is None:
+        network = vi = solve_drives(msl_solve_s_from_waves, *vi_waves)
+    else:
+        network, vi = solve_by_bin(msl_solve_s_from_waves, mode, *vi_waves)
+    mode_s, cond_a = network.S, network.condition
+    if cond_a is not None:
         import warnings as _w507
-        S_solved, cond_a = msl_solve_s_from_waves(wave_a, wave_b)
-        _bad = False
-        if cond_a is not None:
-            _bins = ~np.isfinite(np.asarray(S_solved)).all(axis=(0, 1))
-            _bad = bool(_bins.any())
-            single_ratio_bins = np.flatnonzero(_bins).tolist()
-            if _bad:
-                _w507.warn(
-                    "compute_msl_s_matrix: the multi-drive S solve"
-                    f" has no solution at {int(_bins.sum())} of {_bins.size} frequencies "
-                    f"(bins {single_ratio_bins}); "
-                    "keeping the single-ratio S there, which is NaN "
-                    "where the drive launched no wave and otherwise "
-                    "carries the far port's echo in S11 (so expect "
-                    "|S11|^2+|S21|^2 above 1). The drive matrix is "
-                    "degenerate — check that each drive actually "
-                    "excited its port and that the ports are not "
-                    "mutually shadowed.", AccuracyWarning,
-                    stacklevel=2,
-                )
-            elif float(np.max(cond_a)) > 1.0e3:
-                _w507.warn(
-                    "compute_msl_s_matrix: the multi-drive S solve"
-                    f" has cond(A) up to "
-                    f"{float(np.max(cond_a)):.3g}. That bounds "
-                    "DEGENERACY of the drive system, not accuracy: "
-                    "the drive columns are nearly dependent, so S is "
-                    "sensitive to the recorded wave amplitudes. "
-                    "Check port isolation and settling_db.", AccuracyWarning,
-                    stacklevel=2,
-                )
-        _solved = jnp.isfinite(S_solved).all(axis=(0, 1))
-        S = jnp.where(_solved, S_solved, S).astype(_complex_dtype)
-        msl_assembly = (
-            None if cond_a is None
-            else ("single_ratio_fallback" if _bad
-                  else "multi_drive_solve")
-        )
-        msl_cond_a = cond_a
+        single_ratio_bins = network.fallback_bins
+        if single_ratio_bins:
+            _w507.warn(
+                "compute_msl_s_matrix: the multi-drive S solve"
+                f" has no solution at {len(single_ratio_bins)} of {n_freqs_used} frequencies "
+                f"(bins {single_ratio_bins}); "
+                "keeping the single-ratio S there, which is NaN "
+                "where the drive launched no wave and otherwise "
+                "carries the far port's echo in S11 (so expect "
+                "|S11|^2+|S21|^2 above 1). The drive matrix is "
+                "degenerate — check that each drive actually "
+                "excited its port and that the ports are not "
+                "mutually shadowed.", AccuracyWarning,
+                stacklevel=2,
+            )
+        elif float(np.max(cond_a)) > 1.0e3:
+            _w507.warn(
+                "compute_msl_s_matrix: the multi-drive S solve"
+                f" has cond(A) up to "
+                f"{float(np.max(cond_a)):.3g}. That bounds "
+                "DEGENERACY of the drive system, not accuracy: "
+                "the drive columns are nearly dependent, so S is "
+                "sensitive to the recorded wave amplitudes. "
+                "Check port isolation and settling_db.", AccuracyWarning,
+                stacklevel=2,
+            )
 
     if line_eps_per_port is not None:
         from rfx.stepping.slab import forward_sharding, place
@@ -195,12 +185,20 @@ def _assemble_msl_plane_records(records, *, entries, freqs_arr, grid, msl_ports,
         if sharding is not None:
             line_eps_per_port = [place(eps, sharding) for eps in line_eps_per_port]
 
-    S, msl_planes, s_line_refs = _msl_stages._shift_msl_reference_planes(
-        S, _complex_dtype, _reported, entries, eps_r_ref_per_port, freqs_arr,
+    shifted, msl_planes, s_line_refs = _msl_stages._shift_msl_reference_planes(
+        vi.S, _complex_dtype, _reported, entries, eps_r_ref_per_port, freqs_arr,
         grid, jnp, line_eps_per_port, msl_ports, probe_xs, renormalize_power_waves, z0_hj_per_port,
     )
-
-    return (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, single_ratio_bins, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs)
+    dump = None
+    if raw_3probe_dump_path is not None:
+        recorded = vi if mode is None else solve_drives(msl_solve_s_from_waves, *vi_waves)
+        dump = (_msl_stages._shift_msl_reference_planes(
+            recorded.S, _complex_dtype, _reported, entries, eps_r_ref_per_port, freqs_arr,
+            grid, jnp, line_eps_per_port, msl_ports, probe_xs, renormalize_power_waves, z0_hj_per_port)[0],
+            recorded.assembly, recorded.fallback_bins)
+    return (shifted, None if mode is None else mode_s, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index,
+            raw_z0, raw_q, raw_beta_railed, network.assembly, network.condition, dump, msl_planes,
+            raw_fit_span_phase, raw_fit_amplification, s_line_refs)
 
 
 def compute_msl_s_matrix(
@@ -219,7 +217,7 @@ def compute_msl_s_matrix(
     enforce_passivity: bool = False,
     report_every: int | None = None,
 ) -> "MSLSMatrixResult":
-    """Compute MSL S from probe-plane V/I with fitted line diagnostics.
+    """Compute microstrip S at the feed planes with fitted line diagnostics.
 
     ``devices`` selects the devices for every drive run on uniform or graded
     meshes. With ``eps_override`` it is refused: a gradient through
@@ -236,11 +234,12 @@ def compute_msl_s_matrix(
     Returned S uses power waves referenced to each port's declared
     ``impedance=`` (default 50 ohm): a=(V+R*I)/(2*sqrt(R)),
     b=(V-R*I)/(2*sqrt(R)) with R the declared impedance. The waves
-    are formed at the analytic Hammerstad-Jensen line Z0 and the matrix is
-    then referred to R by ``renormalize_power_waves`` (exact for real
-    references; nothing is computed where R equals the line Z0).
-    ``reference_impedances`` records R; ``line_impedances`` records the
-    line Z0 the waves were formed at, separately from the fitted ``Z0``.
+    are formed directly at R after transporting the mode amplitudes.
+    ``wave_reader`` identifies the extraction. ``mode_overlap`` uses four
+    transverse DFT planes and a sparse host mode solve per port section.
+    ``voltage_current`` retains the analytic line split and renormalization
+    for unsupported sections. See
+    ``wave_reader_reason`` for the reason.
 
     ``S`` is the RAW extracted S-matrix on every channel — concrete,
     ``eps_override``, traced — and the default ``enforce_passivity=False``
@@ -316,45 +315,14 @@ def compute_msl_s_matrix(
     port's echo as the structure's own reflection).  At each port
     ``n_probes`` downstream DFT plane probes record Ez and the first
     probe also records the transverse H components for a closed
-    Ampere-loop current. Production S is formed from this first-plane
-    V/I: the waves at the analytic Hammerstad-Jensen line Z0, then referred
-    to each port's declared ``impedance=`` (see above). The
-    N-probe least-squares fit of
-    ``V_n = α e^{-jβx_n} + γ e^{+jβx_n}`` supplies only the reported
-    beta/Z0 diagnostics. Those fitted values do not enter S. S is formed
-    at each port's first probe plane and then referred back to the
-    DECLARED FEED PLANE, ``S_feed[i, j] = D_i S[i, j] D_j`` with
-    ``D_p = exp(-j β_p L_p)``, ``L_p`` the realized feed-to-probe-0
-    distance (``reference_plane_offsets_m``) and ``β_p`` the closed-form
-    β (Hammerstad-Jensen ε_eff(0) with Kirschning-Jansen dispersion, from
-    the port's width, height and substrate εr; ``shift_beta``). β is
-    real, so the shift moves phase only. The line assumes unit relative
-    permeability and omits substrate poles. A warning names affected
-    ports even with explicit ``eps_r_sub`` or ``eps_override``.
-    Measured against the simulated
-    line's two-line β on the resolved boards measured (chain-battery thru
-    at 100 µm, 50 µm and z-graded, and an εr 10.2 / h 0.6 mm board, all
-    with snap="declared", which solves the drawn 600 µm strip 670 µm wide
-    at 100 µm and 635 µm at 50 µm): with β at the solved width, -0.33 ...
-    +0.54 %, phase error at most 7.8e-3 rad; with β at the drawn width,
-    -0.76 ... +0.04 %, at most 5.5e-3 rad. On a 4-cell substrate (0.8 mm
-    εr 2.2, dx 0.2 mm, snap="declared", which solves its drawn 1.2 mm strip
-    1.34 mm wide): within 1.23 % with β at the drawn width, phase error at
-    most 1.9e-2 rad over 2-18 GHz (1.33e-2 up to 15 GHz); at the solved
-    width it was not recomputed.
-    The phase-only shift is exact for a line whose
-    Zc equals the reference R (the closed-form Z0). Under ``eps_override``
-    β and that Z0 come from the permittivity the override sets under the
-    port line (traced, so the gradient carries the plane term), the shift
-    is applied in that line's reference, and S is then referred to
-    ``impedance=``. A traced material does the same for a port that does
-    not pass ``eps_r_sub=``; a passed value stays fixed. A permittivity that
-    varies between a feed plane and its probe 0 is refused by name, as is a
-    call under ``jax.jit``, where its
-    values cannot be checked. The two bracketing H planes are linearly
-    interpolated to the E-node using their physical coordinates, then
-    the leapfrog temporal offset is corrected. Comparing different
-    observation offsets still requires accounting for reference planes
+    Ampere-loop current. The N-probe fit supplies only diagnostics.
+    The overlap uses transverse E at probe zero and H half a cell
+    farther along the positive coordinate axis. The reciprocity product
+    has no conjugation and scales each mode to the power it carries, so S
+    between strips of different width conserves power. The solved complex propagation constant sets
+    phase and, on a materially lossy line, attenuation. The analytic
+    ``line_impedances`` and ``shift_beta`` still describe the V/I reader.
+    Comparing observation offsets requires accounting for reference planes
     and impedances. ``probe_clearance`` reports the separate downstream
     layout recommendation; it is not a signal or accuracy score.
 
@@ -372,8 +340,8 @@ def compute_msl_s_matrix(
         Number of frequencies if ``freqs`` is None.
     raw_3probe_dump_path : str or None
         Optional ``.npz`` path. When provided, write the real
-        simulation-derived N-probe voltage/current phasors used by the
-        extractor, together with the production power-wave S-matrix, so the
+        simulation-derived N-probe voltage/current phasors and the
+        corresponding V/I power-wave S-matrix so the
         de-embedding can be independently checked without rerunning
         FDTD. The dump schema is ``rfx.msl_nprobe_dump`` v5: it explicitly
         records the power-wave convention, actual reference impedances, and
@@ -400,13 +368,14 @@ def compute_msl_s_matrix(
         for what each setting costs and which channels the projection can
         reach.
     checkpoint_segments : int or None
-        On a uniform mesh, divide the record into this many equal segments.
-        The count must divide the number of steps exactly. Either checkpoint
-        option routes each drive through ``forward()``, including when a
-        material is traced without ``eps_override``.
+        Divide the record into this many equal segments. The count must
+        divide the number of steps exactly. Either checkpoint option routes
+        each drive through ``forward()``, including when a material is traced
+        without ``eps_override``.
     devices : list or None
         Devices for each per-drive run, as in ``run(devices=...)``. S and the
-        settling witness equal one device's. Refused together with
+        settling witness use the same drives, and S is read from the same line
+        mode as on one device. Refused together with
         ``eps_override`` because a gradient through compute_msl_s_matrix with
         devices has no parity bar. ``checkpoint_every`` and
         ``checkpoint_segments`` are also refused with devices.
@@ -519,6 +488,7 @@ def compute_msl_s_matrix(
     observers = declaration_variant(
         self, _internal_probe_indices=set(self._internal_probe_indices), _energy_windows=[])
     plane_records = []
+    reader = MSLReader(self, grid, entries, probe_xs, h_stencils)
 
     _witness_base, _witness_total, settling_db_runs, settling_details, observers = _msl_stages._prepare_msl_witnesses(
         entries, msl_physical_point, n_ports, observers, port_idx_meta, probe_xs,
@@ -533,7 +503,7 @@ def compute_msl_s_matrix(
             )
 
         if use_forward:
-            fwd_result = variant.forward(
+            fwd_result = reader.drive(variant, variant.forward, freqs_arr,
                 eps_override=eps_override,
                 n_steps=n_steps,
                 num_periods=num_periods,
@@ -543,7 +513,7 @@ def compute_msl_s_matrix(
             planes = fwd_result.dft_planes or {}
             _ts_result = fwd_result
         else:
-            result = variant.run(
+            result = reader.drive(variant, variant.run, freqs_arr,
                 **({} if devices is None else {"devices": devices}),
                 n_steps=n_steps,
                 num_periods=num_periods,
@@ -568,13 +538,17 @@ def compute_msl_s_matrix(
 
         plane_records.append((variant, ez_probe_names, h_probe_names, planes))
 
-    (S, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index, raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, single_ratio_bins, msl_planes, raw_fit_span_phase, raw_fit_amplification, s_line_refs) = _assemble_msl_plane_records(
-        plane_records, entries=entries, freqs_arr=freqs_arr, grid=grid, msl_ports=msl_ports,
+    mode = reader.waves(plane_records, freqs_arr, declared_refs)
+    (S, mode_s, Z0_per_run, beta_first, raw_v, raw_i1, raw_i1_left, raw_i1_same_index,
+     raw_z0, raw_q, raw_beta_railed, msl_assembly, msl_cond_a, dump, msl_planes,
+     raw_fit_span_phase, raw_fit_amplification, s_line_refs) = _assemble_msl_plane_records(
+        plane_records, mode=mode, entries=entries, freqs_arr=freqs_arr, grid=grid, msl_ports=msl_ports,
         n_probes_per_port=n_probes_per_port, probe_xs=probe_xs, h_stencils=h_stencils,
         dz_arr=dz_arr, port_idx_meta=port_idx_meta, beta0_per_port=beta0_per_port,
         z0_hj_per_port=z0_hj_per_port, eps_r_ref_per_port=eps_r_ref_per_port,
         line_eps_per_port=line_eps_per_port, trace_k_per_port=trace_k_per_port,
         raw_3probe_dump_path=raw_3probe_dump_path)
+    judged_s = S if mode is None else jnp.where(mode.bins, mode_s, S)
 
     reliable = None
     try:
@@ -621,7 +595,7 @@ def compute_msl_s_matrix(
         fit_span_phase = None
         fit_amplification = None
 
-    if is_tracer(jax.lax.stop_gradient(S)):
+    if is_tracer(jax.lax.stop_gradient(judged_s)):
         from rfx._traced_check import traced_check
 
         def check_extraction(reflection, impedance, references):
@@ -631,23 +605,27 @@ def compute_msl_s_matrix(
                 references,
             )
 
-        traced_check("compute_msl_s_matrix", "MSL extraction", check_extraction, S, raw_z0, z0_hj_per_port)
+        traced_check("compute_msl_s_matrix", "MSL extraction", check_extraction, judged_s, raw_z0, z0_hj_per_port)
     else:
         _msl_stages._check_msl_extraction(
-            RfxRefusal, S, _diagnostics, diagnostic_refusal, entries, freqs_arr,
+            RfxRefusal, judged_s, _diagnostics, diagnostic_refusal, entries, freqs_arr,
             jax, n_ports, probe_clearance, raw_z0, reliable, strict_extractor,
             z0_hj_per_port,
         )
 
-    _msl_stages._dump_msl_record(
-        S, Z0_per_run, _reported, beta_first, declared_refs, entries, freqs_arr,
-        grid, h_stencils, msl_assembly, single_ratio_bins, msl_planes, n_ports, n_probes_per_port, n_steps,
-        num_periods, raw_3probe_dump_path, raw_i1, raw_i1_left, raw_i1_same_index, raw_q,
-        raw_v, raw_z0, s_line_refs, self,
-        raw_fit_span_phase, raw_fit_amplification,
-    )
+    if raw_3probe_dump_path is not None:
+        dump_s, dump_assembly, dump_bins = dump
+        _msl_stages._dump_msl_record(
+            dump_s, Z0_per_run, _reported, beta_first, declared_refs, entries, freqs_arr,
+            grid, h_stencils, dump_assembly, dump_bins, msl_planes, n_ports, n_probes_per_port, n_steps,
+            num_periods, raw_3probe_dump_path, raw_i1, raw_i1_left, raw_i1_same_index, raw_q,
+            raw_v, raw_z0, s_line_refs, self,
+            raw_fit_span_phase, raw_fit_amplification,
+        )
 
     S = renormalize_power_waves(S, s_line_refs, declared_refs)
+    if mode is not None:
+        S = jnp.where(mode.bins, mode_s, S)
 
     s_raw = None
     passivity_correction = None
@@ -663,6 +641,11 @@ def compute_msl_s_matrix(
 
     result = MSLSMatrixResult(
         diagnostics=_diagnostics,
+        wave_reader="mode_overlap" if mode is not None else "voltage_current",
+        wave_reader_reason=reader.reason,
+        modal_line_impedances=None if mode is None else mode.impedance,
+        line_gammas=None if mode is None else mode.gamma,
+        mode_bins=None if mode is None else mode.bins,
         S=S,
         freqs=np.asarray(freqs_arr),
         Z0=Z0_per_run,
@@ -688,7 +671,8 @@ def compute_msl_s_matrix(
     _warn_if_ringdown_truncated(
         settling_db_runs,
         tuple(pe.name for pe in entries),
-        num_periods=num_periods, witnesses=settling_details,
+        n_steps=n_steps,
+        num_periods=None if n_steps is not None else num_periods, witnesses=settling_details,
     )
     if passivity_correction is not None and not is_tracer(passivity_correction):
         _warn_if_passivity_projected(passivity_correction, freqs_arr)

@@ -38,6 +38,7 @@ RULES = {
     'sparam_time_records': ('pass', ''),
     'coax_sparam_accs': ('pass', ''),
     'coax_time_records': ('pass', ''),
+    'msl_time_records': ('pass', ''),
     'energy_windows': ('pass', ''),
     'tfsf': ('refused', 'TFSF plane-wave source'),
     'wire_sparams': ('unpadded path',
@@ -55,13 +56,19 @@ def carry_keys():
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 functions.setdefault(node.name, []).append(node)
+    constants = {target.id: node.value.value for tree in trees for node in tree.body
+                 if isinstance(node, ast.Assign) and _string(node.value)
+                 for target in node.targets if isinstance(target, ast.Name)}
     found = set()
     for tree in trees:
         for node in ast.walk(tree):
             if (isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store)
-                    and isinstance(node.value, ast.Name) and node.value.id.endswith('carry')
-                    and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str)):
-                found.add(node.slice.value)
+                    and isinstance(node.value, ast.Name) and node.value.id.endswith('carry')):
+                if _string(node.slice):
+                    found.add(node.slice.value)
+                elif isinstance(node.slice, ast.Name):
+                    assert node.slice.id in constants, f'carry entry written under {node.slice.id}'
+                    found.add(constants[node.slice.id])
             if isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 if (any(isinstance(t, ast.Name) and t.id.endswith('carry') for t in targets)
@@ -123,6 +130,9 @@ INVARIANT_RULES = {
     'waveguide_table': ('pass', ''),
     'coax_table': ('pass', ''),
     'coax_freqs': ('pass', ''),
+    'msl_table': ('pass', ''),
+    'loop_coefficients': ('unpadded path',
+                          'uniform_setup.core_step_invariants forms them only without a pad plan'),
     'curl_dx': ('unpadded path',
                 'slab_wrap_uniform.wrap_uniform supplies the local CPU divisor only on unpadded slabs'),
     'owns_x': ('unpadded path',

@@ -11,16 +11,11 @@ Geometry
 - Port margin from each feed plane to domain edge: 2 mm
 - PEC ground plane at z = 0 (z_lo boundary); CPML on z_hi and all x/y faces
 - Uniform dx = 80 µm — substrate gets ~3 cells (254/80 ≈ 3.2)
-  NOTE: dz_profile is intentionally NOT used; the non-uniform runner does not
-  propagate MSL port sources into its scan body so DFT plane probes return zero.
 - f_max = 5 GHz, 30 freq points, num_periods = 12
 - Two MSL ports: port 0 driven (+x), port 1 passive matched (-x)
 
 Source mode: static-Laplace Ez profile (mode="laplace", the default).
-The Schelkunoff J+M eigenmode source (mode="eigenmode") was attempted but
-naive soft J+M sources cannot cancel the backward wave without a numerically
-dispersion-corrected 1D auxiliary FDTD table; that path is reserved for a
-future implementation.
+The experimental eigenmode feed launches in both directions without a load.
 
 Fix (2026-05-02)
 ----------------
@@ -256,9 +251,8 @@ def test_msl_thru_line_passive_gate():
     )
 
 
-def test_msl_thru_line_eigenmode_request_is_refused():
-    """The S-matrix entry point refuses the removed eigenmode source.
-    The trace’s +8.656% solved y offset is accepted to test the eigenmode source gate."""
+def test_msl_thru_line_eigenmode():
+    """Both columns of the through line use the discrete mode."""
     sim = Simulation(snap="declared",
         freq_max=F_MAX,
         domain=(LX, LY, LZ),
@@ -299,8 +293,10 @@ def test_msl_thru_line_eigenmode_request_is_refused():
         eps_r_sub=EPS_R,
     )
 
-    with pytest.raises(NotImplementedError, match="Path B from-scratch FDFD eigenmode solver"):
-        sim.compute_msl_s_matrix(n_freqs=30, num_periods=12)
+    result = sim.compute_msl_s_matrix(n_freqs=30, num_periods=12)
+    assert result.wave_reader == "mode_overlap", result.wave_reader_reason
+    assert np.all(np.isfinite(result.S))
+    assert np.all(np.abs(result.S[1, 0]) > .5)
 
 
 def _run_msl_thru(l_line: float):

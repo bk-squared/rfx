@@ -97,7 +97,7 @@ What to know:
 - For fixed-length records, `run()` and `forward()` accept `ringdown=` on
   devices in one JAX process. Complete S11 for one driven wire port, with
   optional identification probes, or request probe spectra in a separate
-  port-free solve. The graded legacy step supports only probe completion.
+  port-free solve.
   The far field still uses only the simulated record. On a uniform mesh,
   `forward()` can also return `snapshots` and `snapshot_axes` in the same
   call with `snapshot=SnapshotSpec(..., start_step=0)`. The frames cover
@@ -114,13 +114,13 @@ What to know:
   padded, and `run()` then returns the final fields (`result.state`) from host
   memory, not split over the GPUs.
 - Put the longest axis of the structure along x if you can. In a measurement
-  of October 2026 a box whose longest axis was y ran 1.51 to 1.69 times slower per step on three RTX
-  A6000 GPUs than the same box turned along x, and with CPML on two GPUs slower
+  of October 2026 a box whose longest axis was y took 1.51 to 1.69 times as long per step on three RTX
+  A6000 GPUs as the same box turned along x, and with CPML on two GPUs it ran slower
   than on one. The cause was not measured, and the comparison was not repeated on
-  later versions. For such a box `run()` on both meshes carries the advisory
-  `multi_device_split_axis` in `result.diagnostics`, with the realized cell counts
-  (`tests/unit/runners/test_split_axis_advisory.py`), and so does `forward()` on a
-  uniform mesh; the run is not changed. `forward()` on a graded mesh does not carry it.
+  later versions. When x has fewer cells than y or z, `run()` and `forward()` on
+  both meshes carry the advisory `multi_device_split_axis` in `result.diagnostics`, with
+  the realized cell counts (`tests/unit/runners/test_split_axis_advisory.py`), also
+  under `jax.grad`; the run is not changed.
 - A plane wave runs split over the devices only as a closed box
   (`closed_box=True`) at normal incidence, on a uniform mesh and on 2 to 4
   devices; 5 or more devices are refused by name. Its memory is then divided
@@ -140,6 +140,18 @@ set before JAX is imported. On CPU this rule does not apply. Where an enclosing
 `jax.jit` is admitted, a uniform-mesh run returns the same fields and probe
 records as a direct call, and port S-parameters inside it are refused by name:
 call the run directly for S.
+
+A design loop on several GPUs gains much from the second way. A plain call of
+`jax.grad` compiles the whole program again each time. Measured on two RTX
+PRO 4000 GPUs (graded mesh, 2.5 million cells, 120 steps, gradient by the
+permittivity of every cell, JAX 0.10.2, the release before this page): a repeated
+plain call takes 13.4 s, 10.4 s of it compiling.
+With the gradient function wrapped once in `jax.jit`, in a process started with
+that setting, a repeated call takes 0.20 s. One GPU takes 0.38 s. The setting did not
+change the time of the plain call, and inside `jax.jit` the peak memory was 4 % lower.
+`optimize(distributed=True, jit=True)` compiles the loss and gradient in this way.
+With a Debye or Lorentz pole the compiled program holds more setup arrays; see the
+known limitations.
 
 ## How rfx checks it
 
@@ -165,13 +177,13 @@ step. These are refused:
 |---|---|---|
 | a periodic axis, a Floquet port | all multi-device | one device |
 | a coaxial port | all multi-device | one device |
-| a microstrip port with `mode="eigenmode"` | all multi-device | the default `mode="laplace"`; `eigenmode` does not run on one device either |
+| a microstrip port with `mode="eigenmode"` | all multi-device | the default `mode="laplace"`, or the experimental mode launch on one device |
 | a surface-impedance sheet with a TF/SF source or `exchange_interval` other than 1 | uniform mesh | no TF/SF source and `exchange_interval=1`, or one device |
-| a surface-impedance sheet with a PMC face | graded mesh | no PMC face, or one device |
 | a surface-impedance sheet with `pec_occupancy_override` (a design region) | `forward(distributed=True)` on either mesh | one device |
 | a passive wire port (`extent=`, `excite=False`) | uniform mesh | a graded mesh, or one device |
 | a wire port with `reference_plane_cells` | all multi-device | one device |
-| a PMC face with a wire port or lumped-port S, or, on a graded mesh, with any port or frequency-domain record | all multi-device | one device |
+| a PMC face with a wire port or lumped-port S | uniform mesh | a graded mesh, or one device |
+| a PMC face with a lumped RLC element | all multi-device | one device |
 | a plane wave that is not a closed box: an open slab, oblique incidence (Bloch line or Method B), a `face_record` replay | uniform mesh | one device |
 | a closed-box plane wave at oblique incidence (`theta_deg` or `phi_deg` not 0), or on 5 or more devices | uniform mesh | normal incidence on 2 to 4 devices, or one device |
 | any plane wave | graded mesh | one device |
@@ -186,8 +198,9 @@ step. These are refused:
 | `ringdown=` with several JAX processes | all multi-device | one process |
 | `until_identified=True` | `run(devices=...)` | a fixed record |
 | `ringdown=` together with `snapshot=` on a graded mesh or with `start_step > 0` | `forward(distributed=True)` | a uniform mesh and `start_step=0` |
-| `mu_r_override`, design boxes or `rlc_values_override` | `forward(distributed=True)` on either mesh | one device on a uniform mesh |
-| checkpoint arguments, `n_warmup`, `emit_time_series=False`, a gradient through port S | `forward(distributed=True)` on a uniform mesh | one device |
+| `mu_r_override`, design boxes or `rlc_values_override` | `forward(distributed=True)` on either mesh | one device |
+| `checkpoint=True`, `n_warmup`, `emit_time_series=False`, a gradient through port S | `forward(distributed=True)` on a uniform mesh | one device |
+| `checkpoint_segments`, a tuple in `checkpoint_every` | `forward(distributed=True)` on either mesh | `checkpoint_every=n`, one number of steps |
 | `exchange_interval` other than 1 | all multi-device | 1 |
 | a graded mesh whose largest cell on an axis is more than 5 times its smallest (both `run(devices=...)` and `forward(distributed=True)` apply this check with or without `skip_preflight`, warn above 3 times, and raise `TracedStructureRefusal` on a traced cell-size profile) | graded mesh | a gentler grading (or concrete cell sizes) |
 | `interface_eps="dual_average"` | all multi-device | the default interface rule |

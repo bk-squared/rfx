@@ -38,3 +38,19 @@ def _resolution_cells(lo, hi, cell):
     endpoints = float(np.spacing(abs(lo))) + float(np.spacing(abs(hi)))
     tolerance = endpoints + nearest * float(np.spacing(cell))
     return nearest if abs(span - nearest * float(cell)) <= tolerance else count
+
+
+def _realized_cell_samples(self, cache):
+    """Primal-cell centres and widths of the grid the run builds, built once."""
+    if not cache:
+        from rfx.geometry.rasterize_grid import (
+            cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
+            centres_from_nonuniform_grid, centres_from_uniform_grid,
+        )
+        grid = self._build_realized_grid()
+        graded = hasattr(grid, "dx_arr")
+        cache.append(((centres_from_nonuniform_grid(grid) if graded
+                       else centres_from_uniform_grid(grid)),
+                      (cell_sizes_from_nonuniform_grid(grid) if graded
+                       else cell_sizes_from_uniform_grid(grid))))
+    return cache[0]

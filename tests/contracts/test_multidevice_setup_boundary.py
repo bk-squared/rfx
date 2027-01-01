@@ -101,11 +101,15 @@ def snapshot(value):
     return result
 
 
-def compare(expected, actual, *, metadata=False):
+def compare(expected, actual, *, metadata=False, left_out=False):
+    """``left_out``: a plain call leaves out an absorber stretch of one, which a compiled call multiplies by."""
     assert expected.keys() == actual.keys(), (expected.keys() - actual.keys(), actual.keys() - expected.keys())
     rows = {}
     for path, expected_leaf in expected.items():
         actual_leaf = actual[path]
+        if left_out and expected_leaf is None and actual_leaf is not None:
+            assert path.split('.')[-1].startswith('kappa') and np.all(np.asarray(actual_leaf) == 1), path
+            continue
         if not isinstance(expected_leaf, (jax.Array, np.ndarray)):
             assert (expected_leaf == actual_leaf or
                     isinstance(expected_leaf, float) and isinstance(actual_leaf, float)
@@ -222,7 +226,7 @@ def parity(kind, mesh, count, entry):
             else:
                 actual = jax.block_until_ready(compiled())
         assert len(captures) == 2 and len(statics) == 2
-        host = compare(captures[0], captures[1])
+        host = compare(captures[0], captures[1], left_out=True)
         def comparable(values):
             return {p: a for p, a in values.items() if entry != 'run' or not is_settling(p)}
         returned = compare(comparable(eager), comparable(actual), metadata=True)
@@ -259,6 +263,7 @@ def parity(kind, mesh, count, entry):
     ('lumped_port', 'uniform', 'run'),
     ('pec_box', 'graded', 'forward'),
     ('pec_box', 'uniform', 'run'),
+    ('pmc', 'graded', 'forward'),
     ('thin_film', 'graded', 'forward'),
     ('thin_film', 'uniform', 'run'),
     ('thin_pec_wire', 'graded', 'run'),
@@ -266,15 +271,6 @@ def parity(kind, mesh, count, entry):
 ])
 def test_two_device_setup(kind, mesh, entry):
     parity(kind, mesh, 2, entry)
-
-
-@pytest.mark.parametrize('entry', [
-    entry
-    for entry in ['forward', 'run']
-    if entry != 'run'
-])
-def test_two_device_graded_legacy(entry):
-    parity('pmc', 'graded', 2, entry)
 
 
 @pytest.mark.parametrize('entry, kind, mesh', [

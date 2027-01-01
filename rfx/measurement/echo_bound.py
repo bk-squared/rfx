@@ -166,6 +166,7 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
     cannot exceed the returned requirement; its margin is these stated
     errors plus the one-ULP n_max increment.
     """
+    from rfx.core.jax_utils import eager_setup
     from rfx.core.yee import CellComponents
     from rfx.model.pole_stability import live_maximum
     from rfx.model.volume_medium import largest_permeability, smoothed_volume, wave_permittivity
@@ -204,7 +205,7 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
         response = response + (maximum if mask is None else jnp.where(mask, maximum, 0.))
     invalid = jnp.asarray(False)
     drude = False
-    margin = jnp.float32(np.finfo(np.float32).eps if traced_bins else 0.)
+    margin = np.float32(np.finfo(np.float32).eps if traced_bins else 0.)
     for pole, mask in lp:
         xp = jnp if traced_bins or _live((pole.omega_0, pole.delta, _strength(pole))) else np
         w0, delta = (xp.asarray(v, dtype=np.float64 if xp is np else jnp.float32) for v in (pole.omega_0, pole.delta))
@@ -236,13 +237,13 @@ def realized_echo_bound(grid, materials, *, freqs=(), debye=None, lorentz=None,
             margin = margin + np.finfo(np.float32).eps * jnp.max(
                 jnp.where(w0 > 0, 1 + w0 / jnp.where(
                     delta > 0, delta if traced_bins else 2 * delta, jnp.inf), 0.))
-    values = jnp.sqrt(response * jnp.abs(mu))
+    values = jnp.sqrt(response * eager_setup(lambda xp, cells: xp.abs(cells), mu))
     if valid is not None:
         values = jnp.where(valid, values, 0.)
     n = jnp.maximum(jnp.float32(1.), jnp.max(values))
     for shape_eps in smoothing_eps:
         n = jnp.maximum(n, jnp.sqrt(jnp.max(jnp.asarray(shape_eps, jnp.float32)) * jnp.max(mu)))
-    n = _up(jnp.where(invalid, jnp.inf, n * (1 + margin)))
+    n = _up(jnp.where(invalid, jnp.inf, n * (np.float32(1.) + margin)))
     bound = bound_on_grid(grid, n, configs)
     if lp:
         bound['tau_max'] = jnp.where(drude, jnp.float32(jnp.inf), bound['tau_max'])
@@ -358,19 +359,14 @@ def runner_echo_and_decay_bounds(sim, grid, materials, *, freqs, energy_stop, **
     return bound, bound
 
 
-def sharded_echo_bound(sim, grid, materials, sharded_grid, mesh, *, freqs=None,
+def sharded_echo_bound(sim, grid, materials, layout, mesh, *, freqs=None,
                        debye=None, lorentz=None):
     """Reduce the staged volume arrays collectively, excluding alignment rows."""
     from dataclasses import replace
-    from rfx.stepping.slab import cut
     from rfx.stepping.slab_view import uniform_slab_rows, stack_and_place
-    wrapped = sharded_grid.step_kind == 'wrapped'
-    layout = sharded_grid.layout
 
-    def stage(value, kind):
-        if wrapped:
-            return stack_and_place(value, uniform_slab_rows(layout), mesh, outside=0.)
-        return cut(value, layout, kind, mesh=mesh)
+    def stage(value):
+        return stack_and_place(value, uniform_slab_rows(layout), mesh, outside=0.)
 
     def spec(source):
         rows = []
@@ -380,14 +376,14 @@ def sharded_echo_bound(sim, grid, materials, sharded_grid, mesh, *, freqs=None,
             for name in ('delta', 'kappa'):
                 value = getattr(pole, name, None)
                 if getattr(value, 'ndim', 0) == 3:
-                    fields[name] = stage(value, 'lumped')
+                    fields[name] = stage(value)
             if fields:
                 pole = pole._replace(**fields) if hasattr(pole, '_replace') else replace(pole, **fields)
             rows.append(pole)
-            masks.append(None if mask is None else stage(mask, 'pole_mask'))
+            masks.append(None if mask is None else stage(mask))
         return (rows, masks) if rows else None
 
-    valid = stage(np.ones(grid.shape, dtype=bool), 'pole_mask').astype(bool)
+    valid = stage(np.ones(grid.shape, dtype=bool)).astype(bool)
     return runner_echo_bound(sim, grid, materials, freqs=freqs,
         debye=spec(debye), lorentz=spec(lorentz), valid=valid)
 

@@ -385,3 +385,17 @@ def test_total_radiated_power_positive():
     ff = _make_dipole_ff()
     P = _total_radiated_power(ff)
     assert P[0] > 0, f"P_rad = {P[0]}, expected > 0"
+
+
+@pytest.mark.skipif(not HAS_MPL, reason="matplotlib not installed")
+def test_polar_cuts_share_a_peak():
+    ff = _make_dipole_ff(n_theta=37, n_phi=36)
+    ff.E_theta[:, :, 9] *= 0.1
+    fig = plot_antenna_summary(ff)
+    try:
+        for panel in fig.axes[:2]:
+            e, h = panel.lines
+            assert max(e.get_ydata()) - max(h.get_ydata()) == pytest.approx(20.0)
+        assert any("dB" in label.get_text() for label in fig.axes[0].get_yticklabels())
+    finally:
+        plt.close(fig)

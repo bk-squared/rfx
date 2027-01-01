@@ -49,15 +49,13 @@ ROWS = []
 for _path, _kinds in (
     ('uniform', ('point', 'lumped', 'wire', 'waveguide', 'msl', 'msl-eigenmode',
                  'tfsf-open', 'tfsf-closed')),
-    ('graded', ('point', 'lumped', 'wire', 'waveguide', 'msl', 'tfsf-open')),
+    ('graded', ('point', 'lumped', 'wire', 'waveguide', 'msl', 'msl-eigenmode', 'tfsf-open')),
     ('multi-uniform', ('point', 'lumped', 'wire', 'msl', 'tfsf-closed')),
     ('multi-graded', ('point', 'lumped', 'wire', 'msl')),
 
 ):
     for _kind in _kinds:
-        _entries = ('forward',) if _kind == 'tfsf-closed' else (
-            ('run',) if _kind == 'msl-eigenmode'
-            else ('run', 'forward'))
+        _entries = ('forward',) if _kind == 'tfsf-closed' else ('run', 'forward')
         for _entry in _entries:
             _always = ((_path in ('uniform', 'graded') and _kind == 'lumped') or (_path == 'multi-uniform' and _kind == 'point')
                        or _kind == 'msl-eigenmode')
@@ -87,6 +85,11 @@ def _devices(path):
 
 def _scene(path, kind, *, refusal=False, debye=False):
     graded = path.endswith('graded')
+    if kind == 'msl-eigenmode' and not refusal:
+        from tests.contracts.test_msl_mode_launch import _line
+        sim = _line(small=True, graded=graded)
+        sim.add_probe((.006, .004, .0004), 'ez')
+        return sim
     msl, guide, tfsf = kind.startswith('msl'), kind == 'waveguide', kind.startswith('tfsf')
     domain = (24.3e-3, 13.4e-3, 11.6e-3)
     mesh = {'dx_profile': DX} if graded else {}
@@ -282,23 +285,7 @@ def _compare(path, kind, entry, eps, evidence, *, spectrum=False):
 
 @pytest.mark.parametrize('path,kind,entry,eps', ROWS)
 def test_drive_and_probe(path, kind, entry, eps, evidence):
-    if kind == 'msl-eigenmode':
-        try:
-            for mode in ('plain', 'jit'):
-                sim = _scene(path, kind)
-
-                def call():
-                    return _call(sim, path, entry)
-
-                with pytest.raises(NotImplementedError, match='not yet wired in') as refusal:
-                    (call if mode == 'plain' else jax.jit(call))()
-                evidence[mode + '_refusal'] = _error_details(refusal.value)
-            evidence['status'] = 'pass'
-        except Exception as error:
-            evidence.update(status='fail', **_error_details(error))
-            raise
-    else:
-        _compare(path, kind, entry, eps, evidence)
+    _compare(path, kind, entry, eps, evidence)
 
 
 @pytest.mark.slow
@@ -331,17 +318,13 @@ REFUSALS = []
 for _entry in ('run', 'forward'):
     REFUSALS.append(('uniform', 'coax', _entry, False, False, NotImplementedError,
                      'add_coaxial_port(): domain too short; needs at least 47 line cells; lengthen the line by'))
-REFUSALS.append(('uniform', 'msl-eigenmode', 'forward', False, False, NotImplementedError,
-                 "MSL port mode='eigenmode' is supported on the"))
 for _path in ('multi-uniform', 'multi-graded'):
-    for _kind, _fragment in (('waveguide', 'waveguide'), ('msl-eigenmode', 'magnetic-source channel')):
+    for _kind, _fragment in (('waveguide', 'waveguide'), ('msl-eigenmode', 'transverse current sheet on one device')):
         for _entry in ('run', 'forward'):
             REFUSALS.append((_path, _kind, _entry, False, False, NotImplementedError, _fragment))
 for _entry in ('run', 'forward'):
     REFUSALS.extend([
         ('graded', 'tfsf-oblique', _entry, False, False, ValueError, 'TFSF oblique incidence'),
-        ('graded', 'msl-eigenmode', _entry, False, False, NotImplementedError,
-         "NU MSL S-params support mode='laplace'/'uniform'"),
         ('multi-graded', 'tfsf-open', _entry, False, False, NotImplementedError,
          'TFSF plane-wave sources (add_tfsf_source) are not supported on the graded multi-device lane'),
     ])

@@ -182,8 +182,14 @@ def writeback_form():
     return backend_class().cpml_writeback
 
 
-@partial(jax.custom_jvp, nondiff_argnums=(0,))
-def _apply_ordered_slab(windows, field, values, owners):
+@partial(jax.custom_jvp, nondiff_argnums=(0, 1))
+def _apply_ordered_slab(windows, separate, field, values, owners):
+    """Add the slabs one after another.
+
+    ``separate`` keeps the compiler from merging neighbouring updates: from jaxlib 0.11.2 on it copies the whole
+    field between two merged ones (https://github.com/openxla/xla/issues/50977). The derivative rule calls the plain
+    form, because in a gradient the separation costs time and saves none on the admitted versions.
+    """
     for window, value, owner in zip(windows, values, owners):
         sl = tuple(slice(start, stop) for start, stop in window)
         starts = tuple(window.indices(size)[0] for window, size in zip(sl, field.shape))
@@ -191,14 +197,16 @@ def _apply_ordered_slab(windows, field, values, owners):
         if owner is not None:
             updated = jnp.where(owner, updated, field[sl])
         field = jax.lax.dynamic_update_slice(field, updated, starts)
+        if separate:
+            field = jax.lax.optimization_barrier(field)
     return field
 
 
 @_apply_ordered_slab.defjvp
-def _apply_ordered_slab_jvp(windows, primals, tangents):
+def _apply_ordered_slab_jvp(windows, separate, primals, tangents):
     field, values, owners = primals
     d_field, d_values, _ = tangents
-    out = _apply_ordered_slab(windows, field, values, owners)
+    out = _apply_ordered_slab(windows, False, field, values, owners)
     d_out = d_field
     for window, d_value, owner in zip(windows, d_values, owners):
         sl = tuple(slice(start, stop) for start, stop in window)
@@ -237,4 +245,4 @@ def apply_ordered(field, terms):
                     for term in terms)
     values = tuple(term[1] for term in terms)
     owners = tuple(term[2] if len(term) == 3 else None for term in terms)
-    return _apply_ordered_slab(windows, field, values, owners)
+    return _apply_ordered_slab(windows, True, field, values, owners)

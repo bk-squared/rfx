@@ -407,3 +407,15 @@ class Surface:
         self.normal = tuple(xp.where(closer, n, old) for n, old in zip(normal, self.normal))
         self.distance = (xp.minimum(self.distance, distance) if fill is None
                          else xp.where(closer, distance, self.distance))
+
+
+def _cell_width_pairs(xp, sizes, periodic_axes):
+    """Broadcast preceding/current primal widths at each node."""
+    lengths = []
+    for axis, size in enumerate(sizes):
+        plus = xp.asarray(size)
+        minus = (xp.roll(plus, 1) if 'xyz'[axis] in periodic_axes else
+                 xp.concatenate((plus[:1], plus[:-1])))
+        shape = tuple(len(plus) if a == axis else 1 for a in range(3))
+        lengths.append((minus.reshape(shape), plus.reshape(shape)))
+    return tuple(lengths)

@@ -5,8 +5,8 @@ share them with the validated kernels instead of carrying gated copies:
 
 * ``rfx.boundaries.pec`` — the conductor edge rule, out of
   ``apply_pec_mask``;
-* ``rfx.core.yee.curl_h`` / ``curl_h_nu`` — the curl(H) stencils, out of
-  ``update_e`` / ``update_e_nu``.
+* ``rfx.core.yee.curl_h`` with a width or the graded inverse duals — the
+  curl(H) stencils, out of ``update_e`` / ``update_e_nu``.
 
 These tests pin the refactored functions BYTE-EXACTLY to an inline copy of
 the expressions they replaced (development-methodology refactor rule: a
@@ -50,7 +50,7 @@ import pytest
 
 from tests.contracts.path_equivalence.comparison import array_peak
 
-from rfx.core.yee import MaterialArrays, _diff_bwd_o, _shift_bwd, curl_h, curl_h_nu, edge_averaged_materials, init_state, EPS_0
+from rfx.core.yee import MaterialArrays, _diff_bwd_o, _shift_bwd, curl_h, edge_averaged_materials, init_state, EPS_0
 from rfx.stepping.yee import update_e, update_e_nu
 from rfx.boundaries.pec import apply_pec_mask, realized_pec_edge_masks
 
@@ -191,7 +191,7 @@ def test_curl_h_bit_identity_with_inline_stencil():
                 so, per, bloch)
 
 
-def test_curl_h_nu_bit_identity_with_inline_stencil():
+def test_graded_curl_h_bit_identity_with_inline_stencil():
     rng = np.random.default_rng(680)
     st = _rand_state(rng)
     inv_dx, inv_dy, inv_dz = (
@@ -203,7 +203,7 @@ def test_curl_h_nu_bit_identity_with_inline_stencil():
              - (hz - _shift_bwd(hz, 0)) * inv_dx[:, None, None])
     ref_z = ((hy - _shift_bwd(hy, 0)) * inv_dx[:, None, None]
              - (hx - _shift_bwd(hx, 1)) * inv_dy[None, :, None])
-    got = curl_h_nu(hx, hy, hz, inv_dx, inv_dy, inv_dz)
+    got = curl_h(hx, hy, hz, (inv_dx, inv_dy, inv_dz))
     for g, r in zip(got, (ref_x, ref_y, ref_z)):
         assert np.asarray(g).tobytes() == np.asarray(r).tobytes()
 
@@ -219,7 +219,7 @@ def test_update_kernels_equal_the_shared_curl_and_coefficient_helpers():
     body). The helper-level tests above stay byte-exact (eager vs eager).
 
     WHAT THIS PINS, after #1210. The kernels are assembled from the shared
-    ``curl_h`` / ``curl_h_nu`` stencils and the shared coefficient formula
+    ``curl_h`` stencils, uniform and graded, and the shared coefficient formula
     ``e_update_coeffs``; that assembly is what moves this test. It does NOT
     pin the material-to-edge rule any more — the reference below calls
     ``edge_averaged_materials`` itself, so a change INSIDE that helper moves
@@ -273,7 +273,7 @@ def test_update_kernels_equal_the_shared_curl_and_coefficient_helpers():
         for e_r, s_v, fld, curl in zip(
                 (eps_x, eps_y, eps_z), (sig_x, sig_y, sig_z),
                 (st.ex, st.ey, st.ez),
-                curl_h_nu(st.hx, st.hy, st.hz, inv_dx, inv_dy, inv_dz)):
+                curl_h(st.hx, st.hy, st.hz, (inv_dx, inv_dy, inv_dz))):
             eps = e_r * EPS_0
             loss = s_v * dt / (2.0 * eps)
             ca = (1.0 - loss) / (1.0 + loss)

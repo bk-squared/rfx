@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from rfx._warning_origin import user_stacklevel
 
 from rfx.errors import AccuracyWarning
+from rfx.measurement._drive_reach import shared_drive_samples
 import math
 
 import numpy as np
@@ -58,6 +59,33 @@ def settling_db_from_named_records(named_records, *, dt=None, freqs=None,
                        "skipped_records": list(result.skipped_records)}
 
 
+def _port_plane_points(cfgs, positions):
+    """Points on the recorded planes of all ports; the transit is read along the axis of the driven port.
+
+    A plane across another axis spans its aperture along that one. The configs hold the aperture in cells, so its ends
+    are placed from the port on that axis by the widest cell known there.
+    """
+    axes = {getattr(cfg, "normal_axis", "x"): cfg for cfg in cfgs}
+    points = []
+    for cfg in cfgs:
+        normal = getattr(cfg, "normal_axis", "x")
+        ends = np.zeros((2, 3))
+        for axis, port in axes.items():
+            if axis == normal:
+                continue
+            side = "uv"[("xyz".replace(normal, "")).index(axis)]
+            cell = max(float(np.max(np.asarray(getattr(cfg, f"{side}_widths")))), float(port.normal_pitch or port.dx))
+            for end, name in zip(ends, ("lo", "hi")):
+                end["xyz".index(axis)] = (float(port.source_x_m)
+                                          + (getattr(cfg, f"{side}_{name}") - port.x_index) * cell)
+        for field in positions:
+            for end in ends if len(axes) > 1 else ends[:1]:
+                point = end.copy()
+                point["xyz".index(normal)] = float(getattr(cfg, field))
+                points.append(point)
+    return points
+
+
 def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
                                    return_detail: bool = False, reader=None,
                                    drive_index=None, reference_only=False, _result_axis=False, port_of=None,
@@ -94,15 +122,8 @@ def settling_db_from_port_records(final_cfgs, *, freqs=None, freq_max=None,
         hasattr(cfg, name) and not is_tracer(getattr(cfg, name))
         for cfg in final_cfgs for name in timing_fields)
     source_end = None
-    axes = {getattr(cfg, "normal_axis", "x") for cfg in final_cfgs}
-    if final_cfgs and timing_available and len(axes) == 1:
-        axis = "xyz".index(axes.pop())
-        planes = []
-        for other in final_cfgs:
-            for field in positions:
-                point = np.zeros(3)
-                point[axis] = float(getattr(other, field))
-                planes.append(point)
+    if final_cfgs and timing_available:
+        planes = _port_plane_points(final_cfgs, positions)
         source_end = injection_end(n_record, final_cfgs[0].dt, records=planes,
                                    waveguide_ports=final_cfgs)
     try:
@@ -181,7 +202,9 @@ def _warn_growing_probes(sim, result, series) -> bool:
     warnings.warn(
         "probe record: " + growing_pole_text(poles)
         + "A dielectric near an absorber can hold such a field: compare with a deeper absorber, or end the record "
-        "before the growth matters.",
+        "before the growth matters. Two steady modes closer in frequency than the record can resolve can look the "
+        "same. One check run with twice the record length tells them apart: growth is then named again, two steady "
+        "modes are not.",
         AccuracyWarning, stacklevel=user_stacklevel())
     return True
 
@@ -275,6 +298,7 @@ def drive_end_index(sim, result):
     return end
 
 
+@shared_drive_samples()
 def attach_run_settling_witness(sim, result, *, n_steps=None,
                                  num_periods=None, context="run"):
     """Attach the value witness and warn for requested spectral outputs."""
@@ -372,6 +396,14 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
 
     operation = "forward() call" if context == "forward" else "run"
     groups = _warning_groups(result, witness, every_output, groups)
+    fields = ", ".join(name for name in every_output if name != "S-parameters")
+    if fields and "static_reason" not in witness:
+        from rfx.measurement.static_tail import drive_static_sentence
+        from rfx.sparams._tail_witness import result_read_bins
+        left = drive_static_sentence(sim, dt, realized_n_steps, result_read_bins(result, fields_only=True), fields)
+        if left:
+            import warnings
+            warnings.warn(f"static field on this {operation}: {left}.", AccuracyWarning, stacklevel=user_stacklevel())
     s_untagged = has_s and not any("S-parameters" in g.get("reads", ()) for g in groups)
     for row in groups:
         if row.get('selection') == 'withheld':
@@ -415,9 +447,7 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
                 n_steps=realized_n_steps,
                 num_periods=None if realized_n_steps is not None else num_periods,
                 drive_labels=(
-                    f"worst probe record {row.get('worst_record')}"
-                    + (_LONE_PROBE_NOTE if row.get('worst_record')
-                       in row.get('lone_records', ()) else ""),),
+                    _worst_label(row),),
                 consequence=(
                     f"every DFT-derived quantity of this {operation} — {names}, "
                     "Harminv modes — integrates a cut transient"),
@@ -445,6 +475,12 @@ def attach_run_settling_witness(sim, result, *, n_steps=None,
                 stacklevel=user_stacklevel(),
             )
     return result
+
+
+def _worst_label(row):
+    """What the warning names: the probe whose static field fails, else the worst probe record."""
+    where = row.get("static_where") or row.get("worst_record")
+    return f"worst probe record {where}" + (_LONE_PROBE_NOTE if where in row.get("lone_records", ()) else "")
 
 
 def _warning_groups(result, witness, every_output, groups=None):

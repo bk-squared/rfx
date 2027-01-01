@@ -269,6 +269,8 @@ def _run_s(axis, lane, monkeypatch, *, crop: bool, seen: list):
         })
         return real_loop(hy_plane, hz_plane, **k)
 
+    from tests._msl_voltage_current import record_voltage_and_current_only
+    record_voltage_and_current_only(monkeypatch)
     monkeypatch.setattr(_pp, "init_dft_plane_probe", spy)
     monkeypatch.setattr(_stages, "_prepare_msl_drive", prepare_drive)
     monkeypatch.setattr(_mp, "msl_loop_current", loop_spy)

@@ -115,7 +115,8 @@ class SnapshotAxes:
         Time in seconds of each frame: ``steps * dt`` for E components,
         ``(steps - 1/2) * dt`` for H components.
     dt : float
-        The run's time step in seconds.
+        The run's time step in seconds. Where traced cell widths set the step, ``dt`` and ``times_s`` are JAX
+        values that keep their derivative.
     """
 
     component: str
@@ -266,7 +267,8 @@ def snapshot_axes(grid, snapshot, n_steps: int, *,
     n_steps = int(n_steps)
     if n_steps < 0:
         raise ValueError(f"n_steps must be >= 0, got {n_steps}")
-    dt = float(grid.dt if dt is None else dt)
+    dt = grid.dt if dt is None else dt
+    dt = dt if is_tracer(dt) else float(dt)
     steps = snapshot_frame_steps(n_steps, interval, snapshot.start_step)
     sliced = snapshot.slice_axis is not None and snapshot.slice_index is not None
     axis = int(snapshot.slice_axis) if sliced else None
@@ -304,7 +306,7 @@ def snapshot_axes(grid, snapshot, n_steps: int, *,
             interval=interval,
             n_steps=n_steps,
             steps=_readonly(steps.copy()),
-            times_s=_readonly(times),
+            times_s=times if is_tracer(times) else _readonly(times),
             dt=dt,
         )
     return out

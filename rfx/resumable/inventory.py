@@ -13,7 +13,8 @@ PERSISTED = frozenset((
 REFUSED = frozenset((
     "current_moments", "waveguide_port_accs",
     "tfsf", "rlc_states", "wire_refplane_accs", "_wire_refplane_comp",
-    "coax_sparam_accs", "_coax_sparam_comp", "coax_time_records", "adjoint_settling",
+    "coax_sparam_accs", "_coax_sparam_comp", "coax_time_records", "msl_time_records",
+    "adjoint_settling",
 ))
 RECORDS = frozenset(("dft_time_records", "sparam_time_records"))
 OWNER_KINDS = frozenset(("probe", "point", "dft_plane", "flux", "flux_monitor", "wire",

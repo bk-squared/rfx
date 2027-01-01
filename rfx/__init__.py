@@ -207,6 +207,7 @@ from rfx.probes.probes import (
     FluxMonitor, init_flux_monitor, update_flux_monitor, flux_spectrum,
     subtract_flux_monitors,
 )
+from rfx.core.scale import power_ratio
 from rfx.sparams._port_reference import renormalize_power_waves
 from rfx.sweep import parametric_sweep, SweepResult, plot_sweep
 from rfx.vmap_sweep import vmap_material_sweep, VmapSweepResult
@@ -308,7 +309,7 @@ __all__ = [
     "ParameterSweep", "BatchCaseResult", "run_batch_with_manifest",
     "summarize_batch_manifest",
     "wire_port_voltage", "wire_port_current",
-    "FluxMonitor", "flux_spectrum", "subtract_flux_monitors",
+    "FluxMonitor", "flux_spectrum", "subtract_flux_monitors", "power_ratio",
     "SlabCoefficients", "slab_coefficients",
     "matrix_pencil", "matrix_pencil_from_probe", "MatrixPencilMode",
     "WaveguideMode", "solve_waveguide_modes",

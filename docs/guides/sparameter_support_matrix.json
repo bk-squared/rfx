@@ -111,7 +111,7 @@
       "primitive": "add_msl_port(...)",
       "family": "microstrip_line_port",
       "is_port": true,
-      "support_status": "limited_uniform_experimental_nonuniform_eigenmode_unsupported",
+      "support_status": "limited_uniform_experimental_nonuniform_eigenmode_experimental",
       "calculation_api": [
         "Simulation.compute_msl_s_matrix(...)"
       ],
@@ -120,21 +120,23 @@
       ],
       "supported_configurations": [
         "uniform_yee_rf_specialized",
-        "nonuniform_laplace_feed_experimental"
+        "nonuniform_laplace_feed_experimental",
+        "single_device_uniform_and_graded_eigenmode_experimental"
       ],
-      "validation_status": "The uniform thru test checks band means on one mesh. The chain battery compares with its finest rfx mesh. The openEMS notch comparison uses a different board. Other graded configurations remain experimental. Eigenmode is unsupported.",
+      "validation_status": "The uniform thru test checks band means on one mesh. The chain battery compares with its finest rfx mesh. The openEMS notch comparison uses a different board. Other graded configurations remain experimental. The experimental eigenmode launch has no general accuracy bound.",
       "known_limits": [
         "The 300 µm substrate chain battery compares 100, 50 and 25 µm meshes against the 25 µm result. Only the 100 µm mesh has a drift test. The 254 µm substrate openEMS case cannot establish the notch frequency or transmission accuracy of this board.",
         "The power-wave matrix uses declared port impedances in reference_impedances. The analytic line impedances used to form waves are in line_impedances. The fitted Z0 is diagnostic.",
         "Result.s_params is not used; call compute_msl_s_matrix(...)",
         "outside JAX tracing, reliable[p,k]=false invalidates the whole slice S[:,:,k] (S is solved jointly across drives, #507); the mask covers every driven/port record the solve consumes (#522); true is not an accuracy guarantee",
-        "mode=eigenmode, SBP-SAT subgridding, TFSF, and mixed port families are unsupported",
+        "Experimental mode=eigenmode requires one device and a uniform feed extending through the rear absorber. Use at least 16 rear absorber cells. The waveform is outgoing voltage and impedance sets only the S reference.",
+        "SBP-SAT subgridding, TFSF, and mixed port families are unsupported",
         "the larger strong-reflector staircase-Z0 floor this matrix used to quote is RETIRED (#487: extractor defects fixed in PR #516); a smaller floor survives, tracking |Gamma_implied|=|(Z0-Z0_HJ)/(Z0+Z0_HJ)| on resolvable #487 re-sweep points; the sweep cannot resolve whether the mechanism still holds below its resolution limit (band-mean-Z0 vs band-mean-|S11| comparison, no per-bin trace, and a fitted-Z0 estimator) -- a resolution limit, not a confirmed second mechanism; no single envelope number is published either way, since the floors are fixture-specific; see the msl z0 bias floor sweep investigation",
         "the automatic guard includes full driven-column power; passing it is not an accuracy guarantee",
         "the auto n_probe_offset solves the upstream/downstream clearance interval at driver time and warns loudly when a short feed cannot satisfy both (#469); library witness probes are excluded from preflight advisories and the #332 tail advisory (#470)",
         "surface-impedance (surface_impedance_f0) sheets are applied on this lane's device runs (#679; realized on its node plane by the #677 per-step operator inside run()/forward()); the trace itself must remain hard PEC (a Box volume, a zero-thickness Box, or a PEC add_thin_conductor sheet) because the Ampere-loop current and V span anchor on realized PEC wall planes and an f0 sheet realizes no PEC edge; the lane finds the trace through realized_wall_planes, so a sheet-declared trace works (#931); combination refusals (dispersive, subpixel/conformal, subgridded/distributed) fire at the run-lane entry; a sheet inside a probed span biases the lossless-line N-probe Z0/q fit while the V-I S extraction stays valid; the mixed (wire+MSL junction) lane still refuses f0 sheets"
       ],
-      "evidence_level": "thru-band-means/chain-mesh-sensitivity/notch-cross-comparison/eigenmode-blocked",
+      "evidence_level": "thru-band-means/chain-mesh-sensitivity/notch-cross-comparison/experimental-eigenmode",
       "validation_gaps": [
         "missing independent per-frequency transmission and impedance bounds for the uniform thru and a matching physical reference for the chain battery",
         "missing broader mesh, frequency, and substrate-cell validation outside the cited configurations"
@@ -153,7 +155,7 @@
         "open-stub notch filter on a 254 µm substrate compared with frozen openEMS data (tests/crossval/msl_notch_filter/test_msl_notch_filter.py)",
         "the fitted Z0 and beta are diagnostics and do not enter S (tests/unit/sparams/test_msl_fitted_beta_does_not_enter_s.py)"
       ],
-      "validated_scope": "The openEMS comparison applies to the specified notch filter only. Neither the uniform thru check nor the chain ladder bounds the error in a frequency curve. Other graded configurations are experimental and eigenmode is unsupported.",
+      "validated_scope": "The openEMS comparison applies to the specified notch filter only. Neither the uniform thru check nor the chain ladder bounds the error in a frequency curve. Other graded configurations are experimental and eigenmode is experimental on both meshes.",
       "caveats": [
         "the external notch comparison is characterized, not a tight cross-solver match",
         "low-signal mask semantics are documented in docs/public/measure/s-parameters.mdx#low-signal-msl-bins",
@@ -279,7 +281,7 @@
       ],
       "validation_status": "Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown. The one-port TEM-line reflection comparison with ideal loads and frozen Meep magnitudes shows mixed refinement trends. See the coaxial reflection table in support_matrix.md. It is differentiable through eps_scale. The older single-plane V/I S-matrix API has been removed. compute_coaxial_two_port(...) (issue #489 stage 2) is a separate, two-drive through-line extension -- not covered by the 1-port evidence above -- whose own label is VALIDATED WITH SCOPE after its external-referee, mesh-refinement, wiring-pin, and AD legs all closed; see its own known_limits entry and tests/unit/sparams/test_coax_two_port_smatrix.py. The separate coax<->MSL transition lane (compute_coax_msl_transition) stays EXPERIMENTAL, diagnostic-only regardless of this promotion.",
       "known_limits": [
-        "run() and forward() coax ports are experimental. Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown. One device, one coax port and no other S-port family, on a uniform mesh or on a graded one whose cells are uniform throughout the feed; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.",
+        "run() and forward() coax ports are experimental. Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown. One device, one coax port and no other S-port family, on a uniform mesh or on a graded one whose cells are uniform throughout the feed; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override. The port fills its bore with lossless PTFE (eps_r 2.1): leave the bore empty or draw PTFE there. Any other permittivity, a conductivity, a pole, chi3 or mu_r other than 1 there is refused.",
         "compute_coaxial_line_reflection(...) requires exactly one registered coaxial port with face='top' and no mixed port family",
         "compute_coaxial_line_reflection(...) is not a general multi-port coaxial network solver",
         "compute_coaxial_line_reflection(...) requires mode='3d', solver='yee', precision='float32', stencil_order=2, a uniform grid, and boundary='cpml' with cpml_layers > 0",

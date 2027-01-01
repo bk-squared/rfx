@@ -207,7 +207,7 @@ def test_mutation_bars(mutation, scene, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(__import__(__name__, fromlist=['compare_records']), 'compare_records',
                           lambda *args: [])
-            parity(scene, 'uniform', 2, 1050, patch, mutate)
+            parity(scene, 'uniform', 2, 4200, patch, mutate)
         assert compare_records is original
         print('mutation M9 T1 GREEN B2-a', flush=True)
     else:

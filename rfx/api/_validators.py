@@ -60,6 +60,14 @@ def _require_integral_param(name: str, value: object) -> int:
     return int(value)
 
 
+def _require_flag(name: str, value: object) -> bool:
+    """Return ``value`` as bool: True, False, 1 or 0. Text such as ``"false"`` would count as true."""
+    if not isinstance(value, (bool, np.bool_, Integral)) or value not in (0, 1):
+        hint = "; write true or false, without quotes" if isinstance(value, str) else ""
+        raise TypeError(f"{name} must be true or false, got {value!r}{hint}")
+    return bool(value)
+
+
 def _require_positive_finite_scalar(name: str, value: object) -> float:
     """Return ``value`` as a finite positive Python float."""
     if isinstance(value, (bool, np.bool_)):

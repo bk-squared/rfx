@@ -10,6 +10,7 @@ from rfx import LorentzPoleMap, Simulation, drude_pole_map, lorentz_pole_map
 from rfx.core.yee import init_materials
 from rfx.materials.lorentz import drude_pole, init_lorentz, pole_update_coeffs
 from rfx.model.materials import EdgePoles, e_update_coefficient_at, with_components
+from rfx.model.pole_support import coefficient_box, on_grid
 
 EPS0 = 8.8541878128e-12
 WP = 2 * np.pi * 3e9
@@ -52,7 +53,8 @@ def _capture_c2(kind, monkeypatch):
             capture_scan(sim, 1, patch)
         finally:
             sys.setprofile(previous)
-    electric = [r for r in records['electric'] if np.shape(r['result'].c[0])[-3:] == grid.shape][-1]
+    electric = [r for r in records['electric'] if np.shape(r['result'].ca[0]) == grid.shape][-1]
+    box = electric['result'].box
     c = electric['result'].c
     realized = [r for r in records['realize'] if r['result'] is not None
                 and r['local']['kind'] == 'Lorentz' and r['result'].coefficients is not None
@@ -64,9 +66,12 @@ def _capture_c2(kind, monkeypatch):
     maps = records['map'][realized['offsets']['map']:]
     assert len(maps) == 1
     m = maps[0]['local']
-    return dict(w=tuple(np.asarray(v) for v in m['weights']), c=tuple(np.asarray(v) for v in c),
+    assert all(lo > 0 and hi < n for (lo, hi), n in zip(box.bounds, grid.shape))
+    widths = tuple(d[lo - 1:hi] for d, (lo, hi) in zip(widths, box.bounds))
+    assert np.shape(m['k']) == tuple(len(d) for d in widths)
+    return dict(w=tuple(np.asarray(v)[1:, 1:, 1:] for v in m['weights']), c=tuple(np.asarray(v) for v in c),
                 k=np.asarray(m['k']), delta=np.asarray(m['delta']), ks=float(m['ks']), dt=float(m['dt']),
-                widths=widths, high_wall=local['high_wall'])
+                widths=widths, high_wall=(False,) * 3)
 
 
 def _four_cell_mean(values, widths, component, high_wall):
@@ -118,8 +123,8 @@ def test_c2_graded_float64_coefficients(kind, monkeypatch):
             ke = m['ks'] * w64
             c64 = EPS0 * ke * m['dt']**2 / (1 + de * m['dt'])
             rows.append(dict(component=('Ex', 'Ey', 'Ez')[comp],
-                             w=_float64_distance(m['w'][comp], w64),
-                             c=_float64_distance(m['c'][comp][0], c64)))
+                             w=_float64_distance(m['w'][comp], w64[1:, 1:, 1:]),
+                             c=_float64_distance(m['c'][comp][0], c64[1:, 1:, 1:])))
         record(f'C2-{kind}', dict(rows=rows))
         for row in rows:
             assert row['w'] <= 17, row
@@ -189,6 +194,14 @@ def test_p1_constant_coefficients(graded, callables):
     assert_rig_pole_layout(state, 1)
 
 
+def whole_window(values, box, shape):
+    """Arrays of a box's averaging window, which starts one row before it, on the whole grid."""
+    box = coefficient_box(box)
+    if box is None:
+        return values
+    return [on_grid(np.asarray(v)[1:, 1:, 1:], box, shape, np.nan) for v in values]
+
+
 @pytest.mark.parametrize('graded', [False, True], ids=['uniform', 'graded'])
 def test_p2c_touching_damping_and_p8_sampling(graded, monkeypatch):
     import rfx.materials.lorentz as lorentz
@@ -206,8 +219,9 @@ def test_p2c_touching_damping_and_p8_sampling(graded, monkeypatch):
         return pole_update_coeffs(omega_0, delta, kappa, dt, field_dtype)
     monkeypatch.setattr(lorentz, 'pole_update_coeffs', observe)
     monkeypatch.setattr('rfx.model.dispersive_poles.pole_update_coeffs', observe)
-    coeffs, _ = init(pole, grid, mask)
+    coeffs, state = init(pole, grid, mask)
     assert len(observed_delta) == 3
+    observed_delta = whole_window(observed_delta, state.box, grid.shape)
     assert isinstance(coeffs.damping, tuple) and isinstance(coeffs.restoring, tuple)
     worst_delta = 0.
     worst_damping = 0
@@ -263,8 +277,9 @@ def test_p2c_lorentz_restoring_per_component(graded, monkeypatch):
         return pole_update_coeffs(omega_0, delta, kappa, dt, field_dtype)
     monkeypatch.setattr(lorentz, 'pole_update_coeffs', observe)
     monkeypatch.setattr('rfx.model.dispersive_poles.pole_update_coeffs', observe)
-    coeffs, _ = init(pole, grid, mask)
+    coeffs, state = init(pole, grid, mask)
     assert len(observed_delta) == 3
+    observed_delta = whole_window(observed_delta, state.box, grid.shape)
     assert isinstance(coeffs.restoring, tuple) and len(coeffs.restoring) == 3
     restoring = [np.asarray(v) for v in coeffs.restoring]
     assert all(not np.array_equal(restoring[a], restoring[b]) for a, b in ((0, 1), (0, 2), (1, 2)))

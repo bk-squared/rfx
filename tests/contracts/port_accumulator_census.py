@@ -58,6 +58,7 @@ def _spectrum(node):
     return any(n.endswith('_dft') or 'sparam_acc' in n or 'sparam_comp' in n
                for n in names) or bool(names & {
                    'acc', 'old_ref', 'old_vp', 'wire_refplane_accs', 'wire_sparams',
+                   'GRADED_PORT_SPECTRA', 'graded_port_spectra',
                    'lumped_sparam_v', 'lumped_sparam_i'})
 
 

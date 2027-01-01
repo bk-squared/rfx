@@ -226,11 +226,9 @@ def run_until_decay_reference(
         drives=StepDrives(
             _reference_drives(_setup.src_meta, src_waveforms.T),
             _reference_drives(_setup.mag_src_meta, mag_src_waveforms.T)),
-        use_fast_he=False,
         use_snapshot=False,
         use_monitor=True,
         use_flux_window=False,
-        fast_coeffs=None,
         flux_meta=flux_meta_decay if use_flux_monitors else (),
         monitor_component=monitor_component,
         mon_idx=mon_idx,

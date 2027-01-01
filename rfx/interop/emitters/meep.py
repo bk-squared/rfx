@@ -366,7 +366,7 @@ def _plan_media(document: dict, used: set[str], unit_m: float) -> tuple[dict[str
         if name not in registered and name not in library:
             raise _refuse(f"the material {name!r}", "it is in neither 'materials' nor 'material_library'")
         payload = _keys(registered.get(name, library.get(name)), what,
-                        ("eps_r", "sigma", "mu_r", "chi3", "debye_poles", "lorentz_poles"))
+                        ("eps_r", "sigma", "mu_r", "chi3", "debye_poles", "lorentz_poles"), ("chi3_zero_given",))
         sigma = _num(payload["sigma"], f"{what}.sigma")
         chi3 = _num(payload["chi3"], f"{what}.chi3")
         if payload["debye_poles"]:

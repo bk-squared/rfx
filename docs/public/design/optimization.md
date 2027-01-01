@@ -111,7 +111,7 @@ nothing is left.
 |---|---|
 | `n_steps` / `num_periods` | record length per iteration (default 20 periods at `freq_max`). Fewer steps use less memory, but the run must still contain the response you optimize. |
 | `jit` | default `None`: compile the loss and gradient once and reuse them in every iteration, on one device (`distributed=True` stays uncompiled). Much faster on real models. See the caveats below. |
-| `checkpoint_segments` | segmented checkpointing on a uniform mesh, for about `sqrt(n_steps)` memory at about 2x compute. Must divide `n_steps`. See [Reduce Memory Use](/rfx/run/memory-and-speed/). |
+| `checkpoint_segments` | segmented checkpointing by a number of segments, on a uniform or a non-uniform mesh on one device, for about `sqrt(n_steps)` memory at about 2x compute. Must divide `n_steps`. See [Reduce Memory Use](/rfx/run/memory-and-speed/). |
 | `checkpoint_every` | segmented checkpointing by a chunk length in steps, on a uniform or a non-uniform mesh. It need not divide `n_steps`. |
 | `n_starts=N`, `seed` | The first start uses your initial latent. The rest use the seed. With multiple starts, the default ranks final designs with one extra forward per eligible start. This can compile a separate function. The scores stay out of `loss_history`. |
 | `best_iterate=True` | return the lowest-loss iterate visited, not the last one. |
@@ -314,7 +314,7 @@ port and produces no S-parameters. To measure the load, add a port with
 `add_port(..., impedance=Z0)` and read S11 from `forward(port_s11_freqs=...)`.
 Scalar component values enter the gradient through `rlc_values_override`, keyed
 by the 0-based order of the `add_lumped_rlc` calls. Keys you leave out keep the
-registered value. This works on the uniform, single-device `forward()` path.
+registered value. This works on one device, on a uniform or a graded mesh.
 
 **Where the element stands decides what S11 measures.** On the port's own edge
 the element is counted in S11, in parallel with the port. To make it the load at

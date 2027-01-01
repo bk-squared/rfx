@@ -124,7 +124,11 @@ def _alive_at_identification(records, kw):
 
 
 def test_two_record_lengths_keep_their_copies_inside_the_stage0_estimate():
-    """At 250,000 samples, the copies alive as each identification starts leave one record copy of the estimate for its window."""
+    """At 250,000 samples, the copies alive as each identification starts leave one record copy of the estimate for its window.
+
+    A first unmeasured run keeps first-use imports out.
+    """
+    _alive_at_identification(*_full_rank(256))
     records, kw = _two_lengths()
     samples = sum(r.size for _, r in records)
     alive, _, result = _alive_at_identification(records, kw)

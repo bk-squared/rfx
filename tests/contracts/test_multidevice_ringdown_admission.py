@@ -5,22 +5,22 @@ import pytest
 
 from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx.ringdown import refuse_run_request, refuse_forward_request
-from rfx.ringdown._distributed import UNIFORM_PORTS, LEGACY_PORTS, MULTIPROCESS, UNTIL_IDENTIFIED
+from rfx.ringdown._distributed import UNIFORM_PORTS, MULTIPROCESS, UNTIL_IDENTIFIED
 from tests._multi_device_scene import host_devices
-from tests._multidevice_ringdown import scene, evaluate
+from tests._multidevice_ringdown import SOFT_SOURCE, scene, evaluate
 
 pytestmark = pytest.mark.distributed
 
 
-@pytest.mark.parametrize('path', ['graded', 'uniform', 'legacy'])
+@pytest.mark.parametrize('path', ['graded', 'uniform', 'soft_source', 'magnetic_wall'])
 def test_supported_request_checks(path):
     devices = host_devices(2)
     sim, _, spec, _, _ = scene(path)
-    refuse_run_request(sim, spec, devices=devices, until_decay=None, compute_s_params=path != 'legacy')
+    refuse_run_request(sim, spec, devices=devices, until_decay=None, compute_s_params=path not in SOFT_SOURCE)
     refuse_forward_request(sim, spec, distributed=True, devices=devices, emit_time_series=True)
 
 
-@pytest.mark.parametrize('path', ['graded', 'legacy'])
+@pytest.mark.parametrize('path', ['graded', 'soft_source'])
 def test_distributed_completion_needs_recorded_channels(path, before_step):
     devices = host_devices(2)
     sim, _, spec, _, _ = scene(path)
@@ -38,7 +38,7 @@ def test_distributed_probe_completion_refuses_mixed_port(entry, before_step):
         evaluate(sim, 'graded', entry, 16, devices, spec=spec)
 
 
-@pytest.mark.parametrize('case', ['uniform_ports', 'legacy_ports', 'legacy_ntff', 'multiprocess'])
+@pytest.mark.parametrize('case', ['uniform_ports', 'multiprocess'])
 def test_same_named_refusal_before_stepping(case, monkeypatch):
     devices = host_devices(2)
     from rfx.stepping import prepared
@@ -50,16 +50,6 @@ def test_same_named_refusal_before_stepping(case, monkeypatch):
     if case == 'uniform_ports':
         sim._ports.append(replace(sim._ports[0], excite=False))
         message = UNIFORM_PORTS
-    elif case.startswith('legacy'):
-        from rfx.boundaries.spec import BoundarySpec
-        sim._boundary_spec = BoundarySpec(x='pec', y='pmc', z='pec')
-        if case == 'legacy_ntff':
-            sim, _, spec, _, _ = scene('legacy', ntff=True)
-            sim._boundary_spec = BoundarySpec(x='pec', y='pmc', z='pec')
-            path = 'legacy'
-            message = 'Graded multi-device NTFF require the wrapped step; PMC is not supported'
-        else:
-            message = LEGACY_PORTS
     else:
         from rfx.runners import distributed_v2
         monkeypatch.setattr(distributed_v2, '_spans_other_processes', lambda devices: True)
@@ -82,7 +72,7 @@ def test_until_identified_refused_before_stepping(monkeypatch):
     assert str(error.value) == UNTIL_IDENTIFIED
 
 
-@pytest.mark.parametrize('option', ['checkpoint', 'checkpoint_every', 'checkpoint_segments'])
+@pytest.mark.parametrize('option', ['checkpoint', 'checkpoint_segments'])
 def test_uniform_forward_keeps_existing_option_refusal(option, monkeypatch):
     from tests._multidevice_ringdown import record_length, BINS
     from rfx.stepping import prepared
@@ -92,7 +82,7 @@ def test_uniform_forward_keeps_existing_option_refusal(option, monkeypatch):
     def step(*args, **kwargs):
         pytest.fail('unsupported option reached stepping')
     monkeypatch.setattr(prepared, 'advance', step)
-    values = {'checkpoint': True, 'checkpoint_every': 7, 'checkpoint_segments': 2}
+    values = {'checkpoint': True, 'checkpoint_segments': 2}
     messages = []
     for completion in (None, spec):
         options = dict(checkpoint=False)

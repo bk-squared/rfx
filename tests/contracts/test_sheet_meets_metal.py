@@ -4,14 +4,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, CurvedPatch, GaussianPulse, PolylineWire, Simulation
+from rfx import Box, CurvedPatch, Cylinder, GaussianPulse, PolylineWire, Simulation
 from rfx.boundaries.spec import BoundarySpec
 
 H, ACROSS, TALL = 1e-3, 4, 18
 
 
 def _masks(parts, length, *, periodic=False, axis="y", widths=None, heights=None, z_periodic=False):
-    """Edge masks of ``("box", start, stop, bottom, top)``, in mm."""
+    """Edge masks, in mm: ``("bend", start, stop, lowest, radius)`` or ``("box", start, stop, bottom, top)``."""
     def point(s, w, z):
         return tuple(v*H for v in ((s, w, z) if axis == "x" else (w, s, z)))
     faces = {"x": "pec", "y": "pec", "z": "periodic" if z_periodic else "pec", axis: "periodic" if periodic else "pec"}
@@ -19,8 +19,11 @@ def _masks(parts, length, *, periodic=False, axis="y", widths=None, heights=None
     options |= {} if heights is None else {"dz_profile": heights*H}
     sim = Simulation(domain=point(length, ACROSS, TALL), dx=H, freq_max=8e9, snap="declared",
                      boundary=BoundarySpec(**faces), **options)
-    for _, start, stop, bottom, top in parts:
-        sim.add(Box(point(start, 0., bottom), point(stop, ACROSS, top)), material="pec")
+    for kind, start, stop, a, b, *side in parts:
+        side = side or (0., ACROSS)
+        sim.add(CurvedPatch(center=point((start + stop)/2, sum(side)/2, a), length=(stop - start)*H,
+                            width=(side[1] - side[0])*H, radius=b*H, axis=axis) if kind == "bend" else
+                Box(point(start, side[0], a), point(stop, side[1], b)), material="pec")
     record = sim.realized_geometry()
     assert not record.refused
     masks = [np.asarray(m) for m in record.edge_masks]
@@ -43,8 +46,13 @@ def _is_closed(masks, length, periodic):
     return all(k < TALL - 1 for _, k in reached)
 
 
+def _bend(start, stop, top, slack):
+    half = (stop - start)/2
+    radius = max(half*slack, half/.985)
+    return "bend", start, stop, top - radius + np.sqrt(radius**2 - half**2), radius
+
 @pytest.mark.parametrize("seed", range(24))
-def test_a_screen_of_sheets_solids_and_upright_sheets_is_closed(seed):
+def test_a_screen_of_sheets_solids_bends_and_upright_sheets_is_closed(seed):
     draw = np.random.default_rng(200 + seed)
     length, periodic, axis = int(draw.integers(12, 25)), bool(seed % 2), "xy"[seed // 2 % 2]
     heights = np.r_[1., np.tile([.8, 1.2], 8), 1.] if seed % 3 == 0 else None
@@ -55,13 +63,14 @@ def test_a_screen_of_sheets_solids_and_upright_sheets_is_closed(seed):
     ends = start + np.array([*ends, length])
     parts, last = [], None
     for a, b in zip(ends, ends[1:], strict=False):
-        kind = draw.choice([k for k in ("sheet", "solid", "step") if k != last])
+        kind = draw.choice([k for k in ("sheet", "solid", "bend", "step") if k != last])
         last, drop, rise = kind, *draw.uniform(1.2, 3, 2)
         if kind == "step":
             parts.append(("box", a, b, top - drop, top - drop))
             parts += [("box", v, v, top - drop, top) for v in ((a % length, b % length) if periodic else (a, b))]
         else:
-            parts.append(("box", a, b, top, top) if kind == "sheet" else ("box", a, b, top - drop, top + rise))
+            parts.append(_bend(a, b, top, draw.uniform(1.02, 3)) if kind == "bend" else
+                         ("box", a, b, top, top) if kind == "sheet" else ("box", a, b, top - drop, top + rise))
     assert _is_closed(_masks(parts, length, periodic=periodic, axis=axis, heights=heights), length, periodic)
 
 
@@ -111,9 +120,11 @@ def _box(*v):
     return Box(tuple(c*H for c in v[:3]), tuple(c*H for c in v[3:]))
 
 
-def _solved(shapes, **sides):
-    """Edge masks of the model and the nodes of each shape."""
-    sim = Simulation(domain=(18*H,)*3, dx=H, freq_max=8e9, snap="declared", boundary=BoundarySpec(**(dict.fromkeys("xyz", "pec") | sides)))
+def _solved(shapes, widths=None, **sides):
+    """Edge masks of the model and the nodes of each shape. ``widths`` gives the cells of all three axes, in mm."""
+    options = {} if widths is None else {f"d{a}_profile": np.array(widths)*H for a in "xyz"}
+    sim = Simulation(domain=(18*H,)*3, dx=H, freq_max=8e9, snap="declared",
+                     boundary=BoundarySpec(**(dict.fromkeys("xyz", "pec") | sides)), **options)
     for shape in shapes:
         sim.add(shape, material="pec")
     record = sim.realized_geometry()
@@ -334,6 +345,17 @@ def test_moved_mirrored_doubled_or_split_drawings_give_the_same_edges(seed):
         np.testing.assert_array_equal(m, n)
 
 
+def test_a_round_post_through_a_step_leaves_the_screen_closed_in_every_order():
+    screen = [_box(0, 0, 7.09, 7.08, 18, 7.09), _box(7.08, 0, 7.09, 7.08, 18, 9.74), _box(7.08, 0, 9.74, 18, 18, 9.74)]
+    post = Cylinder((7.08*H, 10.03*H, 7.09*H), 1.12*H, 4.45*H, "z")
+    orders = [_solved(screen[:i] + [post] + screen[i:])[0] for i in range(4)]
+    for masks in orders[1:]:
+        for one, other in zip(orders[0], masks, strict=True):
+            np.testing.assert_array_equal(one, other)
+    alone, _ = _solved(screen)
+    assert all((m | ~a).all() for m, a in zip(orders[0], alone, strict=True))
+
+
 def _screen(end, *, loss=None, mesh=None):
     options = {} if mesh is None else {"dx_profile": mesh[0], "nominal_profiles": {"x": mesh[1]}}
     sim = Simulation(domain=(.020, ACROSS*H, .014), dx=H, freq_max=15e9, boundary="pec", snap="declared", **options)
@@ -375,15 +397,14 @@ def test_the_joint_follows_a_traced_mesh():
 @pytest.mark.parametrize("start", [8, 9, 9.3, 13])
 def test_the_steps_of_a_bend_beside_an_upright_sheet_follow_the_cell(start, monkeypatch):
     """On this mesh the nodes at 9 and 13 mm differ from the typed numbers in the last bit. The number of steps may not follow that."""
-    drawn, lengths = CurvedPatch.to_staircase, []
+    drawn = CurvedPatch.to_staircase
 
     def steps(self, dx):
-        lengths.append(dx)
         assert dx > H/100, "the bend would be cut into millions of steps"
         return drawn(self, dx)
 
     monkeypatch.setattr(CurvedPatch, "to_staircase", steps)
     left = float(f"{start/1000:.4f}")
     bend = CurvedPatch(center=(.009, .009, .004), length=.010, width=.008, radius=.006)
-    _solved([bend, Box((left, .0063, .0012), (left + .003, .0063, .0046))])
-    assert lengths
+    _, (one, other) = _solved([bend, Box((left, .0063, .0012), (left + .003, .0063, .0046))])
+    assert one.any() and other.any()

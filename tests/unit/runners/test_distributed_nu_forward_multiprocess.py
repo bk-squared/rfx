@@ -6,7 +6,6 @@ host gather is used inside the objective (only owned gradient shards are saved).
 Distributed initialization must precede any import that might initialize JAX's backend.
 """
 
-import inspect
 import math
 import re
 import json
@@ -30,8 +29,9 @@ import pytest
 
 from rfx.runners import distributed_nu as nu
 from rfx.stepping import slab as slab_placement
+from rfx.stepping import slab_gather
 from tests.unit.runners.test_distributed_nu_forward_arguments import loop_program as _loop_program
-from tests.unit.runners.test_distributed_nu_forward_staging import _model, _select_legacy_poles_cpml
+from tests.unit.runners.test_distributed_nu_forward_staging import _model
 
 pytestmark = pytest.mark.distributed
 ROOT = Path(__file__).resolve().parents[3]
@@ -191,15 +191,15 @@ def _memory(mode, expected_bytes="[]"):
 
 def _mutate(kind):
     """Process-local fault injection; exiting the child discards the mutation."""
-    if kind == "spacing":
-        from rfx.stepping import slab_graded_legacy_loop
+    if kind == "closure":
+        from rfx.runners import _distributed_nu_wrapped as wrapped
+        original = wrapped.wrap
 
-        source = inspect.getsource(slab_graded_legacy_loop.run_graded_legacy_slab_loop)
-        new = source.replace(
-            '(inv_dx_sharded, inv_dy_rep, inv_dz_rep,\n         inv_dx_h_sharded, inv_dy_h_rep, inv_dz_h_rep) = spacings[:6]',
-            '(_, inv_dy_rep, inv_dz_rep,\n         inv_dx_h_sharded, inv_dy_h_rep, inv_dz_h_rep) = spacings[:6]')
-        assert new != source, "mutation target not found: spacing"
-        exec(new, vars(slab_graded_legacy_loop))
+        def capturing(*args, **kwargs):
+            advance, held = original(*args, **kwargs), jnp.ones((4, 4, 4))
+            return lambda *a, **k: advance(*a, **k) if held.ndim else None
+
+        wrapped.wrap = capturing
     elif kind == "halo":
         original = slab_placement._halo
 
@@ -241,45 +241,45 @@ def _child(mode, *args, devices=2):
     print(run.stdout)
 
 
-@pytest.mark.source_scan
 @pytest.mark.parametrize("devices", [2, pytest.param(3, marks=pytest.mark.slow)])
 def test_sharded_overrides_match_local_trace_and_gradient(devices):
     """Direct halo equality makes the seam contract observable even when a short trace happens not to encounter a particular material ghost."""
     _child("parity", devices=devices)
 
 
-@pytest.mark.source_scan
 @pytest.mark.slow
 def test_sharded_transformed_primals():
     _child("transforms")
 
 
-@pytest.mark.source_scan
 @pytest.mark.parametrize("mode,expected_bytes", [
     pytest.param("plain", None, id="plain"),
     pytest.param("grad", None, id="grad"),
     pytest.param("jit-epsilon_box-uniform-2", [20280], id="jit-epsilon_box-uniform-2"),
     pytest.param("jit-epsilon_box-graded-2", [16900], id="jit-epsilon_box-graded-2",
-        marks=pytest.mark.xfail(strict=True, reason="#2486 graded multi-device material arrays under a caller's jax.jit are embedded ghost-padded as whole-domain literals")),
+        marks=pytest.mark.xfail(jax.__version_info__ < (0, 12, 2), strict=True, reason="#2486 graded multi-device material arrays under a caller's jax.jit are embedded ghost-padded as whole-domain literals")),
     pytest.param("jit-thin_pec_wire-uniform-2", [5070, 5070], id="jit-thin_pec_wire-uniform-2"),
     pytest.param("jit-thin_pec_wire-graded-2", [5408, 5408], id="jit-thin_pec_wire-graded-2"),
     pytest.param("jit-lumped_port-uniform-2", [20280], id="jit-lumped_port-uniform-2"),
     pytest.param("jit-lumped_port-graded-2", [16900], id="jit-lumped_port-graded-2",
-        marks=pytest.mark.xfail(strict=True, reason="#2486 graded multi-device material arrays under a caller's jax.jit are embedded ghost-padded as whole-domain literals")),
+        marks=pytest.mark.xfail(jax.__version_info__ < (0, 12, 2), strict=True, reason="#2486 graded multi-device material arrays under a caller's jax.jit are embedded ghost-padded as whole-domain literals")),
     pytest.param("jit-epsilon_box-uniform-3", [22308], id="jit-epsilon_box-uniform-3"),
     pytest.param("jit-epsilon_box-graded-3", [16900], id="jit-epsilon_box-graded-3",
-        marks=pytest.mark.xfail(strict=True, reason="#2486 graded multi-device material arrays under a caller's jax.jit are embedded ghost-padded as whole-domain literals")),
+        marks=pytest.mark.xfail(jax.__version_info__ < (0, 12, 2), strict=True, reason="#2486 graded multi-device material arrays under a caller's jax.jit are embedded ghost-padded as whole-domain literals")),
     pytest.param("jit-debye-uniform-2", [20280, 5070], id="jit-debye-uniform-2",
-        marks=pytest.mark.xfail(strict=True, reason="#2486 multi-device dispersive coefficients under a caller's jax.jit are embedded as whole-domain literals")),
+        marks=pytest.mark.xfail(jax.__version_info__ < (0, 12, 2), strict=True, reason="#2486 multi-device dispersive coefficients under a caller's jax.jit are embedded as whole-domain literals")),
     pytest.param("jit-debye-graded-2", [16900, 4225], id="jit-debye-graded-2",
-        marks=pytest.mark.xfail(strict=True, reason="#2486 multi-device dispersive coefficients under a caller's jax.jit are embedded as whole-domain literals")),
+        marks=pytest.mark.xfail(jax.__version_info__ < (0, 12, 2), strict=True, reason="#2486 multi-device dispersive coefficients under a caller's jax.jit are embedded as whole-domain literals")),
     pytest.param("jit-lorentz-uniform-2", [20280], id="jit-lorentz-uniform-2",
-        marks=pytest.mark.xfail(strict=True, reason="#2486 multi-device dispersive coefficients under a caller's jax.jit are embedded as whole-domain literals")),
+        marks=pytest.mark.xfail(jax.__version_info__ < (0, 12, 2), strict=True, reason="#2486 multi-device dispersive coefficients under a caller's jax.jit are embedded as whole-domain literals")),
     pytest.param("jit-lorentz-graded-2", [16900], id="jit-lorentz-graded-2",
-        marks=pytest.mark.xfail(strict=True, reason="#2486 multi-device dispersive coefficients under a caller's jax.jit are embedded as whole-domain literals")),
+        marks=pytest.mark.xfail(jax.__version_info__ < (0, 12, 2), strict=True, reason="#2486 multi-device dispersive coefficients under a caller's jax.jit are embedded as whole-domain literals")),
 ])
 def test_no_whole_domain_buffer_at_loop(mode, expected_bytes):
-    """An earlier material-input measurement gives byte lists ordered independently of packing."""
+    """An earlier material-input measurement gives byte lists ordered independently of packing.
+
+    From JAX 0.12.2 on, ``step_scan`` hands the loop its constant arrays as operands, so none is a literal (#2486).
+    """
     if mode.startswith("jit-"):
         _child("memory", mode, json.dumps(expected_bytes), devices=int(mode.rsplit("-", 1)[1]))
     else:
@@ -317,12 +317,10 @@ def test_one_setup_loop_scenes(scene):
 
 
 def test_forward_does_not_gather_final_state(monkeypatch):
-    _select_legacy_poles_cpml(monkeypatch)
-
     def forbidden(*args, **kwargs):
         raise AssertionError("forward gathered the final fields")
 
-    monkeypatch.setattr(nu, "gather_final_field", forbidden)
+    monkeypatch.setattr(slab_gather, "gather_final_field", forbidden)
     sim = _model()
     eps = sim.shard_distributed_override(_host_inputs(sim)[0])
     assert np.isfinite(_trace(sim, eps)).all()
@@ -397,10 +395,9 @@ def test_vmap_over_a_traced_mask_matches_single_calls():
         _within(np.asarray(f(jnp.asarray(mask))), member)
 
 
-@pytest.mark.source_scan
 @pytest.mark.slow
 @pytest.mark.parametrize("kind,gate,error", [
-    ("spacing", "closure", "captures"), ("halo", "parity", "ulp"),
+    ("closure", "closure", "captures"), ("halo", "parity", "ulp"),
     ("whole", "memory", "whole-domain buffer"),
 ])
 def test_mutations_trip_gates(kind, gate, error):
@@ -518,21 +515,19 @@ if __name__ == "__main__":
         _worker(*args)
     elif mode == "mutation":
         kind, gate, error = args
-        with pytest.MonkeyPatch.context() as patch:
-            _select_legacy_poles_cpml(patch)
-            _mutate(kind)
-            try:
-                if gate == "parity":
-                    _parity()
-                elif gate == "memory":
-                    _memory("plain")
-                else:
-                    records = _loop_program.__wrapped__(SimpleNamespace(param=("mixed", None, 0)))
-                    assert not records["captures"], f"captures: {records['captures']}"
-            except AssertionError as failure:
-                assert error in str(failure), str(failure)
-                print(f"MUTATION_RED {kind}: {failure}; process-local mutation discarded on exit")
+        _mutate(kind)
+        try:
+            if gate == "parity":
+                _parity()
+            elif gate == "memory":
+                _memory("plain")
             else:
-                raise AssertionError(f"mutation {kind} survived gate {gate}")
+                records = _loop_program.__wrapped__(SimpleNamespace(param=("mixed", None, 0)))
+                assert not records["captures"], f"captures: {records['captures']}"
+        except AssertionError as failure:
+            assert error in str(failure), str(failure)
+            print(f"MUTATION_RED {kind}: {failure}; process-local mutation discarded on exit")
+        else:
+            raise AssertionError(f"mutation {kind} survived gate {gate}")
     else:
         raise AssertionError(mode)

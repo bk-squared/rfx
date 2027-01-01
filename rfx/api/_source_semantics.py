@@ -187,7 +187,8 @@ def guard_float16_drive(specs, field_dtype, what):
     import jax
     import jax.numpy as jnp
 
-    rows = [spec.waveform if hasattr(spec, "waveform") else spec[-1] for spec in specs]
+    from rfx.core.drives import stored_samples
+    rows = [stored_samples(spec.waveform if hasattr(spec, "waveform") else spec[-1]) for spec in specs]
     if not any(isinstance(row, jax.core.Tracer) for row in rows):
         guard_float16_peak(max(float(np.max(np.abs(np.asarray(row)), initial=0)) for row in rows), what)
         return specs

@@ -21,7 +21,6 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
-from scipy.signal import decimate as scipy_decimate
 
 
 from rfx.measurement.matrix_pencil import (

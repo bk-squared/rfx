@@ -108,8 +108,8 @@ that does not change with φ. Realized gain (`antenna_gain(..., input_power=...)
 does not integrate over the sphere and takes any angles.
 
 For optimization, `compute_far_field_jax(..., max_phase_bytes=4e9)` is the
-differentiable version. The byte budget splits the theta grid into chunks to
-bound memory; the result is the same. For a directivity objective use
+differentiable version. The byte budget splits the directions into batches to
+bound memory; the result is the same to rounding. `compute_far_field` splits them by itself. For a directivity objective use
 `maximize_directivity(theta_target, phi_target, log_ratio=True)`, so the
 gradient sees changes in total radiated power. See
 [Inverse Design](/rfx/design/optimization/).

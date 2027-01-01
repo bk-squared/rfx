@@ -76,7 +76,7 @@
         },
         "msl_s_matrix": {
           "status": "experimental",
-          "limits": "Experimental for mode='laplace' or mode='uniform'. The 254 µm substrate notch comparison does not cover the 300 µm chain battery. See the S-parameter contract for the individual checks. The eigenmode path is refused."
+          "limits": "Experimental for mode='laplace' or mode='uniform'. The 254 µm substrate notch comparison does not cover the 300 µm chain battery. See the S-parameter contract for the individual checks. Experimental eigenmode runs on one device with the strip and substrate continuing through the rear absorber."
         },
         "coaxial_port": {
           "status": "unsupported",

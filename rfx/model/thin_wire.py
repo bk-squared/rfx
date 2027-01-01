@@ -59,10 +59,10 @@ def _feeds(sim, grid, metal_edges):
         cells = (wire_port_realized_cells(grid, port) if port.extent is not None else
                  [field_index(grid, port.position, port.component)])
         cells = tuple(tuple(c) for c in cells if not metal_edges[axis][tuple(c)])
-        yield axis, cells, port.radius
+        yield axis, cells
     for load in sim._lumped_rlc:
         cell = tuple(field_index(grid, load.position, load.component))
-        yield "xyz".index(load.component[1]), (cell,), None
+        yield "xyz".index(load.component[1]), (cell,)
 
 
 def incident_edges(wires, metal_edges, shape, periodic):
@@ -88,7 +88,7 @@ def live_feed(axis, cells, incident):
 
 
 def _network(wires, ports, metal_edges, shape, periodic):
-    """The incident edges of every wire node, the nodes of the ports and the edges that keep their storage."""
+    """The incident edges of every wire node, the nodes of the ports and the ports' own edges."""
     incident, owners = incident_edges(wires, metal_edges, shape, periodic)
     groups = list(range(len(wires)))
 
@@ -102,17 +102,12 @@ def _network(wires, ports, metal_edges, shape, periodic):
         for index in rest:
             groups[group(index)] = group(first)
 
-    port_nodes, protected = set(), set()
-    for axis, cells, radius in ports:
+    port_nodes, own = set(), set()
+    for axis, cells in ports:
         nodes: set = set()
         for cell in live_feed(axis, cells, incident):
             nodes.update((cell, _step(cell, axis, 1, shape, periodic)))
-            protected.add((axis, cell))
-            if radius is not None:
-                for t in range(3):
-                    if t != axis:
-                        for side in (-1, 1):
-                            protected.add((axis, _step(cell, t, side, shape, periodic)))
+            own.add((axis, cell))
         port_nodes.update(nodes)
         join(sorted(set().union(*(owners.get(node, ()) for node in nodes))))
     for touching in owners.values():
@@ -126,7 +121,7 @@ def _network(wires, ports, metal_edges, shape, periodic):
                              zip(node, delta, shape, periodic))
                 if len({group(index) for index in here | owners.get(near, set())}) > 1:
                     raise ValueError("PEC PolylineWire radius requires two cells between disjoint wires")
-    return incident, port_nodes, protected
+    return incident, port_nodes, own
 
 
 def _metal(grid, cells, sheets, periodic):
@@ -202,7 +197,7 @@ def build_wire_factors(sim, grid, sizes, wires, cells, sheets, dtype):
     shape = grid.shape
     periodic = tuple(a in grid.periodic_axes for a in "xyz")
     metal, metal_edges = _metal(grid, cells, sheets, periodic)
-    incident, port_nodes, protected = _network(
+    incident, port_nodes, own = _network(
         wires, _feeds(sim, grid, metal_edges), metal_edges, shape, periodic)
     electric: dict = {}
     magnetic: dict = {}
@@ -245,7 +240,7 @@ def build_wire_factors(sim, grid, sizes, wires, cells, sheets, dtype):
         for (axis, cell), parts in shares.items():
             if (axis, cell) in edges or metal_edges[axis][cell]:
                 continue
-            if (axis, cell) in protected:
+            if (axis, cell) in own:
                 electric[axis, cell] = 1.
                 continue
             offset = 0 if cell == node else -1

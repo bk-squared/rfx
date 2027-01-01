@@ -68,9 +68,8 @@ def test_laplace_source_uses_wall_span_for_voltage_and_load(direction, n_sub, gr
     assert voltage == pytest.approx(1., rel=1e-12)
     loaded = setup_msl_port(grid, port, materials, mode_profile=profile)
     sigma = np.asarray(cell_totals(loaded, "sigma"))-np.asarray(materials.sigma)
-    power = sum(
-        sigma[cell] * ez[cell[width_axis]-profile["j_grid_lo"], cell[2]-lower]**2
-        * grid.dx**3 for cell in profile["cell_indices"])
+    assert np.count_nonzero(sigma) == 9 * n_sub
+    power = np.sum(sigma, dtype=float) * grid.dx**3 * (voltage / (n_sub * grid.dx))**2
     assert voltage**2/power == pytest.approx(port.impedance, rel=1e-6)
     assert not np.any(sigma[:, :, :lower])
     assert not np.any(sigma[:, :, upper:])
@@ -130,9 +129,8 @@ def _graded_board(direction, z_ratio):
 def test_graded_source_voltage_and_load_use_actual_walls(direction, z_ratio):
     """The upper integration bound comes from metal, not profile dimensions.
 
-    Read Joule volumes from the E-update metrics independently of the
-    source's dual-spacing helper. This checks the modal load identity;
-    it does not claim that the static profile is an exact NU eigenmode.
+    Read series resistances from the E-update metrics independently of
+    the launch field distribution.
     """
     grid, port, materials, centre, (lower, upper) = _graded_board(direction, z_ratio)
     profile = compute_msl_mode_profile(grid, port, 3.66)
@@ -147,12 +145,13 @@ def test_graded_source_voltage_and_load_use_actual_walls(direction, z_ratio):
     loaded = setup_msl_port(grid, port, materials, mode_profile=profile)
     sigma = np.asarray(cell_totals(loaded, "sigma"))-np.asarray(materials.sigma)
     inv_x, inv_y = np.asarray(grid.inv_dx), np.asarray(grid.inv_dy)
-    power = 0.
-    for cell in profile["cell_indices"]:
-        field = ez[cell[width_axis]-profile["j_grid_lo"], cell[2]-lower]
-        volume = dz[cell[2]]/(float(inv_x[cell[0]])*float(inv_y[cell[1]]))
-        power += float(sigma[cell])*field**2*volume
-    assert voltage**2/power == pytest.approx(port.impedance, rel=1e-6)
+    resistance = {}
+    for cell in map(tuple, np.argwhere(sigma)):
+        w = cell[width_axis]
+        area = 1. / (float(inv_x[cell[0]]) * float(inv_y[cell[1]]))
+        resistance[w] = resistance.get(w, 0.) + dz[cell[2]] / (sigma[cell] * area)
+    assert set(resistance) == set(range(4, 11))
+    assert 1 / sum(1 / r for r in resistance.values()) == pytest.approx(port.impedance, rel=1e-6)
     assert not np.any(sigma[:, :, :lower])
     assert not np.any(sigma[:, :, upper:])
 
@@ -278,7 +277,7 @@ def test_direct_coax_msl_consumer_uses_the_physical_substrate_span(monkeypatch):
     assert seen == ["-x"]
 
 
-def test_laplace_load_includes_fringe_power_outside_trace():
+def test_laplace_fringe_carries_no_load_power_outside_trace():
     grid, port, materials, _, (lower, upper), _ = _board("+x", 4, 8)
     profile = compute_msl_mode_profile(grid, port, 3.66, pad_y_cells=4)
     loaded = setup_msl_port(grid, port, materials, mode_profile=profile)
@@ -290,7 +289,7 @@ def test_laplace_load_includes_fringe_power_outside_trace():
         field = ez[j - profile["j_grid_lo"], k - lower]
         power_by_width[j] = power_by_width.get(j, 0.) + sigma[cell] * field**2 * grid.dx**3
     assert set(power_by_width) == set(range(4, 21))
-    assert sum(power_by_width[j] for j in range(4, 8)) > 0.
-    assert sum(power_by_width[j] for j in range(17, 21)) > 0.
-    assert sum(power_by_width.values()) == pytest.approx(1 / 50., rel=1e-6)
+    assert np.any(ez[:4]) and np.any(ez[-4:])
+    assert {j for j, power in power_by_width.items() if power > 0} == set(range(8, 17))
+    assert not np.any(sigma[:, :8]) and not np.any(sigma[:, 17:])
     assert upper - lower == 4

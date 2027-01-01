@@ -15,6 +15,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.core.dft_utils import dft_window_weight as _dft_window_weight
+from rfx.core.jax_utils import setup_zeros
 from rfx.core.scale import Scaled, scaled_sums, wave_ratio
 from rfx.measurement.dft import admit_window, phase as _dft_phase, accumulate as _accumulate, compensated_add
 from rfx.measurement.plan import field_channel
@@ -201,6 +202,10 @@ def port_current(state, grid: Grid, port: LumpedPort,
                  periodic=(False, False, False)) -> jnp.ndarray:
     """Current through the lumped port via Ampere's law loop integral.
 
+    For the graded time step, follow make_graded_step.graded_port_samples
+    in rfx.stepping.graded and its before_sources reference. This standalone
+    read uses the same signed H weights from ports.lumped_wire_owner.
+
     Integrates H around the port cell with the backward-difference curl
     convention ``update_e()`` in ``yee.py`` uses — INCLUDING its
     out-of-domain padding, which goes through ``_diff_bwd_o`` ->
@@ -319,14 +324,17 @@ class PortVIReplayBundle(NamedTuple):
     """Raw V/I phasors captured alongside a production S-matrix.
 
     ``voltages`` and ``currents`` use shape
-    ``(n_driven, n_ports, n_freqs)`` and follow the public
-    ``rfx.port_vi_dump`` replay convention: voltage is positive into the DUT,
-    current is positive into the DUT, and
-    ``S[receiver_port, driven_port, frequency_index]``.
+    ``(n_driven, n_ports, n_freqs)``; S is
+    ``S[receiver_port, driven_port, frequency_index]``. The current is positive
+    into the DUT. The voltage has the opposite sign to the terminal voltage
+    that belongs to this current: ``V / I`` of a passive one-port has a
+    negative real part. The current leaves out what flows in the port's own cell.
 
     ``drive_source_voltages`` ``(n_driven, n_freqs)`` are the drives' source
-    voltages, positive into the DUT like ``voltages``. S follows from the two
-    and the time step ``dt`` alone (``rfx.measurement.port_waves``).
+    voltages, in the sign of ``voltages``. S follows from the two and the time
+    step ``dt`` alone (``rfx.measurement.port_waves``). A replay from V and I
+    without them needs ``diagonal_frame="driven_terminal"``; the default reads
+    a driven port as about ``1 / S11``.
     """
 
     s_params: jnp.ndarray
@@ -628,6 +636,7 @@ def init_dft_plane_probe(
     dft_window_alpha: float = 0.25,
     region: tuple[int, int, int, int] | None = None,
     image: int = 0,
+    stored: bool = True,
 ) -> DFTPlaneProbe:
     """Create a DFT plane probe.
 
@@ -646,13 +655,16 @@ def init_dft_plane_probe(
         Static half-open crop in the transverse plane axes.
     image : int
         Cells between the declared coordinate and ``index``.
+    stored : bool
+        False leaves the zeros it starts from to the time loop, as a NumPy view of one number.
     """
     plane_shape = dft_plane_shape(grid_shape, axis, region)
     nf = len(freqs)
     _cdtype = jnp.complex128 if jax.config.x64_enabled else jnp.complex64
-    acc = jnp.zeros((nf,) + plane_shape, dtype=_cdtype)
+    from rfx.measurement.accumulators import unstored_zeros
+    zeros = setup_zeros if stored else unstored_zeros
     return DFTPlaneProbe(
-        accumulator=acc, compensation=jnp.zeros_like(acc), freqs=freqs,
+        accumulator=zeros((nf,) + plane_shape, _cdtype), compensation=zeros((nf,) + plane_shape, _cdtype), freqs=freqs,
         component=component, axis=axis, index=index,
         total_steps=int(dft_total_steps),
         window=admit_window(dft_window),
@@ -1557,7 +1569,8 @@ def extract_s_matrix(
 
     Notes
     -----
-    Replay-bundle voltages and currents are positive into the DUT.
+    Replay-bundle currents are positive into the DUT, the voltages have the opposite
+    sign to the terminal voltage (:class:`PortVIReplayBundle`).
 
     This interface accumulates directly; Simulation.run() and
     Simulation.forward() use compensated accumulation.

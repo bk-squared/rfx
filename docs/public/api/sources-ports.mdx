@@ -154,8 +154,11 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
   absorber.
 - `reference_plane_cells=N`: opt-in reference planes for the S of wire ports,
   S11 included, in `run()` and `forward()` on a uniform mesh on one device.
-  Set it on every port: at least two, all wire ports. `ringdown=` is refused with it. See the
-  [generated reference](/rfx/api/generated/).
+  Set it on every port: at least two, all wire ports. `ringdown=` is refused with it.
+  The waves are split and carried to the port with the impedance and propagation constant of the line's own
+  mode, solved on its cross-section, so the phase of S11 of a short or an open is right at every frequency.
+  A warning names a port whose line is measured from the two planes instead, and planes that stand in a
+  near field. See the [generated reference](/rfx/api/generated/).
 
 For a one-cell lumped port, use `sim.port_terminal_readback()` to inspect its
 PEC contacts and discrete load. Preflight reports
@@ -210,8 +213,8 @@ example above does (it has no line, so it shows only the placement). An element 
 counted in S11, in parallel with the port.
 
 For gradients with respect to R, L or C, pass
-`forward(rlc_values_override={index: {"R": R, "L": L, "C": C}})` on the
-uniform single-device path. That changes the element; it still does not make
+`forward(rlc_values_override={index: {"R": R, "L": L, "C": C}})` on one
+device, with a uniform or a graded mesh. That changes the element; it still does not make
 it a port.
 
 ### Microstrip ports
@@ -233,10 +236,11 @@ a short probe array downstream of the feed.
   z.
 - `impedance`: the port's reference impedance in ohms. S is referred to it;
   the line's analytic impedance is reported as `line_impedances`.
-- `mode`: `"laplace"` (default, quasi-TEM) or `"uniform"`. On a graded mesh
-  `"uniform"` gives the declared load; the default does not. `"eigenmode"`
-  does not run: its solver is not wired in, and every call raises
-  `NotImplementedError`.
+- `mode`: `"laplace"` (default, quasi-TEM) or `"uniform"`. Both place the
+  declared load only under the realized strip, on uniform and graded meshes.
+  The mode sets how the drive voltage is distributed from ground to strip. `"eigenmode"`
+  is the experimental mode launch: one device, with the strip and substrate
+  continuing unchanged through the rear absorber.
 - `n_probe_offset`, `n_probe_spacing`: in cells. Left at `None`, each is set
   from a length and counted again at run time in the cells where the probes
   lie. The offset starts at the larger of five substrate heights, over which
@@ -245,7 +249,8 @@ a short probe array downstream of the feed.
   λ/8/(`n_probes` − 1). On an axis that is not graded, the S-parameter
   calculators then move the offset to the middle of the interval that keeps
   the deepest probe at least λg/4 from the nearest reflector, when a reflector
-  bounds it, and widen the spacing toward a total span of
+  bounds it (metal more than two substrate heights beside the strip is not
+  one), and widen the spacing toward a total span of
   (`n_probes` − 1)·λg/4, with λg the guided wavelength at `freq_max`. On a
   mesh graded along the line neither step runs: the count uses the uniform
   cells beside the feed when the probes stay inside them; otherwise the counts
@@ -371,7 +376,7 @@ planes and `normalize`.
 
 `add_coaxial_port(...)` builds a coax line, a feed with a matched load, a TEM drive and voltage planes in experimental single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. With `pin_length=0` a post drawn from the plane joins the line there; name it in `terminates`. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane using the built line impedance, then renormalize it to `impedance`. The load behind the feed absorbs what the device sends back: up to 16 GHz it returns at most 0.012 of the wave on 0.5 mm cells and 0.005 on 1/3 mm (default line). The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
 
-One device, one coax port and no other S-port family, on a uniform mesh or on a graded one whose cells are uniform throughout the feed; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.
+One device, one coax port and no other S-port family, on a uniform mesh or on a graded one whose cells are uniform throughout the feed; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override. The port fills its bore with lossless PTFE (eps_r 2.1): leave the bore empty or draw PTFE there. Any other permittivity, a conductivity, a pole, chi3 or mu_r other than 1 there is refused.
 
 Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown.
 
@@ -513,7 +518,9 @@ print(np.abs(refl.s11))
   all twelve planes between the load and the source.
 - `dx = 0.35 mm` puts about 4 cells across the 1.42 mm annulus. Keep at least
   4. `status` reads `"under_resolved"` below about 3.5 and `"contaminated"`
-  when the field is not a clean single TEM mode at some frequency. Check that it reads `"passed"`.
+  when the field is not a clean single TEM mode at some frequency
+  or the record ends while the line still rings, and `"undetermined"` when the settling
+  check cannot judge the record, usually because it is too short. Check that it reads `"passed"`.
 - rfx warns when |S11| is above 1.01. Below that, inspect `status`, `recurrence_residual` and `s11` yourself.
 
 ## Limits

@@ -49,13 +49,13 @@ def test_t3_hand_count_and_planner_cotangents():
 def test_extra_cotangent_adds_working_set_and_carry_on_the_calibrated_term(graded, options):
     """Per-cell c (320 B/cell whole grid, 192 B/cell box, GPU jax 0.10.2) is unchanged by B.
 
-    A box adds the index of the step, 4 bytes for each of the 99 steps.
+    The index of the step adds 4 bytes for each of the 99 steps; only a box under one checkpoint is a bound without it.
     """
     sim = scene(graded)
     one = sim.estimate_ad_memory(99, cotangents=1, **options)
     three = sim.estimate_ad_memory(99, cotangents=3, **options)
     cells = math.prod(sim._build_realized_grid().shape)
-    fixed = 192 * cells + 4 * 99 if "design_box" in options else 320 * cells
+    fixed = (192 if "design_box" in options else 320) * cells + 4 * 99
     assert one.ad_fixed_gb * 1e9 == pytest.approx(fixed)
     assert one.calibration == "calibrated (GPU, jax 0.10.2)"
     assert (one.cotangents, three.cotangents) == (1, 3)

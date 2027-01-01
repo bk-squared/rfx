@@ -5,7 +5,6 @@ import math
 import jax
 import jax.numpy as jnp
 import numpy as np
-from scipy.optimize import brentq
 
 
 def sensitivity_truncation_error(t_over_tau, detuning_halfwidths=0.0):
@@ -70,6 +69,7 @@ def required_t_over_tau(error=0.01, detuning_halfwidths=0.0):
     Float64 limits: error below about 1e-300 or |detuning| above about 1e300
     under- or overflows and the root is not meaningful.
     """
+    from scipy.optimize import brentq
     error, d = float(error), float(detuning_halfwidths)
     if not 0 < error < 1 or not math.isfinite(d):
         raise ValueError("error must be in (0, 1); detuning_halfwidths must be finite")

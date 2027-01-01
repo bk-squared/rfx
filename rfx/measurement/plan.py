@@ -28,8 +28,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx._internal._grid_metric import field_index, plane_index
+from rfx._internal._grid_metric import field_index
 from rfx.measurement.plane_records import dft_plane_shape
+from rfx.measurement.setup import plane_placement
 from rfx.model.graded_admission import host_cells
 
 
@@ -336,12 +337,12 @@ def _index(grid, position):
     return tuple(int(i) for i in indices)
 
 
-def _plane_nodes(grid, axis, index, component, region=None, weights=None):
+def _plane_nodes(grid, axis, index, component, region=None, weights=None, with_area=True):
     axes = [a for a in range(3) if a != axis]
     sizes = tuple(len(host_cells(grid, a)) for a in axes)
     lo, hi, low, high = region or (0, sizes[0], 0, sizes[1])
     from rfx.model.graded_admission import refuse_window_cells
-    for a, start, stop in zip(axes, (lo, low), (hi, high)):
+    for a, start, stop in zip(axes, (lo, low), (hi, high)) if with_area else ():
         refuse_window_cells(grid, a, slice(start, stop), "waveguide ports plane owner")
     cells = [np.asarray(host_cells(grid, a)) for a in axes]
     u = np.repeat(np.arange(lo, hi, dtype=np.int32), high-low) % sizes[0]
@@ -353,7 +354,7 @@ def _plane_nodes(grid, axis, index, component, region=None, weights=None):
     return NodeArrays(component=np.full(len(u), _COMPONENTS.index(component), dtype=np.int8),
                       i=i, j=j, k=k,
                       weight=np.ones(len(u)) if weights is None else np.asarray(weights).ravel(),
-                      area=cells[0][u] * cells[1][v])
+                      area=cells[0][u] * cells[1][v] if with_area else None)
 
 
 def _pec_edges(sim, grid):
@@ -468,13 +469,13 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
                             (field_channel(entry.component,
                                      (Node(entry.component, *field_index(grid, entry.position, entry.component), 1.0),),
                                      e_time_offset=0., h_time_offset=0.),)))
+    from rfx.api._spec import _LineModePlaneEntry
     for i, entry in enumerate(sim._dft_planes):
-        axis = 'xyz'.index(entry.axis)
-        index = plane_index(grid, axis, entry.coordinate, entry.component)
-        region = getattr(sim, '_dft_plane_regions', {}).get(entry.name)
+        axis, index, region = plane_placement(sim, grid, entry)
         dft_plane_shape(grid.shape, axis, region)
         channel = field_channel(entry.component,
-                          _plane_nodes(grid, axis, index, entry.component, region), box=(axis, index, region),
+                          _plane_nodes(grid, axis, index, entry.component, region,
+                                       with_area=not isinstance(entry, _LineModePlaneEntry)), box=(axis, index, region),
                           e_time_offset=0., h_time_offset=0.)
         owners.append(Owner(f'dft_plane:{i}', 'dft_plane', (channel,),
                             _frequencies(sim, entry)))

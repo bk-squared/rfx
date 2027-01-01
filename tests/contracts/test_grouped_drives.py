@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from rfx.core.drives import drives_from_sources, inject_drives
+from rfx.core.jax_utils import rounded_value
 from rfx.core.yee import MaterialArrays, init_state
 from rfx.grid import Grid
 from rfx.simulation import SourceSpec, ProbeSpec
@@ -25,11 +26,14 @@ def per_cell(state, drives, wave_t):
                    for n in range(drives.wave_id[c].shape[0])]
     else:
         ordered = sorted((int(w), c, n) for c in drives.nodes
-                         for n, w in enumerate(np.asarray(drives.wave_id[c])))
+                         for n, w in enumerate(np.asarray(drives.owner[c])))
     for _, c, n in ordered:
         field = getattr(state, c)
         idx = tuple(axis[n] for axis in drives.nodes[c])
-        value = drives.coef[c][n] * wave_t[drives.wave_id[c][n]]
+        value = wave_t[drives.wave_id[c][n]]
+        for factor in () if drives.factors is None else drives.factors[c]:
+            value = rounded_value(value * factor[n])
+        value = drives.coef[c][n] * value
         state = state._replace(**{c: field.at[idx].add(value.astype(field.dtype))})
     return state
 
@@ -38,7 +42,6 @@ _LAYOUT_MODULES = (
     'rfx.core.drives', 'rfx.simulation', 'rfx.stepping.uniform_loop',
     'rfx.stepping.graded_setup', 'rfx.vmap_sweep', 'rfx.stepping.vmap_scan',
     'rfx.stepping.subgrid_jit',
-    'rfx.stepping.slab_graded_legacy_loop', 'rfx.stepping.slab_update',
 )
 _INJECTOR_MODULES = ('rfx.simulation', 'rfx.stepping.graded')
 
@@ -48,8 +51,13 @@ def use_per_cell_reference(monkeypatch):
     reference = importlib.import_module('tests.unit.runners._until_decay_reference')
     layout_modules = [importlib.import_module(name) for name in _LAYOUT_MODULES]
     injector_modules = [importlib.import_module(name) for name in _INJECTOR_MODULES]
-    def layout(meta, dtype, **_kwargs):
-        return reference._reference_drives(meta, np.empty(0, dtype=dtype))
+    def layout(meta, dtype, shared=None, **_kwargs):
+        drives = reference._reference_drives(meta, np.empty(0, dtype=dtype))
+        if shared is None:
+            return drives
+        return drives._replace(
+            wave_id={c: shared.column[ids] for c, ids in drives.wave_id.items()},
+            factors={c: [f[ids] for f in shared.factors] for c, ids in drives.wave_id.items()})
     for module in layout_modules:
         monkeypatch.setattr(module, 'drive_layout', layout)
         if hasattr(module, 'inject_drives'):

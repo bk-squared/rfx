@@ -1,9 +1,11 @@
 """Microstrip line (MSL) port: 2D distributed port geometry, mode-profile
 solve, and probe/current primitives.
 
-Unlike the 1-cell-transverse ``WirePort``, the MSL port covers the full
+The Laplace or uniform MSL port covers the full
 trace cross-section (y × z under the trace) and distributes the total
-port impedance Z0 as conductivity over the cross-section cells. After
+port impedance Z0 as conductivity over the cross-section cells.
+The experimental eigenmode launch uses an unloaded current sheet in
+``msl_mode_launch``. After
 the FDTD run, downstream probe planes are used to extract the
 propagation constant β, characteristic impedance Z0, and the wave
 amplitudes.
@@ -30,13 +32,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 
 from rfx.sources._laplace import _solve_laplace_2d
 from rfx.sources.msl_current import msl_loop_current as msl_loop_current
-from rfx.sources.msl_half_strip import msl_half_strip, msl_solved_width
+from rfx.sources.msl_half_strip import msl_half_strip, msl_solved_width, solved_width_bounds
 from rfx.sources.msl_half_strip import msl_node_widths as msl_node_widths
 
 from rfx.core.yee import EPS_0, MU_0
@@ -244,10 +245,10 @@ def _msl_grid_geometry(grid):
     return tuple(np.asarray(x, dtype=np.float64) for x in coords[:3]), sizes
 
 
-def _msl_normal_bounds(grid, port):
+def _msl_normal_bounds(grid, port, *, geometry=None):
     """Snap the two physical conductor planes by the sheet rule."""
     from rfx.geometry.rasterize_grid import _local_cell, _nearest_plane
-    axes, sizes = _msl_grid_geometry(grid)
+    axes, sizes = geometry or _msl_grid_geometry(grid)
     nodes = axes[2]
     if len(nodes) < 2 or not np.isfinite([port.z_lo, port.z_hi]).all():
         raise ValueError("MSL port requires finite ground/trace planes on a resolved normal axis")
@@ -278,13 +279,15 @@ def validate_msl_port_geometry(grid, port, *, pec_edge_masks=None,
 
     Conductor sheet footprints are closed node intervals.
     """
+    from rfx.measurement._msl_section_model import before_msl_geometry
+    before_msl_geometry(pec_edge_masks)
     from rfx.preflight.msl_codes import msl_geometry_error, msl_text
     from rfx.boundaries.pec import realized_wall_planes
-    from rfx.geometry.coverage import box_axis_sheet_nodes
     from rfx.model.conductors import SheetConductors
 
-    nodes, _ = _msl_grid_geometry(grid)
-    span = msl_cross_section_span(grid, port)
+    geometry = _msl_grid_geometry(grid)
+    nodes, _ = geometry
+    span = _msl_span(grid, port, geometry, name=name)
     ip, iw = span["prop_idx"], span["width_idx"]
     p, lower, upper = span["i_feed"], span["n_lo"], span["n_hi"]
     label = f"MSL port {name!r}" if name is not None else "MSL port"
@@ -313,22 +316,7 @@ def validate_msl_port_geometry(grid, port, *, pec_edge_masks=None,
     if "z_hi" in faces:
         domain_planes.add(grid.shape[2]-1)
 
-    width_nodes = nodes[iw]
-    if span["width_axis"] in getattr(grid, "periodic_axes", ""):
-        width_nodes = np.append(width_nodes, float(grid.domain[iw]))
-    widths = np.flatnonzero(box_axis_sheet_nodes(width_nodes, port.y_lo, port.y_hi))
-    if not len(widths):
-        raise msl_geometry_error(
-            msl_text(
-                "attachment_width",
-                owner=label,
-            ),
-            subject=name,
-        )
-    widths = sorted({int(w) % len(nodes[iw]) for w in widths} | {span["w_centre"]})
-    if (span["width_axis"] in getattr(grid, "periodic_axes", "")
-            and 0 in span["width_nodes"]):
-        widths = sorted(set(widths) | {0})
+    widths = span["width_nodes"]
     for axis, indices in ((ip, [p]), (iw, widths)):
         for side, boundary_node in (("lo", 0), ("hi", grid.shape[axis]-1)):
             face = f"{'xyz'[axis]}_{side}"
@@ -509,37 +497,58 @@ def _msl_yz_cells(grid, port: MSLPort) -> list[tuple[int, int, int]]:
 
     Substrate-normal electric edges span consecutive nodes with the trace-plane node as the exclusive upper edge bound.
     """
-    prop, width, normal, _sign = msl_axis_roles(port.direction)
-    ip = _MSL_AXIS_INDEX[prop]
-    iw = _MSL_AXIS_INDEX[width]
-    inr = _MSL_AXIS_INDEX[normal]
+    return msl_cross_section_span(grid, port)["cells"]
 
-    from rfx._internal._periodic import interval_indices
-    y_lo, y_hi = msl_solved_width(grid, port)
-    lo_idx, hi_idx = interval_indices(
-        grid, msl_physical_point(port.direction, port.feed_x, y_lo, port.z_lo),
-        msl_physical_point(port.direction, port.feed_x, y_hi, port.z_hi))
-    i_feed = int(lo_idx[ip])
-    w_a, w_b = sorted((int(lo_idx[iw]), int(hi_idx[iw])))
-    widths = list(range(w_a, w_b + 1))
-    if width in getattr(grid, 'periodic_axes', ''):
-        widths = list(dict.fromkeys(w % grid.shape[iw] for w in widths))
-    n_a, n_b = _msl_normal_bounds(grid, port)
 
-    if n_b <= n_a:
-        raise ValueError(
-            "MSL port has no substrate-normal edge between its ground and "
-            "trace planes; resolve the substrate on the mesh."
-        )
-    cells = []
-    for w in widths:
-        for n in range(n_a, n_b):
-            cell = [0, 0, 0]
-            cell[ip] = i_feed
-            cell[iw] = int(w)
-            cell[inr] = int(n)
-            cells.append((cell[0], cell[1], cell[2]))
-    return cells
+def _msl_width_nodes(grid, port, iw, nodes, centre, half, name):
+    """Closed sheet footprint and registered centre, in order before seam folding."""
+    from rfx._internal._periodic import interval_coordinates
+    from rfx.geometry.coverage import box_axis_sheet_nodes
+    from rfx.preflight.msl_codes import msl_geometry_error, msl_text
+
+    lo, hi = interval_coordinates(grid, iw, *solved_width_bounds(port, nodes, half))
+    size = len(nodes)
+    periodic = "xyz"[iw] in getattr(grid, "periodic_axes", "")
+    if periodic:
+        nodes = np.append(nodes, float(grid.domain[iw]))
+    else:
+        for end in (lo, hi):
+            if not nodes[0] <= end <= nodes[-1]:
+                _msl_position_to_index(grid, msl_physical_point(
+                    port.direction, port.feed_x, end, port.z_lo))
+    selected = np.flatnonzero(box_axis_sheet_nodes(nodes, lo, hi))
+    if not selected.size:
+        label = f"MSL port {name!r}" if name is not None else "MSL port"
+        raise msl_geometry_error(msl_text("attachment_width", owner=label), subject=name)
+    if periodic and centre == 0 and selected[0] != 0:
+        centre = size
+    ordered = np.union1d(selected, [centre])
+    return tuple(dict.fromkeys(int(w) % size for w in ordered))
+
+
+def _msl_width_aperture(grid, port, iw, nodes, half):
+    """First node and node count of the declared width, with its ends rounded to nodes.
+
+    A sheet covers the nodes inside the width; a metal volume covers both nodes
+    of each cell whose centre it holds, by the rule and the band of
+    ``half_open_volume_mask``. Both lie in this range, so a current loop around
+    it encloses all the metal.
+    """
+    from rfx._internal._grid_metric import half_open_volume_mask
+    from rfx._internal._periodic import interval_coordinates, interval_indices
+    corners = [msl_physical_point(port.direction, port.feed_x, end, z) for end, z in
+               zip(solved_width_bounds(port, nodes, half), (port.z_lo, port.z_hi), strict=True)]
+    a, b = sorted(int(corner[iw]) for corner in interval_indices(grid, *corners))
+    size = grid.shape[iw]
+    periodic = "xyz"[iw] in getattr(grid, "periodic_axes", "")
+    line = np.append(nodes, float(grid.domain[iw])) if periodic else np.asarray(nodes)
+    lo, hi = sorted(interval_coordinates(grid, iw, *solved_width_bounds(port, nodes, half)))
+    filled = np.flatnonzero(half_open_volume_mask((line[:-1] + line[1:]) / 2, lo, hi, np.diff(line)))
+    if filled.size:
+        a, b = min(a, int(filled[0])), max(b, int(filled[-1]) + 1)
+    if periodic:
+        return a % size, min(b - a + 1, size)
+    return a, b - a + 1
 
 
 def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=False) -> dict:
@@ -552,8 +561,11 @@ def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=Fals
     ``c[2]`` from :func:`_msl_yz_cells` should read this instead, so the
     axis projection lives in one place.
 
-    ``width_nodes`` lists unique node images in interval order; ``w_lo`` /
-    ``w_hi`` bound that sequence before wrapping. Consumers requiring a
+    ``width_nodes`` lists unique node images in interval order: the nodes
+    inside the declared width, which are metal for a sheet and for a volume
+    and carry the load. ``w_lo`` / ``w_hi`` round the ends of the width to
+    nodes, before wrapping, and enclose the metal of both; current loops and
+    the mode profile use them. Consumers requiring a
     contiguous mode/current window must request ``require_contiguous_width``.
     Width nodes are inclusive. Normal E edges use ``n_lo <= k < n_hi``;
     ``n_hi`` is the upper bounding NODE (trace plane), as extraction and
@@ -561,32 +573,46 @@ def msl_cross_section_span(grid, port: MSLPort, *, require_contiguous_width=Fals
     ``w_substrate`` is the cell just inside an upper magnetic wall, while
     ``w_centre`` stays on the wall for field measurements.
     """
+    return _msl_span(grid, port, _msl_grid_geometry(grid),
+                     require_contiguous_width=require_contiguous_width)
+
+
+def _msl_span(grid, port, geometry, *, name=None, require_contiguous_width=False):
     prop, width, normal, sign = msl_axis_roles(port.direction)
     ip = _MSL_AXIS_INDEX[prop]
     iw = _MSL_AXIS_INDEX[width]
     inr = _MSL_AXIS_INDEX[normal]
-    cells = _msl_yz_cells(grid, port)
-    ws = list(dict.fromkeys(c[iw] for c in cells))
+    registered = _msl_position_to_index(grid, msl_physical_point(
+        port.direction, port.feed_x, .5*(port.y_lo+port.y_hi), port.z_lo))
+    feed, centre = int(registered[ip]), int(registered[iw])
+    half = msl_half_strip(grid, port, axes=geometry[0])
+    if half is not None:
+        centre = 0 if half == "lo" else grid.shape[iw] - 1
+    ws = _msl_width_nodes(grid, port, iw, geometry[0][iw], centre, half, name)
+    w_lo, count = _msl_width_aperture(grid, port, iw, geometry[0][iw], half)
     if (require_contiguous_width and width in getattr(grid, "periodic_axes", "")
-            and 0 in ws):
+            and (0 in ws or w_lo == 0 or w_lo + count > grid.shape[iw])):
         raise ValueError(
             f"MSL mode/current aperture on periodic axis {width!r}: node-inclusive "
             f"width [{port.y_lo}, {port.y_hi}] m touches the seam of period "
             f"L={grid.domain[iw]} m; this operation requires a contiguous "
             "aperture with a sampling margin. Uniform run/forward loading "
             "supports the seam.")
-    ns = sorted({c[inr] for c in cells})
-    centre = _msl_position_to_index(grid, msl_physical_point(
-        port.direction, port.feed_x, .5*(port.y_lo+port.y_hi), port.z_lo))[iw]
-    half = msl_half_strip(grid, port)
+    lower, upper = _msl_normal_bounds(grid, port, geometry=geometry)
+    if upper <= lower:
+        raise ValueError(
+            "MSL port has no substrate-normal edge between its ground and "
+            "trace planes; resolve the substrate on the mesh."
+        )
+    cells = [msl_cell(port.direction, feed, w, k) for w in ws for k in range(lower, upper)]
     return dict(
         prop_axis=prop, width_axis=width, normal_axis=normal, sign=sign,
         prop_idx=ip, width_idx=iw, normal_idx=inr,
-        i_feed=int(cells[0][ip]), i_board=int(cells[0][ip]) - int(sign < 0),
-        w_lo=int(ws[0]), w_hi=int(ws[0] + len(ws) - 1),
-        width_nodes=tuple(ws),
-        w_centre=int(centre), w_substrate=int(centre) - int(half == "hi"),
-        n_lo=int(ns[0]), n_hi=int(ns[-1]) + 1,
+        i_feed=feed, i_board=feed - int(sign < 0),
+        w_lo=w_lo, w_hi=w_lo + count - 1,
+        width_nodes=ws,
+        w_centre=centre, w_substrate=centre - int(half == "hi"),
+        n_lo=int(lower), n_hi=int(upper),
         cells=cells, half=half,
     )
 
@@ -630,10 +656,8 @@ def compute_msl_mode_profile(
 ) -> dict:
     """Solve 2D Laplace for the quasi-TEM microstrip mode at the port plane.
 
-    The output Ez profile is registered ON the FDTD grid cross-section
-    cells (extended laterally and upward to capture fringing) so it can
-    be applied directly inside ``setup_msl_port`` and
-    ``make_msl_port_sources``.
+    The Laplace solve includes fringing fields. Only columns under the
+    realized strip supply the drive, each normalized to one volt.
 
     Parameters
     ----------
@@ -831,101 +855,63 @@ def compute_msl_mode_profile(
 
 
 def setup_msl_port(grid, port: MSLPort, materials, *, mode_profile: dict | None = None):
-    """Fold port impedance Z0 into σ over the MSL cross-section cells.
+    """Fold port impedance Z0 into σ over the cells between ground and strip.
 
-    Two modes:
+    Cells stacked along the substrate normal are in series and the columns
+    under the strip are parallel, so each column carries ``Z0 * N_y``::
 
-    - **Uniform** (``mode_profile is None``, legacy): cells stacked in z
-      are series, cells in y are parallel; for total impedance Z0::
+        σ_cell = (N_z · d_normal) / (Z0 · N_y · d_prop · d_width)
 
-          σ_cell = (N_z · dz_cell) / (Z0 · N_y · dx_cell · dy_cell)
+    N_y counts each column and its magnetic image, counting a column
+    on the wall itself only once. Every column has the voltage of the port.
+    ``mode_profile`` from :func:`compute_msl_mode_profile` only shares that
+    voltage among the cells of a column; without it every cell gets an equal
+    part. The load equals Z0 on every mesh and for either choice.
 
-    - **Laplace profile** (``mode_profile`` from
-      :func:`compute_msl_mode_profile`): constant added scalar conductivity
-      ``sigma_port = 1 / (Z0 * N)`` on the nonzero source support, where
-      ``N = sum(volume * ez_profile**2)`` uses the Ez control volumes.
-      For ``Ez = ez_profile * V`` this dissipates ``V**2 / Z0``.
-
-    The conductivity is stamped on the Ez (substrate-normal) edges only.
-    It does not establish a matched termination for an arbitrary field or
-    certify that the Laplace profile is a propagating Maxwell mode.
+    The conductivity is stamped on the substrate-normal edges only. It does
+    not establish a matched termination for an arbitrary field.
 
     Returns the updated ``materials`` NamedTuple.
 
     The propagation and width spacings are dual spacings, while the substrate-normal voltage uses primal edge lengths.
     """
+    from rfx.measurement._msl_section_model import before_msl_stamp
+    before_msl_stamp(materials)
     port._drive_stamps.clear()
-    if mode_profile is None:
-        span = msl_cross_section_span(grid, port)
-        cells = span["cells"]
-        if not cells:
-            return materials
-        n_y = len(span["width_nodes"])
-        if span["half"] is not None:
-            n_y = 2 * n_y - 1
-        n_z = span["n_hi"] - span["n_lo"]
-        ax_p = span["prop_axis"]
-        ax_w = span["width_axis"]
-        ax_n = span["normal_axis"]
-        ip, iw, inr = span["prop_idx"], span["width_idx"], span["normal_idx"]
-        for cell in cells:
-            i, j, k = cell
-            d_prop = _axis_dual_size(grid, ax_p, cell[ip])
-            d_width = _axis_dual_size(grid, ax_w, cell[iw])
-            d_norm = _axis_cell_size(grid, ax_n, cell[inr])
-            sigma_cell = (
-                (n_z * d_norm) / (port.impedance * n_y * d_prop * d_width)
-            )
-            port._drive_stamps[tuple(cell)] = (sigma_cell, 1 / (n_z * d_norm))
-            materials = _stamp_lumped_sigma(materials, (i, j, k), sigma_cell,
-                                            msl_normal_component(port))
+    span = msl_cross_section_span(grid, port)
+    cells = span["cells"]
+    if not cells:
         return materials
-
-    ez_profile = np.asarray(mode_profile["ez_profile"], dtype=np.float64)
-    cell_indices = mode_profile["cell_indices"]
-    j_box_lo = int(mode_profile["j_grid_lo"])
-    k_box_lo = int(mode_profile["k_grid_lo"])
-    n_z_sub = int(mode_profile["n_z_sub"])
-    ip = int(mode_profile["prop_idx"])
-    iw = int(mode_profile["width_idx"])
-    inr = int(mode_profile["normal_idx"])
-    ax_p = str(mode_profile["prop_axis"])
-    ax_w = str(mode_profile["width_axis"])
-    ax_n = str(mode_profile["normal_axis"])
-
-    i_feed = cell_indices[0][ip]
-    dx_feed = float(_axis_dual_size(grid, ax_p, i_feed))
-
-    w_dual = np.array(
-        [_axis_dual_size(grid, ax_w, j_box_lo + jl)
-         for jl in range(ez_profile.shape[0])], dtype=np.float64)
-    n_prim = np.array(
-        [_axis_cell_size(grid, ax_n, k_box_lo + kl)
-         for kl in range(ez_profile.shape[1])], dtype=np.float64)
-    if mode_profile.get("half") is None:
-        integrand = float(np.sum(
-            ez_profile * ez_profile * w_dual[:, None] * n_prim[None, :]))
-    else:
-        wall, inner = (0, 0) if mode_profile["half"] == "lo" else (-1, len(w_dual) - 2)
-        w_dual[wall] = _axis_cell_size(grid, ax_w, j_box_lo + inner)
-        rows = np.sum(ez_profile * ez_profile * w_dual[:, None] * n_prim[None, :], axis=1)
-        integrand = float(2.0 * np.sum(rows) - rows[wall])
-    if integrand <= 0:
-        return materials
-    sigma_uniform = 1.0 / (port.impedance * dx_feed * integrand)
-
-    for cell in cell_indices:
-        i, j, k = cell
-        j_loc = cell[iw] - j_box_lo
-        k_loc = cell[inr] - k_box_lo
-        if not (0 <= k_loc < n_z_sub):
-            continue
-        if not (0 <= j_loc < ez_profile.shape[0]):
-            continue
-        if float(ez_profile[j_loc, k_loc]) == 0.0:
-            continue
-        port._drive_stamps[tuple(cell)] = (sigma_uniform, float(ez_profile[j_loc, k_loc]))
-        materials = _stamp_lumped_sigma(materials, (i, j, k), sigma_uniform,
+    n_z = span["n_hi"] - span["n_lo"]
+    ax_p, ax_w, ax_n = span["prop_axis"], span["width_axis"], span["normal_axis"]
+    ip, iw, inr = span["prop_idx"], span["width_idx"], span["normal_idx"]
+    half = span["half"]
+    wall = 0 if half == "lo" else grid.shape[iw] - 1
+    n_y = sum(2 if half is not None and w != wall else 1 for w in span["width_nodes"])
+    heights = np.array([_axis_cell_size(grid, ax_n, k)
+                        for k in range(span["n_lo"], span["n_hi"])], dtype=np.float64)
+    columns = {}
+    for cell in cells:
+        k_loc = cell[inr] - span["n_lo"]
+        d_norm = heights[k_loc]
+        if mode_profile is None:
+            unit_field = 1 / (n_z * d_norm)
+        else:
+            j = cell[iw]
+            if j not in columns:
+                column = np.asarray(mode_profile["ez_profile"][j - mode_profile["j_grid_lo"]],
+                                    dtype=np.float64)
+                voltage = float(np.sum(column * heights))
+                if not voltage > 0:
+                    raise ValueError(
+                        f"MSL launch profile carries no voltage under the strip at {ax_w} node {j}")
+                columns[j] = column / voltage
+            unit_field = float(columns[j][k_loc])
+        sigma_cell = (n_z * d_norm) / (
+            port.impedance * n_y * _axis_dual_size(grid, ax_p, cell[ip])
+            * _axis_dual_size(grid, ax_w, cell[iw]))
+        port._drive_stamps[tuple(cell)] = (sigma_cell, unit_field)
+        materials = _stamp_lumped_sigma(materials, tuple(cell), sigma_cell,
                                         msl_normal_component(port))
     return materials
 
@@ -948,8 +934,8 @@ def make_msl_port_sources(grid, port: MSLPort, materials, n_steps,
     """Drive w volts through this port's own stamped load.
 
     setup_msl_port records each actual sigma and its unit-voltage field.
-    The legacy field is 1/(n_z*d_normal); the Laplace profile is normalized
-    at its centre-line integral in compute_msl_mode_profile. Cb is read
+    The uniform field is 1/(n_z*d_normal). The Laplace profile is normalized
+    per column in setup_msl_port. Cb is read
     from the realized update materials, including all other loads.
     """
     if port.excitation is None:
@@ -967,142 +953,6 @@ def make_msl_port_sources(grid, port: MSLPort, materials, n_steps,
         specs.append(SourceSpec(i=int(cell[0]), j=int(cell[1]), k=int(cell[2]),
                                 component="ez", waveform=waveform))
     return specs
-
-
-def make_msl_port_sources_jm(
-    grid,
-    port: MSLPort,
-    materials,
-    n_steps: int,
-    eigenmode_data,
- *, dtype):
-    """Build Schelkunoff J+M one-sided source specs for an MSL eigenmode.
-
-    Returns ``(e_specs, h_specs)`` where ``e_specs`` are
-    :class:`~rfx.simulation.SourceSpec` objects (added to E-field cells
-    at the source plane) and ``h_specs`` are
-    :class:`~rfx.simulation.MagneticSourceSpec` objects (added to H-field
-    cells at the adjacent half-cell behind the source plane).
-
-    Implementation follows the canonical Taflove TFSF pattern as implemented
-    in :func:`rfx.sources.waveguide_port.apply_waveguide_port_h` /
-    :func:`apply_waveguide_port_e`.  The two corrections together cancel the
-    backward (-x) wave and double the forward (+x) wave:
-
-    **H correction** at ``i_feed - 1`` (for ``+x`` direction):
-
-    * ``Hy[i-1,j,k] += -coeff_H * ez_mode * wave_h``
-    * ``Hz[i-1,j,k] += +coeff_H * ey_mode * wave_h``
-
-    where ``coeff_H = dt / (μ₀ · dx)`` (same as waveguide port).
-
-    **E correction** at ``i_feed`` (for ``+x`` direction):
-
-    * ``Ez[i,j,k] += -coeff_E * hy_mode * wave_e``
-    * ``Ey[i,j,k] += +coeff_E * hz_mode * wave_e``
-
-    where ``coeff_E = dt / (ε · dx)`` (same as waveguide port).
-
-    Parameters
-    ----------
-    eigenmode_data : MSLEigenmodeData
-        Solved quasi-TEM eigenmode from
-        :func:`~rfx.sources.msl_eigenmode.compute_msl_eigenmode_profile`.
-    """
-    if port.excitation is None:
-        return [], []
-
-    if port.direction not in ("+x", "-x"):
-        raise NotImplementedError(
-            f"MSL mode='eigenmode' supports direction '+x'/'-x' only, got "
-            f"{port.direction!r}. The Schelkunoff J+M launch hard-codes the "
-            "x-axis TFSF correction pair and rides on the FDFD eigenmode "
-            "solver, which is not a supported lane. Use mode='laplace' (the "
-            "add_msl_port default) for a y-directed port."
-        )
-
-    from rfx._internal._uniform_specs import SourceSpec, MagneticSourceSpec
-
-    dt = grid.dt
-    dx = float(grid.dx)
-    from rfx.sources._sampling import concrete_waveform_eval
-    with concrete_waveform_eval(port.excitation, dt):
-        times_e = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * dt
-        times_h = (jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) + 0.5) * dt
-        base_wave_e = jax.vmap(port.excitation)(times_e)
-        base_wave_h = jax.vmap(port.excitation)(times_h)
-
-    em = eigenmode_data
-    j_lo = em.j_grid_lo
-    k_lo = em.k_grid_lo
-    n_y = em.n_y_grid
-    n_z = em.n_z_grid
-
-    from rfx.core.yee import MaterialArrays, component_h_materials
-    mu_abs = component_h_materials(MaterialArrays(None, None, 1.0), high_wall=(False, False, False))[0] * MU_0
-    coeff_H = float(dt / (mu_abs * dx))
-
-    if port.direction == "+x":
-        h_i_offset = -1
-        sign = -1.0
-    else:
-        h_i_offset = 0
-        sign = +1.0
-
-    e_specs: list = []
-    h_specs: list = []
-
-    for (i, j, k) in em.cell_indices:
-        j_loc = j - j_lo
-        k_loc = k - k_lo
-        if not (0 <= j_loc < n_y and 0 <= k_loc < n_z):
-            continue
-
-        ey_w = float(em.ey[j_loc, k_loc])
-        ez_w = float(em.ez[j_loc, k_loc])
-        hy_w = float(em.hy[j_loc, k_loc])
-        hz_w = float(em.hz[j_loc, k_loc])
-
-        from rfx.model.materials import e_update_coefficient_at
-        coeff_E = float(e_update_coefficient_at(materials, (i, j, k), "ez", dt, grid=grid)) / dx
-        coeff_Ey = float(e_update_coefficient_at(materials, (i, j, k), "ey", dt, grid=grid)) / dx
-
-        i_h = int(i) + h_i_offset
-
-        if hy_w != 0.0:
-            e_specs.append(SourceSpec(
-                i=int(i), j=int(j), k=int(k),
-                component="ez",
-                waveform=jnp.array(-sign * coeff_E * hy_w, dtype=jnp.promote_types(dtype, jnp.float32)) * base_wave_e,
-            ))
-
-        if hz_w != 0.0:
-            e_specs.append(SourceSpec(
-                i=int(i), j=int(j), k=int(k),
-                component="ey",
-                waveform=jnp.array(sign * coeff_Ey * hz_w, dtype=jnp.promote_types(dtype, jnp.float32)) * base_wave_e,
-            ))
-
-        if i_h < 0:
-            continue
-
-        if ez_w != 0.0:
-            h_specs.append(MagneticSourceSpec(
-                i=i_h, j=int(j), k=int(k),
-                component="hy",
-                waveform=jnp.array(sign * coeff_H * ez_w, dtype=jnp.promote_types(dtype, jnp.float32)) * base_wave_h,
-            ))
-
-        if ey_w != 0.0:
-            h_specs.append(MagneticSourceSpec(
-                i=i_h, j=int(j), k=int(k),
-                component="hz",
-                waveform=jnp.array(-sign * coeff_H * ey_w, dtype=jnp.promote_types(dtype, jnp.float32)) * base_wave_h,
-            ))
-
-    return e_specs, h_specs
-
-
 
 
 def _msl_position_to_index(grid, pos):
@@ -1336,14 +1186,3 @@ def msl_probe_x_coords_n(
         )
         for n in range(n_probes)
     )
-
-
-
-
-def deferred_msl_sources_jm(grid, port, n_steps, eigenmode_data,
-                            magnetic_sources, *, materials, dtype):
-    """Resolve both launch corrections together after the final stamp."""
-    electric, magnetic = make_msl_port_sources_jm(
-        grid, port, materials, n_steps, eigenmode_data, dtype=dtype)
-    magnetic_sources.extend(magnetic)
-    return electric

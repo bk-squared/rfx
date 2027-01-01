@@ -1651,8 +1651,8 @@ def test_structured_split_snapshot_mutations(monkeypatch, tmp_path, mutation):
 
 @pytest.mark.source_scan
 @pytest.mark.parametrize("replacement,red", [
-    ("{gap/(2*cell):.1f}", True),
-    ("{gap/cell:.1f}", False),
+    ("{_fmt_len(gap)} = {cells/2:.1f}", True),
+    ("{_fmt_len(gap)} = {cells:.1f}", False),
 ])
 def test_reported_cell_count_mutation_trips_split_lock(monkeypatch, replacement, red):
     """Review mutation: halve only the reported count in mesh.py's PEC gap."""
@@ -1664,8 +1664,9 @@ def test_reported_cell_count_mutation_trips_split_lock(monkeypatch, replacement,
     monkeypatch.delenv(_UPDATE_ENV, raising=False)
     test_preflight_report_matches_the_committed_snapshot(*fixture)
     source = inspect.getsource(mesh._validate_mesh_quality)
-    assert source.count("{gap/cell:.1f}") == 1
-    source = source.replace("{gap/cell:.1f}", replacement)
+    reported = "{_fmt_len(gap)} = {cells:.1f}"
+    assert source.count(reported) == 1
+    source = source.replace(reported, replacement)
     source = source.replace("Gap between PEC structures:", "PEC separation:")
     namespace = dict(vars(mesh))
     exec(compile(source, mesh.__file__, "exec"), namespace)

@@ -156,10 +156,11 @@ def _outside_images(grid, shape, h_max):
     from itertools import product
     from rfx._internal._periodic import _fill_image_range, host_cells
 
-    padding = h_max if h_max is not None else max(float(grid.domain[a]) for a in range(3))
-    images = [_fill_image_range(grid, shape, a, padding=.5 * float(host_cells(grid, a)[0]) + padding)
-              if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)]
-    return product(*images)
+    def images(a):
+        padding = h_max if h_max is not None else max(float(grid.domain[b]) for b in range(3))
+        return _fill_image_range(grid, shape, a, padding=.5 * float(host_cells(grid, a)[0]) + padding)
+
+    return product(*(images(a) if 'xyz'[a] in grid.periodic_axes else (0,) for a in range(3)))
 
 
 def _outside_pieces(xp, groups, current, coords, distance, normal, support,

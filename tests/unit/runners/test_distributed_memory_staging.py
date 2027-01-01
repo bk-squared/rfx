@@ -31,7 +31,7 @@ from rfx.core.yee import EPS_0, MaterialArrays
 from rfx.materials.debye import DebyeCoeffs
 from rfx.materials.lorentz import LorentzCoeffs, lorentz_pole
 from rfx.runners import distributed_nu, distributed_v2
-from rfx.stepping import slab_wrap, slab_graded_legacy_loop
+from rfx.stepping import slab_wrap
 from rfx.runners import _distributed_common as common
 from rfx.runners._distributed_common import shard_stacked, shard_x_slabs, split_array_x
 
@@ -218,8 +218,7 @@ def _measure(case, multi_process):
     cells = int(np.prod(grid.shape))
     records = []
     runner = distributed_nu if graded else distributed_v2
-    loop = slab_graded_legacy_loop if case == "nu" else slab_wrap
-    scan = jax.lax.scan
+    scan = slab_wrap.step_scan
     boundary_ghosts_true = None
     hlo_constants = []
     hlo_constants_parsed = []
@@ -251,8 +250,7 @@ def _measure(case, multi_process):
         def run(*entry_args, **entry_kwargs):
             nonlocal boundary_ghosts_true
             bound = inspect.signature(f).bind(*entry_args, **entry_kwargs).arguments
-            mask = (bound.get("pec_mask_arg") if case == "nu" else
-                    bound['invariants'].get('pec_edge_masks'))
+            mask = bound['invariants'].get('pec_edge_masks')
             if mask is not None:
                 masks = mask if isinstance(mask, tuple) else (mask,)
                 boundary_ghosts_true = 0
@@ -276,10 +274,17 @@ def _measure(case, multi_process):
                           "cc": np.float32(1.0) / eps0,
                           "damping": np.float32(1.0), "restoring": np.float32(1.0)}
                 for name, field in zip(coeffs._fields, coeffs):
+                    if name == "box":
+                        continue
                     pad = np.float32(vacuum.get(name, 0.0))
                     for arr in jax.tree_util.tree_leaves(field):
-                        slabs = np.asarray(arr).reshape(len(devices), -1, nx_local, *grid.shape[1:])
-                        for row in (slabs[0, :, 0], slabs[-1, :, -1]):
+                        extent, held = (nx_local, *grid.shape[1:]), (True, True)
+                        if coeffs.box is not None and arr.shape[-3:] == coeffs.box.shape:
+                            extent, (lo, hi) = coeffs.box.shape, coeffs.box.bounds[0]
+                            held = (lo == 0, hi == nx_local)
+                        slabs = np.asarray(arr).reshape(len(devices), -1, *extent)
+                        ends = (slabs[0, :, 0], slabs[-1, :, -1])
+                        for row in (end for end, inside in zip(ends, held) if inside):
                             expected = np.full_like(row, pad)
                             assert np.array_equal(row, expected), (kind, name, "physical ghost pad")
                             assert row.tobytes() == expected.tobytes(), (kind, name, "ghost bits")
@@ -332,7 +337,7 @@ def _measure(case, multi_process):
                 if (spatial if split else shard.data.size) >= cells:
                     whole.append((str(shard.device), arr.shape, str(arr.dtype),
                                   type(arr.sharding).__name__))
-        invariants = {} if case == 'nu' else body.keywords['invariants']
+        invariants = body.keywords['invariants']
         placeholder_shapes = {}
         for material in ('debye', 'lorentz'):
             if material in _dispersion_kinds(case):
@@ -348,8 +353,7 @@ def _measure(case, multi_process):
         return scan(body, carry, *args, **kwargs)
 
     if graded:
-        loop.lax = SimpleNamespace(**{**vars(jax.lax), "scan": traced_scan})
-        runner.lax = loop.lax
+        slab_wrap.run_steps.__kwdefaults__["scan_loop"] = traced_scan
     else:
         original_run = slab_wrap.run_steps
 
@@ -361,8 +365,6 @@ def _measure(case, multi_process):
     if multi_process:
         runner_jax.process_index = lambda: 1
     runner.jax = runner_jax
-    if case == 'nu':
-        loop.jax = runner_jax
     result = sim.run(n_steps=3, devices=devices)
     jax.block_until_ready(result.time_series)
     assert records, "the memory gate must observe the time-stepping scan"
@@ -515,13 +517,80 @@ def test_direct_slabs_callback_only_builds_addressable_shards(monkeypatch):
     assert np.array_equal(seen[0], expected)
 
 
+def _bits(a, b, label):
+    a, b = np.asarray(a), np.asarray(b)
+    assert a.shape == b.shape and a.dtype == b.dtype, label
+    assert np.isfinite(a).all() and np.isfinite(b).all(), label + " nonfinite"
+    assert a.tobytes() == b.tobytes(), (label, int(np.count_nonzero(a != b)))
+
+
+def _within_rounding(a, b, label):
+    """At most 9 spacings of the largest value: the two sides form E coefficients in different compiled programs."""
+    a, b = np.asarray(a), np.asarray(b)
+    assert a.shape == b.shape and a.dtype == b.dtype, label
+    assert np.isfinite(a).all() and np.isfinite(b).all(), label + " nonfinite"
+    difference = np.max(np.abs(a.astype(np.float64) - b.astype(np.float64)))
+    gate = 9 * np.spacing(np.float32(np.max(np.abs(b))))
+    assert difference <= gate, (label, float(difference), float(gate))
+
+
+def _completed_slabs(staged, materials, sg, dt, mesh):
+    """Finish the E coefficients on each slab from its edge means, as the setup of a run does."""
+    coeffs, state = staged
+    assert coeffs.ca is coeffs.cb is coeffs.cc is None, "the staging leaves the E coefficients to the slab's materials"
+
+    @partial(shard_map, mesh=mesh, in_specs=(P("x"), P("x")), out_specs=P("x"), check_vma=False)
+    def complete(c, m):
+        rank = jax.lax.axis_index("x")
+        means = common.slab_e_component_materials(m, sg.nx_per_rank, sg.nx, rank,
+                                                  cell_sizes=common.slab_cell_sizes(sg, rank), high_wall=(False, False, False))
+        return common.slab_dispersion_coeffs(c, means, dt, sg.nx_per_rank, sg.nx, rank)
+
+    return jax.jit(complete)(coeffs, materials), state
+
+
+def _check_slabs(actual, expected, sg):
+    """Owned cells follow the whole-domain coefficients; physical ghosts and alignment pads their fill.
+
+    E coefficients can differ by rounding. Pole terms and carries are exact. A ghost row between two slabs
+    takes the value of its own cell, so it is not compared.
+    """
+    checked = 0
+    a_leaves = jax.tree_util.tree_flatten_with_path(actual)[0]
+    b_leaves = jax.tree_util.tree_flatten_with_path(expected)[0]
+    assert len(a_leaves) == len(b_leaves)
+    for (path, a), (_, b) in zip(a_leaves, b_leaves):
+        label = str(path)
+        for x, y in zip(a.addressable_shards, b.addressable_shards):
+            assert x.device == y.device and x.index == y.index
+            xa, ya = np.asarray(x.data), np.asarray(y.data)
+            rank = (x.index[0].start or 0) // xa.shape[0]
+            nx_owned = min(sg.nx_per_rank, sg.nx - rank * sg.nx_per_rank)
+            if path[0].idx == 1 and actual[1].box is not None:
+                assert actual[1].box == expected[1].box
+                _bits(xa, ya, label + " whole local polarization")
+                checked += 1
+                continue
+            sl = (slice(1, 1 + nx_owned), slice(None), slice(None))
+            if xa.ndim == 4:
+                sl = (slice(None),) + sl
+            is_e = any(f"name='{n}'" in label for n in ("loss", "cb", "cc"))
+            (_within_rounding if is_e else _bits)(xa[sl], ya[sl], label)
+            rows = rank * sg.nx_per_rank - 1 + np.arange(sg.nx_local)
+            physical = (rows < 0) | (rows >= sg.nx)
+            if np.any(physical):
+                pad = (slice(None), physical) if xa.ndim == 4 else physical
+                _bits(xa[pad], ya[pad], label + " physical pad")
+            checked += 1
+    return checked
+
+
 def _direct_dispersion_slabs():
     """Owned coefficients, fixed pole terms and physical pads on uneven meshes."""
     import itertools
     from rfx.materials.debye import init_debye
     from rfx.materials.lorentz import init_lorentz
     from rfx.runners import distributed_nu as nu
-    from tests.unit.runners.test_distributed_nu_forward_staging import _completed_slabs, _check_slabs
 
     devices = jax.devices("cpu")
     assert len(devices) == 4

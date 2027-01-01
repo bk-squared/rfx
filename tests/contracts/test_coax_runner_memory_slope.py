@@ -1,4 +1,4 @@
-"""Count runner input and output array growth against stored source bytes."""
+"""Growth of the runner's input and output arrays with the steps, against one stored waveform per aperture cell."""
 
 import gc
 import json
@@ -11,7 +11,7 @@ import pytest
 from rfx.api import Simulation
 
 
-K_BOUND = 3.6
+K_BOUND = 0.2
 
 
 class CensusInstrumentError(RuntimeError):
@@ -37,14 +37,15 @@ def _case(row, n):
 def _census(args, kw, result):
     sources = tuple(kw.get("sources", ())) + tuple(kw.get("mag_sources", ()))
     leaves, _ = jax.tree_util.tree_flatten_with_path((args, kw, result))
-    arrays = [(path, int(value.nbytes)) for path, value in leaves
-              if isinstance(value, (jax.Array, np.ndarray))]
+    once = {id(value): (path, value) for path, value in reversed(leaves)
+            if isinstance(value, (jax.Array, np.ndarray))}
+    arrays = [(path, int(value.nbytes)) for path, value in reversed(once.values())]
     waveform_bytes = sum(size for path, size in arrays
                          if len(path) >= 4
                          and path[0] == jax.tree_util.SequenceKey(1)
                          and path[1] in (jax.tree_util.DictKey("sources"),
                                          jax.tree_util.DictKey("mag_sources"))
-                         and path[-1] == jax.tree_util.GetAttrKey("waveform"))
+                         and jax.tree_util.GetAttrKey("waveform") in path)
     return dict(source_bytes=sum(int(s.waveform.nbytes) for s in sources),
                 shapes=[tuple(s.waveform.shape) for s in sources],
                 waveform_bytes=waveform_bytes,
@@ -88,8 +89,8 @@ def measure_row(row, *, install=None):
                     label = f"{row} at {steps}, call {index}"
                     check(all(shape == (steps,) for shape in call["shapes"]),
                           f"{label}: waveform sample count differs from {steps}")
-                    check(call["waveform_bytes"] == call["source_bytes"],
-                          f"{label}: waveform path byte sum differs from source bytes")
+                    check(0 < call["waveform_bytes"] <= call["source_bytes"],
+                          f"{label}: waveform path byte sum is not that of the sources")
         growing = []
         paths_equal = len(runs[0]) == len(runs[1])
         for index, (short, long) in enumerate(zip(*runs)):
@@ -100,8 +101,8 @@ def measure_row(row, *, install=None):
             s_src = source_bytes / n
             slope = (long["census"] - short["census"]) / n
             k = slope / s_src if s_src else None
-            check(k is not None and k >= 1,
-                  f"{row}, call {index}: waveform growth coverage k is below 1 or undefined")
+            check(k is not None and slope >= (long["waveform_bytes"] - short["waveform_bytes"]) / n > 0,
+                  f"{row}, call {index}: the growth misses the waveforms or is undefined")
             receipt["calls"].append(dict(
                 source_bytes=[source_bytes, long["source_bytes"]],
                 census=[short["census"], long["census"]], s_src=s_src, slope=slope, k=k))

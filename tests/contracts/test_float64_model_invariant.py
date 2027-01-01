@@ -134,9 +134,13 @@ def test_pole_edge_values(captured_scenes, label):
     from tests.contracts.float64_value_reference import assert_spacings, edge_reference
     _, data = captured_scenes(label)
     assert data['poles']
-    for mask, _, weights in data['poles']:
+    for mask, box, weights in data['poles']:
         for axis, actual in enumerate(weights):
-            assert_spacings(actual, edge_reference(mask, data['grid'], axis), 19)
+            expected = edge_reference(mask, data['grid'], axis)
+            if box is not None:
+                assert np.count_nonzero(expected) == np.count_nonzero(expected[box])
+                expected = expected[box]
+            assert_spacings(actual, expected, 19)
 
 
 def test_uniform_mu_values(captured_scenes):

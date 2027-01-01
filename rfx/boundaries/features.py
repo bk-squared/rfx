@@ -669,6 +669,9 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                 offsets[start+axis] = span.start
                 if array.shape[start+axis] != 1:
                     slices[start+axis] = span
+        if not isinstance(array, jax.core.Tracer):
+            with jax.ensure_compile_time_eval():
+                return array[tuple(slices)], start, offsets
         return array[tuple(slices)], start, offsets
 
     def wall_edges(value, component, bounds, cfg, name):
@@ -737,7 +740,13 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
                     raise ValueError(prefix + f"{label} ({name})={host[first]!r} at cell {index}; " + reason)
             medium = PortMedium(scalars.get("materials.eps_r", 1.), scalars.get("materials.mu_r", 1.))
             if traced and medium != cfg.medium:
-                raise ValueError(prefix + "traced override over the segment cannot be judged before the run; " + reason)
+                raise ValueError(prefix + "traced override over the segment cannot be judged before the run; at run time "
+                                 f"it gives {medium} where the port was solved for {cfg.medium}. A batch (jax.vmap) is "
+                                 "solved for the medium of its first entry; run other media one by one. Inside jax.jit or "
+                                 "jax.checkpoint a port takes the medium drawn with plain numbers, and vacuum where any "
+                                 "permittivity or permeability number of the model is traced: draw the medium of the run "
+                                 "over it and pass what varies as eps_override or mu_r_override, or take the derivative "
+                                 "outside. " + reason)
             if (multimode or cfg.multimode) and medium != PortMedium():
                 raise ValueError(prefix + f"eps_r={medium.eps_r}, mu_r={medium.mu_r}: multimode filled ports are unsupported; " + reason)
             return medium
@@ -772,6 +781,17 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
             return matches, "; ".join(descriptions)
 
         if traced:
+            from rfx.errors import RfxUnsupported
+            if multimode or cfg.multimode:
+                raise RfxUnsupported("waveguide_port_medium_multimode_traced: use single-mode ports "
+                                     "with a traced section medium")
+            held = {name: value for (name, *_), value in zip(operands, arrays)
+                    if name in ("materials.eps_r", "materials.mu_r")}
+            if not any(isinstance(value, jax.core.Tracer) for value in held.values()):
+                cfg = with_port_medium(cfg, PortMedium(*(
+                    float(np.asarray(held[name]).flat[0]) if name in held else 1.
+                    for name in ("materials.eps_r", "materials.mu_r"))))
+
             def judge_traced(*values):
                 medium = judge(*values[:len(arrays)])
                 if not (cfg.splits_probe_wave and driven_waveguide_indices([cfg], amplitude_field="src_amp")):
@@ -789,6 +809,9 @@ def resolve_waveguide_section_medium(waveguide_ports, grid, materials, updates,
         matches, description = probe_medium(medium, *probe_arrays)
         return cfg._replace(probe_medium_matches=matches, probe_medium_description=description)
 
-    return ports_on_cut_rows([[resolve(cfg, True) for cfg in group] if isinstance(group, list)
-                              else resolve(group, False) for group in waveguide_ports],
-                             updates.get("conformal_weights"))
+    from rfx.model.waveguide_medium import follow_section
+    weights = updates.get("conformal_weights")
+    fitted = ports_on_cut_rows([[resolve(cfg, True) for cfg in group] if isinstance(group, list)
+                                else resolve(group, False) for group in waveguide_ports], weights)
+    return [cfg if isinstance(cfg, list) else
+            follow_section(cfg, waveguide_segment_cells(cfg, grid), materials, weights) for cfg in fitted]

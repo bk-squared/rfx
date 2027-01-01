@@ -47,7 +47,7 @@ def _dispersive() -> MaterialSpec:
 def test_registry_pins_live_material_spec_fields():
     """A new MaterialSpec field must fail here, not vanish from exports."""
     live = {f.name for f in dataclasses.fields(MaterialSpec)}
-    recorded = set(_SCALAR_FIELDS) | set(_POLE_FIELDS)
+    recorded = set(_SCALAR_FIELDS) | set(_POLE_FIELDS) | {"chi3_zero_given"}
     assert live == recorded, (
         "MaterialSpec and the interop registry disagree; update "
         "rfx/interop/_materials.py"

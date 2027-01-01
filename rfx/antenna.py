@@ -403,7 +403,8 @@ def plot_antenna_summary(
     """Multi-panel antenna summary figure.
 
     Panels:
-    1. Radiation pattern (polar, E-plane and H-plane)
+    1. Radiation pattern (polar, both cuts in dB relative to the peak
+       over all directions sampled at the selected frequency)
     2. Gain vs theta (rectangular)
     3. S11 vs frequency (if provided)
     4. Efficiency vs frequency or gain statistics
@@ -442,28 +443,25 @@ def plot_antenna_summary(
     e_label = "E-plane"
     if e_idx is None:
         e_idx, e_label = 0, f"phi = {np.degrees(ff.phi[0]):g} deg"
-    G_e = G_freq[:, e_idx]
-    G_e_dB = 10.0 * np.log10(np.maximum(G_e, 1e-30))
-    G_e_plot = np.maximum(G_e_dB, np.max(G_e_dB) - 40) - (np.max(G_e_dB) - 40)
-
-    ax1.plot(ff.theta, G_e_plot, label=e_label)
-
+    gain_db = 10.0 * np.log10(np.maximum(G_freq, 1e-30))
+    floor_db = np.max(gain_db) - 40.0
+    ax1.plot(ff.theta, np.maximum(gain_db[:, e_idx] - floor_db, 0.0), label=e_label)
     if h_idx is not None:
-        G_h = G_freq[:, h_idx]
-        G_h_dB = 10.0 * np.log10(np.maximum(G_h, 1e-30))
-        G_h_plot = np.maximum(G_h_dB, np.max(G_h_dB) - 40) - (np.max(G_h_dB) - 40)
-        ax1.plot(ff.theta, G_h_plot, label="H-plane", linestyle="--")
+        ax1.plot(ff.theta, np.maximum(gain_db[:, h_idx] - floor_db, 0.0),
+                 label="H-plane", linestyle="--")
+    ax1.set_rlabel_position(337.5)
+    ax1.set_ylim(0, 40)
+    ax1.set_yticks([10, 20, 30, 40], labels=["−30", "−20", "−10", "0 dB"])
 
     freq_ghz = ff.freqs[freq_idx] / 1e9
     ax1.set_title(f"Pattern ({freq_ghz:.2f} GHz)")
-    ax1.legend(loc="upper right", fontsize=8)
+    ax1.legend(loc="lower center", ncols=2, fontsize=8)
 
     ax2 = fig.add_subplot(1, n_panels, 2)
     theta_deg = np.degrees(ff.theta)
-    ax2.plot(theta_deg, G_e_dB, label=e_label)
+    ax2.plot(theta_deg, gain_db[:, e_idx], label=e_label)
     if h_idx is not None:
-        G_h_dB_rect = 10.0 * np.log10(np.maximum(G_freq[:, h_idx], 1e-30))
-        ax2.plot(theta_deg, G_h_dB_rect, label="H-plane", linestyle="--")
+        ax2.plot(theta_deg, gain_db[:, h_idx], label="H-plane", linestyle="--")
     ax2.set_xlabel("Theta (degrees)")
     ax2.set_ylabel("Gain (dBi)")
     ax2.set_title("Gain vs Angle")

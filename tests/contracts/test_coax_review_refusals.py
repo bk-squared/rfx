@@ -8,8 +8,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, DebyePole, Simulation, drude_pole
+from rfx import Box, Cylinder, DebyePole, Simulation, drude_pole
 from rfx.errors import RfxUnsupported
+from rfx.model.dispersive_poles import on_whole_grid
 from tests.contracts.test_coax_port_model_and_drive import scene, capture, Captured
 
 
@@ -37,6 +38,7 @@ def check_drude_admitted(captured, error, box):
     assert captured['lorentz'] is not None
     coeffs, _ = captured['lorentz']
     cells = np.asarray(box.mask(captured['grid']))
+    coeffs = on_whole_grid(coeffs, cells.shape)
     assert cells.any()
     for axis, component in enumerate(coeffs.c):
         coupling = np.asarray(component)
@@ -145,6 +147,43 @@ def test_bore_material(monkeypatch, kind):
             sigma_bulk=1e4 if kind.startswith('sheet') else 1 / (377 * 35e-6), thickness=35e-6,
             **({'surface_impedance_f0': 9e9} if kind.startswith('sheet') else {}))
     refusal(monkeypatch, sim, 'run', pattern)
+
+
+@pytest.mark.parametrize('entry', ['run', 'forward'])
+@pytest.mark.parametrize('face', ['top', 'bottom'])
+@pytest.mark.parametrize('eps_r,sigma', [(4.4, 0.), (2.1, .01), (1., 0.)])
+def test_another_filling_is_refused(monkeypatch, entry, face, eps_r, sigma):
+    """The port would put lossless PTFE in its place, also in the place of a drawn vacuum."""
+    sim = scene(face)
+    sim.add_material('filling', eps_r=eps_r, sigma=sigma)
+    sim.add(Box((.004, .004, .010), (.008, .008, .012)), material='filling')
+    error = refusal(monkeypatch, sim, entry, rf"add_coaxial_port.*'filling' \(eps_r {eps_r:g}, sigma {sigma:g} S/m")
+    assert 'eps_r 2.1' in str(error) and 'Leave the bore empty' in str(error)
+
+
+@pytest.mark.parametrize('entry', ['run', 'forward'])
+@pytest.mark.parametrize('kind', ['ptfe', 'ptfe_over_board', 'board_under_metal'])
+def test_a_filling_the_port_keeps_gives_the_line_of_an_empty_bore(monkeypatch, entry, kind):
+    empty = capture(monkeypatch, scene(), entry)
+    sim = scene()
+    sim.add_material('board', eps_r=4.4, sigma=.02)
+    if kind != 'ptfe':
+        sim.add(Box((.004, .004, .010), (.008, .008, .012)), material='board')
+    if kind == 'board_under_metal':
+        sim.add(Box((.004, .004, .010), (.008, .008, .012)), material='pec')
+    else:
+        sim.add(Cylinder((.006, .006, .011), .0021, .002), material='ptfe')
+    drawn = capture(monkeypatch, sim, entry)
+    x, y = ((np.arange(n) - pad + .5) * .0005 - .006 for n, pad in
+            zip(empty['grid'].shape, (empty['grid'].pad_x_lo, empty['grid'].pad_y_lo)))
+    square = x[:, None] ** 2 + y[None, :] ** 2
+    fill = (square > .000635 ** 2) & (square < .002055 ** 2)
+    for name in ('eps_r', 'sigma', 'mu_r'):
+        before, after = (np.asarray(getattr(found['materials'], name))[fill] for found in (empty, drawn))
+        assert before.size
+        np.testing.assert_array_equal(after, before)
+    for before, after in zip(empty['pec_edge_masks'], drawn['pec_edge_masks']):
+        np.testing.assert_array_equal(after, before)
 
 
 @pytest.mark.parametrize('kind', ['film', 'sheet', 'rlc'])
@@ -479,12 +518,13 @@ def test_realized_coax_refusal_before_run(monkeypatch, entry):
     check_realized_coax_refusal(row, error)
 
 
-def test_the_transition_refuses_a_magnetic_medium_in_its_line():
+@pytest.mark.parametrize('eps_r,mu_r,words', [(2.1, 4., 'mu_r != 1 inside the bore'), (4.4, 1., "'medium' .*lossless PTFE")])
+def test_the_transition_refuses_another_medium_in_its_line(eps_r, mu_r, words):
     """The line's fill carries the drawn impedance in its permeability; a declared one would be multiplied by it."""
     from tests._coax_msl_instrument_fixture import FEED_X, GROUND, Y_C, build_instrument_junction, instrument_kwargs
     sim = build_instrument_junction()
     x, _, z = sim._coaxial_ports[0].position
-    sim.add_material('magnetic', eps_r=2.1, mu_r=4.)
-    sim.add(Box((x-1e-3, Y_C-1e-3, z-6e-3), (x+1e-3, Y_C+1e-3, z-4e-3)), material='magnetic')
-    with pytest.raises(RfxUnsupported, match='mu_r != 1 inside the bore'):
+    sim.add_material('medium', eps_r=eps_r, mu_r=mu_r)
+    sim.add(Box((x-1e-3, Y_C-1e-3, z-6e-3), (x+1e-3, Y_C+1e-3, z-4e-3)), material='medium')
+    with pytest.raises(RfxUnsupported, match=words):
         sim.compute_coax_msl_transition(**instrument_kwargs(1))

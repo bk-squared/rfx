@@ -85,6 +85,7 @@ def capture_scan(sim, steps, monkeypatch, *, forward=False, perturb=False, pertu
     """Capture the actual public lane's scan; pair two scans without storing full histories."""
     import rfx.stepping.uniform_loop as uniform
     import rfx.stepping.graded_loop as graded
+    import rfx.stepping.segments as segments
     import rfx.materials.lorentz as lorentz
     scans = []
     def capture(body, carry, xs, *args, **kwargs):
@@ -106,6 +107,8 @@ def capture_scan(sim, steps, monkeypatch, *, forward=False, perturb=False, pertu
     with monkeypatch.context() as patch:
         patch.setattr(uniform, 'recorded_scan', capture)
         patch.setattr(graded, 'recorded_scan', capture)
+        patch.setattr(segments, 'plane_scan', capture)
+        patch.setattr(graded, 'plane_scan', capture)
         if perturb:
             patch.setattr(lorentz, 'lorentz_e_coeffs', perturbed)
             patch.setattr('rfx.model.dispersive_poles.lorentz_e_coeffs', perturbed)

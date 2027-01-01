@@ -71,6 +71,7 @@ def test_returned_s_exit_contract(monkeypatch, exit_name, peak, expected_count):
         assert "S is returned as extracted" in message
         assert "cannot scatter more power than it receives" in message
         assert "extraction or record artifact" in message
+        assert "thin absorber" in message
     np.testing.assert_array_equal(s, before)
 
 
@@ -438,7 +439,8 @@ def test_waveguide_returned_s_contract(monkeypatch, path, entry, case):
             f"{entry}() waveguide_sparams: the returned S is not passive at {bins} "
             f"frequency bins, worst sigma_max = {peak}{diagonal} at {worst} GHz. "
             "S is returned as extracted. A passive structure cannot scatter more power "
-            "than it receives, so these bins are an extraction or record artifact."
+            "than it receives, so these bins are an extraction or record artifact, or a near "
+            "field reaches a thin absorber: move the absorber away and compare S."
         )
     assert list(result.waveguide_sparams) == [f"port{i}" for i in range(len(frequencies))]
     assert result.flux_monitors is None

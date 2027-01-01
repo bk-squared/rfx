@@ -246,8 +246,7 @@ completion was produced.
 
 On several devices in one JAX process, `run(devices=..., ringdown=...)`
 completes S11 on either mesh. You can record field probes and add
-identification probes to the fit. The graded legacy step supports probe
-completion only. Use a fixed record with `until_identified=False`.
+identification probes to the fit. Use a fixed record with `until_identified=False`.
 
 For N wire ports (N ≥ 2) on a graded mesh, set `excite=True` on one port and
 `excite=False` on the others. Graded multi-device `run()` adds one solve per
@@ -356,7 +355,8 @@ mesh or [probe completion](#ring-down-completion) without ports. Keep
 `emit_time_series=True` and supply `port_s11_freqs=` for S11. For several
 wire ports on a graded mesh, omit `ringdown=` to read the ordinary S matrix,
 or use `run()` to complete one column.
-On a uniform mesh, traced port S and checkpointing remain unavailable.
+On a uniform mesh, traced port S and `checkpoint=True` remain unavailable.
+`checkpoint_every=n` works on both meshes.
 
 On a uniform mesh, pass `snapshot=SnapshotSpec(..., start_step=0)` with
 `ringdown=` to keep the sampled fields and their physical axes on one or

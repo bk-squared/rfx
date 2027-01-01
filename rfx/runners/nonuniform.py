@@ -10,7 +10,7 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import ConfigurationWarning, RfxRefusal
 from rfx.model.graded_admission import host_cells
 
-from rfx._internal._grid_metric import field_index, plane_index
+from rfx._internal._grid_metric import field_index
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
 
 import warnings
@@ -371,19 +371,8 @@ def _port_drive_source(grid, cell, component, excitation, n_steps, *, materials,
 
 def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
                         n_steps, pec_edge_masks, *, geometry_edge_masks=None,
-                        sheet_specs=(), drawn_eps_r=None, conductors=None, source_grid=None):
-    """Set up uniform or static-Laplace Ez feeds on the non-uniform mesh.
-
-    Mirrors the uniform MSL block (``rfx/runners/uniform.py``: ``_msl_ports``)
-    but with two NU-specific differences:
-      * the eigenmode J+M launch is FENCED — ``run_nonuniform`` carries no
-        magnetic-source channel, so the Schelkunoff H-source would have
-        nowhere to go; and
-      * the feed's own termination conductance is stamped into
-        ``materials_drive`` as well as ``materials`` before the feed is
-        queued. The queue reads final realized materials after all
-        stamps; ``materials_drive`` carries any whole-grid
-        eps/sigma override, traced or not.
+                        sheet_specs=(), drawn_eps_r=None, conductors=None, source_grid=None, occupancy=None):
+    """Defer mode sheets without a load. Stamp both material views for the other feeds.
 
     The substrate ``eps_r`` of the launch fixture -- the static-Laplace mode
     shape, when the port does not state ``eps_r_sub`` -- is read at the
@@ -426,21 +415,17 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
     for _msl_port_index, pe in enumerate(sim._msl_ports):
         mp = msl_port_from_entry(pe)
         port_mode = getattr(pe, "mode", "laplace")
-        if port_mode == "eigenmode":
-            raise NotImplementedError(
-                "NU MSL S-params support mode='laplace'/'uniform' (Ez feed) "
-                "only: the eigenmode J+M launch needs the magnetic-source "
-                "channel, which run_nonuniform does not carry. Use "
-                "mode='laplace' (the add_msl_port default) on the "
-                "non-uniform lane."
-            )
-        if port_mode not in ("laplace", "uniform"):
+        if port_mode not in ("laplace", "uniform", "eigenmode"):
             raise ValueError(f"Unsupported non-uniform MSL port mode: {port_mode!r}")
         from rfx.sources.msl_port import validate_msl_port_geometry
         validate_msl_port_geometry(
             grid, mp, pec_edge_masks=original_edges, conductors=conductors,
             pec_faces=sim._boundary_spec.pec_faces(), name=pe.name,
             periodic=grid.step_periodic)
+        if port_mode == "eigenmode":
+            from rfx.sources.msl_mode_launch import defer_launch
+            defer_launch(sources, sim, conductors, pe, n_steps, occupancy=occupancy)
+            continue
         mode_profile = None
         if port_mode == "laplace":
             span = msl_cross_section_span(grid, mp)
@@ -468,16 +453,16 @@ def _setup_msl_ports_nu(sim, grid, materials, materials_drive, sources,
             conductors, list(_msl_yz_cells(grid, mp)),
             component=_msl_normal_component(mp),
             entity_id=f"msl_port[{_msl_port_index}]", port_kind="microstrip",
-            released_edges=(mode_profile["cell_indices"] if mode_profile is not None
-                            else list(_msl_yz_cells(grid, mp))))
+            released_edges=list(_msl_yz_cells(grid, mp)))
         pec_edge_masks = conductors.pec_edges
     return materials, conductors if return_object else pec_edge_masks
 
 
 def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, s_param_freqs=None,
                         preflight=None, conductors=None, snapshot=None,
-                        eps_override=None, sigma_override=None,
+                        eps_override=None, sigma_override=None, mu_r_override=None,
                         pec_mask_override=None, pec_occupancy_override=None,
+                        rlc_values_override=None,
                         pinned_sheet_layout=None,
                         checkpoint=False,
                         emit_time_series=True, checkpoint_every=None,
@@ -541,10 +526,15 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         ``None`` (default) is the unchanged path.
     compute_s_params : bool or None
     s_param_freqs : array or None
-    eps_override, sigma_override : jnp.ndarray or None
+    eps_override, sigma_override, mu_r_override : jnp.ndarray or None
         When provided, replace the assembled material arrays before
         source/port setup. Used by the differentiable ``forward()``
         path to inject optimisation variables.
+    rlc_values_override : dict or None
+        Values of declared lumped elements, ``{index: {"R": ..., "L": ...,
+        "C": ...}}``. ``materials_drive`` keeps the declared values: its one
+        reader is the static launch shape of a microstrip port, which reads
+        the drawn permittivity and no lumped element, as on a uniform mesh.
     pec_mask_override : jnp.ndarray or None
         Extra hard-PEC mask ORed into the geometry-derived pec_mask.
     design_box : DesignBoxSpec or None
@@ -580,7 +570,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     wg_freqs = resolve_shared_waveguide_port_freqs(
         sim, route="graded forward()" if lane == "fwd_nonuniform" else "graded run()")
     from rfx.model.host_assembly import assembly_device, commit_like
-    target_overrides = (eps_override, sigma_override, pec_mask_override, pec_occupancy_override, design_box)
+    target_overrides = (eps_override, sigma_override, mu_r_override, pec_mask_override, pec_occupancy_override, design_box)
     if wg_freqs is not None and assembly_device() is None:
         wg_freqs = commit_like(wg_freqs, wg_freqs, target_overrides)
     from rfx.model.occupancy import refuse_graded_occupancy_model
@@ -709,12 +699,13 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     if strip_sheet_impedance:
         _sheet_specs = []
 
+    drawn_guide = materials if sim._waveguide_ports else None
     materials_drive = materials
     _drawn_eps_r = None
-    if eps_override is not None or sigma_override is not None:
+    if eps_override is not None or sigma_override is not None or mu_r_override is not None:
         _drawn_eps_r = materials.eps_r
         materials = apply_material_overrides(
-            materials, eps_override=eps_override, sigma_override=sigma_override)
+            materials, eps_override=eps_override, sigma_override=sigma_override, mu_r_override=mu_r_override)
         materials_drive = materials
     elif design_box is not None:
         materials = apply_material_overrides(materials, design_box=design_box)
@@ -753,7 +744,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                        frequencies=(s_param_freqs if lane == 'fwd_nonuniform'
                                     or compute_s_params is None or compute_s_params
                                     or passive_diagnostic else None), staggered_area=True,
-                       overrides={'eps_r': eps_override, 'sigma': sigma_override,
+                       overrides={'eps_r': eps_override, 'sigma': sigma_override, 'mu_r': mu_r_override,
                                   'pec_mask': pec_mask_override,
                                   'pec_occupancy': pec_occupancy_override,
                                   'design_box': design_box})
@@ -790,7 +781,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         if shape_eps_pairs:
             from rfx.model.tensor_operands import smoothed_eps
             aniso_eps = smoothed_eps(sim, grid, materials, shape_eps_pairs, subpixel_smoothing,
-                                     sigma_given=sigma_override is not None)
+                                     sigma_given=sigma_override is not None, mu_r_override=mu_r_override)
 
     from rfx.model.smoothed_poles import edge_specs
     debye_spec, lorentz_spec = edge_specs(subpixel_smoothing, aniso_eps, debye_spec, lorentz_spec)
@@ -798,10 +789,13 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.geometry.rasterize_grid import unpadded_high_walls
         aniso_eps = assemble_interface_eps_nu(sim, grid, materials, pec_mask=pec_mask, high_wall=unpadded_high_walls(grid))
 
+    rlc_values = rlc_values_override or {}
     if sim._lumped_rlc:
         from rfx.lumped import setup_rlc_materials
         for _terminal_rlc_index, spec in enumerate(sim._lumped_rlc):
+            values = rlc_values.get(_terminal_rlc_index, {})
             materials = setup_rlc_materials(grid, spec, materials,
+                r_val=values.get("R"), c_val=values.get("C"),
                 **({"_terminal_preparation": preparation, "_terminal_owner": f"lumped_rlc[{_terminal_rlc_index}]"}
                    if preparation is not None else {}))
             materials_drive = setup_rlc_materials(grid, spec, materials_drive)
@@ -845,30 +839,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                else field_index(grid, pe.position, pe.component))
         probes.append((*idx, pe.component))
 
-    dft_plane_probes = []
-    if sim._dft_planes:
-        from rfx.probes.probes import init_dft_plane_probe
-        axis_to_index = {"x": 0, "y": 1, "z": 2}
-        for pe in sim._dft_planes:
-            axis_idx = axis_to_index[pe.axis]
-            grid_index = plane_index(grid, axis_idx, pe.coordinate, pe.component)
-            from rfx.measurement import default_frequency_grid
-            freqs_arr = (
-                pe.freqs
-                if pe.freqs is not None
-                else default_frequency_grid(sim._freq_max, pe.n_freqs)
-            )
-            dft_plane_probes.append(
-                init_dft_plane_probe(
-                    axis=axis_idx,
-                    index=grid_index,
-                    component=pe.component,
-                    freqs=freqs_arr,
-                    grid_shape=(grid.nx, grid.ny, grid.nz),
-                    dft_total_steps=sizing_n,
-                    region=getattr(sim, "_dft_plane_regions", {}).get(pe.name),
-                )
-            )
+    from rfx.measurement.setup import build_planes
+    dft_plane_probes = build_planes(sim, grid, sizing_n, compile_time_bins=False)
 
     flux_monitor_objs = build_flux_monitor_cfgs_nu(sim, grid, sizing_n)
     if flux_monitor_objs and assembly_device() is None:
@@ -894,6 +866,8 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
                     sim, pe, grid, wg_freqs, sizing_n, field_dtype=field_dtype,
                 )
             )
+        from rfx.model.waveguide_medium import declare_port_media
+        waveguide_port_cfgs = declare_port_media(sim, grid, waveguide_port_cfgs, materials, drawn_guide)
         if attach_waveguide_flux:
             from rfx.model.waveguide_planes import for_s_matrix
             waveguide_port_cfgs = for_s_matrix(waveguide_port_cfgs)
@@ -903,7 +877,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
             sim, grid, materials, materials_drive, sources, sizing_n,
             pec_edge_masks, source_grid=source_grid,
             geometry_edge_masks=_msl_geometry_edges, sheet_specs=_sheet_specs,
-            drawn_eps_r=_drawn_eps_r, conductors=conductors,
+            drawn_eps_r=_drawn_eps_r, conductors=conductors, occupancy=pec_occupancy_override,
         )
         pec_edge_masks = conductors.pec_edges
 
@@ -926,7 +900,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     sheet_ctx = build_wall_operator(sim, conductors, sheet_ctx, lane=lane)
     from rfx.model.materials import with_sheet_law
     drive_view = with_sheet_law(materials, sheet_ctx)
-    sources = sources.resolve(drive_view)
+    sources = sources.resolve(drive_view, shared=True)
 
     rlc_metas: tuple = ()
     rlc_states_init: tuple = ()
@@ -934,7 +908,9 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         from rfx.lumped import (build_rlc_meta, init_rlc_state,
                                 refuse_stacked_solved_elements, rlc_carry_dtype)
         rlc_metas = tuple(
-            build_rlc_meta(grid, spec, drive_view) for spec in sim._lumped_rlc
+            build_rlc_meta(grid, spec, drive_view, **{
+                f"{key.lower()}_val": rlc_values.get(index, {}).get(key) for key in "RLC"})
+            for index, spec in enumerate(sim._lumped_rlc)
         )
         refuse_stacked_solved_elements(sim._lumped_rlc, rlc_metas)
         rlc_states_init = tuple(init_rlc_state(dtype=rlc_carry_dtype(rlc_metas, field_dtype)) for _ in sim._lumped_rlc)
@@ -1011,7 +987,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
     from rfx.current_moments import monitor_for_simulation as _cm_for_sim
     current_moments = _cm_for_sim(
         sim, grid, periodic=grid.step_periodic, conductors=conductors, realized=materials,
-        overrides={"eps_r": eps_override, "sigma": sigma_override,
+        overrides={"eps_r": eps_override, "sigma": sigma_override, "mu_r": mu_r_override,
                    "pec_mask": pec_mask_override,
                    "pec_occupancy": pec_occupancy_override,
                    "design_box": design_box})
@@ -1082,7 +1058,7 @@ def run_nonuniform_path(sim, *, diagnostics=(), n_steps, compute_s_params=None, 
         freqs=declared_read_bins(sim, None if sp_freqs is None else jnp.asarray(sp_freqs, jnp.float32), waveguide_ports=waveguide_port_cfgs),
         debye=debye_spec, lorentz=lorentz_spec, smoothing=subpixel_smoothing,
         waveguide_ports=waveguide_port_cfgs, design_box=design_box)
-    del materials, drive_view, materials_drive, _drawn_eps_r, ports
+    del materials, drive_view, materials_drive, _drawn_eps_r, ports, drawn_guide
     if stop_fn is not None:
         if until_decay is not None or checkpoint_every is not None or n_warmup:
             raise NotImplementedError(

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from rfx.api import Simulation
 
+from rfx._design_route import choose_design_route
 from rfx.errors import AccuracyWarning, ConfigurationWarning
 from rfx.stepping.step_count import steps_for_periods, uniform_steps_for_periods
 from rfx._internal._precision import resolve_field_dtype
@@ -72,10 +73,16 @@ class OptimizeResult:
         Objective value at each iteration.
     latent : jnp.ndarray
         Final latent parameters (pre-sigmoid).
+    design_method : str
+        "box" or "full": how the design was written into the runs.
+    design_reason : str
+        Why the whole grid was used.
     """
     eps_design: jnp.ndarray
     loss_history: list[float]
     latent: jnp.ndarray
+    design_method: str = "full"
+    design_reason: str = "requested"
 
 
 def _latent_to_eps(latent: jnp.ndarray, eps_min: float, eps_max: float) -> jnp.ndarray:
@@ -161,6 +168,18 @@ def _adam_update(
         step = jnp.where(snorm > step_clamp,
                          step * (step_clamp / snorm), step)
     return step, m, v
+
+
+def _nonfinite_causes(values):
+    """The likely causes of a non-finite loss or gradient. Finite values with a non-finite gradient have one more."""
+    causes = ("dt above CFL, conformal=True at fine dx (a known NaN), PEC inside the CPML region, or a sub-cell PEC "
+              "feature")
+    if not bool(jnp.all(jnp.isfinite(values))):
+        return f"the FDTD forward almost certainly diverged. Common causes: {causes}"
+    return ("the objective itself is finite. Either it divides, or takes the root of, a very small number: in single "
+            "precision the slope of a / b overflows when b is below about 1e-19, and a flux power is often below "
+            "1e-25. Use rfx.power_ratio(a, b) for a ratio of two powers. Or the FDTD forward began to diverge. "
+            f"Common causes: {causes}")
 
 
 def _first_step(opt, state, value, grad):
@@ -287,9 +306,7 @@ def _run_optimizer(
         if not finite:
             warnings.warn(
                 f"{name}: non-finite loss/gradient (NaN or Inf) at iteration "
-                f"{it} — the FDTD forward almost certainly diverged. Common "
-                f"causes: dt above CFL, conformal=True at fine dx (a known NaN), "
-                f"PEC inside the CPML region, or a sub-cell PEC feature. Stopping early and "
+                f"{it} — {_nonfinite_causes(values)}. Stopping early and "
                 f"returning the last finite design (from before iteration "
                 f"{it}).", AccuracyWarning,
                 stacklevel=2,
@@ -486,6 +503,7 @@ def optimize(
     step_clamp: float | None = None,
     seed: int = 0,
     jit: bool | None = None,
+    design_method: str = "full",
 ) -> OptimizeResult:
     """Run gradient-based optimization on a design region.
 
@@ -546,9 +564,10 @@ def optimize(
         that the linear-memory scan would OOM.  ``None`` (default)
         preserves the legacy per-step ``jax.checkpoint`` behaviour.
 
-        Currently wired only on the uniform single-device forward path.
-        Non-uniform meshes and ``distributed=True`` will raise
-        ``NotImplementedError``.
+        Works on one device on a uniform or a graded mesh;
+        ``distributed=True`` raises ``NotImplementedError``. There every
+        step is stored, on either mesh, unless ``checkpoint_every`` gives a
+        number of steps.
     n_starts : int
         Number of random-initialized restarts (opt-in; default 1 = the
         legacy single run).  Start 0 always uses ``init_latent`` (so
@@ -593,6 +612,13 @@ def optimize(
         whole-grid permittivity gradient differed by 12 to 56 ULP at the
         peak. The optimisation path can therefore drift from an eager run's
         at that level.
+    design_method : str
+        "full" (default) writes the design into the whole grid. "auto" uses the
+        design box of :meth:`Simulation.forward`, whose gradient record holds the
+        design's cells only, where the box computes the same model and its record is
+        not estimated to be larger; elsewhere it uses the whole grid. The
+        result's ``design_method`` ("box" or "full") says which one ran, and
+        ``design_reason`` why the whole grid was used.
 
     Returns
     -------
@@ -620,6 +646,7 @@ def optimize(
         _refuse_f0(sim._thin_conductors, "optimize() non-uniform design")
         _opt_sheets: list = []
         _opt_wires: list = []
+        poles = False
         base_materials, _, _, base_pec_mask = sim._assemble_materials_nu(
             grid, pec_sheets=_opt_sheets, pec_wires=_opt_wires)
         _n_steps_auto = steps_for_periods(grid.dt, sim._freq_max, num_periods)
@@ -630,8 +657,9 @@ def optimize(
         refuse_wall_loss(sim, "optimize() design")
         _refuse_f0(sim._thin_conductors, "optimize() design")
         _opt_sheets, _opt_wires = [], []
-        base_materials, _, _, base_pec_mask, _, _, _ = sim._assemble_materials(
+        base_materials, debye, lorentz, base_pec_mask, _, _, kerr = sim._assemble_materials(
             grid, pec_sheets=_opt_sheets, pec_wires=_opt_wires)
+        poles = any(part is not None for part in (debye, lorentz, kerr))
         _n_steps_auto = uniform_steps_for_periods(grid, sim._stencil_order, num_periods)
 
     from rfx._internal._axis_frame import box_index, solved_nodes
@@ -656,12 +684,15 @@ def optimize(
     _n_steps = n_steps if n_steps is not None else _n_steps_auto
 
     it_count = [0]
+    route = choose_design_route(
+        sim, grid, region, region_nodes, _n_steps, requested=design_method, poles=poles,
+        settings=[name for name, value in (
+            ("distributed", distributed), ("n_warmup", n_warmup), ("checkpoint_every", checkpoint_every),
+            ("checkpoint_segments", checkpoint_segments)) if value])
 
     def forward(lat):
         """Forward pass: latent -> eps_override -> sim.forward() -> objective."""
         eps_design = _latent_to_eps(lat, eps_min, eps_max)
-
-        eps_override = base_eps_r.at[design_window].set(eps_design)
 
         if verbose and it_count[0] == 0:
             cells = grid.nx * grid.ny * grid.nz
@@ -669,11 +700,9 @@ def optimize(
             print(f"  optimize: n_steps={_n_steps}, grid={grid.shape} "
                   f"({cells/1e6:.1f}M cells, {mesh_kind} mesh)")
 
-        result = sim.forward(
-            eps_override=eps_override,
+        options = dict(
             pec_mask_override=base_pec_mask,
             n_steps=_n_steps,
-            checkpoint=True,
             checkpoint_segments=checkpoint_segments,
             checkpoint_every=checkpoint_every,
             emit_time_series=emit_time_series,
@@ -682,6 +711,10 @@ def optimize(
             port_s11_freqs=port_s11_freqs,
             skip_preflight=True,
         )
+        result = route.solve(
+            lambda: sim.forward(eps_override=base_eps_r.at[design_window].set(eps_design),
+                                checkpoint=None if distributed else True, **options),
+            lambda: sim.forward(design_box=region, design_eps_override=eps_design, checkpoint=False, **options))
         import inspect
         sig = inspect.signature(objective)
         if 'ntff_box' in sig.parameters:
@@ -712,6 +745,8 @@ def optimize(
         eps_design=eps_design,
         loss_history=loss_history,
         latent=best_latent,
+        design_method=route.method,
+        design_reason=route.reason,
     )
 
 

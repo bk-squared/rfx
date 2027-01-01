@@ -24,7 +24,7 @@ import numpy as np
 from rfx.core.yee import (
     EPS_0, MU_0,
 )
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import eager_setup, is_tracer
 from rfx.errors import RfxRefusal
 from rfx._internal._grid_metric import (
     DECLARED_SPAN_TOL_M,
@@ -570,17 +570,19 @@ def _profile_to_inv_arrays(profile_full: np.ndarray, *, dtype, periodic=False, w
     ``inv_dx, inv_dx_h = _profile_to_inv_arrays(...)`` unpacking: the
     first slot feeds the E update, the second feeds ``update_h_nu``.
     """
-    arr = jnp.asarray(profile_full, dtype=dtype)
-    inv_local = 1.0 / arr
     if periodic:
         inv_periodic = jnp.asarray(1.0 / np.asarray(profile_full, dtype=np.float64), dtype=dtype)
         return inv_periodic, inv_periodic
-    inv_mean = 2.0 / (arr[:-1] + arr[1:])
-    if wrapped:
-        return jnp.concatenate([2.0 / (arr[-1:] + arr[:1]), inv_mean]), inv_local
-    inv_d_h = jnp.concatenate([inv_local[:-1], jnp.zeros(1, dtype=dtype)])
-    inv_d_e = jnp.concatenate([inv_local[:1], inv_mean])
-    return inv_d_e, inv_d_h
+
+    def inverses(xp, arr):
+        inv_local = 1.0 / arr
+        inv_mean = 2.0 / (arr[:-1] + arr[1:])
+        if wrapped:
+            return xp.concatenate([2.0 / (arr[-1:] + arr[:1]), inv_mean]), inv_local
+        inv_d_h = xp.concatenate([inv_local[:-1], xp.zeros(1, dtype=arr.dtype)])
+        return xp.concatenate([inv_local[:1], inv_mean]), inv_d_h
+
+    return eager_setup(inverses, jnp.asarray(profile_full, dtype=dtype))
 
 
 def e_node_dual_spacings(profile_full):
@@ -603,8 +605,7 @@ def e_node_dual_spacings(profile_full):
     floating point, while ``1/(2/(d+d))`` need not be). ``jnp`` throughout so
     a traced ``dz_profile`` (mesh-as-design-variable) stays differentiable.
     """
-    arr = jnp.asarray(profile_full)
-    return jnp.concatenate([arr[:1], 0.5 * (arr[:-1] + arr[1:])])
+    return eager_setup(lambda xp, arr: xp.concatenate([arr[:1], 0.5 * (arr[:-1] + arr[1:])]), jnp.asarray(profile_full))
 
 
 def e_node_dual_spacing_at(profile_full, k: int):

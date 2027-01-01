@@ -46,6 +46,21 @@ PATHS = [("uniform_forward", False, True), ("uniform_forward", False, False),
          ("graded_forward", True, True), ("graded_forward", True, False)]
 
 
+@pytest.mark.parametrize("wire", [True, False])
+def test_several_excited_ports_on_several_devices_refused_before_step(monkeypatch, wire):
+    sim = _model(False, True, wire)
+
+    def stepping(*args, **kwargs):
+        pytest.fail("stepping started before refusing mixed S")
+
+    monkeypatch.setattr(jax.lax, "scan", stepping)
+    monkeypatch.setattr(jax.lax, "while_loop", stepping)
+    with pytest.raises(ValueError) as error:
+        sim.forward(n_steps=12, port_s11_freqs=FREQS, skip_preflight=True,
+                    distributed=True, devices=jax.devices("cpu")[:2])
+    _assert_message(str(error.value))
+
+
 @pytest.mark.parametrize("second_excited", [False, True])
 def test_graded_run_drives_each_port(second_excited):
     S = np.asarray(_call(_model(True, second_excited), "graded_run").s_params)

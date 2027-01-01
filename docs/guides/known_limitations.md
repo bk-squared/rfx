@@ -63,20 +63,30 @@ total for windows of about 2000 samples on one core of a desktop computer.
 Tracker: #1668
 
 `add_source` and `add_polarized_source` with any waveform whose time integral is not zero leave a field that never decays.
-DFT planes, flux, far field and probe spectra are then off, a longer run does not help, and the settling check says "pass".
+DFT planes, flux, far field and probe spectra are then off, and a longer run does not help. The settling check counts the
+part that is missing for each probe. It does not count it for a DFT plane, a flux monitor or a far-field box: a static field falls
+off faster than the wave, so a far probe can read "pass" while a plane near the source is off. A run with such an output warns when a pulse that has
+ended leaves more than 1 % close to its source, and gives that share, from the pulse alone. In a resonant structure a plane can
+be off by more than that share, and by more than 1 % without the warning. Put a probe where the plane is to have it judged.
 In an empty box, 18 mm from the source and at half the centre frequency of 3 GHz, a plane was off by 0.1 % at bandwidth 0.35,
 9 % at the default 0.5 and 19 % at 0.6. Use `GaussianPulse` with `f0*bandwidth` = 1.41 times the band centre, or a bandwidth of at
 most 0.35. A circular source (`"rhcp"`, `"lhcp"` or complex weights) refuses a `GaussianPulse` and has the bandwidth 0.5 by
 default: give it a `ModulatedGaussian` of at most 0.35. Ports are not affected.
 
-### A strong probe can hide a weak one from the settling check
+### A strong probe can hide a weak one from the settling check at single frequencies
 
 Tracker: #2030
 
 Of two probes of one field component the check leaves out, at each frequency, the one below 1 % of the other, wherever they
-stand. "pass" then says nothing about a weakly fed part. Behind a slot of 1 x 3 mm in a metal box the check read "pass" at
--142 dB while a plane inside the box was 34 to 130 % off. Look at `settling_witness["dropped_per_bin"]`, or judge the weak
-part in a run with its probe alone.
+stand. A probe left out at every frequency that does not pass alone makes the check read "undetermined" by name. A probe left
+out at only some of the frequencies is not named, and "pass" then says nothing about its part at those frequencies. Look at
+`settling_witness["dropped_per_bin"]`, or judge the weak part in a run with its probe alone. In single precision a probe left out
+at every frequency that peaks below 0.03 % of the strongest one is not told from rounding, so the check reads "undetermined" and
+names it at any record length, also where it holds only rounding or has settled. Where the component is zero by symmetry, record its
+cell with `add_vector_probe`: the check then sees that it is rounding. Otherwise judge that part in a run with its probe alone or
+in double precision, or remove the probe if nothing is read there. In a run that reads only S-parameters, a probe left
+out in this way does not withdraw the verdict of the ports. A probe that fails, or whose record cannot be fitted, still does: remove
+it if nothing is read there.
 
 ### Traced full-tensor CPU builds on older jaxlib issue pieces serially
 
@@ -168,7 +178,7 @@ explicitly requires a drive for that wire.
 
 ### Several excited ports in a single S record
 
-Tracker: none — accepted limitation (refused at default: tests/contracts/test_default_s_admission.py::test_forward_two_drives_order)
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_lumped_wire_s_isolated_drives.py::test_several_excited_ports_on_several_devices_refused_before_step)
 
 Before 2.0.0rc1, graded run()/forward() and uniform forward() could return
 mixed S-parameters from one record with several excited lumped or wire ports.
@@ -203,13 +213,12 @@ A source on a partly metal edge is scaled by the same weight on every path. With
 the edges of ports, lumped RLC elements and surface-impedance sheets stay free of this metal, and a warning names them. A
 design box over such an element can be refused, and `topology_optimize` refuses a model with a surface-impedance sheet.
 
-
 ### Lossy Box film area on a traced mesh is checked only on a concrete grid
 
 Tracker: none — accepted limitation (refused at default: tests/contracts/test_film_drawn_size.py::test_t1_box_area_strict_refusal_and_declared_warning)
 
 Box DC films retain their fold on traced coordinates; the area comparison runs on the concrete realized grid in
-preflight. Its drawn rectangle is clipped to the sampled tangential extent, including absorber padding (one period
+preflight, and with traced widths on `nominal_profiles`. Its drawn rectangle is clipped to the sampled tangential extent, including absorber padding (one period
 on periodic axes). Non-Box films retain their existing admission rule. Surface-impedance sheets use the same
 `sheet_effective_size` check and solved-edge model as PEC sheets.
 
@@ -234,7 +243,8 @@ wavelength, and e1 and e2 the relative permittivities on the two sides. With squ
 cell out up to s = 0.1, about 0.30 at s = 0.4 and 0.24 at s = 1.1. This was measured on strips at normal incidence, from
 10 to 1000 ohm per square with cells up to 1/75 of the wavelength, in vacuum and on 0.8 mm of relative permittivity 3.9.
 With mesh lines on its edges such a film is therefore about 0.7 cell too long, and its length is right to 1 % from about
-70 cells on. The message printed there still says that the size is known to about 0.25 cell. A film that the current runs along
+70 cells on. The report says so. To solve it at its drawn size, put the last mesh line 0.35 cell inside each edge where the
+current ends (`docs/public/model/conductors.mdx`, "Straight-edged resistive films"). A film that the current runs along
 conducts over its drawn width when its edges lie on mesh lines.
 
 ### A curved lossy film's absorption still changes with the mesh at its rim
@@ -368,17 +378,6 @@ Preflight names the two films and the place (`conductor_gap_joined`). It reads t
 see a gap below about a tenth of a cell, and is silent for a film thinner than that. Use smaller cells, or draw the films
 two cells apart there.
 
-### A metal `CurvedPatch` is solved one cell thick
-
-`sim.add(CurvedPatch(...), material="pec")` draws a bent sheet without thickness. The
-solver fills one cell of metal above the arc, so the space above the bend is one cell too
-low. In a closed box with a bent screen, 9 mm above the floor in the middle, the lowest
-resonance above the screen was 8.9, 4.2 and 1.9 % too high on 1, 0.5 and 0.25 mm cells, and
-the one below 2.9, 1.9 and 1.2 %. Until this is repaired, draw the arc as flat sheets on the
-nearest mesh planes and join them with an upright sheet at each step.
-
-Tracker: #3890
-
 ### The solved size that rfx reports for sheet metal with slanted edges is 0.2 to 0.7 cell too small
 
 Tracker: #1958
@@ -397,6 +396,9 @@ A flat PEC sheet that ends inside a cell on a `Box`, or on an upright sheet, is 
 centres it holds, and the sheet covers the mesh edges that lie wholly in it. If the two meet in the second half of a
 cell, a slot one cell wide stays open, and no message names it. On 1 mm cells a strip that ends at x = 12.9 mm on the
 side of a rod shares no mesh node with it; one that ends at 12.4 mm does. Let the sheet reach one cell into the solid.
+
+A flat strip or an upright sheet that meets a bent metal `CurvedPatch` wholly between two grid rows can stay open too, also
+where it is one cell wide. So can a round post or a sphere that only touches the end of the bend. Draw the overlap across a grid row, and check the shared nodes in `sim.realized_geometry()`.
 
 Tracker: #3891
 
@@ -471,8 +473,10 @@ Peak host memory is unchanged on CPU (0.91 to 1.01 times).
 jax 0.11.0 and 0.11.1 run the CPU step at jax 0.10.2's speed (1.00 to 1.01 times, 8 domain-sized copies); jax 0.12.0 is slower (5.6 times at 0.53 M cells, 2.4 times at 3.05 M cells).
 On CPU, every domain-sized copy that jaxlib 0.11.2 adds comes from the absorber (CPML) write-back. That write-back is a chain of partial updates of each field, and from 0.11.2 the compiler recomputes such chains (openxla/xla#50977). This holds in 40 of 43 measured scenes.
 On the GPU the write-back takes another form, and the extra copies do not appear; the cause of the GPU's 1.18 times at 3.05 M cells is not measured.
-An rfx-side change, a compiler barrier after each absorber update on CPU, removed the extra copies. With it, the step on 0.11.2 took 0.98 to 1.00 times jax 0.10.2's time, and the fields stayed bit-identical. It is not in 2.3.2; it is planned together with lifting the install cap.
-These step times come from a second CPU node; on it, the unchanged step on 0.11.2 took 1.5 to 1.7 times jax 0.10.2's time, so the size of the slowdown depends on the machine.
+An rfx-side change, a compiler barrier after each absorber update on CPU, removed the extra copies. In its first form the step on 0.11.2 took 0.98 to 1.00 times jax 0.10.2's time, and the fields stayed bit-identical. That form was also in the gradient, where it cost time, and it was not released.
+This ratio comes from a second CPU node; on it, the unchanged step on 0.11.2 took 1.5 to 1.7 times jax 0.10.2's time, so the size of the slowdown depends on the machine.
+A CPU run without derivatives now has this barrier, whatever the install range. The step times without it, above and below, are those of rfx before this change. On jax 0.12.1 (64 and 128 cells a side, uniform and graded) such a run takes 0.94 to 1.06 times as long per step as on 0.11.1 without the change. Without the change, 0.12.1 takes 2.4 to 2.7 times as long. On the admitted versions the results stay bit-identical. On 0.12.1 they can change by rounding: the record of a lumped port moved by at most 8.4e-6 of its peak after 240 steps (arm64 CPU).
+A gradient on CPU does not have the barrier and is still slower: on jax 0.12.1 it takes 2.1 to 2.3 times as long per step as on 0.11.1 (64 cells a side). This is not solved, and the install range is unchanged.
 No XLA flag found restores the step: `--xla_cpu_experimental_enable_tiling_propagation=false` leaves it 2.4 to 3.0 times slower, and jaxlib 0.11.2 rejects `--xla_cpu_use_fusion_emitters`.
 Keep JAX within rfx's install range. JAX 0.11 requires Python 3.12 or newer.
 In a fresh environment, pip selects JAX 0.11.1 on Python 3.12 or newer and 0.10.2 on Python 3.11.
@@ -515,7 +519,7 @@ With a non-unit or traced permeability, keep every Box, every magnetic body and 
 mesh widths concrete. Both `run()` and `forward()` refuse a traced one before building
 the grid, including a coordinate of a separate vacuum Box. This applies under `jit`,
 `vmap`, `jvp` and `grad`. Fix the geometry or turn smoothing off. A traced dimension of
-a nonmagnetic sphere or cylinder apart from every magnetic Box is taken. Traced widths along
+a nonmagnetic sphere or cylinder that changes no permeability is taken. Traced widths along
 an axis are taken when each magnetic Box spans that axis and no cell holds two permeabilities.
 The usual restrictions on shape gradients still apply with smoothing off.
 
@@ -525,17 +529,21 @@ is a `mu_r` below 1. A traced or low permeability elsewhere keeps its whole cell
 To take a derivative by `mu_r`, put the faces of its Box on mesh planes or turn
 smoothing off.
 
+A body of another shape than a Box is taken where it changes no permeability: clear of every
+magnetic Box, inside a nonmagnetic Box drawn into one, wholly under a later Box, or inside Boxes of its own `mu_r`.
+Elsewhere its surface is a magnetic interface without an average, and smoothing refuses it. A sphere or a
+cylinder is judged by its own surface, any other shape by its bounding box, which can refuse a wire that
+runs diagonally past a magnetic Box. The absorber behind a high face repeats the cells at that face. A body that
+changes their permeability is refused too, also where a later Box that ends at the face covers it (#4022): draw
+that Box one cell past the face.
+
 If any magnetic interface cuts cells, smoothing refuses the model when any medium
 volume is not a Box. This includes a separate dielectric sphere and a vacuum
 cylinder that cuts into an earlier magnetic host. Smoothing only permittivity
 there can cause spurious reflection or unstable fields. Place magnetic
-interfaces on grid-aligned Box faces or use `subpixel_smoothing=False`. Some drawings are
-refused although no smoothed surface meets a step of the permeability, and ran in 2.3.1 (#4020):
-a sphere clear of an edge or corner of a magnetic Box whose bounding box still reaches into it, a
-sphere in a nonmagnetic pocket of one, a magnetic sphere that a later Box covers, and a magnetic sphere
-inside a Box of the same `mu_r`. When all
+interfaces on grid-aligned Box faces or use `subpixel_smoothing=False`. When all
 magnetic interfaces follow cell faces, the solver retains the cell means without
-a permeability notice. On the uniform single-device path a `mu_r_override`, concrete
+a permeability notice. On one device a `mu_r_override`, concrete
 or traced, sets every cell, and no permeability is averaged. The Courant check applies to the
 realized E and H samples. With `"full_tensor"`, only the electric tensor has
 off-diagonal terms.
@@ -565,7 +573,7 @@ Grid-aligned faces are not affected. Judge such resonances by at least three ref
 
 `subpixel_smoothing="full_tensor"` uses full anisotropic averaging (Farjadpour 2006; Oskooi 2009;
 Werner–Bauer–Cary 2013 node form) on single-device Yee meshes, uniform or graded. Extinction cross section on a synthetic eps-4
-sphere measured second-order convergence over three meshes. This is not a convergence-order claim for high-contrast rods.
+sphere measured second-order convergence over three meshes. On an εr 38 rod in free space, against an independent solver, the HEM21 resonance closed at second order over the two finest of three graded meshes. Every judged resonance was within 0.10 % at 0.21 mm cells, where `True` was up to 0.68 % off (support matrix). One structure; no general order for high-contrast bodies.
 Multiple devices, subgrids and the waveguide S driver refuse this option.
 Kerr and declared-shape gradients remain refused for every smoothing option.
 The full_tensor diagonal can jump where an interface enters an absorber pad (triplet interior, Kottke midpoint pad); oblique TFSF refuses a noninvariant padded periodic axis; use a closed box (#1632).
@@ -638,6 +646,24 @@ At or above 10⁶ S/m a volume or DC sheet selects PEC. Its conductivity is inac
 and tracing it is refused, including on a Via. With `surface_impedance_f0=`,
 sheet resistance depends on `sigma_bulk` even above that threshold.
 
+### On a traced mesh a body does not follow its nodes past half a cell
+
+Tracker: none — accepted limitation (refused at default: tests/contracts/test_moved_bodies_on_traced_mesh.py::test_a_face_on_another_node_stops_the_run_in_every_calling_mode)
+
+A body keeps the metres it was drawn in, and a cell belongs to it when its centre lies inside. Traced cell widths may differ
+from `nominal_profiles` as long as every body keeps its cells; then a run equals the one with the body drawn on the moved nodes
+(within 1×10⁻⁴ of the record's peak in a closed 24 × 14 × 6 mm box on 1 mm cells, moves up to 0.4 mm; more where the body hides
+the probe from the source and little field arrives). A run whose mesh puts a face on another node is refused in every calling
+mode, also with `skip_preflight=True`. In that box a slab of permittivity 4 moved by 0.8 mm had come out 37 % off, where the
+move itself changes the record by 23 %.
+
+A round body is refused as soon as one of its cells changes sides, and a sheet with `surface_impedance_f0=` as soon as it covers
+other mesh edges. Drawn exactly on nodes, such a sheet allows no move: draw its edges between nodes. A thin metal sheet stays on
+its nodes and is not refused. To go on after a refusal, set `nominal_profiles` to the current widths and draw the bodies at their
+current place. Not judged: a traced axis without `nominal_profiles`, where there is nothing to compare with, and the part of a
+body inside an absorber. Without `nominal_profiles` the size of metal is compared with the traced cells, as on a concrete mesh: a
+plate one cell thick is refused once its cell grows past it. With `nominal_profiles` the plate follows its cell.
+
 ### With `subpixel_smoothing=True` a face a rounding error off a mesh plane can move a resonance where a round body ends at it
 
 Tracker: #2441
@@ -655,16 +681,17 @@ also where a body reaches 1,000 cells or more beyond the grid. Give the face as 
 precision, can take another side of the step than the plain call beside a round body: 2.72 for 1.83 at one edge where a rod
 and two Boxes meet.
 
-### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
+### With `subpixel_smoothing=True` a gradient by a fixed cell under a smoothed body is not a number
 
 Tracker: #2755
 
 `NominalProfile(cells, traced_cells=(first, last))` declares that all other cells keep their width, so a body among those
-cells keeps its smoothing. A derivative by the width of such a cell still runs, without a message, and leaves the body where
-it was drawn. In a closed metal box with a layer of permittivity 3 on its floor, the window declared above the layer, the
-resonance changed by +0.001 per mm of layer thickness, relative to itself, where -0.094 is right; without smoothing it was
--0.093. Declare every cell you differentiate by in `traced_cells`, or leave smoothing off. A run in which the width of such a
-cell differs from the declared one is refused.
+cells keeps its smoothing. Smoothing leaves the body where it was drawn, so a derivative by the width of a cell that holds it in
+place would be wrong. `jax.jvp` in such a direction stops and names the cell. `jax.grad` cannot know which entries you use, so
+it returns NaN for these cells and leaves the others as they are. `jax_debug_nans` stops at that NaN. A design that reaches all cells through a mask, such as
+`widths + delta * mask`, multiplies that NaN by zero and gets NaN too: write `widths.at[first:last].add(delta)`, or
+join the fixed and the moving cells with `jnp.concatenate`. To differentiate by such a cell, put it into `traced_cells`
+and leave smoothing off.
 
 ### With `subpixel_smoothing=True` a traced radius can give another permittivity than the same number where a round body and Boxes meet
 
@@ -679,28 +706,6 @@ probe records of the two runs were 2 % and 1.4 % of their peak apart. It concern
 and gradients of `rfx.geometry.smoothing.compute_smoothed_eps`; `run()` and `forward()` refuse a gradient by it. To check a
 model, run it once with the number and once with the same value under `jax.jit`: where it is not affected the two records
 agree within about 1e-4 of their peak.
-
-### With `subpixel_smoothing` a body can be painted over where it is drawn in another period of a periodic cell than the body around it
-
-Tracker: #4020
-
-It needs a periodic axis and three bodies: two touching ones of one material, and one of another material that lies inside them
-and is added between them. Where the first and the inner one are drawn in different periods, the second one covers part of the
-inner one, without a message. In 20 of 24 such drawings of Boxes the permittivity of some edges moved by up to 47 %, and in
-whole runs a probe moved by up to 6 % of its peak. In these drawings 2.3.1 gives one result wherever the bodies are drawn. Draw
-all bodies inside the cell, or add the inner one last. A body that crosses the periodic boundary did not show this fault.
-
-### A direct call of `compute_smoothed_eps` beside a PMC wall, or its slope by a cell width, can be wrong or stop
-
-Tracker: #4020
-
-`run()` and `forward()` do not meet these. A `Sphere`, or a `Cylinder` along the wall, that lies outside a PMC wall within half
-a cell of it holds nothing of the cells inside. With a traced centre, under `jax.jit`, edges at the wall were up to 6.0 for 1.0
-beside a ball that touches it; the plain call is right, and 2.3.1 gives 3.4 in both. Draw such a body inside, or more than half
-a cell away. And `jax.jvp` or `jax.grad` of `compute_smoothed_eps_nonuniform` by a cell width ends with a `TypeError` on a grid
-made without `domain`: without `nominal_h_max`, as in 2.3.1, and with it where the grid has a PMC wall or two bodies. Give
-`make_nonuniform_grid` the `domain`, or take the slope as the difference of two calls with plain widths. 2.3.1 gives the slope 0
-wherever it does not stop. `forward()` does not give it: it refuses a body whose surface the traced cells can move.
 
 ### With subpixel smoothing an edge at the rim of a rod steps when the rod's end or its joint with another rod enters the cell
 
@@ -743,56 +748,6 @@ two, but it can lose a part of both. For the top of a box at 3.5 cells it was 28
 2.3.1 gives 30.7. The permittivity itself is right. `run()` and `forward()` refuse a gradient by a drawn face, so only a caller
 of `rfx.geometry.smoothing.compute_smoothed_eps` meets this. Move the face by 0.001 cell before you differentiate: at 3.499
 and 3.501 cells the gradients were 99.8 and 115.5.
-
-### The gradient of `compute_smoothed_eps` by the place of a rod or ball is NaN when a field sample lies on its axis or centre
-
-Tracker: #3988
-
-A rod drawn on a grid line is enough. The permittivity itself and the gradient by the radius are right. `run()` and
-`forward()` refuse a gradient by a drawn place, so only a caller of `rfx.geometry.smoothing.compute_smoothed_eps` meets this.
-Move the rod or ball by a small part of a cell: 0.1 cell beside the grid line the gradient was finite.
-
-### With `subpixel_smoothing` a rod drawn inside a Box of its own material can change the permittivity beside another body
-
-Tracker: #3990
-
-A `Cylinder` that lies wholly inside a `Box` of the same material adds nothing, so it must change nothing. With a third body
-within about a cell of the Box's surface it can still change the permittivity of a few edges there, without a message. It
-depends on how the ends of the Box round: 14 of 60 random Boxes had it. The largest change on one edge was 0.048 beside
-permittivities of 4.5 and 2, and a probe moved by 7.6e-4 of its peak in a whole run. In 2.3.1 the same was more frequent and
-larger: 0.35 on an edge, 1.9e-2 of a probe's peak. Leave such a rod out of the drawing: the Box already holds its material.
-A Box inside a Box is right.
-
-### `compute_smoothed_eps` with traced ends of a Box over a whole period smooths the Box as if it ended inside the cell
-
-Tracker: #3991
-
-In a periodic cell a `Box` over the whole period continues into its own image and has no end there. Where `jax.jit` or a
-gradient traces its two ends, `rfx.geometry.smoothing.compute_smoothed_eps` still takes them for surfaces, without a
-message. Beside a rod one edge was 4.5 in the compiled call and 3.8, the right value, in the plain one. `run()` and
-`forward()` refuse a `Box` with traced corners, so only a direct caller meets this. Give the ends over the period as plain
-numbers and trace only the others.
-
-### `export_geometry_sdf` gives no derivative, and exports a hole as solid while one is taken
-
-Tracker: #2755
-
-The exported distance field is right for plain values. Under `jax.jvp` or `jax.grad` two things are wrong without a message.
-The slope by the size of a shape is 0: for a ball of 3.2 mm radius on 1 mm samples the sum of all distances really changes
-by -1960 m per metre of radius. And a vacuum shape inside a dielectric becomes solid when its permittivity is the value the
-derivative is taken by: in a block with a hole of 3 mm radius 88 of 1728 samples changed their sign. Call it on plain values
-only, and take a slope from the difference of two plain calls, with a step of about one sample.
-
-### On a mesh with traced cell widths, metal that owns no cell is left out without a message
-
-Tracker: #3981
-
-A `PolylineWire` with `radius=0` and `material="pec"`, and a PEC `Cylinder`, `Sphere` or `Box` that covers no cell centre, are
-missing from a run whose cell widths are traced (`jax.jit`, `jax.jvp`, `jax.grad`), with and without `nominal_profiles`. The
-record is that of the model without them: in a closed 24 x 14 x 6 mm box on 1 mm cells it was 98 % of its peak off for a wire
-across the box. A thin `Box` that covers a cell centre becomes one cell thick. With concrete widths the wire runs, and a body
-thinner than a cell is refused. Before you trace the widths, run the model once with concrete ones, and draw a wire with a
-radius above 0 and give `nominal_profiles`.
 
 ### Subpixel smoothing with dispersive materials
 
@@ -1059,9 +1014,12 @@ stamp on the `Simulation`, so repeated inspection calls share them. A solve (`ru
 calculators, `topology_optimize()`) releases them when it is dispatched; a refused solve keeps them, and
 `Simulation.clear_inspection_cache()` frees them for a model you only inspect
 (`tests/contracts/test_inspection_release.py`). A `realized_geometry()` record you keep still holds the arrays it
-refers to. Measured before the thin-sheet change below, the held arrays took about 21 bytes per cell (21.1 B on
-81 x 41 x 17 cells, 21.0 B on 161 x 81 x 33), and 1.43 GiB of device memory stayed reachable from a kept record's
-`conductors` on a synthetic model of 161 thin sheets on 3.05 M cells; neither has been measured since. On main after 2.0.0, thin PEC sheets keep only
+refers to: about 40 bytes per grid node after `preflight()` and `realized_geometry()` (42 to 48 on a uniform mesh of
+32 768 nodes with a few boxes). Volume bodies add almost nothing to that: each `Box` is kept as its index range and any
+other shape as the mask of its index box, where 2.3.x kept 3 bytes per node for each dielectric body and 13 for each
+metal one. A thin PEC wire still adds 12 bytes per node. 1.43 GiB of device memory stayed reachable from a kept record's
+`conductors` on a synthetic model of 161 thin sheets on 3.05 M cells before the thin-sheet change below; that has not been
+measured since. On main after 2.0.0, thin PEC sheets keep only
 their plane masks, so the GPU memory these arrays hold no longer grows with the number of sheets (host memory not
 measured): a board of 161 sheets on 3.05 M cells, with `preflight()`, `realized_geometry()` and a second model kept in
 the same process, completes with the GPU pool capped at about 5.6 GiB at a 0.46 GiB peak, where 2.0.0 ran out of
@@ -1296,19 +1254,33 @@ take power among themselves, and 1 − |S11|² counts it. For a 15 mm gap in a 3
 3 to 14 GHz on cells of 1/3 mm, up to 8 % on 0.6 mm and up to 14 % on 1 mm. Read the fed power from `port_power`, and
 keep the gap short against the wavelength.
 
-### With `reference_plane_cells`, S11 of a short or an open has a wrong phase around certain frequencies.
+### With `reference_plane_cells`, S11 of a short or an open can have a wrong phase on lines whose section is not solved.
 
 Tracker: #3766
 
-rfx measures the line impedance from the voltages and currents at two planes, N and 2N cells from the port. For a
-total reflection both differences it divides vanish where the middle of the two planes is a whole number of quarter
-wavelengths from the short or open. With a short 40 mm from the port and planes at 10 and 20 mm that is 2.998 GHz: the
-phase was off by more than 5° from 2.94 to 3.06 GHz, by 86° at 3.00 GHz and by up to 180° within a few MHz of 2.998
-GHz, on cells of 1, 1/2 and 1/3 mm and mostly without a message. The more of the wave a load absorbs, the smaller the
-error. For a strongly reflecting load run once more with a clearly different `reference_plane_cells` and compare the
-complex S11, not its magnitude. Planes at 14 and 28 mm moved the affected frequency from 3.0 to 3.9 GHz. The jump in
-phase moves with the planes, the right phase does not: where the two runs differ, do not use the one whose phase jumps
-there.
+rfx takes the line impedance and the propagation constant from the mode of the line's cross-section. It measures them
+from the voltages and currents at the two planes, N and 2N cells from the port, for a port along x or y, a return that
+does not reach the edge of the domain (a finite ground sheet), a third conductor in the section, conformal metal,
+smoothing, `stencil_order=4`, a magnetic wall below or above the line or beside it, a section periodic across the line,
+an absorber at the near plane, and frequencies without a mode. The same holds where the section at the near plane has
+dispersive or Kerr material, wall loss, a sheet with `surface_impedance_f0`, a lumped element, a design box with one
+conductivity per edge, or conductor occupancy above 0. A warning names the port and the reason. A compiled call that puts
+occupancy on that section is refused. With `pec_occupancy_model='kottke'` any occupancy is measured this way.
+
+The section at the near plane stands for the whole line up to the farther plane, with two effects:
+
+- A slope by single cells is not that of the cells. The cells at the near plane hold the change of the whole line. On
+  one line the slope of |S21| by the occupancy of the two cell layers there was -0.33 and -0.35, while metal in one of
+  these layers alone changes S by -0.02 and -0.04. Use only the sum along the line, as a design that is uniform along it does.
+- A body more than two gap heights away that stands at the near plane alone counts for the whole line. With a
+  permittivity of 4 to 10 this moved S11 by up to 0.009 without a message; from 2.5 to 3.3 GHz up a warning names it.
+
+There a total reflection has a wrong phase where the middle of the two planes is a whole number of quarter wavelengths
+from the short or open: both differences that the measurement divides vanish. With a short 40 mm from the port and
+planes at 10 and 20 mm that is 2.998 GHz: the phase was off by more than 5° from 2.94 to 3.06 GHz and by 86° at 3.00
+GHz, on cells of 1, 1/2 and 1/3 mm. The more of the wave a load absorbs, the smaller the error. Run once more with a
+clearly different `reference_plane_cells` and compare the complex S11, not its magnitude. The jump in phase moves with
+the planes, the right phase does not: where the two runs differ, do not use the one whose phase jumps there.
 
 ### A multi-cell wire port's load-plane reflection misses the 2 dB and 0.1 bars on two loads at 25 µm.
 
@@ -1338,33 +1310,25 @@ as an absolute power reference. Use the single-family extractors separately
 (`compute_msl_s_matrix(...)`, the coaxial two-port and line-reflection calculators)
 for a result you can cite within their documented scope.
 
-### The coax→microstrip transition and the mixed lumped/microstrip S-matrix keep whole microstrip planes at every step.
+Part of the excess came from the coax side's plane voltage, which counted the cells next
+to the inner and outer conductors at half weight and so read 0.84 of the line voltage on
+the 0.1 mm test mesh. With the whole-cell voltage, the short test fixture's |S21| falls
+from 3.81 to 3.22 at 6 GHz and its column power from 14.6 to 10.5; the matrix is still
+far from passive, and the rest of the excess is not attributed.
 
-Tracker: #3069
-
-`compute_coax_msl_transition` keeps each x-normal Ez plane of its microstrip probes at every
-time step, and `compute_mixed_s_matrix` keeps its microstrip Ez and H planes, with
-no crop, at every step. Both read those records only to form the microstrip voltage (and, in
-the mixed S-matrix, the current) for the record-tail witness. Their memory therefore grows
-as each plane's transverse cells × steps.
-
-On one GPU, the transition's device memory grows by 317.8 kB per step from 200 to 800 steps
-with its coax plane records off; the coax source waveforms it stores are 1.5 kB per step of
-that, so almost all of it is the microstrip planes. The coax planes of the three coax
-calculators no longer keep these records.
-
-### The coax port's plane source keeps one waveform per aperture cell and component for the whole record.
+### Inside `jax.jit` or under a traced material, and on several devices or with refinement, each source keeps its own waveform.
 
 Tracker: #3074
 
-Every coax aperture cell with a nonzero TEM profile gets its own float32 electric and magnetic
-source waveform of `n_steps` samples, so the stored source grows as (aperture cells ×
-components) × steps × 4 B, and the device holds it more than once at its peak. This holds for
-the three coax calculators and for `add_coaxial_port()` on `run()` and `forward()`. On one GPU,
-the coax one-port of #3069 (256 stored waveforms, 1024 B per step) grows by 2.9 kB of device
-memory per step, about 0.21 GB at 74 000 steps (from that slope, an estimate). Its host memory
-grows by 12.2 kB per step; the cause of that growth is not known. What to do: nothing for
-records that fit; the fix is planned.
+On one device `run()` and `forward()` store equal source waveforms once and multiply by each
+source's own factors inside the step. A source keeps its own waveform of `n_steps` samples where that
+factor or the pulse is traced: a current source or port cell inside your own `jax.jit` or under a
+traced `eps_override`, `sigma_override` or `pec_occupancy_override`. Multi-device and refinement runs
+always store one per source. The stored sources then grow as sources × steps × 4 B (8 B in float64), 80 MB
+for 400 sources and 50 000 steps, and the process holds them about 2.4 times at its peak. What to do:
+nothing for records that fit; for a longer one use fewer source points, or a source with
+`amplitude_kind="field"` and a built-in pulse, whose samples do not depend on the material
+(it adds the waveform to the field, not a current).
 
 ### Up to 2.3.0 a coax port's S11 near a resonance could be far off on a fine mesh.
 
@@ -1435,32 +1399,57 @@ in-record DFT still amplifies the share whenever the channel is just above its
 group's 1% cutoff. If you expect slow ringing above
 the specified band, check a longer record and a band that includes the slow modes.
 
-### S between microstrip ports on strips of different width is not scaled to power.
+### Which microstrip waves enter S
 
 Tracker: #2393
 
-S between two microstrip ports is the ratio of their voltage waves. That is the power-wave ratio only when both strips carry the
-same power for the same voltage and current. On a lossless step between strips of 1.9 and 5.1 mm on a 1.27 mm board of
+`compute_msl_s_matrix`, on one device or several, and `compute_mixed_s_matrix`, on one (it refuses `devices=`), use a
+single discrete mode: that of the line on the port's side of the first probe. A line whose permittivity, conductivity, permeability, metal or sheets change
+between the feed and that probe within two board heights of the strip is refused by name; a change farther out, in `chi3` or
+in the parameters of a pole is not seen. A change below that check's 1e-5 does not change the reader. A strip centred on one magnetic wall is solved as the whole strip.
+Each drive accumulates four extra complex transverse planes per port and frequency.
+The sparse CPU mode solve runs once per distinct port section, not per drive.
+Up to five frequencies are each solved. With more it solves 5, then 9, 17 and 33 points spaced for
+interpolation until the neglected terms are below 1e-5, and solves the requested frequencies themselves where those are
+fewer. A requested frequency that is one of the points is not solved again, so 6, 9 and 17 frequencies can cost up to 9, 12
+and 24 solves. Equal sections share their solves only outside `jit`, `vmap` and derivatives.
+Up to four are solved at a time, each on one processor core.
+Memory and compute cost grow with the cross-section, including absorber cells.
+The line's mode is the one that holds more than half of the energy of the section's static field, searched among the 24
+modes nearest to the static line. At high frequency under a thick cover of high permittivity the field moves into the cover
+and no mode may hold that much; that frequency then goes back to `voltage_current`, as after a failed solve, and S can step
+there. So does a frequency so low that the wave turns by less than 1e-4 rad in one time step (33 MHz on cubic 0.25 mm cells).
+`mode_bins` marks the frequencies read by the mode, and `wave_reader_reason` says why the others are not. The derivative of a poorly
+conditioned mode raises. Settling still describes the original
+voltage, loop current and witness channels.
+
+Check `wave_reader` and `wave_reader_reason`. The `voltage_current` reader remains
+for fourth-order stencils, any other magnetic wall across the section,
+periodic or conformal boundaries, and a first probe at additional conductors, dispersive or Kerr
+material, RLC, wall loss, a surface impedance specified at `f0`, the absorber or the domain end.
+It also remains where the ground plane ends inside the domain and touches no wall, as under most printed antennas: the domain's own
+outer wall then counts as a further conductor. `wave_reader_reason` starts with `msl_section_multiconductor` there. No warning is
+given, and S can still move with the probe plane. Read it at two planes and trust it only as far as they agree.
+What is drawn there decides, not its value: a pole of strength zero, a given `chi3=0` or a lossy film of conductivity zero
+counts as the material it is declared to be. Leave `chi3` out of a linear material. Existing run and uniform-line
+admission checks still apply. A V/I dump replays only its voltage/current matrix.
+In the mixed calculator the lumped and wire rows keep their voltage. The flux channel measures power at the
+first probe and adds the line's loss up to the feed plane, where S is given.
+
+The historical V/I measurements below do not establish mode-overlap accuracy.
+
+### With the voltage and current reader, S between microstrip ports on strips of different width is not scaled to power.
+
+Tracker: #2393
+
+Where `wave_reader` is `voltage_current`, and at the frequencies with `mode_bins` false, S between two microstrip ports is the ratio
+of their voltage waves. That is the power-wave ratio only when both strips carry the same power for the same voltage and current. On a lossless step between strips of 1.9 and 5.1 mm on a 1.27 mm board of
 permittivity 6.15, S21/S12 was 1.006, 1.019 and 1.030 at 1.5, 3 and 4.5 GHz, and up to 5 % off 1 on another board. The column
 powers then lie above and below 1. A longer record or a finer mesh does not change it. For a reciprocal structure take
-sqrt(|S21·S12|) as the magnitude of both. S11, S22 and S between two equal strips are right.
-
-### On a graded mesh the default load of a microstrip port is weaker than declared, by several times on a narrow strip.
-
-Tracker: #3962
-
-With the default `mode="laplace"` the field that sizes the load is solved as if every cell had the size of the first
-cell under the strip. Wider cells beside the strip then make the load too weak. On a line 51 µm wide on 75 µm of eps_r
-12.9 with a declared 47.6 ohm, and cells that grow by 1.3 away from the strip up to 44 µm, the resistance is 2.9, 4.6
-and 5.7 times the declared one with 12, 24 and 34 cells across the strip. Other graded meshes gave up to 9 times. A
-narrow strip is affected on an even mesh too: 2.0 times on this line. On a 50 ohm line, 593 µm on 254 µm of eps_r 3.66,
-it is 1.2 times on an even mesh, 1.4 to 1.8 times with 24 cells across and cells that grow away from the strip, and up to 2.0
-times on other graded meshes. The end of the line then reflects part of the wave: records ring longer, and fields driven by
-the port come from a wrong source resistance. The S-matrix of `compute_msl_s_matrix` does not depend on the load once the records have settled. No
-message is given.
-
-What to do: give the port `mode="uniform"` on a graded mesh, or where the strip is narrower than its substrate is thick.
-Its load is the declared one on any mesh. Microstrip S on a graded mesh stays experimental in both modes.
+sqrt(|S21·S12|) as the magnitude of both. S11, S22 and S between two equal strips are right. The `mode_overlap` reader scales each
+mode to the power it carries: on the same step in a closed box S21 and S12 agree within 0.1 %
+(`tests/contracts/test_msl_mode_reader.py::test_unlike_strips_conserve_power`). On a lossy line the scale keeps S21 = S12, and
+the power is the carried one only nearly: within 0.13 % at 0.3 S/m in the board and up to 3.7 % at 3 S/m.
 
 ### The microstrip S-matrix can come back non-passive, and says so.
 
@@ -1523,6 +1512,38 @@ cause. That is the one that fits here: these records ring down to −86 to −95
 and a finer mesh makes the excess slightly larger. Give the line more air below
 the top absorber, or keep the default 16 layers.
 
+### An antenna array steered beyond the visible range can read |S| above 1 when the absorber is near.
+
+Tracker: #3068
+
+Past a certain phase step between its elements an array no longer radiates: its field only decays above it. The CPML
+does not absorb such a field as it absorbs a wave. If the field reaches the layer, S reports power that no source
+delivered, or a loss that is not there. How the layer does this is not measured. Any other near field that reaches a
+thin layer is open to the same error, such as a guide below cutoff or a microstrip line (the entries above and below).
+
+Measured on one cell of an infinite patch array: 10 x 10 mm between metal walls, so that neighbours across the H plane
+are in opposite phase; an 8 mm patch on a lossless 1.5 mm board of permittivity 2.2, a 50 ohm port, 8 to 12 GHz. Nothing
+can leave, so |S11| must be 1. It is within 0.0003 of 1 under a metal lid. Lowest and highest |S11| with the absorber:
+
+| Air above the patch | Layers of 0.125 mm | Lowest | Highest |
+|---|---|---|---|
+| 3 mm | 12 | 0.93 | above 4 |
+| 3 mm | 16 (default) | 0.95 | 2.7 |
+| 3 mm | 48 | 0.932 | 1.048 |
+| 10 mm | 12 | 0.999 | 1.081 |
+| 10 mm | 48 | 0.996 | 1.002 |
+| 20 mm | 12 | 0.9999 | 1.0013 |
+
+- The peak is at the patch's resonance, 11.2 to 11.5 GHz. From 8 to 9 GHz the error is at most 0.016.
+- A finer mesh makes it worse, because the same number of layers is thinner: with 16 layers and 3 mm the highest
+  |S11| is 1.40 on cells of 0.25 mm.
+- More layers alone were not enough here, and neither was `cpml_kappa_max` (5 and 15 with 16 layers: 1.10 and 1.43).
+- What works: air. The field in this cell falls by a factor e in about 5 mm, so 20 mm are four such lengths.
+- To check a model, move the absorber farther away and compare S. A longer record does not remove the error.
+
+Not every array shows it: four monopoles 6 mm high and 5 mm apart, with 3 mm of
+air and 12 to 24 layers of 0.125 mm, keep their largest singular value at 0.996.
+
 ### On a microstrip line close to a side absorber, fewer than 12 CPML layers change S, and |S| can exceed 1.
 
 Tracker: none — accepted limitation (warns at default: tests/unit/preflight/test_line_side_absorber.py::test_the_measured_lines)
@@ -1553,6 +1574,10 @@ the side absorbers, 8 layers change S of the 64h line by at most 0.0019, and pre
 is silent there. The distance is read to the solved strip edge, and metal that stands
 between the strip and the absorber is not considered. Not measured: other substrates and strip widths, distances between 1h
 and 3h, frequencies above 5 GHz, and graded meshes.
+
+S reports this growth because the mode of the line itself grows in the run. On a strip 4.2h from the side absorbers and 3h
+below the top one (eps_r 2.2, h = 0.8 mm, 4 cells per h) the power of the mode rises by 0.50 % over 8 mm at 12.7 GHz with
+8 layers, by 0.12 % with 12 and by 0.01 % with 16.
 
 ### The fitted microstrip propagation constant differs from the Hammerstad–Jensen closed form, and the difference is not attributed.
 
@@ -1605,33 +1630,15 @@ That edge comes from one board on one mesh; no layout with a longer probe span w
 
 In float64 runs of two of these layouts (feed-to-face 3.6 and 6.6 cells, 16 CPML layers) with 17 probes, the part of the returned `beta` that changed with the layout fell with distance from the driven port's feed. Fitted per bin at 1.43–4.22 GHz over probe windows centred 11–19 h from the feed (h the substrate height), it is under 1 % from 8.3 h from the feed to the first of 5 probes 2 cells apart (9.7 h to their centre). That distance lies below the measured windows and is an extrapolation of the fitted fall. At 1 read bin the difference did not fall with distance, and it is left out. The distance is not shown to carry to 8 CPML layers: on an 8-layer layout the table's 0.94 % (2.52 GHz, probes centred 11.0 h from the feed), carried toward the feed with the fall fitted on the 16-layer layouts, reaches 1 % with the probes centred about 10.7 h from the feed, against about 9.9 h on 16 and 32 layers by the same step. The feed and the board end behind it were not separated, and a part common to all layouts is not seen. This concerns the returned `beta` only: S does not use it. It is not a clearance rule for the field launched at the feed.
 
-### On a straight microstrip, the MSL port's |S21| exceeds 0 dB near 10–12 GHz and depends on where the first probe sits: the port misreads power within about 10 mm of its plane.
+### Where the microstrip port reads voltage and current, |S11| and |S21| move with the probe position
 
-Tracker: #2270
+Tracker: #2393, #2270
 
-On a synthetic matched straight microstrip (εr 2.2, h 0.8 mm, 60 mm, no discontinuity) whose strip runs on behind both ports, `compute_msl_s_matrix(...)` with the first probe plane 5 mm from each feed plane returns `|S21|` up to +0.096 dB above 10 GHz (largest singular value of S up to 1.015), and `|S21|` spreads by 0.19 dB across first-probe positions of 5, 12 and 20 mm.
-At default `compute_msl_s_matrix` warns that S is not passive, with the number of such bins and the worst one (`sigma_max_excess` holds the per-bin amounts).
-The spread does not fall with the cell (0.186 dB at 0.2 mm, 0.172 dB at 0.1 mm), and doubling the lateral and top air margins and the absorber changes neither number by more than 5 %.
-The solved field carries no gain: between the two first-probe planes the real power flux falls by 0.08 to 0.41 dB at those bins.
-The excess comes from the port's V·I* reading of power near its plane: at 10–12 GHz it differs from the real flux by up to 10 % within about 10 mm of each feed plane, and by at most 2.5 % below 9 GHz.
-The port splits V and I into waves at a constant closed-form Z0, and on matched lines that split moves the reading with the probe position (next entry, #2393).
-Workaround on lines like this one: place the first probe plane 12 mm or more from the feed plane (`add_msl_port(..., n_probe_offset=...)`, in cells: 60 cells at 0.2 mm); with it at 12 mm the same line's `|S21|` exceeds 0 dB by at most 0.017 dB (largest singular value up to 1.0034).
-With the strip ended at the port planes the excess is 0.03 dB and the spread 0.06 dB.
-This is one line's evidence (record kept with the project); a clearance rule or default waits for a sweep over several lines.
-On a one-stub line, moving only the probes changes `|S21|` by up to 0.47 dB on the null's upper shoulder (1.28 dB on a 45 mm feed) and the null depth by 2.8–3.4 dB; at bins where S stays passive no message reports it.
-The automatic first-probe offset is at least five substrate heights (4 mm at h = 0.8 mm), inside the zone above.
-
-### On a matched microstrip line, the MSL port's |S11| and |S21| move with where its probes sit.
-
-Tracker: #2393
-
-The MSL port splits the recorded voltage and current into forward and backward waves at one constant impedance, the Hammerstad–Jensen Z0 of the declared strip.
-The line's own impedance changes with frequency, so part of the forward wave is counted as reflection, and how much depends on the probe positions.
-On three matched lines the test `tests/oracle/test_msl_probe_offset_spread.py` puts the first probe at 5h, 12h and 25h from each port.
-The spread of |S11| across those three offsets, largest over the band, is 0.043 (εr 2.2, 0.8 mm substrate, 1–12 GHz), 0.110 (εr 3.66, 0.254 mm, 1–40 GHz) and 0.173 (εr 10.2, 1.27 mm, at 12 GHz).
-The spread of |S21| on the same lines is 0.010, 0.009 and 0.023.
-These are the numbers on the test's meshes (cells of h/4, h/3 and h/4); other meshes were not measured.
-Until a fix lands, read the |S11| of a well-matched microstrip structure as uncertain by about this much, and keep the probe offset fixed when you compare designs.
+By default the port projects the fields onto the mode of its own line (`wave_reader="mode_overlap"`), and the reading does not depend on the probe plane: on three matched lines with the first probe at 5h, 12h and 25h from each port, |S11| changes by at most 0.0005 and |S21| by at most 0.0011 over the band (`tests/oracle/test_msl_probe_offset_spread.py`; εr 2.2, h 0.8 mm, to 12 GHz; εr 3.66, 0.254 mm, to 40 GHz; εr 10.2, 1.27 mm, to 12 GHz; cells of h/4, h/3 and h/4).
+Where the result says `wave_reader="voltage_current"`, with the reason in `wave_reader_reason`, the port splits voltage and current at one constant impedance, the Hammerstad–Jensen Z0 of the declared strip. The line's own impedance changes with frequency, and near the port the voltage and the current also hold field that does not belong to the line's mode.
+On the same three lines that reader spreads |S11| by 0.043, 0.110 and 0.173, and |S21| by 0.010, 0.009 and 0.023. On the first line |S21| exceeds 0 dB by up to 0.096 dB above 10 GHz, and power read as V·I* differs from the real flux by up to 10 % within about 10 mm of each feed plane.
+With that reader, place the first probe plane 12 mm or more from the feed plane on lines like the first one (`add_msl_port(..., n_probe_offset=...)`, in cells), and keep the offset fixed when you compare designs.
+On a line with a stub the default reader has not been measured against the probe position.
 
 ### Microstrip first-probe distance at the default 5h offset
 
@@ -1694,31 +1701,46 @@ the wave separation V − ZI. In JAX, enable 64-bit mode before creating the
 arrays so that complex128 inputs retain their precision. A longer record
 alone need not improve agreement.
 
-### A traced permittivity or conductivity override that reaches a port can give a wrong waveguide gradient
-
-When a design parameter changes the permittivity of a vacuum port section,
-`compute_waveguide_s_matrix` differentiates the fields while holding the port
-medium fixed. The check at the nominal vacuum value succeeds without warning.
-The derivative of the S21 phase then counts the distance between the two ports'
-probe planes, not the distance between the planes S is reported at, so its error is
-the ratio of these two lengths. In an empty guide with the ports 60 mm apart, varied as a whole on 2 mm cells, it was
-20 % too small with the reported planes at the ports and 4.0 times too large with the planes 24 mm inside them. The probe
-planes stand a fixed number of cells from the port, so with the planes at the ports a finer mesh makes the error smaller
-(10 % on 1 mm cells), and with the planes inside it does not (4.5 times). A longer record does not help.
-At a dielectric-filled port, the traced call instead raises a section error, with one exception that gives a wrong S and a
-wrong derivative without a message: a graded mesh, `normalize="flux"`, a guide drawn with a fill and a traced override that
-puts vacuum over the ports. With a guide drawn with permittivity 2.25, |S11| read 0.90 inside `jax.jvp` where the plain call
-gives 0.77, and its slope 0.065 where 0.168 is right. Draw the guide with the medium that the override puts over the ports.
-A traced `sigma_override` that covers the port sections has the same fault. In an empty guide the slope of
-ln|S21| by a small uniform conductivity was the same for reported planes 36 mm and 12 mm apart, between 0.63 and
-2.82 times the exact one.
-
-For vacuum ports, keep the port sections independent of the design parameter. A lossy or dielectric part between
-the port sections has a right gradient.
-To vary a homogeneous fill, use concrete solves at the perturbed values and
-check convergence with respect to both step size and record length.
+### Differentiating a waveguide port section
 
 Tracker: #3243
+
+For single-mode ports, `compute_waveguide_s_matrix` and `forward()` give the first derivative of S by the
+permittivity, conductivity or permeability of any cell, also of the cells a port reads and launches in. The derivative
+is taken at the homogeneous, lossless fill the run holds over the port, so the conductivity there is zero. Under plain
+`jax.grad`, `jax.jvp` and `jax.vmap` this may be another fill than the drawn one. A batch over several fills is refused:
+all its entries need the fill of the first. Inside `jax.jit` or `jax.checkpoint`
+the value is not known when the port is solved, and the port takes the **drawn** fill: another one is refused at run
+time. Draw the fill of the run there, or take the derivative outside. A traced permittivity or permeability number, of
+the fill or of any other body, hides the drawn fill inside such a call: the port is then solved for vacuum, and a filled
+guide is refused at run time. Draw the model with plain numbers there and pass what varies as `eps_override` or,
+in `forward()`, as `mu_r_override`. On a graded mesh `compute_waveguide_s_matrix` does not compile
+with a traced override at all: it stops with JAX's `ConcretizationTypeError`, in an empty guide too. Take the derivative
+outside `jax.jit` and `jax.checkpoint` there.
+
+The material behind a port's source is lead, not device. A change of the cell behind the source changes the lead and
+the impedance S is referred to. Every cell further in is device, also between the source and a `reference_plane`: that
+plane moves the phase of S along the declared lead and changes no other reading.
+
+The slope is that of the value rfx returns, once the record is long enough. With `normalize="flux"` a record that ends
+too early gives another one: 0.189 instead of 0.231 after 350 steps in one guide, right from 1500 steps on. The call
+warns there that the settling check has not passed. For the port that looks towards lower coordinates (direction "-x", "-y"
+or "-z") the cell just inward of the plane its waves are read at is outside the checked section, but the port still
+reads half a cell into it. A change in that one cell is therefore read wrongly, in value and in slope alike. In a guide
+of permittivity 2.25 on cells of 2 mm the error is 10 to 24 % of the slope of S by that cell with `normalize=False`
+and in `forward()`, and with `normalize="flux"` 16 % for permittivity and up to 94 % for conductivity (TE10). Keep one cell
+between that plane and the design: move the port away from it, or set a smaller `ref_offset`.
+
+With `normalize="flux"` the reference guide holds the fill of the run as a fixed number. What the absorbers at its ends
+return is then subtracted from S11 in value but not in slope, so the slope of S11 carries the change of that echo, as it does with
+`normalize=False`. In a 24 mm wide guide of permittivity 4 at 10 GHz it is 2.5, 0.10 and 0.020 per unit
+of permittivity on cells of 4, 2 and 1 mm, beside a slope of S21 of 4.3, 2.9 and 2.7. In a matched
+guide the size of S21 is touched in second order: its slope is 0.37, 1.2e-3 and below 2e-4 where it should be zero.
+Beside a reflecting device it is touched in first order, and near cutoff the error can exceed a small slope: with a lossy
+insert and the TM11 mode the slopes of the sizes of S11 and S21 were 0.025 and -0.0031 instead of -0.015 and -0.0017.
+
+`normalize=True` refuses a traced override, and so does a port of several modes. A second derivative by material over
+a port section is refused; by a body between the ports it is available.
 
 ### A waveguide port built without a uniform Grid is unchecked in a caller's own loop.
 
@@ -1760,21 +1782,32 @@ HFSS's ports. Near the stopband edges the per-bin
 difference is larger and not flat. The stopband minima are shallower in rfx: −35 and −41 dB, against −39 and −59 dB in
 HFSS. The cause of that is not known. On a uniform mesh the delay gap is larger,
 because a free PEC sheet edge is solved 0.35 cell beyond its last node.
-The stopband minima also move with the feed length: with longer feeds they are 5.8 and 16.6 dB deeper, and the
-passband `|S21|` moves by at most 0.68 dB. No message reports it (largest singular value of S 1.001). The MSL port's
-power reading near its plane (entry above) probably contributes, because the feed change moves the probes; this is not measured.
+The delays above were read with the `voltage_current` reader. With the default `mode_overlap` reader the gap is 1.25 % at h/4
+and 1.02 % at h/8, read with rfx's own line constant.
+With `mode="eigenmode"` and the `mode_overlap` reader the gap is 1.25 to 1.6 % at h/12, above the bar. The range is again the
+choice of the line constant and impedance.
 
-### Microstrip S-parameters on a dispersive or magnetic board are referred with the line of another board
+S also changes with the length of the feeds, because of the feed itself and not of the plane where S is read. With feeds 12.5 mm
+longer (h/4, `mode_overlap`), `S21` changes by about 0.008 (−42 dB) over 6.5 to 10 GHz. In the passband that is at most 0.30 dB.
+The stopband minima go from −37 and −43 dB to −42 and −61 dB. Moving only the first probe plane, by 2 to 12.5 mm, changes `S21` by at
+most 0.0004. A further 12.5 mm of feed still changes it by up to 0.005. The end of the strip behind the port and the shape of its
+source do it. No message reports it (largest singular value of S 1.006). Where `|S21|` below about −35 dB matters, run once more
+with clearly longer feeds and trust the depth only as far as the two runs agree.
+
+### Microstrip S-parameters on a dispersive board are referred with the line of another board
 
 Tracker: none — accepted limitation (warns at default: tests/unit/sparams/test_msl_line_material_warning.py::test_identify_only_the_material_on_each_port_line)
 
+Where the substrate at a port holds Debye or Lorentz poles, the result says `wave_reader="voltage_current"`, and
 `compute_msl_s_matrix` and `compute_mixed_s_matrix` move S to the feed with a closed-form line that knows `eps_r` of one
-cell under the strip, and neither its Debye and Lorentz poles nor `mu_r`. The fields are right, S is not. On 1 mm of
+cell under the strip and not its poles. The fields are right, S is not. On 1 mm of
 board with relative permittivity 4.4, written as 2.0 and a Debye step of 2.4 with its pole at 2 THz, the phase of S21 is
 off by 10, 22 and 45 degrees at 2, 4 and 8 GHz, and |S11| at 8 GHz reads 0.47 for 0.04. A finer mesh does not help.
 rfx warns and names the port and what it found under the strip. On a dispersive board pass `eps_r_sub=` to the ports, the
 permittivity at the frequency you read. It is one number for all frequencies, so with a pole inside the band make one run
-for each frequency you read. For a magnetic board there is no way around.
+for each frequency you read.
+A magnetic board (`mu_r` other than 1) is right where `mode_bins` is true, the default case: the port then reads the mode
+of its own line, `mu_r` included. Elsewhere the closed-form line leaves `mu_r` out too, and there is no way around.
 
 ### On a lossy line or fill, |S| at the reported reference plane is |S| at the plane where it was measured
 
@@ -1784,13 +1817,18 @@ A port measures its waves at one plane and moves them to the reported reference 
 exp(∓jβs) with a real propagation constant β. The attenuation α over the shifted length s is left out.
 
 Where the move happens:
-- the microstrip calculators move S from probe 0 out to the feed plane;
+- the microstrip calculators move S from probe 0 out to the feed plane, but only at the frequencies read by voltage and
+  current: all of them where `wave_reader="voltage_current"`, and those with `mode_bins` false where it is
+  `"mode_overlap"`. Where `mode_bins` is true they use the solved complex constant α + jβ: the loss is already in S, so do
+  not correct it again;
 - the waveguide port moves its waves from the modal record plane to `reference_plane`;
-- the opt-in wire reference planes de-embed with phase only.
+- the opt-in wire reference planes (`reference_plane_cells`) carry S to the port with the solved complex constant α + jβ:
+  the loss is already in S, so do not correct it again. Only a port or frequency that a warning names as measured from
+  its two planes is moved with β alone.
 
 On a lossless line nothing is lost. On a lossy substrate, a lossy fill or a conductor with loss, the phase is right and
 the magnitude is that of the measuring plane:
-- a move outward, away from the device (the microstrip feed plane), reports |S11| high by exp(2αs) and |S21| high by
+- a move outward, away from the device (the microstrip feed plane read by voltage and current), reports |S11| high by exp(2αs) and |S21| high by
   exp(α(s₁ + s₂));
 - a move inward reports them low by the same factors.
 
@@ -1799,8 +1837,8 @@ For example, a microstrip on h = 1.0 mm, εr 4.4, tan δ 0.02 with probe 0 at 5 
 measurement.
 
 Until it is fixed, take a waveguide port's reference plane at the measuring plane, or correct |S| by the line's α yourself.
-For a microstrip port the distance from the feed to the measuring plane is in `reference_plane_offsets_m`. The fix
-moves S with the complex propagation constant α + jβ for every port kind.
+A microstrip result needs no correction at the frequencies where `mode_bins` is true; elsewhere the distance from the feed
+to the measuring plane is in `reference_plane_offsets_m`. The fix moves S with α + jβ for the remaining port kinds too.
 
 ### Long records can lose precision in direct DFT sums
 
@@ -2011,7 +2049,8 @@ The run ends when the energy in the box has fallen to the given share of its val
 A part that holds little of that energy can still ring then. In two metal rooms joined by a narrow opening, the source
 in the lossy one, `until_decay=1e-3` ends while the spectrum in the other room is 39 % of its peak off.
 The settling check of the finished run says so where a probe sees it, and without a probe the run says that nothing was judged.
-What to do: put a probe in the weakly fed part, or give a fixed `n_steps`.
+Where a stronger probe of the same field component stands elsewhere, the check says `undetermined` and names the weak probe, unless that probe is above the rounding level and passes alone.
+What to do: put a probe in the weakly fed part and read its verdict, or give a fixed `n_steps`.
 
 ### An open plane-wave scene can run `until_decay` far past its drive end.
 
@@ -2047,13 +2086,14 @@ the angles where the two agree.
 
 Tracker: #4022
 
-A Box holds the nodes from its low face up to its high face, the last ones not included. A Box that ends at an absorbing high
-face is continued into the absorber all the same, unless an earlier body still holds the last plane of nodes: one drawn past
-that face, or a sphere or cylinder that crosses it. Then the whole absorber behind that body takes its material. With an earlier
+A Box holds the cells whose centres lie between its faces. A Box that ends at an absorbing high face is continued into the
+absorber all the same, unless an earlier body holds cells past that face: a Box, sphere or cylinder that covers cell centres
+half a cell beyond it. Then the whole absorber behind that body takes its material. With an earlier
 Box of permittivity 10 drawn 1 mm past the face, and a later one of 4 that ends on it, three probes changed by 19 to 22 % of
 their peak, as in 2.3.1. Preflight says that the earlier body extends into the absorber, not that the later one is lost there.
-With `subpixel_smoothing` two nonmagnetic bodies did not show this; under a magnetic Box the probes changed by up to 8 %. Draw
-the later Box past the face as well, by one cell or more.
+With `subpixel_smoothing` two nonmagnetic bodies did not show this. Under a later magnetic Box an earlier Box still does, by up
+to 4.5 %, and a body of another shape that changes the permeability there is refused. Draw the later Box past the face as
+well, by one cell or more.
 
 ### A dielectric near a CPML face can hold a field that grows after the source ends
 
@@ -2067,7 +2107,9 @@ A passive structure cannot gain energy after its source ends.
 `run()` on one device with an explicit record length, with `num_periods` or with `until_decay` names the growing pole of
 a probe record in the same words, on uniform and graded meshes. It judges a probe whose level rises over the last half
 of the record, by at least 1 % and by more than twice the scatter about that rise. It names a pole that makes up at
-least half of the rise and that the third and the last quarter of the record each show on their own. Not named:
+least half of the rise and that the third and the last quarter of the record each show on their own. Two steady modes
+closer in frequency than the record can resolve, as in an empty closed metal box, can be named too. The warning says so:
+one check run with twice the record length names growth again, and not two steady modes. Not named:
 
 - a run without a probe, on several devices, or under `jit` or `grad`
 - a record shorter than 1,024 steps, or one whose source is still on in its last half
@@ -2127,11 +2169,10 @@ Tracker: none — accepted limitation (refused at default: tests/unit/sparams/te
 
 Uniform and graded run/forward place the wall on the declared E-node face.
 The multi-device runners take a magnetic face through the same single-device
-image (#1761). There, wire ports and lumped-port S-parameters refuse it, and on
-the graded mesh so do every port, DFT planes, flux monitors, snapshots and current moments.
+image (#1761). There, wire ports and lumped-port S-parameters refuse it on a uniform mesh, and a lumped
+RLC element refuses it on both. Current moments refuse a magnetic face on any number of devices.
 Subgridded paths refuse magnetic faces (the `pmc_face` row of
-`tests/contracts/path_disposition.py`; the graded multi-device records:
-`tests/contracts/test_distributed_graded_pmc_records.py`).
+`tests/contracts/path_disposition.py`).
 Waveguide-port execution also refuses magnetic faces: its aperture mode solver
 implements PEC walls only. The fourth-order stencil refuses them because
 its far neighbors have no magnetic image. Subpixel smoothing reads a dielectric with its mirror image,
@@ -2225,17 +2266,7 @@ this source.
 
 Tracker: none — accepted limitation (refused at default: tests/unit/runners/test_forward_distributed_uniform.py::test_unsupported_keyword_refused)
 
-On uniform and graded meshes, `forward(distributed=True)` takes `eps_override`, `sigma_override`, `pec_mask_override` and `pec_occupancy_override`. The Boolean mask adds PEC cells. The other three inputs support gradients of probe signals. Use the default `edge_keep` occupancy model on several devices. Use one device for design boxes and a uniform mesh on one device for `mu_r_override` or `rlc_values_override`. Uniform multi-device forward still refuses checkpointing and gradients through port S.
-
-### `topology_optimize` with a filter on a periodic design: the filter stops at the periodic face.
-
-Tracker: #3970
-
-The filter that keeps a minimum feature size does not reach across a periodic face, so a feature smaller than the filter radius
-can stay there, and no message says so. A line one cell wide in a period of 12 cells, with a radius of 2.5 cells, keeps a
-filtered density of 0.56 at the face and 0.39 in the middle of the period.
-
-What to do: keep the design one filter radius away from the periodic face, or check the cells beside it.
+On uniform and graded meshes, `forward(distributed=True)` takes `eps_override`, `sigma_override`, `pec_mask_override` and `pec_occupancy_override`. The Boolean mask adds PEC cells. The other three inputs support gradients of probe signals. Use the default `edge_keep` occupancy model on several devices. Use one device for design boxes, `mu_r_override` and `rlc_values_override`. To save memory in a gradient on several devices, pass `checkpoint_every=n` with one number of steps, on either mesh. `checkpoint_segments` and tuples of lengths need one device. Uniform multi-device forward also refuses `checkpoint=True` and gradients through port S.
 
 ### A gradient with respect to conductivity does not settle with simulation time on lossless or nearly lossless design cells
 
@@ -2250,17 +2281,17 @@ conductivity design (`design_sigma_override`), lossy or not, and returns
 settled-spectrum gradients only.
 `forward()` now attaches an advisory record `conductivity_gradient_record_length` to `result.diagnostics` when a conductivity design is supplied.
 
-### In single precision the gradient of a flux ratio is `NaN`, and that of one small power can be wrong without a message.
+### In single precision the gradient of one small flux power can be wrong without a message.
 
 Tracker: #3968
 
-Flux powers of a port driven with 1 V lie near 1e-26. `jax.grad` of `out / incident` divides by the square of such a number, which
-float32 cannot hold, and returns `NaN`. The gradient of one such power loses digits in the reverse time loop: 11 % low at 77 GHz
-on 0.15 mm cells, right at 5.8 and 28 GHz. With a weaker source it can have the wrong sign. The powers themselves were right in
-these cases.
+Flux powers of a port driven with 1 V lie near 1e-26. The gradient of one such power loses digits in the reverse time loop: 11 %
+low at 77 GHz on 0.15 mm cells, right at 5.8 and 28 GHz. With a weaker source it can have the wrong sign. The powers themselves
+were right in these cases.
 
-What to do: differentiate `jnp.log(out) - jnp.log(incident)` for two planes of one run, or divide by the power of a reference run
-taken as a constant. Where the wave travels toward the low end of its axis both powers are negative: change their signs first.
+What to do: divide the power by a fixed number of its own size, such as the power of a reference run, with
+`power_ratio(out, reference)`. For two planes of one run use `power_ratio(out, incident)`: `jax.grad` of a plain
+`out / incident` returns `NaN`.
 
 ### With `precision="mixed"` a weak drive loses digits without a message.
 

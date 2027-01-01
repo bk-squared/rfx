@@ -5,17 +5,11 @@ import jax
 import jax.numpy as jnp
 
 from rfx.materials.debye import per_component
+from rfx.model.pole_support import on_box as local_factor, on_grid
 
 
 def region(box):
     return () if box is None else box.slices
-
-
-def local_factor(value, box):
-    """Read a prepared scan factor or slice a full factor for a direct step."""
-    if box is None or value.shape[-3:] == box.shape:
-        return value
-    return value[(Ellipsis,) + box.slices]
 
 
 def scan_factors(dc, lc, carry, dt):
@@ -34,7 +28,7 @@ def scan_factors(dc, lc, carry, dt):
 
     if dc is not None and lc is not None:
         loss, cb, cd, cl = zip(*(mixed_e_component_coeffs(dc, lc, c, dt) for c in range(3)))
-        dc = CombinedDebyeCoeffs(loss, cb, cd, dc.relax, dc.beta)
+        dc = CombinedDebyeCoeffs(loss, cb, cd, dc.relax, dc.beta, dc.box)
         lc = lc._replace(cc=cl)
     if dc is not None:
         dc = crop(dc, 'debye', ('relax', 'beta', 'cc'))
@@ -62,9 +56,7 @@ def prepare_uniform_poles(invariants, carry):
 
 def expand(value, box, shape):
     """Additive zero off support, including vector alignment rows."""
-    if box is None or box.shape == shape:
-        return value
-    return jnp.pad(value, tuple((lo, n - hi) for n, (lo, hi) in zip(shape, box.bounds)))
+    return on_grid(value, box, shape)
 
 
 def correction(cc, p, box, shape):
@@ -99,28 +91,39 @@ def mixed_box_component(dc, lc, comp, dt, old, curl, pd, dv, db, lb, fdtype, pdt
 
 
 def update_e_box_fields(state, curls, dt, debye=None, lorentz=None, *, e_old=None, graded=False):
-    """One ADE component step on uniform, graded and slab grids."""
+    """One ADE component step on uniform, graded and slab grids.
+
+    Without a Debye pole the three polarizations advance before the three
+    fields; with one, each component finishes before the next begins.
+    """
     from rfx.materials.debye import debye_e_component
     from rfx.materials.lorentz import lorentz_p_component, lorentz_e_component
+    if debye is None and lorentz is None:
+        raise ValueError("A dispersive step requires a Debye or Lorentz state")
     old = (state.ex, state.ey, state.ez) if e_old is None else e_old
     ds = None if debye is None else debye[1]
     ls = None if lorentz is None else lorentz[1]
-    fields, d_next, l_next = [], {}, {}
-    for c, axis in enumerate('xyz'):
-        name = 'p' + axis
-        fdtype = old[c].dtype
-        if ls is not None:
-            p = getattr(ls, name)
-            p_new, v = lorentz_p_component(lorentz[0], c, old[c], p, getattr(ls, 'v' + axis),
-                                           jnp.promote_types(p.dtype, fdtype), ls.box)
-            l_next[name], l_next['v' + axis] = p_new, v
-            dv = jnp.sum(v, axis=0)
-        if ds is None:
-            if ls is None:
-                raise ValueError("A dispersive step requires a Debye or Lorentz state")
-            e = lorentz_e_component(lorentz[0], c, old[c], curls[c], dv, fdtype, ls.box,
-                                    graded=graded)
-        else:
+    d_next, l_next = {}, {}
+
+    def advance(c, axis):
+        p = getattr(ls, 'p' + axis)
+        p_new, v = lorentz_p_component(lorentz[0], c, old[c], p, getattr(ls, 'v' + axis),
+                                       jnp.promote_types(p.dtype, old[c].dtype), lorentz[1].box)
+        l_next['p' + axis], l_next['v' + axis] = p_new, v
+        return v
+
+    if ds is None:
+        velocities = [advance(c, axis) for c, axis in enumerate('xyz')]
+        steps = [jnp.sum(v, axis=0) for v in velocities]
+        fields = [lorentz_e_component(lorentz[0], c, old[c], curls[c], steps[c], old[c].dtype, lorentz[1].box,
+                                      graded=graded) for c in range(3)]
+    else:
+        fields = []
+        for c, axis in enumerate('xyz'):
+            name = 'p' + axis
+            fdtype = old[c].dtype
+            if ls is not None:
+                dv = jnp.sum(advance(c, axis), axis=0)
             pd = getattr(ds, name)
             dtype = jnp.promote_types(pd.dtype, fdtype)
             if ls is None:
@@ -129,7 +132,7 @@ def update_e_box_fields(state, curls, dt, debye=None, lorentz=None, *, e_old=Non
             else:
                 e, d_next[name] = mixed_box_component(debye[0], lorentz[0], c, dt, old[c],
                     curls[c], pd, dv, ds.box, ls.box, fdtype, dtype)
-        fields.append(e)
+            fields.append(e)
     return (state._replace(ex=fields[0], ey=fields[1], ez=fields[2], step=state.step + 1),
             None if ds is None else ds._replace(**d_next),
             None if ls is None else ls._replace(**l_next))

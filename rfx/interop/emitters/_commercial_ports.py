@@ -628,6 +628,8 @@ def _msl(rd: Reader, raw: Any, k: int, number: int, mesh: Mesh, domain, faces, s
     impedance = rd.number(entry, "impedance", what)
     excite = rd.flag(entry, "excite", what)
     mode = rd.text(entry, "mode", what)
+    if mode == "eigenmode":
+        raise rd.refuse(f"{what}.mode='eigenmode'", "the port cannot export the transverse current sheet")
     for key in ("n_probe_offset", "n_probe_spacing", "n_probes"):
         rd.integer(entry, key, what)
     eps_sub = rd.get(entry, "eps_r_sub", what)

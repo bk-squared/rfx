@@ -15,6 +15,7 @@ from rfx.model.realization_transport import GeometryMetadata
 
 import numpy as np
 
+from rfx.boundaries._cell_mask import CellMask, kept_mask
 from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask, joined_footprint
 
 
@@ -85,13 +86,15 @@ class EntityGeometry:
     declared_footprint_area_m2: float | None = None
     edge_note: str | None = None
     edge_offsets: tuple = ()
+    n_edges_in_absorber: int = 0
+    """PEC edges of a conductor that lies wholly in the absorber, 0 for one with a part inside the domain."""
 
     def __eq__(self, other):
         return _entity_eq(self, other)
 
 
 class _EntityMask:
-    """Store sheet masks as plane crops under the field name; return main's ndarray."""
+    """Store concrete masks inside their occupied plane or index box; return a read-only ndarray."""
 
     def __init__(self, name, *, multiple=False):
         self.name = name
@@ -102,6 +105,8 @@ class _EntityMask:
             return self
         value = entity.__dict__[self.name]
         def dense(mask):
+            if isinstance(mask, CellMask):
+                return mask.whole()
             if not isinstance(mask, SparsePlaneMask):
                 return mask
             array = np.asarray(mask, dtype=bool)
@@ -111,9 +116,10 @@ class _EntityMask:
 
     def __set__(self, entity, value):
         def stored(mask):
-            if (mask is None or isinstance(mask, SparsePlaneMask)
-                    or entity.kind != 'sheet' or entity.plane is None):
+            if mask is None or isinstance(mask, (SparsePlaneMask, CellMask)):
                 return mask
+            if entity.kind != 'sheet' or entity.plane is None:
+                return kept_mask(mask) if getattr(mask, 'dtype', None) == np.dtype(bool) else mask
             axis, plane, _ = entity.plane
             array = np.asarray(mask)
             if array.ndim != 3 or array.dtype != bool or not 0 <= plane < array.shape[axis]:
@@ -135,6 +141,8 @@ def _occupied(mask):
         index = tuple(np.full(u.shape, mask.plane) if t == mask.normal_axis else next(uv) for t in range(3))
         flat = np.sort(np.ravel_multi_index(index, mask.shape))
         return mask.shape, flat.astype(np.int64).tobytes()
+    if isinstance(mask, CellMask):
+        return mask.shape, np.ravel_multi_index(mask.nonzero(), mask.shape).astype(np.int64).tobytes()
     array = np.asarray(mask, dtype=bool)
     return array.shape, np.flatnonzero(array).astype(np.int64).tobytes()
 
@@ -142,7 +150,7 @@ def _occupied(mask):
 def _same_mask(a, b):
     if a is b:
         return True
-    if isinstance(a, SparsePlaneMask) or isinstance(b, SparsePlaneMask):
+    if isinstance(a, (SparsePlaneMask, CellMask)) or isinstance(b, (SparsePlaneMask, CellMask)):
         return a is not None and b is not None and _occupied(a) == _occupied(b)
     return bool(a == b)
 
@@ -314,7 +322,7 @@ register_metadata(RealizedGeometry)
 
 
 def _readonly(value):
-    if isinstance(value, SparsePlaneMask):
+    if isinstance(value, (SparsePlaneMask, CellMask)):
         return value
     if isinstance(value, SheetFootprint):
         return SparsePlaneMask.from_footprint(value)
@@ -333,7 +341,7 @@ class _DataclassRecord(Protocol):
 
 def _freeze(value):
     from dataclasses import fields, is_dataclass, replace
-    if isinstance(value, (SheetFootprint, SparsePlaneMask)):
+    if isinstance(value, (SheetFootprint, SparsePlaneMask, CellMask)):
         return value
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
@@ -416,10 +424,20 @@ def _build_record(sim, ctx, *, compact=False):
         kind = "material" if e is None else e.kind
         raw_edges = () if e is None else e.edges(ctx.periodic, ctx.grid.shape)
         if e is None:
-            mask = np.asarray(assembled.geometry_masks[id(sim._geometry[index])], dtype=bool)
+            mask = kept_mask(assembled.geometry_masks[id(sim._geometry[index])])
         elif sheet is not None:
             joined = joined_footprint(sheet, ctx.periodic)
             mask = SparsePlaneMask.from_footprint(joined) if isinstance(joined, SheetFootprint) else np.asarray(joined, dtype=bool)
+        elif kind == "compound":
+            mask = np.logical_or.reduce(raw_edges)
+            for a, edges_a in enumerate(raw_edges):
+                endpoints = np.roll(edges_a, 1, axis=a)
+                if not ctx.periodic[a]:
+                    first: list = [slice(None)] * 3
+                    first[a] = 0
+                    endpoints[tuple(first)] = False
+                mask |= endpoints
+            node_based = True
         elif e.cells is not None:
             mask = e.cells
         elif e.kind == "wire":
@@ -475,9 +493,9 @@ def _build_record(sim, ctx, *, compact=False):
                 residual = None if declared is None else (rlo - declared[0], rhi - declared[1])
                 intervals: tuple[tuple[float, float], ...] = ()
                 interval_mask = (cast(_EntryRealization, e).edges(ctx.periodic, ctx.grid.shape)[a]
-                                 if ctx.periodic[a] and kind == "wire" else mask)
+                                 if ctx.periodic[a] and kind in ("wire", "compound") else mask)
                 if ctx.periodic[a] and (cell_range is not None or
-                                        (kind == "wire" and np.any(interval_mask))):
+                                        (kind in ("wire", "compound") and np.any(interval_mask))):
                     projection = np.any(interval_mask, axis=tuple(b for b in range(3) if b != a))
                     starts = np.flatnonzero(np.diff(np.r_[False, projection, False].astype(int)) == 1)
                     stops = np.flatnonzero(np.diff(np.r_[False, projection, False].astype(int)) == -1)
@@ -513,7 +531,7 @@ def _build_record(sim, ctx, *, compact=False):
                 continued = tuple(f"{'xyz'[a]}-{'hi' if side else 'lo'}"
                                   for a in range(3) for side in (0, 1)
                                   if section_bounds[side][a] != solved_bounds[side][a])
-        areas = (None, None)
+        areas: tuple = (None, None)
         area_offsets: tuple = ()
         tc_index = index - len(sim._geometry)
         if tc_index >= 0:
@@ -535,19 +553,30 @@ def _build_record(sim, ctx, *, compact=False):
             metrics = realized_sheet_size_metrics(
                 shape, area_spec, ctx.grid, normal_axis=area_spec.normal_axis, surroundings=around)
             areas, area_offsets = (metrics.realized_area, metrics.declared_area), metrics.edge_offsets
+        if kind == "compound":
+            from rfx.boundaries.pec import metal_faces
+            areas = (sum(float(np.einsum("ijk,i,j,k->", faces.astype(float), *(
+                np.ones(ctx.grid.shape[b]) if b == a else np.asarray(sizes[b], dtype=float)[:ctx.grid.shape[b]]
+                for b in range(3)))) for a, faces in enumerate(metal_faces(raw_edges, ctx.periodic))), shape._drawn_area())
+        beyond = 0
+        if label in interior and not any(m.any() for m in raw_edges):
+            whole = conductors[label]
+            beyond = sum(int(np.count_nonzero(m)) for m in whole.edges(ctx.periodic, ctx.grid.shape))
+            if compact:
+                whole._edges = None
         from rfx.model.conductors import f0_edge_note
         entities.append(EntityGeometry(
             label, name, kind, tuple(axes),
-            int(mask.sum()) if mask is not None and kind not in ("sheet", "wire") else 0,
+            int(mask.sum()) if mask is not None and kind not in ("sheet", "wire", "compound") else 0,
             plane, walls, None if compact or mask is None else _readonly(mask), edges,
             refused_tc.get(tc_index, None if e is None else e.error), None if compact else _freeze(sheet),
             None if bounds is None else tuple(tuple(float(v) for v in b) for b in bounds[:2]),
             continued, mask_error, "diagnostic" if kind == "refused" else "solved",
-            int(mask.sum()) if mask is not None and kind in ("sheet", "wire") else 0,
+            int(mask.sum()) if mask is not None and kind in ("sheet", "wire", "compound") else 0,
             edge_counts, edge_ranges, realized_footprint_area_m2=areas[0],
             declared_footprint_area_m2=areas[1],
             edge_note=None if f0_spec is None else f0_edge_note(f0_spec),
-            edge_offsets=area_offsets))
+            edge_offsets=area_offsets, n_edges_in_absorber=beyond))
         if compact and e is not None:
             e._edges = None
     domain = []
@@ -826,7 +855,7 @@ def _node_arrays(sim, grid, nonuniform):
 
 
 def _mask_ranges(mask):
-    if isinstance(mask, SparsePlaneMask):
+    if isinstance(mask, (SparsePlaneMask, CellMask)):
         return mask.occupied_ranges()
     indices = np.where(mask)
     return tuple((int(i.min()), int(i.max())) for i in indices) if indices[0].size else ()

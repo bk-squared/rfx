@@ -137,13 +137,19 @@ def apply_material_overrides(materials, *, eps_override=None,
     return out
 
 
+def with_region_values(materials, bounds, **values):
+    """The cells of the whole grid with these values, by field name, written into ``bounds``. ``None`` writes nothing."""
+    window = tuple(slice(*bounds[2 * d:2 * d + 2]) for d in range(3))
+    cells = {name: jnp.asarray(getattr(materials, name)) for name, value in values.items() if value is not None}
+    return materials._replace(**{
+        name: whole.at[window].set(jnp.asarray(values[name], dtype=whole.dtype)) for name, whole in cells.items()})
+
+
 def with_design_region(materials, design_box):
     """The cells of the whole grid with the permittivity of a design region written in."""
     if design_box is None:
         return materials
-    window = tuple(slice(*design_box.bounds[2 * d:2 * d + 2]) for d in range(3))
-    cells = jnp.asarray(materials.eps_r)
-    return materials._replace(components=None, eps_r=cells.at[window].set(design_box.eps_r.astype(cells.dtype)))
+    return with_region_values(materials, design_box.bounds, eps_r=design_box.eps_r)._replace(components=None)
 
 
 def design_edge_permittivity(materials, grid, spec, background):

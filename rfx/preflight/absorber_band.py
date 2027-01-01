@@ -13,8 +13,10 @@ _SOURCE = "_validate_cfg_absorber_band"
 
 def lowest_read(sim):
     """(frequency, reader) of the lowest declared bin, or None; a traced bin raises ValueError."""
+    from rfx.api._spec import _LineModePlaneEntry
     band = np.array([sim._freq_max / 10, sim._freq_max])
-    readers = [(f"{word} '{getattr(e, 'name', None) or i}'", band if e.freqs is None else e.freqs)
+    readers = [("microstrip S-matrix" if isinstance(e, _LineModePlaneEntry) else f"{word} '{getattr(e, 'name', None) or i}'",
+                band if e.freqs is None else e.freqs)
                for word, entries in (("DFT plane", sim._dft_planes), ("flux monitor", sim._flux_monitors),
                                      ("waveguide port", sim._waveguide_ports), ("Floquet port", sim._floquet_ports))
                for i, e in enumerate(entries)]

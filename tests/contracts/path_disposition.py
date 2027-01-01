@@ -308,13 +308,13 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
     "_precision": {"": lanes(
         run_uniform=carries("field dtype. Without jax x64, 'float64' runs float32 with JAX's "
                             "truncation warning"),
-        run_nonuniform=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
-        run_subgridded=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
+        run_nonuniform=refuses("non-float32 refused (#630)", raises="is not supported on the"),
+        run_subgridded=refuses("non-float32 refused (#630)", raises="is not supported on the"),
 
-        run_distributed=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
+        run_distributed=refuses("non-float32 refused (#630)", raises="is not supported on the"),
         fwd_uniform=carries("field dtype"),
-        fwd_nonuniform=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
-        fwd_distributed_nu=refuses("non-float32 refused (#630)", raises="does not thread field_dtype"),
+        fwd_nonuniform=refuses("non-float32 refused (#630)", raises="is not supported on the"),
+        fwd_distributed_nu=refuses("non-float32 refused (#630)", raises="is not supported on the"),
 
     )},
     "_solver": {"": {path: (ignorable("the constructor admits only Yee") if path == "topology_optimize"
@@ -481,11 +481,11 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
             run_nonuniform=carries("the per-step node-thin operator"),
             run_subgridded=refuses("surface_impedance_f0 sheets refused", raises=F0),
 
-            run_distributed=carries("one-device sheet operator on each slab; legacy steps refuse (#2219)"),
-            run_distributed_nu=carries("one-device sheet operator on each slab; legacy steps refuse (#2219)"),
+            run_distributed=carries("one-device sheet operator on each slab; the TF/SF step refuses (#2219)"),
+            run_distributed_nu=carries("one-device sheet operator on each slab"),
             fwd_uniform=carries("the per-step node-thin operator"),
             fwd_nonuniform=carries("the per-step node-thin operator"),
-            fwd_distributed_nu=carries("one-device sheet operator on each slab; legacy steps refuse (#2219)"),
+            fwd_distributed_nu=carries("one-device sheet operator on each slab"),
 
         ),
     },
@@ -888,8 +888,8 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         run_uniform=carries("fixed-length projection channels"),
         run_nonuniform=carries("fixed-length projection channels"),
         run_subgridded=refuses("reflecting faces", raises="an NTFF box radiates its surface currents into free space"),
-        run_distributed=refuses(raises="ntff:witness-lane"),
-        run_distributed_nu=refuses(raises="ntff:witness-lane"),
+        run_distributed=carries("joined fixed-length projection channels"),
+        run_distributed_nu=carries("joined fixed-length projection channels"),
         fwd_uniform=refuses(raises="ntff:witness-lane"),
         fwd_nonuniform=refuses(raises="ntff:witness-lane"),
         fwd_distributed_nu=refuses(raises="ntff:witness-lane"),
@@ -1649,6 +1649,7 @@ for _features in TABLE.values():
     for _cells in _features.values():
         if "run_distributed" in _cells:
             _cells["fwd_distributed"] = _cells["run_distributed"]
+TABLE["_ntff_witness"]["tail"]["fwd_distributed"] = refuses(raises="ntff:witness-lane")
 TABLE["_msl_ports"]["msl_port"]["fwd_distributed"] = carries(
     "laplace/uniform forward with material overrides; eigenmode refused")
 TABLE["_coaxial_ports"]["coax_port"]["fwd_distributed"] = FWD_COAX
@@ -1686,7 +1687,6 @@ WIRE_RADIUS_PATHS = {
     "fwd_distributed": carries("admits as run_distributed; same uniform step"),
     "run_distributed_nu": carries("global graded stamp, wrapped slab realization"),
     "fwd_distributed_nu": carries("global graded stamp, wrapped slab realization"),
-    "graded_nonwrapped": not_reachable("a port requires the wrapped step"),
     "run_uniform": carries("unchanged one-device radius model"),
     "run_nonuniform": carries("unchanged one-device radius model"),
     "fwd_uniform": carries("unchanged one-device radius model"),

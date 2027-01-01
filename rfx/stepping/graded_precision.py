@@ -29,6 +29,8 @@ def init_graded_dispersion(materials, dt, periodic, debye_spec, lorentz_spec, fi
     for spec, init in ((debye_spec, init_debye), (lorentz_spec, init_lorentz)):
         result.append(None if spec is None else init(
             spec[0], materials, dt, mask=spec[1], field_dtype=field_dtype, periodic=periodic))
+    from rfx.measurement._msl_section_model import at_dispersion
+    at_dispersion(*result)
     return tuple(result)
 
 

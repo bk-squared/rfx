@@ -3,8 +3,6 @@ from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
-from scipy.optimize import brentq
-from scipy.special import jvp, yvp
 
 from rfx.errors import RfxRefusal, RfxUnsupported
 from rfx.grid import C0
@@ -83,6 +81,8 @@ def coax_freq_min(freq_min, freq_max):
 
 
 def _cutoff_wavenumber(inner, outer, m):
+    from scipy.optimize import brentq
+    from scipy.special import jvp, yvp
     cr = outer / inner
     x = np.arange(*CUTOFF_SCAN)
     def fn(t):

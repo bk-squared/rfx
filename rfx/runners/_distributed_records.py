@@ -19,6 +19,7 @@ from rfx.runners._rank import rank_shard_map
 from rfx.runners._distributed_ntff import SlabNTFF
 from rfx.stepping.record_join import join_owned, packed_pieces, record_bytes
 from rfx.stepping.slab import place
+from rfx.stepping.slab_gather import gather_frames
 from rfx.stepping.slab_moments import (snapshot_bounds, moment_operands,
                                        moment_metadata, local_monitor)
 from rfx.measurement import accumulators
@@ -336,10 +337,15 @@ class SnapshotRecords:
             destination = (0,) * len(shape) if self.axis == 0 else (0, start) + (0,) * (len(shape) - 2)
             extent = shape if self.axis == 0 else (self.frames, end - start) + shape[2:]
             owners.append([(0, source_shape, destination, extent)] if owned else [])
-        return {component: join_owned(history, owners, shape, self.dtype, mesh=self.mesh,
-                                      kind="snapshots", record_size=record_size,
-                                      x_axis=None if self.axis == 0 else 1)
-                for component, history in zip(self.spec.components, buffer)}
+        result = {}
+        for component, history in zip(self.spec.components, buffer):
+            value = gather_frames(history, self.mesh, self.full_shape[0]) if self.axis is None else None
+            if value is None:
+                value = join_owned(history, owners, shape, self.dtype, mesh=self.mesh,
+                                   kind="snapshots", record_size=record_size,
+                                   x_axis=None if self.axis == 0 else 1)
+            result[component] = value
+        return result
 
     def _assemble_host(self, buffer):
         buffer = jax.tree.map(lambda a: (place(a, NamedSharding(self.mesh, P()))
@@ -421,7 +427,8 @@ def _host_arrays(value):
 
 
 class SlabRecords:
-    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None, product=None):
+    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None, product=None,
+                 tail_inputs=None):
         from rfx.measurement.setup import build_planes
         from rfx.measurement.flux_weights import build_flux_monitor_cfgs
         from rfx.current_moments import monitor_for_simulation
@@ -456,7 +463,9 @@ class SlabRecords:
             accumulators.validate_monitor_presence((box, monitor), declared)
         self.ntff_box = box
         if box is not None:
-            self.layouts["ntff"] = SlabNTFF(box, grid.shape, nx_per, mesh, field_dtype)
+            ntff = self.layouts["ntff"] = SlabNTFF(box, grid.shape, nx_per, mesh, field_dtype)
+            if tail_inputs is not None:
+                self.ntff_box = ntff.prepare_witness(sim, grid, n_steps, field_dtype, **tail_inputs)
         plane_meta, flux_meta = (
             (accumulators.plane_metadata(planes), accumulators.flux_metadata(flux, window=True)) if plan is None else
             accumulators.plan_accumulator_meta(plan, field_dtype, grid=grid, dft_planes=planes, flux_monitors=flux))
@@ -482,7 +491,10 @@ class SlabRecords:
         return self.layouts["moments"].prepare(state, ranks=ranks) if "moments" in self.layouts else None
 
     def operands(self):
-        return {"moments": self.layouts["moments"].operands()} if "moments" in self.layouts else {}
+        result = {"moments": self.layouts["moments"].operands()} if "moments" in self.layouts else {}
+        if "ntff" in self.layouts and self.layouts["ntff"].weights is not None:
+            result["ntff"] = self.layouts["ntff"].weights
+        return result
 
     def update(self, buffer, state, dt, step, *, ranks, previous, operands, materials):
         if "moments" in operands:
@@ -491,7 +503,8 @@ class SlabRecords:
             if mu is not None:
                 operands = dict(operands, moments=dict(operands["moments"], mu=mu))
         return {kind: layout.update(buffer[kind], state, dt, step, ranks=ranks,
-                                    **({"previous": previous, "operands": operands[kind]} if kind == "moments" else {}))
+                                    **({"previous": previous} if kind == "moments" else {}),
+                                    **({"operands": operands[kind]} if kind in operands else {}))
                 for kind, layout in self.layouts.items()}
 
     def assemble(self, buffers, *, multi_process):

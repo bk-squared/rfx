@@ -81,17 +81,20 @@ def _full_sample(st, mesh, n_prb, specs, owners, **_kwargs):
     return sample(st.ex, st.ey, st.ez, st.hx, st.hy, st.hz)
 
 
+def local_call(function, *args, **kwargs):
+    """Call a frozen copy from a step that is already mapped over the slabs."""
+    with patch_attribute.object(sys.modules[__name__], 'shard_map', lambda f, **kw: f):
+        return function(*args, **kwargs)
+
+
+def exchange_adapter(function):
+    def adapted(*args, local=False, **kwargs):
+        return local_call(function, *args, **kwargs) if local else function(*args, **kwargs)
+    return adapted
+
+
 @contextmanager
 def _reference(patch, *, exchange=True, probes=True):
-    def local_call(function, *args, **kwargs):
-        with patch_attribute.object(sys.modules[__name__], 'shard_map', lambda f, **kw: f):
-            return function(*args, **kwargs)
-
-    def exchange_adapter(function):
-        def adapted(*args, local=False, **kwargs):
-            return local_call(function, *args, **kwargs) if local else function(*args, **kwargs)
-        return adapted
-
     with patch.context() as p:
         if exchange:
             p.setattr(runner, "exchange_h_yee_shmap", exchange_adapter(_full_h))

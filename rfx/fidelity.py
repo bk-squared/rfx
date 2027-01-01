@@ -595,6 +595,14 @@ def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool 
                         edge_counts=geometry.edge_counts,
                         realization="thin-wire self field outside other metal" if entry.shape.radius else
                         "lattice filament")
+        bent = geometry.kind == "compound" and any(geometry.edge_counts)
+        if bent:
+            item.update(n_cells=0, n_sheet_nodes=row.occupancy_count, declared_area_m2=row.declared_area_m2,
+                        realized_area_m2=row.realized_area_m2,
+                        realization=f"one bent PEC sheet of level and upright faces between z = {geometry.axes[2].bounds_m[0] * 1e6:.2f} and "
+                        f"{geometry.axes[2].bounds_m[1] * 1e6:.2f} um ({row.occupancy_count} nodes, zero thickness, no cell). Its stepped faces "
+                        f"add up to {row.realized_area_m2:.6g} m² for a drawn arc of {row.declared_area_m2:.6g} m². "
+                        "The area of steps does not approach that of the arc on a finer mesh, so it is not judged")
         area_sheet = row.model == "solved sheet edges" and not boxlike
         if area_sheet:
             item.update(declared_area_m2=row.declared_area_m2,
@@ -621,13 +629,20 @@ def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool 
         if sheet_fp is not None:
             item["n_cells"] = 0
             item["n_sheet_nodes"] = row.occupancy_count
-        if item["n_cells"] == 0 and sheet_fp is None and not (geometry.kind == "wire" and any(geometry.edge_counts)):
+        if geometry.n_edges_in_absorber:
             item["findings"].append(dict(
-                kind="absent",
-                detail="rasterizes to ZERO cells — this entity does not exist "
-                       "in the solved model",
-                remedy="thinner than a cell? place a mesh node inside its span "
-                       "or refine the local cell size"))
+                kind="in-absorber",
+                detail="lies wholly in the absorber, outside the domain. It is solved there "
+                       f"({geometry.n_edges_in_absorber} metal edges), and this report counts only the domain",
+                remedy="move it into the domain if it belongs to the structure"))
+        if item["n_cells"] == 0 and sheet_fp is None and not (geometry.kind in ("wire", "compound") and any(geometry.edge_counts)):
+            if not geometry.n_edges_in_absorber:
+                item["findings"].append(dict(
+                    kind="absent",
+                    detail="rasterizes to ZERO cells — this entity does not exist "
+                           "in the solved model",
+                    remedy="thinner than a cell? place a mesh node inside its span "
+                           "or refine the local cell size"))
             report.append(item)
             continue
 
@@ -677,17 +692,19 @@ def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool 
                     if n_m:
                         contributors.append((m, n_m))
             faces_by_normal = {}
-            for m, (normal, faces) in pec_faces_by_entity.items():
+            for m, entity_faces in pec_faces_by_entity.items():
                 if m >= i:
                     continue
-                coords = np.unravel_index(faces, mask.shape)
-                valid = coords[normal] > 0
-                faces = faces[valid]
-                stride = int(np.prod(mask.shape[normal + 1:]))
-                occupied = faces[flat[faces] & flat[faces - stride]]
-                if occupied.size:
-                    contributors.append((m, int(occupied.size)))
-                    faces_by_normal.setdefault(normal, []).append(occupied)
+                n_m = 0
+                for normal, faces in entity_faces:
+                    faces = faces[np.unravel_index(faces, mask.shape)[normal] > 0]
+                    stride = int(np.prod(mask.shape[normal + 1:]))
+                    occupied = faces[flat[faces] & flat[faces - stride]]
+                    if occupied.size:
+                        n_m += int(occupied.size)
+                        faces_by_normal.setdefault(normal, []).append(occupied)
+                if n_m:
+                    contributors.append((m, n_m))
             n_faces = sum(np.unique(np.concatenate(faces)).size
                           for faces in faces_by_normal.values())
             n_ov = n_cells + int(n_faces)
@@ -751,13 +768,17 @@ def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool 
                     remedy="fix that conductor's shape so it rasterizes, "
                            "then re-run fidelity_report"))
         if pec_assembled and geometry.kind != "wire":
-            if sheet_fp is None:
+            if bent:
+                from rfx.boundaries.pec import metal_faces
+                periodic_axes = tuple(a in (getattr(grid, "periodic_axes", "") or "") for a in "xyz")
+                pec_faces_by_entity[i] = [(a, np.flatnonzero(faces)) for a, faces in
+                                          enumerate(metal_faces(geometry.edge_masks, periodic_axes))]
+            elif sheet_fp is None:
                 pec_before |= mask
                 pec_cells_by_entity[i] = np.flatnonzero(mask)
             else:
                 normal = int(row.plane[0])
-                pec_faces_by_entity[i] = (
-                    normal, _sheet_contact_faces_flat(sheet_fp, normal))
+                pec_faces_by_entity[i] = [(normal, _sheet_contact_faces_flat(sheet_fp, normal))]
         pad_hit = []
         ends = [length if name in (getattr(grid, "periodic_axes", "") or "") else
                 float(nodes[a][len(nodes[a]) - 1 - getattr(grid, f"pad_{name}_hi")])
@@ -823,6 +844,9 @@ def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool 
                                           offset_um=(z_k - matched_mid) * 1e6)
             report.append(item)
             continue
+        if bent:
+            report.append(item)
+            continue
         item = _report_entity_material(
             eps, geometry, item, mask, mat_name, pec_mask, sigma_arr, table_rows)
         report.append(item)
@@ -869,9 +893,10 @@ def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool 
     reported_planes = sorted(
         (it["realized_plane"]["axis"], int(it["realized_plane"]["index"]))
         for it in report if "realized_plane" in it)
+    bends = {geometry.label for geometry in record.entities if geometry.kind == "compound"}
     assembled_planes = sorted(
         (_axis_names()[int(sp.normal_axis)], int(sp.plane))
-        for sp in assembled_sheets)
+        for sp in assembled_sheets if getattr(sp, "entity_id", None) not in bends)
     if reported_planes != assembled_planes:
         dom_item["findings"].append(dict(
             kind="sheet-report-assembly-drift",

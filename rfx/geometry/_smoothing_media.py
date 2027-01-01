@@ -142,7 +142,10 @@ def with_empty_pieces(line, least):
 
 
 def picked(tree, shape, index):
-    """The samples at ``index`` of every array that ends in the sample axes; anything else as it is."""
+    """The samples at ``index`` of every array that ends in the sample axes; anything else as it is.
+
+    They stay contiguous along the samples, so that NumPy adds the pieces of a line one after another, as on the grid.
+    """
     if isinstance(tree, dict):
         return {key: picked(value, shape, index) for key, value in tree.items()}
     if isinstance(tree, (tuple, list)):
@@ -150,7 +153,20 @@ def picked(tree, shape, index):
         return type(tree)(*parts) if hasattr(tree, "_fields") else type(tree)(parts)
     if np.ndim(tree) < len(shape):
         return tree
-    return np.broadcast_to(tree, np.shape(tree)[:-len(shape)] + shape)[(..., *index)]
+    return np.ascontiguousarray(np.broadcast_to(tree, np.shape(tree)[:-len(shape)] + shape)[(..., *index)])
+
+
+def at_marked(law, geometry, mask, shape):
+    """A law of independent samples where ``mask`` holds, and zero elsewhere, in host float64.
+
+    A single sample goes through the law twice: NumPy would add its pieces in another order than those of several.
+    """
+    result = np.zeros(shape)
+    index = np.nonzero(np.broadcast_to(mask, shape))
+    if index[0].size:
+        index = tuple(np.resize(i, max(i.size, 2)) for i in index)
+        result[index] = law(*picked(geometry, shape, index))
+    return result
 
 
 def sampled_tangent(law, geometry, primals, tangents, old, mask):
@@ -296,7 +312,14 @@ class MidpointEdges:
             sigma[comp] = xp.where(inside, table[medium], sigma[comp])
             if cells is not None:
                 sigma[comp] = cells.tangent(n, sigma[comp])
-        smooth = painted(self.eps[comp], midpoint(xp, surface, eps_r, pieces if media is None else decode(pieces, media.eps)))
+        line = pieces if media is None else decode(pieces, media.eps)
+
+        def smoothed(plane, line):
+            return midpoint(xp, plane, eps_r, line)
+        if xp is np:
+            smooth = at_marked(smoothed, (surface, line._replace(bodies=())), bnd, np.shape(self.eps[comp]))
+        else:
+            smooth = painted(self.eps[comp], smoothed(surface, line))
         self.eps[comp] = xp.where(inside, eps_r, xp.where(bnd, smooth, self.eps[comp]))
         if cells is not None:
             self.eps[comp] = cells.edge(self.eps[comp])

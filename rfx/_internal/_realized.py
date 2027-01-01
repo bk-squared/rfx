@@ -169,7 +169,8 @@ def sources(grid, materials, specs, site, *, dt=None):
     if len(ACTIVE.sim._ports) != 1 or getattr(ACTIVE.sim, "_floquet_ports", False):
         raise ValueError("capture one declared source or port at a time")
     pe = ACTIVE.sim._ports[0]
-    tables = tuple(s.waveform if hasattr(s, "waveform") else s[4] for s in specs)
+    from rfx.core.drives import stored_samples
+    tables = tuple(stored_samples(s.waveform if hasattr(s, "waveform") else s[4]) for s in specs)
     cells = tuple((s.i, s.j, s.k, s.component) if hasattr(s, "waveform")
                   else tuple(s[:4]) for s in specs)
     n = len(tables[0])

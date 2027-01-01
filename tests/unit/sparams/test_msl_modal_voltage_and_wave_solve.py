@@ -944,7 +944,7 @@ def test_fitted_impedance_and_beta_cannot_change_production_s(tmp_path, monkeypa
     fit_value.update(z0=500.0, beta=900.0)
     b, dump_b, warnings_b = _run_with(planes, tmp_path, "fit_b", **run_args)
     assert any("Fitted Z0/beta are not used in S11/S21" in w
-               and "does not certify those inputs" in w for w in warnings_b)
+               and "Check wave_reader for the extraction used" in w for w in warnings_b)
     from rfx.preflight.msl import MSL_PROBE_CLEARANCE_RETRACTION as _RETRACT
     assert any("probe clearance is satisfied" in w for w in warnings_b)
     assert not any("S11/S21 are unaffected" in w.replace(_RETRACT, "")

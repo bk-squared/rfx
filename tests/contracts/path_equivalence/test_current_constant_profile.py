@@ -29,7 +29,7 @@ def test_current_constant_profile_is_bit_identical(floor):
 
 @pytest.mark.parametrize('floor', ('pec', 'pmc'))
 def test_current_drive_is_bit_identical_on_two_devices(floor):
-    """The PEC floor reaches the slab drive columns, the PMC floor the legacy step."""
+    """Both floors reach the slab drive columns."""
     import jax
     import jax.numpy as jnp
     if len(jax.devices()) < 2:

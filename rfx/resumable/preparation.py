@@ -23,6 +23,7 @@ from rfx.geometry.csg import Box
 from rfx.materials.debye import DebyePole
 from rfx.materials.library import MATERIAL_LIBRARY
 from rfx.materials.lorentz import LorentzPole
+from rfx.measurement.accumulators import stored
 from rfx.stepping import graded_loop, uniform_loop
 from rfx.stepping.segments import make_segment_scan
 from rfx.stepping.staging import capture_request, package_request
@@ -132,6 +133,8 @@ def _admit_material(name, properties):
         if key in ("eps_r", "sigma", "mu_r") and _real_scalar(value):
             continue
         if key == "chi3" and _real_scalar(value) and value == 0:
+            continue
+        if key == "chi3_zero_given":
             continue
         if key in ("debye_poles", "lorentz_poles"):
             pole_type = DebyePole if key == "debye_poles" else LorentzPole
@@ -250,7 +253,7 @@ def _stage(sim, entry, options, parameters):
             bound.arguments["materials"] = bound.arguments["materials"][0]
         validate_owners(bound.arguments.get("measurement"))
         loop = module.prepare_loop(*bound.args, **bound.kwargs)
-        return lane, bound.arguments, loop
+        return lane, bound.arguments, loop._replace(carry_init=stored(loop.carry_init))
 
 
 def _check_loop_options(lane, arguments):

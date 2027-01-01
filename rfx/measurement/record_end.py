@@ -36,7 +36,7 @@ from rfx._internal._precision import resolve_coefficient_dtype
 
 import numpy as np
 
-from rfx.measurement._drive_reach import _COMPONENT_AXIS, TRACED, _node_reach, _plane_reach, _points_reach, _record_points
+from rfx.measurement._drive_reach import _COMPONENT_AXIS, TRACED, _drive_samples, _node_reach, _plane_reach, _points_reach, _record_points
 
 TRACED_WAVEFORM = "cannot judge: traced waveform"
 STILL_ON = "cannot judge: {source} still injecting at the record end"
@@ -247,23 +247,6 @@ def plane_wave_face_level(i_h, i_e) -> np.ndarray:
     return terms[0] if len(terms) == 1 else np.maximum(terms[0], terms[1])
 
 
-def _drive_samples(waveform, n_steps, dt):
-    import jax
-    import jax.numpy as jnp
-    from rfx.core.jax_utils import is_tracer
-    from rfx.sources.port_drive import PreparedDrive
-
-    if isinstance(waveform, PreparedDrive):
-        return waveform.samples
-    if not callable(waveform):
-        return waveform
-    if dt is None or is_tracer(dt) or not np.isfinite(dt) or dt <= 0:
-        return None
-    with jax.ensure_compile_time_eval():
-        times = jnp.arange(n_steps, dtype=jnp.float32) * dt
-        return jax.vmap(waveform)(times)
-
-
 def source_end_step(drives, n_steps, dt, *, tolerance=1e-6,
                     return_detail=False):
     """Last active drive sample + 1 + free-space transit, or no source end.
@@ -342,6 +325,7 @@ def injection_end(n_steps, dt, *, records=None, grid=None, sim=None,
     design variable) a record at a realized node and the TF/SF box cannot be
     judged; declared positions still can.
     """
+    from rfx.core.drives import ScaledPulse
     from rfx.core.jax_utils import is_tracer
 
     from rfx.sources._sampling import field_time_step
@@ -354,7 +338,7 @@ def injection_end(n_steps, dt, *, records=None, grid=None, sim=None,
     for kind, entries in (("source", sources), ("magnetic source", mag_sources)):
         for index, src in enumerate(entries or ()):
             table = src.waveform if hasattr(src, "waveform") else src[4]
-            if table is not None and not is_tracer(table):
+            if table is not None and not is_tracer(table) and not isinstance(table, ScaledPulse):
                 table = np.asarray(table)[:n_steps]
                 table = np.pad(table, (0, n_steps - len(table)))
             drives.append((f"{kind}[{index}]", table, _node_reach(grid, src)))
@@ -486,6 +470,18 @@ def _declared_drives(sim, n_steps, grid, have_configs, drives, refuse, tfsf_angl
         name = f"port at {getattr(pe, 'position', None)}"
         if getattr(pe, "position", None) is None:
             refuse(name, "unavailable", f"cannot judge: {name} has no position")
+            continue
+        if getattr(pe, "mode", None) == "eigenmode":
+            from rfx.model.msl_stamp import launch_waves
+            from rfx.sources.port_drive import drive_samples
+            if grid is None or is_tracer(grid.dt):
+                refuse(name, "unavailable", f"cannot judge: {name} needs the grid's fixed time step")
+                continue
+            axis = "xy".index(pe.direction[1])
+            reach = _plane_reach(axis, pe.position[axis])
+            waves = launch_waves(drive_samples(waveform, grid.dt, n_steps, resolve_coefficient_dtype(sim._precision)),
+                                 grid.dt, sim._freq_max)
+            drives.extend((f"{name} term {k}", table, reach) for k, table in enumerate(waves))
             continue
         starts = [np.asarray(pe.position, dtype=float)]
         if getattr(pe, "extent", None):
@@ -642,11 +638,22 @@ class TailShareWitness(NamedTuple):
     growing_poles: tuple = ()
     echo_bound: object = None
     undamped_poles: tuple = ()
+    levels_per_channel: object = None
+
+
+def _constant_left(model, window, lo):
+    """What stays of each channel for ever: the mean of its window without the poles whose tail is counted.
+
+    Poles and constant then add up to the record however the fit splits a decay much longer than it.
+    """
+    steps = np.arange(lo, lo + len(window)) - model.n_ref
+    terms = np.exp(np.outer(steps, np.asarray(model.s) * model.dt)).mean(axis=0)
+    return np.mean(window, axis=0) - terms @ np.asarray(model.c)
 
 
 def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: IdentificationOps, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
-                       scale_groups=None, _channel_labels=None, _tails=None,
+                       scale_groups=None, _channel_labels=None, _tails=None, _levels=None,
                        _window_starts=None, _modal_read=None, _screen, _identity):
     """Judge per-bin pole tails by agreement between two source-free windows.
 
@@ -858,6 +865,11 @@ def _channel_tail_attempt(records, dt, source_end, freqs, *, identification: Ide
                 return replace(model, s=model.s[keep], c=model.c[keep])
 
             main, other = resolved_nonstatic(main), resolved_nonstatic(other)
+            if _levels is not None:
+                left = [_constant_left(model, y[lo:hi], lo)
+                        for model, lo, hi in ((main, start, n), (other, check_start, check_stop))]
+                for col, channel in enumerate(channel_names):
+                    _levels[channel] = tuple(level[col] * scale[col] for level in left)
             tail = tail_dft(main, n - 1, bins)
             alt = tail_dft(other, n - 1, bins)
             if _tails is not None:
@@ -1014,16 +1026,18 @@ def _record_end_attempt(records, dt, source_end, freqs, *, identification, freq_
 
     records = tuple(records)
     tails: dict[str, tuple] = {}
+    levels: dict[str, tuple] = {}
     windows: dict[int, tuple] = {}
     result = _channel_tail_attempt(
         records, dt, source_end, freqs, identification=identification, freq_max=freq_max,
         rounding_groups=rounding_groups if reader is None else None,
         _record_results=_record_results, known_drives=known_drives,
         n_record=n_record, scale_groups=scale_groups, _channel_labels=_channel_labels,
-        _tails=tails, _window_starts=windows, _modal_read=_modal_read, _screen=screen,
+        _tails=tails, _levels=levels, _window_starts=windows, _modal_read=_modal_read, _screen=screen,
         _identity=reader is None)
     result = result._replace(tails_per_channel={k: v[0] for k, v in tails.items()},
                              second_tails_per_channel={k: v[1] for k, v in tails.items()},
+                             levels_per_channel=levels,
                              window_starts=windows)
     if reader is None:
         return result

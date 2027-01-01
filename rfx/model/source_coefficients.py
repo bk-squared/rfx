@@ -17,6 +17,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.core.drives import ScaledPulse, SharedColumns, shared_pulse, stored_samples
 from rfx.core.jax_utils import is_tracer, rounded_value
 from rfx.core.yee import EPS_0
 from rfx.grid import Grid
@@ -75,24 +76,68 @@ def drive_table(series, meta, n_steps, *, occupancy=None, periodic=(False,) * 3,
     without any multiplication. Magnetic columns are never multiplied.
     ``pad`` retains the decay runner's truncation/zero-padding to n_steps.
     """
-    import jax.numpy as jnp
-    from rfx.model.occupancy import build_edge_keep
+    table = _stacked_drives([stored_samples(s) for s in series], n_steps, pad, dtype)
+    weights = _drive_weights(series, meta, table.dtype, occupancy=occupancy, periodic=periodic,
+                             sheet_edge_masks=sheet_edge_masks, design=design, shape=shape, keep=keep)
+    return table if weights is None else weight_drive_columns(table, weights, meta)
 
+
+def shared_drive_table(series, meta, n_steps, *, pad=False, dtype, **weighting):
+    """:func:`drive_table` with a pulse that several sources share stored once.
+
+    Returns the table and the :class:`rfx.core.drives.SharedColumns` that the step's layout needs to form
+    each source's samples, None where every source has its own column. A source with a traced weight, or
+    with samples that are not a :class:`rfx.core.drives.ScaledPulse`, keeps its own column.
+    """
+    pulses = {id(s.pulse) for s in series if isinstance(s, ScaledPulse)}
+    if len(pulses) == sum(isinstance(s, ScaledPulse) for s in series) or len({s.dtype for s in series}) > 1:
+        return drive_table(series, meta, n_steps, pad=pad, dtype=dtype, **weighting), None
+    weights = _drive_weights(series, meta, series[0].dtype, **weighting) or [None] * len(series)
+    columns, column_weights, column_meta, column, products = [], [], [], [], []
+    position = {}
+    for samples, weight, node in zip(series, weights, meta):
+        scaled = isinstance(samples, ScaledPulse) and (
+            weight is None or not is_tracer(weight) and weight.dtype == samples.dtype)
+        key = ('pulse', id(samples.pulse)) if scaled else ('own', len(columns))
+        if key not in position:
+            position[key] = len(columns)
+            columns.append(samples.pulse if scaled else stored_samples(samples))
+            column_weights.append(None if scaled else weight)
+            column_meta.append((*node[:3], None if scaled or weight is None else node[3]))
+        column.append(position[key])
+        factors = samples.factors if scaled else ()
+        if scaled and weight is not None and weight != 1:
+            factors = (*factors, np.asarray(weight))
+        products.append(factors)
+    table = weight_drive_columns(_stacked_drives(columns, n_steps, pad, dtype), column_weights, column_meta)
+    one = np.ones((), series[0].dtype)
+    factors = tuple(np.stack([row[n] if n < len(row) else one for row in products])
+                    for n in range(max(map(len, products))))
+    return table, SharedColumns(np.asarray(column, dtype=np.int32), factors)
+
+
+def _stacked_drives(series, n_steps, pad, dtype):
     if pad:
         series = [s[:n_steps] if s.shape[0] >= n_steps else
                   jnp.pad(s, (0, n_steps - s.shape[0])) for s in series]
-    table = (jnp.stack(series, axis=-1) if series else
-             jnp.zeros((n_steps, 0), dtype=jnp.promote_types(dtype, jnp.float32)))
+    return (jnp.stack(series, axis=-1) if series else
+            jnp.zeros((n_steps, 0), dtype=jnp.promote_types(dtype, jnp.float32)))
+
+
+def _drive_weights(series, meta, table_dtype, *, occupancy=None, periodic=(False,) * 3,
+                   sheet_edge_masks=None, design=None, shape=None, keep=None):
+    """The occupancy weight of each source's edge, None for a magnetic one, or None where no edge has one."""
+    from rfx.model.occupancy import build_edge_keep
+
     if not series or (keep is None and occupancy is None and design is None):
-        return table
+        return None
     if keep is None or design is not None:
-        keep = build_edge_keep(occupancy, dtype=table.dtype, periodic=periodic,
+        keep = build_edge_keep(occupancy, dtype=table_dtype, periodic=periodic,
                                sheet_edge_masks=sheet_edge_masks,
                                design=design, shape=shape)
-    weights = [keep[('ex', 'ey', 'ez').index(component)][i, j, k]
-               if component in ('ex', 'ey', 'ez') else None
-               for i, j, k, component in meta]
-    return weight_drive_columns(table, weights, meta)
+    return [keep[('ex', 'ey', 'ez').index(component)][i, j, k]
+            if component in ('ex', 'ey', 'ez') else None
+            for i, j, k, component in meta]
 
 
 def weight_drive_columns(table, weights, meta):
@@ -123,7 +168,8 @@ def source_table(samples, kind=None, *, native="raw", coefficient=None, volume=1
     from rfx.api._source_semantics import needs_scale
     needs_scale(kind, native)
     if kind == "field" or (kind is None and native == "raw"):
-        return samples
+        shared = shared_pulse(samples)
+        return samples if shared is None else shared
     cb = coefficient() if callable(coefficient) else coefficient
     from rfx.model.host_assembly import assembly_device, coefficient_device
     from rfx.stepping.slab import place
@@ -132,8 +178,10 @@ def source_table(samples, kind=None, *, native="raw", coefficient=None, volume=1
         cb = place(cb, target)
         samples = place(samples, target)
     if native == "cb_over_dv" or kind == "current":
-        return (1.0 / volume) * rounded_value(cb * samples)
-    return cb * samples
+        shared = shared_pulse(samples, cb, 1.0 / volume)
+        return (1.0 / volume) * rounded_value(cb * samples) if shared is None else shared
+    shared = shared_pulse(samples, cb)
+    return cb * samples if shared is None else shared
 
 
 def uniform_source_table(grid, cell, component, waveform, n_steps, materials,
@@ -305,7 +353,8 @@ def make_current_source(grid: NonUniformGrid, position_ijk: Sequence[int], compo
         coefficient=lambda: e_update_coefficient_at(
             materials, (i, j, k), component, grid.dt, periodic=grid.step_periodic, host=True, grid=grid))
 
-    waveform_out = waveform if any_traced or is_tracer(waveform) else np.array(waveform)
+    plain = any_traced or is_tracer(waveform) or isinstance(waveform, ScaledPulse)
+    waveform_out = waveform if plain else np.array(waveform)
     if amplitude_kind == "field":
         from rfx._internal._uniform_specs import FieldSourceSpec
         return FieldSourceSpec(i, j, k, component, waveform_out)
@@ -318,46 +367,6 @@ def _uniform_cell_volume(grid: Grid) -> float:
     dV = dx**3 there too — the documented convention
     (``rfx/api/_source_semantics.py``), not per-unit-length dx**2."""
     return grid.dx * getattr(grid, "dy", grid.dx) * getattr(grid, "dz", grid.dx)
-
-def scale_source_columns(xs, scales, columns, volumes=()):
-    """Finish distributed current tables from slab-local Cb and each dV."""
-    steps, table = xs
-    for n, col in enumerate(columns):
-        table = table.at[:, col].set(source_table(
-            table[:, col], 'current', coefficient=scales[n], volume=volumes[n]))
-    return steps, table
-
-
-def slab_drive_table(xs, mesh, device_ids, meta, *, ranks, scales=None,
-                     columns=(), volumes=(), weights=None):
-    """Store (step, slab, source) increments before any time scan.
-
-    Material products precede per-column weights. The local owner mask
-    supplies unit weights until a caller supplies published edge weights.
-    Each product is stored in the series, never formed next to an E add.
-    """
-    from functools import partial
-    import jax.numpy as jnp
-    from jax.sharding import PartitionSpec as P
-    from rfx.stepping.rank import rank_shard_map
-    from rfx.stepping.slab import source_owner_mask
-
-    steps, table = xs
-    if scales is None:
-        scales = jnp.zeros((mesh.size, 0), dtype=table.dtype)
-    if weights is None:
-        weights = jnp.ones((mesh.size, table.shape[1]), dtype=table.dtype)
-
-    @partial(rank_shard_map, mesh=mesh, in_specs=(P(), P('x'), P('x')),
-             out_specs=P(None, 'x'), check_rep=False)
-    def build(samples, material, weight, *, rank):
-        _, samples = scale_source_columns((steps, samples), material[0], columns, volumes)
-        weight = jnp.where(source_owner_mask(rank, device_ids), weight[0], 0)
-        samples = weight_drive_columns(samples, weight, meta)
-        return samples[:, None, :]
-
-    return steps, build(ranks, table, scales, weights)
-
 
 def subgrid_source_tables(requests, grid, materials, n_steps, *, high_wall, native,
                           fine_scale, volume, shadow_entries=None):
@@ -407,7 +416,8 @@ def resolve_run_sources(queue, materials, sheet=None):
     from rfx.model.floquet_source import FloquetSheet
     from rfx.model.materials import with_sheet_law
     return [src._replace(waveform=stored_field(src.waveform, materials, src.component, tuple(src[:3])))
-            if isinstance(src, FloquetSheet) else src for src in queue.resolve(with_sheet_law(materials, sheet))]
+            if isinstance(src, FloquetSheet) else src
+            for src in queue.resolve(with_sheet_law(materials, sheet), shared=True)]
 
 
 def dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=None, *,

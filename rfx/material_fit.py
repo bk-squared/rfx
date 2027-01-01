@@ -20,7 +20,6 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
-from scipy.optimize import lsq_linear, minimize, nnls
 
 from rfx.errors import AccuracyWarning, RfxRefusal
 from rfx.materials.debye import DebyePole
@@ -212,6 +211,7 @@ def _debye_peak_start(freqs, eps_measured, eps_inf, x0, bounds):
 
 def _debye_grid_starts(freqs, eps_measured, n_poles, eps_inf, weights, bounds):
     """Keep the best distinct sets of relaxation times with nonnegative strengths."""
+    from scipy.optimize import nnls
     if not (np.all(np.isfinite(freqs)) and np.all(np.isfinite(eps_measured))):
         return []
     w_re, w_im = weights
@@ -317,6 +317,7 @@ def fit_debye(
     tan delta error is 13.1% and eps' error 15.6%, with eps_inf at 1;
     "placed" gives worst tan delta errors of 15.0% and 14.7%, respectively.
     """
+    from scipy.optimize import lsq_linear, minimize
     if not isinstance(tau, str) or tau not in ("free", "placed"):
         raise ValueError('tau must be "free" or "placed"')
     freqs = np.asarray(freqs, dtype=np.float64)
@@ -571,6 +572,7 @@ def constant_loss_tangent(eps_r: float, tan_delta: float, *, f_ref: float,
         whose ``eps'`` nears 1 in or above the band, such as a large loss
         tangent over many decades, cannot be met.
     """
+    from scipy.optimize import lsq_linear
     from rfx.core.jax_utils import is_tracer
 
     traced = [name for name, value in
@@ -699,6 +701,7 @@ def _lorentz_linear_start(freqs, eps_measured, n_poles, eps_inf, weights, bounds
     resonances back. Each pass divides by the last denominator, so that the
     residual of a measured table counts as in the fit.
     """
+    from scipy.optimize import nnls
     if not np.all(np.isfinite(eps_measured)):
         return None
     f_max = freqs.max()
@@ -804,6 +807,7 @@ def fit_lorentz(
     1–10 GHz table of a 15 GHz resonance, the worst errors over the
     table are 25% in eps' and 46% in tan delta.
     """
+    from scipy.optimize import minimize
     freqs = np.asarray(freqs, dtype=np.float64)
     eps_measured = np.asarray(eps_measured, dtype=np.complex128)
 

@@ -20,7 +20,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx._internal._periodic import _largest_cell
+from rfx._internal._periodic import cell_bound
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry._smoothing_contact import Contact
 from rfx.geometry._smoothing_support import CellSupport, _cutting_face, double_number, normal_support, omitted, span
@@ -174,7 +174,7 @@ class Stacks:
     a gap that is drawn stays a gap.
     """
 
-    def __init__(self, grid, groups, lattice):
+    def __init__(self, grid, groups, lattice, nominal_h_max=None):
         from rfx.geometry.smoothing import medium_key
         self.grid, self.groups, self.lattice = grid, groups, lattice
         self.found: dict = {}
@@ -182,7 +182,7 @@ class Stacks:
         flat = [i for i, (shape, _) in enumerate(entries) if type(shape) in (Box, Cylinder)]
         if len(flat) < 2:
             return
-        self.reach = _largest_cell(grid)
+        self.reach = cell_bound(grid, nominal_h_max)
         solids = groups.declaration_groups
         runs = np.cumsum([0] + [a != b for a, b in zip(solids, solids[1:])])
         for i, j, shift in _touching(grid, [entries[i][0] for i in flat], self.reach):
@@ -687,7 +687,6 @@ def _touching(grid, shapes, reach):
         for a in range(3):
             for side, value in enumerate(span_or_bounds(shape, a)):
                 bounds[n, side, a] = (-np.inf, np.inf)[side] if is_tracer(value) else value
-    reach = np.inf if reach is None else reach
     low, high = bounds[:, 0], bounds[:, 1]
     first, last = np.zeros((2, 3, count, count), dtype=int)
     possible = ~np.eye(count, dtype=bool)

@@ -1,10 +1,18 @@
-"""Shared JAX utility helpers used across rfx sub-modules."""
+"""Shared JAX utility helpers used across rfx sub-modules.
+
+``jax.extend`` is loaded here, together with rfx, and not by the first
+simulation that needs it. On JAX 0.12.2 loading it adds an entry to the key
+under which JAX keeps compiled programs, so everything compiled before,
+the user's simulation included, would be compiled a second time.
+"""
 import contextlib
 import contextvars
 import functools
+import threading
 import warnings
 
 import jax
+import jax.extend.core
 import jax.numpy as jnp
 import jax.scipy.linalg
 import jaxlib
@@ -43,6 +51,84 @@ def host_value(x):
     if is_tracer(x):
         return x
     return float(x) if np.ndim(x) == 0 else np.asarray(x)
+
+
+def holds_everywhere(x, value) -> bool:
+    """Whether a concrete array is known to equal ``value`` in every entry; a traced or non-addressable one is not.
+
+    NumPy reads a CPU array where it lies. A large array on another device is compared there.
+    """
+    if is_tracer(x) or not getattr(x, "is_fully_addressable", True):
+        return False
+    if isinstance(x, jax.Array) and x.size > 4096 and any(backend_class(d.platform).name != "cpu" for d in x.devices()):
+        with jax.ensure_compile_time_eval():
+            return bool(jnp.all(x == value))
+    return bool(np.all(np.asarray(x) == value))
+
+
+def setup_module(*values):
+    """NumPy when ``values`` are concrete arrays of a CPU run and nothing records this code, else ``jax.numpy``.
+
+    An eager ``jax.numpy`` call compiles one program per operation and array shape. Set-up runs each of them once, so
+    the first run of a model waited for about a hundred compilations that NumPy does not need. Sums, products,
+    comparisons, copies and quotients of arrays give the same bits in both. Two kinds of operation do not, so keep
+    them out: ``exp``, ``sin`` and the like, and an array divided by one number, which XLA multiplies by the
+    rounded reciprocal. Numbers with a dtype, arrays made without one,
+    which take the dtype of what they meet, values a caller committed to a device and values on several devices stay
+    with JAX.
+    """
+    arrays = [value for value in jax.tree.leaves(values) if hasattr(value, "dtype")]
+    if any(map(is_tracer, arrays)) or backend_class().name != "cpu":
+        return jnp
+    if any(value.ndim == 0 and value.dtype != bool for value in arrays):
+        return jnp
+    if any(getattr(value, "weak_type", False) for value in arrays):
+        return jnp
+    if any(isinstance(value, jax.Array) and (value.committed or len(value.devices()) != 1) for value in arrays):
+        return jnp
+    return jnp if is_tracer(jnp.zeros(())) else np
+
+
+def eager_setup(compute, *values):
+    """``compute(xp, *values)`` with ``xp`` from :func:`setup_module`; the arrays it returns are JAX arrays.
+
+    They are put on the device, because inside a trace ``jnp.asarray`` of a NumPy array compiles a program for each
+    shape, also where the trace does not record it.
+    """
+    if setup_module(*values) is jnp:
+        return compute(jnp, *values)
+    given = {}
+
+    def to_host(value):
+        if isinstance(value, np.ndarray):
+            return value.astype(jax.dtypes.canonicalize_dtype(value.dtype), copy=False)
+        if not isinstance(value, jax.Array):
+            return value
+        host = np.asarray(value)
+        given[id(host)] = host, value
+        return host
+
+    def to_jax(value):
+        if not isinstance(value, (np.ndarray, np.generic)):
+            return value
+        return given[id(value)][1] if id(value) in given else jax.device_put(value)
+
+    with np.errstate(all="ignore"):
+        return jax.tree.map(to_jax, compute(np, *jax.tree.map(to_host, values)))
+
+
+def setup_zeros(shape, dtype):
+    """Zeros for the state a run starts from, without a program for each shape on a CPU."""
+    return eager_setup(lambda xp: xp.zeros(shape, dtype=dtype))
+
+
+def with_values(xp, array, where, value):
+    """``array`` with ``value`` at ``where``, as a new array."""
+    if xp is jnp:
+        return array.at[where].set(value)
+    array = array.copy()
+    array[where] = value
+    return array
 
 
 def traced_or_nonzero(x) -> bool:
@@ -106,6 +192,47 @@ def compile_time_switch():
                       RuntimeWarning, stacklevel=2)
         return None
     return switch if seen == [True] else None
+
+
+def _eager_trace_state(get_opaque_trace_state):
+    """The trace state of a thread no transformation has entered (state is per thread)."""
+    state = []
+    thread = threading.Thread(target=lambda: state.append(get_opaque_trace_state()))
+    thread.start()
+    thread.join()
+    return state[0]
+
+
+def _under_external_jax_transform() -> bool:
+    """Compare the caller's trace state with an untransformed thread's (jax 0.10 and 0.11)."""
+    try:
+        from jax.extend.core import get_opaque_trace_state
+    except ImportError:
+        try:
+            from jax.core import get_opaque_trace_state
+        except ImportError:
+            from jax.core import trace_state_clean
+            return not trace_state_clean()
+    return get_opaque_trace_state() != _eager_trace_state(get_opaque_trace_state)
+
+
+def is_plain_call() -> bool:
+    """Whether no JAX transformation surrounds this call, one that :func:`declaration_setup` hides included."""
+    return _REGION.get() is None and not _under_external_jax_transform()
+
+
+def may_be_forward_mode() -> bool:
+    """Whether ``jax.jvp`` surrounds this call, or the JAX in use does not say what does."""
+    try:
+        from jax.extend.core import get_opaque_trace_state
+        trace = get_opaque_trace_state()._trace_ref()
+    except (ImportError, AttributeError):
+        return True
+    while trace is not None:
+        if type(trace).__name__ == "JVPTrace":
+            return True
+        trace = getattr(trace, "parent_trace", None)
+    return False
 
 
 @contextlib.contextmanager

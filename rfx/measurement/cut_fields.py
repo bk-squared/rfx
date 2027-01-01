@@ -30,7 +30,8 @@ def _field(stored, fraction):
 
 
 def _stored(field, fraction):
-    return field * jnp.asarray(fraction, jnp.result_type(field, jnp.float32))
+    from rfx.core.drives import stored_samples
+    return stored_samples(field) * jnp.asarray(fraction, jnp.result_type(field, jnp.float32))
 
 
 def _open_fractions(materials):

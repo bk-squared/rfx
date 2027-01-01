@@ -7,14 +7,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
 
 from rfx import Box, PolylineWire, Simulation
-from rfx.core.yee import init_state
 from rfx.model import conductors as C
 from rfx.runners import distributed_v2 as D
-from rfx.runners._distributed_common import apply_pec_mask_shmap
-from rfx.runners._rank import mesh_ranks
 from rfx.sources.sources import _wire_port_live_cells, wire_port_from_entry
 
 GATE = 1e-3
@@ -100,7 +96,7 @@ def _reference(kind, graded, boundary, count=2):
 
 
 def _owned_masks(monkeypatch, kind, graded, boundary, count=2):
-    """Capture the actual public runner's staged edges, then apply its kernel."""
+    """The edges the public runner hands its step: the one-device set, each held by one slab."""
     devices = _devices(count)
     expected = _reference(kind, graded, boundary, count)
     staged = []
@@ -120,24 +116,19 @@ def _owned_masks(monkeypatch, kind, graded, boundary, count=2):
         sim, grid, _ = _build(kind, graded, boundary, count=count)
         sim.run(n_steps=2, devices=devices, compute_s_params=False, skip_preflight=True)
     assert len(staged) == 3
-    mesh = Mesh(np.array(devices), ('x',))
     shape = staged[0].shape
     local = shape[0]//count
     per = local-2
-    ones = jax.device_put(jnp.ones(shape, dtype=jnp.float32), NamedSharding(mesh, P('x')))
-    state = init_state(shape)._replace(ex=ones, ey=ones, ez=ones)
-    masked = apply_pec_mask_shmap(state, tuple(staged), mesh, count, local, ranks=mesh_ranks(mesh))
     nodes = np.array([grid.node_of(0, i) for i in range(grid.shape[0])])
     seams = np.array([grid.node_of(0, r*per) for r in range(1, count)])
     owners = np.searchsorted(seams, nodes, side='right')
-    for component, reference in zip(('ex', 'ey', 'ez'), expected.pec_edges):
-        applied = (np.asarray(getattr(masked, component)) == 0).reshape(count, local, *shape[1:])
-        assert not applied[:, [0, -1]].any(), 'a slab directly masked a ghost edge'
+    for edge, reference in zip(staged, expected.pec_edges):
+        applied = np.asarray(edge).reshape(count, local, *shape[1:])
         owned = applied[:, 1:-1].reshape(count*per, *shape[1:])[:grid.shape[0]]
         np.testing.assert_array_equal(owned, np.asarray(reference))
         applications = np.zeros(grid.shape, dtype=np.int32)
         for rank in range(count):
-            for li in range(local):
+            for li in range(1, local-1):
                 gi = rank*per+li-1
                 if 0 <= gi < grid.shape[0]:
                     applications[gi] += applied[rank, li]

@@ -115,3 +115,14 @@ def test_nu_forward_emit_false_grad_runs():
 
     grad = float(jax.grad(loss)(jnp.float32(2.0)))
     assert np.isfinite(grad)
+
+
+def test_several_devices_return_the_same_empty_record():
+    from tests._multi_device_scene import host_devices
+
+    def record(**devices):
+        return _build_sim().forward(n_steps=20, emit_time_series=False, skip_preflight=True, **devices).time_series
+
+    one, two = record(), record(distributed=True, devices=host_devices(2))
+    assert one.shape == two.shape == (20, 0) and one.dtype == two.dtype
+

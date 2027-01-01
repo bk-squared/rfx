@@ -1,12 +1,42 @@
 # MSL S references, power, and replay
 
-`compute_msl_s_matrix` forms power-wave S at each port's first voltage probe
+`compute_msl_s_matrix` and `compute_mixed_s_matrix` report `wave_reader` and, for a fallback,
+`wave_reader_reason`. Both readers return S at the declared feed planes.
+
+## Mode overlap
+
+On a supported line, on one device or several, `mode_overlap` projects the transverse fields
+onto forward and backward unit-voltage modes with the unconjugated reciprocity
+product. E lies at probe zero. H lies half a cell farther along the positive
+coordinate axis, with that displacement included in each mode. The DFT uses
+each field's physical time. All drives share the same section solve at a bin.
+
+For distance L from feed to probe and inward and outward modal voltages u and w,
+the feed voltages are `U = u exp(gamma L)` and `W = w exp(-gamma L)`. Use
+`gamma = line_gammas` and `Zc = modal_line_impedances`. Both are complex on every line, by one rule
+whatever its loss: an absorber beside a lossless line gives its discrete mode a small growth or decay per metre too, and
+the solved time steps show the same one.
+`mode_bins` marks the frequencies read this way. The mode is not looked for where the wave turns by less than 1e-4 rad in
+one time step, because the solve loses its digits there (0 Hz included); those frequencies, and one
+where no mode holds more than half of the energy of the static field, use voltage and current, each frequency by itself.
+Every frequency is returned at the declared real R, whichever reading it had and whatever other frequencies are asked for.
+The feed pair is `V = k (U + W)`, `I = k (U - W)/Zc`. The factor k of each port and frequency makes `V I` of one wave the
+power that its mode carries: `k**2 = Zc P`, where P is twice the power per volt squared, from the unconjugated product of the
+mode's own E and H over the section. A microstrip mode has no voltage and current whose product is its power by itself: k² is
+0.989, 0.968 and 0.952 on a 1.905 mm strip and 0.982, 0.949 and 0.928 on a 5.08 mm one (1.27 mm board of permittivity 6.15 in a
+closed box, 1.5, 3 and 4.5 GHz). k leaves the diagonal of S, `Zc`, and S between two equal lines as they are. Form power waves with the
+declared real R and solve `S A = B` directly. The fitted ladder and analytic
+line estimates are diagnostics on this path.
+
+## Voltage and current
+
+The `voltage_current` reader forms power-wave S at each port's first voltage probe
 plane (`probe 0`) and shifts the returned `S` to each port's declared feed
 plane. With the measured voltage V, inward-oriented current I, and positive
-real analytic reference R for each port, the probe-0 wave definitions are
+real analytic line impedance Z for each port, the probe-0 wave definitions are
 
-    a = (V + R I) / (2 sqrt(R))
-    b = (V - R I) / (2 sqrt(R))
+    a = (V + Z I) / (2 sqrt(Z))
+    b = (V - Z I) / (2 sqrt(Z))
     B = S_probe0 A
 
 After solving `B = S_probe0 A`, each entry is shifted from probe 0 to the
@@ -19,7 +49,7 @@ where `L_p` is the realized feed-to-probe-0 distance and `beta_p(f)` is the
 closed-form Hammerstad–Jensen + Kirschning–Jansen propagation constant (the
 fitted diagnostic `result.beta` does not enter `S`).
 
-`result.reference_impedances` contains these R values in `port_names` order.
+`result.reference_impedances` contains the declared R values in `port_names` order.
 They are each port's declared `add_msl_port(impedance=...)` (default 50 Ω).
 The waves are formed at the analytic Hammerstad–Jensen line impedances,
 reported in `result.line_impedances`, and referred to R once with the
@@ -84,10 +114,9 @@ metadata, `s_reference_impedances_ohm` (line references),
 `declared_reference_impedances_ohm`, and `feed_plane_shift`
 (`reference_plane_offsets_m` and `shift_beta_rad_per_m`). `raw_v` and
 `raw_i1` remain measured phasors at the probe planes; `production_smatrix` is
-the unprojected result referred to the declared feed planes at
-`s_reference_impedances_ohm` (`result.S`, or `result.S_raw` when
-`enforce_passivity=True` clips, is `production_smatrix` referred to
-`declared_reference_impedances_ohm`). Its assembly marker distinguishes the
+the unprojected V/I matrix at the declared feed planes and the analytic
+`s_reference_impedances_ohm`. The dump lacks the full transverse fields needed
+to reconstruct `mode_overlap`. Replay reports `wave_reader="voltage_current"`. Its assembly marker distinguishes the
 full multi-drive solve from the legacy single-ratio fallback. A fallback
 includes returning waves at receiving ports and is not a substitute for a
 well-conditioned multi-drive solve.

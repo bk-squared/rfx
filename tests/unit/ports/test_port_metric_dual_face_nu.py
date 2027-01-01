@@ -292,24 +292,10 @@ def test_msl_uniform_termination_realizes_1_over_z0(feed_node):
 
 
 @pytest.mark.parametrize("feed_node", sorted(NODE_KINDS))
-def test_msl_eigenmode_termination_dissipates_v_squared_over_z0(feed_node):
-    """Eigenmode branch: sigma is uniform over the cross-section and sized by
-    ``1 / (Z0 * dx_feed * integral|ez|^2)``.  ``dx_feed`` was the PRIMAL
-    propagation cell and the integral used one scalar (dy, dz) pair for the
-    whole box, so the matched-load power was wrong by the same dual/primal
-    factor.  Gate the realized dissipation directly::
-
-        P = sigma * sum |ez|^2 * d_norm * dual_width * dual_prop  ==  1/Z0
-
-    (``ez_profile`` is normalised to 1 V, so ``V^2/Z0 = 1/Z0``.)  The mode
-    profile here is a hand-built dict rather than a Laplace solve: the
-    quantity under test is the metric the dict is integrated against, and a
-    synthetic profile keeps the gate independent of the solver's shape.
-    """
+def test_msl_shaped_launch_keeps_the_load_and_one_volt_per_column(feed_node):
     grid = _graded_grid()
-    x_edges = np.concatenate([[0.0], np.cumsum(DX_PROF)])
-    y_edges = np.concatenate([[0.0], np.cumsum(DY_PROF)])
-    z_edges = np.concatenate([[0.0], np.cumsum(DZ_PROF)])
+    x_edges, y_edges, z_edges = (np.concatenate([[0.0], np.cumsum(p)])
+                                 for p in (DX_PROF, DY_PROF, DZ_PROF))
     Z0 = 50.0
     port = MSLPort(
         feed_x=float(x_edges[feed_node]),
@@ -318,31 +304,17 @@ def test_msl_eigenmode_termination_dissipates_v_squared_over_z0(feed_node):
         direction="+x", impedance=Z0,
     )
     span = msl_cross_section_span(grid, port)
-    j_lo, j_hi = span["w_lo"], span["w_hi"]
-    k_lo, k_hi = span["n_lo"], span["n_hi"]
-    n_w = j_hi - j_lo + 1
-    n_n = k_hi - k_lo + 1
-    rng = np.random.default_rng(691)
-    ez_profile = 0.5 + rng.random((n_w, n_n))
-    cells = [(feed_node, j, k)
-             for j in range(j_lo, j_hi + 1) for k in range(k_lo, k_hi + 1)]
-    mode_profile = dict(
-        ez_profile=ez_profile, cell_indices=cells,
-        j_grid_lo=j_lo, k_grid_lo=k_lo, n_z_sub=n_n,
-        dy=float(DY_PROF[j_lo]), dz=float(DZ_PROF[k_lo]),
-        prop_idx=0, width_idx=1, normal_idx=2,
-        prop_axis="x", width_axis="y", normal_axis="z",
-    )
-    out = setup_msl_port(grid, port, _mats(grid), mode_profile=mode_profile)
-
-    power = 0.0
-    for cell in cells:
-        duals = _oracle_duals(grid, cell)
-        d_norm = _oracle_primal(grid, cell)[2]
-        ez = ez_profile[cell[1] - j_lo, cell[2] - k_lo]
-        power += float(cell_totals(out, "sigma")[cell]) * ez * ez * d_norm * duals[0] * duals[1]
-    assert power * Z0 == pytest.approx(1.0, rel=2e-6), (
-        f"feed on a {NODE_KINDS[feed_node]} node: P*Z0 = {power * Z0}")
+    shape = (span["w_hi"] - span["w_lo"] + 3, span["n_hi"] - span["n_lo"])
+    profile = dict(ez_profile=0.5 + np.random.default_rng(691).random(shape),
+                   j_grid_lo=span["w_lo"] - 1)
+    out = setup_msl_port(grid, port, _mats(grid), mode_profile=profile)
+    y_z0 = _msl_realized_admittance(grid, cell_totals(out, "sigma"), span) * Z0
+    assert y_z0 == pytest.approx(1.0, rel=2e-6)
+    assert set(port._drive_stamps) == {tuple(c) for c in span["cells"]}
+    volts = {}
+    for cell, (_, field) in port._drive_stamps.items():
+        volts[cell[1]] = volts.get(cell[1], 0.0) + field * _oracle_primal(grid, cell)[2]
+    np.testing.assert_allclose(list(volts.values()), 1.0, rtol=1e-6)
 
 
 def test_uniform_grid_port_metrics_are_byte_identical_to_the_pre_691_form():
@@ -455,44 +427,21 @@ def test_msl_mode_profile_carries_one_volt_through_the_extractors_own_reader(
 
 
 @pytest.mark.parametrize("z_ratio", [1.0, 2.0, 4.0])
-def test_msl_eigenmode_realizes_z0_end_to_end_on_a_graded_substrate(z_ratio):
-    """End-to-end: profile solve -> sigma sizing -> realized impedance.
-
-    ``Z_realized = V_port² / P_diss`` with both halves read from the solver's
-    own metrics (``1/grid.inv_d*`` and ``grid.d*_arr``), never from
-    ``e_node_dual_spacing_at``.  #691 made ``P_diss`` exactly ``1/Z0`` but
-    left ``V_port`` scalar-normalised, so the realized impedance moved by
-    ``V_port²`` and got WORSE than before that commit.
-
-    Measured on this fixture at HEAD 856ac9b: 79.78 Ω (z_ratio 1),
-    133.17 Ω (2), 280.75 Ω (4), against a nominal 50 Ω.
-    """
+def test_msl_laplace_realizes_z0_end_to_end_on_a_graded_substrate(z_ratio):
+    """Read the launched voltage and the series-parallel load with the solver metrics."""
     from rfx.sources.msl_port import compute_msl_mode_profile
 
     grid, port = _msl_graded_fixture(z_ratio)
     mp = compute_msl_mode_profile(grid, port, 4.4)
     out = setup_msl_port(grid, port, _mats(grid), mode_profile=mp)
 
-    ez = np.asarray(mp["ez_profile"])
-    j_lo, k_lo = int(mp["j_grid_lo"]), int(mp["k_grid_lo"])
-    j_c = (int(mp["trace_j_lo"]) + int(mp["trace_j_hi"])) // 2 - j_lo
-    dz_prim = np.array([_oracle_primal(grid, (0, 0, k_lo + k))[2]
-                        for k in range(ez.shape[1])])
-    v_port = float(np.sum(ez[j_c, :] * dz_prim))
-
-    power = 0.0
-    for cell in mp["cell_indices"]:
-        duals = _oracle_duals(grid, cell)
-        d_norm = _oracle_primal(grid, cell)[2]
-        e = ez[cell[1] - j_lo, cell[2] - k_lo]
-        power += float(cell_totals(out, "sigma")[cell]) * e * e * d_norm * duals[0] * duals[1]
-
-    z_realized = v_port * v_port / power
-    assert z_realized == pytest.approx(float(port.impedance), rel=1e-6), (
-        f"z_ratio {z_ratio}: realized {z_realized:.2f} ohm against a nominal "
-        f"{float(port.impedance):.2f} ohm (V_port = {v_port:.6f}, "
-        f"P*Z0 = {power * float(port.impedance):.6f})"
-    )
+    span = msl_cross_section_span(grid, port)
+    volts = {}
+    for cell, (_, field) in port._drive_stamps.items():
+        volts[cell[1]] = volts.get(cell[1], 0.) + field * _oracle_primal(grid, cell)[2]
+    np.testing.assert_allclose(list(volts.values()), 1., rtol=1e-9)
+    admittance = _msl_realized_admittance(grid, cell_totals(out, "sigma"), span)
+    assert 1 / admittance == pytest.approx(port.impedance, rel=1e-6)
 
 
 def test_msl_mode_profile_uniform_regression_after_physical_span_correction():

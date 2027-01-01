@@ -49,8 +49,8 @@ def test_float64_step_coefficients(entry):
     from rfx.stepping import yee
     from rfx.boundaries import cpml
     observed = set()
-    codes = {yee.update_e_nu.__code__: ('E', ('a_x', 'a_y', 'a_z', 'cb_x', 'cb_y', 'cb_z')),
-             yee.update_h_nu.__code__: ('H', ('ch_x', 'ch_y', 'ch_z')),
+    codes = {yee.update_e.__wrapped__.__code__: ('E', ('a_x', 'a_y', 'a_z', 'cb_x', 'cb_y', 'cb_z')),
+             yee.update_h.__wrapped__.__code__: ('H', ('ch_x', 'ch_y', 'ch_z')),
              cpml.apply_cpml_e.__code__: ('CPML E', ('_ce_ex', '_ce_ey', '_ce_ez')),
              cpml.apply_cpml_h.__code__: ('CPML H', ('ch',))}
 

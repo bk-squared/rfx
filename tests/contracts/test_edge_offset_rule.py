@@ -452,7 +452,7 @@ def test_a_film_outside_the_checked_range_says_so(ohms, freq_max, widest):
     axis = sheet_axis(sim, "x", "thin_conductor[0]")
     assert axis["realized_extent_um"] == pytest.approx(8000.0, abs=1e-6)
     assert f"is not checked above 35 ohm per square, nor with cells above {widest} mm" in axis["solved_edge"]
-    assert "known to about 0.25 cell and not to 1 %" in axis["solved_edge"]
+    assert "still solved longer: with square cells by about 0.35 cell at each edge" in axis["solved_edge"]
     assert findings(film(10.0, freq_max=10e9), "sheet_effective_size")
 
 

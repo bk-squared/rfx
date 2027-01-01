@@ -93,12 +93,11 @@ import pytest  # noqa: E402
 
 from rfx import Simulation  # noqa: E402
 from rfx.geometry.rasterize_grid import unpadded_high_walls  # noqa: E402
-from rfx.core.yee import FDTDState, MaterialArrays, curl_h_nu
+from rfx.core.yee import FDTDState, MaterialArrays, curl_h
 from rfx.stepping.yee import update_e_nu
 from rfx.geometry import Box  # noqa: E402
 from rfx.nonuniform import position_to_index  # noqa: E402
 from rfx.runners import distributed_nu as nu  # noqa: E402
-from rfx.stepping import slab_graded_legacy_loop  # noqa: E402
 from rfx.sources import GaussianPulse  # noqa: E402
 
 pytestmark = pytest.mark.distributed
@@ -225,7 +224,7 @@ def _stepper_cb(grid, eps, sigma):
     from rfx.model.materials import electric_cell_sizes
     new = update_e_nu(state, mats, grid.dt, grid.inv_dx, grid.inv_dy, grid.inv_dz,
                       cell_sizes=electric_cell_sizes(grid), high_wall=unpadded_high_walls(grid))
-    curl = curl_h_nu(*h, grid.inv_dx, grid.inv_dy, grid.inv_dz)
+    curl = curl_h(*h, (grid.inv_dx, grid.inv_dy, grid.inv_dz))
     return {c: np.asarray(getattr(new, c), np.float64) / np.asarray(curl[a], np.float64)
             for a, c in enumerate(("ex", "ey", "ez"))}
 
@@ -271,11 +270,9 @@ def test_every_edge_is_driven_through_the_steppers_cb_under_an_override(form):
     assert max(abs(v) for v in rel.values()) <= CB_RTOL, rel
 
 
-def test_source_on_seam_uses_override_and_partial_occupancy(monkeypatch):
+def test_source_on_seam_uses_override_and_partial_occupancy():
     from rfx.core.yee import EPS_0
-    from rfx.stepping import slab_wrap
 
-    monkeypatch.setattr(slab_wrap, "select_step", lambda **flags: "legacy")
     dz = np.array([1., 0.8, 1.2, 1., 1., 1., 1.]) * DX
     sim = Simulation(freq_max=15e9, domain=(NX * DX, NY * DX, float(dz.sum())),
                      dx=DX, dz_profile=dz, boundary="cpml", cpml_layers=CPML)
@@ -321,18 +318,12 @@ def _frozen_drive():
     """The drive's Cb read through ``stop_gradient``: what the gradient is
     without the drive's own derivative (a witness of its size)."""
     from rfx.model import source_coefficients
-    real = slab_graded_legacy_loop.material_drive_scales
     columns = source_coefficients.drive_columns
-
-    def frozen(eps_r, sigma, mesh, drives, dt, *, ranks=None, grid=None, **film):
-        return real(jax.lax.stop_gradient(eps_r), jax.lax.stop_gradient(sigma),
-                    mesh, drives, dt, ranks=ranks, grid=grid, **film)
 
     def frozen_columns(eps, sigma, *args, **kwargs):
         return columns(jax.lax.stop_gradient(eps), jax.lax.stop_gradient(sigma), *args, **kwargs)
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(slab_graded_legacy_loop, "material_drive_scales", frozen)
         patch.setattr(source_coefficients, "drive_columns", frozen_columns)
         yield
 
@@ -535,10 +526,11 @@ def _drive_from_drawn(sim):
 
 def _seam_reads_its_own_row():
     """The drive reads the override at the wrong owned cells: replace rank
-    0's last real row (global i-1) by rank 1's first real row (global i).
+    0's last real row (global i-1), and rank 1's copy of it, by rank 1's first
+    real row (global i).
     Cut input row n on rank r maps to r * nx_per_rank + n - ghost_width - 1
-    (one extra low row). Changing the owner's row survives the whole-grid
-    rebuild, so seam Ey/Ez replicate their own row for their i-1 cells.
+    (one extra low row). The owner's row reaches a whole-grid rebuild and the
+    copy reaches materials formed per slab, so on either route seam Ey/Ez replicate their own row for their i-1 cells.
     Only the drive's realization receives these slabs; the E update keeps
     the real ones."""
     i = nu.build_sharded_nu_grid(_edge_board()._build_nonuniform_grid(), N_DEVICES).nx_per_rank
@@ -547,8 +539,10 @@ def _seam_reads_its_own_row():
         rank, previous_rank = layout.owner(i), layout.owner(i - 1)
         n = i - layout.owned[rank][0] + layout.ghost_width + 1
         previous_n = i - 1 - layout.owned[previous_rank][0] + layout.ghost_width + 1
-        return materials._replace(**{name: getattr(materials, name).at[previous_rank, previous_n].set(
-            getattr(materials, name)[rank, n]) for name in ("eps_r", "sigma")})
+        return materials._replace(**{name: getattr(materials, name)
+                                     .at[previous_rank, previous_n].set(getattr(materials, name)[rank, n])
+                                     .at[rank, n - 1].set(getattr(materials, name)[rank, n])
+                                     for name in ("eps_r", "sigma")})
     return _drive_reads(own_row)
 
 

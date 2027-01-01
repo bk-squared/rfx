@@ -2,15 +2,16 @@
 
 The weekly Python 3.12 / newest-jax job (validation.yml, ``latest-jax``) installs jax above the install cap.
 Its first run (jax 0.11.2, run 40468718500) found three causes: #2114 is fixed by #2108 and #2115 by #2117, so
-neither is listed; the 4 tests of #2116 stay under #2125, the open slowdown issue. Its third run (jax 0.12.0.1,
-run 40632569850) found #2167 (a two-device mirror case).
+neither is listed, and the 4 tests of #2116 pass since a plain run keeps its absorber updates apart (#2125).
+Its third run (jax 0.12.0.1, run 40632569850) found #2167 (a two-device mirror case).
 The jax 0.12.1 run 44523333144 found the newest-jax failures tracked in #2896.
 Runs 47896248516 and 48809089969 passed 14 of its rows (XPASS strict on both), so those rows are no longer listed.
 After #3866 four graded wire caller-JIT checks and the graded PMC design box pass on both 0.12.1 and 0.12.2.
 The two-port fixture changed its worst drive on those versions. Only the passive winner expectation is marked.
 From 0.12.1 the memory estimate counts one phase for each far-field face, as the compiled program stores them, and it
-counts the step index, so the tape-term and observation rows start at 0.12.2.
-The graded lumped JIT case passed on 0.12.2, where nine other IDs failed in run 50825531491 (#3654).
+counts the step index.
+The graded lumped JIT case passed on 0.12.2, where nine other IDs failed in run 50825531491 (#3654). The memory rows
+of that run pass since the time loop forms its constant arrays before the first step (rfx/stepping/scan.py).
 Each entry applies from its first affected version up to, but excluding, any version in _UNTIL.
 A passing test with an active mark fails the job (strict XPASS).
 
@@ -24,16 +25,6 @@ _WIRE = "tests/contracts/test_multidevice_wire_radius.py::test_probe_records[uni
 _NESTED = "tests/unit/autodiff/test_nested_segmented_scan.py::test_nested_values_equal_plain_scan[lengths19-5]"
 
 JAX_XFAILS = {
-    2125: (
-        (0, 11, 2),
-        "the compiled RLC step holds 26 domain copies on jaxlib 0.11.2 and later against 8 on 0.10.2 (measured in #2116)",
-        (
-            "tests/contracts/test_rlc_adds_no_domain_copy.py::test_rlc_adds_no_domain_copy[parallel-graded]",
-            "tests/contracts/test_rlc_adds_no_domain_copy.py::test_rlc_adds_no_domain_copy[parallel-uniform]",
-            "tests/contracts/test_rlc_adds_no_domain_copy.py::test_rlc_adds_no_domain_copy[series-graded]",
-            "tests/contracts/test_rlc_adds_no_domain_copy.py::test_rlc_adds_no_domain_copy[series-uniform]",
-        ),
-    ),
     2167: (
         (0, 12),
         "C2 mirror bar (200 eps of its own peak over 200 steps) is below one run's float32 rounding; holds only for identically rounding programs",
@@ -46,7 +37,6 @@ JAX_XFAILS = {
         "jax 0.12.1 newest-jax lane: cause undetermined; rounding-level rows await the #2166 "
         "bars, the others their lanes",
         (
-            "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[record-chosen]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[240-graded]",
             "tests/contracts/test_cpml_writeback_backend.py::test_selected_backend_probe_plain_vs_jit[480-graded]",
             "tests/contracts/test_field_index_high_face.py::test_c2_c2b[i-2-pmc-graded_forward]",
@@ -74,23 +64,9 @@ JAX_XFAILS = {
     ),
     3654: (
         (0, 12, 2),
-        "JAX 0.12.2 scan AD retains loop-invariant arrays at every step",
+        "JAX 0.12.2 compiles the same loop with other roundings",
         (
-            "tests/contracts/test_ad_memory_tape_terms.py::test_a_small_box_with_many_far_field_frequencies_grows_as_compiled[None]",
-            "tests/contracts/test_ad_memory_tape_terms.py::test_a_small_box_with_many_far_field_frequencies_grows_as_compiled[8]",
-            "tests/contracts/test_ad_memory_tape_terms.py::test_ad_memory_tape_terms",
-            "tests/contracts/test_ad_memory_tape_terms.py::test_closed_box_record_memory_slope[line-carried]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-combined-9]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-flux-4]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[2-ntff-4]",
-            "tests/contracts/test_design_box_constant_ca.py::test_observation_residuals_match_box_estimate[5-combined-9]",
             _WIRE,
-            "tests/unit/autodiff/test_design_box_tape.py::test_no_residual_carries_a_per_step_history_of_the_grid",
-            "tests/unit/autodiff/test_design_box_tape.py::test_tape_growth_per_step_does_not_follow_the_grid",
-            "tests/unit/autodiff/test_design_box_tape_nu_occupancy.py::test_nu_no_residual_carries_a_per_step_history_of_the_grid",
-            "tests/unit/autodiff/test_design_box_tape_nu_occupancy.py::test_nu_tape_growth_per_step_does_not_follow_the_grid",
-            "tests/unit/autodiff/test_design_box_tape_nu_occupancy.py::test_occupancy_no_residual_carries_a_per_step_history_of_the_grid",
-            "tests/unit/autodiff/test_design_box_tape_nu_occupancy.py::test_occupancy_tape_growth_per_step_does_not_follow_the_grid",
             _NESTED,
         ),
     ),

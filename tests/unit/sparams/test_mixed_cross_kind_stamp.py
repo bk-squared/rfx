@@ -16,6 +16,7 @@ bins, 1 .. 4 GHz, all lie within 40 dB of the spectral peak.
 """
 import numpy as np
 
+from tests._msl_voltage_current import read_by_voltage_and_current
 from tests.locks.test_sparams_split_bit_identity import _mixed_result
 
 
@@ -50,6 +51,7 @@ def _capture(monkeypatch):
 
 
 def test_cross_kind_s_is_the_float64_dft_of_both_records_at_the_physical_stamps(monkeypatch):
+    read_by_voltage_and_current(monkeypatch)
     seen, assemble = _capture(monkeypatch)
     _mixed_result()
     S = seen["S"]

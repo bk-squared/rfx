@@ -81,14 +81,14 @@ from rfx.preflight._not_judged import current_check, is_tracer_error, not_judged
 from rfx.preflight._subjects import finding_subjects, runway_region
 from rfx.preflight._mesh_import import warn_lost_mesh_features
 from rfx.preflight._bulk_index import bulk_index
-from rfx.preflight._cell_spans import _local_cell, _resolution_cells
+from rfx.preflight._cell_spans import _local_cell, _realized_cell_samples, _resolution_cells
 
 import math
 
 import numpy as np
 
 from rfx.grid import C0
-from rfx._internal._grid_metric import is_one_cell_size
+from rfx._internal._grid_metric import NODE_TIE_REL, is_one_cell_size, node_tie_tol
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry.csg import Box, Cylinder, Sphere
 from rfx.geometry.mesh_import import MeshShape
@@ -103,22 +103,6 @@ from rfx.preflight._common import (
 
 
 _THIN_SLAB_MAX_CELL_LAYERS = 2
-
-
-def _realized_cell_samples(self, cache):
-    """Primal-cell centres and widths of the grid the run builds, built once."""
-    if not cache:
-        from rfx.geometry.rasterize_grid import (
-            cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
-            centres_from_nonuniform_grid, centres_from_uniform_grid,
-        )
-        grid = self._build_realized_grid()
-        graded = hasattr(grid, "dx_arr")
-        cache.append(((centres_from_nonuniform_grid(grid) if graded
-                       else centres_from_uniform_grid(grid)),
-                      (cell_sizes_from_nonuniform_grid(grid) if graded
-                       else cell_sizes_from_uniform_grid(grid))))
-    return cache[0]
 
 
 def _warn_small_curved_body(self, entry, cache, is_pec) -> None:
@@ -164,6 +148,18 @@ def _warn_small_curved_body(self, entry, cache, is_pec) -> None:
     )
 
 
+def _gap_cells(nodes, lo, hi):
+    """Difference of fractional node indices, including both partial end cells."""
+    def index(x):
+        i = int(np.clip(np.searchsorted(nodes, x, side="right") - 1, 0, len(nodes) - 2))
+        for j in (i, i + 1):
+            if abs(float(x) - nodes[j]) <= node_tie_tol(nodes[j], nodes[i + 1] - nodes[i]):
+                return float(j)
+        return i + (float(x) - nodes[i]) / (nodes[i + 1] - nodes[i])
+
+    return index(hi) - index(lo)
+
+
 def _validate_mesh_quality(self) -> None:
     """Pre-simulation mesh quality check (P0).
 
@@ -191,6 +187,7 @@ def _validate_mesh_quality(self) -> None:
     else:
         min_dz = dx
 
+    from rfx.geometry.curved import solved_as_sheet
     from rfx.model.volume_order import visible_geometry
     realized_cells: list = []
     from rfx.preflight._wire_bounds import radius_wire_bounds
@@ -199,7 +196,7 @@ def _validate_mesh_quality(self) -> None:
     pairs = ((e.shape, e.material_name) for e in self._geometry)
     for i, shape, mat_name, is_pec in visible_geometry(pairs, materials, self._PEC_SIGMA_THRESHOLD):
         entry = self._geometry[i]
-        if id(shape) in wire_bounds:
+        if id(shape) in wire_bounds or (is_pec and solved_as_sheet(self, shape)):
             continue
 
         if isinstance(shape, MeshShape) and not self._periodic_axes and self._mode == "3d":
@@ -361,6 +358,7 @@ def _validate_mesh_quality(self) -> None:
     from rfx.model.materials import assembled_as_pec
     pec_entries = [e for e in self._geometry if assembled_as_pec(self, e)]
     if len(pec_entries) >= 2:
+        nodes = self._campaign_ctx().nodes if self._uses_nonuniform_mesh else None
         for i in range(len(pec_entries)):
             for j in range(i + 1, min(i + 5, len(pec_entries))):
                 try:
@@ -368,13 +366,18 @@ def _validate_mesh_quality(self) -> None:
                     c1a, c2a = wire_bounds.get(id(a)) or a.bounding_box()
                     c1b, c2b = wire_bounds.get(id(b)) or b.bounding_box()
                     for ax in range(3):
-                        gap = max(0, max(c1b[ax] - c2a[ax], c1a[ax] - c2b[ax]))
-                        cell = [dx, dx, min_dz][ax]
-                        if 0 < gap < 3 * cell:
+                        lo = min(c2a[ax], c2b[ax])
+                        hi = max(c1a[ax], c1b[ax])
+                        if hi <= lo:
+                            continue
+                        cells = (_gap_cells(nodes[ax], lo, hi) if nodes is not None and len(nodes[ax]) > 1
+                                 else _resolution_cells(lo, hi, (min_dx, min_dy, min_dz)[ax]))
+                        if NODE_TIE_REL < cells < 3 - NODE_TIE_REL:
+                            gap = hi - lo
                             _w.warn(
                                 PreflightWarning(
                                     f"Gap between PEC structures: "
-                                    f"{_fmt_len(gap)} = {gap/cell:.1f} cells "
+                                    f"{_fmt_len(gap)} = {cells:.1f} cells "
                                     f"along {'xyz'[ax]} — coupling may be "
                                     f"under-resolved.",
                                     **finding_subjects(self, objects=(pec_entries[i], pec_entries[j])),

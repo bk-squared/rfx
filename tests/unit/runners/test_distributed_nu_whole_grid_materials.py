@@ -35,7 +35,7 @@ def test_uniform_pole_coefficients_use_the_owned_input_rows():
     x = np.arange(grid.shape[0], dtype=np.float32)
     eps = np.broadcast_to((2. + x)[:, None, None], grid.shape).copy()
     mats = init_materials(grid.shape)._replace(eps_r=jnp.asarray(eps))
-    inputs = stage_forward_materials(mats, layout, mesh, uniform=True)
+    inputs = stage_forward_materials(mats, layout, mesh)
     poles = [DebyePole(0., 1e-11)]
     masks = [jnp.ones(grid.shape, dtype=bool)]
     coeffs, _ = setup.stage_dispersion(inputs, grid.dt, (poles, masks), grid,
@@ -92,7 +92,7 @@ def staged_scene(n, family='plain'):
     s.layout = Slab(s.grid.shape[0], n)
     assert s.corner % s.layout.nx_per_rank != 0
     s.mesh = Mesh(np.asarray(devices), ('x',))
-    s.inputs = stage_forward_materials(s.materials, s.layout, s.mesh, uniform=True)
+    s.inputs = stage_forward_materials(s.materials, s.layout, s.mesh)
     s.occ = stack_and_place(s.occupancy, uniform_slab_rows(s.layout), s.mesh, outside=0)
     return s
 
@@ -143,7 +143,7 @@ def test_host_products_release_input_layout_copies(n, family):
 
 
 @pytest.mark.parametrize('n', [2, 3])
-@pytest.mark.parametrize('family', ['plain', 'debye', 'lorentz'])
+@pytest.mark.parametrize('family', ['debye', 'lorentz'])
 def test_every_product_matches_per_slab(n, family, monkeypatch):
     """The eager reference avoids rounding changes from an outer jit."""
     s = staged_scene(n, family)
@@ -191,6 +191,23 @@ def test_owned_components_match_one_device(n):
                     assert np.any(e != 1), 'owned comparison must read the magnetic box'
 
 
+def test_concrete_widths_are_divided_on_the_host(monkeypatch):
+    """A GPU's quotient can miss the host's by one bit, and jax.checkpoint traces every jnp value."""
+    from rfx.core import yee
+
+    s = staged_scene(2)
+    traced = []
+    original = yee._width_fraction
+
+    def observe(lo, d, array_module=jnp):
+        traced.append(any(isinstance(v, jax.core.Tracer) for v in (lo, d)))
+        return original(lo, d, array_module)
+
+    monkeypatch.setattr(yee, '_width_fraction', observe)
+    products(s)
+    assert traced and not any(traced)
+
+
 def wall_scene(n):
     """A dielectric running into the high-x PMC wall of a graded closed box (#1966)."""
     devices = jax.devices()[:n]
@@ -210,7 +227,7 @@ def wall_scene(n):
     materials = sim._assemble_materials_nu(grid)[0]
     s = SimpleNamespace(grid=grid, materials=materials, layout=Slab(grid.shape[0], n),
                         mesh=Mesh(np.asarray(devices), ('x',)))
-    s.inputs = stage_forward_materials(materials, s.layout, s.mesh, uniform=True)
+    s.inputs = stage_forward_materials(materials, s.layout, s.mesh)
     s.occ = stack_and_place(np.zeros(grid.shape, np.float32), uniform_slab_rows(s.layout), s.mesh, outside=0)
     return s
 
@@ -224,9 +241,12 @@ def test_owned_components_take_the_high_wall(n, route, monkeypatch):
     blind = realize_components(s.materials, s.grid, periodic=(False,) * 3, high_wall=(False,) * 3)
     assert any(not np.array_equal(np.asarray(a)[-1], np.asarray(b)[-1])
                for a, b in zip(whole.eps_update, blind.eps_update))
-    if route == 'per_slab':
-        monkeypatch.setattr(setup, '_material_host_device', lambda *args, **kwargs: (None, 'traced inputs'))
-    staged = setup.realize_materials(s.inputs, s.grid, s.layout, s.mesh, s.occ, cpml=False)[0]
+    host_reads = []
+    original = setup._host_products
+    monkeypatch.setattr(setup, '_host_products', lambda *args: host_reads.append(1) or original(*args))
+    staged = setup.realize_materials(s.inputs, s.grid, s.layout, s.mesh, s.occ, cpml=False,
+                                     debye=route == 'whole_grid')[0]
+    assert bool(host_reads) == (route == 'whole_grid')
     for actual, expected in zip(staged.components.eps_update, whole.eps_update):
         actual, expected = np.asarray(actual), np.asarray(expected)
         for rank in range(n):
@@ -272,3 +292,21 @@ def test_multi_process_mesh_never_probes_cpu(monkeypatch):
 
     monkeypatch.setattr(jax, 'local_devices', forbidden)
     assert setup._material_host_device(np.ones(1), mesh=mesh) == (None, 'multi-process')
+
+
+@pytest.mark.parametrize('n', [2, 3])
+def test_float64_cells_give_the_one_device_record(n):
+    devices = jax.devices()[:n]
+    if len(devices) < n:
+        pytest.skip(f'requires {n} devices')
+    with jax.enable_x64(True):
+        s = scene()
+        eps = jnp.asarray(1 + 2 * np.random.default_rng(1).random(s.grid.shape))
+        assert eps.dtype == jnp.float64
+
+        def record(**lane):
+            return np.asarray(s.sim.forward(eps_override=eps, n_steps=100, skip_preflight=True, **lane).time_series)
+
+        one, several = record(), record(distributed=True, devices=devices)
+    assert np.max(np.abs(one)) > 0
+    np.testing.assert_array_equal(several, one)

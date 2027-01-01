@@ -18,7 +18,6 @@ from rfx.nonuniform import make_current_source, run_nonuniform
 from rfx.runners.distributed_nu import build_sharded_nu_grid, run_nonuniform_distributed_pec
 from rfx.simulation import SourceSpec, ProbeSpec
 from rfx.stepping.slab import cut
-from rfx.stepping.slab_wrap import select_step
 
 FIELDS = ('ex', 'ey', 'ez', 'hx', 'hy', 'hz')
 
@@ -136,7 +135,7 @@ def check_one_slab_cut(expected, actual, layout):
     owned = slice(layout.ghost_width, layout.ghost_width + layout.nx)
     inv = expected.invariants
     for name in inv:
-        if name in ('drives', 'probe_table'):
+        if name in ('drives', 'probe_table', 'loop_coefficients'):
             continue
         assert_same_tree(inv[name], actual[name], name, owned=owned)
     drives = jax.tree.map(lambda a: a[0], actual['drives']._replace(waves=None))
@@ -225,15 +224,6 @@ def test_two_vs_three_bitwise(row, on):
     for field in FIELDS:
         assert np.array_equal(np.asarray(getattr(two[1], field)),
                               np.asarray(getattr(three[1], field))), field
-
-
-@pytest.mark.parametrize('feature', ['dft', 'flux', 'ntff', 'pmc', 'periodic_x'])
-def test_selector(feature):
-    assert select_step() == 'wrapped'
-    assert select_step(ports=True) == 'wrapped'
-    assert select_step(**{feature: True}) == 'legacy'
-    with pytest.raises(NotImplementedError, match='ports require the wrapped step'):
-        select_step(ports=True, **{feature: True})
 
 
 def localized_operands(target, data, previous, current, reference, staged, layout):
@@ -361,15 +351,6 @@ def test_localized_operands(row, on, monkeypatch):
         assert_bits(*current)
 
 
-@pytest.mark.parametrize('debye,lorentz', [(True, False), (False, True), (True, True)])
-def test_pole_selector(debye, lorentz):
-    assert select_step(debye=debye, lorentz=lorentz) == 'wrapped'
-    assert select_step(debye=debye, lorentz=lorentz, ports=True) == 'wrapped'
-    assert select_step(debye=debye, lorentz=lorentz, pmc=True) == 'legacy'
-    with pytest.raises(NotImplementedError, match='ports require the wrapped step'):
-        select_step(debye=debye, lorentz=lorentz, ports=True, pmc=True)
-
-
 _S2_PROFILE = np.array([1.0e-3] + [0.9e-3, 1.1e-3] * 11 + [1.0e-3])
 
 
@@ -463,9 +444,11 @@ def test_pole_one_slab_invariants(name, monkeypatch):
         if coeffs is None:
             continue
         spatial_fields = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
-        for field in coeffs._fields:
+        assert_one_slab_box(coeffs.box, actual[family + '_coeffs'].box)
+        fields = [field for field in coeffs._fields if field != 'box']
+        for field in fields:
             value = getattr(actual[family + '_coeffs'], field)
-            if field not in spatial_fields:
+            if field not in spatial_fields and coeffs.box is None:
                 value = jax.tree.map(lambda a: a[:, owned], value)
             assert_same_tree(getattr(coeffs, field), value, family + '.' + field,
                              owned=owned if field in spatial_fields else None)
@@ -479,21 +462,31 @@ def test_pole_one_slab_invariants(name, monkeypatch):
             cut_state = cut_poles(expected.carry_init[family], padded, family + '_state')
             indices = np.arange(padded.nx_local)[None, :] + np.arange(devices)[:, None]*padded.nx_per_rank - 1
             outside = (indices < 0) | (indices >= layout.nx)
-            for field in coeffs._fields:
+            assert (cut_coeffs.box is None) == (coeffs.box is None)
+            held = outside if cut_coeffs.box is None else outside[:, cut_coeffs.box.slices[0]]
+            for field in fields:
                 for a in jax.tree.leaves(getattr(cut_coeffs, field)):
                     a = np.asarray(a)
+                    rows = outside
                     if field not in spatial_fields:
-                        a = a.transpose(0, 2, 1, 3, 4)
-                    assert np.all(a[outside] == np.asarray(vacuum[field], a.dtype)), field
+                        a, rows = a.transpose(0, 2, 1, 3, 4), held
+                    assert np.all(a[rows] == np.asarray(vacuum[field], a.dtype)), field
             outside = outside[:, cut_state.box.slices[0]]
             for a in jax.tree.leaves(cut_state):
                 assert np.all(np.asarray(a).transpose(0, 2, 1, 3, 4)[outside] == 0)
     assert_same_tree(expected.carry_init['fdtd'], carry['fdtd'], 'fdtd', owned=owned)
 
 
+def assert_one_slab_box(whole, local):
+    if whole is None:
+        assert local is None
+        return
+    lo, hi = whole.bounds[0]
+    assert local.bounds == ((lo + 1, hi + 1),) + whole.bounds[1:]
+
+
 def assert_one_slab_poles(whole, local, family):
-    lo, hi = whole.box.bounds[0]
-    assert local.box.bounds == ((lo + 1, hi + 1),) + whole.box.bounds[1:]
+    assert_one_slab_box(whole.box, local.box)
     assert_same_tree(whole, local._replace(box=whole.box), family + '.state')
 
 
@@ -642,7 +635,7 @@ def test_cpml_one_slab_invariants(name, monkeypatch):
         owned = slice(layout.ghost_width, layout.ghost_width + layout.nx)
         for key in inv:
             if key in ('drives', 'probe_table', 'debye_coeffs', 'lorentz_coeffs', 'e_loss',
-                       'cpml_inv_eps_r'):
+                       'cpml_inv_eps_r', 'loop_coefficients'):
                 continue
             assert_same_tree(inv[key], actual[key], key, owned=owned)
         if name == 'scene2':
@@ -719,12 +712,6 @@ def test_cpml_two_vs_three_bitwise_and_bars(name):
         assert np.max(e) <= 9, e
         assert np.max(h) <= 9, h
         assert dft <= 1e-4, dft
-
-
-@pytest.mark.parametrize('debye,lorentz', [(False, False)])
-def test_cpml_selector(debye, lorentz):
-    assert select_step(cpml=True, debye=debye, lorentz=lorentz) == 'wrapped'
-    assert select_step(cpml=True, debye=debye, lorentz=lorentz, ports=True) == 'wrapped'
 
 
 @pytest.mark.parametrize('name,mode', [('scene2', mode) for mode in ('run', 'grad')])
@@ -872,7 +859,7 @@ def _item6_identity(case, devices, mode='plain', mutate=None):
                      waveforms=whole.src_waveforms, dt=grid.dt)
     capture = {}
     def actual(eps):
-        material = stage_forward_materials(cells.materials._replace(eps_r=eps), layout, mesh, uniform=True)
+        material = stage_forward_materials(cells.materials._replace(eps_r=eps), layout, mesh)
         d = stage_dispersion(material, grid.dt, db, grid, layout, mesh, 'debye')
         lorentz = stage_dispersion(material, grid.dt, lr, grid, layout, mesh, 'lorentz')
         setup = build_setup(grid, material, layout, mesh, 3, sources, probes,
@@ -923,7 +910,7 @@ def test_item6_missing_extra_runtime_row_is_caught(monkeypatch):
         _item6_identity('material_seam', 2)
 
 
-def _item6_memory_worker(boundary, devices, mode, mutation=False, case='mixed', route='wrapped'):
+def _item6_memory_worker(boundary, devices, mode, mutation=False, case='mixed'):
     """Called only in a fresh subprocess, before any other scene is built."""
     from tests.unit.runners import test_distributed_nu_forward_staging as staging
     from unittest.mock import patch
@@ -959,19 +946,16 @@ def _item6_memory_worker(boundary, devices, mode, mutation=False, case='mixed', 
             record.append(dict(bytes=per, whole=whole, grid=list(grid.shape)))
         return scan(*args, **kwargs)
     jax.lax.scan = observe
-    if route == 'legacy':
-        from rfx.stepping import slab_wrap
-        slab_wrap.select_step = lambda **flags: 'legacy'
     def forward(e):
-        kw = {} if route == 'one' else dict(distributed=True, devices=host_devices(devices))
-        return sim.forward(eps_override=e, n_steps=8, skip_preflight=True, **kw).time_series
+        return sim.forward(eps_override=e, n_steps=8, skip_preflight=True, distributed=True,
+                           devices=host_devices(devices)).time_series
     result = forward(eps) if mode == 'plain' else jax.grad(lambda e: jnp.sum(forward(e) ** 2))(eps)
     jax.block_until_ready(result)
     assert len(record) == 1
-    return dict(boundary=boundary, devices=devices, mode=mode, mutation=mutation, route=route, **record[0])
+    return dict(boundary=boundary, devices=devices, mode=mode, mutation=mutation, **record[0])
 
 
-def _item6_memory_subprocess(boundary, devices, mode, mutation=False, case='mixed', route='wrapped'):
+def _item6_memory_subprocess(boundary, devices, mode, mutation=False, case='mixed'):
     import json
     import os
     from pathlib import Path
@@ -979,7 +963,7 @@ def _item6_memory_subprocess(boundary, devices, mode, mutation=False, case='mixe
     import sys
     root = Path(__file__).resolve().parents[3]
     code = ('import json; from tests.unit.runners.test_distributed_nu_wrapped_step import _item6_memory_worker; '
-            f'print("ITEM6_JSON " + json.dumps(_item6_memory_worker({boundary!r}, {devices}, {mode!r}, {mutation}, {case!r}, {route!r})))')
+            f'print("ITEM6_JSON " + json.dumps(_item6_memory_worker({boundary!r}, {devices}, {mode!r}, {mutation}, {case!r})))')
     env = dict(os.environ, JAX_PLATFORMS='cpu', PYTHONPATH=str(root),
                XLA_FLAGS='--xla_force_host_platform_device_count=3', PYTHONDONTWRITEBYTECODE='1')
     p = subprocess.run([sys.executable, '-c', code], cwd=root, env=env, text=True, capture_output=True)
@@ -987,36 +971,29 @@ def _item6_memory_subprocess(boundary, devices, mode, mutation=False, case='mixe
     return json.loads(next(s[11:] for s in p.stdout.splitlines() if s.startswith('ITEM6_JSON ')))
 
 
-_ITEM6_LEGACY_MAX = {
+_ITEM6_FIRST_MAX = {
     ('pec', 2, 'plain'): 1298821, ('pec', 2, 'grad'): 1298833,
     ('pec', 3, 'plain'): 935612, ('pec', 3, 'grad'): 935624,
     ('cpml', 2, 'plain'): 1122543, ('cpml', 2, 'grad'): 1122555,
     ('cpml', 3, 'plain'): 830359, ('cpml', 3, 'grad'): 830367,
+    ('cpml_poles', 3, 'plain'): 1375667, ('cpml_poles', 3, 'grad'): 1375675,
 }
 
 
 def _assert_item6_memory(record):
-    """_ITEM6_LEGACY_MAX was measured earlier on CPU with three visible devices and explicit device selection, with CPML rows using the nopole scene and the legacy path forced."""
+    """_ITEM6_FIRST_MAX was measured earlier on CPU with three visible devices and explicit device selection, with CPML rows using the nopole scene, on the older graded loop that this step replaced."""
     assert not record['whole'], f"whole-domain arrays: {record['whole']}"
-    legacy = _ITEM6_LEGACY_MAX[record['boundary'], record['devices'], record['mode']]
-    assert max(record['bytes'].values()) <= 2.0 * legacy, record
+    first = _ITEM6_FIRST_MAX[record['boundary'], record['devices'], record['mode']]
+    assert max(record['bytes'].values()) <= 2.0 * first, record
 
 
 @pytest.mark.parametrize('boundary,devices', [('pec', 2), ('pec', 3), ('cpml', 2),
                                                 ('cpml', 3)])
 @pytest.mark.parametrize('mode', ('plain', 'grad'))
 def test_item6_first_scan_memory(boundary, devices, mode):
-    if boundary == 'cpml_poles':
-        from tests._distributed_dispersive_cpml import record
-        rows = {route: _item6_memory_subprocess('cpml', 1 if route == 'one' else devices,
-                mode, route=route) for route in ('one', 'legacy', 'wrapped')}
-        record(dict(entry='memory', kind='mixed', mode=mode, devices=devices, rows=rows))
-        assert not rows['wrapped']['whole'], rows['wrapped']
-        for device, live in rows['wrapped']['bytes'].items():
-            assert live <= 2 * rows['legacy']['bytes'][device], rows
-        return
     kw = dict(case='nopole') if boundary == 'cpml' else {}
-    _assert_item6_memory(_item6_memory_subprocess(boundary, devices, mode, **kw))
+    faces = 'cpml' if boundary == 'cpml_poles' else boundary
+    _assert_item6_memory(dict(_item6_memory_subprocess(faces, devices, mode, **kw), boundary=boundary))
 
 
 @pytest.mark.parametrize('devices', (2, 3))

@@ -42,7 +42,7 @@ OPERANDS = {
         "subpixel_smoothing",
         "wire_port_sparams", "lumped_port_sparams", "wire_refplane_sparams",
         "wire_ports", "s_param_freqs", "pec_faces", "pmc_faces", "emit_time_series",
-        "rlc_states", "measurement", "gradient")},
+        "rlc_states", "measurement", "gradient", "checkpoint")},
     "materials": ("leaves", "material", frozenset()),
     "debye": ("poles", "Debye pole medium", frozenset({OperandKind.DEBYE})),
     "lorentz": ("poles", "Drude/Lorentz pole medium", frozenset({OperandKind.LORENTZ, OperandKind.DRUDE})),
@@ -239,9 +239,14 @@ def realized_operands(grid, materials, updates, localized) -> tuple[OperandRecor
 
     Symmetric tensor entries are ordered xx, yy, zz, xy, xz, yz.
     """
+    from rfx.model.pole_support import BoxOperand, coefficient_box
+
     records = []
     periodic = tuple(axis in getattr(grid, "periodic_axes", "") for axis in "xyz")
-    edge_poles = getattr(getattr(materials, "components", None), "smoothed_poles", False)
+    components = getattr(materials, "components", None)
+    edge_poles = getattr(components, "smoothed_poles", False)
+    pole_boxes = {kind: coefficient_box(part.box) for kind in ("debye", "lorentz")
+                  if (part := getattr(components, kind, None)) is not None}
     for name, array in _leaves(materials, "materials", periodic=periodic):
         if edge_poles and name.replace(".components.cells_view", "") in ("materials.eps_r", "materials.sigma"):
             continue
@@ -251,6 +256,9 @@ def realized_operands(grid, materials, updates, localized) -> tuple[OperandRecor
         if vacuum == "symmetric_identity":
             vacuum = int(int(name.rsplit(".", 1)[1]) < 3)
         if vacuum is not None:
+            box = pole_boxes.get(name.split(".")[2]) if name.startswith("materials.components.") else None
+            if box is not None:
+                array = BoxOperand(array, box, vacuum)
             records.append(_record(name, kinds, array, vacuum, label))
     for name, value in (*updates.items(), *localized):
         vacuum, label, kinds = OPERANDS[name]
@@ -272,6 +280,8 @@ def realized_operands(grid, materials, updates, localized) -> tuple[OperandRecor
             names = ("relax", "beta") if name == "debye" else ("damping", "restoring", "c")
             value = {key: (jax.tree.map(lambda leaf: leaf - 1, getattr(coeffs, key)) if key in ("damping", "restoring", "relax")
                            else getattr(coeffs, key)) for key in names}
+            if coeffs.box is not None:
+                value = {key: jax.tree.map(lambda leaf: BoxOperand(leaf, coeffs.box, 0), part) for key, part in value.items()}
             vacuum = 0
         elif vacuum == "sheet":
             value = {f"mask_e{a}": getattr(value, f"mask_e{a}") for a in "xyz"}

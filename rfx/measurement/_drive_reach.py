@@ -1,8 +1,50 @@
 """Distance from a drive to the points of the named records."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import numpy as np
 
 TRACED = "cannot judge: traced"
 _COMPONENT_AXIS = {"ex": 0, "ey": 1, "ez": 2}
+SHARED_SAMPLES: ContextVar[dict | None] = ContextVar("rfx_record_end_samples", default=None)
+
+
+@contextmanager
+def shared_drive_samples():
+    """Sample each drive once while one result is judged, since every record asks for the end of the same drives."""
+    token = SHARED_SAMPLES.set({})
+    try:
+        yield
+    finally:
+        SHARED_SAMPLES.reset(token)
+
+
+def _drive_samples(waveform, n_steps, dt):
+    import jax
+    import jax.numpy as jnp
+    from rfx.core.drives import ScaledPulse
+    from rfx.core.jax_utils import is_tracer
+    from rfx.sources.port_drive import PreparedDrive
+
+    if isinstance(waveform, PreparedDrive):
+        return waveform.samples
+    if isinstance(waveform, ScaledPulse):
+        table = np.asarray(waveform)[:n_steps]
+        return np.pad(table, (0, n_steps - len(table)))
+    if not callable(waveform):
+        return waveform
+    if dt is None or is_tracer(dt) or not np.isfinite(dt) or dt <= 0:
+        return None
+    shared = SHARED_SAMPLES.get()
+    key = id(waveform), n_steps, float(dt), jnp.result_type(dt)
+    if shared is not None and key in shared:
+        return shared[key][1]
+    with jax.ensure_compile_time_eval():
+        times = jnp.arange(n_steps, dtype=jnp.float32) * dt
+        samples = jax.vmap(waveform)(times)
+    if shared is not None and not is_tracer(samples):
+        shared[key] = waveform, samples
+    return samples
 
 
 def _record_points(records, grid):
@@ -37,6 +79,9 @@ def _node(grid, entry):
 
 def _node_reach(grid, src):
     from rfx.model.floquet_source import FloquetSheet
+    from rfx.sources.msl_mode_launch import ModeSheet
+    if isinstance(src, ModeSheet):
+        return _plane_reach(src.plane_axis, grid.node_of(src.plane_axis, src[src.plane_axis]))
     if isinstance(src, FloquetSheet):
         return _plane_reach(src.plane_axis, grid.node_of(src.plane_axis, src.normal_index))
 

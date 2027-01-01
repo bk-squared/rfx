@@ -138,6 +138,30 @@ def waveguide_owner(grid, cfg, *, port_id=0, mode_id=0):
                  ('every completed step n is written at slot n-1 with its physical leapfrog stamp',))
 
 
+def _msl_ladder(cells_z, *, prop, width, voltage_indices, centre, ground, trace):
+    channels = []
+    for number, p in enumerate(voltage_indices):
+        nodes = []
+        for k in range(ground, trace):
+            idx = [0, 0, k]
+            idx[prop], idx[width] = int(p), centre
+            nodes.append(Node('ez', *idx, float(cells_z[k])))
+        channels.append(Channel(f'V:{number}', 'E', tuple(nodes),
+                                e_time_offset=0.0, h_time_offset=0.0))
+    return channels
+
+
+def msl_voltage_owner(*, port_id, voltage_indices, centre, ground, trace, cells_z, frequencies):
+    """The voltage ladder of an x-directed microstrip line whose calculator reads no current."""
+    if trace <= ground:
+        raise ValueError(f'MSL port {port_id} has no substrate edge between node {ground} and trace node {trace}')
+    return Owner(f'msl_port:{port_id}:mode:0', 'msl',
+                 tuple(_msl_ladder(cells_z, prop=0, width=1, voltage_indices=voltage_indices,
+                                   centre=centre, ground=ground, trace=trace)),
+                 _phase_values(frequencies), mode_profile_reference='V: primal ladder',
+                 known_differences=('MSL voltage ladder; no H-current contour',))
+
+
 def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
               h_stencil, frequencies, reference_index=None, nonuniform=False):
     """Describe the calculator's resolved V ladder and closed I contour.
@@ -157,15 +181,8 @@ def msl_owner(grid, *, port_id, direction, voltage_indices, span, trace_planes,
     cells = [np.asarray(host_cells(grid, a, store=True), dtype=float) if nonuniform
              else np.asarray(host_cells(grid, a)) for a in range(3)]
     offset = 0.0
-    channels = []
-    for number, p in enumerate(voltage_indices):
-        nodes = []
-        for k in range(span['n_lo'], trace_planes[0]):
-            idx = [0, 0, k]
-            idx[prop], idx[width] = int(p), span['w_centre']
-            nodes.append(Node('ez', *idx, float(cells[2][k])))
-        channels.append(Channel(f'V:{number}', 'E', tuple(nodes),
-                                e_time_offset=offset, h_time_offset=offset))
+    channels = _msl_ladder(cells[2], prop=prop, width=width, voltage_indices=voltage_indices,
+                           centre=span['w_centre'], ground=span['n_lo'], trace=trace_planes[0])
     a, b = ((1, 2) if prop == 0 else (2, 0))
     alo, ahi, blo, bhi = ((span['w_lo'], span['w_hi'], *trace_planes) if prop == 0
                           else (*trace_planes, span['w_lo'], span['w_hi']))

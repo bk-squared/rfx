@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx.snapshots import plan_snapshot_pieces
-from rfx.stepping.scan import recorded_scan
+from rfx.stepping.scan import recorded_scan, step_scan
 
 
 def _write_frames(buffers, fields, row, write):
@@ -44,7 +44,7 @@ def window_recorder(body, take, spec):
 
         def block(acc, rows):
             state, buffers = acc
-            state, output = jax.lax.scan(body, state, rows)
+            state, output = step_scan(body, state, rows)
             buffers = write(buffers, state['fdtd'], rows[0][-1] + 1)
             return (state, buffers), output[0]
 

@@ -177,7 +177,7 @@ def realization_table(prepared) -> RealizationTable:
                 from rfx.geometry.cross_section import section_entries
                 sampled = section_entries(sim, quantity_grid)[labels.index(entity.label)].shape
                 model = sampler.get("material_sampling", {}).get(id(sampled), model)
-        elif entity.kind == "wire":
+        elif entity.kind in ("wire", "compound"):
             model = "lattice edge envelope"
         elif entity.kind == "lossy" and realized is None:
             model = "solved sheet edges"
@@ -206,11 +206,11 @@ def realization_table(prepared) -> RealizationTable:
             edge_note=entity.edge_note, node_check_inputs=node_inputs.get(entity.label, ()),
             declared_area_m2=declared, realized_area_m2=realized,
             area_equivalent_length_m=None if realized is None else float(np.sqrt(realized)),
-            area_miss_percent=None if not declared or realized is None else
+            area_miss_percent=None if not declared or realized is None or entity.kind == "compound" else
             100 * (float(np.sqrt(realized / declared)) - 1),
             record_axes=entity.axes, edge_offsets=entity.edge_offsets,
             declared_area_equivalent_length_m=None if declared is None else float(np.sqrt(declared)),
-            area_miss_cells=None if declared is None or realized is None or not area_cell else
+            area_miss_cells=None if declared is None or realized is None or not area_cell or entity.kind == "compound" else
             (float(np.sqrt(realized)) - float(np.sqrt(declared))) / area_cell,
             name=entity.name, shape_name=shape, declared_bounds_m=declared_bounds,
             occupancy_count=entity.n_cells or entity.node_count, plane=entity.plane,

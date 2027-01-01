@@ -10,6 +10,8 @@ The ground and signal trace are foil, so they are declared as sheets on the two 
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import pytest
 
@@ -245,6 +247,71 @@ def test_execution_to_run_kwargs():
     assert freqs.shape == (81,)
     assert freqs[0] == pytest.approx(2e9)
     assert freqs[-1] == pytest.approx(10e9)
+
+
+def test_a_quoted_false_does_not_turn_a_load_into_a_source(tmp_path):
+    from rfx.cli import main
+    text = "\n".join([
+        "frequency: {freq_max: 4.0e+9}", "domain: [0.024, 0.024, 0.024]", "dx: 0.0015", "boundary: pec", "sources:",
+        "  - {type: port, position: [0.006, 0.012, 0.012]}",
+        "  - {type: port, position: [0.018, 0.012, 0.012], excite: %s}",
+        "probes: [{position: [0.018, 0.012, 0.012]}]", "execution: {n_steps: 8, compute_s_params: false}"])
+    config = tmp_path / "case.yaml"
+    config.write_text(text % '"false"')
+    assert main(["run", str(config), "-o", str(tmp_path / "quoted.h5")]) == 1
+    assert not (tmp_path / "quoted.h5").exists()
+    config.write_text(text % "false")
+    result = run_and_save(config, tmp_path / "plain.h5")
+    assert not np.any(np.asarray(result.time_series)[:7])
+
+
+@pytest.mark.parametrize("value", ["false", "no", "", None, 2, 0.0])
+def test_a_port_needs_true_or_false_for_excite(value):
+    cfg = copy.deepcopy(_CFG)
+    cfg["sources"][1]["excite"] = value
+    with pytest.raises(TypeError, match=r"sources\[1\] 'excite' must be true or false"):
+        simulation_from_dict(cfg)
+    with pytest.raises(TypeError, match="excite must be true or false"):
+        Simulation(freq_max=4e9, domain=(0.024,) * 3, dx=1.5e-3, boundary="pec").add_port(
+            (0.006, 0.012, 0.012), "ez", excite=value)
+
+
+@pytest.mark.parametrize("key", ["n_steps", "s_param_n_steps", "s_param_n_freqs"])
+def test_a_count_with_a_fraction_is_refused_not_cut(key):
+    given = {**_CFG["execution"], key: 81.5}
+    with pytest.raises(ValueError, match=f"{key}' must be a whole number, got 81.5"):
+        execution_to_run_kwargs(given)
+    np.testing.assert_equal(execution_to_run_kwargs({**given, key: "81"}), execution_to_run_kwargs({**given, key: 81}))
+
+
+@pytest.mark.parametrize("path, name", [
+    (("frequency", "freq_max"), "frequency 'freq_max'"), (("dx",), "config 'dx'"), (("domain", "x"), "domain"),
+    (("sources", 1, "impedance"), r"sources\[1\] 'impedance'"), (("sources", 1, "position", 2), r"sources\[1\]"),
+    (("sources", 0, "waveform", "f0"), "waveform 'gaussian_pulse' 'f0'"), (("materials", "fr4", "sigma"), "'sigma'")])
+def test_true_is_no_number(path, name):
+    cfg = copy.deepcopy(_CFG)
+    *outer, last = path
+    place = cfg
+    for key in outer:
+        place = place[key]
+    place[last] = True
+    with pytest.raises(ValueError, match=f"{name}.* must be a.*number.*got .*True"):
+        simulation_from_dict(cfg)
+
+
+def test_three_digits_of_text_are_no_corner_of_a_box():
+    cfg = copy.deepcopy(_CFG)
+    cfg["geometry"][0]["bounds"] = ["123", "456"]
+    with pytest.raises(ValueError, match="box corners must each have 3 coordinates"):
+        simulation_from_dict(cfg)
+
+
+def test_the_absorber_and_the_s_parameter_switch_refuse_what_they_cannot_read():
+    with pytest.raises(ValueError, match="'cpml_layers' must be a whole number, got 8.5"):
+        simulation_from_dict({**copy.deepcopy(_CFG), "cpml_layers": 8.5})
+    with pytest.raises(TypeError, match="'compute_s_params' must be true or false, got 'false'; write true or false, without quotes"):
+        execution_to_run_kwargs({"n_steps": 8, "compute_s_params": "false"})
+    assert execution_to_run_kwargs({"n_steps": 8, "compute_s_params": None}) == {"n_steps": 8}
 
 
 def test_execution_partial_freq_sweep_errors():

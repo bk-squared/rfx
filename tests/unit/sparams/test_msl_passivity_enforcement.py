@@ -228,7 +228,9 @@ def test_projection_agrees_with_offline_projection_of_the_raw():
                        np.asarray(corr_off), atol=1e-6)
 
 
-def test_dump_preserves_raw_matrix_before_projection(tmp_path):
+def test_dump_preserves_raw_matrix_before_projection(tmp_path, monkeypatch):
+    from tests._msl_voltage_current import read_by_voltage_and_current
+    read_by_voltage_and_current(monkeypatch)
     path = tmp_path / "raw.npz"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

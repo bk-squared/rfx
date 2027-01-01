@@ -12,13 +12,16 @@ import warnings
 import numpy as np
 
 from rfx.boundaries.depths import Kind, grid_face_depths
+from rfx.model import operands
 from rfx.model.operands import (
-    COMPONENTS as _INJECTION_COMPONENTS,
-    OPERANDS as INJECTION_OPERANDS,
     OPERAND_RULES, OperandKind,
-    material_rule as injection_material_rule,
     node_tensor_operands, operands_at, realized_operands,
 )
+
+
+_INJECTION_COMPONENTS = operands.COMPONENTS
+INJECTION_OPERANDS = operands.OPERANDS
+injection_material_rule = operands.material_rule
 
 
 OPERAND_RULES["tfsf_injection_planes"] = {
@@ -160,15 +163,66 @@ def _graded_volume_slices(grid, axes, records):
     )
 
 
-def _volume_operand(name):
-    """Raw material views before the wall-aware means on the graded lane."""
+def _graded_pec_pairs(grid, records):
+    """Axes whose two unpadded electric walls hold the edges on them at zero."""
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    kinds = {face.name: face.kind for face in records}
+    return tuple(i for i, (axis, wall) in enumerate(zip("xyz", unpadded_high_walls(grid)))
+                 if wall and grid.shape[i] > 1
+                 and kinds[f"{axis}_lo"] == kinds[f"{axis}_hi"] == Kind.PEC)
+
+
+def _volume_operand(name, dtype):
+    """Cell views before wall replication, including (poles, masks) at assembly.
+
+    Setup instead supplies (coefficients, state) with named ADE fields.
+    """
+    parent, _, index = name.rpartition(".")
+    if parent in ("update.debye.1", "update.lorentz.1"):
+        return index.isdecimal() and dtype == np.bool_
     if not name.startswith("update.materials."):
         return False
     raw = name.removeprefix("update.materials.").removeprefix("components.cells_view.")
     return raw in ("eps_r", "sigma", "mu_r")
 
 
-def invariant(value, axis, shape, *, periodic=(False, False, False), volume=None):
+def _diagonal_edge(name, components):
+    """Electric component of a diagonal edge law, excluding shared ADE terms.
+
+    At a PEC pair only the interior tangential edges survive the wall clamp.
+    The normal field starts at the first cell and ends before the high ghost.
+    Each diagonal polarization couples only to its own edge.
+    """
+    parent, _, component = name.rpartition(".")
+    if component not in ("0", "1", "2"):
+        return None
+    tensor = getattr(components, "tensor", None)
+    if tensor is not None and (tensor.node_smoothing is not None or tensor.inv_eps is not None):
+        return None
+    poles = getattr(components, "smoothed_poles", False)
+    if tensor is None and not poles:
+        return None
+    operand = name.removeprefix("update.")
+    family, axis = operands.COMPONENTS.get(operand, (None, None))
+    if family == "E" and axis is not None:
+        if parent == "update.aniso_eps":
+            return "xyz".index(axis)
+        if operand.startswith("materials.components."):
+            _, _, kinds = operands.material_rule(operand)
+            if kinds & {OperandKind.EPS, OperandKind.SIGMA}:
+                return "xyz".index(axis)
+    if poles:
+        family, _, term = parent.rpartition(".")
+        if family in ("update.materials.components.debye.coefficients",
+                      "update.materials.components.lorentz.coefficients") and term.isdecimal():
+            return int(component)
+        if family in ("update.debye.0", "update.lorentz.0") and term.isidentifier():
+            return int(component)
+    return None
+
+
+def invariant(value, axis, shape, *, periodic=(False, False, False), volume=None,
+              pec_components=None, pec_axes=()):
     """Exact equality on the active span of each spatial array, pads included.
 
     Unknown traced inputs return None; Addendum 5c(5) preserves their legacy
@@ -194,11 +248,22 @@ def invariant(value, axis, shape, *, periodic=(False, False, False), volume=None
             continue
         try:
             host = np.asarray(array)
-        except (TimeoutError,): raise
+        except TimeoutError:
+            raise
         except Exception as exc:  # noqa: BLE001
             return False, f"{name} ({type(exc).__name__}: invariance unavailable)"
-        if volume is not None and _volume_operand(name):
+        if volume is not None and _volume_operand(name, host.dtype):
             host = host[(Ellipsis,) + volume]
+        elif pec_components is not None:
+            component = _diagonal_edge(name, pec_components)
+            if component is not None:
+                span = [slice(None)] * host.ndim
+                for wall in pec_axes:
+                    if dims[spatial + wall] > 1:
+                        span[spatial + wall] = slice(0 if component == wall else 1, -1)
+                host = host[tuple(span)]
+                if host.shape[index] < 2:
+                    continue
         host = _without_duplicated_end_edge(name, host, axis, index)
         first = np.take(host, [0], axis=index)
         if not np.array_equal(host, np.broadcast_to(first, host.shape)):
@@ -282,12 +347,15 @@ def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=No
     if active_axes is not None:
         axes = tuple(axis for axis in axes if axis in active_axes)
     volume = _graded_volume_slices(grid, axes, records) if nonuniform and axes else None
+    materials = values.get("materials") if isinstance(values, dict) else None
+    components = getattr(materials, "components", None)
+    pec_axes = _graded_pec_pairs(grid, records) if volume is not None else ()
     for axis in axes:
+        index = "xyz".index(axis)
         if isinstance(values, dict):
             for name in ("design_box", "design_occupancy"):
                 box = values.get(name)
                 if box is not None:
-                    index = "xyz".index(axis)
                     if tuple(box.bounds[2*index:2*index+2]) != (0, grid.shape[index]):
                         _refuse(axis, name, cfg=cfg, grid=grid, nonuniform=nonuniform)
                     shape = tuple(box.bounds[2*i+1] - box.bounds[2*i] for i in range(3))
@@ -297,7 +365,8 @@ def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=No
         for name, updates in localized:
             if updates is not None and len(updates):
                 _refuse(axis, name, cfg=cfg, grid=grid, nonuniform=nonuniform)
-        okay, feature = invariant(values, "xyz".index(axis), grid.shape, volume=volume,
+        okay, feature = invariant(values, index, grid.shape, volume=volume,
+                                  pec_components=components if pec_axes else None, pec_axes=pec_axes,
                                   periodic=tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))
         if okay is None:
             operator = "existing graded" if nonuniform else "legacy periodic"
@@ -306,8 +375,7 @@ def check_arrays(cfg, grid, values, *, localized=(), requirements=(), records=No
                 f"{feature}; the {operator} operator is retained (Addendum 5c).",
                 UnjudgedTFSFInvarianceWarning, stacklevel=user_stacklevel())
         elif not okay:
-            materials = values.get('materials') if isinstance(values, dict) else None
-            tensor = getattr(getattr(materials, 'components', None), 'tensor', None)
+            tensor = getattr(components, 'tensor', None)
             if (getattr(tensor, 'node_smoothing', None) is not None
                     and ('tensor.eps.' in feature or 'aniso_eps.' in feature)
                     and is_oblique(getattr(cfg, 'angle_deg', 0))

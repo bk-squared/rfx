@@ -54,9 +54,12 @@ def ghost_rows(carry, shape, devices, axis):
 
 
 @contextmanager
-def observe(monkeypatch, shape, devices, axis, anchor, mode):
+def observe(monkeypatch, shape, devices, axis, mode):
     """Identity taps inspect primal, JVP and VJP carries without modifying them.
-    The outer scalar must not become an extra JIT input with a device-placed zero VJP.
+
+    A carry is tapped together with what its own loop reads. The parameter of the derivative does not do:
+    a loop with its own derivative rule may not read a value of the caller's trace, and in an outer JIT
+    it would be one more input with a device-placed zero VJP.
     """
     records = []
     original = jax.lax.scan
@@ -69,7 +72,7 @@ def observe(monkeypatch, shape, devices, axis, anchor, mode):
                            *ghost_rows(carry, shape, devices, axis))
 
     @jax.custom_jvp
-    def tangent_tap(carry, parameter):
+    def tangent_tap(carry, inputs):
         return carry
 
     @tangent_tap.defjvp
@@ -93,13 +96,11 @@ def observe(monkeypatch, shape, devices, axis, anchor, mode):
     def scan(function, initial, xs=None, *args, **kwargs):
         if field_nodes(initial):
             sample('primal', initial)
-            if mode == 'jvp':
-                initial = tangent_tap(initial, anchor)
-            elif mode == 'vjp':
+            if mode != 'primal':
                 _, constants = jax.closure_convert(
                     lambda carry, values: original(function, carry, values, *args, **kwargs),
                     initial, xs)
-                initial = cotangent_tap(initial, (xs, constants))
+                initial = {'jvp': tangent_tap, 'vjp': cotangent_tap}[mode](initial, (xs, constants))
         return original(function, initial, xs, *args, **kwargs)
 
     with monkeypatch.context() as patch:
@@ -144,7 +145,7 @@ def test_builder_scan_entry(monkeypatch, two_devices, axis, cells, count, entry,
         options.update(distributed=count > 1, devices=devices if count > 1 else None, checkpoint=False)
     else:
         options['compute_s_params'] = False
-    with observe(monkeypatch, shape, count, axis, jnp.array(1.), 'primal') as records:
+    with observe(monkeypatch, shape, count, axis, 'primal') as records:
         result = getattr(sim, entry)(**options)
         jax.block_until_ready(result.time_series)
         jax.effects_barrier()
@@ -163,7 +164,7 @@ def test_ad_scan_entry(monkeypatch, two_devices, count, mode, chunk, cpml):
     records = []
 
     def solve(parameter):
-        with observe(monkeypatch, shape, count, 'x', parameter, mode) as observed:
+        with observe(monkeypatch, shape, count, 'x', mode) as observed:
             result = sim.forward(eps_override=jnp.ones(shape) * parameter,
                 devices=devices if count > 1 else None, distributed=count > 1, n_steps=5, checkpoint=True,
                 checkpoint_every=chunk, skip_preflight=True)

@@ -115,6 +115,18 @@ def _largest_cell(grid):
     return max(largest)
 
 
+def cell_bound(grid, nominal_h_max=None):
+    """A length that no cell passes, for telling which bodies can meet; infinite where nothing tells one."""
+    from rfx.core.jax_utils import is_tracer
+    largest = _largest_cell(grid)
+    if largest is None and nominal_h_max is not None:
+        return 2. * float(nominal_h_max)
+    if largest is None:
+        domain = getattr(grid, "domain", None)
+        return float("inf") if domain is None or any(map(is_tracer, domain)) else float(max(domain))
+    return largest
+
+
 def _seam_reach(grid):
     """Three of the largest cells: beyond any point outside the cell that smoothing and conformal readers sample."""
     largest = _largest_cell(grid)
@@ -131,6 +143,7 @@ def seamless(grid, shapes):
 
     The images of such a body meet face to face, and a face inside the union is no surface.
     The nearest-face rule would still take its normal there and miss the body's real faces.
+    A traced Box is carried on only where its bounds are ones that ``_fill_image_range`` admits.
     """
     from dataclasses import replace
     from rfx.core.jax_utils import is_tracer
@@ -141,10 +154,16 @@ def seamless(grid, shapes):
         return list(shapes)
 
     def spans(axis, start, end, extent=None):
-        if "xyz"[axis] not in grid.periodic_axes or any(map(is_tracer, (start, end, grid.domain[axis]))):
+        if "xyz"[axis] not in grid.periodic_axes or is_tracer(grid.domain[axis]):
             return None
         length = float(grid.domain[axis])
         margin = length + 2 * reach
+        if is_tracer(start) or is_tracer(end):
+            import jax.numpy as jnp
+            tol, middle = drawn_tol(length), (start + end) / 2
+            whole = ((end - start >= length - tol) & (start >= -length - tol) & (end <= 2 * length + tol)
+                     & (middle >= -tol) & (middle <= length + tol))
+            return jnp.where(whole, jnp.minimum(start, -margin), start), jnp.where(whole, jnp.maximum(end, length + margin), end)
         start, end = float(start), float(end)
         extent = end - start if extent is None else float(extent)
         return None if extent < length - drawn_tol(length) else (
@@ -157,7 +176,7 @@ def seamless(grid, shapes):
                 ends = spans(axis, lo[axis], hi[axis])
                 if ends is not None:
                     lo[axis], hi[axis] = ends
-            changed = tuple(lo) != tuple(shape.corner_lo) or tuple(hi) != tuple(shape.corner_hi)
+            changed = any(new is not old for new, old in zip((*lo, *hi), (*shape.corner_lo, *shape.corner_hi)))
             return replace(shape, corner_lo=(lo[0], lo[1], lo[2]), corner_hi=(hi[0], hi[1], hi[2])) if changed else shape
         if type(shape) is Cylinder and not is_tracer(shape.height):
             axis = "xyz".index(shape.axis)
@@ -253,6 +272,7 @@ def _fill_image_range(grid, shape, axis, *, closed_footprint=False, padding=0.):
     An unpadded concrete zero-width closed footprint on a multiple of the period represents one rim at node 0.
     Of a body with one cross-section along the axis, an image that covers the cell and every reader's reach
     beyond it stands for all.
+    Of a traced one all three images do, so its bounds may lie outside [-L, 2L].
     """
     from rfx.core.jax_utils import is_tracer
     from rfx.geometry.csg import Box, Cylinder, declared_bounds
@@ -263,7 +283,12 @@ def _fill_image_range(grid, shape, axis, *, closed_footprint=False, padding=0.):
     length = float(grid.domain[axis])
     if is_tracer(lo) or is_tracer(hi):
         import numpy as np
+        reach = _seam_reach(grid)
+        covers = None if reach is None else (length + 2 * reach) * (1 - 2.**-20)
+
         def validate(a, b):
+            if covers is not None and a <= -covers and b >= length + covers:
+                return
             if isinstance(shape, Box) and a == b:
                 raise ValueError(
                     f"periodic axis {'xyz'[axis]!r}: a zero-thickness Box is a "

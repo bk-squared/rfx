@@ -14,7 +14,7 @@ from rfx._internal._precision import resolve_coefficient_dtype
 
 import numpy as np
 
-from rfx._internal._grid_metric import field_index, plane_index
+from rfx._internal._grid_metric import field_index
 
 C0 = 299_792_458.0
 
@@ -74,6 +74,7 @@ def _tfsf_row(sim, ctx):
 
 def _probes(sim, ctx):
     from rfx.measurement.plane_records import dft_plane_shape
+    from rfx.measurement.setup import plane_placement
     from rfx.realized_geometry import ProbeGeometry
     grid, locate, rows = ctx.grid, _locate(ctx), []
     internal = getattr(sim, "_internal_probe_indices", None) or ()
@@ -86,13 +87,11 @@ def _probes(sim, ctx):
         except (TimeoutError,): raise
         except Exception as exc:  # noqa: BLE001
             rows.append(ProbeGeometry(f"probe[{i}]", "point", (pe.component,), error=_error(exc)))
-    regions = getattr(sim, "_dft_plane_regions", {})
     for pe in sim._dft_planes:
-        a = "xyz".index(pe.axis)
         try:
-            k = int(plane_index(grid, a, pe.coordinate, pe.component))
+            a, index, region = plane_placement(sim, grid, pe)
+            k = int(index)
             fixed = {a: (k, k)}
-            region = regions.get(pe.name)
             if region is not None:
                 dft_plane_shape(grid.shape, a, region)
                 t = [b for b in range(3) if b != a]

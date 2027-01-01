@@ -17,6 +17,7 @@ from rfx.core import yee
 from rfx.materials.debye import DebyePole, init_debye
 from rfx.materials.lorentz import LorentzPole, init_lorentz
 from rfx.model import materials as model
+from rfx.model.pole_support import coefficient_box, on_grid
 from rfx.sources.wire_radius import _RadiusContours
 
 
@@ -51,17 +52,24 @@ def test_realized_volume_stamps_poles_and_metric(periodic, graded):
         cells, periodic, cell_sizes=widths, high_wall=unpadded_high_walls(grid)))
     assert_tree_equal(result.eps, yee.edge_mean_components(cells.eps_r, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
     assert_tree_equal(result.sigma, yee.edge_mean_components(cells.sigma, periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)))
+    def whole(box, values, fills):
+        return tuple(jax.tree.map(lambda a, fill=fill: on_grid(a, coefficient_box(box), shape, fill), value)
+                     for value, fill in zip(values, fills, strict=True))
+
     dw = (yee.edge_mean_components((a > 20).astype(jnp.float32), periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)),)
     lw = (yee.edge_mean_components((a < 30).astype(jnp.float32), periodic, cell_sizes=e_widths, high_wall=unpadded_high_walls(grid)),)
     if graded:
         from rfx.materials.debye import debye_pole_coeffs
         from rfx.materials.lorentz import lorentz_pole_coeffs
         assert result.debye.weights is result.lorentz.weights is None
-        assert_tree_equal(result.debye.coefficients, debye_pole_coeffs([d], grid.dt, shape, dw))
-        assert_tree_equal(result.lorentz.coefficients, lorentz_pole_coeffs([lorentz_pole], grid.dt, shape, lw))
+        assert_tree_equal(whole(result.debye.box, result.debye.coefficients, (1, 0)),
+                          debye_pole_coeffs([d], grid.dt, shape, dw))
+        assert_tree_equal(whole(result.lorentz.box, result.lorentz.coefficients, (1, 1, 0)),
+                          lorentz_pole_coeffs([lorentz_pole], grid.dt, shape, lw))
     else:
-        assert_tree_equal(result.debye.weights, dw)
-        assert_tree_equal(result.lorentz.weights, lw)
+        assert_tree_equal(whole(result.debye.box, result.debye.weights, (0,)), dw)
+        assert_tree_equal(whole(result.lorentz.box, result.lorentz.weights, (0,)), lw)
+    assert (coefficient_box(result.debye.box) is None) == any(periodic)
     assert result.cells_view.components is None
     with pytest.raises(FrozenInstanceError):
         result.eps = ()

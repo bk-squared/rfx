@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
 
+from rfx.measurement.port_registration import GRADED_PORT_SPECTRA
 from rfx.measurement.plane_records import update_plane_records
 
 import jax
@@ -22,8 +23,9 @@ import numpy as np
 
 from rfx.boundaries.pec import apply_edge_keep, apply_pec_edges, apply_pec_faces
 from rfx.core.drives import inject_drives
-from rfx.core.yee import CurlBoundary
+from rfx.core.yee import CurlBoundary, curl_h
 from rfx.materials.debye import close_debye_polarization
+from rfx.stepping.metric import graded_spacing
 from rfx.stepping.yee import update_e_nu, update_h_nu
 from .sequence import HookPoint, Kernel, compose
 
@@ -108,6 +110,7 @@ class GradedFrame:
     sheet_impedance: Any = None
     sheet_coeffs: Any = None
     design_box_coeffs: Any = None
+    loop_coefficients: Any = None
     step_idx: Any = None
     src_vals: Any = None
     st: Any = None
@@ -150,7 +153,6 @@ def make_graded_step(
     port_specs = ctx.port_record_specs if ctx.port_record_specs is not None else tuple(
         (m[3], m[13], 'wire', m[:3], i) for i, m in enumerate(ctx.wp_meta))
     acc_indices = ctx.port_acc_indices if ctx.port_record_specs is not None else tuple(range(len(ctx.wp_meta)))
-    widths = tuple(3 if p[2] == 'wire' else 2 for p in port_specs)
     from rfx.measurement.port_sampler import (
         pre_injection_samples, _ref_dft_update_compensated,
         _wire_dft_update_compensated, stack_samples)
@@ -165,14 +167,24 @@ def make_graded_step(
                                                 boundary=ctx.curl_boundary, dtype=dtype)
         return port_tables[dtype] if table is None else table
 
+    def graded_port_samples(frame: GradedFrame):
+        """Sample lumped and wire V/I after injection, then append the earlier V_ref.
+
+        measurement.ports.lumped_wire_owner sets the signed transverse H
+        weights for current. Only a wire also records V_port before V_ref.
+        """
+        port_values = project(frame.st, graded_port_table(frame))
+        return stack_samples(port_values, port_specs, frame.port_refs)
+
     def before_sources(frame: GradedFrame):
         frame.port_refs = pre_injection_samples(frame.st, port_specs, None, table=graded_port_table(frame))
         frame.new_port_refs = [_ref_dft_update_compensated(
             accs[4], frame.carry['_graded_sparam_comp'][p][4], frame.port_refs[acc_indices[p]], frame.step_idx, ctx.sp_freqs, ctx.dt)
-            for p, accs in enumerate(frame.carry.get('wire_sparams', ()))]
+            for p, accs in enumerate(frame.carry.get(GRADED_PORT_SPECTRA, ()))]
 
     def prepare(frame: GradedFrame):
-        frame.materials = frame.invariants["materials"]
+        frame.materials = frame.invariants.get("step_materials", frame.invariants["materials"])
+        frame.loop_coefficients = frame.invariants.get("loop_coefficients")
         frame.pec_edge_masks = frame.invariants["pec_edge_masks"]
         frame._cpml_inv_eps_r = frame.invariants["cpml_inv_eps_r"]
         frame.debye_coeffs = frame.invariants["debye_coeffs"]
@@ -193,8 +205,16 @@ def make_graded_step(
         if ctx.use_current_moments:
             frame.e_prev_slab = ctx._slab_e_snapshot(frame.st, ctx.current_moments)
 
+    def spacing(frame: GradedFrame):
+        return graded_spacing((frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz),
+                              (frame.invariants["inv_dx_h"], ctx.inv_dy_h, ctx.inv_dz_h))
+
+    def slab_ends(frame: GradedFrame):
+        """This slab's physical x rows and the domain ends it holds, for the curls and walls at x."""
+        return dict(frame=ctx.x_face_frame, owned=frame.invariants.get("owns_x"))
+
     def h_update(frame: GradedFrame):
-        frame.st = update_h_nu(frame.st, frame.materials, ctx.dt, frame.invariants["inv_dx_h"], ctx.inv_dy_h, ctx.inv_dz_h,
+        frame.st = update_h_nu(frame.st, frame.materials, ctx.dt, *spacing(frame).h,
                          cell_sizes=(frame.invariants["dx_arr"], dy_cells, dz_cells),
                          high_wall=high_wall, periodic=ctx.curl_boundary.periodic)
 
@@ -233,29 +253,29 @@ def make_graded_step(
         frame.lorentz_new = None
         if ctx.use_debye or ctx.use_lorentz:
             frame.st, _, frame.lorentz_new = _update_e_nu_dispersive(
-                frame.st, frame.materials, ctx.dt, frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz,
+                frame.st, frame.materials, ctx.dt, *spacing(frame).e,
                 debye=(frame.debye_coeffs, frame.carry["debye"]) if ctx.use_debye else None,
                 lorentz=(frame.lorentz_coeffs, frame.carry["lorentz"]) if ctx.use_lorentz else None,
-                boundary=ctx.curl_boundary,
+                boundary=ctx.curl_boundary, **slab_ends(frame),
             )
         elif frame.aniso_eps is not None:
             from rfx.stepping.yee import update_e_nu_aniso
             _eex, _eey, _eez = frame.aniso_eps
             frame.st = update_e_nu_aniso(
                 frame.st, frame.materials, _eex, _eey, _eez, ctx.dt,
-                frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz, boundary=ctx.curl_boundary,
+                *spacing(frame).e, boundary=ctx.curl_boundary,
                 high_wall=high_wall,
             )
         else:
-            frame.st = update_e_nu(frame.st, frame.materials, ctx.dt, frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz,
-                             boundary=ctx.curl_boundary, high_wall=high_wall)
+            frame.st = update_e_nu(frame.st, frame.materials, ctx.dt, *spacing(frame).e,
+                             boundary=ctx.curl_boundary, high_wall=high_wall, coeffs=frame.loop_coefficients, **slab_ends(frame))
 
         if ctx.use_design_box:
             from rfx.stepping.yee import _update_e_box_small_loss
             frame.st = _update_e_box_small_loss(
                 frame.st, frame.st_prev_design, frame.design_box_coeffs.bounds,
-                frame.design_box_coeffs.a, frame.design_box_coeffs.cb, ctx.grid.dx,
-                inv_d=(frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz), boundary=ctx.curl_boundary,
+                frame.design_box_coeffs.a, frame.design_box_coeffs.cb, spacing(frame).e,
+                boundary=ctx.curl_boundary,
             )
 
     def e_boundary(frame: GradedFrame):
@@ -286,11 +306,12 @@ def make_graded_step(
                 boundary=ctx.curl_boundary,
                 e_curl_coeff=dispersive_curl(frame.debye_coeffs, frame.lorentz_coeffs, ctx.dt))
         elif ctx.use_cpml:
+            before, loss = frame.loop_coefficients, frame.invariants["e_loss"]
+            operands = (dict(materials=frame.materials, e_loss=loss, e_curl_coeff=frame.invariants.get("cpml_face_curl"))
+                        if before is None else dict(materials=frame.materials, e_loss=None, e_curl_coeff=before[1]))
             frame.st, frame.cpml_new = ctx.apply_cpml_e(frame.st, ctx.cpml_params, frame.cpml_new,
-                                         ctx.cpml_grid, ctx.cpml_axes_eff,
-                                         materials=frame.materials, e_loss=frame.invariants["e_loss"],
+                                         ctx.cpml_grid, ctx.cpml_axes_eff, **operands,
                                          inv_eps_r_update=frame._cpml_inv_eps_r,
-                                         e_curl_coeff=frame.invariants.get("cpml_face_curl"),
                                          boundary=ctx.curl_boundary, debye=frame.debye_coeffs, lorentz=frame.lorentz_coeffs)
         if ctx.use_sheet_impedance:
             from rfx.stepping.conductors import added_e, sheet_takes_added
@@ -308,19 +329,17 @@ def make_graded_step(
         """Apply sheets, then domain faces."""
         if ctx.use_sheet_impedance:
             frame.st = apply_pec_faces(frame.st, ctx.wall_loss_faces)
-            from rfx.core.yee import curl_h_nu as _curl_h_nu
             from rfx.stepping.conductors import (
                 apply_sheet_impedance_e as _apply_sheet_e)
             _scd = jnp.promote_types(frame.st.ex.dtype, jnp.float32)
-            _curls = _curl_h_nu(
+            _curls = curl_h(
                 frame.st.hx.astype(_scd), frame.st.hy.astype(_scd), frame.st.hz.astype(_scd),
-                frame.invariants["inv_dx"], ctx.inv_dy, ctx.inv_dz, boundary=ctx.curl_boundary)
+                spacing(frame).e, boundary=ctx.curl_boundary, **slab_ends(frame))
             frame.st = _apply_sheet_e(frame.st, frame.e_prev_sheet, _curls,
                                 frame.sheet_impedance, frame.sheet_coeffs, frame.e_added)
 
         frame.st = apply_pec_faces(frame.st, ctx._pec_faces_frozen,
-                                   frame=ctx.x_face_frame, owned=frame.invariants.get("owns_x"),
-                                   normal_ghost_faces=ctx.wall_loss_faces)
+                                   normal_ghost_faces=ctx.wall_loss_faces, **slab_ends(frame))
 
     def sources(frame: GradedFrame):
         """Inject the electric drives, then solve the lumped elements with the field that includes them."""
@@ -365,13 +384,14 @@ def make_graded_step(
         frame.new_wire_sp = None
         if port_specs:
             frame.new_wire_sp, frame.new_wire_comp = [], []
-            frame.port_samples = []
-            port_values = project(frame.st, graded_port_table(frame))
-            frame.port_samples = stack_samples(port_values, port_specs, frame.port_refs)
-            for p, accs in enumerate(frame.carry.get("wire_sparams", ())):
-                sample = frame.port_samples[acc_indices[p]]
+            frame.port_samples = graded_port_samples(frame)
+            graded_port_spectra = frame.carry.get(GRADED_PORT_SPECTRA, ())
+            for p, accs in enumerate(graded_port_spectra):
+                port_index = acc_indices[p]
+                kind = port_specs[port_index][2]
+                sample = frame.port_samples[port_index]
                 v, i_val = sample[:2]
-                v_port = sample[2] if widths[acc_indices[p]] == 3 else v
+                v_port = sample[2] if kind == 'wire' else v
                 v_ref, ref_comp, phase = frame.new_port_refs[p]
                 totals, comps = _wire_dft_update_compensated(
                     accs, frame.carry['_graded_sparam_comp'][p], (v, i_val, v_port),
@@ -434,7 +454,7 @@ def make_graded_step(
         if ctx.use_lorentz and frame.lorentz_new is not None:
             new_carry["lorentz"] = frame.lorentz_new
         if ctx.use_wire_ports and frame.new_wire_sp is not None:
-            new_carry["wire_sparams"] = tuple(frame.new_wire_sp)
+            new_carry[GRADED_PORT_SPECTRA] = tuple(frame.new_wire_sp)
             new_carry["_graded_sparam_comp"] = tuple(frame.new_wire_comp)
         if ctx.use_dft_planes and frame.new_dft_planes is not None:
             new_carry["dft_planes"] = tuple(frame.new_dft_planes)

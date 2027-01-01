@@ -79,6 +79,9 @@ def design_adjoint_scan(ctx, initial, xs):
     ab = (ctx.design_box.a, ctx.design_box.cb)
     base = replace(ctx, design_box=ctx.design_box._replace(a=None, cb=None))
     invariants = core_step_invariants(base)
+    from rfx.boundaries.pmc import high_face_row_factors
+    if ctx.pad_plan is None:
+        invariants["h_row_factors"] = high_face_row_factors(ctx.grid.shape, ctx.periodic)
     step_base = base if ctx.pad_plan is None else invariants["ctx"]
     nf = len(common)
     cdtype = jnp.complex128 if dtype == jnp.float64 else jnp.complex64

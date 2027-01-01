@@ -41,9 +41,19 @@ def test_a_wire_above_the_strip_reads_as_one_below():
     np.testing.assert_allclose(turned, sign * below, atol=5e-3)
 
 
-def test_planes_more_than_half_a_wavelength_apart_are_refused_from_above_too():
-    with pytest.raises(ValueError, match="phase-wrap"):
-        centred_strip(.003, .003, planes=.022, band=np.array([8e9, 8.5e9, 9e9]))
+def test_planes_more_than_half_a_wavelength_apart_are_refused_where_the_line_is_measured():
+    """From above too. A third conductor beside the strip leaves the line to the two planes; without it q is solved."""
+    far = dict(planes=.022, band=np.array([8e9, 8.5e9, 9e9]))
+    sim, port, solve = channel(**far)
+    sim.add(rfx.Box((.006, .004, .003), (.060, .006, .003)), material="pec")
+    sim.add(rfx.Box((.006, .008, .003), (.060, .009, .003)), material="pec")
+    port(.007, "-x", .003)
+    port(.059, "+x", .003)
+    with pytest.warns(rfx.errors.AccuracyWarning, match="msl_section_multiconductor"):
+        with pytest.raises(ValueError, match="phase-wrap"):
+            solve()
+    s = centred_strip(.003, .003, **far)
+    np.testing.assert_allclose(np.abs(s[1, 0]), 1., atol=.02)
 
 
 def test_a_line_over_a_sheet_is_reciprocal():

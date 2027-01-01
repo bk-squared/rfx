@@ -494,13 +494,11 @@ def test_forward_distributed_mixed_dispersion_two_device_matches_single_device_s
     )
 
 
-def test_legacy_mixed_pole_sources_and_probe_reduction(monkeypatch):
+def test_mixed_pole_sources_and_probe_reduction():
     from rfx import Simulation, Box, DebyePole
     from rfx.materials.lorentz import lorentz_pole
-    from rfx.stepping import slab_wrap
 
     devices = _require_two_devices()
-    monkeypatch.setattr(slab_wrap, 'select_step', lambda **flags: 'legacy')
     dx = .005
 
     def scene():
@@ -524,17 +522,8 @@ def test_legacy_mixed_pole_sources_and_probe_reduction(monkeypatch):
     assert np.all(np.max(np.abs(expected), axis=0) > 0)
     for index in range(2):
         assert_class_b_parity(
-            expected[:, index], actual[:, index], n_steps=n_steps, label="legacy_mixed_probe",
+            expected[:, index], actual[:, index], n_steps=n_steps, label="mixed_pole_probe",
         )
-
-
-def test_legacy_debye_seam_uses_pre_exchange_field(monkeypatch):
-    from rfx.stepping import slab_wrap
-    from tests.unit.runners.test_distributed_nu_kernel import test_distributed_debye_seam_ade_ordering_isolated
-
-    _require_two_devices()
-    monkeypatch.setattr(slab_wrap, 'select_step', lambda **flags: 'legacy')
-    test_distributed_debye_seam_ade_ordering_isolated()
 
 
 def test_forward_distributed_pec_occupancy_two_device_matches_single_device():
@@ -879,20 +868,11 @@ def test_distributed_cpml_preflight_error_names_per_face_thickness():
     assert "lo_thickness/hi_thickness" in msg
 
 
-def test_legacy_cpml_dielectric_edges_match_single_device(monkeypatch):
+def test_cpml_dielectric_edges_beside_a_magnetic_wall_match_single_device():
     from rfx import Simulation, Box
     from rfx.boundaries.spec import Boundary, BoundarySpec
-    from rfx.stepping import slab_graded_legacy_loop as legacy
 
     devices = _require_two_devices()
-    calls = []
-    original = legacy.run_graded_legacy_slab_loop
-
-    def counted(*args, **kwargs):
-        calls.append(True)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(legacy, 'run_graded_legacy_slab_loop', counted)
     dx = np.array([.001, .0008, .0012, .001] * 4)
     dx[-1] = .001
     length = float(dx.sum())
@@ -910,27 +890,17 @@ def test_legacy_cpml_dielectric_edges_match_single_device(monkeypatch):
     single = sim.run(n_steps=120, skip_preflight=True, compute_s_params=False)
     distributed = sim.run(n_steps=120, devices=devices, skip_preflight=True,
                           compute_s_params=False)
-    assert calls
     expected = np.asarray(single.time_series)
     actual = np.asarray(distributed.time_series)
     assert np.max(np.abs(expected)) > 0
     np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
 
 
-def test_legacy_empty_probes_and_warmup_gradient(monkeypatch):
+def test_empty_probes_and_warmup_gradient_beside_a_magnetic_wall():
     from rfx import Simulation
     from rfx.boundaries.spec import Boundary, BoundarySpec
-    from rfx.stepping import slab_graded_legacy_loop as legacy
 
     devices = _require_two_devices()
-    calls = []
-    original = legacy.run_graded_legacy_slab_loop
-
-    def counted(*args, **kwargs):
-        calls.append(True)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(legacy, 'run_graded_legacy_slab_loop', counted)
     sim = Simulation(freq_max=10e9, domain=(.016, .006, .006), dx=.001,
                      dx_profile=np.full(16, .001), cpml_layers=0,
                      boundary=BoundarySpec(x='pec', y=Boundary('pec', 'pmc'), z='pec'))
@@ -950,4 +920,3 @@ def test_legacy_empty_probes_and_warmup_gradient(monkeypatch):
 
     assert np.any(np.asarray(jax.grad(lambda e: first_sample(e, 0))(eps)) != 0)
     assert np.all(np.asarray(jax.grad(lambda e: first_sample(e, 3))(eps)) == 0)
-    assert calls

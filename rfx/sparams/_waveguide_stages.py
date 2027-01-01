@@ -301,7 +301,7 @@ def _prepare_waveguide_references(
 
 def _prepare_waveguide_configs(
     _reference_medium, debye, entries, freqs, grid, lorentz, materials,
-    n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self,
+    n_steps, normalize, pec_mask_wg, ref_materials_per_port, ref_pec_masks, self, drawn,
 ):
     from rfx.model.waveguide_planes import for_s_matrix
     has_multimode = any(entry.n_modes > 1 for entry in entries)
@@ -313,6 +313,9 @@ def _prepare_waveguide_configs(
                 raw_cfgs, grid, _ref_base, dict(debye=None, lorentz=None, pec_mask=_ref_pec_mask), ())
         except (ValueError, NotImplementedError) as exc:
             raise type(exc)(f"port_reference_sims[{_i}]: {exc}") from exc
+    if not has_multimode:
+        from rfx.model.waveguide_medium import declare_port_media
+        raw_cfgs = declare_port_media(self, grid, raw_cfgs, materials, drawn)
     raw_cfgs = resolve_waveguide_section_medium(
         raw_cfgs, grid, materials, dict(debye=debye, lorentz=lorentz, pec_mask=pec_mask_wg), ())
     reference_medium = _reference_medium(raw_cfgs, normalize)

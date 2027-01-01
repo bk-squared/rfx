@@ -103,11 +103,12 @@ def _realized_lattice(sim, grid, shape, coords):
         from rfx.materials.thin_conductor import _thin_conductor_cell_mask
         return [(_thin_conductor_cell_mask(shape, grid), (False,) * 3)]
     centres = cell_centres_from_nodes(coords, sizes)
-    cells, sheet, wire = classify_pec_entry(shape, coords, centres, sizes, grid=grid)
+    cells, sheet, wire = classify_pec_entry(shape, coords, centres, sizes, grid=grid, nominal_grid=grid)
     if cells is not None:
         return [(cells, (True,) * 3)]
     if sheet is not None:
-        return [(sheet.footprint, (False,) * 3)]
+        from rfx.boundaries.pec import sheet_members
+        return [(part.footprint, (False,) * 3) for part in sheet_members(sheet)]
     return [(mask, tuple(a == component for a in range(3)))
             for component, mask in enumerate(wire.edges)]
 

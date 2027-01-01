@@ -279,7 +279,7 @@ def _measure(make_scene, entry, branch, kind, *, lane='uniform', change=None, ex
         axis, edge = judged()
         state, curls = unit_curl(state, axis, edge)
         with pytest.MonkeyPatch.context() as curl_patch:
-            curl_patch.setattr(kernels, 'curl_h_nu', lambda *a, **k: curls)
+            curl_patch.setattr(kernels, 'curl_h', lambda *a, **k: curls)
             result = original_graded_kernel(state, materials, eps_ex, eps_ey, eps_ez, dt,
                                             *args, **kwargs)
         seen['increment'] = float(getattr(result, AXES[axis])[edge])

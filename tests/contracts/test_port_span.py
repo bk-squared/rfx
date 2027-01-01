@@ -196,7 +196,8 @@ def test_a_traced_permittivity_is_judged_as_well(transform):
 
     call = {"grad": lambda x: jax.grad(reading)(9., x), "jit": lambda x: jax.jit(lambda v: reading(v, x))(9.),
             "vmap": lambda x: jax.vmap(lambda v: reading(v, x))(jnp.array([4., 9.]))}[transform]
-    with pytest.raises(Exception, match="permittivity 9 against 4 just before the plane, x = 6 to 7 mm"):
+    refused = "permittivity 9 against 4 just before the plane, x = 6 to 7 mm"
+    with pytest.raises(Exception, match=refused):
         jax.block_until_ready(call(.006))
         jax.effects_barrier()
     assert np.isfinite(call(.016)).all()

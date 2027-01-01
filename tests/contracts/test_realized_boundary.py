@@ -208,14 +208,6 @@ def test_worse_magnetic_wall_value_is_rejected():
         jax.clear_caches()
 
 
-@pytest.mark.parametrize("case,expected", [("pec", False), ("pmc-pec", False)])
-def test_cpu_gpu_query_dispatch(case, expected):
-    jax.clear_caches()
-    _, _, _, records = measure(case, "gpu-query")
-    assert any(r["fast_trace_calls"] > 0 for r in records) == expected
-    jax.clear_caches()
-
-
 @pytest.mark.parametrize("entry", sorted(WALLED_DEFAULT_ENTRIES))
 def test_default_waveguide_twin_records_its_walls(entry, monkeypatch):
     """Each sweep invocation constructs a distinct Simulation copy."""

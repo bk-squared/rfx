@@ -124,7 +124,7 @@ def test_closed_nu_until_decay_refusal_states_the_absorber_reason():
     with pytest.raises(NotImplementedError) as info:
         _nu_sim().run(n_steps=4, until_decay=1e-3, skip_preflight=True)
     msg = str(info.value)
-    assert "absorbing" in msg and "point-field fallback" in msg, msg
+    assert "absorbing boundaries (cpml) only" in msg and "loss or a port" in msg, msg
     assert "set n_steps or num_periods" in msg, msg
 
 

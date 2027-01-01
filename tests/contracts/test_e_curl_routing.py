@@ -14,6 +14,7 @@ from rfx.grid import Grid
 from rfx.core import yee
 import rfx.stepping.yee as stepping_yee
 import rfx.measurement.graded_wire as graded_wire
+from tests._x64_compat import enable_x64
 from tests.contracts.curl_cases import model
 
 
@@ -80,6 +81,57 @@ def test_e_kernels_match_plain_pmc_update(branch):
                                        err_msg=f"{branch}/{component}")
 
 
+def _graded_spacing(shape):
+    rng = np.random.default_rng(23)
+    cells = tuple(jnp.asarray(rng.uniform(.8e-3, 1.2e-3, n)) for n in shape)
+    return tuple(1 / c for c in cells), cells
+
+
+@pytest.mark.parametrize("update", [stepping_yee.update_h_nu, stepping_yee.update_e_nu], ids=["H", "E"])
+def test_graded_updates_step_complex128_fields_in_complex128(update):
+    """The update is linear with real coefficients: a complex state steps as its two float64 parts do."""
+    fields = ("ex", "ey", "ez", "hx", "hy", "hz")
+    shape = (5, 4, 3)
+    rng = np.random.default_rng(4)
+    with enable_x64():
+        start, mats = yee.init_state(shape), yee.init_materials(shape)
+        inverse, cells = _graded_spacing(shape)
+        real, imaginary = ({c: jnp.asarray(rng.standard_normal(shape)) for c in fields} for _ in range(2))
+
+        def step(values):
+            return update(start._replace(**values), mats, 1e-12, *inverse,
+                          cell_sizes=cells, high_wall=(False, False, False))
+
+        whole = step({c: real[c] + 1j * imaginary[c] for c in fields})
+        parts = step(real), step(imaginary)
+        for c in fields:
+            got = np.asarray(getattr(whole, c))
+            want = np.asarray(getattr(parts[0], c)) + 1j * np.asarray(getattr(parts[1], c))
+            assert got.dtype == want.dtype == np.complex128
+            np.testing.assert_allclose(got, want, rtol=0, atol=1e-13 * np.max(np.abs(want)), err_msg=c)
+
+
+def test_the_inverse_permittivity_update_refuses_graded_spacings():
+    state, mats, boundary = kernel_inputs()
+    inverse, _ = _graded_spacing(state.ex.shape)
+    with pytest.raises(NotImplementedError, match="takes a cell width"):
+        stepping_yee.update_e_aniso_inv(state, mats, *(1 / mats.eps_r,) * 3, 1e-12, inverse,
+                                        boundary=boundary, high_wall=(False, False, False))
+
+
+def test_a_box_update_takes_its_inverse_spacings_as_a_list_or_a_tuple():
+    state, boundary = _random_h()
+    inverse, _ = _graded_spacing(state.ex.shape)
+    ca, cb = yee.e_component_coeffs(yee.init_materials(state.ex.shape), 1e-12, (False,) * 3,
+                                    high_wall=(False, False, False))
+    listed, paired = (stepping_yee.update_e_box(state, state, (0, 5, 0, 4, 0, 3), ca, cb, None,
+                                                inv_d=kind(inverse), boundary=boundary)
+                      for kind in (list, tuple))
+    for c in ("ex", "ey", "ez"):
+        got, want = np.asarray(getattr(listed, c)), np.asarray(getattr(paired, c))
+        assert np.any(want != 0) and got.tobytes() == want.tobytes(), c
+
+
 def _random_h():
     state, _, boundary = kernel_inputs()
     rng = np.random.default_rng(692)
@@ -132,7 +184,7 @@ def test_graded_wire_current_matches_curl_area(component, idx):
     state, boundary = _random_h()
     duals = (.9e-3, 1.1e-3, 1.3e-3)
     inverse = tuple(jnp.full(n, 1/d, dtype=jnp.float32) for n, d in zip(state.ex.shape, duals))
-    curl = yee.curl_h_nu(state.hx, state.hy, state.hz, *inverse, boundary=boundary)
+    curl = yee.curl_h(state.hx, state.hy, state.hz, inverse, boundary=boundary)
     axis = "xyz".index(component[1])
     area = np.prod([d for a, d in enumerate(duals) if a != axis])
     expected = float(curl[axis][idx]) * area
@@ -140,7 +192,7 @@ def test_graded_wire_current_matches_curl_area(component, idx):
                                            *duals, boundary=boundary)
     _sample_equal(f"graded/{component}/{idx}", actual, expected)
     if idx == (0, 0, 0) and component != "ex":
-        zero = yee.curl_h_nu(state.hx, state.hy, state.hz, *inverse, boundary=yee.CurlBoundary())
+        zero = yee.curl_h(state.hx, state.hy, state.hz, inverse, boundary=yee.CurlBoundary())
         separation = abs(float(zero[axis][idx])*area - expected)
         _measure(component, "graded-boundary-separation", separation, abs(expected)*1e-5)
         assert separation > abs(expected)*1e-5

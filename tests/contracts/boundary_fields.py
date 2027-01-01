@@ -174,23 +174,15 @@ def measure(case, entry, n_steps=2):
     sim, declared = build(case, "run" if entry == "gpu-query" else entry)
     grid = sim._build_nonuniform_grid() if entry == "nonuniform" else sim._build_grid()
     records = []
-    fast_calls = []
     hold_faces = tuple(f for f in sim._boundary_spec.pmc_faces() if f.endswith("hi")) if entry == "nonuniform" else ()
     with observe_scans(records, grid.shape if entry == "distributed" else None, hold_faces):
         if entry == "gpu-query":
-            import rfx.stepping.uniform as stepping_uniform
-            original_fast = stepping_uniform.update_he_fast
-            def observed_fast(*args, **kwargs):
-                fast_calls.append(1)
-                return original_fast(*args, **kwargs)
-            with patch.object(jax, "default_backend", lambda: "gpu"), patch.object(stepping_uniform, "update_he_fast", observed_fast):
+            with patch.object(jax, "default_backend", lambda: "gpu"):
                 result = execute(sim, "run")
         else:
             result = execute(sim, entry, n_steps)
         jax.block_until_ready(result.time_series)
         jax.effects_barrier()
-    for item in records:
-        item["fast_trace_calls"] = len(fast_calls)
     return sim, grid, declared, records
 
 

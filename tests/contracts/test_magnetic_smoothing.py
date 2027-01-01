@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq, minimize_scalar
 
-from rfx import Box, Cylinder, GaussianPulse, Simulation, Sphere, slab_coefficients
+from rfx import Box, Cylinder, DebyePole, GaussianPulse, LorentzPole, Simulation, Sphere, slab_coefficients
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.boundaries.spec import BoundarySpec
 from rfx.errors import AccuracyWarning, RfxUnsupported
@@ -388,14 +388,15 @@ def test_remaining_refusals():
             sim.run(n_steps=2, skip_preflight=True, subpixel_smoothing=mode, conformal_pec=conformal)
 
 
-@pytest.mark.parametrize("mode", [True, "full_tensor", "kottke_pec"])
-def test_uniform_mu_override_removes_the_magnetic_cut(mode):
+@pytest.mark.parametrize("mode,graded", [(True, False), ("full_tensor", False), ("kottke_pec", False),
+                                         (True, True), ("full_tensor", True)])
+def test_mu_override_removes_the_magnetic_cut(mode, graded):
     def record(name, **options):
-        sim = _scene()
+        sim = _scene(graded=graded)
         sim.add(_slab(8.4), material=name)
         return sim.forward(n_steps=20, skip_preflight=True, subpixel_smoothing=mode, **options).time_series
 
-    mu = jnp.ones(_scene()._build_grid().shape)
+    mu = jnp.ones(_scene(graded=graded)._build_realized_grid().shape)
     np.testing.assert_array_equal(record("matched", mu_r_override=mu), record("dielectric"))
     layers = mu.at[:, :, :8].set(3.)
     np.testing.assert_array_equal(record("matched", mu_r_override=layers), record("dielectric", mu_r_override=layers))
@@ -658,6 +659,131 @@ def test_dielectric_sphere_cuts_an_aligned_magnetic_box(graded):
     sim.add(Sphere((.006,) * 3, .002), material="aircut")
     with pytest.raises(RfxUnsupported, match="Sphere.*aircut.*interface of Box.*matched.*subpixel_smoothing=False"):
         sim.forward(n_steps=2, subpixel_smoothing=True, skip_preflight=True)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_a_body_that_changes_no_permeability_keeps_its_smoothing(graded):
+    """A ball clear of a magnetic Box, in a pocket of one, under a later Box, or of its host's permeability."""
+    def box(low, high):
+        return Box((low * MM,) * 3, (high * MM,) * 3)
+
+    def ball(centre, radius):
+        return Sphere((centre * MM,) * 3, radius * MM)
+
+    def read(parts, unit=False):
+        sim = _scene(graded=graded)
+        for name, eps, mu in (("host", 4., 2.), ("glass", 6., 1.), ("pocket", 3., 1.), ("like", 9., 2.)):
+            sim.add_material(name, eps_r=eps, mu_r=1. if unit else mu)
+        for shape, name in parts:
+            sim.add(shape, material=name)
+        return _model(sim)[2]
+
+    corner, host, pocket = (box(2, 6), "host"), (box(2, 10), "host"), (box(3, 9), "pocket")
+    for boxes, body, place in (([corner], (ball(7, 1.6), "glass"), 1), ([host, pocket], (ball(6, 3.), "glass"), 2),
+                               ([pocket], (ball(6, 1.7), "host"), 0), ([host], (ball(6, 1.7), "like"), 1)):
+        drawn = boxes[:place] + [body] + boxes[place:]
+        both = read(drawn)
+        np.testing.assert_array_equal(np.stack(both.mu_update), np.stack(read(boxes).mu_update))
+        np.testing.assert_array_equal(np.stack(both.tensor.eps), np.stack(read(drawn, unit=True).tensor.eps))
+    for boxes, body in (([corner], (ball(7, 1.8), "glass")), ([host, pocket], (ball(6, 3.2), "glass")),
+                        ([pocket, host], (ball(6, 1.7), "glass")), ([host], (ball(2, 1.7), "like"))):
+        with pytest.raises(RfxUnsupported, match="Sphere.*is not a Box"):
+            read(boxes + [body])
+
+
+def _absorbed(graded=False, x="periodic", eps=6., poles=()):
+    """A model with an absorber behind z (and x), and the media of the bodies drawn into it."""
+    sim = Simulation(15e9, (.008,) * 3, dx=MM, cpml_layers=4, snap="declared",
+                     boundary=BoundarySpec(x=x, y="periodic", z="cpml"), **({"dz_profile": np.full(8, MM)} if graded else {}))
+    sim.add_material("glass", eps_r=eps, debye_poles=list(poles))
+    for name, mu in (("host", 2.), ("lid", 2.), ("pocket", 1.)):
+        sim.add_material(name, eps_r=4., mu_r=mu)
+    return sim
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("eps", [6., 1.])
+def test_a_body_past_an_absorbing_high_face_is_hidden_only_by_a_box_drawn_past_it(graded, eps):
+    """The absorber repeats the first column of cells past the face that holds a body. An empty ball holds none."""
+    def read(ball, top=8, low=0, host=True):
+        sim = _absorbed(graded, eps=eps)
+        if host:
+            sim.add(Box((0., 0., 0.), (.008,) * 3), material="host")
+        if ball is not None:
+            sim.add(Sphere((.004, .004, ball * MM), 2.5 * MM), material="glass")
+        sim.add(Box((0., 0., low * MM), (.008, .008, top * MM)), material="lid")
+        return np.stack(_model(sim)[2].mu_update)
+
+    if eps == 1.:
+        np.testing.assert_array_equal(read(8., low=4), read(None, low=4))
+    else:
+        with pytest.raises(RfxUnsupported, match="Sphere 'glass' at an absorbing high face"):
+            read(8., low=4)
+    for ball, ends in ((8., dict(top=9, low=4)), (5.9, dict(low=3)), (0., dict(top=4)), (11.6, {}), (-3.6, {})):
+        np.testing.assert_array_equal(read(ball, **ends), read(None, **ends))
+
+
+@pytest.mark.parametrize("end,poles,refused", [(11., (), True), (8.4, (), False), (8., (), False),
+                                               (8., (DebyePole(delta_eps=3., tau=1e-11),), True)])
+def test_a_rod_in_a_pocket_that_ends_at_two_absorbers(end, poles, refused):
+    """A rod far past z fills the edge behind x and z, and one with a pole the absorber it only touches."""
+    sim = _absorbed(x="cpml", poles=poles)
+    sim.add(Box((0., 0., 0.), (.011, .008, .008)), material="host")
+    sim.add(Box((.003, 0., 0.), (.008,) * 3), material="pocket")
+    boxes = np.stack(_model(sim)[2].mu_update)
+    sim.add(Cylinder((.0064, .004, (end + 2) / 2 * MM), .00155, (end - 2) * MM, axis="z"), material="glass")
+    if refused:
+        with pytest.raises(RfxUnsupported, match="Cylinder 'glass' at an absorbing high face"):
+            _model(sim)
+    else:
+        np.testing.assert_array_equal(np.stack(_model(sim)[2].mu_update), boxes)
+
+
+def test_a_ball_through_a_wall_beside_an_absorber_keeps_its_smoothing():
+    """It changes cells behind the wall only, which no field reads."""
+    sim = _absorbed(x="pec")
+    sim.add(Box((0., 0., 0.), (.011, .008, .008)), material="host")
+    sim.add(Box((.003, 0., 0.), (.008,) * 3), material="pocket")
+    boxes = np.stack(_model(sim)[2].mu_update)
+    sim.add(Sphere((.008, .004, .0055), .0025), material="glass")
+    np.testing.assert_array_equal(np.stack(_model(sim)[2].mu_update), boxes)
+
+
+def test_a_covered_box_with_a_pole_does_not_stop_the_comparison_of_an_absorber():
+    """No cell of the run holds the strong pole, so the time step is that of the other bodies."""
+    sim = _absorbed()
+    sim.add_material("plasma", eps_r=1., lorentz_poles=[LorentzPole(0., 1e9, (2.3 / sim._build_grid().dt) ** 2)])
+    sim.add(Box((0., 0., 0.), (.008, .004, .008)), material="host")
+    boxes = np.stack(_model(sim)[2].mu_update)
+    sim.add(Box((.004, .006, .006), (.005, .007, .007)), material="plasma")
+    sim.add(Sphere((.0045, .0065, .0065), .0014), material="glass")
+    np.testing.assert_array_equal(np.stack(_model(sim)[2].mu_update), boxes)
+
+
+@pytest.mark.parametrize("top,last,end,refused", [(8., 1., 2., True), (9., 1., 2., False), (8., .5, .3, True),
+                                                  (8., 1.5, .6, False)])
+def test_a_rod_past_an_absorbing_face_of_a_traced_axis(top, last, end, refused):
+    """The cells behind the face repeat the last one, whatever its width is."""
+    nominal = np.array([1.] * 7 + [last]) * MM
+    length = float(nominal.sum())
+
+    def total(widths):
+        sim = Simulation(8e9, (.008, .008, length), dx=MM, boundary=BoundarySpec(x="pec", y="pec", z="cpml"), cpml_layers=4,
+                         snap="declared", dz_profile=widths, dt=8e-13, dt_min_cell=.8 * nominal.min(),
+                         nominal_profiles={"z": nominal})
+        sim.add_material("glass", eps_r=6.)
+        sim.add_material("lid", eps_r=4., mu_r=2.)
+        sim.add(Cylinder((.004, .004, (length + end * MM) / 2), .0016, length + end * MM, axis="z"), material="glass")
+        sim.add(Box((.001, .001, 0.), (.007, .007, length + (top - 8.) * MM)), material="lid")
+        sim.add_source((.004, .004, .004), "ey", amplitude_kind="field", waveform=jnp.ones_like)
+        sim.add_probe((.004, .004, .004), "ey")
+        return sim.forward(n_steps=2, skip_preflight=True, checkpoint=False, subpixel_smoothing=True).time_series.sum()
+
+    if refused:
+        with pytest.raises(jax.errors.JaxRuntimeError, match="Cylinder 'glass' at an absorbing high face"):
+            jax.jit(total)(jnp.asarray(nominal)).block_until_ready()
+    else:
+        assert np.isfinite(jax.jit(total)(jnp.asarray(nominal)))
 
 
 @pytest.mark.parametrize("entry", ["run", "forward"])

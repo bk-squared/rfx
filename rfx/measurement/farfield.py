@@ -27,6 +27,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx._internal._precision import HIGHEST
+from rfx.core.jax_utils import setup_zeros
 from rfx.core.scale import over_power_of_two
 from rfx.core.yee import EPS_0, MU_0
 from rfx.errors import RfxRefusal
@@ -528,7 +529,7 @@ def init_ntff_data(box: NTFFBox, *, field_dtype=jnp.float32) -> NTFFData | _Witn
     nj = box.j_hi - box.j_lo
     nk = box.k_hi - box.k_lo
     def _z(shape):
-        return jnp.zeros(shape, dtype=_cdtype)
+        return setup_zeros(shape, _cdtype)
     from rfx.measurement.ntff_witness import allocate_projection
     channels = None if box.witness is None else allocate_projection(box.witness, _cdtype)
     return _ntff_record(channels,
@@ -774,6 +775,23 @@ def accumulate_ntff(
     them exact. (Before this was fixed E was stamped at ``n*dt`` — a full
     step early, so E ran half a step BEHIND H instead of half a step ahead.)
     """
+    weights = None
+    channels = ntff_data.witness_channels
+    if box.witness is not None:
+        weights = getattr(box.witness, "weights", ())
+        if channels is None or len(weights) != 6:
+            raise RfxRefusal('ntff:witness-unprepared: initialize the admitted projection record before stepping')
+    faces, samples = _ntff_step(ntff_data, state, box, dt, step_idx, x_offset=x_offset,
+                              owned_x=owned_x, owned_x_faces=owned_x_faces)
+    if weights is None:
+        return faces
+    from rfx.measurement.ntff_witness import project_face
+    value = sum(project_face(w, x) for w, x in zip(weights, samples, strict=True))
+    return _ntff_record(channels.at[step_idx].set(value), **faces._asdict())
+
+
+def _ntff_step(ntff_data, state, box, dt, step_idx, *, x_offset, owned_x, owned_x_faces):
+    """Sample each owned face once for its DFT and optional instantaneous projection."""
     _cdtype = ntff_data.x_lo.dtype
     from rfx.measurement.dft import phase
     phase_e = phase(step_idx, box.freqs, dt, 'E', dtype=_cdtype)
@@ -872,24 +890,13 @@ def accumulate_ntff(
 
     x_top, y_top, z_top = (lo if whole else hi for whole, lo, hi in zip(
         box.whole_period, (box.i_lo, j0, k0), (box.i_hi, j1, k1)))
-    xl_val = (ph * _x_face(box.i_lo - x_offset, box.w_x_lo)[None]
-              if owned_x_faces[0] else jnp.zeros_like(ntff_data.x_lo))
-    xh_val = (ph * _x_face(x_top - x_offset, box.w_x_hi)[None]
-              if owned_x_faces[1] else jnp.zeros_like(ntff_data.x_hi))
-    yl_val = ph * _y_face(j0, box.w_y_lo)[None]
-    yh_val = ph * _y_face(y_top, box.w_y_hi)[None]
-    zl_val = ph * _z_face(k0, box.w_z_lo)[None]
-    zh_val = ph * _z_face(z_top, box.w_z_hi)[None]
-
-    channels = ntff_data.witness_channels
-    if box.witness is not None:
-        from rfx.measurement.ntff_witness import record_projection
-        channels = record_projection(box.witness, channels, state, step_idx,
-            (_x_face(box.i_lo - x_offset, box.w_x_lo),
-             _x_face(x_top - x_offset, box.w_x_hi),
-             _y_face(j0, box.w_y_lo), _y_face(y_top, box.w_y_hi),
-             _z_face(k0, box.w_z_lo), _z_face(z_top, box.w_z_hi)))
-
+    empty = jnp.zeros((0, k1 - k0, 4), dtype=state.ey.dtype)
+    samples = (
+        _x_face(box.i_lo - x_offset, box.w_x_lo) if owned_x_faces[0] else empty,
+        _x_face(x_top - x_offset, box.w_x_hi) if owned_x_faces[1] else empty,
+        _y_face(j0, box.w_y_lo), _y_face(y_top, box.w_y_hi),
+        _z_face(k0, box.w_z_lo), _z_face(z_top, box.w_z_hi))
+    xl_val, xh_val, yl_val, yh_val, zl_val, zh_val = (ph * x[None] for x in samples)
     c_xl = ntff_data.c_x_lo if ntff_data.c_x_lo is not None else jnp.zeros_like(ntff_data.x_lo)
     c_xh = ntff_data.c_x_hi if ntff_data.c_x_hi is not None else jnp.zeros_like(ntff_data.x_hi)
     c_yl = ntff_data.c_y_lo if ntff_data.c_y_lo is not None else jnp.zeros_like(ntff_data.y_lo)
@@ -904,14 +911,14 @@ def accumulate_ntff(
     new_zl, new_c_zl = _kahan_add(ntff_data.z_lo, c_zl, zl_val)
     new_zh, new_c_zh = _kahan_add(ntff_data.z_hi, c_zh, zh_val)
 
-    return _ntff_record(channels,
+    return NTFFData(
         x_lo=new_xl, x_hi=new_xh,
         y_lo=new_yl, y_hi=new_yh,
         z_lo=new_zl, z_hi=new_zh,
         c_x_lo=new_c_xl, c_x_hi=new_c_xh,
         c_y_lo=new_c_yl, c_y_hi=new_c_yh,
         c_z_lo=new_c_zl, c_z_hi=new_c_zh,
-    )
+    ), samples
 
 
 
@@ -1293,6 +1300,10 @@ def _face_geometry(box, grid):
         yield name, axis, sign, pos_flat, dS_flat
 
 
+_FACE_SUM_BYTES = 2.5e8
+_CELL_SUM_TERMS = 5e8
+
+
 def compute_far_field(
     ntff_data: NTFFData | _WitnessNTFFData,
     box: NTFFBox,
@@ -1311,6 +1322,11 @@ def compute_far_field(
     ``"node"`` (the legacy layout, and the default for a hand-built box) it
     sits at the cell's lower-corner node, which is a left-endpoint
     rectangle rule — first order.
+
+    The cells of a face lie on a lattice, so the phase of a cell is a product
+    of one factor per axis and the sum runs over one axis after the other.
+    The directions are taken in groups that keep the arrays of this sum below
+    250 MB, whatever the size of the pattern.
 
     Automatically dispatches to the JAX-differentiable implementation
     when called inside ``jax.grad`` or other JAX tracing contexts.
@@ -1362,17 +1378,20 @@ def compute_far_field(
 
         J, M = _surface_currents(fields_flat, axis, sign)
 
-        dot = r_flat @ pos_flat.T
-        for fi in range(nf):
-            phase = np.exp(1j * k_arr[fi] * dot)
-            if np.ndim(dS_flat) > 0:
-                J_weighted = J[fi] * dS_flat[:, None]
-                M_weighted = M[fi] * dS_flat[:, None]
-                N_total[fi] += np.einsum("dc,cj->dj", phase, J_weighted)
-                L_total[fi] += np.einsum("dc,cj->dj", phase, M_weighted)
-            else:
-                N_total[fi] += np.einsum("dc,cj->dj", phase, J[fi]) * dS_flat
-                L_total[fi] += np.einsum("dc,cj->dj", phase, M[fi]) * dS_flat
+        n1, n2 = face_np.shape[1:3]
+        lattice = np.asarray(pos_flat).reshape(n1, n2, 3)
+        lines = lattice[:, 0].T, (lattice[0] - lattice[0, 0]).T
+        area = np.broadcast_to(dS_flat, n1 * n2)[:, None]
+        width = max(1, int(_FACE_SUM_BYTES // (32 * (n1 + 7 * n2))))
+        for start in range(0, n_dir, width):
+            part = slice(start, start + width)
+            first, second = (r_flat[part] @ line for line in lines)
+            for fi in range(nf):
+                weighted = np.concatenate([J[fi], M[fi]], axis=-1) * area
+                rows = np.exp(1j * k_arr[fi] * first) @ weighted.reshape(n1, -1)
+                total = np.einsum("db,dbj->dj", np.exp(1j * k_arr[fi] * second), rows.reshape(-1, n2, 6))
+                N_total[fi, part] += total[:, :3]
+                L_total[fi, part] += total[:, 3:]
 
     th_flat = th_hat.reshape(-1, 3)
     ph_flat = ph_hat.reshape(-1, 3)
@@ -1530,9 +1549,12 @@ def compute_far_field_jax(
     says ``"node"`` — but uses ``jnp`` throughout, enabling end-to-end
     differentiation for far-field optimization.
 
-    ``max_phase_bytes`` bounds the (n_freqs, n_directions, n_cells) phase
-    array on the largest face. The transform batches flattened (theta, phi)
-    pairs, then frequency bins if necessary, budgeting 16 bytes per entry.
+    ``max_phase_bytes`` sizes the batches of flattened (theta, phi) pairs, and
+    of frequency bins if necessary. It budgets 16 bytes for each bin, direction
+    and cell of the largest face. Above 5e8 terms (bins x directions x cells of
+    all faces) the sum runs over one axis of a face after the other and never
+    forms that array, so a batch takes less than the budget on a face of eight
+    or more cells a side. Below, it adds cell by cell, which compiles faster.
     The smallest batch is one direction and one bin over the full face.
     Each sum over surface cells is independent, so splitting changes only
     floating-point rounding. Pass ``float("inf")`` to force a single pass.
@@ -1560,6 +1582,7 @@ def compute_far_field_jax(
     ph_hat = jnp.stack([-sph, cph, jnp.zeros_like(sth)], axis=-1)
     nd = theta.size * phi.size
     n_cells = max((f.shape[1] * f.shape[2] for f in faces), default=0)
+    by_cell = nf * nd * sum(f.shape[1] * f.shape[2] for f in faces) <= _CELL_SUM_TERMS
     bin_width, direction_width = nf, nd
     if nf and nd and n_cells and np.isfinite(max_phase_bytes):
         capacity = max(1, int(max_phase_bytes // (16 * n_cells)))
@@ -1571,8 +1594,12 @@ def compute_far_field_jax(
             cdtype, directions, k, *stacked)
         zeros = jnp.zeros((k.size, directions.shape[0], 6), dtype=acc_dtype)
 
+        if stacked is None:
+            return zeros
+        J, M, pos, w = stacked
+
         @jax.checkpoint
-        def face_step(carry, face):
+        def cell_step(carry, face):
             J, M, pos, w = face
             dot = jnp.matmul(directions, pos.T, precision=HIGHEST)
             phase = jnp.exp(1j * k[:, None, None] * dot[None, :, :])
@@ -1580,9 +1607,35 @@ def compute_far_field_jax(
             contribution = jnp.einsum("fdc,fcj->fdj", phase, currents, precision=HIGHEST)
             return (carry + contribution).astype(acc_dtype), None
 
-        if stacked is None:
-            return zeros
-        totals, _ = jax.lax.scan(face_step, zeros, stacked, unroll=1)
+        if by_cell:
+            return jax.lax.scan(cell_step, zeros, stacked, unroll=1)[0]
+        shapes = [np.shape(face)[1:3] for face in _read_faces(ntff_data).values()]
+        most = tuple(np.max([sorted(shape, reverse=True) for shape in shapes], axis=0))
+
+        def turn(points):
+            return jnp.exp(1j * k[:, None, None] * jnp.matmul(directions, points.T, precision=HIGHEST)[None])
+
+        def lattice(i, n1, n2):
+            n, points = n1 * n2, pos[i, :n1 * n2].reshape(n1, n2, 3)
+            currents = jnp.concatenate((J[i, :, :n], M[i, :, :n]), axis=-1) * w[i, None, :n, None]
+            currents = currents.reshape(k.size, n1, n2, 6)
+            if n2 > n1:
+                n1, n2, points, currents = n2, n1, points.swapaxes(0, 1), currents.swapaxes(1, 2)
+            pad = most[0] - n1, most[1] - n2
+            currents = jnp.pad(currents, ((0, 0), (0, pad[0]), (0, pad[1]), (0, 0)))
+            return (currents.reshape(k.size, most[0], -1),
+                    jnp.pad(points[:, 0], ((0, pad[0]), (0, 0))),
+                    jnp.pad(points[0] - points[0, 0], ((0, pad[1]), (0, 0))))
+
+        @jax.checkpoint
+        def face_step(carry, face):
+            currents, first, second = face
+            rows = jnp.matmul(turn(first), currents, precision=HIGHEST).reshape(k.size, -1, most[1], 6)
+            total = jnp.einsum("fdb,fdbj->fdj", turn(second), rows, precision=HIGHEST)
+            return (carry + total).astype(acc_dtype), None
+
+        faces = jax.tree.map(lambda *parts: jnp.stack(parts), *(lattice(i, *shape) for i, shape in enumerate(shapes)))
+        totals, _ = jax.lax.scan(face_step, zeros, faces, unroll=1)
         return totals
 
     def chunks(values, width):

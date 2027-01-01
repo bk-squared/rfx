@@ -336,6 +336,13 @@ def pad_pole_tree(tree, plan):
     return jax.tree_util.tree_map(lambda leaf: pad_cells(leaf, plan, 0.0), tree)
 
 
+def pad_pole_fields(coeffs, pad):
+    """Pad the whole-grid fields; a pole field held on its box keeps its place in the padded field."""
+    whole = ("loss", "cb") if hasattr(coeffs, "relax") else ("loss", "cb", "cc")
+    return coeffs._replace(**{name: pad(getattr(coeffs, name), name) for name in coeffs._fields
+                              if name != "box" and (coeffs.box is None or name in whole)})
+
+
 def pad_pole_coeffs(debye, lorentz, plan, dt):
     """The pole coefficients a step reads, padded: ``(debye, lorentz)``.
 
@@ -346,15 +353,15 @@ def pad_pole_coeffs(debye, lorentz, plan, dt):
     which calls ``init_debye`` / ``init_lorentz`` on a one-cell vacuum material).
     """
     if debye is None or lorentz is None:
-        return tuple(None if c is None else pad_pole_tree(c, plan) for c in (debye, lorentz))
+        return tuple(None if c is None else pad_pole_fields(c, lambda leaf, _: pad_pole_tree(leaf, plan))
+                     for c in (debye, lorentz))
     import jax
     from rfx.stepping.slab import vacuum_dispersion_values
 
     def vacuum(coeffs):
         values = vacuum_dispersion_values(coeffs, dt)
-        return coeffs._replace(**{name: jax.tree_util.tree_map(
-            lambda leaf, v=values[name]: pad_cells(leaf, plan, v), getattr(coeffs, name))
-            for name in coeffs._fields})
+        return pad_pole_fields(coeffs, lambda field, name: jax.tree_util.tree_map(
+            lambda leaf: pad_cells(leaf, plan, values[name]), field))
 
     return vacuum(debye), vacuum(lorentz)
 
@@ -369,7 +376,8 @@ _CARRY_PASS = frozenset({
     '_wire_sparam_comp', '_lumped_sparam_comp', '_wire_refplane_comp', '_coax_sparam_comp',
     "ntff", "current_moments", "dft_planes", "flux_monitors", "waveguide_port_accs",
     "wire_sparam_accs", "lumped_sparam_accs", "wire_refplane_accs", "rlc_states",
-    "dft_time_records", "sparam_time_records", "coax_sparam_accs", "coax_time_records", "energy_windows"})
+    "dft_time_records", "sparam_time_records", "coax_sparam_accs", "coax_time_records",
+    "msl_time_records", "energy_windows"})
 
 
 def pad_carry(carry, plan):
@@ -443,7 +451,7 @@ def _pad_factors(factors, plan):
 
 
 _INVARIANT_PASS = frozenset({"probe_table", "port_table", "waveguide_table",
-                             "coax_table", "coax_freqs"})
+                             "coax_table", "coax_freqs", "msl_table"})
 
 
 def pad_invariants(invariants, plan):
@@ -476,8 +484,7 @@ def pad_invariants(invariants, plan):
 
 def pad_context(ctx, plan):
     """The step context with its per-cell operands padded and the plan attached."""
-    for name in ("fast_coeffs", "tfsf_cfg", "design_occupancy",
-                 "sheet_impedance", "bloch"):
+    for name in ("tfsf_cfg", "design_occupancy", "sheet_impedance", "bloch"):
         if getattr(ctx, name) is not None:
             raise NotImplementedError(f"vector padding: uniform step with {name} not padded yet")
     poles = pad_pole_coeffs(ctx.debye_coeffs, ctx.lorentz_coeffs, plan, ctx.dt)
