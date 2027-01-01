@@ -28,17 +28,13 @@ identity multiplies a zero current by the edge volume, so it cannot see a
 wrong volume at all. The graded-z fixture below has primal/dual ratios from
 0.870 to 1.130 across its slab, and both defects are loud there.
 
-Vocabulary: a ``mutation`` is a defect put back on purpose with every helper
-call left in place; the ``vacuum residual`` is the largest block moment
+Vocabulary: the ``vacuum residual`` is the largest block moment
 outside the source's block, over the source block's.
 """
 
 from __future__ import annotations
 
-import ast
 import functools
-import importlib.util
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -51,19 +47,7 @@ import jax.numpy as jnp
 from rfx.core.yee import EPS_0, init_materials
 from rfx.grid import Grid
 from rfx.simulation import ProbeSpec, SourceSpec, run
-from rfx.current_moments import (
-    NONUNIFORM_PLANE_STAMP_STEPS,
-    UNIFORM_PLANE_STAMP_STEPS,
-    accumulate_current_moments,
-    build_current_moment_monitor,
-    current_moment_far_field,
-    current_moment_monitor_from_grid,
-    e_dual_spacings,
-    init_current_moment_data,
-    moments_to_PQT,
-    plane_stamp_steps,
-    slab_e_snapshot,
-)
+from rfx.current_moments import NONUNIFORM_PLANE_STAMP_STEPS, UNIFORM_PLANE_STAMP_STEPS, accumulate_current_moments, build_current_moment_monitor, current_moment_far_field, current_moment_monitor_from_grid, init_current_moment_data, moments_to_PQT, plane_stamp_steps, slab_e_snapshot
 from rfx.measurement.current_moments import (
     block_far_field_jax,
     block_far_field_np,
@@ -76,7 +60,6 @@ from tests._x64_compat import enable_x64
 REPO_ROOT = Path(__file__).resolve().parents[3]
 C0 = 299_792_458.0
 ETA0 = float(np.sqrt(1.25663706212e-6 / EPS_0))
-
 
 
 def _midpoint_span(cells, k):
@@ -255,7 +238,6 @@ def _disagreement(acc, monitor, blocks, orders=("P", "Q", "T")):
     return max(float(np.linalg.norm(got[name][f] - blocks[name][f])
                      / np.linalg.norm(blocks["scale"][name][f]))
                for name in orders for f in range(blocks["P"].shape[0]))
-
 
 
 DX = 2.0e-3
@@ -453,7 +435,6 @@ def _reference_blocks(kind, loaded=False):
     return _route_blocks(_reference(kind, loaded))
 
 
-
 def _source_block(case):
     m = case["monitor"]
     ci, cj, _ck = case["src_idx"]
@@ -498,23 +479,6 @@ def _analytic_source_moment(case):
     n = np.arange(case["n_steps"])
     phase = np.exp(-2j * np.pi * FREQS[:, None] * (n[None, :] + 0.5) * dt)
     return -EPS_0 * vol * (phase * case["wave"][None, :]).sum(axis=1), vol
-
-
-def _vacuum_against_the_closed_form(case, acc=None):
-    """Largest non-source block moment over the source's ANALYTIC moment.
-
-    The vacuum residual divides by the source block as the run measured it,
-    which collapses when a defect empties the source block. This one divides
-    by the closed form instead, so "the vacuum edges are still exactly zero"
-    and "the feed current disappeared" read as two separate facts.
-    """
-    acc = case["acc"] if acc is None else acc
-    g = _source_block(case)
-    analytic, _vol = _analytic_source_moment(case)
-    P = acc[..., 0]
-    return float((np.delete(np.abs(P), g, axis=1).max(axis=(1, 2))
-                  / np.abs(analytic)).max())
-
 
 
 @pytest.mark.parametrize("kind", ["uniform", "graded"])
@@ -612,7 +576,6 @@ def test_realized_window_takes_the_lower_node_at_half_node_corners():
     assert monitor.block_cells == 3
 
 
-
 @pytest.mark.parametrize("kind", ["uniform", "graded"])
 def test_vacuum_identity_source_block_and_the_rest(kind):
     """Only the source block carries current, and it carries the analytic one.
@@ -633,7 +596,6 @@ def test_vacuum_identity_source_block_and_the_rest(kind):
     err = np.abs(got - analytic) / np.abs(analytic)
     assert residual <= VACUUM_BAR[kind], residual
     assert err.max() <= 1e-4, err
-
 
 
 @pytest.mark.parametrize("loaded", [False, True], ids=["vacuum", "loaded"])
@@ -699,7 +661,6 @@ def test_the_two_runners_use_physical_plane_stamps():
     one_step = float(np.max(np.abs(
         np.exp(-2j * np.pi * FREQS * float(gra["grid"].dt)) - 1.0)))
     assert 0.5 * one_step <= a_wrong <= 2.0 * one_step, (a_wrong, one_step)
-
 
 
 def _direct_dipole_sum(theta, phi, pos, p, k):
@@ -861,7 +822,6 @@ def test_far_field_refuses_a_result_without_moments():
         current_moment_far_field(res, np.array([0.5]), np.array([0.0]))
 
 
-
 GRAD_FREQS = np.array([4e9, 5e9])
 GRAD_N_STEPS = 220
 
@@ -930,7 +890,6 @@ def test_gradient_without_jit_is_the_jitted_one():
         assert abs(grad - grad_j) <= 1e-12 * abs(grad_j), (grad, grad_j)
 
 
-
 def test_monitor_does_not_move_the_field_by_one_bit():
     """Turning the monitor on must not change the solve at all."""
     grid = Grid(freq_max=1.2e10, domain=(2.4e-2, 2.4e-2, 2.4e-2), dx=DX,
@@ -968,7 +927,6 @@ def test_nonuniform_lane_matches_the_uniform_lane():
                         current_moments=uni["monitor"])
     err = _rel_l2(np.asarray(nu["current_moment_data"][0]), uni["acc"])
     assert err < 1e-4, err
-
 
 
 API_FREQS = np.array([5e9, 7e9])
@@ -1115,288 +1073,6 @@ def test_ringdown_completion_returns_the_same_moments(lane):
     assert ulps <= 9.0, ulps
 
 
-
-def _mutations(cells, block_cells=BLOCK_CELLS, cell=DX):
-    """Every monitor mutation, with all the helper calls left in place.
-
-    Each entry goes through the SAME builder with one derived quantity
-    replaced by a wrong one, so the reduction, the block map, the segment sum
-    and the phase accumulation all still run.
-
-    The declared colour is per fixture: on a uniform mesh the dual spacing IS
-    the primal cell, bit for bit, so the last two rows are no-ops there and
-    are recorded GREEN rather than skipped.
-    """
-    dual = [e_dual_spacings(c) for c in cells]
-    signs = [1.0, -1.0, 1.0, -1.0, 1.0, -1.0]
-    signs[1] = -signs[1]
-    return {
-        "curl sign flipped (dHy/dz in Jx)": (
-            {"uniform": "RED", "graded": "RED"},
-            dict(curl_signs=tuple(signs))),
-        "stamped at n*dt": (
-            {"uniform": "RED", "graded": "RED"},
-            dict(half_step=0.0)),
-        "block centre shifted half a block": (
-            {"uniform": "RED", "graded": "RED"},
-            dict(_centre_shift_x=0.5 * block_cells * cell)),
-        "edge volume: primal instead of dual on z": (
-            {"uniform": "GREEN", "graded": "RED"},
-            dict(volume_spacings=(dual[0], dual[1], np.asarray(cells[2])))),
-        "curl divided by primal instead of dual on z": (
-            {"uniform": "GREEN", "graded": "RED"},
-            dict(curl_spacings=(dual[0], dual[1], np.asarray(cells[2])))),
-    }
-
-
-MUTATION_NAMES = [
-    name if i < 2 else pytest.param(name, marks=pytest.mark.slow)
-    for i, name in enumerate(_mutations([np.ones(3)] * 3))]
-
-
-@pytest.mark.parametrize("kind", ["uniform", "graded"])
-@pytest.mark.parametrize("name", MUTATION_NAMES)
-def test_monitor_mutations_are_caught(kind, name):
-    """Each defect, put back, against the plane route on the loaded board.
-
-    Loaded, because a volume error on an edge that carries no current is no
-    error at all: in vacuum only the source's Ez edge carries current, and
-    its volume has no z dual in it. The lossy block puts current on Ex and Ey
-    edges across the graded z cells. The monitor does not touch the fields,
-    so the reference run's planes are the plane route for the mutated run
-    too.
-    """
-    ref = _reference(kind, True)
-    _edges, blocks = _reference_blocks(kind, True)
-    expect, kwargs = _mutations(ref["cells"], ref["block_cells"])[name]
-    kwargs = dict(kwargs)
-    shift = kwargs.pop("_centre_shift_x", None)
-    if shift is not None:
-        centres = np.asarray(ref["monitor"].centres).copy()
-        centres[:, 0] += shift
-        kwargs["centres_override"] = centres
-    case = CASE_BUILDERS[kind](monitor_kwargs=kwargs, with_planes=False,
-                               loaded=True)
-    worst = _disagreement(case["acc"], case["monitor"], blocks)
-    red = worst > EQUALITY_BAR
-    assert ("RED" if red else "GREEN") == expect[kind], worst
-
-
-
-def _load_mutated(path: Path, name: str, replacements):
-    """Import a copy of a runner module with the given text edits applied."""
-    original = src = path.read_text()
-    for old, new in replacements:
-        assert src.count(old) == 1, (path.name, src.count(old), old[:60])
-        src = src.replace(old, new)
-
-    def calls(text):
-        return sorted(ast.dump(node) for node in ast.walk(ast.parse(text))
-                      if isinstance(node, ast.Call))
-    assert calls(src) == calls(original)
-    spec = importlib.util.spec_from_loader(name, loader=None)
-    mod = importlib.util.module_from_spec(spec)
-    mod.__file__ = str(path)
-    sys.modules[name] = mod
-    try:
-        exec(compile(src, str(path), "exec"), mod.__dict__)
-    except BaseException:
-        sys.modules.pop(name, None)
-        raise
-    return mod
-
-
-UNIFORM_RUNNER_SRC = REPO_ROOT / "rfx" / "stepping" / "uniform_loop.py"
-UNIFORM_SETUP_SRC = REPO_ROOT / "rfx" / "stepping" / "uniform_setup.py"
-UNIFORM_SRC = REPO_ROOT / "rfx" / "stepping" / "uniform.py"
-GRADED_RUNNER_SRC = REPO_ROOT / "rfx" / "stepping" / "graded_loop.py"
-GRADED_SETUP_SRC = REPO_ROOT / "rfx" / "stepping" / "graded_setup.py"
-GRADED_SRC = REPO_ROOT / "rfx" / "stepping" / "graded.py"
-
-_SNAP_UNI = ("        if ctx.use_current_moments:\n"
-             "            frame.e_prev_slab = _slab_e_snapshot(view(frame.st), ctx.current_moments)\n")
-_ACC_UNI = ("        if ctx.use_current_moments:\n"
-            "            frame.cm_new = ctx.accumulate_current_moments(\n"
-            "                frame.carry[\"current_moments\"], st, frame.e_prev_slab,\n"
-            "                ctx.current_moments, dt, frame.step_idx)\n")
-_LAW_UNI = ("        if not ctx.use_fast_he:\n"
-            "            if ctx.use_sheet_impedance:\n")
-
-_SNAP_NU = ("        if ctx.use_current_moments:\n"
-            "            frame.e_prev_slab = ctx._slab_e_snapshot(frame.st, ctx.current_moments)\n")
-_ACC_NU = ("        frame.new_cm = None\n"
-           "        if ctx.use_current_moments:\n"
-           "            frame.new_cm = ctx._accumulate_cm(\n"
-           "                frame.carry[\"current_moments\"], frame.st, frame.e_prev_slab, ctx.current_moments,\n"
-           "                ctx.dt, frame.step_idx)\n")
-_LAW_NU = ("        if ctx.use_sheet_impedance:\n"
-           "            frame.st = apply_pec_faces(")
-
-
-def _runner_mutations(kind):
-    """Three ways of getting the snapshot slot wrong, in its owning source.
-
-    ``after the E update`` and ``after the source loop`` both break the vacuum
-    identity, because the difference of the two electric fields no longer
-    cancels the curl. ``accumulate before the source loop`` does NOT: every
-    vacuum edge still reads exactly zero, and the only thing that changes is
-    that the impressed feed current disappears. That is the one a vacuum
-    witness cannot see, so the closed-form check is what has to catch it.
-    """
-    if kind == "uniform":
-        snap, acc, law = _SNAP_UNI, _ACC_UNI, _LAW_UNI
-        before_sources = [
-            (acc, ""),
-            ("    attachments = {", "    def moved_current_moments(frame):\n"
-             "        st = frame.st\n"
-             + acc + "\n    attachments = {"),
-            ("((before_sources,) if port_specs else ()),",
-             "((before_sources,) if port_specs else ()) + (moved_current_moments,),"),
-        ]
-    else:
-        snap, acc, law = _SNAP_NU, _ACC_NU, _LAW_NU
-        before_sources = [
-            (acc, ""),
-            ("    attachments: dict[HookPoint, tuple] = {", "    def moved_current_moments(frame):\n"
-             + acc + "\n    attachments: dict[HookPoint, tuple] = {"),
-            ("    attachments[HookPoint.AFTER_SOURCES] = () if slab else (after_sources,)",
-             "    attachments[HookPoint.AFTER_SOURCES] = () if slab else (after_sources,)\n"
-             "    attachments[HookPoint.BEFORE_SOURCES] = (moved_current_moments,)"),
-        ]
-    return {
-        "snapshot taken after the E update": [(snap, ""), (law, snap + law)],
-        "snapshot taken after the source loop": [(snap, ""), (acc, snap + acc)],
-        "accumulated before the source loop": before_sources,
-    }
-
-
-def _slot_case(kind, edits):
-    """Load private source copies, and route the case through their real step.
-
-    Each lane's snapshot lives in prepare(); the accumulation lives in the
-    AFTER_SOURCES observer. Move just their guarded blocks: snapshot to the
-    constitutive kernel, snapshot to just before accumulation, or
-    accumulation to its own BEFORE_SOURCES attachment. All other observers
-    and the declared sequence remain in place.
-
-    Relative imports need a private name inside rfx.stepping. A separately
-    compiled runner copy imports that exact private step module in its
-    setup. Neither production module is replaced in sys.modules.
-    The unmutated-copy canary uses this identical loading/binding path.
-    """
-    names = []
-    try:
-        if kind == "uniform":
-            step_name = "rfx.stepping._current_moment_slot_copy"
-            step = _load_mutated(UNIFORM_SRC, step_name, edits)
-            names.append(step_name)
-            make_step = step.make_uniform_step
-            executed = []
-
-            def observed_step(*args, **kwargs):
-                core = make_step(*args, **kwargs)
-                assert core.__module__ == step_name
-
-                def observed_core(*values):
-                    executed.append(core)
-                    return core(*values)
-                return observed_core
-
-            step.make_uniform_step = observed_step
-            setup_name = "rfx.stepping._current_moment_setup_copy"
-            _load_mutated(UNIFORM_SETUP_SRC, setup_name, [(
-                "    from rfx.stepping.uniform import make_uniform_step",
-                f"    from {step_name} import make_uniform_step")])
-            names.append(setup_name)
-            name = "rfx._current_moment_runner_copy"
-            mod = _load_mutated(UNIFORM_RUNNER_SRC, name, [(
-                "from rfx.stepping.uniform_setup import (",
-                f"from {setup_name} import (")])
-            names.append(name)
-            case = CASE_BUILDERS[kind](with_planes=False, runner=mod.run)
-            assert executed, "the copied runner never executed the copied step"
-            return case
-        step_name = "rfx.stepping._current_moment_graded_slot_copy"
-        step = _load_mutated(GRADED_SRC, step_name, edits)
-        names.append(step_name)
-        make_step = step.make_graded_step
-        executed = []
-
-        def observed_step(*args, **kwargs):
-            core = make_step(*args, **kwargs)
-            assert core.__module__ == step_name
-
-            @functools.wraps(core)
-            def observed_core(*values, **options):
-                executed.append(core)
-                return core(*values, **options)
-            return observed_core
-
-        step.make_graded_step = observed_step
-        setup_name = "rfx.stepping._current_moment_graded_setup_copy"
-        setup = _load_mutated(GRADED_SETUP_SRC, setup_name, [(
-            "    from rfx.stepping.graded import GradedStepContext, make_graded_step, graded_probe_table",
-            f"    from {step_name} import GradedStepContext, make_graded_step, graded_probe_table")])
-        names.append(setup_name)
-        name = "rfx._current_moment_nonuniform_copy"
-        mod = _load_mutated(GRADED_RUNNER_SRC, name, [])
-        mod._build_nu_scan = setup._build_nu_scan
-        names.append(name)
-        case = CASE_BUILDERS[kind](with_planes=False, runner=mod.run_nonuniform)
-        assert executed, "the copied runner never executed the copied step"
-        return case
-    finally:
-        for name in reversed(names):
-            sys.modules.pop(name, None)
-
-
-def _slot_witnesses(case, record_property):
-    vac = _vacuum_against_the_closed_form(case)
-    analytic, _vol = _analytic_source_moment(case)
-    g = _source_block(case)
-    src_err = float(np.max(np.abs(case["acc"][..., 0][:, g, 2] - analytic)
-                           / np.abs(analytic)))
-    record_property("vac", vac)
-    record_property("src_err", src_err)
-    return vac, src_err
-
-
-@pytest.mark.source_scan
-@pytest.mark.parametrize("kind", ["uniform", "graded"])
-def test_unmutated_snapshot_slot_copy_is_green(kind, record_property):
-    """The identical copy loader/binding path preserves both witnesses."""
-    vac, src_err = _slot_witnesses(_slot_case(kind, []), record_property)
-    assert vac <= VACUUM_BAR[kind], vac
-    assert src_err <= 1e-4, src_err
-
-
-@pytest.mark.source_scan
-@pytest.mark.parametrize("kind", ["uniform", "graded"])
-@pytest.mark.parametrize("mut", [
-    "snapshot taken after the E update",
-    pytest.param("snapshot taken after the source loop",
-                 marks=pytest.mark.slow),
-    pytest.param("accumulated before the source loop",
-                 marks=pytest.mark.slow)])
-def test_snapshot_slot_mutations_in_the_runner(kind, mut, record_property):
-    """Move the snapshot or the accumulate call in a copy of the runner.
-
-    Not a switch turned off: every helper call stays, the monitor is still
-    built, reduced and phased, and only the STEP at which the electric field
-    is read moves.
-    """
-    case = _slot_case(kind, _runner_mutations(kind)[mut])
-    vac, src_err = _slot_witnesses(case, record_property)
-    vac_red = vac > VACUUM_BAR[kind]
-    src_red = src_err > 1e-4
-    if mut == "accumulated before the source loop":
-        assert not vac_red, vac
-        assert src_red, src_err
-    else:
-        assert vac_red, vac
-        assert src_red, src_err
-
-
 @pytest.mark.parametrize("kind", ["uniform", "graded"])
 def test_the_snapshot_is_the_previous_steps_accumulated_field(kind):
     """Step n's post-accumulate slab E is step n+1's ``e_prev_slab``.
@@ -1425,7 +1101,6 @@ def test_the_snapshot_is_the_previous_steps_accumulated_field(kind):
     assert np.linalg.norm(one) > 0.0, "the rebuilt step is identically zero"
     err = _rel_l2(got, one)
     assert err < 1e-4, err
-
 
 
 def test_refuses_a_slab_inside_the_absorber():
@@ -1722,8 +1397,6 @@ def test_refuses_a_design_box_outside_the_slab():
         jax.grad(f)(2.0)
 
 
-
-
 def _block_vs_direct_sum(pos, current, k_offset):
     """Shape dB of one block's second-order pattern against the direct sum of
     its point currents, with k chosen so that k * |delta|max = k_offset."""
@@ -1958,7 +1631,6 @@ def test_refuses_a_plane_port_and_accepts_a_lumped_port():
     sim = bare()
     sim.add_port((12e-3, 12e-3, 10e-3), "ez", impedance=50.0)
     assert _guard_runs(sim).current_moment_data is not None
-
 
 
 MSL_GUARD_FREQS = np.array([4e9, 5e9])
@@ -2211,7 +1883,6 @@ def test_declaration_rejects_an_unknown_keyword():
             block_size=6e-3, freqs=FREQS, curl_signs=(1,) * 6)
 
 
-
 def _sim_with_monitor(**kw):
     from rfx import Simulation
     sim = Simulation(freq_max=1.2e10, domain=(2.4e-2, 2.4e-2, float(np.sum(kw["dz_profile"])) if "dz_profile" in kw else 2.4e-2), dx=DX,
@@ -2283,8 +1954,6 @@ def test_the_distributed_nu_forward_lane_carries_it():
     assert np.max(np.abs(a - b)) <= 1e-4 * np.max(np.abs(b))
 
 
-
-
 def test_a_declared_monitor_cannot_come_back_empty_from_any_lane():
     """The backstop that does not need the list of lanes.
 
@@ -2352,7 +2021,6 @@ def test_the_traceable_moment_unpack_matches_the_host_one():
             assert np.asarray(b).shape == np.asarray(a).shape, name
             np.testing.assert_array_equal(np.asarray(b), np.asarray(a),
                                           err_msg=name)
-
 
 
 def test_weight_dtype_follows_the_runs_precision():

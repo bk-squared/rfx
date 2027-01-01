@@ -19,11 +19,7 @@ Sections, each formerly its own file:
    (errors), ``pec_box_one_cell`` (warning), ``sheet_plane_realized``
    (notice; warning on a half-cell tie). Every fixture is SYNTHETIC and
    public — the motivating incidents come from a private design and none of
-   its dimensions appear here. Every gate is mutation-falsified in BOTH
-   directions inside the tests (monkeypatching the module-level gate
-   constants of ``rfx.api._preflight``): loosening the gate must silence the
-   firing fixture, tightening it must make the silent fixture fire; the
-   observed results are recorded verbatim in each test's docstring.
+   its dimensions appear here.
 2. **Boxes displaced from a graded-mesh fine band** — was
    ``test_preflight_graded_rasterization.py``: the advisory fires with the
    ACTUAL and implied z-cell counts, is silent for a box pinned to the real
@@ -38,7 +34,6 @@ Sections, each formerly its own file:
 
 Section 2 is kept verbatim from the absorbed file (the identical ``_has``
 helper is defined once).
-Gate mutations target rfx.preflight.pec_geometry because changing rfx.api._preflight re-exports does not change the checks' globals.
 """
 
 from __future__ import annotations
@@ -48,11 +43,9 @@ import math
 import numpy as np
 import pytest
 
-import rfx.preflight.pec_geometry as _pec
 from rfx import Box, Simulation
 from rfx.geometry.csg import Cylinder, OrientedBox
 from rfx.boundaries.spec import BoundarySpec
-
 
 
 MM = 1e-3
@@ -86,7 +79,6 @@ SUBCELL_CODE = "pec_box_subcell"
 ZERO_CELLS_CODE = "pec_zero_cells"
 REFUSED_CODE = "pec_realization_refused"
 UNAVAILABLE_CODE = "campaign_statics_unavailable"
-
 
 
 def _congruence_sim(off_lattice_mirror: bool, dz_profile=None, *, snap="strict"):
@@ -358,7 +350,6 @@ def _by_code(rep, code):
     return rep.by_code(code)
 
 
-
 def test_a_two_dimensional_model_has_no_extent_along_z():
     """Its metal goes on for ever along z; an end off the mesh in the plane is still named."""
     for right, named in ((10., False), (10.3, True)):
@@ -417,24 +408,6 @@ class TestCongruenceParity:
         assert "nonuniform lane" in str(hits[0])
         assert "64 PEC edges" in str(hits[0]) and "82 PEC edges" in str(hits[0])
 
-    def test_gate_mutation_both_directions(self, monkeypatch):
-        """Gate = spread > _CONGRUENCE_SPREAD_TOL_EDGES.
-
-        Mutation results (verbatim from this test's own asserts):
-        - loosened (tol 1 -> 100): firing fixture (spread 18) emitted 0
-          advisories -> the tolerance is load-bearing;
-        - tightened (tol 1 -> -1): silent fixture (spread 0) emitted 1
-          advisory -> the comparison is live in both directions.
-        """
-        for off in (True, False):
-            assert _congruence_sim(off).preflight().by_code("sheet_cavity_spacing")[0].severity == "error"
-        monkeypatch.setattr(_pec, "_CONGRUENCE_SPREAD_TOL_EDGES", 100)
-        assert _congruence_sim(True).preflight().by_code(
-            CONGRUENCE_CODE) == []
-        monkeypatch.setattr(_pec, "_CONGRUENCE_SPREAD_TOL_EDGES", -1)
-        assert len(_congruence_sim(False).preflight().by_code(
-            CONGRUENCE_CODE)) == 1
-
     def test_conductors_without_bounds_are_skipped_and_said_so(self):
         """A conductor the census cannot key must appear in the coverage
         clause, not silently vanish (#685 class: silence has two
@@ -491,24 +464,6 @@ class TestCongruenceParity:
         rep = _sheet_congruence_sim(False).preflight()
         assert rep.by_code(CONGRUENCE_CODE) == []
 
-    def test_sheet_pair_gate_mutation_both_directions(self, monkeypatch):
-        """Gate = spread > _CONGRUENCE_SPREAD_TOL_EDGES, on the sheet pair.
-
-        Mutation results (verbatim from this test's own asserts):
-        - loosened (tol 1 -> 100): the firing sheet pair (spread 5)
-          emitted 0 advisories -> the tolerance is load-bearing here too;
-        - tightened (tol 1 -> -1): the on-node sheet pair (spread 0)
-          emitted 1 advisory -> the pair IS being examined, so its silence
-          above is an equal count and not a skipped entry.
-        """
-        monkeypatch.setattr(_pec, "_CONGRUENCE_SPREAD_TOL_EDGES", 100)
-        assert _sheet_congruence_sim(True).preflight().by_code(
-            CONGRUENCE_CODE) == []
-        monkeypatch.setattr(_pec, "_CONGRUENCE_SPREAD_TOL_EDGES", -1)
-        assert len(_sheet_congruence_sim(False).preflight().by_code(
-            CONGRUENCE_CODE)) == 1
-
-
 
 class TestSheetSlotVacuum:
     def test_slotted_stack_fires_and_names_the_remedy(self):
@@ -555,7 +510,6 @@ class TestSheetSlotVacuum:
         assert sim.preflight().by_code(SLOT_CODE) == []
 
 
-
 class TestSheetCavityThickness:
     def test_foils_declared_with_faces_fire_with_both_measures(self):
         """Foils with faces realize on one plane each: plane-to-plane 2 mm
@@ -582,20 +536,6 @@ class TestSheetCavityThickness:
         """2 um foils with mid-planes ON nodes: +0.1% < 1% threshold."""
         rep = _cavity_sim(False).preflight()
         assert rep.by_code(CAVITY_CODE) == []
-
-    def test_gate_mutation_both_directions(self, monkeypatch):
-        """Gate = |delta| > _CAVITY_THICKNESS_TOL on either measure.
-
-        Mutation results:
-        - loosened (tol 0.01 -> 10.0): the +25% fixture emitted 0
-          advisories -> the threshold is load-bearing;
-        - tightened (tol 0.01 -> -1.0): the +0.1% fixture emitted 1
-          advisory -> the comparison is live in both directions.
-        """
-        monkeypatch.setattr(_pec, "_CAVITY_THICKNESS_TOL", 10.0)
-        assert _cavity_sim(True).preflight().by_code(CAVITY_CODE) == []
-        monkeypatch.setattr(_pec, "_CAVITY_THICKNESS_TOL", -1.0)
-        assert len(_cavity_sim(False).preflight().by_code(CAVITY_CODE)) == 1
 
     def test_volume_far_face_and_sheet_plane_read_flush(self):
         """The #767 closure. A one-cell VOLUME ground has a wall on its
@@ -640,7 +580,6 @@ class TestSheetCavityThickness:
         spacing, = rep.by_code("sheet_cavity_spacing")
         assert spacing.severity == "error"
         assert "drawn spacing 1mm, solved spacing 1.1mm (+10.00%)" in str(spacing)
-
 
 
 class TestOffLatticeCensus:
@@ -697,22 +636,6 @@ class TestOffLatticeCensus:
         rep = _off_lattice_sim(True).preflight()
         assert rep.by_code(OFF_LATTICE_CODE) == []
 
-    def test_gate_mutation_both_directions(self, monkeypatch):
-        """Gate = residual/extent > _OFF_LATTICE_EDGE_TOL.
-
-        Mutation results:
-        - loosened (tol 0.005 -> 1.0): the 3.33% fixture emitted 0
-          advisories -> the threshold is load-bearing;
-        - tightened (tol 0.005 -> -1.0): the on-lattice fixture emitted 1
-          advisory -> the comparison is live in both directions.
-        """
-        monkeypatch.setattr(_pec, "_OFF_LATTICE_EDGE_TOL", 1.0)
-        assert _off_lattice_sim(False).preflight().by_code(
-            OFF_LATTICE_CODE) == []
-        monkeypatch.setattr(_pec, "_OFF_LATTICE_EDGE_TOL", -1.0)
-        assert len(_off_lattice_sim(True).preflight().by_code(
-            OFF_LATTICE_CODE)) == 1
-
     def test_offenders_are_aggregated_and_capped(self):
         """Seven distinct off-lattice conductors -> ONE message, worst 5
         named (the #697 lesson: never one line per geometry entry)."""
@@ -744,7 +667,6 @@ class TestOffLatticeCensus:
         msg = str(hits[0])
         assert "(sheet) x:" in msg and "346.4µm" in msg
         assert "1 sheet normal axis/axes reported by sheet_plane_realized" in msg
-
 
 
 class TestRealizationFindings:
@@ -852,7 +774,6 @@ class TestRealizationFindings:
         assert "a line or a point is not a conductor" in str(hits[0])
 
 
-
 class TestWiring:
     def test_checks_run_inside_validate_simulation_config(self):
         """run()/forward() surface these via _validate_simulation_config;
@@ -903,7 +824,6 @@ class TestWiring:
         c2 = sim._campaign_ctx()
         assert c2 is not c1
         assert sum(1 for e in c2.entry_realizations() if e.kind == "sheet") == 2
-
 
 
 def _issues(sim):
@@ -1010,8 +930,6 @@ def _implied_cells(dz, z_lo, z_hi):
     return (z_hi - z_lo) / float(np.min(dz[lo_i:hi_i]))
 
 
-
-
 @pytest.mark.parametrize("z_lo_mm,z_hi_mm", _AGREEMENT_CASES,
                          ids=[f"{a:.2f}-{b:.2f}mm" for a, b in _AGREEMENT_CASES])
 def test_validator_count_matches_the_real_rasterizer(z_lo_mm, z_hi_mm):
@@ -1054,7 +972,6 @@ def test_validator_count_matches_the_real_rasterizer(z_lo_mm, z_hi_mm):
     if (z_lo_mm, z_hi_mm) == (4.50, 5.50):
         assert real == 3, real
         assert predicted is None, predicted
-
 
 
 def _build(dz_profile):

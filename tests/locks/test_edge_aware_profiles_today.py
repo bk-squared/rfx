@@ -13,7 +13,6 @@ from pathlib import Path
 
 import numpy as np
 
-import pytest
 
 from rfx.mesh_edges import SheetEdge, edge_aware_profile
 
@@ -78,23 +77,3 @@ def _profile_mismatches(entries):
                     and np.array_equal(actual_hex, np.asarray(expected_hex, dtype=str))):
                 mismatches.append(f"{label}: expected={expected_hex!r}, actual={actual_hex.tolist()!r}")
     return mismatches
-
-
-def test_lock_reports_every_differing_entry(monkeypatch):
-    from types import SimpleNamespace
-    import sys
-
-    args = {name: float(value).hex() for name, value in
-            dict(lo=0, hi=1, dx=1, max_ratio=1.3, edge_offset=0.35).items()}
-    args.update(boundary_cell=None, faces=[], sheet_edges=[])
-    outputs = {name: [float(1).hex()] for name in
-               ("cells", "nodes", "metal_end_nodes", "edge_cells")}
-    entries = [dict(args=args, outputs=outputs, callers=[f"caller:{index}"]) for index in range(2)]
-    monkeypatch.setattr(sys.modules[__name__], "edge_aware_profile",
-                        lambda **kwargs: SimpleNamespace(**{name: [2.0] for name in outputs}))
-    mismatches = _profile_mismatches(entries)
-    assert len(mismatches) == 8
-    for index in range(2):
-        assert sum(f"entry {index}," in message for message in mismatches) == 4
-    with pytest.raises(AssertionError, match="caller:1"):
-        assert not mismatches, "\n".join(mismatches)

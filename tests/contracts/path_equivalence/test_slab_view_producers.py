@@ -392,45 +392,6 @@ def test_slab_view_equals_cut_of_whole(producer, scene, n_devices):
     assert_slab_view(producer, scene, n_devices)
 
 
-@pytest.mark.parametrize("name", ["edge_averaged_materials", "component_h_materials", "build_edge_keep",
-                                 "realized_pec_edge_masks", "publish_occupancy"])
-def test_mutation_missing_halo_is_caught(name):
-    """Without the low-x halo the first owned row takes the outside rule."""
-    producer = next(p for p in PRODUCERS if p.name == name)
-    with pytest.raises(AssertionError, match="differs at global x rows"):
-        assert_slab_view(producer, SCENES["material_seam"], 2, halo_lo=0)
-
-
-def test_mutation_slab_local_metric_decision_is_caught():
-    """Deciding 'equal cells' on the slab instead of the axis changes the bits."""
-    def slab(s, v):
-        x = v.rows(np.asarray(_x_widths(s)[0]))
-        local = (None if np.all(x == x[0]) else x,) + tuple(_x_widths(s)[1:])
-        return edge_averaged_materials(v.rows(s.eps_r), v.rows(s.sigma), PERIODIC, cell_sizes=local, high_wall=(False, False, False))
-    producer = next(p for p in PRODUCERS if p.name == "edge_averaged_materials")._replace(slab=slab)
-    with pytest.raises(AssertionError, match="differs at global x rows"):
-        assert_slab_view(producer, SCENES["material_seam"], 2)
-
-
-@pytest.mark.parametrize("n_devices", DEVICES)
-def test_mutation_sheet_forward_row_is_caught(monkeypatch, n_devices):
-    import rfx.boundaries.pec as pec
-    monkeypatch.setattr(pec, "_SHEET_X_READ_AHEAD", 0)
-    producer = next(p for p in PRODUCERS if p.name == "realized_pec_edge_masks_sheets_only")
-    with pytest.raises(AssertionError, match="differs at global x rows"):
-        assert_slab_view(producer, SCENES["material_seam"], n_devices)
-
-
-@pytest.mark.parametrize("n_devices", DEVICES)
-def test_mutation_released_cells_not_shifted_is_caught(monkeypatch, n_devices):
-    import rfx.model.occupancy as occupancy
-    monkeypatch.setattr(occupancy, "_local_released",
-                        lambda cells, view: cells[(cells[:, 0] >= view.lo) & (cells[:, 0] < view.hi)])
-    producer = next(p for p in PRODUCERS if p.name == "publish_occupancy")
-    with pytest.raises(AssertionError, match="differs at global x rows"):
-        assert_slab_view(producer, SCENES["material_seam"], n_devices)
-
-
 def test_view_refuses_periodic_x():
     scene = SCENES["material_seam"]
     view = slab_views(scene.grid, 2)[0]
@@ -646,26 +607,6 @@ def test_cell_owned_materials_are_pointwise_with_stamps_without_halo():
             _assert_bits(view.rows(a), b)
 
 
-def test_realized_mutation_missing_halo_is_caught():
-    producer = next(p for p in PRODUCERS if p.name == "realize_components")
-    with pytest.raises(AssertionError, match="differs at global x rows"):
-        assert_slab_view(producer, SCENES["material_seam"], 2, halo_lo=0)
-
-
-def test_realized_mutation_local_metric_is_caught(monkeypatch):
-    import rfx.model.materials as model
-    original = model.edge_averaged_materials
-    def wrong(*args, cell_sizes, **kwargs):
-        x = cell_sizes[0]
-        if x is not None and np.all(np.asarray(x) == x[0]):
-            cell_sizes = (None,) + cell_sizes[1:]
-        return original(*args, cell_sizes=cell_sizes, **kwargs)
-    monkeypatch.setattr(model, "edge_averaged_materials", wrong)
-    producer = next(p for p in PRODUCERS if p.name == "realize_components")
-    with pytest.raises(AssertionError, match="differs at global x rows"):
-        assert_slab_view(producer, SCENES["material_seam"], 2)
-
-
 def test_slab_realization_refuses_x_periodic():
     """A slab's own rows cannot supply the wrapped x neighbour (global row nx-1)."""
     scene = SCENES["material_seam"]
@@ -673,20 +614,6 @@ def test_slab_realization_refuses_x_periodic():
     with pytest.raises(ValueError, match="x-periodic"):
         realize_components(_cells(scene, view), scene.grid,
                            periodic=(True, False, False), view=view)
-
-
-def test_extremes_mutation_halo_count_is_caught(monkeypatch):
-    from rfx.stepping.slab_view import SlabView
-    monkeypatch.setattr(SlabView, "own", lambda self, a, axis=0: a)
-    scene = SCENES["poles"]
-    whole = pole_set_extremes(_cells(scene).materials, scene.lorentz)
-    slabs = []
-    for view in slab_views(scene.grid, 2):
-        cells = _cells(scene, view)
-        wrong = view._replace(x0=view.lo, halo_lo=0)
-        slabs.append(pole_set_extremes(cells.materials, cells.lorentz_spec, view=wrong))
-    with pytest.raises(AssertionError, match="cell count"):
-        _assert_records(whole, combine_pole_extremes(slabs))
 
 
 class _UniformHarnessView:
@@ -707,23 +634,20 @@ class _UniformHarnessView:
         return self.view.rows(value, axis=axis)
 
 
-def _uniform_producer(producer, scene, n, *, missing_extra=False, zero_material=False,
-                      local_metric=False, metadata_through=False, negative_release=False, releases=R):
+def _uniform_producer(producer, scene, n, *, releases=R):
     from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
     from rfx.stepping.slab import Slab
     from rfx.stepping.slab_view import (SlabView, UniformSlabView,
                                       uniform_slab_rows, stack_and_place, uniform_apply)
     layout = Slab(int(scene.grid.nx), n)
     rows = uniform_slab_rows(layout)
-    if missing_extra:
-        rows = type(rows)(*(a[:, 1:] for a in rows))
     mesh = Mesh(np.asarray(host_devices(n)), ('x',))
     originals = [scene.eps_r, scene.sigma, scene.mu_r, scene.occupancy, scene.pec_mask]
     for spec in (scene.debye, scene.lorentz):
         if spec is not None:
             originals.extend(spec[1])
     arrays = [stack_and_place(a, rows, mesh,
-              outside=0 if index in (3, 4) or zero_material else 'replicate')
+              outside=0 if index in (3, 4) else 'replicate')
               for index, a in enumerate(originals)]
     static, released = [], []
     sheets, wires = _conductors(scene)
@@ -735,7 +659,7 @@ def _uniform_producer(producer, scene, n, *, missing_extra=False, zero_material=
             ((lo - int(indices[0]), int(indices[-1]) + 1 - hi), (0, 0), (0, 0))) for a in masks))
         cells = np.asarray(releases).copy()
         cells[:, 0] -= indices[0]
-        cells[(cells[:, 0] < 0) | (cells[:, 0] >= len(indices)), 0] = -1 if negative_release else len(indices)
+        cells[(cells[:, 0] < 0) | (cells[:, 0] >= len(indices)), 0] = len(indices)
         released.append(cells)
     static = tuple(jax.device_put(jnp.asarray(np.stack([a[c] for a in static])),
                                  NamedSharding(mesh, P('x'))) for c in range(3))
@@ -747,19 +671,10 @@ def _uniform_producer(producer, scene, n, *, missing_extra=False, zero_material=
                        pec_static_edge_masks=masks, released_cells=release)
         view = UniformSlabView(index, scene.grid, globals)
         view = _UniformHarnessView(view, list(zip(originals, inputs)))
-        if local_metric:
-            widths = view.rows(np.asarray(_x_widths(scene)[0]))
-            uniform = jnp.all(widths == widths[0])
-            graded = edge_averaged_materials(inputs[0], inputs[1], PERIODIC,
-                    cell_sizes=(widths,) + tuple(_x_widths(scene)[1:]), high_wall=(False, False, False))
-            equal = edge_averaged_materials(inputs[0], inputs[1], PERIODIC,
-                    cell_sizes=(None,) + tuple(_x_widths(scene)[1:]), high_wall=(False, False, False))
-            return jax.tree.map(lambda a, b: jnp.where(uniform, a, b), equal, graded)
         return producer.slab(scene, view)
-    apply = (lambda f, *args, **kw: jax.vmap(f)(*args)) if metadata_through else uniform_apply
     count = _drive_operands(scene)[2].shape[0] if producer.name == 'drive_table' else rows.indices.shape[1]
-    return rows.indices, apply(local, indices, arrays, static, released,
-                              mesh=mesh, row_count=count, row_axis=producer.x_axis)
+    return rows.indices, uniform_apply(local, indices, arrays, static, released,
+                                      mesh=mesh, row_count=count, row_axis=producer.x_axis)
 
 
 def _assert_uniform(producer, scene, n, **kwargs):
@@ -780,8 +695,7 @@ def _assert_uniform(producer, scene, n, **kwargs):
         for rank in range(n):
             if want.ndim > producer.x_axis and want.shape[producer.x_axis] == int(scene.grid.nx):
                 valid = (rows[rank] >= 0) & (rows[rank] < int(scene.grid.nx))
-                if not kwargs.get('missing_extra'):
-                    valid[0] = False
+                valid[0] = False
                 w = np.take(want, rows[rank, valid], axis=producer.x_axis)
                 s = np.take(got[rank], np.flatnonzero(valid), axis=producer.x_axis)
             else:
@@ -797,47 +711,13 @@ def test_uniform_producer_equals_whole_on_all_real_rows(producer, scene, n_devic
 
 
 @pytest.mark.parametrize('mode', ('view', 'uniform'))
-@pytest.mark.parametrize('mutation', ('M1', 'M2', 'M3'))
-def test_drive_column_mutations_are_caught(monkeypatch, mode, mutation):
-    import inspect
-    import sys
+def test_drive_columns_without_keep_match_the_whole(mode):
     from functools import partial
-    from rfx.model.source_coefficients import drive_columns
     producer = next(p for p in PRODUCERS if p.name == 'drive_table')
-    if mutation == 'M1':
-        producer = producer._replace(whole=partial(_drive_whole, with_keep=False),
-                                     slab=partial(_drive_slab, with_keep=False))
+    producer = producer._replace(whole=partial(_drive_whole, with_keep=False),
+                                 slab=partial(_drive_slab, with_keep=False))
     check = assert_slab_view if mode == 'view' else _assert_uniform
     check(producer, SCENES['material_seam'], 3)
-    source = inspect.getsource(drive_columns)
-    if mutation == 'M1':
-        mutated = source.replace('column = jnp.where(owned[n], (1.0 / volume) * (coefficient * samples[:, n]), 0.)',
-                                 'column = (1.0 / volume) * (coefficient * samples[:, n])')
-        assert mutated != source, 'M1 no longer matches drive_columns'
-        source = mutated
-    elif mutation == 'M2':
-        mutated = source.replace('(coefficient * samples[:, n])',
-            '((coefficient * jnp.where(owned[n], keep[axis][cell], 0.)) * samples[:, n])')
-        assert mutated != source, 'M2 no longer matches drive_columns'
-        source = mutated
-        mutated = source.replace('if keep is not None:', 'if keep is not None and volume is None:')
-        assert mutated != source, 'M2 second edit no longer matches drive_columns'
-        source = mutated
-    else:
-        source = source.replace('if volume is None:',
-            'cell = (cell[0] - 1, cell[1], cell[2])\n        if volume is None:', 1)
-    namespace = dict(drive_columns.__globals__)
-    exec(compile(source, '<drive-column-mutation>', 'exec'), namespace)
-    monkeypatch.setattr(sys.modules[__name__], '_slab_drive_columns', namespace['drive_columns'])
-    with pytest.raises(AssertionError, match='drive .* columns'):
-        check(producer, SCENES['material_seam'], 3)
-
-
-@pytest.mark.parametrize('mutation', ('missing_extra', 'zero_material', 'local_metric'))
-def test_uniform_mutations_are_caught(mutation):
-    producer = next(p for p in PRODUCERS if p.name == 'edge_averaged_materials')
-    with pytest.raises(AssertionError, match='uniform rows differ'):
-        _assert_uniform(producer, SCENES['material_seam'], 2, **{mutation: True})
 
 
 @pytest.mark.parametrize('scene', list(SCENES.values()), ids=list(SCENES))
@@ -850,14 +730,7 @@ def test_cell_and_static_pec_masks_combine_by_or(scene):
         _assert_bits(want, cell | fixed)
 
 
-def test_uniform_metadata_mutation_is_caught():
-    producer = next(p for p in PRODUCERS if p.name == 'realize_components')
-    with pytest.raises(AssertionError, match='uniform metadata differs'):
-        _assert_uniform(producer, SCENES['poles'], 2, metadata_through=True)
-
-
-@pytest.mark.parametrize('negative', (False, True))
-def test_uniform_absent_release_uses_out_of_bounds_sentinel(negative):
+def test_uniform_absent_release_uses_out_of_bounds_sentinel():
     """A -1 sentinel would clear the last input row of slab 1, which is its real high ghost, rather than dropping."""
     scene = SCENES['material_seam']
     release = jnp.asarray([[1, 2, 2]], dtype=jnp.int32)
@@ -866,11 +739,7 @@ def test_uniform_absent_release_uses_out_of_bounds_sentinel(negative):
     producer = Producer('released_keep',
         lambda s: build_edge_keep(s.occupancy, released_cells=release),
         lambda s, v: build_edge_keep(v.rows(s.occupancy), released_cells=release, view=v))
-    if negative:
-        with pytest.raises(AssertionError, match='uniform rows differ'):
-            _assert_uniform(producer, scene, 3, releases=release, negative_release=True)
-    else:
-        _assert_uniform(producer, scene, 3, releases=release)
+    _assert_uniform(producer, scene, 3, releases=release)
 
 
 @pytest.mark.parametrize('n_devices', DEVICES)

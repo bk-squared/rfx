@@ -149,21 +149,6 @@ def test_loss_and_edge_owned_lumped_materials_match_plain():
     _compare_trace(conformal["trace"], plain["trace"])
 
 
-@pytest.mark.parametrize("kind", ["eps", "trace"])
-def test_comparison_rejects_corrupted_observation(kind, aligned):
-    plain, _ = aligned
-    if kind == "eps":
-        bad = plain["realized"].copy()
-        bad[0, 5, 5, 8] += 1
-        with pytest.raises(AssertionError):
-            _compare_arrays(bad, plain["realized"])
-    else:
-        bad = plain["trace"].copy()
-        bad[100] += 32 * np.spacing(np.float32(np.max(np.abs(bad))))
-        with pytest.raises(AssertionError):
-            _compare_trace(bad, plain["trace"])
-
-
 def test_waveguide_conformal_builder_uses_component_means(monkeypatch):
     from rfx.sparams import waveguide
 

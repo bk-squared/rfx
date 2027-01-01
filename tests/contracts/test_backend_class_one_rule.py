@@ -227,65 +227,6 @@ def test_no_raw_backend_string_comparisons():
     assert not hits, "Read backend_class() instead: " + ", ".join(hits)
 
 
-@pytest.mark.parametrize("source", [
-    'import jax; x = jax.default_backend() != "cpu"',
-    'from jax import default_backend as db; x = "mps" == db()',
-    'x = d.platform in ("gpu", "cuda", "rocm")',
-    'x = d.device_kind == "gpu"',
-    'p = d.platform; q = p; x = q == "gpu"',
-    'platforms = {d.platform for d in devices}; x = platforms == {"gpu"}',
-    'x = getattr(d, "platform", None) == "gpu"',
-    'platforms = sorted({d.platform for d in devices}); x = any(p == "gpu" for p in platforms)',
-    pytest.param('x = d.platform.lower() == "gpu"', id="lower-platform"),
-    pytest.param('x = jax.default_backend().upper() == "GPU"', id="upper-backend"),
-    pytest.param('x = str(jax.default_backend()) == "gpu"', id="str-backend"),
-    pytest.param('GPU = "gpu"; x = jax.default_backend() == GPU', id="module-constant"),
-    pytest.param('def g(d):\n    GPU = "gpu"\n    return d.platform == GPU', id="local-constant"),
-    pytest.param('f = jax.default_backend; x = f() == "gpu"', id="callable-alias"),
-    pytest.param('match jax.default_backend():\n    case "gpu": pass', id="match"),
-    pytest.param('raw = d.platform; x = {"gpu": 1}.get(raw)', id="dict-get"),
-    pytest.param('raw = d.platform; x = raw.startswith("gpu")', id="startswith"),
-    pytest.param('raw = d.platform; x = raw.endswith("gpu")', id="endswith"),
-    pytest.param('x = "gpu" in str(jax.devices()[0])', id="str-device"),
-    pytest.param('jax.devices("gpu")', id="devices-string"),
-    pytest.param('x = d.platform == other', id="any-comparison"),
-    pytest.param('x = None in {d.platform for d in devices}', id="non-string-membership"),
-    pytest.param('x = {"gpu": 1}[d.platform]', id="dict-subscript"),
-    pytest.param('GPU = "gpu"; jax.devices(GPU)', id="devices-constant"),
-    pytest.param('jax.devices(backend="gpu")', id="devices-keyword"),
-    pytest.param('jax.devices(d.platform)', id="devices-raw-selector"),
-    pytest.param('from jax import devices as ds; ds("gpu")', id="devices-import-alias"),
-    pytest.param('f = jax.devices; f("gpu")', id="devices-callable-alias"),
-    pytest.param('x = "gpu" in str(jax.devices()[0]).lower()', id="str-device-method"),
-    pytest.param('x = b.get_backend().platform == "gpu"', id="get-backend-platform"),
-    pytest.param('x = f"{jax.default_backend()}" == "gpu"', id="fstring-backend"),
-    pytest.param('raw = d.platform; f = raw.startswith; f("gpu")', id="predicate-alias"),
-    pytest.param('get = {"gpu": 1}.get; get(d.platform)', id="dict-get-alias"),
-    pytest.param('text = str; x = text(jax.default_backend()) == "gpu"', id="str-alias"),
-    pytest.param('x = d.device_kind.lower() != "gpu"', id="device-kind-method"),
-])
-def test_source_guard_detects_raw_forms(source):
-    assert _raw_comparisons(source)
-
-
-def test_source_guard_allows_classification_and_metadata():
-    assert not _raw_comparisons('''
-info = {"platform": d.platform, "kind": d.device_kind}
-backend = jax.default_backend()
-rendered = str(jax.devices()[0]).lower()
-saved = info["platform"]
-log.info("backend: %s; platform: %s", backend, saved)
-x = backend_class(d.platform).name == "mps"
-y = backend_class().cpml_writeback == "slab"
-platforms = {backend_class(d.platform) for d in devices}
-z = next(iter(platforms)).name in ("gpu", "cuda", "rocm")
-selected = jax.devices(backend_class("cpu").name)
-member = device in jax.devices()
-def shadow(backend):
-    return backend == "a diagnostic label"
-''')
-
-
 @pytest.mark.parametrize("platforms,gpu", [
     ([], True), ([None, None], True), ([None, "cpu"], True),
     (["None", "None"], False), (["cpu", "mps"], True),

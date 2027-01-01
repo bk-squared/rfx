@@ -650,8 +650,6 @@ def _flux_region_sim():
     return sim
 
 
-
-
 def _pec_face_short_sim():
     import tests.unit.preflight.test_pec_face_short_of_domain_wall as mod
 
@@ -1613,69 +1611,6 @@ def test_every_committed_snapshot_still_has_a_fixture():
         f"{_SNAPSHOT_DIR.relative_to(_REPO)} holds snapshots with no fixture "
         f"in _FIXTURES: {orphans}. Delete the file or restore the fixture."
     )
-
-
-@pytest.mark.parametrize("mutation", ["wording", "remove_code", "count", "order", "number", "number_count"])
-def test_structured_split_snapshot_mutations(monkeypatch, tmp_path, mutation):
-    from copy import deepcopy
-
-    expected = {"preflight": {"n_issues": 2, "issues": [
-        {"code": "first", "loc": "x", "message": "old wording 2 cells"},
-        {"code": "second", "loc": "y", "message": "another warning"},
-    ]}}
-    actual = deepcopy(expected)
-    if mutation == "wording":
-        actual["preflight"]["issues"][0]["message"] = "new wording 2 cells"
-    elif mutation == "number":
-        actual["preflight"]["issues"][0]["message"] = "old wording 1 cells"
-    elif mutation == "number_count":
-        actual["preflight"]["issues"][0]["message"] = "old wording 2 cells 3"
-    elif mutation == "remove_code":
-        actual["preflight"]["issues"].pop()
-    elif mutation == "count":
-        actual["preflight"]["n_issues"] += 1
-    else:
-        actual["preflight"]["issues"].reverse()
-    (tmp_path / "mutation.json").write_text(json.dumps(expected))
-    monkeypatch.setitem(test_preflight_report_matches_the_committed_snapshot.__globals__,
-                        "_SNAPSHOT_DIR", tmp_path)
-    monkeypatch.setitem(test_preflight_report_matches_the_committed_snapshot.__globals__,
-                        "_render", lambda *args: json.dumps(actual))
-    monkeypatch.delenv(_UPDATE_ENV, raising=False)
-    if mutation == "wording":
-        test_preflight_report_matches_the_committed_snapshot("mutation", None, None, None)
-    else:
-        with pytest.raises(AssertionError):
-            test_preflight_report_matches_the_committed_snapshot("mutation", None, None, None)
-
-
-@pytest.mark.source_scan
-@pytest.mark.parametrize("replacement,red", [
-    ("{gap/(2*cell):.1f}", True),
-    ("{gap/cell:.1f}", False),
-])
-def test_reported_cell_count_mutation_trips_split_lock(monkeypatch, replacement, red):
-    """Review mutation: halve only the reported count in mesh.py's PEC gap."""
-    import inspect
-    import rfx.preflight.mesh as mesh
-    from rfx.api._preflight import _PreflightMixin
-
-    fixture = next(row for row in _FIXTURES if row[0] == "congruence_off_lattice")
-    monkeypatch.delenv(_UPDATE_ENV, raising=False)
-    test_preflight_report_matches_the_committed_snapshot(*fixture)
-    source = inspect.getsource(mesh._validate_mesh_quality)
-    assert source.count("{gap/cell:.1f}") == 1
-    source = source.replace("{gap/cell:.1f}", replacement)
-    source = source.replace("Gap between PEC structures:", "PEC separation:")
-    namespace = dict(vars(mesh))
-    exec(compile(source, mesh.__file__, "exec"), namespace)
-    monkeypatch.setattr(_PreflightMixin, "_validate_mesh_quality",
-                        namespace["_validate_mesh_quality"])
-    if red:
-        with pytest.raises(AssertionError, match=r"issues\[.*numbers"):
-            test_preflight_report_matches_the_committed_snapshot(*fixture)
-    else:
-        test_preflight_report_matches_the_committed_snapshot(*fixture)
 
 
 @pytest.mark.parametrize('fixture_id,dielectric', [

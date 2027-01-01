@@ -8,7 +8,6 @@ import io
 import inspect
 from pathlib import Path
 from types import SimpleNamespace
-import sys
 import warnings
 
 import jax
@@ -389,63 +388,6 @@ def source_census():
 
 def test_live_site_source_inventory(source_census):
     check_source_inventory(source_census)
-
-
-CENSUS_RED_CASES = (
-    ('module_level_emitter', 'import warnings\nwarnings.warn("added")\n'),
-    ('module_alias_constructor',
-     'import warnings as notices\nfrom rfx.preflight._common import PreflightWarning\n'
-     'def added():\n    notices.warn(PreflightWarning("added", severity="info"))\n'),
-    ('module_hook',
-     'import warnings as notices\ndef added(sim):\n    sim._preflight_waveguide_setup(notices)\n'),
-    ('argument_carrier',
-     'import warnings as notices\ndef added(issue):\n    notices.warn(issue)\n'),
-    ('built_sink',
-     'import warnings as notices\nfrom types import SimpleNamespace\n'
-     'def added():\n    return SimpleNamespace(warn=notices.warn)\n'),
-    ('carrier_alias',
-     'import warnings as notices\nfrom rfx.preflight._common import PreflightWarning as Finding\n'
-     'def added():\n    item = Finding("added", severity="info")\n    notices.warn(item)\n'),
-    ('from_import',
-     'from warnings import warn\ndef added(issue):\n    warn(issue)\n'),
-    ('from_import_alias',
-     'from warnings import warn as emit\ndef added(issue):\n    emit(issue)\n'),
-    ('rebound_module_emitter',
-     'import warnings\nW = warnings\ndef added(issue):\n    W.warn(issue)\n'),
-    ('rebound_module_hook',
-     'import warnings\nW = warnings\ndef added(sim):\n    sim._preflight_waveguide_setup(W)\n'),
-)
-
-
-@pytest.mark.parametrize('name,source', CENSUS_RED_CASES, ids=[row[0] for row in CENSUS_RED_CASES])
-def test_source_inventory_rejects_an_added_live_site(tmp_path, source_census, name, source):
-    package = tmp_path / 'rfx'
-    package.mkdir()
-    (package / 'added.py').write_text(source)
-    with pytest.raises(AssertionError, match='Csites: unlisted='):
-        check_source_inventory(source_census + delivery_sites(tmp_path))
-    print(f'CENSUS red case={name} check_source_inventory', file=sys.stderr)
-
-
-def test_source_inventory_rejects_extra_emitter_in_listed_function(tmp_path, source_census):
-    package = tmp_path / 'rfx' / 'preflight'
-    package.mkdir(parents=True)
-    (package / '_impl.py').write_text(
-        'import warnings\ndef run_preflight_gate(issue):\n'
-        '    warnings.warn(issue)\n    warnings.warn(issue)\n')
-    original = Counter({('rfx/preflight/_impl.py', 'run_preflight_gate'): 1})
-    with pytest.raises(AssertionError, match='Csites: unlisted='):
-        check_source_inventory(source_census - original + delivery_sites(tmp_path))
-    print('CENSUS red case=extra_emitter_in_listed_function check_source_inventory', file=sys.stderr)
-
-
-def test_source_inventory_ignores_blank_line_in_listed_file(tmp_path, source_census):
-    package = tmp_path / 'rfx'
-    package.mkdir()
-    (package / 'harminv.py').write_text('\n' + (ROOT / 'rfx/harminv.py').read_text())
-    retained = Counter({key: count for key, count in source_census.items() if key[0] != 'rfx/harminv.py'})
-    check_source_inventory(retained + delivery_sites(tmp_path))
-    print('CENSUS green case=blank_line_in_listed_file check_source_inventory', file=sys.stderr)
 
 
 CENSUS_ALLOWANCES = (

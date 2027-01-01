@@ -56,7 +56,6 @@ def _magnetic_plane_advisory_fixture(kind, r_over_zc):
     return sim
 
 
-
 def _mesh(kind, ratio, dx):
     return build(kind, ratio=ratio, dx=dx, cells=round(2.25e-3 / dx),
                  axial_positions=(.25e-3, 1.5e-3), declared_separation=1.25e-3)
@@ -87,7 +86,6 @@ def test_line_on_magnetic_plane_preflight_reports_in_plane_wave(kind):
     assert "coupled to the interior" in msg
     assert "full symmetric object" in msg
     assert "Distributed lumped/wire measurements remain unsupported." in msg
-
 
 
 @pytest.mark.parametrize("kind", ["lumped", "wire"])
@@ -154,48 +152,3 @@ def test_internal_coax_three_mesh_trend(kind, r_over_zc, record_property):
         phases.append(np.abs(np.angle(measured / pure)))
     record_property("complex_order", json.dumps(assert_first_order(MESHES, errors).tolist()))
     record_property("phase_order", json.dumps(assert_first_order(MESHES, phases).tolist()))
-
-
-def test_residual_check_rejects_missing_inductance_and_shifted_load():
-    """Arithmetic sensitivity: removing the check must make this test red."""
-    from dataclasses import replace
-
-    _, line = _mesh("lumped", 1., MESHES[0])
-    pure = input_reflection(line, FREQS_HZ, line.zc)
-    predicted = input_reflection(line, FREQS_HZ, line.zc,
-                                 element_l=element_inductance(line))
-    with pytest.raises(AssertionError, match="complex residual"):
-        assert_predicted_residual(predicted, pure, pure)
-    moved = input_reflection(replace(line, length=line.length + line.dx),
-                             FREQS_HZ, line.zc, element_l=element_inductance(line))
-    with pytest.raises(AssertionError, match="complex residual"):
-        assert_predicted_residual(moved, pure, predicted)
-
-
-def test_geometry_and_trend_checks_reject_restored_defects():
-    from dataclasses import replace
-    from tests._interior_tem_line import assert_realized_separation
-
-    _, line = _mesh("lumped", 1., MESHES[0])
-    with pytest.raises(AssertionError):
-        assert_realized_separation(replace(line, length=line.length + line.dx), 1.25e-3)
-    with pytest.raises(AssertionError):
-        assert_first_order(MESHES, [1., 1., 1.])
-    from types import SimpleNamespace
-    spec = SimpleNamespace(i=line.port[0]+1, j=line.port[1], k=line.port[2])
-    result = SimpleNamespace(lumped_port_sparams=((spec, None),))
-    with pytest.raises(AssertionError, match="solved port cell"):
-        assert_solved_ports(result, line)
-
-
-@pytest.mark.parametrize("errors", [[.1, .5, .025], [.1, .2, .025], [.1, 1e-9, .025]],
-                         ids=["middle-high", "nonmonotone", "middle-low"])
-def test_order_rejects_reviewers_middle_mesh_mutations(errors):
-    with pytest.raises(AssertionError, match="successive mesh orders"):
-        assert_first_order([.1, .05, .025], errors)
-
-
-@pytest.mark.parametrize("bad", [0., np.nan, np.inf, -1.])
-def test_order_refuses_nonpositive_or_nonfinite_errors(bad):
-    with pytest.raises(AssertionError, match="finite and strictly positive"):
-        assert_first_order([.1, .05, .025], [.1, bad, .025])

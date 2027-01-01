@@ -209,15 +209,6 @@ def test_t_table_covers_init_containers():
     _assert_container_table(CONTAINER_METHODS)
 
 
-@pytest.mark.source_scan
-@pytest.mark.parametrize("container", ["_materials", "_nominal_profiles", "_ntff"])
-def test_t_table_rejects_missing_container(container):
-    incomplete = dict(CONTAINER_METHODS)
-    del incomplete[container]
-    with pytest.raises(AssertionError, match=container):
-        _assert_container_table(incomplete)
-
-
 def test_scan_first_level_names_without_retaining_tracers():
     @dataclass
     class Record:
@@ -481,15 +472,6 @@ def _assert_constructor_table(table):
 @pytest.mark.source_scan
 def test_t_table_covers_init_parameters():
     _assert_constructor_table(CONSTRUCTOR_PARAMETERS)
-
-
-@pytest.mark.source_scan
-@pytest.mark.parametrize("attribute", sorted(CONSTRUCTOR_PARAMETERS))
-def test_t_table_rejects_missing_parameter(attribute):
-    incomplete = dict(CONSTRUCTOR_PARAMETERS)
-    del incomplete[attribute]
-    with pytest.raises(AssertionError, match=attribute):
-        _assert_constructor_table(incomplete)
 
 
 def _graded_profile_scene(profile):

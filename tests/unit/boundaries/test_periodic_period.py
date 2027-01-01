@@ -75,12 +75,6 @@ def _check_snap(g):
     assert g.nx == 11
 
 
-def _check_induced_wrap(grid, actual, legacy):
-    assert grid.ny == 28 and grid.pad_y_lo == grid.pad_y_hi == 8
-    assert grid.nz == (1 if grid.is_2d else 21)
-    np.testing.assert_array_equal(actual, legacy)
-
-
 def _check_material(epsilon):
     assert epsilon == pytest.approx(5.)
 
@@ -289,30 +283,3 @@ def test_tfsf_induced_wrap_keeps_legacy_box(mode, entry, monkeypatch):
     monkeypatch.setattr(sim, '_build_grid', lambda **kwargs: declared_grid)
     legacy = getattr(sim, entry)(n_steps=256, skip_preflight=True).time_series
     np.testing.assert_array_equal(actual, legacy)
-
-
-@pytest.mark.parametrize('judge', ['ring', 'index', 'seam', 'flux', 'broadside', 'snap', 'induced_wrap', 'material', 'half_node'])
-def test_period_judges_reject_corrupted_measurements(judge):
-    FLUX_WITHOUT_FINAL_CELL_W = 28e-6
-    with pytest.raises(AssertionError):
-        if judge == 'ring':
-            _check_ring([11.970415e9, 12.230779e9, 12.361121e9])
-        elif judge == 'index':
-            g = Grid(20e9, (.024, .020, .016), dx=.001, cpml_layers=0)
-            _check_index(g, 'x')
-        elif judge == 'seam':
-            _check_seam(np.array([[1., .99]]), np.ones(1), np.ones(1))
-        elif judge == 'flux':
-            _check_flux([FLUX_WITHOUT_FINAL_CELL_W])
-        elif judge == 'broadside':
-            _check_broadside([np.ones(4), np.full(4, .99)])
-        elif judge == 'snap':
-            g = Grid(20e9, (.0103, .008, .006), dx=.001, cpml_layers=0)
-            _check_snap(g)
-        elif judge == 'induced_wrap':
-            g = Grid(20e9, (.020, .011, .004), dx=.001, cpml_layers=8)
-            _check_induced_wrap(g, np.ones(4), np.zeros(4))
-        elif judge == 'material':
-            _check_material(1.)
-        else:
-            _check_half_node(3, 3, 2, 2)

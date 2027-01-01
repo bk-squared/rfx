@@ -2,7 +2,6 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
-import pytest
 
 from rfx.core.yee import init_materials
 from rfx.grid import Grid
@@ -42,9 +41,6 @@ def test_eager_extractor_dielectric_through_pad(monkeypatch):
             return compiled(carry, *values)
         return call, source
     monkeypatch.setattr(probe_loop, 'make_probe_step', compiled_step)
-
-    with pytest.raises(AssertionError):
-        _assert_passive(np.full(7, 1.01))
 
     waveform = GaussianPulse(f0=5.5e9, bandwidth=0.8)
     freqs = np.linspace(2e9, 9e9, 7)

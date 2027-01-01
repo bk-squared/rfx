@@ -147,12 +147,9 @@ REVIEWED = {
     "scripts/build_public_docs_bundle.py":
         (3, "three forbidden path segments used only to reject private paths from public bundles; no file reads"),
 
-    "tests/contracts/test_source_carries_no_tracker_history.py":
-        (1, "a synthetic citation fed to the contract's own keep rule; "
-            "the contract compares it as text and reads no file"),
     "tests/contracts/test_public_text_has_no_pi_or_agent_traces.py":
-        (15, "the ledger synthetic line and its exception path and literal add "
-            "three segment literals to the prior seven; the C4 guard tokens in "
+        (14, "the ledger synthetic line and its exception path and literal add "
+            "three segment literals to the prior six; the C4 guard tokens in "
             "matching_classes add two more; "
             "the C4 pattern, Git prefilter, guard tokens and synthetic lines name "
             "segments as text to flag; the exception table names the segment for "

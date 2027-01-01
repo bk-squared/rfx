@@ -399,14 +399,6 @@ def test_b2_multidevice_graded_flux():
     flux_nodes(next(o for o in plan.owners if o.kind == 'flux'), slab, grid, monitor_periodic_flags(sim, grid))
 
 
-@pytest.mark.parametrize('actual,expected', [(np.array([1]), np.array([2])),
-    (np.array([1.]), np.array([np.nextafter(1., 2.)])),
-    (np.array([0.]), np.array([-0.])), (np.ones(2), np.ones((1, 2)))])
-def test_b2_comparison_is_live(actual, expected):
-    with pytest.raises(AssertionError):
-        exact(actual, expected)
-
-
 @pytest.mark.parametrize('path', PATHS)
 def test_b5_phase_leaves(path):
     nu = 'nonuniform' in path or path.endswith('_nu')

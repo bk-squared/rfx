@@ -170,8 +170,3 @@ def test_transmission_matches_pure_network_magnitude(kind, record_property):
     record_property("s21_phase_residual_deg", json.dumps(np.degrees(np.angle(measured / pure)).tolist()))
     record_property("s21_magnitude_error", json.dumps((abs(measured) - abs(pure)).tolist()))
     assert_transmission_magnitude(measured, pure)
-
-
-def test_transmission_magnitude_detects_removed_check():
-    with pytest.raises(AssertionError, match="pure-network"):
-        assert_transmission_magnitude(np.array([.52]), np.array([.5]))

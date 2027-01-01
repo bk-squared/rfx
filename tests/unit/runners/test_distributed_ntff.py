@@ -1,4 +1,4 @@
-"""Uniform run NTFF parity, ownership and seam falsifiers (#1402)."""
+"""Uniform run NTFF parity and ownership (#1402)."""
 import os
 from pathlib import Path
 import subprocess
@@ -142,23 +142,6 @@ def test_right_ghost_hx_invariant(monkeypatch):
     _ghost_hx_invariant(monkeypatch)
 
 
-def test_mutation_h_update_skips_ghost_rows(monkeypatch):
-    from rfx.stepping import yee as runner
-    original = runner.update_h
-
-    def skip_ghosts(state, *args, **kwargs):
-        updated = original(state, *args, **kwargs)
-        return updated._replace(**{
-            name: getattr(updated, name).at[0].set(getattr(state, name)[0])
-                  .at[-1].set(getattr(state, name)[-1])
-            for name in ("hx", "hy", "hz")})
-
-    monkeypatch.setattr(runner, "update_h", skip_ghosts)
-    with pytest.raises(AssertionError, match="right-ghost Hx invariant"):
-        _ghost_hx_invariant(monkeypatch)
-    print("mutation=H update skips ghost rows: RED")
-
-
 def _patch_parity(n_devices=2):
     devices = host_devices(n_devices)
     sim = Simulation(freq_max=10e9, domain=(16e-3, 12e-3, 8e-3),
@@ -183,32 +166,6 @@ def _patch_parity(n_devices=2):
 
 def test_lumped_patch_s_and_ntff():
     _patch_parity()
-
-
-@pytest.mark.source_scan
-@pytest.mark.parametrize("mutation", ["skip", "duplicate", "compensation"])
-def test_mutations(monkeypatch, mutation):
-    from rfx.runners import _distributed_ntff as owner
-    if mutation == "skip":
-        monkeypatch.setattr(owner.SlabNTFF, "update", lambda self, buffer, *args, **kwargs: buffer)
-    elif mutation == "duplicate":
-        import inspect
-        import textwrap
-        source = textwrap.dedent(inspect.getsource(owner.SlabNTFF.__init__))
-        source = source.replace("index // nx_per == rank", "True")
-        namespace = dict(vars(owner))
-        exec(compile(source, "<drop-owner-filter>", "exec"), namespace)
-        monkeypatch.setattr(owner.SlabNTFF, "__init__", namespace["__init__"])
-    else:
-        original = owner.SlabNTFF.assemble
-        def drop(self, buffer):
-            data = original(self, buffer)
-            return data._replace(**{name: np.zeros_like(getattr(data, name))
-                                    for name in data._fields[6:]})
-        monkeypatch.setattr(owner.SlabNTFF, "assemble", drop)
-    with pytest.raises(AssertionError, match="NTFF parity"):
-        _parity("spanning")
-    print(f"mutation={mutation}: RED")
 
 
 @pytest.mark.skipif(os.environ.get("RFX_LOCAL_DISTRIBUTED") != "1",

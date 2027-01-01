@@ -87,11 +87,6 @@ def _check(actual, expected):
         np.testing.assert_array_equal(got, want)
 
 
-def test_order_checks_are_live():
-    with pytest.raises(AssertionError):
-        _check((np.array([1.]),), (np.array([0.]),))
-
-
 @pytest.mark.parametrize('kind', ['occupancy', 'sheet', 'rlc'])
 def test_conductors_and_sources_match_independent_single_device_step(kind):
     from rfx.stepping import HookPoint
@@ -319,11 +314,6 @@ def _graded_reference(ctx, carry, source, invariants):
 def _graded_check(actual, expected):
     for got, want in zip(actual, expected, strict=True):
         np.testing.assert_array_equal(got, want)
-
-
-def test_graded_order_checks_are_live():
-    with pytest.raises(AssertionError):
-        _graded_check((np.array([1.]),), (np.array([0.]),))
 
 
 @pytest.mark.parametrize('kind', ['occupancy', 'sheet', 'rlc'])

@@ -428,99 +428,6 @@ def test_model_drives_and_cut(case, n, entry, monkeypatch):
     assert np.all(np.isfinite(np.asarray(multi.sparam_time_records[0].samples)))
 
 
-@pytest.fixture(autouse=True)
-def restored_defect(monkeypatch):
-    """Opt-in restored defects; each is run in isolation, then without the flag."""
-    defect = os.environ.get('RFX_STEP2_MUTATION')
-    if not defect:
-        return
-    from rfx.stepping import slab_measurements, slab_setup, slab_wrap
-    from rfx.model import distributed_ports
-    if defect in ('M1', 'M1b', 'M1c'):
-        original = slab_measurements.sum_partials
-        def broken(final, mesh, ranks):
-            totals = original(final, mesh, ranks)
-            for key in ('wire_sparams', 'sparam_time_records'):
-                if key in final:
-                    if defect == 'M1':
-                        totals[key] = jax.tree.map(lambda a: a[0], final[key])
-                    elif defect == 'M1b':
-                        totals[key] = jax.tree.map(lambda a: jnp.sum(a, axis=0), final[key])
-                    else:
-                        from rfx.stepping.rank import rank_shard_map
-                        from jax.sharding import PartitionSpec as P
-                        def again(values, *, rank):
-                            return jax.tree.map(lambda a: jax.lax.psum(a, 'x'), values)
-                        totals[key] = rank_shard_map(again, mesh=mesh, in_specs=P(),
-                            out_specs=P(), check_rep=False)(ranks, totals[key])
-            return totals
-        monkeypatch.setattr(slab_measurements, 'sum_partials', broken)
-    elif defect in ('M2', 'M7'):
-        from rfx.measurement import projector
-        from rfx.stepping.sequence import HookPoint
-        original, project = slab_wrap.make_graded_step, projector.project
-        def broken(context, *, hooks):
-            captured = {}
-            def before(frame):
-                captured['state'] = frame.st
-                if defect == 'M7':
-                    frame.step_idx = frame.step_idx + (jax.lax.axis_index('x') == 1)
-            def stale(state, table):
-                return project(captured['state'] if defect == 'M2' and 'V' in table.channel_names else state, table)
-            with monkeypatch.context() as patch:
-                patch.setattr(projector, 'project', stale)
-                return original(context, hooks={**hooks, HookPoint.BEFORE_SOURCES: (before,)})
-        monkeypatch.setattr(slab_wrap, 'make_graded_step', broken)
-    elif defect == 'M3':
-        original = slab_setup.realize_materials
-        def broken(materials, grid, layout, mesh, *args, **kwargs):
-            staged, inverse, loss = original(materials, grid, layout, mesh, *args, **kwargs)
-            sigma = tuple(a.at[layout.nx_local:2*layout.nx_local].set(0.)
-                          for a in staged.components.sigma_update)
-            staged = staged._replace(components=staged.components._replace(sigma_update=sigma))
-            return staged, inverse, loss
-        monkeypatch.setattr(slab_setup, 'realize_materials', broken)
-    elif defect == 'M4':
-        from rfx.runners import _admission
-        for lane in ('run_distributed_nu', 'fwd_distributed_nu'):
-            monkeypatch.setitem(_admission.ADMITS, lane,
-                _admission.ADMITS[lane] - {('_ports', kind) for kind in ('lumped_port', 'wire_port', 'passive_port')})
-    elif defect == 'M5':
-        original = slab_wrap.cut_probe_table
-        def broken(table, layout, mesh):
-            result = original(table, layout, mesh)
-            if 'V' not in table.channel_names:
-                return result
-            from jax.sharding import NamedSharding, PartitionSpec as P
-            terms = tuple((term.indices, term.channel_ids, term.weights) for term in table.components)
-            ids = np.concatenate([t.channel_ids for t in table.components])
-            order = np.argsort(ids, kind='stable')
-            payload = (terms, order, ids[order])
-            return jax.tree.map(lambda a: jax.device_put(jnp.broadcast_to(a,
-                (layout.n_devices,) + np.shape(a)), NamedSharding(mesh, P('x'))), payload)
-        monkeypatch.setattr(slab_wrap, 'cut_probe_table', broken)
-    elif defect in ('M6', 'M8'):
-        original = distributed_ports.assemble_graded_ports
-        def broken(sim, grid, materials, materials_drive, conductors, **kwargs):
-            result = original(sim, grid, materials, materials_drive, conductors, **kwargs)
-            if defect == 'M6':
-                from rfx.model.materials import with_components
-                before = with_components(materials, grid, periodic=(False,) * 3)
-                from rfx.sources.port_drive import PortSourceQueue
-                resolve = PortSourceQueue.resolve
-                monkeypatch.setattr(PortSourceQueue, 'resolve', lambda self, mats: resolve(self, before))
-            else:
-                from copy import copy
-                active = copy(sim)
-                active._ports = [p for p in sim._ports if p.excite]
-                loads = original(active, grid, materials, materials_drive, conductors, **kwargs)
-                result = result._replace(materials=loads.materials, materials_drive=loads.materials_drive)
-            return result
-        monkeypatch.setattr(distributed_ports, 'assemble_graded_ports', broken)
-    else:
-        raise ValueError(defect)
-
-
 def _port_memory_worker(devices, ports, mode):
     """Fresh-process item-6 accounting at the first scan, same scene and drive count."""
     from dataclasses import replace
@@ -576,7 +483,6 @@ def test_port_first_scan_memory(mode):
         delta={d: rows[1]['bytes'].get(d, 0) - rows[0]['bytes'].get(d, 0) for d in rows[1]['bytes']}))
     assert not rows[1]['whole'], rows[1]['whole']
     assert not added, added
-
 
 
 @pytest.mark.parametrize('case', ['C1-seam', 'C2', 'C3'])

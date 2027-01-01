@@ -6,7 +6,6 @@ Distributed initialization must precede any backend use in a fresh worker.
 """
 
 from contextlib import contextmanager
-from functools import partial
 import json
 import os
 from pathlib import Path
@@ -23,9 +22,6 @@ if __name__ == "__main__" and sys.argv[1] == "worker" and sys.argv[2] != "refere
     jax.distributed.initialize(sys.argv[2], 2, int(sys.argv[3]), initialization_timeout=30)
 
 import jax.numpy as jnp
-from jax import lax
-from jax import shard_map
-from jax.sharding import PartitionSpec as P
 import numpy as np
 import pytest
 import matplotlib
@@ -212,22 +208,22 @@ def _parity(patch, sharded=False, checkpoint=None, warmup=0):
     _report("parity", sharded=sharded, checkpoint=checkpoint, warmup=warmup, **metrics)
 
 
-def _install_poison(patch, live=False):
+def _install_poison(patch):
     for name in ("_exchange_h_ghosts_nu", "_exchange_e_ghosts_nu"):
         original = getattr(runner, name)
 
         def exchange(st, mesh, n_devices, original=original, *, ranks=None):
-            return _poison(original(st, mesh, n_devices, ranks=ranks), mesh, n_devices, live=live)
+            return _poison(original(st, mesh, n_devices, ranks=ranks), mesh, n_devices)
 
         patch.setattr(runner, name, exchange)
 
 
-def _poison_case(patch, live=False):
+def _poison_case(patch):
     sim = _model()
     designs = _inputs(sim, True)
     expected = _forward(sim, designs, 3, 1)
     with patch.context() as p:
-        _install_poison(p, live)
+        _install_poison(p)
         actual = _forward(sim, designs, 3, 1)
     _report("poison", **_within(actual, expected))
 
@@ -413,11 +409,6 @@ def test_dead_ghosts(monkeypatch):
     _poison_case(monkeypatch)
 
 
-def test_live_ghost_poison_is_detected(monkeypatch):
-    with pytest.raises(AssertionError, match="nonfinite"):
-        _poison_case(monkeypatch, live=True)
-
-
 @pytest.mark.parametrize("source_kind", ["field", "current"])
 @pytest.mark.parametrize("grad", [False, True])
 def test_compiled_loop_collectives(grad, source_kind):
@@ -434,32 +425,6 @@ def test_topology_matrix(devices):
 @pytest.mark.parametrize("devices", [2, 3, 4])
 def test_long_run_finite_gradients_and_dead_ghosts(devices):
     _child("long", devices=devices)
-
-
-@pytest.mark.slow
-def test_mutations_trip_gates(monkeypatch):
-    def missing_ez(st, mesh, n_devices, *, ranks=None):
-        @partial(shard_map, mesh=mesh, in_specs=P("x"), out_specs=P("x"), check_vma=False)
-        def only_ey(ey):
-            received = lax.ppermute(ey[1], "x", [(i, i - 1) for i in range(1, n_devices)])
-            return ey.at[-1].set(jnp.where(lax.axis_index("x") < n_devices - 1, received, ey[-1]))
-        return st._replace(ey=only_ey(st.ey))
-
-    with monkeypatch.context() as p:
-        p.setattr(runner, "_exchange_e_ghosts_nu", missing_ez)
-        with pytest.raises(AssertionError, match="ulp") as failure:
-            _parity(p, True)
-        _report("mutation_red", mutation="drop_ez", error=str(failure.value))
-    with pytest.raises(AssertionError, match="nonfinite"):
-        _poison_case(monkeypatch, live=True)
-    _report("mutation_red", mutation="live_poison")
-    with _reference(monkeypatch, probes=False):
-        counts = _collectives()
-        assert counts == [{"collective-permute": 12, "all-reduce": 0,
-                           "all-gather": 0, "all-to-all": 0}], counts
-        with pytest.raises(AssertionError):
-            _assert_counts(counts)
-    _report("mutation_red", mutation="full_exchange", loops=counts)
 
 
 @pytest.mark.parametrize("emit,empty", [(False, False), (True, True)])

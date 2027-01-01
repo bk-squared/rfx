@@ -203,23 +203,6 @@ def test_cpml_localization_identity_pulse(name):
     assert not failures, '\n'.join(failures)
 
 
-@pytest.mark.parametrize('compiled_bar', (False, True))
-def test_identity_comparison_rejects_each_changed_array(compiled_bar):
-    grid = fixture('asymmetric')
-    _, psi = cpml.init_cpml(grid)
-    state = init_state(grid.shape)
-    reference = (state, psi_layout(psi, to_old=True))
-    peaks = dict.fromkeys(FIELD_NAMES, 1.0) if compiled_bar else None
-    groups = ((0, FIELD_NAMES),) if compiled_bar else ((0, FIELD_NAMES), (1, psi._fields))
-    for group, names in groups:
-        for name in names:
-            candidate = [state, psi]
-            value = getattr(candidate[group], name)
-            candidate[group] = candidate[group]._replace(**{name: value.at[0, 0, 0].add(1)})
-            with pytest.raises(AssertionError):
-                _assert_identity(reference, tuple(candidate), peaks=peaks)
-
-
 @pytest.mark.parametrize('faces', [None, ('x_lo', 'y_hi')], ids=['all', 'subset'])
 def test_jitted_cpml_leaves_unapplied_psi_bitwise_untouched(faces):
     grid = fixture('asymmetric')

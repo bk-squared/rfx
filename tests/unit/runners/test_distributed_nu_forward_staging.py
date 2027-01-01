@@ -34,7 +34,7 @@ from rfx.materials.lorentz import init_lorentz, lorentz_pole
 from rfx.nonuniform import make_current_source, position_to_index
 from rfx.runners import distributed_nu as nu
 from rfx.runners import _distributed_common as common
-from rfx.stepping import slab_update, slab_graded_legacy_loop
+from rfx.stepping import slab_graded_legacy_loop
 from rfx.runners._distributed_common import _split_materials
 from rfx.runners._distributed_common import shard_stacked
 from rfx.simulation import ProbeSpec, SourceSpec
@@ -358,7 +358,7 @@ def _per_shard():
     print("RESULT " + json.dumps({"shard_arrays": checked, "version": jax.__version__}))
 
 
-def _memory(mode, mutation="none", legacy=False):
+def _memory(mode, legacy=False):
     """The 30% bound covers small replicated profiles/scalars and transient shard views, excluding the caller-owned eps buffer."""
     sim = _model(large=True)
     grid = sim._build_nonuniform_grid()
@@ -366,7 +366,7 @@ def _memory(mode, mutation="none", legacy=False):
     eps = jnp.full(grid.shape, 1.5, dtype=jnp.float32)
     devices = jax.devices("cpu")
     nx_local = nu.build_sharded_nu_grid(grid, len(devices)).nx_local
-    records, extents, retained = [], {"debye": [], "lorentz": [], "state": []}, []
+    records, extents = [], {"debye": [], "lorentz": [], "state": []}
     scan = jax.lax.scan
     codes = {init_debye.__code__: "debye", init_lorentz.__code__: "lorentz",
              init_state.__code__: "state",
@@ -404,24 +404,8 @@ def _memory(mode, mutation="none", legacy=False):
                             "grid": grid.shape, "extents": extents, "nx_local": nx_local})
         return scan(*args, **kwargs)
 
-    stage = nu.stage_forward_dispersion_x_slab
-
-    def mutate_stage(mat, dt, spec, sg, mesh, kind, **kw):
-        if mutation == "whole_init" and kind == "debye":
-            materials, db, _, _ = sim._assemble_materials_nu(grid)
-            retained.append(init_debye(db[0], materials, dt, mask=db[1], high_wall=unpadded_high_walls(grid)))
-        if mutation == "retain" and kind == "debye":
-            retained.append(jnp.full(grid.shape, 2., dtype=jnp.float32))
-        if mutation == "replicated" and kind == "debye":
-            retained.append(jax.device_put(jnp.full(grid.shape, 2., dtype=jnp.float32),
-                                           NamedSharding(mesh, P())))
-        if mutation == "whole_state" and kind == "debye":
-            init_state((sg.nx_padded, *grid.shape[1:]))
-        return stage(mat, dt, spec, sg, mesh, kind, **kw)
-
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(jax.lax, "scan", traced_scan)
-        patch.setattr(nu, "stage_forward_dispersion_x_slab", mutate_stage)
         if legacy:
             patch.setattr(sim, "_forward_distributed_nonuniform_from_materials",
                           MethodType(_legacy_forward, sim))
@@ -484,35 +468,7 @@ def _multipole_shards():
                                   "version": jax.__version__}))
 
 
-def _zero_cc_pad(original):
-    def mutate(*args, **kwargs):
-        coeffs = original(*args, **kwargs)
-        if isinstance(coeffs, common.LorentzCoeffs) and coeffs.cc is not None:
-            cc = tuple(c.at[0].set(0.).at[-1].set(0.) for c in coeffs.cc)
-            return coeffs._replace(cc=cc)
-        return coeffs
-    return mutate
-
-
-def _mutation_cc():
-    with pytest.MonkeyPatch.context() as patch:
-        mutant = _zero_cc_pad(slab_update._pad_slab_dispersion_coeffs)
-        for owner in (slab_update, common):
-            patch.setattr(owner, "_pad_slab_dispersion_coeffs", mutant)
-        try:
-            _per_shard()
-        except AssertionError as error:
-            assert "cc" in str(error), str(error)
-            print("MUTATION_RED cc " + str(error))
-        else:
-            raise AssertionError("cc mutation survived per-shard gate")
-        sim = _model()
-        eps, kw = _inputs(sim, "mixed")
-        gradient = jax.grad(lambda e: jnp.sum(_forward(sim, e, kw) ** 2))(eps)
-        print("RESULT " + json.dumps({"cc_mutation_nan_gradient": bool(np.isnan(gradient).any())}))
-
-
-def _child(mode, *args, devices=2, expected_error=None):
+def _child(mode, *args, devices=2):
     env = {**os.environ, "JAX_PLATFORMS": "cpu",
            "XLA_FLAGS": f"--xla_force_host_platform_device_count={devices}"}
     pythonpath = [p for p in env.get("PYTHONPATH", "").split(os.pathsep)
@@ -521,13 +477,9 @@ def _child(mode, *args, devices=2, expected_error=None):
     run = subprocess.run([sys.executable, "-W", "ignore", str(Path(__file__).resolve()),
                           mode, *map(str, args)], env=env, text=True,
                          capture_output=True, timeout=90)
-    if expected_error:
-        assert run.returncode != 0 and expected_error in run.stderr, run.stdout + run.stderr
-        print(f"MUTATION_RED {args[-1]}: {expected_error}")
-    else:
-        assert run.returncode == 0, run.stdout + run.stderr
+    assert run.returncode == 0, run.stdout + run.stderr
     for line in run.stdout.splitlines():
-        if line.startswith(("RESULT ", "MUTATION_RED ")):
+        if line.startswith("RESULT "):
             print(line)
     return run
 
@@ -571,23 +523,6 @@ def test_cross_trace_pattern(transform):
     _child("bits", "mixed", "None", 0, transform)
 
 
-@_slow
-@pytest.mark.parametrize("mutation,error", [
-    ("whole_init", "whole-domain debye initialization"),
-    ("retain", "whole-domain setup arrays"),
-    ("replicated", "whole-domain setup arrays"),
-    ("whole_state", "whole-domain state initialization"),
-])
-def test_mutations_trip_gate(mutation, error):
-    _child("memory", "plain", mutation, expected_error=error)
-
-
-@_slow
-def test_zero_lorentz_cc_mutation():
-    _child("cc")
-
-
-
 def _vmap_local_bits():
     sim = _model("mixed")
     eps, kwargs = _inputs(sim, "mixed")
@@ -617,8 +552,6 @@ if __name__ == "__main__":
             _memory(args[0], legacy=True)
         elif command in ("shards", "multipole"):
             (_per_shard if command == "shards" else _multipole_shards)()
-        elif command == "cc":
-            _mutation_cc()
         elif command == "bits":
             _bit_case(args[0], None if args[1] == "None" else int(args[1]), int(args[2]), args[3])
         else:

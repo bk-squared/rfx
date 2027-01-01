@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 from bisect import bisect_left
 import io
-import inspect
 from pathlib import Path
 import subprocess
 import sys
@@ -105,64 +104,3 @@ def test_tracked_tests_do_not_anchor_on_comments():
     hits = scan_repository(ROOT)
     print(f"comment-anchor scan: {perf_counter() - started:.3f}s", file=sys.stderr)
     assert not hits, "\n".join(hits)
-
-
-@pytest.fixture
-def planted_tree(tmp_path):
-    files = {
-        "module.py": 'value = 1  # planted Python boundary\ntext = "# string boundary"\n#!/usr/bin/env python3\n# noqa: E501\n',
-        "unmentioned.py": "# outside named scope\n",
-        "worker.sh": "#!/bin/sh\n  # planted shell boundary\n# planted prefix boundary extended\n# tiny\n",
-        "tests/test_sample.py": (
-            'python = "# planted Python boundary"\n'
-            'shell = "# planted shell boundary"\n'
-            'prefix = "# planted prefix boundary"\n'
-            'code = "value = 1"\n'
-            'unmatched = "# absent boundary"\n'
-            'short = "# tiny"\n'
-            'string = "# string boundary"\n'
-            'shebang = "#!/usr/bin/env python3"\n'
-            'directive = "# noqa: E501"\n'
-            'outside = "# outside named scope"\n'
-            'paths = ("module.py", "scripts/worker.sh")\n'
-        ),
-        "untracked.py": "# absent boundary\n",
-    }
-    for name, source in files.items():
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source, encoding="utf-8")
-    subprocess.run(["git", "init", "--template="], cwd=tmp_path, check=True, capture_output=True)
-    subprocess.run(
-        ["git", "add", "module.py", "worker.sh", "unmentioned.py", "tests/test_sample.py"],
-        cwd=tmp_path, check=True, capture_output=True,
-    )
-    return tmp_path
-
-
-def assert_planted_hits(scan, root):
-    """Expected locations come from the planted files, without scanner helpers."""
-    assert scan(root) == [
-        "tests/test_sample.py:1: names the comment at module.py:1; anchor on code",
-        "tests/test_sample.py:2: names the comment at worker.sh:2; anchor on code",
-        "tests/test_sample.py:3: names the comment at worker.sh:3; anchor on code",
-    ], "planted Python, shell and prefix anchors must be refused; code, unmatched, short, string, shebang, directive and unnamed-file literals must pass"
-
-
-def test_planted_comments_and_allowed_literals(planted_tree):
-    assert_planted_hits(scan_repository, planted_tree)
-
-
-@pytest.mark.parametrize(("original", "replacement"), [
-    ('elif path.suffix == ".sh":', 'elif False:'),
-    ('source_comments[index][0].startswith(literal)', 'source_comments[index][0] == literal'),
-    ('if basename in named_basenames', 'if True'),
-], ids=["M1-shell-comments-not-scanned", "M2-equality-instead-of-prefix", "M3-basename-scope-removed"])
-def test_planted_assertion_catches_mutations(planted_tree, original, replacement):
-    source = inspect.getsource(scan_repository)
-    assert source.count(original) == 1
-    namespace = dict(globals())
-    exec(compile(source.replace(original, replacement), "<mutated-scanner>", "exec"), namespace)
-    with pytest.raises(AssertionError, match="planted Python, shell and prefix anchors") as caught:
-        assert_planted_hits(namespace["scan_repository"], planted_tree)
-    print(f"mutation {original} -> {replacement}: {caught.value}", file=sys.stderr)

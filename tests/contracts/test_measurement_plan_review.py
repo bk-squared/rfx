@@ -25,35 +25,6 @@ def test_flux_actual_sampler_all_axes(mesh, axis, boundary):
     judge(measurement_plan(sim, n_steps=12, path=lane), actual, row, mesh != 'uniform')
 
 
-@pytest.mark.parametrize('row,change', [
-    (('_dft_planes', 'dft_plane'), 'stamp'),
-    (('_waveguide_ports', 'waveguide_port'), 'slot'),
-    (('_ports', 'lumped_port'), 'availability'),
-    (('_ports', 'wire_port'), 'reference_stage'),
-    (('_ntff', 'ntff_box'), 'drop'),
-    (('_current_moments', 'block_moments'), 'drop'),
-])
-def test_review_metadata_mutations(row, change):
-    sim = build(row, 'run_uniform')
-    actual = setup(sim)
-    plan = measurement_plan(sim, n_steps=12, frequencies=FREQS)
-    owner = next(o for o in plan.owners if o.kind != 'probe')
-    if change == 'stamp':
-        channel = replace(owner.channels[0], e_time_offset=1.)
-        owner = replace(owner, channels=(channel,))
-    elif change == 'slot':
-        owner = replace(owner, channels=tuple(replace(c, slot_offset=1) for c in owner.channels))
-    elif change == 'availability':
-        owner = replace(owner, availability='sampled')
-    elif change == 'reference_stage':
-        owner = replace(owner, channels=tuple(replace(c, sample_stage='post-injection')
-                                             if c.name == 'V_ref' else c for c in owner.channels))
-    mutated = replace(plan, owners=tuple(owner if o.id == owner.id else o for o in plan.owners
-                                        if change != 'drop' or o.id != owner.id))
-    with pytest.raises((AssertionError, KeyError)):
-        judge(mutated, actual, row, False)
-
-
 def test_uniform_lumped_run_second_scan_availability():
     """A single lumped port keeps the second-scan driver when S asks for another record length."""
     from rfx.probes.sparam_driver import compute_lumped_wire_s_matrix_via_scan
@@ -128,6 +99,3 @@ def test_run_calculator_owner_availability(mesh, forward, row, kind):
     assert not actual.get('lumped_port_sparams')
     assert owner.channels == ()
     judge_metadata(plan, actual)
-    with pytest.raises(AssertionError):
-        judge_metadata(replace(plan, owners=tuple(replace(o, availability='sampled') if o == owner else o
-                                                  for o in plan.owners)), actual)

@@ -318,7 +318,6 @@ def test_the_required_gates_deselect_the_marker_and_the_docs_lane_selects_it() -
     assert "and not docs_consistency'\"" in addopts
 
 
-
 GATE_OPT_OUTS = {
     "tests/contracts/test_public_text_has_no_pi_or_agent_traces.py::"
     "test_named_exceptions_are_not_stale":
@@ -356,17 +355,11 @@ DOCS_CONSISTENCY_TESTS = frozenset({
     "tests/contracts/test_ci_workflows_contract.py::test_local_sh_preserves_the_runbook_baseline_before_selected_tests",
     "tests/contracts/test_ci_workflows_contract.py::test_the_runbook_says_changes_must_be_a_required_check",
     "tests/contracts/test_ci_workflows_contract.py::test_the_runbook_tells_authors_to_run_it_before_every_push",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_a_malformed_reference_is_rejected",
     "tests/contracts/test_evidence_numeric_provenance.py::test_a_skipped_artifact_prefix_is_really_gone",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_an_unresolvable_key_is_an_error_not_a_skip",
     "tests/contracts/test_evidence_numeric_provenance.py::test_each_classification_holds_mechanically",
     "tests/contracts/test_evidence_numeric_provenance.py::test_every_enumerated_document_is_classified",
     "tests/contracts/test_evidence_numeric_provenance.py::test_every_number_a_note_cites_matches_its_artifact",
     "tests/contracts/test_evidence_numeric_provenance.py::test_the_anchor_is_the_measured_value",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_the_gate_fires_on_a_drift_below_the_last_digit_written",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_the_gate_fires_on_a_measured_regression",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_the_gate_fires_on_a_present_but_untracked_artifact",
-    "tests/contracts/test_evidence_numeric_provenance.py::test_the_gate_fires_on_a_sign_inversion",
     "tests/contracts/test_guide_citations_resolve.py::test_a_checkout_whose_git_refuses_is_an_error_not_a_fallback",
     "tests/contracts/test_guide_citations_resolve.py::test_a_git_file_counts_as_a_checkout",
     "tests/contracts/test_guide_citations_resolve.py::test_a_missing_git_binary_in_a_checkout_is_also_an_error",

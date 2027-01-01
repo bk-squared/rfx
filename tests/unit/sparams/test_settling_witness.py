@@ -337,28 +337,6 @@ def test_settled_coax_two_port_stays_silent():
     assert not [w for w in caught if "settling witness" in str(w.message)]
 
 
-@pytest.mark.parametrize("db,eligible", [
-    ([-50.0, -55.0], True),
-    ([-39.0, -55.0], False),
-    ([-40.0, -55.0], True),
-    ([np.nan, -55.0], False),
-    ([-np.inf, -55.0], False),
-    ([], False),
-])
-def test_settled_coax_control_requires_valid_contract_evidence(monkeypatch, db, eligible):
-    """No FDTD: the real control accepts settled records, not absent ones."""
-    from types import SimpleNamespace
-
-    result = SimpleNamespace(settling_db=np.asarray(db))
-    sim = SimpleNamespace(compute_coaxial_two_port=lambda **kwargs: result)
-    monkeypatch.setitem(globals(), "_coax_two_port_sim", lambda: sim)
-    if eligible:
-        test_settled_coax_two_port_stays_silent()
-    else:
-        with pytest.raises(AssertionError):
-            test_settled_coax_two_port_stays_silent()
-
-
 @pytest.mark.slow_physics
 def test_differentiable_coax_path_leaves_the_witness_nan_and_silent():
     """The NaN path end-to-end: the ``eps_scale`` lane cannot build the

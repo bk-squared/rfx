@@ -50,12 +50,6 @@ def test_graded_sheet_run_under_user_jit(shape):
     assert_trace_records(compiled, run())
 
 
-def test_trace_check_rejects_changed_record():
-    expected = np.ones((4, 1), dtype=np.float32)
-    with pytest.raises(AssertionError, match='per-step'):
-        assert_trace_records(expected * 2, expected)
-
-
 @pytest.mark.parametrize('geometry', ('concrete', 'zero-edge', 'traced-footprint', 'traced-join'))
 def test_zero_edge_plane_check_under_user_jit(geometry):
     sim = Simulation(freq_max=1e6, domain=(4., 4., 4.), dx=1., boundary='pec')

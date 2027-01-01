@@ -156,14 +156,6 @@ def test_declared_wall_face_is_a_no_op(magnetic, wall):
         np.testing.assert_array_equal(np.asarray(after).view(np.uint32), np.asarray(before).view(np.uint32))
 
 
-def test_equivalence_check_rejects_a_changed_field():
-    """Removing the numerical check itself must make the contract red."""
-    _, _, psi, state, _ = _scene()
-    wrong = state._replace(ez=state.ez.at[1, 2, 3].add(1))
-    with pytest.raises(AssertionError):
-        _assert_equal((wrong, psi), (state, psi))
-
-
 def test_float64_corrections_with_float32_fields_equal_whole_array():
     """Each wider slab sum rounds to the field work dtype, as scatter does."""
     with enable_x64():

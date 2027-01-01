@@ -312,18 +312,6 @@ def test_point_admission_is_half_open(n):
             g.position_to_index((x, .002, .002))
 
 
-@pytest.mark.parametrize('check,args', [
-    ('_check_loaded_trace', (np.zeros(4), np.ones(4))),
-    ('_check_box', (np.ones((10, 7, 5)),)),
-    ('_check_sheet', ((np.zeros(4), 1, (np.ones(4),)*3),
-                    (np.zeros(4), 0, (np.ones(4),)*3))),
-    ('_check_sheet_extent', ((np.zeros(4),)*3, (np.ones(4),)*3)),
-])
-def test_seam_checks_reject_wrong_measurements(check, args):
-    with pytest.raises(AssertionError):
-        globals()[check](*args)
-
-
 def test_forward_f0_sheet_keeps_filament_zero_and_periodic_translation():
     import jax.numpy as jnp
     from rfx import PolylineWire

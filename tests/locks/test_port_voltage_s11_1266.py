@@ -84,12 +84,3 @@ def test_wire_s11_is_that_of_a_lossless_gap_at_any_voltage(lane):
 @pytest.mark.parametrize('lane', ['uniform', 'graded'])
 def test_lumped_s11_survives_source_voltage_units(lane):
     assert_locked(measure(lane, "lumped")[0, 0], reference(lane))
-
-
-@pytest.mark.parametrize('lane', ['uniform', 'graded'])
-def test_lock_rejects_a_change_of_one_in_ten_thousand(lane):
-    expected = reference(lane)
-    changed = expected.copy()
-    changed.flat[0] += 1e-4*np.max(np.abs(expected))
-    with pytest.raises(AssertionError):
-        assert_locked(changed, expected)

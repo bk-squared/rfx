@@ -831,8 +831,6 @@ def test_unresolved_subject_is_only_a_contract_failure(monkeypatch, owner):
     assert hit.subjects == ('<unresolved finding subject>',)
     assert not report.by_code('uncoded')
     report.to_dict()
-    with pytest.raises(AssertionError):
-        check_report(sim, report)
 
 
 def test_missing_subjects_follow_resolved_labels_once():

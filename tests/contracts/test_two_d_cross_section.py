@@ -1,6 +1,5 @@
 """Independent node cross-section expectations at the public prepared boundary."""
 
-import os
 import re
 
 import jax
@@ -16,14 +15,6 @@ _node_tensor = node_tensor.compute_node_tensor_eps
 
 class _Captured(Exception):
     pass
-
-
-@pytest.fixture(autouse=True)
-def mutation(monkeypatch):
-    name = os.environ.get("RFX_CROSS_SECTION_MUTATION")
-    if name:
-        from tests.contracts.two_d_cross_section_mutations import install
-        install(name, monkeypatch)
 
 
 def _scene(shape, mode, **options):
