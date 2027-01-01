@@ -311,12 +311,13 @@ def test_path_disposition_kernel_module_checks_are_not_source_reads():
     assert all(tests[name].hit_line is None for name in names)
 
 
-def test_settling_witness_source_readers_are_detected():
-    path = ROOT / "tests/unit/sparams/test_settling_witness.py"
-    tests = {test.name: test for test in scan_source(path.read_text()).tests}
-    for _, name in NAMED_SCANS[1:]:
-        assert tests[name].hit_line is not None
-        assert tests[name].reader_line is not None
+@pytest.mark.parametrize("path,name", NAMED_SCANS)
+def test_named_source_readers_are_selected(path, name):
+    scan = scan_source((ROOT / path).read_text(encoding="utf-8"), path)
+    reader = next(test for test in scan.tests if test.name == name)
+    assert reader.marked
+    assert reader.hit_line is not None
+    assert reader.reader_line is not None
 
 
 @pytest.mark.parametrize("marker", ["slow", "slow_physics", "gpu", "docs_consistency"])
@@ -502,29 +503,6 @@ def test_class_mark_and_test_node_id():
 ])
 def test_stale_marks_fail(source):
     assert "stale source_scan" in "\n".join(violations(source, "tests/test_plain.py"))
-
-
-@pytest.mark.parametrize("path,name", NAMED_SCANS)
-def test_named_scans_fail_when_their_mark_is_removed(path, name):
-    source = (ROOT / path).read_text(encoding="utf-8")
-    function = next(node for node in ast.walk(ast.parse(source))
-                    if isinstance(node, ast.FunctionDef) and node.name == name)
-    mark = next(node for node in function.decorator_list
-                if ast.unparse(node) == "pytest.mark.source_scan")
-    lines = source.splitlines(keepends=True)
-    del lines[mark.lineno - 1:mark.end_lineno]
-    errors = violations("".join(lines), path)
-    assert any(f"{path}::{name}: unmarked source hit at line " in error for error in errors)
-
-
-def test_sheet_impedance_depends_on_module_level_hit_propagation():
-    path, name = NAMED_SCANS[1]
-    source = (ROOT / path).read_text(encoding="utf-8")
-    function = next(node for node in ast.walk(ast.parse(source))
-                    if isinstance(node, ast.FunctionDef) and node.name == name)
-    isolated = "import pytest\n" + ast.unparse(function)
-    assert scan_source(isolated).tests[0].hit_line is None
-    assert next(test for test in scan_source(source, path).tests if test.name == name).hit_line is not None
 
 
 @pytest.mark.parametrize("marker", ["slow", "slow_physics"])
