@@ -834,3 +834,49 @@ def test_mark_cannot_excuse_a_misplaced_future_import(tmp_path):
     assert page["status"] == "FAIL"
     assert page["exception_head"][0].startswith("SyntaxError:")
     assert (page["first_failing_block"], page["first_failing_doc_line"]) == (2, 5)
+
+
+SHOWN_OUTPUT = (
+    "```python\nprint('[PREFLIGHT] a line the page leaves out')\nfor n, db in ((200, float('nan')), (1300, -104.6)):\n"
+    "    print(n, 'pass' if db < -40 else 'undetermined', f'{db:.1f} dB')\n```\n\n"
+    "```text\n200 undetermined nan dB\n1300 %s -98.2 dB\n```\n\n"
+    "```python\nprint('done', 3e-7)\n```\n\nOne CPU printed:\n\n```text\nanything\n```\n"
+)
+
+
+def test_a_changed_status_word_in_a_shown_output_fails_the_page(tmp_path):
+    make_tree(tmp_path, {"p.md": SHOWN_OUTPUT % "fail"})
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 1, done.stderr
+    detail = "output shown at doc line 7 was not printed: 1300 fail -98.2 dB"
+    assert tsv_lines(out) == [HEADER, f"p.md\t1\t1\tdiffers\t{detail}", "p.md\t2\t12\tran\t"]
+    page = page_json(out, "p.md")
+    assert (page["status"], page["exception_head"], page["first_failing_doc_line"]) == ("FAIL", [detail], 1)
+
+
+def test_other_digits_and_unshown_lines_do_not_fail_the_page(tmp_path):
+    make_tree(tmp_path, {"p.md": SHOWN_OUTPUT % "pass"})
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert tsv_lines(out)[1:] == ["p.md\t1\t1\tran\t", "p.md\t2\t12\tran\t"]
+
+
+def test_a_fragment_output_is_skipped_and_a_number_may_touch_its_unit(tmp_path):
+    body = (
+        "```python\nsim.add_port(...)\n```\n\n```text\nport 1 added\n```\n\n"
+        "```python\nprint('peak 5.41GHz', 0.51 + 0.32j)\n```\n\n```text\npeak 5.39GHz (0.5+0.31j)\n```\n"
+    )
+    make_tree(tmp_path, {"p.md": body})
+    out = tmp_path / "out"
+
+    done = run_job(tmp_path, out, "--strict")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    rows = [line.split("\t")[3] for line in tsv_lines(out)[1:]]
+    assert rows == ["not runnable", "ran"]
