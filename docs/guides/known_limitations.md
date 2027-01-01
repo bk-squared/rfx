@@ -2068,7 +2068,7 @@ Tracker: #4022
 
 A Box holds the nodes from its low face up to its high face, the last ones not included. A Box that ends at an absorbing high
 face is continued into the absorber all the same, unless an earlier body still holds the last plane of nodes: one drawn past
-that face, or a sphere or cylinder that crosses it. Then the whole absorber behind that body takes its material. With an earlier
+that face by half a cell or more, or a sphere or cylinder that crosses it. Then the whole absorber behind that body takes its material. With an earlier
 Box of permittivity 10 drawn 1 mm past the face, and a later one of 4 that ends on it, three probes changed by 19 to 22 % of
 their peak, as in 2.3.1. Preflight says that the earlier body extends into the absorber, not that the later one is lost there.
 With `subpixel_smoothing` two nonmagnetic bodies did not show this; under a magnetic Box the probes changed by up to 8 %. Draw
