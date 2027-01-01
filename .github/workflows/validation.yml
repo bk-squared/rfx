@@ -605,7 +605,7 @@ jobs:
           RFX_S0_FULL: "1"
         run: python -m scripts.ci.weekly_devices
 
-  # Python 3.12 with the newest jax release, no upper bound: jax 0.11 renamed scan parameters and
+  # Python 3.12 alternates supported and newest JAX. JAX 0.11 renamed scan parameters and
   # estimate_ad_memory raised KeyError for every Python 3.12 user while all other lanes ran 3.11 with jax 0.10.2.
   # Gradients and the contracts only; weekly, never a PR check.
   # Ten shards balanced on .test_durations. Run 48809089969 (jax 0.12.1, 2026-12-11) took about 467 min single-process
@@ -643,6 +643,14 @@ jobs:
       - name: Install the package
         run: pip install -e ".[dev]"
 
+      - name: Select the Python 3.12 JAX install
+        id: wheels
+        run: python scripts/ci/weekly_jax.py >> "$GITHUB_OUTPUT"
+
+      - name: Check the supported install
+        if: ${{ steps.wheels.outputs.mode == 'supported' }}
+        run: python -m pip check
+
       # Over pyproject's jax cap on purpose: this job exists to see the newest jax release, with no upper bound,
       # because an upstream fix lands on the newest line first (the 2.0
       # cap below 0.11.2 is for the CPU step slowdown, openxla/xla#50977). pip's resolver does not hold a requested
@@ -650,6 +658,7 @@ jobs:
       # user's `pip install -U jax` would. pip check then fails the job on any broken requirement except rfx's own
       # jax/jaxlib bound, which this step breaks deliberately.
       - name: Install the newest jax over the cap
+        if: ${{ steps.wheels.outputs.mode == 'newest' }}
         run: |
           pip install -U "jax>=0.11" "jaxlib>=0.11"
           status=0
@@ -657,7 +666,9 @@ jobs:
           python scripts/ci/check_latest_jax.py "$status"
 
       - name: Record the resolved Python/JAX/numpy versions
-        run: python -c "import sys, jax, jaxlib, numpy; print('python', sys.version.split()[0], 'jax', jax.__version__, 'jaxlib', jaxlib.__version__, 'numpy', numpy.__version__)"
+        env:
+          JAX_MODE: ${{ steps.wheels.outputs.mode }}
+        run: python scripts/ci/record_jax.py "$JAX_MODE"
 
       # The CPU of each shard: on jax 0.12 two tests changed outcome between runs of identical code (#2166);
       # the model and AVX-512 support show whether the runner's instruction set decides it.
@@ -676,7 +687,7 @@ jobs:
       - name: Expand test durations for pytest-split
         run: python scripts/ci/merge_test_durations.py --expand .test_durations
 
-      - name: Gradients and contracts on Python 3.12 / newest jax — shard ${{ matrix.group }} of 10
+      - name: Gradients and contracts on Python 3.12 / ${{ steps.wheels.outputs.mode }} JAX — shard ${{ matrix.group }} of 10
         env:
           JAX_PLATFORMS: cpu
           RFX_CLEAR_JAX_CACHES_PER_MODULE: "1"

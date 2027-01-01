@@ -1,6 +1,6 @@
 """Strict xfails for failures observed with newer JAX releases.
 
-The weekly Python 3.12 / newest-jax job (validation.yml, ``latest-jax``) installs jax above the install cap.
+The weekly Python 3.12 job (validation.yml, ``latest-jax``) upgrades JAX above the cap on alternate weeks.
 Its first run (jax 0.11.2, run 40468718500) found three causes: #2114 is fixed by #2108 and #2115 by #2117, so
 neither is listed; the 4 tests of #2116 stay under #2125, the open slowdown issue. Its third run (jax 0.12.0.1,
 run 40632569850) found #2167 (a two-device mirror case).
