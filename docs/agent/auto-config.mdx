@@ -44,7 +44,10 @@ rejects advisories.
 ## Python sketch
 
 `sigma` is a conductivity in S/m. Do not put a datasheet loss tangent there: rfx
-cannot notice it. Use `constant_loss_tangent`, as in
+cannot notice it. `auto_configure` reads only `eps_r` and `sigma`, so give it
+σ = 2π f₀ ε₀ ε_r tan δ at the band centre f₀. Given poles instead, it takes the
+board as lossless and plans a longer run. For `sim.add_material`, use
+`constant_loss_tangent`, as in
 [A board from its datasheet](/rfx/model/materials/#a-board-from-its-datasheet).
 
 ```python

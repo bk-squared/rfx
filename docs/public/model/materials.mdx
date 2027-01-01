@@ -76,8 +76,12 @@ board = constant_loss_tangent(3.55, 0.0027, f_ref=10e9, band=(2e9, 10e9))
 sim.add_material("my_board", eps_r=board.eps_inf, debye_poles=board.poles)
 ```
 
-The loss tangent then holds over the whole `band`. Each pole takes memory; see
-the [API reference](/rfx/api/geometry-materials/#materials). If one frequency
+The loss tangent then holds over the whole `band`, within 1 %. The function is
+provisional: it is checked against theory in a filled cavity, not yet against a
+published laminate
+([support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)).
+Each pole takes memory; see the
+[API reference](/rfx/api/geometry-materials/#materials). If one frequency
 f₀ is enough, a constant conductivity costs less: σ = 2π f₀ ε₀ ε_r tan δ, which
 is 5.33×10⁻³ S/m for this board at 10 GHz.
 

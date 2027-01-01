@@ -23,8 +23,9 @@ to grade a mesh at all, see [Non-Uniform Mesh](/rfx/model/domain-mesh/).
 - `materials`: `{name: {"eps_r": ..., "sigma": ...}}` for every material in
   `geometry`. Pass it even for library names such as `"fr4"`: a material the
   planner cannot find is treated as vacuum, and the cell comes out too
-  coarse. `sigma` is in S/m; for a loss tangent see
-  [A board from its datasheet](/rfx/model/materials/#a-board-from-its-datasheet).
+  coarse. Only `eps_r` and `sigma` are read. `sigma` is in S/m: for a loss
+  tangent, give σ = 2π f₀ ε₀ ε_r tan δ at the band centre f₀. A material given
+  by poles is planned as lossless, with a longer run.
 - `accuracy`: `"draft"` (10 cells per wavelength), `"standard"` (20) or
   `"high"` (40). The thinnest feature can force a finer cell than that.
 - `max_memory_mb`: coarsen `dx` until the estimated memory fits.
