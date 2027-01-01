@@ -12,6 +12,7 @@ from functools import partial, wraps
 from typing import Any, NamedTuple
 
 from rfx._internal import _realized
+from rfx.core.jax_utils import eager_setup, setup_zeros
 
 import jax
 import jax.numpy as jnp
@@ -120,6 +121,10 @@ def cell_totals(materials, name):
 
 def face_permeability(lo, hi, widths=None):
     """Harmonic permeability on an H face, with both cell tangents at a tie."""
+    return eager_setup(_face_permeability, lo, hi, widths)
+
+
+def _face_permeability(xp, lo, hi, widths):
     @jax.custom_jvp
     def exact_equal(lo, hi, mean):
         return jnp.where(lo == hi, hi, mean)
@@ -133,7 +138,27 @@ def face_permeability(lo, hi, widths=None):
     else:
         lo_d, hi_d = widths
         mean = (lo_d + hi_d) / (lo_d / lo + hi_d / hi)
-    return exact_equal(lo, hi, mean)
+    return np.where(lo == hi, hi, mean) if xp is np else exact_equal(lo, hi, mean)
+
+
+def _face_means(xp, mu, periodic, high_wall, cell_sizes):
+    """The three volume means of :func:`component_h_materials`."""
+    mu = _material_wall_view(mu, high_wall, array_module=xp)
+    volume = []
+    for axis in range(3):
+        lo = _material_bwd_neighbour(mu, axis, periodic, high_wall=high_wall, array_module=xp)
+        face_widths = None
+        if cell_sizes is not None:
+            widths = cell_sizes[axis]
+            if widths.shape[0] == mu.shape[axis] - 1:
+                widths = xp.concatenate((widths, widths[-1:]))
+            shape = [1, 1, 1]
+            shape[axis] = widths.shape[0]
+            hi_d = _material_wall_view(widths.reshape(shape), high_wall, array_module=xp)
+            lo_d = _material_bwd_neighbour(hi_d, axis, periodic, high_wall=high_wall, array_module=xp)
+            face_widths = (lo_d, hi_d)
+        volume.append(_face_permeability(xp, lo, mu, face_widths))
+    return tuple(volume)
 
 
 def component_h_materials(materials, periodic=(False, False, False), *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
@@ -150,25 +175,9 @@ def component_h_materials(materials, periodic=(False, False, False), *, high_wal
     if jnp.ndim(mu) == 0:
         volume = (mu,) * 3
     else:
-        high_wall = _walls_off_periodic(high_wall, periodic)
-        mu = _material_wall_view(mu, high_wall)
-        volume = []
-        for axis in range(3):
-            lo = _material_bwd_neighbour(mu, axis, periodic, high_wall=high_wall)
-            if cell_sizes is None:
-                face_widths = None
-            else:
-                widths = jnp.asarray(cell_sizes[axis])
-                if widths.shape[0] == mu.shape[axis] - 1:
-                    widths = jnp.concatenate((widths, widths[-1:]))
-                shape = [1, 1, 1]
-                shape[axis] = widths.shape[0]
-                hi_d = widths.reshape(shape)
-                hi_d = _material_wall_view(hi_d, high_wall)
-                lo_d = _material_bwd_neighbour(hi_d, axis, periodic, high_wall=high_wall)
-                face_widths = (lo_d, hi_d)
-            volume.append(face_permeability(lo, mu, face_widths))
-        volume = tuple(volume)
+        widths = None if cell_sizes is None else tuple(map(jnp.asarray, cell_sizes))
+        volume = eager_setup(lambda xp, mu, high_wall, widths: _face_means(xp, mu, periodic, high_wall, widths),
+                             mu, _walls_off_periodic(high_wall, periodic), widths)
     factors = getattr(materials, "wire_factors", None)
     if factors is not None:
         from rfx.model.thin_wire import magnetic_increments
@@ -233,8 +242,7 @@ def entered_permeability(materials):
     A cell at ``MAGNETIC_WALL_MU_R`` holds no magnetic field. It is a wall, so
     it reads 1 wherever the permeability stands for a wave speed.
     """
-    mu = materials.mu_r
-    return jnp.where(jnp.abs(mu) < 0.5 * MAGNETIC_WALL_MU_R, mu, 1.0)
+    return eager_setup(lambda xp, mu: xp.where(xp.abs(mu) < 0.5 * MAGNETIC_WALL_MU_R, mu, 1.0), materials.mu_r)
 
 
 def add_lumped_eps(eps_components, record, *, inverse=False):
@@ -304,11 +312,11 @@ def init_state(shape: tuple[int, int, int], *, field_dtype=jnp.float32) -> FDTDS
         precision mode (material coefficients and accumulators stay
         float32; only field storage is reduced).
     """
-    zeros = jnp.zeros(shape, dtype=field_dtype)
+    zeros = setup_zeros(shape, field_dtype)
     return FDTDState(
         ex=zeros, ey=zeros, ez=zeros,
         hx=zeros, hy=zeros, hz=zeros,
-        step=jnp.array(0, dtype=jnp.int32),
+        step=setup_zeros((), jnp.int32),
     )
 
 
@@ -631,23 +639,29 @@ def _hy_x_difference(hy):
     return jnp.concatenate((hy[:1], jnp.diff(hy, axis=0)), axis=0)
 
 
-def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
+def curl_h(hx, hy, hz, dx: float | tuple | None, periodic: tuple = (False, False, False),
            stencil_order: int = 2, bloch: tuple | None = None, *,
-           boundary=None, scale_after=False, inv_spacing=None, frame=None, owned=None,
+           boundary=None, scale_after=False, frame=None, owned=None,
            wide_lorentz_drive=False, free=None):
-    """The uniform E-update curl, with the realized terminal boundary.
+    """The E-update curl of H with per-axis spacing and the realized terminal boundary.
+
+    ``dx`` is one width, a triple of widths or one-dimensional inverse duals
+    (:mod:`rfx.stepping.metric`), or ``None`` for coefficients that already
+    hold the spacing. ``scale_after`` keeps ADE's subtraction-before-division
+    where two axes share one width. H is cast to the caller's compute dtype
+    beforehand. ``wide_lorentz_drive`` takes the x difference of Hy through
+    :func:`_hy_x_difference` on an Arm CPU, for the graded Lorentz-only update
+    with float32 fields and float64 Ez drive coefficients.
 
     ``free`` holds, for ``stencil_order=4``, the open share of each E edge of a
     model with metal inside the box; see ``_metal4_difference``.
-
-    ``scale_after`` preserves ADE's subtraction-before-division arithmetic;
-    ``dx=None`` preserves baked coefficients (which already contain 1/dx).
-    ``inv_spacing`` takes broadcast inverse metrics. These
-    forms preserve the pre-B3a floating-point operation order, not different
-    boundary stencils. H is cast to the caller's compute dtype beforehand.
     """
+    from rfx.stepping.metric import _same_width, refuse_graded_fourth_order, scaled, uniform_spacing
+
+    refuse_graded_fourth_order(dx, stencil_order)
     if boundary is not None:
         periodic = boundary.periodic
+    axes = dx if dx is None or isinstance(dx, tuple) else uniform_spacing(dx).e
 
     def component(ha, a, hb, b):
         edge = None if free is None else free[3 - a - b]
@@ -664,29 +678,14 @@ def curl_h(hx, hy, hz, dx: float | None, periodic: tuple,
             da = backward(ha)
         db = _diff_bwd_o(hb, b, periodic, stencil_order, bloch, boundary=boundary,
                          frame=None if frame is None else frame.get("xyz"[b]), owned=owned, free=edge)
-        if inv_spacing is not None:
-            return da * inv_spacing[a] - db * inv_spacing[b]
-        if dx is None:
+        if axes is None:
             return da - db
-        if scale_after:
-            return (da - db) / dx
-        return da / dx - db / dx
+        if scale_after and _same_width(axes[a], axes[b]):
+            return (da - db) / axes[a]
+        return scaled(da, a, axes[a]) - scaled(db, b, axes[b])
 
     return (component(hz, 1, hy, 2), component(hx, 2, hz, 0),
             component(hy, 0, hx, 1))
-
-
-def curl_h_nu(hx, hy, hz, inv_dx, inv_dy, inv_dz, *, boundary=None, frame=None, owned=None,
-              wide_lorentz_drive=False):
-    """Graded E-update curl using the same boundary neighbour convention.
-
-    Inverse spacings are the E-update dual metrics, unchanged by B3a.
-    """
-    return curl_h(
-        hx, hy, hz, None, (False, False, False), boundary=boundary, frame=frame, owned=owned,
-        wide_lorentz_drive=wide_lorentz_drive,
-        inv_spacing=(inv_dx[:, None, None], inv_dy[None, :, None],
-                     inv_dz[None, None, :]))
 
 
 def _walls_off_periodic(high_wall, periodic):
@@ -833,6 +832,22 @@ def _edge_mean_pair(lo, hi, fraction):
     return result
 
 
+class StagedFraction(NamedTuple):
+    """The pair mean's width fractions of one slab's rows, divided on the host for the whole axis."""
+    rows: Any
+
+
+def host_width_fractions(d, *, wall, periodic=False, dtype=np.float32):
+    """``d / (lo + d)`` along one whole axis of concrete widths, in NumPy.
+
+    A trace around the mean (``jax.checkpoint`` included) turns every jnp value
+    into a tracer, so concrete widths stay in NumPy from the first operation.
+    """
+    d = _material_wall_view(np.asarray(d, dtype=dtype).reshape(-1, 1, 1), (wall, False, False), array_module=np)
+    lo = _material_bwd_neighbour(d, 0, (periodic, False, False), high_wall=(False, False, False), array_module=np)
+    return _width_fraction(lo, d, np).reshape(-1)
+
+
 def _width_fraction(lo, d, array_module=jnp):
     """``d / (lo + d)`` for the pair mean, divided on the HOST when the widths
     are concrete.
@@ -860,6 +875,12 @@ def _edge_mean_component(arr, t1, t2, periodic, cell_sizes, array_module=jnp, *,
             d = cell_sizes[t]
             if d is None:
                 fraction = 0.5
+            elif isinstance(d, StagedFraction):
+                fraction = d.rows.reshape([-1 if a == t else 1 for a in range(3)])
+            elif not any(isinstance(v, jax.core.Tracer) for v in (d, high_wall[t])):
+                fraction = array_module.asarray(host_width_fractions(
+                    d, wall=high_wall[t], periodic=periodic[t], dtype=arr.dtype)).reshape(
+                        [-1 if a == t else 1 for a in range(3)])
             else:
                 shape = [1, 1, 1]
                 shape[t] = arr.shape[t]
@@ -889,6 +910,13 @@ def edge_mean_components(arr, periodic=(False, False, False), *, high_wall: tupl
     the same primal-area fractions as epsilon and sigma. ``cell_sizes`` is
     a tuple of one-dimensional widths, with None for constant axes.
     """
+    if array_module is jnp:
+        return eager_setup(lambda xp, arr, high_wall, cell_sizes: _edge_means(
+            arr, periodic, high_wall, cell_sizes, xp), arr, high_wall, cell_sizes)
+    return _edge_means(arr, periodic, high_wall, cell_sizes, array_module)
+
+
+def _edge_means(arr, periodic, high_wall, cell_sizes, array_module):
     def mean4(c, t1, t2):
         values = arr[c] if isinstance(arr, CellComponents) else arr
         return _edge_mean_component(values, t1, t2, periodic, cell_sizes, array_module, high_wall=high_wall)
@@ -1223,8 +1251,7 @@ def precompute_coeffs(
         is no longer needed for those faces.
     periodic : tuple of 3 bools
         Passed to :func:`edge_averaged_materials` for the wrap convention of
-        the edge average. The GPU fast lane this bakes for is gated
-        on all-False today; the parameter exists so the rule has one spelling.
+        the edge average, so the rule has one spelling.
 
     Returns
     -------

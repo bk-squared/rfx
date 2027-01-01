@@ -2,6 +2,14 @@
 from rfx._internal import _grid_metric
 
 
+GRADED_PORT_SPECTRA = 'wire_sparams'
+"""Saved carry key for both lumped and wire ports in the graded scan.
+
+Slots in order: V, I, unchanged incident spectrum, V_port (V for lumped),
+and V_ref from before injection. See make_graded_step in stepping.graded.
+"""
+
+
 def ordered_specs(specs):
     return tuple(s for kind in ('wire', 'lumped') for s in specs if s[2] == kind)
 
@@ -55,7 +63,7 @@ def graded_accumulators(ports, grid, freqs, carry):
     if not ports or freqs is None:
         return None, [], False
     bins = jnp.asarray(freqs, dtype=jnp.float32)
-    carry['wire_sparams'] = tuple(tuple(jnp.zeros(len(bins), dtype=jnp.result_type(jnp.complex64, jnp.float64))
+    carry[GRADED_PORT_SPECTRA] = tuple(tuple(jnp.zeros(len(bins), dtype=jnp.result_type(jnp.complex64, jnp.float64))
                                       for _ in range(5)) for _ in ports)
     return bins, _build_wp_meta(ports, grid), True
 

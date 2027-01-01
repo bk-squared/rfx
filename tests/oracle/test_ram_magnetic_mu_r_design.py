@@ -288,9 +288,8 @@ def test_magnetic_lossless_energy_conservation(mag_run):
 
 @pytest.mark.parametrize("axis,n_cells", [("x", 40), ("y", 12), ("z", 4)])
 @pytest.mark.parametrize("graded", [False, True], ids=["equal-cells", "graded"])
-def test_mu_r_override_fenced_on_nonuniform(axis, n_cells, graded):
-    """mu_r_override must fail loud on a non-uniform mesh (it is wired only on the
-    uniform lane) rather than being silently dropped to a zero-gradient no-op."""
+def test_mu_r_override_refused_on_a_graded_mesh_across_devices(axis, n_cells, graded):
+    """Several devices refuse mu_r_override on a graded mesh: dropped there, its gradient would be zero."""
     profile = np.full(n_cells, 0.5e-3)
     if graded:
         profile[1], profile[-2] = 0.4e-3, 0.6e-3
@@ -300,4 +299,4 @@ def test_mu_r_override_fenced_on_nonuniform(axis, n_cells, graded):
     sim.add_probe((0.01, 0.003, 0.0005), component="ez")
     shape = sim._build_realized_grid().shape
     with pytest.raises(NotImplementedError, match="mu_r_override"):
-        sim.forward(mu_r_override=jnp.ones(shape, jnp.float32), n_steps=10, skip_preflight=True)
+        sim.forward(mu_r_override=jnp.ones(shape, jnp.float32), n_steps=10, skip_preflight=True, distributed=True)

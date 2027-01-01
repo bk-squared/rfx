@@ -205,6 +205,8 @@ def test_mixed_result_carries_own_drive_fields(monkeypatch, direction):
         FREQS as mixed_freqs, _case, _backend,
     )
 
+    from tests._msl_voltage_current import record_voltage_and_current_only
+    record_voltage_and_current_only(monkeypatch)
     sim, target = _case(direction)
     monkeypatch.setattr(Simulation, "_forward_from_materials",
                         _backend(target, direction, {"affine": False}, []))

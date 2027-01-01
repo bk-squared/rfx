@@ -327,6 +327,8 @@ to isolate feed motion.
 
 Pin the step with `dt=` and `dt_min_cell=` and use a fixed record length.
 Set the nominal widths to the current profile at each operating point.
+A move that keeps every body and port on its nodes runs without that. One that puts a port or a body on other
+nodes is refused; a thin metal sheet or wire follows its nodes.
 Keep port coordinates concrete and check that the snapped aperture nodes
 stay the same. Compare the derivative with a longer record before using it.
 The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md) reports the measured WR340 errors.

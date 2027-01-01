@@ -7,6 +7,7 @@ import pytest
 
 from rfx.probes.probes import PreDecisionLumpedDiagonalWarning
 from tests._msl_probe0 import line_s, probe0_s
+from tests._msl_voltage_current import read_by_voltage_and_current
 from tests.unit.sparams.test_mixed_port_sparam import _base_sim, _add_msl, _H_SUB, _DX
 
 
@@ -35,6 +36,7 @@ def measured(request):
         return project(s)
 
     with pytest.MonkeyPatch.context() as patch, warnings.catch_warnings(record=True) as seen:
+        read_by_voltage_and_current(patch)
         patch.setattr(mixed, '_project_passive', recording_projection)
         warnings.simplefilter('always')
         result, raw = _run(kind, channel)
@@ -184,7 +186,8 @@ def test_flux_refusal_does_not_change_other_nan_diagonals():
     assert np.isnan(refused[1, 1]).all()
 
 
-def test_msl_reference_uses_declared_impedance_once():
+def test_msl_reference_uses_declared_impedance_once(monkeypatch):
+    read_by_voltage_and_current(monkeypatch)
     sim, yc = _base_sim()
     sim.add_port(position=(2e-3, yc, 0.0), component='ez', impedance=50.0)
     _add_msl(sim, yc, n_probe_offset=10, n_probe_spacing=4)

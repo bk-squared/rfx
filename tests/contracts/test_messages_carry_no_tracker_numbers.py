@@ -18,8 +18,6 @@ TRACKER_PATTERNS = (
 )
 
 ALLOWLIST = (
-    ("sparams/_msl_stages.py", "PRE-passivity-projection raw extraction referred to the declared feed planes,",
-     "Replay dump production_smatrix_stage metadata, not message text"),
     ("sparams/_msl_stages.py", "N equally spaced voltage probes plus current at probe 0.",
      "Replay dump deembedding metadata, not message text"),
 )

@@ -35,6 +35,7 @@ import pytest
 from rfx import Box, Simulation
 from rfx.sparams._port_reference import renormalize_power_waves
 from tests._msl_probe0 import line_s
+from tests._msl_voltage_current import read_by_voltage_and_current
 
 _EPS_R = 2.2
 _H = 0.0008
@@ -130,13 +131,14 @@ def _solve(sim, dump):
                                         raw_3probe_dump_path=str(dump))
 
 
-def test_feed_plane_s_is_d_times_probe0_s_times_d(tmp_path):
+def test_feed_plane_s_is_d_times_probe0_s_times_d(tmp_path, monkeypatch):
     """S_feed = D S_probe0 D, every factor formed here, not by the resolver.
     The shift is checked on S brought back to the line Z0 because the result's S is referred to the declared 50 ohm.
     """
+    read_by_voltage_and_current(monkeypatch)
     sim = _thru()
     res = _solve(sim, tmp_path / "raw.npz")
-    assert res.assembly == "multi_drive_solve"
+    assert res.assembly == "multi_drive_solve" and res.wave_reader == "voltage_current"
     s0, meta, production = _probe0_from_raw(tmp_path / "raw.npz")
     beta = _closed_form_beta(np.asarray(res.freqs), _W, _H, _EPS_R)
     lengths = np.asarray([_feed_to_probe0(sim, 0.002, +1, _OFFSET),
@@ -171,7 +173,7 @@ def _mixed_board(with_feed):
     return sim
 
 
-def test_msl_and_mixed_calculators_share_l_and_shift():
+def test_msl_and_mixed_calculators_share_l_and_shift(monkeypatch):
     """Same MSL port, same board: the two calculators give the same L and
     the same shift beta, and the mixed result's S_wave carries the shift too.
 
@@ -179,6 +181,7 @@ def test_msl_and_mixed_calculators_share_l_and_shift():
     MSL-only twin is the same board without the wire feed.
     The phase comparison reads entries both results still carry because entries formed from the per-cell lumped/wire wave are refused as NaN.
     """
+    read_by_voltage_and_current(monkeypatch)
     freqs = np.linspace(1e9, 4e9, 3)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

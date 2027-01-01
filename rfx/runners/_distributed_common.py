@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from rfx.stepping.slab import (
     Slab, Fill, cut, cut_poles, cut_pole_coeffs, fill_pole_rows, stage_poles, split_pole_state,
-    _vacuum_dispersion_values, vacuum_dispersion_values, shard_stacked, shard_stacked_poles,
+    _vacuum_dispersion_values, vacuum_dispersion_values, shard_stacked,
 )
 
 from functools import partial
@@ -27,7 +27,6 @@ from rfx.stepping.slab_gather import gather_final_field
 from rfx.stepping.rank import mesh_ranks, rank_pair_exchange, rank_shard_map
 from jax.sharding import Mesh, PartitionSpec as P
 
-from rfx.model.conductors import distributed_mask_edges, distributed_mask_spec
 from rfx.core.yee import (
     EPS_0,
     MU_0,
@@ -58,29 +57,14 @@ __all__ = [
     "gather_array_x",
     "split_poles_x", "gather_final_field",
     "exchange_component_shmap",
-    "apply_pec_face_shmap",
-    "apply_pec_mask_shmap",
     "shard_stacked",
-    "shard_stacked_poles",
-    "inject_sources_shmap",
-    "sample_probes_shmap",
-    "_update_h_local_nu",
-    "_update_e_local_nu",
     "slab_e_component_materials",
-    "slab_e_materials_shmap",
-    "update_h_nu_shmap",
-    "update_e_nu_shmap",
     "_split_state",
     "_split_materials",
     "_split_debye_coeffs",
     "_split_debye_state",
     "_split_lorentz_coeffs",
     "_split_lorentz_state",
-    "_update_h_local",
-    "_update_e_local",
-    "_update_e_debye_local",
-    "_update_e_lorentz_local",
-    "_update_e_local_with_dispersion",
     "_distributed_boundary_layers",
 ]
 
@@ -124,8 +108,7 @@ def stage_dispersion_slabs(materials, dt, debye_spec, lorentz_spec,
     return tuple(out)
 
 
-from rfx.model.electric_metrics import slab_cell_sizes, slab_metric_kwargs
-
+from rfx.model.electric_metrics import slab_cell_sizes
 
 def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, high_wall, grid=None, box=None):
     """Fixed ADE terms and zero carry; E coefficient slots stay ``None``.
@@ -134,19 +117,19 @@ def stage_slab_pole_coeffs(poles, masks, dt, kind, mesh, nx_per, nx, shape, *, h
     factors, never differentiable epsilon/sigma coefficients. In particular,
     forward does not execute a large eager shard_map on every call.
     """
-    def local(local_masks, *, rank):
-        shape_local = (nx_per + 2,) + shape[1:]
+    def local(local_masks, *, rank, box):
+        shape_local = (nx_per + 2,) + shape[1:] if box is None else box.shape
         fractions = [None] * len(poles) if local_masks is None else [
-            slab_pole_fractions(m, nx_per, nx, rank=rank, high_wall=high_wall, cell_sizes=slab_cell_sizes(grid, rank)) for m in
+            slab_pole_fractions(m, nx_per, nx, rank=rank, high_wall=high_wall, cell_sizes=slab_cell_sizes(grid, rank), box=box) for m in
             (local_masks if isinstance(local_masks, (tuple, list)) else [local_masks] * len(poles))]
         if len(fractions) != len(poles):
             raise ValueError(f"Expected {len(poles)} {kind} masks, got {len(fractions)}")
         if kind == "debye":
             relax, beta = debye_pole_coeffs(poles, dt, shape_local, fractions)
-            coeffs = DebyeCoeffs(None, None, None, relax, beta)
+            coeffs = DebyeCoeffs(None, None, None, relax, beta, box)
         else:
             damping, restoring, c = lorentz_pole_coeffs(poles, dt, shape_local, fractions)
-            coeffs = LorentzCoeffs(loss=None, cb=None, cc=None, damping=damping, restoring=restoring, c=c)
+            coeffs = LorentzCoeffs(loss=None, cb=None, cc=None, damping=damping, restoring=restoring, c=c, box=box)
         return _pad_slab_dispersion_coeffs(coeffs, dt, nx_per, nx, rank=rank)
 
     from rfx.model.dispersive_poles import judged_relative_strengths
@@ -249,12 +232,6 @@ from rfx.stepping.slab_exchange import exchange_e_yee_shmap
 
 
 
-from rfx.stepping.slab_walls import apply_pec_face_shmap
-
-
-
-
-from rfx.stepping.slab_walls import apply_pec_mask_shmap
 
 
 
@@ -263,17 +240,18 @@ from rfx.stepping.slab_walls import apply_pec_mask_shmap
 
 
 
-from rfx.stepping.slab_update import inject_sources_shmap
-
-
-from rfx.stepping.slab_update import sample_probes_shmap
 
 
 
-from rfx.stepping.slab_update import _update_h_local_nu
 
 
-from rfx.model.electric_metrics import _slab_x_lo_view, _slab_model_rows
+
+
+
+
+
+
+from rfx.model.electric_metrics import _slab_model_rows
 
 
 from rfx.model.electric_metrics import slab_pole_fractions
@@ -282,23 +260,11 @@ from rfx.model.electric_metrics import slab_pole_fractions
 from rfx.model.electric_metrics import slab_e_component_materials
 
 
-from rfx.stepping.slab_update import component_e_coeffs
-
-
-from rfx.stepping.slab_update import slab_e_coeffs
-
-
-from rfx.stepping.slab_update import slab_e_materials_shmap
-
-
-from rfx.stepping.slab_update import _update_e_local_nu
 
 
 
-from rfx.stepping.slab_update import update_h_nu_shmap
 
 
-from rfx.stepping.slab_update import update_e_nu_shmap
 
 
 
@@ -309,7 +275,6 @@ def _split_state(state, n_devices, ghost=1):
                      step=jnp.broadcast_to(state.step, (n_devices,)))
 
 
-from rfx.stepping.slab_update import magnetic_low_ghost
 
 
 def _split_materials(materials, n_devices, ghost=1):
@@ -337,26 +302,6 @@ def _split_lorentz_coeffs(coeffs: LorentzCoeffs, n_devices, ghost=1, *, dt):
 
 
 _split_lorentz_state = partial(split_pole_state, kind="lorentz_state")
-
-
-
-from rfx.stepping.slab_update import _update_h_local
-
-
-from rfx.stepping.slab_update import _update_e_local
-
-
-
-from rfx.stepping.slab_update import _update_e_debye_local
-
-
-from rfx.stepping.slab_update import _update_e_lorentz_local
-
-
-from rfx.stepping.slab_update import _update_e_local_with_dispersion
-
-
-
 
 
 
@@ -433,7 +378,6 @@ def init_cpml_slabs(grid, nx_local, n_devices, *, mesh=None, **profile_options):
     return params, CPMLState(**state)
 
 
-from rfx.stepping.slab_update import cpml_h_materials
 
 
 from rfx.stepping.slab_update import cpml_slab_frame
@@ -442,7 +386,5 @@ from rfx.stepping.slab_update import cpml_slab_frame
 from rfx.stepping.slab_update import cpml_absorbing_faces
 
 
-from rfx.stepping.slab_update import _h_backward
 
 
-from rfx.stepping.slab_update import _slab_curl_kwargs

@@ -30,7 +30,8 @@ def interior_rows(rows, record):
                 period = walls[1] - walls[0]
                 drawn = wrapped_intervals(declared, walls[0], period)
                 source = row.record_axes[a] if row.record_axes else None
-                realized = getattr(source, "occupied_intervals_m", ()) or wrapped_intervals(
+                on_plane = row.plane is not None and row.plane[0] == a
+                realized = (() if on_plane else getattr(source, "occupied_intervals_m", ())) or wrapped_intervals(
                     axis.bounds_m, walls[0], period)
                 ds = sum(hi-lo for lo, hi in drawn)
                 rs = sum(hi-lo for lo, hi in realized)
@@ -79,7 +80,8 @@ def free_end_bounds(source, drawn, realized):
 def centroid_shift(intervals, drawn, period):
     """How far the middle of ``intervals`` lies from the middle of ``drawn``, the short way around the period.
 
-    The one cell of a 2-D run has no length, so a body has no place along it to miss.
+    The one cell of a 2-D run has no length, so a body has no place along it to miss. A sheet has no
+    thickness, so along its normal its plane is its middle.
     """
     if not period > 0:
         return 0.
@@ -89,7 +91,10 @@ def centroid_shift(intervals, drawn, period):
         for a, b in ((start, min(start + hi - lo, 0.5 * period)), (-0.5 * period, start + hi - lo - period)):
             if b > a:
                 moment, span = moment + 0.5 * (b * b - a * a), span + b - a
-    return moment / span if span else 0.
+    if span:
+        return moment / span
+    plane = 0.5 * (intervals[0][0] + intervals[-1][1])
+    return (plane - middle + 0.5 * period) % period - 0.5 * period
 
 
 def wrapped_intervals(bounds, origin, period):

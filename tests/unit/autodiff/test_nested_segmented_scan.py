@@ -17,6 +17,8 @@ import pytest
 
 from rfx.stepping import plan_checkpoint_lengths, segmented_scan
 from rfx.stepping.remat import checkpoint_lengths, checkpoint_memory
+from rfx.stepping.scan import step_scan
+from tests._loops import outermost_scans
 
 
 def _main_effective_chunk(n, chunk):
@@ -33,11 +35,11 @@ def _main_effective_chunk(n, chunk):
     return min(int(chunk), max(1, n // 2))
 
 
-def _main_segmented_scan(step_fn, carry, xs, chunk, scan=jax.lax.scan):
+def _main_segmented_scan(step_fn, carry, xs, chunk, scan=step_scan):
     """Scan a pytree record in checkpointed chunks and a real partial tail.
 
     ``scan`` controls the outer scan, allowing callers to retain recording
-    hooks. Inner scans always use ``jax.lax.scan``. Inactive segmentation
+    hooks. Inner scans always use ``step_scan``. Inactive segmentation
     delegates directly to ``scan`` without adding a checkpoint wrapper.
     """
     n = jax.tree_util.tree_leaves(xs)[0].shape[0]
@@ -52,7 +54,7 @@ def _main_segmented_scan(step_fn, carry, xs, chunk, scan=jax.lax.scan):
     )
 
     def segment_body(c, s):
-        return jax.lax.scan(step_fn, c, s)
+        return step_scan(step_fn, c, s)
 
     body = jax.checkpoint(segment_body)
     carry, ys = scan(body, carry, segments)
@@ -148,19 +150,24 @@ def test_nested_values_equal_plain_scan(lengths, n, record_property):
 
 
 def _remat_depth(jaxpr):
-    depth = 0
+    """Nested checkpoints that hold a loop; from JAX 0.12.2 a step has some of its own around single operations."""
+    return _remat_depth_and_loop(jaxpr)[0]
+
+
+def _remat_depth_and_loop(jaxpr):
+    depth, loop = 0, False
     for eqn in jaxpr.eqns:
-        inner = 0
+        inner, holds = 0, eqn.primitive.name == "scan"
         for value in eqn.params.values():
             for sub in (value if isinstance(value, (tuple, list)) else (value,)):
-                if isinstance(sub, jex.ClosedJaxpr):
-                    inner = max(inner, _remat_depth(sub.jaxpr))
-                elif isinstance(sub, jex.Jaxpr):
-                    inner = max(inner, _remat_depth(sub))
-        if eqn.primitive.name in ("remat2", "checkpoint", "remat"):
+                sub = sub.jaxpr if isinstance(sub, jex.ClosedJaxpr) else sub
+                if isinstance(sub, jex.Jaxpr):
+                    below, held = _remat_depth_and_loop(sub)
+                    inner, holds = max(inner, below), holds or held
+        if eqn.primitive.name in ("remat2", "checkpoint", "remat") and holds:
             inner += 1
-        depth = max(depth, inner)
-    return depth
+        depth, loop = max(depth, inner), loop or holds
+    return depth, loop
 
 
 @pytest.mark.parametrize("chunk,n,expected", [
@@ -190,12 +197,11 @@ def test_invalid_lengths_are_refused(chunk):
 def _tail_unit_depth(chunk, n):
     """Checkpoint nesting depth inside the outermost tail unit only: the
     top-level scan of length 1 that runs the r leftover steps."""
-    jaxpr = jax.make_jaxpr(_loss(segmented_scan, chunk, n))(COEF).jaxpr
-    tails = [eqn for eqn in jaxpr.eqns
-             if eqn.primitive.name == "scan" and eqn.params["length"] == 1]
-    assert len(tails) == 1, [e.params.get("length") for e in jaxpr.eqns
-                             if e.primitive.name == "scan"]
-    return _remat_depth(tails[0].params["jaxpr"].jaxpr)
+    scans = list(outermost_scans(
+        jax.make_jaxpr(_loss(segmented_scan, chunk, n))(COEF).jaxpr))
+    lengths = [eqn.params["length"] for eqn in scans]
+    assert sorted(lengths) == sorted([n // chunk[0], 1]), lengths
+    return _remat_depth(scans[lengths.index(1)].params["jaxpr"].jaxpr)
 
 
 @pytest.mark.parametrize("chunk,n,expected", [

@@ -157,11 +157,10 @@ def run_after_admission(
                 else None)},
             reason_overrides={
                 "until_decay":
-                    "the interior-energy decay stop needs absorbing "
-                    "boundaries (cpml); a closed non-uniform "
-                    "domain's energy does not decay, and the "
-                    "non-uniform lane has no point-field fallback"
-                    "",
+                    "on a non-uniform mesh run() admits the decay stop "
+                    "with absorbing boundaries (cpml) only; a uniform mesh "
+                    "also takes it in a closed box, where the energy decays "
+                    "only through loss or a port",
                 "s_param_n_steps":
                     "this lane matches the S-parameter record to the main "
                     "run's port record, whose length is n_steps, or the decay stop under until_decay",

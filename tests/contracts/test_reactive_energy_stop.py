@@ -176,3 +176,49 @@ def test_pole_storage_uses_electric_volumes_and_real_complex_work():
         w = pole_energy(carry, debye, lorentz, region, ((None, None, dv), None), (2,))
     expected = 3 * ((.95 * 2 + .3 * 2) / .2 - 1 + .7 * 4 / .4)
     assert float(w) == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["debye", "lorentz"])
+def test_poles_held_on_a_box_store_the_same_energy(kind):
+    """A block away from the corner of the grid: coefficients on its box and on the whole grid give one energy."""
+    from rfx.grid import Grid
+    from rfx.materials.debye import DebyePole, init_debye
+    from rfx.materials.lorentz import init_lorentz, lorentz_pole
+    from rfx.model.dispersive_poles import on_whole_grid
+    from rfx.model.materials import with_components
+    from rfx.core.yee import init_materials
+
+    grid = Grid(freq_max=10e9, domain=(.012, .010, .008), dx=1e-3, cpml_layers=0)
+    mask = np.zeros(grid.shape, bool)
+    mask[6:9, 5:8, 3:6] = True
+    pole, init = ((DebyePole(3., 1e-11), init_debye) if kind == "debye" else
+                  (lorentz_pole(1.5, 4e10, 1e9), init_lorentz))
+    materials = with_components(init_materials(grid.shape), grid, periodic=(False,) * 3, high_wall=(False,) * 3,
+                                **{kind + "_spec": ([pole], [jnp.asarray(mask)])})
+    coeffs, state = init([pole], materials, grid.dt, mask=[jnp.asarray(mask)])
+    assert coeffs.box == state.box and min(lo for lo, _ in state.box.bounds) > 0
+    rng = np.random.default_rng(0)
+    strength = coeffs.beta if kind == "debye" else coeffs.c
+    state = state._replace(**{name: jnp.asarray(1e-12 * rng.normal(size=state.box.shape), jnp.float32)[None]
+                              * (strength["xyz".index(name[1])] > 0) for name in state._fields if name != "box"})
+    fields = SimpleNamespace(**{"e" + a: jnp.asarray(rng.normal(size=grid.shape), jnp.float32) for a in "xyz"})
+
+    def stored(terms, region):
+        pair = (terms, None) if kind == "debye" else (None, terms)
+        return float(pole_energy({kind: state, "fdtd": fields}, *pair, region, 1., (0, 1, 2)))
+
+    whole = tuple(slice(0, n) for n in grid.shape)
+    for region in (whole, (slice(7, 9), slice(0, 7), slice(4, 9))):
+        value = stored(coeffs, region)
+        assert np.isfinite(value) and value != 0
+        assert value == stored(on_whole_grid(coeffs, grid.shape), region)
+
+
+def test_a_dispersive_block_away_from_the_corner_runs_until_decay():
+    sim = rfx.Simulation(freq_max=12e9, dx=.001, domain=(.014,) * 3, boundary="pec")
+    sim.add_material("loss", eps_r=2., debye_poles=[rfx.DebyePole(4., 2e-11)])
+    sim.add(rfx.Box((.006,) * 3, (.010,) * 3), material="loss")
+    sim.add_source((.004, .005, .005), "ez", waveform=rfx.GaussianPulse(f0=8e9, bandwidth=.8), amplitude_kind="current")
+    sim.add_probe((.008, .008, .008), "ez")
+    result = sim.run(until_decay=.5, decay_max_steps=3000, skip_preflight=True)
+    assert _stop(result)["criterion"] != "cap"

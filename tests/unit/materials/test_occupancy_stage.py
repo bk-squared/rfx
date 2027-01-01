@@ -20,7 +20,7 @@ from jax.sharding import Mesh
 
 from rfx.core.yee import MaterialArrays, init_state
 from rfx.model.occupancy import (
-    build_edge_keep, publish_occupancy, publish_slab_occupancy,
+    build_edge_keep, publish_occupancy,
 )
 from tests._stated_plan import stated_plan
 
@@ -217,6 +217,19 @@ def test_occupancy_records_preserve_lanes_seams_and_covered_edges(comparison, sh
         assert actual.tobytes() == expected.tobytes(), 'periodic translation must be bitwise'
 
 
+def slab_keep(slabs, shape, layout, mesh):
+    """The weights the graded slab step reads, from its own per-slab producer."""
+    from rfx.nonuniform import make_nonuniform_grid
+    from rfx.stepping.slab import cut
+    from rfx.stepping.slab_setup import realize_materials
+    grid = make_nonuniform_grid(
+        ((shape[0] - 1) * .001, (shape[1] - 1) * .001), np.full(shape[2] - 1, .001), .001, cpml_layers=0)
+    assert grid.shape == shape
+    cells = MaterialArrays(*(cut(v, layout, kind, mesh=mesh)
+                             for v, kind in zip(material(shape)[:3], ('eps_r', 'sigma', 'mu_r'))))
+    return realize_materials(cells, grid, layout, mesh, slabs, uniform=True)[0].edge_keep
+
+
 def step_occupancy_on_ones(cells, n_devices):
     """Run the production step, setting E=1 after its E-update shmap.
 
@@ -275,12 +288,12 @@ def test_slab_owned_rows_match_operator_and_reference(n_devices):
     cells[layout.nx_per_rank-1:layout.nx_per_rank+1, 1:4, 2:4] = .75
     mesh = Mesh(np.asarray(jax.devices('cpu')[:n_devices]), ('x',))
     slabs = cut(jnp.asarray(cells), layout, 'pec_occupancy', mesh=mesh)
-    result = publish_slab_occupancy(material(slabs.shape), slabs, mesh)
+    keeps = slab_keep(slabs, shape, layout, mesh)
     effective = step_occupancy_on_ones(cells, n_devices)
     refs = reference(cells)
     whole = [np.asarray(k) for k in build_edge_keep(jnp.asarray(cells))]
     exact = reference32(cells)
-    for c, (component, keep, ref) in enumerate(zip((effective.ex, effective.ey, effective.ez), result.edge_keep, refs)):
+    for c, (component, keep, ref) in enumerate(zip((effective.ex, effective.ey, effective.ez), keeps, refs)):
         for rank, (lo, hi) in enumerate(layout.owned):
             owned = slice(rank * layout.nx_local + 1, rank * layout.nx_local + 1 + hi - lo)
             got = np.asarray(keep)[owned]
@@ -290,7 +303,7 @@ def test_slab_owned_rows_match_operator_and_reference(n_devices):
             np.testing.assert_allclose(np.asarray(component)[owned], ref[lo:hi], rtol=0, atol=2.4e-7)
 
     def slab_total(v):
-        keep = publish_slab_occupancy(material(slabs.shape), cut(v, layout, 'pec_occupancy', mesh=mesh), mesh).edge_keep
+        keep = slab_keep(cut(v, layout, 'pec_occupancy', mesh=mesh), shape, layout, mesh)
         total = 0.
         for k in keep:
             for rank, (lo, hi) in enumerate(layout.owned):
@@ -323,7 +336,7 @@ def test_a_slab_with_its_low_ghost_row_gives_the_whole_domain_bits(n_ranks):
 
 @pytest.mark.parametrize('n_devices', [2, 3])
 @pytest.mark.parametrize('seams', [False, True], ids=['last-row', 'last-row-and-seams'])
-def test_slab_published_ghosts_are_one_and_alignment_bounded(n_devices, seams):
+def test_slab_published_ghosts_are_one_outside_and_the_neighbour_inside(n_devices, seams):
     if len(jax.devices('cpu')) < n_devices:
         pytest.skip('requires three virtual CPU devices configured before import')
     from rfx.stepping.slab import Slab, cut
@@ -336,17 +349,13 @@ def test_slab_published_ghosts_are_one_and_alignment_bounded(n_devices, seams):
             cells[seam-1:seam+1] = .5
     mesh = Mesh(np.asarray(jax.devices('cpu')[:n_devices]), ('x',))
     slabs = cut(jnp.asarray(cells), layout, 'pec_occupancy', mesh=mesh)
-    published = publish_slab_occupancy(material(slabs.shape), slabs, mesh)
-    for component, keep in zip(('ex', 'ey', 'ez'), published.edge_keep):
+    for component, keep in zip(('ex', 'ey', 'ez'), slab_keep(slabs, cells.shape, layout, mesh)):
         rows = np.asarray(keep).reshape(n_devices, layout.nx_local, 7, 5)
-        for rank in range(n_devices):
-            np.testing.assert_array_equal(rows[rank, 0], 1.0,
-                                          err_msg=f'{component} rank {rank} low ghost')
-            np.testing.assert_array_equal(rows[rank, -1], 1.0,
-                                          err_msg=f'{component} rank {rank} high ghost')
-        alignment = rows[-1, -2]
-        assert np.isfinite(alignment).all(), f'{component} alignment row'
-        assert ((0 <= alignment) & (alignment <= 1)).all(), f'{component} alignment row'
+        np.testing.assert_array_equal(rows[0, 0], 1.0, err_msg=f'{component} low outside')
+        np.testing.assert_array_equal(rows[-1, -2:], 1.0, err_msg=f'{component} alignment and high outside')
+        for low, high in zip(rows[:-1], rows[1:]):
+            np.testing.assert_array_equal(high[0], low[-2], err_msg=f'{component} low ghost')
+            np.testing.assert_array_equal(low[-1], high[1], err_msg=f'{component} high ghost')
 
 
 def test_released_cells_and_empty_are_exact():
@@ -479,7 +488,7 @@ def test_slab_drive_weight_is_last_float32_product(source_i, material_drive):
     assert v.dtype == np.float32 and v != 0
     for occupancy in (.2, .5):
         slabs = cut(occupancy * block, layout, 'pec_occupancy', mesh=mesh)
-        keep = publish_slab_occupancy(mat, slabs, mesh).edge_keep[2]
+        keep = slab_keep(slabs, block.shape, layout, mesh)[2]
         row = layout.owner(source_i) * layout.nx_local + layout.local_index(source_i)
         w = np.asarray(keep)[row, node[1], node[2]]
         actual = np.asarray(run(occupancy)['final_state'].ez)[node]

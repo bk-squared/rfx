@@ -40,7 +40,7 @@ class FieldSourceSpec(SourceSpec):
 class MagneticSourceSpec(NamedTuple):
     """Precomputed H-component current source (Schelkunoff M/J magnetic).
 
-    Used for the Schelkunoff J+M one-sided MSL port launch. The waveform
+    The waveform
     is precomputed to include the -dt/mu coefficient so injection is a
     plain add (same pattern as SourceSpec for E fields).
 
@@ -391,7 +391,6 @@ class _StepContext:
     pec_axes: str
     stencil_order: int
 
-    use_fast_he: bool
     use_cpml: bool
     use_tfsf: bool
     use_debye: bool
@@ -416,7 +415,6 @@ class _StepContext:
     use_monitor: bool
     use_flux_window: bool
 
-    fast_coeffs: Any = None
     cpml_params: Any = None
     cpml_grid: Any = None
     cpml_spacings: Any = None

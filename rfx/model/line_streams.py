@@ -113,11 +113,13 @@ def _own_step(xp, carry, piece, support):
 
 
 
-def _cell_stream(xp, step, carry, cells, scan=None):
+def _cell_stream(xp, step, carry, cells, scan=None, *, blocked=False, filled=None):
     """Add up the cells of a support: ``carry = step(carry, cell)`` over an integer array of cell indices.
 
     ``scan`` picks the driver; by default ``jax.numpy`` scans, keeping one cell's work at a time for the
-    reverse pass, and NumPy loops.
+    reverse pass, and NumPy loops. A bounded sample block already checkpoints
+    its entire volume calculation, so it can retain the steps within one block. ``filled`` holds the last index of
+    each axis that a sample uses: a cell beyond it is padding, with neither a volume nor a derivative.
     """
     if scan is None:
         scan = xp is not np
@@ -125,5 +127,38 @@ def _cell_stream(xp, step, carry, cells, scan=None):
         for cell in cells:
             carry = step(carry, cell)
         return carry
-    body = jax.checkpoint(step, prevent_cse=False)
+    if filled is not None:
+        whole = step
+
+        def step(carry, cell):
+            return jax.lax.cond(jax.numpy.all(cell <= filled), whole, lambda carry, _: carry, carry, cell)
+    body = step if blocked else jax.checkpoint(step, prevent_cse=False)
     return jax.lax.scan(lambda c, cell: (body(c, cell), None), carry, jax.numpy.asarray(cells))[0]
+
+
+def _edge_stream(step, edges, count):
+    """Paint each medium in order on the three Yee components."""
+    def paint(carry, index):
+        axis = index % 3
+        value = step(index // 3, axis, carry[axis])
+        return jax.lax.dynamic_update_index_in_dim(carry, value, axis, 0), None
+
+    return tuple(jax.lax.scan(paint, jax.numpy.stack(edges), jax.numpy.arange(3 * count))[0])
+
+
+def _largest(counts):
+    if counts is None:
+        return None
+    return jax.numpy.max(jax.numpy.stack(counts)) if counts else jax.numpy.asarray(0)
+
+
+def _checked_stream(step, edges, count):
+    """Return the actual cut count alongside the edges, keeping the host check outside every loop."""
+    def paint(carry, index):
+        axis = index % 3
+        maxima: list = []
+        value = step(index // 3, axis, carry[axis], maxima)
+        return jax.lax.dynamic_update_index_in_dim(carry, value, axis, 0), _largest(maxima)
+
+    result, counts = jax.lax.scan(paint, jax.numpy.stack(edges), jax.numpy.arange(3 * count))
+    return tuple(result), jax.numpy.max(counts)

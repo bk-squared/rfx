@@ -40,29 +40,6 @@ def apply_cpml_e_step(*args, debye=None, lorentz=None, **kwargs):
     return cpml.apply_cpml_e(*args, **kwargs)
 
 
-def local_e_with_absorber(state, materials, dt, dx, *, debye, lorentz,
-                          slab, e_materials, rank, high_wall, boundary=None, frame=None, owned=None):
-    """Build local ADE coefficients once, inside the distributed E step."""
-    from rfx.stepping.slab_update import (
-        _update_e_local_with_dispersion, slab_e_component_materials,
-        slab_dispersion_coeffs,
-    )
-    means = e_materials
-    if (debye is not None or lorentz is not None) and means is None:
-        means = slab_e_component_materials(materials, *slab, rank=rank, high_wall=high_wall)
-    if debye is not None:
-        debye = (slab_dispersion_coeffs(debye[0], means, dt, *slab, rank=rank), debye[1])
-    if lorentz is not None:
-        lorentz = (slab_dispersion_coeffs(lorentz[0], means, dt, *slab, rank=rank), lorentz[1])
-    curl = dispersive_curl(None if debye is None else debye[0],
-                          None if lorentz is None else lorentz[0], dt)
-    result = _update_e_local_with_dispersion(
-        state, materials, dt, dx, debye=debye, lorentz=lorentz,
-        slab=slab, e_materials=means if debye is None and lorentz is None else None,
-        rank=rank, high_wall=high_wall, boundary=boundary, frame=frame, owned=owned)
-    return (*result, curl)
-
-
 def graded_cpml_operands(materials, aniso_eps, *, use_cpml, use_debye, use_lorentz):
     """Select the graded update's pad permittivity and loss operands together."""
     from rfx.model.materials import edge_inverse_permittivity

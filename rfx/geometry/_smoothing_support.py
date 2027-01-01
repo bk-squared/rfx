@@ -44,6 +44,16 @@ class NormalSupport(NamedTuple):
         return xp.clip(xp.where((self.inner == half) & (self.outer == half), centred, shifted), 0.0, 1.0)
 
 
+def root(xp, value, otherwise=0.):
+    """The square root of ``value`` where it is above zero, else ``otherwise``, with a finite slope everywhere.
+
+    A compiled call can form ``value`` twice with unlike rounding, and the two copies may differ in sign. The root is
+    therefore taken of ``value`` itself and never of a stand-in such as 1, which would be a length of 1 m.
+    """
+    least = float(np.finfo(getattr(value, "dtype", float)).tiny)
+    return xp.where(value > 0, xp.sqrt(xp.maximum(value, least)), otherwise)
+
+
 def rounding(*places):
     """The rounding of a length that a compiled call forms from these places, for every sample."""
     size = sum(jnp.abs(place) for place in places)
@@ -118,9 +128,8 @@ def normal_support(xp, cell, normal):
         half = cell / 2
         return NormalSupport(cell, half, half)
     square = sum((n * d) ** 2 for n, d in zip(normal, cell.widths))
-    positive = square > 0
     widest = xp.maximum(xp.maximum(cell.widths[0], cell.widths[1]), cell.widths[2])
-    length = xp.where(positive, xp.sqrt(xp.where(positive, square, 1.0)), widest)
+    length = root(xp, square, widest)
     shift = sum(n * (above - below) / 2 for n, (below, above) in zip(normal, cell.halves))
     inner, outer = length / 2 - shift, length / 2 + shift
     for n, (below, above) in zip(normal, cell.halves):
@@ -352,7 +361,7 @@ def _cutting_face(xp, shape, points, cell, distance, normal, kept, tie):
     cuts = around & xp.where(alone & ~misses, (near > 1) & (cutting == 1), cutting > 0)
     full = around & (near > 1) & (cutting == 0)
     square = sum(d ** 2 for d in direction)
-    size = xp.sqrt(xp.where(cuts, square, 1.))
+    size = root(xp, square, 1.)
     distance = xp.where(cuts, -reach / xp.maximum(count, 1), xp.where(full, -outer - tie, distance))
     distance = xp.where(empty, support.inner + tie, distance)
     return distance, tuple(xp.where(cuts, new / size, xp.where(full, one, old))
@@ -407,3 +416,15 @@ class Surface:
         self.normal = tuple(xp.where(closer, n, old) for n, old in zip(normal, self.normal))
         self.distance = (xp.minimum(self.distance, distance) if fill is None
                          else xp.where(closer, distance, self.distance))
+
+
+def _cell_width_pairs(xp, sizes, periodic_axes):
+    """Broadcast preceding/current primal widths at each node."""
+    lengths = []
+    for axis, size in enumerate(sizes):
+        plus = xp.asarray(size)
+        minus = (xp.roll(plus, 1) if 'xyz'[axis] in periodic_axes else
+                 xp.concatenate((plus[:1], plus[:-1])))
+        shape = tuple(len(plus) if a == axis else 1 for a in range(3))
+        lengths.append((minus.reshape(shape), plus.reshape(shape)))
+    return tuple(lengths)

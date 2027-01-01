@@ -315,11 +315,37 @@ def test_review_pad_and_export(monkeypatch, tmp_path):
     m = seen[-1]
     np.testing.assert_array_equal(np.asarray(m.components.eps_update)[:, :7, 4, 4], 4.)
     np.testing.assert_array_equal(np.asarray(m.components.sigma_update)[:, :7, 4, 4], np.float32(.01))
-    drive = np.asarray(m.components.debye.coefficients[-1])[:, :, :, 4, 4]
+    drive = np.asarray(m.components.debye.on_edges()[-1])[:, :, :, 4, 4]
     assert np.all(drive[:, 0, 6] != 0)
     np.testing.assert_array_equal(drive[:, :, :6], np.repeat(drive[:, :, 6:7], 6, axis=2))
     with pytest.raises(NotImplementedError, match="save_materials"):
         rfx.save_materials(tmp_path / "edges.h5", m)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("material", [dict(debye_poles=[rfx.DebyePole(1., 1e-11), rfx.DebyePole(.5, 4e-11)]),
+                                      dict(lorentz_poles=[rfx.lorentz_pole(1.5, 1.2e11, 5e9)])])
+def test_cut_edges_hold_their_poles_on_the_box(monkeypatch, material, graded):
+    """Every edge keeps the pole terms of the drawing, and only the edges around the block are stored."""
+    from rfx.model import smoothed_poles, tensor_operands
+    mesh = dict.fromkeys(("dx_profile", "dy_profile", "dz_profile"), np.r_[np.full(4, .00125), np.full(9, .001)])
+    sim = rfx.Simulation(freq_max=12e9, dx=.001, domain=(.014,)*3, boundary="pec", **(mesh if graded else {}))
+    sim.add_material("block", eps_r=2., **material)
+    sim.add(rfx.Box((.0053, .0062, .0064), (.0087, .0091, .0106)), material="block")
+    attach, seen = smoothed_poles.attach_poles, []
+    monkeypatch.setattr(smoothed_poles, "attach_poles", lambda m, e: seen.append((e.poles, attach(m, e))) or seen[-1][1])
+    sim.run(n_steps=2, skip_preflight=True, subpixel_smoothing=True)
+    drawn, attached = seen[-1]
+    family = 0 if "debye_poles" in material else 1
+    held = (attached.components.debye, attached.components.lorentz)[family]
+    lo, hi = zip(*held.box.bounds)
+    assert min(lo) > 0 and np.prod(np.subtract(hi, lo)) < .2 * np.prod(attached.eps_r.shape)
+    assert {a.shape[1:] for a in jax.tree.leaves(held.coefficients)} == {held.box.shape}
+    for value, reference in zip(held.on_edges(), drawn[family], strict=True):
+        for a, b in zip(value, reference, strict=True):
+            np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
+    beta = jax.tree.leaves(drawn[family][-1])
+    assert all(np.any(np.asarray(b)) for b in beta)
 
 
 def test_review_aligned():

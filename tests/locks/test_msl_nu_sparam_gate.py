@@ -29,7 +29,7 @@ Validation rationale (R5 / canonical anchor):
 
 Like the uniform gate, its pins are probe-0-plane quantities (see that file's
 "THE PLANE THESE PINS ARE AT"): S is read at the probe-0 plane with the
-feed-plane shift undone by ``tests/_msl_probe0.probe0_s``.
+feed-plane shift undone by ``tests/_msl_probe0.mode_probe0_s``.
 
 Marked gpu + slow: dx=0.197 mm over ~30x18x13 mm with num_periods=280 — GPU-scale,
 run by the VESSL validation harness, excluded from the default CPU suite (mirrors the
@@ -51,7 +51,7 @@ import warnings
 
 import jax.numpy as jnp
 import numpy as np
-from tests._msl_probe0 import line_s, probe0_s
+from tests._msl_probe0 import mode_probe0_s
 import pytest
 
 from rfx import Box, Simulation
@@ -223,7 +223,7 @@ def test_nu_msl_patch_s11_passive_and_edge_fed_match():
 
 
     fr = np.asarray(res.freqs, dtype=float) / 1e9
-    s = np.asarray(probe0_s(res, line_s(res)))[0, 0, :]
+    s = mode_probe0_s(res)[0, 0, :]
     z0 = np.asarray(res.Z0)[0, :]
     zin = z0 * (1.0 + s) / (1.0 - s)
     s11 = np.abs(s)

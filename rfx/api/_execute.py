@@ -15,7 +15,7 @@ from __future__ import annotations
 from rfx.model import admit_host_assembly
 
 from rfx.core.yee import CellComponents
-from rfx.errors import AccuracyWarning, ConfigurationWarning, RfxUnsupported
+from rfx.errors import AccuracyWarning, ConfigurationWarning, DesignBoxRefusal, RfxUnsupported
 
 from rfx.stepping import steps_for_periods, uniform_steps_for_periods
 from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
@@ -198,8 +198,8 @@ class _ExecuteMixin:
 
         ``until_decay`` is threaded through to
         ``run_nonuniform_path`` only when the caller has already gated on
-        absorbing boundaries. ``run()`` refuses ``until_decay`` for
-        closed-boundary NU sims, where the interior energy does not decay. ``decay_monitor_component`` / ``decay_monitor_position``
+        absorbing boundaries: ``run()`` refuses ``until_decay`` in a closed
+        box on this mesh. ``decay_monitor_component`` / ``decay_monitor_position``
         are legacy uniform monitor arguments and do not select the stop rule.
         """
         self._check_stencil_order_supported()
@@ -710,13 +710,13 @@ class _ExecuteMixin:
                 "override alone.")
 
         if debye_spec is not None or lorentz_spec is not None:
-            raise NotImplementedError(
+            raise DesignBoxRefusal(
                 "forward(design_box=...) does not support Debye/Lorentz "
                 "dispersive materials: the dispersive E update runs "
                 "its own ADE coefficients, which the box redo would "
                 "overwrite. Use eps_override.")
         if kerr_chi3 is not None:
-            raise NotImplementedError(
+            raise DesignBoxRefusal(
                 "forward(design_box=...) does not support Kerr chi3 "
                 "materials: the Kerr law reads each edge's linear "
                 "coefficient, and the box replaces it inside. Use "
@@ -774,7 +774,7 @@ class _ExecuteMixin:
             if all(bounds[2 * d] <= _cell_hi[d]
                    and _cell_lo[d] < bounds[2 * d + 1]
                    for d in range(3)):
-                raise ValueError(
+                raise DesignBoxRefusal(
                     f"the design box (cells {bounds}) holds port cells "
                     f"(component {_pe.component!r} at {_pe.position}). A "
                     f"port's impedance fold and its drive coefficient are "
@@ -918,13 +918,12 @@ class _ExecuteMixin:
             the edge values of ``design_sigma_override``.
         mu_r_override : jnp.ndarray or None
             Replacement relative permeability array with shape ``grid.shape``.
-            Smoothing accepts only a concrete array of ones. For a gradient with
-            smoothing, declare ``mu_r`` on the material.
+            With smoothing it sets every cell and no permeability is averaged.
+            For averaged magnetic faces, declare ``mu_r`` on the material.
             Differentiable (the H-update coefficient is ``dt/(mu_r*MU_0*dx)``), so
             ``jax.grad`` flows w.r.t. a magnetic-material design variable (ferrite /
-            magnetic-RAM inverse design). Uniform single-device lane only; a
-            non-uniform mesh or ``distributed=True`` raises (it would otherwise be
-            silently dropped — a zero-gradient no-op).
+            magnetic-RAM inverse design). Works on one device on a uniform or
+            a graded mesh; ``distributed=True`` refuses it.
         design_box : (corner_lo, corner_hi) or a DesignRegion, or None
             Bounding box, in metres, of a design region whose
             permittivity is handed in separately as *design_eps_override*
@@ -1064,17 +1063,22 @@ class _ExecuteMixin:
         num_periods : float
             Number of periods at freq_max for auto step count.
         checkpoint : bool or None
-            None enables checkpointing except on uniform distributed forward.
+            None recomputes each step in the backward pass, except with ``distributed=True`` and
+            except on one GPU in float32, with JAX's x64 off, where every medium is known to be lossless and nonmagnetic,
+            nothing but sources and probes is added to the step, the absorber is not stretched and
+            the derivative is not a ``jax.jvp``: there each step is stored, in less time and memory.
+            True always recomputes on one device. With ``distributed=True`` every step is stored unless
+            ``checkpoint_every`` is given: True has no effect on a graded mesh and is refused on a uniform one.
         checkpoint_segments : int or None
-            If set, route the uniform single-device forward through the
-            segmented-checkpoint path, which trades ≈2x compute
+            If set, split the record into this many checkpoint segments
+            on one device, which trades ≈2x compute
             for ≈sqrt(n_steps) reverse-mode memory.  Must divide *n_steps*
             exactly (padding is rejected so DFT accumulator windows do not
-            shift).  ``None`` (default) keeps the legacy per-step
-            ``jax.checkpoint`` behaviour.  Currently wired only on the
-            uniform single-device path; non-uniform meshes and
-            ``distributed=True`` raise ``NotImplementedError`` (use
-            *checkpoint_every* on the non-uniform path instead).
+            shift).  ``None`` (default) keeps the record in one piece, and
+            *checkpoint* decides whether each step is recomputed or stored.
+            Works on a uniform or a graded
+            mesh; ``distributed=True`` raises ``NotImplementedError`` (use
+            *checkpoint_every* there).
         emit_time_series : bool
             Emit the probe time series in the returned ``ForwardResult``
             (default True).  ``emit_time_series=False`` skips the time-series
@@ -1083,8 +1087,8 @@ class _ExecuteMixin:
             ``NotImplementedError`` (frequency-domain objectives such as NTFF
             and S-params still emit the series there).
         checkpoint_every : int, tuple of decreasing lengths, or None
-            Checkpoint lengths in steps on a uniform or graded mesh on
-            one device. Pass a positive integer for one level or a strictly
+            Checkpoint lengths in steps on a uniform or graded mesh, on
+            one device or several. Pass a positive integer for one level or a strictly
             decreasing tuple of positive integers, outermost first. For
             example, ``(48, 7)`` splits each 48-step block into six 7-step
             segments and six more steps. Partial blocks split again using
@@ -1095,8 +1099,9 @@ class _ExecuteMixin:
             rounded down. Each active level recomputes its segments during
             reverse mode regardless of ``checkpoint``. Leave this option
             unset to keep the existing per-step or ``checkpoint_segments``
-            behavior. On uniform meshes this option requires autodiff and
-            excludes ``checkpoint_segments``, snapshots and distributed runs.
+            behavior. On one device it excludes ``checkpoint_segments``, and on
+            a uniform mesh there it requires autodiff and excludes snapshots.
+            With ``distributed=True`` pass one length, not a tuple.
         n_warmup : int
             Number of leading timesteps to run with the carry
             ``stop_gradient``'d so reverse-mode AD builds no tape for the
@@ -1175,7 +1180,7 @@ class _ExecuteMixin:
             ``run(devices=...)``, a graded mesh the graded multi-device runner;
             every waveguide port, and every plane wave but a normal-incidence
             closed box on a uniform mesh, is refused by name. On a uniform mesh,
-            design and checkpoint arguments (``checkpoint=True`` too),
+            design arguments, ``checkpoint=True``, ``checkpoint_segments``,
             ``n_warmup``, ``emit_time_series=False`` and port S inside
             ``jax.jit`` are refused. Compared with one device in tests; no accuracy claim.
         devices : list of jax.Device or None, optional
@@ -1222,12 +1227,9 @@ class _ExecuteMixin:
             edge), and a concrete value that is negative, non-finite or zero
             (zero is accepted only for that series R) are refused before
             stepping.  ``None``
-            (default) uses the registered floats for every element.  Only wired
-            on the uniform single-device path.  NOTE: on this path a registered
-            lumped RLC element now correctly affects ``forward()`` even without
-            an override — previously it was a silent no-op.
-            Uniform-path only; the non-uniform / distributed lanes do not
-            iterate ``self._lumped_rlc`` in ``forward()``.
+            (default) uses the registered floats for every element.  Works on
+            one device on a uniform or a graded mesh; ``distributed=True``
+            refuses it.
         ringdown : rfx.ringdown.RingdownSpec or None
             Complete the wire-port S-parameters of a record cut
             while the structure still rings, inside the differentiable
@@ -1247,7 +1249,7 @@ class _ExecuteMixin:
             traced. Wire ports only (``add_port(..., extent=...)``); on the
             uniform lane one port is supported; ``port_s11_freqs=`` (the
             bins) is needed on both lanes. Everything ``run(ringdown=...)`` refuses is refused, and
-            so is ``emit_time_series=False``. Single-process multi-device completion covers one wire port plus probes or graded legacy probe-only; graded requests with two or more wire ports are refused.
+            so is ``emit_time_series=False``. Single-process multi-device completion covers one wire port plus probes, or probes alone on a graded mesh; graded requests with two or more wire ports are refused.
             ``None`` (default) leaves every output and the traced program as
             they were.
 
@@ -1388,7 +1390,8 @@ class _ExecuteMixin:
                 subpixel_smoothing=subpixel_smoothing, checkpoint=checkpoint, checkpoint_every=checkpoint_every,
                 checkpoint_segments=checkpoint_segments, n_warmup=n_warmup,
                 emit_time_series=emit_time_series, ringdown=ringdown, snapshot=snapshot)
-        checkpoint = True if checkpoint is None else checkpoint
+        from rfx.api._dispatch import forward_checkpoint
+        step_checkpoint = forward_checkpoint(_call_args)
         if plan.lane != "fwd_uniform":
             self._refuse_conformal_boundary(
                 {"fwd_uniform": "uniform forward", "fwd_nonuniform": "non-uniform forward",
@@ -1403,14 +1406,11 @@ class _ExecuteMixin:
                 if float(p.impedance) > 0.0 and p.extent is not None),
                 port_s11_freqs=port_s11_freqs, spec=ringdown)
 
-        if rlc_values_override is not None and plan.lane != "fwd_uniform":
-            raise RfxUnsupported(
-                "forward(rlc_values_override=...) is only supported on the "
-                f"uniform single-device forward lane, not {plan.lane!r}. "
-                "Lumped RLC component-value gradients require the uniform mesh "
-                "path (non-uniform / distributed forward do not process "
-                "add_lumped_rlc elements)."
-            )
+        for _name, _value in (("rlc_values_override", rlc_values_override), ("mu_r_override", mu_r_override)):
+            if _value is not None and plan.lane == "fwd_distributed_nu":
+                raise RfxUnsupported(
+                    f"forward({_name}=...) runs on one device, on a uniform or a graded mesh. "
+                    "The multi-device runner keeps the declared values. Omit distributed=True.")
         if rlc_values_override is not None:
             from rfx.lumped import refuse_unapplied_rlc_override
             refuse_unapplied_rlc_override(self._lumped_rlc, rlc_values_override)
@@ -1422,12 +1422,6 @@ class _ExecuteMixin:
                 f"single-device lane, not {plan.lane!r} (which discards chi3 → silent "
                 "linear physics + linear gradient). Use a uniform mesh + single device "
                 "for differentiable nonlinear (Kerr) design."
-            )
-
-        if mu_r_override is not None and plan.lane != "fwd_uniform":
-            raise NotImplementedError(
-                "mu_r_override (differentiable permeability) is supported only on "
-                f"the uniform single-device forward lane, not {plan.lane!r}."
             )
 
         _design_requested = (design_box is not None
@@ -1478,15 +1472,18 @@ class _ExecuteMixin:
                 port_s11_freqs=port_s11_freqs,
                 eps_override=eps_override,
                 sigma_override=sigma_override,
+                mu_r_override=mu_r_override,
                 pec_mask_override=pec_mask_override,
                 pec_occupancy_override=pec_occupancy_override,
+                rlc_values_override=rlc_values_override,
                 pinned_sheet_layout=pinned_sheet_layout,
                 design_box=_nu_design_spec,
                 n_steps=plan.n_steps,
                 snapshot=snapshot,
-                checkpoint=checkpoint,
+                checkpoint=step_checkpoint,
                 emit_time_series=emit_time_series,
                 checkpoint_every=checkpoint_every,
+                checkpoint_segments=checkpoint_segments,
                 n_warmup=n_warmup,
             )
             _nu_fwd_call, _nu_grid = bind_solve_call(_solve_assembly, _nu_fwd_call)
@@ -1556,7 +1553,7 @@ class _ExecuteMixin:
             conductors=conductors,
             _setup_inputs=[materials],
             n_steps=n_steps,
-            checkpoint=checkpoint,
+            checkpoint=step_checkpoint,
             checkpoint_segments=checkpoint_segments,
             checkpoint_every=checkpoint_every,
             snapshot=snapshot,
@@ -1736,10 +1733,10 @@ class _ExecuteMixin:
             captures it. ``None`` (default) is OFF and leaves the solve on
             its unchanged code path, so nothing moves for existing callers.
 
-            Supported on the **uniform lane only** (both the fixed
-            ``n_steps`` scan and ``until_decay``); the distributed,
-            non-uniform and subgridded lanes warn and drop it rather
-            than silently producing no output. It is forward-only and
+            Works on one device on a uniform or a graded mesh, for a fixed
+            ``n_steps`` and for ``until_decay``. Runs on several devices or
+            with ``add_refinement``, and a graded run with
+            ``checkpoint=True``, warn and print no progress. It is forward-only and
             raises under ``jax.jit``/``grad``/``vmap`` (the check inspects
             the carry, the per-step inputs and the material / geometry
             arrays — the routes ``forward()``/``optimize()`` trace through).

@@ -234,11 +234,13 @@ def test_device_material_arrays_match_base(lane, monkeypatch):
 
 
 def test_pad_device_array_updates_match_base(monkeypatch):
-    """Also catch throwaway device arrays that never reach the stepping call.
+    """Also catch throwaway whole-grid copies that never reach the stepping call, made by JAX or by NumPy.
     The frozen baseline copies three float32 material arrays per axis with one low-pad write and two high writes (boundary + pad)."""
     from jax._src.numpy.array_methods import _IndexUpdateRef
+    import rfx.geometry._pad_copies as pad_copies
     import rfx.model.materials as assembly
 
+    original_with = pad_copies.with_values
     original_pad = assembly.extend_cpml_pad_materials
     original_set = _IndexUpdateRef.set
     writes = []
@@ -249,6 +251,11 @@ def test_pad_device_array_updates_match_base(monkeypatch):
             writes.append((tuple(indexed.array.shape), str(indexed.array.dtype)))
         return original_set(indexed, *args, **kwargs)
 
+    def with_values(xp, array, where, value):
+        if active and xp is np:
+            writes.append((tuple(array.shape), str(array.dtype)))
+        return original_with(xp, array, where, value)
+
     def pad(*args, **kwargs):
         nonlocal active
         active = True
@@ -258,6 +265,7 @@ def test_pad_device_array_updates_match_base(monkeypatch):
             active = False
 
     monkeypatch.setattr(_IndexUpdateRef, "set", set_value)
+    monkeypatch.setattr(pad_copies, "with_values", with_values)
     monkeypatch.setattr(assembly, "extend_cpml_pad_materials", pad)
     sim = Simulation(
         freq_max=1e9, domain=(0.01,) * 3, dx=0.001, boundary="cpml", cpml_layers=2

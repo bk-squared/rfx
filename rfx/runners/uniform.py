@@ -5,7 +5,6 @@ from __future__ import annotations
 from rfx.model.terminal_readback import refuse_terminal_source_preparation
 
 from rfx._internal._precision import resolve_coefficient_dtype
-from rfx._internal._grid_metric import plane_index
 
 from rfx.measurement.plane_records import time_recorded_dft_selection, named_plane_records
 
@@ -379,7 +378,6 @@ def run_uniform(
             msl_normal_component as _msl_normal_component,
             compute_msl_mode_profile,
             make_msl_port_sources,
-            deferred_msl_sources_jm,
             msl_cell,
             msl_cross_section_span,
             msl_port_from_entry,
@@ -393,9 +391,12 @@ def run_uniform(
                 conductors=conductors, periodic=_pec_periodic,
                 pec_faces=sim._boundary_spec.pec_faces(), name=pe.name)
             mode_profile = None
-            eigenmode_data = None
             port_mode = getattr(pe, "mode", "uniform")
-            if port_mode in ("eigenmode", "laplace"):
+            if port_mode == "eigenmode":
+                from rfx.sources.msl_mode_launch import defer_launch
+                defer_launch(sources, sim, conductors, pe, sizing_n)
+                continue
+            if port_mode == "laplace":
                 span = msl_cross_section_span(grid, mp)
                 k_mid = (span["n_lo"] + span["n_hi"]) // 2
                 eps_cell = msl_cell(
@@ -406,14 +407,6 @@ def run_uniform(
                 else:
                     from rfx.model.msl_mesh import msl_launch_permittivity
                     eps_r_sub = msl_launch_permittivity(pe, materials.eps_r[eps_cell])
-            if port_mode == "eigenmode":
-                from rfx.sources.msl_eigenmode import compute_msl_eigenmode_profile
-                freqs_for_em = np.linspace(
-                    sim._freq_max / 10.0, sim._freq_max, 20)
-                eigenmode_data = compute_msl_eigenmode_profile(
-                    grid, mp, eps_r_sub, freqs_for_em)
-                mode_profile = compute_msl_mode_profile(grid, mp, eps_r_sub)
-            elif port_mode == "laplace":
                 mode_profile = compute_msl_mode_profile(grid, mp, eps_r_sub)
             materials = setup_msl_port(grid, mp, materials,
                                        mode_profile=mode_profile)
@@ -421,20 +414,14 @@ def run_uniform(
                 frozen_drive_requests.append((
                     f"msl_port[{_msl_port_index}]", pe.position, "ez",
                     tuple(mp._drive_stamps)))
-                if eigenmode_data is not None:
-                    sources.defer(deferred_msl_sources_jm, drive_grid, mp,
-                                  n_steps=sizing_n, eigenmode_data=eigenmode_data,
-                                  magnetic_sources=mag_sources,
-                                  dtype=resolve_coefficient_dtype(sim._precision))
-                else:
-                    sources.defer(make_msl_port_sources,
-                        drive_grid, mp, n_steps=sizing_n,
-                        mode_profile=mode_profile, dtype=resolve_coefficient_dtype(sim._precision))
+                sources.defer(make_msl_port_sources,
+                    drive_grid, mp, n_steps=sizing_n,
+                    mode_profile=mode_profile, dtype=resolve_coefficient_dtype(sim._precision))
             conductors = clear_conductor_edges(
                 conductors, list(_msl_yz_cells(grid, mp)),
                 component=_msl_normal_component(mp),
                 entity_id=f"msl_port[{_msl_port_index}]", port_kind="microstrip",
-                released_edges=(mode_profile["cell_indices"] if mode_profile is not None else list(_msl_yz_cells(grid, mp))))
+                released_edges=(mode_profile["cell_indices"] if port_mode == "eigenmode" else list(_msl_yz_cells(grid, mp))))
             pec_edge_masks = conductors.pec_edges
 
     from rfx.api._spec import _EdgeVoltageProbeEntry

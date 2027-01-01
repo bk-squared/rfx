@@ -5,7 +5,7 @@ def _bwd_neighbor(h, idx, axis, boundary=None):
     """``h`` one cell back along ``axis``, using the SAME out-of-domain
     convention the NU E-update uses.
 
-    ``rfx.core.yee._shift_bwd`` (rfx/core/yee.py) pads explicitly with zero, so ``_curl_h_nu`` reads 0 for H outside the
+    ``rfx.core.yee._shift_bwd`` (rfx/core/yee.py) pads explicitly with zero, so the graded ``curl_h`` reads 0 for H outside the
     domain. A raw ``h[i - 1]`` at ``i == 0`` instead reads the opposite domain face, making a local Ampere loop depend
     on a field cell it does not enclose.
 
@@ -39,7 +39,7 @@ def wire_port_current(hx, hy, hz, comp, mi, mj, mk,
 
 
     Out-of-domain H is ZERO. Each backward read goes through
-    :func:`_bwd_neighbor`, which pads the way ``_curl_h_nu`` /
+    :func:`_bwd_neighbor`, which pads the way the graded ``curl_h`` /
     ``rfx.core.yee._shift_bwd`` pad, so the port current is the loop
     integral of the same curl the E-update integrates. The previous raw
     ``[mi - 1]`` spelling was a NEGATIVE index at ``mi == 0``, i.e. H at

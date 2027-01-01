@@ -20,7 +20,7 @@ from rfx.measurement.plane_records import update_plane_records
 import jax
 import jax.numpy as jnp
 
-from rfx.core.yee import FDTDState, update_he_fast
+from rfx.core.yee import FDTDState
 from rfx.boundaries.pec import (
     PEC_INV_THRESHOLD,
     apply_edge_keep,
@@ -119,6 +119,7 @@ def make_uniform_step(
     if mag_drives is not None and not mag_drives.nodes:
         mag_drives = None
     materials = ctx.materials
+    before = invariants.get("loop_coefficients")
     dt = ctx.dt
     dx = ctx.dx
     curl_dx = invariants.get("curl_dx", dx)
@@ -177,55 +178,48 @@ def make_uniform_step(
         if ctx.use_current_moments:
             frame.e_prev_slab = _slab_e_snapshot(view(frame.st), ctx.current_moments)
 
-    def he_update(frame: UniformFrame):
-        """Advance H and E together with conductor faces baked into coefficients."""
-        frame.st = update_he_fast(
-            frame.st, ctx.fast_coeffs, boundary=ctx.curl_boundary)
-
     def h_update(frame: UniformFrame):
         """Advance H to n+1/2 using the lane magnetic curl."""
-        if not ctx.use_fast_he:
-            frame.st = update_h(frame.st, materials, dt, curl_dx, periodic=periodic,
-                high_wall=high_wall, stencil_order=ctx.stencil_order, **bloch_args,
-                boundary=ctx.curl_boundary if ctx.stencil_order == 4 else None,
-                magnetic_factors=invariants["magnetic_factors"],
-                h_row_factors=invariants["h_row_factors"], **({} if metal is None else dict(free=metal)))
+        frame.st = update_h(frame.st, materials, dt, curl_dx, periodic=periodic,
+            high_wall=high_wall, stencil_order=ctx.stencil_order, **bloch_args,
+            boundary=ctx.curl_boundary if ctx.stencil_order == 4 else None,
+            magnetic_factors=invariants["magnetic_factors"],
+            h_row_factors=invariants["h_row_factors"], **({} if metal is None else dict(free=metal)))
 
     def h_boundary(frame: UniformFrame):
         """Correct incident H, absorb outgoing H, and damp conductor cells."""
-        if not ctx.use_fast_he:
-            if ctx.use_tfsf:
-                frame.st = ctx.apply_tfsf_h(frame.st, ctx.tfsf_cfg, frame.carry["tfsf"], dx, dt)
-            if ctx.use_waveguide_ports:
-                from rfx.stepping.waveguide_source import apply_waveguide_port_h as _apply_wg_h
-                for cfg_meta in ctx.waveguide_meta:
-                    frame.st = _apply_wg_h(frame.st, cfg_meta, frame.step_idx, dt, dx)
-            if ctx.use_cpml:
-                frame.st, frame.cpml_new = absorb(
-                    ctx.apply_cpml_h, frame.st, frame.carry["cpml"],
-                    materials=materials, periodic=periodic,
-                    h_row_factors=invariants["h_row_factors"])
-            if ctx.use_aniso_inv:
-                from rfx.boundaries.pec import apply_pec_h_mask, undriven_h_masks
-                _inv_xx, _inv_yy, _inv_zz = aniso_inv_eps
-                _xx0 = (_inv_xx < PEC_INV_THRESHOLD)
-                _yy0 = (_inv_yy < PEC_INV_THRESHOLD)
-                _zz0 = (_inv_zz < PEC_INV_THRESHOLD)
-                undriven = undriven_h_masks(
-                    (_xx0, _yy0, _zz0), periodic, ctx.stencil_order)
-                if ctx.aniso_inv_eps_smooth:
-                    old = (_xx0 & _yy0 & _zz0,) * 3
-                else:
-                    old = (_yy0 & _zz0, _xx0 & _zz0, _xx0 & _yy0)
-                zero_hx, zero_hy, zero_hz = tuple(
-                    mask & u for mask, u in zip(old, undriven))
-                frame.st = apply_pec_h_mask(
-                    frame.st, mask_hx=zero_hx, mask_hy=zero_hy, mask_hz=zero_hz)
-            if ctx.use_tfsf:
-                if ctx.tfsf_is_2d:
-                    frame.tfsf_h_state = ctx.update_tfsf_2d_h(ctx.tfsf_cfg, frame.carry["tfsf"], dx, dt)
-                else:
-                    frame.tfsf_h_state = ctx.update_tfsf_1d_h(ctx.tfsf_cfg, frame.carry["tfsf"], dx, dt)
+        if ctx.use_tfsf:
+            frame.st = ctx.apply_tfsf_h(frame.st, ctx.tfsf_cfg, frame.carry["tfsf"], dx, dt)
+        if ctx.use_waveguide_ports:
+            from rfx.stepping.waveguide_source import apply_waveguide_port_h as _apply_wg_h
+            for cfg_meta in ctx.waveguide_meta:
+                frame.st = _apply_wg_h(frame.st, cfg_meta, frame.step_idx, dt, dx)
+        if ctx.use_cpml:
+            frame.st, frame.cpml_new = absorb(
+                ctx.apply_cpml_h, frame.st, frame.carry["cpml"],
+                materials=materials, periodic=periodic,
+                h_row_factors=invariants["h_row_factors"])
+        if ctx.use_aniso_inv:
+            from rfx.boundaries.pec import apply_pec_h_mask, undriven_h_masks
+            _inv_xx, _inv_yy, _inv_zz = aniso_inv_eps
+            _xx0 = (_inv_xx < PEC_INV_THRESHOLD)
+            _yy0 = (_inv_yy < PEC_INV_THRESHOLD)
+            _zz0 = (_inv_zz < PEC_INV_THRESHOLD)
+            undriven = undriven_h_masks(
+                (_xx0, _yy0, _zz0), periodic, ctx.stencil_order)
+            if ctx.aniso_inv_eps_smooth:
+                old = (_xx0 & _yy0 & _zz0,) * 3
+            else:
+                old = (_yy0 & _zz0, _xx0 & _zz0, _xx0 & _yy0)
+            zero_hx, zero_hy, zero_hz = tuple(
+                mask & u for mask, u in zip(old, undriven))
+            frame.st = apply_pec_h_mask(
+                frame.st, mask_hx=zero_hx, mask_hy=zero_hy, mask_hz=zero_hz)
+        if ctx.use_tfsf:
+            if ctx.tfsf_is_2d:
+                frame.tfsf_h_state = ctx.update_tfsf_2d_h(ctx.tfsf_cfg, frame.carry["tfsf"], dx, dt)
+            else:
+                frame.tfsf_h_state = ctx.update_tfsf_1d_h(ctx.tfsf_cfg, frame.carry["tfsf"], dx, dt)
 
     def magnetic_drives(frame: UniformFrame):
         """Inject magnetic currents into the completed H half step.
@@ -237,40 +231,40 @@ def make_uniform_step(
 
     def e_update(frame: UniformFrame):
         """Advance E to n+1, including dispersive and design-box updates."""
-        if not ctx.use_fast_he:
-            frame.e_prev_sheet = (
-                (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_sheet_impedance else None)
-            frame.st_prev_design = frame.st if ctx.use_design_box else None
+        frame.e_prev_sheet = (
+            (frame.st.ex, frame.st.ey, frame.st.ez) if ctx.use_sheet_impedance else None)
+        frame.st_prev_design = frame.st if ctx.use_design_box else None
 
-            frame.st, _, frame.lorentz_new = _update_e_with_optional_dispersion(
-                frame.st,
-                materials,
-                dt,
-                curl_dx,
-                debye=(ctx.debye_coeffs, frame.carry["debye"]) if ctx.use_debye else None,
-                lorentz=(ctx.lorentz_coeffs, frame.carry["lorentz"]) if ctx.use_lorentz else None,
+        frame.st, _, frame.lorentz_new = _update_e_with_optional_dispersion(
+            frame.st,
+            materials,
+            dt,
+            curl_dx,
+            debye=(ctx.debye_coeffs, frame.carry["debye"]) if ctx.use_debye else None,
+            lorentz=(ctx.lorentz_coeffs, frame.carry["lorentz"]) if ctx.use_lorentz else None,
+            periodic=periodic,
+            high_wall=high_wall,
+            aniso_eps=aniso_eps,
+            aniso_inv_eps=aniso_inv_eps,
+            stencil_order=ctx.stencil_order,
+            **bloch_args,
+            boundary=ctx.curl_boundary,
+            free=metal,
+            **({} if before is None else dict(coeffs=before)),
+            **face_args,
+        )
+
+        if ctx.use_design_box:
+            frame.st = _update_e_box_small_loss(
+                frame.st, frame.st_prev_design, ctx.design_box.bounds,
+                ctx.design_box.a, ctx.design_box.cb, dx,
                 periodic=periodic,
-                high_wall=high_wall,
-                aniso_eps=aniso_eps,
-                aniso_inv_eps=aniso_inv_eps,
                 stencil_order=ctx.stencil_order,
-                **bloch_args,
+                bloch=ctx.bloch,
                 boundary=ctx.curl_boundary,
                 free=metal,
-                **face_args,
+                **pad_frame,
             )
-
-            if ctx.use_design_box:
-                frame.st = _update_e_box_small_loss(
-                    frame.st, frame.st_prev_design, ctx.design_box.bounds,
-                    ctx.design_box.a, ctx.design_box.cb, dx,
-                    periodic=periodic,
-                    stencil_order=ctx.stencil_order,
-                    bloch=ctx.bloch,
-                    boundary=ctx.curl_boundary,
-                    free=metal,
-                    **pad_frame,
-                )
 
     def design(frame: UniformFrame):
         """Expose the linear E update to the design adjoint before E treatment."""
@@ -279,26 +273,27 @@ def make_uniform_step(
 
     def e_boundary(frame: UniformFrame):
         """Apply incident E and the electric absorber."""
-        if not ctx.use_fast_he:
-            updated = frame.st
-            if ctx.use_tfsf:
-                frame.st = ctx.apply_tfsf_e(frame.st, ctx.tfsf_cfg, frame.tfsf_h_state, dx, dt)
-            if ctx.use_waveguide_ports:
-                from rfx.stepping.waveguide_source import apply_waveguide_port_e as _apply_wg_e
-                for cfg_meta in ctx.waveguide_meta:
-                    frame.st = _apply_wg_e(frame.st, cfg_meta, frame.step_idx, dt, dx)
-            if ctx.use_cpml:
-                frame.st, frame.cpml_new = absorb(
-                    ctx.apply_cpml_e, frame.st, frame.cpml_new,
-                    materials=materials,
-                    inv_eps_r_update=cpml_inv_eps_r,
-                    e_loss=in_loop_loss(invariants["e_loss"], dt),
-                    e_curl_coeff=invariants.get("cpml_face_curl") or dispersive_curl(
-                        ctx.debye_coeffs if ctx.use_debye else None,
-                        ctx.lorentz_coeffs if ctx.use_lorentz else None, dt),
-                    boundary=ctx.curl_boundary)
-            if _sheet_takes_added:
-                frame.e_added = _added_e(updated, frame.st)
+        updated = frame.st
+        if ctx.use_tfsf:
+            frame.st = ctx.apply_tfsf_e(frame.st, ctx.tfsf_cfg, frame.tfsf_h_state, dx, dt)
+        if ctx.use_waveguide_ports:
+            from rfx.stepping.waveguide_source import apply_waveguide_port_e as _apply_wg_e
+            for cfg_meta in ctx.waveguide_meta:
+                frame.st = _apply_wg_e(frame.st, cfg_meta, frame.step_idx, dt, dx)
+        if ctx.use_cpml:
+            operands = dict(
+                e_loss=in_loop_loss(invariants["e_loss"], dt),
+                e_curl_coeff=invariants.get("cpml_face_curl") or dispersive_curl(
+                    ctx.debye_coeffs if ctx.use_debye else None,
+                    ctx.lorentz_coeffs if ctx.use_lorentz else None, dt),
+            ) if before is None else dict(e_loss=None, e_curl_coeff=before[1])
+            frame.st, frame.cpml_new = absorb(
+                ctx.apply_cpml_e, frame.st, frame.cpml_new,
+                materials=materials, **operands,
+                inv_eps_r_update=cpml_inv_eps_r,
+                boundary=ctx.curl_boundary)
+        if _sheet_takes_added:
+            frame.e_added = _added_e(updated, frame.st)
 
     def partly_metal(st):
         """``st`` with E scaled by the free share that the conductor occupancy leaves on each edge."""
@@ -329,45 +324,43 @@ def make_uniform_step(
 
     def pec(frame: UniformFrame):
         """Enforce frozen cells, realized edges and occupancy before sheets."""
-        if not ctx.use_fast_he:
-            if ctx.use_aniso_inv:
-                _inv_xx_r, _inv_yy_r, _inv_zz_r = aniso_inv_eps
-                frame.st = frame.st._replace(
-                    ex=jnp.where(_inv_xx_r < PEC_INV_THRESHOLD, 0.0, frame.st.ex),
-                    ey=jnp.where(_inv_yy_r < PEC_INV_THRESHOLD, 0.0, frame.st.ey),
-                    ez=jnp.where(_inv_zz_r < PEC_INV_THRESHOLD, 0.0, frame.st.ez),
-                )
+        if ctx.use_aniso_inv:
+            _inv_xx_r, _inv_yy_r, _inv_zz_r = aniso_inv_eps
+            frame.st = frame.st._replace(
+                ex=jnp.where(_inv_xx_r < PEC_INV_THRESHOLD, 0.0, frame.st.ex),
+                ey=jnp.where(_inv_yy_r < PEC_INV_THRESHOLD, 0.0, frame.st.ey),
+                ez=jnp.where(_inv_zz_r < PEC_INV_THRESHOLD, 0.0, frame.st.ez),
+            )
 
-            if ctx.use_conformal and not ctx.use_aniso_inv:
-                from rfx.stepping.conductors import apply_conformal_pec
-                frame.st = apply_conformal_pec(frame.st, *invariants["conformal_zero_masks"])
-            if ctx.use_pec_edges:
-                frame.st = pec_walls.apply_pec_edges(frame.st, ctx.pec_edge_masks)
+        if ctx.use_conformal and not ctx.use_aniso_inv:
+            from rfx.stepping.conductors import apply_conformal_pec
+            frame.st = apply_conformal_pec(frame.st, *invariants["conformal_zero_masks"])
+        if ctx.use_pec_edges:
+            frame.st = pec_walls.apply_pec_edges(frame.st, ctx.pec_edge_masks)
 
-            frame.st = partly_metal(frame.st)
+        frame.st = partly_metal(frame.st)
 
     def constitutive(frame: UniformFrame):
         """Apply sheets, then domain faces."""
-        if not ctx.use_fast_he:
-            if ctx.use_sheet_impedance:
-                frame.st = apply_pec_faces(frame.st, ctx.wall_loss_faces)
-                from rfx.core.yee import curl_h as _curl_h
-                _scd = jnp.promote_types(frame.st.ex.dtype, jnp.float32)
-                _curls = _curl_h(
-                    frame.st.hx.astype(_scd), frame.st.hy.astype(_scd),
-                    frame.st.hz.astype(_scd), dx, periodic,
-                    ctx.stencil_order, ctx.bloch, boundary=ctx.curl_boundary, free=metal)
-                frame.st = _apply_sheet_e(
-                    frame.st, frame.e_prev_sheet, _curls, ctx.sheet_impedance,
-                    _sheet_coeffs, frame.e_added)
+        if ctx.use_sheet_impedance:
+            frame.st = apply_pec_faces(frame.st, ctx.wall_loss_faces)
+            from rfx.core.yee import curl_h as _curl_h
+            _scd = jnp.promote_types(frame.st.ex.dtype, jnp.float32)
+            _curls = _curl_h(
+                frame.st.hx.astype(_scd), frame.st.hy.astype(_scd),
+                frame.st.hz.astype(_scd), dx, periodic,
+                ctx.stencil_order, ctx.bloch, boundary=ctx.curl_boundary, free=metal)
+            frame.st = _apply_sheet_e(
+                frame.st, frame.e_prev_sheet, _curls, ctx.sheet_impedance,
+                _sheet_coeffs, frame.e_added)
 
-            if ctx.use_pec_faces:
-                if slab:
-                    frame.st = pec_walls.apply_pec_faces(
-                        frame.st, ctx.pec_faces_frozen, **face_args)
-                else:
-                    frame.st = apply_pec_faces(frame.st, ctx.pec_faces_frozen,
-                                               normal_ghost_faces=ctx.wall_loss_faces, **pad_frame)
+        if ctx.use_pec_faces:
+            if slab:
+                frame.st = pec_walls.apply_pec_faces(
+                    frame.st, ctx.pec_faces_frozen, **face_args)
+            else:
+                frame.st = apply_pec_faces(frame.st, ctx.pec_faces_frozen,
+                                           normal_ghost_faces=ctx.wall_loss_faces, **pad_frame)
 
     def before_sources(frame: UniformFrame):
         """Sample drive references before electric source injection."""
@@ -566,6 +559,10 @@ def make_uniform_step(
             from rfx.measurement.coax_port import update_coax
             new_carry.update(update_coax(frame.carry, view(frame.st), frame.step_idx, dt,
                                         invariants['coax_table'], invariants['coax_freqs']))
+        if 'msl_table' in invariants:
+            from rfx.measurement.line_records import update_line_records
+            new_carry.update(update_line_records(frame.carry, view(frame.st), frame.step_idx,
+                                                 invariants['msl_table']))
         if ctx.use_cpml:
             new_carry["cpml"] = frame.cpml_new
         if ctx.use_debye:
@@ -622,10 +619,6 @@ def make_uniform_step(
         Kernel.SOURCES: sources,
         Kernel.PEC: pec,
     }
-    if ctx.use_fast_he:
-        for phase in (Kernel.H_UPDATE, Kernel.H_BOUNDARY, Kernel.E_UPDATE, Kernel.PEC):
-            del kernels[phase]
-        kernels[Kernel.HE_UPDATE] = he_update
     advance = compose(kernels, attachments)
 
     def core_step(carry, step_idx, src_vals, mag_src_vals):

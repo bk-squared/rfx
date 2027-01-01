@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
-from tests._msl_probe0 import line_s, probe0_s
+from tests._msl_probe0 import line_s, mode_probe0_s, probe0_s
 import pytest
 
 from rfx.api import Simulation
@@ -161,7 +161,8 @@ def _run_manufactured_assembly(*, use_x64: bool):
         """The planted current is physically stamped at H's time."""
         grid = self._build_grid()
         planes = {}
-        for entry in self._dft_planes:
+        from tests._msl_probe0 import vi_plant_entries
+        for entry in vi_plant_entries(self):
             match = name_re.fullmatch(entry.name)
             assert match is not None
             driven, port = int(match["run"]), int(match["port"])
@@ -282,7 +283,8 @@ def _fake_run_for_theta(theta: jnp.ndarray, n_probes: int = 5):
         ones = jnp.ones((1, grid.ny, grid.nz), dtype=jnp.complex64)
         z_ramp = (0.5 + jnp.arange(grid.nz, dtype=jnp.float32) / grid.nz)[None, None, :]
         y_ramp = (0.5 + jnp.arange(grid.ny, dtype=jnp.float32) / grid.ny)[None, :, None]
-        for entry in self._dft_planes:
+        from tests._msl_probe0 import vi_plant_entries
+        for entry in vi_plant_entries(self):
             match = plane_name_re.fullmatch(entry.name)
             assert match is not None, f"Unexpected probe name: {entry.name!r}"
             run_idx = int(match.group("run"))
@@ -589,8 +591,8 @@ def test_compute_msl_s_matrix_end_to_end_matches_historical_base():
     and ``qualify_result``'s line oracle (``REFERENCE_PLANES_M`` = 5 and 9 mm)
     are probe-0-plane quantities. ``compute_msl_s_matrix`` now reports S at the
     declared feed planes, so this test compares the live S with the feed-plane
-    shift undone (``tests/_msl_probe0.probe0_s``, from the result's own
-    ``shift_beta`` and ``reference_plane_offsets_m``). Read at the feed planes,
+    shift undone (``tests/_msl_probe0.mode_probe0_s``, from the result's own
+    ``line_gammas``, ``modal_line_impedances`` and ``reference_plane_offsets_m``). Read at the feed planes,
     the S21 phase against the 4 mm line is off by -37 to -55 degrees over
     3-4.5 GHz. No stored value or tolerance changed.
 
@@ -620,8 +622,8 @@ def test_compute_msl_s_matrix_end_to_end_matches_historical_base():
     result = sim.compute_msl_s_matrix(freqs=freqs, num_periods=E2E_PERIODS)
     import dataclasses
     result = dataclasses.replace(
-        result, S=probe0_s(result, line_s(result)),
-        S_raw=None if result.S_raw is None else probe0_s(result, line_s(result, result.S_raw)))
+        result, S=mode_probe0_s(result),
+        S_raw=None if result.S_raw is None else mode_probe0_s(result, result.S_raw))
     qualification = qualify_result(result)
     s_actual = np.asarray(result.S).astype(np.complex128)
 

@@ -309,7 +309,7 @@ class _PlaneArray:
         return self[tuple(index)]
 
     def __array_function__(self, func, types, args, kwargs):
-        if not all(issubclass(t, (SparsePlaneMask, SheetFootprint, np.ndarray)) for t in types):
+        if not all(issubclass(t, (_PlaneArray, np.ndarray)) for t in types):
             return NotImplemented
         _check_mask_out(kwargs.get('out'))
         out_position = {np.any: 2, np.all: 2, np.sum: 3, np.take: 3}.get(func)

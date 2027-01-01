@@ -1481,7 +1481,7 @@ def simulation_from_design(document: Any) -> Any:
             mu_r=spec.mu_r,
             debye_poles=spec.debye_poles,
             lorentz_poles=spec.lorentz_poles,
-            chi3=spec.chi3,
+            chi3=spec.chi3 if spec.kerr else None,
         )
 
     refinement = document["refinement"]

@@ -95,7 +95,7 @@ def test_coaxial_ports_refuse_loss_labels(matched):
     sim.add_coaxial_port((.006, .006, .002), face="top", pin_length=0)
     sigma = float(np.log(b / a)) / (np.pi * dx * coaxial_tem_characteristic_impedance(a, b)) if matched else 5e-5
     sim.add_material("block", sigma=sigma)
-    sim.add(Box((.007, .006, .048), (.0075, .0065, .0485)), material="block")
+    sim.add(Box((.001, .001, .048), (.0015, .0015, .0485)), material="block")
     sim.add_energy_windows("m", [(0, 2, None)], loss=("block",))
     with pytest.raises(ValueError, match="energy_windows.*coaxial"):
         sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)

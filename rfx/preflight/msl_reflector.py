@@ -14,6 +14,8 @@ import numpy as np
 from rfx.preflight._subjects import SubjectMessage
 from rfx.preflight.msl_codes import msl_text
 
+MSL_NEIGHBOUR_GAP_H_SUB = 2.0
+
 
 def scanned_strip(grid, pe):
     """The port's strip for the scan. On a magnetic wall only its outer edge is in the domain."""
@@ -24,7 +26,9 @@ def scanned_strip(grid, pe):
     centre, width = float(pe.position[axis]), float(pe.width)
     half = msl_half_strip(grid, msl_port_from_entry(pe))
     edges = [centre + sign * width / 2 for end, sign in (("lo", -1), ("hi", 1)) if end != half]
-    return dict(y_feed=centre, w_trace=width, half=half,
+    periodic = "xyz"[axis] in getattr(grid, "periodic_axes", "")
+    return dict(y_feed=centre, w_trace=width, half=half, h_sub=float(pe.height),
+                width_period=float(grid.domain[axis]) if periodic else None,
                 width_cell=min(local_cell(grid, axis, edge) for edge in edges))
 
 
@@ -48,6 +52,8 @@ def msl_nearest_downstream_reflector(
     port_position=None,
     grid=None,
     half: str | None = None,
+    h_sub: float | None = None,
+    width_period: float | None = None,
 ):
     """Distance from ``x_probe`` to the nearest downstream conductor edge.
 
@@ -122,6 +128,13 @@ def msl_nearest_downstream_reflector(
       far-wall coordinate (latent arithmetic bug, now moot: the estimate
       is gone). A same-width series element that does NOT contain the
       feed plane is a genuine discontinuity and is still counted.
+    * **conductors beside the line**, more than ``MSL_NEIGHBOUR_GAP_H_SUB``
+      substrate heights ``h_sub`` from the strip's edge on the width axis,
+      measured across the seam as well when that axis repeats with
+      ``width_period``. One edge of a grounded strip, pour or wall at two
+      heights reflects less than -34 dB (static cross-sections, permittivity
+      1 to 10.2). A neighbour that resonates still shows in S11; it is then
+      part of the device. Without ``h_sub`` no conductor is excluded this way.
     * **ground conductors** entirely at or below ``ground_plane`` on the
       substrate-normal axis, independent of their width. If that reference
       is unavailable, retain the legacy width ≥ 80 % of domain heuristic.
@@ -250,6 +263,11 @@ def msl_nearest_downstream_reflector(
                     dx if ground_cell is None else ground_cell):
                 continue
         elif box_y_extent >= 0.8 * domain_y:
+            continue
+        shifts = (0.,) if width_period is None else (-width_period, 0., width_period)
+        gap = min(max(box_y_lo + shift - (y_feed + w_trace / 2),
+                      (y_feed - w_trace / 2) - box_y_hi - shift) for shift in shifts)
+        if h_sub is not None and gap > MSL_NEIGHBOUR_GAP_H_SUB * h_sub + tie:
             continue
         if sign > 0:
             if box_x_lo > x_probe:

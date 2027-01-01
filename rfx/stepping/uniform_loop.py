@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from rfx.measurement.accumulators import plane_result, plane_sums, flux_result
+from rfx.measurement.accumulators import plane_result, plane_sums, flux_result, stored
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 
 from typing import TYPE_CHECKING, Callable
@@ -26,6 +26,7 @@ from dataclasses import replace
 from rfx._internal import _grid_metric
 from rfx.measurement.plane_records import init_plane_records
 from rfx.measurement.coax_port import init_coax_records, coax_records
+from rfx.measurement.line_records import init_line_records, line_records
 
 import jax
 import jax.numpy as jnp
@@ -35,11 +36,11 @@ from rfx.measurement.dft import refuse_windows_of_open_length, windows_over_reco
 from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop, warn_unused_decay_monitor
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.host_assembly import commit_scan_rows
-from rfx.model.source_coefficients import drive_table
+from rfx.model.source_coefficients import shared_drive_table
 from rfx.boundaries.axes import drop_periodic_axes, padded_axes, resolve_cpml_axes
 from rfx.boundaries.spec import declared_name
 from rfx.grid import Grid
-from rfx.stepping.scan import recorded_scan
+from rfx.stepping.scan import recorded_scan, step_scan
 from rfx.core.yee import MaterialArrays
 from rfx.stepping.progress import ProgressReporter, check_not_traced, concat_chunks, validate_report_every
 from rfx.stepping.progress_scan import scan_with_progress
@@ -612,8 +613,9 @@ def run_until_decay(
     )
     from rfx.measurement.cut_fields import CutReadout
     cut_readout = CutReadout.of(_setup.ctx_kwargs["materials"], probes)
-    carry = _setup.carry_init
+    carry = stored(_setup.carry_init)
     init_coax_records(carry, measurement, max_steps)
+    init_line_records(carry, measurement, max_steps)
     init_plane_records(carry, dft_planes, record_dft, max_steps)
     init_uniform_records(carry, max_steps, wire_port_sparams, lumped_port_sparams, (), field_dtype, port_record_specs)
     from rfx.stepping import vector_pad
@@ -641,29 +643,22 @@ def run_until_decay(
         monitor_position = (cx, cy, cz)
     mon_idx = _grid_metric.field_index(grid, monitor_position, monitor_component)
 
-    src_waveforms = drive_table([s.waveform for s in sources], _setup.src_meta, max_steps,
+    src_waveforms, src_shared = shared_drive_table([s.waveform for s in sources], _setup.src_meta, max_steps,
         occupancy=pec_occupancy, periodic=_setup.periodic, pad=True,
         sheet_edge_masks=_setup.ctx_kwargs["pec_static_edge_masks"], keep=_setup.ctx_kwargs["materials"].edge_keep, dtype=field_dtype or jnp.float32)
 
-    if mag_sources:
-        mag_src_waveforms = jnp.stack(
-            [s.waveform[:max_steps] if s.waveform.shape[0] >= max_steps
-             else jnp.pad(s.waveform, (0, max_steps - s.waveform.shape[0]))
-             for s in mag_sources], axis=-1)
-    else:
-        mag_src_waveforms = jnp.zeros((max_steps, 0), dtype=jnp.promote_types(field_dtype or jnp.float32, jnp.float32))
+    mag_src_waveforms, mag_shared = shared_drive_table(
+        [s.waveform for s in mag_sources or ()], _setup.mag_src_meta, max_steps, pad=True, dtype=field_dtype or jnp.float32)
 
     _step_ctx = _StepContext(
         port_record_specs=port_record_specs,
         **_setup.ctx_kwargs,
         drives=StepDrives(
-            drive_layout(_setup.src_meta, src_waveforms.dtype, carried=_setup.src_carried),
-            drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype)),
-        use_fast_he=False,
+            drive_layout(_setup.src_meta, src_waveforms.dtype, carried=_setup.src_carried, shared=src_shared),
+            drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype, shared=mag_shared)),
         use_snapshot=False,
         use_monitor=True,
         use_flux_window=False,
-        fast_coeffs=None,
         flux_meta=flux_meta_decay if use_flux_monitors else (),
         monitor_component=monitor_component,
         mon_idx=mon_idx,
@@ -724,12 +719,12 @@ def run_until_decay(
             if keep_previous:
                 carry_in = (carry_in, carry_in)
             if snapshot is None:
-                return jax.lax.scan(body, carry_in, xs), None
+                return step_scan(body, carry_in, xs), None
             n_frames = (xs[0].shape[0] + snap_interval - 1) // snap_interval
             frames = tuple(jnp.zeros((n_frames,) + f.shape, f.dtype)
                            for f in snap_shapes)
             first_frame = xs[0][0] // snap_interval
-            (carry_out, frames, _), out = jax.lax.scan(
+            (carry_out, frames, _), out = step_scan(
                 record, (carry_in, frames, first_frame), xs)
             return (carry_out, out), frames
 
@@ -744,7 +739,7 @@ def run_until_decay(
         from rfx.measurement.radiated_flux import make_power_ahead, make_radiated_power
         flux_power = vector_pad.physical_reader(make_radiated_power(grid, radiated_flux_box), _pad)
 
-    side_step = (lambda c, xs, inv: jax.lax.scan(lambda cc, x: step_fn(cc, x, inv), c, xs)[0],
+    side_step = (lambda c, xs, inv: step_scan(lambda cc, x: step_fn(cc, x, inv), c, xs)[0],
                  lambda n: one_step_xs(n, src_waveforms, mag_src_waveforms), _inv_args)
     energy_stop, energy = make_decay_stop(
         grid, _setup.ctx_kwargs["materials"], dt=_setup.dt, thr=decay_by, min_steps=min_steps,
@@ -921,7 +916,8 @@ def run_until_decay(
         wire_port_sparams=final_wire_sparams,
         lumped_port_sparams=final_lumped_sparams,
         coax_sparam_accs=carry.get("coax_sparam_accs"),
-        sparam_time_records=uniform_records(carry, _step_ctx, actual_steps) + coax_records(carry, measurement, actual_steps),
+        sparam_time_records=uniform_records(carry, _step_ctx, actual_steps) + coax_records(carry, measurement, actual_steps)
+        + line_records(carry, measurement, actual_steps),
         dft_time_records=tuple(r[:actual_steps] for r in plane_records if r is not None),
         snapshots=snapshots,
         ntff_box=ntff,

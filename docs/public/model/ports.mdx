@@ -65,7 +65,10 @@ including the circular presets, the default is
 `ramp_steps` counts cycles of `f0`, not time steps.
 
 `GaussianPulse` starts from zero and its time integral is zero, so a soft
-source driven by it leaves no static field behind. Both Gaussian pulses have
+source driven by it leaves no static field behind. A soft source driven by
+`ModulatedGaussian` leaves one: at its default bandwidth it was 9 % of the
+spectrum at half of `f0` on a plane 18 mm away. The settling check fails
+such a run where a probe sees it, and the run warns when it reads planes, flux or far fields; ports are not affected. Both Gaussian pulses have
 the width τ = 1/(π·f0·bandwidth) and an envelope centred at t0 = `cutoff`·τ
 after the start.
 For `GaussianPulse`, `cutoff` (default 3) must be at least 2.5; a smaller one
@@ -308,8 +311,8 @@ mesh preflight predicts 2.71 mm, and `run()` refuses the strip.
 
 Preflight warns (`port_conductor_continues`) when a port's conductor runs into
 the absorber and no port terminates it. A ground plane should continue; name
-only the line the port ends. Microstrip ports do this automatically for the
-trace under them.
+only the line the port ends. Laplace and uniform microstrip ports do this
+automatically for the trace under them.
 
 ### Lumped circuit elements
 
@@ -323,9 +326,9 @@ parallel with the port.
 sim.add_lumped_rlc((0.03, 0.02, 0.01), "ez", R=50.0, C=0.2e-12)
 ```
 
-`topology` is `"series"` (default) or `"parallel"`. On the uniform,
-single-device `forward()` path, `rlc_values_override={0: {"R": R}}` makes a
-component value differentiable. The key is the element's registration order.
+`topology` is `"series"` (default) or `"parallel"`. In
+`forward()` on one device, `rlc_values_override={0: {"R": R}}` makes a
+component value differentiable, on a uniform or a graded mesh. The key is the element's registration order.
 
 Under a pad wider than one cell, put the element on every edge row across the
 pad. On a single row the current has to gather from the full width into one
@@ -412,15 +415,78 @@ material model. With the default `mode="laplace"`, it also changes the
 feed profile. Check the actual in-band response before relying on this
 approximation.
 
-Getting an accurate microstrip result:
+### Experimental mode launch
+
+For a line with a straight feed, `add_msl_port(..., mode="eigenmode")`
+uses the line's discrete mode to shape an electric current across the feed
+plane. The waveform specifies the outgoing voltage up to `freq_max`. An equal
+wave travels backwards into the absorber. The port adds no resistor, even when passive.
+`impedance` sets only the S reference.
+
+Extend the strip and substrate unchanged from the feed to the rear domain
+edge. Leave `terminates` unset or pass `[]`. The line continues through
+the absorber. Preflight warns below 16 rear absorber cells.
+
+A default port on the same strip ends the strip at itself and takes it out of
+the absorber at both ends. When the other port uses `mode="eigenmode"`, end the
+strip at the default port and pass `terminates=[]` to that port.
+
+The drive ends 6 periods of `freq_max` after its waveform. It is fitted from
+`freq_max / 20` to `freq_max`. On a 0.8 mm board with relative permittivity 2.2,
+the field beside the line mode 2.4 mm ahead of the feed was at most 3 % of the
+total field from 1 to 20 GHz, with cells of 0.4, 0.2 and 0.1 mm. With relative
+permittivity 10.2 it reached 13 % at 20 GHz, on 0.4 mm cells, and did not die
+out farther along the line (15 % at 6 mm).
+
+Above `freq_max` the launch does not follow the line mode. A waveform that
+reaches there makes a large field beside the line in time records: with
+`freq_max` at 20 GHz, a 1 V, 10 GHz sine switched on at t = 0 gave a peak `Ez` of
+552 V/m at 2.2 mm above the strip and 1.2 mm ahead of the feed, against 203 V/m
+at 19.2 mm. The field is larger on a board of high permittivity. Preflight warns
+when the part of the waveform above 1.1 `freq_max` exceeds 0.5 % of its peak; it
+reads the first 200 periods of `freq_max`. Switch a sine on smoothly. For a short
+pulse, raise `freq_max`. S and frequency results up to `freq_max` are not affected.
+
+A run until decay takes longer with this mode. On the first board
+`until_decay=1e-3` stopped at 1,700 steps without loss and at 8,050 steps with
+a board conductivity of 0.005 S/m, against 850 with the default port.
+
+When you refine the mesh, raise `cpml_layers` so that the absorber keeps its
+thickness in millimetres. With 16 absorber cells on every mesh, the field on the
+first board at 3 GHz grew from 1.1 % on 0.4 mm cells to 2.8 % on 0.1 mm cells.
+With the absorber kept 6.4 mm thick it stayed at 1.1 to 1.2 %.
+The absorber beside the line does not scale with the board: on the first board
+scaled to `freq_max` of 100 and 200 GHz the field was 18 and 23 % at
+`freq_max / 20`, and at most 7 % from `freq_max / 10` up.
+
+Use `run()`, `forward()` or `compute_msl_s_matrix()` on one device with
+uniform or graded cells and a feed along ±x or ±y. The feed must admit a
+discrete section solve. Dispersive and Kerr feeds, conformal walls and
+periodic width are refused. Mixed and coax transition calculations, TFSF,
+subgridding, the current-moment monitor and other-solver exports are
+unsupported for this mode.
+
+These are refused as well:
+
+- `subpixel_smoothing`, `conformal_pec` and `interface_eps="dual_average"`,
+  also for an object away from the feed.
+- A ground plane narrower than the domain. Draw it to the domain edges or use
+  the PEC floor.
+- A board so lossy that no line mode is found. This began at a loss tangent of
+  about 0.8 at `freq_max / 20`. Below that, the outgoing voltage departs from
+  the waveform: at `freq_max / 20` by about 1 % for a loss tangent of 0.04 and
+  6 % for 0.16.
+- A sheet switched on by `forward(pinned_sheet_layout=...)` at or behind the
+  feed plane. Keep it ahead of the feed, or declare it without a layout.
+
+### Getting an accurate microstrip result
 
 - **The substrate sets the cell size.** On a thin substrate the substrate
   thickness binds long before the wavelength does. Preflight warns below 4
   cells through the substrate. Start there, then refine and check that your
   answer stops moving.
-- **End the line at its ports, not in the absorber.** CPML is a much poorer
-  termination for a two-conductor line than for a plane wave. Put a port at
-  each end of the line.
+- **For Laplace and uniform feeds**, end the line at its ports. For
+  `mode="eigenmode"`, continue the line through the rear absorber.
 - **Give the probes room.** The automatic probe offset and spacing are chosen
   in cells from the mesh under the port, and recounted at run time on graded
   or automatic meshes. On a short feed, rfx warns if there is no clean place
@@ -480,16 +546,16 @@ calibration planes and junctions.
 
 A coaxial port is used in two ways, and its arguments mean different things in each.
 
-**In `run()` and `forward()` (experimental).** `add_coaxial_port(...)` builds a coax line, a feed with a matched load, a TEM drive and voltage planes in single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane against the impedance of the drawn radii, which the solved line has on every mesh, then renormalize it to `impedance`. At the aperture the field still sees the mesh's stairs, so read the phase of an open end on three meshes. The load behind the feed absorbs what the device sends back: up to 16 GHz it returns at most 0.012 of the wave on 0.5 mm cells and 0.005 on 1/3 mm (default line). The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
+**In `run()` and `forward()` (experimental).** `add_coaxial_port(...)` builds a coax line, a feed with a matched load, a TEM drive and voltage planes in single-device `run()` and `forward()`. The line is filled with PTFE (`eps_r` 2.1, no loss). `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane against the impedance of the drawn radii, which the solved line has on every mesh, then renormalize it to `impedance`. At the aperture the field still sees the mesh's stairs, so read the phase of an open end on three meshes. The load behind the feed absorbs what the device sends back: up to 16 GHz it returns at most 0.012 of the wave on 0.5 mm cells and 0.005 on 1/3 mm (default line). The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
 
-Uniform mesh, or a mesh graded outside the feed: the cells across the shell and along the line, its cap and voltage planes must be equal. A cell width may be traced in a `traced_cells` window of `nominal_profiles` that keeps its total length and stays clear of the feed; S11 then has a derivative with respect to a metal or dielectric edge that sits on a moving node. One device, one coax port and no other S-port family; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. Pin and shell are built from the cells whose centres lie inside them, so a port on a mesh node stays centred on it. A pin that holds no cell centre is refused; on a mesh node that needs a cell of at most 1.4 pin radii. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.
+Uniform mesh, or a mesh graded outside the feed: the cells across the shell and along the line, its cap and voltage planes must be equal. A cell width may be traced in a `traced_cells` window of `nominal_profiles` that keeps its total length and stays clear of the feed; S11 then has a derivative with respect to a metal or dielectric edge that sits on a moving node. One device, one coax port and no other S-port family; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. Pin and shell are built from the cells whose centres lie inside them, so a port on a mesh node stays centred on it. A pin that holds no cell centre is refused; on a mesh node that needs a cell of at most 1.4 pin radii. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override. The port fills its bore with lossless PTFE (eps_r 2.1): leave the bore empty or draw PTFE there. Any other permittivity, a conductivity, a pole, chi3 or mu_r other than 1 there is refused.
 
 Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown.
 
 **With the coaxial calculators.** The calculators build their own line: a coax
 along z with a matched feed, a TEM source, and a row of probe planes. You register one
 `add_coaxial_port` for the cross-section (its x/y centre, radii and
-waveform) and call a calculator:
+waveform) and call a calculator. Its line holds the same PTFE:
 
 - `compute_coaxial_line_reflection(termination=...)`: one port. The line ends
   in a `"short"`, an `"open"` or a `"matched"` load; with `"matched"`,
@@ -513,9 +579,9 @@ print("settling:", refl.settling_witness["status"])
 print(np.abs(refl.s11))
 ```
 
-Read both words. `status` does not judge the length of the record: with 500 steps
-it still says `passed` here, while the settling check does not pass and |S11| of
-this short reads 0.48 to 2.4 instead of 1.
+`status` reads `passed` only when the record also passes the settling check. With 500 steps
+it reads `undetermined` here, because the check cannot judge so short a record, and
+|S11| of this short reads 0.48 to 2.4 instead of 1: raise `n_steps`.
 
 The line's conductors are realized PEC. Their wall thickness is 1 mm, or the
 room to the nearest absorber less one cell if that is smaller; a line with
@@ -556,10 +622,11 @@ Getting an accurate result:
   `forward(port_s11_freqs=...)` works on either mesh; over
   several devices see [Multi-device runs](/rfx/run/multi-device/).
   Wire ports on a graded mesh are experimental.
-- **Microstrip** `mode="eigenmode"` does not run: its solver is not wired in, and
-  every call raises `NotImplementedError`. Use the default `"laplace"`. On a graded
-  mesh `mode="uniform"` gives the declared load; the default does not. Graded-mesh
-  microstrip has no external comparison yet. Subgridding and TFSF are refused.
+- **Microstrip** defaults to `mode="laplace"`. The experimental
+  `mode="eigenmode"` runs on one device on either mesh, and its S-parameters
+  have no external comparison yet. `"laplace"` and `"uniform"` both apply the
+  declared load between ground and the strip's metal nodes. Graded-mesh microstrip
+  has no external comparison yet. Subgridding and TFSF are refused.
 - **Coax** calculators are checked on one
   geometry family, and only azimuthally symmetric discontinuities.
 - **TFSF on a graded x axis:** normal incidence runs, with the incident line

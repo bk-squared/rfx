@@ -22,7 +22,6 @@ class HookPoint(str, Enum):
 class Kernel(str, Enum):
     """Lane operations: curls, boundary corrections, constitutive laws, drives."""
 
-    HE_UPDATE = "he_update"
     H_UPDATE = "h_update"
     H_BOUNDARY = "h_boundary"
     E_UPDATE = "e_update"
@@ -62,19 +61,9 @@ def compose(
     array, JAX primitive or compilation boundary. Attachments at a hook run in
     their supplied order. Preparation and carry assembly remain lane-specific.
     """
-    sequence = STEP_SEQUENCE
-    if Kernel.HE_UPDATE in kernels:
-        for point in (HookPoint.AFTER_H, HookPoint.AFTER_E_UPDATE):
-            if attachments.get(point):
-                raise ValueError(f"combined H/E fast path requires empty {point.value} attachments")
-        covered = (Kernel.H_UPDATE, Kernel.H_BOUNDARY, Kernel.E_UPDATE)
-        if any(phase in kernels for phase in covered):
-            raise ValueError("combined H/E fast path cannot also supply separate H/E kernels")
-        end = STEP_SEQUENCE.index(HookPoint.AFTER_E_UPDATE) + 1
-        sequence = (Kernel.HE_UPDATE,) + STEP_SEQUENCE[end:]
     operations = tuple(
         operation
-        for phase in sequence
+        for phase in STEP_SEQUENCE
         for operation in (
             attachments.get(phase, ()) if isinstance(phase, HookPoint)
             else (() if phase not in kernels else (kernels[phase],))

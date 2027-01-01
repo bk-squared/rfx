@@ -187,6 +187,8 @@ class _CompileMixin:
                 from rfx.materials.lorentz import mark_judged
                 lorentz = (mark_judged(lorentz[0]), lorentz[1])
 
+        from rfx.measurement._msl_section_model import at_dispersion
+        at_dispersion(debye, lorentz)
         return materials, debye, lorentz
 
     CONDUCTOR_SIGMA_THRESHOLD = _CONDUCTOR_SIGMA_THRESHOLD

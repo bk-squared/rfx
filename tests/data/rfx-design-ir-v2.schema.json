@@ -252,6 +252,10 @@
           "chi3": {
             "type": "number"
           },
+          "chi3_zero_given": {
+            "type": "boolean",
+            "description": "Written only as true, for a material whose declaration named chi3 with the value 0."
+          },
           "debye_poles": {
             "type": [
               "array",

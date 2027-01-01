@@ -1,13 +1,4 @@
-"""The two NU lanes must realize PEC by ONE rule (#931 §1.7).
-
-History. ``rfx/runners/distributed_nu.py::_apply_pec_mask_nu_shmap``
-carried a hand-written copy of the neighbour rule and did not follow #689
-(zero pad on a non-periodic axis), so the lanes disagreed at the y and z
-domain faces. The copy was replaced by a call to the shared
-``tangential_edge_masks``; then #931 replaced the sheet rule itself with
-the VOLUME rule (§1.2) on every single-device lane and this call site
-became the last user of the old classifier — the same divergence, one
-layer down. It now calls ``realized_pec_edge_masks``, the single owner.
+"""One device and the graded slabs must realize PEC by ONE rule (#931 §1.7).
 
 ORACLE — an independent transcription of §1.2, written out per component
 in this file with explicit zero-padded backward shifts, plus lane parity
@@ -26,19 +17,16 @@ which is the whole point of #931. The face rows lose one plane because
 the far face of the plate on the last cell falls outside the array — the
 domain BC owns that plane (§1.2).
 
-THE SHARDED AXIS KEEPS THE WRAP: a slab's ghost rows carry the seam
-neighbour's status and the wrap can only reach local indices 0 and
-``nx_local-1``, both ghosts, both forced ``False`` before the field is
-touched, so no real cell sees it. Since #931 the PHYSICAL-boundary ghost
-is ``False`` (the zero pad), not ``True``: under the volume rule a
-``True`` ghost would put a spurious wall on the whole x_lo/x_hi node
-plane of the outer ranks.
+Each slab realizes its own rows from the cells of its rows and one neighbour row
+(``rfx/stepping/slab_setup.py:stage_pec``), so a plate across a seam is the case to check.
 
 G3 carries realized sheet edges on this lane. The public sheet behavior is
 pinned in tests/contracts/test_multidevice_sheets_wires.py.
 """
 
 import os
+from types import SimpleNamespace
+
 os.environ.setdefault(
     "XLA_FLAGS", "--xla_force_host_platform_device_count=2")
 
@@ -50,8 +38,8 @@ from jax.sharding import Mesh
 
 from rfx.boundaries.pec import SheetSpec, apply_pec_mask
 from rfx.core.yee import init_state
-from rfx.runners._rank import mesh_ranks
-from rfx.runners.distributed_nu import _apply_pec_mask_nu_shmap
+from rfx.stepping.slab import Slab
+from rfx.stepping.slab_setup import stage_pec
 
 NX, NY, NZ = 6, 6, 10
 GHOST = 1
@@ -103,30 +91,13 @@ def _single_device_nnz(gmask, sheets=()):
 
 
 def _distributed_nnz(gmask, n_devices=1):
-    """The same, through the real shard_map kernel; real cells only."""
-    nx_per = NX // n_devices
-    nx_local = nx_per + 2 * GHOST
-    slabs = np.zeros((n_devices * nx_local, NY, NZ), bool)
-    for d in range(n_devices):
-        lo, hi = d * nx_per, (d + 1) * nx_per
-        base = d * nx_local
-        slabs[base + GHOST:base + GHOST + nx_per] = gmask[lo:hi]
-        slabs[base] = gmask[lo - 1] if d > 0 else False
-        slabs[base + nx_local - 1] = gmask[hi] if d < n_devices - 1 else False
-    shape = (n_devices * nx_local, NY, NZ)
-    mesh = Mesh(np.asarray(jax.devices()[:n_devices]).reshape(n_devices), ("x",))
-    st = init_state(shape)
-    one = jnp.ones(shape, jnp.float32)
-    out = _apply_pec_mask_nu_shmap(st._replace(ex=one, ey=one, ez=one),
-                                   jnp.asarray(slabs), mesh, n_devices,
-                                   nx_local, ranks=mesh_ranks(mesh))
-    tot = [0, 0, 0]
-    for c, comp in enumerate((out.ex, out.ey, out.ez)):
-        a = np.asarray(comp)
-        for d in range(n_devices):
-            base = d * nx_local
-            tot[c] += int(np.sum(a[base + GHOST:base + GHOST + nx_per] == 0.0))
-    return tot
+    """The same from the edges each slab hands its step; owned rows only."""
+    layout = Slab(NX, n_devices)
+    mesh = Mesh(np.asarray(jax.devices()[:n_devices]), ("x",))
+    grid = SimpleNamespace(shape=(NX, NY, NZ), nx=NX, ny=NY, nz=NZ)
+    edges = stage_pec(jnp.asarray(gmask), (), (), grid, layout, mesh)
+    return [sum(int(np.sum(np.asarray(edge)[r * layout.nx_local + layout.ghost_width:][:hi - lo]))
+                for r, (lo, hi) in enumerate(layout.owned)) for edge in edges]
 
 
 @pytest.mark.parametrize("axis,faces,interior,expected_interior,expected_faces", [

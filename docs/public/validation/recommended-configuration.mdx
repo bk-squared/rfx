@@ -47,6 +47,10 @@ it by default. The CPML terminates a guided line much less well than a plane
 wave. Preflight names any
 conductor that runs into the absorber unterminated.
 
+The experimental `add_msl_port(..., mode="eigenmode")` is the exception. It adds
+no load, so its strip and substrate must continue through the absorber behind
+the feed to the domain edge.
+
 ## Non-default configurations
 
 | Configuration | What to know |

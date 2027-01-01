@@ -327,6 +327,8 @@ def test_msl_calculator_setup_and_projector(mesh, direction, *, precision="float
 
     def stop(**kwargs):
         frame = sys._getframe(1)
+        while 'port_idx_meta' not in frame.f_locals:
+            frame = frame.f_back
         actual.update(frame.f_locals)
         raise SetupCaptured
 

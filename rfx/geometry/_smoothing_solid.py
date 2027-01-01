@@ -13,7 +13,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx._internal._periodic import _largest_cell, seamless
+from rfx._internal._periodic import cell_bound, seamless
 from rfx._traced_check import traced_check
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
@@ -64,11 +64,12 @@ class Bodies(list):
 
 
 class _Wall(NamedTuple):
-    """A magnetic face: its axis, its plane and the sign of the direction into the domain."""
+    """A magnetic face: its axis, its plane, the sign of the direction into the domain and the grid's length there."""
     axis: int
     plane: Any
     inward: int
     reach: Any
+    length: Any
 
     @property
     def name(self):
@@ -82,15 +83,16 @@ def magnetic_walls(grid):
     if not faces:
         return []
     coords = (coords_from_nonuniform_grid if hasattr(grid, "dx_arr") else coords_from_uniform_grid)(grid)
-    reach = _largest_cell(grid)
+    reach = cell_bound(grid)
     walls = []
     for face in sorted(faces):
         axis = "xyz".index(face[0])
         if grid.shape[axis] == 1 or face[0] in getattr(grid, "periodic_axes", ""):
             continue
         low = face.endswith("lo")
-        plane = coords[axis][0 if low else -1]
-        walls.append(_Wall(axis, plane if is_tracer(plane) else float(plane), 1 if low else -1, reach))
+        plane, other = (coords[axis][end] for end in ((0, -1) if low else (-1, 0)))
+        length = abs(other - plane)
+        walls.append(_Wall(axis, plane if is_tracer(plane) else float(plane), 1 if low else -1, reach, length))
     return walls
 
 
@@ -118,7 +120,7 @@ def _reflected(shape, axis, plane, inward, joined):
 
 def _mirrored_span(shape, wall, tie):
     """The body and its image behind the wall; one body where they touch. ``tie`` is for ends in double precision."""
-    axis, w, inward, reach = wall
+    axis, w, inward, reach, _ = wall
     lo, hi = span(shape, axis)
     near, far = (lo - w, hi - w) if inward > 0 else (w - hi, w - lo)
 
@@ -153,29 +155,38 @@ def _mirrored_curve(shape, wall, tie):
 
     ``tie`` is for a centre in double precision.
     """
-    axis, w, inward, reach = wall
+    axis, w, inward, reach, length = wall
     offset = (shape.center[axis] - w) * inward
-    image = redrawn(shape, center=_set(shape.center, axis, 2 * w - shape.center[axis]))
 
     def validate(offset, radius, tie):
-        if -radius < offset < -tie:
+        if tie - radius < offset < -tie:
             raise RfxUnsupported(
                 f"subpixel smoothing at the magnetic wall {wall.name}: the centre of a {type(shape).__name__} lies "
                 f"{float(-offset)} m behind the wall and the body reaches inside. The wall shows the mirror image of "
                 "the part inside, which is no sphere or cylinder. Put the centre on the wall or inside the domain, "
                 "or use subpixel_smoothing=False")
 
+    def pair(form, w, outside):
+        """The body and its image, both far behind the wall where the body lies ``outside``."""
+        place = form.center[axis]
+        away = place - 2 * inward * (form.radius + length)
+        return [redrawn(form, center=_set(form.center, axis, jnp.where(outside, away, at)))
+                for at in (place, 2 * w - place)]
+
     if any(map(is_tracer, (offset, shape.radius, reach, tie))):
         exact = in_double(shape)
         with jax.enable_x64():
             plane = double_number(w)
-            traced_check("subpixel smoothing", "curved body at a magnetic wall", validate,
-                         (exact.center[axis] - plane) * inward, exact.radius, tie, ordered=True)
-            center = _set(exact.center, axis, 2 * plane - exact.center[axis])
-            return [shape, keep_double(image, redrawn(exact, center=center))]
+            depth = (exact.center[axis] - plane) * inward
+            traced_check("subpixel smoothing", "curved body at a magnetic wall", validate, depth, exact.radius, tie,
+                         ordered=True)
+            outside = jnp.asarray(depth <= tie - exact.radius)
+            forms = pair(exact, plane, outside)
+        return [keep_double(body, form) for body, form in zip(pair(shape, w, outside), forms)]
     validate(offset, shape.radius, tie)
-    if offset <= -shape.radius:
+    if offset <= tie - shape.radius:
         return []
+    image = redrawn(shape, center=_set(shape.center, axis, 2 * w - shape.center[axis]))
     return [shape] if abs(offset) <= tie or offset - shape.radius >= reach else [shape, image]
 
 
@@ -415,12 +426,15 @@ class _Pieces:
         return shape
 
 
-def _overpainted(declared, group_of, key, members, rounding, xp=np):
+def _overpainted(grid, declared, group_of, key, members, rounding, xp=np):
     """The pieces with a foreign body painted before them over an earlier piece of their medium.
 
-    Such a piece must not be carried on through the earlier ones: it would paint over that body.
+    Such a piece must not be carried on through the earlier ones: it would paint over that body. On a periodic axis
+    two bodies meet wherever whole periods bring them together.
     """
     from rfx.geometry.csg import declared_bounds
+    repeats = np.asarray([axis in getattr(grid, "periodic_axes", "") for axis in "xyz"])
+    turn = np.asarray([float(grid.domain[a]) if repeats[a] else 1. for a in range(3)])
 
     def bounds(index):
         found = declared_bounds(declared[index][0])
@@ -439,7 +453,9 @@ def _overpainted(declared, group_of, key, members, rounding, xp=np):
         elif xp is jnp or not over:
             lo, hi = bounds(k)
             earlier = xp.asarray([bounds(m) for m in members if m < k], dtype=float)
-            over = over | xp.any(xp.all((earlier[:, 0] <= hi) & (lo <= earlier[:, 1]), axis=1))
+            first, last = (earlier[:, 0] - hi) / turn, (earlier[:, 1] - lo) / turn
+            meets = xp.where(repeats, xp.ceil(first) <= xp.floor(last), (first <= 0) & (last >= 0))
+            over = over | xp.any(xp.all(meets, axis=1))
     return blocked
 
 
@@ -464,7 +480,7 @@ def _extended(grid, declared, group_of, key, ids, images, rounding, xp):
     """A later piece may extend through an earlier one only where that preserves the paint order."""
     shapes = [declared[i][0] for i in ids]
     pieces = _Pieces(grid, shapes, [rounding[i] for i in ids], xp)
-    blocked = _overpainted(declared, group_of, key, ids, rounding, xp)
+    blocked = _overpainted(grid, declared, group_of, key, ids, rounding, xp)
     real = np.asarray([i not in images for i in ids])
     order = np.asarray(ids)
     allowed = (order[:, None] != order[None, :]) & real[None, :]
@@ -596,7 +612,8 @@ def join_pieces(grid, declared, group_of, images, rounding, exact):
         joined = seamless(grid, [pieces.shape(n) for n in range(len(ids))])
         if all(new is bodies[i] for new, i in zip(joined, ids)) and not np.any(allowed & pieces.held()):
             continue
-        needless = _needless(_Pieces(grid, joined, pieces.errors).held(), np.asarray([i not in images for i in ids]))
+        held = pieces.held() | _Pieces(grid, joined, pieces.errors).held()
+        needless = _needless(held, np.asarray([i not in images for i in ids]))
         for n, i in enumerate(ids):
             bodies[i] = joined[n]
             errors[i] = pieces.errors[n]

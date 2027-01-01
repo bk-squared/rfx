@@ -77,3 +77,12 @@ def test_matched_line_settling_uses_source_end():
     assert set(result.settling_witness["per_record_db"]) == expected_channels
     assert result.settling_db <= -40.0, result.settling_db
     assert result.settling_witness["status"] == "pass"
+
+
+def test_a_record_that_ends_while_the_line_rings_does_not_pass():
+    """After 500 steps |S11| of a short is off 1 by more than 0.1, so ``status`` may not say ``passed``."""
+    with pytest.warns(AccuracyWarning, match="ring-down settling witness NOT PASSED"):
+        result = _run(500)
+    assert np.max(np.abs(np.abs(result.s11) - 1)) > 0.1
+    assert result.annulus_cells >= 3.5 and np.all(result.recurrence_residual <= 0.1)
+    assert result.status == {"fail": "contaminated", "undetermined": "undetermined"}[result.settling_witness["status"]]

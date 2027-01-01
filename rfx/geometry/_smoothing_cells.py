@@ -111,16 +111,16 @@ class _Line(NamedTuple):
         return start & ~stop
 
 
-def _enters(xp, shape, at, ends):
-    """Whether the box around a body reaches into each support, in a compiled call by more than rounding."""
-    inside = xp.ones((), dtype=bool)
-    for point, (below, above), low, high in zip(at, ends, *declared_bounds(shape)):
-        first, last = (0., 0.) if xp is np else end_rounding(shape, point, low, high, below + above)
-        inside = inside & (low - point < above - first) & (high - point > last - below)
-    return inside
+def _enters(xp, body, at, ends):
+    """Whether the box around a body that is there reaches into each support, in a compiled call by more than rounding."""
+    there = xp.ones((), dtype=bool) if omitted(body.shape) is None else ~omitted(body.shape)
+    for point, (below, above), low, high in zip(at, ends, *declared_bounds(body.shape)):
+        first, last = (0., 0.) if xp is np else end_rounding(body.shape, point, low, high, below + above)
+        there = there & (low - point < above - first) & (high - point > last - below)
+    return there
 
 
-def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
+def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample, entered, maxima):
     """The faces of one axis inside each support, of bodies that enter it.
 
     ``at_sample`` marks the supports that count a face through the sample itself, ``everywhere`` those that count
@@ -135,10 +135,7 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
         if flat is None:
             continue
         at = points[body.index, body.image]
-        there = everywhere | at_sample
-        if (hidden := omitted(body.shape)) is not None:
-            there = there & ~hidden
-        there = there & _enters(xp, body.shape, at, ends)
+        there = entered[body.index, body.image] & (everywhere | at_sample)
         for end in flat:
             offset = end - at[axis]
             counts = there & (everywhere | (xp.abs(offset) <= _ON_LINE * above))
@@ -151,7 +148,7 @@ def _cuts(xp, axis, bodies, points, ends, limits, everywhere, at_sample):
     limit = min(len(faces), most)
     if any(moves) and any(map(is_tracer, faces)):
         far = jnp.max(jnp.stack(xp.broadcast_arrays(*(xp.abs(points[key][axis]) for key in keys))), axis=0)
-        return _moving_cuts(faces, keys, moves, below, above, limit, rounding(far, above))
+        return _moving_cuts(faces, keys, moves, below, above, limit, rounding(far, above), maxima)
     table = _apart(xp, xp.sort(xp.stack(faces), axis=0), above)
     if not is_tracer(table):
         limit = int(xp.max(xp.sum(table < above, axis=0), initial=0))
@@ -165,7 +162,7 @@ def _apart(xp, table, above):
     return xp.sort(xp.where(first & (table < above), table, above), axis=0)
 
 
-def _moving_cuts(faces, keys, moves, below, above, limit, step):
+def _moving_cuts(faces, keys, moves, below, above, limit, step, maxima):
     """The marks of an axis on which a face can move, with their numbers; see :class:`_Line`."""
     lower = [n for n, moving in enumerate(moves) if moving and n % 2 == 0]
     fixed = [n for n, moving in enumerate(moves) if not moving]
@@ -179,12 +176,15 @@ def _moving_cuts(faces, keys, moves, below, above, limit, step):
         kept = inside & ~(still & ~first & jnp.concatenate([still[:1], marks[1:] <= latest[:-1] + step]))
         marks = jnp.take_along_axis(jnp.where(kept, marks, above), jnp.argsort(~kept, axis=0), axis=0)
     inside, place = (jnp.take_along_axis(v, rank, axis=0) for v in (inside, jnp.cumsum(kept, axis=0)))
-    if limit > MAX_TRACED_CUTS and host_callbacks_admitted():
+    if limit > MAX_TRACED_CUTS and (maxima is not None or host_callbacks_admitted()):
         there = marks < above
         apart = jnp.sum(there[:1], axis=0) + jnp.sum(there[1:] & (marks[1:] > marks[:-1] + step), axis=0)
         most = 2 * MAX_TRACED_CUTS
         crowded = jnp.max(jnp.where(jnp.sum(there, axis=0) > most, jnp.sum(there, axis=0), apart), initial=0)
-        traced_check("subpixel smoothing", "flat faces in one cell", _few_faces, crowded)
+        if maxima is None:
+            _check_faces(crowded)
+        else:
+            maxima.append(crowded)
         limit = min(limit, most)
     at = {n: k for k, n in enumerate(listed)}
     places = {key: tuple((inside[at[n]], place[at[n]]) for n in (2 * m, 2 * m + 1)) for m, key in enumerate(keys)}
@@ -193,7 +193,7 @@ def _moving_cuts(faces, keys, moves, below, above, limit, step):
                  tuple(jnp.where(m < above, m, -below) for m in marks[:limit]), places)
 
 
-def _unjudged(xp, contacts, component, axis, bodies, points, ends, tiny, take):
+def _unjudged(xp, contacts, component, axis, bodies, points, entered, tiny, take):
     """The samples on a face in the field arithmetic whose contact, judged in double precision, is not there.
 
     The line through such a sample does not share the face between its two sides, so its cell must be read.
@@ -206,12 +206,15 @@ def _unjudged(xp, contacts, component, axis, bodies, points, ends, tiny, take):
         at = points[body.index, body.image]
         contact = None if contacts is None else contacts.contact(component, body.shape, body.image)
         plane = None if contact is None else contact.planes.get(axis)
-        there = xp.ones((), dtype=bool) if omitted(body.shape) is None else ~omitted(body.shape)
-        there = there & _enters(xp, body.shape, at, ends)
+        there = entered[body.index, body.image]
         for side, end in enumerate(flat):
             held = False if plane is None else take((plane.lower, plane.upper)[side])
             found = found | (there & (xp.abs(end - at[axis]) <= tiny) & ~xp.asarray(held))
     return found
+
+
+def _check_faces(count):
+    traced_check("subpixel smoothing", "flat faces in one cell", _few_faces, count)
 
 
 def _few_faces(count):
@@ -323,6 +326,9 @@ def _box_corner(xp, lattice, component, body):
         shares.append(xp.clip(width / (above + below), 0., 1.))
     x, y, z = (s < 1 for s in shares)
     corner = (x & y) | (x & z) | (y & z)
+    if is_tracer(component):
+        across = [shares[(a + 1) % 3] * shares[(a + 2) % 3] for a in range(3)]
+        return corner, _component(shares, component), _component(across, component)
     return corner, shares[component], shares[(component + 1) % 3] * shares[(component + 2) % 3]
 
 
@@ -350,7 +356,7 @@ def _round_shows(xp, body, ends, boxes):
     return shows
 
 
-def box_support(xp, lattice, component, bodies, positions, fraction):
+def box_support(xp, lattice, component, bodies, positions, fraction, *, selected=None):
     """The fill, isolated box shortcut and mask of supports to partition at all box faces."""
     if len(bodies) == 1 and type(bodies[0].shape) is Box:
         corner = _box_corner(xp, lattice, component, bodies[0])
@@ -379,17 +385,22 @@ def box_support(xp, lattice, component, bodies, positions, fraction):
             inside = inside & (left < above - first) & (right > last - below)
             cuts.append((left > first - below) | (right < above - last))
         if body.index in positions:
-            entered = entered | begins
+            member, started = (v if selected is None else v & (selected == body.index) for v in (inside, begins))
+            entered = entered | started
         if type(body.shape) is not Box:
-            blocked = blocked | (inside & _round_shows(xp, body, ends, boxes if body.index in positions else []))
+            covers = boxes if selected is None and body.index in positions else []
+            blocked = blocked | (inside & _round_shows(xp, body, ends, covers))
             continue
         if body.index in positions:
-            own = own | (inside & (cuts[0] | cuts[1] | cuts[2]))
+            own = own | (member & (cuts[0] | cuts[1] | cuts[2]))
         axes = [old | (inside & cut) for old, cut in zip(axes, cuts)]
     x, y, z = axes
     partition = own & ((x & y) | (x & z) | (y & z)) & ~blocked
     if all(type(body.shape) is Box for body in bodies if body.index in positions):
         fraction = xp.where(entered, fraction, 0.)
+    elif selected is not None:
+        for box in boxes:
+            fraction = xp.where((selected == box.index) & ~entered, 0., fraction)
     return fraction, None, partition
 
 
@@ -488,7 +499,7 @@ def box_fill(lattice, component, bodies, positions, boxes, fraction):
 
 
 def read_cells(xp, lattice, contacts, component, normal, support, fraction, medium, background, pieces, source, readers,
-               *, media=None, boxes=None):
+               *, media=None, boxes=None, plan=None):
     """Paint the cut supports of one component; None where no support is cut.
 
     ``source`` is (declared positions, chosen position, chosen image) of the body that supplies each sample's
@@ -496,11 +507,33 @@ def read_cells(xp, lattice, contacts, component, normal, support, fraction, medi
     and the bodies carry permittivities, or codes of the tables ``media``, which are all read on the same cells.
     """
     bodies = pieces.bodies
+    if plan is not None and plan.layers is not None:
+        layers = plan.layers(readers)
+    else:
+        layers = [(i, image, reader, layer) for (i, image), reader in readers.items() for layer in reader.layers]
+
+    def read(samples, maxima=None):
+        return _read_block(xp, samples, lattice, contacts, component, normal, support, fraction, medium,
+                           background, pieces, source, layers, media, limits, boxes, maxima)
+
+    if plan is not None:
+        from rfx.geometry._smoothing_fold import _partition
+        if not plan.size:
+            return None
+        limits = plan.limits
+        mixed = (fraction > 0.) & (fraction < 1.)
+        extra = False if boxes is None else boxes
+        for _, _, _, layer in layers:
+            extra = extra | (mixed & layer.mask)
+        wanted = False
+        for a, plane in enumerate(plan.planes):
+            if plane is not None:
+                wanted = wanted | (plane[component] & (extra | (mixed & (xp.abs(normal[a]) != 1.))))
+        return _partition(background, plan.size, wanted, read, plan.maxima)
     lines = [_cut_lines(lattice, component, axis, bodies) for axis in range(3)]
     if all(crossed is None for crossed, *_ in lines):
         return None
     shape = np.broadcast_shapes(*(np.shape(a) for a in (fraction, *normal)))
-    layers = [(index, image, reader, layer) for (index, image), reader in readers.items() for layer in reader.layers]
     inside = (fraction > 0) & (fraction < 1)
     round_source = {body.index for body in bodies if body.index in source[0]
                     and type(body.shape) in (Sphere, Cylinder)}
@@ -520,29 +553,36 @@ def read_cells(xp, lattice, contacts, component, normal, support, fraction, medi
                 boxes = None
         index = np.nonzero(wanted)
     else:
-        planes, count = np.zeros((1, 1, 1), dtype=bool), 0
-        for axis, (crossed, beside, _) in enumerate(lines):
-            if crossed is None:
-                continue
-            wanted = beside
-            if boxes is not None or round_source or is_tracer(beside) or any(layer.axis == axis for *_, layer in layers):
-                wanted = crossed
-            size = np.size(wanted)
-            if is_tracer(wanted):
-                size = min(size, sum(2 for body in bodies if span(body.shape, axis) is not None))
-            else:
-                size = int(np.sum(wanted))
-            count += size * (shape[0] * shape[1] * shape[2] // shape[axis])
-            planes = planes | wanted
+        planes, size = _sample_planes(lines, shape, boxes is not None or bool(round_source), layers, bodies)
         if is_tracer(planes):
-            index = jnp.nonzero(jnp.broadcast_to(planes, shape), size=min(count, int(np.prod(shape))), fill_value=shape)
+            index = jnp.nonzero(jnp.broadcast_to(planes, shape), size=size, fill_value=shape)
         else:
             index = np.nonzero(np.broadcast_to(planes, shape))
     if not index[0].size:
         return None
-    read = _read_block(xp, _Samples(xp, shape, index), lattice, contacts, component, normal, support, fraction, medium,
-                       background, pieces, source, layers, media, [most for *_, most in lines], boxes)
-    return None if read is None else CellReading(*read)
+    limits = [most for *_, most in lines]
+    result = read(_Samples(xp, shape, index))
+    return None if result is None else CellReading(*result)
+
+
+def _sample_planes(lines, shape, all_faces, layers=(), bodies=None):
+    """Bound the union by summing plane areas over axes, capped by the grid.
+
+    A traced mask takes one position for each drawn end of ``bodies``, or without them every position of the axis.
+    """
+    planes, count = np.zeros((1, 1, 1), dtype=bool), 0
+    for axis, (crossed, beside, _) in enumerate(lines):
+        if crossed is None:
+            continue
+        wanted = beside
+        if all_faces or is_tracer(beside) or any(layer.axis == axis for *_, layer in layers):
+            wanted = crossed
+        size = np.size(wanted) if is_tracer(wanted) else int(np.sum(wanted))
+        if is_tracer(wanted) and bodies is not None:
+            size = min(size, sum(2 for body in bodies if span(body.shape, axis) is not None))
+        count += size * (shape[0] * shape[1] * shape[2] // shape[axis])
+        planes = planes | wanted
+    return planes, min(count, int(np.prod(shape)))
 
 
 def _match(samples, source, index, image):
@@ -563,14 +603,26 @@ def _edge_value(xp, geometry, mean, columns, own):
     outside = xp.sum(depth * mean, axis=0)
     inverse = xp.sum(depth / mean, axis=0)
     content = _SegmentContent(outside, inverse, xp.zeros(f.shape, dtype=bool), None, None)
-    projected = _kottke_tensor_eps(f, own, outside, *normal, outside_content=content, xp=xp)[component]
+    diagonal = _kottke_tensor_eps(f, own, outside, *normal, outside_content=content, xp=xp)
+    projected = _component(diagonal, component)
     used = columns > 0
     series = xp.sum(xp.where(used, widths / xp.where(used & varies, columns, 1.), 0.), axis=0)
     return xp.where(by_column, 1 / xp.where(series > 0, series, 1.), projected)
 
 
+def _component(values, axis):
+    """One of three components, including a mapped Yee direction."""
+    if not is_tracer(axis):
+        return values[axis]
+    return jnp.where(axis == 0, values[0], jnp.where(axis == 1, values[1], values[2]))
+
+
+def _columns(counts, component):
+    return max(counts) if is_tracer(component) else counts[component]
+
+
 def _read_block(xp, samples, lattice, contacts, component, normal, support, fraction, medium, background,
-                pieces, source, layers, media, limits, boxes):
+                pieces, source, layers, media, limits, boxes, maxima):
     from rfx.geometry.smoothing import _normal_tie
     take, tie = samples.take, _normal_tie(lattice.grid)
     tables = [lambda painted: painted] if media is None else [
@@ -605,6 +657,11 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             if (index, image) != (body.index, body.image):
                 continue
             a = layer.axis
+            if not layer.members:
+                first, last = take(layer.solid_low) - at[a], take(layer.solid_high) - at[a]
+                held[a] = xp.where(take(layer.solid) & match,
+                                   (first <= -ends[a][0] + tie) & (last >= ends[a][1] - tie), held[a])
+                continue
             mask = take(layer.mask) & match
             low, high = take(layer.low) - at[a], take(layer.high) - at[a]
             layered = layered | mask
@@ -631,8 +688,10 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
                   for (low, high), (below, above) in zip(ranges, ends)]
     oblique = [(normal[a] != 0) & (xp.abs(normal[a]) != 1) for a in range(3)]
     whole_surface = curved & ~layered & held[0] & held[1] & held[2] & (oblique[0] | oblique[1] | oblique[2])
+    entered = {(b.index, b.image): _enters(xp, b, points[b.index, b.image], ends) for b in pieces.bodies
+               if type(b.shape) in (Box, Cylinder)}
     cuts = [_cuts(xp, a, pieces.bodies, points, ends, limits[a], mixed & (active[a] | stacked[a] | whole_surface),
-                  mixed & (normal[a] == 0)) for a in range(3)]
+                  mixed & (normal[a] == 0), entered, maxima) for a in range(3)]
     hit = layered
     slanted = xp.zeros(f.shape, dtype=bool)
     lines = [line.marks for line in cuts]
@@ -642,7 +701,7 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             hit = hit | (active[a] & (face > -below) & (xp.abs(face) > tiny[a]))
             slanted = slanted | (whole_surface & oblique[a] & (face > -below))
         if line.faces:
-            hit = hit | (active[a] & _unjudged(xp, contacts, component, a, pieces.bodies, points, ends, tiny[a], take))
+            hit = hit | (active[a] & _unjudged(xp, contacts, component, a, pieces.bodies, points, entered, tiny[a], take))
     hit = (hit | slanted) & mixed
     if boxes is not None:
         hit = hit | boxes
@@ -704,7 +763,9 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
     depth = _portion_weight(xp, lower, upper, face, outer, step=rounded)
     if pieces.own is not None:
         gaps = [(take(a), take(b)) for a, b in pieces.own.gaps]
-        depth = xp.where(take(pieces.own.thin), _portion_weight(xp, lower, upper, face, outer, gaps=gaps, step=rounded), depth)
+        gap_depth = _portion_weight(xp, lower, upper, face, outer, gaps=gaps, step=rounded,
+                                    mapped=is_tracer(component))
+        depth = xp.where(take(pieces.own.thin), gap_depth, depth)
     total = xp.sum(depth, axis=0)
     depth = xp.where(total > 0, depth / xp.where(total > 0, total, 1), (lower <= face) & (face < upper))
     base = xp.broadcast_to(take(background), f.shape)
@@ -725,15 +786,17 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
         return values, kinds
 
     own_label = labels.get(own_medium, 0)
+    if is_tracer(component) and len(source[0]) > 1 and not np.ndim(source[1]):
+        own_label = jnp.asarray([labels[media_of[i]] for i in source[0]], dtype=jnp.int32)[source[1]]
     tilted = None
     if np.any(slanted) if xp is np else any(type(body.shape) in (Cylinder, Sphere) for body in pieces.bodies
                                             if body.index in source[0]):
         tilted = _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth,
                                      xp.maximum(xp.stack([lower, upper]), face), tables, counted, tie)
-    others = [a for a in range(3) if a != component]
+    others = [] if is_tracer(component) else [a for a in range(3) if a != component]
     whole = [xp.maximum(high - low, 0) for low, high in ranges]
     whole = [xp.where(w > 0, w, 1) for w in whole]
-    slices = xp.zeros((counts[component],) + f.shape, dtype=f.dtype)
+    slices = xp.zeros((_columns(counts, component),) + f.shape, dtype=f.dtype)
     empty = (xp.zeros(depth.shape, dtype=f.dtype), slices, xp.zeros(f.shape, dtype=f.dtype))
     start = ((empty,) * len(tables), slices, xp.zeros(f.shape, dtype=f.dtype),
              xp.full(depth.shape, xp.inf, dtype=f.dtype), xp.full(depth.shape, -xp.inf, dtype=f.dtype),
@@ -770,7 +833,10 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             held_by = xp.where(here, labels.get(kind, 0), held_by)
             mine = xp.where(here, float(itself), mine)
         area = weight[0] * weight[1] * weight[2]
-        across = weight[others[0]] * weight[others[1]]
+        if others:
+            across = weight[others[0]] * weight[others[1]]
+        else:
+            across = _component((weight[1] * weight[2], weight[0] * weight[2], weight[0] * weight[1]), component)
         k = cell[component]
         added = []
         for table, (mean, columns, own_mean) in zip(tables, sums):
@@ -782,7 +848,8 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
             columns = ([*columns[:k], columns[k] + column, *columns[k + 1:]] if xp is np
                        else columns.at[k].add(column))
             added.append((mean + area * line, columns, own_mean + area * body))
-        widths = [*widths[:k], weight[component], *widths[k + 1:]] if xp is np else widths.at[k].set(weight[component])
+        widths = ([*widths[:k], weight[component], *widths[k + 1:]] if xp is np
+                  else widths.at[k].set(_component(weight, component)))
         positive = (area > 0) & wide
         seen = positive & counted
         return (tuple(added), widths, share + area * mine,
@@ -790,10 +857,11 @@ def _read_block(xp, samples, lattice, contacts, component, normal, support, frac
                 xp.where(positive, xp.minimum(own_least, held_by), own_least),
                 xp.where(positive, xp.maximum(own_most, held_by), own_most))
 
-    sums, widths, share, least, most, own_least, own_most = _cell_stream(xp, step, start, cells)
+    sums, widths, share, least, most, own_least, own_most = _cell_stream(xp, step, start, cells,
+                                                                         **_padding(lines, component))
+    by_column = _component(normal, component) == 0
     other_owner = xp.maximum(own_most, own_label) > xp.minimum(own_least, own_label)
     varies = hit & (xp.any(most > least, axis=0) | other_owner)
-    by_column = normal[component] == 0
     if boxes is not None:
         varies = varies | boxes
         by_column = by_column | boxes
@@ -840,6 +908,15 @@ def _with_empty_cells(values, mode):
     return jax.tree.map(longer, values)
 
 
+def _padding(lines, component):
+    """How the shared calculation streams its cells: many places are reserved for faces, and few are filled."""
+    if not is_tracer(component):
+        return {}
+    if max(line.shape[0] for line in lines) <= MAX_TRACED_CUTS + 2:
+        return {"blocked": True}
+    return {"filled": jnp.stack([jnp.max(jnp.sum(line[1:-1] < line[-1], axis=0), initial=0) for line in lines])}
+
+
 def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, portions, tables, counted, tie):
     """The content beside an oblique tangent plane, whose outer side is cut by flat faces of other bodies.
 
@@ -850,7 +927,7 @@ def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, po
     counts = [line.shape[0] - 1 for line in lines]
     extent = [line[-1] - line[0] for line in lines]
     dtype = f.dtype
-    empty = xp.zeros((counts[component],) + depth.shape, dtype=dtype)
+    empty = xp.zeros((_columns(counts, component),) + depth.shape, dtype=dtype)
     start = (empty, (empty,) * len(tables),
              xp.full(depth.shape, xp.inf, dtype=dtype), xp.full(depth.shape, -xp.inf, dtype=dtype))
 
@@ -872,7 +949,7 @@ def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, po
         return (add(volume, part), tuple(add(mass, part * table(values)) for mass, table in zip(masses, tables)),
                 xp.where(seen, xp.minimum(least, kinds), least), xp.where(seen, xp.maximum(most, kinds), most))
 
-    volume, masses, least, most = _cell_stream(xp, step, start, cells)
+    volume, masses, least, most = _cell_stream(xp, step, start, cells, **_padding(lines, component))
     if xp is np:
         volume = np.stack(volume)
         masses = [(np if all(isinstance(part, np.ndarray) for part in mass) else jnp).stack(mass) for mass in masses]
@@ -881,7 +958,7 @@ def _read_tangent_plane(xp, f, normal, component, lines, cells, paint, depth, po
     held = xp.sum(weight, axis=(0, 1))
     weight = weight / xp.where(held > 0, held, 1.)
     varies = (xp.max(most, axis=0) > xp.min(least, axis=0)) & (held > 0)
-    return (f, normal[component] ** 2, volume, weight), masses, varies
+    return (f, _component(normal, component) ** 2, volume, weight), masses, varies
 
 
 def _plane_value(xp, geometry, mass, own):

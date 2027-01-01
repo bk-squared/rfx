@@ -370,3 +370,50 @@ def test_recorded_scan_in_the_region_of_zero_length():
     body, solve = _toy_region_scan(jnp.ones((0, 7), jnp.float32))
     carry, ys = jax.jit(solve)()
     assert ys.shape == (0,) and np.all(np.asarray(carry) == 0.0)
+
+
+def _record_scan_carry(jaxpr, length, made=()):
+    """Shape and maker (the primitive that formed it) of each carry operand of the scan of ``length``.
+
+    An operand that comes into a nested call keeps the maker it had outside: from JAX 0.12.2 the loop is such a call.
+    """
+    from rfx.api._ad_carry import scan_carry_invars
+    jaxpr = getattr(jaxpr, "jaxpr", jaxpr)
+    makers = dict(zip(jaxpr.invars, made))
+    for eqn in jaxpr.eqns:
+        if eqn.primitive.name == "scan" and eqn.params["length"] == length:
+            return [(tuple(var.aval.shape), makers.get(var)) for var in scan_carry_invars(eqn)]
+        for value in eqn.params.values():
+            for sub in (value if isinstance(value, (tuple, list)) else (value,)):
+                if hasattr(sub, "eqns") or hasattr(getattr(sub, "jaxpr", None), "eqns"):
+                    found = _record_scan_carry(sub, length, [makers.get(var) for var in eqn.invars])
+                    if found is not None:
+                        return found
+        makers.update((var, eqn.primitive.name) for var in eqn.outvars)
+    return None
+
+
+@pytest.mark.skipif(jax.default_backend() != "cpu", reason="the fields are filled in the program on a CPU only")
+@pytest.mark.parametrize("name", ["lumped port, cpml/uniform", "lumped port, cpml/graded"])
+def test_zero_starting_fields_are_filled_inside_the_program(name):
+    """A jitted ``forward()`` does not carry its six starting fields into the program as whole arrays."""
+    sim, graded, observable, design, n_steps = _model(name)
+    jaxpr = jax.make_jaxpr(lambda: _run(sim, graded, observable, design, n_steps, None))()
+    whole = tuple(_grid(sim, graded).shape)
+    fields = [maker for shape, maker in _record_scan_carry(jaxpr, n_steps) if shape == whole]
+    assert len(fields) >= 6 and set(fields) == {"broadcast_in_dim"}, fields
+
+
+def test_a_64_bit_start_under_32_bit_jax_is_refused_not_shortened():
+    """Filling a constant start must not hide the scan's own refusal of a carry whose type changes."""
+    from rfx.core.jax_utils import declaration_setup
+    from rfx.stepping.scan import recorded_scan
+
+    with jax.enable_x64():
+        start = jnp.zeros(7, jnp.float64)
+
+    def solve():
+        with declaration_setup():
+            return recorded_scan(lambda c, x: (c + x, None), start, jnp.ones((3, 7), jnp.float32))
+    with jax.enable_x64(False), pytest.raises(TypeError, match="carry"):
+        jax.jit(solve)()

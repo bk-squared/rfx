@@ -7,7 +7,7 @@ import numpy as np
 from jax.sharding import PartitionSpec as P
 
 from rfx.boundaries._face_frame import write_plane
-from rfx.core.drives import StepDrives
+from rfx.core.drives import StepDrives, stored_samples
 from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.stepping.rank import rank_shard_map
 from rfx.stepping.sequence import HookPoint
@@ -232,7 +232,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     ctx = _StepContext(grid=grid, materials=None, dt=grid.dt, dx=grid.dx,
         periodic=(False,) * 3, pec_axes=''.join(a for a in 'xyz'
             if {a + '_lo', a + '_hi'} <= pec_faces), stencil_order=2,
-        use_fast_he=False, use_cpml=use_cpml, use_tfsf=False,
+        use_cpml=use_cpml, use_tfsf=False,
         use_debye=debye is not None, use_lorentz=lorentz is not None,
         use_ntff=False, use_dft_planes=False, use_flux_monitors=False,
         use_waveguide_ports=False, use_pec_faces=bool(pec_faces),
@@ -297,7 +297,7 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
     port_table = port_plan.table if port_plan.specs else None
     if port_table is not None:
         inputs['port_table'] = port_table
-    waves = (jnp.stack([s.waveform for s in sources], axis=-1) if sources
+    waves = (jnp.stack([stored_samples(s.waveform) for s in sources], axis=-1) if sources
              else jnp.zeros((n_steps, 0), jnp.float32))
     if occupancy is not None and sources:
         from rfx.model.source_coefficients import weight_drive_columns
@@ -357,7 +357,8 @@ def prepare_uniform(grid, materials, pec_edges, sources, probes, layout, mesh,
 
 def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_steps,
                 boundary, dispersion, port_plan, record_vref=True, tfsf=None,
-                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None, occupancy=None):
+                exchange_interval=1, rlc_metas=(), sheet_impedance=None, measurement=None, occupancy=None,
+                checkpoint_every=None):
     """Transfer dense setup operands to slabs before entering the time loop."""
     grid = operands[0]
     debye_spec, lorentz_spec = dispersion
@@ -369,10 +370,10 @@ def run_wrapped_uniform(operands, sources, probes, layout, mesh, records, *, n_s
         sheet_impedance=sheet_impedance, occupancy=occupancy,
         measurement=measurement)
     del debye_spec, lorentz_spec
-    return run_prepared(prepared, records, mesh, n_steps=n_steps)
+    return run_prepared(prepared, records, mesh, n_steps=n_steps, checkpoint_every=checkpoint_every)
 
 
-def run_prepared(prepared, records, mesh, *, n_steps):
+def run_prepared(prepared, records, mesh, *, n_steps, checkpoint_every=None):
     """Keep monitor records outside the single-map canonical field step."""
     from rfx.stepping.rank import mesh_ranks
     from rfx.stepping.slab_measurements import sum_partials
@@ -397,7 +398,7 @@ def run_prepared(prepared, records, mesh, *, n_steps):
     from rfx.model.host_assembly import stepping_scope
     with stepping_scope():
         final, samples = run_steps(carry, invariants, waves, ranks, advance,
-            n_steps=n_steps, n_warmup=0, checkpoint_every=None, owned_start=True)
+            n_steps=n_steps, n_warmup=0, checkpoint_every=checkpoint_every, owned_start=True)
     final = sum_partials(final, mesh, ranks)
     for key in _COMP_CARRY:
         final.pop(key, None)

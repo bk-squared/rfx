@@ -241,15 +241,16 @@ def test_filled_multimode_refused_before_section(graded, route, before_step):
 
 @pytest.mark.parametrize("graded", [False, True])
 def test_grad_refuses_traced_section_override(graded, before_scan):
-    """The differentiated forward entry refuses a traced change of section medium."""
+    """The differentiated forward entry refuses a traced section that holds no single fill, before the time loop."""
     sim = guide(graded)
     grid = sim._build_realized_grid()
 
     def loss(eps):
         return execute(sim, "forward", eps_override=eps).time_series.sum()
 
-    with pytest.raises(ValueError, match="traced override over the segment cannot be judged before the run"):
-        jax.grad(loss)(jnp.full(grid.shape, 2.2))
+    half = jnp.full(grid.shape, 2.2).at[:, :grid.shape[1] // 2].set(1.)
+    with pytest.raises(ValueError, match="waveguide sections require one homogeneous"):
+        jax.grad(loss)(half)
 
 
 def test_traced_override_retains_callback():

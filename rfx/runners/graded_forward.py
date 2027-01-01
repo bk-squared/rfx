@@ -19,8 +19,10 @@ def _forward_nonuniform_from_materials(
     conductors=None,
     eps_override: jnp.ndarray | None = None,
     sigma_override: jnp.ndarray | None = None,
+    mu_r_override: jnp.ndarray | None = None,
     pec_mask_override: jnp.ndarray | None = None,
     pec_occupancy_override: jnp.ndarray | None = None,
+    rlc_values_override: dict | None = None,
     pinned_sheet_layout: tuple | None = None,
     design_box: object | None = None,
     n_steps: int,
@@ -29,6 +31,7 @@ def _forward_nonuniform_from_materials(
     checkpoint: bool = True,
     emit_time_series: bool = True,
     checkpoint_every: int | tuple[int, ...] | None = None,
+    checkpoint_segments: int | None = None,
     n_warmup: int = 0,
     _matrix_main: bool = False,
     _drive_scan: bool = False,
@@ -42,13 +45,21 @@ def _forward_nonuniform_from_materials(
 
     When ``checkpoint`` is True (the default), the NU scan body is
     wrapped in ``jax.checkpoint`` so reverse-mode AD memory scales
-    with ``sqrt(n_steps)`` instead of ``n_steps``.
+    with ``sqrt(n_steps)`` instead of ``n_steps``. ``checkpoint_segments=K``
+    runs as ``checkpoint_every=n_steps // K``; ``K`` must divide ``n_steps``,
+    as on a uniform mesh.
     """
     self._check_stencil_order_supported()
+    if checkpoint_segments is not None:
+        from rfx.snapshots import admit_graded_snapshot
+        from rfx.stepping.remat import segment_length
+        admit_graded_snapshot(snapshot, n_steps, checkpoint_segments=checkpoint_segments)
+        checkpoint_every = segment_length(n_steps, checkpoint_segments)
     from rfx.runners.nonuniform import run_nonuniform_path
 
     _overrides = (("eps_override", eps_override),
                   ("sigma_override", sigma_override),
+                  ("mu_r_override", mu_r_override),
                   ("pec_mask_override", pec_mask_override),
                   ("pec_occupancy_override", pec_occupancy_override))
     if any(_a is not None and hasattr(_a, "shape") for _n, _a in _overrides):
@@ -80,8 +91,10 @@ def _forward_nonuniform_from_materials(
         ),
         eps_override=eps_override,
         sigma_override=sigma_override,
+        mu_r_override=mu_r_override,
         pec_mask_override=pec_mask_override,
         pec_occupancy_override=pec_occupancy_override,
+        rlc_values_override=rlc_values_override,
         pinned_sheet_layout=pinned_sheet_layout,
         design_box=design_box,
         checkpoint=checkpoint,

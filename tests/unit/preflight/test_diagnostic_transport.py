@@ -283,6 +283,8 @@ def test_calculator_unsupported_lanes_carry_their_refusal(calculator, lane):
 def test_mixed_calculator_unions_own_report_and_each_drive(monkeypatch):
     from rfx.preflight._common import PreflightIssue, PreflightReport
     from tests.unit.sparams.test_msl_mixed_spatial_collocation import _case, _backend, FREQS
+    from tests._msl_voltage_current import record_voltage_and_current_only
+    record_voltage_and_current_only(monkeypatch)
     sim, target = _case('+x')
     own = Diagnostic('msl.own', 'advisory', 'port', 'own report', {})
     report = PreflightReport([PreflightIssue(own)])

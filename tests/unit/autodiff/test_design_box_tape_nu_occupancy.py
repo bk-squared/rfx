@@ -9,7 +9,7 @@ raised.
 
 The permittivity box is the same argument as #1179 with one substitution:
 ``E <- Ca·E + Cb·curl(H)`` is linear in the fields on a graded mesh too, and
-the only thing that changes is which curl — ``curl_h_nu`` differences two H
+the only thing that changes is which curl — the graded ``curl_h`` differences two H
 cell centres whose separation is the MEAN of the two adjacent cell widths.
 So the box redo takes the graded curl and nothing else moves.
 
@@ -43,11 +43,9 @@ What is pinned:
 Like #1180 this is NOT the removed ``design_mask``: nothing is masked and no
 field state is ``stop_gradient``'d.
 
-Why the graded-mesh tape is measured on the step loop and not through
-``forward()``: the non-uniform grid build calls ``float()`` on a grid array
-(``rfx/boundaries/cpml.py::_get_axis_cell_sizes``), so the lane cannot be
-traced by ``jax.make_jaxpr`` — which is what ``saved_residuals`` needs. The
-loop below runs the lane's own kernels in the lane's own order.
+The graded-mesh tape is measured through ``forward()``. The loop below runs
+the lane's own kernels in the lane's own order, for the comparisons in float64
+(the runner's state is float32, #630).
 The waveguide-fence domain lengths written as ``DOMAIN[0]`` and ``DOMAIN[1]`` are whole numbers of cells of DX, so their solved lengths equal their declared lengths.
 """
 
@@ -145,8 +143,7 @@ def _nu_step_loop(box=(8, 12, 8, 12, 6, 10), n_steps=120, nxy=8e-3,
     apply_cpml_e -> apply_pec -> source`` is the order
     ``rfx/nonuniform.py``'s ``step_fn`` runs (its TFSF, waveguide, sheet and
     RLC slots are empty here). Driving the kernels directly is what lets the
-    field dtype be float64 — the runner hardcodes float32 state (#630) — and
-    what lets ``saved_residuals`` trace the tape at all.
+    field dtype be float64: the runner hardcodes float32 state (#630).
 
     Returns ``(make_loss, grid, box_shape)``; ``make_loss(split, remat)``
     gives a loss of the design permittivity, ``split=False`` writing it into
@@ -212,7 +209,7 @@ def test_nu_design_box_equals_the_whole_grid_permittivity_in_float64():
 
     The graded curl is the only difference from #1179's uniform claim, and
     it enters both arms identically — ``update_e_nu`` and ``update_e_box``
-    call the same ``curl_h_nu`` on the same H.
+    call the same graded ``curl_h`` on the same H.
     """
     with enable_x64():
         make_loss, _, box_shape = _nu_step_loop(field_dtype=jnp.float64)
@@ -292,14 +289,14 @@ def _tape_bytes_per_step(loss_of, eps_design, n_steps=120):
 
 
 def test_nu_no_residual_carries_a_per_step_history_of_the_grid():
-    """Nothing on the graded-mesh tape is (steps x grid)."""
-    make_loss, grid, box_shape = _nu_step_loop()
-    cells = int(np.prod(grid.shape))
-    assert int(np.prod(box_shape)) * 8 < cells, "fixture box is not small"
+    """Nothing on the tape of ``forward()`` on a graded mesh is (steps x grid)."""
+    sim = _nu_sim()
+    _, shape = _nu_box_cells(sim)
+    cells = int(np.prod(sim._build_nonuniform_grid().shape))
+    assert int(np.prod(shape)) * 8 < cells, "fixture box is not small"
 
     records = inspect_ad_saved_residuals(
-        make_loss(True), jnp.asarray(_eps_design(box_shape), jnp.float32)
-    ).records
+        lambda e: _nu_loss_box(sim, e), jnp.asarray(_eps_design(shape), jnp.float32)).records
     assert records, "nothing was traced"
     biggest = max(records, key=lambda r: r.size or 0)
     assert (biggest.size or 0) < 2 * cells, (
@@ -309,18 +306,17 @@ def test_nu_no_residual_carries_a_per_step_history_of_the_grid():
 
 
 def test_nu_tape_growth_per_step_does_not_follow_the_grid():
-    """Widen the transverse extent; the per-step tape stays where it is."""
-    make_small, grid_small, box_shape = _nu_step_loop(nxy=8e-3)
-    make_large, grid_large, _ = _nu_step_loop(nxy=14e-3)
-    cells_small = int(np.prod(grid_small.shape))
-    cells_large = int(np.prod(grid_large.shape))
+    """Widen the domain of ``forward()`` on a graded mesh; the per-step tape stays where it is."""
+    small = _nu_sim()
+    large = _nu_sim(domain=(3 * DOMAIN[0], DOMAIN[1], DOMAIN[2]))
+    cells_small, cells_large = (int(np.prod(s._build_nonuniform_grid().shape)) for s in (small, large))
     assert cells_large > 1.8 * cells_small, "fixture grids are not 2x apart"
 
-    eps = _eps_design(box_shape)
-    slope_small = _tape_bytes_per_step(
-        lambda n: _nu_step_loop(n_steps=n, nxy=8e-3)[0](True), eps)
-    slope_large = _tape_bytes_per_step(
-        lambda n: _nu_step_loop(n_steps=n, nxy=14e-3)[0](True), eps)
+    _, shape = _nu_box_cells(small)
+    assert _nu_box_cells(large)[1] == shape, "the design box moved with the grid"
+    eps = _eps_design(shape)
+    slope_small, slope_large = (_tape_bytes_per_step(
+        lambda n, s=s: (lambda e: _nu_loss_box(s, e, n_steps=n)), eps) for s in (small, large))
     assert slope_small > 0, "nothing accumulates per step — fixture is dead"
     assert slope_large < 1.2 * slope_small, (
         f"the tape followed the grid: {slope_small:.0f} -> {slope_large:.0f} "
@@ -331,10 +327,10 @@ def test_nu_tape_growth_per_step_does_not_follow_the_grid():
 
 
 def test_nu_permittivity_in_materials_is_the_grid_sized_counterexample():
-    """The same fixture with the permittivity in ``materials``: grid-sized.
+    """The kernels with the permittivity in ``materials``: grid-sized.
 
-    Without this the two tests above would also pass on a fixture that saves
-    nothing either way.
+    Without this the two tests above would also pass where nothing is saved
+    either way.
     """
     _, grid, box_shape = _nu_step_loop()
     cells = int(np.prod(grid.shape))

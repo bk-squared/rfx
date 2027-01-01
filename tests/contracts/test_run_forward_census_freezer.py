@@ -44,6 +44,15 @@ def test_closure_change():
         {'path': '/closure/0', 'run': '1', 'forward': '2'}]
 
 
+def test_a_shared_pulse_is_compared_by_its_samples():
+    from rfx.core.drives import ScaledPulse
+
+    pulse = jax.numpy.asarray([1., 3.], np.float32)
+    drawn = freeze(ScaledPulse(pulse, [np.float32(2.)]))
+    assert compare(drawn, freeze(np.array([2., 6.], np.float32))) == []
+    assert compare(drawn, freeze(ScaledPulse(pulse, [np.float32(4.)])))[0]['differing_elements'] == 2
+
+
 def test_unfrozen_is_never_equal():
     assert compare(freeze(object()), freeze(object())) == [
         {'path': '', 'run': "'UNFROZEN:object'", 'forward': "'UNFROZEN:object'", 'unfrozen': True}]

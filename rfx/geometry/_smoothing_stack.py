@@ -11,8 +11,8 @@ from __future__ import annotations
 from contextlib import nullcontext
 from copy import copy
 from dataclasses import dataclass, replace
-from functools import reduce
-from itertools import product
+from functools import partial, reduce
+from itertools import combinations, product
 from operator import or_
 from typing import Any, NamedTuple
 
@@ -20,10 +20,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx._internal._periodic import _largest_cell
+from rfx._internal._periodic import cell_bound
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry._smoothing_contact import Contact
-from rfx.geometry._smoothing_support import CellSupport, _cutting_face, double_number, normal_support, omitted, span
+from rfx.geometry._smoothing_support import CellSupport, _cutting_face, double_number, normal_support, omitted, root, span
 from rfx.geometry.csg import Box, Cylinder, Sphere
 from rfx.model.line_streams import _cell_stream
 
@@ -42,6 +42,12 @@ class Partner(NamedTuple):
     joined: bool
     own_error: Any
     error: Any
+    chosen: Any = None
+
+    @property
+    def declared(self):
+        """Its place among the declarations; ``chosen`` where the program picks the partner."""
+        return self.index if self.chosen is None else self.chosen
 
     def tolerance(self, axis, side):
         return self.own_error[side][axis] + self.error[side][axis]
@@ -144,9 +150,6 @@ def _held(xp, shape, axis, moves, section, disk):
     ``moves`` shifts the body and ``section`` gives the two ends of the section, both by axis. ``disk`` is the centre
     and the radius of a round section.
     """
-    def root(value):
-        return xp.where(value > 0, xp.sqrt(xp.where(value > 0, value, 1.)), 0.)
-
     held: Any = True
     curved = [b for b in range(3) if span(shape, b) is None]
     for b in moves:
@@ -161,10 +164,172 @@ def _held(xp, shape, axis, moves, section, disk):
     centre = {b: shape.center[b] + moves[b] for b in across}
     far = sum(xp.maximum(abs(section[b][0] - centre[b]), abs(section[b][1] - centre[b])) ** 2 for b in across)
     if disk is not None and len(across) == 2:
-        far = xp.minimum(far, (root(sum((disk[0][b] - centre[b]) ** 2 for b in across)) + disk[1]) ** 2)
+        far = xp.minimum(far, (root(xp, sum((disk[0][b] - centre[b]) ** 2 for b in across)) + disk[1]) ** 2)
     slack = _slack(xp, *(v for b in across for v in (*section[b], centre[b])))
-    held = held & (root(far) <= shape.radius + slack)
-    return held, root(shape.radius ** 2 - far) if axis in curved else None
+    held = held & (root(xp, far) <= shape.radius + slack)
+    return held, root(xp, shape.radius ** 2 - far) if axis in curved else None
+
+
+def _cuts(xp, own, other, left, right, half):
+    """Whether some support holds an end of the piece that the partner covers."""
+    (start, end), (first, last) = own, other
+    middle = (left + right) / 2
+    seam = (abs(start - middle) <= half) | (abs(end - middle) <= half)
+    return xp.any(seam & (first < middle + half) & (last > middle - half))
+
+
+def _beside(xp, shape, partner, b, left, right):
+    """Whether some support holds both on a transverse axis, and whether one holds a side face there too."""
+    low, high = span(shape, b)
+    held = _agrees(xp, shape, partner, b, left, right) & (low < right) & (high > left)
+    return xp.any(held), xp.any(held & (((left < low) & (low < right)) | ((left < high) & (high < right))))
+
+
+def _judge(shape, partner, cut, sides):
+    if type(shape) is Cylinder:
+        return cut & sides
+    (inside, side), (other_inside, other_side) = sides
+    if partner.joined:
+        return cut & inside & other_inside
+    return cut & ((side & other_inside) | (other_side & inside))
+
+
+class _PairTests:
+    """The tests of all pairs with traced numbers, written into the program once for pairs of one form.
+
+    What the host knows about a pair stands beside it and is kept.
+    """
+
+    def __init__(self, support, half):
+        self.support, self.half = support, half
+        self.rows: list = []
+        self.places: dict = {}
+        self.table: Any = None
+
+    def add(self, pair, shape, partner, known):
+        """The place of a pair; ``known(a)`` tells whether the host decides an axis."""
+        if pair in self.places:
+            return self.places[pair]
+        axes = [a for a in range(3) if span(shape, a) is not None]
+        fixed, cut = np.zeros(3, bool), np.zeros((3, 2), bool)
+        sides = np.zeros((3, 2, 2), bool)
+        for a in axes:
+            fixed[a] = known(a, *span(shape, a), *span(partner.shape, a))
+            for own in range(2) if fixed[a] else ():
+                left, right = self.support(shape, a, own)
+                shifted = [v + partner.shift[a] for v in span(partner.shape, a)]
+                cut[a, own] = _cuts(np, span(shape, a), shifted, left, right, self.half(left, right))
+                if type(shape) is Box:
+                    sides[a, own] = _beside(np, shape, partner, a, left, right)
+        numbers = {a: (span(shape, a), span(partner.shape, a)) for a in axes}
+        round_ = tuple((tuple(s.center), s.radius) for s in (shape, partner.shape)) if type(shape) is Cylinder else ()
+        errors = [tuple(map(tuple, error)) for error in (partner.own_error, partner.error)]
+        form = (type(shape), getattr(shape, "axis", None), partner.same, partner.joined,
+                tuple(whole_periods(self.support.grid, a, *span_or_bounds(shape, a), self.support.reach)
+                      for a in range(3)))
+        self.places[pair] = len(self.rows)
+        self.rows.append((form, shape, partner, (numbers, round_, tuple(partner.shift), *errors, fixed, cut, sides)))
+        return self.places[pair]
+
+    def _one(self, shape, partner, row):
+        """Whether one pair meets, by axis and by component; the last column is the solid's, on the nodes."""
+        numbers, round_, shift, own_error, error, fixed, cut, sides = row
+        own: Any
+        other: Any
+        if type(shape) is Box:
+            own, other = (Box(tuple(numbers[a][n][0] for a in range(3)), tuple(numbers[a][n][1] for a in range(3)))
+                          for n in range(2))
+        else:
+            own, other = (Cylinder(tuple(centre), radius, 1., shape.axis) for centre, radius in round_)
+        partner = partner._replace(shape=other, shift=shift, own_error=own_error, error=error)
+        cuts, beside = {}, {}
+        for a, (ends, others) in numbers.items():
+            for at in range(2):
+                left, right = self.support(shape, a, at)
+                found = _cuts(jnp, ends, [v + shift[a] for v in others], left, right, self.half(left, right))
+                cuts[a, at] = jnp.where(fixed[a], cut[a, at], found)
+                if type(shape) is Box:
+                    beside[a, at] = [jnp.where(fixed[a], sides[a, at, n], v)
+                                     for n, v in enumerate(_beside(jnp, own, partner, a, left, right))]
+        table = []
+        for axis in range(3):
+            others = [b for b in range(3) if b != axis]
+            for component in range(4):
+                if axis not in numbers:
+                    table.append(jnp.asarray(False))
+                    continue
+                across = (_sections(jnp, own, partner, axis, None)[0] if type(shape) is Cylinder
+                          else [beside[b, int(component == b)] for b in others])
+                table.append(_judge(shape, partner, cuts[axis, int(component == axis)], across))
+        return jnp.stack(table).reshape(3, 4)
+
+    def met(self, places, axis, component):
+        if self.table is None:
+            forms: dict = {}
+            for place, (form, *_) in enumerate(self.rows):
+                forms.setdefault(form, []).append(place)
+            found = []
+            for own in forms.values():
+                rows = jax.tree.map(lambda *v: jax.lax.stop_gradient(jnp.stack(list(map(jnp.asarray, v)))),
+                                    *(self.rows[place][3] for place in own))
+                found.append(jax.vmap(partial(self._one, *self.rows[own[0]][1:3]))(rows))
+            order = np.argsort(np.concatenate(list(forms.values())))
+            self.table = jnp.concatenate(found)[order]
+        return self.table[np.asarray(places), axis, 3 if component is None else component]
+
+
+class _Support:
+    """The ends of the supports on an axis, repeated over the periods a body needs."""
+
+    def __init__(self, grid, lattice, reach):
+        self.grid, self.lattice, self.reach = grid, lattice, reach
+
+    def __call__(self, shape, a, own):
+        line = np.asarray(self.lattice.lines[own][a], dtype=float)
+        minus, plus = (np.broadcast_to(np.ravel(w), line.shape) for w in self.lattice.widths[a])
+        low, high = span_or_bounds(shape, a)
+        periods = whole_periods(self.grid, a, low, high, self.reach)
+        line = np.concatenate([line + p for p in periods])
+        minus, plus = (np.tile(w, len(periods)) for w in (minus, plus))
+        return line - (plus if own else minus) / 2, line + plus / 2
+
+    def half(self, left, right):
+        return max(self.reach / 2, np.max(right - left) / 2)
+
+
+def _precedences(tried, tests, component):
+    """For each pair of axes ``(a, b)``, whether ``a`` is met first; a traced truth where the program decides.
+
+    ``tried`` maps an axis to its candidates in the order of the pairs: ``(rank, met)``, where ``met`` is True or the
+    place of a traced pair in ``tests``. An axis stands where its first real partner puts it.
+    """
+    never = 1 + max((rank for candidates in tried.values() for rank, _ in candidates), default=0)
+    first = {a: candidates[0][0] for a, candidates in tried.items()}
+    last = {a: next((rank for rank, met in candidates if met is True), never) for a, candidates in tried.items()}
+
+    def rank_of(a):
+        asked = [entry for entry in tried[a] if entry[0] < last[a]]
+        if not asked:
+            return last[a]
+        ranks, places = map(np.asarray, zip(*asked))
+        return jnp.min(jnp.where(tests.met(places, a, component), ranks, last[a]))
+
+    result: dict = {}
+    ranks: dict = {}
+    for a, b in combinations(sorted(tried), 2):
+        if last[a] < first[b] or last[b] < first[a]:
+            result[a, b] = last[a] < first[b]
+            continue
+        for axis in (a, b):
+            if axis not in ranks:
+                ranks[axis] = rank_of(axis)
+        result[a, b] = ranks[a] < ranks[b]
+    return result
+
+
+def _joined_only(met, used):
+    kept = [n for n, p in enumerate(met) if p.joined]
+    return [met[n] for n in kept], None if used is None else [used[n] for n in kept]
 
 
 class Stacks:
@@ -174,18 +339,22 @@ class Stacks:
     a gap that is drawn stays a gap.
     """
 
-    def __init__(self, grid, groups, lattice):
+    def __init__(self, grid, groups, lattice, nominal_h_max=None):
         from rfx.geometry.smoothing import medium_key
         self.grid, self.groups, self.lattice = grid, groups, lattice
         self.found: dict = {}
+        self.first: dict = {}
+        tried: dict = {}
         entries = groups.declared
         flat = [i for i, (shape, _) in enumerate(entries) if type(shape) in (Box, Cylinder)]
         if len(flat) < 2:
             return
-        self.reach = _largest_cell(grid)
+        self.reach = cell_bound(grid, nominal_h_max)
+        self.support = _Support(grid, lattice, self.reach)
+        tests = _PairTests(self.support, self.support.half)
         solids = groups.declaration_groups
         runs = np.cumsum([0] + [a != b for a, b in zip(solids, solids[1:])])
-        for i, j, shift in _touching(grid, [entries[i][0] for i in flat], self.reach):
+        for pair, (i, j, shift) in enumerate(_touching(grid, [entries[i][0] for i in flat], self.reach)):
             i, j = flat[i], flat[j]
             shape, eps = entries[i]
             other, medium = entries[j]
@@ -199,16 +368,22 @@ class Stacks:
                 if span(shape, axis) is None or span(other, axis) is None:
                     continue
                 for component in (None, 0, 1, 2) if partner.joined else range(3):
-                    if self._meets(component, axis, shape, partner):
-                        self.found.setdefault((component, i), {}).setdefault(axis, []).append(partner)
+                    met = self._meets(component, axis, shape, partner, tests, pair)
+                    if met is False:
+                        continue
+                    self.found.setdefault((component, i), {}).setdefault(axis, []).append(partner)
+                    tried.setdefault((component, i), {}).setdefault(axis, []).append((3 * pair + axis, met))
         self.between = self._painted_between(entries)
         for (_, i), axes in self.found.items():
             for axis in [a for a, met in axes.items() if not any(self._lengthens(a, entries[i][0], p) for p in met)]:
                 del axes[axis]
+        for key, axes in self.found.items():
+            self.first[key] = _precedences({a: tried[key][a] for a in axes}, tests, key[0])
 
     def _painted_between(self, entries):
         """For each piece and earlier partner the bodies of another medium painted after the partner and before it.
 
+        Each comes with the truth that it lies between them, which is traced where the program picks the pieces.
         A body is kept where the bounds of the two can meet; a traced or missing bound can meet any.
         """
         from rfx.geometry.csg import declared_bounds
@@ -228,7 +403,7 @@ class Stacks:
         found = {}
         for i, j in pairs:
             meets = np.all((low[j + 1:i] <= high[j] + self.reach) & (low[j] - self.reach <= high[j + 1:i]), axis=1)
-            found[i, j] = [k for k in (j + 1 + np.flatnonzero(meets)).tolist() if media[k] != media[j]]
+            found[i, j] = [(k, True) for k in (j + 1 + np.flatnonzero(meets)).tolist() if media[k] != media[j]]
         return found
 
     def on(self, lattice):
@@ -237,54 +412,42 @@ class Stacks:
         other.lattice = lattice
         return other
 
-    def _meets(self, component, axis, shape, partner):
+    def _meets(self, component, axis, shape, partner, tests, pair):
         """Whether some support holds the cut, the partner and, for another medium, a side face.
 
-        Each axis is judged on its own numbers; an axis with a traced one may meet, unless the ends that are known
-        keep the two bodies apart across the axis.
+        Each axis is judged on its own numbers, and ends that are known can keep the two bodies apart across the axis.
+        Where only an axis with a traced number can still decide, the result is the pair's place in ``tests``, which
+        judge it in the program.
         """
         from rfx.geometry.smoothing import _host_path, _shape_parameters
         lattice = self.lattice
-        lines = [lattice.lines[int(component == a)][a] for a in range(3)]
 
         def known(a, *numbers):
-            return _host_path(*numbers, lines[a], *lattice.widths[a])
+            return _host_path(*numbers, lattice.lines[int(component == a)][a], *lattice.widths[a])
 
         def support(a):
-            line = np.asarray(lines[a], dtype=float)
-            minus, plus = (np.broadcast_to(np.ravel(w), line.shape) for w in lattice.widths[a])
-            periods = whole_periods(self.grid, a, *span_or_bounds(shape, a), self.reach)
-            line = np.concatenate([line + p for p in periods])
-            minus, plus = (np.tile(w, len(periods)) for w in (minus, plus))
-            return line - (plus if component == a else minus) / 2, line + plus / 2
+            return self.support(shape, a, int(component == a))
 
-        if known(axis, *span(shape, axis), *span(partner.shape, axis)):
-            left, right = support(axis)
-            first, last = (v + partner.shift[axis] for v in span(partner.shape, axis))
-            middle, half = (left + right) / 2, max(self.reach / 2, np.max(right - left) / 2)
-            seam = np.logical_or(*(abs(v - middle) <= half for v in span(shape, axis)))
-            if not np.any(seam & (first < middle + half) & (last > middle - half)):
-                return False
         others = [b for b in range(3) if b != axis]
         if any(_apart(shape, partner, b) for b in others):
             return False
+        sides: Any
+        host = [known(axis, *span(shape, axis), *span(partner.shape, axis))]
+        cut = True
+        if host[0]:
+            left, right = support(axis)
+            cut = bool(_cuts(np, span(shape, axis), [v + partner.shift[axis] for v in span(partner.shape, axis)],
+                             left, right, self.support.half(left, right)))
         if type(shape) is Cylinder:
-            return not all(known(b, *_shape_parameters(shape), *_shape_parameters(partner.shape)) for b in others) or \
-                bool(np.any(_sections(np, shape, partner, axis, support)[0]))
-        inside, side = [], []
-        for b in others:
-            if not known(b, *span(shape, b), *span(partner.shape, b)):
-                inside.append(True)
-                side.append(True)
-                continue
-            left, right = support(b)
-            low, high = span(shape, b)
-            held = _agrees(np, shape, partner, b, left, right) & (low < right) & (high > left)
-            inside.append(np.any(held))
-            side.append(np.any(held & (((left < low) & (low < right)) | ((left < high) & (high < right)))))
-        if partner.joined:
-            return bool(inside[0] and inside[1])
-        return bool(side[0] and inside[1] or side[1] and inside[0])
+            host.append(all(known(b, *_shape_parameters(shape), *_shape_parameters(partner.shape)) for b in others))
+            sides = bool(np.any(_sections(np, shape, partner, axis, support)[0])) if host[1] else True
+        else:
+            host += [known(b, *span(shape, b), *span(partner.shape, b)) for b in others]
+            sides = [tuple(map(bool, _beside(np, shape, partner, b, *support(b)))) if concrete else (True, True)
+                     for b, concrete in zip(others, host[1:])]
+        if not _judge(shape, partner, cut, sides):
+            return False
+        return True if all(host) else tests.add(pair, shape, partner, known)
 
     def _lengthens(self, axis, shape, partner):
         """Whether the partner reaches beyond the piece on an axis; true where a number is traced."""
@@ -296,18 +459,47 @@ class Stacks:
 
     def reader(self, xp, component, index, coords, cell, contact_fn, normal_fn, *, solid=False):
         """The contact lookup of a piece, widened to its partners where it has any; ``solid`` to its own medium's."""
-        partners = {axis: kept for axis, found in self.found.get((component, index), {}).items()
-                    if (kept := [p for p in found if p.joined or not solid])}
+        if is_tracer(component):
+            partners, first = self._for_any_component(component, index)
+        else:
+            partners = [(axis, met, None) for axis, met in self.found.get((component, index), {}).items()]
+            first = self.first.get((component, index), {})
+        if solid:
+            partners = [(axis, *_joined_only(met, used)) for axis, met, used in partners]
+        partners = [entry for entry in partners if entry[1]]
         if not partners:
             return contact_fn, {}
         readers: dict = {}
 
         def lookup(shape, image):
             contact = None if contact_fn is None else contact_fn(shape, image)
-            readers[image] = _CarriedOn(self, xp, component, index, shape, image, coords, partners, cell, contact,
-                                        normal_fn)
+            readers[image] = _CarriedOn(self, xp, component, index, shape, image, coords, partners, first, cell,
+                                        contact, normal_fn)
             return readers[image]
         return lookup, readers
+
+    def _for_any_component(self, component, index):
+        """Axes, partners and the order of the axes for a component chosen at run time."""
+        rows = [self.found.get((c, index), {}) for c in range(3)]
+        entries = []
+        for axis in range(3):
+            met = {(p.index, p.shift): p for own in rows for p in own.get(axis, ())}
+            if not met:
+                continue
+            used = []
+            for key in sorted(met):
+                present = [any((p.index, p.shift) == key for p in own.get(axis, ())) for own in rows]
+                used.append(True if all(present) else jnp.asarray(present)[component])
+            entries.append((axis, [met[key] for key in sorted(met)], None if all(u is True for u in used) else used))
+        first: dict = {}
+        for pair in combinations([axis for axis, _, _ in entries], 2):
+            known = [self.first.get((c, index), {}).get(pair) for c in range(3)]
+            said = [value for value in known if value is not None]
+            if all(value is True for value in said) or all(value is False for value in said):
+                first[pair] = bool(said) and said[0]
+            else:
+                first[pair] = jnp.stack([jnp.asarray(value is not None and value) for value in known])[component]
+        return entries, first
 
 
 class Solids(NamedTuple):
@@ -330,9 +522,10 @@ class Solids(NamedTuple):
 class _CarriedOn:
     """Stands for the contact of one shape image; its result covers the partners."""
 
-    def __init__(self, stacks, xp, component, index, shape, image, coords, partners, cell, contact, normal_fn):
+    def __init__(self, stacks, xp, component, index, shape, image, coords, partners, first, cell, contact,
+                 normal_fn):
         self.stacks, self.xp, self.component, self.index = stacks, xp, component, index
-        self.shape, self.partners, self.image = shape, partners, image
+        self.shape, self.partners, self.first, self.image = shape, partners, first, image
         self.points = tuple(p + k * float(stacks.grid.domain[a]) if k else p
                             for a, (p, k) in enumerate(zip(coords, image)))
         self.cell, self.contact, self.normal_fn = cell, contact, normal_fn
@@ -360,12 +553,13 @@ class _CarriedOn:
         disk = None
         if type(partner.shape) is Cylinder:
             disk = {b: partner.shape.center[b] + partner.shift[b] for b in others}, partner.shape.radius
-        for k in stacks.between.get((self.index, partner.index), ()):
+        for k, applies in stacks.between.get((self.index, partner.index), ()):
             shape = stacks.groups.declared[k][0]
-            free: Any = True
+            free: Any = applies
             for other, agrees in sections:
-                if other.index == k:
-                    free = free & ~agrees
+                index = other.declared
+                if is_tracer(index) or index == k:
+                    free = free & ~(agrees & (index == k))
             if (hidden := omitted(shape)) is not None:
                 free = free & ~hidden
             if type(shape) not in (Box, Cylinder, Sphere):
@@ -402,11 +596,12 @@ class _CarriedOn:
                                  distance, normal, xp.asarray(False), _normal_tie(self.stacks.grid))
         return distance, normal
 
-    def _by_place(self, axis, partners):
+    def _by_place(self, axis, partners, used):
         """The partners with where their sections agree with the piece's.
 
         Periodic images of one body that differ across the axis only have the same ends, so they count as one that
         agrees where any of them does. Those that another body can cover stay apart: each is covered in its own place.
+        ``used`` tells of each partner whether the component chosen at run time has it.
         """
         flags: dict = {}
 
@@ -417,14 +612,15 @@ class _CarriedOn:
             return flags[key]
 
         found: dict = {}
-        for partner in partners:
+        for n, partner in enumerate(partners):
             if type(self.shape) is Cylinder:
                 one, two = _sections(self.xp, self.shape, partner, axis, self._support)
             else:
                 one, two = (agrees(b, partner) for b in range(3) if b != axis)
+            both = one & two if used is None else one & two & used[n]
             covered = self.stacks.between.get((self.index, partner.index))
             key = partner.index, partner.shift if covered else partner.shift[axis]
-            found[key] = (found[key][0], found[key][1] | one & two) if key in found else (partner, one & two)
+            found[key] = (found[key][0], found[key][1] | both) if key in found else (partner, both)
         return list(found.values())
 
     def _reach(self, axis, sections, covers, low, high):
@@ -471,43 +667,45 @@ class _CarriedOn:
                                                          or xp is not np and len(sections) > _WRITTEN_OUT))
         return state[0], state[1], state[4]
 
-    def apply(self, sample):
-        """Distance and normal of the piece. One that ends where the cell does leaves the cell to the partner in it."""
+    def _on_axis(self, axis, partners, used, distance, normal):
+        """What the piece reads if its partners on this axis claim the sample.
+
+        The claim, the distance and the normal, where the piece leaves its cell to a partner because it ends where
+        the cell does, the layer and its side.
+        """
         xp = self.xp
-        distance, normal = sample(None) if self.contact is None else self.contact.apply(sample)
-        state = distance, tuple(normal), xp.asarray(False)
-        for axis, partners in self.partners.items():
-            sections = self._by_place(axis, partners)
-            planes = {} if self.contact is None else dict(self.contact.planes)
-            own_ends = planes.pop(axis, None)
-            wall = None if self.contact is None else self.contact.wall
-            start, end = span(self.shape, axis)
+        sections = self._by_place(axis, partners, used)
+        planes = {} if self.contact is None else dict(self.contact.planes)
+        own_ends = planes.pop(axis, None)
+        wall = None if self.contact is None else self.contact.wall
+        start, end = span(self.shape, axis)
+        solid = is_tracer(self.component) and all(p.joined for p, _ in sections)
 
-            def carried(state, axis=axis, sections=sections, planes=planes, own_ends=own_ends, wall=wall):
-                return self._carried(axis, sections, planes, own_ends, wall, state)
+        def carried(state):
+            return self._carried(axis, sections, planes, own_ends, wall, solid, *state)
 
-            def alone(state, start=start, end=end, sections=sections):
-                return *state, (False, start, end, [False] * len(sections), False, start, end)
-            met = reduce(or_, (xp.any(agrees) for _, agrees in sections))
-            *state, layer = _where_met(met, carried, alone, tuple(state))
-            mask, low, high, touching, solid, solid_low, solid_high = layer
-            members = [(self.index, self.shape, None, 0., True)]
-            members += [(p.index, p.shape, p.eps, p.shift[axis], one) for (p, _), one in zip(sections, touching)]
-            self.layers.append(Layered(axis, mask, low, high, sorted(members, key=lambda m: m[0]),
-                                       solid, solid_low, solid_high))
-            self.sides.append(Contact(planes, wall))
-        distance, normal, self.taken = state
-        return distance, normal
+        def alone(state):
+            never = xp.asarray(False)
+            return never, *state, never, (never, start, end, [] if solid else [never] * len(sections), never, start, end)
+        met = reduce(or_, (xp.any(agrees) for _, agrees in sections))
+        claim, distance, normal, gone, layer = _where_met(met, carried, alone, (distance, tuple(normal)))
+        mask, low, high, touching, *ends = layer
+        members = [] if solid else [(self.index, self.shape, None, 0., True)]
+        members += [(p.index, p.shape, p.eps, p.shift[axis], one) for (p, _), one in zip(sections, touching)]
+        layer = Layered(axis, mask, low, high, sorted(members, key=lambda m: m[0]), *ends)
+        return claim, distance, normal, gone, layer, Contact(planes, wall)
 
-    def _carried(self, axis, sections, planes, own_ends, wall, state):
-        """The reading with the piece carried on through its partners on one axis, and what its layer holds."""
+    def _carried(self, axis, sections, planes, own_ends, wall, only_solid, distance, normal):
+        """The reading with the piece carried on through its partners on one axis, and what its layer holds.
+
+        With ``only_solid`` all partners are of the piece's own solid, so no other medium is layered with it.
+        """
         from rfx.geometry.smoothing import _normal_tie
         xp, tie, points = self.xp, _normal_tie(self.stacks.grid), self.points
-        distance, normal, taken = state
         left, right = self._support(axis)
         start, end = span(self.shape, axis)
         above, below = start >= right - tie, end <= left + tie
-        seen = ~above & ~below & ~taken
+        seen = ~above & ~below
         covers = [self._covers(axis, p, sections) for p, _ in sections]
         solid, solid_low, solid_high = xp.asarray(False), start, end
         joined = [n for n, (p, _) in enumerate(sections) if p.joined]
@@ -518,9 +716,12 @@ class _CarriedOn:
             s, n = self._solid(axis, solid_low, solid_high, planes, wall)
             distance = xp.where(solid, s, distance)
             normal = tuple(xp.where(solid, new, old) for new, old in zip(n, normal))
+            if only_solid:
+                gone = (above & (solid_low < start)) | (below & (solid_high > end))
+                return solid, distance, normal, gone, (xp.asarray(False), solid_low, solid_high, [], solid,
+                                                       solid_low, solid_high)
         low, high, touching = self._reach(axis, sections, covers, start, end)
-        gone = ((above & (low < start)) | (below & (high > end))) & ~taken
-        distance = xp.where(gone, xp.maximum(distance, 0.) + 2 * tie, distance)
+        gone = (above & (low < start)) | (below & (high > end))
         near = seen & (((low < solid_low) & (solid_low > left + tie)) | ((high > solid_high) & (solid_high < right - tie)))
         s, n = self._solid(axis, low, high, planes, wall)
         support = normal_support(xp, self.cell, n)
@@ -537,11 +738,48 @@ class _CarriedOn:
             depth = xp.where(solid, xp.maximum(solid_low - points[axis], points[axis] - solid_high), depth)
             upward = xp.where(solid, points[axis] - solid_high >= solid_low - points[axis], upward)
         across = near & (fill >= 1 - slack) & ((normal[beside[0]] != 0) | (normal[beside[1]] != 0))
-        taken = taken | mask | across | solid
         distance = xp.where(mask, s, xp.where(across, depth, distance))
         normal = tuple(xp.where(mask, new, xp.where(across, float(a == axis) * xp.where(upward, 1., -1.), old))
                        for a, (new, old) in enumerate(zip(n, normal)))
-        return distance, normal, taken, (mask, low, high, touching, solid, solid_low, solid_high)
+        return mask | across | solid, distance, normal, gone, (mask, low, high, touching, solid, solid_low, solid_high)
+
+    def _claimed_before(self, axis, claims):
+        """Whether an axis that this component meets earlier claims the sample."""
+        taken: Any = False
+        for other, claim in claims.items():
+            if other == axis:
+                continue
+            first = self.first[other, axis] if other < axis else self.first[axis, other]
+            if not is_tracer(first):
+                if bool(first) == (other < axis):
+                    taken = taken | claim
+            else:
+                taken = taken | (claim & (first if other < axis else ~first))
+        return taken
+
+    def apply(self, sample):
+        """The reading of the first axis that claims the sample, in the order in which its component meets them.
+
+        Where none does, a piece that ends where the cell does leaves the cell to the partner in it.
+        """
+        from rfx.geometry.smoothing import _normal_tie
+        xp, tie = self.xp, _normal_tie(self.stacks.grid)
+        distance, normal = sample(None) if self.contact is None else self.contact.apply(sample)
+        read = {axis: self._on_axis(axis, partners, used, distance, normal) for axis, partners, used in self.partners}
+        claims = {axis: found[0] for axis, found in read.items()}
+        for _, _, _, gone, *_ in read.values():
+            distance = xp.where(gone, xp.maximum(distance, 0.) + 2 * tie, distance)
+        for axis, (claim, s, n, _, layer, side) in read.items():
+            taken = self._claimed_before(axis, claims)
+            if taken is not False:
+                claim = claim & ~taken
+                layer = replace(layer, mask=layer.mask & ~taken, solid=layer.solid & ~taken)
+            distance = xp.where(claim, s, distance)
+            normal = tuple(xp.where(claim, new, old) for new, old in zip(n, normal))
+            self.layers.append(layer)
+            self.sides.append(side)
+            self.taken = self.taken | claim
+        return distance, normal
 
     def line(self, points, normal, reach, found):
         """The interval of the solid on each line, where the piece is carried on; ``found`` is the piece's own."""
@@ -549,14 +787,16 @@ class _CarriedOn:
         xp = self.xp
         for layer, contact in zip(self.layers, self.sides):
             a = layer.axis
+            parts = [(layer.solid, layer.solid_low, layer.solid_high)]
+            if layer.members:
+                parts.append((layer.mask, layer.low, layer.high))
 
-            def carried(found, a=a, layer=layer, contact=contact):
+            def carried(found, a=a, contact=contact, parts=parts):
                 low, high, planar = found
                 endless = with_span(self.shape, a, -ENDLESS, ENDLESS)
                 first, last = _line_interval(xp, endless, points, normal, reach, contact)
                 flat = _planar_line(xp, endless, points, normal, reach, first, last, contact)
-                for where, bottom, top in ((layer.solid, layer.solid_low, layer.solid_high),
-                                           (layer.mask, layer.low, layer.high)):
+                for where, bottom, top in parts:
                     if xp is np and not np.any(where):
                         continue
                     start, end = _slab_interval(xp, points[a], normal[a], (bottom + top) / 2, (top - bottom) / 2,
@@ -566,7 +806,7 @@ class _CarriedOn:
                     if planar is not None:
                         planar = xp.where(where, flat, planar)
                 return low, high, planar
-            found = _where_met(xp.any(layer.solid) | xp.any(layer.mask), carried, lambda found: found, found)
+            found = _where_met(reduce(or_, (xp.any(where) for where, _, _ in parts)), carried, lambda found: found, found)
         return found
 
 
@@ -687,7 +927,6 @@ def _touching(grid, shapes, reach):
         for a in range(3):
             for side, value in enumerate(span_or_bounds(shape, a)):
                 bounds[n, side, a] = (-np.inf, np.inf)[side] if is_tracer(value) else value
-    reach = np.inf if reach is None else reach
     low, high = bounds[:, 0], bounds[:, 1]
     first, last = np.zeros((2, 3, count, count), dtype=int)
     possible = ~np.eye(count, dtype=bool)

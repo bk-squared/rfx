@@ -148,19 +148,27 @@ The number is a product of two raw spectra, so it is not a power in watts by
 itself. Use it as a ratio: transmitted over incident flux from two runs or two
 planes with the same source, which cancels the source spectrum.
 
-To take a gradient, do not differentiate the ratio of two planes directly. The
-raw powers are often below 1e-25, and in single precision, the default,
-`jax.grad` of `out / incident` then returns `NaN`. The gradient of one such power
-by itself can be wrong without a message, even in sign. The powers themselves are
-right. Two forms give the right gradient:
+To take a gradient of that ratio, form it with `power_ratio(out, incident)`:
 
-- **Two planes of one run:** differentiate `jnp.log(out) - jnp.log(incident)`, the
-  logarithm of the ratio. Both powers must be positive, so put a minus sign before
-  the flux of a plane that the power crosses toward minus. Multiplying both powers
-  by a constant instead does not help under `jax.jit`.
-- **Two runs:** divide by the power of the reference run as a fixed number,
-  computed before the gradient is taken. This also brings one power near one. It
-  holds when the reference run does not depend on the design variable.
+```python
+from rfx import flux_spectrum, power_ratio
+
+def transmission(result):
+    planes = result.flux_monitors
+    return power_ratio(flux_spectrum(planes["out"]), flux_spectrum(planes["in"]))
+```
+
+It has the bits of `out / incident`. The raw powers are often below 1e-25, and in
+single precision, the default, `jax.grad` of a plain `out / incident` then returns
+`NaN`. Two powers of opposite sign, from a plane that the power crosses toward
+minus, need nothing special (`tests/contracts/test_power_ratio.py`).
+
+The gradient of **one** such power by itself can be wrong without a message, even in
+sign, although the power is right. Its slopes per cell can lie below 1.2e-38, the
+smallest normal number of single precision. Divide the power by a fixed number of its
+own size, such as the power of a reference run computed before the gradient is taken:
+`power_ratio(out, reference)`. The gradient is then right, and it is that of the
+normalized power.
 
 ### Snapshots and final fields
 

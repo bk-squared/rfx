@@ -6,7 +6,7 @@ This module owns their products, not another rasterization convention.
 from __future__ import annotations
 from rfx._warning_origin import user_stacklevel
 
-from rfx.errors import ConfigurationWarning, RfxRefusal
+from rfx.errors import ConfigurationWarning, DesignBoxRefusal, RfxRefusal
 
 from rfx._internal._grid_metric import field_index
 from dataclasses import dataclass, field, replace
@@ -17,7 +17,7 @@ import numpy as np
 
 from rfx.preflight.realization import _RealizedPEC
 from rfx.preflight._common import PreflightReport as PreflightReport
-from rfx.boundaries.pec import SheetSpec, joined_footprint, with_joints
+from rfx.boundaries.pec import SheetGroup, SheetSpec, joined_footprint, sheet_members, with_joints
 
 
 
@@ -125,13 +125,14 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
                          f0_spec, bounds, sizes, nodes, interior, wire_edges=()):
     """One record product: PEC-like solved spans, the conducting width of other f0 sheets, DC cells.
 
-    A wire component mask indexes edge starts and its solved span includes the edge end nodes.
+    A wire component mask indexes edge starts and its solved span includes the edge end nodes. So does a bent sheet's.
     """
     from rfx._internal._axis_frame import circular_run, line_coordinate
     from rfx.mesh_edges import solved_sheet_span, sheet_continuation_masks
     from rfx.model.sheet_surroundings import SheetSurroundings
     if sheet is None and f0_spec is not None and f0_uses_solved_span(f0_spec):
         sheet = f0_spec
+    from rfx.boundaries._cell_mask import CellMask
     from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
     union = volume_edges = fed = around = None
     if sheet is not None and bounds is not None and not hasattr(sheet, 'solved_spans'):
@@ -139,7 +140,7 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
         fed = port_fed_nodes(sim, root)
         around = SheetSurroundings.of(root, nodes, sim._domain)
     source = SparsePlaneMask.from_footprint(mask) if isinstance(mask, SheetFootprint) else mask
-    if isinstance(source, SparsePlaneMask):
+    if isinstance(source, (SparsePlaneMask, CellMask)):
         ranges = source.occupied_ranges()
         if not ranges:
             raise ValueError("zero-size array to reduction operation minimum which has no identity")
@@ -162,6 +163,13 @@ def conductor_width_axes(root, sim, mask, *, kind, sheet, node_based,
         if periodic and kind != 'wire' and bounds is not None and bounds[1][a] - bounds[0][a] < period * (1 - 1e-9):
             image = round((0.5 * float(bounds[0][a] + bounds[1][a]) - 0.5 * (lo + hi)) / period) * period
             lo, hi = lo + image, hi + image
+        if kind == 'compound' and periodic and np.any(wire_edges[a]):
+            run = circular_run(np.flatnonzero(np.any(wire_edges[a], axis=tuple(b for b in range(3) if b != a))), count)
+            i0, i1 = int(run[0]), int(run[-1]) + 1
+            lo, hi = (line_coordinate(nodes[a], i, count, period) for i in (i0, i1))
+            if bounds is not None and i1 - i0 < count:
+                image = round((0.5 * float(bounds[0][a] + bounds[1][a]) - 0.5 * (lo + hi)) / period) * period
+                lo, hi = lo + image, hi + image
         if kind == 'wire' and np.any(wire_edges[a]):
             last_edge = int(np.where(wire_edges[a])[a].max())
             hi = float(nodes[a][max(i1, last_edge + 1)])
@@ -549,7 +557,7 @@ def refuse_port_design_box(design, conductors):
                         if any(c in hits for c in cells)})
         sample = sorted(hits)[:6]
         remainder = f" and {len(hits) - 6} more" if len(hits) > 6 else ""
-        raise RfxRefusal(f"{', '.join(ports)}: the design occupancy box (cells {bounds}) "
+        raise DesignBoxRefusal(f"{', '.join(ports)}: the design occupancy box (cells {bounds}) "
                          f"covers port-cleared cell(s) {sample}{remainder}. A port forces the "
                          "occupancy to zero around its driven edges before the run. "
                          "Move the box off the port, or use pec_occupancy_override.")
@@ -766,6 +774,8 @@ def at_kernel(sim, conductors, *, lane, pec_edges, sheet_operator=None, compact=
     observer = getattr(sim, "_terminal_preparation", None)
     if observer is not None:
         observer.global_products(conductors, lane)
+    from rfx.measurement._msl_section_model import at_kernel as observe_msl_section
+    observe_msl_section(conductors)
     record = finish_table(sim, conductors, lane=lane, realization_options=realization_options)
     if record is not None and not _traced_product(conductors):
         from rfx.model.realization_reference import remember_kernel
@@ -808,8 +818,8 @@ def _with_sheet_spans(sim, conductors):
             kind = 'volume' if cells is not None else 'sheet' if sheet is not None else 'wire' if wire is not None else 'lossy'
             ctx._entries.append(_EntryRealization(label=label, name=label, shape=entry.shape,
                 kind=kind, cells=cells, sheet=sheet, wire=wire, solved_shape=shape))
-            if sheet is not None:
-                owners[id(sheet)] = label
+            for part in sheet_members(sheet):
+                owners[id(part)] = label
     interior = ctx.interior_pec_entries()
     union, volume_edges = sheet_continuation_masks(interior, ctx.periodic, grid.shape)
     pinned = getattr(sim, '_pinned_sheets', ())
@@ -859,8 +869,14 @@ def _with_sheet_spans(sim, conductors):
         replacements[id(sheet)] = RealizedSheet(
             **{f.name: getattr(sheet, f.name) for f in fields(SheetSpec)},
             entity_id=label, solved_spans=spans.get(label, (None, None, None)))
+
+    def realized(sheet):
+        if isinstance(sheet, SheetGroup):
+            return replace(sheet, parts=tuple(replacements[id(s)] for s in sheet.parts))
+        return replacements.get(id(sheet), sheet)
+
     return replace(conductors, sheets=tuple(replacements[id(s)] for s in conductors.sheets),
-        assembly_entries=tuple((key, cells, replacements.get(id(sheet), sheet), wire, shape)
+        assembly_entries=tuple((key, cells, realized(sheet), wire, shape)
             for key, cells, sheet, wire, shape in conductors.assembly_entries))
 
 
@@ -888,11 +904,13 @@ def preview_port_stages(sim, conductors):
         from rfx.sources.msl_port import (
             msl_port_from_entry, _msl_yz_cells, msl_normal_component)
         for i, entry in enumerate(sim._msl_ports):
+            if entry.mode == "eigenmode":
+                continue
             label = f'msl_port[{i}]'
             if label not in done:
                 port = msl_port_from_entry(entry)
                 support = list(_msl_yz_cells(grid, port))
-                if getattr(entry, "mode", "laplace") != "uniform":
+                if getattr(entry, "mode", "laplace") == "eigenmode":
                     from rfx.sources.msl_port import compute_msl_mode_profile, msl_cross_section_span, msl_cell
                     span = msl_cross_section_span(grid, port)
                     centre = msl_cell(entry.direction, span["i_board"], span["w_substrate"],
@@ -940,6 +958,8 @@ def port_fed_nodes(sim, conductors):
         grid = line_port_layout_grid(sim, grid, feature="MSL")
         from rfx.sources.msl_port import msl_port_from_entry, _msl_yz_cells, msl_normal_component
         for entry in sim._msl_ports:
+            if entry.mode == "eigenmode":
+                continue
             port = msl_port_from_entry(entry)
             edges.extend((msl_normal_component(port), cell) for cell in _msl_yz_cells(grid, port))
     for component, edge in edges:
@@ -1039,11 +1059,11 @@ def distributed_kernel_inputs(sim, root, grid, materials, cells, sheets, wires, 
 
 
 def stage_distributed_occupancy(override, grid, mesh):
-    """Cut a PEC occupancy override in the layout of the step ``grid`` recorded; None stays None."""
+    """Cut a PEC occupancy override into the slab step's rows; None stays None."""
     from rfx.stepping.slab import cut
     if override is None:
         return None
-    return cut(override, grid.layout, "pec_occupancy", mesh=mesh, uniform=grid.step_kind == 'wrapped')
+    return cut(override, grid.layout, "pec_occupancy", mesh=mesh, uniform=True)
 
 
 def stage_distributed_edges(edges, grid, mesh, multiprocess, *, inputs=None):
@@ -1055,28 +1075,11 @@ def stage_distributed_edges(edges, grid, mesh, multiprocess, *, inputs=None):
     if multiprocess and any(isinstance(edge, jax.core.Tracer) for edge in edges):
         raise ValueError("a traced pec_mask_override is supported in one process only")
     from rfx._internal import _realized
-    if inputs is not None and _realized.ACTIVE is None and grid.step_kind != 'legacy':
+    if inputs is not None and _realized.ACTIVE is None:
         from rfx.stepping.slab_setup import stage_pec
         cells, sheets, wires = inputs
         return stage_pec(cells, sheets, wires, grid.global_grid, Slab.from_grid(grid), mesh)
     return cut(edges, Slab.from_grid(grid), "pec_edge", mesh=mesh)
-
-
-def distributed_mask_spec(mask):
-    """Partition either a cell-mask array or three precomputed edge arrays."""
-    from jax.sharding import PartitionSpec as P
-    return (P("x"),) * 3 if isinstance(mask, tuple) else P("x")
-
-
-def distributed_mask_edges(mask):
-    """Use staged conductor edges, or realize legacy slab-local cell masks.
-
-    The slab's x ghosts carry the seam neighbours; the caller gates both
-    ghost rows out before applying the masks. The y/z faces do not wrap.
-    """
-    from rfx.boundaries.pec import realized_pec_edge_masks
-    return (mask if isinstance(mask, tuple) else
-            realized_pec_edge_masks(mask, periodic=(True, False, False)))
 
 
 def forward_sheet_context(root, cells):
@@ -1220,7 +1223,16 @@ def refuse_layout_metal_consumers(layout, sim, grid):
     from rfx.sources.msl_port import msl_cross_section_span, msl_port_from_entry
     spans = [msl_cross_section_span(grid, msl_port_from_entry(port))
              for port in sim._msl_ports]
+    launches = [(span, port.name) for span, port in zip(spans, sim._msl_ports) if port.mode == "eigenmode"]
     for index, sheet, axis, indices in _layout_edges(layout, grid):
+        for span, name in launches:
+            along, feed = indices[span['prop_idx']], span['i_feed']
+            behind = along <= feed if span['sign'] > 0 else along >= feed - (axis == span['prop_idx'])
+            if np.any(behind):
+                raise ValueError(
+                    f"pinned_sheet_layout sheet {index} ({sheet.name!r}) reaches the feed plane of {name!r} or the "
+                    "line behind it. mode='eigenmode' solves its line without switched sheets. Keep the sheet ahead "
+                    "of the feed over the whole cross-section, or declare it without pinned_sheet_layout.")
         for edge in zip(*(v.ravel().tolist() for v in indices)):
             if getattr(sim, '_current_moments', None) is not None:
                 _layout_stage_error(index, sheet, "current-moment metal census", axis, edge)

@@ -1,5 +1,6 @@
 """Uniform distributed forward uses the public run entry's execution pipeline."""
 
+from functools import partial
 from unittest.mock import patch
 
 import jax
@@ -12,6 +13,7 @@ from rfx.errors import RfxRefusal
 from rfx.ringdown import RingdownSpec
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.runners import distributed_v2
+from tests._multi_device_scene import host_devices
 
 
 def scene(lossy=False):
@@ -134,6 +136,23 @@ def test_eps_probe_records(jvp):
     assert_probe_records(record(checkpoint=False), record(distributed=True, devices=devices()))
 
 
+@pytest.mark.parametrize("count", [2, 3])
+def test_plain_gradient_equals_one_device(count):
+    """``jax.grad`` outside ``jax.jit``: only then does a slab on CPU divide by a whole array of cell widths."""
+    def energy(eps_r, **lane):
+        sim = Simulation(freq_max=15e9, domain=(8e-3,) * 3, dx=1e-3, boundary="pec")
+        sim.add_material("block", eps_r=eps_r)
+        sim.add(Box((3e-3,) * 3, (5e-3,) * 3), material="block")
+        sim.add_source((2e-3,) * 3, "ez", waveform=GaussianPulse(f0=7.5e9, bandwidth=.8))
+        sim.add_probe((6e-3,) * 3, "ez")
+        return jnp.sum(sim.forward(n_steps=20, checkpoint=False, skip_preflight=True, **lane).time_series ** 2)
+
+    one = jax.grad(energy)(jnp.float32(2.))
+    several = jax.grad(partial(energy, distributed=True, devices=host_devices(count)))(jnp.float32(2.))
+    assert one != 0
+    np.testing.assert_allclose(several, one, rtol=1e-5)
+
+
 @pytest.mark.parametrize("combined", [False, True], ids=["eps", "eps-sigma-occupancy"])
 def test_port_in_overridden_block(combined):
     sim, block = port_in_block()
@@ -208,7 +227,7 @@ REFUSED = {
     "design_box_holds_ports": True,
     "rlc_values_override": {0: {"R": 50.0}},
     "checkpoint": True,
-    "checkpoint_every": 4,
+    "checkpoint_every": (8, 4),
     "checkpoint_segments": 4,
     "n_warmup": 4,
     "emit_time_series": False,
@@ -230,7 +249,7 @@ def test_unsupported_keyword_refused(keyword):
 
 @pytest.mark.parametrize("keyword,works_today", [
     ("design_box", "omit distributed=True"), ("mu_r_override", "omit distributed=True"),
-    ("checkpoint_every", "omit the checkpoint arguments")])
+    ("checkpoint_segments", "pass checkpoint_every=n")])
 def test_refusal_says_what_works_today(keyword, works_today):
     with pytest.raises(NotImplementedError) as caught:
         scene().forward(n_steps=8, distributed=True, devices=devices(),
@@ -238,6 +257,34 @@ def test_refusal_says_what_works_today(keyword, works_today):
     message = str(caught.value)
     assert works_today in message and "omit distributed=True" in message
     assert "run_distributed" not in message and "#" not in message
+
+
+@pytest.mark.parametrize("n_devices", [2, 3])
+def test_checkpoint_every_keeps_record_and_gradient_and_saves_memory(n_devices):
+    lane = dict(distributed=True, devices=host_devices(n_devices))
+    eps = jnp.full(scene(True)._build_grid().shape, 2., jnp.float32)
+
+    def solve(eps, **options):
+        return scene(True).forward(n_steps=80, eps_override=eps, skip_preflight=True, **options).time_series
+
+    def loss(eps, **options):
+        return jnp.sum(solve(eps, **options) ** 2)
+
+    def evaluate(**options):
+        return np.asarray(solve(eps, **options)), np.asarray(jax.grad(partial(loss, **options))(eps))
+
+    def temporary_bytes(**options):
+        gradient = jax.jit(jax.grad(partial(loss, **lane, **options)))
+        return gradient.lower(eps).compile().memory_analysis().temp_size_in_bytes
+
+    record, gradient = evaluate(**lane, checkpoint_every=9)
+    for other in (evaluate(**lane), evaluate(checkpoint_every=9)):
+        assert np.max(np.abs(other[1])) > 0
+        peaks = np.max(np.abs(other[0]), axis=0)
+        assert np.all(peaks > 0)
+        assert np.all(np.max(np.abs(record - other[0]), axis=0) <= 9 * np.spacing(peaks))
+        assert np.max(np.abs(gradient - other[1])) <= 1e-4 * np.max(np.abs(other[1]))
+    assert temporary_bytes(checkpoint_every=9) <= .4 * temporary_bytes()
 
 
 @pytest.mark.parametrize("family", ["lumped", "wire"])
@@ -362,3 +409,17 @@ def test_gradient_of_port_s_refused_in_plain_words():
         jax.grad(loss)(2.0)
     assert isinstance(failure.value.__cause__, (
         jax.errors.TracerArrayConversionError, jax.errors.ConcretizationTypeError))
+
+
+@pytest.mark.parametrize("options", [{}, {"checkpoint_every": 7}], ids=["default", "segments"])
+def test_optimize_runs_on_several_devices_like_on_one(options):
+    from rfx.optimize import DesignRegion, optimize
+    region = DesignRegion(corner_lo=(.013, .006, .003), corner_hi=(.018, .012, .007), eps_range=(1., 4.))
+
+    def losses(**lane):
+        return np.asarray(optimize(scene(), region, lambda r: 1e6 * jnp.sum(r.time_series ** 2), n_iters=3, n_steps=60,
+                                   verbose=False, skip_preflight=True, **lane, **options).loss_history)
+
+    one, two = losses(), losses(distributed=True)
+    assert one[0] > 0 and one[-1] != one[0]
+    np.testing.assert_allclose(two, one, rtol=1e-4)

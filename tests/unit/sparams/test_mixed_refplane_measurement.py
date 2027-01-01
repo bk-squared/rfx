@@ -58,6 +58,7 @@ from __future__ import annotations
 import importlib.util
 import warnings
 from pathlib import Path
+from tests._msl_voltage_current import read_by_voltage_and_current
 
 import numpy as np
 import pytest
@@ -456,8 +457,9 @@ def _build_msl_thru(n_probes):
     return sim
 
 
-def test_msl_three_probe_dump_replays_returned_s_and_records_five(tmp_path):
-    """Keep the complete three-probe record and replay the public result."""
+def test_msl_three_probe_dump_replays_returned_s_and_records_five(tmp_path, monkeypatch):
+    """Keep the complete three-probe record and replay the S read from voltage and current."""
+    read_by_voltage_and_current(monkeypatch)
     from rfx.validation import load_port_vi_dump_npz, replay_smatrix_from_port_vi_dump
 
     path = tmp_path / "three-probe.npz"

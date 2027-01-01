@@ -80,8 +80,8 @@ def test_windowed_operands_and_cb(case, monkeypatch, capsys):
             full = getattr(whole.components, family)
             assert (local is None) == (full is None)
             if local is not None:
-                comparisons[family] = [identical(a[(slice(None), *local_cell)], b[(slice(None), *queried)])
-                    for a, b in zip(jax.tree.leaves(local.coefficients), jax.tree.leaves(full.coefficients), strict=True)]
+                comparisons[family] = [identical(a, b) for a, b in zip(
+                    jax.tree.leaves(local.at(local_cell)), jax.tree.leaves(full.at(tuple(queried))), strict=True)]
         for component in ('ex', 'ey', 'ez'):
             a = model.e_update_coefficient_at(local_materials, local_cell, component, grid.dt)
             b = model.e_update_coefficient_at(whole, queried, component, grid.dt)

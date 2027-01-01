@@ -1,9 +1,4 @@
-"""Judge 2: observe actual distributed face multipliers on both active copies.
-
-Pole owners on the graded distributed lane observe legacy (production reaches
-it only with PMC); test_distributed_cpml_curl_operand.py pins the shipped
-wrapped route's coefficient byte-equal.
-"""
+"""Judge 2: observe actual distributed face multipliers on both meshes."""
 from functools import partial
 import importlib.util
 import json
@@ -21,22 +16,18 @@ from rfx.materials.lorentz import LorentzPole
 from tests.contracts.test_absorber_curl_coefficients import (
     coefficient_scene, coefficient_ulp_bar, edge_mean, ulps,
 )
-from tests.unit.runners.test_distributed_nu_forward_staging import _select_legacy_poles_cpml
 
 
 def observe_faces(monkeypatch, sim, lane, face, *, expected_layout=None):
     """Observe the same twelve face multipliers through the shared kernel."""
     import rfx.boundaries.electric_coefficient as coefficients
     import rfx.boundaries.cpml as uniform
-    import rfx.runners.distributed_nu as graded
     from rfx.boundaries.depths import grid_face_depths
 
     jax.clear_caches()
     observed, context = {}, {}
     components = (1, 2) if face.startswith("x") else (0, 2)
-    module = graded if 'graded' in lane else uniform
-    if 'graded' in lane:
-        _select_legacy_poles_cpml(monkeypatch)
+
     class FaceReads(dict):
         """Name the component and face whose operands the absorber reads next."""
 
@@ -51,7 +42,7 @@ def observe_faces(monkeypatch, sim, lane, face, *, expected_layout=None):
     def keep(component, rank, array):
         observed[int(rank), component] = np.asarray(array).copy()
 
-    original_step = module.apply_cpml_e
+    original_step = uniform.apply_cpml_e
     original_coefficient = coefficients.corrected_coefficient
 
     def step(*args, **kwargs):
@@ -87,12 +78,7 @@ def observe_faces(monkeypatch, sim, lane, face, *, expected_layout=None):
                 jax.debug.callback(partial(keep, c), context['rank'], out[context['window']])
         return out
 
-    monkeypatch.setattr(module, 'apply_cpml_e', step)
-    if 'graded' in lane:
-        import rfx.boundaries.cpml as cpml
-        monkeypatch.setattr(cpml, 'apply_cpml_e', step)
-        import rfx.stepping.slab_graded_legacy_loop as legacy
-        monkeypatch.setattr(legacy, 'apply_cpml_e', step)
+    monkeypatch.setattr(uniform, 'apply_cpml_e', step)
     monkeypatch.setattr(coefficients, 'corrected_coefficient', coefficient)
     result = sim.run(n_steps=1, skip_preflight=True, devices=jax.devices('cpu')[:2])
     jax.block_until_ready(result.time_series)

@@ -11,6 +11,7 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import AccuracyWarning, RfxRefusal
 
 import warnings
+from functools import partial
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -18,7 +19,7 @@ import jax
 import jax.numpy as jnp
 
 from rfx._traced_inputs import declared_as_pec
-from rfx.core.jax_utils import is_tracer, traced_or_nonzero
+from rfx.core.jax_utils import eager_setup, is_tracer, traced_or_nonzero
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx._internal._grid_metric import node_tie_tol
 from rfx._internal._periodic import drawn_tol
@@ -1009,7 +1010,9 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     """Classify one PEC geometry entry (``sim.add(shape, material=pec)``).
 
     Returns ``(cell_mask, sheet, wire)`` with exactly one of the three set:
-    a centre-sampled VOLUME cell mask, a :class:`SheetSpec`, or a :class:`WireSpec` (§1.5 / §1.4).  Refusals (all ``ValueError``):
+    a centre-sampled VOLUME cell mask, a :class:`SheetSpec` (a
+    :class:`SheetGroup` for a 3-D ``CurvedPatch``), or a :class:`WireSpec`
+    (§1.5 / §1.4).  Refusals (all ``ValueError``):
 
     * Box with two or three zero-extent axes (a line / a point);
     * Box with ``0 < extent < one local cell`` along any axis — a Box is a
@@ -1031,6 +1034,10 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
             f"PEC Via {name!r} reached the mesh in one piece: its barrel is a volume and its "
             "pads are sheets. Add it with Simulation.add() after its metal is registered, or "
             "add the shapes of via.to_shapes() one by one.")
+    from rfx.geometry.curved import CurvedPatch
+    if isinstance(shape, CurvedPatch) and not getattr(grid, "is_2d", coords.shape[2] == 1):
+        sizes = cell_sizes or tuple(axis_cell_sizes(n) for n in coords[:3])
+        return None, shape._pec_sheets(coords, sizes, name=name, grid=grid, nominal_grid=nominal_grid), None
     pts = getattr(shape, "points", None)
     radius = getattr(shape, "radius", None)
     if isinstance(shape, Sphere) and is_tracer(radius):
@@ -1074,14 +1081,20 @@ def classify_pec_entry(shape, coords: GridCoords, centres: GridCoords,
     wire_traced, wire_sizes = traced, cell_sizes
     if pts is not None and radius is not None and not is_tracer(radius):
         radius = float(radius)
-    if pts is not None and radius is not None and traced and radius > 0:
+    if pts is not None and radius is not None and traced and radius >= 0:
         if nominal_grid is not None and hasattr(nominal_grid, "is_traced"):
             from rfx.model.thin_wire import wire_widths
-            wire_sizes = wire_widths(nominal_grid)
+            from rfx.geometry.moved_bodies import nominal_mesh
+            declared = None if radius else nominal_mesh(nominal_grid)
+            wire_sizes = wire_widths(declared.grid if declared else nominal_grid)
             if not any(is_tracer(w) for w in wire_sizes):
                 node_axes = tuple(_axis_node_positions(w, getattr(nominal_grid, f"pad_{a}_lo"))
                                   for a, w in zip("xyz", wire_sizes))
                 wire_traced = False
+        if wire_traced and not radius:
+            raise NotImplementedError(
+                f"PEC PolylineWire {name!r} of radius 0 on a traced mesh needs nominal_profiles= for the traced axis: "
+                "the declared widths tell which nodes it runs through")
         if wire_traced and radius < .5 * _static_wire_min_cell(pts, node_axes, wire_sizes):
             raise NotImplementedError("PEC PolylineWire radius requires static nodes at the wire on a traced mesh")
     if pts is not None and radius is not None and not wire_traced:
@@ -1241,6 +1254,7 @@ def rasterize_geometry(
     pec_shapes : list of Shape
     kerr_chi3 : float array or None
     """
+    from rfx.boundaries._cell_mask import kept_mask
     from rfx.materials.debye import DebyePole
     from rfx.materials.lorentz import LorentzPole
 
@@ -1281,7 +1295,8 @@ def rasterize_geometry(
                 domain_faces=domain_faces, sub_region=sub_region)
             if assembly_entries is not None:
                 declared_entry = entry if pole_geometry_entries is None else pole_geometry_entries[entry_index]
-                assembly_entries.append((id(declared_entry), cells, sheet, wire, entry.shape))
+                assembly_entries.append((id(declared_entry), kept_mask(cells), sheet, wire, entry.shape))
+            from rfx.boundaries.pec import SheetGroup, sheet_members
             if cells is not None:
                 has_pec_cells = True
                 pec_mask = pec_mask | cells
@@ -1290,7 +1305,7 @@ def rasterize_geometry(
                     raise ValueError(
                         "PEC sheet declared, but this lane collects no sheets "
                         "(rasterize_geometry(sheets=None)); refusing to drop it silently.")
-                sheets.append(sheet)
+                sheets.extend(sheet_members(sheet))
             else:
                 if wires is None:
                     raise ValueError(
@@ -1298,7 +1313,7 @@ def rasterize_geometry(
                         "collects no wires (rasterize_geometry(wires=None)); "
                         "refusing to drop it silently.")
                 wires.append(wire)
-            pec_shapes.append(entry.shape)
+            pec_shapes.extend(sheet.boxes if isinstance(sheet, SheetGroup) else (entry.shape,))
             continue
         eps_r = jnp.where(mask, mat.eps_r, eps_r)
         sigma = jnp.where(mask, mat.sigma, sigma)
@@ -1309,9 +1324,8 @@ def rasterize_geometry(
         _clear_pole_masks(lorentz_masks_by_pole, mask)
 
         if geometry_masks is not None:
-            declared_entry = (entry if pole_geometry_entries is None
-                              else pole_geometry_entries[entry_index])
-            geometry_masks.append((id(declared_entry), mask))
+            declared_entry = entry if pole_geometry_entries is None else pole_geometry_entries[entry_index]
+            geometry_masks.append((id(declared_entry), kept_mask(mask)))
 
         if traced_or_nonzero(mat.chi3):
             chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
@@ -1494,7 +1508,7 @@ def assert_declared_span_is_filled(name, shape, mask, grid, domain, *,
 
 
         others = tuple(a for a in range(3) if a != axis)
-        profile = _np.asarray(mask.any(axis=others)).astype(bool)
+        profile = _np.asarray(eager_setup(lambda xp, cells: cells.any(axis=others), mask)).astype(bool)
         profile = profile[lo_pad:lo_pad + n_int]
         if not profile.any():
             continue
@@ -1679,109 +1693,11 @@ def extend_cpml_pad_materials(
     -------
     (eps_r, sigma, mu_r), followed by chi3 when it is given, then the carried masks
     """
+    from rfx.geometry._pad_copies import extend_pads
     statics = 3 if chi3 is None else 4
     arrays = [eps_r, sigma, mu_r] + ([] if chi3 is None else [chi3]) + list(carried_masks)
-    resonant: Any = dispersion_pole_mask
-    poleish = held = resonant
-    order: Any = drawn_order
-
-    def _vacuum(where):
-        e, s, m, *kerr = (a[where] for a in arrays[:statics])
-        empty = (e == 1.0) & (s == 0.0) & (m == 1.0)
-        return empty & (kerr[0] == 0.0) if kerr else empty
-
-    def _relaxing(where):
-        poles = arrays[statics][where]
-        for mask in arrays[statics + 1:]:
-            poles = poles | mask[where]
-        return poles if held is None else poles & ~held[where]
-
-    if carried_masks and order is None:
-        everywhere = np.s_[:, :, :]
-        order = (~_vacuum(everywhere) | _relaxing(everywhere)).astype(jnp.int32)
-
-    def _fill(arrays, sources, src, dst):
-        nonlocal held
-        blocked = None if held is None else held[src] | held[dst]
-        if held is not None:
-            held = held.at[dst].set(blocked)
-        return [a.at[dst].set(src if i < statics or blocked is None else jnp.where(blocked, a[dst], src))
-                for i, (a, src) in enumerate(zip(arrays, sources))]
-
-    def _extend_lo(arrays, poleish, pad_lo, lo_src, lo_dst):
-        nonlocal order
-        if pad_lo <= 0:
-            return arrays, poleish
-        arrays = _fill(arrays, [a[lo_src] for a in arrays], lo_src, lo_dst)
-        if carried_masks:
-            order = order.at[lo_dst].set(order[lo_src])
-        if poleish is not None:
-            poleish = poleish.at[lo_dst].set(poleish[lo_src])
-        return arrays, poleish
-
-    def _extend_hi(arrays, poleish, n, pad_lo, pad_hi,
-                   outer_sl, inner_sl, dst_sl):
-        nonlocal order
-        if pad_hi <= 0:
-            return arrays, poleish
-        sources = [a[outer_sl] for a in arrays]
-        if n - pad_lo - pad_hi >= 2:
-            free = True if poleish is None else ~poleish[inner_sl]
-            use_inner = _vacuum(outer_sl) & ~_vacuum(inner_sl) & free
-            taken = use_inner
-            if carried_masks:
-                inner = _relaxing(inner_sl)
-                later = order[inner_sl] > order[outer_sl]
-                taken = inner & later if held is None else inner & later & ~held[outer_sl]
-                use_inner = jnp.where(inner, taken, use_inner & ~_relaxing(outer_sl))
-                later = later if held is None else later & ~held[inner_sl]
-                order = order.at[outer_sl].set(jnp.where(later, order[inner_sl], order[outer_sl]))
-            sources = [jnp.where(use_inner if i < statics else taken, a[inner_sl], src)
-                       for i, (a, src) in enumerate(zip(arrays, sources))]
-            arrays = [a.at[outer_sl].set(src) for a, src in zip(arrays, sources)]
-            if poleish is not None:
-                poleish = poleish.at[outer_sl].set(poleish[outer_sl] & ~use_inner)
-        arrays = _fill(arrays, sources, outer_sl, dst_sl)
-        if carried_masks:
-            order = order.at[dst_sl].set(order[outer_sl])
-        if poleish is not None:
-            poleish = poleish.at[dst_sl].set(poleish[outer_sl])
-        return arrays, poleish
-
-
-    arrays, poleish = _extend_lo(
-        arrays, poleish, plx, np.s_[plx:plx + 1, :, :], np.s_[:plx, :, :])
-    nx = arrays[0].shape[0]
-    arrays, poleish = _extend_hi(
-        arrays, poleish, nx, plx, phx,
-        np.s_[nx - phx - 1:nx - phx, :, :],
-        np.s_[nx - phx - 2:nx - phx - 1, :, :],
-        np.s_[nx - phx:nx, :, :],
-    )
-
-
-    arrays, poleish = _extend_lo(
-        arrays, poleish, ply, np.s_[:, ply:ply + 1, :], np.s_[:, :ply, :])
-    ny = arrays[0].shape[1]
-    arrays, poleish = _extend_hi(
-        arrays, poleish, ny, ply, phy,
-        np.s_[:, ny - phy - 1:ny - phy, :],
-        np.s_[:, ny - phy - 2:ny - phy - 1, :],
-        np.s_[:, ny - phy:ny, :],
-    )
-
-
-    arrays, poleish = _extend_lo(
-        arrays, poleish, plz, np.s_[:, :, plz:plz + 1], np.s_[:, :, :plz])
-    nz = arrays[0].shape[2]
-    arrays, poleish = _extend_hi(
-        arrays, poleish, nz, plz, phz,
-        np.s_[:, :, nz - phz - 1:nz - phz],
-        np.s_[:, :, nz - phz - 2:nz - phz - 1],
-        np.s_[:, :, nz - phz:nz],
-    )
-
-    return tuple(arrays)
+    pads = plx, phx, ply, phy, plz, phz
+    return eager_setup(partial(extend_pads, statics=statics, pads=pads), arrays, dispersion_pole_mask, drawn_order)
 
 
 def unpadded_high_walls(grid):

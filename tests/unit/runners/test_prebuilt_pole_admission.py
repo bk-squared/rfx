@@ -185,7 +185,7 @@ def test_assembled_admission_mark_requires_original_arrays_through_transforms(tr
         return
     jax.block_until_ready(result)
     assert not pole_sets_judged(result)
-    assert result._fields == ("loss", "cb", "damping", "restoring", "c", "cc")
+    assert result._fields == ("loss", "cb", "damping", "restoring", "c", "cc", "box")
 
 
 @pytest.mark.parametrize("missing", ["cells", "dt"])

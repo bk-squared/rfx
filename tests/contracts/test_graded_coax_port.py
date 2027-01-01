@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from rfx import Box, DebyePole, RfxUnsupported, Simulation
+from rfx import Box, Cylinder, DebyePole, RfxUnsupported, Simulation
 from rfx._traced_refusal import TracedStructureRefusal
 from rfx.model import NominalProfile
 from tests.contracts.test_coax_port_model_and_drive import scene
@@ -143,10 +143,12 @@ def test_a_far_field_box_beside_the_port_leaves_the_drive_fields_empty(mesh):
     assert result.ntff_data is not None and result.drive_fields == ()
 
 
-def on_board(delta, *, traced, mu_r=1.):
+def on_board(delta, *, traced, mu_r=1., plug=True):
     sim = with_metal(delta, ((3 * H, .003, .001), (.0105, .009, .0015)), traced=traced, contact=True)
     sim.add_material('board', eps_r=3., sigma=.02, mu_r=mu_r)
     sim.add(Box((3 * H, .002, .0015), (.0105, .010, .0035)), material='board')
+    if plug:
+        sim.add(Cylinder((.006, .006, .00275), .002055, .0015), material='ptfe')
     return sim
 
 
@@ -162,12 +164,13 @@ def test_a_board_that_follows_the_window_keeps_the_plain_record():
     assert np.max(np.abs(actual - plain)) <= 1e-5 * peak
 
 
-def test_a_magnetic_board_over_the_bore_is_refused_inside_a_trace():
+@pytest.mark.parametrize('mu_r,words', [(2., 'mu_r != 1 inside the bore'), (1., "'board' .*lossless PTFE")])
+def test_a_board_over_the_bore_is_refused_inside_a_trace(mu_r, words):
     def record(delta):
-        return on_board(delta, traced=True, mu_r=2.).forward(
+        return on_board(delta, traced=True, mu_r=mu_r, plug=False).forward(
             n_steps=2, port_s11_freqs=BINS, skip_preflight=True).s_params
 
-    with pytest.raises(Exception, match='mu_r != 1 inside the bore'):
+    with pytest.raises(Exception, match=words):
         jax.block_until_ready(jax.jit(record)(jnp.float32(H / 8)))
 
 
@@ -242,3 +245,21 @@ def test_the_derivative_of_s11_follows_the_solved_difference():
     solved = (np.asarray(power(H / 4, False), float) - np.asarray(power(-H / 4, False), float)) / (H / 2)
     print('dS11/dx', np.asarray(slope).tolist(), 'solved', solved.tolist())
     assert np.max(np.abs(np.asarray(slope) - solved)) <= 1e-2 * np.max(np.abs(solved))
+
+
+@pytest.mark.parametrize('height', [.001, .0015], ids=['sheet', 'block'])
+def test_a_far_field_box_is_judged_against_metal_on_a_moving_width(height):
+    plate = ((3 * H, .0085, .001), (.0105, .0105, height))
+
+    def far(delta, far_side=.011, **options):
+        sim = with_metal(delta, plate, traced=True)
+        sim.add_ntff_box((.001, .001, .0005), (.011, far_side, .0515), freqs=BINS)
+        return jnp.abs(jax.tree.leaves(sim.forward(n_steps=300, port_s11_freqs=BINS, **options).ntff_data)[0])
+
+    ends = (jnp.float32(0.),), (jnp.float32(1.),)
+    checked = jax.jvp(far, *ends)
+    skipped = jax.jvp(lambda delta: far(delta, skip_preflight=True), *ends)
+    assert np.max(np.abs(skipped[1])) > 0
+    jax.tree.map(np.testing.assert_array_equal, checked, skipped)
+    with pytest.raises(ValueError, match='NTFF face y_hi at 9.50mm lies on or inside PEC'):
+        jax.jvp(lambda delta: far(delta, .0095), *ends)

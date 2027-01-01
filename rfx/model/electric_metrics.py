@@ -1,7 +1,6 @@
 """One-dimensional electric material metrics for distributed slabs."""
 import numpy as np
 import jax.numpy as jnp
-from typing import NamedTuple
 
 from rfx._internal import _realized
 from rfx._traced_refusal import TracedStructureRefusal
@@ -12,15 +11,6 @@ from rfx.core.yee import (
 from rfx.model.graded_admission import (
     TRACED_DISTRIBUTED_MESH_REFUSAL, concrete_distributed_x_cells, distributed_metrics_traced,
 )
-
-
-class SlabElectricMetrics(NamedTuple):
-    """Primal operands passed explicitly into the distributed compiled program."""
-    e_cell_sizes: tuple
-    nx: int
-    nx_per_rank: int
-    nx_local: int
-    high_wall: tuple[bool, bool, bool]
 
 
 def slab_cell_sizes(grid, rank):
@@ -53,151 +43,24 @@ def slab_cell_sizes(grid, rank):
     return tuple(out)
 
 
-def slab_metric_kwargs(grid, rank):
-    """Global boundary ownership and metrics of a cropped slab."""
-    if grid is None:
-        raise TypeError("slab material lookup requires global boundary metadata")
-    widths = slab_cell_sizes(grid, rank)
-    return dict(high_wall=grid.high_wall, cell_sizes=widths)
-
-
-def material_drive_scales(eps_r, sigma, mesh, drives, dt, *, ranks, grid=None,
-                          reduce_devices=True, sigma_film=None, realized=False, eager=False):
-    """``Cb`` of each material-driven current source, read from the slabs
-    the E update receives. Called inside the runner's jitted program.
-
-    A current source enters the field as ``E += Cb * I(t) / dV``, and ``Cb =
-    (dt/eps)/(1 + sigma*dt/(2*eps))`` has to be taken from the permittivity
-    the field is stepped with -- under an override, the override. The host
-    cannot read it when it is an x-sharded override whose slabs live in
-    other processes, or when it is traced, so each device reads it from its
-    own staged slab here. The per-edge rule is the one ``make_current_source``
-    and the single-device E update use: the mean over the four cells incident
-    to the edge, which this lane's own E update takes too
-    (:func:`slab_e_component_materials`).
-
-    ``eps_r`` / ``sigma`` : the staged ``(n_devices * nx_local, ny, nz)``
-        arrays on ``P("x")`` -- ghost rows filled by the staging with the
-        neighbour's real cells for every override form
-        (``stage_forward_array_x_slab``, ``stage_sharded_forward_override``,
-        ``stage_concrete_forward_array``).
-    ``drives`` : static tuple of ``(dev_id, row0, cell, component, dV, pole)``,
-        one per material-driven source. The edge's owner reads the four
-        cells :func:`rfx.core.yee.cell_component_e_materials` names for
-        ``cell`` in its local slab from row ``row0`` on. ``row0 = 0`` keeps
-        the left ghost row, so an Ey/Ez edge on a rank's first real cell
-        takes its i-1 cells from the left neighbour. On the domain's x-lo
-        face (global ``i == 0``) that row is vacuum padding, and ``row0``
-        is the ghost width: the helper then replicates the boundary cell,
-        the single-device rule. ``dV`` is the E node's control volume
-        (:func:`rfx.nonuniform.current_source_volume`).
-
-    With ``reduce_devices=False``, returns ``(n_devices, len(drives))``
-    on the slab axis without a collective; non-owner entries are zero.
-    The default returns a replicated ``(len(drives),)`` float32 vector: every device
-    computes its own four-cell mean, the owner's is kept by the mask and
-    ``psum`` hands it to all. The arithmetic is
-    :func:`rfx.nonuniform.current_source_cb`'s eps_r-units formula, the one the
-    single-device lane uses on every trace, so a traced (or
-    sharded) permittivity stays on the tape and the gradient flows back to
-    the design's owning slabs through the staging transpose.
-    """
-    if eager and realized:
-        from rfx.stepping.slab_setup import eager_drive_scales
-        return eager_drive_scales(eps_r, sigma, mesh, drives, dt, ranks, reduce_devices)
-    from functools import partial
-    from jax import lax
-    from jax.sharding import PartitionSpec as P
-    from rfx.core.yee import MaterialArrays, map_lumped
-    from rfx.model.materials import e_update_material_at
-    from rfx.runners._distributed_common import rank_shard_map
-    from rfx.model.materials import drive_coefficient
-
-    @partial(rank_shard_map, mesh=mesh, in_specs=(P("x"), P("x"), P("x")),
-             out_specs=P() if reduce_devices else P("x"), check_rep=False)
-    def _scales(eps_local, sigma_local, film_local, *, rank):
-        device = rank
-        out = []
-        for dev_id, row0, cell, component, dV, pole in drives:
-            if realized:
-                axis = ('ex', 'ey', 'ez').index(component)
-                eps_c, sigma_c = eps_local[axis][cell], sigma_local[axis][cell]
-            else:
-                if grid is None:
-                    raise TypeError("slab material lookup requires global boundary metadata")
-                eps_volume = slab_wall_view(eps_local, grid.nx_per_rank, grid.nx,
-                                            rank, high_wall=grid.high_wall)
-                sigma_volume = slab_wall_view(sigma_local, grid.nx_per_rank, grid.nx,
-                                              rank, high_wall=grid.high_wall)
-                view = MaterialArrays(eps_r=eps_volume[row0:],
-                                      sigma=sigma_volume[row0:], mu_r=None,
-                                      sigma_film=map_lumped(film_local, lambda a: a[row0:]))
-                widths = slab_cell_sizes(grid, rank)
-                if widths is not None:
-                    wx = slab_wall_view(widths[0], grid.nx_per_rank, grid.nx,
-                                        rank, high_wall=grid.high_wall)
-                    widths = (None if wx is None else wx[row0:], *widths[1:])
-                eps_c, sigma_c = e_update_material_at(view, cell, component,
-                    high_wall=(False, *grid.high_wall[1:]), cell_sizes=widths)
-            owner = device == dev_id
-            cb = drive_coefficient(jnp.where(owner, eps_c, 1.0),
-                                   jnp.where(owner, sigma_c + pole, 0.0), dt, host=True)
-            out.append(jnp.where(owner, cb, 0.0))
-        values = jnp.stack(out)
-        return lax.psum(values, "x") if reduce_devices else values[None, :]
-
-    return _scales(ranks, eps_r, sigma, sigma_film)
-
-
 def stage_forward_dispersion_x_slab(materials, dt, spec, sharded_grid, mesh, kind, *, debye_spec=None):
     """Stage canonical ADE operands from local material and pole-mask rows."""
     from rfx.stepping.slab import Slab
-    from rfx.stepping.slab_wrap import select_step
     if spec is None:
         return None
-    step_kind = sharded_grid.step_kind
-    if step_kind is None:
-        step_kind = select_step(cpml=bool(sharded_grid.cpml_layers), **{kind: True})
-    if step_kind == 'legacy':
-        import jax
-        from rfx.stepping.slab import cut
-        from rfx.runners._distributed_common import stage_slab_pole_coeffs
-        poles, masks = spec
-        from rfx.model.pole_support import mask_support
-        box = mask_support(sharded_grid.global_grid.shape, masks, high_wall=sharded_grid.high_wall)
-        masks = jax.tree.map(lambda mask: cut(mask, Slab.from_grid(sharded_grid),
-                                             'pole_mask', mesh=mesh), masks)
-        return stage_slab_pole_coeffs(poles, masks, dt, kind, mesh,
-            sharded_grid.nx_per_rank, sharded_grid.nx, materials.eps_r.shape,
-            high_wall=sharded_grid.high_wall, grid=sharded_grid, box=box)
     from rfx.stepping.slab_setup import stage_dispersion
     return stage_dispersion(materials, dt, spec, sharded_grid.global_grid,
                             Slab.from_grid(sharded_grid), mesh, kind, debye_spec=debye_spec)
 
 
-def stage_forward_materials(materials, layout, mesh, *, uniform=False):
-    """Release each whole-grid field after its graded forward slab staging."""
-    from rfx.core.yee import MaterialArrays, map_lumped
-    from rfx.stepping.slab import cut
-    if uniform:
-        import jax
-        from rfx.stepping.slab_view import uniform_slab_rows, stack_and_place
-        rows = uniform_slab_rows(layout)
-        return jax.tree.map(lambda a: stack_and_place(a, rows, mesh)
-            if a is not None and getattr(a, 'ndim', 0) else a,
-            materials._replace(components=None, edge_keep=None))
-    if materials.wire_factors is not None:
-        raise NotImplementedError("PEC PolylineWire radius needs the wrapped graded multi-device step")
-    staged = {}
-    for name, kind in (("eps_r", "eps_r"), ("sigma", "sigma"),
-                       ("mu_r", "mu_r"), ("sigma_film", "lumped")):
-        staged[name] = cut(getattr(materials, name), layout, kind, mesh=mesh)
-        materials = materials._replace(**{name: None})
-    return MaterialArrays(**staged)
-
-
-def _slab_x_lo_view(arr, rank):
-    return arr.at[0].set(jnp.where(rank == 0, arr[1], arr[0]))
+def stage_forward_materials(materials, layout, mesh):
+    """Release each whole-grid field after its forward slab staging."""
+    import jax
+    from rfx.stepping.slab_view import uniform_slab_rows, stack_and_place
+    rows = uniform_slab_rows(layout)
+    return jax.tree.map(lambda a: stack_and_place(a, rows, mesh)
+        if a is not None and getattr(a, 'ndim', 0) else a,
+        materials._replace(components=None, edge_keep=None))
 
 
 def slab_wall_view(arr, nx_per, nx, rank, *, high_wall, ghost=1):
@@ -324,12 +187,10 @@ def _build_sharded_inv_dx_arrays(grid, n_devices, pad_x=0):
     -------
     inv_dx_e_global : (nx_padded,) array
         E-update inverse spacing — mean ``2/(d[k-1]+d[k])`` (leading
-        ``1/d[0]``), zero in the pad region. Consumed by
-        ``_update_e_local_nu``.
+        ``1/d[0]``), zero in the pad region.
     inv_dx_h_global : (nx_padded,) array
         H-update inverse spacing — local ``1/d[k]`` (zero at real
         boundary node ``nx-1`` AND throughout the pad region).
-        Consumed by ``_update_h_local_nu``.
     dx_padded : (nx_padded,) array
         The cell-size profile (float32), pad region filled with the
         boundary cell size for diagnostics (e.g. CPML dx_boundary) —
@@ -360,7 +221,7 @@ def _build_sharded_inv_dx_arrays(grid, n_devices, pad_x=0):
     )
 
 
-def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, bool, bool], cell_sizes=None):
+def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, bool, bool], cell_sizes=None, box=None):
     """Pole-mask means with slab_e_component_materials' halo/face convention."""
     if mask is None:
         return None
@@ -371,6 +232,13 @@ def slab_pole_fractions(mask, nx_per, nx, rank=None, *, high_wall: tuple[bool, b
         return slab_wall_view(a, nx_per, nx, rank, high_wall=high_wall)
     if cell_sizes is not None:
         cell_sizes = (read(cell_sizes[0]), *cell_sizes[1:])
-    edge = edge_mean_components(read(cell), high_wall=(False, *high_wall[1:]), cell_sizes=cell_sizes)
     real = _slab_model_rows(cell.shape[0], nx_per, nx, rank)
+    if box is None:
+        edge = edge_mean_components(read(cell), high_wall=(False, *high_wall[1:]), cell_sizes=cell_sizes)
+    else:
+        from rfx.model.pole_support import BoxWindow, on_box
+        window = BoxWindow(box, (False,) * 3, (False, *high_wall[1:]))
+        edge = window.edges(edge_mean_components(window.cells(read(cell)), high_wall=(False,) * 3,
+                                                 cell_sizes=window.widths(cell_sizes)))
+        cell, real = on_box(cell, box), real[box.slices[0]]
     return tuple(jnp.where(real, e, cell) for e in edge)

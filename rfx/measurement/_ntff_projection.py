@@ -29,7 +29,7 @@ def setup_bytes(box, grid, nf, nd, itemsize):
     return int(face + phase_work + geometry + basis_and_stamps)
 
 
-def _face_weights(axis, sign, positions, area, basis, k, stamps, dtype):
+def _face_weights(axis, sign, positions, area, basis, k, stamps, dtype, *, host=False):
     radial, th, ph = basis
     unit_j, unit_m = _surface_currents(np.eye(4), axis, sign)
     theta_map = -(ph @ unit_m.T + ETA_0 * (th @ unit_j.T))
@@ -41,15 +41,17 @@ def _face_weights(axis, sign, positions, area, basis, k, stamps, dtype):
     weights = kernel[..., None, None] * angular[None, :, None]
     weights *= np.broadcast_to(area, (len(positions),))[None, None, :, None, None]
     weights *= stamps[:, None, None, :, None]
+    if host:
+        return np.asarray(weights, dtype=dtype)
     return jnp.asarray(weights, dtype=dtype).block_until_ready()
 
 
-def projection_weights(box, grid, bins, directions, dtype):
+def projection_weights(box, grid, bins, directions, dtype, *, host=False):
     frequencies = np.asarray([box.freqs[int(i)] for i in bins], dtype=np.float64)
     k = 2 * np.pi * frequencies / C0
     basis = _direction_basis(directions[:, 0], directions[:, 1])
     e, h = (np.asarray(phase(0, frequencies, grid.dt, kind, dtype=dtype)) / float(grid.dt)
             for kind in ('E', 'H'))
     stamps = np.stack((e, e, h, h), axis=-1)
-    return tuple(_face_weights(axis, sign, positions, area, basis, k, stamps, dtype)
+    return tuple(_face_weights(axis, sign, positions, area, basis, k, stamps, dtype, host=host)
                  for _, axis, sign, positions, area in _face_geometry(box, grid))

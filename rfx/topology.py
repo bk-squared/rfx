@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from rfx.api import Simulation
 
+from rfx._design_route import choose_design_route
 from rfx.errors import AccuracyWarning, RfxRefusal
 from rfx._internal._precision import resolve_field_dtype
 
@@ -124,7 +125,9 @@ class TopologyMaterialFields:
     pec_occupancy: jnp.ndarray | None = None
 
 
-def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.float32) -> jnp.ndarray:
+def apply_density_filter(
+    rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.float32, periodic: tuple[bool, ...] | None = None,
+) -> jnp.ndarray:
     """Cone-shaped density filter for minimum feature size control.
 
     Convolves the density field with a normalized cone kernel:
@@ -143,6 +146,9 @@ def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.flo
     dtype : dtype, optional
         Minimum filter precision, at least float32. A float64 density
         retains its precision when JAX 64-bit mode is enabled.
+    periodic : tuple of bool, optional
+        One flag per axis of a layout: True where it fills a whole period.
+        There the filter reads across the seam, as on the repeated layout.
 
     Returns
     -------
@@ -155,6 +161,9 @@ def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.flo
         raise ValueError(f"Density field must have at least two axes, got ndim={rho.ndim}")
 
     spatial = rho.shape[-3:]
+    wraps = (False,) * len(spatial) if periodic is None else tuple(periodic)
+    if len(wraps) != len(spatial) or not all(isinstance(flag, (bool, np.bool_)) for flag in wraps):
+        raise ValueError(f"periodic={periodic} must hold one True or False per axis of a layout, {len(spatial)} here")
     batch = math.prod(rho.shape[:-3])
     work_dtype = jnp.promote_types(rho.dtype, jnp.promote_types(dtype, jnp.float32))
     r_int = math.ceil(radius_cells)
@@ -164,10 +173,15 @@ def apply_density_filter(rho: jnp.ndarray, radius_cells: float, *, dtype=jnp.flo
     kernel = jnp.maximum(0., 1. - dist / jnp.asarray(radius_cells, dtype=work_dtype))
     weights = kernel[None, None, ...]
 
+    beyond = [(r_int, r_int) if flag else (0, 0) for flag in wraps]
+    outside = [(0, 0) if flag else (r_int, r_int) for flag in wraps]
+
     def convolve(values):
+        if any(wraps):
+            values = jnp.pad(values, [(0, 0), (0, 0), *beyond], mode="wrap")
         return jax.lax.conv_general_dilated(
             values, weights, window_strides=(1,) * len(spatial),
-            padding="SAME", precision=HIGHEST,
+            padding=outside, precision=HIGHEST,
         )
 
     layouts = jnp.asarray(rho, dtype=work_dtype).reshape((batch, 1, *spatial))
@@ -250,6 +264,7 @@ def density_to_material_fields(
     pec_bg: bool = False,
     pec_fg: bool = False,
     dtype=jnp.float32,
+    periodic: tuple[bool, ...] | None = None,
 ) -> TopologyMaterialFields:
     """Convert density to differentiable material fields.
 
@@ -262,11 +277,12 @@ def density_to_material_fields(
     occupancy field for the solver-level PEC operator.
 
     The arithmetic uses at least float32 whatever the type of the density and
-    the endpoints, and preserves float64 densities.
+    the endpoints, and preserves float64 densities. ``periodic`` is that of
+    :func:`apply_density_filter`.
     """
     rho_f = rho
     if filter_radius_cells is not None and filter_radius_cells >= 0.5:
-        rho_f = apply_density_filter(rho, filter_radius_cells, dtype=dtype)
+        rho_f = apply_density_filter(rho, filter_radius_cells, dtype=dtype, periodic=periodic)
     rho_p, rho_bg = _projection_weights(rho_f, beta)
 
     if pec_bg and pec_fg:
@@ -305,10 +321,12 @@ def density_to_eps(
     beta: float = 1.0,
     sigma_bg: float = 0.0,
     sigma_fg: float = 0.0,
+    periodic: tuple[bool, ...] | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Backward-compatible density -> (eps, sigma) helper.
 
     Filtering uses at least float32 and preserves float64 densities.
+    ``periodic`` is that of :func:`apply_density_filter`.
     """
     fields = density_to_material_fields(
         rho,
@@ -319,6 +337,7 @@ def density_to_eps(
         sigma_bg=sigma_bg,
         sigma_fg=sigma_fg,
         dtype='float32',
+        periodic=periodic,
     )
     return fields.eps, fields.sigma
 
@@ -343,6 +362,10 @@ class TopologyResult:
         ``None`` when returned by ``topology_optimize``. Simulation results
         remain inside the differentiated objective and are not retained;
         no additional forward simulation is run for the final design.
+    design_method : str
+        "box" or "full": how the design was written into the runs.
+    design_reason : str
+        Why the whole grid was used.
     """
     density: jnp.ndarray
     density_projected: jnp.ndarray
@@ -351,6 +374,8 @@ class TopologyResult:
     beta_history: list[float]
     final_result: object = None
     pec_occupancy_design: jnp.ndarray | None = None
+    design_method: str = "full"
+    design_reason: str = "requested"
 
     @property
     def loss_history(self) -> list[float]:
@@ -445,6 +470,7 @@ def topology_optimize(
     verbose: bool = True,
     skip_preflight: bool = False,
     jit: bool = True,
+    design_method: str = "full",
 ) -> TopologyResult:
     """Run density-based topology optimization.
 
@@ -486,6 +512,13 @@ def topology_optimize(
         Default True compiles the loss and gradient once across iterations
         and beta values. First-call host-read tracing errors fall back with
         one warning. ``jit=False`` selects the eager loop without that warning.
+    design_method : str
+        "full" (default) writes the design into the whole grid. "auto" uses the
+        design box of :meth:`Simulation.forward`, whose gradient record holds the
+        design's cells only, where the box computes the same model and its record is
+        not estimated to be larger; elsewhere it uses the whole grid. The
+        result's ``design_method`` ("box" or "full") says which one ran, and
+        ``design_reason`` why the whole grid was used.
 
     Returns
     -------
@@ -531,6 +564,8 @@ def topology_optimize(
                 f"got {jnp.shape(init_density)}. Supply one value per material cell."
             )
 
+    whole_periods = tuple("xyz"[a] in grid.periodic_axes and len(nodes) == grid.shape[a]
+                          for a, nodes in enumerate(region_nodes))
     region_bounds = box_pieces(region_nodes, grid.shape)
     design_region_cells = SimpleNamespace(pieces=region_bounds)
     from rfx.current_moments import monitor_for_simulation
@@ -565,7 +600,7 @@ def topology_optimize(
 
     _topo_pec_sheets: list = []
     _topo_pec_wires: list = []
-    base_materials, debye_spec, lorentz_spec, base_pec_mask, *_ = sim._assemble_materials(
+    base_materials, debye_spec, lorentz_spec, base_pec_mask, _, _, kerr = sim._assemble_materials(
         grid, pec_sheets=_topo_pec_sheets, pec_wires=_topo_pec_wires)
     from rfx.geometry._pole_keying import spec_without_cells
     window = box_index(region_nodes, grid.shape)
@@ -585,6 +620,13 @@ def topology_optimize(
     beta_history: list[float] = []
 
     n_steps = uniform_steps_for_periods(grid, sim._stencil_order, 20.0)
+    metal = bg_is_pec or fg_is_pec
+    route = choose_design_route(
+        sim, grid, design_region, region_nodes, n_steps, requested=design_method,
+        design="occupancy" if metal else "permittivity",
+        poles=any(part is not None for part in (debye_spec, lorentz_spec, kerr)),
+        settings=[f"pec_occupancy_model={sim._pec_occupancy_model!r}"]
+        if metal and sim._pec_occupancy_model != "edge_keep" else ())
 
     def forward(logit_param, beta):
         """Forward pass: logit -> material fields -> simulation -> objective."""
@@ -600,6 +642,7 @@ def topology_optimize(
             pec_bg=bg_is_pec,
             pec_fg=fg_is_pec,
             dtype=dtype,
+            periodic=whole_periods,
         )
 
         from rfx.model.overrides import apply_material_overrides
@@ -607,25 +650,41 @@ def topology_optimize(
         from rfx.model.occupancy import occupancy_from_design
         cells = MaterialArrays(eps_r=base_materials.eps_r, sigma=base_materials.sigma,
                                mu_r=base_mu_r, sigma_film=base_materials.sigma_film)
-        materials = apply_material_overrides(
-            cells, eps_override=fields.eps.astype(base_materials.eps_r.dtype),
-            sigma_override=fields.sigma.astype(base_materials.sigma.dtype),
-            window=(slice(None),) * 3, box_local=window)._replace(mu_r=base_mu_r)
-        pec_occupancy = occupancy_from_design(grid.shape, window, fields.pec_occupancy, dtype=dtype)
+        eps = fields.eps.astype(base_materials.eps_r.dtype)
+        sigma = fields.sigma.astype(base_materials.sigma.dtype)
 
-        result = sim._forward_from_materials(
-            grid,
-            materials,
-            debye_spec,
-            lorentz_spec,
-            n_steps=n_steps,
-            checkpoint=True,
-            pec_mask=base_pec_mask,
-            pec_sheets=tuple(_topo_pec_sheets),
-            pec_wires=tuple(_topo_pec_wires),
-            pec_occupancy=pec_occupancy,
-            monitor_overrides={"design_region": design_region_cells},
-        )
+        def filled():
+            return apply_material_overrides(
+                cells, eps_override=eps, sigma_override=sigma,
+                window=(slice(None),) * 3, box_local=window)._replace(mu_r=base_mu_r)
+
+        def solve(materials, **options):
+            return sim._forward_from_materials(
+                grid,
+                materials,
+                debye_spec,
+                lorentz_spec,
+                n_steps=n_steps,
+                pec_mask=base_pec_mask,
+                pec_sheets=tuple(_topo_pec_sheets),
+                pec_wires=tuple(_topo_pec_wires),
+                monitor_overrides={"design_region": design_region_cells},
+                **options,
+            )
+
+        def box():
+            values = ({"design_occupancy_override": fields.pec_occupancy} if metal else
+                      {"design_eps_override": eps, "design_sigma_override": sigma})
+            spec, occupancy = sim._resolve_design_box_override(
+                grid, design_box=design_region, eps_override=None, sigma_override=None, mu_r_override=None,
+                pec_occupancy_override=None, debye_spec=debye_spec, lorentz_spec=lorentz_spec, kerr_chi3=kerr,
+                **{"design_eps_override": None, "design_sigma_override": None, "design_occupancy_override": None,
+                   **values})
+            return solve(filled() if metal else cells, checkpoint=False, design_box=spec, design_occupancy=occupancy)
+
+        result = route.solve(
+            lambda: solve(filled(), checkpoint=True, pec_occupancy=occupancy_from_design(
+                grid.shape, window, fields.pec_occupancy, dtype=dtype)), box)
         import inspect
         sig = inspect.signature(objective)
         if 'ntff_box' in sig.parameters:
@@ -687,12 +746,13 @@ def topology_optimize(
         pec_bg=bg_is_pec,
         pec_fg=fg_is_pec,
         dtype=dtype,
+        periodic=whole_periods,
     )
     final_eps = final_fields.eps
 
     rho_filtered = final_rho
     if filter_radius_cells is not None and filter_radius_cells >= 0.5:
-        rho_filtered = apply_density_filter(final_rho, filter_radius_cells, dtype=dtype)
+        rho_filtered = apply_density_filter(final_rho, filter_radius_cells, dtype=dtype, periodic=whole_periods)
     rho_projected = apply_projection(rho_filtered, applied_beta)
     if (bg_is_pec or fg_is_pec) and sim._pec_occupancy_model == "edge_keep":
         _name_partly_metal_cells(final_fields.pec_occupancy, applied_beta)
@@ -705,4 +765,6 @@ def topology_optimize(
         history=history,
         beta_history=beta_history,
         pec_occupancy_design=final_fields.pec_occupancy,
+        design_method=route.method,
+        design_reason=route.reason,
     )

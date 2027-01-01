@@ -71,23 +71,14 @@ from rfx.runners._distributed_common import (  # noqa: F401
     _split_debye_state,
     _split_lorentz_coeffs,
     _split_lorentz_state,
-    _update_h_local,
-    magnetic_low_ghost,
-    _update_e_local_with_dispersion,
     _distributed_boundary_layers,
 )
 from rfx.runners._distributed_common import (  # noqa: F401
-    apply_pec_face_shmap,
-    apply_pec_mask_shmap,
-    _slab_curl_kwargs,
     exchange_component_shmap,
     exchange_h_yee_shmap,
     exchange_e_yee_shmap,
-    inject_sources_shmap,
-    sample_probes_shmap,
     shard_stacked,
     slab_e_component_materials,
-    slab_e_materials_shmap,
     stage_dispersion_slabs,
     split_array_x,
     gather_final_field,
@@ -157,16 +148,6 @@ _exchange_e_ghosts_shmap = exchange_e_yee_shmap
 
 
 
-_apply_pec_shmap = apply_pec_face_shmap
-
-
-
-
-
-
-
-
-
 def _init_cpml_sharded(grid, nx_local, n_devices, mesh):
     """Place the shared kernel's per-rank state directly on the x mesh."""
     return init_cpml_slabs(grid, nx_local, n_devices, mesh=mesh)
@@ -180,7 +161,7 @@ def refuse_distributed_periodic(sim, *, lane, bloch=None):
         remedy = "Remove the periodic axes / Bloch phase; non-uniform periodic execution is not implemented."
     else:
         reason = ("the lane would use the declared non-periodic wall instead "
-                  "(rfx.runners.distributed._update_h_local / _update_e_local).")
+                  "(the distributed slab step).")
         single_device_hint = (
             "omit devices=... (use a single-device run() instead)"
             if lane == "distributed multi-device run()"
@@ -265,7 +246,7 @@ def refuse_unsupported_distributed_features(sim, *, lane, bloch=None, diagnostic
     if any(p.mode == "eigenmode" for p in msl):
         from rfx._diagnostic_transport import diagnostic_refusal
         reason = (
-            "mode='eigenmode' needs a magnetic-source channel for its J+M launch; slabs have none"
+            "mode='eigenmode' requires a full transverse current sheet on one device"
         )
         raise diagnostic_refusal(RfxUnsupported(
             f"add_msl_port() port(s) ({len(msl)}): not supported on the {lane} path; "
@@ -289,7 +270,7 @@ def refuse_unsupported_distributed_features(sim, *, lane, bloch=None, diagnostic
 def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_interval=1, lane='run_distributed',
                     _source_port_indices=None, _record_probes=None, preflight=None, assembly=None,
                     eps_override=None, sigma_override=None, pec_mask_override=None,
-                    pec_occupancy_override=None, snapshot=None, _record_vref=True,
+                    pec_occupancy_override=None, snapshot=None, checkpoint_every=None, _record_vref=True,
                     s_param_freqs=None, compute_s_params=False, **kwargs):
     """Run FDTD simulation distributed across multiple devices.
 
@@ -614,22 +595,25 @@ def run_distributed(sim, *, diagnostics=(), n_steps, devices=None, exchange_inte
     dispersion = [debye_spec, lorentz_spec]
     from rfx.measurement.echo_bound import sharded_echo_bound
     from rfx.model.electric_metrics import stage_forward_materials
-    from types import SimpleNamespace
-    echo_materials = stage_forward_materials(materials, layout, mesh, uniform=True)
+    echo_materials = stage_forward_materials(materials, layout, mesh)
     from rfx.measurement.read_bins import declared_read_bins
     echo_bound = sharded_echo_bound(sim, grid, echo_materials,
-        SimpleNamespace(step_kind='wrapped', layout=layout), mesh,
+        layout, mesh,
         freqs=declared_read_bins(sim, port_freqs if compute_s_params else None), debye=debye_spec, lorentz=lorentz_spec)
     del echo_materials
+    tail_inputs = None if getattr(sim, "_ntff_witness", None) is None else dict(
+        materials=materials, debye=debye_spec, lorentz=lorentz_spec)
     del materials, pec_edges, pec_mask, pec_shapes, debye_spec, lorentz_spec
     records = SlabRecords(sim, grid, nx_per, mesh, jnp.float32, n_steps, snapshot, overrides=overrides,
-                          product=stepping_product)
+                          product=stepping_product, tail_inputs=tail_inputs)
+    del tail_inputs
     final_carry, probe_ts, final_state_sharded, records = prepared_step.advance(
         stepping_product, run_wrapped_uniform, sources, probes, layout, mesh, records,
         _operand_layout="wrapped_uniform_slab", n_steps=n_steps,
         boundary=sim._boundary, dispersion=dispersion, port_plan=ports,
         record_vref=_record_vref, tfsf=tfsf, exchange_interval=exchange_interval,
-        rlc_metas=rlc_metas, sheet_impedance=sheet_impedance, occupancy=pec_occupancy_override)
+        rlc_metas=rlc_metas, sheet_impedance=sheet_impedance, occupancy=pec_occupancy_override,
+        checkpoint_every=checkpoint_every)
 
     if multi_process:
         from jax.experimental import multihost_utils

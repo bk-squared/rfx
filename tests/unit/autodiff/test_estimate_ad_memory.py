@@ -1354,11 +1354,11 @@ def test_u_shaped_in_chunk_with_minimum_near_balanced_size():
 
 def test_live_segment_term_invariance_witness_277():
     """One saved boundary carry plus one live segment, with exact fixture bytes.
-    The fixture byte budget comprises an 87,604-byte carry for 15*15*10 fields, a step and 24 two-cell CPML slabs plus 720,000 workspace bytes for 2,250 cells at 320 bytes per cell.
+    The fixture byte budget comprises an 87,604-byte carry for 15*15*10 fields, a step and 24 two-cell CPML slabs plus 720,000 workspace bytes for 2,250 cells at 320 bytes per cell and 4 bytes for the index of each step.
     """
     sim = _uniform_sim()
     carry_bytes = 87_604
-    overhead = 720_000
+    overhead = 720_000 + 4 * 100
     to_gb = 1.0 / 1e9
 
     est_2 = sim.estimate_ad_memory(n_steps=100, checkpoint_segments=2)
@@ -1591,7 +1591,7 @@ def test_checkpoint_every_active_count_honors_unaligned_warmup():
     assert two_active_segments.ad_segmented_active_segments == 2
 
     carry_bytes = 87_604
-    overhead = 720_000
+    overhead = 720_000 + 4 * 120
     assert unaligned.ad_segmented_gb * 1e9 == pytest.approx(
         (3 + 35) * carry_bytes + overhead
     )

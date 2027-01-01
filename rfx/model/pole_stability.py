@@ -405,6 +405,7 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
     def cell_courant_maybe(eps, mu, box_eps, step, oscillators, *widths):
         """Delta covers operand-dtype rounding so every host-failed cell remains a possible refusal, and so does a NaN."""
         import jax.numpy as jnp
+        from rfx.core.jax_utils import eager_setup, host_value, with_values
 
         if medium is not None:
             eps = tuple(map(jnp.asarray, eps))
@@ -419,24 +420,28 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
         shape = eps[0].shape if medium is not None else eps.shape
         if mu is not None:
             mu = [jnp.asarray(v, dtype) for v in mu] if magnetic else jnp.asarray(mu, dtype)
-        local, rates, spans = jnp.zeros(shape, dtype), [], []
-        for axis, sizes in enumerate(widths):
-            sizes = jnp.atleast_1d(jnp.asarray(sizes, dtype))
-            size = shape[axis] if axis or x_range is None else x_range[1]
-            if sizes.size == size - 1:
-                sizes = jnp.concatenate((sizes, sizes[-1:]))
-            spans.append(sizes)
-            previous, following = jnp.roll(sizes, 1), jnp.roll(sizes, -1)
-            if not periodic[axis]:
-                previous = previous.at[0].set(sizes[0])
-                following = following.at[-1].set(sizes[-1])
-            near = jnp.minimum(sizes, jnp.minimum(previous, following))
-            rows = slice(*x_range) if axis == 0 and x_range is not None else slice(None)
-            along = [1] * len(shape)
-            along[axis] = near[rows].size
-            rates.append(jnp.asarray(C0**2, dtype) / near[rows].reshape(along)**2)
-            local = local + rates[-1]
-        local = local * jnp.asarray(factor, dtype)
+
+        def step_rates(xp, widths, factor):
+            local, rates, spans = xp.zeros(shape, dtype), [], []
+            for axis, sizes in enumerate(widths):
+                sizes = xp.atleast_1d(xp.asarray(sizes, dtype))
+                size = shape[axis] if axis or x_range is None else x_range[1]
+                if sizes.size == size - 1:
+                    sizes = xp.concatenate((sizes, sizes[-1:]))
+                spans.append(sizes)
+                previous, following = xp.roll(sizes, 1), xp.roll(sizes, -1)
+                if not periodic[axis]:
+                    previous = with_values(xp, previous, 0, sizes[0])
+                    following = with_values(xp, following, -1, sizes[-1])
+                near = xp.minimum(sizes, xp.minimum(previous, following))
+                rows = slice(*x_range) if axis == 0 and x_range is not None else slice(None)
+                along = [1] * len(shape)
+                along[axis] = near[rows].size
+                rates.append(xp.asarray(C0**2, dtype) / near[rows].reshape(along)**2)
+                local = local + rates[-1]
+            return local * xp.asarray(factor, dtype), rates, spans
+
+        local, rates, spans = eager_setup(step_rates, widths, factor)
         if conservative is not None:
             local = jnp.full(shape, 1. if conservative == 'conformal' else conservative, dtype)
         if magnetic:
@@ -447,12 +452,16 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
                                                      periodic, box_eps, box))
         for row in beyond:
             product = product.at[row].set(jnp.inf)
-        delta = jnp.asarray(2. ** -16, dtype)
+        delta = np.asarray(2. ** -16, dtype)
         if conservative == 'conformal':
             return ~(product >= 1. + delta)
-        step = jnp.asarray(step, dtype)
+
+        def spent(xp, local, step):
+            step = xp.asarray(step, dtype)
+            return (step**2 if xp is jnp else step * step) * local * (1. + delta)
+
         return ~((product >= 1. + delta) |
-                 (step**2 * local * (1. + delta) <= product * (1. + ROOT_TOLERANCE)))
+                 (eager_setup(spent, local, host_value(step)) <= product * (1. + ROOT_TOLERANCE)))
 
     operands = jax.tree.map(_concrete, (eps, mu, box_eps, dt, None if medium is None else medium.lorentz, *widths))
     leaves, tree = jax.tree.flatten(operands)
@@ -992,7 +1001,10 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
     lc = lorentz[0]
     if isinstance(lc.damping, tuple) or isinstance(lc.restoring, tuple):
         raise ValueError("LorentzPoleMap tuple damping/restoring coefficients require a judged realization; judge_prebuilt_poles cannot recover them")
-    dc = None if debye is None else debye[0]
+    from rfx.model.dispersive_poles import on_whole_grid
+    cell_shape = np.shape(per_component(lc.ca, "ca")[0])
+    lc = on_whole_grid(lc, cell_shape)
+    dc = on_whole_grid(None if debye is None else debye[0], cell_shape)
 
     def check(step, widths, coeffs, debye_coeffs, mu):
         step = float(step)

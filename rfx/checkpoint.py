@@ -21,22 +21,20 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-try:
-    import h5py
-except ImportError:
-    h5py = None
-
 from rfx._internal._precision import resolve_field_dtype
 from rfx.core.yee import FDTDState, MaterialArrays, lumped_components, lumped_total
 from rfx.io import _hdf5_output
 
 
 def _require_h5py():
-    if h5py is None:
+    try:
+        import h5py
+    except ImportError as error:
         raise ImportError(
             "h5py is required for checkpoint save/load. "
             "Install with: pip install h5py"
-        )
+        ) from error
+    return h5py
 
 
 def _write_grid(f, grid) -> None:
@@ -111,7 +109,7 @@ def load_state(path: str | Path) -> tuple[FDTDState, dict]:
         Grid metadata if it was saved, otherwise empty dict. A graded mesh
         gives its cell widths in m as ``cells_x``, ``cells_y`` and ``cells_z``.
     """
-    _require_h5py()
+    h5py = _require_h5py()
     path = Path(path)
 
     with h5py.File(path, "r") as f:
@@ -194,7 +192,7 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
         ``{component: SnapshotAxes}`` saved with ``axes=``, when there are
         any.
     """
-    _require_h5py()
+    h5py = _require_h5py()
     path = Path(path)
 
     with h5py.File(path, "r") as f:
@@ -304,7 +302,7 @@ def load_materials(path: str | Path) -> MaterialArrays:
     Read double-precision materials inside ``with jax.enable_x64():``.
     A read that would narrow a saved array raises ``ValueError``.
     """
-    _require_h5py()
+    h5py = _require_h5py()
     path = Path(path)
 
     with h5py.File(path, "r") as f:

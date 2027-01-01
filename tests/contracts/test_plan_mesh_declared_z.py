@@ -90,11 +90,11 @@ def test_a_board_on_the_absorber_is_named_by_what_the_pad_does_with_its_poles(fa
 
 
 @pytest.mark.parametrize("face, z_lo, fires", [
-    ("z-hi", .01 - .0016 - .7 * .0004, True),
-    ("z-lo", .3 * .0004, False),
+    ("z-hi", .01 - .0016 - .7 * .0004, False),
+    ("z-lo", .3 * .0004, True),
 ])
-def test_a_box_face_window_follows_its_node_sampling(face, z_lo, fires):
-    """The True/False expectations reflect board at the inner node for a face 0.7 cell short of z-hi versus vacuum at the face node for a board starting 0.3 cell above z-lo."""
+def test_a_box_flush_warning_follows_cell_centres(face, z_lo, fires):
+    """A 0.7-cell setback leaves a vacuum cell, while a 0.3-cell setback fills it."""
     sim = Simulation(freq_max=3.5e9, domain=(.02, .02, .01), dx=.0004,
                      boundary="cpml", cpml_layers=2)
     sim.add_material("board", eps_r=4.4)

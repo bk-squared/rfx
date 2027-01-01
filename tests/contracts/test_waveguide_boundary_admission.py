@@ -142,14 +142,13 @@ def test_kind_readers_keep_zero_pad_electric_backings():
     import jax
     import numpy as np
     from rfx.boundaries.cpml import init_cpml
-    from rfx.boundaries.depths import distributed_electric_walls
     from rfx.boundaries.model import electric_faces, magnetic_faces
     old = guide("cpml")
     new = guide({"x": "cpml", "y": "pec", "z": "pec"})
     grids = (old._build_grid(), new._build_grid(), guide()._build_grid())
     coefficients = []
     for grid, axes in zip(grids, ("xyz", "x", "x")):
-        assert distributed_electric_walls(grid) == frozenset(
+        assert resolve_wall_faces(grid, (False,) * 3)[0] == frozenset(
             ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi"))
         assert grid.cpml_axes == axes
         params = init_cpml(grid)[0]

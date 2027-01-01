@@ -12,6 +12,7 @@ from rfx.api._ad_carry import scan_carry_invars
 from rfx.core.yee import EPS_0, MU_0
 from rfx.model.conductors import prepare_solve
 from rfx.model.materials import with_components
+from tests._loops import outermost_scans
 from tests.contracts.run_forward_census import BUILDERS, invoke
 
 FILM = "thin_conductor[0]"
@@ -246,7 +247,7 @@ def scan_shapes(sim):
         return r.time_series, r.energy_windows
 
     program = jax.make_jaxpr(solve)().jaxpr
-    scan, = [eq for eq in program.eqns if eq.primitive.name == "scan" and eq.params["length"] == N]
+    scan, = [eq for eq in outermost_scans(program) if eq.params["length"] == N]
     count = len(scan_carry_invars(scan))
     carry = Counter(v.aval.shape for v in scan.outvars[:count])
     lowered = jax.jit(solve).lower().compiler_ir(dialect="stablehlo")

@@ -257,23 +257,15 @@ def test_c2_vmap(monkeypatch):
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('kind', ['pmc', 'reference_plane'])
-def test_refuses_before_staging(entry, kind, monkeypatch):
-    from rfx.boundaries.spec import BoundarySpec
+def test_refuses_before_staging(entry, monkeypatch):
+    from dataclasses import replace
     from rfx.model import electric_metrics
     sim = scene('C2', len(jax.devices()))
-    if kind == 'pmc':
-        sim._boundary_spec = BoundarySpec(x='pec', y='pmc', z='pec')
-        message = 'PMC'
-    else:
-        from dataclasses import replace
-        sim._ports[0] = replace(sim._ports[0], reference_plane_cells=2)
-        message = 'reference_plane_cells'
+    sim._ports[0] = replace(sim._ports[0], reference_plane_cells=2)
     def staging(*args, **kwargs):
         pytest.fail('refusal reached material staging')
     monkeypatch.setattr(electric_metrics, 'stage_forward_materials', staging)
-    exception = ValueError if entry == 'forward' and kind == 'reference_plane' else NotImplementedError
-    with pytest.raises(exception, match=message):
+    with pytest.raises(ValueError if entry == 'forward' else NotImplementedError, match='reference_plane_cells'):
         evaluate(sim, entry, 8, jax.devices())
 
 
@@ -333,6 +325,22 @@ def test_graded_multi_device_scan_matches_single_device(case, excited):
     assert tuple(p.excite for p in sim._ports) == excited
 
 
+def source_samples(setup):
+    """The samples of every source: its table column times its factors, in the order the step multiplies them."""
+    table, drives = np.asarray(setup.src_waveforms), setup.invariants['drives']
+    if drives.factors is None:
+        return table
+    samples = {}
+    for component, owners in drives.owner.items():
+        for node, owner in enumerate(np.asarray(owners)):
+            wave = table[:, int(drives.wave_id[component][node])]
+            for factor in drives.factors[component]:
+                wave = wave * np.asarray(factor)[node]
+            samples[int(owner)] = wave
+    assert sorted(samples) == list(range(len(samples)))
+    return np.stack([samples[owner] for owner in sorted(samples)], axis=-1)
+
+
 @pytest.mark.parametrize('case,n,entry', [
     (case, 288, entry) for entry in ('run', 'forward')
     for case in ('C1-mid', 'C1-seam', 'C1b', 'C2', 'C3', 'C4-mid', 'C4-wire', 'C5') if (case, entry) != ('C5', 'run')])
@@ -368,7 +376,7 @@ def test_model_drives_and_cut(case, n, entry, monkeypatch):
     one = evaluate(sim, entry, n, eps=eps)
     multi = evaluate(sim, entry, n, selected, eps)
     expected, actual, layout = seen['one'], seen['multi'], seen['layout']
-    waves_one = np.asarray(expected.src_waveforms)
+    waves_one = source_samples(expected)
     waves_multi = np.asarray(actual.src_waveforms).reshape(n, len(selected), -1).sum(axis=1)
     row = dict(case=case, devices=len(selected), entry=entry, n=n,
                drives={str(c): measure(waves_one[:, c], waves_multi[:, c]) for c in range(waves_one.shape[1])},

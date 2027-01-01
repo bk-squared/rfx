@@ -12,6 +12,7 @@ from rfx.model.waveguide_modes import (
     port_dispersion,
 )
 from rfx.measurement.waveguide_power import current_samples
+from rfx.model.waveguide_medium import follow_amplitudes, follow_waves
 from rfx.model.waveguide_planes import h_weights
 from rfx.measurement.waveguide_s import (
     _shift_modal_waves,
@@ -113,7 +114,7 @@ def overlap_modal_amplitude(
     along = jnp.where(travels, up.imag + down.imag, 1.)
     current = (late - jnp.sin(turn) * slope / along) / jnp.cos(turn)
     scale = 2.0 * mode_self_overlap(cfg, dx)
-    forward, backward = (voltage + current) / scale, (voltage - current) / scale
+    forward, backward = follow_amplitudes(cfg, (voltage + current) / scale, (voltage - current) / scale, x_idx, freqs)
     return jnp.where(travels, forward, jnp.nan), jnp.where(travels, backward, jnp.nan)
 
 
@@ -272,13 +273,15 @@ def extract_waveguide_sparams_overlap(
     step_sign = 1 if cfg.direction.startswith("+") else -1
     a_inc_ref, a_out_ref = _shift_modal_waves(
         a_inc_ref, a_out_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
-    a_inc_probe, _ = _shift_modal_waves(
+    a_inc_ref, a_out_ref = follow_waves(cfg, a_inc_ref, a_out_ref, cfg.ref_x, ref_shift)
+    a_inc_probe, a_out_probe = _shift_modal_waves(
         a_inc_probe,
-        jnp.zeros_like(a_inc_probe),
+        bwd_probe if step_sign > 0 else fwd_probe,
         beta_beside(cfg, cfg.probe_x, probe_shift),
         probe_shift,
         step_sign,
     )
+    a_inc_probe, _ = follow_waves(cfg, a_inc_probe, a_out_probe, cfg.probe_x, probe_shift)
 
     warn_power_waves([cfg])
     s11 = power_wave_ratio(a_out_ref, a_inc_ref, cfg, cfg)

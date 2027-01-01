@@ -10,6 +10,10 @@ the rows that it covers in the drawing, so no edge is added across a node line t
 rounds a piece into the slot. A slot not much wider than a cell can still close, because metal is rounded to the grid: one between
 two node lines has no row of its own.
 The edge between two joined rows follows only where the drawn metal runs from one to the other. The drawing order has no effect.
+
+A bend is built on nodes near its arc before any joint is made. By the same rule it keeps off the nodes of metal drawn apart from it.
+Last, the bend filled as a solid is the judge of its contacts. Where a drawing touches the arc and the filled bend shares a node column with
+that metal, but the sheet does not, the shortest free way leads the sheet to the metal there.
 """
 from __future__ import annotations
 
@@ -22,11 +26,15 @@ import jax
 import numpy as np
 
 from rfx._internal._grid_metric import NODE_TOUCH_REL
-from rfx.boundaries.pec import SheetFootprint, SheetSpec, WireSpec, _shift, sheet_sparse_edge_masks
+from rfx.boundaries.pec import SheetFootprint, SheetGroup, SheetSpec, WireSpec, _shift, sheet_members, sheet_sparse_edge_masks
 from rfx.core.jax_utils import is_tracer
+from rfx.geometry.arc_contacts import Arc, Touch, distance_to
 from rfx.geometry.csg import Box
+from rfx.geometry.curved import CurvedPatch
 
 REACH = 1
+ARC_TOUCH_REL = 5e-3
+"""How far from an arc metal still touches it, over the shortest side of the cell there. The numbers of a drawing are rounded."""
 
 
 def _host_lattice(grid, coords, cell_sizes, domain_faces):
@@ -50,11 +58,14 @@ def _host_box(lo, hi):
 
 
 class _Piece:
-    """One drawn piece of metal: its shape and its sheet or filament. A solid has none of these."""
+    """One drawn piece of metal: its shape and its sheet, group of sheets or filament. A solid has none of these."""
 
     def __init__(self, shape, solved, wall=None):
         self.shape, self.solved, self.wall = shape, solved, wall
         self.blocks = self._blocks()
+        self.arc = isinstance(shape, CurvedPatch)
+        self.slanted, self.straight = self._segments() if self.blocks is None and isinstance(solved, WireSpec) else ([], [])
+        self.held: tuple = (None,)
         bounds = None
         if self.blocks:
             bounds = (np.min([low - r for low, _, r in self.blocks], axis=0), np.max([high + r for _, high, r in self.blocks], axis=0))
@@ -78,10 +89,38 @@ class _Piece:
             return None
         return [(*box, float(self.shape.radius or 0.)) for box in boxes if box is not None]
 
+    def _segments(self):
+        """The segments of a wire with a slanted part: the slanted ones by their ends, the others as blocks."""
+        if any(is_tracer(v) for p in self.shape.points for v in p):
+            return [], []
+        points = [np.array(p, dtype=float) for p in self.shape.points]
+        radius, slanted, straight = float(self.shape.radius or 0.), [], []
+        for a, b in zip(points[:-1], points[1:], strict=True):
+            if np.count_nonzero(a != b) > 1:
+                slanted.append((a, b, radius))
+            else:
+                straight.append((np.minimum(a, b), np.maximum(a, b), radius))
+        return slanted, straight
+
     @cached_property
     def wire_nodes(self):
         masks = [np.asarray(m) for m in self.solved.edges]
         return np.logical_or.reduce([m | np.roll(m, 1, axis=a) for a, m in enumerate(masks)])
+
+
+class _StepsInsideThePeriod:
+    """The steps of a filled bend, each moved by whole periods of z into the domain. A plane drawn outside is refused there."""
+
+    def __init__(self, bend, period):
+        self.bend, self.period = bend, period
+        self.mask_on_coords = bend.mask_on_coords
+
+    def _mask_components(self, dx):
+        steps = []
+        for box in self.bend._mask_components(dx):
+            down = float(np.floor(box.corner_lo[2]/self.period)*self.period)
+            steps.append(replace(box, corner_lo=(*box.corner_lo[:2], box.corner_lo[2] - down), corner_hi=(*box.corner_hi[:2], box.corner_hi[2] - down)))
+        return steps
 
 
 class _DrawnMetal:
@@ -94,12 +133,16 @@ class _DrawnMetal:
         self.periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
         self.period = [float(size.sum()) if p else 0. for size, p in zip(self.sizes, self.periodic, strict=True)]
         self.tol = np.array([1e-6*size.min() for size in self.sizes])
+        self.arc_tol = np.array([2*ARC_TOUCH_REL*size.max() for size in self.sizes])
         self.pieces = [_Piece(shape, solved) for shape, solved in metal]
         self.pieces += [_Piece(None, sheet) for sheet in pinned]
         self.pieces += self._walls()
         self.count = len(metal)
         self._contacts: dict = {}
+        self._touches: dict = {}
+        self._blocks: dict = {}
         self._partners: dict = {}
+        self._level: dict = {}
         nowhere = np.full(3, -np.inf), np.full(3, np.inf)
         self.low, self.high = (np.array([(p.bounds or nowhere)[side] for p in self.pieces]) for side in (0, 1))
 
@@ -137,20 +180,43 @@ class _DrawnMetal:
         return tuple(out)
 
     def holds(self, piece, window):
-        """Which nodes of a window the piece holds, without any joint."""
+        """Which nodes of a window the piece holds, with the joints it has so far."""
         held = np.zeros([len(w) for w in window], dtype=bool)
         if piece.wall is not None:
             a, index = piece.wall
             return held | (window[a] == index).reshape([-1 if b == a else 1 for b in range(3)])
         if isinstance(piece.solved, WireSpec):
             return piece.wire_nodes[np.ix_(*window)]
+        if piece.solved is None and piece.arc:
+            return self._filled_bend(piece, window)
         if piece.solved is None:
             return self._solid(piece.shape, window)
-        if _is_flat(piece.solved):
-            a = piece.solved.normal_axis
-            rows = np.expand_dims(piece.solved.footprint.mask[np.ix_(*(w for b, w in enumerate(window) if b != a))], a)
-            held |= rows & (window[a] == piece.solved.plane).reshape([-1 if b == a else 1 for b in range(3)])
+        layout = getattr(piece.solved, "layout", None)
+        if layout is None:
+            return self._sheet_nodes(piece.solved, window)
+        if piece.held[0] is not piece.solved:
+            lines = [np.unique(w) for w in layout.frame().window()]
+            piece.held = piece.solved, lines, np.pad(self._sheet_nodes(piece.solved, lines), ((0, 1),)*3)
+        _, lines, nodes = piece.held
+        places = [np.searchsorted(line, w) for line, w in zip(lines, window, strict=True)]
+        return nodes[np.ix_(*(np.where(np.append(line, -1)[at] == w, at, len(line)) for line, at, w in zip(lines, places, window, strict=True)))]
+
+    def _sheet_nodes(self, sheet, window):
+        held = np.zeros([len(w) for w in window], dtype=bool)
+        for part in sheet_members(sheet):
+            if _is_flat(part):
+                a = part.normal_axis
+                on = np.ix_(*(w for b, w in enumerate(window) if b != a))
+                rows = np.logical_or.reduce([sheet.footprint.mask[on] for sheet in (part, part.joints) if sheet is not None])
+                held |= np.expand_dims(rows, a) & (window[a] == part.plane).reshape([-1 if b == a else 1 for b in range(3)])
         return held
+
+    def _filled_bend(self, piece, window):
+        """The nodes of a bend solved as cells. Its steps depend on the first cell of the mesh, so it is read on the whole mesh."""
+        if piece.held[0] is not self:
+            shape = _StepsInsideThePeriod(piece.shape, self.period[2]) if self.period[2] else piece.shape
+            piece.held = self, self._solid(shape, [np.arange(n) for n in self.shape])
+        return piece.held[1][np.ix_(*window)]
 
     def _solid(self, shape, window):
         from rfx.geometry.rasterize_grid import GridCoords, pec_volume_cell_mask
@@ -189,7 +255,7 @@ class _DrawnMetal:
             first, second = self.pieces[i], self.pieces[j]
             found: list = []
             if first.bounds is not None and second.bounds is not None:
-                for shift in self._images(first.bounds, second.bounds, self.tol):
+                for shift in self._images(first.bounds, second.bounds, self.arc_tol):
                     if i == j and not shift.any():
                         continue
                     found += [(low, high, shift) for low, high in self._touching(first, second, shift)]
@@ -197,6 +263,11 @@ class _DrawnMetal:
         return self._contacts[i, j]
 
     def _touching(self, first, second, shift):
+        """Blocks where two drawings touch. An arc touches what lies within ``ARC_TOUCH_REL`` cells."""
+        if first.arc:
+            return self.touch(first, second, shift).blocks
+        if second.arc:
+            return [(low + shift, high + shift) for low, high in self.touch(second, first, -shift).blocks]
         if not (first.blocks and second.blocks):
             return self._sampled(first, second, shift)
         found = []
@@ -207,15 +278,51 @@ class _DrawnMetal:
                 found.append((np.minimum(inner, outer), np.maximum(inner, outer)))
         return found
 
+    def touch(self, bend, other, shift):
+        """Where the drawing of another piece, moved by *shift*, touches the arc of a bend."""
+        key = id(bend), id(other), tuple(np.round(shift/self.tol).tolist())
+        if key not in self._touches:
+            self._touches[key] = self._touch_arc(bend, other, shift)
+        return self._touches[key]
+
+    def _touch_arc(self, bend, other, shift):
+        distance = distance_to(other)
+        if distance is None:
+            blocks = self._sampled_arc(bend, other, shift) if other.solved is None and other.bounds is not None else []
+            return Touch(np.array([side for block in blocks for side in block]).reshape(-1, 3), blocks)
+        low, high = other.bounds[0] + shift - self.arc_tol, other.bounds[1] + shift + self.arc_tol
+        if (low > bend.bounds[1]).any() or (high < bend.bounds[0]).any():
+            return Touch(np.zeros((0, 3)), [])
+        arc = Arc(bend.shape)
+        lines = [self._lines(a, bend.bounds[0][a], bend.bounds[1][a]) for a in (arc.along, arc.across)]
+        return arc.touch(lambda points: distance(points - shift), self._reach, low, high, lines)
+
+    def _lines(self, a, low, high):
+        """The grid nodes of an axis, repeated over the periods that lie between *low* and *high*."""
+        line, period = self.nodes[a], self.period[a]
+        if not period:
+            return line
+        return (line + np.arange(np.floor((low - line[0])/period) - 1, np.floor((high - line[0])/period) + 2)[:, None]*period).ravel()
+
+    def _reach(self, points):
+        """The distance within which metal touches an arc: ``ARC_TOUCH_REL`` of the shortest side of the cell at each point."""
+        sides = []
+        for a, (line, size) in enumerate(zip(self.nodes, self.sizes, strict=True)):
+            at = line[0] + (points[:, a] - line[0]) % self.period[a] if self.period[a] else points[:, a]
+            sides.append(size[np.clip(np.searchsorted(line, at + self.tol[a], side="right") - 1, 0, len(line) - 1 if self.period[a] else len(line) - 2)])
+        return ARC_TOUCH_REL*np.minimum.reduce(sides)
+
     def _sampled(self, first, second, shift):
         """Contacts with a solid of another shape, from points of the other drawing four to a cell. Its end faces count as touched."""
-        if first.blocks is None:
+        if first.blocks is None and not first.arc:
             first, second, shift = second, first, -shift
             back = -shift
         else:
             back = np.zeros(3)
-        if not first.blocks or second.solved is not None or second.bounds is None:
+        if not (first.blocks or first.arc) or second.solved is not None or second.bounds is None:
             return []
+        if first.arc:
+            return [(low + back, high + back) for low, high in self._sampled_arc(first, second, shift)]
         lo, hi = np.maximum(first.bounds[0], second.bounds[0] + shift), np.minimum(first.bounds[1], second.bounds[1] + shift)
         found = []
         for lower, upper, r in first.blocks:
@@ -237,6 +344,31 @@ class _DrawnMetal:
                 for start, end in zip(np.argwhere(runs == 1), np.argwhere(runs == -1), strict=True):
                     beside = [line[k] for line, k in zip(others, start[:2], strict=True)]
                     found.append((np.insert(beside, a, points[a][start[2]]) + back, np.insert(beside, a, points[a][end[2] - 1]) + back))
+        return found
+
+    def _sampled_arc(self, bend, solid, shift):
+        """Contacts of a drawn arc with a solid of another shape, row by row across the bend."""
+        along = "xy".index(bend.shape.axis)
+        across, found = 1 - along, []
+        low, high = np.maximum(bend.bounds[0], solid.bounds[0] + shift), np.minimum(bend.bounds[1], solid.bounds[1] + shift)
+        if (low - high > self.arc_tol).any():
+            return []
+        rows = self._points(across, low[across], high[across])
+        middle, bottom, radius = bend.shape.center[along], bend.shape.center[2], bend.shape.radius
+        out = np.sqrt(np.maximum(radius**2 - np.clip(radius - self._points(2, low[2], high[2]) + bottom, 0, radius)**2, 0))
+        steep = np.concatenate((middle - out, middle + out))
+        for at in np.unique(np.concatenate((self._points(along, low[along], high[along]), steep[(steep >= low[along]) & (steep <= high[along])]))):
+            spot = np.zeros(3)
+            spot[along], spot[2] = at, bend.shape._height(at - bend.shape.center[along])
+            if not low[2] - self.arc_tol[2] <= spot[2] <= high[2] + self.arc_tol[2]:
+                continue
+            axes = [np.clip(rows if a == across else spot[a:a + 1], low[a] + self.tol[a], high[a] - self.tol[a]) - shift[a] for a in range(3)]
+            with jax.ensure_compile_time_eval():
+                held = np.asarray(solid.shape.mask_on_coords(*axes)).ravel()
+            for start, end in np.flatnonzero(np.diff(np.r_[False, held, False].astype(np.int8))).reshape(-1, 2):
+                block = np.array([spot, spot])
+                block[:, across] = rows[[start, end - 1]]
+                found.append((block[0], block[1]))
         return found
 
     def _points(self, a, low, high):
@@ -264,7 +396,7 @@ class _DrawnMetal:
         """``(j, low, high, shift)`` for each contact of the drawing ``i`` as it lies, with the shift of the other drawing."""
         if i not in self._partners:
             found = []
-            for j in self.beside(self.low[i], self.high[i], self.tol):
+            for j in self.beside(self.low[i], self.high[i], self.arc_tol):
                 if j != i:
                     found += [(j, low, high, shift) if i < j else (j, low - shift, high - shift, -shift)
                               for low, high, shift in self.contacts(i, j)]
@@ -275,6 +407,12 @@ class _DrawnMetal:
         """Whether two flat sheets lie on one plane."""
         first, second = self.pieces[i].solved, self.pieces[j].solved
         return _is_flat(first) and _is_flat(second) and (first.normal_axis, first.plane) == (second.normal_axis, second.plane)
+
+    def _coplanar(self, i):
+        """The contacts of the drawing ``i`` with sheets that lie on its plane."""
+        if i not in self._level:
+            self._level[i] = [contact for contact in self._direct(i) if self._extends(i, contact[0])]
+        return self._level[i]
 
     def _within_half_a_cell(self, first, second):
         """Whether two blocks lie at most half a cell apart along every axis, as a drawing from its node."""
@@ -292,7 +430,7 @@ class _DrawnMetal:
         A sheet drawn in parts meets what its parts meet: a contact counts for each part within half a cell of it.
         """
         parts: list = [(i, np.zeros(3), None)]
-        parts += [(k, shift, (low, high)) for k, low, high, shift in self._direct(i) if self._extends(i, k)]
+        parts += [(k, shift, (low, high)) for k, low, high, shift in self._coplanar(i)]
         found: dict = {}
         for k, moved, seam in parts:
             for j, low, high, shift in self._direct(k):
@@ -300,8 +438,8 @@ class _DrawnMetal:
                 if seam is not None and not self._within_half_a_cell(seam, block):
                     continue
                 ends = [(j, shift)]
-                ends += [(m, shift + further) for m, lower, upper, further in self._direct(j)
-                         if self._extends(j, m) and self._within_half_a_cell((lower + shift, upper + shift), block)]
+                ends += [(m, shift + further) for m, lower, upper, further in self._coplanar(j)
+                         if self._within_half_a_cell((lower + shift, upper + shift), block)]
                 for m, shift_m in ends:
                     if m != i:
                         found.setdefault(m, []).append((*block, shift_m))
@@ -322,14 +460,15 @@ class _DrawnMetal:
     def reaches(self, i, shift, at):
         """Which positions along each axis the drawing of ``i`` holds where it lies, not at another period.
 
-        A solid holds the cells whose middle it covers, a wire the nearest nodes, and the plane of a sheet lies up to one cell from it.
+        A solid holds the cells whose middle it covers, a wire the nearest nodes, and the plane of a sheet or a step of a bend lies up to one cell from it.
         """
         sheet, rows = self.pieces[i].solved, []
         for a, line in enumerate(at):
             if not self.period[a]:
                 rows.append(np.ones(len(line), dtype=bool))
                 continue
-            beyond = .5 + NODE_TOUCH_REL if not _is_flat(sheet) else 1. if a == sheet.normal_axis else NODE_TOUCH_REL
+            beyond = 1. if a == (2 if isinstance(sheet, SheetGroup) else getattr(sheet, "normal_axis", None)) else (
+                NODE_TOUCH_REL if _is_flat(sheet) else .5 + NODE_TOUCH_REL)
             beyond = beyond*self.sizes[a].max()
             rows.append((line >= self.low[i][a] + shift[a] - beyond) & (line <= self.high[i][a] + shift[a] + beyond))
         return rows[0][:, None, None] & rows[1][None, :, None] & rows[2][None, None, :]
@@ -438,19 +577,18 @@ class _DrawnMetal:
         """The rows of a node line at which the drawings of two pieces touch."""
         (i, turned), (j, moved) = first, second
         turned, moved = np.multiply(turned, self.period), np.multiply(moved, self.period)
-        rows = np.zeros(len(at[along]), dtype=bool)
-        for low, high, shift in self.contacts(i, j):
-            if (np.abs(shift - (moved - turned)) > self.tol).any():
-                continue
-            low, high = low + turned, high + turned
-            near = True
-            for a, w in enumerate(line):
-                if a != along:
-                    k, node = int(w[0]), self.nodes[a][w[0]] + turn[a]
-                    near &= max(low[a] - node, node - high[a]) <= REACH*max(self.sizes[a][k], self.sizes[a][k - 1]) + self.tol[a]
-            if near:
-                rows |= self.meets((low, high), along, at[along])
-        return rows
+        found = self.contacts(i, j)
+        if not found:
+            return np.zeros(len(at[along]), dtype=bool)
+        if (i, j) not in self._blocks:
+            self._blocks[i, j] = tuple(np.array(side) for side in zip(*found, strict=True))
+        low, high, shift = self._blocks[i, j]
+        near, low, high = (np.abs(shift - (moved - turned)) <= self.tol).all(axis=1), low + turned, high + turned
+        for a, w in enumerate(line):
+            if a != along:
+                k, node = int(w[0]), self.nodes[a][w[0]] + turn[a]
+                near &= np.maximum(low[:, a] - node, node - high[:, a]) <= REACH*max(self.sizes[a][k], self.sizes[a][k - 1]) + self.tol[a]
+        return self.meets((low[near].T[..., None], high[near].T[..., None]), along, at[along]).any(axis=0)
 
     def between_nodes(self, a, value):
         from rfx._internal._grid_metric import node_tie_tol
@@ -528,7 +666,7 @@ def _find_joints(metal):
         sheet, normal = metal.pieces[i].solved, metal.pieces[i].solved.normal_axis
         for j, blocks in metal.partners(i).items():
             other = metal.pieces[j]
-            if other.wall or not other.blocks or not (other.solved is None or _is_flat(other.solved)):
+            if other.wall or not (isinstance(other.solved, SheetGroup) or other.blocks and (other.solved is None or _is_flat(other.solved))):
                 continue
             if _is_flat(other.solved) and other.solved.normal_axis == normal:
                 continue
@@ -697,20 +835,237 @@ def _fill_rows(metal, edges):
             edges.found[i][t][index] = True
 
 
-def join_sheets_to_metal(drawn_metal, sheets, assembly_entries, *, grid, coords, cell_sizes, domain_faces=None, pinned=()):
-    """Give each drawn sheet its joints to the metal it touches, in place in both collectors.
+def _nodes_of_others(metal, k, layout):
+    """The nodes in the window of a bend that metal drawn apart from it holds, and that no metal it touches holds in the same row.
 
-    ``drawn_metal`` lists ``(solved shape, solved form)`` for each PEC entry: a sheet, a filament or None for a solid.
-    ``pinned`` lists sheets that were given by node numbers.
+    Where metal that the bend touches is itself solved on metal drawn apart, such as a wall less than half a cell away, the two are
+    one conductor and the bend may use the nodes of both beside the contact.
     """
-    if len(drawn_metal) < 2 or not any(isinstance(solved, SheetSpec) for _, solved in drawn_metal):
+    across, window = layout.across, layout.window()
+    taken = np.zeros([len(w) for w in window], dtype=bool)
+    own = layout.nodes()
+    lo, hi = np.array([v.min() for v in own]), np.array([v.max() for v in own])
+    margin = np.array([size.max() for size in metal.sizes])
+    others = [metal.holds(metal.pieces[m], window) for m in metal.beside(lo, hi, margin) if m != k]
+    if not others:
+        return taken
+    moved = [np.round((v - metal.nodes[a][w])/(metal.period[a] or 1.)) for a, (v, w) in enumerate(zip(own, window, strict=True))]
+    rows = np.moveaxis(taken, across, 2)
+    for spot in np.argwhere(np.moveaxis(np.logical_or.reduce(others), across, 2).any(axis=2)):
+        at = np.insert(spot, across, 0)
+        for turn in np.unique(moved[across]):
+            part = moved[across] == turn
+            line = tuple(w[part] if a == across else w[at[a]:at[a] + 1] for a, w in enumerate(window))
+            by = np.array([turn if a == across else moved[a][at[a]] for a in range(3)])*metal.period
+            foreign, belongs = metal.foreign(line, across, by, ((k, (0, 0, 0)),))
+            here = [metal.nodes[a][w] + by[a] for a, w in enumerate(line)]
+            for (m, turned), there in belongs.items():
+                if m != k and (foreign & there).any():
+                    held = metal.holds(metal.pieces[m], line) & metal.reaches(m, np.multiply(turned, metal.period), here)
+                    foreign &= ~(there & held.ravel())
+            rows[tuple(spot)][part] = foreign
+    contacts = _bend_contacts(metal, k, layout, more=1)
+    pieces = [metal.holds(metal.pieces[m], layout.window(1)) for m in metal.beside(lo - margin, hi + margin, margin) if m != k and contacts]
+    inner = [np.isin(more, less) for more, less in zip(layout.nodes(1), own, strict=True)]
+    for held, there, covered, near in contacts:
+        free = held & there if not covered else np.zeros_like(held)
+        same = [(on & held & there).any(axis=(layout.along, 2), keepdims=True) for on in pieces]
+        merged = np.logical_or.reduce([on & rows for on, rows in zip(pieces, same, strict=True)])
+        apart = np.logical_or.reduce([on & ~rows for on, rows in zip(pieces, same, strict=True)])
+        free |= merged & near & there & ~apart
+        taken &= ~free[np.ix_(*inner)]
+    return taken
+
+
+def _bend_contacts(metal, k, layout, more=0):
+    """``(nodes, rows, covered, near)`` for each contact of a bend: the nodes that the other metal holds *near* it, within a cell, and its rows.
+
+    Where two drawings touch only between two rows, as a thin wire does, the contact is not *covered*. It counts for the nearest row
+    in which the other metal has a node.
+    """
+    across, own, window = layout.across, layout.nodes(more), layout.window(more)
+    found, holds = [], {}
+    for m, low, high, shift in metal._direct(k):
+        if m not in holds:
+            holds[m] = metal.holds(metal.pieces[m], window)
+        near = np.ones([len(w) for w in window], dtype=bool)
+        for a in (layout.along, 2):
+            reach = REACH*metal.sizes[a].max() + metal.tol[a]
+            near &= ((own[a] >= low[a] - reach) & (own[a] <= high[a] + reach)).reshape([-1 if b == a else 1 for b in range(3)])
+        held = near & holds[m] & metal.reaches(m, shift, own)
+        rows = metal.meets((low, high), across, own[across])
+        covered = bool(rows.any())
+        if not covered:
+            away = np.maximum(low[across] - own[across], own[across] - high[across])
+            usable = held.any(axis=(layout.along, 2)) & (away <= metal.sizes[across].max() + metal.tol[across])
+            away = np.where(usable, away, np.inf) if usable.any() else away
+            rows = away <= min(away.min(), metal.sizes[across].max()) + metal.tol[across]
+        found.append((held, rows.reshape([-1 if b == across else 1 for b in range(3)]), covered, near))
+    return found
+
+
+def _shortest_ways(metal, start, stop, free, along, z):
+    """The edges of all shortest ways over *free* nodes of one row, as marks at their lower nodes along the bend and along z."""
+    steps = [np.diff(line).reshape(shape) for line, shape in ((along, (-1, 1)), (z, (1, -1)))]
+
+    def distances(ends):
+        far = np.where(ends & free, 0., np.inf)
+        while True:
+            old = far.copy()
+            for axis, step in enumerate(steps):
+                low, high = ((slice(None),)*axis + (side,) for side in (slice(None, -1), slice(1, None)))
+                for one, other in ((low, high), (high, low)):
+                    far[one] = np.minimum(far[one], np.where(free[one], far[other] + step, np.inf))
+            if (far == old).all():
+                return far
+    out, back = distances(start), distances(stop)
+    whole = np.where(stop, out, np.inf).min()
+    marks = [np.zeros_like(free), np.zeros_like(free)]
+    if np.isfinite(whole):
+        for axis, step in enumerate(steps):
+            low, high = ((slice(None),)*axis + (side,) for side in (slice(None, -1), slice(1, None)))
+            marks[axis][low] = np.minimum(out[low] + back[high], out[high] + back[low]) + step <= whole + metal.tol.min()
+    return marks
+
+
+def _filled(drawn_metal, pinned, **lattice):
+    """The same metal with each bend filled as a solid, and with the joints that the sheets have to it there."""
+    metal = _DrawnMetal([(shape, None if isinstance(solved, SheetGroup) else solved) for shape, solved in drawn_metal], pinned, **lattice)
+    edges = _find_joints(metal)
+    for i in edges.found:
+        metal.pieces[i].solved = replace(metal.pieces[i].solved, joints=edges.sheet(i))
+    return metal
+
+
+def _open_columns(metal, filled, k, layout):
+    """``(row, node along the bend, held)`` of each contact at which the filled bend shares a node with the other metal and the sheet does not.
+
+    A point where two drawings touch stands for the node columns within half a cell of it at which the filled bend is joined, or for
+    the nearest one within a cell. So each foot of a wire is asked for by itself. ``held`` marks the nodes of the other metal.
+    """
+    window, own = layout.window(), layout.nodes()
+    mine, solid = metal.holds(metal.pieces[k], window), filled.holds(filled.pieces[k], window)
+    solid = solid & filled.reaches(k, np.zeros(3), own)
+    found = []
+    for m, turn in dict.fromkeys((m, metal.turned(shift)) for m, _, _, shift in metal._direct(k)):
+        shift = np.multiply(turn, metal.period)
+        there = metal.reaches(m, shift, own)
+        theirs = metal.holds(metal.pieces[m], window) & there
+        joined = (solid & filled.holds(filled.pieces[m], window) & there).any(axis=2)
+        lost = joined & ~(mine & theirs).any(axis=2)
+        if not lost.any():
+            continue
+        columns = np.argwhere(joined)
+        at = np.stack([own[a][columns[:, a]] for a in range(2)], axis=1)
+        asked = np.zeros_like(joined)
+        for point in metal.touch(metal.pieces[k], metal.pieces[m], shift).points:
+            away = np.max([np.abs(at[:, a] - point[a])/_cell_at(own[a], point[a]) for a in range(2)], axis=0)
+            near = columns[away <= max(.5, min(away.min(), 1.)) + ARC_TOUCH_REL]
+            asked[near[:, 0], near[:, 1]] = True
+        for i, j in np.argwhere(asked & lost):
+            found.append(((j, i) if layout.along == 0 else (i, j)) + (theirs,))
+    return found
+
+
+def _cell_at(line, value):
+    k = int(np.clip(np.searchsorted(line, value) - 1, 0, len(line) - 2))
+    return line[k + 1] - line[k]
+
+
+def _reach_contacts(metal, fill):
+    """Lead each bend, over the shortest free way, to the metal it touches where the filled bend is joined to it and the sheet is not yet.
+
+    ``fill`` gives the same metal with filled bends. It is asked only where a bend touches other metal.
+    """
+    touching = [k for k, piece in enumerate(metal.pieces[:metal.count]) if getattr(piece.solved, "layout", None) is not None and metal._direct(k)]
+    if not touching:
         return
-    metal = _DrawnMetal(drawn_metal, pinned, grid=grid, coords=coords, cell_sizes=cell_sizes, domain_faces=domain_faces)
+    filled, changed = fill(), {}
+    for k in touching:
+        piece = metal.pieces[k]
+        layout = piece.solved.layout
+        if not (open_ := _open_columns(metal, filled, k, layout.frame())):
+            continue
+        frame, across = layout.frame(), layout.across
+        own = frame.nodes()
+        mine = np.moveaxis(metal.holds(piece, frame.window()), across, 1)
+        taken = np.moveaxis(_nodes_of_others(metal, k, frame), across, 1)
+        marks = [np.zeros_like(mine), np.zeros_like(mine)]
+        for r, node, theirs in open_:
+            held, around = np.moveaxis(theirs, across, 1)[:, r], np.zeros_like(mine[:, 0])
+            for wide in (0, 1):
+                around[max(node - wide, 0):node + wide + 1] = True
+                ways = _shortest_ways(metal, mine[:, r], held & around, around & ~taken[:, r], own[layout.along], own[2])
+                if any(way.any() for way in ways):
+                    break
+            for mark, way in zip(marks, ways, strict=True):
+                mark[:, r] |= way
+        if marks[0].any() or marks[1].any():
+            changed[k] = layout.reach(*marks)
+    before = {k: metal.pieces[k].solved for k in changed}
+    for k, group in changed.items():
+        metal.pieces[k].solved = group
+    for k in [k for k, group in changed.items() if _links_meet_others(metal, k, group.layout)]:
+        metal.pieces[k].solved = before[k]
+
+
+def _links_meet_others(metal, k, layout):
+    """Whether an edge that leads a bend to a contact ends on metal drawn apart from it, which another bend has reached at the same time."""
+    ends = np.logical_or.reduce([m | np.roll(m, 1, axis=a) for m, a in ((layout.bridges, 0), (layout.risers, 2))])
+    return bool((ends & np.moveaxis(_nodes_of_others(metal, k, layout.frame()), layout.across, 1)).any())
+
+
+def _fit_bends(metal):
+    """Keep each bend off the nodes of metal drawn apart from it."""
+    bends = [k for k, piece in enumerate(metal.pieces[:metal.count]) if getattr(piece.solved, "layout", None) is not None]
+    for _ in range(3):
+        now = {}
+        for k in bends:
+            layout = metal.pieces[k].solved.layout
+            if (fitted := layout.avoid(_nodes_of_others(metal, k, layout))) is not None:
+                now[k] = fitted
+        if not now:
+            break
+        for k, group in now.items():
+            metal.pieces[k].solved = group
+
+
+def _swap(items, old, new):
+    """Put *new* where *old* stands in a list, by identity."""
+    gone = {id(item) for item in old}
+    at = next((n for n, item in enumerate(items) if id(item) in gone), None)
+    if at is not None:
+        items[at:] = [*new, *(item for item in items[at:] if id(item) not in gone)]
+
+
+def join_sheets_to_metal(drawn_metal, sheets, shapes, assembly_entries, *, grid, coords, cell_sizes, domain_faces=None, pinned=()):
+    """Give each drawn sheet its joints to the metal it touches, in place in the three collectors.
+
+    ``drawn_metal`` lists ``(solved shape, solved form)`` for each PEC entry: a sheet, a group of sheets, a filament or None for a
+    solid. ``pinned`` lists sheets that were given by node numbers.
+    """
+    sheeted = [solved for _, solved in drawn_metal if isinstance(solved, (SheetGroup, SheetSpec))]
+    if not any(isinstance(solved, SheetGroup) for solved in sheeted) and (len(drawn_metal) < 2 or not sheeted):
+        return
+    lattice = dict(grid=grid, coords=coords, cell_sizes=cell_sizes, domain_faces=domain_faces)
+    metal = _DrawnMetal(drawn_metal, pinned, **lattice)
     if min(metal.shape) < 2:
         return
+    first = {k: piece.solved for k, piece in enumerate(metal.pieces[:metal.count])}
+    _fit_bends(metal)
     edges = _find_joints(metal)
-    joined = {id(metal.pieces[i].solved): replace(metal.pieces[i].solved, joints=edges.sheet(i)) for i in edges.found}
-    sheets[:] = [joined.get(id(sheet), sheet) for sheet in sheets]
-    if joined and assembly_entries is not None:
-        assembly_entries[:] = [(key, cells, joined.get(id(sheet), sheet), wire, shape)
+    joined = {i: replace(metal.pieces[i].solved, joints=edges.sheet(i)) for i in edges.found}
+    for i, sheet in joined.items():
+        metal.pieces[i].solved = sheet
+    _reach_contacts(metal, lambda: _filled(drawn_metal, pinned, **lattice))
+    changed = {}
+    for k, old in first.items():
+        new = metal.pieces[k].solved
+        if new is not old:
+            changed[id(old)] = new
+            _swap(sheets, sheet_members(old), sheet_members(new))
+            if isinstance(old, SheetGroup):
+                _swap(shapes, old.boxes, new.boxes)
+    if changed and assembly_entries is not None:
+        assembly_entries[:] = [(key, cells, changed.get(id(sheet), sheet), wire, shape)
                                for key, cells, sheet, wire, shape in assembly_entries]

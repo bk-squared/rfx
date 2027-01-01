@@ -981,9 +981,7 @@ FENCE_REGISTRY: dict[tuple[str, str, str], tuple[str, str]] = {
         ("tests.unit.runners.test_forward_subpixel_smoothing",
          "test_surface_impedance_smoothing_refusal_matches_run"),
     ("rfx/runners/distributed_v2.py", "run_distributed", "uniform multi-device TF/SF step"):
-        ("tests.contracts.test_multidevice_f0_sheets", "test_legacy_refuses_sheet_before_step"),
-    ("rfx/stepping/slab_wrap.py", "runner_step_kind", "graded multi-device legacy step"):
-        ("tests.contracts.test_multidevice_f0_sheets", "test_legacy_refuses_sheet_before_step"),
+        ("tests.contracts.test_multidevice_f0_sheets", "test_uniform_tfsf_refuses_sheet_before_step"),
     ("rfx/model/distributed_ports.py", "assemble",
      "graded multi-device design region (pec_occupancy_override)"):
         ("tests.contracts.test_design_region_admission", "test_path_two_device_graded_refuses"),

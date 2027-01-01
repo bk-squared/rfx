@@ -16,7 +16,6 @@ DOMAIN = (20 * MM, 20 * MM, 10 * MM)
 SHEET = Box((4 * MM, 4 * MM, 5 * MM), (12 * MM, 12 * MM, 5 * MM))
 VOLUME = Box((4.2 * MM, 4.2 * MM, 2 * MM), (11.8 * MM, 11.8 * MM, 5 * MM))
 DISC = Cylinder((8 * MM, 8 * MM, 5 * MM), 3.8 * MM, 0)
-DISC_MISS = 100 * (np.sqrt(40.4 / (np.pi * 3.8**2)) - 1)
 
 
 def _sim(snap="declared", **profiles):
@@ -198,45 +197,105 @@ def test_disc_stamps_exact_clipped_edges(impedance):
     faces = expected_u[:, :-1] & expected_u[:, 1:] & expected_v[:-1] & expected_v[1:]
     assert int(expected_u.sum()) == int(expected_v.sum()) == 38
     assert int(faces.sum()) == 32
-    perimeter = sum(np.count_nonzero(np.diff(np.pad(faces.astype(int), 1), axis=a))
-                    for a in (0, 1))
-    effective = (faces.sum() + .35 * perimeter) * MM**2
-    assert effective == pytest.approx(40.40 * MM**2)
-    assert entity.realized_footprint_area_m2 == pytest.approx(effective)
+    assert entity.realized_footprint_area_m2 is None
+    assert entity.stepped_cell == pytest.approx(MM)
 
 
-@pytest.mark.parametrize("snap,severity", [("strict", "error"), ("declared", "warning")])
+@pytest.mark.parametrize("snap", ["strict", "declared"])
 @pytest.mark.parametrize("primitive", ["pec", "f0", "mesh", "custom"])
-def test_non_box_sheet_size_verdict(snap, severity, primitive):
+def test_a_round_sheet_gets_no_size_and_no_refusal(snap, primitive):
+    """Where the fields end on its steps depends on the mode (#1958)."""
     sim = _sim(snap)
     shape = _mesh_disc() if primitive == "mesh" else MeasuredDisc() if primitive == "custom" else DISC
     sim.add_thin_conductor(shape, surface_impedance_f0=5e9 if primitive == "f0" else None)
     report = sim.preflight()
-    issue, = report.by_code("sheet_effective_size")
-    assert issue.severity == severity
+    issue, = report.by_code("sheet_outline_unjudged")
+    assert issue.severity == "warning" and issue.scope == "object"
+    assert "Its cells are up to 1 mm wide" in str(issue)
+    assert not report.by_code("sheet_effective_size") and not report.by_code("sheet_size_unjudged")
     assert not [issue for issue in report.by_code("realization") if issue.severity == "error"]
     record = sim.realized_geometry()
     row = next(row for row in record.realization_table.rows if row.label == "thin_conductor[0]")
     entity = record.entities[0]
-    miss = 100 * (np.sqrt(entity.realized_footprint_area_m2 / entity.declared_footprint_area_m2) - 1)
-    assert abs(miss) > 1
-    assert row.area_miss_percent == pytest.approx(miss)
-    if primitive in ("pec", "f0"):
-        assert entity.realized_footprint_area_m2 == pytest.approx(40.4 * MM**2)
-        assert miss == pytest.approx(DISC_MISS)
+    assert entity.realized_footprint_area_m2 is None and row.area_miss_percent is None
+    assert entity.declared_footprint_area_m2 == pytest.approx(np.pi * (3.8 * MM)**2, rel=1e-3)
     fidelity = next(item for item in sim.fidelity_report(print_report=False)
                     if item["entity"].startswith("thin_conductor[0]"))
-    assert fidelity["area_miss_percent"] == pytest.approx(miss)
-    assert [f["severity"] for f in fidelity["findings"]
-            if f["kind"] == "sheet_effective_size"] == [severity]
-    if snap == "declared":
-        _run_and_forward(sim)
-    else:
-        sim.add_source((2 * MM, 2 * MM, 7 * MM), component="ex")
-        with pytest.raises(ValueError, match="sheet equivalent linear size"):
-            sim.run(n_steps=1, compute_s_params=False)
-        with pytest.raises(ValueError, match="sheet equivalent linear size"):
-            sim.forward(n_steps=1)
+    assert fidelity["area_miss_percent"] is None
+    assert [(f["kind"], f["severity"]) for f in fidelity["findings"] if f["kind"].startswith("sheet_")] == [
+        ("sheet_outline_unjudged", "warning")]
+    _run_and_forward(sim)
+    for call in (sim.run, sim.forward):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            call(n_steps=12)
+        assert len([w for w in caught if "its outline is round or slanted" in str(w.message)]) == 1
+
+
+class Cut:
+    """A flat sheet of the user's own: a rule on x and y, its plane, its bounding box and its area."""
+
+    def __init__(self, rule, z, lo, hi, area):
+        self.rule, self.z, self.lo, self.hi, self.area = rule, z, lo, hi, area
+
+    def bounding_box(self):
+        return (*self.lo, self.z), (*self.hi, self.z)
+
+    def mask_on_coords(self, x, y, z):
+        x, y, z = np.asarray(x), np.asarray(y), np.asarray(z)
+        return self.rule(x[:, None, None], y[None, :, None]) & (np.abs(z - self.z) < 1e-9)[None, None, :]
+
+    def footprint_area(self, normal_axis):
+        return self.area
+
+
+def _outline_codes(shape, domain, dx=MM):
+    sim = Simulation(5e9, domain, boundary="pec", dx=dx)
+    sim.add_thin_conductor(shape)
+    return [(issue.code, issue.severity) for issue in sim.preflight()
+            if issue.code in ("sheet_effective_size", "sheet_outline_unjudged", "sheet_size_unjudged")]
+
+
+STRIP = Cut(lambda x, y: (abs(x - y) <= 2 * np.sqrt(2) * MM) & (abs(x + y - 100 * MM) <= 80 * MM), 4 * MM,
+            (8 * MM, 8 * MM), (92 * MM, 92 * MM), 4 * 80 * np.sqrt(2) * MM**2)
+RING = Cut(lambda x, y: abs(np.hypot(x - 50 * MM, y - 50 * MM) - 40 * MM) <= 2 * MM, 4 * MM,
+           (8 * MM, 8 * MM), (92 * MM, 92 * MM), 2 * np.pi * 40 * 4 * MM**2)
+SLOTTED = Cut(lambda x, y: (abs(x - 50 * MM) <= 40 * MM) & (abs(y - 50 * MM) <= 40 * MM)
+              & ~((abs(x - y) <= 2 * MM) & (abs(x + y - 100 * MM) <= 40 * MM)), 4 * MM,
+              (10 * MM, 10 * MM), (90 * MM, 90 * MM), 6400 * MM**2 - 4 * 20 * np.sqrt(2) * np.sqrt(2) * MM**2)
+
+
+@pytest.mark.parametrize("shape", [STRIP, RING, SLOTTED], ids=["strip", "ring", "slot"])
+def test_a_narrow_round_or_slanted_part_of_a_wide_sheet_is_named(shape):
+    """4 cells of metal, or of slot, decide the result however wide the whole drawing is."""
+    assert _outline_codes(shape, (100 * MM, 100 * MM, 8 * MM)) == [("sheet_outline_unjudged", "warning")]
+
+
+@pytest.mark.parametrize("width", [0.02, 0.05, 0.1, 0.15, 0.3, 1.])
+def test_a_straight_slot_is_straight_and_a_round_hole_is_not_at_any_place(width):
+    """Slots and holes of 0.02 to 1 % of the sheet, in a wide sheet."""
+    from rfx.geometry.coverage import straight_outline
+
+    def sheet(opening):
+        return Cut(lambda x, y: (x >= 0) & (x <= 100 * MM) & (y >= 0) & (y <= 100 * MM) & ~opening(x, y), 0.,
+                   (0., 0.), (100 * MM, 100 * MM), 1e4 * MM**2)
+
+    for x0, y0 in np.random.default_rng(0).uniform(20 * MM, 80 * MM, (6, 2)):
+        slot = sheet(lambda x, y: (abs(x - x0) <= width * MM / 2) & (abs(y - y0) <= 10 * MM))
+        gaps = sheet(lambda x, y: (abs(x - x0) >= 0.5 * MM) & (abs(x - x0) <= (0.5 + width) * MM))
+        assert straight_outline(slot, 2) and straight_outline(gaps, 2)
+        if width >= 0.3:
+            assert not straight_outline(sheet(lambda x, y: np.hypot(x - x0, y - y0) <= width * MM / 2), 2)
+
+
+@pytest.mark.parametrize("shape", [
+    Cut(lambda x, y: (abs(x - 15 * MM) <= 8 * MM) & (abs(y - 15 * MM) <= 8 * MM), 4 * MM,
+        (7 * MM, 7 * MM), (23 * MM, 23 * MM), 256 * MM**2),
+    Cut(lambda x, y: (abs(x - 15 * MM) <= 8 * MM) & (abs(y - 15 * MM) <= 8 * MM)
+        & ~((x > 15 * MM) & (y > 15 * MM)), 4 * MM, (7 * MM, 7 * MM), (23 * MM, 23 * MM), 192 * MM**2)],
+    ids=["rectangle", "L"])
+def test_a_straight_sheet_of_any_shape_keeps_its_size_check(shape):
+    assert _outline_codes(shape, (30 * MM, 30 * MM, 8 * MM)) == [("sheet_effective_size", "error")]
 
 
 def test_custom_sheet_without_area_emits_unjudged():

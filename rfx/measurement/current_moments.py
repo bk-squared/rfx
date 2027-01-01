@@ -601,8 +601,8 @@ def slab_curl_h(state, monitor: CurrentMomentMonitor, *, mu=None):
     """``curl_h (B/mu0)`` at the slab's E edges, with the E update stencil.
 
     Backward staggered differences divided by the E-update spacing — the
-    slab-local spelling of ``rfx.core.yee.curl_h`` (uniform) and
-    ``curl_h_nu`` (graded). No index-0 case appears because the builder
+    slab-local spelling of ``rfx.core.yee.curl_h`` with a uniform width or
+    the graded inverse duals. No index-0 case appears because the builder
     refuses a slab that starts at index 0.
     """
     m = monitor
@@ -1044,12 +1044,9 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
         if getattr(pe, "mode", "laplace") == "eigenmode":
             raise RfxUnsupported(
                 f"the current-moment monitor is not supported with the "
-                f"microstrip port {pe.name!r} in mode='eigenmode': that "
-                "mode is unsupported by this monitor, including passive ports. "
-                "An active eigenmode launch adds a magnetic source on its H edges, "
-                "which J = curl_h (B/mu0) - eps0 dE/dt does not contain. "
-                "mode='laplace' (the default) drives E only and is "
-                "supported.")
+                f"microstrip port {pe.name!r} in mode='eigenmode', even when passive. "
+                "The transverse current sheet reaches outside the monitor slab. "
+                "Use mode='laplace' inside the slab.")
 
     nonuniform = getattr(grid, "dx_arr", None) is not None
     periodic = sim._periodic_flags()
@@ -1187,12 +1184,9 @@ def _msl_port_edges(grid, pe, eps_r):
     """Every E edge a microstrip port's launch and matched load sit on.
 
     The runners stamp the port's termination conductivity and, when it is
-    excited, its source increment on the substrate-normal edges of the feed
-    plane: wherever the static-Laplace profile is non-zero, over a window one
-    substrate height wider than the trace on each side (``mode="laplace"``
-    everywhere, and ``"uniform"`` on the graded runner), or over the trace
-    width alone (``mode="uniform"`` on the uniform runners). The union of
-    the two is returned, so the answer does not depend on the lane. The
+    excited, its source increment on the substrate-normal edges between
+    ground and strip in the feed plane. ``mode="eigenmode"`` also drives a
+    window one substrate height wider than the trace on each side. Its
     profile is solved here as the runners solve it, with the permittivity
     they read: the port's ``eps_r_sub``, else ``eps_r`` (the assembled
     permittivity) at the feed's centre edge.
@@ -1203,6 +1197,8 @@ def _msl_port_edges(grid, pe, eps_r):
     port = msl_port_from_entry(pe)
     c = "xyz".index(msl_normal_component(port)[-1])
     edges = {tuple(int(v) for v in e) for e in _msl_yz_cells(grid, port)}
+    if pe.mode != "eigenmode":
+        return c, sorted(edges)
     if pe.eps_r_sub is not None:
         eps_r_sub = float(pe.eps_r_sub)
     else:

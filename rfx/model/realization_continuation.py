@@ -1,8 +1,14 @@
-"""Host-only ownership metadata following the absorber's material selection."""
+"""Host-only ownership metadata following the absorber's material selection.
+
+``continued`` names the absorber faces behind which a body owns any cell, for
+readers that rebuild the layers. ``seen_continued`` names those where it owns a
+cell that no metal fills inside the walls, for the check of a half-space.
+``metal_planes`` holds the metal cells of each last absorber plane there.
+"""
 import numpy as np
 
 
-def retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, pole_mask, chi3=None, carried=()):
+def retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, pole_mask, chi3=None, carried=(), metal=None):
     from rfx.core.jax_utils import is_tracer
     pads = [(getattr(grid, f"pad_{a}_lo"), getattr(grid, f"pad_{a}_hi")) for a in "xyz"]
     masks = dict(geometry_masks or ())
@@ -51,7 +57,11 @@ def retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, pole_mask
                 for array in (owner, vacuum, relaxing, pole):
                     array[outer] = np.where(use_inner, array[inner], array[outer])
             fill(outer, slab(n-hi, n))
-    continued = {}
+    inner = [slice(lo, n - hi - 1) if n - lo - hi > 1 and "xyz"[a] not in getattr(grid, "periodic_axes", "")
+             else slice(None) for a, (n, (lo, hi)) in enumerate(zip(grid.shape, pads))]
+    continued, metal_planes = {}, {}
+    seen: dict = {}
+    metal = None if metal is None or is_tracer(metal) else np.asarray(metal)
     for axis, (lo, hi) in enumerate(pads):
         for side, depth in enumerate((lo, hi)):
             if depth:
@@ -60,5 +70,14 @@ def retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, pole_mask
                 for index in np.unique(owner[tuple(region)]):
                     if index >= 0:
                         continued.setdefault(int(index), []).append(2*axis+side)
+                last = list(inner)
+                last[axis] = -1 if side else 0
+                plane = owner[tuple(last)]
+                if metal is not None:
+                    metal_planes[axis, "hi" if side else "lo"] = np.array(metal[tuple(last)])
+                    plane = plane[~metal[tuple(last)]]
+                for index in np.unique(plane):
+                    if index >= 0:
+                        seen.setdefault(int(index), []).append(2*axis+side)
     from rfx.model.realization_integrals import quantities
-    quantities(grid, create=True)["continued"] = continued
+    quantities(grid, create=True).update(continued=continued, seen_continued=seen, metal_planes=metal_planes)

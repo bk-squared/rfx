@@ -29,6 +29,7 @@ from rfx.boundaries._plane_mask import (
 )
 from rfx.core.jax_utils import is_tracer as _is_tracer
 from rfx.core.yee import _shift_bwd, _shift_fwd
+from rfx.errors import DesignBoxRefusal
 
 
 def apply_pec(state, axes: str = "xyz") -> object:
@@ -362,6 +363,30 @@ def joined_footprint(sheet, periodic, *, whole_rows=False):
                 reached |= row & np.all(joined | ~row, axis=1 - t, keepdims=True)
         joined = joined & reached
     return SheetFootprint(sheet.footprint.shape, sheet.normal_axis, sheet.plane, own | joined)
+
+
+@dataclass(frozen=True)
+class SheetGroup:
+    """The PEC sheets of one declared shape, the zero-thickness Box of each, and the layout that built them."""
+    parts: tuple[SheetSpec, ...]
+    boxes: tuple
+    layout: object = None
+
+
+def metal_faces(edges, periodic):
+    """Faces of the mesh with metal on all four edges, one array per normal axis, at the face's lowest corner."""
+    faces = []
+    for a in range(3):
+        u, v = (t for t in range(3) if t != a)
+        faces.append(edges[u] & _shift(edges[u], v, periodic, -1, xp=np) & edges[v] & _shift(edges[v], u, periodic, -1, xp=np))
+    return tuple(faces)
+
+
+def sheet_members(sheet):
+    """The single sheets of a declaration's sheet product, none for ``None``."""
+    if sheet is None:
+        return ()
+    return sheet.parts if isinstance(sheet, SheetGroup) else (sheet,)
 
 
 @dataclass(frozen=True)
@@ -883,7 +908,7 @@ def realized_pec_edge_masks(cell_mask: jax.Array | np.ndarray | None, sheets: It
     faces on every axis; a sheet is one plane with its normal edge live;
     the rule is invariant under mirror and axis permutation.
     """
-    sheets = list(sheets or ())
+    sheets = [part for sheet in (sheets or ()) for part in sheet_members(sheet)]
     sheets += [sheet.joints for sheet in sheets if sheet.joints is not None]
     wires = list(wires or ())
     if view is not None and periodic[0]:
@@ -1301,7 +1326,7 @@ def pec_occupancy_box_keep(box, design_occupancy, *, shape, dtype,
     no lane exercises a periodic occupancy design today.
     """
     if any(periodic):
-        raise NotImplementedError(
+        raise DesignBoxRefusal(
             "a design occupancy box does not support periodic axes: "
             f"periodic={tuple(bool(p) for p in periodic)}. The incident rule "
             "wraps across the seam there, so the box's one-cell window is no "

@@ -76,11 +76,10 @@ import math
 
 import numpy as np
 
-from rfx._internal._grid_metric import NODE_TIE_REL, node_tie_tol
+from rfx._internal._grid_metric import node_tie_tol
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxRefusal
 from rfx.geometry.composite import add_numbers, entry_labels
-from rfx.geometry.csg import Box
 from rfx.model.point_placement import admit_point
 from rfx.preflight._common import (
     _ABSORBER_PROXIMITY_CELLS,
@@ -814,35 +813,66 @@ def _validate_cfg_geometry_in_cpml(
             )
 
 
+def _smoothed_pad_faces(sim, root):
+    """Faces across which the smoothed path extends each body, from the shapes it averages."""
+    from rfx.geometry.smoothing import smoothed_shape_pairs
+    faces: dict = {}
+    try:
+        _, sim._preflight_seam_findings = smoothed_shape_pairs(sim, root.grid, continued_faces=faces)
+    except (ValueError, NotImplementedError, KeyError, IndexError):
+        return {}
+    return faces
+
+
+def _answers_of(values, smoothing, freq_max):
+    """Whether the extended shape, and whether the cells, put this body into the absorber.
+
+    ``values`` are eps_r, sigma, mu_r and chi3. The permittivity follows the
+    shape. A conductivity follows it up to a loss tangent of ``2 * LAW_ALONE``
+    and its cells from ``LAW_ALONE`` on (:mod:`rfx.model.loss_fade`);
+    ``"kottke_pec"`` leaves every conductivity to the cells.
+    """
+    from rfx.geometry._lossy_edges import loss_factor_per_sigma
+    from rfx.model.loss_fade import LAW_ALONE
+    eps_r, sigma, mu_r, chi3 = values
+    tangent = sigma * loss_factor_per_sigma(freq_max / 2) / eps_r
+    averaged = smoothing != "kottke_pec"
+    return (eps_r != 1.0 or averaged and 0.0 < tangent < 2 * LAW_ALONE,
+            mu_r != 1.0 or chi3 != 0.0 or sigma != 0.0 and (tangent > LAW_ALONE or not averaged))
+
+
 def _validate_cfg_body_flush_on_absorber(
     self, _w, cpml_thickness, cpml_thick_lo, cpml_thick_hi,
 ) -> None:
     """Warn when an absorber continues a static body's thin dimension as a half-space.
 
-    The pad continues a body's static eps_r/sigma/mu_r at a lo face
-    (``_extend_lo``, ``rfx/geometry/rasterize_grid.py:1579``) and, for a body
-    ending at a hi face, through the promotion (``_extend_hi``,
-    ``:1587``); ``rfx/model/materials.py:353`` calls them. PEC is continued
-    too, but no field lies behind it, so PEC is skipped. A body with a
-    Lorentz or Drude pole is skipped too: its hi pad stays background and its
-    lo pad carries the statics without the poles, which
-    ``dispersive_pole_at_absorber_face`` reports with that mechanism. Face
-    distances and half-cell windows use the realized interior cells.
-    A Box rasterizes half-open on nodes, holding its lo-face node and, at a hi face, the node one cell in, while other shapes sample cell centres.
+    Assembly records the pad owners after material sampling, paint order and
+    high-face promotion in ``retain_continuation``. With smoothing the extended
+    shapes answer for each coefficient that it averages (``_answers_of``) and
+    the owners for the others. Metal hides a body in both. The drawn bounds identify
+    only the thin axes, and a body drawn through all layers: that declares the half-space,
+    and ``geometry_in_absorber`` reports it. PEC has no field behind it, and Lorentz
+    and Drude bodies have their own ``dispersive_pole_at_absorber_face`` advisory.
     """
     if cpml_thickness <= 0 or not self._geometry:
         return
     faces = _absorber_faces(self, cpml_thick_lo, cpml_thick_hi,
                             "_validate_cfg_body_flush_on_absorber")
+    from rfx.model.realization_integrals import quantities
+    ctx = self._campaign_ctx()
+    root = ctx.realized(defer_warnings=True) if ctx.error is None else None
+    continued = quantities(root.grid).get("seen_continued") if root is not None else None
+    smoothing = getattr(self, "_preflight_smoothing", False)
+    smoothed = None
     per_face = {}
     for idx, entry in enumerate(self._geometry):
         mat = self._resolve_material(entry.material_name)
-        values = (mat.eps_r, mat.sigma, mat.mu_r)
+        values = (mat.eps_r, mat.sigma, mat.mu_r, mat.chi3)
         if any(is_tracer(v) for v in values):
             not_judged(None, "_validate_cfg_body_flush_on_absorber")
             continue
         if (values[1] >= 1e6 or mat.lorentz_poles
-                or values == (1.0, 0.0, 1.0) and not mat.debye_poles):
+                or values == (1.0, 0.0, 1.0, 0.0) and not mat.debye_poles):
             continue
         try:
             lo, hi = entry.shape.bounding_box()
@@ -852,16 +882,22 @@ def _validate_cfg_body_flush_on_absorber(
             not_judged(None, "_validate_cfg_body_flush_on_absorber")
             continue
         extents = [abs(float(hi[a]) - float(lo[a])) for a in range(3)]
-        box = isinstance(entry.shape, Box)
         for ax, side, bound, width in faces:
-            if extents[ax] > (1 + 1e-9) * min(extents):
+            past, depth = ((bound - min(lo[ax], hi[ax]), cpml_thick_lo[ax]) if side == "lo" else
+                           (max(lo[ax], hi[ax]) - bound, cpml_thick_hi[ax]))
+            if extents[ax] > (1 + 1e-9) * min(extents) or float(past) >= depth - width / 2:
                 continue
-            coord = min(lo[ax], hi[ax]) if side == "lo" else max(lo[ax], hi[ax])
-            offset = float(coord) - bound
-            tie = NODE_TIE_REL * width
-            if (abs(offset) <= width / 2 if not box else
-                    -width / 2 <= offset <= tie if side == "lo" else
-                    -width + tie < offset <= width / 2):
+            if continued is None:
+                not_judged(None, "_validate_cfg_body_flush_on_absorber")
+                break
+            reaches = 2 * ax + (side == "hi") in continued.get(idx, ())
+            if smoothing and not mat.debye_poles:
+                if smoothed is None:
+                    smoothed = _smoothed_pad_faces(self, root)
+                if idx in smoothed:
+                    by_shape, by_cells = _answers_of(values, smoothing, self._freq_max)
+                    reaches = by_cells and reaches or by_shape and (ax, side) in smoothed[idx]
+            if reaches:
                 per_face.setdefault((ax, side), []).append(
                     (extents[ax], idx, type(entry.shape).__name__, entry.material_name))
     numbers = add_numbers(self)
@@ -926,18 +962,16 @@ def _validate_cfg_dielectric_at_absorber_seam(self, _w) -> None:
         not_judged(None, "_validate_cfg_dielectric_at_absorber_seam")
         return
 
-    try:
-        grid = (self._build_nonuniform_grid()
-                if any(p is not None for p in profiles)
-                else self._build_grid())
-    except (ValueError, IndexError):
-        return
-
     from rfx.geometry.smoothing import pad_values, smoothed_shape_pairs
-    try:
-        _pairs, unextendable = smoothed_shape_pairs(self, grid)
-    except (ValueError, NotImplementedError, KeyError, IndexError):
-        return
+    unextendable = getattr(self, "_preflight_seam_findings", None)
+    if unextendable is None:
+        try:
+            grid = (self._build_nonuniform_grid()
+                    if any(p is not None for p in profiles)
+                    else self._build_grid())
+            _, unextendable = smoothed_shape_pairs(self, grid)
+        except (ValueError, NotImplementedError, KeyError, IndexError):
+            return
     if not unextendable:
         return
 
@@ -1001,6 +1035,17 @@ def _validate_cfg_port_conductor_continues(self, _w) -> None:
         not_judged(None, "_validate_cfg_port_conductor_continues")
         return
     for collection, index, port in ports:
+        if collection == "_msl_ports" and port.mode == "eigenmode":
+            from rfx.sources.msl_mode_launch import rear_depth
+            depth = rear_depth(grid, port)
+            if 0 < depth < 16:
+                _w.warn(PreflightWarning(
+                    f"MSL port {port.name!r} has {depth} absorber cells behind the feed. "
+                    "Use at least 16 cells for mode='eigenmode'.",
+                    **finding_subjects(self, objects=(port,)), code="msl_mode_absorber_depth",
+                    loc=f"{collection}[{index}]", source="_validate_cfg_port_conductor_continues"),
+                    stacklevel=3)
+            continue
         if port_termination_references(self, collection, port, grid):
             continue
         terminals = port_terminal_points(collection, port, grid, nodes)

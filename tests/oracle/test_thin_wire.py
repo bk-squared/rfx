@@ -257,7 +257,9 @@ def test_right_angle_pin_storage_and_shared_face(arm, pin):
     electric, magnetic = _realize(sim)
     expected = 1 + (2/math.pi)*math.log(math.exp(-np.euler_gamma)/math.sqrt(8)/min(arm, pin))
     assert float(magnetic["mu_h"][0][4, 4, 4]) == pytest.approx(2*expected)
-    assert [float(electric["eps_e"][1][4, 4, k]) for k in (4, 5)] == [4., 4.]
+    beside = 1 + (2/math.pi)*math.log(math.exp(-np.euler_gamma)/math.sqrt(8)/arm)
+    assert float(electric["eps_e"][1][4, 4, 4]) == 4.
+    assert float(electric["eps_e"][1][4, 4, 5]) == pytest.approx(4/beside)
 
 
 def test_junction_uses_the_normal_segment():

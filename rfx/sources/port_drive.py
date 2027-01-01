@@ -1,11 +1,12 @@
 """Stamped-load source-voltage drive for ports."""
 
+from contextvars import ContextVar
 import dataclasses
 
 import jax
 import jax.numpy as jnp
 
-from rfx.core.jax_utils import rounded_value
+from rfx.core.jax_utils import is_tracer, rounded_value
 from rfx.model.materials import e_update_coefficient_at, electric_grid_kwargs
 from rfx.sources._sampling import concrete_waveform_eval
 
@@ -47,6 +48,10 @@ class PreparedDrive:
     samples: jax.Array
 
 
+_BUILT_SAMPLES = ContextVar("rfx_port_drive_samples", default=None)
+"""Concrete samples of the source list being built: the live edges of a port share one excitation."""
+
+
 def drive_samples(excitation, dt, n_steps, dtype):
     """The port's open-circuit source voltage ``w(n dt)``, as the run applies it."""
     if isinstance(excitation, PreparedDrive):
@@ -56,6 +61,20 @@ def drive_samples(excitation, dt, n_steps, dtype):
     with concrete_waveform_eval(excitation, dt):
         times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * dt
         return jax.vmap(excitation)(times)
+
+
+def _shared_samples(excitation, dt, n_steps, dtype):
+    """:func:`drive_samples`, evaluated once per excitation while a source list is built."""
+    built = _BUILT_SAMPLES.get()
+    if built is None or is_tracer(dt):
+        return drive_samples(excitation, dt, n_steps, dtype)
+    key = id(excitation), float(dt), n_steps, jnp.dtype(dtype)
+    if key in built:
+        return built[key][1]
+    samples = drive_samples(excitation, dt, n_steps, dtype)
+    if not is_tracer(samples):
+        built[key] = excitation, samples
+    return samples
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -106,7 +125,7 @@ def port_drive_waveform(grid, cell, component, excitation, n_steps, materials,
     if n_steps is None:
         samples = excitation(time)
     else:
-        samples = drive_samples(excitation, grid.dt, n_steps, dtype)
+        samples = _shared_samples(excitation, grid.dt, n_steps, dtype)
     from rfx.model.host_assembly import assembly_device, coefficient_device
     from rfx.stepping.slab import place
     if assembly_device() is not None:
@@ -133,11 +152,24 @@ class PortSourceQueue(list):
         from functools import partial
         self.append(partial(builder, *args, **kwargs))
 
-    def resolve(self, materials):
+    def resolve(self, materials, *, shared=False):
+        """Build every source. ``shared`` keeps equal pulses once, for a loop that reads
+        :func:`rfx.model.source_coefficients.shared_drive_table`."""
+        if shared:
+            from rfx.core.drives import shared_pulses
+            with shared_pulses():
+                return self.resolve(materials)
         if self._preparation is not None:
             return self._preparation.sources(self)
         from functools import partial
         from rfx.api._source_semantics import guard_float16_drive
+        token = _BUILT_SAMPLES.set({})
+        try:
+            return self._built(materials, partial, guard_float16_drive)
+        finally:
+            _BUILT_SAMPLES.reset(token)
+
+    def _built(self, materials, partial, guard_float16_drive):
         sources = []
         for entry in self:
             if not isinstance(entry, partial):

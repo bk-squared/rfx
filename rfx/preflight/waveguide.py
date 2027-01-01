@@ -382,28 +382,10 @@ def resolve_preflight_port_configs(sim, grid, cfgs, *, eps_override=None, sigma_
                 overrides[name] = value
         materials = apply_material_overrides(materials, **overrides)
         if section_only:
-            from rfx.boundaries.features import waveguide_segment_cells
-            from rfx.model.volume_medium import magnetic_volumes
-            from rfx.model.waveguide_modes import PortMedium
-            media = []
-            for cfg in cfgs:
-                bounds = waveguide_segment_cells(cfg, grid)
-                values = []
-                for array in (materials.eps_r, *magnetic_volumes(materials)):
-                    if isinstance(array, (tuple, list)):
-                        raise ValueError("Waveguide section medium must be isotropic")
-                    array = np.asarray(array)
-                    if array.ndim == 3:
-                        array = array[tuple(slice(lo, hi) if size != 1 else slice(None)
-                                            for (lo, hi), size in zip(bounds, array.shape))]
-                    if (not array.size or not np.all(np.isfinite(array))
-                            or np.any(array <= 0) or np.any(array != array.flat[0])):
-                        raise ValueError("Waveguide section medium must be homogeneous and positive")
-                    values.append(float(array.flat[0]))
-                if any(mu != values[1] for mu in values[2:]):
-                    raise ValueError("Waveguide section medium must be isotropic")
-                media.append(PortMedium(*values[:2]))
-            return media
+            from rfx.model.waveguide_medium import section_media
+            return section_media(grid, cfgs, materials)
+        from rfx.model.waveguide_medium import declare_port_media
+        cfgs = declare_port_media(sim, grid, cfgs, materials, None)
         weights = None if getattr(sim, "_conformal_run_call", None) is False else default_conformal_weights(sim, grid)
         return resolve_waveguide_section_medium(cfgs, grid, materials, dict(
             debye=debye, lorentz=lorentz, pec_mask=pec, pec_edge_masks=edges, conformal_weights=weights), ())

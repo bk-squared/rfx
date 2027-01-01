@@ -6,6 +6,7 @@ The SMA radii and outer-conductor wall thickness are measured in metres.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import NamedTuple, TYPE_CHECKING
 
 import jax
@@ -13,6 +14,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.grid import Grid
+from rfx.core.drives import scaled_samples
+from rfx.core.jax_utils import is_tracer
 from rfx.core.yee import EPS_0, MAGNETIC_WALL_MU_R, MU_0
 from rfx.geometry.csg import Cylinder
 from rfx.sources._laplace import _solve_laplace_2d
@@ -396,14 +399,16 @@ def build_coaxial_tem_plane_source_specs(
     shell_inner_radius = float(shell_inner_radius)
     _require_coaxial_aperture(grid, (0, 1), port.position[:2], shell_inner_radius)
 
-    h_factor = jnp.float32(h_sign) * coeff_h * jnp.float32(field_scale) * e_inc_table
-    e_factor = (
-        jnp.float32(-e_sign)
-        * coeff_e
-        * jnp.float32(field_scale)
-        * jnp.float32(magnetic_ratio)
-        * h_inc_table
-    )
+    traced = is_tracer(e_inc_table) or is_tracer(h_inc_table)
+    with nullcontext() if traced else jax.ensure_compile_time_eval():
+        h_factor = (jnp.float32(h_sign) * coeff_h * jnp.float32(field_scale) * e_inc_table).astype(jnp.float32)
+        e_factor = (
+            jnp.float32(-e_sign)
+            * coeff_e
+            * jnp.float32(field_scale)
+            * jnp.float32(magnetic_ratio)
+            * h_inc_table
+        ).astype(jnp.float32)
 
     electric_sources: list = []
     magnetic_sources: list = []
@@ -424,14 +429,14 @@ def build_coaxial_tem_plane_source_specs(
                 magnetic_sources.append(
                     MagneticSourceSpec(
                         i=i, j=j, k=h_plane_idx, component="hx",
-                        waveform=(jnp.float32(ey_value) * h_factor).astype(jnp.float32),
+                        waveform=scaled_samples(h_factor, np.float32(ey_value)),
                     )
                 )
             if ex_value != 0.0:
                 magnetic_sources.append(
                     MagneticSourceSpec(
                         i=i, j=j, k=h_plane_idx, component="hy",
-                        waveform=(-jnp.float32(ex_value) * h_factor).astype(jnp.float32),
+                        waveform=scaled_samples(h_factor, -np.float32(ex_value)),
                     )
                 )
 
@@ -439,14 +444,14 @@ def build_coaxial_tem_plane_source_specs(
                 electric_sources.append(
                     SourceSpec(
                         i=i, j=j, k=e_plane_idx, component="ex",
-                        waveform=(jnp.float32(ex_value) * e_factor).astype(jnp.float32),
+                        waveform=scaled_samples(e_factor, np.float32(ex_value)),
                     )
                 )
             if ey_value != 0.0:
                 electric_sources.append(
                     SourceSpec(
                         i=i, j=j, k=e_plane_idx, component="ey",
-                        waveform=(jnp.float32(ey_value) * e_factor).astype(jnp.float32),
+                        waveform=scaled_samples(e_factor, np.float32(ey_value)),
                     )
                 )
 

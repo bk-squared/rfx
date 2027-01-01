@@ -27,6 +27,7 @@ class Receipt:
     calls: list = field(default_factory=list)
     witnesses: list = field(default_factory=list)
     voltage_kwargs: dict = field(default_factory=dict)
+    line_kwargs: dict = field(default_factory=dict)
 
 
 def _case(row, n, eps_scale=None):
@@ -73,7 +74,7 @@ def _spectra(result):
 
 def capture_case(row, n, *, eps_scale=None, install=None, check=None):
     import rfx.simulation as simulation
-    from rfx.sparams import _coax_oneport_record
+    from rfx.sparams import _coax_oneport_record, coax
     from rfx.sources import coaxial_port, waveguide_port
 
     receipt = Receipt(row, n)
@@ -81,6 +82,7 @@ def capture_case(row, n, *, eps_scale=None, install=None, check=None):
     original_record = _coax_oneport_record.run_reflection_record
     original_voltage = coaxial_port.coaxial_line_plane_voltage
     original_score = waveguide_port.settling_db_from_named_records
+    original_line_voltage = coax.msl_modal_voltage
 
     def reflection(grid, materials, n_steps, **kw):
         receipt.voltage_kwargs = dict(center_xy=kw["center_xy"], pin_radius=kw["a"],
@@ -119,6 +121,10 @@ def capture_case(row, n, *, eps_scale=None, install=None, check=None):
                             grid, recorded.dft_time_records[2*pi], recorded.dft_time_records[2*pi+1], **kw))
         return original_voltage(grid, ex, ey, **kw)
 
+    def line_voltage(plane, **kw):
+        receipt.line_kwargs = kw
+        return original_line_voltage(plane, **kw)
+
     def score(channels, **kw):
         channels = list(channels)
         result = original_score(channels, **kw)
@@ -130,6 +136,7 @@ def capture_case(row, n, *, eps_scale=None, install=None, check=None):
         mp.setattr(_coax_oneport_record, "run_reflection_record", reflection)
         mp.setattr(coaxial_port, "coaxial_line_plane_voltage", voltage)
         mp.setattr(waveguide_port, "settling_db_from_named_records", score)
+        mp.setattr(coax, "msl_modal_voltage", line_voltage)
         if install is not None:
             install(mp)
         receipt.output = _case(row, n, eps_scale)
@@ -156,21 +163,19 @@ def check_p1(receipt):
 def check_p2(receipt):
     for call in receipt.calls:
         kw, result = call["kwargs"], call["actual"]
-        if receipt.row != "transition":
-            assert kw["record_dft"] is False
-            assert result.dft_time_records == ()
-        else:
-            n_coax, _, n_msl = COUNTS[receipt.row]
-            selection = (False,) * (2*n_coax) + (True,) * n_msl
-            assert kw["record_dft"] == selection
-            records = result.dft_time_records
-            assert len(records) == n_msl
-            for record, plane in zip(records, kw["dft_planes"][2*n_coax:]):
-                assert record.shape == (receipt.n,) + plane.accumulator.shape[1:]
+        assert kw["record_dft"] is False
+        assert result.dft_time_records == ()
         records = result.sparam_time_records
         assert records
         assert all(r.samples.shape[0] == receipt.n for r in records)
-        assert sum(r.samples.shape[1] for r in records) == COUNTS[receipt.row][0]
+        n_coax, _, n_msl = COUNTS[receipt.row]
+        assert [(r.kind, r.samples.shape[1]) for r in records] == (
+            [("coax", n_coax)] + ([("msl", n_msl)] if n_msl else []))
+
+
+def line_voltage_of(receipt, plane):
+    from rfx.measurement.sparam_assembly import msl_modal_voltage
+    return msl_modal_voltage(plane, **receipt.line_kwargs)
 
 
 def check_p3(receipt):
@@ -191,6 +196,15 @@ def check_p3(receipt):
             d=d, peak=peak, ulp=ulp, r=r, step=int(step),
             plane=int(call["kwargs"]["dft_planes"][2*plane].index), column=int(plane))), file=sys.stderr, flush=True)
         assert peak > 0 and r <= 9, (receipt.row, receipt.n, drive, d, peak, ulp, r)
+        n_coax, _, n_msl = COUNTS[receipt.row]
+        for pi in range(n_msl):
+            stored = np.asarray(line_voltage_of(receipt, call["recorded"].dft_time_records[2*n_coax + pi]))
+            sampled = channels[f"msl/plane{pi}/V"]
+            peak = float(np.max(np.abs(stored)))
+            d = float(np.max(np.abs(sampled - stored)))
+            r = d/float(np.spacing(np.float32(peak)))
+            assert sampled.shape == (receipt.n,) and r <= 9, (receipt.n, drive, pi, d, peak, r)
+            assert peak > 0 or receipt.n == 400, (receipt.n, drive, pi)
     if receipt.row == "one":
         from rfx.sources.waveguide_port import settling_db_from_named_records
         channels, kw, actual = receipt.witnesses[0]

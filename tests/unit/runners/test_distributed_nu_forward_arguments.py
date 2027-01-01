@@ -12,8 +12,7 @@ import pytest
 from rfx import Box, DebyePole, Simulation
 from rfx.materials.lorentz import lorentz_pole
 from rfx.runners import distributed_nu
-from rfx.stepping import slab_graded_legacy_loop
-from tests.unit.runners.test_distributed_nu_forward_staging import _select_legacy_poles_cpml
+from rfx.stepping import slab_wrap
 
 pytestmark = pytest.mark.distributed
 
@@ -120,7 +119,7 @@ def loop_program(request, scene=None, diagnostic=None):
     occupancy = jnp.zeros(grid.shape, dtype=jnp.float32).at[8:10, 4:6, 4:6].set(0.2)
     slab_cells = int(np.prod(grid.shape)) // 2
     records = {"constants": [], "captures": [], "scans": 0, "slab_cells": slab_cells}
-    scan = slab_graded_legacy_loop.lax.scan
+    scan = slab_wrap.step_scan
     observe = None if diagnostic is None else diagnostic.capture
 
     def traced_scan(body, *args, **kwargs):
@@ -148,10 +147,8 @@ def loop_program(request, scene=None, diagnostic=None):
         return run
 
     with pytest.MonkeyPatch.context() as patch:
-        _select_legacy_poles_cpml(patch)
-        for owner in (distributed_nu, slab_graded_legacy_loop):
-            patch.setattr(owner, "jax", SimpleNamespace(**{**vars(jax), "jit": traced_jit}))
-            patch.setattr(owner, "lax", SimpleNamespace(**{**vars(jax.lax), "scan": traced_scan}))
+        patch.setattr(distributed_nu, "jax", SimpleNamespace(**{**vars(jax), "jit": traced_jit}))
+        patch.setitem(slab_wrap.run_steps.__kwdefaults__, "scan_loop", traced_scan)
         result = sim.forward(
             distributed=True, devices=jax.devices("cpu")[:2], n_steps=8,
             checkpoint_every=checkpoint, n_warmup=warmup,

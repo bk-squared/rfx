@@ -1,5 +1,7 @@
 """Which drawn faces reach an absorber pad, and where a continued shape ends in it."""
 
+from itertools import product
+
 import numpy as np
 
 from rfx._internal._grid_metric import node_tie_tol
@@ -167,3 +169,70 @@ def _continued(shape, node_coords, pads, faces, axes):
             centre[axis] = (lo + hi) / 2
             shape = Cylinder(tuple(centre), shape.radius, hi - lo, shape.axis)
     return shape
+
+
+def _drop_unseen(continued_faces, painted, grid, node_coords, pads):
+    """Remove a face from each body that metal and later bodies hide on the last absorber plane behind it.
+
+    ``painted`` holds the extended shapes in declared order. Each is sampled
+    inside the solved cross-section, between its own and all other drawn
+    bounds and in each half cell. A gap within the node band is a shared
+    coordinate, so it is no sliver. Traced shapes hide nothing and stay. The
+    metal is that of the assembled cells, wherever it was declared.
+    """
+    from rfx.model.realization_integrals import quantities
+    from rfx._internal._grid_metric import node_tie_tol
+    from rfx.core.jax_utils import is_tracer
+    from rfx.geometry.csg import Box, declared_bounds
+    from rfx.geometry.smoothing import _get_sdf_fn
+    if any(is_tracer(nodes) for nodes in node_coords):
+        return
+    shapes = []
+    for idx, shape in painted:
+        bounds = declared_bounds(shape)
+        if bounds is not None and not any(is_tracer(v) for v in (*bounds[0], *bounds[1])):
+            shapes.append((idx, shape, np.array(bounds, dtype=float)))
+    judged = {idx for idx, _, _ in shapes}
+
+    def images(axis):
+        length = float(grid.domain[axis]) if "xyz"[axis] in getattr(grid, "periodic_axes", "") else 0.
+        return (0., -length, length) if length else (0.,)
+
+    def solved_nodes(axis):
+        nodes = np.asarray(node_coords[axis], dtype=float)
+        nodes = nodes[int(pads[axis][0]):len(nodes) - int(pads[axis][1])]
+        return np.append(nodes, nodes[0] + float(grid.domain[axis])) if len(images(axis)) > 1 else nodes
+
+    def section(axis):
+        nodes = solved_nodes(axis)
+        if len(nodes) < 2:
+            return nodes
+        ends = np.array([bounds[:, axis] + shift for _, _, bounds in shapes for shift in images(axis)]).ravel()
+        cuts = np.unique(np.clip(np.concatenate((nodes, (nodes[:-1] + nodes[1:]) / 2, ends)), nodes[0], nodes[-1]))
+        wide = np.diff(cuts) > 2 * node_tie_tol(cuts[1:], np.min(np.diff(nodes)))
+        return ((cuts[:-1] + cuts[1:]) / 2)[wide]
+
+    def inside(shape, bounds, lines):
+        if isinstance(shape, Box):
+            x, y, z = ((bounds[0, a] <= lines[a]) & (lines[a] <= bounds[1, a]) for a in range(3))
+            return x[:, None, None] & y[None, :, None] & z[None, None, :]
+        distance = _get_sdf_fn(shape)
+        if distance is None:
+            return np.asarray(shape.mask_on_coords(*lines))
+        return np.asarray(distance(*np.meshgrid(*lines, indexing="ij", sparse=True), shape, xp=np)) <= 0
+
+    for axis, side in sorted(set().union(*continued_faces.values())):
+        nodes = np.asarray(node_coords[axis], dtype=float)
+        lines = [section(a) for a in range(3)]
+        lines[axis] = np.array([(nodes[0] + nodes[1]) / 2 if side == "lo" else (nodes[-2] + nodes[-1]) / 2])
+        owner = np.full([len(line) for line in lines], -1)
+        for idx, shape, bounds in shapes:
+            for shift in product(*(images(a) if a != axis else (0.,) for a in range(3))):
+                owner[inside(shape, bounds, [line - move for line, move in zip(lines, shift)])] = idx
+        metal = quantities(grid).get("metal_planes", {}).get((axis, side))
+        if metal is not None:
+            cells = [np.clip(np.searchsorted(solved_nodes(a), lines[a], "right") - 1, 0, size - 1)
+                     for a, size in zip((a for a in range(3) if a != axis), metal.shape)]
+            owner[np.expand_dims(metal[np.ix_(*cells)], axis)] = -1
+        for idx in judged - set(np.unique(owner).tolist()):
+            continued_faces.get(idx, set()).discard((axis, side))

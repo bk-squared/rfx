@@ -55,6 +55,7 @@ def _preflight_impl_body(
         share_wall_warning_history(self, run_copy)
         self = run_copy
         if subpixel_smoothing:
+            self._preflight_smoothing = subpixel_smoothing
             from rfx._declarations import release_inspection
             release_inspection(self)
         if _conformal_run is not None:
@@ -211,7 +212,7 @@ def _preflight_impl_body(
         )
 
     for finding in verdict_findings:
-        if finding.code in {"sheet_effective_size", "sheet_cavity_spacing", "port_aperture_snap"}:
+        if finding.code in {"sheet_effective_size", "sheet_outline_unjudged", "sheet_cavity_spacing", "port_aperture_snap"}:
             for index, issue in enumerate(issues):
                 if issue.code == finding.code and str(issue) == str(finding):
                     issues[index] = finding
@@ -415,6 +416,7 @@ def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
     )
     issues = sim._preflight_impl(
         strict=False, check_ntff=check_ntff, _conductors=conductors,
+        subpixel_smoothing=smoothing,
         _tfsf_material_overrides=material_overrides, _conformal_run=conformal,
         _traced_entry=traced_entry, _conductor_operator=operator,
         pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,

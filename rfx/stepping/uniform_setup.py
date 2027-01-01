@@ -22,18 +22,20 @@ from rfx._internal import _realized, _grid_metric
 import jax
 import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
+from rfx.core.jax_utils import setup_zeros
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
 from rfx.model.host_assembly import on_target_device
 from rfx.model.source_coefficients import drive_table
 from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.model import with_edge_keep
 import numpy as np
+from rfx.backend import backend_class
 from rfx.boundaries.axes import drop_periodic_axes, resolve_cpml_axes
 from rfx.boundaries.spec import refuse_unresolved_name
 from rfx.grid import Grid
 from rfx.stepping.scan import recorded_scan
 from rfx.stepping.step_count import uniform_step_dt
-from rfx.core.yee import FDTDState, MaterialArrays, init_state, curl_h, CurlBoundary, precompute_coeffs
+from rfx.core.yee import FDTDState, MaterialArrays, init_state, CurlBoundary
 from rfx.stepping.yee import update_e, update_e_aniso, update_e_aniso_inv
 from rfx.boundaries.pec import resolve_wall_faces, kottke_fenced_edge_masks, realized_pec_edge_masks
 from rfx.stepping.progress import ProgressReporter, check_not_traced, concat_chunks, validate_report_every
@@ -67,6 +69,7 @@ def _update_e_with_optional_dispersion(
     frame=None,
     owned=None,
     free=None,
+    coeffs=None,
 ) -> tuple[FDTDState, object | None, object | None]:
     """Update E with standard, Debye, Lorentz, or mixed dispersion.
 
@@ -100,32 +103,27 @@ def _update_e_with_optional_dispersion(
                                   boundary=boundary, high_wall=high_wall), None, None
         return update_e(state, materials, dt, dx, periodic=periodic,
                         stencil_order=stencil_order, bloch=bloch, bloch_operand=bloch_operand, boundary=boundary, high_wall=high_wall,
-                        frame=frame, owned=owned, free=free), None, None
+                        frame=frame, owned=owned, free=free, coeffs=coeffs), None, None
+
+    from rfx.stepping import poles
 
     if debye is not None and lorentz is None:
-        from rfx.stepping.poles import update_e_debye
-
         debye_coeffs, debye_state = debye
-        new_state, new_debye = update_e_debye(
+        new_state, new_debye = poles.update_e_debye(
             state, debye_coeffs, debye_state, dt, dx, periodic=periodic, boundary=boundary,
             frame=frame, owned=owned, bloch=bloch, bloch_operand=bloch_operand)
         return new_state, new_debye, None
 
     if lorentz is not None and debye is None:
-        from rfx.stepping.poles import update_e_lorentz
-
         lorentz_coeffs, lorentz_state = lorentz
-        new_state, new_lorentz = update_e_lorentz(
+        new_state, new_lorentz = poles.update_e_lorentz(
             state, lorentz_coeffs, lorentz_state, dt, dx, periodic=periodic, boundary=boundary,
             frame=frame, owned=owned, bloch=bloch, bloch_operand=bloch_operand)
         return new_state, None, new_lorentz
 
-    from rfx.stepping.pole_support import update_e_box_fields
-    if bloch_operand is not None:
-        bloch = bloch_operand
-    curls = curl_h(state.hx, state.hy, state.hz, dx, periodic, bloch=bloch,
-                   boundary=boundary, scale_after=True, frame=frame, owned=owned)
-    return update_e_box_fields(state, curls, dt, debye, lorentz)
+    return poles.update_e_poles(
+        state, dt, dx, debye=debye, lorentz=lorentz, periodic=periodic, boundary=boundary,
+        frame=frame, owned=owned, bloch=bloch if bloch_operand is None else bloch_operand)
 
 
 class _SimSetup(NamedTuple):
@@ -467,11 +465,11 @@ def _build_step_setup(
     carry_init: dict = {"fdtd": fdtd}
 
     if use_cpml:
-        from rfx.boundaries.cpml import init_cpml
+        from rfx.boundaries.cpml import init_cpml, without_unit_kappa
         from rfx.boundaries.cpml import apply_cpml_e, apply_cpml_h
         cpml_params, cpml_state = init_cpml(grid, field_dtype=_field_dtype)
         from rfx.stepping.graded_precision import field_operands
-        cpml_params = field_operands(cpml_params, _field_dtype)
+        cpml_params = without_unit_kappa(field_operands(cpml_params, _field_dtype))
         carry_init["cpml"] = cpml_state
 
     if use_debye:
@@ -544,11 +542,11 @@ def _build_step_setup(
     if use_wire_sparams:
         carry_init["wire_sparam_accs"] = tuple(
             (
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(wp.freqs), dtype=_sparam_acc_dtype),
+                setup_zeros(len(wp.freqs), _sparam_acc_dtype),
+                setup_zeros(len(wp.freqs), _sparam_acc_dtype),
+                setup_zeros(len(wp.freqs), _sparam_acc_dtype),
+                setup_zeros(len(wp.freqs), _sparam_acc_dtype),
+                setup_zeros(len(wp.freqs), _sparam_acc_dtype),
             )
             for wp in wire_port_sparams
         )
@@ -559,9 +557,9 @@ def _build_step_setup(
     if use_wire_refplanes:
         carry_init["wire_refplane_accs"] = tuple(
             (
-                jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(rp.freqs), dtype=_sparam_acc_dtype),
+                setup_zeros(len(rp.freqs), _sparam_acc_dtype),
+                setup_zeros(len(rp.freqs), _sparam_acc_dtype),
+                setup_zeros(len(rp.freqs), _sparam_acc_dtype),
             )
             for rp in wire_refplane_sparams
         )
@@ -572,9 +570,9 @@ def _build_step_setup(
     if use_lumped_sparams:
         carry_init["lumped_sparam_accs"] = tuple(
             (
-                jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
-                jnp.zeros(len(lp.freqs), dtype=_sparam_acc_dtype),
+                setup_zeros(len(lp.freqs), _sparam_acc_dtype),
+                setup_zeros(len(lp.freqs), _sparam_acc_dtype),
+                setup_zeros(len(lp.freqs), _sparam_acc_dtype),
             )
             for lp in lumped_port_sparams
         )
@@ -630,7 +628,9 @@ def _build_step_setup(
     admit_planes(sources, grid, periodic, _pec_faces_frozen, pec_edge_masks,
                  materials.edge_keep, aniso_inv_eps, conformal_weights)
     src_carried += plane_columns(sources, grid.shape, materials.edge_keep, conformal_weights)
-    src_meta = [(s.i, s.j, s.k, s.component) for s in sources]
+    from rfx.sources.msl_mode_launch import sheet_columns, source_metadata
+    src_meta = source_metadata(sources)
+    src_carried += sheet_columns(sources)
     mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
     prb_meta = [(p.i, p.j, p.k, p.component) for p in probes]
     from rfx.measurement.accumulators import plane_metadata
@@ -822,6 +822,25 @@ def make_core_step(ctx: _StepContext, invariants: dict | None = None,
                              design_hook=design_hook, hooks=hooks)
 
 
+def _fed_high_rows(ctx):
+    """Per axis, whether anything can fill the H row outside the high face.
+
+    That row and the E row beside it, normal to the face, read only each other and the E along the face. A perfect
+    conductor writes that E to zero in every step, so both rows stay at their zero start. Wall loss, a magnetic
+    wall, a face without a wall, the wide stencil and a drive on the last node can fill them. The factor is left
+    out on a GPU only: the same step without it is slower on a CPU.
+    """
+    if (backend_class().name not in ("gpu", "cuda", "rocm") or ctx.stencil_order != 2 or ctx.use_tfsf
+            or ctx.use_waveguide_ports or ctx.pad_plan is not None or ctx.electric_injector is not None):
+        return (True,) * 3
+    cells = [np.reshape((m.i, m.j, m.k), (3, 1)) for m in ctx.rlc_meta]
+    for table in ctx.drives or ():
+        if table is not None:
+            cells.extend(table.nodes.values())
+    return tuple(f"{letter}_hi" not in ctx.pec_faces_frozen or any(np.any(at[axis] >= size - 1) for at in cells)
+                 for axis, (letter, size) in enumerate(zip("xyz", ctx.grid.shape)))
+
+
 @on_target_device('ctx.materials', 'ctx.waveguide_meta', 'ctx.flux_meta', 'ctx.cpml_params')
 def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
                          lumped_rlc_admission=None, pole_states=None) -> dict:
@@ -872,7 +891,14 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     invariants = {"magnetic_factors": magnetic_factors, "ctx": ctx, "cpml_inv_eps_r": cpml_inv_eps_r,
                   "sheet_coeffs": _sheet_coeffs, "e_loss": e_loss,
                   "conformal_zero_masks": conformal_zero_masks}
-    invariants["h_row_factors"] = high_face_row_factors(ctx.grid.shape, ctx.periodic)
+    from rfx.stepping.loop_constants import loop_coefficients
+    own = ctx.use_debye or ctx.use_lorentz or ctx.use_design_box or ctx.pad_plan is not None
+    before = None if own else loop_coefficients(ctx.materials, ctx.dt)
+    if before is not None:
+        invariants["loop_coefficients"] = before
+    invariants["h_row_factors"] = tuple(
+        factor if fed else None for factor, fed in
+        zip(high_face_row_factors(ctx.grid.shape, ctx.periodic), _fed_high_rows(ctx)))
     if measurement is not None:
         from rfx.measurement.projector import plan_tables
         from rfx.measurement.time_records import uniform_specs
@@ -880,6 +906,8 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
         tables = plan_tables(measurement, n_probes=len(ctx.prb_meta), port_specs=specs, dtype=dtype)
         if tables['coax_table'].n_channels:
             invariants.update(coax_table=tables['coax_table'], coax_freqs=tables['coax_freqs'])
+        if tables['msl_table'].n_channels:
+            invariants['msl_table'] = tables['msl_table']
         invariants.update({key: tables[key] for key, used in
                            (('probe_table', ctx.prb_meta), ('port_table', specs)) if used})
     if ctx.use_waveguide_ports:

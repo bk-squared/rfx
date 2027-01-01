@@ -419,18 +419,16 @@ def test_wire_port_refuses_a_traced_radius():
                  "wire-port radius must be a static declaration")
 
 
-def test_forward_refuses_rlc_values_off_the_uniform_lane():
+def test_forward_refuses_rlc_values_on_the_graded_multi_device_lane():
     sim = Simulation(freq_max=20e9, domain=(.008,) * 3, dx=.001, cpml_layers=4,
                      dz_profile=.001 * np.array([1, 1, 1.5, 1.5, 1, 1, 1]))
     sim.add_source((.0021, .0022, .0023), 'ez', waveform=GaussianPulse(f0=10e9, bandwidth=.8))
     sim.add_probe((.0052, .0041, .0044), 'ez')
-    exc = raised(lambda: sim.forward(n_steps=2, skip_preflight=True,
+    exc = raised(lambda: sim.forward(n_steps=2, skip_preflight=True, distributed=True,
                                      rlc_values_override={0: {"R": 50.0}}))
     assert_moved(exc, RfxUnsupported, NotImplementedError,
-                 "forward(rlc_values_override=...) is only supported on the uniform single-device "
-                 "forward lane, not 'fwd_nonuniform'. Lumped RLC component-value gradients require "
-                 "the uniform mesh path (non-uniform / distributed forward do not process "
-                 "add_lumped_rlc elements).")
+                 "forward(rlc_values_override=...) runs on one device, on a uniform or a graded "
+                 "mesh. The multi-device runner keeps the declared values. Omit distributed=True.")
 
 
 def test_adjoint_forward_refuses_a_call_without_a_design_box():

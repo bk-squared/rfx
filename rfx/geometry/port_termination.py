@@ -91,8 +91,17 @@ def _realization_key(sim, grid):
             tuple(id(entry) for _, entry in conductor_entries(sim)))
 
 
+def admit_mode_termination(terminates):
+    if terminates is not None and not (isinstance(terminates, (tuple, list)) and not terminates):
+        raise ValueError("mode='eigenmode' holds no conductor. Omit terminates or pass terminates=[] "
+                         "and extend the strip and substrate to the domain edge.")
+
+
 def port_termination_references(sim, collection, port, grid):
     """Resolve an MSL default on this realization; retain explicit names."""
+    if collection == "_msl_ports" and getattr(port, "mode", None) == "eigenmode":
+        admit_mode_termination(port.terminates)
+        return ()
     if collection == "_msl_ports" and port.terminates is None:
         realization = _realization_key(sim, grid)
         memo = sim.__dict__.get("_msl_default_memo")
@@ -175,7 +184,7 @@ def default_msl_terminates(sim, grid, *, position, width, height, direction):
     span = msl_cross_section_span(grid, port)
     indices = [0, 0, 0]
     indices[span["prop_idx"]] = span["i_feed"]
-    indices[span["width_idx"]] = span["w_lo"]
+    indices[span["width_idx"]] = span["width_nodes"][0]
     indices[span["normal_idx"]] = span["n_hi"]
     lower = [float(nodes[axis][index % len(nodes[axis])])
              for axis, index in enumerate(indices)]

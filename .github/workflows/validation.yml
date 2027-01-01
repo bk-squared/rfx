@@ -460,6 +460,7 @@ jobs:
               tests/contracts/test_multidevice_wire_radius.py::test_probe_records[graded-cpml-R4]
               tests/contracts/test_multidevice_wire_radius.py::test_port_s[uniform-cpml-R4]
               tests/unit/runners/test_distributed_nu_kernel.py::test_distributed_cpml_internal_seam_is_noop
+              tests/unit/runners/test_forward_distributed_uniform.py::test_plain_gradient_equals_one_device
           - selection: dispersive-ports
             devices: 3
             files: >-

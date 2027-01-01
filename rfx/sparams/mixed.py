@@ -82,9 +82,11 @@ def compute_mixed_s_matrix(
     ``sqrt(Z_j/Z_i)``; reciprocity of a reciprocal
     structure is the committed internal falsifier for this choice.
     The returned ``S`` and ``S_wave`` are referenced to every port's
-    declared ``impedance=`` (``z0_ref``): MSL waves are formed at
-    the analytic line Z0 (``line_impedances``) and the matrix is then
-    referred to ``z0_ref`` by ``renormalize_power_waves``.
+    declared ``impedance=`` (``z0_ref``). MSL waves are read by the overlap
+    with the line's own mode, as in ``compute_msl_s_matrix``. Where
+    ``wave_reader`` is ``voltage_current`` they are formed at the analytic
+    line Z0 (``line_impedances``) and the matrix is then referred to
+    ``z0_ref`` by ``renormalize_power_waves``.
     With two or more MSL ports the MSL columns are solved from the waves of
     all lines in all MSL drives, and the powers of the flux channel are
     formed from the fields summed with the same solution, so the echo of a
@@ -231,6 +233,7 @@ def compute_mixed_s_matrix(
     else:
         freqs_arr = np.asarray(freqs)
     n_freqs_used = int(freqs_arr.shape[0])
+    declared_steps = n_steps
     if n_steps is None:
         from rfx.stepping.step_count import uniform_steps_for_periods
         n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
@@ -250,9 +253,16 @@ def compute_mixed_s_matrix(
     _mx_pec_sheets: list = []
     _mx_pec_wires: list = []
     _mx_sheet_specs: list = []
-    materials, debye_spec, lorentz_spec, pec_mask, _, _, _ = \
-        self._assemble_materials(
-            grid, sheet_specs=_mx_sheet_specs, pec_sheets=_mx_pec_sheets, pec_wires=_mx_pec_wires)
+    _mx_cells: list = []
+    _mx_entries: list = []
+    assembly = self._assemble_materials(
+        grid, sheet_specs=_mx_sheet_specs, pec_sheets=_mx_pec_sheets, pec_wires=_mx_pec_wires,
+        geometry_masks=_mx_cells, assembly_entries=_mx_entries)
+    materials, debye_spec, lorentz_spec, pec_mask, _, _, _ = assembly
+    from rfx.model.conductors import realized_conductors
+    conductors = realized_conductors(
+        self, grid, assembly=assembly, sheet_specs=_mx_sheet_specs, pec_sheets=_mx_pec_sheets,
+        pec_wires=_mx_pec_wires, geometry_masks=_mx_cells, assembly_entries=_mx_entries)
     from rfx.boundaries.pec import (
         realized_pec_edge_masks as _rpem_mx,
     )
@@ -325,6 +335,11 @@ def compute_mixed_s_matrix(
     flux_runs: list = []
     edge_runs: list = []
 
+    from rfx.measurement.msl_mode_reader import MSLReader
+    reader = MSLReader(self, grid, entries, probe_xs, h_stencils, drawn=conductors)
+    plane_records = []
+    line_owners = _mixed_stages._mixed_line_owners(
+        entries, freqs_arr, grid, h_stencils, port_idx_meta, probe_xs, trace_k_per_port)
     for run_idx, (fam, loc) in enumerate(drive_plan):
         variant, names, h_names = _mixed_stages._prepare_mixed_drive(
             GaussianPulse, _dc, _register_msl_h_planes, declaration_variant, entries, fam, freqs_arr,
@@ -335,8 +350,9 @@ def compute_mixed_s_matrix(
             _diagnostics, _mx_pec_sheets, _mx_pec_wires, box_lw, debye_spec, flux_faces_lw, flux_names_msl,
             freqs_arr, grid, i_lw, lorentz_spec, magnitude_channel, materials, merge_diagnostics,
             n_freqs_used, n_lw, n_steps, pec_mask, plane_msl, run_idx,
-            v_lw, variant, wire_mode,
+            v_lw, variant, wire_mode, reader, line_owners,
         )
+        plane_records.append((variant, names, h_names, planes))
         if fam == "msl" and magnitude_channel == "flux":
             edge_runs.append(_mixed_stages._lumped_edge_voltages(raw, lw_edges, freqs_arr))
             port_loss[run_idx] = _mixed_stages._lumped_losses(edge_runs[-1], lw_entries, freqs_arr, raw["dt"])
@@ -345,9 +361,8 @@ def compute_mixed_s_matrix(
                     name: raw["flux_monitors"][name] for pieces in flux_names_msl for name in pieces}))
 
         settling_db_runs, settling_details = _mixed_stages._score_mixed_record(
-            _witness_base, _witness_total, dy_arr, dz_arr, freqs_arr, grid, h_names,
-            h_stencils, is_tracer, msl_ports, names, port_idx_meta, probe_xs,
-            raw, run_idx, self, settling_db_runs, settling_details, trace_k_per_port, variant,
+            _witness_base, _witness_total, freqs_arr, grid, is_tracer,
+            raw, run_idx, self, settling_db_runs, settling_details, variant,
         )
 
 
@@ -380,16 +395,31 @@ def compute_mixed_s_matrix(
             i_msl[run_idx, p_idx, :] = np.asarray(i_f)
 
     from rfx.measurement.port_waves import mid_step_average
-    S, s21_power = _assemble_mixed_power_wave_s(
-        v_lw, v0_msl, i_msl,
-        np.asarray([pe.impedance for pe in lw_entries]),
-        np.asarray(z0_hj_per_port), drive_plan,
-        average=mid_step_average(freqs_arr, raw.get("dt", grid.dt)),
-    )
-    S = jnp.asarray(S, dtype=_complex_dtype)
-    single_line, cond_a = None, None
+    mode = reader.waves(plane_records, freqs_arr, [float(pe.impedance) for pe in entries])
+    by_mode = np.zeros(n_freqs_used, dtype=bool) if mode is None else np.asarray(mode.bins)
+
+    def assembled(v_s, i_s, wave_refs):
+        """S of all ports, and the drives that leave a wave on one line alone, from one reading of the lines."""
+        scattering, power = _assemble_mixed_power_wave_s(
+            v_lw, v_s, i_s,
+            np.asarray([pe.impedance for pe in lw_entries]),
+            np.asarray(wave_refs), drive_plan,
+            average=mid_step_average(freqs_arr, raw.get("dt", grid.dt)),
+        )
+        scattering = jnp.asarray(scattering, dtype=_complex_dtype)
+        if n_msl == 1:
+            return scattering, power, None, None
+        return scattering, power, *_single_line_drives(v_s, i_s, wave_refs, drive_plan)
+
+    readings = [] if by_mode.all() else [assembled(v0_msl, i_msl, z0_hj_per_port)]
+    if by_mode.any():
+        readings.insert(0, assembled(*_mixed_stages._mode_voltage_current(mode, entries)))
+    S, s21_power, single_line, cond_a = readings[0]
+    if len(readings) == 2:
+        S, s21_power, single_line, cond_a = (
+            None if first is None else np.where(by_mode, first, second) for first, second in zip(*readings))
+        S = jnp.asarray(S)
     if n_msl > 1:
-        single_line, cond_a = _single_line_drives(v0_msl, i_msl, z0_hj_per_port, drive_plan)
         _warn_dependent_msl_drives(S[n_lw:, n_lw:], freqs_arr, cond_a)
 
     z0_msl_fit, beta_railed_msl, fit_span_phase, fit_amplification = _mixed_stages._fit_mixed_impedance(
@@ -416,6 +446,9 @@ def compute_mixed_s_matrix(
             plane_single, loss_single = _mixed_stages._single_line_powers(
                 flux_runs, edge_runs, single_line, plane_msl, flux_names_msl, drive_plan,
                 lambda voltages: _mixed_stages._lumped_losses(voltages, lw_entries, freqs_arr, raw["dt"]))
+        if by_mode.any():
+            plane_single = plane_single + np.asarray(msl_away)[None, :, None] * _mixed_stages._loss_before_probe(
+                mode, by_mode, single_line, drive_plan)
         outward_lw = box_lw.copy()
         for run, loss in loss_single.items():
             outward_lw[run] = -loss
@@ -453,10 +486,13 @@ def compute_mixed_s_matrix(
                     stacklevel=2,
                 )
 
-    S, s_wave_full, plane_offsets_all, shift_beta_all = _mixed_stages._shift_mixed_planes(
+    S_shifted, wave_shifted, plane_offsets_all, shift_beta_all = _mixed_stages._shift_mixed_planes(
         S, _complex_dtype, entries, eps_r_ref_per_port, freqs_arr, grid, msl_ports,
         n_lw, n_msl, probe_xs, s_wave_full,
     )
+    if not by_mode.all():
+        S = jnp.where(by_mode, S, S_shifted)
+        s_wave_full = None if s_wave_full is None else np.where(by_mode, s_wave_full, wave_shifted)
 
     reliable = None
     try:
@@ -489,10 +525,11 @@ def compute_mixed_s_matrix(
         [float(pe.impedance) for pe in lw_entries]
         + [float(pe.impedance) for pe in entries]
     )
-    S = renormalize_power_waves(S, line_impedances, z0_ref)
-    if s_wave_full is not None:
-        s_wave_full = renormalize_power_waves(
-            s_wave_full, line_impedances, z0_ref)
+    if not by_mode.all():
+        S = jnp.where(by_mode, S, renormalize_power_waves(S, line_impedances, z0_ref))
+        if s_wave_full is not None:
+            s_wave_full = np.where(by_mode, s_wave_full, renormalize_power_waves(
+                s_wave_full, line_impedances, z0_ref))
 
     S = jnp.where(refused_positions[..., None], jnp.nan, S)
     s_raw = None
@@ -528,9 +565,15 @@ def compute_mixed_s_matrix(
         reference_plane_offsets_m=plane_offsets_all,
         shift_beta=shift_beta_all,
         cond_a=cond_a,
+        wave_reader="mode_overlap" if mode is not None else "voltage_current",
+        wave_reader_reason=reader.reason,
+        modal_line_impedances=None if mode is None else np.asarray(mode.impedance),
+        line_gammas=None if mode is None else np.asarray(mode.gamma),
+        mode_bins=None if mode is None else by_mode,
     )
     _warn_if_ringdown_truncated(
-        settling_db_runs, port_names, num_periods=num_periods, witnesses=settling_details,
+        settling_db_runs, port_names, n_steps=declared_steps,
+        num_periods=None if declared_steps else num_periods, witnesses=settling_details,
     )
     if passivity_correction is not None and not is_tracer(passivity_correction):
         _warn_if_passivity_projected(passivity_correction, freqs_arr)

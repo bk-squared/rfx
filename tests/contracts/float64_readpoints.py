@@ -117,8 +117,13 @@ def capture(label, *, values=None):
                                       tol=local['tol'], midpoints=dict(body_samples))
             if event == 'return' and name == 'conformal_fractions_from_table':
                 values['conformal'].append((tables[id(local['table'])], local['table'], arg))
-            if event == 'return' and name == 'pole_component_weights' and arg is not None:
-                values['poles'].append((np.asarray(local['mask']), local['cell_sizes'], arg))
+            if event == 'return' and name == '_realize_poles' and arg is not None:
+                masks, edges = local['spec'][1], local['edges']
+                if not isinstance(masks, (tuple, list)):
+                    masks = [masks] * len(arg.poles)
+                for mask, weights in zip(masks, local['weights'], strict=True):
+                    values['poles'].append((np.asarray(mask), None if edges is None else arg.box.slices,
+                                            weights if edges is None else edges(weights)))
         if event == 'call' and name == 'admit_setup':
             for record in realized_operands(local['grid'], local['materials'], local['updates'], local['localized']):
                 keep('R1', record.name, record.array)

@@ -182,7 +182,8 @@ def build_settling_witness(result, *, bins, dt, freq_max, probe_info,
     probe_db, probe_detail = probe_record_settling_witness(
         getattr(result, 'time_series', None), probe_info, warn=warn,
         source_end_index=source_end, dt=dt, freqs=field_bins, freq_max=freq_max,
-        closing_bound=getattr(result, 'settling_echo_bound', None))
+        closing_bound=getattr(result, 'settling_echo_bound', None),
+        judge_left_out=bool(field_reads) or not rows)
     if field_bins is not bins:
         probe_detail = aligned_detail(probe_detail, np.isin(bins, field_bins))
     probe_detail = {**probe_detail, 'reads': field_reads}

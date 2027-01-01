@@ -2,6 +2,8 @@
 
 A <= max(0.025 R, one row along the two splittable axes). Compiled programs
 allow 3 A + 0.05 R + 1024 bytes; live buffers allow C + R + 3 A + 0.05 R.
+Full field frames are returned as one copy and are held by
+tests/contracts/test_multidevice_snapshot_frames.py.
 """
 import gc
 import json
@@ -28,7 +30,7 @@ def buffers(arrays=None):
     return found
 
 
-@pytest.mark.parametrize('kind,size,single', [(k, s, False) for k in KINDS for s in (1, 2)] + [('planes', 1, True)])
+@pytest.mark.parametrize('kind,size,single', [(k, s, False) for k in KINDS if k != 'snapshots' for s in (1, 2)] + [('planes', 1, True)])
 def test_join_memory(kind, size, single, monkeypatch, tmp_path):
     layout = layout_for(kind, size=size, single_frequency=single)
     gc.collect()

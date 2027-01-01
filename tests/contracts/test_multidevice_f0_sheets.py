@@ -197,27 +197,21 @@ def test_v1_slab_preserves_graded_and_off_node_rim_conductance(graded, monkeypat
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('graded', [False, True], ids=['uniform-tfsf', 'graded-pmc'])
-def test_legacy_refuses_sheet_before_step(graded, entry, monkeypatch):
-    from rfx.boundaries.spec import BoundarySpec
+def test_uniform_tfsf_refuses_sheet_before_step(entry, monkeypatch):
     from rfx.errors import RfxRefusal
 
     need_devices(2)
-    sim = model(graded, 'pec' if graded else 'cpml', 'span', 2, drive=False)
-    if graded:
-        sim._boundary_spec = BoundarySpec(x='pmc', y='pec', z='pec')
-    else:
-        sim.add_tfsf_source(f0=5e9, closed_box=True, margin=3)
+    sim = model(False, 'cpml', 'span', 2, drive=False)
+    sim.add_tfsf_source(f0=5e9, closed_box=True, margin=3)
     monkeypatch.setattr(jax.lax, 'scan', lambda *a, **k: pytest.fail('stepped a refused sheet'))
-    lane = 'graded multi-device legacy step' if graded else 'uniform multi-device TF/SF step'
+    lane = 'uniform multi-device TF/SF step'
     with pytest.raises(RfxRefusal, match='surface_impedance_f0.*' + lane) as exc:
         options = dict(n_steps=4, devices=jax.devices()[:2], skip_preflight=True)
         if entry == 'forward':
             sim.forward(**options, distributed=True)
         else:
             sim.run(**options, compute_s_params=False)
-    expected_frame = ('slab_wrap.py', 'runner_step_kind') if graded else (
-        'distributed_v2.py', 'run_distributed')
+    expected_frame = ('distributed_v2.py', 'run_distributed')
     assert any((Path(str(frame.path)).name, frame.name) == expected_frame for frame in exc.traceback)
     print('F0_REFUSAL ' + json.dumps(dict(case=[lane, entry], message=str(exc.value))), flush=True)
 

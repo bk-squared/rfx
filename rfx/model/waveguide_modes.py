@@ -6,7 +6,7 @@ from rfx.model.graded_admission import host_cells
 
 from collections import Counter
 from hashlib import sha256
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from rfx.model.host_assembly import commit_like, commit_to_device, single_committed_device
 import warnings
 import jax
@@ -204,6 +204,8 @@ class WaveguidePortConfig(NamedTuple):
     incident_dc: IncidentDC | None = None
     cut_rows: str = ""
     normal_pitch: float | None = None
+    section_change: Any = None
+    table_pulse: tuple[float, ...] = ()
 
 
 def propagation_pitch(cfg):
@@ -860,7 +862,8 @@ def _is_rebuilt_table(applied, uncut):
 def incident_tables_uncut(cfg):
     """Host E/H samples through the converged build's causal half, or no tables.
 
-    Traced configurations and the size-1 legacy sentinel are left untouched.
+    A traced section medium leaves the declared drive as it is. Other traced
+    configurations and the size-1 legacy sentinel are left untouched.
     The rebuild must reproduce the tables the port applies: a config whose
     timing fields were changed without rebuilding its tables (rfx/sparams/
     waveguide.py copies port 0's t0 and tau to every port) raises ValueError,
@@ -869,6 +872,8 @@ def incident_tables_uncut(cfg):
     import jax
     from rfx.core.jax_utils import is_tracer
 
+    from rfx.model.waveguide_medium import declared_drive
+    cfg = declared_drive(cfg)
     values = cfg._asdict() if hasattr(cfg, '_asdict') else vars(cfg)
     if any(is_tracer(x) for x in jax.tree_util.tree_leaves(values)):
         return ()
@@ -962,6 +967,26 @@ _OTHER_WALLS = ("This waveguide port was fitted to the conformal walls of anothe
                 "Build the port again for these walls.")
 
 
+def _edge_shares(cfg, conformal_weights):
+    """The free share of the aperture's E edges along u and along v."""
+    plane = [slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi)]
+    plane.insert("xyz".index(cfg.normal_axis), cfg.x_index)
+    return tuple(np.asarray(conformal_weights["xyz".index(c[1])])[tuple(plane)].astype(np.float64) + 0.0
+                 for c in (cfg.e_u_component, cfg.e_v_component))
+
+
+def _open_shares(share_u, share_v):
+    """The shares with 1 for an edge inside metal, and the free share of each cell row along u and along v."""
+    return tuple(np.where(s > 0, s, 1.0) for s in (share_u, share_v, share_u.max(axis=1), share_v.max(axis=0)))
+
+
+def free_shares(cfg, conformal_weights):
+    """Of the aperture's E edges and of its cell rows; ones without conformal walls."""
+    if conformal_weights is None:
+        return 1., 1., np.ones(len(cfg.u_widths)), np.ones(len(cfg.v_widths))
+    return _open_shares(*_edge_shares(cfg, conformal_weights))
+
+
 def on_cut_rows(cfg, conformal_weights):
     """The profiles of an aperture whose conformal walls run inside its outer cells.
 
@@ -975,17 +1000,13 @@ def on_cut_rows(cfg, conformal_weights):
         if cfg.cut_rows:
             raise RfxRefusal(_OTHER_WALLS)
         return cfg
-    plane = [slice(cfg.u_lo, cfg.u_hi), slice(cfg.v_lo, cfg.v_hi)]
-    plane.insert("xyz".index(cfg.normal_axis), cfg.x_index)
-    share_u, share_v = (np.asarray(conformal_weights["xyz".index(c[1])])[tuple(plane)].astype(np.float64) + 0.0
-                        for c in (cfg.e_u_component, cfg.e_v_component))
+    share_u, share_v = _edge_shares(cfg, conformal_weights)
     walls = sha256(share_u.tobytes() + share_v.tobytes()).hexdigest()
     if cfg.cut_rows:
         if cfg.cut_rows != walls:
             raise RfxRefusal(_OTHER_WALLS)
         return cfg
-    open_u, open_v = share_u.max(axis=1), share_v.max(axis=0)
-    share_u, share_v, open_u, open_v = (np.where(s > 0, s, 1.0) for s in (share_u, share_v, open_u, open_v))
+    share_u, share_v, open_u, open_v = _open_shares(share_u, share_v)
     if np.all(share_u == 1) and np.all(share_v == 1):
         return cfg
     area_u, area_v = (np.asarray(area, dtype=np.float64) for area in component_areas(cfg))

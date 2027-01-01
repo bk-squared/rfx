@@ -10,7 +10,7 @@ import pytest
 from rfx import Box, Simulation
 from rfx.core import yee
 from rfx.model import electric_metrics
-from rfx.stepping import slab_update, slab_wrap
+from rfx.stepping import slab_wrap
 
 
 def scene(boundary):
@@ -26,7 +26,7 @@ def scene(boundary):
 
 
 def _mean_sources():
-    functions = [slab_update.magnetic_low_ghost, electric_metrics.slab_wall_view,
+    functions = [electric_metrics.slab_wall_view,
                  electric_metrics.slab_e_component_materials, yee.component_h_materials,
                  yee._material_wall_view, yee._material_bwd_neighbour,
                  yee._edge_mean_component, yee._edge_mean_four]
@@ -160,75 +160,52 @@ def assert_mean_placement(means, boundary, stage, *, driver):
 
 def independent_means():
     """Cell-index reference: no rfx material or slab helpers build expected values.
-    The high PMC wall uses the last interior material cell.
+    The high wall uses the last interior material cell.
     """
-    nx, nx_per, ny, nz = 9, 5, 5, 4
-    cells = np.arange(nx * ny * nz, dtype=np.float32).reshape(nx, ny, nz)
+    shape = nx, ny, nz = 9, 5, 4
+    cells = np.arange(nx * ny * nz, dtype=np.float32).reshape(shape)
     whole = (1 + (cells % 13) / np.float32(4),
              (cells % 7) / np.float32(100), 1 + (cells % 5) / np.float32(3))
-    staged = [[], [], []]
-    expected_e, expected_h, expected_view = [], [], []
-    for rank in range(2):
-        local = []
-        for field, global_values in enumerate(whole):
-            slab = np.full((nx_per + 2, ny, nz), 0 if field == 1 else 1, np.float32)
-            for i in range(nx_per + 2):
-                g = rank * nx_per - 1 + i
-                if 0 <= g < nx:
-                    slab[i] = global_values[g]
-            staged[field].append(slab)
-            local.append(slab)
-        views = []
-        for slab in local:
-            view = slab.copy()
-            for i in range(nx_per + 2):
-                g = rank * nx_per - 1 + i
-                source = 1 if rank == 0 and i == 0 else i
-                if rank == 1 and g >= nx - 1:
-                    source = nx - 2 - rank * nx_per + 1
-                view[i] = slab[source]
-            views.append(view)
-        expected_view.append(views[2].copy())
-        for view in views:
-            view[:, -1, :] = view[:, -2, :]
-            view[:, :, -1] = view[:, :, -2]
-        e_rank = np.empty((2, 3, nx_per + 2, ny, nz), np.float32)
-        h_rank = np.empty((3, nx_per + 2, ny, nz), np.float32)
-        for index in np.ndindex(nx_per + 2, ny, nz):
-            for component in range(3):
-                behind = list(index)
-                behind[component] = max(0, behind[component] - 1)
-                lo, hi = views[2][tuple(behind)], views[2][index]
-                h_rank[(component, *index)] = hi if lo == hi else np.float32(2) / (np.float32(1) / lo + np.float32(1) / hi)
-                axes = [a for a in range(3) if a != component]
-                a, b, ab = list(index), list(index), list(index)
-                a[axes[0]] = ab[axes[0]] = max(0, index[axes[0]] - 1)
-                b[axes[1]] = ab[axes[1]] = max(0, index[axes[1]] - 1)
-                for field in range(2):
-                    value = local[field][index]
-                    if 1 <= index[0] <= nx_per and rank * nx_per - 1 + index[0] < nx:
-                        v = views[field]
-                        value = ((v[index] + v[tuple(a)]) + (v[tuple(b)] + v[tuple(ab)])) * np.float32(.25)
-                    e_rank[(field, component, *index)] = value
-        expected_e.append(e_rank)
-        expected_h.append(h_rank)
-    return tuple(np.concatenate(s) for s in staged), (
-        np.concatenate(expected_view), np.concatenate(expected_e, axis=2),
-        np.concatenate(expected_h, axis=1))
+    electric = np.empty((2, 3, *shape), np.float32)
+    magnetic = np.empty((3, *shape), np.float32)
+
+    def at(field, index):
+        return whole[field][tuple(min(i, n - 2) for i, n in zip(index, shape))]
+
+    for index in np.ndindex(shape):
+        for component in range(3):
+            behind = list(index)
+            behind[component] = max(0, behind[component] - 1)
+            lo, hi = at(2, behind), at(2, index)
+            magnetic[(component, *index)] = hi if lo == hi else np.float32(2) / (np.float32(1) / lo + np.float32(1) / hi)
+            axes = [a for a in range(3) if a != component]
+            a, b, ab = list(index), list(index), list(index)
+            a[axes[0]] = ab[axes[0]] = max(0, index[axes[0]] - 1)
+            b[axes[1]] = ab[axes[1]] = max(0, index[axes[1]] - 1)
+            for field in range(2):
+                electric[(field, component, *index)] = (
+                    (at(field, index) + at(field, a)) + (at(field, b) + at(field, ab))) * np.float32(.25)
+    return whole, electric, magnetic
 
 
 def measure_means():
-    from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
-    from rfx.stepping.rank import mesh_ranks
-    staged, (view, electric, magnetic) = independent_means()
+    from jax.sharding import Mesh
+    from rfx.model.electric_metrics import stage_forward_materials
+    from rfx.stepping.slab import Slab
+    from rfx.stepping.slab_setup import realize_materials
+    whole, electric, magnetic = independent_means()
+    grid = Simulation(freq_max=15e9, domain=(8e-3, 4e-3, 3e-3), dx=1e-3, boundary='pec')._build_grid()
+    assert grid.shape == whole[0].shape
+    layout = Slab(grid.shape[0], 2)
     mesh = Mesh(np.array(jax.devices('cpu')[:2]), ('x',))
-    mat = yee.MaterialArrays(*(jax.device_put(a, NamedSharding(mesh, P('x'))) for a in staged))
-    ranks = mesh_ranks(mesh)
-    e = slab_update.slab_e_materials_shmap(mat, mesh, 5, 9, ranks=ranks, high_wall=(True,) * 3)
-    h_view, h = slab_update.slab_h_materials_shmap(mat, mesh, 5, 9, ranks=ranks, high_wall=(True,) * 3)
+    inputs = stage_forward_materials(yee.MaterialArrays(*map(jax.numpy.asarray, whole)), layout, mesh)
+    components = realize_materials(inputs, grid, layout, mesh, uniform=True)[0].components
     results = {}
-    for name, actual, expected in (('wall_view', h_view, view), ('E', e, electric), ('H', h, magnetic)):
-        actual = np.asarray(actual)
+    for name, actual, expected in (('eps', components.eps_update, electric[0]),
+                                   ('sigma', components.sigma_update, electric[1]),
+                                   ('mu', components.mu_update, magnetic)):
+        actual = np.stack([np.concatenate([np.asarray(a)[r * layout.nx_local + 1:][:hi - lo]
+                                           for r, (lo, hi) in enumerate(layout.owned)]) for a in actual])
         results[name] = dict(equal=bool(np.array_equal(actual, expected)),
                              max_abs=float(np.max(np.abs(actual - expected))),
                              max_ulp=int(np.max(np.abs(actual.view(np.int32).astype(np.int64) - expected.view(np.int32)))))

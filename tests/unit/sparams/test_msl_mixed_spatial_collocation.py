@@ -92,6 +92,8 @@ def test_mixed_affine_h_matches_constant_reference_and_refutes_single_plane(
     monkeypatch, direction,
 ):
     """Five width-node segments and one normal segment give the oriented current contributions Hy = 5U and Hz = -0.25*5U."""
+    from tests._msl_voltage_current import record_voltage_and_current_only
+    record_voltage_and_current_only(monkeypatch)
     sim, target = _case(direction)
     mode, captures = {"affine": False}, []
     monkeypatch.setattr(Simulation, "_forward_from_materials",

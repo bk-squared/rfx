@@ -35,6 +35,13 @@ def test_the_whole_matrix_equals_that_of_run(both):
     assert forward.settling_witness["reason"] == run.settling_witness["reason"]
 
 
+def test_a_record_that_ends_before_the_wave_reaches_a_plane_has_no_s():
+    options = dict(n_steps=4, skip_preflight=True)
+    run = thru(3., both=True).run(compute_s_params=True, s_param_freqs=BAND, **options)
+    forward = thru(3., both=True).forward(port_s11_freqs=BAND, **options)
+    assert np.isnan(np.asarray(run.s_params)).all() and np.isnan(np.asarray(forward.s_params)).all()
+
+
 def test_the_phase_derivative_and_a_compiled_call():
     def phase(eps_r):
         return jnp.sum(jnp.unwrap(jnp.angle(solved(thru(eps_r), checkpoint_segments=20).s_params[1, 0])))

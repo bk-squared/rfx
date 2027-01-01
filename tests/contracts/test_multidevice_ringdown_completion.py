@@ -8,7 +8,7 @@ from rfx.ringdown import gradient_witness
 from tests._multi_device_scene import host_devices
 from tests._x64_compat import enable_x64
 from tests._multidevice_ringdown import (scene, record_length, evaluate, compare, paired_poles,
-    legacy_step, preserved_outputs, observable_tail, passing_tail, fixture_permittivity, BINS)
+    SOFT_SOURCE, preserved_outputs, observable_tail, passing_tail, fixture_permittivity, BINS)
 
 pytestmark = pytest.mark.distributed
 
@@ -80,22 +80,13 @@ def parity(a, b, *, n_user, forward_pair=False):
 
 
 @pytest.mark.parametrize('user,ntff,path,device_count', [
-    (user, ntff, path, count) for count in (2, 3) for path in ('graded', 'uniform', 'legacy')
-    for user, ntff in ((True, False), (False, False), (True, True)) if count == 3 or ntff or not user])
+    (user, ntff, path, count) for count in (2, 3) for path in ('graded', 'uniform', 'soft_source')
+    for user, ntff in ((True, False), (False, False), (True, True)) if count == 3 or ntff or not user]
+    + [(True, False, 'magnetic_wall', count) for count in (2, 3)])
 def test_completion(path, user, ntff, device_count, monkeypatch):
     devices = host_devices(device_count)
-    if path == 'legacy':
-        legacy_step(monkeypatch)
-        if ntff:
-            from rfx.stepping import slab_graded_legacy_loop as legacy
-            original = legacy.run_graded_legacy_slab_loop
-            observed = []
-            def capture_surface(**kwargs):
-                observed.append(kwargs['ntff'] is not None)
-                return original(**kwargs)
-            monkeypatch.setattr(legacy, 'run_graded_legacy_slab_loop', capture_surface)
     n = record_length(path)
-    n_probes = 2 if user and path == 'legacy' else int(user)
+    n_probes = 2 if user and path in SOFT_SOURCE else int(user)
     from rfx import ringdown as rd
     from rfx.measurement.record_end import source_end_step
     from rfx.sources._sampling import field_time_step
@@ -176,8 +167,6 @@ def test_completion(path, user, ntff, device_count, monkeypatch):
         parity(results['run', count], results['forward', count], n_user=n_probes)
         tail_parity(tails['run', count], tails['forward', count])
     if ntff:
-        if path == 'legacy':
-            assert observed == [True] * 4
         for entry in ('run', 'forward'):
             aa, structure = jax.tree.flatten(results[entry, 1].ntff_data)
             bb, other = jax.tree.flatten(results[entry, device_count].ntff_data)

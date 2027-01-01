@@ -55,13 +55,14 @@ def coupled_drive_columns(sources, materials, dt, *, periodic, boundary=None, gr
     """
     from rfx._internal._uniform_specs import FieldSourceSpec
     from rfx.model.floquet_source import FloquetSheet
+    from rfx.sources.msl_mode_launch import ModeSheet
     from rfx.lumped import edge_update_denominator
     tensor = materials.components.tensor if materials.components is not None else None
     if tensor is None or tensor.node_smoothing is None:
         return ()
     rows = []
     for n, source in enumerate(sources):
-        if isinstance(source, (FieldSourceSpec, FloquetSheet)):
+        if isinstance(source, (FieldSourceSpec, FloquetSheet, ModeSheet)):
             continue
         cell, component = tuple(int(v) for v in source[:3]), source[3]
         edges, response = _coupled_response(

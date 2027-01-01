@@ -172,7 +172,9 @@ solves it at its drawn size. Preflight does so up to 35 ohm per square with cell
 up to 1/30 of the free-space wavelength. Beyond that it reports the size the film
 covers, but the film is still solved about 0.35 cell longer at each edge where its
 current ends, and by less only where a high sheet resistance meets coarse cells
-([the rule](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)). A round or slanted edge of such a film
+([the rule](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)). Two mesh lines
+solve such a film at its drawn size
+([Straight-edged resistive films](#straight-edged-resistive-films)). A round or slanted edge of such a film
 is solved as steps of whole cells, and there it is the loss that comes out too
 high, about in proportion to the cell. Preflight says so (`film_edge_loss`) and
 gives an upper value for a film that is compact and alone in its plane.
@@ -229,6 +231,95 @@ A sheet owns no cell: its update uses the permittivity of the cells it lies
 in. If you leave a vacuum slot for the foil between two dielectric boxes, the
 E edges on the sheet plane sit in vacuum and the stack-up gains a thin air
 layer. Extend the dielectric to the sheet plane; preflight flags the slot.
+
+### Straight-edged resistive films
+
+Where the current of a film ends at an edge, charge collects there, and the
+grid solves the film about 0.35 cell longer than drawn. An edge that the
+current runs along is solved where it is drawn. A film with straight edges
+above 35 ohm per square therefore needs two different edges in its mesh:
+
+- where the current ends, put the last mesh line 0.35 cell inside the drawn edge;
+- along the current, put a mesh line on the drawn edge.
+
+Draw the film at its true size and keep the cells beside it square. The
+example is one period of an absorber: a square film on a thin board, 12.4 mm
+of air and a metal plate, with the electric field along z. A periodic axis
+takes equal cells only, so the code looks for the number of cells that puts
+both ends of the film 0.35 cell past a mesh line.
+
+```python
+import numpy as np
+from rfx import Box, Simulation
+from rfx.boundaries.spec import BoundarySpec
+
+period, side, sheet_r = 20e-3, 19.2e-3, 250.0  # one square film per period, ohm per square
+cell = 0.4e-3
+
+# Across the current (y): a whole number of cells from edge to edge.
+ny = 50
+# Along the current (z): the film is 0.7 cell longer than the cells it covers.
+nz = min(range(50, 71), key=lambda n: abs((side * n / period - 0.7 + 0.5) % 1 - 0.5))
+hz = period / nz
+z0 = (np.ceil((period - side) / 2 / hz + 0.35) - 0.35) * hz  # 0.35 cell before a mesh line
+y0 = (period - side) / 2
+
+front, board, air = 60 * cell, 2 * cell, 31 * cell
+film = Box((front, y0, z0), (front, y0 + side, z0 + side))
+metal = front + board + air
+sim = Simulation(freq_max=10e9, domain=(metal + 40 * cell, period, period), dx=cell,
+                 dx_profile=np.full(133, cell), dy_profile=np.full(ny, period / ny),
+                 dz_profile=np.full(nz, hz), cpml_layers=16,
+                 boundary=BoundarySpec(x="cpml", y="periodic", z="periodic"))
+sim.add_material("board", eps_r=3.9, sigma=0.0164)
+sim.add(Box((front, 0, 0), (front + board, period, period)), material="board")
+sim.add_thin_conductor(Box((metal, 0, 0), (metal, period, period)))
+sim.add_thin_conductor(film, sigma_bulk=1 / (sheet_r * 1e-5), thickness=1e-5)
+sim.add_tfsf_source(f0=6.5e9, bandwidth=1.0, polarization="ez", direction="+x", margin=4)
+sim.preflight()
+covered = round(side / hz - 0.7)
+print(f"{nz} cells of {hz * 1e3:.3f} mm along the current; the film covers {covered}")
+```
+
+It prints `57 cells of 0.351 mm along the current; the film covers 54`.
+
+<figure data-rfx="media">
+  <img src="/rfx/model/assets/conductors/film-mesh.png" loading="lazy" alt="A square film with an arrow for its current. Two mesh lines lie 0.35 cell inside the two edges the arrow points at, and mesh lines lie on the other two edges. Beside it the reflection of the film: the points of this mesh lie on the reference curve, those of a mesh with lines on all edges lie above it and have their dip at a higher frequency." />
+  <figcaption>Resistive film of 250 ohm per square in the absorber this code builds. (a) Film and mesh lines, seen along the wave. (b) Reflection computed with the moment method and with rfx on 0.4 mm cells.</figcaption>
+</figure>
+
+The reference is a moment-method solution of the same films, refined on three
+meshes. This is how far the frequency of the reflection dip lies from it:
+
+| Film | Cells | Mesh lines on all four edges | Mesh lines as above |
+|---|---|---|---|
+| 19.2 mm, 250 ohm per square | 0.4 / 0.2 / 0.1 mm | +3.45 / +1.61 / +0.78 % | +0.40 / +0.15 / +0.05 % |
+| 14.4 mm, 100 ohm per square | 0.4 / 0.2 mm | -2.72 / -1.43 % | -0.40 / -0.24 % |
+| 19.2 mm, 450 ohm per square | 0.4 / 0.2 mm | +0.76 / +0.37 % | +0.12 / +0.06 % |
+
+With lines on all four edges the error halves with the cell and has the sign of
+a longer film. With the two moved lines, the first film is closer on cells of
+0.4 mm than it was on 0.1 mm before. The runs behind this table are not in the
+repository.
+
+`edge_aware_profiles` does not build this mesh. It does not know which way the
+current flows, so it moves all four edges and leaves the film too narrow.
+Preflight judges a film above 35 ohm per square by the cells it covers. With
+fewer than 36 cells along the current it refuses this mesh, although the film is
+solved at its drawn size: pass `snap="declared"` there.
+
+Three limits:
+
+- **Coarse cells and a high resistance.** The 0.35 holds while
+  `s = 2π (R / 377 Ω) (h / λ) (e1 + e2)` is at most 0.1 at the highest
+  frequency you read (symbols as in
+  [the rule](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)). Use 0.30 at
+  `s` = 0.4 and 0.24 at 1.1.
+- **Where the current turns.** Do not use it for round or slanted films, for
+  L shapes and bends, or for a wave of both polarizations. Refine the mesh there until the
+  result settles.
+- **Not tested:** waves at an angle, and films in a model without periodic
+  sides, where the cells may be graded.
 
 ### Conductor loss of a strip
 
@@ -499,6 +590,7 @@ Preflight checks every conductor against the grid before the first step:
 | `pec_box_subcell` | error | a PEC shape thicker than zero but thinner than one cell on some axis |
 | `pec_zero_cells` | error | a PEC shape or sheet that reaches no cell or node |
 | `sheet_effective_size` | error, or warning with `snap="declared"` | a sheet solved more than 1 % off its drawn size; see [Check the model on the grid](/rfx/check/model-on-grid/) |
+| `sheet_outline_unjudged` | warning | a sheet with a round or slanted edge, for which rfx knows no solved size; compare the result on three cell sizes |
 | `sheet_cavity_spacing` | error, or warning with `snap="declared"` | a cavity between parallel PEC faces solved more than 1 % off its drawn spacing; see [Check the model on the grid](/rfx/check/model-on-grid/) |
 | `mesh_resolution` | warning | a gap between `material="pec"` volumes under three cells |
 | `film_edge_loss` | warning | a resistive film whose round or slanted edge can make its loss more than about 10 % too high; the message gives an upper value, or says why it gives none |

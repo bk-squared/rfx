@@ -132,7 +132,6 @@ def capture(sim, entry, path, invoke=None):
     captured = {}
     setup_original = uniform_loop._build_step_setup
     nu_original = nu._build_nu_scan
-    jit_original = jax.jit
     grid_original = sim._build_nonuniform_grid
     from rfx.runners import _distributed_nu_wrapped as wrapped
     from rfx.stepping import slab_wrap_uniform
@@ -186,25 +185,6 @@ def capture(sim, entry, path, invoke=None):
         captured.update(faces=wall_stage['ctx']._pec_faces_frozen, backend='distributed-graded')
         raise Captured
 
-    def distributed_factory(fun=None, *args, **kwargs):
-        if fun is not None and fun.__module__ == 'rfx.stepping.slab_graded_legacy_loop' and fun.__name__ == 'run_fn':
-            frame = inspect.currentframe().f_back
-            from rfx.runners.distributed_nu import _apply_pec_face_nu_shmap
-            from rfx.stepping import slab_walls as walls
-            assert 'grid' in captured
-            captured['backend'] = 'distributed-graded'
-
-            def wall_factory(body, **kwargs):
-                captured['faces'] = closure_values(body)['pec_faces']
-                raise Captured
-
-            with patch.object(walls, 'rank_shard_map', wall_factory):
-                _apply_pec_face_nu_shmap(None, frame.f_locals['mesh'],
-                    frame.f_locals['n_devices'], frame.f_locals['nx_local'],
-                    pad_x=frame.f_locals['pad_x'], pec_faces=frame.f_locals['e_wall_faces'], ranks=None)
-            raise AssertionError('distributed wall factory was not observed')
-        return jit_original(fun, *args, **kwargs)
-
     def uniform_wrapped_factory(context, *args, **kwargs):
         captured.update(grid=context.grid, faces=context.pec_faces_frozen,
                         backend='distributed-uniform')
@@ -220,7 +200,6 @@ def capture(sim, entry, path, invoke=None):
                                        (nu, '_build_nu_scan', nu_factory),
                                        (wrapped, 'wrap', wrapped_factory),
                                        (slab_wrap_uniform, 'wrap_uniform', uniform_wrapped_factory),
-                                       (jax, 'jit', distributed_factory),
                                        (jax.lax, 'scan', forbidden)):
             stack.enter_context(patch.object(obj, name, replacement))
         with pytest.raises(Captured):

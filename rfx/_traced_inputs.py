@@ -289,13 +289,13 @@ def host_read(rows, value, *, nominal=None):
 
 
 def nominal_geometry_grid(grid):
-    """Tie a declared nominal mesh to the traced widths before using it for geometry."""
+    """The declared nominal mesh of a traced grid, for a geometry decision on the host.
+
+    It holds for the run as long as every body keeps its cells: :mod:`rfx.geometry.moved_bodies` refuses the others.
+    """
     import numpy as np
 
-    from rfx._internal._grid_metric import node_tie_tol
-    from rfx._traced_check import traced_check
     from rfx.model.graded_admission import nominal_cells
-    axes = []
     fields = {}
     for axis, name in enumerate("xyz"):
         widths = grid._axis_store(axis)
@@ -309,20 +309,8 @@ def nominal_geometry_grid(grid):
             continue
         nominal = host_read((("Simulation.__init__", f"d{name}_profile"),), widths,
                             nominal=nominal_cells(grid, axis, padded=True))
-        axes.append((name, widths, nominal))
         fields[store] = np.asarray(nominal)
         fields[exact] = np.asarray(nominal, dtype=np.float64)
-
-    for name, widths, nominal in axes:
-        def check(actual, expected=nominal, axis_name=name):
-            actual = np.asarray(actual)
-            tol = node_tie_tol(expected, expected, actual.dtype)
-            if actual.shape != expected.shape or np.any(np.abs(actual - expected) > tol):
-                raise TracedStructureRefusal(
-                    f"nominal_profiles[{axis_name!r}] differs from the realized cell widths "
-                    "used by the geometry check")
-
-        traced_check("nominal_profiles", f"geometry widths on {name}", check, widths)
     return grid._replace(**fields) if fields else grid
 
 

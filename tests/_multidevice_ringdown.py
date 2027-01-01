@@ -1,4 +1,8 @@
-"""Fixed ring-down scenes with records sized by source and echo bounds."""
+"""Fixed ring-down scenes with records sized by source and echo bounds.
+
+``graded`` and ``uniform`` drive one wire port; ``soft_source`` is the graded scene with a
+field source, completed from its probes; ``magnetic_wall`` is that scene over a PMC z_lo face.
+"""
 from functools import lru_cache
 import math
 
@@ -6,10 +10,12 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from rfx import Simulation, GaussianPulse, Box
+from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx._internal._grid_metric import field_index
 from rfx.ringdown import RingdownSpec, RingdownRun
 from rfx.sources.sources import _axis_node_position
 
+SOFT_SOURCE = ('soft_source', 'magnetic_wall')
 CANDIDATE = 1
 CANDIDATES = (1, 2, 3)
 BINS = np.array([6e9, 7e9, 8e9], np.float32)
@@ -29,7 +35,8 @@ def scene(path, *, user=True, ntff=False, two_wire=False, main_drive=0, precisio
     for axis in widths[:2] if CANDIDATE == 3 else widths:
         axis[[0, -1]] = 1e-3
     sim = Simulation(freq_max=25e9, domain=tuple(float(a.sum()) for a in widths),
-        dx=1e-3, boundary='cpml', cpml_layers=6, precision=precision,
+        dx=1e-3, boundary=BoundarySpec(x='cpml', y='cpml', z=Boundary('pmc', 'cpml'))
+        if path == 'magnetic_wall' else 'cpml', cpml_layers=6, precision=precision,
         **(profile if profile is not None else
            {} if path == 'uniform' else dict(zip(('dx_profile', 'dy_profile', 'dz_profile'), widths))))
     if CANDIDATE in (1, 2):
@@ -58,7 +65,7 @@ def scene(path, *, user=True, ntff=False, two_wire=False, main_drive=0, precisio
             raise ValueError('The two-wire vacuum fixture uses candidate 1')
         waveform = GaussianPulse(f0=MODE_ESTIMATE_HZ, bandwidth=math.sqrt(2.))
     bins = BINS_TWO_WIRE if two_wire else BINS
-    if path == 'legacy':
+    if path in SOFT_SOURCE:
         sim.add_source(position, component, waveform=waveform, amplitude_kind='field')
     else:
         sim.add_port(position, component, impedance=50., waveform=waveform, extent=extent)
@@ -100,7 +107,7 @@ def scene(path, *, user=True, ntff=False, two_wire=False, main_drive=0, precisio
                    for a, ax in enumerate('xyz'))
         sim.add_ntff_box(lo, hi, freqs=bins)
     spec = RingdownSpec(freq_max=25e9, identification_probes=tuple(probes),
-                        probe_freqs=bins if path == 'legacy' else None)
+                        probe_freqs=bins if path in SOFT_SOURCE else None)
     return sim, grid, spec, tuple(keys), tuple(seams)
 
 
@@ -141,7 +148,7 @@ def size_record(sim, grid, spec, *, path="graded", two_wire=False):
     assert end is not None
     assert all(max(row[0][round(.25*n):]) / row[1] <= spec.source_off_tol for row in rows)
     plan = RingdownRun(sim, spec, lane='uniform' if path == 'uniform' else 'graded',
-                       grid=grid, n_steps=n, bins=bins if path != 'legacy' else None)
+                       grid=grid, n_steps=n, bins=bins if path not in SOFT_SOURCE else None)
     for start, stop in ((plan.n_start, n), (plan.n_start, plan.n_split), (plan.n_long, n)):
         _check_run_identification_memory(replace_plan(plan, start, stop))
     return n
@@ -166,21 +173,11 @@ def evaluate(sim, path, entry, n, devices=None, *, spec=None, **options):
     bins = BINS_TWO_WIRE if path == 'graded' and len(sim._ports) == 2 else BINS
     if entry == 'run':
         return sim.run(n_steps=n, devices=devices, skip_preflight=True,
-            compute_s_params=path != 'legacy', s_param_freqs=bins if path != 'legacy' else None,
+            compute_s_params=path not in SOFT_SOURCE, s_param_freqs=bins if path not in SOFT_SOURCE else None,
             ringdown=spec, **options)
     return sim.forward(n_steps=n, distributed=devices is not None, devices=devices,
-        skip_preflight=True, checkpoint=False, port_s11_freqs=bins if path != 'legacy' else None,
+        skip_preflight=True, checkpoint=False, port_s11_freqs=bins if path not in SOFT_SOURCE else None,
         ringdown=spec, **options)
-
-
-def legacy_step(monkeypatch):
-    from rfx.stepping import slab_wrap
-    original = slab_wrap.select_step
-    def select(**flags):
-        if not flags.get('ports'):
-            return 'legacy'
-        return original(**flags)
-    monkeypatch.setattr(slab_wrap, 'select_step', select)
 
 
 def compare(reference, candidate, *, ulps=False, whole=False):

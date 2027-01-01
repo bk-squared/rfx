@@ -1,11 +1,9 @@
 """One reference-plane resolver for microstrip (MSL) ports.
 
-A microstrip port launches its quasi-TEM wave at the feed plane the user
-declares and measures V and I at probe 0, ``n_probe_offset`` cells further
-in. The S calculators form S at probe 0; this module moves it back to the
-declared feed plane, so that S11 is the reflection seen at the port the user
-placed. Both ``compute_msl_s_matrix`` and the MSL rows/columns of
-``compute_mixed_s_matrix`` call it; neither keeps its own expression.
+The mode reader uses the realized distance to transport both amplitudes
+with its solved propagation constant. The voltage and current reader, also
+where a mixed calculation falls back to it, applies the analytic phase below
+to the probe-0 S matrix at the line references.
 
 Per MSL port ``p``:
 
@@ -81,7 +79,8 @@ class MSLFeedPlaneFields:
         from the port's width, height and resolved substrate eps_r. Never
         the fitted ``beta``. 0 for lumped/wire ports.
 
-    ``S`` is the probe-0 S times ``D_i D_j`` with
+    For mode overlap, ``shift_beta`` is diagnostic. Transport uses ``line_gammas``.
+    For V/I the line-referenced S is the probe-0 S times ``D_i D_j`` with
     ``D_p = exp(-1j * shift_beta[p] * reference_plane_offsets_m[p])``, so
     the probe-0 matrix is ``S / (D_i D_j)``. Phase only: ``|D_p| = 1``. In
     the mixed result ``S_wave`` gets the same shift.
@@ -218,9 +217,11 @@ def warn_msl_line_materials(calculator, entries, spans, materials, debye_spec,
                       else "has a dielectric cover (eps_r != 1) directly above the trace")
             warnings.warn(
                 f"{calculator}: MSL port {port.name!r} {reason} between the feed "
-                "and the first probe. The reference impedance and phase shift "
-                "assume air above the trace. Both magnitude and phase of S can "
-                "be biased. A scalar eps_r_sub does not model a cover.",
+                "and the first probe. Where the result says "
+                "wave_reader='voltage_current', the reference impedance and phase "
+                "shift assume air above the trace, and both magnitude and phase of "
+                "S can be biased. A scalar eps_r_sub does not model a cover. "
+                "wave_reader='mode_overlap' solves the line with its cover.",
                 AccuracyWarning, stacklevel=user_stacklevel(),
             )
         magnetic = [jnp.any(mu[cells] != 1) for mu in magnetic_volumes(materials)]
@@ -248,9 +249,10 @@ def warn_msl_line_materials(calculator, entries, spans, materials, debye_spec,
             reason = "found " + ", ".join(found)
         warnings.warn(
             f"{calculator}: MSL port {port.name!r} {reason} in the substrate "
-            "from the feed through the first probe. The closed-form line impedance "
-            "and phase shift assume mu_r=1 and omit material poles. This can bias "
-            "both magnitude and phase of S. A scalar eps_r_sub cannot represent "
+            "from the feed through the first probe. Where the result says "
+            "wave_reader='voltage_current', the closed-form line impedance and phase "
+            "shift assume mu_r=1 and omit material poles, which can bias both "
+            "magnitude and phase of S. A scalar eps_r_sub cannot represent "
             "magnetic or frequency-dependent material response. Use a uniform, "
             "nonmagnetic, nondispersive line up to the probes.",
             AccuracyWarning, stacklevel=user_stacklevel(),

@@ -731,9 +731,10 @@ def _fake_forward_mixed_z_profile(nz_markers, n_lw):
     def fake_forward(self, grid, materials, debye_spec, lorentz_spec,
                      n_steps=None, checkpoint=False, pec_mask=None,
                      pec_sheets=(), pec_wires=(),
-                     port_s11_freqs=None, _return_raw_port_sparams=False):
+                     port_s11_freqs=None, _return_raw_port_sparams=False,
+                     _calculator_owners=None):
         del materials, debye_spec, lorentz_spec, n_steps, checkpoint, pec_mask
-        del pec_sheets, pec_wires
+        del pec_sheets, pec_wires, _calculator_owners
         freqs = jnp.asarray(port_s11_freqs)
         n_f = int(freqs.shape[0])
         zramp = jnp.asarray(

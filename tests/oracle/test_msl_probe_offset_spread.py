@@ -4,7 +4,7 @@ Synthetic lossless lines, at their declared coarse meshes. This physical
 invariance check follows test_msl_thru_line_passive_gate's top-level API.
 Both ports are driven by compute_msl_s_matrix; default extraction and probe
 spacing are retained. S11 and S21 have a 1e-2 spread bar; S22 and S12 are
-reported witnesses. Known probe-position limitations are strict xfails (#2393).
+reported witnesses (#2393).
 LINES entries are (eps_r, substrate height, strip width, length, air, f_max, record, cells/h).
 """
 from __future__ import annotations
@@ -29,10 +29,6 @@ LINES = {
     "L3": (10.2, 1.27e-3, 1.2e-3, .060, .010, 12e9, 30e-9, 4),
 }
 OFFSETS = (5, 12, 25)
-
-
-class SpreadAboveBar(AssertionError):
-    """The measured magnitude spread exceeds the declared bar."""
 
 
 def build_line(line, m):
@@ -159,16 +155,7 @@ def line_report():
 @pytest.mark.parametrize(
     "line, quantity",
     [
-        pytest.param(
-            line, quantity,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=SpreadAboveBar,
-                reason=f"MSL port |{quantity}| moves with probe position, "
-                       "known limitation (#2393)",
-            ) if (line, quantity) != ("L2", "S21") else (),
-            id=f"{line}-{quantity}",
-        )
+        pytest.param(line, quantity, id=f"{line}-{quantity}")
         for line in LINES
         for quantity in ("S11", "S21")
     ],
@@ -184,7 +171,4 @@ def test_msl_probe_offset_spread(line, quantity, line_report):
         f"{line}: non-finite S: spread is undefined"
     )
     largest = report["spreads"][quantity]["largest"]
-    if largest > 1e-2:
-        raise SpreadAboveBar(
-            f"{line}: |{quantity}| spread {largest} exceeds 1e-2"
-        )
+    assert largest <= 1e-2, f"{line}: |{quantity}| spread {largest} exceeds 1e-2"

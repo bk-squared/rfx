@@ -32,7 +32,7 @@ def test_cpml_rejects_absent_rank(graded, monkeypatch):
     jax.clear_caches()
     from rfx.boundaries import cpml
     from rfx.stepping import absorber
-    modules = (nu, cpml, absorber) if graded else (cpml,)
+    modules = (cpml, absorber) if graded else (cpml,)
     calls = []
     for module, name in [(m, n) for m in modules for n in ("apply_cpml_e", "apply_cpml_h")]:
         original = getattr(module, name)

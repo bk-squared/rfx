@@ -79,10 +79,11 @@ def known_drive_ready_step(waveguide_ports, interval):
     The tables end at their converged causal half, so a finite step exists.
     """
     from rfx.core.jax_utils import is_tracer
+    from rfx.model.waveguide_medium import declared_drive
     from rfx.model.waveguide_modes import incident_tables_uncut
     from rfx.measurement.ringdown_tail import plain_dft
 
-    ports = tuple(waveguide_ports or ())
+    ports = tuple(declared_drive(cfg) for cfg in waveguide_ports or ())
     if any(is_tracer(x) for cfg in ports for x in jax.tree_util.tree_leaves(
             cfg._asdict() if hasattr(cfg, '_asdict') else vars(cfg))):
         raise ValueError("until_decay: known waveguide drives are traced; use fixed n_steps")

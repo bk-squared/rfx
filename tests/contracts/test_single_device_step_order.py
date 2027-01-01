@@ -287,7 +287,7 @@ def _graded_scene(kind):
 
 
 def _graded_reference(ctx, carry, source, invariants):
-    from rfx.core.yee import curl_h_nu
+    from rfx.core.yee import curl_h
     from rfx.stepping.yee import update_e_nu, update_h_nu
 
     old = carry['fdtd']
@@ -300,8 +300,8 @@ def _graded_reference(ctx, carry, source, invariants):
     if ctx.use_pec_occupancy:
         st = apply_pec_occupancy(st, _occupancy(st.ex.shape), (False, False, False))
     if ctx.use_sheet_impedance:
-        curls = curl_h_nu(st.hx, st.hy, st.hz, invariants['inv_dx'], grid.inv_dy,
-                          grid.inv_dz, boundary=ctx.curl_boundary)
+        curls = curl_h(st.hx, st.hy, st.hz, (invariants['inv_dx'], grid.inv_dy,
+                       grid.inv_dz), boundary=ctx.curl_boundary)
         st = apply_sheet_impedance_e(st, (old.ex, old.ey, old.ez), curls,
                                     invariants['sheet_impedance'], invariants['sheet_coeffs'])
     st = apply_pec_faces(st, ctx._pec_faces_frozen)

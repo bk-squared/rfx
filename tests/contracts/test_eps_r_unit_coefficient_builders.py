@@ -50,11 +50,9 @@ BUILDERS = {
         "Ca/Cb of update_e, update_e_nu, update_e_box, the design box and every "
         "Cb-normalised source",
     ("rfx/core/yee.py", "precompute_coeffs"):
-        "the GPU fast lane's baked Ca/Cb (_bake)",
+        "Ca/Cb baked once for update_he_fast and update_e_fast (_bake)",
     ("rfx/stepping/yee.py", "update_e_aniso"):
-        "Stage-1 subpixel Ca/Cb (uniform)",
-    ("rfx/stepping/yee.py", "update_e_nu_aniso"):
-        "Stage-1 subpixel Ca/Cb (graded mesh)",
+        "Stage-1 subpixel Ca/Cb (uniform and graded mesh)",
     ("rfx/stepping/yee.py", "update_e_aniso_inv"):
         "Stage-2 inverse-eps Ca/Cb (kottke_pec)",
     ("rfx/boundaries/cpml.py", "apply_cpml_e"):
@@ -68,8 +66,6 @@ BUILDERS = {
         "the resistive sheet's exponential-stepping A/B",
     ("rfx/lumped.py", "edge_update_denominator"):
         "a lumped element's D0 = eps/dt + sigma/2 (traced branch)",
-    ("rfx/stepping/slab_update.py", "component_e_coeffs"):
-        "both multi-device lanes' slab Ca/Cb (#1303: e_update_coeffs per component)",
     ("rfx/model/dispersive_poles.py", "init_debye"): "Debye initialization",
     ("rfx/model/dispersive_poles.py", "debye_e_coeffs"):
         "Debye ADE ca/cb/cc, including distributed in-loop builders",
@@ -95,6 +91,9 @@ _SUBGRID = ("the SBP-SAT coupling takes SI eps, but no traced permittivity "
 
 _DELAY = ("the largest index of the band, which sets how long an echo needs: a conductivity or a pole coupling over "
           "EPS_0; no update coefficient is built")
+
+_SECTION = ("host: the float64 mode solution of a microstrip section and its adjoint; EPS_0 multiplies eps_r, "
+            "and no E coefficient of the time step is built")
 
 NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/boundaries/absorber_reflection.py", "normal_reflection"):
@@ -168,9 +167,17 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
     ("rfx/sources/tfsf_2d.py", "require_travelling_carrier"): _C0,
     ("rfx/stepping/tfsf_oblique.py", "apply_methodB_e"): _VACUUM,
     ("rfx/model/waveguide_modes.py", "_compute_mode_impedance"):
-        "port medium is a concrete resolved scalar; traced section permittivity is refused",
+        "port medium is a concrete resolved scalar; a traced section only adds its slope (waveguide_medium.py)",
+    ("rfx/model/waveguide_medium.py", "_Line.__init__"):
+        "slope of a port's mode at its declared fill, a concrete number; the traced change only multiplies it",
+    ("rfx/model/waveguide_medium.py", "_Line.cell"):
+        "line elements of a port's mode at its declared fill, concrete; the traced change only multiplies them",
+    ("rfx/model/waveguide_medium.py", "_table_current"):
+        "the source table and its slopes at the declared fill, concrete; the traced change only multiplies them",
+    ("rfx/model/waveguide_medium.py", "source_node_change"):
+        "conductivity term of the source at the declared fill, concrete; the traced change only multiplies it",
     ("rfx/stepping/waveguide_source.py", "_e_coefficient"):
-        "port medium is a concrete resolved scalar; traced section permittivity is refused",
+        "port medium is a concrete resolved scalar; a traced section only adds its slope (waveguide_medium.py)",
     ("rfx/measurement/sparam_advisories.py", "_resolve_msl_auto_offsets"): _C0,
     ("rfx/sparams/_mixed_stages.py", "_prepare_mixed_anchors"): _C0,
     ("rfx/sparams/_msl_stages.py", "_msl_geometry"): _C0,
@@ -209,9 +216,19 @@ NOT_A_TRACED_EPS_COEFFICIENT = {
         "relative eps_r",
     ("rfx/model/volume_medium.py", "ElectricVolume.pole_rows"):
         "the stored pole couplings in units of eps_r for the checks of the time step; no update coefficient is built",
+    ("rfx/measurement/_msl_section_model.py", "_sections"):
+        "the ratio of the absorber's E coefficient to the interior one: it divides by eps_r, then by the constant EPS_0",
+    ("rfx/measurement/wire_line.py", "_with_occupancy"):
+        "the loss and permittivity that stand for an occupied edge in the mode of the line's section; dt times the "
+        "relative eps_r plus sigma terms, and the time loop does not read them",
+    ("rfx/measurement/_msl_section_solve.py", "_Operator.__init__"): _SECTION,
+    ("rfx/measurement/_msl_section_solve.py", "_Operator._search"): _SECTION,
+    ("rfx/measurement/_msl_section_solve.py", "_Operator.differential"): _SECTION,
+    ("rfx/measurement/_msl_section_solve.py", "_Operator.solve"): _SECTION,
+    ("rfx/measurement/_msl_section_solve.py", "_Operator.transpose"): _SECTION,
 }
 
-ALLOWLIST_CEILING = 66
+ALLOWLIST_CEILING = 77
 
 HELPER = "si_value_eps_r_grad"
 SHARED_ROUTES = {

@@ -614,29 +614,30 @@ def captured_step(name, target, n_steps):
     besides its carry (after padding, before the scan), the scan body, its initial
     carry and its inputs. The run stops at the scan.
     """
-    from rfx.stepping import uniform_loop, uniform_setup
-    real_invariants, real_scan = uniform_setup.core_step_invariants, uniform_loop.recorded_scan
+    from rfx.measurement.accumulators import stored
+    from rfx.stepping import segments, uniform_setup
+    real_invariants, real_scan = uniform_setup.core_step_invariants, segments.plane_scan
     got = {}
 
     def invariants(*args, **kwargs):
         got['invariants'] = real_invariants(*args, **kwargs)
         return got['invariants']
 
-    def scan(body, init, xs=None, **kwargs):
-        got.update(body=body, init=init, xs=xs)
+    def scan(body, init, xs, *_):
+        got.update(body=body, init=stored(init), xs=xs)
         raise _Captured
 
     sim = scene(name)
     kwargs = (dict(compute_s_params=True, s_param_freqs=FREQS) if lumped(sim) else
               dict(compute_s_params=False))
-    uniform_setup.core_step_invariants, uniform_loop.recorded_scan = invariants, scan
+    uniform_setup.core_step_invariants, segments.plane_scan = invariants, scan
     try:
         with vector_pad.force_pad(target), vector_pad.record_plans() as plans:
             sim.run(n_steps=n_steps, skip_preflight=True, **kwargs)
     except _Captured:
         pass
     finally:
-        uniform_setup.core_step_invariants, uniform_loop.recorded_scan = real_invariants, real_scan
+        uniform_setup.core_step_invariants, segments.plane_scan = real_invariants, real_scan
     assert set(got) == {'invariants', 'body', 'init', 'xs'}, f'{name}/{target}: captured {sorted(got)}'
     return got, plans
 
@@ -663,9 +664,12 @@ def _arrays(tree, prefix):
 
 
 def step_operands(invariants):
-    """Every array the step reads besides its carry, by name (the context field by field)."""
+    """Every array the step reads besides its carry, by name (the context field by field), without the coefficients
+    that an unpadded plain run forms once from them."""
     out = {}
     for key, value in invariants.items():
+        if key == 'loop_coefficients':
+            continue
         if key != 'ctx':
             out.update(_arrays(value, key))
             continue

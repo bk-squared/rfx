@@ -134,9 +134,9 @@ def test_distributed_drive_window_reads_weighted_poles(kind):
             actual = e_update_material_at(drive, cell, 'e'+'xyz'[a], high_wall=unpadded_high_walls(g))[0]
             np.testing.assert_allclose(actual, expected, rtol=2e-7)
         terms = drive.components.at(cell, g.dt)[0 if kind == 'debye' else 1]
-        full = (c.debye if kind == 'debye' else c.lorentz).coefficients
+        full = (c.debye if kind == 'debye' else c.lorentz).at(cell)
         for local, entire in zip(jax.tree.leaves(terms), jax.tree.leaves(full)):
-            np.testing.assert_allclose(local, entire[(slice(None),)+cell], rtol=2e-7)
+            np.testing.assert_allclose(local, entire, rtol=2e-7)
 
 
 def test_slab_widths_and_existing_ghost_match_global_reference():

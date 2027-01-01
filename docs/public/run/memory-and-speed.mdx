@@ -16,8 +16,8 @@ memory report can and cannot tell you.
 | Option | What it does | Where |
 |---|---|---|
 | `forward(design_box=..., design_eps_override=..., checkpoint=False)` | keeps only the design box on the tape instead of whole-grid material arrays; same gradient | [Inverse Design](/rfx/design/optimization/) |
-| `checkpoint_segments=K` | uniform mesh: stores state at segment boundaries and replays one segment at a time, about `sqrt(n_steps)` memory for about 2x compute. `K` must divide `n_steps`. | `forward()`, `optimize()` |
-| `checkpoint_every=K` | `K` is a chunk length in steps. On a uniform or graded mesh on one device, `forward()` also accepts a tuple of decreasing lengths to nest checkpoint levels. | `forward()`, `optimize()` (pass a tuple to `forward()` only) |
+| `checkpoint_segments=K` | on a uniform or graded mesh on one device: stores state at segment boundaries and replays one segment at a time, about `sqrt(n_steps)` memory for about 2x compute. `K` must divide `n_steps`. | `forward()`, `optimize()` |
+| `checkpoint_every=K` | `K` is a chunk length in steps, on a uniform or graded mesh, on one device or several. On one device, `forward()` also accepts a tuple of decreasing lengths to nest checkpoint levels. | `forward()`, `optimize()` (pass a tuple to `forward()` only) |
 | a graded mesh | fewer cells when one thin feature needs fine cells along one axis | [Non-Uniform Mesh](/rfx/model/domain-mesh/) |
 | a shorter record | fewer steps on the tape; check the gradient still converges | [Gradient Behavior](/rfx/guide/gradient-behavior/) |
 | `n_warmup=K` | non-uniform mesh only: no tape for the first `K` steps. This **approximates** the gradient | `forward()` docstring |
@@ -28,6 +28,11 @@ full block contains six groups of seven and a final group of six. The
 solver replays only steps in the record, so no padding enters the probes
 or the spectra. More levels trade extra replay for fewer saved fields on
 long records. They can cost more memory on short records.
+
+On a patch antenna of 4 million cells and 38,000 steps (graded mesh, RTX
+3090), three levels needed 11.6 GB where two needed 20.2 GB, for 1.17 times
+the time. With three levels 76,000 steps took 13.4 GB. The gradients agree
+within rounding, about 5e-7 of the largest component.
 
 Use either a segment count or a chunk length in a call. For a uniform
 mesh, pass the same lengths to `estimate_ad_memory` for a static estimate.
@@ -385,15 +390,48 @@ assert err.get() is None
 
 These catch invalid values at run time. They say nothing about the physics.
 
+## Keep compiled programs between runs
+
+Every `run()` compiles its time loop again, and so does the first call in a new
+Python process. For a short run or a small model that can be most of the
+waiting time. JAX can keep the compiled programs in a folder and read them
+back. Set two variables before you start Python:
+
+```bash
+export JAX_COMPILATION_CACHE_DIR="$HOME/.cache/rfx-jax"
+export JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=0
+```
+
+Set both. By default JAX keeps only programs that took a second or more to
+compile, and the time loop of a plain `run()` often takes less.
+
+The results are the same to the last bit. Measured on a uniform mesh of 65
+nodes a side, in seconds without and with a filled cache:
+
+| | RTX PRO 4000 | Mac Mini, CPU |
+|---|---|---|
+| first `run()` of a new process, 200 steps | 6.0 / 1.4 | 1.6 / 0.4 |
+| first gradient of `forward()` in a new process, 200 steps | 15.0 / 4.8 | 3.9 / 1.6 |
+| repeated `run()` in one process, 1,000 steps | 0.80 / 0.37 | 0.66 / 0.56 |
+
+- **What gains:** short runs, small models, and repeated calls or new processes
+  with the same mesh and the same kind of model. A long run spends its time
+  stepping and gains almost nothing.
+- **The first time is not faster.** The folder has to be filled once for each
+  different program, and again after an update of rfx or JAX that changes it.
+- **Disk:** the programs above take 0.4 to 1.2 MB for each case. JAX sets no limit
+  by default; `JAX_COMPILATION_CACHE_MAX_SIZE` sets one in bytes. You can delete
+  the folder at any time.
+- **Use a folder only you can write to.** JAX runs the programs it finds there.
+
 ## Limits
 
 - **The plan fits but the run runs out of memory.** Static estimates are
   planning numbers, not a runtime peak-memory guarantee. Lower the budget you
   plan against, or compile the exact function and check it with
   `ad_memory_compiled_certificate(...)`.
-- **`checkpoint_segments` raises.** It must divide `n_steps`, and it works only
-  on the uniform single-device path; use `checkpoint_every` on a non-uniform
-  mesh.
+- **`checkpoint_segments` raises.** It must divide `n_steps`, and it works on one
+  device only. On several devices, use `checkpoint_every`.
 - **`n_warmup` changes the gradient.** It is an approximation, and it raises on
   a uniform mesh.
 - **Fewer steps save memory but can change the gradient.** Run the record-length

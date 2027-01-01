@@ -1,11 +1,11 @@
-"""Edge-fed patch TM010 — a SIGNED discretization-bias lock plus a feed-model term.
+"""Edge-fed patch TM010: a SIGNED discretization-bias lock and the load that the feed puts on the patch.
 
 WHAT THIS GATE IS
 -----------------
-It is a REGRESSION LOCK on two measured, SIGNED offsets, and it is NOT an accuracy
+Its Leg A is a REGRESSION LOCK on a measured, SIGNED offset, and it is NOT an accuracy
 claim against an isolated-patch formula. rfx's TM010 on this board sits about 6 % BELOW
 the Balanis cavity value computed on the raster the solver actually has, and that offset
-is the quantity being pinned — not an error being driven to zero. The three legs:
+is the quantity being pinned — not an error being driven to zero. The legs:
 
   Leg A  isolated (unfed) patch:  f_TM010 / Balanis(realized raster) - 1
          — the signed offset of the rfx patch from the Balanis cavity model on its own
@@ -14,10 +14,12 @@ is the quantity being pinned — not an error being driven to zero. The three le
          near -4.4 %; Kirschning-Jansen dispersion + open-end correction moves Balanis by
          -3.4 %), and ~-2 pp is the h/4 mesh's O(dx) term (measured on sibling boards,
          inferred for this 43 x 51 raster). It is NOT "the rfx discretization bias".
-  Leg B  feed pull:               f_TM010(fed) / f_TM010(unfed) - 1
-         — the edge-feed loading term, separated out and pinned on its own.
-  Leg C  the ring-down is settled, the identified mode sits in the physical patch band,
-         and on the fed board the patch band rings louder than the feed band.
+  Leg B  feed load: frequency and Q of TM010 with the microstrip port, against the same
+         patch on the same feed line that runs into the absorber without any port. Re-made
+         2027-01-02. The earlier form pinned the frequency shift by the feed (-6.9 %) from a
+         ring-down read 4 ns after the pulse. A patch that a matched line loads has a Q of 5
+         and is 50 dB down after 2 ns, so that reading found leftovers (#1512).
+  Leg C  the isolated patch's ring-down is settled and its mode sits in the patch band.
 
 The signed-envelope form is the house pattern from ``test_patch_canonical_farfield_e4.py``
 ("the sign as part of the characterization ... a regression lock, NOT an accuracy claim").
@@ -69,7 +71,8 @@ TM010 parity on this probe cross (the earlier 4-point quad labelled it TM011; on
 2.8x quieter — so a band-plus-``max(amplitude)`` selector is one amplitude ratio away
 from returning the wrong mode's frequency to Legs A and B.
 
-Amplitude enters only in Leg C, comparing BAND energy against BAND energy.
+Leg B reads the far edge alone, where only TM010 rings in the patch band once the pulse has passed: the
+board with its feed is symmetric about the patch's centre line, so TM001 is not excited.
 
 WHY NOT THE e4 FAR-FIELD RULE
 -----------------------------
@@ -86,7 +89,7 @@ for it survives anywhere in the work trees, so it is dropped rather than cited.)
 
 RING-DOWN SETTLING WITNESS (repo mandatory rule; issue #402)
 -----------------------------------------------------------
-Both arms go through ``sim.run(num_periods=...)`` (``n_steps=None``) so the framework's
+The isolated patch goes through ``sim.run(num_periods=...)`` (``n_steps=None``) so the framework's
 #332 truncation advisory fires, and both assert the WORST probe's end-of-run envelope
 clears the -40 dB bar before any frequency is read. Measured at NUM_PERIODS = 120:
 unfed -42.4 dB, fed -54.0 dB. The unfed arm carries the smaller margin and is the one to
@@ -111,7 +114,7 @@ verification to mean anything.
 Marked ``slow``: two full patch FDTD ring-downs (~15 min total on CPU at 4 substrate
 cells). The raster gates are fast and run in the default selection.
 
-Leg A and Leg B are pinned at NUM_PERIODS = 200, and 120-period numbers are not
+Leg A is pinned at NUM_PERIODS = 200, and 120-period numbers are not
 comparable to them: with the foils drawn on the laminate faces, at 120 periods the unfed
 ring-down ends at -35.43 dB of peak, short of the -40 dB truncation bar.
 """
@@ -168,11 +171,12 @@ N_PROBE_Y = 5
 LEG_A_CENTRE_PCT = -3.8198
 LEG_A_HALF_PCT = 0.182
 
-LEG_B_CENTRE_PCT = -6.8795
-LEG_B_HALF_PCT = 0.772
+FED_RECORD_S = 2.5e-9
+FED_WINDOW_START_S = 0.5e-9
+LEG_B_FREQUENCY_TOL = 0.025
+LEG_B_Q_TOL = 0.15
 
 PATCH_BAND_GHZ = (8.0, 10.5)
-FEED_BAND_LO_GHZ = 11.0
 
 _PARITY_LABEL = {
     (1, 0): "TM010",
@@ -182,8 +186,11 @@ _PARITY_LABEL = {
 }
 
 
-def _build(fed: bool):
+def _build(fed: bool, line: bool = False):
     """Build the board; ``fed`` selects the MSL-fed geometry or the isolated patch.
+
+    ``line`` puts the feed line on the isolated patch's board, from the patch through the domain
+    face into the absorber, without a port, and moves the source to the patch's centre line.
 
     Returns ``(sim, patch_box, substrate_box)`` — the shapes are handed back so the
     realized raster is read from the declared object itself, with no index or
@@ -191,7 +198,7 @@ def _build(fed: bool):
 
     The two arms differ ONLY by the feed trace + MSL port (fed) vs an asymmetric
     interior Ez dipole (unfed). Domain, mesh, stack, patch and probes are identical, so
-    Leg B is a clean fed-minus-unfed difference and Leg A never sees the feed.
+    Leg A never sees the feed.
 
     The solved patch is 2.255 % (x) and 1.518 % (y) smaller than declared and the solved
     feed 4.904 % narrower, and the lock pins the resonance of that solved board.
@@ -214,6 +221,9 @@ def _build(fed: bool):
         sim.add_thin_conductor(Box((PORT_MARGIN - local_port_cell(sim, (PORT_MARGIN, y_c, z_sub_lo)), y_c - W_MSL / 2, z_sub_hi),
                                    (x_patch0, y_c + W_MSL / 2, z_sub_hi)),
                                sigma_bulk=5.8e7)
+    if line:
+        sim.add_thin_conductor(Box((0, y_c - W_MSL / 2, z_sub_hi), (x_patch0, y_c + W_MSL / 2, z_sub_hi)),
+                               sigma_bulk=5.8e7)
     sim.add_thin_conductor(patch, sigma_bulk=5.8e7)
 
     if fed:
@@ -223,7 +233,7 @@ def _build(fed: bool):
             waveform=GaussianPulse(f0=8.5e9, bandwidth=1.6),
         )
     else:
-        sim.add_source(position=(x_patch0 + 0.31 * L, y_c - 0.27 * W, z_mid),
+        sim.add_source(position=(x_patch0 + 0.31 * L, y_c if line else y_c - 0.27 * W, z_mid),
                        component="ez", amplitude_kind="field",
                        waveform=GaussianPulse(f0=8.5e9, bandwidth=1.6))
 
@@ -346,7 +356,7 @@ def _tm010(arm) -> dict:
     this fixture's records sit at 19.5 % (pre) and 31.3 % (main) - 20x headroom
     either way.  That one happens to sit ABOVE the physical mode, so min-frequency
     survives it; a noise pole landing BELOW it but inside PATCH_BAND_GHZ would be
-    handed straight to Legs A and B with nothing red, and Leg C reads the same
+    handed straight to Leg A with nothing red, and Leg C reads the same
     selector so nothing else would catch it.  Poles rejected by the floor are named
     in the assertion message, so a REAL mode dropped by it is visible rather than
     silent.
@@ -404,19 +414,21 @@ def _run_arm(fed: bool) -> dict:
 
 @pytest.fixture(scope="module")
 def unfed_arm():
-    """Keep the isolated-patch witness independent of the quarantined feed."""
+    """The isolated patch's ring-down, cached once for the whole module."""
     return _run_arm(fed=False)
 
 
-@pytest.fixture(scope="module")
-def fed_arm():
-    return _run_arm(fed=True)
-
-
-@pytest.fixture(scope="module")
-def arms(unfed_arm, fed_arm):
-    """Both ring-downs, each cached once for the whole module."""
-    return {"unfed": unfed_arm, "fed": fed_arm}
+def _loaded_mode(line: bool):
+    """Frequency in GHz and Q of TM010 on the board with its feed, from the far edge's ring-down after the pulse."""
+    sim, *_ = _build(fed=not line, line=line)
+    dt = float(sim._build_grid().dt)
+    ts = np.asarray(sim.run(n_steps=int(FED_RECORD_S / dt), compute_s_params=False).time_series, dtype=float)
+    far_edge = ts[int(FED_WINDOW_START_S / dt):, N_PROBE_X - 1]
+    low, high = (1e9 * v for v in PATCH_BAND_GHZ)
+    found = [m for m in matrix_pencil(far_edge, dt, low, high) if m.Q > 2]
+    assert found, "no mode rings in the patch band after the pulse"
+    mode = max(found, key=lambda m: m.amplitude)
+    return mode.freq / 1e9, float(mode.Q)
 
 
 def test_the_board_realizes_three_sheets_and_no_conductor_volume():
@@ -572,12 +584,6 @@ def test_realized_raster_agrees_with_the_public_fidelity_report():
     assert abs(seen["substrate"]["z"]["realized_extent_um"] - h_real * 1e6) < 1e-3
 
 
-FED_WITNESS_XFAIL = pytest.mark.xfail(strict=True, reason=(
-    '#1512: with its feed the patch rings with a Q of 4 to 8 and the fit returns neighbouring '
-    'poles (9.24, 9.34 and 9.42 GHz) for one resonance, so the shift by the feed cannot be read '
-    'from the ring-down; the feed-pull witness needs redesign'))
-
-
 def _assert_ringdown_settled(arm):
     assert arm["settling_db"] < SETTLING_BAR_DB, (
         f"[{arm['tag']}] ring-down not settled: worst-probe end-of-run envelope "
@@ -589,7 +595,7 @@ def _assert_ringdown_settled(arm):
 
 @pytest.mark.slow
 def test_ringdowns_are_settled(unfed_arm):
-    """Unfed Leg C (1); the fed settling check stays with its quarantined witness."""
+    """Leg C: the isolated patch."""
     _assert_ringdown_settled(unfed_arm)
 
 
@@ -604,33 +610,8 @@ def _assert_patch_mode_in_band(arm):
 
 @pytest.mark.slow
 def test_unfed_patch_mode_is_in_the_patch_band(unfed_arm):
-    """Unfed Leg C (2) remains active independently of the feed witness."""
+    """Leg C: the isolated patch."""
     _assert_patch_mode_in_band(unfed_arm)
-
-
-@pytest.mark.slow
-def test_patch_mode_is_in_the_patch_band_and_dominates_the_feed_band(fed_arm):
-    """Leg C (2, 3): the parity-identified TM010 sits in the physical patch band, and on
-    the FED board the patch band rings louder than the >= 11 GHz feed band — the
-    historical wrong-mode reading was the feed-line lambda/2 at ~11.9 GHz.
-
-    Band ENERGY is compared here. Mode IDENTITY is parity-only, everywhere.
-    """
-    fed = fed_arm
-    _assert_ringdown_settled(fed)
-    _assert_patch_mode_in_band(fed)
-    patch_amp = max((r["amp"] for r in fed["census"]
-                     if PATCH_BAND_GHZ[0] <= r["f_ghz"] <= PATCH_BAND_GHZ[1]), default=0.0)
-    feed_amp = max((r["amp"] for r in fed["census"]
-                    if r["f_ghz"] >= FEED_BAND_LO_GHZ), default=0.0)
-    print(f"[FED] band energy: patch band {PATCH_BAND_GHZ} amp {patch_amp:.4g} vs feed "
-          f"band (>={FEED_BAND_LO_GHZ:.0f} GHz) amp {feed_amp:.4g}")
-    assert patch_amp > feed_amp, (
-        f"the fed ring-down is dominated by a >={FEED_BAND_LO_GHZ:.0f} GHz feed / "
-        f"spurious mode (amp {feed_amp:.4g} >= patch-band amp {patch_amp:.4g}) — "
-        "regressed toward the ~11.9 GHz feed-line lambda/2 reading. Census: "
-        f"{[(round(r['f_ghz'], 4), r['label'], round(r['amp'], 6)) for r in fed['census']]}"
-    )
 
 
 @pytest.mark.slow
@@ -674,39 +655,17 @@ def test_leg_a_isolated_patch_discretization_bias(unfed_arm):
 
 
 @pytest.mark.slow
-@FED_WITNESS_XFAIL
-def test_leg_b_edge_feed_pull(arms):
-    """Leg B — the edge-feed loading term, as the fed/unfed frequency ratio.
+def test_leg_b_the_port_loads_the_patch_like_a_line_into_the_absorber():
+    """A matched port takes as much from the patch as the same line that goes on into the absorber.
 
-    Window re-derived 2026-09-27 (issue 1292) by the lock's own construction (midpoint of
-    the configuration range, half-range plus extractor spread) on the current tree. The
-    three commits that moved the pull (#1178, #1213, #1012) are in the Leg B block above;
-    the values before each of them lie inside this window, and so do the owning-cell E
-    rule restored and a harmonic-mean permittivity on the E edges.
-
-    Separated from Leg A on purpose: these two terms cancelled each other for the whole
-    life of the old +-0.8 GHz window. Leg B was not built to discriminate #702 (the
-    pre-#702 tree measured -7.005 %, inside the 2026-08-30 window); it locks the FEED
-    model.
+    The line is the reference because nothing in it is a port: 6 mm more of it leave the mode where it is.
+    Read 2027-01-02: port 9.123 GHz and Q 5.10, line 9.275 GHz and Q 5.17. rfx 2.3.2 reads Q 7.63 at the port
+    (48 % too high, 9.244 GHz) and the same line. Windows that start 0.4 to 0.7 ns after the run's start give the same Q
+    within 0.02.
+    The frequency bar is an eighth of this resonance's own width (1/Q is 19 %).
     """
-    f_fed = _tm010(arms["fed"])["f_ghz"]
-    f_unfed = _tm010(arms["unfed"])["f_ghz"]
-    pull_pct = 100.0 * (f_fed / f_unfed - 1.0)
-    lo = LEG_B_CENTRE_PCT - LEG_B_HALF_PCT
-    hi = LEG_B_CENTRE_PCT + LEG_B_HALF_PCT
-    print(f"[LEG B] feed pull: fed {f_fed:.5f} GHz / unfed {f_unfed:.5f} GHz - 1 = "
-          f"{pull_pct:+.3f} % (window [{lo:+.3f}, {hi:+.3f}] %)")
-    assert lo <= pull_pct <= hi, (
-        f"edge-feed pull {pull_pct:+.3f} % is outside the measured signed envelope "
-        f"[{lo:+.3f}, {hi:+.3f}] % ({LEG_B_CENTRE_PCT} +- {LEG_B_HALF_PCT} pp, from "
-        "measured fed/unfed pairs plus the measured extractor spread). The pull is "
-        "EXPECTED to be negative, about 7.6 % on the 2026-09-27 tree: the fixture's feed "
-        "trace is a 13.18 mm open stub (it ends at the absorber face; the port sheet sits "
-        "5 mm inside) whose reactive load pulls TM010 DOWN — about -2.2 % per mm of stub, "
-        "+0.85 pp per node. Since #1178 the ground plane continues through the absorbers. "
-        "A change here points at the feed model — FEED_LEN / PORT_MARGIN / DOM_X, the MSL "
-        "port placement, the feed-trace rasterization — "
-        f"not at the sheet-cell assembly Leg A locks. fed {f_fed:.5f} GHz (settling "
-        f"{arms['fed']['settling_db']:.2f} dB), unfed {f_unfed:.5f} GHz (settling "
-        f"{arms['unfed']['settling_db']:.2f} dB)."
-    )
+    f_port, q_port = _loaded_mode(line=False)
+    f_line, q_line = _loaded_mode(line=True)
+    print(f"[LEG B] port {f_port:.4f} GHz, Q {q_port:.2f}; line {f_line:.4f} GHz, Q {q_line:.2f}")
+    assert abs(f_port / f_line - 1.0) < LEG_B_FREQUENCY_TOL, (f_port, f_line)
+    assert abs(q_port / q_line - 1.0) < LEG_B_Q_TOL, (q_port, q_line)

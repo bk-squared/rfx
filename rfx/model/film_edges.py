@@ -11,10 +11,12 @@ whole film, and then both dimensions are judged by their covered size.
 
 The offset of a film was checked up to ``CHECKED_FILM_OHMS`` (35 ohm per
 square) with cells across the edge of at most one part in
-``CHECKED_FILM_CELLS`` (30) of the free-space wavelength. With a high sheet
-resistance, coarse cells or a high frequency the edge lies closer to its last
-node, at a place known to about 0.25 cell. The covered size is reported
-there, and it does not show that the film is right to 1 %.
+``CHECKED_FILM_CELLS`` (30) of the free-space wavelength. Beyond that the
+covered size is reported, and it does not show that the film is right to 1 %:
+the edge still lies past its last node. On strips with square cells it lies
+0.33 to 0.36 cell past it while ``s = 2 pi (R / 377 ohm) (h / wavelength)
+(e1 + e2)`` is at most 0.1, about 0.30 at 0.4 and 0.24 at 1.1, with ``e1`` and
+``e2`` the relative permittivities on the two sides.
 """
 from __future__ import annotations
 
@@ -66,9 +68,9 @@ def unchecked_film_edge(ohms, cell, freq_max):
     if ohms <= CHECKED_FILM_OHMS * (1 + 1e-9) and cell <= widest * (1 + EQUAL_CELLS_TOL):
         return ""
     return (f"the edge offset of a film is not checked above {CHECKED_FILM_OHMS:g} ohm per square, nor "
-            f"with cells above {widest * 1e3:.3g} mm at this freq_max. With a high sheet resistance, "
-            "coarse cells or a high frequency the edge lies closer to its last node, at a place known "
-            "to about 0.25 cell and not to 1 %, so the covered size is reported")
+            f"with cells above {widest * 1e3:.3g} mm at this freq_max, so the covered size is reported. "
+            "Where its current ends the film is still solved longer: with square cells by about 0.35 cell "
+            "at each edge, and by less where a high sheet resistance meets coarse cells")
 
 
 def _is_film(conductor):

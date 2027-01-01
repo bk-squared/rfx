@@ -42,6 +42,13 @@ def test_every_record_length_names_the_growth(length):
     assert "Growing poles (largest growth first): 8.30" in text
     assert "A longer record carries a larger error" in text
     assert "more periods" not in text and "record stays correct" not in text
+    assert "One check run with twice the record length tells them apart" in text
+
+
+def test_a_growth_below_a_factor_e_says_what_can_look_the_same():
+    text = _messages(_guide(2.4), n_steps=18000)
+    assert "Growing poles (largest growth first): 8.30" in text
+    assert "One check run with twice the record length tells them apart" in text
 
 
 def test_a_growth_above_the_band_is_named():
@@ -66,6 +73,19 @@ def test_a_short_record_of_a_closed_box_with_many_modes_is_not_called_growing():
     sim.add_source((.0105, .0135, .003), "ez", waveform=GaussianPulse(8e9, .3), amplitude_kind="current")
     sim.add_probe((.0225, .0585, .003), "ez")
     assert "Growing poles" not in _messages(sim, n_steps=1550)
+
+
+def test_twice_the_record_tells_two_close_steady_modes_from_growth():
+    """An empty metal box whose TM modes near 5.4 GHz are closer than 1,763 steps can tell apart."""
+    def box():
+        sim = Simulation(15e9, (.0615, .063, .006), dx=1.5e-3, boundary="pec", cpml_layers=0, snap="declared")
+        sim.add_source((.048, .0285, .003), "ez", waveform=GaussianPulse(10.356187e9, .567615))
+        sim.add_probe((.024, .018, .003), "ez")
+        return sim
+
+    text = _messages(box(), n_steps=1763)
+    assert "Growing poles" not in text or "One check run with twice the record length tells them apart" in text
+    assert "Growing poles" not in _messages(box(), n_steps=3526)
 
 
 @pytest.mark.parametrize("steps", [1400, 2000])
@@ -113,6 +133,22 @@ def test_records_of_known_poles(record, named):
     if named:
         assert poles[0]["frequency_hz"] == pytest.approx(8.3e9, rel=1e-4)
         assert poles[0]["e_folding_steps"] == pytest.approx(16000, rel=1e-2)
+
+
+@pytest.mark.parametrize("source_end", [200, 5900, 6100, 11900])
+@pytest.mark.parametrize("e_folding", [6000, 16000, 40000])
+def test_growth_is_named_wherever_the_source_ends_in_the_first_half(source_end, e_folding):
+    grows = _line(8.3e9, 1 / e_folding)
+    grows[:source_end] *= np.linspace(0, 1, source_end)
+    poles = growing_probe_poles(grows[:, None], DT, lambda: source_end, 15e9)
+    assert [round(pole["frequency_hz"] / 1e9, 2) for pole in poles] == [8.3]
+
+
+@pytest.mark.parametrize("size", [3, 30, 300])
+def test_growth_is_named_after_a_larger_pulse_has_passed(size):
+    pulse = size * np.exp(-((STEPS - 500) / 80) ** 2) * np.sin(2 * np.pi * 9.4e9 * DT * STEPS)
+    poles = growing_probe_poles((_line(8.3e9, 1 / 16000) + pulse)[:, None], DT, lambda: 200, 15e9)
+    assert [round(pole["frequency_hz"] / 1e9, 2) for pole in poles] == [8.3]
 
 
 @pytest.mark.parametrize("record,named", [

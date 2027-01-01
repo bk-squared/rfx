@@ -83,8 +83,8 @@ def test_t3_f0_sheet_effective_size(snap, severity):
 
 
 @pytest.mark.parametrize('f0', [None, 5e9])
-def test_t6_non_box_pec_and_f0_sheets_get_area_size_verdict(f0):
-    """Non-Box PEC and f0 sheets receive the area-based size verdict."""
+def test_t6_round_pec_and_f0_sheets_are_named_without_a_size(f0):
+    """A round PEC or f0 sheet has no single solved size (#1958)."""
     from rfx.geometry.csg import Cylinder
     sim = Simulation(10e9, (.024, .016, .012), dx=.001, boundary='pec', snap="declared")
     disc = Cylinder(center=(.012, .008, .005), radius=.004, height=0.)
@@ -93,9 +93,8 @@ def test_t6_non_box_pec_and_f0_sheets_get_area_size_verdict(f0):
         warnings.simplefilter('ignore')
         sim.add_thin_conductor(disc, sigma_bulk=5.8e7, **options)
     report = sim.preflight(check_ntff=False, check_resolution=False)
-    findings = [i for i in report if i.code == 'sheet_effective_size']
-    assert len(findings) == 1
-    assert findings[0].severity == 'warning'
+    findings = [i for i in report if i.code in ('sheet_effective_size', 'sheet_outline_unjudged')]
+    assert [(f.code, f.severity) for f in findings] == [('sheet_outline_unjudged', 'warning')]
 
 @pytest.mark.parametrize('graded', [False, True])
 def test_t4_whole_plane_on_cpml_grid(graded):

@@ -40,7 +40,8 @@ GRADED = ("run_nonuniform", "run_distributed_nu", "fwd_nonuniform", "fwd_distrib
 WAVEFORM = GaussianPulse(f0=5e9, bandwidth=0.8)
 _KERNEL_MODULES = ("rfx/stepping/uniform_loop.py", "rfx/stepping/segments.py", "rfx/stepping/uniform_setup.py", "rfx/nonuniform.py", "rfx/stepping/graded_setup.py", "rfx/stepping/graded_loop.py", "rfx/runners/", "rfx/stepping/slab_",
                    "rfx/subgridding/", "rfx/stepping/subgrid_jit.py", "rfx/stepping/vmap_scan.py",
-                   "rfx/stepping/progress_scan.py", "rfx/stepping/scan.py", "rfx/stepping/remat.py")
+                   "rfx/stepping/progress_scan.py", "rfx/stepping/scan.py", "rfx/stepping/plane_blocks.py",
+                   "rfx/stepping/remat.py")
 
 
 def mm(*v):

@@ -37,11 +37,13 @@ from rfx.probes.probes import (
 
 
 def refuse_distributed_lumped_s_pmc(sim, *, entry="run"):
-    """Refuse lumped S and wire loads/drives under the distributed PMC rule.
+    """Refuse lumped S and wire loads/drives beside a PMC face on the uniform slabs.
 
     ``entry`` is the call the user made: ``"run"`` (``devices=...``) or
     ``"forward"`` (``distributed=True``).
     """
+    if sim._uses_nonuniform_mesh:
+        return
     option = "distributed=True" if entry == "forward" else "devices=..."
     faces = sorted(sim._boundary_spec.pmc_faces())
     if faces and any(pe.is_port and pe.extent is not None for pe in sim._ports):
@@ -128,7 +130,8 @@ def compute_lumped_wire_s_matrix_via_scan(
     its column is formed as forward() forms it; mixed sets are supported, and S
     lists wire ports before lumped ones, the graded record's (and forward()'s) order.
 
-    Lumped replay-bundle voltages and currents are positive into the DUT.
+    Lumped replay-bundle currents are positive into the DUT, the voltages have the opposite
+    sign to the terminal voltage (``PortVIReplayBundle``).
     """
     resolve_field_dtype(sim._precision)
     if devices is not None:
@@ -273,6 +276,7 @@ def compute_lumped_wire_s_matrix_via_scan(
     plane_outboard = np.zeros(n_ports, dtype=np.int64)
 
     settling_runs = []
+    plane_sections: dict = {}
     for j in range(n_ports):
         if devices is not None:
             raw = _distributed_lumped_accumulators(sim, freqs,
@@ -293,7 +297,7 @@ def compute_lumped_wire_s_matrix_via_scan(
                 pec_wires=_pec_wires,
                 port_s11_freqs=freqs,
                 _sparam_drive_idx=j,
-                _return_raw_port_sparams=True,
+                _return_raw_port_sparams=True, _plane_sections=plane_sections,
                 sheet_impedance=_sheet_ctx,
                 conductors=replace(conductors, _prepared_owner=None),
                 conformal_pec=conformal_pec, subpixel_smoothing=subpixel_smoothing,
@@ -423,9 +427,10 @@ def compute_lumped_wire_s_matrix_via_scan(
         from rfx.probes.refplane import (
             decompose_wire_s_matrix_with_reference_planes,
         )
+        from rfx.measurement.wire_line import solve_wire_lines
         out = decompose_wire_s_matrix_with_reference_planes(
             v_all, i_all, z0, port_cell_counts,
-            v_ref=vref_all,
+            v_ref=vref_all, lines=solve_wire_lines(plane_sections, freqs),
             plane_v=plane_v, plane_im=plane_im, plane_ip=plane_ip,
             plane_enabled=plane_enabled,
             plane_offsets=plane_offsets,

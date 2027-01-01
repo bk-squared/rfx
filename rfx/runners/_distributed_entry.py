@@ -36,7 +36,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
                         checkpoint=False, snapshot=None, until_decay=None,
                         report_every=None, _forward_port_s11=False, ringdown=None,
                         eps_override=None, sigma_override=None,
-                        pec_mask_override=None, pec_occupancy_override=None):
+                        pec_mask_override=None, pec_occupancy_override=None, checkpoint_every=None):
     """Use the run entry's admission, execution and S-matrix path."""
     if ringdown is not None:
         options = dict(locals())
@@ -206,7 +206,7 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
             eps_override=eps_override, sigma_override=sigma_override,
             pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,
             conformal_pec=conformal_pec,
-            snapshot=snapshot,
+            snapshot=snapshot, checkpoint_every=checkpoint_every,
             s_param_freqs=s_param_freqs, compute_s_params=compute_s_params,
         )
     if compute_s_params and not _forward_port_s11 and not _graded:
@@ -241,11 +241,8 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
         _res = _res._replace(drive_fields=tuple(fields))
     _res = self._attach_run_settling_witness(
         _res, n_steps=n_steps, num_periods=num_periods, context=entry)
-    import jax
-    from rfx._diagnostic_transport import result_with_diagnostics
-    from rfx.runners._distributed_advisory import split_axis_advisory
-    n_devices = len(jax.devices() if devices is None else devices)
-    _res = result_with_diagnostics(_res, split_axis_advisory(_res.grid, n_devices, plan.lane))
+    from rfx.runners._distributed_advisory import with_split_axis_advisory
+    _res = with_split_axis_advisory(_res, devices, plan.lane)
     _warn_if_nonfinite_result(_res, context=entry)
     from rfx.current_moments import require_accumulated_current_moments
     require_accumulated_current_moments(self, _res, entry)
@@ -258,17 +255,17 @@ def execute_distributed(self, *, plan, _solve_assembly, _diagnostics,
 _ONE_DEVICE = "run on one device (omit distributed=True)"
 _ONE_DEVICE_ONLY = ("mu_r_override", "design_box", "design_eps_override", "design_sigma_override",
                     "design_occupancy_override", "design_box_holds_ports", "rlc_values_override")
-_CHECKPOINTS = ("checkpoint", "checkpoint_every", "checkpoint_segments")
+_CHECKPOINTS = ("checkpoint", "checkpoint_segments")
 FORWARD_REFUSALS = {
     **{name: "multi-device forward() supports only whole-grid permittivity, conductivity "
              "and PEC overrides" for name in _ONE_DEVICE_ONLY},
-    **{name: "the multi-device time loop on a uniform mesh keeps no checkpoints"
+    **{name: "the multi-device time loop on a uniform mesh recomputes only the segments of checkpoint_every"
        for name in _CHECKPOINTS},
     "n_warmup": "every step of a multi-device forward() on a uniform mesh is recorded",
     "emit_time_series": "a multi-device forward() on a uniform mesh always returns the probe records",
 }
 FORWARD_REMEDIES = {
-    **{name: "omit the checkpoint arguments" for name in _CHECKPOINTS},
+    **{name: "pass checkpoint_every=n, a number of steps" for name in _CHECKPOINTS},
     "n_warmup": "omit n_warmup",
     "emit_time_series": "omit emit_time_series",
 }
@@ -279,7 +276,8 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
                         checkpoint, emit_time_series, n_warmup,
                         design_box_holds_ports, subpixel_smoothing=False, snapshot=None,
                         ringdown=None, eps_override=None, sigma_override=None,
-                        pec_mask_override=None, pec_occupancy_override=None, **overrides):
+                        pec_mask_override=None, pec_occupancy_override=None, checkpoint_every=None,
+                        **overrides):
     """Admit the uniform forward request, execute once, and pack observables."""
     if ringdown is not None:
         from rfx.ringdown._distributed import complete_forward
@@ -293,7 +291,8 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
                 subpixel_smoothing=subpixel_smoothing, snapshot=snapshot,
                 eps_override=eps_override, sigma_override=sigma_override,
                 pec_mask_override=pec_mask_override,
-                pec_occupancy_override=pec_occupancy_override, **overrides))
+                pec_occupancy_override=pec_occupancy_override, checkpoint_every=checkpoint_every,
+                **overrides))
     from rfx.stepping.vector_pad import refuse_if_forced
     refuse_if_forced("distributed non-uniform" if plan.lane.endswith("_nu") else "distributed uniform")
     import jax
@@ -308,8 +307,11 @@ def forward_distributed(sim, *, plan, assembly, devices, exchange_interval,
             "design_box_holds_ports": True if design_box_holds_ports else None,
         }, instead=_ONE_DEVICE, reason_overrides=FORWARD_REFUSALS,
         remedy_overrides=FORWARD_REMEDIES, entry="Simulation.forward()")
+    if checkpoint_every is not None:
+        from rfx.stepping.slab_wrap import validate_scan_controls
+        validate_scan_controls(max(plan.n_steps, 1), 0, checkpoint_every, path="uniform multi-device forward()")
     devices = jax.devices() if devices is None else devices
-    call_args = dict(n_steps=plan.n_steps, snapshot=snapshot, num_periods=num_periods,
+    call_args = dict(n_steps=plan.n_steps, snapshot=snapshot, checkpoint_every=checkpoint_every, num_periods=num_periods,
                      subpixel_smoothing=subpixel_smoothing,
                      eps_override=eps_override, sigma_override=sigma_override,
                      pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,

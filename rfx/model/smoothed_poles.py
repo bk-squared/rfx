@@ -17,7 +17,7 @@ from rfx.materials.pole_map import is_map
 from rfx.materials.relative_strength import RelativeStrength
 from rfx.model.edge_relaxation import shifted_poles
 from rfx.model.loss_fade import LAW_ALONE, _over_edges
-from rfx.model.pole_support import mask_support
+from rfx.model.pole_support import coefficient_box, mask_support, on_box
 from rfx.model.thin_wire import scale_electric
 from rfx.model.volume_medium import pole_support
 
@@ -326,7 +326,11 @@ def attach_poles(materials, edges):
         shape = materials.eps_r.shape
         weights = pole_support(strength)
         box = mask_support(shape, None, high_wall=(False,) * 3, weights=weights)
-        return original._replace(coefficients=(*coefficients[:-1], strength), box=box)
+        terms = (*coefficients[:-1], strength)
+        if (stored := coefficient_box(box)) is not None:
+            with jax.ensure_compile_time_eval():
+                terms = jax.tree.map(lambda a: on_box(a, stored), terms)
+        return original._replace(coefficients=terms, box=box)
 
     comp = materials.components
     if getattr(materials.mu_r_wire, "edges", ()):

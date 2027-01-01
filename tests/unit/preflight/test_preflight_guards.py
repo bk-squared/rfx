@@ -49,7 +49,6 @@ The domain lengths written as 23*dx_coarse, 10*dx_coarse, 11*1e-3 and 14 * (2997
 from __future__ import annotations
 
 import warnings
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -460,6 +459,50 @@ def test_pec_volume_advice_is_the_same_at_every_place(cells, warned, dtype):
         sim.add(Box((.004, lo, .004), (.014, hi, .014)), material="pec")
         found.append(_has(_issues(sim), "volume under-resolved"))
     assert found == [warned] * 13
+
+
+@pytest.mark.parametrize("dx", [1e-3, .5e-3])
+@pytest.mark.parametrize("gap_cells, warned", [(3, False), (2.99, True), (0, False)])
+def test_pec_gap_advice_at_every_whole_cell_position(dx, gap_cells, warned):
+    found = []
+    for shift in range(24):
+        x = .002 + shift * dx
+        end = x + .005
+        start = end + gap_cells * dx if gap_cells else np.nextafter(end, np.inf)
+        sim = Simulation(5e9, (.04, .01, .01), dx=dx, boundary="pec", snap="declared")
+        for lo, hi in ((x, end), (start, start + .005)):
+            sim.add(Box((lo, .002, .002), (hi, .008, .008)), material="pec")
+        with warnings.catch_warnings(record=True) as issues:
+            warnings.simplefilter("always")
+            sim._validate_mesh_quality()
+        found.append(any("Gap between PEC structures" in str(i.message) for i in issues))
+    assert found == [warned] * 24
+
+
+@pytest.mark.parametrize("axis", "xyz")
+@pytest.mark.parametrize("sizes, gap_mm, count", [
+    ([2., 2.], 4., 2.), ([.5] * 4, 2., 4.),
+    ([1., 1.5, 1.], 3.5, 3.), ([1., 1.5, 1.], 3.2, 2.7),
+])
+def test_pec_gap_counts_the_cells_inside_each_gap(axis, sizes, gap_mm, count):
+    profile = np.array([1.] * 6 + sizes + [1.] * 6) * 1e-3
+    a = "xyz".index(axis)
+    domain = [.014] * 3
+    domain[a] = profile.sum()
+    sim = Simulation(5e9, tuple(domain), dx=.001, boundary="pec", snap="declared",
+                     **{f"d{axis}_profile": profile})
+    for start, end in ((.001, .006), (.006 + gap_mm * .001, domain[a] - .001)):
+        lo, hi = [.002] * 3, [.012] * 3
+        lo[a], hi[a] = start, end
+        sim.add(Box(tuple(lo), tuple(hi)), material="pec")
+    with warnings.catch_warnings(record=True) as issues:
+        warnings.simplefilter("always")
+        sim._validate_mesh_quality()
+    gaps = [str(i.message) for i in issues if "Gap between PEC structures" in str(i.message)]
+    if count < 3:
+        assert len(gaps) == 1 and f"{count:.1f} cells along {axis}" in gaps[0]
+    else:
+        assert not gaps
 
 
 def test_full_domain_dielectric_silent_on_cpml_extension():

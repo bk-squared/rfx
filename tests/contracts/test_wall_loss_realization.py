@@ -98,7 +98,7 @@ def test_solid_face_conductivity_closed_form():
 @pytest.mark.parametrize("axis", [0, 1], ids=["x_hi", "y_hi"])
 def test_declared_high_normal_ghost_stays_exactly_zero(monkeypatch, graded, axis):
     from rfx.stepping import uniform_setup, uniform_loop, graded_setup, graded_loop
-    from rfx.core.yee import curl_h_nu
+    from rfx.core.yee import curl_h
     kwargs = {"dy_profile": np.full(4, .0015)} if graded else {}
     sim = model(**kwargs)
     face = "xyz"[axis] + "_hi"
@@ -132,7 +132,7 @@ def test_declared_high_normal_ghost_stays_exactly_zero(monkeypatch, graded, axis
     if graded:
         assert float((grid.inv_dx_h, grid.inv_dy_h)[axis][-1]) == 0
         seed = seeded_states[0]
-        curls = curl_h_nu(seed.hx, seed.hy, seed.hz, grid.inv_dx, grid.inv_dy, grid.inv_dz)
+        curls = curl_h(seed.hx, seed.hy, seed.hz, (grid.inv_dx, grid.inv_dy, grid.inv_dz))
         assert np.max(np.abs(np.take(np.asarray(curls[axis]), -1, axis=axis))) > 0
     np.testing.assert_array_equal(ghost, np.zeros_like(ghost))
     assert np.max(np.abs(np.asarray(state.hz))) > 0

@@ -46,6 +46,13 @@ def _lorentz(e, p, v, damping, restoring, c):
     return _divide_active(kinetic + potential, c / EPS_0) + dot(e, v)
 
 
+def _held(values, axis, box, fields, stored):
+    """The coefficients at the poles' rows, from an array on the pole box or on the whole grid."""
+    value = _component(values, axis)
+    on_box = box is not None and value.shape[-3:] == box.shape
+    return wide(value[(slice(None), *(stored if on_box else fields))])
+
+
 def _pole_rows(box, region):
     """The rows of ``region`` that hold poles: in the field arrays, in the stored polarization and in the region."""
     if box is None:
@@ -70,8 +77,8 @@ def pole_energy(carry, debye, lorentz, region, volume, e_axes):
             state = carry["debye"]
             fields, stored, inside = _pole_rows(state.box, region)
             p = wide(getattr(state, "p" + name)[(slice(None), *stored)]) / EPS_0
-            relax = wide(_component(debye.relax, axis)[(slice(None), *fields)])
-            beta = wide(debye.beta[axis][(slice(None), *fields)]) / EPS_0
+            relax, beta = (_held(value, axis, state.box, fields, stored) for value in (debye.relax, debye.beta))
+            beta = beta / EPS_0
             density = _divide_active(relax * dot(p, p), 2 * beta)
             total += jnp.sum(density * _cells(dv, inside))
         if lorentz is not None:
@@ -80,8 +87,8 @@ def pole_energy(carry, debye, lorentz, region, volume, e_axes):
             e = wide(getattr(carry["fdtd"], "e" + name)[fields])
             p = wide(getattr(state, "p" + name)[(slice(None), *stored)]) / EPS_0
             v = wide(getattr(state, "v" + name)[(slice(None), *stored)]) / EPS_0
-            damping, restoring, c = (wide(value[(slice(None), *fields)]) for value in (
-                _component(lorentz.damping, axis), _component(lorentz.restoring, axis), lorentz.c[axis]))
+            damping, restoring, c = (_held(value, axis, state.box, fields, stored) for value in (
+                lorentz.damping, lorentz.restoring, lorentz.c))
             total += jnp.sum(_lorentz(e, p, v, damping, restoring, c) * _cells(dv, inside))
     return total
 

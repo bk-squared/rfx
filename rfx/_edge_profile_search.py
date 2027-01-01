@@ -10,10 +10,6 @@ from math import ceil, log
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy.optimize import linprog
-from scipy.sparse import csr_matrix, vstack
-from scipy.sparse.csgraph import structural_rank
-from scipy.sparse.linalg import lsqr
 
 from rfx.errors import EdgeAwareProfileRefusal
 
@@ -63,6 +59,7 @@ class _State:
 
 
 def _solve(objective, inequalities, limits, equalities, targets, bounds, *, allow_unbounded=False):
+    from scipy.optimize import linprog
     try:
         result = linprog(
             np.asarray(objective, dtype=np.float64),
@@ -84,6 +81,7 @@ def _solve(objective, inequalities, limits, equalities, targets, bounds, *, allo
 
 
 def _matrix(rows, size):
+    from scipy.sparse import csr_matrix
     values, columns, starts = [], [], [0]
     for row in rows:
         for index, value in row.items():
@@ -319,6 +317,9 @@ def _backward(events, floor, ratio):
 
 def _exact_vertex(result, inequalities, limits, equalities, targets, bounds):
     """Re-solve every equality and active ratio/cell bound as one float64 system."""
+    from scipy.sparse import vstack
+    from scipy.sparse.csgraph import structural_rank
+    from scipy.sparse.linalg import lsqr
     matrix = _matrix(inequalities, len(bounds))
     limits = np.asarray(limits, dtype=np.float64)
     scale = np.maximum(np.abs(limits), np.asarray(abs(matrix).multiply(abs(result.x)).max(axis=1).toarray()).ravel())

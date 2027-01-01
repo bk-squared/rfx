@@ -1,108 +1,40 @@
-"""Phase B: Non-uniform FDTD kernels for the shard_map distributed runner.
+"""Graded mesh on several devices: the sharded grid and the entry of the wrapped step.
 
-Lane policy. ``distributed_v2.py`` is the
-distributed development trunk: ``Simulation.run(devices=...)`` dispatches
-there for uniform AND non-uniform grids, and it realizes
-declared PEC volumes through the shared ``apply_pec_mask_shmap`` stage in the shared step ordering. THIS module is
-the ``forward(distributed=True)`` NU lane and
-stays: it uniquely carries NU-grid CPML / Debye / Lorentz, ``checkpoint_every``,
-``n_warmup``, ``emit_time_series`` and tracer-safe array inputs, none of which
-v2 has (v2 raises on NU dispersion). Retiring it would require porting those. New distributed features go to v2; kernels
-both lanes need go to ``_distributed_common.py`` with an ``is``-identity guard
-in ``tests/locks/test_runner_split_bit_identity.py``. Soft occupancy
-is deliberately NOT ported to v2: ``run()``
-has no ``pec_occupancy_override`` caller; revisit when v2 serves ``forward()``.
+``run_nonuniform_distributed_pec`` takes a model already cut into x slabs, by
+``Simulation.run(devices=...)`` or ``forward(distributed=True)``, and advances it
+with the one-device graded step run on every slab (``rfx/stepping/slab_wrap.py``).
+The slab that holds an x face of the domain applies its wall image; the other
+slabs exchange the seam rows of H and E.
 
-This module supplies the NU analogues of the uniform kernels used by
-``rfx/runners/distributed_v2.py`` so the distributed path can accept
-``NonUniformGrid`` without silently dropping the profile. The uniform
-kernels in ``distributed.py`` remain the reference baseline and must
-not be modified from this module.
-
-Scope (Phase B minimal):
-- x-axis shard only (1D slab decomposition).
-- Global grading ratio <= 5:1 (shared single dt).
-- x-axis CPML cells are uniform (guaranteed by make_nonuniform_grid
-  boundary padding).
-- TFSF single-device only (enforced upstream).
-- Dispersive (Debye/Lorentz) E on NU distributed is NOT implemented
-  here. The public entry point in ``distributed_v2`` falls back when
-  dispersion is active.
-
-Key helper: ``_build_sharded_inv_dx_arrays`` builds the x-axis
-inverse-spacing arrays on the global padded profile (E update: mean
-``2/(d[k-1]+d[k])``; H update: local ``1/d[k]`` — CORE-C2) so the
-per-device slabs stay correct across the shard boundary.
+- The decomposition is along x only, with one dt for the whole grid.
+- A uniform mesh goes through ``distributed_v2.py``. Helpers both use live in
+  ``_distributed_common.py`` with an identity guard in
+  ``tests/locks/test_runner_split_bit_identity.py``.
+- ``_build_sharded_inv_dx_arrays`` forms the x inverse spacings on the global
+  padded profile (E update: mean ``2/(d[k-1]+d[k])``; H update: local
+  ``1/d[k]``, CORE-C2), so every slab reads the right value across a cut.
 """
 
 from __future__ import annotations
 
-from functools import partial
-from types import SimpleNamespace
-
-from rfx.boundaries.cpml import apply_cpml_e, apply_cpml_h, cpml_grid_metadata
-from rfx.runners._distributed_common import (
-    init_cpml_slabs, cpml_slab_frame, cpml_absorbing_faces, cpml_h_materials,
-)
-
-from rfx._internal import _realized
-from rfx.stepping import segmented_scan
-from rfx.stepping.slab_wrap import record_step_kind, runner_step_kind, validate_scan_controls
-from rfx.stepping.slab import (
-    Slab, Fill, cut, cut_poles, cut_pole_coeffs, owned_values,
-)
-
 import jax
 import jax.numpy as jnp
-
-from rfx.core.drives import drive_layout
-from rfx.core.jax_utils import is_tracer
 import numpy as np
-from jax import lax
-from rfx.runners._rank import mesh_ranks, rank_shard_map
 from jax.sharding import PartitionSpec as P
 
-from rfx.core.yee import (
-    FDTDState,
-    MaterialArrays,
-    MU_0,
-    component_h_materials,
-    EPS_0,
-    _shift_fwd,
-    _shift_bwd,
-    map_lumped,
-)
+from rfx.core.jax_utils import is_tracer
+from rfx.core.yee import MaterialArrays
 from rfx.model.electric_metrics import _build_sharded_inv_dx_arrays
-from rfx.model.occupancy import publish_slab_occupancy
 from rfx.runners._distributed_common import (
-    _update_e_local_nu,
-    _update_h_local_nu,
-    magnetic_low_ghost,
-    apply_pec_face_shmap,
-    apply_pec_mask_shmap,
-    _slab_curl_kwargs,
-    exchange_component_shmap,
-    exchange_h_yee_shmap,
-    exchange_e_yee_shmap,
-    inject_sources_shmap,
-    sample_probes_shmap,
-    shard_stacked,
-    shard_stacked_poles,
-    slab_e_component_materials,
-    slab_dispersion_coeffs,
-    stage_slab_pole_coeffs,
-    slab_e_materials_shmap,
-    gather_final_field,
-    update_e_nu_shmap,
-    update_h_nu_shmap,
     _distributed_boundary_layers,
+    exchange_component_shmap,
+    exchange_e_yee_shmap,
+    exchange_h_yee_shmap,
+    init_cpml_slabs,
+    shard_stacked,
 )
-
-
-
-
-
-
+from rfx.stepping.slab import Slab, Fill, cut, cut_poles, cut_pole_coeffs
+from rfx.stepping.slab_wrap import validate_scan_controls
 
 from typing import NamedTuple as _NamedTuple  # noqa: E402
 
@@ -208,9 +140,6 @@ class ShardedNUGrid(_NamedTuple):
     e_cell_sizes: object = None
     layout: Slab | None = None
     global_grid: object = None
-    step_kind: str | None = None
-
-    select_step = record_step_kind
 
 
 def split_1d_with_ghost(arr: np.ndarray | jax.Array, n_devices: int, nx_per: int,
@@ -328,7 +257,6 @@ def build_sharded_nu_grid(
     )
 
 
-
 def shard_pec_mask_x_slab(global_mask, sharded_grid: ShardedNUGrid):
     return None if global_mask is None else cut(global_mask, Slab.from_grid(sharded_grid), "pec_cell", mesh=None).reshape(-1, *global_mask.shape[1:])
 
@@ -338,14 +266,6 @@ _exchange_component_nu_shmap = exchange_component_shmap
 
 _exchange_h_ghosts_nu = exchange_h_yee_shmap
 _exchange_e_ghosts_nu = exchange_e_yee_shmap
-
-
-_apply_pec_face_nu_shmap = apply_pec_face_shmap
-
-
-
-_apply_pec_mask_nu_shmap = apply_pec_mask_shmap
-
 
 
 def init_cpml_for_sharded_nu(sharded_grid: ShardedNUGrid, n_devices: int,
@@ -366,11 +286,6 @@ def shard_cpml_state_x_slab(cpml_state_stacked, sharded_grid: ShardedNUGrid,
         return None
     shd = NamedSharding(mesh, P("x"))
     return jax.tree.map(lambda value: shard_stacked(value, shd), cpml_state_stacked)
-
-
-from rfx.stepping.slab_update import _concrete_on_mesh
-
-
 
 
 def stage_sharded_forward_override(arr, sharded_grid, mesh, pad_value=0.0):
@@ -404,15 +319,7 @@ def shard_lorentz_state_x_slab(lorentz_state, sharded_grid: ShardedNUGrid, mesh)
     return cut_poles(lorentz_state, Slab.from_grid(sharded_grid), "lorentz_state", mesh=mesh)
 
 
-from rfx.stepping.slab_update import _update_e_dispersive_local_nu
-
-
-
-
-
-
-from rfx.model.electric_metrics import material_drive_scales as _material_drive_scales, SlabElectricMetrics, stage_forward_dispersion_x_slab
-from rfx.stepping.slab_update import material_drive_scales
+from rfx.model.electric_metrics import stage_forward_dispersion_x_slab
 
 
 def run_nonuniform_distributed_pec(
@@ -437,102 +344,28 @@ def run_nonuniform_distributed_pec(
     pmc_faces: frozenset | None = None,
     gather_final_state: bool = True,
     material_drive=None,
-    port_plan=None, msl_ports=False, rlc_metas=(),
+    port_plan=None, rlc_metas=(),
     prepare_only=False, slab_records=None, measurement=None,
     sheet_impedance=None,
 ) -> dict:
-    """Phase 2B/2C/2D sharded NU scan body — hard PEC, ghost exchange,
-    optional CPML, and optional Debye/Lorentz dispersion on x-slabs.
+    """Run a graded grid on x slabs with the time step one device runs.
 
-    Phase 2B contract (V3 plan lines 621-632): H/E NU updates on x-slabs
-    with ghost-cell exchange at slab seams, domain-face PEC, and
-    geometry/override-union PEC mask zeroing.  Phase 2C extension
-    (V3 plan lines 633-657): when ``cpml_params`` and ``cpml_state``
-    are supplied, hook ``apply_cpml_h`` after the H update and
-    ``apply_cpml_e`` after the E update.  X-face CPML is rank-conditional
-    (rank 0 owns x-lo, rank N-1 owns x-hi); y- and z-face CPML run on
-    every rank with psi arrays sliced over the local x extent.
+    The step is :func:`rfx.stepping.graded.make_graded_step`, wrapped per slab by
+    :func:`rfx.stepping.slab_wrap.wrap`. Its stages, in order::
 
-    Phase 2D extension (V3 plan lines 659-720): when ``debye`` and/or
-    ``lorentz`` are supplied, the per-rank E update dispatches into
-    :func:`_update_e_dispersive_local_nu` (which wraps the canonical
-    NU dispersive helper :func:`rfx.nonuniform._update_e_nu_dispersive`).
-    The dispatch shape mirrors the uniform path's
-    ``_update_e_with_optional_dispersion`` (no-disp / Debye-only /
-    Lorentz-only / mixed); mixed Debye+Lorentz is fully supported (DP4
-    explicit requirement).  See the **ADE Ordering Contract** below.
+        1. H update, then the magnetic absorber
+        2. Exchange of Hy/Hz: each slab receives its left neighbour's last row
+        3. E update with the poles, then the electric absorber
+        4. Conductor edges and occupancy, sheets, domain faces
+        5. Sources, then lumped elements
+        6. Exchange of Ey/Ez: each slab receives its right neighbour's first row
+        7. Probes and port samples, summed over the devices
 
-    Per-rank scan body ordering (mirrors single-device
-    ``rfx/nonuniform.py::run_nonuniform`` plus Phase 2B's seam-aware
-    ghost exchange, Phase 2C's CPML, and Phase 2D's ADE)::
-
-        0. Snapshot ex_old/ey_old/ez_old (Phase 2D ADE Ordering Contract)
-        1. H update (update_h_nu)                    via shard_map
-        2. apply_cpml_h (Phase 2C, NU + slab-aware)  via shard_map  [if CPML]
-        3. Ghost exchange of H                       via lax.ppermute
-        4a. E update (no-dispersion path)            via shard_map  [if no Debye/Lorentz]
-        4b. E update + ADE polarisation update       via shard_map  [if Debye/Lorentz]
-            (uses snapshotted ex_old/ey_old/ez_old, not post-exchange E)
-        5. apply_cpml_e (Phase 2C, NU + slab-aware)  via shard_map  [if CPML]
-        5b. Multiply published soft-PEC factors                    [if occupancy]
-        6. Source injection (rank-conditional)       via shard_map
-        7. apply_pec on physical domain faces        via shard_map
-        8. apply_pec_mask (geometry + override)      via shard_map
-        9. Ghost exchange of E                       via lax.ppermute
-       10. Probe accumulation (rank-conditional sum) via lax.psum
-
-    Exchange E after all electric writes. Zero high H inverse spacings retain the global
-    PMC high ghost at zero, which no exchange sends. Only Hy/Hz left and Ey/Ez right ghosts are refreshed from owners.
-    Other field, CPML and dispersion ghost entries are locally updated
-    scratch values, can grow, and are never read by real cells. Exclude them
-    from physical energy calculations; ``forward()`` discards this state.
-    Measured on the seam fixtures (16x8x8, 2 ranks, 30 steps, one
-    PEC cell at ``(nx_per_rank, ny//2, nz//2)`` = rank 1's first real
-    cell): with the exchange BEFORE the PEC stages, rank 0's right ghost
-    kept the un-zeroed ``Ey``/``Ez`` on the seam plane that rank 1 zeroed
-    a stage later, rank 0's next H update at its last real cell read that
-    stale plane, and the Class B final-step error was 2.107e-01 against a
-    5e-5 gate (hard mask and soft occupancy alike).  With the exchange
-    after the PEC stages the seam row reads 7.8e-08 at the final step and
-    the whole probe series agrees to 3 float32 ulp (max |diff| 1.5 on a
-    4.0e6 peak) — the same rounding-level residual the away-from-seam
-    bodies show before and after.  A body whose seam-plane edges
-    are owned by the LEFT rank (or a body straddling the seam) was never
-    visibly wrong, because the corrupted H then sat inside the body and
-    fed only PEC edges — which is why the old three-cell fixtures passed.
-
-    ADE Ordering Contract (Phase 2D — V3 plan lines 679-698)
-    -------------------------------------------------------
-    The trapezoidal Debye polarisation update is::
-
-        px_new = alpha * debye_state.px + beta * (ex_new + ex_old)
-
-    On a distributed slab decomposition, ``ex_old`` at a slab-boundary
-    cell could be silently overwritten by a ghost exchange that brings
-    in the neighbour rank's new ``ex`` BEFORE the ADE update runs —
-    that would corrupt the polarisation update at the seam.  This
-    runner enforces the following ordering:
-
-      1. **Snapshot** ``ex_old, ey_old, ez_old`` from the carry at the
-         very top of the scan body, BEFORE any ghost exchange or
-         field update.
-      2. Ghost-exchange H.
-      3. Compute ``ex_new, ey_new, ez_new`` using exchanged H.  When
-         dispersion is active, ``_update_e_nu_dispersive`` receives the
-         snapshotted ``e_old`` tuple via the ``e_old=`` keyword — NOT
-         ``state.ex/ey/ez`` (which would be post-exchange E from the
-         previous step's ninth stage).
-      4. Continue with CPML-E, sources, elements, PEC, and LAST the E ghost
-         exchange (see the ordering note above).
-      5. Close the Debye polarisation from the snapshot and the final E of
-         the step (``close_debye_polarization``).
-
-    The snapshot lives only as a Python local within ``step_fn``; it
-    costs nothing to carry (just three ``jnp.array`` references), and
-    every dispersive E call inside the scan body must thread it
-    through.  The seam-isolated unit test
-    (``test_distributed_debye_seam_ade_ordering_isolated``) is the
-    concrete merge gate for this contract.
+    E is exchanged after every stage that writes it, because the next H update at
+    a slab's last row reads the neighbour's finished seam plane. The other ghost
+    rows are scratch values that no owned cell reads; leave them out of energies.
+    A PMC face is the odd image of the tangential H in the E curl, on the slab
+    that holds the face (:func:`rfx.core.yee.h_neighbor`).
 
     Parameters
     ----------
@@ -655,8 +488,8 @@ def run_nonuniform_distributed_pec(
         the runner multiplies it by ``Cb/dV`` inside its jitted program,
         ``Cb`` the coefficient of the source edge built from
         ``sharded_materials`` -- the arrays its E update receives, an
-        override when there is one, traced when it is -- by
-        :func:`material_drive_scales`; ``(dV, 2*sum(beta)/dt)`` on a Debye edge.
+        override when there is one, traced when it is;
+        ``(dV, 2*sum(beta)/dt)`` on a Debye edge.
 
     Notes
     -----
@@ -673,22 +506,7 @@ def run_nonuniform_distributed_pec(
         raise NotImplementedError(
             "exchange_interval > 1 is refused (see tests/fixtures/distributed_exchange_interval); only 1 supported."
         )
-    use_debye = debye is not None
-    use_lorentz = lorentz is not None
-    if use_debye:
-        debye_coeffs, debye_state_init = debye
-    else:
-        debye_coeffs = None
-        debye_state_init = None
-    if use_lorentz:
-        lorentz_coeffs, lorentz_state_init = lorentz
-    else:
-        lorentz_coeffs = None
-        lorentz_state_init = None
-    from rfx.boundaries.depths import distributed_wall_faces
     pmc_faces = frozenset(getattr(sharded_grid.global_grid, "pmc_faces", ()) or ()) if pmc_faces is None else frozenset(pmc_faces)
-    e_wall_faces, curl_boundary = distributed_wall_faces(sharded_grid.global_grid, pmc_faces)
-    use_dispersion = use_debye or use_lorentz
     use_cpml = cpml_params is not None
     if not use_cpml:
         _distributed_boundary_layers(
@@ -718,198 +536,11 @@ def run_nonuniform_distributed_pec(
             raise ValueError(f"distributed_nu: unsupported source component {source.component}")
     probes = list(probes) if probes is not None else []
 
-    if runner_step_kind(sharded_grid, cpml=use_cpml, debye=use_debye, lorentz=use_lorentz, pmc=bool(pmc_faces), ports=port_plan is not None or msl_ports, sheet=sheet_impedance) == "wrapped":
-        from rfx.runners._distributed_nu_wrapped import run_wrapped
-        return run_wrapped(sharded_grid, sharded_materials, sharded_pec_mask,
-            n_steps, sources, probes, devices=devices, occupancy=sharded_pec_occupancy,
-            checkpoint_every=checkpoint_every, n_warmup=n_warmup,
-            emit_time_series=emit_time_series, gather_final_state=gather_final_state,
-            material_drive=material_drive, debye=debye, lorentz=lorentz, cpml=use_cpml, cpml_state=cpml_state, port_plan=port_plan,
-            prepare_only=prepare_only, slab_records=slab_records, rlc_metas=rlc_metas,
-            sheet_impedance=sheet_impedance,
-            measurement=measurement)
-
-    from jax.sharding import Mesh, NamedSharding
-
-    if devices is None:
-        devices = jax.devices()[:n_devices]
-    if len(devices) < n_devices:
-        raise ValueError(
-            f"Only {len(devices)} JAX devices available; need {n_devices}."
-        )
-    mesh = Mesh(np.array(devices), axis_names=("x",))
-    shd = NamedSharding(mesh, P("x"))
-    rep = NamedSharding(mesh, P())
-
-    nx_local = sharded_grid.nx_local
-    nx_per = sharded_grid.nx_per_rank
-    nx_real = sharded_grid.nx
-    high_wall = sharded_grid.high_wall
-    ghost = sharded_grid.ghost_width
-    ny = sharded_grid.ny
-    nz = sharded_grid.nz
-    pad_x = sharded_grid.pad_x
-    dt = sharded_grid.dt
-
-    layout = Slab.from_grid(sharded_grid)
-    inv_dx_sharded = cut(sharded_grid.inv_dx_global, layout, "inv_dx", mesh=mesh)
-    inv_dx_h_sharded = cut(sharded_grid.inv_dx_h_global, layout, "inv_dx_h", mesh=mesh)
-    inv_dy_rep = _concrete_on_mesh(sharded_grid.inv_dy, rep)
-    inv_dy_h_rep = _concrete_on_mesh(sharded_grid.inv_dy_h, rep)
-    inv_dz_rep = _concrete_on_mesh(sharded_grid.inv_dz, rep)
-    inv_dz_h_rep = _concrete_on_mesh(sharded_grid.inv_dz_h, rep)
-    cell_sizes = (
-        cut(sharded_grid.dx_padded, layout, "width", mesh=mesh),
-        _concrete_on_mesh(sharded_grid.dy_cells if sharded_grid.dy_cells is not None
-                          else 1 / np.where(sharded_grid.inv_dy_h > 0,
-                                            sharded_grid.inv_dy_h, sharded_grid.inv_dy_h[-2]), rep),
-        _concrete_on_mesh(sharded_grid.dz_cells if sharded_grid.dz_cells is not None
-                          else 1 / np.where(sharded_grid.inv_dz_h > 0,
-                                            sharded_grid.inv_dz_h, sharded_grid.inv_dz_h[-2]), rep))
-
-    def _zeros():
-        return jnp.zeros((n_devices * nx_local, ny, nz), dtype=jnp.float32,
-                         device=shd)
-
-    sharded_state = FDTDState(
-        ex=_zeros(), ey=_zeros(), ez=_zeros(),
-        hx=_zeros(), hy=_zeros(), hz=_zeros(),
-        step=_concrete_on_mesh(jnp.int32(0), rep),
-    )
-
-    src_device_ids = []
-    src_local_specs = []
-    for s in sources:
-        dev_id = layout.owner(s.i)
-        local_i = layout.local_index(s.i)
-        src_device_ids.append(int(dev_id))
-        src_local_specs.append((int(local_i), int(s.j), int(s.k), s.component))
-
-    prb_device_ids = []
-    prb_local_specs = []
-    for p in probes:
-        dev_id = layout.owner(p.i)
-        local_i = layout.local_index(p.i)
-        prb_device_ids.append(int(dev_id))
-        prb_local_specs.append((int(local_i), int(p.j), int(p.k), p.component))
-
-    source_nodes = tuple((owner, *spec) for owner, spec in
-                         zip(src_device_ids, src_local_specs))
-    n_src = len(sources)
-    n_prb = len(probes)
-
-    material_drive = (tuple(material_drive) if material_drive is not None
-                      else (None,) * n_src)
-    if len(material_drive) != n_src:
-        raise ValueError(
-            f"material_drive has {len(material_drive)} entries for "
-            f"{n_src} sources")
-    drives = []
-    drive_columns = []
-    for col, (s, dV) in enumerate(zip(sources, material_drive)):
-        if dV is None:
-            continue
-        row0 = ghost if s.i == 0 else 0
-        drives.append((src_device_ids[col], row0,
-                       (src_local_specs[col][0] - row0, int(s.j), int(s.k)),
-                       s.component, *(dV if isinstance(dV, tuple) else (dV, 0.0))))
-        drive_columns.append(col)
-    drives = tuple(drives)
-
-    if n_src > 0:
-        src_waveforms = jnp.stack([s.waveform for s in sources], axis=-1)
-    else:
-        src_waveforms = jnp.zeros((n_steps, 0), dtype=jnp.float32)
-    src_waveforms_rep = _concrete_on_mesh(src_waveforms, rep)
-
-    from rfx.stepping.slab_graded_legacy_loop import run_graded_legacy_slab_loop
-    final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts, surface = run_graded_legacy_slab_loop(
-        ntff=slab_records.layouts.get("ntff") if slab_records is not None else None,
-        cell_sizes=cell_sizes,
-        checkpoint_every=checkpoint_every,
-        cpml_params=cpml_params,
-        cpml_state=cpml_state,
-        curl_boundary=curl_boundary,
-        debye_coeffs=debye_coeffs,
-        debye_state_init=debye_state_init,
-        drive_columns=drive_columns,
-        drives=drives,
-        dt=dt,
-        e_wall_faces=e_wall_faces,
-        emit_time_series=emit_time_series,
-        ghost=ghost,
-        high_wall=high_wall,
-        inv_dx_h_sharded=inv_dx_h_sharded,
-        inv_dx_sharded=inv_dx_sharded,
-        inv_dy_h_rep=inv_dy_h_rep,
-        inv_dy_rep=inv_dy_rep,
-        inv_dz_h_rep=inv_dz_h_rep,
-        inv_dz_rep=inv_dz_rep,
-        lorentz_coeffs=lorentz_coeffs,
-        lorentz_state_init=lorentz_state_init,
-        mesh=mesh,
-        n_devices=n_devices,
-        n_prb=n_prb,
-        n_src=n_src,
-        n_steps=n_steps,
-        n_warmup=n_warmup,
-        nx_local=nx_local,
-        nx_per=nx_per,
-        nx_real=nx_real,
-        pad_x=pad_x,
-        prb_device_ids=prb_device_ids,
-        prb_local_specs=prb_local_specs,
-        rep=rep,
-        sharded_grid=sharded_grid,
-        sharded_materials=sharded_materials,
-        sharded_pec_mask=sharded_pec_mask,
-        sharded_pec_occupancy=sharded_pec_occupancy,
-        sharded_state=sharded_state,
-        source_nodes=source_nodes,
-        src_device_ids=src_device_ids,
-        src_local_specs=src_local_specs,
-        src_waveforms_rep=src_waveforms_rep,
-        use_cpml=use_cpml,
-        use_debye=use_debye,
-        use_dispersion=use_dispersion,
-        use_lorentz=use_lorentz,
-    )
-
-    def _unstack_and_gather(sharded_arr):
-        return gather_final_field(
-            sharded_arr, n_devices, nx_local, ghost, pad_x, sharded_grid.nx,
-        )
-
-    final_state = None
-    if gather_final_state:
-        final_state = FDTDState(
-            ex=_unstack_and_gather(final_state_sharded.ex),
-            ey=_unstack_and_gather(final_state_sharded.ey),
-            ez=_unstack_and_gather(final_state_sharded.ez),
-            hx=_unstack_and_gather(final_state_sharded.hx),
-            hy=_unstack_and_gather(final_state_sharded.hy),
-            hz=_unstack_and_gather(final_state_sharded.hz),
-            step=jnp.asarray(final_state_sharded.step, dtype=jnp.int32),
-        )
-
-    if not emit_time_series:
-        time_series = None
-    elif n_prb > 0:
-        time_series = jnp.array(probe_ts)
-    else:
-        time_series = jnp.zeros((n_steps, 0), dtype=jnp.float32)
-
-    measurements = {}
-    if surface is not None:
-        measurements = slab_records.assemble(
-            {"ntff": surface},
-            multi_process=any(d.process_index != jax.process_index() for d in mesh.devices.flat))
-    return {
-        **measurements,
-        "time_series": time_series,
-        "final_state": final_state,
-        "final_state_sharded": final_state_sharded,
-        "cpml_state_sharded": final_cpml_sharded,
-        "debye_state_sharded": final_debye_sharded,
-        "lorentz_state_sharded": final_lorentz_sharded,
-    }
+    from rfx.runners._distributed_nu_wrapped import run_wrapped
+    return run_wrapped(sharded_grid, sharded_materials, sharded_pec_mask,
+        n_steps, sources, probes, devices=devices, occupancy=sharded_pec_occupancy,
+        checkpoint_every=checkpoint_every, n_warmup=n_warmup,
+        emit_time_series=emit_time_series, gather_final_state=gather_final_state,
+        material_drive=material_drive, debye=debye, lorentz=lorentz, cpml=use_cpml, cpml_state=cpml_state,
+        port_plan=port_plan, prepare_only=prepare_only, slab_records=slab_records, rlc_metas=rlc_metas,
+        sheet_impedance=sheet_impedance, measurement=measurement, pmc_faces=pmc_faces)

@@ -48,7 +48,7 @@ acyclic. This module moves no module-level name, so
 
 from __future__ import annotations
 
-from rfx.preflight._not_judged import is_tracer_error, not_judged, traced_skip
+from rfx.preflight._not_judged import TRACER_ERRORS, is_tracer_error, not_judged, traced_skip
 
 from rfx.preflight._subjects import finding_subjects
 
@@ -242,6 +242,28 @@ def drive_pulses(sim):
     return pending
 
 
+def _warn_above_launch_band(self, _w, entry, waveform, dt):
+    """The mode launch holds its field shape up to ``freq_max`` only."""
+    from rfx.sources.msl_mode_launch import above_band_peak
+    try:
+        share = above_band_peak(waveform, float(self._freq_max), dt)
+    except TRACER_ERRORS as exc:
+        if not is_tracer_error(exc):
+            raise
+        share = None
+    if share is None:
+        not_judged(None, "_validate_cfg_unresolved_pulse")
+    elif share > 0.005:
+        _w.warn(PreflightWarning(
+            f"MSL port {entry.name!r} with mode='eigenmode': the part of the waveform above 1.1 * freq_max "
+            f"reaches {100 * share:.1f} % of its peak. The launch follows the line mode only up to freq_max, "
+            "so records in time can hold a large field beside the line near the feed, larger on a board of high "
+            "permittivity. S and frequency results up to freq_max stay valid. Switch a sine on smoothly. For a short "
+            "pulse, raise freq_max.",
+            **finding_subjects(self, objects=(entry,)), code="msl_mode_waveform_band",
+            loc=f"MSL port {entry.name}", source="_validate_cfg_unresolved_pulse"), stacklevel=4)
+
+
 def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     """Warn when a pulse waveform is unresolved by the time step.
 
@@ -264,6 +286,9 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     ``tau < 3*dt`` whose table, sampled at dt over the pulse, has no value
     above 1e-6 of its amplitude is refused (PreflightConfigError,
     ``undriven_pulse``); one that still has samples gets the warning.
+
+    A waveform of a mode launch that reaches above ``freq_max`` gets its own
+    warning (``msl_mode_waveform_band``).
     """
     dt = dx / (C0 * math.sqrt(3.0)) * 0.99
     uniform = not self._uses_nonuniform_mesh
@@ -279,6 +304,8 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     for kind, entry, wf in drive_pulses(self):
         if wf is None or isinstance(wf, str):
             continue
+        if kind == "MSL port" and entry.mode == "eigenmode":
+            _warn_above_launch_band(self, _w, entry, wf, dt)
         try:
             tau = float(wf.tau)
         except (AttributeError, TypeError, ValueError, ZeroDivisionError) as _traced_exc:

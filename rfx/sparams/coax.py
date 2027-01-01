@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from rfx.measurement.calculator_drive import calculator_drive
 from rfx.measurement.calculator_plan import coax_plane_voltages
+from rfx.measurement.ports import msl_voltage_owner
 from rfx.sparams._coax_plane_measurement import coax_plane_measurement
 
 from rfx.sparams import _coax_msl_stages, _coax_oneport_record, _settling_groups
@@ -122,7 +123,8 @@ def compute_coaxial_line_reflection(
     non-physical |S11| > 1) was removed; this method uses an absorbing CPML
     feed so a real line exists. **Resolution recipe**: keep ≥~4 cells across the
     (outer-inner) annulus (raise ``freq_max`` to shrink ``dx``); the result
-    ``status`` reports ``"under_resolved"`` below ~3.5 cells.
+    ``status`` reports ``"under_resolved"`` below ~3.5 cells, and ``"passed"`` only when
+    the record also passes its settling check.
 
     The conductors deliberately stop ~2 cells short of the +z PML — running
     PEC into CPML is numerically unstable.
@@ -444,7 +446,7 @@ def compute_coaxial_line_reflection(
             G = out.reflection
             z0_num[fi] = R_dut * (1.0 - G) / (1.0 + G)
 
-    status = coax_extraction_status(annulus_cells, rec_resid, traced=False, s_params=s11)
+    status = coax_extraction_status(annulus_cells, rec_resid, traced=False, s_params=s11, settling=(settling_witness,))
 
     warn_if_singular_value_exceeds_one(s11, freqs, extractor="compute_coaxial_line_reflection")
     completed = CoaxialLineReflectionResult(
@@ -573,7 +575,7 @@ def compute_coaxial_two_port(
     (stays ``nan``, same reasoning as the 1-port method's own
     "can't Python-branch on a tracer" note on its ``rec_resid``
     contamination check); ``status`` is therefore ``"under_resolved"`` or
-    ``"differentiable"`` here, never ``"contaminated"``/``"passed"``.
+    ``"differentiable"`` here, never ``"contaminated"``/``"undetermined"``/``"passed"``.
     ``cond_warn`` is also silently INERT on this path: the ill-
     conditioning warning it controls is Python control flow keyed on a
     concrete ``cond(A)`` value
@@ -919,7 +921,8 @@ def compute_coaxial_two_port(
         center_xy=center_xy, pin_radius=a, outer_radius=b, ladders=(probes_top, probes_bot))
     reference_impedances = np.full(2, float(port.impedance))
     s_params = renormalize_power_waves(s_params, line_impedances, reference_impedances)
-    status = coax_extraction_status(annulus_cells, rec_resid, traced=_traced_eps, s_params=s_params)
+    status = coax_extraction_status(annulus_cells, rec_resid, traced=_traced_eps, s_params=s_params,
+                                    settling=settling_details)
     result_obj = CoaxialTwoPortResult(
         s_params=s_params,
         freqs=np.asarray(freqs, dtype=float),
@@ -1177,7 +1180,8 @@ def compute_coax_msl_transition(
                        for f in findings if isinstance(f.message, PreflightWarning))
         self._run_preflight_gate(issues, context="compute_coax_msl_transition")
         if ctx.error is None:
-            sheet_findings = tuple(f for f in issues if f.code in ("sheet_effective_size", "sheet_size_unjudged"))
+            sheet_findings = tuple(f for f in issues if f.code in (
+                "sheet_effective_size", "sheet_outline_unjudged", "sheet_size_unjudged"))
             for sheet_finding in sheet_findings:
                 setattr(sheet_finding, "_realization_delivered", True)
 
@@ -1243,6 +1247,10 @@ def compute_coax_msl_transition(
         impedance=port.impedance,
         excitation=port.excitation if calculator_drive(True) else None,
     )
+    from rfx.model.coax_admission import refuse_bore_fill
+    from rfx.model.coax_stamp import coax_tube_cells
+    refuse_bore_fill(self, declared_conductors, materials,
+                     coax_tube_cells(grid, center_xy, b, z_stub_lo, z_stub_hi), port)
     line = build_coax_line(
         grid, materials, center_xy=center_xy, pin_radius=a, outer_radius=b,
         z_lo_index=z_stub_lo, z_hi_index=z_stub_hi,
@@ -1358,16 +1366,19 @@ def compute_coax_msl_transition(
                 self, grid, int(n_steps), entries=extra_flux_monitors)}
             if extra_flux_monitors else {}
         )
+        msl_line = msl_voltage_owner(
+            port_id=0, voltage_indices=[plane.index for plane in planes[n_coax_planes:]],
+            centre=j_centre_msl, ground=k_lo_msl, trace=k_trace_lo, cells_z=dz_arr, frequencies=freqs_jnp)
         owner, measurement = coax_plane_measurement(
             self, grid, int(n_steps), plane_indices=probes_coax, center_xy=center_xy,
             pin_radius=a, outer_radius=b, frequencies=freqs_jnp,
-            pec_cell_mask=line.pec_cells, probes=witness_probes, planes=planes,
+            pec_cell_mask=line.pec_cells, probes=witness_probes, planes=planes, line_owners=(msl_line,),
             flux_monitors=_flux_run_kwargs.get("flux_monitors", ()))
         result = _run(
             grid, materials, int(n_steps), boundary="cpml", cpml_axes="xyz",
             sources=sources, mag_sources=mag_sources, probes=witness_probes,
             dft_planes=planes,
-            record_dft=(False,) * n_coax_planes + (True,) * len(xs_sorted),
+            record_dft=False,
             measurement=measurement,
             pec_edge_masks=conductors.pec_edges,
             return_state=False,
@@ -1408,18 +1419,12 @@ def compute_coax_msl_transition(
             from rfx.sources.waveguide_port import settling_db_from_named_records
             source_end = injection_end(len(ts), grid.dt, records=witness_probes, grid=grid,
                                        sources=sources, mag_sources=mag_sources)
-            from rfx.measurement.port_time import recorded_values
-            _plane_records = getattr(result, "dft_time_records", None)
-            if _plane_records and len(_plane_records) == len(xs_sorted):
-                _plane_records = (None,) * n_coax_planes + tuple(_plane_records)
-            voltages = coax_plane_voltages(result, owner)
-            _channels = [(f"coax/plane{pi}/V", voltages[:, pi])
-                         for pi in range(len(probes_coax))] if voltages is not None else []
-            if _plane_records:
-                _channels.extend((f"msl/plane{pi}/V", np.asarray(msl_modal_voltage(
-                    recorded_values(_plane_records[n_coax_planes+pi]), j_centre=j_centre_msl,
-                    k_lo=k_lo_msl, k_hi=k_trace_lo, dz_arr=dz_arr, dtype=_complex_dtype)))
-                    for pi in range(len(xs_sorted)))
+            _channels = []
+            for line_name, line_owner in (("coax", owner), ("msl", msl_line)):
+                voltages = coax_plane_voltages(result, line_owner)
+                if voltages is not None:
+                    _channels.extend((f"{line_name}/plane{pi}/V", voltages[:, pi])
+                                     for pi in range(voltages.shape[1]))
             if _channels:
                 _channels.extend((f"probe{i}", ts[:, i]) for i in range(ts.shape[1]))
             settling_db[drive_idx], settling_details[drive_idx] = settling_db_from_named_records(

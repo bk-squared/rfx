@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx._internal._grid_metric import node_tie_tol
-from rfx._internal._periodic import _sdf_image_ranges
+from rfx._internal._periodic import _sdf_image_ranges, drawn_tol
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry._smoothing_solid import solver_pairs
 from rfx.geometry.csg import _grid_coords
@@ -98,6 +98,72 @@ def _bodies(grid, axes, pairs):
         else:
             faces[..., a] = _on_planes(faces[..., a], axis)
     return [_Body(number, low, high) for number, (low, high) in zip(numbers, faces)]
+
+
+class PaintedBoxes:
+    """The Boxes of a drawing, for the bodies of another shape between them. ``boxes`` has each by its place in it."""
+
+    def __init__(self, grid, boxes):
+        self.axes = _axes(grid)
+        self.flat = 2 if getattr(grid, "is_2d", False) else None
+        self.boxes = _bodies(grid, self.axes, [(box, place) for place, box in boxes.items()]) if boxes else []
+        self.touch = [drawn_tol(axis.length) + float(axis.band.max()) for axis in self.axes]
+        self.pads = [[int(getattr(grid, f"pad_{a}_{side}")) for side in ("lo", "hi")] for a in "xyz"]
+        self.span = [(0., axis.length) if axis.traced else (axis.planes[low], axis.planes[-1 - high])
+                     for axis, (low, high) in zip(self.axes, self.pads)]
+
+    def reaches_absorber(self, bounds):
+        """Whether a body reaches the last cells before an absorbing high face, or can where a number is traced."""
+        return any(high and (axis.traced or is_tracer(end) or float(end) > axis.planes[-2 - high])
+                   for end, axis, (_, high) in zip(bounds[1], self.axes, self.pads))
+
+    def _pieces(self, a, stretch, boxes):
+        """A stretch of an axis, cut at the faces of ``boxes``. Bodies that touch to rounding share no piece."""
+        low, high = stretch
+        faces = {x for b in boxes for x in (b.low[a], b.high[a]) if low < x < high}
+        ends = np.array([low, *sorted(faces), high])
+        wide = ends[1:] - ends[:-1] > self.touch[a]
+        return ends[:-1][wide], ends[1:][wide]
+
+    def medium_met(self, place, bounds, curved, permeabilities):
+        """The place of a Box of another permeability that the body at ``place`` is drawn into, and seen in.
+
+        -1 is the space around the Boxes, ``None`` a body that changes no permeability: every piece of it lies under a
+        later Box or in a medium of its own permeability. ``curved`` are the axes across which the body is round.
+        Absorbers are left out: their cells are compared as they are filled.
+        """
+        low, high = (np.array(side, dtype=float) for side in bounds)
+        if self.flat is not None:
+            low[2], high[2] = 0., 1.
+        curved = [a for a in curved if a != self.flat and np.isfinite(high[a] - low[a])]
+        reach = np.inf
+        if curved:
+            reach = max((high[a] - low[a]) / 2 for a in curved) - max(self.touch[a] for a in curved)
+        copies = [range(int(low[a] // axis.length), int(-(-high[a] // axis.length)))
+                  if axis.periodic and np.isfinite(high[a] - low[a]) else (0,) for a, axis in enumerate(self.axes)]
+        own = medium_key(permeabilities[place])
+
+        def away(a, middle, left, right):
+            return np.maximum(np.maximum(left - middle[a], middle[a] - right), 0.) ** 2 if a in curved else 0. * left
+
+        for copy in product(*copies):
+            shift = np.multiply(copy, [axis.length for axis in self.axes])
+            middle = (low + high) / 2 - shift
+            ends = [(low[a], high[a]) if a == self.flat else
+                    np.clip((low[a] - shift[a], high[a] - shift[a]), *self.span[a]) for a in range(3)]
+            first = self._pieces(0, ends[0], self.boxes)
+            for x, distance in zip(sum(first) / 2, away(0, middle, *first)):
+                boxes = [b for b in self.boxes if b.low[0] < x < b.high[0]]
+                across = [self._pieces(a, ends[a], boxes) for a in (1, 2)]
+                top = np.full([len(left) for left, _ in across], -1)
+                for b in boxes:
+                    top[np.ix_(*((left + right > 2 * b.low[a]) & (left + right < 2 * b.high[a])
+                                 for a, (left, right) in zip((1, 2), across)))] = b.number
+                there = distance + np.add.outer(*(away(a, middle, *piece) for a, piece in zip((1, 2), across)))
+                for met in np.unique(top[(top < place) & (there < reach ** 2)]).tolist():
+                    if medium_key(1. if met < 0 else permeabilities[met]) != own:
+                        return met
+        return None
 
 
 def _support(axis, centred):

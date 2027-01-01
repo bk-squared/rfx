@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from rfx.geometry.csg import Box
 
+from ._values import as_number
+
 _SUPPORTED_SHAPES = ("box",)
 
 
@@ -50,8 +52,8 @@ def shape_from_config(cfg: dict):
     bounds = cfg["bounds"]
     try:
         lo, hi = bounds
-        corner_lo = tuple(float(v) for v in lo)
-        corner_hi = tuple(float(v) for v in hi)
+        corner_lo, corner_hi = (tuple(as_number(v, "box 'bounds'") for v in (() if isinstance(end, str) else end))
+                                for end in (lo, hi))
     except (TypeError, ValueError) as exc:
         raise ValueError(
             f"box 'bounds' must be [[x0,y0,z0], [x1,y1,z1]], got {bounds!r}"

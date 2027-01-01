@@ -7,7 +7,7 @@ import jax.numpy as jnp
 
 
 def apply(kernel, ctx, invariants, state, psi, **kwargs):
-    """Call the canonical boundary kernel in the legacy slab argument form."""
+    """Call the boundary kernel with one slab's arrays, cell widths and absorbing faces."""
     from rfx.runners._distributed_common import cpml_slab_frame, cpml_absorbing_faces
 
     params = jax.tree.map(lambda a: a[0], invariants['cpml_x'])
@@ -91,6 +91,7 @@ def publish(setup, layout, mesh, *, staged_state=False):
     import jax
     from jax.sharding import NamedSharding, PartitionSpec as P
     from rfx.boundaries._cpml_slab import cpml_grid_metadata
+    from rfx.boundaries.cpml import without_unit_kappa
     from rfx.stepping.slab import cut, place
 
     ctx = setup.step_fn_inv.context
@@ -106,7 +107,7 @@ def publish(setup, layout, mesh, *, staged_state=False):
         return params._replace(**dict.fromkeys(spacing_names),
                                magnetic=profiles(params.magnetic))
 
-    params = profiles(ctx.cpml_params)
+    params = profiles(without_unit_kappa(ctx.cpml_params))
     params = jax.tree.map(lambda a: place(jnp.broadcast_to(a, (layout.n_devices,) + a.shape),
                              NamedSharding(mesh, P('x'))), params)
     fields = {}

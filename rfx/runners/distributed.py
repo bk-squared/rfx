@@ -29,11 +29,6 @@ from rfx.runners._distributed_common import (  # noqa: F401
     _split_debye_state,
     _split_lorentz_coeffs,
     _split_lorentz_state,
-    _update_h_local,
-    _update_e_local,
-    _update_e_debye_local,
-    _update_e_lorentz_local,
-    _update_e_local_with_dispersion,
 )
 
 

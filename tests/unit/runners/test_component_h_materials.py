@@ -71,34 +71,6 @@ def test_homogeneous_fast_bake_keeps_legacy_field_bits(value):
         assert np.asarray(a).tobytes() == np.asarray(b).tobytes()
 
 
-@pytest.mark.parametrize("homogeneous", [False, True])
-def test_normal_h_face_reads_neighbour_ghost_across_x_split(homogeneous):
-    shape = (8, 3, 3)
-    mats = yee.init_materials(shape)
-    mu = jnp.full(shape, 2.2) if homogeneous else mats.mu_r.at[4:].set(4.)
-    mats = mats._replace(mu_r=mu)
-    widths = (jnp.array([1., 1., 1., .9, 1.1, 1., 1., 1.]),
-              jnp.ones(3), jnp.ones(3))
-    state = yee.init_state(shape)._replace(ez=jnp.indices(shape)[1].astype(jnp.float32))
-    inv = tuple(1 / d for d in widths)
-    reference = stepping_yee.update_h_nu(state, mats, 1e-12, *inv, cell_sizes=widths, high_wall=(False, False, False))
-    split_m = dc._split_materials(mats, 2)
-    split_s = dc._split_state(state, 2)
-    got = []
-    for rank in range(2):
-        local_m = jax.tree.map(lambda a: a[rank], split_m)
-        local_m = local_m._replace(mu_r=dc.magnetic_low_ghost(
-            local_m.mu_r, rank, nx_per=4, nx=shape[0], high_wall=(False,) * 3))
-        local_s = jax.tree.map(lambda a: a[rank], split_s)
-        local_x = jnp.take(widths[0], jnp.clip(jnp.arange(rank * 4 - 1, rank * 4 + 5), 0, 7))
-        local_widths = (local_x, *widths[1:])
-        local_inv = tuple(1 / d for d in local_widths)
-        result = dc._update_h_local_nu(local_s, local_m, 1e-12,
-                                      *local_inv, *local_inv, cell_sizes=local_widths, high_wall=(False, False, False))
-        got.append(np.asarray(result.hx)[1:5])
-    np.testing.assert_array_equal(np.concatenate(got), np.asarray(reference.hx))
-
-
 def _fixture():
     grid = Grid(freq_max=10e9, domain=(.006,)*3, dx=.001, cpml_layers=2)
     mats = yee.init_materials(grid.shape)
@@ -110,8 +82,7 @@ def _fixture():
     return grid, mats, marked, state
 
 
-@pytest.mark.parametrize("path", ["uniform", "nonuniform", "fast", "distributed_v2",
-                                   "distributed_nu", "cpml_uniform", "cpml_nonuniform"])
+@pytest.mark.parametrize("path", ["uniform", "nonuniform", "fast", "cpml_uniform", "cpml_nonuniform"])
 def test_h_builder_carries_component_record(path):
     from rfx.boundaries.cpml import apply_cpml_h, init_cpml
     grid, mats, marked, state = _fixture()
@@ -124,10 +95,6 @@ def test_h_builder_carries_component_record(path):
             return stepping_yee.update_h_nu(state, m, grid.dt, *inv, high_wall=unpadded_high_walls(grid))
         if path == "fast":
             return stepping_yee.update_h_fast(state, yee.precompute_coeffs(m, grid.dt, grid.dx, high_wall=unpadded_high_walls(grid)).ch)
-        if path == "distributed_v2":
-            return dc._update_h_local(state, m, grid.dt, grid.dx, (None, None, None), high_wall=unpadded_high_walls(grid))
-        if path == "distributed_nu":
-            return dc._update_h_local_nu(state, m, grid.dt, *inv, *inv, high_wall=unpadded_high_walls(grid))
         g = grid
         if path == "cpml_nonuniform":
             from rfx import Simulation
@@ -145,8 +112,7 @@ def test_h_builder_carries_component_record(path):
         np.testing.assert_allclose(after, before/factor, rtol=3e-7, atol=1e-12)
 
 
-@pytest.mark.parametrize("path", ["split", "shard", "distributed_h_shard",
-                                   "subgridded", "subgridded_reference", "sat_h", "sat_e"])
+@pytest.mark.parametrize("path", ["split", "shard", "subgridded", "subgridded_reference", "sat_h", "sat_e"])
 def test_unimplemented_carrier_refuses_non_none_record(path):
     from rfx.runners.distributed_nu import run_nonuniform_distributed_pec
     from rfx.runners.distributed_v2 import _shard_materials
@@ -159,10 +125,6 @@ def test_unimplemented_carrier_refuses_non_none_record(path):
             _shard_materials(marked, None)
         elif path == "distributed_nu":
             run_nonuniform_distributed_pec(None, marked, None, 1, n_devices=2, measurement=stated_plan(None, [], n_steps=1))
-        elif path == "distributed_h_shard":
-            dc.update_h_nu_shmap(None, marked, None, 1., *([None]*6),
-                                 ranks=jnp.zeros(1, jnp.int32), nx_per=grid.nx,
-                                 nx=grid.nx, high_wall=unpadded_high_walls(grid))
         elif path == "subgridded":
             sg.run_subgridded_jit(None, marked, marked, None, 1)
         elif path == "subgridded_reference":
@@ -183,9 +145,9 @@ def test_h_builder_inventory_reads_the_shared_owner():
     from rfx.boundaries import cpml
     from rfx.runners import distributed_nu
     from rfx.subgridding import jit_runner as sg, sbp_sat_1d, sbp_sat_2d, disjoint_3d
-    from rfx.sources import tfsf, tfsf_2d, msl_port, coaxial_port
+    from rfx.sources import tfsf, tfsf_2d, coaxial_port
     from rfx.stepping import tfsf_2d as step_tfsf_2d, tfsf_oblique, waveguide_source
-    sites = [stepping_yee.update_h, stepping_yee.update_h_nu, yee.precompute_coeffs, dc._update_h_local, dc._update_h_local_nu, cpml.apply_cpml_h, sg._z_slab_material_coupling_h_3d, sg._z_slab_material_coupling_e_3d, sbp_sat_1d._update_h_1d, sbp_sat_2d._update_hx_2d, sbp_sat_2d._update_hy_2d, tfsf.update_tfsf_1d_h, step_tfsf.apply_tfsf_h, step_tfsf_2d._update_h_tmz, step_tfsf_2d._update_h_tez, tfsf_2d.apply_tfsf_2d_h, tfsf_oblique.apply_methodB_h, waveguide_source._h_coefficient, msl_port.make_msl_port_sources_jm, coaxial_port.build_coaxial_tem_plane_source_specs, disjoint_3d]
+    sites = [stepping_yee.update_h, yee.precompute_coeffs, cpml.apply_cpml_h, sg._z_slab_material_coupling_h_3d, sg._z_slab_material_coupling_e_3d, sbp_sat_1d._update_h_1d, sbp_sat_2d._update_hx_2d, sbp_sat_2d._update_hy_2d, tfsf.update_tfsf_1d_h, step_tfsf.apply_tfsf_h, step_tfsf_2d._update_h_tmz, step_tfsf_2d._update_h_tez, tfsf_2d.apply_tfsf_2d_h, tfsf_oblique.apply_methodB_h, waveguide_source._h_coefficient, coaxial_port.build_coaxial_tem_plane_source_specs, disjoint_3d]
     from rfx.model.materials import h_components, sat_face_mu
     assert "component_h_materials(" in inspect.getsource(h_components)
     assert "h_components(" in inspect.getsource(sat_face_mu)
@@ -208,8 +170,7 @@ def test_cpml_legacy_material_view_and_vacuum_fallback():
             np.testing.assert_array_equal(a, b)
 
 
-@pytest.mark.parametrize("path", ["uniform", "nonuniform", "fast", "distributed_v2",
-                                   "distributed_nu"])
+@pytest.mark.parametrize("path", ["uniform", "nonuniform", "fast"])
 @pytest.mark.parametrize("wire", [False, True])
 def test_realized_h_tuple_replays_and_perturbs_one_component(path, wire):
     from rfx._internal import _realized
@@ -224,12 +185,8 @@ def test_realized_h_tuple_replays_and_perturbs_one_component(path, wire):
             result = stepping_yee.update_h(state, m, grid.dt, grid.dx, high_wall=unpadded_high_walls(grid))
         elif path == "nonuniform":
             result = stepping_yee.update_h_nu(state, m, grid.dt, *inv, high_wall=unpadded_high_walls(grid))
-        elif path == "fast":
-            result = stepping_yee.update_h_fast(state, yee.precompute_coeffs(m, grid.dt, grid.dx, high_wall=unpadded_high_walls(grid)).ch)
-        elif path == "distributed_v2":
-            result = dc._update_h_local(state, m, grid.dt, grid.dx, (None, None, None), high_wall=unpadded_high_walls(grid))
         else:
-            result = dc._update_h_local_nu(state, m, grid.dt, *inv, *inv, high_wall=unpadded_high_walls(grid))
+            result = stepping_yee.update_h_fast(state, yee.precompute_coeffs(m, grid.dt, grid.dx, high_wall=unpadded_high_walls(grid)).ch)
         return jnp.stack(result[3:6])
 
     plain = np.asarray(advance(materials))

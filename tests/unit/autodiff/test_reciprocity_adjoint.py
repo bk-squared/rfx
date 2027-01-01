@@ -1,5 +1,6 @@
 """#1424 F2 gates: CPU fixtures; measurements use record_property, never stdout."""
 
+import re
 import rfx.stepping.adjoint_scan as adjoint_scan
 
 import rfx.stepping.uniform_loop as uniform_loop
@@ -185,7 +186,8 @@ def test_g5_default(precision, record_property):
             assert r.adjoint_settling is None
             return r.time_series, r.dft_planes["out"].accumulator
         functions = [lambda e: result(e, False), lambda e: result(e, True)]
-        assert str(jax.make_jaxpr(functions[0])(eps)) == str(jax.make_jaxpr(functions[1])(eps))
+        programs = [re.sub("0xX+", "0xX", str(jax.make_jaxpr(f)(eps))) for f in functions]
+        assert programs[0] == programs[1]
         for a, b in zip(jax.jit(functions[0])(eps), jax.jit(functions[1])(eps)):
             np.testing.assert_array_equal(a, b)
         record_property("measurement", f"G5 default {precision=} bit_equal=True jaxpr_equal=True")

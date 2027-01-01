@@ -77,3 +77,16 @@ def test_a_wrong_recurrence_is_still_contaminated_at_a_quarter_wave():
         0.001 * np.arange(12), voltage, reference_plane_m=0.0)
 
     assert coax_extraction_status(4, [out.recurrence_residual], traced=False) == "contaminated"
+
+
+@pytest.mark.parametrize("verdicts,expected", [
+    (("pass",), "passed"),
+    (("fail",), "contaminated"),
+    (("undetermined",), "undetermined"),
+    (("pass", "fail"), "contaminated"),
+    (("undetermined", "fail"), "contaminated"),
+    (("pass", "undetermined"), "undetermined"),
+])
+def test_only_a_settled_record_of_every_drive_passes(verdicts, expected):
+    settling = [{"status": verdict} for verdict in verdicts]
+    assert coax_extraction_status(4, [0.0], traced=False, settling=settling) == expected

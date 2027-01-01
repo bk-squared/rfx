@@ -30,16 +30,17 @@ def main(mode):
         exec(compile(source, uniform_forward.__file__, 'exec'), namespace)
         execute._ExecuteMixin._forward_from_materials = namespace['_forward_from_materials']
     elif mode == 'distributed-unbacked':
-        import rfx.boundaries.depths as depths
-        original = depths.distributed_electric_walls
+        import rfx.boundaries.pec as pec
+        from rfx.boundaries.depths import Kind
+        original = pec.resolve_wall_faces
 
-        def zero_depth_only(grid):
-            faces = original(grid)
+        def zero_depth_only(grid, *args, **kwargs):
+            electric, magnetic = original(grid, *args, **kwargs)
             positive = {f.name for f in grid.boundary_depths
-                        if f.kind == depths.Kind.ABSORBER and f.realized > 0}
-            return faces - positive
+                        if f.kind == Kind.ABSORBER and f.realized > 0}
+            return electric - positive, magnetic
 
-        depths.distributed_electric_walls = zero_depth_only
+        pec.resolve_wall_faces = zero_depth_only
         nodes = [f'{PATH}::test_wall_matrix[distributed-uniform-run-absorbing]']
     else:
         raise ValueError(mode)

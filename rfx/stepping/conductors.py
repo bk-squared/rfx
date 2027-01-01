@@ -62,7 +62,7 @@ def apply_sheet_impedance_e(state, e_prev, curls, ctx, coeffs, added=None):
         E^{n+1} = A * E^n + B * (curlH^{n+1/2} + J)
 
     with ``curls`` computed by the SAME stencil helpers the kernels use
-    (``rfx.core.yee.curl_h`` / ``curl_h_nu``) from the same H the E-update
+    (``rfx.core.yee.curl_h``, uniform or graded) from the same H the E-update
     consumed. ``J`` is the current that the absorber, an incident wave or a
     waveguide port puts on the edge: they added ``Cb * J`` to E, and
     ``added`` holds that sum. Everywhere off-mask the state passes through untouched; the

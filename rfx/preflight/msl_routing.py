@@ -23,21 +23,6 @@ def _validate_msl_sparameter_request_for_preflight(self) -> None:
             "coaxial-port S-parameters need a separate validated V/I "
             "extraction and calibration contract."
         )
-    if (
-        self._dz_profile is not None
-        or self._dx_profile is not None
-        or self._dy_profile is not None
-    ) and any(
-        getattr(pe, "mode", "laplace") == "eigenmode"
-        for pe in self._msl_ports
-    ):
-        raise NotImplementedError(
-            "compute_msl_s_matrix() on a non-uniform mesh supports "
-            "mode='laplace'/'uniform' (Ez static-Laplace feed) only; the "
-            "eigenmode J+M launch needs the magnetic-source channel that "
-            "the non-uniform runner does not carry. Use mode='laplace' "
-            "(the add_msl_port default) on the graded-mesh lane."
-        )
     if self._refinement is not None:
         raise NotImplementedError(
             "compute_msl_s_matrix() is not supported with SBP-SAT "

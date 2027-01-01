@@ -181,6 +181,18 @@ def test_invalid_stencil_order_raises():
             update_h(st, mats, 1e-13, 1e-3, (False, False, False), stencil_order=bad, high_wall=(False, False, False))
 
 
+@pytest.mark.parametrize("update", [update_h, update_e], ids=["H", "E"])
+def test_order4_is_refused_on_a_graded_spacing(update):
+    """The fourth-order weights assume equal cells, so an inverse spacing per cell must not reach them."""
+    st, mats = _rand_state_mats()
+    inverse = tuple(jnp.full(n, 1e3, jnp.float32) for n in st.ex.shape)
+    cells = tuple(jnp.full(n, 1e-3, jnp.float32) for n in st.ex.shape)
+    options = dict(high_wall=(False, False, False), cell_sizes=cells)
+    update(st, mats, 1e-12, inverse, **options)
+    with pytest.raises(NotImplementedError, match="graded inverse spacings"):
+        update(st, mats, 1e-12, inverse, stencil_order=4, **options)
+
+
 def test_order4_ad_finite_and_matches_fd():
     """order=4 stays AD-traceable (plain jax.grad, no custom_vjp) and the grad
     matches central finite-difference."""

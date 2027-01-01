@@ -1,12 +1,16 @@
 """Beside a magnetic wall a smoothed dielectric is read with its mirror image, as in the doubled model."""
 import math
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from rfx import Box, Cylinder, Simulation, Sphere
 from rfx.boundaries.spec import Boundary
 from rfx.errors import RfxUnsupported
+from rfx.geometry.smoothing import compute_smoothed_eps
+from rfx.grid import Grid
 
 H = .001
 LENGTH = 15
@@ -108,3 +112,18 @@ def test_curved_body_centred_behind_the_wall_is_refused(smoothing):
     """What the wall shows of such a body is a lens, which no smoother here reads."""
     with pytest.raises(RfxUnsupported, match="centre of a Sphere lies .* behind the wall"):
         record(LENGTH, Boundary(lo="pmc", hi="pec"), [Sphere((-.001, .006, .006), .004)], [1], 0, smoothing, None)
+
+
+@pytest.mark.parametrize("kind", ["ball", "rod"])
+@pytest.mark.parametrize("side", ["lo", "hi"])
+def test_a_round_body_wholly_behind_the_wall_gives_nothing_in_a_compiled_call(side, kind):
+    """Its image lay inside the domain: 6.0 instead of 1.0 on the edge where the body touches the wall (#4020)."""
+    grid = Grid(1e9, (6*H,)*3, dx=H, cpml_layers=0, pmc_faces={f"x_{side}"})
+
+    def eps(depth):
+        centre = (-depth*H if side == "lo" else (6 + depth)*H, 3*H, 3*H)
+        body = Sphere(centre, 2*H) if kind == "ball" else Cylinder(centre, 2*H, 4*H, "z")
+        return jnp.stack(compute_smoothed_eps(grid, [(body, 7.)], 1., dtype=jnp.float32))
+    for depth in (2., 2.5):
+        assert np.all(np.asarray(eps(depth)) == 1.)
+        np.testing.assert_array_equal(jax.jit(eps)(jnp.float32(depth)), np.ones((3, *grid.shape)))

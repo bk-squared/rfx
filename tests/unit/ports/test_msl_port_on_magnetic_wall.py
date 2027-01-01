@@ -80,8 +80,33 @@ def test_the_half_model_returns_the_s_matrix_of_the_whole_line(wall, along, grad
     half, whole = (_quiet(lambda: _line(side, along, graded).compute_msl_s_matrix(n_steps=500, freqs=FREQS))
                    for side in (wall, None))
     assert np.abs(np.asarray(whole.S)).min() > 0.05
+    assert half.wave_reader == whole.wave_reader == "mode_overlap", (half.wave_reader_reason, whole.wave_reader_reason)
     np.testing.assert_allclose(np.asarray(half.S), np.asarray(whole.S), rtol=0, atol=2e-5)
     np.testing.assert_allclose(np.asarray(half.Z0), np.asarray(whole.Z0), rtol=1e-4)
+    np.testing.assert_allclose(half.modal_line_impedances, whole.modal_line_impedances, rtol=1e-6)
+
+
+@pytest.mark.parametrize("wall,along", [("lo", "x"), ("hi", "y")])
+def test_the_half_model_returns_the_derivative_of_the_whole_line(wall, along):
+    """The board's permittivity enters the fields and the line's mode."""
+    import jax
+    import jax.numpy as jnp
+
+    def slope(side):
+        sim = _quiet(lambda: _line(side, along))
+        grid = _quiet(sim._build_realized_grid)
+        board = _quiet(lambda: sim._assemble_materials(grid, sheet_specs=[], pec_sheets=[], pec_wires=[]))[0].eps_r
+
+        def power(scale):
+            eps = jnp.where(board > 1, scale * board, board)
+            s = sim.compute_msl_s_matrix(n_steps=300, freqs=FREQS, eps_override=eps, checkpoint_every=30).S
+            return jnp.sum(jnp.abs(s[0, 0]) ** 2 + jnp.angle(s[1, 0]))
+
+        return float(_quiet(lambda: jax.grad(power)(1.)))
+
+    half, whole = slope(wall), slope(None)
+    assert abs(whole) > 1e-2
+    np.testing.assert_allclose(half, whole, rtol=1e-3)
 
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])

@@ -20,10 +20,10 @@ from rfx._internal._precision import resolve_field_dtype
 from rfx.model.tensor_operands import TensorOperands, finish_mu
 from rfx.model.thin_wire import build_wire_factors, magnetic_increments, scale_electric
 from rfx._traced_inputs import declared_as_pec
-from rfx.core.jax_utils import is_tracer, traced_or_nonzero
+from rfx.core.jax_utils import eager_setup, is_tracer, traced_or_nonzero
 from rfx.core.yee import (
     MaterialArrays, add_film, add_lumped_eps,
-    component_h_materials, edge_averaged_materials, edge_mean_components, lumped_components, electric_cells,
+    component_h_materials, edge_averaged_materials, edge_mean_components, lumped_components, electric_cells, StagedFraction,
 )
 from rfx.geometry.csg import Box, PolylineWire, _grid_coords
 from rfx.geometry.cross_section import realize_sections
@@ -40,6 +40,7 @@ from rfx.geometry.smoothing import continued_conductor_shape
 from rfx.materials.debye import DebyePole
 from rfx.materials.lorentz import LorentzPole
 from rfx.model.graded_grid import NonUniformGrid
+from rfx.model.pole_support import ComponentDispersion, _realize_poles
 
 
 def assembled_as_pec(sim, entry) -> bool:
@@ -70,7 +71,7 @@ def conformal_wall_limits(sim, grid, axis):
 def assemble_cells(
     sim, grid, *, include_thin_conductors=True, include_cpml_pad_extension=True,
     sheet_specs=None, pec_sheets=None, pec_wires=None, pad_fill_findings=None,
-    check_declared_span=True,
+    check_declared_span=True, judge_poles=True,
     geometry_masks=None, assembly_entries=None, n_devices=1, on_volume_stamp=None,
 ):
     """Build material arrays plus per-pole dispersion masks.
@@ -85,6 +86,8 @@ def assemble_cells(
 
     Parameters
     ----------
+    judge_poles : bool, default True
+        When False, leave out whether the time step carries the poles, for a caller that only compares cells.
     n_devices : int, default 1
         Device count of the caller's run mesh. Multiple devices judge concrete
         values before staging; outer-traced material values are not judged.
@@ -204,11 +207,15 @@ def assemble_cells(
 
     _check_pad_fill = (check_declared_span and not nonuniform and include_cpml_pad_extension
                        and sim._boundary == "cpml" and sim._cpml_layers > 0)
+    from rfx.boundaries._cell_mask import kept_mask
+    from rfx.boundaries.pec import SheetGroup, sheet_members
     from rfx.geometry.smoothing import UnextendableShape, continued_conductor_shape, warn_unextendable_shapes
     conductor_findings: list[UnextendableShape] = []
     drawn_metal: list = []
     pinned: list = []
 
+    from rfx.geometry.moved_bodies import MovedBodies
+    bodies = MovedBodies(grid, _coords, _centres, _cell_sizes, domain_faces)
     sections = realize_sections(sim._geometry, grid)
     for declared_entry, entry in zip(sim._geometry, sections, strict=True):
         mat = sim._resolve_material(entry.material_name)
@@ -221,31 +228,31 @@ def assemble_cells(
                     name=entry.material_name, part=getattr(entry, "part", None), grid=sampling_grid,
                     domain_faces=domain_faces, nominal_grid=grid)
             if assembly_entries is not None:
-                assembly_entries.append((id(declared_entry), cells, sheet, wire, solved_shape))
+                assembly_entries.append((id(declared_entry), kept_mask(cells), sheet, wire, solved_shape))
             drawn_metal.append((solved_shape, sheet if wire is None else wire))
+            bodies.add_metal(solved_shape, cells, entry.material_name, getattr(entry, "part", None))
             if cells is not None:
                 with contact_context():
                     pec_mask = pec_mask | cells
                 has_pec_cells = True
             elif sheet is not None:
-                _pec_sheets.append(sheet)
+                _pec_sheets.extend(sheet_members(sheet))
             else:
                 _pec_wires.append(wire)
             if wire is None or not wire.radius:
-                pec_shapes.append(solved_shape)
+                pec_shapes.extend(sheet.boxes if isinstance(sheet, SheetGroup) else (solved_shape,))
             continue
 
         mask = _material_cell_mask(entry.shape, _coords, _centres,
                                    grid=sampling_grid, cell_sizes=_cell_sizes, domain_faces=domain_faces,
                                    name=entry.material_name)
+        bodies.add(entry.shape, mask, entry.material_name)
         if _check_pad_fill and not is_tracer(mask):
             assert_declared_span_is_filled(
                 entry.material_name, entry.shape, mask, grid,
                 drawn_high_faces(grid, sim._unresolved_domain),
                 record=pad_fill_findings)
-        eps_r = jnp.where(mask, mat.eps_r, eps_r)
-        sigma = jnp.where(mask, mat.sigma, sigma)
-        mu_r = jnp.where(mask, mat.mu_r, mu_r)
+        eps_r, sigma, mu_r = eager_setup(_stamped, mask, (mat.eps_r, mat.sigma, mat.mu_r), (eps_r, sigma, mu_r))
         if on_volume_stamp is not None:
             on_volume_stamp(entry.material_name, mask)
         if has_kerr:
@@ -254,15 +261,16 @@ def assemble_cells(
         _clear_pole_masks(lorentz_masks_by_pole, mask)
 
         if geometry_masks is not None:
-            geometry_masks.append((id(declared_entry), mask))
+            geometry_masks.append((id(declared_entry), kept_mask(mask)))
 
         if traced_or_nonzero(mat.chi3):
             chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
             has_kerr = True
         rank += 1
-        order = jnp.where(mask, rank, 0 if order is None else order)
+        order = jnp.where(mask, jnp.int32(rank), 0 if order is None else order)
         accumulate_poles(debye_masks_by_pole, mat.debye_poles, mask)
         accumulate_poles(lorentz_masks_by_pole, mat.lorentz_poles, mask)
+    bodies.refuse()
 
     if nonuniform:
         with contact_context():
@@ -279,7 +287,7 @@ def assemble_cells(
         relaxing = tuple(m for _, m in debye_masks_by_pole.values())
         from rfx.model.realization_continuation import retain_continuation
         retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, resonant,
-                            chi3_arr if has_kerr else None, relaxing)
+                            chi3_arr if has_kerr else None, relaxing, pec_mask if has_pec_cells else None)
         eps_r, sigma, mu_r, *more = extend_cpml_pad_materials(
             eps_r, sigma, mu_r, plx, phx, ply, phy, plz, phz,
             dispersion_pole_mask=resonant, chi3=chi3_arr if has_kerr else None, carried_masks=relaxing,
@@ -302,8 +310,8 @@ def assemble_cells(
         pinned = [pinned_sheet_spec(grid, _ps) for _ps in getattr(sim, "_pinned_sheets", ()) or ()]
         _pec_sheets.extend(pinned)
     from rfx.geometry.sheet_contacts import join_sheets_to_metal
-    join_sheets_to_metal(drawn_metal, _pec_sheets, assembly_entries, grid=grid, coords=_coords, cell_sizes=_cell_sizes,
-                          domain_faces=domain_faces, pinned=pinned)
+    join_sheets_to_metal(drawn_metal, _pec_sheets, pec_shapes, assembly_entries, grid=grid, coords=_coords,
+                         cell_sizes=_cell_sizes, domain_faces=domain_faces, pinned=pinned)
 
     boundary_pec_shapes: list = []
     conformal_faces = () if nonuniform else grid.conformal_faces
@@ -355,16 +363,22 @@ def assemble_cells(
         factors = build_wire_factors(sim, grid, _cell_sizes, _pec_wires, pec_mask, _pec_sheets, dtype)
         materials = materials._replace(wire_factors=factors)
     warn_unextendable_shapes(conductor_findings)
-    from rfx.model.pole_stability import courant_budget, refuse_unstable_cells
-    refuse_unstable_cells(materials, lorentz_spec, grid.dt, courant_budget(grid),
-                          grid_kind=type(grid).__name__, debye_spec=debye_spec,
-                          in_program=n_devices < 2)
+    if judge_poles:
+        from rfx.model.pole_stability import courant_budget, refuse_unstable_cells
+        refuse_unstable_cells(materials, lorentz_spec, grid.dt, courant_budget(grid),
+                              grid_kind=type(grid).__name__, debye_spec=debye_spec,
+                              in_program=n_devices < 2)
     return materials, debye_spec, lorentz_spec, pec_mask, pec_shapes, boundary_pec_shapes, kerr_chi3
+
+
+def _stamped(xp, mask, values, arrays):
+    """``arrays`` with a body's ``values`` in the cells of its ``mask``."""
+    return tuple(xp.where(mask, value, array) for value, array in zip(values, arrays))
 
 
 def _optional_pec_mask(mask, has_pec_cells):
     """Keep eager empty masks absent and the outer-jit decision static."""
-    has_pec = has_pec_cells if is_tracer(mask) else bool(jnp.any(mask))
+    has_pec = has_pec_cells if is_tracer(mask) else bool(eager_setup(lambda xp, cells: xp.any(cells), mask))
     return mask if has_pec else None
 
 
@@ -398,16 +412,6 @@ class ComponentCells(NamedTuple):
     materials: MaterialArrays
     debye_spec: object = None
     lorentz_spec: object = None
-
-
-class ComponentDispersion(NamedTuple):
-    """ADE pole coefficients; weights exist only for dt-less direct callers."""
-
-    poles: tuple
-    coefficients: object
-    weights: object
-    dt: object
-    box: object = None
 
 
 class KernelComponents(NamedTuple):
@@ -473,6 +477,7 @@ class EdgePoles:
     sheet: Any = None
 
     def at(self, cell, dt, wire_factors=None):
+        from rfx.model.pole_support import full_box
         from rfx.stepping.slab import place
         lo = tuple(max(int(i) - 1, 0) for i in cell)
         window = tuple(slice(a, int(i) + 1) for a, i in zip(lo, cell))
@@ -510,7 +515,7 @@ class EdgePoles:
                                    high_wall=tuple(wall and w.stop == n for wall, w, n in
                                        zip(unpadded_high_walls(self.grid), window, self.grid.shape)),
                                    cell_sizes=widths, field_dtype=self.field_dtype,
-                                   wire_factors=wire_factors).coefficients
+                                   box=full_box(shape), wire_factors=wire_factors).coefficients
             out.append(jax.tree.map(lambda value: value[local], terms))
         return out
 
@@ -548,7 +553,7 @@ def debye_share_at(materials, cell, component, dt):
         poles = getattr(c, "debye", None)
         if poles is None:
             return None
-        beta = poles.coefficients[1][axis][(slice(None),) + cell]
+        beta = poles.at(cell)[1][axis]
     if is_tracer(beta):
         return jnp.sum(beta) / dt
     return float(np.sum(np.asarray(beta, dtype=float))) / dt
@@ -652,7 +657,8 @@ def e_update_material_at(materials, cell, component, periodic=(False, False, Fal
                 "or its denominator with edge_update_denominator, which use the "
                 "inverse form, never a re-inverted permittivity")
         return value, c.sigma_update[axis][cell]
-    return c.eps_update[axis][cell], c.sigma_update[axis][cell]
+    return tuple(eager_setup(lambda xp, edges: edges[cell], edges)
+                 for edges in (c.eps_update[axis], c.sigma_update[axis]))
 
 
 def e_update_coefficient_at(materials, cell, component, dt,
@@ -703,8 +709,7 @@ def e_update_coefficient_at(materials, cell, component, dt,
     if isinstance(c, EdgePoles):
         terms = c.at(cell, dt, materials.wire_factors)
     else:
-        pole_cell = (slice(None),) + tuple(cell)
-        terms = tuple(None if poles is None else jax.tree.map(lambda a: a[pole_cell], poles.coefficients)
+        terms = tuple(None if poles is None else poles.at(cell)
                       for poles in (getattr(c, "debye", None), getattr(c, "lorentz", None)))
     if assembly_device() is not None and any(t is not None for t in terms):
         terms = jax.tree.map(lambda a: place(a, eps.sharding), terms)
@@ -762,42 +767,10 @@ def pole_component_weights(mask, periodic=(False, False, False), *, high_wall: t
     """Dual-volume pole occupancy, using the electric material rule."""
     if mask is None:
         return None
-    return edge_mean_components(jnp.asarray(mask, dtype=bool).astype(jnp.promote_types(field_dtype, jnp.float32)), periodic,
+    share = eager_setup(lambda xp, cells: xp.asarray(cells, dtype=bool).astype(jnp.promote_types(field_dtype, jnp.float32)),
+                        mask)
+    return edge_mean_components(share, periodic,
                                 high_wall=high_wall, cell_sizes=cell_sizes)
-
-
-def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, wire_factors=None):
-    if spec is None:
-        return None
-    from rfx.materials.pole_map import sample_spec, is_map, build_map_coeffs
-    if kind == "Lorentz":
-        spec = sample_spec(spec, grid, shape)
-    poles, masks = spec
-    if isinstance(masks, (tuple, list)):
-        if len(masks) != len(poles):
-            raise ValueError(f"Expected {len(poles)} {kind} masks, got {len(masks)}")
-    else:
-        masks = [masks] * len(poles)
-    from rfx.model.pole_support import mask_support
-    weights = tuple(pole_component_weights(_view_wall_cells(m, grid, view, high_wall), periodic,
-                    high_wall=high_wall, cell_sizes=cell_sizes, field_dtype=field_dtype) for m in masks)
-    box = None if view is not None else mask_support(
-        shape, masks, periodic, high_wall=high_wall, weights=weights)
-    if wire_factors is not None and (grid is None or not any(is_map(p) for p in poles)):
-        weights = tuple(scale_electric(w if w is not None else (jnp.ones(shape),) * 3, wire_factors)
-                        for w in weights)
-    if grid is None:
-        return ComponentDispersion(tuple(poles), None, weights, None, box)
-    if any(is_map(p) for p in poles):
-        terms = build_map_coeffs(poles, masks, grid.dt, shape, weights, periodic=periodic,
-                                 high_wall=high_wall, cell_sizes=cell_sizes)
-        terms = (*terms[:-1], scale_electric(terms[-1], wire_factors))
-        return ComponentDispersion(tuple(poles), terms, None, grid.dt, box)
-    if kind == "Debye":
-        from rfx.materials.debye import debye_pole_coeffs as build
-    else:
-        from rfx.materials.lorentz import lorentz_pole_coeffs as build
-    return ComponentDispersion(tuple(poles), build(poles, grid.dt, shape, weights), None, grid.dt, box)
 
 
 def _view_wall_cells(array, grid, view, high_wall):
@@ -816,7 +789,7 @@ def finish_sigma(sigma, sigma_lumped, materials):
 
 
 def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None, grid_kind="Grid", high_wall=None,
-                       field_dtype=jnp.float32):
+                       field_dtype=jnp.float32, pole_box=None):
     """Realize final cells once, using the existing E/pole and H rules.
 
     ``cells`` is a MaterialArrays or ComponentCells with dispersion specs.
@@ -872,7 +845,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
     elif view is not None and electric_widths is not None:
         electric_widths = (None if electric_widths[0] is None else
                            view.rows(electric_widths[0]),) + tuple(electric_widths[1:])
-        electric_widths = (_view_wall_cells(electric_widths[0], grid, view, high_wall), *electric_widths[1:])
+        staged = getattr(view, "globals", {}).get("x_fractions")
+        electric_widths = (_view_wall_cells(electric_widths[0], grid, view, high_wall)
+                           if electric_widths[0] is None or staged is None else StagedFraction(staged),
+                           *electric_widths[1:])
     eps_volume, mu_volume = electric_cells(materials, "eps_r"), materials.mu_r
     eps, sigma = edge_averaged_materials(
         _view_wall_cells(eps_volume, grid, view, high_wall),
@@ -905,10 +881,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         eps_update, sigma_update, mu_update,
         _realize_poles(debye_spec, periodic, "Debye", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype, wire_factors=factors),
+                       field_dtype=field_dtype, box=pole_box, wire_factors=factors),
         _realize_poles(lorentz_spec, periodic, "Lorentz", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype, wire_factors=factors),
+                       field_dtype=field_dtype, box=pole_box, wire_factors=factors),
         materials, tuple(periodic), _component_grid_key(grid, view),
         pole_sets_judged=pole_sets_judged)
 
@@ -994,7 +970,7 @@ def edge_permittivity(materials, *, dispersive):
     return materials.components.eps_update if eps is None else eps
 
 
-def kernel_materials(materials, *, electric=True, magnetic=True, epsilon=True):
+def kernel_materials(materials, *, electric=True, epsilon=True):
     """Drop assembly-only leaves before a scan/jitted step sees materials.
 
     Diagnostic captures explicitly observe cell arrays too. The step's
@@ -1011,7 +987,7 @@ def kernel_materials(materials, *, electric=True, magnetic=True, epsilon=True):
         edge_keep=materials.edge_keep,
         components=KernelComponents(c.eps_update if electric and epsilon else (),
                                     c.sigma_update if electric else (),
-                                    c.mu_update if magnetic else (), c.tensor))
+                                    c.mu_update, c.tensor))
 
 
 def kernel_context(ctx):
@@ -1019,8 +995,7 @@ def kernel_context(ctx):
     tensor = ctx.materials.components.tensor
     return replace(ctx, materials=kernel_materials(
         ctx.materials,
-        electric=not (ctx.use_debye or ctx.use_lorentz or ctx.use_fast_he),
-        magnetic=not ctx.use_fast_he,
+        electric=not (ctx.use_debye or ctx.use_lorentz),
         epsilon=tensor is None or (tensor.eps is None and tensor.inv_eps is None)))
 
 

@@ -26,6 +26,7 @@ def mixed_materials_forward(sim):
     calibration and long-time scoring are outside domain admission.
     """
     from rfx._diagnostic_transport import merge_diagnostics
+    from rfx.measurement.msl_mode_reader import MSLReader
     from rfx.sparams._mixed_stages import _run_mixed_drive
 
     sim.add_dft_plane_probe(axis="x", coordinate=0.01, component="ez",
@@ -40,7 +41,8 @@ def mixed_materials_forward(sim):
         lorentz_spec=lorentz, magnitude_channel="vi", materials=materials,
         merge_diagnostics=merge_diagnostics, n_freqs_used=1, n_lw=1,
         n_steps=2, pec_mask=pec, plane_msl=None, run_idx=0,
-        v_lw=channels[0], variant=sim, wire_mode=False,
+        v_lw=channels[0], variant=sim, wire_mode=False, line_owners=(),
+        reader=MSLReader(sim, grid, (), (), ()),
     )
 
 
