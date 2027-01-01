@@ -19,6 +19,7 @@ SOURCE_TE21_AMPLITUDE = A_21 = 6.64e-3
 TE11_RATE_FACTOR = 1.0
 TE21_RATE_FACTOR = 0.9313
 PTFE_EPS_R = 2.1
+SHORTEST_LINE_FRACTION = 0.75
 BIN_COUNT = 41
 PLANE_COUNT = N_PLANES = 12
 DECAY_LENGTHS = 40
@@ -262,3 +263,17 @@ def coax_plane_rule(*, inner_radius, outer_radius, eps_r, dz, freq_max, freq_min
     if outer / inner >= RADIUS_RATIO_LIMIT:
         raise RfxUnsupported(f'coaxial line: outer to inner radius ratio {outer/inner:.6g} is at or above {RADIUS_RATIO_LIMIT:g}')
     return _coax_plane_rule(inner, outer, values['eps_r'], values['dz'], values['freq_max'], low, values['kappa'], t)
+
+
+def shorter_line_frequency(rule, **line):
+    """A ``freq_max`` at which the same line needs fewer cells than ``rule``, with that count, or None.
+
+    The planes close up as ``freq_max`` rises, and the decay lengths before
+    them grow towards the TE11 cutoff. The sum is smallest near 0.75 of it.
+    """
+    freq_max = float(f'{SHORTEST_LINE_FRACTION * rule.cutoff_frequency_te11:.3g}')
+    try:
+        cells = coax_plane_rule(freq_max=freq_max, **line).min_line_cells
+    except (RfxRefusal, RfxUnsupported):
+        return None
+    return (freq_max, cells) if cells < rule.min_line_cells else None
