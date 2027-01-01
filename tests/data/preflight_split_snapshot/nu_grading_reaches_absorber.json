@@ -11,7 +11,9 @@
           4.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_multiband_grading"
+        "source": "_validate_cfg_multiband_grading",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -37,7 +39,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_absorber"
+        "source": "_validate_cfg_thin_absorber",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

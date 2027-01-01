@@ -110,6 +110,10 @@ def run_after_admission(
         devices=devices,
         exchange_interval=exchange_interval,
     )
+    from rfx.api._record_memory import admit_record
+    admit_record(self, mode="run", plan=plan, options=dict(
+        n_steps=n_steps, num_periods=num_periods, devices=devices, until_decay=until_decay,
+        decay_max_steps=decay_max_steps, until_identified=until_identified))
     n_steps = plan.n_steps
     if plan.lane != "run_uniform" or until_decay is None:
         from rfx.measurement.decay import warn_unused_decay_monitor

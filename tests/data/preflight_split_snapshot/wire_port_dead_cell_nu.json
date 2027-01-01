@@ -6,7 +6,9 @@
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_pec_faces_with_finite_pec"
+        "source": "_validate_cfg_pec_faces_with_finite_pec",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "wire_port_dead_cell_classification_unavailable",
@@ -18,7 +20,9 @@
           0.000254
         ],
         "severity": "warning",
-        "source": "_validate_cfg_port_inside_pec"
+        "source": "_validate_cfg_port_inside_pec",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -30,7 +34,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_plane_realized",
@@ -46,7 +52,9 @@
           27.8
         ],
         "severity": "info",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -68,7 +76,9 @@
           0.891
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -97,7 +107,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_cavity_spacing",
@@ -115,7 +127,9 @@
           -10.94
         ],
         "severity": "warning",
-        "source": "_validate_cfg_sheet_cavity_thickness"
+        "source": "_validate_cfg_sheet_cavity_thickness",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "wire_port_no_radius",
@@ -143,7 +157,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "preflight_wire_port_radius"
+        "source": "preflight_wire_port_radius",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -176,7 +192,9 @@
           -1.39e-05
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -213,7 +231,9 @@
           0.891
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -225,7 +245,9 @@
           1.6
         ],
         "severity": "info",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

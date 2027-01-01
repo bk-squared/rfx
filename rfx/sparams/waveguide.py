@@ -428,6 +428,8 @@ def compute_waveguide_s_matrix(
     declared_steps = n_steps
     if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
+    from rfx.api._record_memory import admit_steps
+    admit_steps(self, n_steps, subject="compute_waveguide_s_matrix", from_periods=declared_steps is None)
     from rfx.model.pole_stability import courant_budget
     _, debye, lorentz = self._init_dispersion(
         materials, grid.dt, debye_spec, lorentz_spec, budget=courant_budget(grid),
@@ -816,6 +818,8 @@ def _compute_waveguide_s_matrix_nu(
     declared_steps = n_steps
     if n_steps is None:
         n_steps = steps_for_periods(grid.dt, self._freq_max, num_periods)
+    from rfx.api._record_memory import admit_steps
+    admit_steps(self, n_steps, subject="compute_waveguide_s_matrix", from_periods=declared_steps is None)
 
     from rfx.preflight.waveguide import resolve_preflight_port_configs
     from rfx.runners.nonuniform import _build_waveguide_port_config_nu

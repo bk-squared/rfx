@@ -9,7 +9,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_refplane_placement"
+        "source": "_validate_cfg_refplane_placement",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -44,7 +46,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -85,7 +89,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "wire_port_no_radius",
@@ -121,7 +127,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "preflight_wire_port_radius"
+        "source": "preflight_wire_port_radius",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

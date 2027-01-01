@@ -10,7 +10,9 @@
           1.0
         ],
         "severity": "error",
-        "source": "_validate_cfg_absorber_placement"
+        "source": "_validate_cfg_absorber_placement",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "absorber_overlap",
@@ -23,7 +25,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_placement"
+        "source": "_validate_cfg_absorber_placement",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "absorber_proximity",
@@ -36,7 +40,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_placement"
+        "source": "_validate_cfg_absorber_placement",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

@@ -13,7 +13,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -27,7 +29,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -41,7 +45,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "mesh_resolution",
@@ -51,14 +57,18 @@
           2.3
         ],
         "severity": "warning",
-        "source": "_validate_mesh_quality"
+        "source": "_validate_mesh_quality",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "no_sources",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "lossless_q",
@@ -70,7 +80,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_lossless_resonator_in_absorber"
+        "source": "_validate_cfg_lossless_resonator_in_absorber",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "pec_box_one_cell",
@@ -85,7 +97,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_plane_realized",
@@ -101,7 +115,9 @@
           300.0
         ],
         "severity": "info",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_effective_size",
@@ -132,7 +148,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "off_lattice_design_edges",
@@ -169,7 +187,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_cavity_electrical_thickness",
@@ -205,7 +225,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_sheet_cavity_thickness"
+        "source": "_validate_cfg_sheet_cavity_thickness",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_cavity_spacing",
@@ -224,7 +246,9 @@
           -13.04
         ],
         "severity": "warning",
-        "source": "_validate_cfg_sheet_cavity_thickness"
+        "source": "_validate_cfg_sheet_cavity_thickness",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -257,7 +281,9 @@
           -0.00015
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -298,7 +324,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

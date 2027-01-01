@@ -6,7 +6,9 @@
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_plane_realized",
@@ -30,7 +32,9 @@
           400.0
         ],
         "severity": "info",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "congruent_conductor_rasterization_parity",
@@ -70,7 +74,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_congruent_rasterization_parity"
+        "source": "_validate_cfg_congruent_rasterization_parity",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_size_unjudged",
@@ -80,7 +86,9 @@
           0.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "sheet_size_unjudged",
@@ -90,7 +98,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_off_lattice_design_edges"
+        "source": "_validate_cfg_off_lattice_design_edges",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -133,7 +143,9 @@
           1.0
         ],
         "severity": "error",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -176,7 +188,9 @@
           1.0
         ],
         "severity": "error",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 2,

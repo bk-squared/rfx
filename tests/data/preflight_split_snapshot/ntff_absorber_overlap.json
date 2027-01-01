@@ -6,14 +6,18 @@
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_ntff_absorber_overlap"
+        "source": "_validate_cfg_ntff_absorber_overlap",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "settling_witness_will_be_absent",
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_settling_witness_present"
+        "source": "_validate_cfg_settling_witness_present",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

@@ -148,6 +148,20 @@ brings those arrays into the plan even if you trace only another element. On one
 R and L in series in 1.03 million cells over 2,000 steps took 0.13 GB without
 checkpointing.
 
+## What rfx refuses by itself
+
+Before the first large array, `run()` and `forward()` compare the time steps and the cells with the memory of the
+machine.
+
+| Code | What does not fit | What happens |
+|---|---|---|
+| `record_memory` | what each time step stores | refused above everything the machine can hold, a warning above its memory without paging |
+| `cell_memory` | the field or material arrays of the mesh | the same |
+| `gradient_memory` | the steps a gradient keeps, as estimated | a warning in `forward()` |
+
+A refusal counts only what every run of this kind stores. So it never stops a run that fits, and a run that it lets
+pass can still be too large: plan a gradient as above.
+
 ## The one-call preflight
 
 `ad_memory_preflight(...)` runs the planner together with

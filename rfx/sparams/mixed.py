@@ -237,6 +237,8 @@ def compute_mixed_s_matrix(
     if n_steps is None:
         from rfx.stepping.step_count import uniform_steps_for_periods
         n_steps = uniform_steps_for_periods(grid, self._stencil_order, num_periods)
+    from rfx.api._record_memory import admit_steps
+    admit_steps(self, n_steps, subject="compute_mixed_s_matrix", from_periods=declared_steps is None)
 
     entries, n_msl, msl_ports, probe_xs, h_stencils, probe_clearance = _mixed_stages._prepare_mixed_probes(
         grid, msl_h_plane_stencil, msl_probe_x_coords_n, self,

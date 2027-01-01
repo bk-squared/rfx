@@ -14,7 +14,9 @@
           2.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_budget_vs_grid"
+        "source": "_validate_cfg_absorber_budget_vs_grid",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -36,7 +38,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_absorber"
+        "source": "_validate_cfg_thin_absorber",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

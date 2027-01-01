@@ -492,6 +492,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/api/_execute.py', '_ExecuteMixin._refuse_unsupported_run_kwargs', 1, 'non-preflight runtime warning'),
     ('rfx/api/_execute.py', '_ExecuteMixin.forward', 1, 'non-preflight runtime warning'),
     ('rfx/api/_mesh.py', '_MeshMixin._resolve_mesh', 2, 'non-preflight runtime warning'),
+    ('rfx/api/_record_memory.py', '_deliver', 1, 'non-preflight runtime warning'),
     ('rfx/api/_spec.py', '_warn_if_nonfinite_result', 1, 'non-preflight runtime warning'),
     ('rfx/api/_spec.py', 'Result.find_resonances', 1, 'non-preflight runtime warning'),
     ('rfx/api/_spec.py', 'Result.assert_finite', 1, 'non-preflight runtime warning'),

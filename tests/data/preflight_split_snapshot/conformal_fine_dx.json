@@ -17,7 +17,11 @@
           22.86
         ],
         "severity": "warning",
-        "source": "_check_waveguide_port_aperture_snap"
+        "source": "_check_waveguide_port_aperture_snap",
+        "subject_names": {
+          "waveguide_port[0]": "left"
+        },
+        "values": {}
       },
       {
         "code": "port_aperture_snap",
@@ -35,7 +39,11 @@
           10.16
         ],
         "severity": "warning",
-        "source": "_check_waveguide_port_aperture_snap"
+        "source": "_check_waveguide_port_aperture_snap",
+        "subject_names": {
+          "waveguide_port[0]": "left"
+        },
+        "values": {}
       },
       {
         "code": "port_freqs_below_cutoff",
@@ -46,7 +54,11 @@
           6.554
         ],
         "severity": "warning",
-        "source": "_check_waveguide_port_evanescent"
+        "source": "_check_waveguide_port_evanescent",
+        "subject_names": {
+          "waveguide_port[0]": "left"
+        },
+        "values": {}
       }
     ],
     "n_errors": 0,

@@ -82,6 +82,21 @@ def _preflight_impl_body(
     from rfx.preflight._subjects import finding_record
     issues = PreflightReport()
     verdict_findings = []
+    cell_finding = None
+    if _conductors is None:
+        from rfx.api._cell_memory import judge_cells
+        with jax.ensure_compile_time_eval():
+            grid = self._campaign_ctx().grid
+        cell_finding = None if grid is None else judge_cells(self, grid, subject="preflight")
+        if cell_finding is not None and cell_finding.severity == "error":
+            from rfx.preflight._subjects import resolve_findings
+            issues.append(cell_finding)
+            with reporting_to(issues):
+                resolve_findings(issues)
+            if strict:
+                raise issues.exception(f"preflight (strict) found 1 issue(s):\n  - {cell_finding}")
+            print(f"  [PREFLIGHT] {cell_finding}")
+            return issues
     if _conductors is not None:
         ref = weakref.ref(self)
         self._finding_record_reader = lambda: _conductors._realization_record or finding_record(ref())
@@ -236,6 +251,14 @@ def _preflight_impl_body(
                 issues.append(PreflightIssue(
                     est.warning, severity="warning", code="ad_memory"
                 ))
+
+    if _conductors is None:
+        from rfx.api._record_memory import preflight_record
+        if cell_finding is not None:
+            issues.append(cell_finding)
+        finding = preflight_record(self, n_steps_for_memory)
+        if finding is not None:
+            issues.append(finding)
 
     assembly_codes = {"assembly_refusal", "assembly_fault"}
     located_refusal_codes = {

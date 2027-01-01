@@ -15,7 +15,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "judge_wall_axes"
+        "source": "judge_wall_axes",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "wall_axis_off_node",
@@ -31,7 +33,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "judge_wall_axes"
+        "source": "judge_wall_axes",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "port_evanescent",
@@ -53,7 +57,11 @@
           11.803
         ],
         "severity": "warning",
-        "source": "_check_waveguide_port_evanescent"
+        "source": "_check_waveguide_port_evanescent",
+        "subject_names": {
+          "waveguide_port[0]": "left"
+        },
+        "values": {}
       },
       {
         "code": "port_evanescent",
@@ -75,7 +83,11 @@
           11.803
         ],
         "severity": "warning",
-        "source": "_check_waveguide_port_evanescent"
+        "source": "_check_waveguide_port_evanescent",
+        "subject_names": {
+          "waveguide_port[1]": "right"
+        },
+        "values": {}
       },
       {
         "code": "port_aperture_snap",
@@ -106,7 +118,9 @@
           0.00017
         ],
         "severity": "warning",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

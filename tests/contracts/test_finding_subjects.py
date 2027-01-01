@@ -22,6 +22,7 @@ OUTSIDE_GENERAL = {
     'port_index_mirror_asymmetry': 'S-parameter mirror audit only',
     'port_junction_probe_clearance': 'S-parameter runtime junction audit only',
     'dc_film_traced_pair': 'runtime JAX callback, outside preflight capture',
+    'gradient_memory': 'forward() judges its own gradient, outside preflight capture',
     'waveguide_aperture_size_unchecked': 'low-level initializer warning, outside preflight capture',
 }
 
@@ -78,9 +79,9 @@ def test_code_completeness():
     found = {code for _, _, code in sites} - OUTSIDE_GENERAL.keys()
     assert found <= CODE_SCOPE.keys(), sorted(found - CODE_SCOPE.keys())
     assert CODE_SCOPE.keys() <= found, sorted(CODE_SCOPE.keys() - found)
-    assert len(CODE_SCOPE) == 121
+    assert len(CODE_SCOPE) == 123
     assert {scope: list(CODE_SCOPE.values()).count(scope) for scope in set(CODE_SCOPE.values())} == {
-        'object': 91, 'place': 3, 'model': 25, 'mixed': 2}
+        'object': 91, 'place': 3, 'model': 27, 'mixed': 2}
 
 
 def check_report(sim, report, *, unavailable_labels=None):
@@ -650,7 +651,7 @@ def test_warning_carrier_serialization():
     assert warning.to_dict() == {
         'message': 'unchanged', 'code': 'example', 'severity': 'warning',
         'loc': 'old-location', 'source': 'old-source', 'scope': 'object',
-        'subjects': ('geometry[0]',), 'region': None}
+        'subjects': ('geometry[0]',), 'subject_names': {}, 'values': {}, 'region': None}
 
 
 def test_readable_record_fault_still_propagates(monkeypatch):
@@ -1455,6 +1456,25 @@ def test_mode_launch_before_a_thin_absorber_names_the_port():
     assert [issue.subjects for issue in found] == [('msl_port[0]',)]
     assert '8 absorber cells' in str(found[0])
     assert [issue.subjects for issue in report.by_code('msl_mode_waveform_band')] == [('msl_port[0]',)]
+    check_report(sim, report)
+
+
+def test_record_too_long_for_the_memory_is_a_finding_of_the_model():
+    from rfx import Simulation
+    sim = Simulation(freq_max=7., domain=(.01, .01, .01), dx=.001, boundary='pec')
+    sim.add_source((.005, .005, .005), 'ez')
+    sim.add_probe((.007, .005, .005), 'ez')
+    report = sim.preflight()
+    assert [(issue.scope, issue.subjects) for issue in report.by_code('record_memory')] == [('model', ())]
+    check_report(sim, report)
+
+
+def test_mesh_too_large_for_the_memory_is_a_finding_of_the_model():
+    from rfx import Simulation
+    sim = Simulation(freq_max=7e9, domain=(.5, .5, .5), dx=1e-5, boundary='pec')
+    sim.add_source((.1, .1, .1), 'ez')
+    report = sim.preflight()
+    assert [(issue.code, issue.scope, issue.subjects) for issue in report] == [('cell_memory', 'model', ())]
     check_report(sim, report)
 
 

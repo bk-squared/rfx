@@ -374,6 +374,8 @@ def _assembly_impl(sim, ctx):
         return assembled, {}, {}, list(getattr(assembled, "pad_fill_findings", ()))
     if ctx.grid is None:
         raise ValueError(ctx.error)
+    from rfx.api._cell_memory import admit_cells
+    admit_cells(sim, ctx.grid, subject="realized geometry", warn=False)
     import copy
     from rfx.fidelity import _contract_refusals
     from rfx.model.thin_conductors import dc_film_refusals

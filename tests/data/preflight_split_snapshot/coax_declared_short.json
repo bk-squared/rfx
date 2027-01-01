@@ -9,7 +9,9 @@
           0.0
         ],
         "severity": "info",
-        "source": "_check_coax_declared_short"
+        "source": "_check_coax_declared_short",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "pec_box_one_cell",
@@ -24,7 +26,9 @@
           1.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "thin_absorber",
@@ -50,7 +54,9 @@
           16.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_thin_absorber"
+        "source": "_validate_cfg_thin_absorber",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

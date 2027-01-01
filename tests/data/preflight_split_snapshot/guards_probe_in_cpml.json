@@ -12,7 +12,9 @@
           23.98
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_placement"
+        "source": "_validate_cfg_absorber_placement",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "absorber_overlap",
@@ -25,7 +27,9 @@
           23.98
         ],
         "severity": "warning",
-        "source": "_validate_cfg_absorber_placement"
+        "source": "_validate_cfg_absorber_placement",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "realization",
@@ -45,7 +49,9 @@
           4.9273603
         ],
         "severity": "info",
-        "source": "judge_realization"
+        "source": "judge_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

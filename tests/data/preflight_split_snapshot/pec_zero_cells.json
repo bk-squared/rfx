@@ -6,7 +6,9 @@
         "loc": null,
         "numbers": [],
         "severity": "warning",
-        "source": "_validate_cfg_no_sources"
+        "source": "_validate_cfg_no_sources",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "pec_zero_cells",
@@ -17,7 +19,9 @@
           0.87
         ],
         "severity": "error",
-        "source": "_validate_cfg_pec_realization"
+        "source": "_validate_cfg_pec_realization",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

@@ -1,0 +1,223 @@
+"""A record whose time steps alone do not fit the memory is refused before it is built."""
+import warnings
+from functools import partial
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from rfx import Box, GaussianPulse, Simulation
+from rfx.boundaries.spec import Boundary
+from rfx.errors import RfxRefusal
+from rfx.api import _record_memory as record_memory
+from rfx.api._record_memory import MachineMemory
+
+MM = 1e-3
+MESHES = {"uniform": {}, "graded": {"dz_profile": [1 * MM] * 10 + [0.8 * MM] * 10}}
+
+
+def board(ghz, mesh="uniform"):
+    sim = Simulation(freq_max=7 * ghz, domain=(0.02, 0.02, 0.018 if mesh == "graded" else 0.02), dx=MM,
+                     boundary="cpml", cpml_layers=4, **MESHES[mesh])
+    sim.add_material("board", eps_r=2.2)
+    sim.add(Box((0.005, 0.005, 0.006), (0.015, 0.015, 0.008)), material="board")
+    sim.add_port((0.01, 0.01, 0.006), "ez", impedance=50.0, extent=0.002, radius=0.15 * MM,
+                 waveform=GaussianPulse(f0=5 * ghz, bandwidth=0.8))
+    sim.add_probe((0.007, 0.01, 0.01), "ez")
+    return sim
+
+
+@pytest.fixture
+def machine(monkeypatch):
+    def set_memory(limit, resident, host=False):
+        monkeypatch.setattr(record_memory, "machine_memory",
+                            lambda devices=None: MachineMemory(limit, resident, "this machine", host))
+    return set_memory
+
+
+@pytest.mark.parametrize("mesh", MESHES)
+@pytest.mark.parametrize("entry", ["run", "forward"])
+def test_frequencies_typed_in_ghz_are_refused_with_the_count(mesh, entry):
+    """28 periods of 7 Hz are 2e12 steps; the process grew to 378 GB before it died."""
+    with pytest.raises(RfxRefusal, match=r"time steps need at least .* TB.*freq_max is 7 Hz.*freq_max=7e\+09") as refused:
+        getattr(board(1.0, mesh), entry)(num_periods=28, skip_preflight=True)
+    (finding,) = refused.value.diagnostics
+    assert finding.code == "record_memory"
+    assert finding.severity == "refusal"
+    found = finding.to_dict()["measurements"]
+    steps = found["n_steps"]["value"]
+    assert steps > 1e12 and found["freq_max"] == {"value": 7.0, "unit": "Hz", "limit": None}
+    assert found["needed"]["value"] == steps * sum(
+        found[f"{kind}_per_step"]["value"] for kind in ("step_counter", "source_waveform", "probe_samples"))
+    assert found["needed"]["unit"] == "byte" and found["needed"]["value"] > found["needed"]["limit"]
+
+
+@pytest.mark.parametrize("mesh", MESHES)
+def test_preflight_names_the_record_of_the_wrong_model_only(mesh):
+    def found(sim, **options):
+        return [i for i in sim.preflight(**options) if i.code == "record_memory"]
+    (finding,) = found(board(1.0, mesh))
+    assert finding.severity == "warning" and "default length" in finding
+    assert finding.to_dict()["values"]["needed"]["unit"] == "byte"
+    (finding,) = found(board(1.0, mesh), n_steps_for_memory=10**13)
+    assert finding.severity == "error"
+    assert found(board(1e9, mesh)) == []
+    assert found(board(1e9, mesh), n_steps_for_memory=5000) == []
+
+
+def test_a_record_that_only_paging_can_hold_runs_with_a_warning(machine):
+    machine(limit=1e9, resident=100)
+    with pytest.warns(UserWarning, match="20 time steps need at least 240 bytes"):
+        result = board(1e9).run(n_steps=20, compute_s_params=False, skip_preflight=True)
+    assert result.time_series.shape == (20, 1)
+
+
+def test_a_cpu_warns_at_the_growth_measured_there(machine):
+    """One source and one probe: 93 bytes per step between 9 and 18 million steps."""
+    sim = board(1e9)
+    machine(limit=40e9, resident=16e9, host=True)
+    assert record_memory.judge_record(sim, 170_000_000) is None
+    finding = record_memory.judge_record(sim, 180_000_000)
+    assert finding.severity == "warning" and "about 16.6 GB in all" in finding
+    assert finding.to_dict()["values"]["needed"]["value"] == 2_160_000_000
+    machine(limit=40e9, resident=16e9)
+    assert record_memory.judge_record(sim, 180_000_000) is None
+
+
+def test_an_unreadable_memory_never_refuses(machine):
+    machine(limit=None, resident=None)
+    sim = board(1e9)
+    assert record_memory.judge_record(sim, 10**6) is None
+    finding = record_memory.judge_record(sim, 10**10)
+    assert finding.severity == "warning" and "cannot be read" in finding
+
+
+def test_a_decay_stop_is_judged_by_its_longest_record():
+    with pytest.raises(RfxRefusal, match="time steps need at least"):
+        board(1e9).run(until_decay=1e-3, decay_max_steps=10**13, skip_preflight=True)
+
+
+def test_a_gradient_warns_where_the_steps_it_keeps_exceed_the_memory(machine):
+    machine(limit=1e9, resident=1e9)
+    sim = board(1e9)
+    plan = sim._dispatch_plan(mode="forward", n_steps=20_000, num_periods=20.0)
+
+    def admitted(eps, **options):
+        record_memory.admit_record(sim, mode="forward", plan=plan, options=dict(
+            n_steps=20_000, num_periods=20.0, eps_override=eps, checkpoint=False, **options))
+        return jnp.sum(eps)
+    eps = jnp.ones(sim._build_grid().shape)
+    with pytest.warns(UserWarning, match="the gradient over 2e\\+04 time steps is estimated to need .*checkpoint_every"):
+        jax.grad(admitted)(eps)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        admitted(eps)
+        jax.grad(admitted)(eps, checkpoint_every=200)
+
+
+def test_the_estimate_behind_a_gradient_warning_adds_no_warning_of_its_own(machine, monkeypatch):
+    machine(limit=1e9, resident=1e9)
+    sim = board(1e9)
+    plan = sim._dispatch_plan(mode="forward", n_steps=20_000, num_periods=20.0)
+    estimate = sim.estimate_ad_memory
+
+    def noisy(*args, **kwargs):
+        warnings.warn("a note on the same model")
+        return estimate(*args, **kwargs)
+    monkeypatch.setattr(sim, "estimate_ad_memory", noisy)
+
+    def admitted(eps):
+        record_memory.admit_record(sim, mode="forward", plan=plan, options=dict(
+            n_steps=20_000, num_periods=20.0, eps_override=eps, checkpoint=False))
+        return jnp.sum(eps)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        jax.grad(admitted)(jnp.ones(sim._build_grid().shape))
+    assert ["the gradient over" in str(w.message) for w in seen] == [True]
+
+
+def test_the_estimate_leaves_an_open_capture_of_the_caller_alone(machine, monkeypatch):
+    """Inside the microstrip reader the estimate's own trace must not fill the reader's operands."""
+    from rfx.measurement._msl_section_model import _CAPTURE
+    machine(limit=1e9, resident=1e9)
+    sim, seen = board(1e9), []
+    plan = sim._dispatch_plan(mode="forward", n_steps=20_000, num_periods=20.0)
+    estimate = sim.estimate_ad_memory
+
+    def watched(*args, **kwargs):
+        seen.append(_CAPTURE.get())
+        return estimate(*args, **kwargs)
+    monkeypatch.setattr(sim, "estimate_ad_memory", watched)
+
+    def admitted(eps):
+        record_memory.admit_record(sim, mode="forward", plan=plan, options=dict(
+            n_steps=20_000, num_periods=20.0, eps_override=eps, checkpoint=False))
+        return jnp.sum(eps)
+    token = _CAPTURE.set(object())
+    try:
+        with pytest.warns(UserWarning, match="the gradient over"):
+            jax.grad(admitted)(jnp.ones(sim._build_grid().shape))
+    finally:
+        _CAPTURE.reset(token)
+    assert seen == [None]
+
+
+@pytest.mark.parametrize("devices", [None, [], jax.devices()[:1], np.array(jax.devices()[:1]), np.array([jax.devices()[:1]])],
+                         ids=["none", "empty", "list", "array", "grid"])
+def test_devices_are_read_in_every_form_a_run_accepts(devices):
+    assert record_memory.machine_memory(devices).resident > 1e8
+
+
+def guide(mesh):
+    profile = {"dx_profile": np.full(40, 2 * MM)} if mesh == "graded" else {}
+    sim = Simulation(freq_max=12e9, domain=(0.08, 0.022, 0.01), dx=2 * MM, cpml_layers=8,
+                     boundary={"x": "cpml", "y": "pec", "z": "pec"}, **profile)
+    for direction, x in (("+x", 0.02), ("-x", 0.06)):
+        sim.add_waveguide_port(direction=direction, x_position=x, y_range=(0.0, 0.022), z_range=(0.0, 0.01),
+                               n_modes=1, freqs=jnp.array([9e9, 10e9]), f0=10e9)
+    return partial(sim.compute_waveguide_s_matrix, normalize=True, skip_preflight=True)
+
+
+def strip(lumped):
+    unit, top = 0.25 * MM, 0.5 * MM
+    sim = Simulation(freq_max=5e9, domain=(32 * unit, 12 * unit, 10 * unit), dx=unit, cpml_layers=4,
+                     boundary={"x": "cpml", "y": "cpml", "z": Boundary(lo="pec", hi="cpml")}, snap="declared")
+    sim.add_material("board", eps_r=2.2)
+    sim.add(Box((0, 0, 0), (32 * unit, 12 * unit, top)), material="board")
+    sim.add(Box((0, 4 * unit, top), (32 * unit, 8 * unit, top)), material="pec")
+    if lumped:
+        sim.add_port(position=(6 * unit, 6 * unit, 0.0), component="ez", impedance=50.0, extent=top,
+                     terminates=sim._geometry[-1].shape)
+    sim.add_msl_port(position=(26 * unit, 6 * unit, 0.0), width=4 * unit, height=top, direction="-x", impedance=50.0,
+                     waveform=GaussianPulse(f0=2.5e9, bandwidth=0.5), n_probe_offset=6, n_probe_spacing=2)
+    return partial(sim.compute_mixed_s_matrix, skip_preflight=True) if lumped else sim.compute_msl_s_matrix
+
+
+def launcher():
+    from tests._coax_msl_instrument_fixture import build_instrument_junction, instrument_kwargs
+    sim = build_instrument_junction()
+    sim._snap = "declared"
+    asked = instrument_kwargs(1)
+    del asked["n_steps"]
+    return lambda **more: sim.compute_coax_msl_transition(**{**asked, **more})
+
+
+@pytest.mark.parametrize("entry", [lambda: guide("uniform"), lambda: guide("graded"), lambda: strip(True),
+                                   lambda: strip(False), launcher],
+                         ids=["guide", "graded guide", "mixed", "microstrip", "coax to microstrip"])
+def test_an_s_matrix_entry_refuses_a_record_that_cannot_fit(entry):
+    with pytest.raises(RfxRefusal, match="time steps need at least"):
+        entry()(num_periods=1e12)
+
+
+def test_devices_that_cannot_be_listed_count_as_unknown_memory(monkeypatch):
+    import jax
+    from rfx.api._record_memory import machine_memory
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no device")
+
+    monkeypatch.setattr(jax, "local_devices", fail)
+    memory = machine_memory()
+    assert memory.limit is None and memory.resident is None

@@ -39,7 +39,9 @@
           -90.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_record_vs_far_boundary"
+        "source": "_validate_cfg_record_vs_far_boundary",
+        "subject_names": {},
+        "values": {}
       },
       {
         "code": "record_shorter_than_far_boundary_round_trip",
@@ -73,7 +75,9 @@
           -90.0
         ],
         "severity": "warning",
-        "source": "_validate_cfg_record_vs_far_boundary"
+        "source": "_validate_cfg_record_vs_far_boundary",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 0,

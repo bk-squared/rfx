@@ -6,7 +6,9 @@
         "loc": null,
         "numbers": [],
         "severity": "error",
-        "source": "_validate_cfg_floquet_nonuniform"
+        "source": "_validate_cfg_floquet_nonuniform",
+        "subject_names": {},
+        "values": {}
       }
     ],
     "n_errors": 1,

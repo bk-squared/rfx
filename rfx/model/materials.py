@@ -171,6 +171,8 @@ def assemble_cells(
     Materials/poles retain declaration order and the run coefficient dtype.
     Overrides and design boxes enter the cell stage in ``model.overrides``.
     """
+    from rfx.api._cell_memory import admit_cells
+    admit_cells(sim, grid, subject="model assembly", warn=False)
     dtype = jnp.promote_types(resolve_field_dtype(sim._precision) or jnp.float32, jnp.float32)
     eps_r = jnp.ones(grid.shape, dtype=dtype)
     sigma = jnp.zeros(grid.shape, dtype=dtype)

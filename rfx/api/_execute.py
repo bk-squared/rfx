@@ -1373,6 +1373,8 @@ class _ExecuteMixin:
             n_warmup=n_warmup, tfsf_material_overrides=(eps_override, sigma_override, mu_r_override),
             tfsf_angle_override=tfsf_angle_override,
         )
+        from rfx.api._record_memory import admit_record
+        admit_record(self, mode="forward", plan=plan, options=_call_args)
         if _realized.ACTIVE is not None:
             _realized.enter(self, plan.lane)
         if plan.lane == "fwd_distributed":
