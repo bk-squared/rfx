@@ -401,8 +401,8 @@ def test_o3_loss_ladder_strictly_decreasing():
             f"{s21[a]:.6f} -> {s21[b]:.6f}")
 
 
-O3_MEAN_S21 = {"rs_tiny": 0.9974809885025024,
-               "rs1": 0.9945673942565918, "rs5": 0.9941938519477844}
+O3_MEAN_S21 = {"rs_tiny": 0.9974808692932129,
+               "rs1": 0.9945673942565918, "rs5": 0.9941936731338501}
 O3_DRIFT_TOL = 4e-7
 
 
@@ -429,8 +429,10 @@ def test_o3_mean_s21_drift_lock(record_property):
     materials and sources bit for bit.
 
     Re-pinned 2026-12-31 on x86 Linux CPU readings: the port reads its waves through the computed mode of the line
-    instead of one voltage and one current. The three values moved by -1.723e-3, -2.012e-3 and -1.855e-3. A Mac reads
-    the new values within 1.8e-7.
+    instead of one voltage and one current. The three values moved by -1.723e-3, -2.012e-3 and -1.855e-3.
+    Centred 2027-01-02 between three processors, in float32 steps of 2**-24 from the values of 2026-12-31 (lab x86):
+    Mac -4, +2, -3; GitHub-hosted x86 -4, 0, -7. The pins moved by -2, 0 and -3 steps, and each processor reads within
+    4 steps of them. The tolerance stays.
 
     Tolerance: 4e-7, carried over from the previous pin, not re-derived. It was the
     largest difference measured between runs of this fixture on one tree (1d10ee45,

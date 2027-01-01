@@ -30,7 +30,7 @@
       ],
       "sparameter_contract": "docs/guides/sparameter_support_matrix.json",
       "evidence_limits": {
-        "edge_fed_patch_resonance": "The regression checks the isolated TM010 offset from the Balanis estimate on the realized grid. The quoted openEMS frequency is for the isolated patch. Fed-mode identification and feed shift are expected failures (#1512). No edge-fed accuracy verdict (tests/locks/test_patch_edgefed_resonance_harminv.py)."
+        "edge_fed_patch_resonance": "The regression checks the isolated TM010 offset from the Balanis estimate on the realized grid. The quoted openEMS frequency is for the isolated patch. With its feed the patch is compared with the same patch on a line into the absorber without a port: frequency within 2.5 %, Q within 15 %, on one mesh. No edge-fed accuracy verdict (tests/locks/test_patch_edgefed_resonance_harminv.py)."
       }
     },
     "nonuniform_mesh": {
