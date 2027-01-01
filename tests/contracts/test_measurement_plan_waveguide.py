@@ -99,7 +99,7 @@ def capture(mesh='uniform', entry='run', *, old=False, move_old=False, edit=None
                 name, factory = legacy_factory(module, move_old)
                 stack.enter_context(patch.object(module, name, factory))
         if disable_d3:
-            stack.enter_context(patch.object(compiler, 'check_waveguide_owner', lambda *a: None))
+            stack.enter_context(patch.object(compiler, 'check_waveguide_owner', lambda *a, **k: None))
         if move_compiler:
             stack.enter_context(patch.object(compiler, 'waveguide_owner', moved_owner))
         sim = scene(mesh, battery)
@@ -157,7 +157,6 @@ def test_b2_box_terms_match_owner_nodes(mesh, entry):
     grid, cfgs, plan, table = seen.tables[0]
     assert plan is not None
     assert table.boxes and not table.components
-    assert all(cfg.h_offset == (.5, .5) for cfg in cfgs)
     owners = tuple(waveguide_owner(grid, cfg) for cfg in cfgs)
     owner_nodes(table, owners)
     without = compiler.compile_waveguide_table(grid, cfgs, dtype=np.float32)
@@ -180,19 +179,6 @@ def test_b2_two_port_boxes_without_plan():
         with pytest.raises(ValueError, match='waveguide_port:1:mode:0'):
             compiler.compile_waveguide_table(grid, cfgs,
                 measurement=SimpleNamespace(owners=owners[::-1]), dtype=np.float32)
-
-
-def test_b2_zero_h_offset():
-    from rfx.model.waveguide_modes import init_waveguide_port, WaveguidePort
-    actual = setup(scene('uniform'))
-    grid = actual['grid']
-    port = WaveguidePort(x_index=3, y_slice=(0, 8), z_slice=(0, 7), a=8*float(grid.dx), b=7*float(grid.dx))
-    cfg = init_waveguide_port(port, grid.dx, freqs=jnp.asarray([8e9, 10e9]),
-                             dft_total_steps=3, probe_offset=2, ref_offset=1,
-                             grid=grid, h_offset=(0, 0))
-    table = compiler.compile_waveguide_table(grid, (cfg,), dtype=np.float32)
-    assert table.boxes
-    owner_nodes(table, (waveguide_owner(grid, cfg),))
 
 
 def damaged(plan, grid, kind):

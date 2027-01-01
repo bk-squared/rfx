@@ -13,9 +13,9 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import host_value, is_tracer
 from rfx.errors import RfxUnsupported
-from rfx._internal._grid_metric import half_open_volume_mask
+from rfx._internal._grid_metric import half_open_volume_mask, round_volume_mask, surface_tie_tol
 from rfx.grid import Grid
 
 if TYPE_CHECKING:
@@ -99,8 +99,8 @@ class Box:
     **Rasterization convention (read before drawing a PEC obstacle).**
     On each axis the volume branch is **half-open** ``[lo, hi)`` over
     **node** coordinates: node ``j`` at ``y_j`` belongs to the box
-    iff ``lo - tol <= y_j < hi - tol``, with ``tol = NODE_TIE_REL *
-    node_widths[j]``, using each node's forward primal cell width
+    iff ``lo - tol(lo) <= y_j < hi - tol(hi)``, with ``node_tie_tol``
+    using each face coordinate and the forward primal cell width
     and repeating the last width at the final node. The convention is
     deliberate and several paths depend on it (see ``_axis_mask`` for the
     issue history), but it has two consequences when a box is drawn to a
@@ -123,8 +123,9 @@ class Box:
        float64, independent of ``jax_enable_x64``. A corner drawn
        through ``m*dx``, ``lo + N*dx``, repeated addition or a graded
        cumulative sum can differ from its node by a few ULP. The shared
-       ``1e-9``-local-cell band includes that node at ``lo`` and excludes
-       it at ``hi``, preserving the half-open cell count.
+       band adds 16 float32 epsilons times the absolute face coordinate
+       (capped at 0.0005 local widths) to 1e-9 local widths. At large
+       offsets a float32 spacing can exceed the cap.
 
        Drawing fins to the nominal opening costs exactly one cell
        (the ``hi``-face retreat), at every aperture.
@@ -396,14 +397,48 @@ class OrientedBox:
         return _periodic_grid_mask(self, grid)
 
 
+def _reach(center, half):
+    """Largest distance from the origin along an axis of a body with this half size."""
+    largest = abs(center[0])
+    traced = any(is_tracer(v) for v in (*center, half))
+    for value in center[1:]:
+        largest = jnp.maximum(largest, abs(value)) if traced else max(largest, abs(value))
+    return largest + half
+
+
+def _closed_ball(center, radius, lines, widths, axes):
+    """Samples no farther than ``radius`` from ``center`` over ``axes``, with the local band of each cell where known."""
+    center, radius, lines = [host_value(v) for v in center], host_value(radius), [host_value(v) for v in lines]
+    widths = None if widths is None else [host_value(v) for v in widths]
+    traced = any(is_tracer(v) for v in (*lines, *(widths or ())))
+    xp = jnp if traced else np
+    coords = [xp.asarray(lines[a], dtype=None if traced else np.float64).reshape(
+        tuple(-1 if k == a else 1 for k in range(3))) for a in axes]
+    offsets = [line - center[a] for line, a in zip(coords, axes)]
+    if widths is None:
+        band = surface_tie_tol(_reach([center[a] for a in axes], radius), *lines)
+        return sum(d**2 for d in offsets) <= (radius + band)**2
+    local = [xp.asarray(widths[a]).reshape(line.shape) for line, a in zip(coords, axes)]
+    return round_volume_mask(coords, local, offsets, radius)
+
+
 @dataclass(frozen=True)
 class Cylinder:
-    """Cylinder along a given axis."""
+    """Cylinder along a given axis.
+
+    The body is closed: a sample on the round side or on either flat end is
+    inside. A rod drawn from one cell centre to another therefore fills the
+    cells of both, where a :class:`Box` leaves out the one on its high face.
+    """
 
     center: tuple[float, float, float]
     radius: float
     height: float
     axis: str = "z"
+
+    def __post_init__(self):
+        if not isinstance(self.axis, str) or self.axis not in ("x", "y", "z"):
+            raise ValueError(f"Cylinder axis must be 'x', 'y' or 'z', got {self.axis!r}")
 
     def footprint_area(self, normal: int) -> float | None:
         """Area of an axial disc; other normals do not describe this film."""
@@ -425,32 +460,15 @@ class Cylinder:
         self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
         z: jax.Array | np.ndarray,
     ) -> jnp.ndarray:
-        traced = any(is_tracer(c) for c in (x, y, z))
-        xp = jnp if traced else np
-        if not traced:
-            x = np.asarray(x, dtype=np.float64)
-            y = np.asarray(y, dtype=np.float64)
-            z = np.asarray(z, dtype=np.float64)
-        xc = x - self.center[0]
-        yc = y - self.center[1]
-        zc = z - self.center[2]
+        """Whether each point lies in the closed body."""
+        return self._mask_on_cells((x, y, z), None)
 
-        x3 = xc[:, None, None]
-        y3 = yc[None, :, None]
-        z3 = zc[None, None, :]
-
-        if self.axis == "z":
-            r2 = x3**2 + y3**2
-            h = z3
-        elif self.axis == "y":
-            r2 = x3**2 + z3**2
-            h = y3
-        else:
-            r2 = y3**2 + z3**2
-            h = x3
-
-        return jnp.asarray(
-            (r2 <= self.radius**2) & (xp.abs(h) <= self.height / 2))
+    def _mask_on_cells(self, lines, widths):
+        """The axis and the cross-section follow one rule, each with its own band."""
+        a, height = "xyz".index(self.axis), host_value(self.height)
+        axial = _closed_ball(self.center, height / 2, lines, widths, [a])
+        return jnp.asarray((height >= 0) & axial & _closed_ball(
+            self.center, self.radius, lines, widths, [t for t in range(3) if t != a]))
 
     def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
@@ -473,15 +491,10 @@ class Sphere:
         self, x: jax.Array | np.ndarray, y: jax.Array | np.ndarray,
         z: jax.Array | np.ndarray,
     ) -> jnp.ndarray:
-        if not any(is_tracer(c) for c in (x, y, z)):
-            x = np.asarray(x, dtype=np.float64)
-            y = np.asarray(y, dtype=np.float64)
-            z = np.asarray(z, dtype=np.float64)
-        xc = x - self.center[0]
-        yc = y - self.center[1]
-        zc = z - self.center[2]
-        r2 = xc[:, None, None]**2 + yc[None, :, None]**2 + zc[None, None, :]**2
-        return jnp.asarray(r2 <= self.radius**2)
+        return jnp.asarray(_closed_ball(self.center, self.radius, (x, y, z), None, range(3)))
+
+    def _mask_on_cells(self, lines, widths):
+        return _closed_ball(self.center, self.radius, lines, widths, range(3))
 
     def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)
@@ -500,11 +513,13 @@ class PolylineWire:
     points : tuple of tuple[float, float, float]
         Ordered vertices in metres, e.g. ((x0,y0,z0), (x1,y1,z1), ...).
     radius : float
-        Wire radius in metres. For PEC realization, a positive radius must
-        be at least half the smallest local cell at the vertices (a volume
-        wire). Smaller positive radii refuse; refine the mesh to resolve
-        the wire. Zero retains the legacy lattice filament without a
-        declared physical radius.
+        Wire radius in metres. For PEC, zero keeps the lattice filament.
+        An axis-aligned wire from 0.005 d through the lattice radius
+        (about 0.1985 d on square cells) and strictly below 0.5 d uses its
+        physical radius for the self field and free ends. Here d is the
+        smaller transverse spacing averaged across the wire node.
+        At 0.5 d and above the wire is a volume. Intermediate radii are
+        refused. A wire port has its own radius.
     """
 
     points: tuple[tuple[float, float, float], ...]
@@ -530,6 +545,10 @@ class PolylineWire:
     ) -> jnp.ndarray:
         from rfx.model.wire_mask import polyline_tube_mask
         return polyline_tube_mask(self.points, self.radius, x, y, z)
+
+    def _mask_on_cells(self, lines, widths):
+        from rfx.model.wire_mask import polyline_tube_mask
+        return polyline_tube_mask(self.points, self.radius, *lines, cell_sizes=widths)
 
     def mask(self, grid: Grid | NonUniformGrid) -> jnp.ndarray:
         return _periodic_grid_mask(self, grid)

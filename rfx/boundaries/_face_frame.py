@@ -8,6 +8,8 @@ high pad on any axis (``rfx.stepping.vector_pad``).
 import jax
 import jax.numpy as jnp
 
+from rfx.stepping.scan import _optimization_barrier
+
 
 class HighPadFrame(dict):
     """``{axis: (0, n_phys)}`` of an array allocated with cells beyond ``n_phys``.
@@ -21,6 +23,19 @@ class HighPadFrame(dict):
 
 jax.tree_util.register_pytree_node(
     HighPadFrame, lambda f: ((), tuple(sorted(f.items()))), lambda rows, _: HighPadFrame(rows))
+
+
+def write_plane(field, axis, row, value, when):
+    """``field`` with ``value`` on one plane where ``when`` holds, and its own values otherwise.
+
+    The plane is read and written at one index operand, which XLA writes in place.
+    With constant indices the compiled GPU kernel reads the field that it writes
+    and rebuilds the whole field for one plane, once per write and step.
+    """
+    at = _optimization_barrier(jnp.int32(row % field.shape[axis]))
+    old = jax.lax.dynamic_slice_in_dim(field, at, 1, axis)
+    new = value if jnp.ndim(value) == 0 else jnp.expand_dims(value, axis)
+    return jax.lax.dynamic_update_slice_in_dim(field, jnp.where(when, new, old).astype(field.dtype), at, axis)
 
 
 def needs_face_frame(shape, faces, frame, owned):
@@ -59,11 +74,10 @@ def apply_framed_faces(state, faces, frame, owned, normal_ghost_faces=()):
                 if component == letter and face != "z_hi":
                     continue
                 key = prefix + component
-                new = 0.0
-                if owner is not True:
-                    old = fields[key][edge]
-                    new = jnp.where(owner, jnp.zeros_like(old), old)
-                fields[key] = fields[key].at[edge].set(new)
+                if owner is True:
+                    fields[key] = fields[key].at[edge].set(0.0)
+                else:
+                    fields[key] = write_plane(fields[key], axis, row, 0.0, owner)
     for face in (normal_ghost_faces if getattr(frame, "high_pad", False) else ()):
         letter, side = face.split("_")
         if side != "hi":

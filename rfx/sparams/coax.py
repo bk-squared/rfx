@@ -34,6 +34,7 @@ from rfx.preflight.line_stub import line_stub_admission as _line_stub_admit
 from rfx.sparams.passivity_warning import warn_if_singular_value_exceeds_one
 from rfx.model.conductors import coax_declared_conductors, coax_kernel_conductors
 from rfx.model.coax_line import CoaxLineEnd, build_coax_line
+from rfx.model.coax_stamp import coax_open_end_cells, scale_coaxial_impedance
 
 import warnings
 
@@ -108,6 +109,8 @@ def compute_coaxial_line_reflection(
     matched resistive feed near the +z boundary, drives a TEM TFSF source one
     cell below the feed, and reflects off a calibration ``termination`` at the
     -z end: ``"short"`` (Γ=-1), ``"open"`` (Γ=+1), or ``"matched"`` (Γ→0).
+    A matched load has the analytic impedance of the PTFE line, whatever
+    ``feed_impedance`` is; ``eps_scale`` changes the line and not this load.
     With ``termination="matched"`` and ``dut_impedance=R`` the DUT is instead a
     known resistive load (analytic ``Γ=(R-Z0)/(R+Z0)``) — used by the broad-E5
     envelope to test non-trivial reflection magnitudes against exact truth.
@@ -261,6 +264,11 @@ def compute_coaxial_line_reflection(
             "dut_impedance is used only with termination='matched'; remove "
             "it for short or open terminations."
         )
+    if termination == "short" and dut_offset_cells < 1:
+        raise RfxRefusal(
+            f"compute_coaxial_line_reflection(termination='short'): dut_offset_cells={dut_offset_cells} "
+            "puts the short inside the absorber; use dut_offset_cells >= 1"
+        )
     probe_count_12(probe_count)
     if len(self._coaxial_ports) != 1:
         raise ValueError(
@@ -300,20 +308,23 @@ def compute_coaxial_line_reflection(
 
     z_tem = coaxial_tem_characteristic_impedance(a, b)
     R_feed = float(feed_impedance) if feed_impedance is not None else float(z_tem)
-    R_dut = float(dut_impedance) if dut_impedance is not None else R_feed
+    R_dut = float(dut_impedance) if dut_impedance is not None else float(z_tem)
 
     materials, _, _ = self._build_materials(grid)
-    def finish_line(materials, shell_inner, pec_cells):
+    def finish_line(materials, shell_inner, pec_cells, impedance_scale):
         """Keep DUT stamps in the calculator before source profile construction."""
         if termination == "short":
             materials, short_cells = stamp_coaxial_short_plane(
-                grid, materials, center_xy=center_xy, z_index=z_dut, outer_radius=b,
+                grid, materials, center_xy=center_xy, z_index=z_dut - 1, outer_radius=b,
             )
             pec_cells = pec_cells | short_cells
-        elif termination == "matched":
+        else:
+            stray = coax_open_end_cells(grid, center_xy, shell_inner, z_dut)
+            materials = scale_coaxial_impedance(materials, impedance_scale, stray, pec_cells)
+        if termination == "matched":
             materials = stamp_coaxial_annular_resistor(
                 grid, materials, center_xy=center_xy, z_index=z_dut, pin_radius=a,
-                outer_radius=b, target_impedance=R_dut, shell_inner_radius=shell_inner,
+                outer_radius=b, target_impedance=R_dut * impedance_scale, shell_inner_radius=shell_inner,
                 pec_cell_mask=pec_cells,
             )
         if eps_scale is not None:
@@ -433,7 +444,7 @@ def compute_coaxial_line_reflection(
             G = out.reflection
             z0_num[fi] = R_dut * (1.0 - G) / (1.0 + G)
 
-    status = coax_extraction_status(annulus_cells, rec_resid, traced=False)
+    status = coax_extraction_status(annulus_cells, rec_resid, traced=False, s_params=s11)
 
     warn_if_singular_value_exceeds_one(s11, freqs, extractor="compute_coaxial_line_reflection")
     completed = CoaxialLineReflectionResult(
@@ -902,17 +913,13 @@ def compute_coaxial_two_port(
         cond_warn=float(cond_warn), _prefer_jnp=_traced_eps,
     )
 
-    if _traced_eps:
-        status = coax_extraction_status(annulus_cells, traced=True)
-    else:
-        status = coax_extraction_status(annulus_cells, rec_resid, traced=False)
-
     reference_planes = np.asarray([ref_top_m, ref_bot_m], dtype=float)
     s_params, line_impedances = coax_two_port_line_waves(
         s_params, grid, eps_scale, (spec_top.z_tem_ohm, spec_bot.z_tem_ohm),
         center_xy=center_xy, pin_radius=a, outer_radius=b, ladders=(probes_top, probes_bot))
     reference_impedances = np.full(2, float(port.impedance))
     s_params = renormalize_power_waves(s_params, line_impedances, reference_impedances)
+    status = coax_extraction_status(annulus_cells, rec_resid, traced=_traced_eps, s_params=s_params)
     result_obj = CoaxialTwoPortResult(
         s_params=s_params,
         freqs=np.asarray(freqs, dtype=float),
@@ -976,7 +983,7 @@ def compute_coax_msl_transition(
 
     The coax-to-microstrip transition is not supported in rfx. This method
     is deprecated and will be removed after rfx 2.3. Each call emits a
-    ``DeprecationWarning``; its experimental result and refusals are unchanged.
+    ``DeprecationWarning``; the deprecation itself changes no result.
     A non-passive S matrix raises ``ValueError`` by default;
     ``strict_passivity=False`` returns it with a ``UserWarning``.
     Register the substrate, trace, ground plane, clearance hole, and
@@ -1057,7 +1064,7 @@ def compute_coax_msl_transition(
     -------
     CoaxMSLTransitionResult
         Power-wave S matrix referenced to the registered impedances, with
-        reference planes and the built coax / analytic MSL line impedances,
+        reference planes and the solved coax / analytic MSL line impedances,
         conditioning, reciprocity, fit and settling diagnostics, and the
         requested flux spectra and ladder data. See the result class for
         field definitions. The result is not differentiable.
@@ -1099,7 +1106,7 @@ def compute_coax_msl_transition(
     the stub stops below it and preserves the caller's materials at and
     above it. These checks do
     not certify connectivity or modal accuracy. Both ladders use a
-    matrix-pencil wave fit with built coax / analytic MSL normalization; this is
+    matrix-pencil wave fit with solved coax / analytic MSL normalization; this is
     not a traceable or validated cross-family extraction.
     """
     warnings.warn(
@@ -1225,7 +1232,7 @@ def compute_coax_msl_transition(
     z_tem = coaxial_tem_characteristic_impedance(a, b)
     r_feed = float(feed_impedance) if feed_impedance is not None else float(z_tem)
     junction_materials = materials
-    def finish_line(materials, shell_inner, pec_cells):
+    def finish_line(materials, shell_inner, pec_cells, impedance_scale):
         """Preserve caller materials at and above the junction node."""
         from rfx.model.thin_conductors import splice_junction_materials
         return splice_junction_materials(materials, junction_materials, z_junction_idx), pec_cells
@@ -1401,6 +1408,7 @@ def compute_coax_msl_transition(
             from rfx.sources.waveguide_port import settling_db_from_named_records
             source_end = injection_end(len(ts), grid.dt, records=witness_probes, grid=grid,
                                        sources=sources, mag_sources=mag_sources)
+            from rfx.measurement.port_time import recorded_values
             _plane_records = getattr(result, "dft_time_records", None)
             if _plane_records and len(_plane_records) == len(xs_sorted):
                 _plane_records = (None,) * n_coax_planes + tuple(_plane_records)
@@ -1409,7 +1417,7 @@ def compute_coax_msl_transition(
                          for pi in range(len(probes_coax))] if voltages is not None else []
             if _plane_records:
                 _channels.extend((f"msl/plane{pi}/V", np.asarray(msl_modal_voltage(
-                    _plane_records[n_coax_planes+pi], j_centre=j_centre_msl,
+                    recorded_values(_plane_records[n_coax_planes+pi]), j_centre=j_centre_msl,
                     k_lo=k_lo_msl, k_hi=k_trace_lo, dz_arr=dz_arr, dtype=_complex_dtype)))
                     for pi in range(len(xs_sorted)))
             if _channels:

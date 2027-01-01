@@ -54,6 +54,7 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
+from rfx._internal._grid_metric import NODE_TIE_REL
 from rfx.grid import Grid
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, si_value_eps_r_grad
 from rfx.geometry.csg import Shape
@@ -61,8 +62,6 @@ from rfx.geometry.csg import Shape
 _PEC_SIGMA_THRESHOLD = 1e6
 
 _TRACED_SHEET_PLACEHOLDER_PLANE = 0
-
-END_ROW_WEIGHT = 0.5
 
 
 def leontovich_rs(f0, sigma_bulk):
@@ -217,7 +216,7 @@ class ThinConductor:
             raise NotImplementedError(
                 "OrientedBox is a volume; axis-aligned thin-conductor sheets are not implemented")
         if (self.surface_impedance_f0 is not None or
-                (not is_tracer(self.sigma_bulk) and self.sigma_bulk >= _PEC_SIGMA_THRESHOLD)):
+                (not is_tracer(self.sigma_bulk) and self.is_pec)):
             if is_tracer(self.eps_r) or self.eps_r != 1:
                 raise RfxRefusal(
                     f"add_thin_conductor sheet in PEC / surface-impedance mode: eps_r={self.eps_r!r} "
@@ -234,18 +233,10 @@ class ThinConductor:
         ``sigma_bulk`` a legal differentiable DoF in f0 mode. Pinned by
         tests/unit/materials/test_thin_conductor.py (is_pec-order pin).
         """
-        from rfx.core.jax_utils import is_tracer
+        from rfx._traced_inputs import declared_as_pec
         if self.surface_impedance_f0 is not None:
             return False
-        if is_tracer(self.sigma_bulk):
-            try:
-                return bool(self.sigma_bulk >= _PEC_SIGMA_THRESHOLD)
-            except jax.errors.TracerBoolConversionError as exc:
-                raise RfxRefusal(
-                    'sigma_bulk: the PEC/lossy class cannot be decided for an '
-                    'abstract value; keep sigma_bulk concrete or differentiate '
-                    'without jit.') from exc
-        return self.sigma_bulk >= _PEC_SIGMA_THRESHOLD
+        return declared_as_pec(self.sigma_bulk, _PEC_SIGMA_THRESHOLD, None, sheet=True)
 
     @property
     def r_s_leontovich(self):
@@ -510,7 +501,13 @@ class SheetImpedanceSpec:
     +(1/Rs0)/(2 sigma_bulk) — the closed forms with flipped signs,
     since G = 1/Rs0).
 
-    ``end_rows`` marks the node rows on a drawn face along each axis.
+    ``row_weights[t]`` scales edges running across axis t's dual strips.
+    ``rim_rows[t]`` identifies their low and high rectangular rims, even
+    where the resulting weight happens to be one.
+
+    ``density`` is ``G/d_dual`` without the footprint. ``edge_shares[c]`` is the
+    part of each edge along c that the drawn sheet covers, and ``half_cells[t]``
+    the weight of its drawn width in the halves of each cell: see :func:`sheet_contributions`.
     """
     mask: object
     normal_axis: int
@@ -518,11 +515,15 @@ class SheetImpedanceSpec:
     sigma_sheet: object
     plane: int | None = None
     unwrapped_footprint: object | None = None
-    end_rows: tuple = (None, None, None)
+    row_weights: tuple = (None, None, None)
+    rim_rows: tuple = (None, None, None)
     drawn: tuple | None = None
     edge_u: np.ndarray | None = None
     edge_v: np.ndarray | None = None
     join_by_bounds: bool = True
+    density: object = None
+    edge_shares: tuple = (None, None, None)
+    half_cells: tuple = (None, None, None)
 
 
 @jax.tree_util.register_dataclass
@@ -541,15 +542,14 @@ class SheetImpedanceCtx:
     PEC edge masks already own are excluded. Domain PEC faces are zeroed
     after the sheet update (PEC wins on overlap, including domain faces).
 
-    ``end_ex``, ``end_ey`` and ``end_ez`` select sheet edges whose conductance takes ``END_ROW_WEIGHT``.
+    ``sigma_sheet`` holds the summed S/m on each component, with None for
+    an unloaded normal. The reference-plane scan uses the node footprint.
     """
     mask_ex: object
     mask_ey: object
     mask_ez: object
     sigma_sheet: object
-    end_ex: object = None
-    end_ey: object = None
-    end_ez: object = None
+    footprint: object = None
 
 
 def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
@@ -573,7 +573,7 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
 
     Returns ``None`` for an empty spec list.
     """
-    from rfx.boundaries.pec import SheetSpec, realized_pec_edge_masks
+    from rfx.boundaries.pec import realized_pec_edge_masks
     from rfx.core.jax_utils import is_tracer
 
     specs = list(sheet_specs or ())
@@ -596,132 +596,169 @@ def build_sheet_impedance_ctx(sheet_specs, pec_edge_masks=None,
                         "double-counting their loss. Split the geometry so "
                         "f0 sheets of different orientation do not share "
                         "cells (PEC sheets may still cross freely).")
-    sigma_sheet = specs[0].sigma_sheet
-    sheets = []
-    for k, sp in enumerate(specs):
-        a = int(sp.normal_axis)
-        plane = getattr(sp, "plane", None)
-        if plane is None:
-            if is_tracer(sp.mask):
-                plane = _TRACED_SHEET_PLACEHOLDER_PLANE
-            else:
-                other = tuple(b for b in range(3) if b != a)
-                layers = np.flatnonzero(np.asarray(jnp.any(sp.mask, axis=other)))
-                plane = int(layers[0]) if layers.size else 0
-        sheets.append(SheetSpec(normal_axis=a, plane=int(plane), footprint=sp.mask,
-                                unwrapped_footprint=sp.unwrapped_footprint,
-                                edge_u=sp.edge_u, edge_v=sp.edge_v,
-                                join_by_bounds=sp.join_by_bounds,
-                                end_rows=sp.end_rows, drawn=sp.drawn))
-        if k:
-            sigma_sheet = sigma_sheet + sp.sigma_sheet
-    mask_ex, mask_ey, mask_ez = realized_pec_edge_masks(
-        None, sheets=sheets, periodic=periodic)
+    sheets = [_edge_spec(sp) for sp in specs]
+    masks = realized_pec_edge_masks(_host_cells(specs[0]), sheets=sheets, periodic=periodic)
     if pec_edge_masks is not None:
-        pex, pey, pez = pec_edge_masks
-        mask_ex = mask_ex & ~pex
-        mask_ey = mask_ey & ~pey
-        mask_ez = mask_ez & ~pez
-    end = sheet_end_row_masks(specs, sheets, (mask_ex, mask_ey, mask_ez), periodic)
-    return SheetImpedanceCtx(mask_ex=mask_ex, mask_ey=mask_ey,
-                             mask_ez=mask_ez, sigma_sheet=sigma_sheet,
-                             end_ex=end[0], end_ey=end[1], end_ez=end[2])
+        masks = tuple(m & ~p for m, p in zip(masks, pec_edge_masks, strict=True))
+    sigma = [None, None, None]
+    footprint = None
+    for spec, parts in zip(specs, sheet_contributions(specs, masks, periodic, sheets), strict=True):
+        footprint = spec.mask if footprint is None else footprint | spec.mask
+        for c, part in enumerate(parts):
+            if part is not None:
+                sigma[c] = part if sigma[c] is None else sigma[c] + part
+    return SheetImpedanceCtx(*masks, tuple(sigma), footprint)
 
 
-def sheet_end_row_masks(specs, sheets, edge_masks, periodic):
-    """Per-component masks of the sheet edges that lie ON a drawn free edge.
+def _host_cells(sp):
+    """No solid metal, held where the films are while the grid is assembled on the host."""
+    from rfx.model.host_assembly import assembly_device
+    return jnp.zeros_like(sp.sigma_sheet, dtype=bool) if assembly_device() is not None else None
 
-    ``specs[k].end_rows[t]`` marks the node rows of axis ``t`` on a drawn face
-    of sheet ``k`` (``rfx.geometry.rasterize_grid.sheet_end_rows``). The edges
-    of the OTHER in-plane component on such a row run along the drawn face:
-    for a z-normal sheet, Ex on the marked y rows and Ey on the marked x
-    columns. Such an edge is a FREE-edge row of its sheet when the sheet does
-    not carry the same edge one row further on both sides -- so a sheet that
-    spans a whole period, and any row the footprint continues past, is not
-    one. An edge is an end row of the run when some sheet has it as a
-    free-edge row and no sheet has it as any other edge: two sheets abutting
-    on one node row each mark it, and the row then carries half of the SUM of
-    their conductances (a seam of equal sheets is continuous); a row inside
-    another sheet stays at full weight. ``edge_masks`` is the run's final
-    sheet edge set (PEC-owned edges already removed), so an end row that
-    continues into PEC is not in the result. Returns three entries, ``None``
-    where a component has no end row.
-    """
-    from rfx.boundaries.pec import _shift, realized_pec_edge_masks
+
+def _edge_spec(sp):
+    from rfx.boundaries.pec import SheetSpec
     from rfx.core.jax_utils import is_tracer
-    marked = [None, None, None]
-    interior = [None, None, None]
-    if not any(rows is not None for sp in specs
-               for rows in getattr(sp, "end_rows", ())):
-        return tuple(marked)
-    for sp, sheet in zip(specs, sheets, strict=True):
-        a = int(sp.normal_axis)
-        own = realized_pec_edge_masks(None, sheets=[sheet], periodic=periodic)
-        for c in range(3):
-            if c == a:
-                continue
-            t = 3 - a - c
-            on = None
-            rows = sp.end_rows[t]
-            if rows is not None:
-                bshape = [1, 1, 1]
-                bshape[t] = own[c].shape[t]
-                continued = (_shift(own[c], t, periodic, +1)
-                             & _shift(own[c], t, periodic, -1))
-                on = own[c] & jnp.reshape(jnp.asarray(rows), bshape) & ~continued
-            off = own[c] if on is None else own[c] & ~on
-            if on is not None:
-                marked[c] = on if marked[c] is None else marked[c] | on
-            interior[c] = off if interior[c] is None else interior[c] | off
-    out = []
-    for c in range(3):
-        m = None if marked[c] is None else marked[c] & ~interior[c] & edge_masks[c]
-        out.append(m if m is not None and (is_tracer(m) or bool(jnp.any(m))) else None)
-    return tuple(out)
+
+    a = int(sp.normal_axis)
+    plane = getattr(sp, "plane", None)
+    if plane is None:
+        if is_tracer(sp.mask):
+            plane = _TRACED_SHEET_PLACEHOLDER_PLANE
+        else:
+            other = tuple(b for b in range(3) if b != a)
+            layers = np.flatnonzero(np.asarray(jnp.any(sp.mask, axis=other)))
+            plane = int(layers[0]) if layers.size else 0
+    return SheetSpec(normal_axis=a, plane=int(plane), footprint=sp.mask,
+                     unwrapped_footprint=sp.unwrapped_footprint,
+                     edge_u=sp.edge_u, edge_v=sp.edge_v,
+                     join_by_bounds=sp.join_by_bounds, drawn=sp.drawn)
 
 
-@dataclass(frozen=True)
-class SheetCoeffs:
-    """``(A, B)`` of :func:`sheet_update_coeffs`, plus the END-ROW pair.
+def sheet_contributions(specs, masks, periodic, sheets=None):
+    """Yield each film's S/m on exactly the edges the operator steps.
 
-    Unpacks and indexes as the two full-weight arrays, exactly what the
-    function returned before end rows existed; ``end`` holds ``(A_end,
-    B_end)``, the same coefficients with the sheet conductance scaled by
-    ``END_ROW_WEIGHT``. A dataclass, not a tuple subclass: every field is a
-    grid array the compiled loop must take as an argument, and the lifting
-    helper (``rfx.core.jax_utils``) rebuilds tuples from their items alone.
+    Edges wholly owned by a sheet use only that sheet's contribution.
+    Abutting and overlapping owners add independently. An edge that exists
+    only where two drawn sheets touch takes from each the part of its length
+    that the sheet covers. Beside another sheet every half cell of drawn
+    width counts in the row at its own node, or in the row at the other node
+    of the cell where the first does not conduct. A sheet without drawn
+    bounds loads a joint edge from its origin node.
     """
+    from rfx.boundaries.pec import realized_pec_edge_masks
 
-    a: object
-    b: object
-    a_end: object
-    b_end: object
-
-    def __iter__(self):
-        return iter((self.a, self.b))
-
-    def __len__(self):
-        return 2
-
-    def __getitem__(self, index):
-        return (self.a, self.b)[index]
-
-    @property
-    def end(self):
-        return (self.a_end, self.b_end)
-
-
-def _register_sheet_coeffs():
-    import jax
-    jax.tree_util.register_pytree_node(
-        SheetCoeffs, lambda c: ((c.a, c.b, c.a_end, c.b_end), None),
-        lambda _, children: SheetCoeffs(*children))
-
-
-_register_sheet_coeffs()
+    if len(specs) == 1:
+        spec, parts = specs[0], [None, None, None]
+        for c, mask in enumerate(masks):
+            if c != int(spec.normal_axis) or mask.shape[c] == 1:
+                parts[c] = jnp.where(mask, _weighted(spec, c, mask.shape, spec.sigma_sheet), 0.)
+        yield tuple(parts)
+        return
+    if sheets is None:
+        sheets = [_edge_spec(sp) for sp in specs]
+    owners = [realized_pec_edge_masks(_host_cells(sp), sheets=[s], periodic=periodic)
+              for sp, s in zip(specs, sheets, strict=True)]
+    shares = _drawn_shares(specs, owners, masks)
+    for n, spec in enumerate(specs):
+        parts = [None, None, None]
+        for c, mask in enumerate(masks):
+            if c == int(spec.normal_axis) and mask.shape[c] > 1:
+                continue
+            density = spec.sigma_sheet if spec.density is None else jnp.asarray(spec.density, spec.sigma_sheet.dtype)
+            part = _weighted(spec, c, mask.shape, density) * shares[n][c]
+            if c != int(spec.normal_axis):
+                part = _in_rows_that_conduct(part, density, n, c, specs, shares, periodic)
+            parts[c] = jnp.where(mask, part, 0.)
+        yield tuple(parts)
 
 
-def sheet_update_coeffs(sigma_sheet, materials, dt):
+def _along(vector, axis, dtype):
+    """A per-node vector of one axis, broadcast over the lattice."""
+    view = [1, 1, 1]
+    view[axis] = -1
+    return jnp.asarray(vector, dtype=dtype).reshape(view)
+
+
+def _weighted(spec, c, shape, density):
+    """The density of a film on the edges along ``c``, scaled by the width of its rows."""
+    if c == int(spec.normal_axis):
+        return density
+    t = 3 - int(spec.normal_axis) - c
+    weight = spec.row_weights[t]
+    return density if weight is None else density * _along(weight, t, spec.sigma_sheet.dtype)
+
+
+def _coplanar(a, b):
+    return a.normal_axis == b.normal_axis and a.plane == b.plane
+
+
+def _drawn_shares(specs, owners, masks):
+    """Per film and component, the part of each edge its metal covers.
+
+    An edge the film owns counts whole. On every other edge that conducts, whichever films close it, the film
+    adds the part of the length it is drawn over, so films drawn over each other add however they are cut.
+    """
+    result = []
+    for own, spec in zip(owners, specs, strict=True):
+        dtype, normal = spec.sigma_sheet.dtype, int(spec.normal_axis)
+        others = [mask & ~edges for mask, edges in zip(masks, own, strict=True)]
+        if spec.density is None or any(spec.edge_shares[c] is None for c in range(3)
+                                       if c != normal and masks[c].shape[c] > 1):
+            joins = list(masks)
+            for edges in owners:
+                joins = [join & ~edge for join, edge in zip(joins, edges, strict=True)]
+            result.append([(edges | (join & spec.mask)).astype(dtype) for edges, join in zip(own, joins)])
+            continue
+        shares = [edges.astype(dtype) for edges in own]
+        for c, part in enumerate(spec.edge_shares):
+            if c != normal and part is not None:
+                part = _along(part, c, dtype)
+                rows = jnp.any(spec.mask, axis=c, keepdims=True)
+                shares[c] = jnp.where(others[c] & rows & (part > NODE_TIE_REL), part, shares[c])
+        result.append(shares)
+    return result
+
+
+def _in_rows_that_conduct(part, density, n, c, specs, shares, periodic):
+    """Put the drawn width of film ``n`` into the rows along ``c`` that conduct, whichever film carries them.
+
+    ``part`` holds it as the film alone would, and stays where no other film adds a row or leaves one out.
+    """
+    spec = specs[n]
+    t = 3 - int(spec.normal_axis) - c
+    if spec.density is None or spec.half_cells[t] is None or spec.edge_shares[c] is None:
+        return part
+    dtype = part.dtype
+
+    def beside(values, step):
+        """The value at the next (``step`` 1) or the previous (-1) node of the transverse axis."""
+        moved = jnp.roll(values, -step, axis=t)
+        if periodic[t]:
+            return moved
+        end: list = [slice(None)] * values.ndim
+        end[t] = -1 if step > 0 else 0
+        return moved.at[tuple(end)].set(False)
+
+    rows = jnp.any(spec.mask, axis=c, keepdims=True)
+    length = _along(spec.edge_shares[c], c, dtype)
+    alone = rows & jnp.any(shares[n][c] > 0, axis=t, keepdims=True)
+    conducts = shares[n][c] > 0
+    for m, other in enumerate(specs):
+        if m != n and int(other.normal_axis) == int(spec.normal_axis):
+            conducts = conducts | (~rows & (shares[m][c] > 0))
+    changed = conducts != alone
+    changed = changed | beside(changed, 1) | beside(changed, -1)
+    (lower, lower_up), (upper_down, upper) = ((_along(v, t, dtype) for v in half) for half in spec.half_cells[t])
+    held = lower + jnp.where(beside(conducts, 1), 0., upper_down)
+    held = held + jnp.roll(upper + jnp.where(conducts, 0., lower_up), 1, axis=t)
+    own = jnp.any(spec.mask & (shares[n][c] == 1), axis=t, keepdims=True)
+    length = jnp.where(own, 1., jnp.where(length > NODE_TIE_REL, length, 0.))
+    plane = jnp.any(spec.mask, axis=(c, t), keepdims=True)
+    return jnp.where(changed & plane, density * length * held * conducts, part)
+
+
+def sheet_update_coeffs(sigma_sheet, eps_r, sigma, dt):
     """Holland exponential-stepping E-update coefficients (A, B).
 
     Exact per-step integration of the Ampere ODE at a sheet edge,
@@ -743,18 +780,97 @@ def sheet_update_coeffs(sigma_sheet, materials, dt):
 
     Ambient precision (PROMOTE, never PIN): coefficients are computed in
     the dtype jnp promotes from the inputs; callers cast at apply time.
-    ``eps_r`` is the BACKGROUND permittivity at the sheet cells (the f0
-    branch does not overwrite it).
+    ``eps_r`` and ``sigma`` are the background values of the EDGE, the ones
+    the E update divides its curl by (:func:`sheet_edge_coeffs`).
     """
-    a, b = si_value_eps_r_grad(_sheet_coeffs_si, _sheet_coeffs_eps_r,
-                               materials.eps_r, materials.sigma, sigma_sheet,
-                               dt)
-    if END_ROW_WEIGHT == 1.0:
-        return a, b
-    a_end, b_end = si_value_eps_r_grad(
-        _sheet_coeffs_si, _sheet_coeffs_eps_r, materials.eps_r,
-        materials.sigma, END_ROW_WEIGHT * sigma_sheet, dt)
-    return SheetCoeffs(a, b, a_end, b_end)
+    return si_value_eps_r_grad(_sheet_coeffs_si, _sheet_coeffs_eps_r,
+                               eps_r, sigma, sigma_sheet, dt)
+
+
+def sheet_has_edges(mask):
+    """False only for a component that is known to carry no sheet edge."""
+    from rfx.core.jax_utils import is_tracer
+    if mask is None:
+        return False
+    if is_tracer(mask) or not getattr(mask, "is_fully_addressable", True):
+        return True
+    return bool(np.asarray(mask).any())
+
+
+def _sheet_sigma_of(context, axis):
+    """The sheet conductivity of one E component; a context may carry one array for all three."""
+    sigma = context.sigma_sheet
+    return sigma[axis] if isinstance(sigma, tuple) or sigma.ndim == 4 else sigma
+
+
+def sheet_edge_coeffs(context, components, dt, *, added=False, electric=(0, 1, 2)):
+    """``(A, B)`` of :func:`sheet_update_coeffs` for each E component.
+
+    ``components`` is the realized component record of the run's materials.
+    Its ``eps_update`` and ``sigma_update`` are what the E update reads on the
+    same edges, so on a board's surface the sheet sees the mean of board and
+    air, not one of the two cells. The sheet conductivity of each edge already
+    holds the share of its row that the drawn sheet covers. The entry of a
+    component without a sheet edge (a flat sheet's normal) or outside
+    ``electric`` (the E components the grid steps) is ``None``.
+
+    ``added`` appends ``B / Cb``, ``Cb`` the coefficient of the ordinary E
+    update: it turns what the absorber, an incident wave or a waveguide port
+    added to E with ``Cb`` into the same current under the sheet's law.
+    """
+    coefficients: list[tuple[object, ...] | None] = []
+    for c, mask in enumerate((context.mask_ex, context.mask_ey, context.mask_ez)):
+        sigma_sheet = _sheet_sigma_of(context, c)
+        if c not in electric or sigma_sheet is None or not sheet_has_edges(mask):
+            coefficients.append(None)
+            continue
+        eps, sigma = components.eps_update[c], components.sigma_update[c]
+        a, b = sheet_update_coeffs(sigma_sheet, eps, sigma, dt)
+        if added:
+            from rfx.core.yee import e_update_coeffs
+            coefficients.append((a, b, b / e_update_coeffs(eps, sigma, dt)[1]))
+        else:
+            coefficients.append((a, b))
+    return tuple(coefficients)
+
+
+def sheet_law_at(context, axis, cell, operands, dt):
+    """``(on, B)`` at one E edge: whether the sheet steps it, and the coefficient its law gives a current there.
+
+    ``operands`` returns the edge's realized ``(eps_r, sigma)`` and is read on a sheet edge only.
+    ``B`` is ``None`` when the edge is known to carry no sheet.
+    """
+    from rfx.core.jax_utils import is_tracer
+    mask = (context.mask_ex, context.mask_ey, context.mask_ez)[axis]
+    sigma_sheet = _sheet_sigma_of(context, axis)
+    on = False if mask is None or sigma_sheet is None else mask[cell]
+    if not is_tracer(on):
+        on = bool(on)
+        if not on:
+            return False, None
+    eps_r, sigma = operands()
+    return on, sheet_update_coeffs(sigma_sheet[cell], eps_r, sigma, dt)[1]
+
+
+def sheet_meets_absorber(context, grid, axes):
+    """Whether the absorber adds to E on a sheet edge; a mask that cannot be read here counts as yes.
+
+    The absorber of an axis adds to the components perpendicular to it.
+    """
+    from rfx.core.jax_utils import is_tracer
+    for c, mask in enumerate((context.mask_ex, context.mask_ey, context.mask_ez)):
+        if not sheet_has_edges(mask):
+            continue
+        if is_tracer(mask) or not getattr(mask, "is_fully_addressable", True):
+            return True
+        for a, name in enumerate("xyz"):
+            if a == c or name not in axes:
+                continue
+            rows = np.asarray(mask).any(axis=tuple(b for b in range(3) if b != a))
+            lo, hi = getattr(grid, f"pad_{name}_lo"), getattr(grid, f"pad_{name}_hi")
+            if (lo and rows[:lo + 1].any()) or (hi and rows[-hi - 1:].any()):
+                return True
+    return False
 
 
 def _sheet_coeffs_si(eps_r, sigma, sigma_sheet, dt):
@@ -855,7 +971,7 @@ def conductor_footprint(
     ``pec_mask`` (bool array or None), ``sigma`` (float array or None), and
     ``sheet_masks`` (iterable of bool node-footprint masks —
     ``SheetImpedanceSpec.mask`` / ``SheetSpec.footprint`` values, or
-    ``ctx.sigma_sheet > 0`` when only the assembled ctx is in hand).  ``shape`` seeds an all-False result when every input is None.
+    ``ctx.footprint`` when only the assembled ctx is in hand).  ``shape`` seeds an all-False result when every input is None.
 
     Raises ``ValueError`` when nothing at all was supplied and no ``shape``
     is given — returning a scalar False there would be the same silent
@@ -897,22 +1013,11 @@ def conductor_footprint(
 
 
 def warn_sheet_planes_inside_dielectric(sheets, eps_r) -> None:
-    """a realized sheet plane buried strictly inside a dielectric.
+    """Report equal dielectric samples across a realized sheet.
 
-    A sheet is realized ON one node plane.  When the primal cells on BOTH
-    sides of that plane along the sheet's normal carry the SAME dielectric,
-    the declared conductor is sitting half a cell inside a dielectric body
-    rather than on its interface — the geometry the declaration described
-    (a foil ON the laminate) is not the geometry the lattice realized.
-    That is the measurement in its honest form: the cavity gains a
-    half-cell of the wrong medium in series, 17 % on a 127 µm stack.
-
-    Reported through the ordinary ``warnings`` channel, once per sheet.
-    Nothing is re-sampled and nothing is refused — the remedy is to draw
-    the dielectric boxes up to the sheet plane, or the sheet on the
-    interface.  Preflight formalises this as a named check; this guard is
-    preflight-independent so the assembly warns even when preflight is
-    skipped.
+    A foil between matching laminates and a misplaced exterior sheet can
+    produce the same samples. The two values alone cannot establish a
+    displacement. Warn once per affected sheet without changing the grid.
 
     A no-op when there are no sheets or when ``eps_r`` is traced (the
     comparison would concretize a tracer).
@@ -947,15 +1052,13 @@ def warn_sheet_planes_inside_dielectric(sheets, eps_r) -> None:
         _warnings.warn(
             f"PEC sheet {getattr(sp, 'name', None) or '<unnamed>'!s} realizes "
             f"on node plane {k} of axis {'xyz'[a]}, and the cells on BOTH "
-            f"sides of that plane carry the same dielectric (eps_r = "
-            f"{eps_val:.4g}) over {n_buried} of its footprint nodes. The "
-            "sheet is therefore buried half a cell inside the dielectric "
-            "instead of lying on its interface, so the realized cavity "
-            "carries half a cell of the wrong medium in series (a sheet-bounded "
-            "127 um dielectric stack measured a 17 % excess in sum(d/eps), "
-            "the series-capacitance electrical thickness). Draw the "
-            "dielectric bodies up to the sheet plane, or move the sheet to "
-            "the interface. Nothing is re-sampled.",
+            f"sides of that plane have the same dielectric permittivity (eps_r = "
+            f"{eps_val:.4g}) over {n_buried} of its footprint nodes. "
+            "This is expected for an inner plane between matching laminates. "
+            "If you intended an exposed sheet, check whether it is buried "
+            "inside a dielectric. A displaced interface changes the series "
+            "capacitance. Align the sheet and the intended dielectric face "
+            "on the same mesh line. Nothing is re-sampled.",
             AccuracyWarning,
             stacklevel=user_stacklevel(),
         )

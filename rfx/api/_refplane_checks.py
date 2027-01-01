@@ -1,7 +1,4 @@
 """Admission and geometry checks for wire reference planes."""
-import jax
-import jax.numpy as jnp
-
 from rfx.errors import RfxRefusal
 
 
@@ -25,41 +22,23 @@ def refuse_partial_wire_reference_planes(ports):
             "or add a second wire port with it")
 
 
-def _refplane_conductor_mask(pec_mask, sheet_ctx, pec_sheets=()):
-    """Full conductor footprint for the reference-plane trace scan.
-
-    ``pec_mask | (sheet footprints)`` — the footprint is the
-    cells of the PEC VOLUMES union the footprints of the SHEETS.  Neither
-    an f0 sheet nor a PEC sheet contributes to ``pec_mask``
-    or to ``materials.sigma``, so a bare ``pec_mask`` makes a sheet-traced transmission line look like an empty
-    cross-section.  ``sheet_ctx.sigma_sheet`` is ``> 0`` exactly on the f0
-    sheet cells; PEC sheets arrive as ``SheetSpec``s.
-
-    Returns ``pec_mask`` unchanged when there is nothing to add, or when
-    an input is traced — this caller already requires concrete values and
-    a traced OR would only relocate the failure.
-    """
-    from rfx.core.jax_utils import is_tracer
-    from rfx.materials.thin_conductor import conductor_footprint
-
-    masks = []
-    if pec_mask is not None and is_tracer(pec_mask):
-        return pec_mask
-    if sheet_ctx is not None:
-        sig = getattr(sheet_ctx, "sigma_sheet", None)
-        if sig is not None:
-            if is_tracer(sig):
-                return pec_mask
-            with jax.ensure_compile_time_eval():
-                masks.append(jnp.asarray(sig) > 0.0)
-    for sp in (pec_sheets or ()):
-        masks.append(sp.footprint)
-    if not masks:
-        return pec_mask
-    with jax.ensure_compile_time_eval():
-        footprint = conductor_footprint(pec_mask=pec_mask, sheet_masks=masks)
-    return pec_mask if is_tracer(footprint) else footprint
-
+def refuse_forward_reference_planes(sim, args) -> None:
+    """Reference planes in forward() need the isolated drives of one device on a uniform mesh."""
+    opted = [index for index, port in enumerate(sim._ports) if port.reference_plane_cells is not None]
+    if not opted:
+        return
+    several = args.get("distributed") or len(args.get("devices") or ()) > 1
+    lumped = [index for index, port in enumerate(sim._ports) if port.is_port and port.extent is None]
+    reason = ("several devices" if several else "a graded mesh" if sim._uses_nonuniform_mesh else
+              "ringdown=" if args.get("ringdown") is not None else
+              f"the one-cell lumped port {lumped[0]} in the same model" if lumped else None)
+    if reason:
+        raise RfxRefusal(
+            f"forward() does not form reference-plane S-parameters with {reason}: "
+            f"add_port(reference_plane_cells=...) is set on port {opted[0]}; use a uniform mesh, one device, "
+            "wire ports only and no ringdown=, or remove the option")
+    if args.get("port_s11_freqs") is not None:
+        refuse_partial_wire_reference_planes(sim._port_sparameter_entries())
 
 
 def _refplane_reject_msl_ladder_in_plane_zone(
@@ -160,7 +139,7 @@ def _refplane_reject_planes_off_the_uniform_line(
     """Domain / absorber guard: both reference planes must lie INSIDE the
     declared domain and clear of the absorber.
 
-    ``grid.pad_{axis}_{lo,hi}`` is the CPML/UPML stack, which pads OUTSIDE
+    ``grid.pad_{axis}_{lo,hi}`` is the CPML stack, which pads OUTSIDE
     the declared domain, so the declared domain occupies indices
     ``[pad_lo, n-1-pad_hi]`` on this axis. A plane landing outside that
     span, or within a face's own absorber thickness of it, is not on the

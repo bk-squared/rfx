@@ -2,10 +2,18 @@
 import numpy as np
 
 
-def pack_port_records(kinds, accumulators, metadata, *, graded=False, freqs=None):
+def recorded_drive(meta, n_steps):
+    """``meta`` with its source voltage cut to the ``n_steps`` the record ran."""
+    if hasattr(meta, 'impedance'):
+        return meta if meta.source is None else meta._replace(source=meta.source[:n_steps])
+    return meta if meta[15] is None else (*meta[:15], meta[15][:n_steps])
+
+
+def pack_port_records(kinds, accumulators, metadata, *, graded=False, freqs=None, n_steps=None):
     """Publish each kind in declaration order, without changing spectral bits.
 
-    Uniform specs and accumulator tuples pass through unchanged. Graded wire
+    Accumulator tuples pass through unchanged; each source voltage is cut to
+    ``n_steps``, the steps the record ran (None: all of them). Graded wire
     metadata retain their static tuple schema; lumped records select slots
     0, 1 and 4 from the joint five-channel carry used internally for S.
     """
@@ -13,11 +21,12 @@ def pack_port_records(kinds, accumulators, metadata, *, graded=False, freqs=None
 
     wire, lumped = [], []
     for kind, accs, meta in zip(kinds, accumulators, metadata, strict=True):
+        meta = recorded_drive(meta, n_steps)
         if kind == 'wire':
             wire.append((meta, accs))
         elif kind == 'lumped':
             if graded:
-                meta = LumpedPortSParamSpec(*meta[:4], freqs, float(meta[4]), bool(meta[7]))
+                meta = LumpedPortSParamSpec(*meta[:4], freqs, float(meta[4]), bool(meta[7]), meta[15])
                 accs = (accs[0], accs[1], accs[4])
             lumped.append((meta, accs))
         else:
@@ -25,8 +34,8 @@ def pack_port_records(kinds, accumulators, metadata, *, graded=False, freqs=None
     return tuple(wire) or None, tuple(lumped) or None
 
 
-def graded_record_pairs(result):
-    """Restore the joint wire-then-lumped order for graded S diagnostics."""
+def port_record_pairs(result):
+    """Every port's ``(meta, channels)`` in the order of S: wires, then lumped ports."""
     return ((getattr(result, 'wire_port_sparams', None) or ())
             + (getattr(result, 'lumped_port_sparams', None) or ()))
 

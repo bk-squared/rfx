@@ -415,7 +415,7 @@ def consumer_fixture(*, port=False, metal=False):
 
 @pytest.mark.parametrize('consumer', (
     'measurement_probe', 'measurement_port', 'settling_drive', 'settling_probe',
-    'preflight_probe', 'conductor_release', 'source_admission', 'source_coefficients',
+    'preflight_probe', 'conductor_release', 'source_admission',
     'sample_field', 'port_voltage', 'port_current', 'init_sparam_probe',
     'port_terminal', 'material_fit', 'current_moments', 'rlc', 'source_stamp',
     'sparam_recording', 'realized_geometry', 'vmap_source', 'eager_port',
@@ -469,28 +469,6 @@ def test_c8_consumers(consumer, monkeypatch):
         assert not bool(released.pec_edges[0][cell])
         assert bool(released.pec_edges[0][20, 9, 6])
         assert released.provenance[-1].edges == (cell,)
-    elif consumer == 'source_coefficients':
-        from rfx.model import source_coefficients
-        sim = Simulation(freq_max=10e9, domain=L, dx=.001,
-                         boundary={'x': 'pec', 'y': 'upml', 'z': 'upml'}, cpml_layers=2)
-        sim.add_source(point, 'ex', amplitude_kind='current')
-        grid = sim._build_grid()
-        assert sim._boundary == 'upml'
-        seen = []
-        original = source_coefficients._refuse_pad_edge
-
-        def capture(g, index, *args):
-            seen.append(index)
-            return original(g, index, *args)
-
-        monkeypatch.setattr(source_coefficients, '_refuse_pad_edge', capture)
-        queue = SimpleNamespace(resolve=lambda materials: [])
-        from rfx.model.materials import realize_components
-        materials = sim._assemble_materials(grid)[0]
-        materials = materials._replace(components=realize_components(
-            materials, grid, periodic=(False, False, False)))
-        source_coefficients.resolve_run_sources(queue, materials, sim, grid)
-        assert seen == [(19, 11, 8)]
     elif consumer in ('sample_field', 'port_voltage', 'port_current', 'init_sparam_probe'):
         from rfx.probes import probes
         from rfx.core.yee import init_state
@@ -523,10 +501,11 @@ def test_c8_consumers(consumer, monkeypatch):
                               sim._assemble_materials(grid)[0])
         assert (meta.i, meta.j, meta.k) == cell
     elif consumer == 'source_stamp':
+        from rfx.core.yee import cell_totals
         from rfx.sources.sources import setup_lumped_port
         materials = setup_lumped_port(grid, port, sim._assemble_materials(grid)[0])
         assert set(port._drive_stamps) == {cell}
-        assert float(materials.sigma[cell]) > 0
+        assert float(cell_totals(materials, "sigma")[cell]) > 0
     elif consumer == 'sparam_recording':
         from rfx.runners.distributed_v2 import run_distributed
         from rfx.stepping import uniform_slab_ports

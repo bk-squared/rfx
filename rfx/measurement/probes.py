@@ -15,11 +15,14 @@ import jax
 import jax.numpy as jnp
 
 from rfx.core.dft_utils import dft_window_weight as _dft_window_weight
-from rfx.measurement.dft import phase as _dft_phase, accumulate as _accumulate, compensated_add
+from rfx.core.scale import Scaled, scaled_sums, wave_ratio
+from rfx.measurement.dft import admit_window, phase as _dft_phase, accumulate as _accumulate, compensated_add
 from rfx.measurement.plan import field_channel
+from rfx.measurement.plane_records import dft_plane_shape
 from rfx.grid import Grid
 from rfx.stepping.probe_loop import resolve_extractor_axes
 from rfx.boundaries.cpml import apply_cpml_e, apply_cpml_h, init_cpml
+from rfx.boundaries.spec import declared_name
 from rfx.sources.sources import LumpedPort, _wire_port_live_cells, _wire_port_cells, WirePort
 
 if TYPE_CHECKING:
@@ -81,7 +84,7 @@ def init_dft_probe(
         index=idx,
         component=component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
     )
 
@@ -94,12 +97,15 @@ def update_dft_probe(
     """Accumulate one timestep into the running DFT.
 
     X(f) += x(t) * exp(-j*2π*f*t) * dt
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
     """
     field = getattr(state, probe.component)
     value = field[probe.index[0], probe.index[1], probe.index[2]]
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, field_channel(probe.component)) / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     compensation = jnp.zeros_like(probe.accumulator) if probe.compensation is None else probe.compensation
     new_acc, compensation = compensated_add(probe.accumulator, compensation, value * phase * dt * weight)
 
@@ -182,10 +188,10 @@ def _bwd_h(h, idx, axis, periodic=(False, False, False), boundary=None):
       Callers on a periodic lane must pass their run's flags.
 
     The default is the NON-periodic convention, and it is the right default
-    for every shipped caller: preflight ``_validate_run_sparameter_request``
-    (``rfx/api/_preflight.py``) refuses lumped/wire S-parameters under
-    periodic axes (``NotImplementedError``), so no periodic run reaches
-    these extractors today.
+    for every shipped caller: the extractors refuse periodic grids
+    (``rfx/stepping/probe_loop.py::resolve_extractor_axes``), and run() and
+    forward() measure periodic port current through
+    ``rfx/measurement/ports.py::lumped_wire_owner``, which wraps the seam.
     """
     from rfx.core.yee import h_neighbor
     return h_neighbor(h, axis, index=idx, periodic=periodic, boundary=boundary)
@@ -317,6 +323,10 @@ class PortVIReplayBundle(NamedTuple):
     ``rfx.port_vi_dump`` replay convention: voltage is positive into the DUT,
     current is positive into the DUT, and
     ``S[receiver_port, driven_port, frequency_index]``.
+
+    ``drive_source_voltages`` ``(n_driven, n_freqs)`` are the drives' source
+    voltages, positive into the DUT like ``voltages``. S follows from the two
+    and the time step ``dt`` alone (``rfx.measurement.port_waves``).
     """
 
     s_params: jnp.ndarray
@@ -326,19 +336,19 @@ class PortVIReplayBundle(NamedTuple):
     port_impedances: object
     port_names: tuple[str, ...]
     driven_port_indices: tuple[int, ...]
+    drive_source_voltages: object = None
+    dt: object = None
 
 
 class WirePortVIReplayBundle(NamedTuple):
     """Raw wire-port V/I phasors captured with a production S-matrix.
 
-    the production wire S-matrix is the whole-port wave
-    frame on every genuinely driven column (diagonal AND off-diagonal —
-    the per-cell off-diagonal frame survives only on the legacy
-    ``v_port=None`` decomposer path).  The raw fields are stored in the
-    FDTD-sign convention consumed by the independent wire replay
-    diagnostic, not the generic ``rfx.port_vi_dump`` convention; the dump
-    metadata's ``offdiag_frame`` tag tells the replay which off-diagonal
-    frame the recorded production S used (absent = legacy per-cell).
+    The production S follows from ``raw_port_voltages_fdt``, the whole-gap
+    voltages, ``drive_source_voltages`` ``(n_driven, n_freqs)`` and the time
+    step ``dt`` (``rfx.measurement.port_waves``).
+    All voltages are in the FDTD sign ``-E d``, not the generic
+    ``rfx.port_vi_dump`` convention. The midpoint currents are the loop
+    readings; they leave out the port cell's displacement current.
     """
 
     s_params: jnp.ndarray
@@ -351,6 +361,8 @@ class WirePortVIReplayBundle(NamedTuple):
     driven_port_indices: tuple[int, ...]
     raw_port_voltages_fdt: object = None
     raw_drive_ref_voltages_fdt: object = None
+    drive_source_voltages: object = None
+    dt: object = None
 
 
 def init_sparam_probe(
@@ -385,7 +397,7 @@ def init_sparam_probe(
         port_index=idx,
         component=port.component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         v_ref_dft=zeros,
     )
@@ -452,7 +464,7 @@ def update_sparam_probe(
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
     i_phase = (_dft_phase(state.step-1, probe.freqs, dt, 'H') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     new_v = probe.v_dft + v * phase * dt * weight
     new_i = probe.i_dft + i * i_phase * dt * weight
     new_vinc = probe.v_inc_dft + v_inc * phase * dt * weight
@@ -484,7 +496,7 @@ def update_lumped_drive_ref_probe(
     """
     v_ref = port_voltage(state, grid, port)
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window,
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window,
                                 probe.window_alpha)
     old_ref = probe.v_ref_dft if probe.v_ref_dft is not None else 0.0
     return probe._replace(v_ref_dft=old_ref + v_ref * phase * dt * weight)
@@ -510,15 +522,15 @@ def driven_port_reflection(v, i, z0):
 
     ``v`` is the port's gap voltage in the sense the driven circuit law
     uses — for a wire port the whole-gap line integral, for a
-    one-cell lumped port the single cell, which IS its whole gap.  The
-    safe denominator returns 0 rather than NaN where the wave vanishes.
+    one-cell lumped port the single cell, which IS its whole gap.  Where
+    the incident wave is zero nothing was measured and the result is NaN; a 0
+    there would read as a perfect match.
 
     This is the one spelling of the driven diagonal; the lumped and wire
     lanes were two verbatim copies of it.
     """
-    denom = v + z0 * i
-    safe_denom = jnp.where(jnp.abs(denom) > 0, denom, jnp.ones_like(denom))
-    return (v - z0 * i) / safe_denom
+    reflected, incident = scaled_sums(v, i, factor=z0)
+    return reflected.over(incident)
 
 
 def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
@@ -537,6 +549,11 @@ def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     4.757 where the closed form is 0.333 / 0 / 0.333.  The passive reading
     survives as :func:`extract_lumped_s11` for undriven ports.
 
+    The loop current leaves out the port cell's displacement current and an
+    element on the port's edge. ``run()`` and ``forward()`` count both: they
+    use the drive's source voltage instead of the current
+    (:mod:`rfx.measurement.port_waves`).
+
     Parameters
     ----------
     probe : SParamProbe
@@ -547,6 +564,8 @@ def extract_s11(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     Returns
     -------
     s11 : (n_freqs,) complex array
+        From the voltage and the current of one loop. It leaves out the capacitance of the port's own cell,
+        which ``run()``, ``forward()`` and ``extract_s_matrix`` count.
     """
     return driven_port_reflection(probe.v_dft, probe.i_dft, z0)
 
@@ -573,6 +592,15 @@ class DFTPlaneProbe(NamedTuple):
     region : tuple[int, int, int, int] or None
         Optional static crop ``(lo1, hi1, lo2, hi2)`` in the two
         transverse plane axes. ``None`` retains the full plane.
+    image : int
+        Cells between the declared coordinate and ``index``: one period on the upper face of a periodic
+        axis, else 0.
+    open_fraction : (n1, n2) float or None
+        Open fraction of each E edge where conformal metal cuts cells. The accumulator is the field; its
+        product with this fraction is the edge voltage per cell length, the term of a sum over whole cells.
+    tilt : tuple
+        (axis, wavenumber in rad/m) for each transverse axis along which an oblique Bloch source sets the
+        phase ``exp(-j k x)`` of the field at positive frequencies. Empty at normal incidence.
     """
     accumulator: jnp.ndarray
     freqs: jnp.ndarray
@@ -584,6 +612,9 @@ class DFTPlaneProbe(NamedTuple):
     window_alpha: float
     region: tuple[int, int, int, int] | None = None
     compensation: jnp.ndarray | None = None
+    image: int = 0
+    open_fraction: jnp.ndarray | None = None
+    tilt: tuple = ()
 
 
 def init_dft_plane_probe(
@@ -596,6 +627,7 @@ def init_dft_plane_probe(
     dft_window: str = "rect",
     dft_window_alpha: float = 0.25,
     region: tuple[int, int, int, int] | None = None,
+    image: int = 0,
 ) -> DFTPlaneProbe:
     """Create a DFT plane probe.
 
@@ -612,24 +644,10 @@ def init_dft_plane_probe(
     grid_shape : (nx, ny, nz)
     region : (lo1, hi1, lo2, hi2), optional
         Static half-open crop in the transverse plane axes.
+    image : int
+        Cells between the declared coordinate and ``index``.
     """
-    if axis == 0:
-        plane_shape = (grid_shape[1], grid_shape[2])
-    elif axis == 1:
-        plane_shape = (grid_shape[0], grid_shape[2])
-    else:
-        plane_shape = (grid_shape[0], grid_shape[1])
-
-    if region is not None:
-        lo1, hi1, lo2, hi2 = region
-        if not (0 <= lo1 < hi1 <= plane_shape[0]
-                and 0 <= lo2 < hi2 <= plane_shape[1]):
-            raise ValueError(
-                f"DFT plane region {region} is outside transverse shape "
-                f"{plane_shape}."
-            )
-        plane_shape = (hi1 - lo1, hi2 - lo2)
-
+    plane_shape = dft_plane_shape(grid_shape, axis, region)
     nf = len(freqs)
     _cdtype = jnp.complex128 if jax.config.x64_enabled else jnp.complex64
     acc = jnp.zeros((nf,) + plane_shape, dtype=_cdtype)
@@ -637,21 +655,24 @@ def init_dft_plane_probe(
         accumulator=acc, compensation=jnp.zeros_like(acc), freqs=freqs,
         component=component, axis=axis, index=index,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
-        region=region,
+        region=region, image=int(image),
     )
 
 
 def update_dft_plane_probe(probe: DFTPlaneProbe, state, dt: float) -> DFTPlaneProbe:
-    """Accumulate a plane with its physical component clock."""
+    """Accumulate a plane with its physical component clock.
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
+    """
     from rfx.measurement.accumulators import plane_sample
     sample = plane_sample(state, probe.component, probe.axis, probe.index, probe.region)
     compensation = jnp.zeros_like(probe.accumulator) if probe.compensation is None else probe.compensation
     total, compensation = _accumulate(
         (probe.accumulator, compensation), sample, state.step-1, probe.freqs, dt, field_channel(probe.component),
-        total_steps=probe.total_steps, window=probe.window, alpha=probe.window_alpha,
-        window_step=state.step)
+        total_steps=probe.total_steps, window=probe.window, alpha=probe.window_alpha)
     return probe._replace(accumulator=total, compensation=compensation)
 
 
@@ -674,6 +695,8 @@ class FluxMonitor(NamedTuple):
     the high endpoint on its nodal tangential axis, so their shapes differ.
 
     ``normal_h_weights`` weights the left and right half-cell planes.
+    ``image`` is one period in cells for a plane declared on the upper face of a periodic axis, which is
+    stored at the lower one; under an oblique plane wave the fields there differ by a phase.
     """
     e1_dft: jnp.ndarray
     e2_dft: jnp.ndarray
@@ -698,6 +721,7 @@ class FluxMonitor(NamedTuple):
     c_e2_dft: jnp.ndarray | None = None
     c_h1_dft: jnp.ndarray | None = None
     c_h2_dft: jnp.ndarray | None = None
+    image: int = 0
 
 
 _FLUX_COMPONENTS = {
@@ -726,6 +750,7 @@ def init_flux_monitor(
     node_coords=None,
     periodic_axes: str = "",
     normal_h_weights: tuple[float, float] = (.5, .5),
+    image: int = 0,
 ) -> FluxMonitor:
     """Create a Poynting flux monitor on a (possibly finite-size) plane region.
 
@@ -783,16 +808,20 @@ def init_flux_monitor(
         dA=dA, dA2=dA2, normal_h_zero=normal_h_zero,
         normal_h_weights=normal_h_weights, normal_periodic="xyz"[axis] in periodic_axes,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
-        lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2,
+        lo1=lo1, hi1=hi1, lo2=lo2, hi2=hi2, image=image,
     )
 
 
 def update_flux_monitor(
     mon: FluxMonitor, state, dt: float,
 ) -> FluxMonitor:
-    """Accumulate one timestep of E and H tangential fields."""
+    """Accumulate one timestep of E and H tangential fields.
+
+    Call it after the E update of the step, when ``state.step`` has counted that step: sample n of the record is
+    read at ``state.step == n + 1``, for its clock and for its place in the window.
+    """
     from rfx.measurement.accumulators import flux_samples
     from rfx.measurement.flux_weights import flux_regions
     values = flux_samples(state, mon.axis, mon.index, _FLUX_COMPONENTS[mon.axis],
@@ -805,7 +834,7 @@ def update_flux_monitor(
         updates[name], updates['c_' + name] = _accumulate(
             (total, compensation), value, state.step-1, mon.freqs, dt,
             'E' if k < 2 else 'H', total_steps=mon.total_steps,
-            window=mon.window, alpha=mon.window_alpha, window_step=state.step)
+            window=mon.window, alpha=mon.window_alpha)
     return mon._replace(**updates)
 
 
@@ -820,23 +849,24 @@ def flux_spectrum(mon: FluxMonitor, *, exact_f64: bool = False) -> jnp.ndarray:
 
     Notes
     -----
-    With x64 disabled the accumulators are complex64, and per-cell E×H*
-    products below the float32 minimum normal (~1.18e-38) are flushed to
-    zero by XLA — a physically tiny-but-nonzero flux then returns EXACTLY
-    0.0 at every frequency with healthy field accumulators (single-cell fixed-amplitude sources
-    radiate P ~ dx^6, so fine grids hit
-    this readily). Eager calls detect that state with a float64 NumPy
-    recompute of the identical sum and emit a UserWarning; under
-    jit/grad the check is skipped entirely (tracer-safe, off the AD tape).
+    The per-cell E×H* products of weak fields on fine cells lie below the
+    float32 minimum normal (~1.18e-38), where XLA flushes them to zero. The
+    sum is therefore formed from fields scaled to order one at each frequency
+    and the scale goes back in afterwards, also under jit.
 
-    ``exact_f64=True`` performs that float64 NumPy recompute AS the result
-    (eager-only; raises under tracing): the per-cell products and the sum
-    run in complex128 from the (healthy) float32 accumulators, which is
-    the warning's own sanctioned remedy. Absolute-scale energy
-    consumers (the flux-adjudication witness channel) use this path —
-    partial subnormal flushing corrupts small-magnitude sums well before
-    they reach exact zero, so the warning alone is not sufficient there.
-    The default path is unchanged.
+    In single precision do not differentiate a ratio of two small powers: its
+    ``jax.grad`` is NaN, and the gradient of one power near 1e-26 can be wrong
+    without a message. Differentiate ``log(out) - log(incident)``, or divide by
+    the power of a reference run taken as a constant.
+
+    With x64 disabled a power that is itself below ~1.18e-38 still returns
+    0.0. Eager calls compare the zeros with a float64 NumPy recompute of the
+    identical sum and emit a UserWarning; under jit/grad that check is skipped.
+
+    ``exact_f64=True`` returns the float64 NumPy recompute itself
+    (eager-only; raises under tracing), from the float32 accumulators. The
+    absolute-scale energy consumers (the flux-adjudication witness channel)
+    use this path.
     """
     if exact_f64:
         import numpy as np
@@ -857,23 +887,18 @@ def flux_spectrum(mon: FluxMonitor, *, exact_f64: bool = False) -> jnp.ndarray:
         dA2 = np.asarray(mon.dA2, dtype=np.float64)
         return np.real(np.sum(e1 * np.conj(h2) * dA, axis=(-2, -1))
                        - np.sum(e2 * np.conj(h1) * dA2, axis=(-2, -1)))
-    if mon.dA2 is None:
-        flux = jnp.real(jnp.sum((mon.e1_dft * jnp.conj(mon.h2_dft)
-                                 - mon.e2_dft * jnp.conj(mon.h1_dft)) * mon.dA, axis=(-2, -1)))
-    else:
-        flux = jnp.real(jnp.sum(mon.e1_dft * jnp.conj(mon.h2_dft) * mon.dA, axis=(-2, -1))
-                        - jnp.sum(mon.e2_dft * jnp.conj(mon.h1_dft) * mon.dA2, axis=(-2, -1)))
+    from rfx.measurement.flux_weights import flux_integral
+    flux = flux_integral(mon.e1_dft, mon.e2_dft, mon.h1_dft, mon.h2_dft, mon.dA, mon.dA2)
     _warn_if_flux_subnormal_flush(mon, flux)
     return flux
 
 
 def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
-    """eager-only detector for float32 subnormal-flushed flux.
+    """eager-only detector for a power too small for float32.
 
-    Warns when ``flux`` is exactly 0.0 at every frequency, the field
-    accumulators are nonzero, AND a float64 recompute of the identical sum
-    is nonzero — the decisive witness that the zeros are an underflow
-    artefact, not physics. Never fires under tracing (imitates the
+    Warns when ``flux`` is exactly 0.0 at a frequency where a float64
+    recompute of the identical sum is not — the decisive witness that the
+    zero is an underflow artefact, not physics. Never fires under tracing (imitates the
     ``warn_if_nonpassive_lumped_s11`` tracer-safety pattern) and never
     changes the returned value.
     """
@@ -884,7 +909,8 @@ def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
         return
     import numpy as np
     f32 = np.asarray(flux)
-    if f32.size == 0 or np.any(f32 != 0.0):
+    zero = f32 == 0.0
+    if not np.any(zero):
         return
     e1 = np.asarray(mon.e1_dft)
     e2 = np.asarray(mon.e2_dft)
@@ -898,19 +924,16 @@ def _warn_if_flux_subnormal_flush(mon: FluxMonitor, flux) -> None:
     area2 = dA if mon.dA2 is None else np.asarray(mon.dA2, dtype=np.float64)
     f64 = np.real(np.sum(term1 * dA, axis=(-2, -1))
                   - np.sum(term2 * area2, axis=(-2, -1)))
-    if not np.any(f64 != 0.0):
+    lost = zero & (f64 != 0.0) & (np.abs(f64) < np.finfo(np.float32).tiny)
+    if not np.any(lost):
         return
     import warnings
-    peak = float(np.max(np.abs(f64)))
+    peak = float(np.max(np.abs(f64[lost])))
     warnings.warn(
-        f"flux_spectrum returned exactly 0.0 at all {f32.size} frequencies, "
-        f"but the DFT accumulators are healthy and a float64 recompute of "
-        f"the same sum gives nonzero flux (peak |flux| = {peak:.3e}). The "
-        f"per-cell E x H* products underflowed the float32 minimum normal "
-        f"(~1.18e-38) and were flushed to zero. Remedies: "
-        f"enable x64 in a scoped context for the flux computation, increase "
-        f"the source amplitude, or recompute from the (healthy) "
-        f"accumulators in float64 as done for this check.",
+        f"flux_spectrum returned exactly 0.0 at {int(lost.sum())} of {f32.size} frequencies "
+        f"where a float64 recompute of the same sum gives a power (up to {peak:.3e}). It is "
+        f"below the smallest normal float32 (~1.18e-38). Remedies: "
+        f"flux_spectrum(monitor, exact_f64=True), or a larger source amplitude.",
         AccuracyWarning, stacklevel=3,
     )
 
@@ -1151,7 +1174,7 @@ def init_wire_sparam_probe(
         port_index=mid_idx,
         component=port.component,
         total_steps=int(dft_total_steps),
-        window=dft_window,
+        window=admit_window(dft_window),
         window_alpha=float(dft_window_alpha),
         v_port_dft=zeros,
         v_ref_dft=zeros,
@@ -1203,7 +1226,7 @@ def update_wire_sparam_probe(
 
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
     i_phase = (_dft_phase(state.step-1, probe.freqs, dt, 'H') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window, probe.window_alpha)
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window, probe.window_alpha)
     new_v = probe.v_dft + v * phase * dt * weight
     new_i = probe.i_dft + i_val * i_phase * dt * weight
     new_vinc = probe.v_inc_dft + v_inc * phase * dt * weight
@@ -1227,7 +1250,7 @@ def update_wire_drive_ref_probe(
     Call this after update_e() / apply_pec() but **before**
     apply_wire_port() — the historical sampling slot.  The receive-wave sign and Z0/n_cells normalization are
     calibrated against this sample (see ``decompose_wire_s_matrix``).  It feeds ONLY the off-diagonal
-    incident-wave denominator and the byte-frozen legacy diagonal; the
+    incident-wave denominator and the legacy diagonal; the
     physical V/I/V_port channels are accumulated post-injection by
     ``update_wire_sparam_probe``.
 
@@ -1236,7 +1259,7 @@ def update_wire_drive_ref_probe(
     """
     v_ref = wire_port_voltage(state, grid, port, pec_edge_masks=pec_edge_masks)
     phase = (_dft_phase(state.step-1, probe.freqs, dt, 'E') / dt)
-    weight = _dft_window_weight(state.step, probe.total_steps, probe.window,
+    weight = _dft_window_weight(state.step-1, probe.total_steps, probe.window,
                                 probe.window_alpha)
     old_ref = probe.v_ref_dft if probe.v_ref_dft is not None else 0.0
     return probe._replace(v_ref_dft=old_ref + v_ref * phase * dt * weight)
@@ -1277,7 +1300,8 @@ def decompose_lumped_s_matrix(v, i, z0, v_ref=None):
     whole-port frame — the incident wave is built on ``v`` — but its presence
     is what distinguishes a caller on the current sampling contract from a
     stored dump without a separate drive reference. ``v_ref=None`` keeps the legacy per-cell
-    algebra byte-for-byte so such a dump replays to its recorded S-matrix.
+    algebra, so such a dump replays to its recorded S-matrix within rounding.
+    Without an incident wave an entry is NaN.
 
     Parameters
     ----------
@@ -1328,10 +1352,10 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     passive-sign current direction flips between the port branch and the
     external branch, so the driven relation is ``V_port = +Z_L*I`` (circuit law ``|I| = |V_src|/(Z0+Z_L)``).
 
-    ``v_port=None`` keeps the legacy per-cell decomposition byte-for-byte
+    ``v_port=None`` keeps the legacy per-cell decomposition
     (per-cell diagonal AND per-cell off-diagonal) — used ONLY by (a) the reference-plane decomposer, whose non-plane
     channels are
-    documented byte-frozen legacy, and (b) replay of dumps without whole-port off-diagonal metadata whose
+    documented legacy, and (b) replay of dumps without whole-port off-diagonal metadata whose
     recorded production S-matrix used the per-cell off-diagonal frame
     (dumps without whole-port voltage metadata also use the legacy diagonal).
 
@@ -1370,7 +1394,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     ledger always called it: a regression-lock frame, now preserved
     only on the legacy path below).
 
-    LEGACY ``v_port=None`` off-diagonal (byte-frozen): the per-cell decomposition against the PRE-injection drive
+    LEGACY ``v_port=None`` off-diagonal: the per-cell decomposition against the PRE-injection drive
     reference,
 
         a_j = (-V_ref[j,j] + Z0c_j·I[j,j]) / (2·√Z0c_j)
@@ -1397,7 +1421,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     The |S21| deflation (flux-true 0.97-1.0 vs port-cell 0.52-0.67
     on the canonical thru) was a property of the PER-CELL frame; the
     whole-port frame closes it (measured above), so the deflation now
-    lives only on the legacy ``v_port=None`` path and its byte-frozen
+    lives only on the legacy ``v_port=None`` path and its legacy
     consumers.  The opt-in ``add_port(reference_plane_cells=N)`` path
     (``rfx.probes.refplane``) remains the de-embedded line-plane-wave
     alternative and is untouched.
@@ -1416,7 +1440,7 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     v_port : (n_ports, n_ports, n_freqs) complex or None
         Whole-port gap-voltage DFT phasors (``v_port[j, i]`` at receive
         port *i* when driving port *j*): the driven diagonal feeds the physical reflection and every entry feeds the
-        whole-port off-diagonal waves.  None selects the byte-frozen
+        whole-port off-diagonal waves.  None selects the
         legacy per-cell decomposition (diagonal AND off-diagonal — see
         above).
     v_ref : (n_ports, n_ports, n_freqs) complex or None
@@ -1442,39 +1466,48 @@ def decompose_wire_s_matrix(v, i, z0, port_cell_counts, v_port=None,
     S = jnp.zeros((n_ports, n_ports, n_freqs), dtype=jnp.result_type(v, i, jnp.complex64))
     for j in range(n_ports):
         z0_j = z0[j]
-        safe_i = jnp.where(
-            jnp.abs(i[j, j]) > 0,
-            i[j, j],
-            jnp.ones_like(i[j, j]) * 1e-30,
-        )
-        if v_port is None:
-            z_in_j = -v_ref[j, j] / safe_i
-        else:
-            z_in_j = v_port[j, j] / safe_i
         for ri in range(n_ports):
             z0_i = z0[ri]
-            if ri == j:
+            if ri == j and v_port is not None:
                 S = S.at[ri, j, :].set(
-                    ((z_in_j - z0_i) / (z_in_j + z0_i)).astype(S.dtype))
+                    driven_port_reflection(v_port[j, j], i[j, j], z0_i).astype(S.dtype))
+            elif ri == j:
+                reflected, incident = scaled_sums(-v_ref[j, j], i[j, j], factor=z0_i)
+                S = S.at[ri, j, :].set(reflected.over(incident).astype(S.dtype))
             elif v_port is not None:
-                b_i = (v_port[j, ri] - z0_i * i[j, ri]) / (
-                    2.0 * jnp.sqrt(z0_i))
-                a_j = (v_port[j, j] + z0_j * i[j, j]) / (
-                    2.0 * jnp.sqrt(z0_j))
-                safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
-                S = S.at[ri, j, :].set((b_i / safe_a).astype(S.dtype))
+                b_i, _ = scaled_sums(v_port[j, ri], i[j, ri], factor=z0_i)
+                _, a_j = scaled_sums(v_port[j, j], i[j, j], factor=z0_j)
+                b_i = Scaled(b_i.value / (2.0 * jnp.sqrt(z0_i)), b_i.exponent)
+                a_j = Scaled(a_j.value / (2.0 * jnp.sqrt(z0_j)), a_j.exponent)
+                S = S.at[ri, j, :].set(b_i.over(a_j).astype(S.dtype))
             else:
                 n_cells_i = max(int(port_cell_counts[ri]), 1)
                 z0_cell_i = z0_i / n_cells_i
-                b_i = (v[j, ri] - z0_cell_i * i[j, ri]) / (
-                    2.0 * jnp.sqrt(z0_cell_i))
+                b_i, _ = scaled_sums(v[j, ri], i[j, ri], factor=z0_cell_i)
                 n_cells_j = max(int(port_cell_counts[j]), 1)
                 z0_cell_j = z0_j / n_cells_j
-                a_j = (-v_ref[j, j] + z0_cell_j * i[j, j]) / (
-                    2.0 * jnp.sqrt(z0_cell_j))
-                safe_a = jnp.where(jnp.abs(a_j) > 0, a_j, jnp.ones_like(a_j))
-                S = S.at[ri, j, :].set((b_i / safe_a).astype(S.dtype))
+                _, a_j = scaled_sums(-v_ref[j, j], i[j, j], factor=z0_cell_j)
+                b_i = Scaled(b_i.value / (2.0 * jnp.sqrt(z0_cell_i)), b_i.exponent)
+                a_j = Scaled(a_j.value / (2.0 * jnp.sqrt(z0_cell_j)), a_j.exponent)
+                S = S.at[ri, j, :].set(b_i.over(a_j).astype(S.dtype))
     return S
+
+
+def _eager_drives(ports, freqs, dt, n_steps, dtype):
+    """Each port's source spectrum ``(n_ports, n_freqs)`` and the bins' mid-step average.
+
+    The waveform is evaluated at the scalar times of the eager loop, so one written with ``math`` works.
+    """
+    import numpy as np
+    from rfx.measurement.port_waves import mid_step_average, source_spectrum
+    acc_dtype = jnp.result_type(jnp.complex64, jnp.float64)
+
+    def samples(port):
+        return np.stack([np.asarray(port.excitation(step * dt), dtype=dtype) for step in range(n_steps)])
+
+    sources = [source_spectrum(samples(port), freqs, dt, acc_dtype) for port in ports]
+    return (np.asarray(sources, dtype=np.complex128).reshape(len(ports), -1),
+            np.asarray(mid_step_average(freqs, dt)))
 
 
 def extract_s_matrix(
@@ -1542,7 +1575,7 @@ def extract_s_matrix(
         n_steps = grid.num_timesteps(num_periods=30)
 
     dt = grid.dt
-    use_cpml = boundary == "cpml" and grid.cpml_layers > 0
+    use_cpml = declared_name(boundary) == "cpml" and grid.cpml_layers > 0
 
     if use_cpml:
         cpml_params, cpml_state_init = init_cpml(grid)
@@ -1576,6 +1609,9 @@ def extract_s_matrix(
         if return_vi_dump else None
     )
 
+    from rfx.model.source_coefficients import dispersive_drive_model
+    drive_materials = mats if debye is None and lorentz is None else dispersive_drive_model(
+        mats, debye_spec, lorentz_spec, grid, in_program=False, field_dtype=state.ez.dtype)
     curl_boundary = _port_curl_boundary(grid, (False, False, False))
     for j in range(n_ports):
         sprobes = [init_sparam_probe(grid, p, freqs, dft_total_steps=n_steps) for p in ports]
@@ -1590,7 +1626,7 @@ def extract_s_matrix(
             lorentz_state=lorentz_state, use_cpml=use_cpml,
             cpml_params=cpml_params if use_cpml else None, cpml_axes=cpml_axes,
             debye=debye, lorentz=lorentz, pec_edge_masks=pec_edge_masks,
-            curl_boundary=curl_boundary, wire=False)
+            curl_boundary=curl_boundary, wire=False, drive_materials=drive_materials)
 
         for i in range(n_ports):
             v_all[j, i, :] = np.asarray(sprobes[i].v_dft, dtype=np.complex128)
@@ -1602,9 +1638,9 @@ def extract_s_matrix(
                 raw_i[j, i, :] = np.asarray(sprobes[i].i_dft, dtype=np.complex128)
 
     z0_arr = np.asarray([p.impedance for p in ports], dtype=np.float64)
-    S = np.asarray(
-        decompose_lumped_s_matrix(v_all, i_all, z0_arr, v_ref=vref_all),
-        dtype=np.complex64)
+    source_all, average = _eager_drives(ports, freqs, dt, n_steps, mats.eps_r.dtype)
+    from rfx.measurement.port_waves import power_wave_matrix
+    S = np.asarray(power_wave_matrix(v_all, source_all, z0_arr, average), dtype=np.complex64)
 
     if return_vi_dump:
         return PortVIReplayBundle(
@@ -1615,6 +1651,8 @@ def extract_s_matrix(
             port_impedances=np.asarray([p.impedance for p in ports], dtype=np.float64),
             port_names=tuple(f"port_{idx}" for idx in range(n_ports)),
             driven_port_indices=tuple(range(n_ports)),
+            drive_source_voltages=-source_all,
+            dt=float(dt),
         )
 
     return S
@@ -1658,9 +1696,8 @@ def extract_lumped_s11(
     -------
     s11 : (n_freqs,) complex
     """
-    denom = v_dft - z0 * i_dft
-    safe_denom = jnp.where(jnp.abs(denom) > 0.0, denom, jnp.ones_like(denom))
-    return (v_dft + z0 * i_dft) / safe_denom
+    incident, reflected = scaled_sums(v_dft, i_dft, factor=z0)
+    return reflected.over(incident)
 
 
 from rfx.sparams.passivity_warning import warn_if_nonpassive_lumped_s11
@@ -1688,9 +1725,7 @@ def extract_s11_normalised(probe: SParamProbe, z0: float = 50.0) -> jnp.ndarray:
     s11 : (n_freqs,) complex array
     """
     v_ref = 2.0 * probe.v_inc_dft
-    safe_ref = jnp.where(jnp.abs(v_ref) > 0.0, v_ref, jnp.ones_like(v_ref))
-    s11 = -(probe.v_dft + z0 * probe.i_dft) / safe_ref
-    return s11
+    return wave_ratio(-(probe.v_dft + z0 * probe.i_dft), v_ref)
 
 
 def extract_s_matrix_wire(
@@ -1755,7 +1790,7 @@ def extract_s_matrix_wire(
         n_steps = grid.num_timesteps(num_periods=30)
 
     dt = grid.dt
-    use_cpml = boundary == "cpml" and grid.cpml_layers > 0
+    use_cpml = declared_name(boundary) == "cpml" and grid.cpml_layers > 0
 
     if use_cpml:
         cpml_params, cpml_state_init = init_cpml(grid)
@@ -1797,6 +1832,9 @@ def extract_s_matrix_wire(
     ]
     port_cell_counts = np.asarray(port_n_live, dtype=np.int64)
 
+    from rfx.model.source_coefficients import dispersive_drive_model
+    drive_materials = mats if debye is None and lorentz is None else dispersive_drive_model(
+        mats, debye_spec, lorentz_spec, grid, in_program=False, field_dtype=state.ez.dtype)
     curl_boundary = _port_curl_boundary(grid, (False, False, False))
     for j in range(n_ports):
         sprobes = [
@@ -1815,7 +1853,7 @@ def extract_s_matrix_wire(
             lorentz_state=lorentz_state, use_cpml=use_cpml,
             cpml_params=cpml_params if use_cpml else None, cpml_axes=cpml_axes,
             debye=debye, lorentz=lorentz, pec_edge_masks=pec_edge_masks,
-            curl_boundary=curl_boundary, wire=True)
+            curl_boundary=curl_boundary, wire=True, drive_materials=drive_materials)
 
         for i in range(n_ports):
             v_all[j, i, :] = np.asarray(sprobes[i].v_dft, dtype=np.complex128)
@@ -1829,10 +1867,9 @@ def extract_s_matrix_wire(
                 raw_i[j, i, :] = np.asarray(sprobes[i].i_dft, dtype=np.complex128)
 
     z0_arr = np.asarray([p.impedance for p in ports], dtype=np.float64)
-    S = np.asarray(
-        decompose_wire_s_matrix(v_all, i_all, z0_arr, port_cell_counts,
-                                v_port=vp_all, v_ref=vref_all),
-        dtype=np.complex64)
+    source_all, average = _eager_drives(ports, freqs, dt, n_steps, mats.eps_r.dtype)
+    from rfx.measurement.port_waves import power_wave_matrix
+    S = np.asarray(power_wave_matrix(vp_all, source_all, z0_arr, average), dtype=np.complex64)
 
     if return_vi_dump:
         return WirePortVIReplayBundle(
@@ -1846,6 +1883,8 @@ def extract_s_matrix_wire(
             driven_port_indices=tuple(range(n_ports)),
             raw_port_voltages_fdt=vp_all,
             raw_drive_ref_voltages_fdt=vref_all,
+            drive_source_voltages=source_all,
+            dt=float(dt),
         )
 
     return S

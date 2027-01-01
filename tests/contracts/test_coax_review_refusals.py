@@ -262,7 +262,7 @@ def test_settling_keeps_user_probes():
     source += -s if port.face == 'top' else s
     shift = jnp.float32(.5 * dt + .5 * grid.dx * np.sqrt(2.1) / 299792458)
     expected = 0
-    for offset, plane in ((0., source + 1), (shift, source)):
+    for offset, plane in ((0., source), (shift, source)):
         samples = np.abs(np.asarray(jax.vmap(waveform)(times + offset), dtype=np.float64))
         off = int(np.flatnonzero(samples > 1e-6 * samples.max())[-1]) + 1
         start = np.array((.006, .006, (plane - grid.pad_z_lo) * grid.dx))
@@ -324,9 +324,13 @@ def test_bore_report(monkeypatch):
     record = sim.realized_geometry()
     grid = captured['grid']
     xy = [(i, j) for i in range(grid.shape[0]) for j in range(grid.shape[1])
-          if ((i-4)*.0005-.006)**2 + ((j-4)*.0005-.006)**2 < .002055**2]
+          if ((i-3.5)*.0005-.006)**2 + ((j-3.5)*.0005-.006)**2 < .002055**2]
     cells = {(i, j, k) for i, j in xy for k in (24, 25)}
-    edges = tuple({(i, j, k) for i, j in xy for k in ((24, 25, 26) if a < 2 else (24, 25))} for a in range(3))
+    inside = set(xy)
+    around = (lambda i, j: {(i, j), (i, j-1)}, lambda i, j: {(i, j), (i-1, j)},
+              lambda i, j: {(i, j), (i-1, j), (i, j-1), (i-1, j-1)})
+    edges = tuple({(i, j, k) for i, j in xy if near(i, j) <= inside
+                   for k in ((24, 25, 26) if a < 2 else (24, 25))} for a, near in enumerate(around))
     check_report(record.ports[0], cells, edges)
 
 
@@ -370,8 +374,8 @@ def check_enclosed_line(captured, error, sim, top):
     grid = captured['grid']
     port = sim._coaxial_ports[0]
     tip = grid.position_to_index((.006, .006, .052))[2]
-    x = (np.arange(grid.shape[0]) - grid.pad_x_lo) * grid.dx - port.position[0]
-    y = (np.arange(grid.shape[1]) - grid.pad_y_lo) * grid.dx - port.position[1]
+    x = (np.arange(grid.shape[0]) - grid.pad_x_lo + 0.5) * grid.dx - port.position[0]
+    y = (np.arange(grid.shape[1]) - grid.pad_y_lo + 0.5) * grid.dx - port.position[1]
     radial = x[:, None] ** 2 + y[None, :] ** 2 < port.outer_radius ** 2
     cells = np.asarray(top.mask(grid))
     beyond = cells[:, :, tip + 1:] & radial[:, :, None]
@@ -473,3 +477,14 @@ def test_realized_coax_refusal_before_run(monkeypatch, entry):
     error = refusal(monkeypatch, sim, entry, r'user PEC in front.*pin.s tip node')
     print(row)
     check_realized_coax_refusal(row, error)
+
+
+def test_the_transition_refuses_a_magnetic_medium_in_its_line():
+    """The line's fill carries the drawn impedance in its permeability; a declared one would be multiplied by it."""
+    from tests._coax_msl_instrument_fixture import FEED_X, GROUND, Y_C, build_instrument_junction, instrument_kwargs
+    sim = build_instrument_junction()
+    x, _, z = sim._coaxial_ports[0].position
+    sim.add_material('magnetic', eps_r=2.1, mu_r=4.)
+    sim.add(Box((x-1e-3, Y_C-1e-3, z-6e-3), (x+1e-3, Y_C+1e-3, z-4e-3)), material='magnetic')
+    with pytest.raises(RfxUnsupported, match='mu_r != 1 inside the bore'):
+        sim.compute_coax_msl_transition(**instrument_kwargs(1))

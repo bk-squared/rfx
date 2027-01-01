@@ -164,21 +164,6 @@ def test_calculator_refuses_conformal_before_steps(route, no_steps):
 
 
 
-@pytest.mark.parametrize("route", ["run", "forward", "direct", "low_level"])
-def test_upml_refuses_kappa_before_steps(route, no_steps):
-    sim = _sim(absorber="upml", kappa=5)
-    with pytest.raises(NotImplementedError):
-        if route in ("run", "forward"):
-            getattr(sim, route)(n_steps=N_STEPS, skip_preflight=True)
-        elif route == "direct":
-            _direct(sim)
-        else:
-            from rfx.boundaries.upml import init_upml
-
-            grid = sim._build_grid()
-            init_upml(grid, sim._assemble_materials(grid)[0])
-
-
 @pytest.mark.parametrize("ports", ["lumped", "wire"])
 @pytest.mark.parametrize("declaration,argument", [(False, True), (True, None)])
 @pytest.mark.parametrize("compute", [None, True])

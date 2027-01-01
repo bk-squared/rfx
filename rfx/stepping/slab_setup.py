@@ -1,4 +1,5 @@
 """Material realization and slab inputs for the canonical graded step."""
+from dataclasses import replace
 from functools import lru_cache
 from types import SimpleNamespace
 from typing import Any
@@ -10,7 +11,6 @@ import jax.numpy as jnp
 import numpy as np
 from jax.sharding import NamedSharding, PartitionSpec as P
 
-from rfx.backend import host_cpu_device
 from rfx.errors import RfxRefusal
 from rfx.core.yee import FDTDState
 from rfx.model.materials import (ComponentCells, realize_components, kernel_materials)
@@ -20,32 +20,48 @@ from rfx.stepping.slab_view import (UniformSlabView, uniform_slab_rows, uniform_
                                    uniform_from_cut, stack_and_place, product_rows, slab_views, device_rows)
 
 
+def replicate_live_metrics(grid, mesh):
+    """Give every mesh computation one copy of a traced metric.
+
+    A transfer returns its cotangent to the source device, while a metric read
+    directly by a mesh computation returns one on the mesh. The two cannot be
+    added, so all readers take the replicated copy.
+    """
+    live = {name: place(value, NamedSharding(mesh, P()))
+            for name, value in zip(grid._fields, grid) if isinstance(value, jax.core.Tracer)}
+    return grid._replace(**live) if live else grid
+
+
 def stage_x_widths(grid, rows, mesh):
     if hasattr(grid, 'dx_arr'):
-        widths = (np.asarray(grid.dx_f64, dtype=grid.dx_arr.dtype)
-                  if isinstance(grid.dx_arr, jax.core.Tracer) and grid.dx_f64 is not None
-                  else np.asarray(grid.dx_arr))
+        widths = grid.dx_arr if isinstance(grid.dx_arr, jax.core.Tracer) else np.asarray(grid.dx_arr)
     else:
         widths = np.full(grid.shape[0], grid.dx, dtype=np.float32)
     if widths.shape[0] == grid.shape[0] - 1:
-        widths = np.concatenate((widths, widths[-1:]))
+        xp = jnp if isinstance(widths, jax.core.Tracer) else np
+        widths = xp.concatenate((widths, widths[-1:]))
     return stack_and_place(widths, rows, mesh)
 
 
 @lru_cache(maxsize=128)
 def _drive_inputs_map(mesh, cells):
-    """Copy only local edge scalars; retain the device axis, without gathering."""
+    """Copy only local edge scalars; retain the device axis, without gathering.
+
+    A component whose array is None gives zeros.
+    """
     from rfx.stepping.rank import rank_shard_map
     def read(eps, sigma, keep, cb, *, rank):
         def take(arrays):
-            return (None if arrays is None else
-                    jnp.stack([arrays[axis][cell] for axis, cell in cells])[None])
+            if arrays is None:
+                return None
+            zero = next((jnp.zeros((), a.dtype) for a in arrays if a is not None), jnp.zeros(()))
+            return jnp.stack([zero if arrays[axis] is None else arrays[axis][cell] for axis, cell in cells])[None]
         return tuple(take(arrays) for arrays in (eps, sigma, keep, cb))
     return jax.jit(rank_shard_map(read, mesh=mesh, in_specs=(P('x'),) * 4,
                                 out_specs=P('x'), check_rep=False))
 
 
-def slab_drive_columns(materials, debye, lorentz, sources, volumes, dt, layout, mesh, n_steps):
+def slab_drive_columns(materials, debye, lorentz, sources, volumes, dt, layout, mesh, n_steps, sheet=None):
     """Read the local inputs, then run the model's eager source products."""
     from rfx.model.source_coefficients import drive_columns
     from rfx.stepping.rank import mesh_ranks
@@ -69,29 +85,31 @@ def slab_drive_columns(materials, debye, lorentz, sources, volumes, dt, layout, 
         cb = (debye if debye is not None else lorentz)[0].cb
     eps, sigma, keep, cb = _drive_inputs_map(mesh, cells)(ranks,
         materials.components.eps_update, materials.components.sigma_update, materials.edge_keep, cb)
+    on, b = (None, None) if sheet is None else _drive_inputs_map(mesh, cells)(ranks, *sheet, None, None)[:2]
     scalar_cells = tuple((0, (n, 0, 0)) for n in range(len(sources)))
     samples = jnp.stack([jnp.asarray(s.waveform) for s in sources], axis=-1)
     samples = place(samples, NamedSharding(mesh, P()))
     volumes = jax.tree.map(lambda a: place(a, NamedSharding(mesh, P()))
                            if isinstance(a, (jax.Array, jax.core.Tracer, np.ndarray)) else a,
                            volumes)
-    def local(e, s, k, c, rank, samples=samples, volumes=volumes):
+    def local(e, s, k, c, on, b, rank, samples=samples, volumes=volumes):
         def arrays(a):
             return None if a is None else (a[:, None, None],)
         return drive_columns(arrays(e), arrays(s), arrays(k), scalar_cells,
-                             owners == rank, samples, volumes, dt, cb=c, dtype=jnp.float32)
+                             owners == rank, samples, volumes, dt, cb=c,
+                             sheet=None if on is None else (on, b), dtype=jnp.float32)
     if _realized.ACTIVE is None:
-        table = jax.vmap(local)(eps, sigma, keep, cb, ranks)
+        table = jax.vmap(local)(eps, sigma, keep, cb, on, b, ranks)
     else:
         columns = tuple(n for n, v in enumerate(volumes) if v is not None)
         unit_volumes = tuple(None if v is None else (1., v[1]) if isinstance(v, tuple) else 1. for v in volumes)
-        def scales(e, s, c, rank):
-            return local(e, s, None, c, rank, samples=jnp.ones((1, len(sources)), samples.dtype), volumes=unit_volumes)[0]
-        scales = jax.vmap(scales)(eps, sigma, cb, ranks)
-        observed = _realized.runtime_drive(jnp.sum(scales[:, jnp.asarray(columns, dtype=jnp.int32)], axis=0), columns,
+        def scales(e, s, c, on, b, rank):
+            return local(e, s, None, c, on, b, rank, samples=jnp.ones((1, len(sources)), samples.dtype), volumes=unit_volumes)[0]
+        per_rank = jax.vmap(scales)(eps, sigma, cb, on, b, ranks)
+        observed = _realized.runtime_drive(jnp.sum(per_rank[:, jnp.asarray(columns, dtype=jnp.int32)], axis=0), columns,
                                            volumes=tuple(volumes[n] for n in columns))
         factors = jnp.ones((len(sources),), samples.dtype).at[jnp.asarray(columns, dtype=jnp.int32)].set(observed)
-        table = jax.vmap(lambda e, s, k, rank: local(e, s, k, factors, rank, volumes=volumes))(
+        table = jax.vmap(lambda e, s, k, rank: local(e, s, k, factors, None, None, rank, volumes=volumes))(
             eps, sigma, keep, ranks)
     table = jnp.transpose(table, (1, 0, 2)).reshape(n_steps, layout.n_devices * len(sources))
     return place(table, NamedSharding(mesh, P(None, 'x')))
@@ -126,13 +144,13 @@ def _gather_drive_map(mesh, owners):
 
 def eager_drive_scales(eps, sigma, mesh, drives, dt, ranks, reduce_devices):
     """Scalar reads stay mapped; source arithmetic is eager over device rows."""
-    from rfx.model.source_coefficients import current_source_cb
+    from rfx.model.materials import drive_coefficient
     means = _drive_means_map(mesh, drives)(ranks, eps, sigma)
     def local(eps, sigma, rank):
         values = []
         for i, (owner, _, _, _, volume, pole) in enumerate(drives):
-            cb = current_source_cb(jnp.where(rank == owner, eps[i], 1.),
-                jnp.where(rank == owner, sigma[i] + pole, 0.), dt)
+            cb = drive_coefficient(jnp.where(rank == owner, eps[i], 1.),
+                jnp.where(rank == owner, sigma[i] + pole, 0.), dt, host=True)
             values.append(jnp.where(rank == owner, cb, 0.))
         return jnp.stack(values)
     values = jax.vmap(local)(*means, ranks)
@@ -166,32 +184,23 @@ def _custom_rules_evaluate_concretely():
 def _material_host_device(*inputs, mesh=None):
     """One concreteness/backend decision for both material producers."""
     global _warned_no_cpu
-    leaves = jax.tree.leaves(inputs)
-    if ((mesh is not None and len({d.process_index for d in mesh.devices.flat}) > 1)
-            or any(isinstance(a, jax.Array) and not isinstance(a, jax.core.Tracer)
-                   and not a.is_fully_addressable for a in leaves)):
-        return None, 'multi-process'
-    if any(isinstance(a, jax.core.Tracer) for a in leaves):
-        return None, 'traced inputs'
-    if not _custom_rules_evaluate_concretely():
-        return None, 'batching transform'
-    try:
-        return host_cpu_device(), None
-    except RuntimeError:
-        if not _warned_no_cpu:
-            stacklevel = 2
-            frame = sys._getframe(1)
-            while frame is not None and frame.f_globals.get('__name__', '').startswith('rfx.'):
-                stacklevel += 1
-                frame = frame.f_back
-            del frame
-            warnings.warn(
-                'no CPU backend in this JAX process (JAX_PLATFORMS does not list cpu), '
-                'so the graded multi-device lane forms its material coefficients per slab; '
-                'on a GPU they can differ from a one-device run in the last float32 bit '
-                'at dielectric corner edges (within every accuracy bar)', RuntimeWarning, stacklevel=stacklevel)
-            _warned_no_cpu = True
-        return None, 'no CPU backend'
+    from rfx.model.host_assembly import material_host_device
+    devices = () if mesh is None else tuple(mesh.devices.flat)
+    device, reason = material_host_device(devices, *inputs)
+    if reason == 'no CPU backend' and not _warned_no_cpu:
+        stacklevel = 2
+        frame = sys._getframe(1)
+        while frame is not None and frame.f_globals.get('__name__', '').startswith('rfx.'):
+            stacklevel += 1
+            frame = frame.f_back
+        del frame
+        warnings.warn(
+            'no CPU backend in this JAX process (JAX_PLATFORMS does not list cpu), '
+            'so the graded multi-device lane forms its material coefficients per slab; '
+            'on a GPU they can differ from a one-device run in the last float32 bit '
+            'at dielectric corner edges (within every accuracy bar)', RuntimeWarning, stacklevel=stacklevel)
+        _warned_no_cpu = True
+    return device, reason
 
 
 def _whole_material_rows(value, layout):
@@ -237,7 +246,36 @@ def refuse_slab_cells(materials, grid, layout, mesh, dt=None):
     Shard readback caches device wrappers on its source, so a concrete array is
     read from a temporary copy and the caller's materials keep no such cache.
     """
-    from rfx.model.pole_stability import _concrete, refuse_subluminal_cells
+    from rfx.model.device_checks import collect_slabs, collecting
+    from rfx.model.pole_stability import (CellCourantRefusal, _concrete, _eager_batch_members, _is_abstract,
+                                         courant_budget, refuse_subluminal_cells)
+    budget = courant_budget(grid)
+    if budget is None:
+        return
+    operands = jax.tree.map(_concrete, ((materials.eps_r, materials.mu_r),
+                                        (grid.dt if dt is None else dt, tuple(budget.cells))))
+    leaves = jax.tree.leaves(operands)
+    if (mesh.size > 1 and collecting() and any(_is_abstract(v) for v in leaves)
+            and _eager_batch_members(leaves) is None):
+        def judge(rank, slabs, shared):
+            lo, hi = layout.owned[rank]
+            if lo == hi:
+                return
+            start = layout.ghost_width
+
+            def own(value):
+                if np.ndim(value) == 0:
+                    return value
+                return value[0, start + 1:start + 1 + hi - lo] if value.ndim == 4 else value[start:start + hi - lo]
+
+            step, widths = shared
+            eps, mu = jax.tree.map(own, slabs)
+            refuse_subluminal_cells(SimpleNamespace(eps_r=eps, mu_r=mu), grid, step, x_range=(lo, hi),
+                                    budget=SimpleNamespace(cells=widths), in_program=False)
+
+        collect_slabs(mesh, judge, *operands)
+        return
+    failures = []
     for rank, (lo, hi) in enumerate(layout.owned):
         if lo == hi or mesh.devices.flat[rank].process_index != jax.process_index():
             continue
@@ -271,8 +309,13 @@ def refuse_slab_cells(materials, grid, layout, mesh, dt=None):
 
         cells = SimpleNamespace(eps_r=jax.tree.map(own, materials.eps_r),
                                 mu_r=jax.tree.map(own, materials.mu_r))
-        refuse_subluminal_cells(cells, grid, dt, x_range=(lo, hi),
-                                in_program=mesh.size < 2)
+        try:
+            refuse_subluminal_cells(cells, grid, dt, x_range=(lo, hi),
+                                    in_program=mesh.size < 2)
+        except CellCourantRefusal as exc:
+            failures.append(exc)
+    if failures:
+        raise failures[0].join(failures)
 
 
 def _publish_materials(products, layout, mesh, device):
@@ -347,7 +390,7 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
     refuse_slab_cells(materials, grid, layout, mesh)
     device = None
     if not uniform:
-        device, _ = _material_host_device(materials, occupancy, _material_inputs, mesh=mesh)
+        device, _ = _material_host_device(materials, occupancy, _material_inputs, grid, mesh=mesh)
     inputs = input_materials(materials, layout, mesh)
     occ = uniform_from_cut(occupancy, layout, mesh, outside=0)
     model_grid = _host_arrays(grid) if device is not None else grid
@@ -372,8 +415,9 @@ def realize_materials(materials, grid, layout, mesh, occupancy=None, *, cpml=Fal
         widths = stage_x_widths(grid, rows, mesh)
         staged, inverse, loss = uniform_apply(local, inputs, indices, occ, widths,
                                               mesh=mesh, row_count=layout.nx_local + 1)
-    products = [staged, inverse, loss]
-    del staged, inverse, loss, materials, inputs
+    kept = staged if active_terminal_preparation() is not None else kernel_materials(staged)
+    products = [kept, inverse, loss]
+    del kept, staged, inverse, loss, materials, inputs
     return _publish_materials(products, layout, mesh, device)
 
 
@@ -386,10 +430,12 @@ def _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family):
     from rfx.stepping.rank import rank_shard_map, mesh_ranks
 
     high_wall = unpadded_high_walls(grid)
+    from rfx.model.pole_support import mask_support
+    box = mask_support(grid.shape, masks, high_wall=high_wall)
     masks = jax.tree.map(lambda a: cut(a, layout, 'pole_mask', mesh=mesh), masks)
     coeffs, state = stage_slab_pole_coeffs(
         poles, masks, dt, family, mesh, layout.nx_per_rank, layout.nx,
-        grid.shape, high_wall=high_wall)
+        grid.shape, high_wall=high_wall, box=box)
 
     def finish(coeffs, cells, *, rank):
         """Producer input windows include one extra low row beyond the step's one-ghost slab."""
@@ -405,17 +451,70 @@ def _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family):
     return finish(mesh_ranks(mesh), coeffs, inputs), state
 
 
+def _pole_slab_record(record, summary, masks, inputs, mesh, view):
+    """Keep the rank summary small and read owned material tiles only on refinement.
+
+    ``read`` runs a mesh computation, which a host check inside a compiled run
+    would wait for without end. Such a check runs on each device with its own
+    share of ``read.tiles``.
+    """
+    from rfx.model.pole_hosts import Hosts
+    from rfx.model.pole_stability import _concrete, _eager_batch_members, _refuse_traced_out_of_program
+    from rfx.stepping.rank import mesh_ranks
+
+    def read(start, stop, member):
+        def tile(value):
+            if value is None or not np.ndim(value):
+                value = jnp.full_like(inputs.eps_r, 1. if value is None else value)
+            rows = view.own(value, axis=1)
+            return rows.reshape((rows.shape[0], -1))[:, start:stop]
+
+        pages = tuple(tile(a) for a in (inputs.eps_r, inputs.sigma, inputs.mu_r))
+        values = _owner_records_map(mesh, view.rank)(mesh_ranks(mesh), pages)
+        values = tuple(_concrete(v) for v in values)
+        if any(isinstance(v, jax.core.Tracer) for v in values):
+            members = _eager_batch_members(values)
+            if member is None or members is None:
+                _refuse_traced_out_of_program()
+            return members[member]
+        return values
+
+    def own(value):
+        """This slab's cells of a tile, read on the device that holds them."""
+        return view.own(value, axis=1)[0] if np.ndim(value) else value
+
+    for name, value in dict(mesh=mesh, rank=view.rank, own=own, tiles=(
+            inputs.eps_r, inputs.sigma, 1. if inputs.mu_r is None else inputs.mu_r)).items():
+        setattr(read, name, value)
+    shape = (view.x1 - view.x0, *inputs.eps_r.shape[2:])
+    selected = np.ones(shape, dtype=bool)
+    for bit, mask in enumerate(masks):
+        present = True if mask is None else view.own(mask)
+        selected = selected & (present == bool(record.code & (1 << bit)))
+    host = Hosts(selected, None, None, None, view.x0, view.nx)
+    eps, low, high, count, occupied, mu = summary
+    return record._replace(eps_low=eps, sigma_low=low, sigma_high=high, count=count,
+                           occupied=occupied, mu_low=mu, hosts=(host,), readers=(read,))
+
+
 def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_spec=None,
                      uniform=False):
-    """Judge owned cell reductions, then realize concrete ADE operands per slab."""
-    from rfx.model.pole_stability import (pole_set_extremes, combine_pole_extremes,
+    """Judge the pole values and owned cell reductions, then realize the ADE operands per slab."""
+    from rfx.model.dispersive_poles import judged_relative_strengths
+    if spec is None:
+        return None
+    with judged_relative_strengths(spec[0]):
+        return _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family,
+                                   debye_spec=debye_spec, uniform=uniform)
+
+
+def _stage_judged_poles(materials, dt, spec, grid, layout, mesh, family, *, debye_spec, uniform):
+    from rfx.model.pole_stability import (pole_set_extremes, combine_pole_extremes, loaded_cells,
                                          judge_pole_sets, courant_budget)
     from rfx.materials.debye import debye_e_coeffs, DebyeState
     from rfx.materials.lorentz import lorentz_e_coeffs, LorentzState
     from rfx.core.yee import ade_state_dtype
-    if spec is None:
-        return None
-    device, _ = _material_host_device(materials, spec, debye_spec, mesh=mesh)
+    device, _ = _material_host_device(materials, spec, debye_spec, grid, mesh=mesh)
     poles, masks = spec
     if device is None:
         poles = jax.tree.map(lambda a: place(a, NamedSharding(mesh, P()))
@@ -429,7 +528,7 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
                     [None if m is None else stack_and_place(m, rows, mesh) for m in masks])
     if family == 'lorentz':
         from rfx.stepping.rank import mesh_ranks
-        records = []
+        variants: list[tuple] = [(cells, []) for cells in (inputs, *loaded_cells(inputs))]
         for view in slab_views(grid, layout.n_devices):
             owned_view = view._replace(halo_lo=2,
                 halo_hi=layout.nx_local + 1 - 2 - (view.x1 - view.x0))
@@ -448,17 +547,20 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
             def extrema(cells):
                 found = pole_set_extremes(cells, (poles, lm), view=owned_view, debye_spec=local_debye)
                 if not metadata:
-                    metadata.extend(found)
+                    metadata.extend(r._replace(hosts=()) for r in found)
                 return tuple((r.eps_low, r.sigma_low, r.sigma_high, r.count, r.occupied, r.mu_low) for r in found)
-            values = jax.checkpoint(jax.vmap(extrema))(inputs)
-            values = _owner_records_map(mesh, view.rank)(mesh_ranks(mesh), values)
-            records.append(tuple(r._replace(eps_low=v[0], sigma_low=v[1], sigma_high=v[2], count=v[3], occupied=v[4], mu_low=v[5])
-                                 for r, v in zip(metadata, values)))
-        judge_pole_sets(combine_pole_extremes(records), dt, courant_budget(grid),
-                        grid_kind=type(grid).__name__, in_program=mesh.devices.size < 2)
-    if uniform:
+            local_masks_all = lm + ([] if local_debye is None else local_debye[1])
+            for cells, records in variants:
+                values = jax.checkpoint(jax.vmap(extrema))(cells)
+                values = _owner_records_map(mesh, view.rank)(mesh_ranks(mesh), values)
+                records.append(tuple(_pole_slab_record(r, v, local_masks_all, cells, mesh, owned_view)
+                                     for r, v in zip(metadata, values)))
+        for _, records in variants:
+            judge_pole_sets(combine_pole_extremes(records), dt, courant_budget(grid),
+                            grid_kind=type(grid).__name__, in_program=mesh.devices.size < 2)
+    if uniform and materials.wire_factors is None:
         return _uniform_dispersion(inputs, dt, poles, masks, grid, layout, mesh, family)
-    spatial = ('ca', 'cb') if family == 'debye' else ('ca', 'cb', 'cc')
+    spatial = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
     model_grid = _host_arrays(grid) if device is not None else grid
     def local(cells, index, masks, widths):
         view = (None if index is None else
@@ -468,8 +570,9 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
         c = realize_components(ComponentCells(cells, **specs), model_grid,
                                 periodic=(False,) * 3, view=view)
         terms = getattr(c, family).coefficients
-        coeffs = (debye_e_coeffs if family == 'debye' else lorentz_e_coeffs)(
-            (c.eps_update, c.sigma_update), dt, *terms)
+        edges = (c.eps_update, c.sigma_update)
+        build = debye_e_coeffs if family == 'debye' else lorentz_e_coeffs
+        coeffs = build(edges, dt, *terms)
         return type(coeffs)(*(value if name in spatial else
             jax.tree.map(lambda a: jnp.moveaxis(a, 1, 0), value)
             for name, value in zip(coeffs._fields, coeffs)))
@@ -491,8 +594,13 @@ def stage_dispersion(materials, dt, spec, grid, layout, mesh, family, *, debye_s
             lambda a: product_rows(a, layout, mesh, family + '_' + name,
                 dt=dt, pole_rows=name not in spatial), value)
             for name, value in zip(coeffs._fields, coeffs)))
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.pole_support import mask_support
+    from rfx.stepping.slab import slab_box
+    box = mask_support(grid.shape, masks, high_wall=unpadded_high_walls(grid))
     state = zero_pole_state(DebyeState if family == 'debye' else LorentzState,
-        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state')
+        len(poles), layout, tuple(grid.shape[1:]), mesh=mesh, dtype=ade_state_dtype(jnp.float32), kind=family + '_state',
+        box=slab_box(box, layout))
     return coeffs, state
 
 
@@ -513,7 +621,7 @@ def finish(invariants, carry, layout, mesh, *, waveforms, dt=None):
 def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
                 pec_mask=None, occupancy=None, debye=None, lorentz=None,
                 cpml=False, cpml_state=None, emit_time_series=True, material_drive=None, port_plan=None,
-                rlc_metas=(), sheet_impedance=None, sheet_coeffs=None, measurement=None):
+                rlc_metas=(), sheet_impedance=None, measurement=None):
     """Build the wrapped setup without a whole-domain _build_nu_scan.
 
     Native x-face absorber records retain the full one-device depth on every rank."""
@@ -527,19 +635,26 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
     from rfx.measurement.projector import plan_tables
     from rfx.core.drives import drive_layout
     from rfx.stepping.slab_sheets import cut_sheets
-    sheet_impedance, sheet_coeffs = cut_sheets(sheet_impedance, sheet_coeffs, layout, mesh)
+    from rfx.materials.thin_conductor import sheet_edge_coeffs, sheet_meets_absorber
+    from rfx.stepping.conductors import sheet_step_masks
+    sheet_absorbed = sheet_impedance is not None and cpml and sheet_meets_absorber(
+        sheet_impedance, grid, resolve_cpml_axes(grid))
+    sheet_impedance = cut_sheets(sheet_impedance, layout, mesh)
     pole_inputs = (None if debye is None else debye[0], None if lorentz is None else lorentz[0])
-    device, reason = _material_host_device(materials, occupancy, pole_inputs, mesh=mesh)
+    device, reason = _material_host_device(materials, occupancy, pole_inputs, grid, mesh=mesh)
     staged, inverse, loss = realize_materials(materials, grid, layout, mesh, occupancy,
         cpml=cpml and (debye is not None or lorentz is not None),
         debye=debye is not None, lorentz=lorentz is not None, _material_inputs=pole_inputs)
+    sheet_coeffs = (None if sheet_impedance is None else
+                    sheet_edge_coeffs(sheet_impedance, staged.components, grid.dt, added=sheet_absorbed))
+    sheet_impedance = None if sheet_impedance is None else sheet_step_masks(sheet_impedance)
     bundles = [debye, lorentz]
     for i, bundle in enumerate(bundles):
-        if bundle is not None and bundle[0].ca is None:
+        if bundle is not None and bundle[0].loss is None:
             from rfx.materials.debye import debye_e_coeffs
             from rfx.materials.lorentz import lorentz_e_coeffs
             coeffs, state = bundle
-            fields = ('alpha', 'beta') if i == 0 else ('damping', 'restoring', 'c')
+            fields = ('relax', 'beta') if i == 0 else ('damping', 'restoring', 'c')
             terms = [getattr(coeffs, name) for name in fields]
             def local(eps, sigma, *terms):
                 return (debye_e_coeffs if i == 0 else lorentz_e_coeffs)((eps, sigma), grid.dt, *terms)
@@ -562,8 +677,13 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
         _terminal_preparation.device_count = layout.n_devices
         _terminal_preparation.complete(grid, staged, pec_mask, faces, layout=layout,
             inverse=inverse, loss=loss)
+    sheet_law = None if sheet_impedance is None or sheet_coeffs is None else (
+        (sheet_impedance.mask_ex, sheet_impedance.mask_ey, sheet_impedance.mask_ez),
+        tuple(None if c is None else c[1] for c in sheet_coeffs))
     waves = slab_drive_columns(staged, debye, lorentz, sources, material_drive,
-                               grid.dt, layout, mesh, n_steps)
+                               grid.dt, layout, mesh, n_steps, sheet=sheet_law)
+    kernel = kernel_materials(staged, electric=not (debye or lorentz))
+    del staged
     faces = None if cpml else {f'{a}_{s}' for a in 'xyz' for s in ('lo', 'hi')}
     (use_cpml, params, psi, cpml_grid, axes, curl_boundary, pec_faces, pmc_faces, use_pmc) = nonuniform_boundaries(
         grid, resolve_cpml_axes(grid, None if cpml else ''), faces, frozenset())
@@ -588,13 +708,14 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
         inv_dx_h=cut(grid.inv_dx_h, layout, 'inv_dx_h', mesh=mesh), dx_arr=cut(grid.dx_arr, layout, 'width', mesh=mesh),
         drives=drive_layout([(s.i, s.j, s.k, s.component) for s in sources], waves.dtype),
         probe_table=tables['probe_table'],
-        materials=kernel_materials(staged, electric=not (debye or lorentz)), pec_edge_masks=pec_mask,
+        materials=kernel, pec_edge_masks=pec_mask,
         pec_occupancy=(product_rows(occupancy, layout, mesh, 'pec_occupancy')
                        if occupancy is not None and occupancy.ndim == 4 else occupancy), pec_static_edge_masks=None, cpml_inv_eps_r=inverse, e_loss=loss,
         debye_coeffs=None if debye is None else debye[0], lorentz_coeffs=None if lorentz is None else lorentz[0],
         aniso_eps=None, sheet_impedance=sheet_impedance, sheet_coeffs=sheet_coeffs, design_box_coeffs=None)
-    from rfx.stepping.slab_lumped import initial
+    from rfx.stepping.slab_lumped import _replicate_denominators, initial
     if rlc_metas:
+        rlc_metas = _replicate_denominators(rlc_metas, mesh)
         carry['rlc_states'] = initial(rlc_metas, layout, mesh, zeros.dtype)
     ctx = GradedStepContext(use_lumped_rlc=bool(rlc_metas), rlc_metas=rlc_metas, use_current_moments=False,
         _slab_e_snapshot=None, current_moments=None, dt=grid.dt, inv_dy_h=grid.inv_dy_h,
@@ -619,6 +740,13 @@ def build_setup(grid, materials, layout, mesh, n_steps, sources, probes, *,
         carry['cpml'] = initial['cpml']  # type: ignore[misc, valid-type]
         if cpml_state is not None:
             carry['cpml'] = import_state(cpml_state, psi, layout, native=True)
+    dynamic = {key: getattr(ctx, key) for key in ('inv_dy', 'inv_dy_h', 'inv_dz', 'inv_dz_h', 'cpml_spacings')
+               if any(isinstance(v, jax.core.Tracer) for v in jax.tree.leaves(getattr(ctx, key, None)))}
+    if dynamic:
+        inv['mesh_metrics'] = jax.tree.map(
+            lambda a: place(jnp.broadcast_to(a, (layout.n_devices,) + jnp.shape(a)),
+                            NamedSharding(mesh, P('x'))), dynamic)
+        ctx = replace(ctx, **dict.fromkeys(dynamic))
     step: Any = make_graded_step(ctx)
     step.port_owners = tables['port_owners']
     return SimpleNamespace(invariants=inv, carry_init=carry, src_waveforms=waves,

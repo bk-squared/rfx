@@ -49,6 +49,19 @@ def _gap_distances(footprint, conductors, plane, axis, grid, nodes):
     return tuple(abs(float(nodes[first[index]] - nodes[plane])) for first in distances)
 
 
+def _faces_on_nodes(rim, drawn, nodes, grid, axis, periodic):
+    """Rim rows whose own drawn face lies on them; an edge there also bounds the space beside the sheet."""
+    nodes = np.asarray(nodes, dtype=float)[:len(rim[0])]
+    aligned = np.zeros(len(nodes), dtype=bool)
+    for rows, face in zip(rim, drawn[:2], strict=True):
+        distance = nodes - float(face)
+        if periodic:
+            length = float(grid.domain[axis])
+            distance = (distance + length / 2) % length - length / 2
+        aligned |= np.asarray(rows, dtype=bool) & (np.abs(distance) <= 1e-6 * float(np.min(grid.cells(axis))))
+    return aligned
+
+
 def _validate_cfg_f0_sheet_backed_gap(self, _w):
     """Report a film's missing wall loss using the production realization."""
     sheets = [(i, tc) for i, tc in enumerate(self._thin_conductors)
@@ -72,12 +85,19 @@ def _validate_cfg_f0_sheet_backed_gap(self, _w):
             bare = selected.sheet_context(None)
             live = selected.sheet_context(root.edges)
         owned = 0
-        for a in "xyz":
+        for c, a in enumerate("xyz"):
             coincident = (np.asarray(getattr(bare, f"mask_e{a}")) &
                           ~np.asarray(getattr(live, f"mask_e{a}")))
-            boundary_rows = getattr(bare, f"end_e{a}")
-            if boundary_rows is not None:
-                coincident &= ~np.asarray(boundary_rows)
+            if c != axis:
+                t = 3 - axis - c
+                rim = spec.rim_rows[t]
+                weights = spec.row_weights[t]
+                if weights is not None:
+                    boundary = weights != 1 if rim is None else _faces_on_nodes(
+                        rim, spec.drawn[t], ctx.nodes[t], root.grid, t, root.periodic[t])
+                    view = [1, 1, 1]
+                    view[t] = len(weights)
+                    coincident &= ~np.asarray(boundary).reshape(view)
             owned += np.count_nonzero(coincident)
         if axis not in walls:
             walls[axis] = _conductor_nodes(root, edges, axis)

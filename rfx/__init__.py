@@ -4,7 +4,7 @@ The runtime guard must execute before the public JAX-dependent imports.
 """
 # ruff: noqa: F401, E402
 
-__version__ = "2.3.1"
+__version__ = "2.3.2"
 
 import sys as _sys
 
@@ -17,6 +17,7 @@ _check_runtime_floor(_sys.version_info, _jax.__version__, _jaxlib.__version__)
 
 from rfx.errors import AccuracyWarning, ConfigurationWarning, EdgeAwareProfileRefusal, RfxError, RfxRefusal, RfxUnsupported, RfxWarning
 from rfx.diagnostic_records import Diagnostic
+from rfx.core.yee import CellComponents
 from rfx.grid import Grid
 from rfx.simulation import run, run_until_decay, make_source, make_probe, make_port_source, SimResult
 from rfx.api import (
@@ -59,7 +60,7 @@ from rfx.geometry.curved import CurvedPatch
 from rfx.geometry.mesh_import import MeshShape
 from rfx.subgridding.validation import SubgridValidationIssue, SubgridValidationReport
 from rfx.geometry.via import Via
-from rfx.sources.sources import GaussianPulse, ModulatedGaussian, CWSource, CustomWaveform
+from rfx.sources.sources import GaussianPulse, ModulatedGaussian, CWSource, CustomWaveform, SinSquaredPulse
 from rfx.sources.coaxial_port import (
     CoaxialPort, CoaxialPlaneSourceSpec,
     CoaxialTEMCartesianPlaneVI, CoaxialTEMReferencePlaneVI,
@@ -108,9 +109,11 @@ from rfx.measurement.farfield import (
 )
 from rfx.current_moments import current_moment_far_field
 from rfx.measurement.port_power import port_power
+from rfx.measurement.sheet_current import sheet_current
 from rfx.measurement.rcs import compute_rcs
 from rfx.rcs import compute_rcs_jax, RCSResult, ScatteringResponse
 from rfx.measurement.scattering import scattering_response
+from rfx.measurement.slab import SlabCoefficients, slab_coefficients
 from rfx.antenna import (
     antenna_gain, antenna_gain_dB, antenna_efficiency,
     half_power_beamwidth, front_to_back_ratio,
@@ -210,6 +213,7 @@ from rfx.vmap_sweep import vmap_material_sweep, VmapSweepResult
 from rfx.pcb import PCBLayer, Stackup
 from rfx.microstrip import (
     microstrip_impedance, microstrip_eps_eff, microstrip_width,
+    microstrip_open_end_extension, open_stub_resonances, OpenStubResonance,
 )
 from rfx.floquet import (
     FloquetPort,
@@ -227,7 +231,7 @@ from rfx.stepping.floquet import (
     inject_floquet_source,
 )
 from rfx.material_fit import (
-    load_material_csv, fit_debye, fit_lorentz,
+    load_material_csv, fit_debye, fit_lorentz, constant_loss_tangent,
     eval_debye, eval_lorentz, plot_material_fit,
     DebyeFitResult, LorentzFitResult,
 )
@@ -244,7 +248,7 @@ __all__ = [
     "RfxError", "RfxRefusal", "RfxUnsupported", "EdgeAwareProfileRefusal",
     "RfxWarning", "AccuracyWarning", "ConfigurationWarning",
     "Diagnostic",
-    "Grid", "NonUniformGrid", "make_nonuniform_grid",
+    "CellComponents", "Grid", "NonUniformGrid", "make_nonuniform_grid",
     "make_band_profile",
     "Simulation", "run", "run_until_decay", "run_nonuniform",
     "make_source", "make_probe", "make_port_source", "make_current_source",
@@ -269,7 +273,8 @@ __all__ = [
     "MeshShape",
     "PCBLayer", "Stackup",
     "microstrip_impedance", "microstrip_eps_eff", "microstrip_width",
-    "GaussianPulse", "ModulatedGaussian", "CWSource", "CustomWaveform",
+    "microstrip_open_end_extension", "open_stub_resonances", "OpenStubResonance",
+    "GaussianPulse", "ModulatedGaussian", "CWSource", "CustomWaveform", "SinSquaredPulse", "NTFFWitness",
     "WaveguidePort", "WaveguidePortConfig", "CoaxialPort",
     "FloquetPort",
     "extract_waveguide_s_matrix", "extract_waveguide_sparams",
@@ -280,13 +285,13 @@ __all__ = [
     "LorentzPoleMap", "drude_pole_map", "lorentz_pole_map",
     "ThinConductor", "MATERIAL_LIBRARY",
     "realized_pec_edge_masks", "realized_wall_planes", "edge_is_pec",
-    "load_material_csv", "fit_debye", "fit_lorentz", "eval_debye", "eval_lorentz",
+    "load_material_csv", "fit_debye", "fit_lorentz", "constant_loss_tangent", "eval_debye", "eval_lorentz",
     "plot_material_fit", "DebyeFitResult", "LorentzFitResult",
     "differentiable_material_fit", "MaterialFitResult", "sparam_loss",
     "NTFFBox", "NTFFData", "FarFieldResult", "make_ntff_box",
     "compute_far_field", "compute_far_field_jax", "radiation_pattern", "directivity",
     "axial_ratio", "axial_ratio_dB", "polarization_tilt", "polarization_sense",
-    "antenna_gain", "antenna_gain_dB", "antenna_efficiency", "port_power",
+    "antenna_gain", "antenna_gain_dB", "antenna_efficiency", "port_power", "sheet_current",
     "half_power_beamwidth", "front_to_back_ratio",
     "antenna_bandwidth", "BandwidthResult", "plot_antenna_summary",
     "DesignRegion", "OptimizeResult", "optimize",
@@ -304,6 +309,7 @@ __all__ = [
     "summarize_batch_manifest",
     "wire_port_voltage", "wire_port_current",
     "FluxMonitor", "flux_spectrum", "subtract_flux_monitors",
+    "SlabCoefficients", "slab_coefficients",
     "matrix_pencil", "matrix_pencil_from_probe", "MatrixPencilMode",
     "WaveguideMode", "solve_waveguide_modes",
     "LumpedRLCSpec",
@@ -331,3 +337,5 @@ __all__ = [
 ]
 
 from rfx.fidelity import fidelity_report  # noqa: E402,F401
+
+from rfx.measurement.ntff_witness import NTFFWitness

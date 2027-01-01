@@ -18,7 +18,8 @@ def apply_tfsf_e(state, cfg, tfsf_st, dx: float, dt: float):
     """Apply TFSF E-field correction (call AFTER update_e).
 
     Corrects Ez at x_lo and x_hi+1 where the H-curl stencil
-    crosses the TFSF boundary.
+    crosses the TFSF boundary. A bound that is a declared wall
+    (``cfg.far_wall``) is not corrected: the wave reaches the wall.
 
     Dispatches to 2D auxiliary grid version for oblique incidence.
     For normal-incidence open-slab corrections, incident H is sampled at x_lo - 1/2 and x_hi + 1/2, half a cell outside the total-field E-node interval [x_lo, x_hi].
@@ -41,8 +42,10 @@ def apply_tfsf_e(state, cfg, tfsf_st, dx: float, dt: float):
     h_inc_hi = tfsf_st.h1d[i0 + (cfg.x_hi - cfg.x_lo)]
 
     e_field = getattr(state, cfg.electric_component)
-    e_field = e_field.at[cfg.x_lo, :, :].add(-cfg.curl_sign * coeff_lo * h_inc_lo)
-    e_field = e_field.at[cfg.x_hi + 1, :, :].add(cfg.curl_sign * coeff_hi * h_inc_hi)
+    if cfg.far_wall != "x_lo":
+        e_field = e_field.at[cfg.x_lo, :, :].add(-cfg.curl_sign * coeff_lo * h_inc_lo)
+    if cfg.far_wall != "x_hi":
+        e_field = e_field.at[cfg.x_hi + 1, :, :].add(cfg.curl_sign * coeff_hi * h_inc_hi)
 
     return state._replace(**{cfg.electric_component: e_field})
 
@@ -74,8 +77,10 @@ def apply_tfsf_h(state, cfg, tfsf_st, dx: float, dt: float):
     e_inc_hi = tfsf_st.e1d[i0 + (cfg.x_hi + 1 - cfg.x_lo)]
 
     h_field = getattr(state, cfg.magnetic_component)
-    h_field = h_field.at[cfg.x_lo - 1, :, :].add(-cfg.curl_sign * coeff_lo * e_inc_lo)
-    h_field = h_field.at[cfg.x_hi, :, :].add(cfg.curl_sign * coeff_hi * e_inc_hi)
+    if cfg.far_wall != "x_lo":
+        h_field = h_field.at[cfg.x_lo - 1, :, :].add(-cfg.curl_sign * coeff_lo * e_inc_lo)
+    if cfg.far_wall != "x_hi":
+        h_field = h_field.at[cfg.x_hi, :, :].add(cfg.curl_sign * coeff_hi * e_inc_hi)
 
     return state._replace(**{cfg.magnetic_component: h_field})
 

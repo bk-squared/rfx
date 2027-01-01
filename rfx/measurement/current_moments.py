@@ -8,13 +8,12 @@ identity the solver enforces at every E edge on every timestep, so the total
 current through an edge is known exactly from the two arrays the step already
 holds::
 
-    J^{n+1/2} = curl_h H^{n+1/2} - eps0 (E^{n+1} - E^n) / dt
+    J^{n+1/2} = curl_h (B^{n+1/2}/mu0) - eps0 (E^{n+1} - E^n) / dt
 
 On a vacuum edge the right-hand side is the E update rearranged, so it is
 exactly zero there; on a conductor edge, where E is held at zero, it is the
-discrete curl of H alone; inside the substrate it is the polarization and
-loss current; at the feed it is the impressed source current. Nothing about
-the structure has to be known to read it.
+discrete curl of B/mu0 alone. The admitted volume is nonmagnetic, so
+B/mu0 equals H except on faces corrected for a wire or a port pin.
 
 A block of that current a small fraction of a wavelength across cannot be
 resolved by the radiation integral. Only a few numbers of it reach the far
@@ -34,7 +33,7 @@ Relation to the post-processing route
 The same current can be built after the run from recorded frequency-domain
 planes (DFT plane probes), in the frequency domain::
 
-    J_dft = curl(H_dft) - j w_tilde eps0 E_dft,
+    J_dft = curl(B_dft/mu0) - j w_tilde eps0 E_dft,
     j w_tilde = (2j/dt) sin(w dt / 2)
 
 and drops the field left standing at the end of the record. The time-domain
@@ -574,8 +573,32 @@ def slab_e_snapshot(state, monitor: CurrentMomentMonitor):
     )
 
 
-def slab_curl_h(state, monitor: CurrentMomentMonitor):
-    """``curl_h H`` at the slab's E edges, the same stencil the E update uses.
+def wire_mu(materials):
+    """The step already merged the pin and filament on any shared face."""
+    if materials.wire_factors is None and materials.mu_r_wire is None:
+        return None
+    return materials.components.mu_update
+
+
+def _h_window(m):
+    return (slice(m.i_lo - 1, m.i_hi), slice(m.j_lo - 1, m.j_hi), slice(m.k_lo - 1, m.k_hi + 1))
+
+
+def slab_mu(monitor, mu):
+    if mu is None or monitor.i_lo == monitor.i_hi:
+        return None
+    window = _h_window(monitor)
+    return tuple(a[window] for a in mu)
+
+
+def moment_accumulator(monitor, materials):
+    from functools import partial
+    mu = slab_mu(monitor, wire_mu(materials))
+    return accumulate_current_moments if mu is None else partial(accumulate_current_moments, mu=mu)
+
+
+def slab_curl_h(state, monitor: CurrentMomentMonitor, *, mu=None):
+    """``curl_h (B/mu0)`` at the slab's E edges, with the E update stencil.
 
     Backward staggered differences divided by the E-update spacing — the
     slab-local spelling of ``rfx.core.yee.curl_h`` (uniform) and
@@ -586,6 +609,11 @@ def slab_curl_h(state, monitor: CurrentMomentMonitor):
     i0, i1, j0, j1, k0, k1 = m.i_lo, m.i_hi, m.j_lo, m.j_hi, m.k_lo, m.k_hi
     s = m.curl_signs
     hx, hy, hz = state.hx, state.hy, state.hz
+    if mu is not None:
+        window = _h_window(m)
+        hx, hy, hz = (h[window] * f for h, f in zip((hx, hy, hz), mu))
+        i1, j1, k1 = i1 - i0 + 1, j1 - j0 + 1, k1 - k0 + 1
+        i0 = j0 = k0 = 1
     ix = m.inv_dx_e[:, None, None]
     iy = m.inv_dy_e[None, :, None]
     iz = m.inv_dz_e[None, None, :]
@@ -623,7 +651,7 @@ def _reduce_to_blocks(monitor: CurrentMomentMonitor, jx, jy, jz):
 
 
 def accumulate_current_moments(data, state, e_prev_slab,
-                               monitor: CurrentMomentMonitor, dt, step_idx):
+                               monitor: CurrentMomentMonitor, dt, step_idx, *, mu=None):
     """One timestep of the block-moment DFT.
 
     ``state`` is the post-E-update, post-source-injection state — E at
@@ -639,7 +667,7 @@ def accumulate_current_moments(data, state, e_prev_slab,
     acc, comp = data
     cdtype = acc.dtype
 
-    curl_x, curl_y, curl_z = slab_curl_h(state, m)
+    curl_x, curl_y, curl_z = slab_curl_h(state, m, mu=mu)
     ex_new, ey_new, ez_new = slab_e_snapshot(state, m)
     ex_old, ey_old, ez_old = e_prev_slab
     _fd = curl_x.dtype
@@ -819,7 +847,7 @@ def weight_dtype_for(sim):
             else np.float32)
 
 
-def monitor_for_simulation(sim, grid, periodic=None, *, overrides=None, conductors=None):
+def monitor_for_simulation(sim, grid, periodic=None, *, overrides=None, conductors=None, realized=None):
     """The monitor a ``Simulation`` declared, realized against the built grid.
 
     ``Simulation.add_current_moment_monitor`` only records the declaration;
@@ -868,7 +896,7 @@ def monitor_for_simulation(sim, grid, periodic=None, *, overrides=None, conducto
         from rfx.model.conductors import realized_conductors
         conductors = realized_conductors(sim, grid, nonuniform=hasattr(grid, 'dx_arr'))
     refuse_current_the_monitor_cannot_see(sim, grid, monitor,
-                                         overrides=overrides, conductors=conductors)
+                                         overrides=overrides, conductors=conductors, realized=realized)
     refuse_blocks_too_large(monitor, freqs)
     return monitor
 
@@ -938,28 +966,24 @@ def _outside_slab_refusal(monitor, grid, what, component, index):
 
 
 def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
-                                          overrides=None, conductors=None):
+                                          overrides=None, conductors=None, realized=None):
     """Refuse, before the run, a model whose current the monitor cannot see.
 
     The monitor's pattern is the radiation of the ELECTRIC current inside its
     slab. Two kinds of model radiate through something else:
 
-    * magnetic material or a magnetic wall: a region with ``mu_r != 1``
-      radiates through its magnetization current, and a PMC face carries
-      magnetic surface current; ``J = curl_h H - eps0 dE/dt`` contains
-      neither;
+    * magnetic material or a magnetic wall: the monitor includes only the
+      wire and pin contributions to magnetization. A PMC face carries
+      magnetic surface current outside the slab.
     * a radiator outside the slab: a dielectric or lossy cell, a conductor
       (volume, sheet, wire, surface-impedance sheet, PEC domain face), a
       dispersive or Kerr cell, a lumped element, a port or a source whose E
       edge is not inside the slab. Its current is real and never read. The
       slab's outermost edge layer counts as outside.
 
-    Checked on the staircase material arrays assembled from
-    the model (evaluated at trace time even under an outer ``jax.jit``) with
-    the edge rule the E update uses, the realized PEC edges, the realized
-    port and source cells. Subpixel smoothing, conformal PEC and dual-average
-    interfaces are not reproduced here; the slab-edge cell buffer covers
-    those interfaces. ``overrides`` (``eps_r``, ``sigma``, ``mu_r``,
+    Check the finished smoothed edges, or the staircase edge means, alongside
+    the realized PEC edges and port and source cells.
+    ``overrides`` (``eps_r``, ``sigma``, ``mu_r``,
     ``pec_mask``, ``pec_occupancy``, ``design_box``, ``design_occupancy``,
     ``design_region``)
     are what ``forward()`` replaces the model's own arrays with: a concrete
@@ -1013,7 +1037,7 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
             raise RfxUnsupported(
                 f"the current-moment monitor is not supported with a {what} "
                 f"port: {unseen}, and the monitor reads only the electric "
-                "current J = curl_h H - eps0 dE/dt inside its slab. Feed the "
+                "current J = curl_h (B/mu0) - eps0 dE/dt inside its slab. Feed the "
                 "structure with add_port(), add_source() or "
                 "add_msl_port(mode='laplace') inside the slab.")
     for pe in groups["_msl_ports"]:
@@ -1023,7 +1047,7 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                 f"microstrip port {pe.name!r} in mode='eigenmode': that "
                 "mode is unsupported by this monitor, including passive ports. "
                 "An active eigenmode launch adds a magnetic source on its H edges, "
-                "which J = curl_h H - eps0 dE/dt does not contain. "
+                "which J = curl_h (B/mu0) - eps0 dE/dt does not contain. "
                 "mode='laplace' (the default) drives E only and is "
                 "supported.")
 
@@ -1048,19 +1072,24 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
             materials = materials._replace(
                 **{k: jnp.asarray(v) for k, v in replace.items()})
 
-        mu = np.asarray(materials.mu_r)
-        if np.any(mu != 1.0):
-            idx = tuple(int(v[0]) for v in np.nonzero(mu != 1.0))
+        traced = [name for name in ("eps_r", "sigma", "mu_r")
+                  if is_tracer(getattr(materials, name))]
+        if is_tracer(kerr):
+            traced.append("chi3")
+        if traced:
             raise RfxUnsupported(
-                "the current-moment monitor reads the electric current only; "
-                f"the model has mu_r != 1 (first at cell {idx}), and a "
-                "magnetic material radiates through its magnetization "
-                "current, which J = curl_h H - eps0 dE/dt does not contain. "
-                "Refused rather than approximated.")
+                "the current-moment monitor needs to know where the model "
+                f"carries current, and a traced {', '.join(traced)} of a "
+                "declared material or shape does not say which cells do. Hand "
+                "the design variable in through forward(design_box=..., "
+                "design_eps_override=...) instead: the box is checked "
+                "against the slab.")
+        from rfx.model.volume_medium import magnetic_volumes, require_nonmagnetic_volume, smoothed_volume
+        require_nonmagnetic_volume(magnetic_volumes(materials))
 
         interior = _slab_interior(monitor, grid.shape)
 
-        def check(edge_masks, what):
+        def verify(edge_masks, what):
             for c in range(3):
                 bad = np.asarray(edge_masks[c], dtype=bool) & ~interior[c]
                 if bad.any():
@@ -1068,13 +1097,26 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                         monitor, grid, what, c,
                         tuple(v[0] for v in np.nonzero(bad)))
 
+        def check(edge_masks, what):
+            from rfx._traced_check import traced_check
+            traced_check("current-moment monitor", "slab coverage", lambda masks: verify(masks, what), edge_masks)
+
         from rfx.model.materials import electric_cell_sizes
         from rfx.geometry.rasterize_grid import unpadded_high_walls
         high_wall = unpadded_high_walls(grid)
-        eps_c, sig_c = component_e_materials(materials, periodic,
-            cell_sizes=electric_cell_sizes(grid), high_wall=high_wall)
-        check([(np.asarray(e) != 1.0) | (np.asarray(g) != 0.0)
-               for e, g in zip(eps_c, sig_c)],
+        medium = smoothed_volume(realized)
+        if medium is None:
+            eps_c, sig_c = component_e_materials(materials, periodic,
+                cell_sizes=electric_cell_sizes(grid), high_wall=high_wall)
+            for poles in (debye, lorentz):
+                for mask in (poles[1] if poles is not None else ()):
+                    check(_cells_to_edges(np.asarray(mask) != 0, periodic, high_wall=high_wall),
+                          "a dispersive (Debye/Lorentz) material")
+        else:
+            eps_c, sig_c = medium.eps, medium.sigma
+            for support in medium.support():
+                check(support, "a dispersive (Debye/Lorentz) material")
+        check([(e != 1.0) | (g != 0.0) for e, g in zip(eps_c, sig_c)],
               "a dielectric or lossy material")
 
         cells = None if pec_mask is None else np.asarray(pec_mask, dtype=bool)
@@ -1094,10 +1136,10 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                 ctx = owner.sheet_context(conductors.pec_edges)
             check((ctx.mask_ex, ctx.mask_ey, ctx.mask_ez),
                   "a surface-impedance sheet")
-        for poles in (debye, lorentz):
-            for mask in (poles[1] if poles is not None else ()):
-                check(_cells_to_edges(np.asarray(mask) != 0, periodic, high_wall=high_wall),
-                      "a dispersive (Debye/Lorentz) material")
+        if is_tracer(kerr):
+            raise RfxUnsupported(
+                "the current-moment monitor needs a concrete chi3: while it is traced, rfx cannot tell whether the Kerr "
+                "material lies inside the monitor's slab.")
         if kerr is not None and np.any(np.asarray(kerr) != 0):
             check(_cells_to_edges(np.asarray(kerr) != 0, periodic, high_wall=high_wall),
                   "a Kerr material")
@@ -1106,31 +1148,23 @@ def refuse_current_the_monitor_cannot_see(sim, grid, monitor, *,
                           ("design_region", "a topology design region")):
             box = ov.get(key)
             if box is not None:
-                i0, i1, j0, j1, k0, k1 = (int(v) for v in box.bounds)
                 region = np.zeros(tuple(int(v) for v in grid.shape), bool)
-                region[i0:i1, j0:j1, k0:k1] = True
+                for bounds in getattr(box, "pieces", None) or (box.bounds,):
+                    i0, i1, j0, j1, k0, k1 = (int(v) for v in bounds)
+                    region[i0:i1, j0:j1, k0:k1] = True
                 check(_cells_to_edges(region, periodic, high_wall=high_wall), what)
 
-    if nonuniform:
-        from rfx.model.graded_grid import position_to_index as _index
-    else:
-        def _index(g, pos):
-            return g.position_to_index(pos)
+    from rfx.sources.sources import _wire_port_cells, wire_port_from_entry
     fed = [np.zeros(tuple(int(v) for v in grid.shape), bool) for _ in range(3)]
     for pe in list(getattr(sim, "_ports", ()) or ()):
         c = "xyz".index(str(pe.component)[-1])
-        start = (_index(grid, tuple(pe.position)) if pe.extent is not None else
-                 field_index(grid, tuple(pe.position), pe.component))
-        stop = start
-        if getattr(pe, "extent", None) is not None:
-            end = list(pe.position)
-            end[c] = end[c] + float(pe.extent)
-            from rfx._internal._periodic import interval_indices
-            start, stop = interval_indices(grid, tuple(pe.position), tuple(end))
-        idx = list(start)
-        for n in range(start[c], max(stop[c], start[c] + 1)):
-            idx[c] = n
-            fed[c][tuple(idx)] = True
+        driven = (_wire_port_cells(grid, wire_port_from_entry(pe)) if pe.extent is not None else
+                  [field_index(grid, tuple(pe.position), pe.component)])
+        if pe.extent is not None and pe.radius is not None:
+            driven = driven + [tuple(v + s * (a == t) for a, v in enumerate(edge))
+                               for edge in driven for t in range(3) if t != c for s in (-1, 1)]
+        for edge in driven:
+            fed[c][tuple(edge)] = True
     for spec_rlc in list(getattr(sim, "_lumped_rlc", ()) or ()):
         c = "xyz".index(str(spec_rlc.component)[-1])
         fed[c][tuple(field_index(grid, tuple(spec_rlc.position), spec_rlc.component))] = True
@@ -1173,7 +1207,7 @@ def _msl_port_edges(grid, pe, eps_r):
         eps_r_sub = float(pe.eps_r_sub)
     else:
         span = msl_cross_section_span(grid, port)
-        centre = msl_cell(pe.direction, span["i_feed"], span["w_centre"],
+        centre = msl_cell(pe.direction, span["i_board"], span["w_substrate"],
                           (span["n_lo"] + span["n_hi"]) // 2)
         eps_r_sub = float(np.asarray(eps_r)[centre])
     prof = compute_msl_mode_profile(grid, port, eps_r_sub)
@@ -1235,7 +1269,7 @@ def refuse_h_side_conductor(sim, where: str) -> None:
     The Kottke PEC paths zero H inside the cells they treat as PEC every step
     (``rfx.boundaries.pec.apply_pec_h_mask``). A zeroed H node beside a live
     E edge is a magnetic surface current on the lattice, and the electric
-    current ``J = curl_h H - eps0 dE/dt`` the monitor reads does not contain
+    current ``J = curl_h (B/mu0) - eps0 dE/dt`` the monitor reads does not contain
     it: the pattern would leave it out.
     """
     if getattr(sim, "_current_moments", None) is None:

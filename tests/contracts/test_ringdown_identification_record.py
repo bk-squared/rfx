@@ -114,7 +114,7 @@ def manufactured(monkeypatch, mode="ports"):
     plan = SimpleNamespace(lane="graded", probe_mode=mode == "probes", probe_keys=keys,
                            identification_keys=probes, _identification_columns=lambda: [
                                by_key[key] for key in probes], port_boundary=None,
-                           wire_port_ids=(3, 11), n_start=64, n_long=32, n_split=112, n_steps=n)
+                           wire_port_ids=(3, 11), n_start=64, n_long=32, n_long_stop=n - 32, n_split=112, n_steps=n)
 
     def host_report(*_):
         report = rd.RingdownReport(n, dt, (64, n), (64 * dt, n * dt), (64, 112), 1., (),
@@ -297,7 +297,7 @@ def test_forward_checks_only_callback_window_bytes(mode):
     n_start, n_long = (window.start for window in record.windows[:2])
     assert 0 < n_long < n_start
     children, ctx = result.ringdown.tree_flatten()
-    assert children[19].shape == (2, 8)
+    assert children[20].shape == (2, 8)
     for row in (n_start, n_long, 0):
         channels = np.array(children[3], copy=True)
         channels[row] = 1
@@ -313,9 +313,9 @@ def test_forward_checks_only_callback_window_bytes(mode):
             with pytest.raises(ValueError, match="callback window sample bytes"):
                 rd.identification_record(changed)
     for index in (0, 1):
-        digest = np.array(children[19], copy=True)
+        digest = np.array(children[20], copy=True)
         digest[index, 0] ^= np.uint32(1)
-        altered = rd.RingdownForwardResult.tree_unflatten(ctx, (*children[:19], digest))
+        altered = rd.RingdownForwardResult.tree_unflatten(ctx, (*children[:20], digest))
         with pytest.raises(ValueError, match="callback window sample bytes"):
             rd.identification_record(result._replace(ringdown=altered))
 
@@ -326,7 +326,7 @@ def test_forward_precondition_failure_has_no_window_digests(monkeypatch):
 
     monkeypatch.setattr(rd.RingdownForward, "_check_solver_step", fail)
     result = box().forward(n_steps=SHORTEST["uniform"], ringdown=spec(), skip_preflight=True)
-    assert len(result.ringdown.tree_flatten()[0]) == 19
+    assert len(result.ringdown.tree_flatten()[0]) == 20
     record = rd.identification_record(result)
     assert record.identification_options == ()
     assert all(w.usage == "skipped" for w in record.windows)
@@ -397,11 +397,12 @@ def test_forward_records_exactly_the_passed_options(monkeypatch):
                            ringdown=spec(guard=0.85, sv_rel=2e-6, unit_tol=3e-6))
     record = rd.identification_record(result)
     assert len(received) == 2
-    by_length = {length: (horizon, passed) for length, horizon, passed in received}
+    by_horizon = {horizon: (length, passed) for length, horizon, passed in received}
     assert [call.window_name for call in record.identification_options] == ["main", "earlier_start"]
+    assert record.windows[0].stop == record.n_record == SHORTEST["uniform"]
     for call, window in zip(record.identification_options, record.windows[:2], strict=True):
-        horizon, passed = by_length[window.stop - window.start]
-        assert horizon == record.n_record == SHORTEST["uniform"]
+        length, passed = by_horizon[window.stop]
+        assert length == window.stop - window.start
         assert set(passed) == OPTIONS - {"series"}
         assert dict(call.arguments) == dict(series=provenance.SeriesReference(window.start, window.stop), **passed)
 
@@ -633,14 +634,17 @@ def test_run_and_forward_identification_records_agree(lane, mode, request):
     r_run = rd.identification_record(run)
     r_fwd = rd.identification_record(forward)
     assert r_run.channels == r_fwd.channels
+    main = r_fwd.windows[0]
     for run_window, fwd_window in zip(r_run.windows[:2], r_fwd.windows[:2], strict=True):
         assert run_window.fit_index_origin_steps == 0
+        assert run_window.stop == r_run.n_record
         assert fwd_window.fit_index_origin_steps == fwd_window.start
-        assert replace(run_window, fit_index_origin_steps=fwd_window.start) == fwd_window
+        assert fwd_window.stop - fwd_window.start == main.stop - main.start
+        assert replace(run_window, fit_index_origin_steps=fwd_window.start, stop=fwd_window.stop) == fwd_window
     assert r_run.dt == r_fwd.dt
     run_calls = {call.window_name: call for call in r_run.identification_options}
     fwd_calls = {call.window_name: call for call in r_fwd.identification_options}
-    bounds = {w.name: (w.start, w.stop) for w in r_run.windows}
+    run_bounds, fwd_bounds = ({w.name: (w.start, w.stop) for w in r.windows} for r in (r_run, r_fwd))
     special = {"series", "n_start", "n_stop"}
     for name in ("main", "earlier_start"):
         run_call, fwd_call = run_calls[name], fwd_calls[name]
@@ -648,9 +652,10 @@ def test_run_and_forward_identification_records_agree(lane, mode, request):
         assert run_call.arguments.keys() == fwd_call.arguments.keys()
         assert {k: v for k, v in run_call.arguments.items() if k not in special} == {
             k: v for k, v in fwd_call.arguments.items() if k not in special}
-        a, b = bounds[name]
+        a, b = run_bounds[name]
         assert {k: run_call.arguments[k] for k in special} == {
             "series": provenance.SeriesReference(0, r_run.n_record), "n_start": a, "n_stop": b}
+        a, b = fwd_bounds[name]
         assert {k: fwd_call.arguments[k] for k in special} == {
             "series": provenance.SeriesReference(a, b), "n_start": 0, "n_stop": b - a}
     assert r_run.series.tobytes() == r_fwd.series.tobytes()
@@ -667,7 +672,7 @@ def test_missing_or_legacy_results_refuse(concrete_probe):
         with pytest.raises(ValueError, match="run identification inputs"):
             rd.identification_record(result._replace(ringdown=legacy))
     children, ctx = concrete_probe.ringdown.tree_flatten()
-    legacy_children = children[:19]
+    legacy_children = children[:20]
     forward = rd.RingdownForwardResult.tree_unflatten(ctx, legacy_children)
     assert forward._channel_digest is None
     with pytest.raises(ValueError, match="callback window sample bytes"):
@@ -705,7 +710,7 @@ def test_traced_refusals(concrete_probe):
 
 def test_pytree_batch_refusal_and_indexing(concrete_probe):
     children, _ = concrete_probe.ringdown.tree_flatten()
-    assert len(children) == 20
+    assert len(children) == 21
     result = jax.jit(jax.vmap(lambda _: concrete_probe))(jnp.arange(2))
     with pytest.raises(ValueError, match=r"tree_map\(lambda a: a\[i\], result\)"):
         rd.identification_record(result)

@@ -169,21 +169,27 @@ def test_base_refusal_returns_product(monkeypatch):
     check_refusal_fallback(ctx, root)
 
 
-@pytest.mark.parametrize('case', ['nonuniform', 'none', 'stamped'])
+def test_graded_mesh_gets_the_port_metal():
+    uniform = scene()._campaign_ctx().metal()
+    ctx = scene(dz_profile=np.full(104, .0005))._campaign_ctx()
+    assert ctx.lane == 'nonuniform'
+    graded = ctx.metal()
+    assert graded.pec_mask.any()
+    np.testing.assert_array_equal(graded.pec_mask, uniform.pec_mask)
+    for a, b in zip(graded.edges, uniform.edges, strict=True):
+        np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize('case', ['none', 'stamped'])
 def test_other_product_fallbacks(monkeypatch, case):
-    if case == 'nonuniform':
-        sim = scene(dz_profile=np.full(80, .0005))
-        ctx = sim._campaign_ctx()
-        assert ctx.lane == 'nonuniform'
+    sim = a1()
+    ctx = sim._campaign_ctx()
+    if case == 'none':
+        monkeypatch.setattr(ctx, 'realized', lambda: None)
     else:
-        sim = a1()
-        ctx = sim._campaign_ctx()
-        if case == 'none':
-            monkeypatch.setattr(ctx, 'realized', lambda: None)
-        else:
-            sim.run(n_steps=1, compute_s_params=False)
-            ctx._realized = sim._coax_geometry[1]
-            assert any(stage.stage == 'coax stamp' for stage in ctx._realized.provenance)
+        sim.run(n_steps=1, compute_s_params=False)
+        ctx._realized = sim._coax_geometry[1]
+        assert any(stage.stage == 'coax stamp' for stage in ctx._realized.provenance)
     monkeypatch.setattr('rfx.model.coax_metal.coax_port_metal', reject_stage)
     check_fallback(ctx)
 

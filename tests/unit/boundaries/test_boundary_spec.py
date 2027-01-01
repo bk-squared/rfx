@@ -28,7 +28,7 @@ class TestBoundary:
         assert Boundary(lo="CPML", hi="cpml") == Boundary(lo="cpml", hi="cpml")
 
     def test_valid_tokens_all_accepted(self):
-        for tok in ("cpml", "upml", "pec", "pmc", "periodic"):
+        for tok in ("cpml", "pec", "pmc", "periodic"):
             b = Boundary.from_string(tok)
             assert b.lo == tok and b.hi == tok
 
@@ -72,16 +72,6 @@ class TestBoundarySpec:
         spec = BoundarySpec.uniform("cpml")
         for _axis, _side, tok in spec.faces():
             assert tok == "cpml"
-
-    def test_cpml_upml_mix_raises(self):
-        with pytest.raises(ValueError, match="cannot mix CPML and UPML"):
-            BoundarySpec(x="cpml", y="upml", z="pec")
-        with pytest.raises(ValueError, match="cannot mix CPML and UPML"):
-            BoundarySpec(
-                x="cpml",
-                y="cpml",
-                z=Boundary(lo="pec", hi="upml"),
-            )
 
     def test_unknown_token_in_spec_raises(self):
         with pytest.raises(ValueError, match="unknown boundary token"):

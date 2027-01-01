@@ -14,13 +14,15 @@ key so the boundary is obvious.
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import numpy as np
 
 from rfx.api import Simulation
+from rfx.errors import ConfigurationWarning
 
-from ._shapes import shape_from_config
+from ._shapes import _SUPPORTED_SHAPES, shape_from_config
 from ._waveforms import waveform_from_config
 
 _KNOWN_TOP_KEYS = {
@@ -114,7 +116,7 @@ def _build_simulation_kwargs(cfg: dict) -> dict:
         if not isinstance(boundary, str):
             raise NotImplementedError(
                 "config 'boundary' supports only the scalar strings "
-                "'pec', 'cpml', or 'upml'; BoundarySpec / per-face boundaries "
+                "'pec' or 'cpml'; BoundarySpec / per-face boundaries "
                 "must be built via the Python API."
             )
         kwargs["boundary"] = boundary
@@ -158,6 +160,20 @@ def _add_materials(sim: Simulation, materials_cfg) -> None:
         sim.add_material(str(name), **{k: float(v) for k, v in props.items()})
 
 
+def _entry_shape(entry, ctx: str, properties: tuple[str, ...]):
+    """Validate declaration keys while preserving unsupported-shape diagnostics."""
+    if not isinstance(entry, dict):
+        raise TypeError(f"{ctx} must be a mapping, got {type(entry).__name__}")
+    allowed = {"shape", "bounds", *properties}
+    unknown = set(entry) - allowed
+    if unknown and ("shape" not in entry or entry["shape"] in _SUPPORTED_SHAPES):
+        raise KeyError(
+            f"{ctx} has unsupported key(s) {sorted(unknown, key=repr)}. "
+            f"Allowed keys are {sorted(allowed)}"
+        )
+    return shape_from_config(entry)
+
+
 def _add_geometry(sim: Simulation, geometry_cfg) -> None:
     if geometry_cfg is None:
         return
@@ -168,10 +184,8 @@ def _add_geometry(sim: Simulation, geometry_cfg) -> None:
         )
     for i, entry in enumerate(geometry_cfg):
         ctx = f"geometry[{i}]"
-        if not isinstance(entry, dict):
-            raise TypeError(f"{ctx} must be a mapping, got {type(entry).__name__}")
+        shape = _entry_shape(entry, ctx, ("material",))
         material = _require(entry, "material", ctx)
-        shape = shape_from_config(entry)
         sim.add(shape, material=str(material))
 
 
@@ -181,9 +195,8 @@ def _add_thin_conductors(sim: Simulation, tc_cfg) -> None:
     A sheet is a footprint on ONE node plane with zero thickness, so the
     front end needs a way to say it: a Box drawn with ``lo == hi`` on its
     normal axis, plus either ``sigma_bulk`` (a PEC or DC-fold sheet) or
-    ``surface_impedance_f0`` (a Leontovich lossy sheet).  Spelling it as a
-    geometry entry instead would make it a VOLUME, which the rasterizer
-    refuses below one cell.
+    ``surface_impedance_f0`` (a Leontovich lossy sheet). For DC films,
+    ``thickness`` sets the sheet resistance independently of the footprint.
 
     Example::
 
@@ -198,13 +211,12 @@ def _add_thin_conductors(sim: Simulation, tc_cfg) -> None:
         raise TypeError(
             f"config 'thin_conductors' must be a list of sheets, got "
             f"{type(tc_cfg).__name__}")
+    properties = ("sigma_bulk", "thickness", "eps_r", "surface_impedance_f0")
     for i, entry in enumerate(tc_cfg):
         ctx = f"thin_conductors[{i}]"
-        if not isinstance(entry, dict):
-            raise TypeError(f"{ctx} must be a mapping, got {type(entry).__name__}")
-        shape = shape_from_config(entry)
+        shape = _entry_shape(entry, ctx, properties)
         kwargs = {}
-        for key in ("sigma_bulk", "thickness", "eps_r", "surface_impedance_f0"):
+        for key in properties:
             if key in entry and entry[key] is not None:
                 kwargs[key] = float(entry[key])
         if "sigma_bulk" not in kwargs and "surface_impedance_f0" not in kwargs:
@@ -213,6 +225,19 @@ def _add_thin_conductors(sim: Simulation, tc_cfg) -> None:
                 "DC-fold sheet) or surface_impedance_f0 (a Leontovich lossy "
                 "sheet); neither was given.")
         sim.add_thin_conductor(shape, **kwargs)
+        _name_default_thickness(ctx, kwargs, sim._thin_conductors[-1])
+
+
+def _name_default_thickness(ctx, given, film) -> None:
+    """Say which thickness sets the resistance of a DC film whose entry gives none."""
+    from rfx.materials.thin_conductor import _PEC_SIGMA_THRESHOLD
+    if "thickness" in given or "surface_impedance_f0" in given or not (
+            given["sigma_bulk"] * film.thickness > 0 and given["sigma_bulk"] < _PEC_SIGMA_THRESHOLD):
+        return
+    warnings.warn(
+        f"{ctx}: no thickness given, so the default of {film.thickness * 1e6:.3g} um (1 oz copper) is used and the "
+        f"film has {film.sheet_resistance:.4g} ohm per square. Give thickness for another film.",
+        ConfigurationWarning, stacklevel=2)
 
 
 def _add_sources(sim: Simulation, sources_cfg) -> None:
@@ -371,6 +396,12 @@ def execution_to_run_kwargs(execution_cfg) -> dict:
 
 def simulation_from_dict(cfg: dict) -> Simulation:
     """Build a :class:`~rfx.api.Simulation` from a config ``dict``.
+
+    A ``geometry`` box takes ``shape``, ``bounds`` and ``material``. Put
+    ``sigma`` in the named material. A ``thin_conductors`` box takes
+    ``shape``, ``bounds``, ``sigma_bulk``, ``thickness``, ``eps_r`` and
+    ``surface_impedance_f0``. Unknown keys raise ``KeyError`` with the
+    entry index. The same rules apply to :func:`simulation_from_yaml`.
 
     The ``execution`` block is ignored here (it only affects ``run``); use
     :func:`execution_to_run_kwargs` or :func:`~rfx.config.runner.run_and_save`

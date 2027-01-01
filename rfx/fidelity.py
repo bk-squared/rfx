@@ -48,13 +48,11 @@ from rfx.realized_geometry import _node_arrays
 
 def _entity_mask(entry, sim, grid, nonuniform, *, pec_volume: bool = False, record=None):
     """Read an entity mask from the public diagnostic record."""
-    collection = sim._thin_conductors if hasattr(entry, "sigma_bulk") else sim._geometry
-    prefix = "thin_conductor" if hasattr(entry, "sigma_bulk") else "geometry"
-    index = next(i for i, candidate in enumerate(collection) if candidate is entry)
+    from rfx.geometry.composite import labels_by_id
+    label = labels_by_id(sim)[id(entry)]
     if record is None:
         record = sim.realized_geometry()
-    row = next(row for row in record.entities
-               if row.label == f"{prefix}[{index}]")
+    row = next(row for row in record.entities if row.label == label)
     if row.mask_error is not None:
         raise ValueError(row.mask_error)
     return vars(row)['mask']
@@ -102,10 +100,15 @@ def _contract_refusals(sim, grid, nonuniform):
             continue
         try:
             classify_pec_entry(entry.shape, coords, centres, sizes,
-                               name=entry.material_name, grid=grid)
+                               name=entry.material_name, part=getattr(entry, "part", None), grid=grid)
         except ValueError as exc:
             out[i] = str(exc)
     return out
+
+
+THICK_METAL_EDGES = ("its size is read at its faces; a free edge is solved up to about a quarter cell longer where no "
+                     "wave runs along it; the phase constant of a trace errs more, so refine its mesh. The edge rule for "
+                     "zero-thickness sheets does not apply to it")
 
 
 def _max_run_length(mask, axis):
@@ -173,7 +176,7 @@ def _report_domain_axes(
 
 
 def _report_entity_axes(
-    area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows,
+    area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows, periodic,
 ):
     axes = []
     clipped_axes = []
@@ -181,7 +184,8 @@ def _report_entity_axes(
         r_lo, r_hi = comparison.bounds_m
         d_lo, d_hi = float(lo[a]), float(hi[a])
         dom_hi = float(domain[a]) if a < len(domain) else 0.0
-        if dom_hi > 0 and (d_lo < -1e-12 or d_hi > dom_hi + 1e-12):
+        moved = _axis_names()[a] in periodic and d_hi - d_lo < dom_hi * (1 - 1e-9)
+        if dom_hi > 0 and not moved and (d_lo < -1e-12 or d_hi > dom_hi + 1e-12):
             clipped_axes.append(_axis_names()[a])
             d_lo, d_hi = max(d_lo, 0.0), min(d_hi, dom_hi)
         cell_m = comparison.cell_size_m
@@ -196,6 +200,9 @@ def _report_entity_axes(
                                     _zero_tie(abs(residual[1]), cell_m) * 1e6),
                   declared_extent_um=(d_hi - d_lo) * 1e6,
                   realized_extent_um=comparison.extent_m * 1e6)
+        solved_edge = comparison.edge_offsets_text
+        if solved_edge:
+            ax["solved_edge"] = solved_edge
         ext = ax["declared_extent_um"]
         ax["cell_um"] = cell_um
         ax["sub_cell"] = bool(ext < cell_um * (1.0 - _SUB_CELL_TIE_REL))
@@ -231,13 +238,13 @@ def _report_entity_axes(
                                f"({100 * worst / ext:.2f}% of the declared "
                                f"{ext:.1f} um extent); {size_txt}",
                         remedy=(
-                            "a sheet's in-plane edge is solved about 0.35 "
-                            "cell beyond its last node, so a node ON the "
-                            "edge is not the fix: put a node 0.35 cell "
-                            "INSIDE the metal with "
-                            "rfx.mesh_edges.edge_aware_profile "
-                            "(non-uniform profile for this axis)"
-                            if sheet_fp is not None else
+                            "a sheet's in-plane edge is solved past its last "
+                            f"node ({solved_edge}), so a node ON the edge is "
+                            "not the fix: put the last node that far INSIDE "
+                            "the metal with rfx.mesh_edges.edge_aware_profile "
+                            "(non-uniform profile for this axis; normal_cell= "
+                            "places it by the rule)"
+                            if sheet_fp is not None and solved_edge and "cells it covers" not in solved_edge else
                             "place a mesh node on this face "
                             "(non-uniform profile) or choose the cell "
                             "size / origin commensurate with it")))
@@ -280,22 +287,24 @@ def _report_entity_axes(
 def _report_entity_material(
     eps, geometry, item, mask, mat_name, pec_mask, sigma_arr, table_rows,
 ):
+    wire = geometry.kind == "wire"
     pec_frac_self = float(np.mean(pec_mask[mask]))
-    realized_conductor = pec_frac_self > 0.5
+    realized_conductor = wire or pec_frac_self > 0.5
     declared_sigma = float(item["material"].get("sigma", 0.0) or 0.0)
     if realized_conductor and mat_name != "pec" and declared_sigma >= 1e6:
         item["findings"].append(dict(
             kind="declared-lossy-realized-pec",
             detail=f"declared as material '{mat_name}' with sigma "
                    f"{item['material'].get('sigma', 0.0):.4g} S/m, but "
-                   f"{100 * pec_frac_self:.0f}% of its cells are realized "
+                   + ("its edges are realized " if wire else
+                      f"{100 * pec_frac_self:.0f}% of its cells are realized ") +
                    "as PEC — the solve has a LOSSLESS perfect conductor, "
                    "not the declared finite conductivity",
             remedy="if conductor loss matters, use the surface-impedance "
                    "path (add_thin_conductor(..., surface_impedance_f0=) "
                    "or the sheet operator); if not, declare 'pec' so the "
                    "model states what it solves"))
-    if realized_conductor:
+    if realized_conductor and not wire:
         item["realized_wall_planes"] = {
             _axis_names()[a]: dict(planes=list(planes),
                                   planes_um=[v * 1e6 for v in table_rows[geometry.label].wall_positions_m[a]])
@@ -303,13 +312,15 @@ def _report_entity_material(
         runs = [_max_run_length(mask, a) for a in range(3)]
         thin_axes = [a for a, r in enumerate(runs) if r == 1]
         if not thin_axes:
-            item["realization"] = "volumetric PEC (>= 2 cells on every axis)"
+            item["realization"] = ("volumetric PEC (>= 2 cells on every axis; "
+                                   + THICK_METAL_EDGES + ")")
         else:
             aname = "+".join(_axis_names()[a] for a in thin_axes)
             item["realization"] = (
                 f"one-cell PEC volume (thin along {aname}): electric "
-                "walls on BOTH bounding node planes, interior shorted")
-    else:
+                "walls on BOTH bounding node planes, interior shorted; "
+                + THICK_METAL_EDGES)
+    elif not wire:
         m = item["material"]
         if m["kind"] == "dielectric":
             inside = eps[mask]
@@ -355,7 +366,61 @@ def _report_entity_material(
     return item
 
 
-def fidelity_report(sim, print_report: bool = True):
+def _smoothed_axes(item, solved, comparison, lo, hi, domain, periodic, mode, plane):
+    """Axes of a dielectric that the run averages over the cells its faces cut: its size is the volume it fills.
+
+    ``solved`` is the row of the averaged body and the labels judged together with it. A Box has a size on each axis.
+    Another body alone in its cells has that of its volume. No size is given where neither is known.
+    """
+    from rfx.model.realization_withheld import NEAR_CURVED, NO_REFERENCE, REPLACED, REPLACED_BESIDE, SHARED
+    row, others = solved
+    ratio, why = None, "the averaged size of this shape is not judged"
+    if row.status in (NEAR_CURVED, SHARED, REPLACED_BESIDE) or row.status.startswith(REPLACED):
+        why = row.status
+    elif row.filled_extents_m is None and others:
+        why += f" on its own: it, or a body beside it, can share cells with {', '.join(others)}"
+    elif row.filled_extents_m is None and mode == "full_tensor":
+        why += ": with the full tensor only a Box has a size to compare"
+    elif row.status == NO_REFERENCE:
+        why += ": no formula gives the volume that its drawing has inside the domain"
+    elif row.integral_comparison is not None:
+        _, drawn, averaged, dimension = row.integral_comparison
+        ratio = (averaged / drawn) ** (1 / dimension)
+    axes = []
+    for a, axis in enumerate(_axis_names()):
+        d_lo, d_hi = float(lo[a]), float(hi[a])
+        if axis in periodic:
+            d_hi = min(d_hi, d_lo + float(domain[a]))
+        elif a < len(domain) and float(domain[a]) > 0:
+            d_lo, d_hi = max(d_lo, 0.0), min(d_hi, float(domain[a]))
+        drawn = d_hi - d_lo
+        size = (None if plane and axis == "z" else row.filled_extents_m[a] if row.filled_extents_m is not None else
+                None if ratio is None else drawn * ratio)
+        ax = dict(axis=axis, declared_um=(d_lo * 1e6, d_hi * 1e6), declared_extent_um=drawn * 1e6,
+                  cell_um=comparison[a].cell_size_m * 1e6, solved_by="subpixel smoothing")
+        if size is None:
+            ax.update(realized_um=ax["declared_um"], realized_extent_um=float("nan"),
+                      face_residual_um=(float("nan"),) * 2,
+                      note="axis-not-solved: a 2D model has no size on z" if plane and axis == "z" else why)
+        else:
+            miss = (size - drawn) / 2
+            ax.update(realized_um=((d_lo - miss) * 1e6, (d_hi + miss) * 1e6), realized_extent_um=size * 1e6,
+                      face_residual_um=(abs(miss) * 1e6,) * 2)
+            if row.filled_extents_m is None:
+                ax["note"] = f"the drawn size scaled by the {row.integral_comparison[0]}, solved over drawn"
+            if drawn > 0 and abs(size / drawn - 1) > 0.01:
+                item["findings"].append(dict(
+                    kind="smoothed-size", axis=axis,
+                    detail=f"SIZE {size * 1e6:.1f} um after subpixel smoothing "
+                           f"({(size - drawn) * 1e6:+.1f} um, {100 * (size / drawn - 1):+.2f}% of the declared "
+                           f"{drawn * 1e6:.1f} um" + (", by volume)" if row.filled_extents_m is None else ")"),
+                    remedy="refine the local cell size"))
+        axes.append(ax)
+    item["axes"] = axes
+    return item
+
+
+def fidelity_report(sim, print_report: bool = True, *, subpixel_smoothing: bool | str = False):
     """Per-entity declared-vs-realized audit; returns a list of dicts.
 
     Findings never predict physics. Each entry reports, in input units:
@@ -385,6 +450,21 @@ def fidelity_report(sim, print_report: bool = True):
 
     A PMC domain face, realized by the odd tangential-H image, is a magnetic
     wall on the E-node mesh plane, not on the half-cell H samples.
+
+    ``subpixel_smoothing`` is the value you will pass to ``run()``. A dielectric
+    is then reported with the size of the averaged body that the run solves
+    (each of its axes says ``solved_by``), not with the whole cells it would
+    fill without smoothing. Bodies of equal ``eps_r`` that lie close to each
+    other can be solved as one. A Box has its own size on each axis where only
+    Boxes are solved together with it, a Cylinder or a Sphere has the size of
+    its volume where it is alone and no wall cuts it. No size is given where
+    the bounds of a later body of another material overlap those of a curved
+    body or of one solved together with it, or leave less than a cell of a
+    Box's section free, nor for any body of a model that gives one shape object
+    to ``add()`` more than once.
+    With ``"full_tensor"`` a curved body has none, nor has a Box whose bounds
+    lie less than 3.6 cells from those of one. An axis without a size says why
+    in its ``note``. What metal covers is not taken off.
     """
     record = sim.realized_geometry()
     from rfx.preflight.realization import context_from_conductors
@@ -403,6 +483,15 @@ def fidelity_report(sim, print_report: bool = True):
     pad_fill_findings = [dict(row) for row in record.pad_fill_findings]
     rows = {row.label: row for row in record.entities}
     table_rows = {row.label: row for row in record.realization_table.rows}
+    solved_rows, solved_table = {}, record.realization_table
+    sections: tuple = ()
+    if subpixel_smoothing:
+        from rfx.geometry.cross_section import section_entries
+        from rfx.model.realization_report import smoothed_rows, with_smoothed_rows
+        solved_rows = smoothed_rows(sim, subpixel_smoothing)
+        from dataclasses import replace
+        solved_table = replace(solved_table, rows=with_smoothed_rows(solved_table.rows, solved_rows))
+        sections = section_entries(sim, grid)
     mats = record.materials
     eps = np.asarray(mats.eps_r, dtype=float)
     sigma_arr = np.asarray(conductivity_envelope(mats), dtype=float)
@@ -412,6 +501,8 @@ def fidelity_report(sim, print_report: bool = True):
     pads = (int(grid.pad_x_lo), int(grid.pad_y_lo), int(grid.pad_z_lo))
     nodes = tuple(n - n[p] for n, p in zip(nodes, pads))
 
+    from rfx.geometry.composite import entry_labels
+    geometry_labels = entry_labels(sim)
     entries = [("geometry", i, e) for i, e in enumerate(sim._geometry)]
     for j, tc in enumerate(getattr(sim, "_thin_conductors", ()) or ()):
         entries.append(("thin_conductor", j, tc))
@@ -420,7 +511,7 @@ def fidelity_report(sim, print_report: bool = True):
 
     is_2d = getattr(grid, "is_2d", False)
     dom_item = dict(entity="domain (the solved box)", findings=[], axes=[])
-    dom_item["realization_table"] = record.realization_table
+    dom_item["realization_table"] = solved_table
     if nonuniform and getattr(sim, "_interface_eps", "sampled") == "dual_average":
         dom_item["interface_eps_rule"] = sim._interface_eps
     dom_item = _report_domain_axes(
@@ -433,7 +524,7 @@ def fidelity_report(sim, print_report: bool = True):
     pec_faces_by_entity: dict = {}
 
     for kind_src, i, entry in entries:
-        label = f"{kind_src}[{i}]"
+        label = geometry_labels[i] if kind_src == "geometry" else f"{kind_src}[{i}]"
         row = table_rows[label]
         if row.status.startswith("not represented:"):
             report.append(dict(entity=label, findings=[dict(
@@ -447,7 +538,7 @@ def fidelity_report(sim, print_report: bool = True):
             name = (f"thin_conductor[{i}] sigma_bulk={sig:.3g} S/m"
                     f" -> {mat_name}")
         else:
-            name = f"geometry[{i}] '{entry.material_name}'"
+            name = f"{label} '{entry.material_name}'"
             mat_name = entry.material_name
         bounds = row.declared_bounds_m
         if bounds is None:
@@ -499,6 +590,11 @@ def fidelity_report(sim, print_report: bool = True):
                     declared_lo=tuple(float(v) for v in lo),
                     declared_hi=tuple(float(v) for v in hi),
                     n_cells=row.occupancy_count, findings=[])
+        if geometry.kind == "wire":
+            item.update(n_cells=geometry.n_cells, radius_m=float(entry.shape.radius),
+                        edge_counts=geometry.edge_counts,
+                        realization="thin-wire self field outside other metal" if entry.shape.radius else
+                        "lattice filament")
         area_sheet = row.model == "solved sheet edges" and not boxlike
         if area_sheet:
             item.update(declared_area_m2=row.declared_area_m2,
@@ -508,7 +604,7 @@ def fidelity_report(sim, print_report: bool = True):
             from rfx.preflight.pec_geometry import _SHEET_EFFECTIVE_SIZE_TOL
 
             verdict = sheet_area_finding(
-                SheetSizeMetrics(row.realized_area_m2, row.declared_area_m2),
+                SheetSizeMetrics(row.realized_area_m2, row.declared_area_m2, (), row.edge_offsets),
                 sim._snap, _SHEET_EFFECTIVE_SIZE_TOL)
             if verdict is not None:
                 code, severity, detail = verdict
@@ -525,7 +621,7 @@ def fidelity_report(sim, print_report: bool = True):
         if sheet_fp is not None:
             item["n_cells"] = 0
             item["n_sheet_nodes"] = row.occupancy_count
-        if item["n_cells"] == 0 and sheet_fp is None:
+        if item["n_cells"] == 0 and sheet_fp is None and not (geometry.kind == "wire" and any(geometry.edge_counts)):
             item["findings"].append(dict(
                 kind="absent",
                 detail="rasterizes to ZERO cells — this entity does not exist "
@@ -598,7 +694,7 @@ def fidelity_report(sim, print_report: bool = True):
             if n_ov > 0:
                 contributors.sort()
                 who = ", ".join(
-                    f"geometry[{m}] '{sim._geometry[m].material_name}' "
+                    f"{geometry_labels[m]} '{sim._geometry[m].material_name}' "
                     f"({n_m} "
                     f"{'faces' if m in pec_faces_by_entity else 'cells'})"
                     for m, n_m in contributors)
@@ -654,7 +750,7 @@ def fidelity_report(sim, print_report: bool = True):
                             "that conductor is still possible"),
                     remedy="fix that conductor's shape so it rasterizes, "
                            "then re-run fidelity_report"))
-        if pec_assembled:
+        if pec_assembled and geometry.kind != "wire":
             if sheet_fp is None:
                 pec_before |= mask
                 pec_cells_by_entity[i] = np.flatnonzero(mask)
@@ -663,6 +759,9 @@ def fidelity_report(sim, print_report: bool = True):
                 pec_faces_by_entity[i] = (
                     normal, _sheet_contact_faces_flat(sheet_fp, normal))
         pad_hit = []
+        ends = [length if name in (getattr(grid, "periodic_axes", "") or "") else
+                float(nodes[a][len(nodes[a]) - 1 - getattr(grid, f"pad_{name}_hi")])
+                for a, (name, length) in enumerate(zip("xyz", domain))]
         for a in range(3):
             idx = np.where(mask.any(axis=tuple(x for x in range(3) if x != a)))[0]
             drawn_in_pad = (
@@ -672,7 +771,7 @@ def fidelity_report(sim, print_report: bool = True):
             if len(idx) and (drawn_in_pad
                              or nodes[a][idx.min()] < -1e-12
                              or nodes[a][idx.max() + (row.record_axes[a].cell_range is not None)]
-                             > domain[a] + 1e-12):
+                             > ends[a] + 1e-12):
                 pad_hit.append(_axis_names()[a])
         if pad_hit:
             item["findings"].append(dict(
@@ -683,8 +782,14 @@ def fidelity_report(sim, print_report: bool = True):
                 remedy="keep the body inside the domain, or enlarge the "
                        "domain so the absorber stays empty"))
 
-        item = _report_entity_axes(
-            area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows)
+        periodic = getattr(grid, "periodic_axes", "") or ""
+        if label in solved_rows:
+            low, high = sections[i].shape.bounding_box()
+            item = _smoothed_axes(item, solved_rows[label], table_rows[label].record_axes, (*low[:2], lo[2]),
+                                  (*high[:2], hi[2]), domain, periodic, subpixel_smoothing, is_2d)
+        else:
+            item = _report_entity_axes(
+                area_sheet, boxlike, domain, geometry, hi, item, lo, sheet_fp, table_rows, periodic)
 
         if kind_src == "geometry" and i in refused:
             item["realization"] = "REFUSED by the lattice ownership contract (docs/public/model/conductors.mdx)"
@@ -693,8 +798,8 @@ def fidelity_report(sim, print_report: bool = True):
                 detail=refused[i],
                 remedy="declare a sheet (a zero-thickness Box, or "
                        "add_thin_conductor), a radius=0 PolylineWire for a "
-                       "legacy filament, or resolve the thickness and any "
-                       "positive wire radius with the mesh (a >= 0.5*d for wires)"))
+                       "legacy filament, a thin-wire radius from 0.005 of the smaller mean transverse width to the lattice radius, "
+                       "or a resolved volume"))
         if kind_src == "thin_conductor" and i in refused_tc:
             item["findings"].append(dict(
                 kind="refused-by-run",
@@ -703,7 +808,7 @@ def fidelity_report(sim, print_report: bool = True):
         if sheet_spec is not None:
             a, k = sheet_spec.normal_axis, sheet_spec.plane
             z_k = float(nodes[a][k])
-            n_nodes = int(sheet_spec.footprint.sum())
+            n_nodes = row.occupancy_count
             mid = 0.5 * (item["declared_lo"][a] + item["declared_hi"][a])
             from rfx._internal._periodic import plane_coordinate
             matched_mid = plane_coordinate(grid, a, mid)
@@ -731,6 +836,7 @@ def fidelity_report(sim, print_report: bool = True):
             info[f"{axis.axis}_node_indices"] = axis.node_range
             info[f"{axis.axis}_edges_m"] = axis.bounds_m
             info[f"{axis.axis}_span_m"] = axis.extent_m
+            info[f"{axis.axis}_edge_text"] = axis.edge_offsets_text
         a = int(info["normal_axis"])
         k = int(info["plane_index"])
         others = tuple(b for b in range(3) if b != a)
@@ -754,7 +860,9 @@ def fidelity_report(sim, print_report: bool = True):
                  node_indices=info[f"{_axis_names()[t]}_node_indices"],
                  realized_lo_um=info[f"{_axis_names()[t]}_edges_m"][0] * 1e6,
                  realized_hi_um=info[f"{_axis_names()[t]}_edges_m"][1] * 1e6,
-                 realized_extent_um=info[f"{_axis_names()[t]}_span_m"] * 1e6)
+                 realized_extent_um=info[f"{_axis_names()[t]}_span_m"] * 1e6,
+                 **({"solved_edge": info[f"{_axis_names()[t]}_edge_text"]}
+                    if info[f"{_axis_names()[t]}_edge_text"] else {}))
             for t in others]
         report.append(item)
 
@@ -778,7 +886,8 @@ def fidelity_report(sim, print_report: bool = True):
     if assembled_wires:
         dom_item["findings"].append(dict(
             kind="wire-not-audited",
-            detail=f"{len(assembled_wires)} PEC filament(s) (sub-cell "
+            detail=f"{sum(bool(w.radius) for w in assembled_wires)} with physical radius among "
+                   f"{len(assembled_wires)} PEC filament(s) (sub-cell "
                    "PolylineWire) are realized as lattice edges and own no "
                    "cell, so this report's per-entity cell audit says nothing "
                    "about them",
@@ -827,6 +936,9 @@ def _format_axis_line(ax: dict) -> str:
             f"{ax['realized_hi_um']:.1f}] um"
             f" | extent {ax['realized_extent_um']:.1f} um"
         )
+    if np.isnan(ax["realized_extent_um"]):
+        return (f"    {ax['axis']}: declared [{ax['declared_um'][0]:.1f}, {ax['declared_um'][1]:.1f}] um"
+                f" | extent {ax['declared_extent_um']:.1f} um, solved extent not given")
     return (
         f"    {ax['axis']}: declared "
         f"[{ax['declared_um'][0]:.1f}, {ax['declared_um'][1]:.1f}] um"
@@ -853,10 +965,14 @@ def _print(report):
                   + ", ".join(it["continued_faces"]))
         if "n_sheet_nodes" in it:
             print(f"    sheet nodes: {it['n_sheet_nodes']} (owns no cell)")
+        elif "edge_counts" in it:
+            print(f"    edges along x, y, z: {', '.join(map(str, it['edge_counts']))} (owns no cell)")
         elif "n_cells" in it:
             print(f"    cells: {it['n_cells']}")
         for ax in it.get("axes", []):
             print(_format_axis_line(ax))
+            if ax.get("solved_edge"):
+                print(f"      solved past the last node: {ax['solved_edge']}")
             if ax.get("note"):
                 print(f"       note: {ax['note']}")
             walls = it.get("realized_wall_planes", {}).get(ax["axis"])

@@ -234,27 +234,26 @@ def test_parameter_tracers_keep_geometry_checks(lane, parameter, value):
 
 
 @pytest.mark.parametrize('lane', ['uniform', 'normal'])
-def test_plain_grad_copper_retains_concrete_pec_products(lane):
+def test_pec_film_refuses_inactive_conductivity(lane):
+    from rfx._traced_inputs import TracedStaticInput
+
     sim, grid, disc = model(lane)
     conductor = replace(sim._thin_conductors[0], shape=Box(*disc.bounding_box()))
-    observed = []
 
     def total(sigma):
         sim._thin_conductors[0] = replace(conductor, sigma_bulk=sigma)
         sheets = []
         cells = assemble_cells(sim, grid, pec_sheets=sheets)[0]
         assert len(sheets) == 1
-        observed.append((cells.sigma, sheets[0].footprint))
+        assert np.any(sheets[0].footprint)
         return jnp.sum(cells.sigma)
 
     try:
-        concrete = total(5.8e7)
-        value, derivative = jax.value_and_grad(total)(5.8e7)
+        assert float(total(5.8e7)) == 0
+        with pytest.raises(TracedStaticInput, match="add_thin_conductor.*sigma_bulk.*PEC"):
+            jax.value_and_grad(total)(5.8e7)
     finally:
         sim._thin_conductors[0] = conductor
-    assert float(concrete) == float(value) == float(derivative) == 0
-    for before, traced in zip(observed[0], observed[1]):
-        np.testing.assert_array_equal(before, traced)
 
 
 @pytest.mark.parametrize('snap', ['strict', 'declared'])

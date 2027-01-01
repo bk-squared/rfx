@@ -50,17 +50,17 @@ def update_e_debye(
         hx, hy, hz, dx, periodic, bloch=bloch, boundary=boundary, scale_after=True, frame=frame, owned=owned)
 
     ex_new, px_new = debye_e_component(coeffs, 0, state.ex, curl_x,
-                                       debye_state.px, _fdtype, _pdtype)
+                                       debye_state.px, _fdtype, _pdtype, debye_state.box)
     ey_new, py_new = debye_e_component(coeffs, 1, state.ey, curl_y,
-                                       debye_state.py, _fdtype, _pdtype)
+                                       debye_state.py, _fdtype, _pdtype, debye_state.box)
     ez_new, pz_new = debye_e_component(coeffs, 2, state.ez, curl_z,
-                                       debye_state.pz, _fdtype, _pdtype)
+                                       debye_state.pz, _fdtype, _pdtype, debye_state.box)
 
     new_fdtd = state._replace(
         ex=ex_new, ey=ey_new, ez=ez_new,
         step=state.step + 1,
     )
-    new_debye = DebyeState(px=px_new, py=py_new, pz=pz_new)
+    new_debye = debye_state._replace(px=px_new, py=py_new, pz=pz_new)
 
     return new_fdtd, new_debye
 
@@ -109,25 +109,25 @@ def update_e_lorentz(
         hx, hy, hz, dx, periodic, bloch=bloch, boundary=boundary, scale_after=True, frame=frame, owned=owned)
 
     px_new, vx_new = lorentz_p_component(coeffs, 0, state.ex, lor_state.px,
-                                 lor_state.vx, _pdtype)
+                                 lor_state.vx, _pdtype, lor_state.box)
     py_new, vy_new = lorentz_p_component(coeffs, 1, state.ey, lor_state.py,
-                                 lor_state.vy, _pdtype)
+                                 lor_state.vy, _pdtype, lor_state.box)
     pz_new, vz_new = lorentz_p_component(coeffs, 2, state.ez, lor_state.pz,
-                                 lor_state.vz, _pdtype)
+                                 lor_state.vz, _pdtype, lor_state.box)
 
     dpx = jnp.sum(vx_new, axis=0)
     dpy = jnp.sum(vy_new, axis=0)
     dpz = jnp.sum(vz_new, axis=0)
 
-    ex_new = lorentz_e_component(coeffs, 0, state.ex, curl_x, dpx, _fdtype)
-    ey_new = lorentz_e_component(coeffs, 1, state.ey, curl_y, dpy, _fdtype)
-    ez_new = lorentz_e_component(coeffs, 2, state.ez, curl_z, dpz, _fdtype)
+    ex_new = lorentz_e_component(coeffs, 0, state.ex, curl_x, dpx, _fdtype, lor_state.box)
+    ey_new = lorentz_e_component(coeffs, 1, state.ey, curl_y, dpy, _fdtype, lor_state.box)
+    ez_new = lorentz_e_component(coeffs, 2, state.ez, curl_z, dpz, _fdtype, lor_state.box)
 
     new_fdtd = state._replace(
         ex=ex_new, ey=ey_new, ez=ez_new,
         step=state.step + 1,
     )
-    new_lor = LorentzState(
+    new_lor = lor_state._replace(
         px=px_new, py=py_new, pz=pz_new,
         vx=vx_new, vy=vy_new, vz=vz_new,
     )

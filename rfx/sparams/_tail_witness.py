@@ -9,36 +9,72 @@ from collections.abc import Mapping
 from functools import partial
 from typing import NamedTuple
 
+import rfx.ringdown as _ringdown
 from rfx.ringdown import (_identify, judge_growing_poles, _static_pole,
                           _fit_residues, _fit_host_residue_domain, RingdownPole)
 from rfx.measurement.record_end import (IdentificationOps, TailShareWitness,
                                          _pole_contributions as _record_pole_contributions,
-                                         _rounding_only_records, merge_growing_poles, record_end_error)
+                                         _rounding_only_records, record_end_error)
+from rfx.measurement.ringdown_resolution import merge_growing_poles
 from rfx.measurement.ringdown_resolution import merge_undamped_poles
+
+def _witness_memory_bound():
+    """The identification bound read at call time, validated as identification validates it."""
+    from rfx.ringdown._pencil import _validate_memory_bound
+
+    bound = _ringdown.IDENTIFY_MEMORY_BOUND_BYTES
+    _validate_memory_bound(bound)
+    return bound
+
+
+class _ThinnedReading:
+    """Identify on the largest thinning that fits, and note whether that differs from the plan."""
+
+    def __init__(self, identify):
+        self._identify = identify
+        self.changed = self.refused = False
+
+    def identify(self, series, dt, n_start, n_stop, *, freq_max, **options):
+        shape = int(n_stop) - int(n_start), float(dt), float(freq_max), np.atleast_2d(series.T).shape[0]
+        plan = _ringdown._identification_plan
+        thin = plan(*shape, thin=True)[0] != plan(*shape)[0]
+        self.changed |= thin
+        try:
+            return self._identify(series, dt, n_start, n_stop, freq_max=freq_max,
+                                  **options, **({'thin': True} if thin else {}))
+        except Exception:
+            self.refused |= thin
+            raise
+
 
 _IDENTIFICATION = IdentificationOps(
     partial(_identify, svd="partial"), judge_growing_poles, _static_pole, _fit_residues,
-    RingdownPole, _fit_host_residue_domain)
+    RingdownPole, _fit_host_residue_domain, _witness_memory_bound, _ThinnedReading)
 _pole_contributions = partial(_record_pole_contributions, identification=_IDENTIFICATION)
 
 
 def tail_share_witness(records, dt, source_end, freqs, *, freq_max, rounding_groups=None,
                        _record_results=None, known_drives=None, n_record=None,
-                       scale_groups=None, _channel_labels=None, reader=None,
-                       echo_bound: Mapping[str, float | str | None] | None = None):
+                       scale_groups=None, _channel_labels=None, reader=None, _modal_read=None,
+                       echo_bound: Mapping[str, float | str | None] | None = None, closing_bound=None):
     """Delegate the record-end rule, retaining the identity reader by default."""
     result = record_end_error(
         records, dt, source_end, freqs, identification=_IDENTIFICATION, freq_max=freq_max,
         rounding_groups=rounding_groups, _record_results=_record_results,
         known_drives=known_drives, n_record=n_record, scale_groups=scale_groups,
-        _channel_labels=_channel_labels, reader=reader)
+        _channel_labels=_channel_labels, reader=reader, _modal_read=_modal_read,
+        closing_bound=closing_bound if echo_bound is None else echo_bound)
     from rfx.measurement.record_end import with_echo_bound
     _, detail = with_echo_bound(result.db, result._asdict(), echo_bound, dt)
     return result._replace(**{key: value for key, value in detail.items() if key in result._fields})
 
 
-def result_read_bins(result):
-    """Collect the frequency bins stored by a result's spectral channels."""
+def result_read_bins(result, *, fields_only=False):
+    """Collect the frequency bins stored by a result's spectral channels.
+
+    Each frequency once: in the order of ``result.freqs`` when no other output
+    reads a further one, ascending otherwise.
+    """
     from rfx.core.jax_utils import is_tracer
 
     values = []
@@ -47,16 +83,26 @@ def result_read_bins(result):
         if value is not None and not is_tracer(value):
             values.extend(np.asarray(value, dtype=float).reshape(-1))
 
-    add(getattr(result, 'freqs', None))
+    if not fields_only:
+        add(getattr(result, 'freqs', None))
     for field in ('ntff_box', 'current_moment_monitor'):
         add(getattr(getattr(result, field, None), 'freqs', None))
-    for field in ('dft_planes', 'flux_monitors', 'waveguide_ports'):
+    for field in ('dft_planes', 'flux_monitors'):
         for obj in (getattr(result, field, None) or {}).values():
             add(getattr(obj, 'freqs', None))
+    if fields_only:
+        return np.unique(values)
+    for port in (getattr(result, 'waveguide_ports', None) or {}).values():
+        add(getattr(port, 'freqs', None))
     for field in ('wire_port_sparams', 'lumped_port_sparams'):
         for meta, _ in (getattr(result, field, None) or ()):
             add(getattr(meta, 'freqs', None))
-    return np.unique(values)
+    ascending = np.unique(values)
+    declared = getattr(result, 'freqs', None)
+    if declared is None or is_tracer(declared):
+        return ascending
+    ordered = np.array(list(dict.fromkeys(np.asarray(declared, dtype=float).reshape(-1).tolist())))
+    return ordered if ordered.size == ascending.size else ascending
 
 
 class SettlingChannels(NamedTuple):
@@ -81,12 +127,13 @@ def port_record_witness(records, dt, source_end, freqs, *, freq_max, reader=None
     Drive witnesses are host reports: their bound retains scalar values,
     including the exact float32 values returned by the realized reduction.
     """
+    from rfx.measurement.port_time import recorded_values
     from rfx.sparams._settling_groups import port_column_groups
 
     records = tuple(records)
     groups, labels = port_column_groups(records)
     channels = SettlingChannels(
-        tuple((record.id, record.samples) for record in records),
+        tuple((record.id, recorded_values(record.samples)) for record in records),
         dt, source_end, freqs, freq_max)
     result = channels.witness(scale_groups=groups, _channel_labels=labels, reader=reader)
     from rfx.measurement.record_end import with_echo_bound
@@ -113,10 +160,12 @@ def msl_time_channels(plane_records, voltage_names, current_names, stencils,
     """Project recorded planes onto the MSL voltage ladders and loop currents."""
     from types import SimpleNamespace
 
+    from rfx.measurement.port_time import recorded_values
     from rfx.sparams._common import _collocated_msl_h, msl_modal_voltage
     from rfx.sources.msl_port import msl_loop_current
 
     regions = regions or {}
+    plane_records = {name: recorded_values(value) for name, value in plane_records.items()}
     planes = {name: SimpleNamespace(accumulator=value) for name, value in plane_records.items()}
     records = []
     for p, meta in enumerate(metas):
@@ -149,15 +198,25 @@ def msl_time_channels(plane_records, voltage_names, current_names, stencils,
             da, db = meta['a_arr'][n0:n1], meta['b_arr'][w0:w1]
         channels.append(np.asarray(msl_loop_current(
             ha, hb, j_lo=j0, j_hi=j1, k_trace_lo=k0, k_trace_hi=k1,
-            dy_arr=da, dz_arr=db, direction=directions[p])))
+            dy_arr=da, dz_arr=db, direction=directions[p], half=meta.get('half'))))
         records.append((f'msl{p}/V_I', np.column_stack(channels)))
     return records
 
 
 def combine_witness_details(*rows):
     """Combine witnesses for spectra assembled from multiple runs."""
-    missing = [row for row in rows if row['status'] in {'absent', 'undetermined'}]
-    worst = missing[0] if missing else max(rows, key=lambda row: row['db'])
+    required = [row for row in rows if row.get('selection') != 'withheld']
+    if not required:
+        return {**rows[0], 'runs': rows}
+    missing = [row for row in required if row['status'] in {'absent', 'undetermined'}]
+    incomplete = [row for row in missing if not row.get('modal_growth_only')]
+    failures = [row for row in required if row['status'] == 'fail']
+    if incomplete:
+        worst = incomplete[0]
+    elif failures:
+        worst = max(failures, key=lambda row: row['db'])
+    else:
+        worst = missing[0] if missing else max(required, key=lambda row: row['db'])
     return {**worst, 'reason': '; '.join(row['reason'] for row in missing),
             'growing_poles': merge_growing_poles(*(row.get('growing_poles', ()) for row in rows)),
             'undamped_poles': merge_undamped_poles(*(row.get('undamped_poles', ()) for row in rows)),

@@ -115,10 +115,18 @@ dataset.to_csv("sweep_metrics.csv")
 
 ## Material values in one batched run
 
-When only material values change, the grid is the same for every case, and
-`vmap_material_sweep` runs all of them as one batched simulation with
-`jax.vmap`. On a GPU this is much faster than a loop. Name the parameter as
-`"<material>.<property>"`, or just `"eps_r"`, `"sigma"` or `"mu_r"`:
+When material values share a mesh, `vmap_material_sweep` can run them
+as one batch with `jax.vmap`. On a GPU this can be much faster than a loop.
+Name the parameter as
+`"<material>.<property>"`, or just `"eps_r"`, `"sigma"` or `"mu_r"`.
+
+The last dielectric placed in an overlap owns that volume. A named sweep
+changes only the selected material's remaining volume. A bare property
+changes every placed dielectric except exact vacuum, including library
+materials and initially lossless dielectrics. Adding a flux monitor keeps
+the same selection. If any conductivity changes which material is PEC,
+even through float32 rounding, the sweep automatically rebuilds and runs
+each case in turn. This takes longer because the cases cannot share a scan.
 
 ```python
 from rfx import vmap_material_sweep
@@ -134,16 +142,23 @@ choose it. The fast path takes a uniform mesh with PEC, CPML or periodic walls,
 materials without poles, PEC shapes, sheets and wires, soft sources, point
 probes and DFT plane probes. A model with a port of any kind, a plane wave
 (TFSF), Debye, Lorentz or Drude poles, a lumped RLC element, a surface-impedance
-sheet (`surface_impedance_f0=`), a flux monitor, an NTFF box, UPML or a graded
+sheet (`surface_impedance_f0=`), a flux monitor, an NTFF box or a graded
 mesh falls back to running the cases one by one through `run()`, with a
 `ConfigurationWarning`. `run()` then applies its own refusals: a coaxial port,
 or more than one waveguide port, is refused after the warning.
+
+`vmap_material_sweep` also takes `num_periods=` in place of `n_steps=`. Without
+`dx=`, the sweep checks each value's mesh and time step before batching.
+If the mesh changes, the cases run one at a time. If any value needs
+a different step count from the declared model, even in a one-value sweep,
+the call refuses `num_periods=` and reports each count. Pass `Simulation(dx=...)`, or an `n_steps=` and read each
+value's time step in `vsweep.dt`.
 
 A model that takes the fast path is refused, not run one by one, when it holds
 an input the fast path does not carry: among them a Kerr material, a PMC face,
 conformal PEC, a refined region (`add_refinement`), `stencil_order=4` and a
 precision other than `float32`. The
-[support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)
+[support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md)
 names each one under `vmap_sweep_batched`. A current-moment monitor is refused
 on either route, and so is `add_wall_loss` on a uniform mesh.
 
@@ -193,7 +208,9 @@ How resume decides what to skip:
   file), pass a new `run_fingerprint="..."`.
 - After an update of rfx, also pass a new `run_fingerprint`, or `resume=False`. A new
   version can change results, and a resumed sweep otherwise keeps the metrics that
-  the old version computed.
+  the old version computed. rfx warns when a kept case comes from another version or
+  from an unknown one. The manifest names it per case in `rfx_version`, which is
+  `null` where an older sweep did not record it.
 - The runner stops at the first failure. Pass `continue_on_error=True` to record
   failed cases with `status="failed"` and carry on.
 
@@ -217,7 +234,7 @@ for i, (params, result) in enumerate(results):
 
 A Touchstone file is an exchange format, not a validation. Check the port type
 in the
-[S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters)
+[S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters)
 before you rely on the numbers.
 
 ## Limits

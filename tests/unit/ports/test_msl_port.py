@@ -12,7 +12,7 @@ import pytest
 
 from rfx.api import Simulation
 from rfx.grid import Grid
-from rfx.core.yee import MaterialArrays
+from rfx.core.yee import MaterialArrays, cell_totals
 from rfx.sources.msl_port import (
     MSLPort,
     _msl_yz_cells,
@@ -100,7 +100,7 @@ def test_setup_msl_port_total_resistance():
     out = setup_msl_port(grid, port, materials)
     expected_sigma = (n_z * dz) / (Z0 * n_y * dx * dy)
 
-    sigma_arr = np.asarray(out.sigma)
+    sigma_arr = np.asarray(cell_totals(out, "sigma"))
     for (i, j, k) in cells:
         assert sigma_arr[i, j, k] == pytest.approx(expected_sigma, rel=1e-6)
 

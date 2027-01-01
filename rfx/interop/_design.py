@@ -50,7 +50,7 @@ before or after the driver call.
 
 Mesh reads resolve auto-configuration from the current static declaration.
 Export therefore records the same resolved dx/profile/domain before or after
-run or preflight. The resolution cache is derived state, never serialized.
+run or preflight, with an automatic dx as fitted to the walls and periods. The resolution cache is derived state, never serialized.
 
 Relationship to the other rfx setup serialisers
 -----------------------------------------------
@@ -109,8 +109,10 @@ from __future__ import annotations
 
 from rfx.sources.tfsf_discrete_plane_wave import document_fields
 
+import copy
 import dataclasses
 import json
+import warnings
 from typing import Any, NamedTuple
 
 import jax
@@ -125,12 +127,14 @@ from rfx.api._spec import (
     _GeometryEntry,
     _MSLPortEntry,
     _PortEntry,
+    _EdgeVoltageProbeEntry,
     _ProbeEntry,
     _TFSFEntry,
     _WaveguidePortEntry,
 )
 from rfx.boundaries.spec import BoundarySpec
 from rfx.core.jax_utils import is_tracer
+from rfx.geometry.composite import drawn_entries, drawn_groups
 from rfx.interop._design_codec import (
     _ARRAY, _ARRAY_CONTAINERS, _F, _INT, _NUM, _STR,
     _array_from_dict, _array_to_dict, _dump_entry, _integer, _integer_vector,
@@ -332,16 +336,23 @@ _TERMINATES = _F(
 )
 
 
+def _document_entries(sim, collection):
+    """The registered entries behind each entry of the document."""
+    if collection == "_geometry":
+        return drawn_groups(sim)
+    return [[entry] for entry in getattr(sim, collection)]
+
+
 def _termination_inputs(sim, references):
     from rfx.geometry.port_termination import ConductorReference
     if references is None:
         return None
     values = []
     for collection, index in references:
-        entries = getattr(sim, collection)
+        entries = _document_entries(sim, collection)
         if index >= len(entries):
             raise _refuse(f"terminates: unknown {collection} entry {index}")
-        values.append(ConductorReference(collection, entries[index]))
+        values.extend(ConductorReference(collection, entry) for entry in entries[index])
     return values
 
 
@@ -350,9 +361,9 @@ def _ports_with_termination_indices(sim, ports):
     for port in ports:
         references = None if port.terminates is None else []
         for ref in port.terminates or ():
-            index = next((i for i, entry in enumerate(getattr(sim, ref.collection))
-                          if entry is ref.entry), None)
-            if index is not None:
+            index = next((i for i, entries in enumerate(_document_entries(sim, ref.collection))
+                          if any(entry is ref.entry for entry in entries)), None)
+            if index is not None and (ref.collection, index) not in references:
                 references.append((ref.collection, index))
         yield (dataclasses.replace(port, terminates=references)
                if dataclasses.is_dataclass(port) else port._replace(terminates=references))
@@ -377,6 +388,7 @@ _PROBE_FIELDS: dict[str, _F] = {
     "position": _vec(3),
     "component": _STR,
 }
+_PROBE_DOCUMENT_FIELDS: dict[str, _F] = {**_PROBE_FIELDS, "edge_voltage": _BOOL}
 
 _THIN_CONDUCTOR_FIELDS: dict[str, _F] = {
     "shape": _SHAPE,
@@ -452,6 +464,7 @@ _WAVEGUIDE_PORT_FIELDS: dict[str, _F] = {
     "n_modes": _INT,
     "waveform": _STR,
     "mode_profile": _STR,
+    "incident_table_tol": _opt(_NUM),
 }
 
 _FLOQUET_PORT_FIELDS: dict[str, _F] = {
@@ -545,6 +558,13 @@ def _dump_list(
     ]
 
 
+def _dump_probes(probes):
+    """The probes, a port meter's marked as reading the edge voltage instead of the field."""
+    plain = _dump_list([_ProbeEntry(**vars(p)) if isinstance(p, _EdgeVoltageProbeEntry) else p for p in probes],
+                       _PROBE_FIELDS, _ProbeEntry, what="_probes")
+    return [{**entry, "edge_voltage": True} if isinstance(p, _EdgeVoltageProbeEntry) else entry
+            for p, entry in zip(probes, plain)]
+
 
 _OPTIONAL_SOLVER_DEFAULTS = {"snap": "strict", "pec_occupancy_model": "edge_keep"}
 
@@ -634,6 +654,7 @@ def _msl_ports_with_resolved_offsets(sim: Any) -> list[Any]:
 
 from rfx.boundaries.serialization import (
     predict_legacy_spec as _predict_legacy_spec, export_spec, restore_legacy_boundary, design_constructor_boundary,
+    with_declared_names, declared_side_faces,
 )
 
 
@@ -645,6 +666,7 @@ def _dump_boundary(sim: Any) -> dict[str, Any]:
             f"the design document treats the spec as authoritative"
         )
     return {
+        **declared_side_faces(sim),
         "spec": spec.to_dict(),
         "legacy": {
             "boundary": check_text(sim._boundary, what="_boundary"),
@@ -664,7 +686,7 @@ class _BoundaryPlan(NamedTuple):
     legacy_views: dict | None
 
 
-def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False) -> _BoundaryPlan:
+def _plan_boundary(payload: dict, *, has_floquet: bool) -> _BoundaryPlan:
     """Choose the construction path that reproduces a recorded boundary state.
 
     ``Simulation`` accepts either a ``BoundarySpec`` (authoritative; the
@@ -677,6 +699,10 @@ def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False)
     therefore means reproducing the path, which is decided from the document
     rather than guessed.
     """
+    payload = dict(payload)
+    faces_declared = payload.pop("faces_declared", False)
+    if faces_declared is not False and faces_declared is not True:
+        raise _refuse(f"boundary.faces_declared must be true or false, got {faces_declared!r}")
     _require_exact_keys(payload, {"spec", "legacy"}, what="boundary")
     spec_payload = payload["spec"]
     if not isinstance(spec_payload, dict):
@@ -717,7 +743,7 @@ def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False)
     common = {"cpml_kappa_max": kappa}
 
     derived_scalar = spec.absorber_type or "pec"
-    derived_layers = cpml_layers if derived_scalar in ("cpml", "upml") else 0
+    derived_layers = cpml_layers if derived_scalar == "cpml" else 0
     spec_periodic = spec.periodic_axes()
     periodic_ok = spec_periodic == periodic or (has_floquet and spec_periodic == "")
     if (
@@ -727,7 +753,8 @@ def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False)
         and periodic_ok
     ):
         return _BoundaryPlan(
-            kwargs={"boundary": design_constructor_boundary(spec, scalar, pec_faces, keeps_shorthand=has_floquet or open_tfsf), "cpml_layers": cpml_layers, **common},
+            kwargs={"boundary": design_constructor_boundary(spec, scalar, pec_faces, keeps_shorthand=not faces_declared),
+                    "cpml_layers": cpml_layers, **common},
             legacy_views=None,
         )
 
@@ -761,6 +788,11 @@ _SOFT_SOURCE_PINNED_DEFAULTS: dict[str, Any] = {
     "reference_plane_cells": None,
     "terminates": (),
 }
+
+
+def _default_port_order(soft: list, lumped: list) -> list[str]:
+    """The order a document means when it does not name one."""
+    return ["soft_sources"] * len(soft) + ["lumped_ports"] * len(lumped)
 
 
 def _dump_ports(sim: Any) -> tuple[list[dict], list[dict]]:
@@ -875,7 +907,7 @@ def _non_portable(document: dict[str, Any]) -> list[dict[str, str]]:
         f"{axis}_{side}"
         for axis, faces in boundary_spec.items()
         for side in ("lo", "hi")
-        if faces.get(side) in ("cpml", "upml")
+        if faces.get(side) == "cpml"
     )
     if absorbing_faces or document["boundary"]["legacy"]["cpml_layers"] > 0:
         note(
@@ -988,7 +1020,7 @@ def _dump_material_library(sim: Any) -> dict[str, Any]:
     """
     referenced = {
         entry.material_name
-        for entry in sim._geometry
+        for entry in drawn_entries(sim)
         if isinstance(entry, _GeometryEntry)
     }
     out: dict[str, Any] = {}
@@ -1003,6 +1035,19 @@ def _dump_material_library(sim: Any) -> dict[str, Any]:
             )
         out[name] = material_to_dict(sim._resolve_material(name))
     return out
+
+
+def _solved_dx(sim: Any) -> float | None:
+    """The cell size of the solved grid; building it fits an automatic one."""
+    dx = sim._dx
+    if dx is not None and sim._declared_mesh["_dx"] is None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                dx = float(copy.copy(sim)._build_realized_grid().dx)
+            except ValueError:
+                pass
+    return None if dx is None else check_number(dx, what="_dx")
 
 
 def design_to_dict(sim: Any) -> dict[str, Any]:
@@ -1038,6 +1083,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
     """
     refuse_unexported(sim, "design")
     soft_sources, lumped_ports = _dump_ports(sim)
+    port_order = ["soft_sources" if entry.impedance == 0.0 else "lumped_ports" for entry in sim._ports]
 
     ntff = None
     if sim._ntff is not None:
@@ -1102,7 +1148,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
             "mode": check_text(sim._mode, what="_mode"),
         },
         "mesh": {
-            "dx": None if sim._dx is None else check_number(sim._dx, what="_dx"),
+            "dx": _solved_dx(sim),
             "dx_profile": (
                 None
                 if sim._dx_profile is None
@@ -1135,7 +1181,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
         "materials": _dump_materials(sim),
         "material_library": _dump_material_library(sim),
         "geometry": _dump_list(
-            sim._geometry, _GEOMETRY_FIELDS, _GeometryEntry, what="_geometry"
+            drawn_entries(sim), _GEOMETRY_FIELDS, _GeometryEntry, what="_geometry"
         ),
         "thin_conductors": _dump_list(
             sim._thin_conductors,
@@ -1152,6 +1198,8 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
         "excitations": {
             "soft_sources": soft_sources,
             "lumped_ports": lumped_ports,
+            **({} if port_order == _default_port_order(soft_sources, lumped_ports)
+               else {"port_and_source_order": port_order}),
             "msl_ports": _dump_list(
                 _ports_with_termination_indices(sim, _msl_ports_with_resolved_offsets(sim)),
                 _MSL_PORT_FIELDS,
@@ -1185,9 +1233,7 @@ def design_to_dict(sim: Any) -> dict[str, Any]:
             ),
         },
         "observables": {
-            "probes": _dump_list(
-                sim._probes, _PROBE_FIELDS, _ProbeEntry, what="_probes"
-            ),
+            "probes": _dump_probes(sim._probes),
             "dft_planes": _dump_dft_planes(sim),
             "flux_monitors": _dump_list(
                 sim._flux_monitors,
@@ -1249,6 +1295,7 @@ _EXCITATION_KEYS = {
     "tfsf",
     "lumped_rlc",
 }
+_OPTIONAL_EXCITATION_KEYS = {"port_and_source_order"}
 
 _OBSERVABLE_KEYS = {"probes", "dft_planes", "flux_monitors", "ntff"}
 _OPTIONAL_OBSERVABLE_KEYS = {"current_moments"}
@@ -1325,7 +1372,7 @@ def simulation_from_design(document: Any) -> Any:
         )
     _require_exact_keys(document, _TOP_LEVEL_KEYS, what="design document")
     import copy
-    document = copy.deepcopy(document)
+    document = with_declared_names(copy.deepcopy(document))
 
     schema = check_text(document["schema"], what="schema")
     if schema != DESIGN_SCHEMA_VERSION:
@@ -1367,7 +1414,10 @@ def simulation_from_design(document: Any) -> Any:
     )
 
     excitations = _section(document, "excitations", what="design document")
-    _require_exact_keys(excitations, _EXCITATION_KEYS, what="excitations")
+    _require_exact_keys(
+        excitations,
+        _EXCITATION_KEYS | (_OPTIONAL_EXCITATION_KEYS & set(excitations)),
+        what="excitations")
     _refuse_removed_coaxial_terminations(excitations)
 
     observables = _section(document, "observables", what="design document")
@@ -1384,7 +1434,7 @@ def simulation_from_design(document: Any) -> Any:
     floquet_payloads = _entry_list(excitations, "floquet_ports", what="excitations")
     plan = _plan_boundary(
         _section(document, "boundary", what="design document"),
-        has_floquet=bool(floquet_payloads), open_tfsf=excitations["tfsf"] is not None and not excitations["tfsf"].get("closed_box", False),
+        has_floquet=bool(floquet_payloads),
     )
 
     sim = Simulation(
@@ -1489,37 +1539,44 @@ def simulation_from_design(document: Any) -> Any:
             terminates=_termination_inputs(sim, values["terminates"]),
         )
 
-    for index, payload in enumerate(
-        _entry_list(excitations, "soft_sources", what="excitations")
-    ):
-        values = _load_entry(
-            payload,
-            _SOFT_SOURCE_FIELDS,
-            what=f"excitations.soft_sources[{index}]",
-            defaults={"allow_in_absorber": False},
-        )
-        sim.add_source(
-            values["position"], values["component"], waveform=values["waveform"],
-            amplitude_kind=values["amplitude_kind"],
-            allow_in_absorber=values["allow_in_absorber"],
-        )
-        payload["amplitude_kind"] = sim._ports[-1].amplitude_kind
-
-    for index, payload in enumerate(
-        _entry_list(excitations, "lumped_ports", what="excitations")
-    ):
-        values = _load_entry(
-            payload,
-            _LUMPED_PORT_FIELDS,
-            what=f"excitations.lumped_ports[{index}]",
-            defaults={"radius": None, "allow_in_absorber": False},
-        )
-        values["terminates"] = _termination_inputs(sim, values["terminates"])
-        sim.add_port(
-            values.pop("position"),
-            values.pop("component"),
-            **values,
-        )
+    soft_sources = _entry_list(excitations, "soft_sources", what="excitations")
+    lumped_ports = _entry_list(excitations, "lumped_ports", what="excitations")
+    default_order = _default_port_order(soft_sources, lumped_ports)
+    port_order = excitations.get("port_and_source_order", default_order)
+    if not isinstance(port_order, (list, tuple)) or sorted(map(str, port_order)) != sorted(default_order):
+        raise _refuse(
+            "excitations.port_and_source_order must name 'soft_sources' "
+            f"{len(soft_sources)} times and 'lumped_ports' {len(lumped_ports)} times, "
+            f"in declaration order; got {port_order!r}")
+    remaining = {"soft_sources": enumerate(soft_sources), "lumped_ports": enumerate(lumped_ports)}
+    for family in port_order:
+        index, payload = next(remaining[family])
+        if family == "soft_sources":
+            values = _load_entry(
+                payload,
+                _SOFT_SOURCE_FIELDS,
+                what=f"excitations.soft_sources[{index}]",
+                defaults={"allow_in_absorber": False},
+            )
+            sim.add_source(
+                values["position"], values["component"], waveform=values["waveform"],
+                amplitude_kind=values["amplitude_kind"],
+                allow_in_absorber=values["allow_in_absorber"],
+            )
+            payload["amplitude_kind"] = sim._ports[-1].amplitude_kind
+        else:
+            values = _load_entry(
+                payload,
+                _LUMPED_PORT_FIELDS,
+                what=f"excitations.lumped_ports[{index}]",
+                defaults={"radius": None, "allow_in_absorber": False},
+            )
+            values["terminates"] = _termination_inputs(sim, values["terminates"])
+            sim.add_port(
+                values.pop("position"),
+                values.pop("component"),
+                **values,
+            )
 
     for index, payload in enumerate(
         _entry_list(excitations, "msl_ports", what="excitations")
@@ -1555,6 +1612,7 @@ def simulation_from_design(document: Any) -> Any:
             payload,
             _WAVEGUIDE_PORT_FIELDS,
             what=f"excitations.waveguide_ports[{index}]",
+            defaults={"incident_table_tol": None},
         )
         sim.add_waveguide_port(values.pop("x_position"), **values)
 
@@ -1570,11 +1628,13 @@ def simulation_from_design(document: Any) -> Any:
         _entry_list(observables, "probes", what="observables")
     ):
         values = _load_entry(
-            payload, _PROBE_FIELDS, what=f"observables.probes[{index}]",
-            defaults={"allow_in_absorber": False},
+            payload, _PROBE_DOCUMENT_FIELDS, what=f"observables.probes[{index}]",
+            defaults={"allow_in_absorber": False, "edge_voltage": False},
         )
         sim.add_probe(values["position"], values["component"],
                       allow_in_absorber=values["allow_in_absorber"])
+        if values["edge_voltage"]:
+            sim._probes[-1] = _EdgeVoltageProbeEntry(**vars(sim._probes[-1]))
 
     for index, payload in enumerate(
         _entry_list(observables, "dft_planes", what="observables")
@@ -1609,8 +1669,11 @@ def simulation_from_design(document: Any) -> Any:
             margin_cells=tuple(values["margin_cells"]),
             off_cells=values["off_cells"])
 
+    if not document["boundary"].get("faces_declared", False):
+        document["boundary"].pop("faces_declared", None)
+        restore_legacy_boundary(sim)
     _assert_round_trip(sim, document)
-    return restore_legacy_boundary(sim)
+    return sim
 
 
 
@@ -1630,9 +1693,17 @@ def _assert_round_trip(sim: Any, document: dict) -> None:
                 {"allow_in_absorber": False, **entry}
                 for entry in document[section][family]
             ]
+    excitations = document["excitations"]
+    if excitations.get("port_and_source_order") == _default_port_order(
+            excitations["soft_sources"], excitations["lumped_ports"]):
+        del excitations["port_and_source_order"]
     document["excitations"]["coaxial_ports"] = [
         {**_COAXIAL_PORT_DEFAULTS, **entry}
         for entry in document["excitations"]["coaxial_ports"]
+    ]
+    document["excitations"]["waveguide_ports"] = [
+        {"incident_table_tol": None, **entry}
+        for entry in document["excitations"]["waveguide_ports"]
     ]
     _normalize_dft_planes(document)
     document = {**document, "solver": {**_OPTIONAL_SOLVER_DEFAULTS, **document["solver"]}}

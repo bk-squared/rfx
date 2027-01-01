@@ -50,6 +50,7 @@ def _cmd_plot(args) -> int:
     if not path.exists():
         raise FileNotFoundError(f"result file not found: {path}")
 
+    from rfx.io import _staged_output
     from rfx.visualize import plot_s_params, plot_time_series
 
     with h5py.File(path, "r") as f:
@@ -79,12 +80,19 @@ def _cmd_plot(args) -> int:
                     f"{path} has no input/dt attribute; time-series plotting "
                     f"needs the timestep. Re-run so the dataset stores config."
                 )
-            fig = plot_time_series(ts, dt)
+            components = f["output/time_series"].attrs.get("components")
+            if components is None:
+                print(f"note: {path} does not name its probe components; every column is drawn "
+                      f"as an E probe, so an H probe stands half a time step late.", file=sys.stderr)
+            fig = plot_time_series(ts, dt, components=components)
         else:  # pragma: no cover
             raise ValueError(f"unknown quantity {args.quantity!r}")
 
     out = args.out or f"{path.stem}_{args.quantity}.png"
-    fig.savefig(out, dpi=150)
+    if not Path(out).suffix:
+        out = f"{out}.png"
+    with _staged_output(out) as staged:
+        fig.savefig(staged, dpi=150)
     print(f"Saved {args.quantity} plot -> {out}")
     return 0
 
@@ -118,7 +126,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--num-periods",
         type=float,
         default=None,
-        help="override the number of periods at freq_max for the run length",
+        help="run length in periods at freq_max; replaces n_steps, num_periods "
+        "and s_param_n_steps of the config",
     )
     p_run.add_argument(
         "--compute-s-params",

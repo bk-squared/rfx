@@ -1,4 +1,4 @@
-"""Shield a declared line end using the existing node-sampled short disc."""
+"""Shield a declared line end using the existing short disc."""
 from dataclasses import replace
 
 import jax.numpy as jnp
@@ -28,12 +28,12 @@ def shield_coax_end(grid, materials, cells, entities, *, end, center_xy,
     trimmed = np.asarray(pin.cells) & ~removed
     occupied = np.where(trimmed)[2]
     lo, hi = int(occupied.min()), int(occupied.max())
-    center = (*center_xy, ((lo + hi) / 2 - grid.pad_z_lo) * grid.dx)
+    center = (*center_xy, (grid.node_of(2, lo) + grid.node_of(2, hi)) / 2)
     shape = Cylinder(center, pin.declared_radii_m[1], (hi - lo + 1) * grid.dx, axis='z')
     entities = [replace(e, cells=trimmed, shape=shape) if e is pin else e for e in entities]
     materials, cap = stamp_coaxial_short_plane(grid, materials,
         center_xy=center_xy, z_index=cap_index, outer_radius=outer_radius)
-    center = (*center_xy, (cap_index - grid.pad_z_lo) * grid.dx)
+    center = (*center_xy, grid.node_of(2, cap_index))
     realized_radius = float(np.sqrt(cap.sum() * grid.dx ** 2 / np.pi))
     entities.append(StampedEntity(f'{pin.port_id}/cap/{cap_index}', pin.port_id,
         'volume', cap, Cylinder(center, outer_radius, grid.dx, axis='z'),

@@ -17,9 +17,27 @@ What a PASS does NOT prove
 Nothing about physics. A page can pass while printing a wrong resonance, an
 unconverged result, a directivity that disagrees with the reference solver, or
 an energy sum above one. It also does not check prose, numbers quoted in prose,
-narrative claims, or whether the printed output matches what the page says the
-output will be. Those need a human or a separate oracle. This script answers one
-question only: does the code the docs tell people to run still run?
+or narrative claims. Those need a human or a separate oracle. This script answers
+two questions: does the code the docs tell people to run still run, and does it
+still print the words the page shows (next section)?
+
+The output a page shows
+-----------------------
+A ``text`` fence with only blank lines between it and the python fence above it is
+the output of that block. After the page has run, each of its lines must appear in
+the page's standard output, in page order, with every number read as "some number":
+words are compared, digits and the sign of a number are not, because they change
+with the CPU. ``nan`` and ``inf`` are words. Other lines may stand between
+(preflight prints some). A line that does not appear gives its python block the row
+``differs`` and the page ``FAIL``.
+
+Not compared: an output below a fragment, which did not run; any output of a page
+with an ``xfail`` block; an output with prose between the two fences. Put a sentence
+there when the lines are not literal standard output (a warning, a formula, an
+output shortened with ``...``).
+
+Limit: the search covers the whole page's output. A wrong line passes if another
+block prints the same words, and the row can then name a later block.
 
 A FAIL is likewise not always a docs defect -- a block may reference a data file
 the reader is expected to supply, or a third-party package that is absent here.
@@ -47,7 +65,7 @@ the same name, they get ``.1.json``, ``.2.json`` and so on in relative path
 order across the full tree, even with ``--only``. Each report is written as
 soon as its page ends, so a killed run keeps the finished pages. ``DIR/blocks.tsv`` has
 one row per python block with the columns ``page block doc_line result detail``;
-result is ``ran``, ``failed``, ``xfail``, ``xpass``, ``not reached`` or
+result is ``ran``, ``failed``, ``differs``, ``xfail``, ``xpass``, ``not reached`` or
 ``not runnable``.
 
 After a timeout every runnable block is ``not reached`` and the first carries
@@ -142,6 +160,7 @@ except BaseException as value:
     pending.replace(sink)
     raise
 """
+NUMBER_RE = re.compile(r"(?<![\w.])[-+−]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 TIMEOUT_RETURNCODE = 124
 TIMEOUT_HEAD_PREFIX = "TimeoutExpired: exceeded --timeout"
 
@@ -176,6 +195,7 @@ class PageReport:
     # The block whose top-level statement raised, for blocks.tsv. Not part of the JSON.
     raising_top_level_block: int | None = None
     last_seen_block: int | None = None
+    differs: dict[int, str] = field(default_factory=dict)
 
     @property
     def n_blocks(self) -> int:
@@ -339,6 +359,51 @@ def extract_blocks(text: str) -> list[tuple[str, int, str, str]]:
     return blocks
 
 
+def shown_outputs(text: str) -> list[tuple[int, int, list[str]]]:
+    """Return (python block number, doc line, lines) for each text fence right below a python fence."""
+    lines = text.splitlines()
+    shown: list[tuple[int, int, list[str]]] = []
+    number, follows, i = 0, False, 0
+    while i < len(lines):
+        match = FENCE_RE.match(lines[i])
+        if not match:
+            follows = follows and not lines[i].strip()
+            i += 1
+            continue
+        closer = re.compile(r"^\s*" + re.escape(match[2][0]) + "{" + str(len(match[2])) + r",}\s*$")
+        end = next((j for j in range(i + 1, len(lines)) if closer.match(lines[j])), len(lines))
+        python = is_python_info(match[3])
+        if follows and match[3] == "text":
+            shown.append((number, i + 1, [line for line in lines[i + 1 : end] if line.strip()]))
+        number += python
+        follows, i = python, end + 1
+    return shown
+
+
+def _words(line: str) -> str:
+    return " ".join(NUMBER_RE.sub(" # ", line).split())
+
+
+def find_differences(text: str, stdout: str, ran: set[int]) -> dict[int, tuple[int, str]]:
+    """Return {python block number: (doc line of the output, first shown line not printed)}."""
+    printed = [_words(line) for line in stdout.splitlines()]
+    differs: dict[int, tuple[int, str]] = {}
+    start = 0
+    for number, doc_line, lines in shown_outputs(text):
+        if number not in ran:
+            continue
+        position = start
+        for line in lines:
+            try:
+                position = printed.index(_words(line), position) + 1
+            except ValueError:
+                differs[number] = (doc_line, line.strip())
+                break
+        else:
+            start = position
+    return differs
+
+
 def _is_ellipsis(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and node.value is Ellipsis
 
@@ -497,9 +562,11 @@ def _execute_page(
                 check=False,
             )
             output = completed.stdout + completed.stderr
+            stdout = completed.stdout
             report.returncode = completed.returncode
         except subprocess.TimeoutExpired as exc:
             output = _as_text(exc.stdout) + _as_text(exc.stderr)
+            stdout = ""
             report.returncode = TIMEOUT_RETURNCODE
             report.exception_head = [f"{TIMEOUT_HEAD_PREFIX} {timeout}s"]
         report.wall_seconds = round(time.monotonic() - started, 1)
@@ -516,6 +583,18 @@ def _execute_page(
     if report.returncode == 0:
         if finished:
             report.status = "XPASS" if any(b.xfail for b in report.runnable) else "PASS"
+            differs = find_differences(
+                page.read_text(encoding="utf-8"), stdout, {b.number for b in report.runnable}
+            )
+            if differs and report.status == "PASS":
+                report.status = "FAIL"
+                report.differs = {
+                    number: f"output shown at doc line {line} was not printed: {shown}"
+                    for number, (line, shown) in differs.items()
+                }
+                report.exception_head = list(report.differs.values())
+                report.first_failing_block = min(differs)
+                report.first_failing_doc_line = report.blocks[min(differs) - 1].doc_line
         else:
             report.status = "FAIL"
             report.exception_head = ["Page exited with code 0 before completing all runnable blocks"]
@@ -579,6 +658,13 @@ def block_rows(page: PageReport) -> list[tuple[str, int, int, str, str]]:
     """One (page, block, doc_line, result, detail) row per python block."""
     if any(b.xfail_error for b in page.blocks):
         return _refused_rows(page)
+    if page.differs:
+        rows = []
+        for block in page.blocks:
+            ran = ("not runnable", block.fragment_reason or "") if block.is_fragment else ("ran", "")
+            result = ("differs", page.differs[block.number]) if block.number in page.differs else ran
+            rows.append((page.page, block.number, block.doc_line, *result))
+        return rows
     timed_out = _timed_out(page)
     failing = None if timed_out else page.raising_top_level_block
     head = page.exception_head[0] if page.exception_head else ""
@@ -621,6 +707,7 @@ def report_payload(report: RunReport, wall_seconds: float) -> dict:
     for page in payload["pages"]:
         del page["raising_top_level_block"]
         del page["last_seen_block"]
+        del page["differs"]
         for block in page["blocks"]:
             del block["xfail_error"]
     payload["has_failures"] = report.has_failures

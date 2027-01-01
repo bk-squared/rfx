@@ -31,7 +31,10 @@ radiated pulse reached a probe 4 cm away.
 (l) on a floor or cap end the record-length verdict (Result.settling_witness)
     leads with the stop line;
 (m) the fused side-step + W program takes the per-cell arrays as arguments,
-    not as compiled constants.
+    not as compiled constants;
+(n) known limitation: an empty plane-wave run lasts long past the step from
+    which its flux no longer changes, because the reference is the remainder
+    left after the pulse.
 """
 
 from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -69,12 +72,10 @@ def test_large_loop_files_hold_no_energy_rule():
 
 
 def _cube(mesh):
-    """The design's dielectric cube (eps 6, 6 mm) in a CPML box, 1 mm cells
-    ("uniform-upml": the same cube in a UPML box)."""
+    """The design's dielectric cube (eps 6, 6 mm) in a CPML box, 1 mm cells."""
     graded = {} if mesh.startswith("uniform") else {
         "dz_profile": np.array([1.5e-3] * 8 + [1e-3] * 10 + [1.5e-3] * 8)}
-    boundary = ({"x": "periodic", "y": "cpml", "z": "cpml"} if mesh == "graded-periodic"
-                else "upml" if mesh == "uniform-upml" else "cpml")
+    boundary = ({"x": "periodic", "y": "cpml", "z": "cpml"} if mesh == "graded-periodic" else "cpml")
     sim = Simulation(freq_max=14e9, domain=(24e-3, 22e-3, 34e-3),
                      boundary=boundary,
                      dx=1e-3, **graded)
@@ -223,7 +224,7 @@ def _declared_stop(w, n_end, *, interval, thr, min_steps, dt, consecutive=2):
     return None, rows
 
 
-@pytest.mark.parametrize("mesh", ["uniform", "graded", "uniform-upml", "graded-periodic"])
+@pytest.mark.parametrize("mesh", ["uniform", "graded", "graded-periodic"])
 def test_stop_is_the_declared_rule_on_an_independent_history(mesh, monkeypatch,
                                                               record_property):
     """The absolute bar of 9 float32 ULP of the largest post-drive reference W_ref accompanies rtol=1e-4 because the graded-periodic arm64 error measured earlier was 1.26e-4 relative at W_ref/1.5e4 but 1.1e-5 absolute, below one float32 ULP of W_ref."""
@@ -552,3 +553,25 @@ def test_energy_cap_names_after_drive_fraction(mesh, monkeypatch, record_propert
     expected = f"{ref_test / drive_peak:.3g}"
     assert f"; the after-drive reference is {expected} of the drive's peak energy" in diagnostic.message
     record_property(mesh, dict(rows=rows, fraction=expected, seconds=elapsed))
+
+
+def test_empty_plane_wave_run_lasts_past_its_settled_flux():
+    from rfx.probes.probes import flux_spectrum
+
+    cap = 4000
+
+    def run(**length):
+        sim = Simulation(freq_max=16e9, domain=(.2, .008, .001), dx=1e-3,
+                         boundary="cpml", cpml_layers=10, mode="2d_tmz")
+        sim.add_tfsf_source(f0=9e9, bandwidth=.9, polarization="ez", direction="+x")
+        sim.add_flux_monitor(axis="x", coordinate=.14, freqs=np.linspace(4e9, 14e9, 21), name="trans")
+        result = sim.run(skip_preflight=True, **length)
+        return result, np.asarray(flux_spectrum(result.flux_monitors["trans"]))
+
+    late, flux = run(until_decay=1e-3, decay_max_steps=cap)
+    stop = next(d.values for d in late.diagnostics if d.code == "until_decay.stop")
+    first = int(stop["echo_ready_step"])
+    assert stop["criterion"] == "cap" and stop["stop_step"] == cap
+    assert stop["drive_end_step"] < first < .6 * cap
+    _, fixed = run(n_steps=first)
+    np.testing.assert_allclose(fixed, flux, rtol=1e-4)

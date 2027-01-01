@@ -89,10 +89,9 @@ def test_explicit_uniform_cpml_matches_legacy_scalar_cpml():
 def test_absorber_type_view_matches_legacy_boundary():
     """sim._boundary_spec.absorber_type lines up with the legacy
     scalar self._boundary when there is any absorbing face."""
-    for tok in ("cpml", "upml"):
-        sim = Simulation(
-            freq_max=10e9, domain=(0.01, 0.01, 0.005), dx=0.5e-3,
-            boundary=tok,
-        )
-        assert sim._boundary_spec.absorber_type == tok
-        assert sim._boundary == tok
+    sim = Simulation(
+        freq_max=10e9, domain=(0.01, 0.01, 0.005), dx=0.5e-3,
+        boundary="cpml",
+    )
+    assert sim._boundary_spec.absorber_type == "cpml"
+    assert sim._boundary == "cpml"

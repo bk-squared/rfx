@@ -57,15 +57,6 @@ def test_run_oblique_returns_real_physical_field():
     assert float(jnp.max(jnp.abs(res.state.ez))) > 1e-4
 
 
-def test_run_oblique_flux_monitor_fails_loud():
-    """Frequency-domain monitors are not yet transform-aware on the complex
-    Bloch path — run() must fail loud rather than return truncated garbage."""
-    sim = _build(30.0)
-    sim.add_flux_monitor(axis="x", coordinate=0.1, freqs=[5e9], name="r")
-    with pytest.raises(NotImplementedError):
-        sim.run(n_steps=100)
-
-
 def test_run_oblique_until_decay_fails_loud():
     """until_decay is incompatible with complex state (float(complex) crash) —
     run() fences it with a clear message."""

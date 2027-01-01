@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import json
 import subprocess
 import sys
 import tokenize
@@ -15,9 +14,11 @@ from pathlib import Path, PurePosixPath
 
 try:
     from scripts.ci.changed_paths import is_pytest_file as is_test_file
+    from scripts.ci.merge_test_durations import load_durations
     from scripts.ci.source_scan import scan_source
 except ModuleNotFoundError:
     from changed_paths import is_pytest_file as is_test_file
+    from merge_test_durations import load_durations
     from source_scan import scan_source
 
 MAX_FILE_SECONDS = 400
@@ -431,7 +432,7 @@ def main() -> int:
     args = parser.parse_args()
     if not args.over_limit_files and args.base is None:
         parser.error("--base is required unless --over-limit-files is used")
-    durations = json.loads(args.durations.read_text(encoding="utf-8"))
+    durations = load_durations(args.durations)
     if args.over_limit_files:
         for path, seconds in sorted(whole_file_seconds(durations).items()):
             if is_test_file(path) and seconds > MAX_FILE_SECONDS:

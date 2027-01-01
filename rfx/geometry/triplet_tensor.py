@@ -21,6 +21,7 @@ PAIRS = ((0, 1), (0, 2), (1, 2))
 MATRIX_BATCH_SIZE = 2**20
 _JAXLIB_VERSION = jaxlib.__version__
 _FIRST_JAXLIB_WITHOUT_CPU_DEADLOCK = "0.11.1"
+CPU_SOLVE_PIECE = {"inv": 4096, "eigh": 1024, "eigvalsh": 1024}
 
 
 def _serial_pieces():
@@ -28,13 +29,18 @@ def _serial_pieces():
 
 
 def _linalg(xp, operation, matrix):
-    """Bound traced solver batches without changing individual matrix solves."""
+    """Bound traced solver batches without changing individual matrix solves.
+
+    Before jaxlib 0.11.1 a CPU call of batch x cost >= 2e5 (cost n^3 = 27 for LU, 5 n^3 = 135 for the eigenvalues)
+    hands its parts to the pool that runs it and waits; calls that fill the pool then wait forever.
+    ``CPU_SOLVE_PIECE`` stays below that; a ``jax.vmap`` the caller puts around the build multiplies it.
+    """
     solve = getattr(xp.linalg, operation)
     if xp is np:
         return solve(matrix)
     flat = matrix.reshape((-1, 3, 3))
-    if flat.shape[0] > MATRIX_BATCH_SIZE and _serial_pieces():
-        n, size = flat.shape[0], MATRIX_BATCH_SIZE
+    n, size = flat.shape[0], min(CPU_SOLVE_PIECE[operation], MATRIX_BATCH_SIZE)
+    if n > size and _serial_pieces():
         k = -(-n // size)
         pad = k * size - n
         if pad:
@@ -70,12 +76,12 @@ def fractions(xp, grid, shapes, nodes, *, signed_distance=None, normal=None,
     Each dual-face area clips the unit square by the local plane in one Sutherland-Hodgman half-plane pass.
     """
     if signed_distance is None:
+        from rfx.geometry._smoothing_support import node_support
         from rfx.geometry.node_tensor import _union
 
-        fill_length = (None if cell_lengths is None else
-                       tuple((minus + plus) / 2 for minus, plus in cell_lengths))
         _, normal, signed_distance = _union(
-            xp, grid, shapes, nodes, distance=True, fill_length=fill_length)
+            xp, grid, shapes, nodes, distance=True,
+            cell=None if cell_lengths is None else node_support(cell_lengths))
     dtype = np.float64 if xp is np else getattr(signed_distance, 'dtype', jnp.float32)
     from rfx.geometry.node_tensor import uniform_cell
     h = uniform_cell(grid) if cell_lengths is None else None
@@ -250,6 +256,14 @@ def matrices(xp, entries):
                      ((xx, xy, xz), (xy, yy, yz), (xz, yz, zz))], axis=-2)
 
 
+def rounding_fraction(dtype):
+    """A fraction this small is the rounding of a surface that only touches the octant.
+
+    Taken as content it hands the octant to the body on one side of a symmetric drawing and not on the other.
+    """
+    return 16 * np.finfo(np.float32).eps if np.finfo(dtype).bits < 64 else 2. ** -40
+
+
 def build_triplets(xp, grid, shapes, nodes, normal, eps, outside, fallback,
                    *, signed_distance=None, cell_lengths=None, outside_pieces=None):
     lengths, areas = fractions(xp, grid, shapes, nodes,
@@ -285,6 +299,7 @@ def build_triplets(xp, grid, shapes, nodes, normal, eps, outside, fallback,
                 rows.append((edge, face))
             portions.append(rows)
     tensors, guards, touched = [], [], []
+    least = rounding_fraction(lengths[0][0].dtype)
     for signs in SIGNS:
         ls = xp.stack([lengths[a][s] for a, s in enumerate(signs)], axis=-1)
         ars = xp.stack([areas[a][s] for a, s in enumerate(signs)], axis=-1)
@@ -298,7 +313,7 @@ def build_triplets(xp, grid, shapes, nodes, normal, eps, outside, fallback,
         tensor, guard = guarded_tensor(xp, ns, ls, ars, eps, operand, fallback)
         tensors.append(tensor)
         guards.append(guard)
-        touched.append(xp.any(ls > 0, axis=-1) | xp.any(ars > 0, axis=-1))
+        touched.append(xp.any(ls > least, axis=-1) | xp.any(ars > least, axis=-1))
     return xp.stack(tensors), xp.stack(guards), xp.stack(touched)
 
 

@@ -541,8 +541,8 @@ def test_realized_raster_agrees_with_the_public_fidelity_report():
 
     ``_realized_extent`` counts the nodes a shape rasterizes to (43 * dx for the patch)
     and is the anchor Leg A was measured with, while ``fidelity_report`` gives a sheet's
-    solved extent, its wall planes (42 * dx) plus EDGE_OFFSET of a cell at each free
-    edge, and a dielectric volume's node count.
+    solved extent, its wall planes (42 * dx) plus sqrt(2)/4 of a cell at each free
+    edge of this cubic mesh, and a dielectric volume's node count.
     """
     sim, patch, substrate = _build(fed=True)
     if not hasattr(sim, "fidelity_report"):
@@ -563,9 +563,8 @@ def test_realized_raster_agrees_with_the_public_fidelity_report():
             seen["substrate"] = axes
     assert "patch" in seen and "substrate" in seen, (
         f"fidelity_report() did not report the patch and substrate entities: {seen}")
-    from rfx.mesh_edges import EDGE_OFFSET
     dx_um = DX * 1e6
-    overhang_um = 2 * EDGE_OFFSET * dx_um
+    overhang_um = 2 * (2**0.5 / 4) * dx_um
     assert abs(seen["patch"]["x"]["realized_extent_um"]
                - (l_real * 1e6 - dx_um + overhang_um)) < 1e-3, seen["patch"]["x"]
     assert abs(seen["patch"]["y"]["realized_extent_um"]
@@ -574,10 +573,9 @@ def test_realized_raster_agrees_with_the_public_fidelity_report():
 
 
 FED_WITNESS_XFAIL = pytest.mark.xfail(strict=True, reason=(
-    '#1512: the feed-pull leg was pinned on a fixture with a 5 mm open stub behind '
-    'the port whose quarter-wave (9.18 GHz) sat at the TM010 anchor (9.33 GHz); '
-    'with the stub removed the fed TM010-parity pole is not found (census 9.241 GHz '
-    'scx2scy0 Q7); feed-pull witness needs redesign'))
+    '#1512: with its feed the patch rings with a Q of 4 to 8 and the fit returns neighbouring '
+    'poles (9.24, 9.34 and 9.42 GHz) for one resonance, so the shift by the feed cannot be read '
+    'from the ring-down; the feed-pull witness needs redesign'))
 
 
 def _assert_ringdown_settled(arm):
@@ -611,7 +609,6 @@ def test_unfed_patch_mode_is_in_the_patch_band(unfed_arm):
 
 
 @pytest.mark.slow
-@FED_WITNESS_XFAIL
 def test_patch_mode_is_in_the_patch_band_and_dominates_the_feed_band(fed_arm):
     """Leg C (2, 3): the parity-identified TM010 sits in the physical patch band, and on
     the FED board the patch band rings louder than the >= 11 GHz feed band — the

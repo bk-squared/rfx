@@ -69,4 +69,4 @@ def test_short_table_field_and_amplitude_tangent(x64, dtype, direction, plane, x
                     np.testing.assert_allclose(actual, rounded, rtol=0, atol=tol)
                     np.testing.assert_array_equal(np.asarray(actual)[change == 0],
                                                   rounded[change == 0])
-            assert np.count_nonzero(tangents[1]) == (144 if step != 3 * centre else 0)
+            assert np.count_nonzero(tangents[1]) == (17 * 8 if step != 3 * centre else 0)

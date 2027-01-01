@@ -16,7 +16,7 @@ from rfx.preflight._common import (
 )
 from rfx.model.conductors import prepare_solve
 from rfx.preflight._not_judged import (
-    judge_or_report, preflight_scope, reporting_to,
+    _has_tracer, judge_or_report, preflight_scope, reporting_to,
 )
 
 
@@ -29,6 +29,7 @@ def _preflight_impl_body(
     check_ad_memory: bool = False,
     n_steps_for_memory: int | None = None,
     available_memory_gb: float | None = None,
+    subpixel_smoothing: bool | str = False,
     _conductors=None,
     _tfsf_material_overrides=(),
     _conformal_run=None,
@@ -36,6 +37,7 @@ def _preflight_impl_body(
     _conductor_operator=None,
     pec_mask_override=None,
     pec_occupancy_override=None,
+    _read_freqs=None,
 ) -> "PreflightReport":
     """Shared checks; execution lends its solve products only to this call."""
     import warnings
@@ -46,12 +48,15 @@ def _preflight_impl_body(
         self = copy.copy(self)
         self._waveguide_call_overrides = _tfsf_material_overrides
     pec_override_active = pec_mask_override is not None or pec_occupancy_override is not None
-    if _conformal_run is not None or _conductor_operator is not None or pec_override_active:
+    if _conformal_run is not None or _conductor_operator is not None or pec_override_active or subpixel_smoothing:
         import copy
         from rfx.boundaries.features import share_wall_warning_history
         run_copy = copy.copy(self)
         share_wall_warning_history(self, run_copy)
         self = run_copy
+        if subpixel_smoothing:
+            from rfx._declarations import release_inspection
+            release_inspection(self)
         if _conformal_run is not None:
             self._conformal_run_call = bool(_conformal_run)
         self._conductor_operator_call = _conductor_operator
@@ -100,7 +105,10 @@ def _preflight_impl_body(
                 ctx = self._campaign_ctx()
                 root = ctx.bind_realization()
                 if root is not None:
-                    admit_table(self, root, deliver=False)
+                    admit_table(self, root, options=(subpixel_smoothing, False), deliver=False)
+                    if subpixel_smoothing:
+                        from rfx.model.realization_report import use_smoothed_rows
+                        use_smoothed_rows(self, root.realization_table, subpixel_smoothing)
                     admit_table(self, root, finished=True, deliver=False)
                     table = root.realization_table
                     setattr(issues, "_realization_reader", lambda: table)
@@ -115,9 +123,17 @@ def _preflight_impl_body(
         try:
             from rfx.model.thin_conductors import warn_dc_films
             judge_or_report("warn_dc_films", lambda: warn_dc_films(self, warnings), issues)
+            from rfx.preflight.wall_staircase import warn_wall_staircase
+            judge_or_report("warn_wall_staircase", lambda: warn_wall_staircase(self, warnings), issues)
             if check_resolution:
                 judge_or_report("_validate_mesh_quality", self._validate_mesh_quality, issues)
             judge_or_report("_validate_simulation_config", self._validate_simulation_config, issues)
+            from rfx.preflight.drive_band import preflight_drive_band
+            judge_or_report(
+                "preflight_drive_band", lambda: preflight_drive_band(self, warnings, _read_freqs), issues)
+            from rfx.preflight.line_side_absorber import preflight_line_side_absorber
+            judge_or_report(
+                "preflight_line_side_absorber", lambda: preflight_line_side_absorber(self, warnings), issues)
             from rfx.boundaries.tfsf import report
             judge_or_report(
                 "report", lambda: report(self, issues, root=_conductors,
@@ -273,6 +289,7 @@ def _preflight_impl(
     check_ad_memory: bool = False,
     n_steps_for_memory: int | None = None,
     available_memory_gb: float | None = None,
+    subpixel_smoothing: bool | str = False,
     _conductors=None,
     _tfsf_material_overrides=(),
     _conformal_run=None,
@@ -280,6 +297,7 @@ def _preflight_impl(
     _conductor_operator=None,
     pec_mask_override=None,
     pec_occupancy_override=None,
+    _read_freqs=None,
 ) -> "PreflightReport":
     """Scope traced-input names and reporting to this preflight call."""
     with preflight_scope(self, {} if _traced_entry is None else _traced_entry):
@@ -287,10 +305,11 @@ def _preflight_impl(
             self, strict=strict, check_ntff=check_ntff,
             check_resolution=check_resolution, check_ad_memory=check_ad_memory,
             n_steps_for_memory=n_steps_for_memory, available_memory_gb=available_memory_gb,
-            _conductors=_conductors, _tfsf_material_overrides=_tfsf_material_overrides,
+            subpixel_smoothing=subpixel_smoothing, _conductors=_conductors, _tfsf_material_overrides=_tfsf_material_overrides,
             _conformal_run=_conformal_run, _traced_entry=_traced_entry,
             _conductor_operator=_conductor_operator,
             pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,
+            _read_freqs=_read_freqs,
         )
 
 
@@ -344,7 +363,7 @@ def run_preflight_gate(issues, context: str, stacklevel: int = 3) -> None:
 def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
                    conductors=None, prepare=False, distributed=False, tfsf_material_overrides=(),
                    conformal=None, realization_options=None,
-                   pec_mask_override=None, pec_occupancy_override=None):
+                   pec_mask_override=None, pec_occupancy_override=None, read_freqs=None):
     """Emit a UserWarning if preflight finds issues.
 
     Called automatically at the start of ``forward()``, ``optimize()``,
@@ -364,6 +383,9 @@ def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
     printed "All checks passed", which contradicted explicit
     ``sim.preflight()`` output on the same configuration.
 
+    ``read_freqs`` are the S frequencies the caller named; the drive-band
+    check compares them with the spectrum of each driven port.
+
     ``prepare=True`` also returns an execution-local solve handoff. With
     skipped preflight it stays lazy until lane admission; otherwise checks
     read its assembled product before the selected runner takes ownership.
@@ -375,6 +397,11 @@ def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
         conductors = assembly.realized()
     traced_entry = dict(zip(
         ("eps_override", "sigma_override", "mu_r_override"), tfsf_material_overrides))
+    if _has_tracer(read_freqs):
+        if context == "forward":
+            traced_entry["port_s11_freqs"] = read_freqs
+        else:
+            read_freqs = None
     from rfx.model.source_admission import conductor_operator
     smoothing, resolved_conformal = realization_options or (False, conformal)
     if resolved_conformal is None:
@@ -391,6 +418,7 @@ def auto_preflight(sim, *, skip=False, context="forward", check_ntff=True,
         _tfsf_material_overrides=material_overrides, _conformal_run=conformal,
         _traced_entry=traced_entry, _conductor_operator=operator,
         pec_mask_override=pec_mask_override, pec_occupancy_override=pec_occupancy_override,
+        _read_freqs=read_freqs,
     )
     sim._run_preflight_gate(issues, context=context, stacklevel=5)
     if assembly is not None:

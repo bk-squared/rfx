@@ -1,9 +1,11 @@
 """Flat eps_r=4 slab: independent Yee averaging-cell fill fractions.
 
-The sample-centred fill is f = clip(0.5 - signed_distance/L, 0, 1).
+The fill is f = clip((r - signed_distance)/L, 0, 1), with r the reach of
+the averaging cell from its sample into the body and L its whole length:
+primal along the component, dual across it. Across the component r is half
+the primal cell on the body's side, on equal cells L/2.
 The effective permittivities are eps_normal =
-1/(f/4 + 1-f), eps_tangent = 4*f + 1-f. L is primal along the
-component and dual across it. The host and traced float64 tolerances
+1/(f/4 + 1-f), eps_tangent = 4*f + 1-f. The host and traced float64 tolerances
 are both 1e-12 absolute. Cubic float32 is bit-identical
 with the closed-form scalar-dx result on main (no stored oracle).
 """
@@ -53,8 +55,11 @@ def closed_form(profiles, axis, box, component):
     dual = np.r_[primal[0], (primal[:-1] + primal[1:]) / 2]
     position = nodes + primal / 2 if component == axis else nodes
     length = primal if component == axis else dual
-    distance = np.maximum(box.corner_lo[axis] - position, position - box.corner_hi[axis])
-    fill = np.clip(0.5 - distance / length, 0, 1)
+    below, above = box.corner_lo[axis] - position, position - box.corner_hi[axis]
+    distance = np.maximum(below, above)
+    before = np.r_[primal[0], primal[:-1]]
+    reach = primal / 2 if component == axis else np.where(below > above, primal, before) / 2
+    fill = np.clip(np.where(reach == length / 2, 0.5 - distance / length, (reach - distance) / length), 0, 1)
     eps = 1 / (fill / 4 + (1 - fill)) if component == axis else 4 * fill + (1 - fill)
     shape = tuple(len(primal) if a == axis else 1 for a in range(3))
     return eps.reshape(shape), fill.reshape(shape), distance.reshape(shape)

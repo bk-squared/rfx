@@ -25,12 +25,13 @@ inside on a lower face, outside on an upper face.
 """
 from __future__ import annotations
 
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import numpy as np
 import jax.numpy as jnp
 
-from rfx.geometry.csg import _grid_coords
+from rfx._internal._grid_metric import at_or_above_face
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -115,6 +116,11 @@ class MeshShape:
         self._mesh = mesh
         self._mask_cache: dict = {}
         self._ray = None
+
+    @cached_property
+    def _shell_winding(self) -> bool:
+        from rfx.geometry._mesh_scanline import use_shell_winding
+        return use_shell_winding(self._mesh)
 
     def _intersector(self):
         """Pinned double-precision ray engine (built once, reused).
@@ -212,6 +218,88 @@ class MeshShape:
         part is well resolved."""
         lo, hi = self.bounding_box()
         return float(min(hi[i] - lo[i] for i in range(3)))
+
+    @cached_property
+    def _planes(self):
+        """All axis-aligned triangle planes, including interior steps and cavities."""
+        triangles = np.asarray(self._mesh.triangles)
+        return tuple(np.unique(t[np.all(t == t[:, :1], axis=1), 0])
+                     for t in triangles.transpose(2, 0, 1))
+
+    def _scan_line(self, axis, line, width):
+        """Move a ray origin just far enough to own every tied flat face."""
+        from rfx.geometry.rasterize_grid import axis_cell_sizes
+
+        planes = self._planes[axis]
+        nudged = line + _TIE_BREAK_EPS_M * _D1[axis]
+        if not len(planes):
+            return nudged
+        if width is None:
+            width = np.abs(axis_cell_sizes(line)) if len(line) > 1 else 0.
+        low = np.searchsorted(planes, line, side="right")
+        high = np.full_like(low, len(planes))
+        while np.any(low < high):
+            mid = (low + high) // 2
+            owned = at_or_above_face(line, planes[np.minimum(mid, len(planes) - 1)], width)
+            low = np.where((low < high) & owned, mid + 1, low)
+            high = np.where(owned, high, mid)
+        last = np.where(low > 0, planes[low - 1], -np.inf)
+        next_plane = planes[np.minimum(low, len(planes) - 1)]
+        return np.where((low < len(planes)) & (nudged >= next_plane),
+                        np.maximum(line, last), np.maximum(nudged, last))
+
+    def _unsampled_intervals(self, centres):
+        """Yield a missed solid or void per axis, witnessed between two samples.
+
+        Axis-aligned faces suggest probe locations. Only opposite occupancy at
+        both neighbouring centres establishes a miss on the same line.
+        """
+        from copy import copy
+
+        if not self._is_watertight:
+            return
+        lo, hi = self.bounding_box()
+        cropped = [line[(line >= lo[i]) & (line <= hi[i])]
+                   for i, line in enumerate(centres)]
+        for axis, line in enumerate(centres):
+            planes = self._planes[axis]
+            ranks = np.searchsorted(self._scan_line(axis, line, None), planes)
+            gaps = np.flatnonzero((ranks[1:] == ranks[:-1]) & (ranks[:-1] > 0)
+                                  & (ranks[:-1] < len(line))
+                                  & (np.diff(planes) > 2 * _TIE_BREAK_EPS_M))
+            transverse = [i for i in range(3) if i != axis]
+            area = len(cropped[transverse[0]]) * len(cropped[transverse[1]])
+            if not area or not len(gaps):
+                continue
+            batch = max(1, 1_000_000 // (3 * area))
+            found = set()
+            sample = copy(self)
+            for first in range(0, len(gaps), batch):
+                indices = gaps[first:first + batch]
+                right = ranks[indices]
+                mid = (planes[indices] + planes[indices + 1]) * 0.5
+                valid = (line[right - 1] < mid) & (mid < line[right])
+                if not valid.any():
+                    continue
+                right, mid = right[valid], mid[valid]
+                section = cropped.copy()
+                section[axis] = np.concatenate((line[right - 1], mid, line[right]))
+                sample._mask_cache = {}
+                mask = np.asarray(sample.mask_on_coords(*section))
+                left, centre, last = np.split(np.moveaxis(mask, axis, 0), 3)
+                missed = (left == last) & (left != centre)
+                for kind, hits in (("solid", missed & centre), ("void", missed & ~centre)):
+                    if kind in found or not hits.any():
+                        continue
+                    i, j, k = np.unravel_index(hits.argmax(), hits.shape)
+                    where = [0.] * 3
+                    where[axis] = mid[i]
+                    where[transverse[0]] = cropped[transverse[0]][j]
+                    where[transverse[1]] = cropped[transverse[1]][k]
+                    found.add(kind)
+                    yield axis, kind, where, line[right[i] - 1], line[right[i]]
+                if len(found) == 2:
+                    break
 
     def _projected_triangles(self, normal_axis):
         tangents = [a for a in range(3) if a != normal_axis]
@@ -319,26 +407,31 @@ class MeshShape:
     ) -> jnp.ndarray:
         """(Nx, Ny, Nz) bool occupancy at cell centres via point-in-mesh containment.
 
-        Watertight meshes use scanline parity within the bounding box. With
+        A single watertight shell uses scanline parity. Multiple shells use
+        nonzero winding so overlapping solids add and reversed inner shells
+        form cavities. Intersections between opposite windings raise. With
         ``validate=False``, non-watertight meshes retain the legacy oblique-ray
         path; their occupancy is direction-dependent and mathematically undefined.
 
         Host-side only: rasterisation uses NumPy, so this cannot be
         traced/jitted or used as a differentiable mesh — a traced coordinate raises a clear
         error rather than a cryptic JAX array-conversion failure."""
+        return self._mask_on_cells((x, y, z), (None,) * 3)
+
+    def _mask_on_cells(self, lines, widths):
         from rfx.core.jax_utils import is_tracer
-        if any(is_tracer(c) for c in (x, y, z)):
+        if any(is_tracer(c) for c in (*lines, *widths)):
             raise NotImplementedError(
                 "MeshShape rasterises host-side via trimesh point-in-mesh containment; it "
                 "cannot be traced/jitted or used as a differentiable mesh. Rasterise eagerly "
                 "(run()/forward() without an outer jax.jit over geometry), or use a CSG "
                 "primitive (Box/Sphere/Cylinder) for gradient / mesh-as-DoF work."
             )
-        x = np.asarray(x, dtype=np.float64).ravel()
-        y = np.asarray(y, dtype=np.float64).ravel()
-        z = np.asarray(z, dtype=np.float64).ravel()
-
-        key = (x.tobytes(), y.tobytes(), z.tobytes())
+        lines = tuple(np.asarray(c, dtype=np.float64).ravel() for c in lines)
+        if self._is_watertight:
+            lines = tuple(self._scan_line(a, line, widths[a]) for a, line in enumerate(lines))
+        x, y, z = lines
+        key = tuple(c.tobytes() for c in lines)
         cached = self._mask_cache.get(key)
         if cached is not None:
             return cached
@@ -355,8 +448,8 @@ class MeshShape:
             if self._is_watertight:
                 from rfx.geometry._mesh_scanline import scanline_mask
                 inside = scanline_mask(
-                    self._mesh.triangles, x[ix] + eps * _D1[0],
-                    y[iy] + eps * _D1[1], z[iz] + eps * _D1[2])
+                    self._mesh.triangles, x[ix], y[iy], z[iz],
+                    winding=self._shell_winding)
             else:
                 X, Y, Z = np.meshgrid(x[ix], y[iy], z[iz], indexing="ij")
                 pts = np.column_stack([X.ravel(), Y.ravel(), Z.ravel()])

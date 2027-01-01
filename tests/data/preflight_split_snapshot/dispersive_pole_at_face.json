@@ -2,6 +2,51 @@
   "preflight": {
     "issues": [
       {
+        "code": "mesh_resolution",
+        "loc": null,
+        "numbers": [
+          9.1,
+          4.0,
+          4.37,
+          7.5,
+          1.0,
+          15.0,
+          1.0
+        ],
+        "severity": "warning",
+        "source": "_validate_mesh_quality"
+      },
+      {
+        "code": "mesh_resolution",
+        "loc": null,
+        "numbers": [
+          9.1,
+          4.0,
+          4.37,
+          7.5,
+          1.0,
+          15.0,
+          1.0
+        ],
+        "severity": "warning",
+        "source": "_validate_mesh_quality"
+      },
+      {
+        "code": "mesh_resolution",
+        "loc": null,
+        "numbers": [
+          9.1,
+          4.0,
+          4.37,
+          7.5,
+          1.0,
+          15.0,
+          1.0
+        ],
+        "severity": "warning",
+        "source": "_validate_mesh_quality"
+      },
+      {
         "code": "no_sources",
         "loc": null,
         "numbers": [],
@@ -13,16 +58,14 @@
         "loc": "geometry[#0 x-lo+x-hi+y-lo Q=60]",
         "numbers": [
           0.0,
-          60.0,
-          0.0,
-          1.0
+          60.0
         ],
         "severity": "warning",
         "source": "_validate_cfg_dispersive_pole_at_absorber_face"
       }
     ],
     "n_errors": 0,
-    "n_issues": 2,
+    "n_issues": 5,
     "ok": true
   }
 }

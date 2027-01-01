@@ -14,21 +14,21 @@ def extract_fresnel_coefficient(
     freq: float,
     axis: str = "y",
 ) -> complex:
-    """Extract Fresnel coefficient via phase de-rotation (single frequency).
+    """Project a native single-frequency DFT onto a signed plane-wave order.
 
-    De-rotates the oblique phase front (k_y * y) before averaging.
-    This works best when the domain is commensurate with the transverse
-    wavelength.  For non-commensurate domains, prefer
-    :func:`extract_fresnel_from_planes` which uses per-cell spectral
-    ratios with best-aligned cell selection.
+    At positive frequency a real wave travelling towards increasing u has
+    spatial factor exp(-i k_t u). Remove it with exp(+i k_t u), taking the
+    first retained sample as u = 0. Distinct orders separate exactly on
+    commensurate spans when the sampled orders do not alias.
 
     Parameters
     ----------
     ez_plane_dft : array
         DFT of field component on a yz-plane (at fixed x).
-        Shape ``(ny, nz)`` for a full plane, or ``(ny,)`` for a line.
+        Shape ``(ny, nz)`` for a full plane, or ``(n,)`` for a line.
     angle_deg : float
-        Incidence angle in degrees.
+        Signed angle in degrees. Positive angles propagate towards
+        increasing indices along the selected transverse axis.
     dx : float
         Cell size in metres.
     freq : float
@@ -47,27 +47,56 @@ def extract_fresnel_coefficient(
 
     arr = jnp.asarray(ez_plane_dft)
 
-    if arr.ndim == 1:
-        n_trans = arr.shape[0]
-        y_coords = jnp.arange(n_trans, dtype=jnp.float32) * dx
-        derot = jnp.exp(-1j * k_t * y_coords)
-        return complex(jnp.mean(arr * derot))
-
-    elif arr.ndim == 2:
-        if axis == "y":
-            n_trans = arr.shape[0]
-            y_coords = jnp.arange(n_trans, dtype=jnp.float32) * dx
-            derot = jnp.exp(-1j * k_t * y_coords)
-            derotated = arr * derot[:, None]
-        else:
-            n_trans = arr.shape[1]
-            z_coords = jnp.arange(n_trans, dtype=jnp.float32) * dx
-            derot = jnp.exp(-1j * k_t * z_coords)
-            derotated = arr * derot[None, :]
-        return complex(jnp.mean(derotated))
-
-    else:
+    if arr.ndim not in (1, 2):
         raise ValueError(f"ez_plane_dft must be 1D or 2D, got shape {arr.shape}")
+    transverse = 0 if arr.ndim == 1 or axis == "y" else 1
+    u = jnp.arange(arr.shape[transverse], dtype=jnp.float32) * dx
+    weight = jnp.exp(1j * k_t * u)
+    if arr.ndim == 2:
+        weight = weight[:, None] if transverse == 0 else weight[None, :]
+    return complex(jnp.mean(arr * weight))
+
+
+def _reflection_phasors(total_series, incident_series, f0, dt, n_gate, *, oblique):
+    """Use cycles per sample so the common integration factor cancels.
+
+    Shift the E clock back one slot to keep the first recorded sample at
+    zero. Negative turns select the positive temporal sign for oblique waves.
+    One scale for both histories and all probes leaves the ratios unchanged.
+    """
+    from jax import lax
+    from rfx.measurement.dft import _traced, transform
+
+    total = jnp.asarray(total_series)
+    inc = jnp.asarray(incident_series)
+    if total.ndim != 2 or inc.shape != total.shape:
+        raise ValueError(
+            "total_series and incident_series must both be (n_steps, n_probes) and "
+            f"equal-shaped; got {total.shape} and {inc.shape}"
+        )
+    ns = total.shape[0] if n_gate is None else int(n_gate)
+    if not 0 < ns <= total.shape[0]:
+        raise ValueError("n_gate must select a nonempty prefix of the records")
+    dtype = jnp.result_type(total, inc, f0, dt, jnp.float32)
+    total = total[:ns].astype(dtype)
+    inc = inc[:ns].astype(dtype)
+    pair = jnp.stack((total - inc, inc), axis=1)
+    peak = jnp.max(jnp.abs(pair.real), initial=0.)
+    if dtype.kind == "c":
+        peak = jnp.maximum(peak, jnp.max(jnp.abs(pair.imag), initial=0.))
+    scale = lax.stop_gradient(jnp.where(peak == 0, 1., peak))
+    if dtype.kind == "c":
+        pair = lax.complex(pair.real / scale, pair.imag / scale)
+    else:
+        pair = pair / scale
+    if _traced(f0, dt):
+        real = jnp.finfo(dtype).dtype
+        turns = jnp.asarray(f0, real) * jnp.asarray(dt, real)
+    else:
+        turns = np.asarray(f0, np.float64) * np.asarray(dt, np.float64)
+    signed = -turns if oblique else turns
+    reflected, incident = transform(pair, signed, 1., time_shift=-1.)[0]
+    return reflected, incident
 
 
 def fresnel_reflection_coefficient(
@@ -146,33 +175,24 @@ def fresnel_reflection_coefficient(
 
     Notes
     -----
-    The complex output differentiates correctly through a phase-sensitive RIS loss
-    ``|Γ − Γ_target|²`` (FD-verified). Precision (ch08): Γ is formed from ``(T − I)``,
-    a difference of two similar phasors, accumulated in complex64. For a WEAK reflector
-    (``|Γ| ≲ 1e-4``) this cancellation loses digits — run the two forwards under a
-    per-test ``jax.experimental.enable_x64`` context (never flip x64 at module level).
+    The time-domain difference and incident wave share a transform precision
+    and a common amplitude scale. The common integration factor cancels.
+    For weak returns, enable JAX x64 while generating both float64 records
+    and while reading them. A rounded-away difference cannot be restored.
 
     See Also
     --------
     fresnel_r_te : analytic |R_TE| ground-truth for validation.
     extract_fresnel_from_planes : numpy magnitude-only DFT-plane extractor.
     """
-    total = jnp.asarray(total_series)
-    inc = jnp.asarray(incident_series)
-    if total.ndim != 2 or inc.shape != total.shape:
-        raise ValueError(
-            "total_series and incident_series must both be (n_steps, n_probes) and "
-            f"equal-shaped; got {total.shape} and {inc.shape}"
-        )
-    ns = total.shape[0] if n_gate is None else int(n_gate)
-    t = jnp.arange(ns) * dt
-    kern = jnp.exp(-1j * 2.0 * jnp.pi * f0 * t) * dt
-    tp = jnp.sum(total[:ns].astype(jnp.complex64) * kern[:, None], axis=0)
-    ip = jnp.sum(inc[:ns].astype(jnp.complex64) * kern[:, None], axis=0)
-    k = 2.0 * jnp.pi * f0 * background_index / _C0
-    deembed = jnp.exp(+1j * 2.0 * k * jnp.asarray(probe_distances))
-    gamma_p = (tp - ip) / ip * deembed
-    return jnp.mean(gamma_p)
+    reflected, incident = _reflection_phasors(
+        total_series, incident_series, f0, dt, n_gate, oblique=False,
+    )
+    distances = jnp.asarray(probe_distances)
+    real = jnp.result_type(incident.real, distances, background_index)
+    k = 2.0 * jnp.pi * jnp.asarray(f0, real) * jnp.asarray(background_index, real) / _C0
+    deembed = jnp.exp(2j * k * distances.astype(real))
+    return jnp.mean(reflected / incident * deembed)
 
 
 def oblique_reflection_coefficient(
@@ -197,7 +217,11 @@ def oblique_reflection_coefficient(
 
         ratio_p = (T_p - I_p) / I_p                       # |ratio|≈|Γ|, ∠ = ∠Γ + 2·k_x·x_p
         S       = -2 · d(∠I_p)/d(x_p)                     # from the incident (design-independent)
-        Γ       = mean_p[ ratio_p · e^{-j S x_p} ] · e^{+j S x_iface}
+        Γ       = conj( mean_p[ ratio_p · e^{-j S x_p} ] · e^{+j S x_iface} )
+
+    The conjugate states Γ for the phasor convention exp(+jωt) that DFT planes, port
+    S-parameters and :func:`fresnel_reflection_coefficient` use: a reflector moved back
+    by d changes the phase by -2 k_x d.
 
     Because ``S`` is derived from the incident (vacuum) reference it is a CONSTANT w.r.t. the
     scatterer, so ``Γ`` stays differentiable in ``total_series``. Uses the +j (conjugate) DFT
@@ -212,7 +236,9 @@ def oblique_reflection_coefficient(
         ``incident_series`` is the design-independent reference (its phase sets ``S``).
     f0, dt : float
     probe_index : (n_probes,) array
-        Cell index of each probe along the propagation (x) axis. The phase slope is per-cell.
+        One x cell index per column. The fit uses spatial order and retains
+        repeat measurements. Use at least two distinct locations, nonzero
+        incident phasors and a phase advance below π between neighbours.
     interface_index : float
         Cell index of the reference plane (the scatterer front face) the phase is reported at.
         A residual ~half-cell Yee offset remains (an εr-independent constant; calibratable).
@@ -231,25 +257,21 @@ def oblique_reflection_coefficient(
     oblique_reflection_magnitude : magnitude-only oblique |Γ| (no phase).
     fresnel_reflection_coefficient : normal-incidence complex Γ.
     """
-    total = jnp.asarray(total_series)
-    inc = jnp.asarray(incident_series)
-    if total.ndim != 2 or inc.shape != total.shape:
-        raise ValueError(
-            "total_series and incident_series must both be (n_steps, n_probes) and "
-            f"equal-shaped; got {total.shape} and {inc.shape}"
-        )
-    ns = total.shape[0] if n_gate is None else int(n_gate)
-    t = jnp.arange(ns) * dt
-    kern = jnp.exp(+1j * 2.0 * jnp.pi * f0 * t) * dt
-    tp = jnp.sum(total[:ns].astype(jnp.complex64) * kern[:, None], axis=0)
-    ip = jnp.sum(inc[:ns].astype(jnp.complex64) * kern[:, None], axis=0)
-    idx = jnp.asarray(probe_index, jnp.float32)
+    rp, ip = _reflection_phasors(
+        total_series, incident_series, f0, dt, n_gate, oblique=True,
+    )
+    idx = jnp.asarray(probe_index)
+    idx = idx.astype(jnp.result_type(ip.real, idx, interface_index))
+    if idx.shape != ip.shape:
+        raise ValueError("probe_index must contain one x index per probe column")
+    order = jnp.argsort(idx, stable=True)
+    idx, ip, rp = idx[order], ip[order], rp[order]
     ph = jnp.unwrap(jnp.angle(ip))
     xm = idx - jnp.mean(idx)
     slope_inc = jnp.sum(xm * (ph - jnp.mean(ph))) / jnp.sum(xm * xm)
     s = -2.0 * slope_inc
-    ratio = (tp - ip) / ip
-    return jnp.mean(ratio * jnp.exp(-1j * s * idx)) * jnp.exp(1j * s * float(interface_index))
+    face = jnp.asarray(interface_index, idx.dtype)
+    return jnp.conj(jnp.mean((rp / ip) * jnp.exp(-1j * s * (idx - face))))
 
 
 def oblique_reflection_magnitude(
@@ -304,16 +326,7 @@ def oblique_reflection_magnitude(
     fresnel_reflection_coefficient : normal-incidence COMPLEX Γ (amplitude + phase).
     fresnel_r_te : analytic |R_TE|(θ) ground truth.
     """
-    total = jnp.asarray(total_series)
-    inc = jnp.asarray(incident_series)
-    if total.ndim != 2 or inc.shape != total.shape:
-        raise ValueError(
-            "total_series and incident_series must both be (n_steps, n_probes) and "
-            f"equal-shaped; got {total.shape} and {inc.shape}"
-        )
-    ns = total.shape[0] if n_gate is None else int(n_gate)
-    t = jnp.arange(ns) * dt
-    kern = jnp.exp(+1j * 2.0 * jnp.pi * f0 * t) * dt
-    tp = jnp.sum(total[:ns].astype(jnp.complex64) * kern[:, None], axis=0)
-    ip = jnp.sum(inc[:ns].astype(jnp.complex64) * kern[:, None], axis=0)
-    return jnp.mean(jnp.abs(tp - ip)) / jnp.mean(jnp.abs(ip))
+    rp, ip = _reflection_phasors(
+        total_series, incident_series, f0, dt, n_gate, oblique=True,
+    )
+    return jnp.mean(jnp.abs(rp)) / jnp.mean(jnp.abs(ip))

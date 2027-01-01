@@ -40,6 +40,39 @@
         "source": "_validate_cfg_multiband_grading"
       },
       {
+        "code": "sheet_effective_size",
+        "loc": null,
+        "numbers": [
+          2.0,
+          1.0,
+          2.0,
+          0.0,
+          6.0,
+          6.0,
+          6.35,
+          5.83,
+          0.35,
+          1.0,
+          4.0,
+          2.0,
+          2.0,
+          3.0,
+          0.0,
+          6.0,
+          6.0,
+          6.35,
+          5.83,
+          0.35,
+          1.0,
+          4.0,
+          2.0,
+          2.0,
+          3.0
+        ],
+        "severity": "error",
+        "source": "_validate_cfg_off_lattice_design_edges"
+      },
+      {
         "code": "thin_absorber",
         "loc": "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi",
         "numbers": [
@@ -66,8 +99,8 @@
         "source": "_validate_cfg_thin_absorber"
       }
     ],
-    "n_errors": 0,
-    "n_issues": 4,
-    "ok": true
+    "n_errors": 1,
+    "n_issues": 5,
+    "ok": false
   }
 }

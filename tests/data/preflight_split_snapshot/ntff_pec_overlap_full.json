@@ -85,6 +85,21 @@
         "source": "_validate_cfg_port_conductor_continues"
       },
       {
+        "code": "absorber_low_frequency",
+        "loc": "x_lo, x_hi, y_lo, y_hi, z_lo, z_hi",
+        "numbers": [
+          2.8,
+          500.0,
+          8.0,
+          5.0,
+          10.0,
+          1.0,
+          1.5
+        ],
+        "severity": "warning",
+        "source": "_validate_cfg_absorber_band"
+      },
+      {
         "code": "realization",
         "loc": "geometry[0]",
         "numbers": [
@@ -139,7 +154,7 @@
       }
     ],
     "n_errors": 2,
-    "n_issues": 7,
+    "n_issues": 8,
     "ok": false
   }
 }

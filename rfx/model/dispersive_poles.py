@@ -5,6 +5,8 @@ The pole declarations stay in rfx.materials.debye and rfx.materials.lorentz; the
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, NamedTuple, TYPE_CHECKING
 from weakref import ref
 import os
@@ -19,6 +21,7 @@ from rfx.core.yee import (
 
 from rfx.materials.relative_strength import RelativeStrength
 from rfx.errors import AccuracyWarning
+from rfx.model.pole_support import PoleBox
 
 if TYPE_CHECKING:
     from rfx.materials.debye import DebyePole
@@ -30,22 +33,44 @@ class DebyeCoeffs(NamedTuple):
 
     Per E component -- each a 3-tuple ``(x, y, z)``:
 
-    ca : (nx, ny, nz) each — E decay coefficient
+    loss : (nx, ny, nz) each — ``1 - Ca``, the share of E^n that one step takes away
     cb : (nx, ny, nz) each — curl(H) coupling coefficient
     cc : (n_poles, nx, ny, nz) each — P^n coupling into E update
     beta : (n_poles, nx, ny, nz) each — E coupling into P update
 
-    One array for all components:
+    One array for all components, or a triple for smoothed edges:
 
-    alpha : (n_poles, nx, ny, nz) — P decay coefficient; depends on τ_p only,
-        and is the pole's value on every cell whose edges the pole reaches
-        (where an edge carries no pole its ``beta`` is 0 and its P stays 0).
+    relax : (n_poles, nx, ny, nz) — ``1 - alpha``, the share of P^n that one step
+        takes away. Each smoothed edge uses its own τ_p where a face cuts across it.
+        Otherwise the pole's value is shared by all components it reaches (where an edge carries no pole its ``beta``
+        is 0 and its P stays 0).
+
+    Both shares are kept as such: next to 1 float32 holds them in steps of 6e-8.
+    ``ca`` and ``alpha`` give the factors for reading.
     """
-    ca: tuple
+    loss: tuple
     cb: tuple
     cc: tuple
-    alpha: jnp.ndarray
+    relax: jnp.ndarray | tuple
     beta: tuple
+
+    @property
+    def ca(self):
+        return _kept(self.loss)
+
+    @property
+    def alpha(self):
+        return _kept(self.relax) if isinstance(self.relax, tuple) else 1.0 - self.relax
+
+
+def relaxation(relax, component):
+    """A smoothed edge may have its own relaxation rate."""
+    return relax[component] if isinstance(relax, tuple) else relax
+
+
+def _kept(loss):
+    """The factor ``Ca`` of each component from its ``loss``."""
+    return None if loss is None else tuple(1.0 - part for part in loss)
 
 
 def per_component(field, name="coefficient"):
@@ -81,91 +106,92 @@ class DebyeState(NamedTuple):
     """Auxiliary polarization fields for Debye ADE.
 
     Each pole has 3 polarization components (px, py, pz).
-    Stored as (n_poles, nx, ny, nz) for each component.
+    Stored as (n_poles, *box.shape) for each component.
     """
     px: jnp.ndarray
     py: jnp.ndarray
     pz: jnp.ndarray
+    box: PoleBox | None = None
 
 
 def debye_pole_coeffs(poles, dt, shape, fractions_by_pole):
     """Material-independent Debye ADE terms from per-pole edge fractions."""
-    alpha_list = []
+    relax_list = []
     beta_lists = ([], [], [])
     for pole, fractions in zip(poles, fractions_by_pole):
         tau = pole.tau
         de = pole.delta_eps
-        a = (2.0 * tau - dt) / (2.0 * tau + dt)
+        a = 2.0 * dt / (2.0 * tau + dt)
         b = EPS_0 * de * dt / (2.0 * tau + dt)
 
         if fractions is not None:
-            alpha_list.append(jnp.where(pole_reach(fractions), a, 0.0))
+            relax_list.append(jnp.where(pole_reach(fractions), a, 1.0))
             for c in range(3):
                 beta_lists[c].append(
                     jnp.where(fractions[c] > 0, b * fractions[c], 0.0))
         else:
-            alpha_list.append(jnp.full(shape, a))
+            relax_list.append(jnp.full(shape, a))
             b_arr = jnp.full(shape, b)
             for c in range(3):
                 beta_lists[c].append(b_arr)
 
-    alpha = jnp.stack(alpha_list)
+    relax = jnp.stack(relax_list)
     beta = tuple(jnp.stack(bl) for bl in beta_lists)
 
-    return alpha, beta
+    return relax, beta
 
 
-def _debye_e_coeffs_si(e_materials, dt, alpha, beta):
+def _debye_e_coeffs_si(e_materials, dt, relax, beta):
     """Build E coefficients from the component means and fixed ADE terms.
 
     Distributed runners form these inside the time loop so autodiff does
     not accumulate the coefficient cotangents before their reverse pass.
     """
     eps_c, sig_c = e_materials
-    n_poles = alpha.shape[0]
-    ca, cb, cc = [], [], []
+    n_poles = beta[0].shape[0]
+    loss, cb, cc = [], [], []
     for c in range(3):
         eps_inf = eps_c[c] * EPS_0
         sigma = sig_c[c]
         beta_sum = jnp.sum(beta[c], axis=0)
         gamma = eps_inf + beta_sum + sigma * dt / 2.0
         safe_gamma = jnp.maximum(gamma, EPS_0 * 1e-10)
-        ca.append((eps_inf - beta_sum - sigma * dt / 2.0) / safe_gamma)
+        loss.append((2.0 * beta_sum + sigma * dt) / safe_gamma)
         cb.append(dt / safe_gamma)
-        cc.append(jnp.stack([(1.0 - alpha[p]) / safe_gamma
+        cc.append(jnp.stack([relaxation(relax, c)[p] / safe_gamma
                              for p in range(n_poles)]))
 
-    return DebyeCoeffs(ca=tuple(ca), cb=tuple(cb), cc=tuple(cc),
-                         alpha=alpha, beta=beta)
+    return DebyeCoeffs(loss=tuple(loss), cb=tuple(cb), cc=tuple(cc),
+                       relax=relax, beta=beta)
 
 
-def _debye_e_coeffs_eps_r(e_materials, dt, alpha, beta):
+def _debye_e_coeffs_eps_r(e_materials, dt, relax, beta):
     """The Debye coefficients in relative-permittivity units."""
     eps_c, sig_c = e_materials
-    n_poles = alpha.shape[0]
-    ca, cb, cc = [], [], []
+    n_poles = beta[0].shape[0]
+    loss, cb, cc = [], [], []
     for c in range(3):
         eps_inf = eps_c[c]
         sigma = sig_c[c]
         beta_sum = jnp.sum(beta[c], axis=0) / EPS_0
         gamma = eps_inf + beta_sum + sigma * (dt / (2.0 * EPS_0))
         safe_gamma = jnp.maximum(gamma, 1e-10)
-        ca.append((eps_inf - beta_sum - sigma * (dt / (2.0 * EPS_0))) / safe_gamma)
+        loss.append((2.0 * beta_sum + sigma * (dt / EPS_0)) / safe_gamma)
         cb.append((dt / EPS_0) / safe_gamma)
-        cc.append(jnp.stack([((1.0 - alpha[p]) / EPS_0) / safe_gamma
+        cc.append(jnp.stack([(relaxation(relax, c)[p] / EPS_0) / safe_gamma
                              for p in range(n_poles)]))
 
-    return DebyeCoeffs(ca=tuple(ca), cb=tuple(cb), cc=tuple(cc),
-                         alpha=alpha, beta=beta)
+    return DebyeCoeffs(loss=tuple(loss), cb=tuple(cb), cc=tuple(cc),
+                       relax=relax, beta=beta)
 
 
-def debye_e_coeffs(e_materials, dt, alpha, beta):
+def debye_e_coeffs(e_materials, dt, relax, beta):
     """Build component E coefficients with SI values and eps_r derivatives.
 
     Shared by init_debye and the distributed in-loop coefficient builders.
     """
     return si_value_eps_r_grad(
-        _debye_e_coeffs_si, _debye_e_coeffs_eps_r, e_materials, dt, alpha, beta)
+        _debye_e_coeffs_si, _debye_e_coeffs_eps_r, e_materials, dt, relax, beta)
 
 
 def init_debye(
@@ -231,12 +257,13 @@ def init_debye(
     if realized is None or len(realized.poles) != n_poles:
         raise ValueError("realized debye poles do not match the requested poles")
     validate_dispersion(realized, poles, dt)
-    alpha, beta = (realized.coefficients if realized.coefficients is not None else
+    relax, beta = (realized.coefficients if realized.coefficients is not None else
                   debye_pole_coeffs(poles, dt, shape, realized.weights))
-    coeffs = debye_e_coeffs((eps_c, sig_c), dt, alpha, beta)
+    coeffs = debye_e_coeffs((eps_c, sig_c), dt, relax, beta)
 
-    p_zeros = jnp.zeros((n_poles,) + shape, dtype=ade_state_dtype(field_dtype))
-    state = DebyeState(px=p_zeros, py=p_zeros.copy(), pz=p_zeros.copy())
+    box = realized.box
+    p_zeros = jnp.zeros((beta[0].shape[0],) + (shape if box is None else box.shape), dtype=ade_state_dtype(field_dtype))
+    state = DebyeState(px=p_zeros, py=p_zeros.copy(), pz=p_zeros.copy(), box=box)
 
     return coeffs, state
 
@@ -246,7 +273,8 @@ class LorentzCoeffs(NamedTuple):
 
     Per E component -- each a 3-tuple ``(x, y, z)``:
 
-    ca, cb : (nx, ny, nz) each — E update coefficients
+    loss : (nx, ny, nz) each — ``1 - Ca``, the share of E^n that one step takes away
+    cb : (nx, ny, nz) each — curl(H) coupling coefficient
     cc : (nx, ny, nz) each — P→E coupling: 1/γ
     c : (n_poles, nx, ny, nz) each — E^n coupling into the P recurrence (∝ κ)
 
@@ -255,12 +283,16 @@ class LorentzCoeffs(NamedTuple):
     damping, restoring : (n_poles, nx, ny, nz) — increment coefficients (ω₀, δ only),
         the pole's values on every cell whose edges the pole reaches.
     """
-    ca: tuple
+    loss: tuple
     cb: tuple
     damping: jnp.ndarray | tuple
     restoring: jnp.ndarray | tuple
     c: tuple
     cc: tuple
+
+    @property
+    def ca(self):
+        return _kept(self.loss)
 
 
 _judged_pole_arrays = {}
@@ -291,8 +323,8 @@ def pole_sets_judged(coeffs):
 class LorentzState(NamedTuple):
     """Auxiliary polarization and its per-step increment.
 
-    p_{x,y,z} : (n_poles, nx, ny, nz) — P^n
-    v_{x,y,z} : (n_poles, nx, ny, nz) — P^n - P^{n-1}
+    p_{x,y,z} : (n_poles, *box.shape) — P^n
+    v_{x,y,z} : (n_poles, *box.shape) — P^n - P^{n-1}
     """
     px: jnp.ndarray
     py: jnp.ndarray
@@ -300,6 +332,7 @@ class LorentzState(NamedTuple):
     vx: jnp.ndarray
     vy: jnp.ndarray
     vz: jnp.ndarray
+    box: PoleBox | None = None
 
 
 def _pole_underflow_check_enabled():
@@ -366,23 +399,50 @@ def pole_underflow_guard(out, factors, *, scalar=True):
                                        transpose_solve=check)
 
 
+_strengths_judged: "ContextVar[bool]" = ContextVar("strengths_judged", default=False)
+
+
+def judge_relative_strengths(strengths):
+    """Refuse a RelativeStrength value that is negative or not finite."""
+    from rfx._traced_check import traced_check
+    import numpy as np
+
+    def check_value(value):
+        if not np.all(np.isfinite(value)) or np.any(np.asarray(value) < 0):
+            raise ValueError("RelativeStrength value must be finite and non-negative")
+
+    for kappa in strengths:
+        if isinstance(kappa, RelativeStrength) and not callable(kappa.value):
+            traced_check("RelativeStrength", "pole strength", check_value, kappa.value)
+
+
+@contextmanager
+def judged_relative_strengths(poles):
+    """Judge the strengths of ``poles`` here and not again while their coefficients are built.
+
+    A check inside a program over several devices raises on some of them only
+    and leaves the others waiting, so setup judges the values before it.
+    """
+    if not _strengths_judged.get():
+        judge_relative_strengths(getattr(pole, "kappa", None) for pole in poles)
+    token = _strengths_judged.set(True)
+    try:
+        yield
+    finally:
+        _strengths_judged.reset(token)
+
+
 def pole_update_coeffs(omega_0, delta, kappa, dt, field_dtype=None):
     """Elementwise ADE increments, in the inputs' promoted arithmetic dtype."""
     relative = isinstance(kappa, RelativeStrength)
     si_tracer = isinstance(kappa, jax.core.Tracer) and kappa.dtype == jnp.float32
     if relative:
-        from rfx._traced_check import traced_check
         from rfx.errors import RfxUnsupported
-        import numpy as np
 
         if callable(kappa.value):
             raise RfxUnsupported("scalar Lorentz poles do not implement a callable RelativeStrength value")
-
-        def check_value(value):
-            if not np.all(np.isfinite(value)) or np.any(np.asarray(value) < 0):
-                raise ValueError("RelativeStrength value must be finite and non-negative")
-
-        traced_check("RelativeStrength", "pole strength", check_value, kappa.value)
+        if not _strengths_judged.get():
+            judge_relative_strengths((kappa,))
         s = float(EPS_0) * float(kappa.reference) * float(dt) ** 2
         kappa = kappa.value
 
@@ -436,34 +496,34 @@ def _lorentz_e_coeffs_si(e_materials, dt, damping, restoring, c):
     not accumulate the coefficient cotangents before their reverse pass.
     """
     eps_c, sig_c = e_materials
-    ca, cb, cc = [], [], []
+    loss, cb, cc = [], [], []
     for comp in range(3):
         eps_inf = eps_c[comp] * EPS_0
         sigma = sig_c[comp]
         gamma = eps_inf + sigma * dt / 2.0
         safe_gamma = jnp.maximum(gamma, EPS_0 * 1e-10)
-        ca.append((eps_inf - sigma * dt / 2.0) / safe_gamma)
+        loss.append(sigma * dt / safe_gamma)
         cb.append(dt / safe_gamma)
         cc.append(1.0 / safe_gamma)
 
-    return LorentzCoeffs(ca=tuple(ca), cb=tuple(cb), damping=damping, restoring=restoring, c=c,
+    return LorentzCoeffs(loss=tuple(loss), cb=tuple(cb), damping=damping, restoring=restoring, c=c,
                            cc=tuple(cc))
 
 
 def _lorentz_e_coeffs_eps_r(e_materials, dt, damping, restoring, c):
     """The Lorentz coefficients in relative-permittivity units."""
     eps_c, sig_c = e_materials
-    ca, cb, cc = [], [], []
+    loss, cb, cc = [], [], []
     for comp in range(3):
         eps_inf = eps_c[comp]
         sigma = sig_c[comp]
         gamma = eps_inf + sigma * (dt / (2.0 * EPS_0))
         safe_gamma = jnp.maximum(gamma, 1e-10)
-        ca.append((eps_inf - sigma * (dt / (2.0 * EPS_0))) / safe_gamma)
+        loss.append(sigma * (dt / EPS_0) / safe_gamma)
         cb.append((dt / EPS_0) / safe_gamma)
         cc.append((1.0 / EPS_0) / safe_gamma)
 
-    return LorentzCoeffs(ca=tuple(ca), cb=tuple(cb), damping=damping, restoring=restoring, c=c,
+    return LorentzCoeffs(loss=tuple(loss), cb=tuple(cb), damping=damping, restoring=restoring, c=c,
                            cc=tuple(cc))
 
 
@@ -537,17 +597,22 @@ def init_lorentz(
     if components.pole_sets_judged:
         coeffs = mark_judged(coeffs)
 
-    zeros = jnp.zeros((n_poles,) + shape, dtype=ade_state_dtype(field_dtype))
+    box = realized.box
+    zeros = jnp.zeros((c[0].shape[0],) + (shape if box is None else box.shape), dtype=ade_state_dtype(field_dtype))
     state = LorentzState(
         px=zeros, py=zeros.copy(), pz=zeros.copy(),
-        vx=zeros.copy(), vy=zeros.copy(), vz=zeros.copy(),
+        vx=zeros.copy(), vy=zeros.copy(), vz=zeros.copy(), box=box,
     )
 
     return coeffs, state
 
 
+class CombinedDebyeCoeffs(DebyeCoeffs):
+    """Mixed E factors already evaluated for the scan, including the shared curl."""
+
+
 def mixed_e_component_coeffs(debye_coeffs, lorentz_coeffs, comp: int, dt):
-    """``(ca, cb, cc_debye, cc_lorentz)`` of the combined Debye + Lorentz E
+    """``(loss, cb, cc_debye, cc_lorentz)`` of the combined Debye + Lorentz E
     update for component ``comp`` (each from that component's own
     coefficients). One spelling for every lane that runs both models.
 
@@ -555,28 +620,30 @@ def mixed_e_component_coeffs(debye_coeffs, lorentz_coeffs, comp: int, dt):
     the Debye γ: the Debye P^{n+1} is implicit in E^{n+1}, the Lorentz one
     explicit in E^n.
     """
+    if isinstance(debye_coeffs, CombinedDebyeCoeffs):
+        return (debye_coeffs.loss[comp], debye_coeffs.cb[comp],
+                debye_coeffs.cc[comp], lorentz_coeffs.cc[comp])
     return si_value_eps_r_grad(
         _mixed_e_coeffs_si, _mixed_e_coeffs_eps_r,
-        per_component(debye_coeffs.beta, "beta")[comp], debye_coeffs.alpha,
-        per_component(lorentz_coeffs.ca, "ca")[comp],
+        per_component(debye_coeffs.beta, "beta")[comp], relaxation(debye_coeffs.relax, comp),
+        per_component(lorentz_coeffs.loss, "loss")[comp],
         per_component(lorentz_coeffs.cc, "cc")[comp], dt)
 
 
-def _mixed_e_coeffs_si(beta, alpha, lorentz_ca, lorentz_cc, dt):
+def _mixed_e_coeffs_si(beta, relax, lorentz_loss, lorentz_cc, dt):
     """The original mixed update, retaining its SI operation order."""
     beta_sum = jnp.sum(beta, axis=0)
     gamma_base = 1.0 / lorentz_cc
     gamma_total = jnp.maximum(gamma_base + beta_sum, EPS_0 * 1e-10)
-    numer_base = lorentz_ca * gamma_base
 
-    ca = (numer_base - beta_sum) / gamma_total
+    loss = (lorentz_loss * gamma_base + 2.0 * beta_sum) / gamma_total
     cb = dt / gamma_total
-    cc_debye = (1.0 - alpha) / gamma_total
+    cc_debye = relax / gamma_total
     cc_lorentz = 1.0 / gamma_total
-    return ca, cb, cc_debye, cc_lorentz
+    return loss, cb, cc_debye, cc_lorentz
 
 
-def _mixed_e_coeffs_eps_r(beta, alpha, lorentz_ca, lorentz_cc, dt):
+def _mixed_e_coeffs_eps_r(beta, relax, lorentz_loss, lorentz_cc, dt):
     """Cancel EPS_0 before dividing by the mixed permittivity.
 
     lorentz_cc is 1/gamma in SI units. Its relative-unit reciprocal is
@@ -585,9 +652,8 @@ def _mixed_e_coeffs_eps_r(beta, alpha, lorentz_ca, lorentz_cc, dt):
     beta_r = jnp.sum(beta, axis=0) / EPS_0
     gamma_base_r = 1.0 / (lorentz_cc * EPS_0)
     gamma_total_r = jnp.maximum(gamma_base_r + beta_r, 1e-10)
-    numer_base_r = lorentz_ca * gamma_base_r
-    ca = (numer_base_r - beta_r) / gamma_total_r
+    loss = (lorentz_loss * gamma_base_r + 2.0 * beta_r) / gamma_total_r
     cb = (dt / EPS_0) / gamma_total_r
-    cc_debye = ((1.0 - alpha) / EPS_0) / gamma_total_r
+    cc_debye = (relax / EPS_0) / gamma_total_r
     cc_lorentz = (1.0 / EPS_0) / gamma_total_r
-    return ca, cb, cc_debye, cc_lorentz
+    return loss, cb, cc_debye, cc_lorentz

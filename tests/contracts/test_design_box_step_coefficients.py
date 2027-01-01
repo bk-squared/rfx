@@ -10,6 +10,7 @@ from rfx import Box, GaussianPulse, Simulation
 from tests._x64_compat import enable_x64
 
 
+@pytest.mark.filterwarnings("error:scatter inputs have incompatible types")
 @pytest.mark.parametrize("design_sigma", [False, True], ids=["background-sigma", "design-sigma"])
 def test_design_box_value_and_gradients_match_whole_grid(design_sigma):
     """An earlier comparison of design-window and whole-grid AD paths measured a difference of 1e-10 to 1e-9 in the loss-term derivative."""

@@ -13,9 +13,11 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from rfx.grid import Grid
+    from rfx.model.graded_grid import NonUniformGrid
 
 from pathlib import Path
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -24,7 +26,8 @@ try:
 except ImportError:
     h5py = None
 
-from rfx.core.yee import FDTDState, MaterialArrays, lumped_components
+from rfx._internal._precision import resolve_field_dtype
+from rfx.core.yee import FDTDState, MaterialArrays, lumped_components, lumped_total
 from rfx.io import _hdf5_output
 
 
@@ -36,7 +39,27 @@ def _require_h5py():
         )
 
 
-def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> None:
+def _write_grid(f, grid) -> None:
+    """Write the mesh; a graded one also stores its cell widths, and has no ``freq_max`` or ``mode`` of its own."""
+    from rfx.model.graded_grid import NonUniformGrid
+
+    g = f.create_group("grid")
+    g.attrs["shape"] = list(grid.shape)
+    for name in ("dx", "dt", "freq_max", "mode", "cpml_layers"):
+        if hasattr(grid, name):
+            g.attrs[name] = getattr(grid, name)
+    if isinstance(grid, NonUniformGrid):
+        for axis in "xyz":
+            g.create_dataset(f"cells_{axis}", data=np.asarray(grid.cells(axis)))
+
+
+def _read_grid(g) -> dict:
+    metadata = {**g.attrs, **{name: g[name][:] for name in g}}
+    metadata["shape"] = tuple(metadata["shape"])
+    return metadata
+
+
+def save_state(path: str | Path, state: FDTDState, grid: Grid | NonUniformGrid | None = None) -> None:
     """Save FDTD state to an HDF5 file.
 
     Parameters
@@ -45,8 +68,8 @@ def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> 
         Output file path (.h5).
     state : FDTDState
         Field state to save.
-    grid : Grid or None
-        If provided, grid metadata is stored as attributes.
+    grid : Grid, NonUniformGrid or None
+        If provided, the mesh is stored too: ``result.grid`` of any run.
     """
     _require_h5py()
     path = Path(path)
@@ -59,30 +82,41 @@ def save_state(path: str | Path, state: FDTDState, grid: Grid | None = None) -> 
         grp.attrs["step"] = int(state.step)
 
         if grid is not None:
-            g = f.create_group("grid")
-            g.attrs["shape"] = list(grid.shape)
-            g.attrs["dx"] = grid.dx
-            g.attrs["dt"] = grid.dt
-            g.attrs["freq_max"] = grid.freq_max
-            g.attrs["mode"] = grid.mode
-            g.attrs["cpml_layers"] = grid.cpml_layers
+            _write_grid(f, grid)
+
+
+def _read_checkpoint_array(dataset):
+    dtype = dataset.dtype.newbyteorder("=")
+    target = jax.dtypes.canonicalize_dtype(dtype)
+    if target != dtype:
+        raise ValueError(
+            f"Checkpoint dataset {dataset.name} stores {dtype}, but JAX would "
+            f"load it as {target}. Read the file inside `with jax.enable_x64():` "
+            "on a backend that supports 64-bit values."
+        )
+    resolve_field_dtype("float64" if dtype in (np.float64, np.complex128) else "float32")
+    return jnp.array(dataset[:])
 
 
 def load_state(path: str | Path) -> tuple[FDTDState, dict]:
     """Load FDTD state from an HDF5 file.
 
+    Read double-precision fields inside ``with jax.enable_x64():``.
+    A read that would narrow a saved field raises ``ValueError``.
+
     Returns
     -------
     state : FDTDState
     metadata : dict
-        Grid metadata if it was saved, otherwise empty dict.
+        Grid metadata if it was saved, otherwise empty dict. A graded mesh
+        gives its cell widths in m as ``cells_x``, ``cells_y`` and ``cells_z``.
     """
     _require_h5py()
     path = Path(path)
 
     with h5py.File(path, "r") as f:
         grp = f["state"]
-        fields = {name: jnp.array(grp[name][:]) for name in
+        fields = {name: _read_checkpoint_array(grp[name]) for name in
                   ("ex", "ey", "ez", "hx", "hy", "hz")}
         step = int(grp.attrs.get("step", 0))
 
@@ -93,10 +127,7 @@ def load_state(path: str | Path) -> tuple[FDTDState, dict]:
 
         metadata = {}
         if "grid" in f:
-            g = f["grid"]
-            metadata = {k: g.attrs[k] for k in g.attrs}
-            if "shape" in metadata:
-                metadata["shape"] = tuple(metadata["shape"])
+            metadata = _read_grid(f["grid"])
 
     return state, metadata
 
@@ -114,7 +145,7 @@ def save_snapshots(
     ----------
     path : str or Path
     snapshots : dict mapping component name to (n_frames, ...) array
-    grid : Grid or None
+    grid : Grid, NonUniformGrid or None
     dt : float or None
         Timestep for time-axis metadata. Also writes the attribute
         ``n_steps``, which (its historical name notwithstanding) is the
@@ -147,12 +178,7 @@ def save_snapshots(
                 _write_snapshot_axes(agrp.create_group(comp), ax)
 
         if grid is not None:
-            g = f.create_group("grid")
-            g.attrs["shape"] = list(grid.shape)
-            g.attrs["dx"] = grid.dx
-            g.attrs["dt"] = grid.dt
-            g.attrs["freq_max"] = grid.freq_max
-            g.attrs["mode"] = grid.mode
+            _write_grid(f, grid)
 
 
 def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
@@ -163,7 +189,8 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
     snapshots : dict mapping component name to numpy array
     metadata : dict
         The saved snapshot interval takes precedence over the grid step
-        in ``metadata["dt"]``. The optional ``metadata["axes"]`` holds the
+        in ``metadata["dt"]``. A graded mesh gives its cell widths as
+        ``cells_x``, ``cells_y`` and ``cells_z``. The optional ``metadata["axes"]`` holds the
         ``{component: SnapshotAxes}`` saved with ``axes=``, when there are
         any.
     """
@@ -176,11 +203,7 @@ def load_snapshots(path: str | Path) -> tuple[dict[str, np.ndarray], dict]:
         metadata = dict(grp.attrs)
 
         if "grid" in f:
-            g = f["grid"]
-            for key, value in g.attrs.items():
-                metadata.setdefault(key, value)
-            if "shape" in metadata:
-                metadata["shape"] = tuple(metadata["shape"])
+            metadata = {**_read_grid(f["grid"]), **metadata}
 
         if "axes" in f:
             metadata["axes"] = {
@@ -237,47 +260,83 @@ def _read_snapshot_axes(grp):
 
 
 def save_materials(path: str | Path, materials: MaterialArrays) -> None:
-    """Save material arrays to an HDF5 file."""
+    """Save cell material arrays and component stamps to HDF5.
+
+    An attached tensor cannot be recovered from these arrays. Saving such
+    a material raises ``RfxUnsupported`` before creating or replacing a file.
+    """
+    from rfx.errors import RfxUnsupported
+    if materials.eps_r_cells_xyz is not None or materials.sigma_cells_xyz is not None:
+        raise ValueError("save_materials cannot store CellComponents. Save the override arrays "
+                         "separately and supply them again to forward().")
     _require_h5py()
+    if materials.components is not None and materials.components.has_tensor:
+        raise RfxUnsupported(
+            "save_materials cannot store attached tensor operands in HDF5. "
+            "Reuse the original material or rebuild it with the same grid and tensor inputs."
+        )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
     with _hdf5_output(path) as f:
         grp = f.create_group("materials")
+        grp.attrs["stamps_in_cells"] = False
         grp.create_dataset("eps_r", data=np.array(materials.eps_r))
         grp.create_dataset("sigma", data=np.array(materials.sigma))
         grp.create_dataset("mu_r", data=np.array(materials.mu_r))
-        for name, components in (("sigma_lumped", ("ex", "ey", "ez")),
+        for name, components in (("wire_electric", ("ex", "ey", "ez")),
+                                 ("wire_magnetic", ("hx", "hy", "hz")),
+                                 ("sigma_lumped", ("ex", "ey", "ez")),
                                  ("eps_r_lumped", ("ex", "ey", "ez")),
                                  ("sigma_film", ("ex", "ey", "ez")),
                                  ("mu_r_wire", ("hx", "hy", "hz"))):
-            parts = lumped_components(getattr(materials, name, None))
+            source = (getattr(materials.wire_factors, name[5:], None) if name.startswith("wire_")
+                      else getattr(materials, name, None))
+            parts = lumped_components(source)
             for comp, part in zip(components, parts):
                 if part is not None:
                     grp.create_dataset(f"{name}_{comp}", data=np.array(part))
 
 
 def load_materials(path: str | Path) -> MaterialArrays:
-    """Load material arrays from an HDF5 file."""
+    """Load material arrays from an HDF5 file.
+
+    Read double-precision materials inside ``with jax.enable_x64():``.
+    A read that would narrow a saved array raises ``ValueError``.
+    """
     _require_h5py()
     path = Path(path)
 
     with h5py.File(path, "r") as f:
         grp = f["materials"]
         records = {}
-        for name, components in (("sigma_lumped", ("ex", "ey", "ez")),
+        for name, components in (("wire_electric", ("ex", "ey", "ez")),
+                                 ("wire_magnetic", ("hx", "hy", "hz")),
+                                 ("sigma_lumped", ("ex", "ey", "ez")),
                                  ("eps_r_lumped", ("ex", "ey", "ez")),
                                  ("sigma_film", ("ex", "ey", "ez")),
                                  ("mu_r_wire", ("hx", "hy", "hz"))):
             parts = tuple(
-                jnp.array(grp[f"{name}_{comp}"][:])
+                _read_checkpoint_array(grp[f"{name}_{comp}"])
                 if f"{name}_{comp}" in grp else None
                 for comp in components)
             records[name] = (None if all(p is None for p in parts)
                              else parts)
+        from rfx.model.thin_wire import WireFactors
+        factors = None
+        if records["wire_electric"] is not None or records["wire_magnetic"] is not None:
+            factors = WireFactors(lumped_components(records["wire_electric"]),
+                                  lumped_components(records["wire_magnetic"]))
+        cells = {name: _read_checkpoint_array(grp[name]) for name in ("eps_r", "sigma")}
+        if grp.attrs.get("stamps_in_cells", True):
+            for name in cells:
+                stamp = lumped_total(records[name + "_lumped"])
+                if stamp is not None:
+                    cells[name] = cells[name] - stamp
         return MaterialArrays(
-            eps_r=jnp.array(grp["eps_r"][:]),
-            sigma=jnp.array(grp["sigma"][:]),
-            mu_r=jnp.array(grp["mu_r"][:]),
-            **records,
+            **cells,
+            wire_factors=factors,
+            mu_r=_read_checkpoint_array(grp["mu_r"]),
+            sigma_lumped=records["sigma_lumped"], eps_r_lumped=records["eps_r_lumped"],
+            sigma_film=records["sigma_film"], mu_r_wire=records["mu_r_wire"],
         )

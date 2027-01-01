@@ -1,7 +1,7 @@
 """Issue #42: progressive_optimize orchestrator.
 
 Runs optimize() at a sequence of increasing resolutions, upsampling the
-latent between stages via ``jax.image.resize``. Coarse stages produce a
+latent between stages at physical cell centres. Coarse stages produce a
 fast loss-landscape scan; finer stages refine on top.
 """
 
@@ -172,11 +172,7 @@ def test_progressive_optimize_distributed_true_runs_on_nu_mesh():
 
 @pytest.mark.parametrize("jit", [None, False, True])
 def test_progressive_optimize_distributed_rejects_uniform_mesh(jit):
-    """Issue #69: `distributed=True` on a uniform mesh must raise up front.
-
-    Inherits the rule of `Simulation.forward(distributed=True)`: on a uniform
-    mesh it takes no override or design argument, so a design variable is refused.
-    """
+    """The optimizer always requests checkpointing, unavailable on uniform slabs."""
     import jax
     import pytest
 
@@ -192,7 +188,7 @@ def test_progressive_optimize_distributed_rejects_uniform_mesh(jit):
     schedule = [
         ProgressiveStage(dx=1.0e-3, n_iters=1, lr=0.05, n_steps=10),
     ]
-    message = r"takes none of forward\(\)'s override or design arguments"
+    message = "checkpoint"
     options = {} if jit is None else {"jit": jit}
     with pytest.raises(NotImplementedError, match=message):
         progressive_optimize(

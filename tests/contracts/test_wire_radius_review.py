@@ -75,7 +75,7 @@ def test_finding_2_planar_face_keeps_diagonal_ez(lane, monkeypatch):
         reference = float(diagonal.tensor.eps[2][edge])
         if i == grid.pad_x_lo + 9:
             assert bool(nodes.active[2][edge])
-            assert reference == pytest.approx(2.75, abs=4*np.spacing(np.float32(2.5)))
+            assert reference == pytest.approx(2.5, abs=4*np.spacing(np.float32(2.5)))
         tol = 4*np.spacing(np.float32(full.eps[2][edge]))
         assert abs(float(full.tensor.eps[2][edge]) - reference) <= tol
     for axis in (0, 1):
@@ -115,16 +115,15 @@ def test_finding_4_graded_box_uses_inside_half_cells():
         sim.add(Box((4*d,)*3, (9*d, 68*d, 68*d)), material="block")
         return sim
 
-    with pytest.raises(ValueError, match=r"dx_profile\[-1\].*must equal boundary"):
-        _sizes(scene(widths), "full_tensor")
-    table, findings = _sizes(scene(np.r_[widths[:-2], 1.5*d, d]), "full_tensor")
-    assert findings == []
-    np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m,
-                               (5*d, 64*d, 64*d), rtol=1e-6, atol=0)
+    for profile in (widths, np.r_[widths[:-2], 1.5*d, d]):
+        table, findings = _sizes(scene(profile), "full_tensor")
+        assert findings == []
+        np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m,
+                                   (5*d, 64*d, 64*d), rtol=1e-6, atol=0)
 
 
-def test_finding_5_disjoint_boxes_report_x_miss():
-    """Draw 4.9d across a 5d span. Each transverse dual loses 0.0625d at each end."""
+def test_finding_5_disjoint_boxes_are_filled_to_their_drawn_size():
+    """A box of 4.9d on cells of 1.25d: each edge takes the share of its own cells that the box fills."""
     d = 2.**-10
     widths = d*np.r_[np.ones(4), np.full(4, 1.25), np.ones(11)]
     sim = Simulation(freq_max=10e9, domain=(20*d,)*3, dx=d, boundary="pec",
@@ -133,8 +132,8 @@ def test_finding_5_disjoint_boxes_report_x_miss():
     sim.add(Box((4.05*d, 4*d, 4*d), (8.95*d, 16*d, 16*d)), material="block")
     sim.add(Box((12*d, 4*d, 4*d), (16*d, 8*d, 8*d)), material="block")
     table, findings = _sizes(sim, True)
-    assert any("x filled extent miss" in message for message in findings), findings
-    assert table.row("geometry[0]").filled_extents_m[0] < .99 * 4.9*d
+    assert findings == []
+    np.testing.assert_allclose(table.row("geometry[0]").filled_extents_m, (4.9*d, 12*d, 12*d), rtol=1e-6, atol=0)
     assert table.row("geometry[1]").filled_extents_m is not None
 
 
@@ -166,7 +165,7 @@ def test_finding_6_remote_box_changes_material_outside_feed(monkeypatch):
 
 @pytest.mark.parametrize("lane", ("uniform", "graded"))
 @pytest.mark.parametrize("smoothing", (True, "full_tensor"))
-def test_finding_7_radius_electric_and_magnetic_increments(lane, smoothing, monkeypatch):
+def test_finding_7_radius_changes_the_permeability_beside_the_pin_only(lane, smoothing, monkeypatch):
     def scene(radius):
         sim = _plates(D, lane, radius=radius)
         sim.add_material("fill", eps_r=4.)
@@ -175,17 +174,14 @@ def test_finding_7_radius_electric_and_magnetic_increments(lane, smoothing, monk
 
     _, bare = _operands(scene(None), smoothing, monkeypatch)
     grid, pin = _operands(scene(RADIUS), smoothing, monkeypatch)
-    electric = np.zeros(grid.shape)
     hx, hy = np.zeros(grid.shape), np.zeros(grid.shape)
     i, j = grid.pad_x_lo + 8, grid.pad_y_lo + 8
     z = slice(grid.pad_z_lo, grid.pad_z_lo + 3)
-    electric[[i-1, i+1], j, z] = 4./4
-    electric[i, [j-1, j+1], z] = 4./4
     delta = (2/math.pi) * math.log(math.exp(-np.euler_gamma)*D/(math.sqrt(8)*RADIUS))
     hx[i, j-1:j+1, z] = delta
     hy[i-1:i+1, j, z] = delta
-    np.testing.assert_allclose(pin.tensor.eps[2] - bare.tensor.eps[2], electric,
-                               rtol=0, atol=4*np.spacing(np.float32(4.)))
+    for with_radius, without in zip(pin.tensor.eps, bare.tensor.eps, strict=True):
+        np.testing.assert_array_equal(with_radius, without)
     for axis, expected in enumerate((hx, hy)):
         np.testing.assert_allclose(pin.mu_update[axis] - bare.mu_update[axis], expected,
                                    rtol=0, atol=4*np.spacing(np.float32(1. + delta)))

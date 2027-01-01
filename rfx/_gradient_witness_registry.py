@@ -13,7 +13,8 @@ _GRADIENT_WITNESSES = {
         "WE_gradient",
         "max over the parameters of |g - g_E| / max |g|: g through "
         "ringdown.s_params (window [window_start T, T]), g_E through "
-        "ringdown.s_params_long (window [window_start/2 T, T]), same record"),
+        "ringdown.s_params_long (window [window_start/2 T, (1 - window_start/2) T], "
+        "completed from its own end), same record"),
     "longer_record": (
         "record_length_gradient",
         "max over the parameters of |g - g_L| / max |g|: g through "

@@ -13,7 +13,7 @@ from rfx.boundaries.pec import apply_pec_faces, resolve_wall_faces
 from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.core.yee import (
     component_e_materials, edge_mean_components, init_state, lumped_components,
-    permittivity_without_lumped,
+    electric_cells,
 )
 
 
@@ -63,7 +63,7 @@ def _run(conformal, *, cut=False, smooth=False, loaded=False, periodic_y=False,
         seen["lumped_eps"] = np.asarray([np.zeros(grid.shape) if st is None
                                          else np.asarray(st) for st in stamps])
         seen["volume_mean"] = np.asarray(edge_mean_components(
-            permittivity_without_lumped(materials), periodic, high_wall=unpadded_high_walls(grid)))
+            electric_cells(materials, "eps_r"), periodic, high_wall=unpadded_high_walls(grid)))
         seen.update(eps=np.asarray(eps), plain=np.asarray(plain),
                     realized=np.asarray((realized.ex, realized.ey, realized.ez)),
                     live=np.asarray((live.ex, live.ey, live.ez), dtype=bool),

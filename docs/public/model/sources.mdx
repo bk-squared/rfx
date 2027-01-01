@@ -130,14 +130,14 @@ outside is the structure's response alone.
 | Argument | Default | Meaning |
 |---|---|---|
 | `direction` | `"+x"` | `"+x"` or `"-x"` |
-| `polarization` | `"ez"` | `"ez"` or `"ey"`, the E component of the incident wave; `"s"` or `"p"` for an oblique closed box |
+| `polarization` | `"ez"` | `"ez"` or `"ey"`, the E component of the incident wave; for an oblique wave `"s"` (TE) or `"p"` (TM) |
 | `angle_deg` | 0 | angle from the x axis, below 90°, for the plane wave without a closed box |
-| `theta_deg`, `phi_deg` | 0, 0 | the direction of an oblique wave in a closed box (`closed_box=True`), about x; rfx takes the nearest lattice direction within `direction_tol_deg` (0.1°), and `sim.tfsf_incidence()` reports the direction it realized |
+| `theta_deg`, `phi_deg` | 0, 0 | the direction of an oblique wave in a closed box (`closed_box=True`), about x; rfx takes the nearest lattice direction within `direction_tol_deg` (0.1°), and `sim.tfsf_incidence()` reports the direction it realized. With `angle_deg` on a periodic slab, `phi_deg` alone turns the plane of incidence about x (uniform 3-D mesh, `method="bloch"`): 0 is the xy plane, 90 the xz plane |
 | `method` | `"bloch"` | for oblique incidence: `"bloch"` makes the side axis periodic with the matching phase; `"methodB"` absorbs on it |
 | `closed_box` | `False` | `True`: a finite box with six faces around the structure, for a single scatterer; `False`: two planes across the domain |
 | `f0`, `bandwidth`, `amplitude` | `freq_max/2`, 0.5, 1 | the pulse |
 | `waveform` | `"differentiated_gaussian"` at normal incidence, in a closed box and with `method="methodB"`; `"modulated_gaussian"` at an angle with `method="bloch"` | also `"continuous_wave"` (normal incidence) or a `CustomWaveform` (normal incidence, 3-D). An explicit `"differentiated_gaussian"` at an angle with `method="bloch"` is refused: that method carries one transverse wavenumber, which only a pulse around `f0` matches |
-| `margin` | 3 | cells between the injection planes and the absorber |
+| `margin` | 3 | physical cells from each realized pad edge to the inclusive total-field bound on that side |
 
 The injection planes must lie in vacuum. With `closed_box=False` the planes
 span the domain. On the uniform mesh the faces across the beam are solved as
@@ -147,12 +147,22 @@ refused unless you declare those faces periodic. See
 [Boundaries](/rfx/model/boundaries/#rules-that-ports-and-plane-waves-put-on-the-boundary)
 for the rule. For a single scatterer use `closed_box=True`.
 
+At an angle with `method="bloch"`, the run keeps one wavenumber along the side
+axis, so each frequency has its own angle: `sin θ(f) = sin(angle_deg) · f0 / f`.
+Flux monitors in front of and behind a periodic slab then give its reflected and
+transmitted power at θ(f). Subtract the same run without the slab with
+`subtract_flux_monitors` before you read the reflected power, use the same fixed
+`n_steps` in both runs, and read only frequencies where θ(f) is below 90°.
+For the complex coefficients at `phi_deg=0`, record DFT planes and call
+[`slab_coefficients`](/rfx/api/results/).
+
 ### Waveforms
 
 | Waveform | What it is | Parameters (defaults) |
 |---|---|---|
 | `GaussianPulse` | derivative of a Gaussian, no carrier, corrected so that it starts at exactly zero and its time integral is zero | `f0`, `bandwidth=0.5`, `amplitude=1.0`, `cutoff=3.0` (at least 2.5) |
 | `ModulatedGaussian` | a carrier at `f0` under a Gaussian envelope | `f0`, `bandwidth=0.5`, `amplitude=1.0`, `cutoff=5.0` |
+| `SinSquaredPulse` | a carrier at `f0` under a sin² envelope, exactly zero after `duration` seconds | `f0`, `duration`, `amplitude=1.0` |
 | `CWSource` | a sine at `f0`, switched on over `ramp_steps` cycles of `f0` (not time steps) | `f0`, `amplitude=1.0`, `ramp_steps=50` |
 | `CustomWaveform` | your function of time, `func(t)` with t in seconds ([when it acts](#when-the-waveform-acts)) | `func` |
 
@@ -162,7 +172,12 @@ pulse width. Its spectrum peaks at `f0 * bandwidth / √2`, not at `f0`: at 0.35
 `f0` for a bandwidth of 0.5, where `f0` itself is 21 dB below the peak, and at
 0.57 `f0` for 0.8 (4 dB below). To drive a band centred on one frequency, use
 `ModulatedGaussian` with that frequency as `f0` (for a plane wave,
-`waveform="modulated_gaussian"`). A `bandwidth` given in Hz makes a pulse about 10⁻²⁰ s long that
+`waveform="modulated_gaussian"`); on a soft source keep its `bandwidth` at most 0.35
+([why](/rfx/check/simulation-time/#how-the-checks-work)). When a frequency you name lies more than 40 dB below the peak of
+the drive, `run()`, `forward()` and `optimize()` warn and name the pulse to use instead: a longer
+record removes that error only slowly. They read the S frequencies of the call, those of a
+waveguide port, and those of a DFT plane, flux, far-field or current-moment monitor; ring-down probe
+frequencies and the later batches of a far-field sweep are not judged. A `bandwidth` given in Hz makes a pulse about 10⁻²⁰ s long that
 drives nothing, and the run refuses it. `add_source` and `add_port` use
 `GaussianPulse(f0=freq_max/2, bandwidth=0.8)` when you give no waveform.
 
@@ -249,17 +264,17 @@ A soft source beside a slab plane wave still breaks transverse invariance.
 | Input | Solver path | What happens | Instead |
 |---|---|---|---|
 | a plane wave with a lumped or wire port (`add_port`), in either declaration order | all | refused | drive the port alone, or use a probe for the response |
-| a plane wave with `boundary="upml"`, or in a closed (all-metal) domain | all | refused | `boundary="cpml"` |
+| a plane wave in a closed (all-metal) domain | all | refused | `boundary="cpml"` |
 | `waveform="continuous_wave"` at an angle | all | refused | a pulse waveform |
 | an explicit `waveform="differentiated_gaussian"` at an angle with `method="bloch"`, in Python or in a saved interop document | all | refused | `"modulated_gaussian"` or no `waveform`; for one scatterer in an open domain, `method="methodB"` takes the differentiated Gaussian |
 | a `CustomWaveform` plane wave at an angle or in 2-D | all | refused | normal incidence in 3-D |
-| `closed_box=True` with `angle_deg`, in 2-D, with a face that is not CPML, on cells that are not cubic, or in a run with no fixed step count | uniform mesh | refused | `theta_deg`/`phi_deg` for the angle, CPML on all six faces, `dx=dy=dz`, `n_steps`. Keep all objects inside the box and clear of its planes, and leave the scattered-field margin and the CPML in vacuum |
+| `closed_box=True` with `angle_deg`, in 2-D, with a face that is not CPML, or on cells that are not cubic | uniform mesh | refused | `theta_deg`/`phi_deg` for the angle, CPML on all six faces, `dx=dy=dz`. Keep all objects inside the box and clear of its planes, and leave the scattered-field margin and the CPML in vacuum |
 | `method="methodB"` at normal incidence, with `"ey"`, along `"-x"`, or with a waveform other than the two Gaussians | all | refused | `method="bloch"` |
 | a structure that is not uniform across the faces across the beam (`closed_box=False`) | uniform and graded mesh | refused | declare those faces periodic for an array; `closed_box=True` on a uniform mesh for one object |
 | anything other than vacuum on or next to an injection plane: a dielectric (even a near-vacuum one), a dispersive or Kerr medium, a PEC volume, a sheet, a wire, a lumped element or a design region | uniform and graded mesh, `run()` and `forward()` | refused before the first step | move the structure clear of the planes |
 | a plane wave at an angle, with `closed_box=True`, or with a `CustomWaveform` | graded mesh | refused | use a uniform mesh |
 | a plane wave on several devices, other than a closed box (`closed_box=True`) at normal incidence on a uniform mesh | several devices, either mesh | refused by name; nothing runs on one device in its place | one device, or the closed box as [Multi-device runs](/rfx/run/multi-device/) describes |
-| a plane wave at an angle on the Bloch path (`angle_deg` ≠ 0 with the default `method="bloch"`) with an NTFF box, DFT planes, flux monitors, `snapshot=` or `until_decay=` | uniform mesh | refused | probes and the final `state`, a fixed `n_steps`, or `compute_rcs` for scattering; for one scatterer, a closed box at an angle (`closed_box=True` with `theta_deg`/`phi_deg`) takes all five |
+| a plane wave at an angle on the Bloch path (`angle_deg` ≠ 0 with the default `method="bloch"`) with an NTFF box, `snapshot=` or `until_decay=` | uniform mesh | refused | flux monitors, DFT planes, probes and the final `state`, a fixed `n_steps`, or `compute_rcs` for scattering; for one scatterer, a closed box at an angle (`closed_box=True` with `theta_deg`/`phi_deg`) takes all five |
 | a soft source on an edge the grid realizes as PEC (inside a PEC volume, on a sheet or wire), or tangential in a declared PEC wall face | all | refused | move the source off the metal and at least one cell inside the domain, or use a port |
 | a drive whose pulse samples to zero at every time step (usually `bandwidth` given in Hz) | all, and `preflight()` | refused | give `bandwidth` as a fraction of `f0` |
 | `GaussianPulse(cutoff=...)` below 2.5 | when the pulse is created | refused | keep the default `cutoff=3` |

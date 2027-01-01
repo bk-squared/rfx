@@ -91,6 +91,10 @@ def _validate_mixed_family(
             "compute_mixed_s_matrix() is not supported with SBP-SAT "
             "subgridding."
         ), _diagnostics)
+    from rfx.boundaries.wall_ports import drive_beside_a_port_wall
+    beside = drive_beside_a_port_wall(self)
+    if beside:
+        raise diagnostic_refusal(RfxUnsupported("compute_mixed_s_matrix(): " + beside), _diagnostics)
     return lw_entries, wire_mode
 
 
@@ -181,9 +185,9 @@ def _prepare_mixed_indices(
     for mp in msl_ports:
         span = msl_cross_section_span(grid, mp, require_contiguous_width=True)
         port_idx_meta.append(dict(
-            j_lo=span["w_lo"], j_hi=span["w_hi"],
+            i_feed=span["i_feed"], i_board=span["i_board"], j_lo=span["w_lo"], j_hi=span["w_hi"],
             k_lo=span["n_lo"], k_hi=span["n_hi"],
-            j_centre=span["w_centre"], k_top=span["n_hi"],
+            j_centre=span["w_centre"], j_substrate=span["w_substrate"], k_top=span["n_hi"], half=span["half"],
         ))
     return dy_arr, dz_arr, port_idx_meta
 
@@ -204,9 +208,8 @@ def _prepare_mixed_anchors(
             eps_r_ref = float(pe.eps_r_sub)
         else:
             k_mid = (meta["k_lo"] + meta["k_hi"]) // 2
-            i_feed_p = _msl_yz_cells(grid, msl_ports[p_idx])[0][0]
             eps_r_ref = float(np.asarray(
-                materials.eps_r[i_feed_p, meta["j_centre"], k_mid]
+                materials.eps_r[meta["i_board"], meta["j_substrate"], k_mid]
             ))
         eps_r_ref_per_port.append(eps_r_ref)
         z0_hj, eps_eff_hj = hammerstad_jensen_z0_eps_eff(
@@ -224,7 +227,7 @@ def _prepare_mixed_anchors(
         i_feed_p = _msl_yz_cells(grid, msl_ports[p_idx])[0][0]
         _k_lo_tr, _k_hi_tr = _trace_planes_mx(
             _mx_pec_edge_masks, 2, (i_feed_p, meta["j_centre"]),
-            meta["k_top"], periodic=self._periodic_flags())
+            meta["k_top"], periodic=self._periodic_flags(), magnetic=self._boundary_spec.pmc_faces())
         if _k_lo_tr is None:
             raise RuntimeError(
                 "compute_mixed_s_matrix: no realized PEC trace "
@@ -237,27 +240,13 @@ def _prepare_mixed_anchors(
             )
         trace_k_per_port.append((_k_lo_tr, _k_hi_tr))
 
-    n_live_lw = np.ones(n_lw, dtype=np.int64)
-    if wire_mode:
-        from rfx.sources.sources import WirePort, _wire_port_live_cells
-        axis_map = {"ex": 0, "ey": 1, "ez": 2}
-        for idx, pe in enumerate(lw_entries):
-            if _mx_pec_edges_traced:
-                raise RfxRefusal(
-                    f'compute_mixed_s_matrix: wire port {idx} live cells depend on PEC '
-                    'geometry that is traced, so they cannot be counted. '
-                    'Make that geometry concrete or remove the port.'
-                )
-            end = list(pe.position)
-            end[axis_map[pe.component]] += pe.extent
-            wp = WirePort(
-                start=pe.position, end=tuple(end),
-                component=pe.component, impedance=pe.impedance,
-                excitation=pe.waveform, allow_in_absorber=pe.allow_in_absorber,
-            )
-            n_live_lw[idx] = _wire_port_live_cells(
-                grid, wp, _mx_pec_edge_masks)[2]
-    return z0_hj_per_port, beta0_per_port, eps_r_ref_per_port, trace_k_per_port, n_live_lw
+    if wire_mode and _mx_pec_edges_traced:
+        raise RfxRefusal(
+            'compute_mixed_s_matrix: wire port 0 live cells depend on PEC '
+            'geometry that is traced, so they cannot be counted. '
+            'Make that geometry concrete or remove the port.'
+        )
+    return z0_hj_per_port, beta0_per_port, eps_r_ref_per_port, trace_k_per_port
 
 
 def _check_mixed_flux(
@@ -288,8 +277,7 @@ def _check_mixed_flux(
                 f"{sorted(_pec_faces) or 'not PEC'}, so the box would "
                 "not be closed and P_net would be wrong. Use "
                 "BoundarySpec(z=Boundary(lo='pec', ...)), or pass "
-                "magnitude_channel='wave' (which carries the "
-                "port-cell deflation instead)."
+                "magnitude_channel='wave' (diagnostic)."
             ), _diagnostics)
         _bad = [pe for pe in lw_entries if pe.component != "ez"]
         if _bad:
@@ -305,7 +293,7 @@ def _check_mixed_flux(
 
 def _prepare_mixed_observers(
     declaration_variant, entries, freqs_arr, grid, jnp, lw_entries, magnitude_channel,
-    probe_xs, self,
+    probe_xs, self, line_windows,
 ):
     """Lumped/wire flux-face signs denote outward normals of the five-face box closed by the PEC z-low ground."""
     observers = declaration_variant(
@@ -331,8 +319,18 @@ def _prepare_mixed_observers(
     )
 
     flux_faces_lw: list[list[tuple[str, float]]] = []
-    flux_names_msl: list[str] = []
+    flux_names_msl: list[tuple[str, ...]] = []
+    lw_edges: list[tuple[slice, tuple[float, ...]]] = []
     if magnitude_channel == "flux":
+        from rfx.measurement.plan import build_measurement_plan
+        from rfx.measurement.port_power import _add_edge_probes, _probe_sites
+        plan = build_measurement_plan(self, grid, n_steps=0)
+        for index, pe in enumerate(self._ports):
+            positions, weights = zip(*_probe_sites(self, grid, index, pe, plan))
+            start = len(observers._probes)
+            _add_edge_probes(observers, positions, pe)
+            lw_edges.append((slice(start, start + len(weights)), weights))
+        observers._internal_probe_indices.update(range(_witness_base + _witness_total, len(observers._probes)))
         _m = 3.0 * float(grid.dx)
         for p, pe in enumerate(lw_entries):
             x0_p, y0_p, _z0p = (float(c) for c in pe.position)
@@ -355,22 +353,25 @@ def _prepare_mixed_observers(
                 )
                 faces.append((nm, sgn))
             flux_faces_lw.append(faces)
-        for p, pxs in enumerate(probe_xs):
-            nm = f"_mixed_flux_msl{p}"
-            observers.add_flux_monitor(
-                axis="x", coordinate=float(pxs[0]),
-                freqs=jnp.asarray(freqs_arr), name=nm,
-            )
-            flux_names_msl.append(nm)
-    return observers, _witness_base, _witness_total, flux_faces_lw, flux_names_msl
+        for p, (pxs, windows) in enumerate(zip(probe_xs, line_windows, strict=True)):
+            pieces = {f"_mixed_flux_msl{p}" + (f"_{n}" if n else ""): window
+                      for n, window in enumerate(windows or [{}])}
+            for nm, window in pieces.items():
+                observers.add_flux_monitor(
+                    axis="x", coordinate=float(pxs[0]),
+                    freqs=jnp.asarray(freqs_arr), name=nm, **window,
+                )
+            flux_names_msl.append(tuple(pieces))
+    return observers, _witness_base, _witness_total, flux_faces_lw, flux_names_msl, lw_edges
 
 
 def _prepare_mixed_drive(
     GaussianPulse, _dc, _register_msl_h_planes, declaration_variant, entries, fam, freqs_arr,
     h_stencils, jnp, loc, observers, probe_xs, run_idx, self,
 ):
+    from rfx.sources.port_drive import isolated_port
     run_ports = [
-        _dc.replace(pe, excite=calculator_drive(fam == "lw" and k == loc, excite=pe.excite))
+        isolated_port(pe, fam == "lw" and k == loc, self._freq_max)
         for k, pe in enumerate(self._ports)
     ]
     run_msl = []
@@ -414,9 +415,9 @@ def _run_mixed_drive(
     _diagnostics, _mx_pec_sheets, _mx_pec_wires, box_lw, debye_spec, flux_faces_lw, flux_names_msl,
     freqs_arr, grid, i_lw, lorentz_spec, magnitude_channel, materials, merge_diagnostics,
     n_freqs_used, n_lw, n_steps, pec_mask, plane_msl, run_idx,
-    v_lw, variant, vref_lw, wire_mode,
+    v_lw, variant, wire_mode,
 ):
-    """``vref_lw`` uses pre-injection voltage from wire accumulator slot 4 or lumped slot 2 when a separate reference channel is present."""
+    """``v_lw`` is the voltage over the port's whole gap: wire accumulator slot 3, lumped slot 0."""
     raw = variant._forward_from_materials(
         grid, materials, debye_spec, lorentz_spec,
         n_steps=n_steps, checkpoint=False, pec_mask=pec_mask,
@@ -436,14 +437,8 @@ def _run_mixed_drive(
         )
     for i_port in range(n_lw):
         _spec_i, vi = accs[i_port]
-        v_lw[run_idx, i_port, :] = np.asarray(vi[0])
+        v_lw[run_idx, i_port, :] = np.asarray(vi[3] if wire_mode else vi[0])
         i_lw[run_idx, i_port, :] = np.asarray(vi[1])
-        if wire_mode:
-            vref_lw[run_idx, i_port, :] = np.asarray(
-                vi[4] if len(vi) > 4 else vi[0])
-        else:
-            vref_lw[run_idx, i_port, :] = np.asarray(
-                vi[2] if len(vi) > 2 else vi[0])
 
     planes = raw.get("dft_planes")
     if not planes:
@@ -466,15 +461,46 @@ def _run_mixed_drive(
         for p, faces in enumerate(flux_faces_lw):
             acc = np.zeros(n_freqs_used)
             for nm, sgn in faces:
-                acc = acc + sgn * np.asarray(
-                    flux_spectrum(fmon[nm]), dtype=np.float64
-                )
+                acc = acc + sgn * flux_spectrum(fmon[nm], exact_f64=True)
             box_lw[run_idx, p, :] = acc
-        for p, nm in enumerate(flux_names_msl):
-            plane_msl[run_idx, p, :] = np.asarray(
-                flux_spectrum(fmon[nm]), dtype=np.float64
-            )
-    return _diagnostics, raw, planes, v_lw, i_lw, vref_lw, box_lw, plane_msl
+        for p, pieces in enumerate(flux_names_msl):
+            plane_msl[run_idx, p, :] = sum(flux_spectrum(fmon[nm], exact_f64=True) for nm in pieces)
+    return _diagnostics, raw, planes, v_lw, i_lw, box_lw, plane_msl
+
+
+def _lumped_edge_voltages(raw, lw_edges, freqs_arr):
+    """Voltage phasors of each lumped or wire port's live edges in one drive, per port ``(freq, edge)``."""
+    from rfx.measurement.port_power import edge_voltages
+    series = np.asarray(raw["time_series"])
+    return [edge_voltages(series[:, columns], np.asarray(freqs_arr, dtype=np.float64), float(raw["dt"]), weights)
+            for columns, weights in lw_edges]
+
+
+def _lumped_losses(voltages, lw_entries, freqs_arr, dt):
+    """Loss ``(port, freq)`` in each undriven lumped or wire port's own resistor."""
+    from rfx.measurement.port_power import resistor_loss
+    freqs = np.asarray(freqs_arr, dtype=np.float64)
+    return np.stack([resistor_loss(v, freqs, float(dt), float(pe.impedance))
+                     for v, pe in zip(voltages, lw_entries, strict=True)])
+
+
+def _single_line_powers(flux_runs, edge_runs, weights, plane_msl, flux_names_msl, drive_plan, losses):
+    """Line powers and port losses of a wave on one microstrip line alone, for each microstrip drive.
+
+    ``flux_runs`` and ``edge_runs`` hold the surface fields and the port edge
+    voltages of every microstrip drive in port order. A power is quadratic in
+    the field, so the fields are summed first. ``losses(voltages)`` gives the
+    loss of each lumped or wire port.
+    """
+    from rfx.measurement.sparam_assembly import _combined_flux, _msl_drive_runs
+    plane, loss = plane_msl.copy(), {}
+    for line, run in enumerate(_msl_drive_runs(drive_plan)):
+        for p, pieces in enumerate(flux_names_msl):
+            plane[run, p] = sum(_combined_flux([fields[name] for fields in flux_runs], weights[:, line])
+                                for name in pieces)
+        loss[run] = losses([sum(w[:, None] * v for w, v in zip(weights[:, line], port, strict=True))
+                            for port in zip(*edge_runs, strict=True)])
+    return plane, loss
 
 
 def _score_mixed_record(
@@ -492,11 +518,13 @@ def _score_mixed_record(
             from rfx.measurement.record_end import injection_end
             from rfx.sources.waveguide_port import settling_db_from_named_records
             _source_end = injection_end(
-                _ts_np.shape[0], raw.get("dt", grid.dt),
+                _ts_np.shape[0], raw["dt"],
                 records=variant._probes[_witness_base:_witness_base + _witness_total],
                 grid=grid, sim=variant)
+            from rfx.measurement.port_time import recorded_values
             from rfx.sparams._tail_witness import msl_time_channels
-            _plane_records = raw.get("dft_time_records")
+            from rfx.measurement.cut_fields import edge_voltage_records
+            _plane_records = edge_voltage_records(raw.get("dft_time_records") or {}, raw.get("dft_planes"))
             _channels = msl_time_channels(
                 _plane_records,
                 [[name + f"_ez{q}" for q in range(len(probe_xs[p]))]
@@ -505,7 +533,7 @@ def _score_mixed_record(
                 [{**meta, "dy_arr": dy_arr} for meta in port_idx_meta],
                 trace_k_per_port, dz_arr, [port.direction for port in msl_ports],
             ) if _plane_records else []
-            _channels.extend((f"{record.id}/{channel}", record[channel])
+            _channels.extend((f"{record.id}/{channel}", recorded_values(record[channel]))
                              for record in raw.get("sparam_time_records") or ()
                              for channel in record.channels)
             _channels.extend((f"probe{i}", _ts_np[:, i])
@@ -518,7 +546,7 @@ def _score_mixed_record(
                                for channel, key in zip(record.channels, _port_groups[record.id]))
             _groups.update((f"probe{i}", "ez") for i in range(_ts_np.shape[1]))
             settling_db_runs[run_idx], settling_details[run_idx] = settling_db_from_named_records(
-                _channels, source_end_index=_source_end, dt=raw.get("dt", grid.dt),
+                _channels, source_end_index=_source_end, dt=raw["dt"],
                 freqs=freqs_arr, freq_max=self._freq_max, return_detail=True,
                 scale_groups=_groups, _channel_labels=_labels,
                 echo_bound=raw['settling_echo_bound'])

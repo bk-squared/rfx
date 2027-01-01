@@ -5,6 +5,22 @@ import jax
 import jax.numpy as jnp
 
 from rfx._internal._precision import HIGHEST
+from rfx.measurement.two_wave_fit import column_rounding, two_directions, two_wave_amplitudes
+
+
+def _wave_columns(x, beta):
+    x_c = x.astype(jnp.complex64)
+    columns = jnp.stack([jnp.exp(-1j * beta * x_c), jnp.exp(+1j * beta * x_c)], axis=-1)
+    return columns, column_rounding(jnp.abs(beta) * jnp.abs(x))
+
+
+def two_waves_seen(x, beta):
+    """Whether the probes tell the two directions apart: not with a whole number of half waves between them."""
+    return two_directions(*_wave_columns(x, beta))
+
+
+def _sum_of_squares(values):
+    return jnp.sum(values.real ** 2 + values.imag ** 2)
 
 
 def _lstsq_alpha_gamma(
@@ -27,18 +43,15 @@ def _lstsq_alpha_gamma(
     alpha, gamma : scalar complex
         Forward / backward wave amplitudes at ``x = 0``.
     residual : scalar real
-        L2 norm of ``V − (α e^{−jβx} + γ e^{+jβx})`` — the fit quality.
+        Squared L2 norm of ``V − (α e^{−jβx} + γ e^{+jβx})``. It has a
+        derivative where the fit is exact; its root has none.
     """
-    x_c = x.astype(jnp.complex64)
-    col_fwd = jnp.exp(-1j * beta * x_c)
-    col_bwd = jnp.exp(+1j * beta * x_c)
-    a_mat = jnp.stack([col_fwd, col_bwd], axis=-1)
-    sol, _, _, _ = jnp.linalg.lstsq(a_mat, v, rcond=None)
+    a_mat, rounding = _wave_columns(x, beta)
+    sol = two_wave_amplitudes(a_mat, v, rounding)
     alpha = sol[0]
     gamma = sol[1]
     pred = jnp.matmul(a_mat, sol, precision=HIGHEST)
-    residual = jnp.sqrt(jnp.sum(jnp.abs(v - pred) ** 2))
-    return alpha, gamma, residual
+    return alpha, gamma, _sum_of_squares(v - pred)
 
 
 def _msl_fit_conditioning(x, beta, alpha, gamma):
@@ -53,8 +66,9 @@ def _msl_fit_conditioning(x, beta, alpha, gamma):
     sigma_perp only near a voltage null at the centre (a + g ≈ 0); the even
     term -(a + g)*y*sin(beta*y) has no such cancellation. No small-phase
     series is used.
-    QR uses the equivalent
-    well-scaled wave basis {cos(beta*y), y*sinc(beta*y/pi)}.
+    The projections use the equivalent
+    well-scaled wave basis {cos(beta*y), y*sinc(beta*y/pi)}, orthogonalized
+    column by column: a complex QR has no kernel on the Apple GPU backend.
     """
     x, beta, alpha, gamma = jax.tree.map(
         jax.lax.stop_gradient, (x, beta, alpha, gamma))
@@ -69,9 +83,16 @@ def _msl_fit_conditioning(x, beta, alpha, gamma):
         sinc = jnp.sinc(phase / jnp.pi)
         column = (-(a + g) * y * jnp.sin(phase)
                   + 1j * (g - a) * y * (cosine - sinc))
-        basis = jnp.stack((cosine, y * sinc), axis=-1)
-        q, _ = jnp.linalg.qr(basis, mode="reduced")
-        residual = column - q @ (q.conj().T @ column)
+        q1 = cosine / jnp.linalg.norm(cosine)
+        q2 = y * sinc
+        for _ in range(2):
+            q2 = q2 / jnp.linalg.norm(q2)
+            q2 = q2 - q1 * jnp.vdot(q1, q2, precision=HIGHEST)
+        q2 = q2 / jnp.linalg.norm(q2)
+        residual = column
+        for _ in range(2):
+            residual = (residual - q1 * jnp.vdot(q1, residual, precision=HIGHEST)
+                        - q2 * jnp.vdot(q2, residual, precision=HIGHEST))
         sigma = jnp.linalg.norm(residual)
         v_fit = a * jnp.exp(-1j * phase) + g * jnp.exp(1j * phase)
         return jnp.linalg.norm(v_fit) / (jnp.real(b) * sigma)

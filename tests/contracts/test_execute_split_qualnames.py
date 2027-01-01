@@ -10,8 +10,6 @@ from rfx import Simulation
      "_ExecuteMixin._forward_from_materials() got an unexpected keyword argument "
      "'no_such_keyword'"), ("_refuse_conformal_boundary",
      "Simulation._refuse_conformal_boundary() got an unexpected keyword argument "
-     "'no_such_keyword'"), ("_reject_upml_on_nonuniform",
-     "Simulation._reject_upml_on_nonuniform() got an unexpected keyword argument "
      "'no_such_keyword'")])
 def test_a_bad_keyword_reports_the_pre_move_name(name, expected):
     sim = Simulation(freq_max=1e10, domain=(.004, .004, .004), dx=.001,

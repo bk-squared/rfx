@@ -119,5 +119,6 @@ def test_reference_plane_offset_moves_source_and_reference_node(offset):
         reference_plane_axial_index_offset=offset)
     assert spec.plane_axial_index == expected
     assert spec.electric_sources and spec.magnetic_sources
-    assert {source.k for source in spec.electric_sources} == {expected + 1}
+    assert port.face == "top", "a wave towards -z: Hx and Hy of index k lie half a cell behind the E plane k"
+    assert {source.k for source in spec.electric_sources} == {expected}
     assert {source.k for source in spec.magnetic_sources} == {expected}

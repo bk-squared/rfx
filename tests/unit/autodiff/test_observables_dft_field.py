@@ -260,11 +260,9 @@ def test_field_softmax_default_beta_is_scale_invariant():
     dominated: the output collapsed toward THAT CONSTANT regardless of
     the field's actual scale (measured, #619 -- see _SOFTMAX_BETA's
     comment above). field_softmax now auto-scales internally
-    (beta_eff = beta / stop_gradient(max(vals))), which makes it exactly
-    homogeneous of degree 1 in vals: rescaling every field value by a
-    positive constant c rescales the output by the SAME c, at ANY beta
-    including the default -- a clean, exact invariant the pre-fix
-    implementation violated at small c. Verified at field-magnitude
+    (beta_eff = beta / max(vals)). Before clipping, multiplying every
+    field amplitude by c multiplies the score by c squared, including
+    at the default beta. Verified at field-magnitude
     scales spanning rfx's own documented realistic DFT-accumulator range
     (vals ~1e-22 to ~1e-8, per field_softmax's and this file's docstrings)
     plus an O(1) and a large point for symmetry.

@@ -108,7 +108,12 @@ def _compiles(fn, *args):
 
 @pytest.mark.parametrize('count', [2, 3])
 def test_two_layouts_one_backend_compile(count):
-    """Initialize trace-time declaration primitives independently of test order."""
+    """Initialize trace-time declaration primitives independently of test order.
+
+    All jitted functions of a process share one cache of fixed size, and a full one
+    reports size 0 for a new function, so it is cleared first.
+    """
+    jax.clear_caches()
     sim = board()
     names = ('ones', 'zeros', 'rectangle')[:count]
     pairs = [tuple(jnp.asarray(a) for a in edge_arrays(LAYOUTS[name])) for name in names]

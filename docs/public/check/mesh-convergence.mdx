@@ -95,12 +95,12 @@ Mesh Convergence Summary
 ==================================================
    dx (mm)          Metric    Rel. Error
 --------------------------------------------------
-    2.0000     2.92606e+09       0.1001%
-    1.6000      2.9269e+09       0.0712%
-    1.0000     2.92797e+09       0.0347%
+    2.0000     2.92606e+09       0.0991%
+    1.6000     2.92691e+09       0.0701%
+    1.0000     2.92797e+09       0.0339%
 --------------------------------------------------
-Extrapolated value : 2.92899e+09
-Convergence order  : 1.53
+Extrapolated value : 2.92896e+09
+Convergence order  : 1.55
 ```
 
 `study.metrics`, `study.extrapolated`, `study.order` and `study.errors` hold
@@ -110,6 +110,34 @@ draws them.
 The metric function picks the lowest mode in a fixed band, so the study
 follows the same mode at every mesh. It raises when no mode is found instead
 of indexing an empty list.
+
+### Follow a resonance with `quick_convergence`
+
+If you already have a simulation, `quick_convergence` can choose the mode
+for you. It selects the **strongest resonance at the first probe on the
+finest mesh**. Every other mesh uses the frequency nearest to that same
+reference, even when another mode is stronger. The summary gives the reference
+frequency in Hz.
+
+```python
+from rfx import quick_convergence
+
+study = quick_convergence(
+    make_case(2e-3), metric="resonance", dx_factors=[1, 0.8, 0.5],
+    resonance_band=(2.8e9, 3.1e9), run_kwargs={"num_periods": 40},
+)
+study.summary()
+```
+
+`resonance_band` limits the choice on **every** mesh to the inclusive interval
+in Hz. Omit it to consider every mode returned by `find_resonances()`.
+If the band is empty on a mesh, or the nearest frequency there lies closer to
+another resonance of the finest mesh, a `ValueError` lists the frequencies
+found on that mesh.
+
+Read the shifts in the summary as well. Two modes that cross, or a neighbour
+that the finest mesh does not show, cannot be told apart by frequency. Compare
+their field patterns.
 
 ## 4. Check the simulation time separately
 
@@ -134,14 +162,21 @@ longer record.
 - **The change between the two finest meshes** is the most direct measure of
   the remaining mesh error. Here it is about 0.04 %.
 - **The extrapolated value** estimates the zero-cell-size answer, assuming
-  the error follows a power law in `dx`. `errors` are relative to it.
+  the error follows a power law in `dx`. When that estimate is exactly zero,
+  `errors` are undefined and the report shows absolute errors in the metric's
+  units. Otherwise `errors` are relative to the estimate.
 - **The observed order** should be plausible. Standard Yee is second order
   where the fields are smooth; staircased faces, material edges and corners
   often pull it lower. Here every face lies on a grid plane, so staircasing
   does not explain the 1.53, and which feature of the model lowers it was not
-  measured. An order near zero, a negative one, or metrics that don't move
-  monotonically mean the study is not in the converging range. Refine
-  further or look for a setup problem before trusting the extrapolation.
+  measured.
+- **No extrapolated value** is printed or drawn when the three finest meshes
+  show no trend: the metric turns back, or its change shrinks more slowly than
+  order 0.5. The summary then gives the reason, and the last column shows the
+  distance from the finest mesh. A nonzero finest value gives a percentage
+  relative to its magnitude. If the finest value is exactly zero, the table
+  and plot give absolute distances in the metric's units. Refine further or
+  look for a setup problem.
 
 When you report the result, give the cell sizes, the metric at each, the
 extrapolated value and order, and the script that produced them.
@@ -178,8 +213,8 @@ analytic result or a measurement. See
 - **Metrics jump around between meshes** → the geometry probably snaps
   differently at each size. Align faces to all cell sizes, or check
   `fidelity_report()` at each one.
-- **A different mode is picked at each mesh** → select by a fixed band and
-  rule (as `first_resonance` does), or by field pattern.
+- **A different mode is picked at each mesh** → narrow `resonance_band` in
+  `quick_convergence`, or select by field pattern in `convergence_study`.
 - **Finest mesh is too expensive** → use a graded mesh to refine only where
   fields vary quickly, and refine it as a whole.
 - **The answer moves with simulation time** → lengthen every run in the study,

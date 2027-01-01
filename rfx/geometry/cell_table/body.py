@@ -4,7 +4,7 @@ from typing import Any
 
 import numpy as np
 
-from rfx._internal._periodic import periodic_sdf
+from rfx._internal._periodic import drawn_tol, joined_rods, periodic_sdf, seamless
 from rfx.boundaries.pec import resolve_wall_faces
 from rfx.core.jax_utils import is_tracer
 from rfx.errors import RfxUnsupported
@@ -93,10 +93,10 @@ def _continue_wall_cylinder(grid, shape, axis_nodes, lines, axis_cells, domain, 
     Along non-periodic axes outside the collapsed 2-D axis, eligible faces
     are unpadded (pad == 0) PEC and PMC electric and magnetic mirror planes.
     A flush or partly protruding cap qualifies when
-    cap_lo <= face_lo + 1e-6 * cell_lo or cap_hi >= face_hi - 1e-6 * cell_hi
-    on its respective face. Continue it to at least radius + 2.0 * cell
-    beyond the outer halo so h_ax < -radius <= r across the cell-table
-    lattice. Caps recessed more than 1e-6 of the boundary cell stay in place.
+    cap_lo <= face_lo + tol or cap_hi >= face_hi - tol, tol the band of a
+    drawn end (drawn_tol), on its respective face. Continue it to at least
+    radius + 2.0 * cell beyond the outer halo so h_ax < -radius <= r across
+    the cell-table lattice. Caps recessed by more than tol stay in place.
 
     The low face uses nodes[0]. The high face uses the minimum of the
     realized node and the declared domain, so a cap at domain[ax] stays
@@ -125,14 +125,15 @@ def _continue_wall_cylinder(grid, shape, axis_nodes, lines, axis_cells, domain, 
     cell_lo = float(cells[0])
     cell_hi = float(cells[-1 if len(cells) == 1 else -2])
     new_lo, new_hi = cap_lo, cap_hi
+    dom_hi = float(domain[ax]) if domain is not None else float(nodes[-1])
+    tol = drawn_tol(dom_hi)
     if int(getattr(grid, f'pad_{name}_lo', 0)) == 0 and f'{name}_lo' in walls:
         face_lo = float(nodes[0])
-        if cap_lo <= face_lo + 1e-6 * cell_lo:
+        if cap_lo <= face_lo + tol:
             new_lo = min(new_lo, float(line[0]) - radius - 2.0 * cell_lo)
     if int(getattr(grid, f'pad_{name}_hi', 0)) == 0 and f'{name}_hi' in walls:
-        dom_hi = float(domain[ax]) if domain is not None else float(nodes[-1])
         face_hi = min(float(nodes[-1]), dom_hi)
-        if cap_hi >= face_hi - 1e-6 * cell_hi:
+        if cap_hi >= face_hi - tol:
             new_hi = max(new_hi, float(line[-1]) + radius + 2.0 * cell_hi)
     if new_lo == cap_lo and new_hi == cap_hi:
         return shape
@@ -140,6 +141,21 @@ def _continue_wall_cylinder(grid, shape, axis_nodes, lines, axis_cells, domain, 
     mid = 0.5 * (new_lo + new_hi)
     center = (mid, cy, cz) if ax == 0 else (cx, mid, cz) if ax == 1 else (cx, cy, mid)
     return Cylinder(center, shape.radius, new_hi - new_lo, shape.axis)
+
+
+def _continue_wall_box(grid, shape, faces, walls):
+    """A volume Box drawn to a declared high face ends on the PEC or PMC wall solved for it."""
+    from rfx.geometry.coverage import end_at_the_wall
+    from rfx.geometry.csg import Box
+
+    lo, hi = shape.corner_lo, list(shape.corner_hi)
+    if faces is None or any(is_tracer(v) for v in (*lo, *hi)) or min(h - b for b, h in zip(lo, hi)) <= 0:
+        return shape
+    for axis, name in enumerate('xyz'):
+        if faces[axis] is not None and f'{name}_hi' in walls and not getattr(grid, f'pad_{name}_hi', 0):
+            declared, wall = faces[axis]
+            hi[axis] = float(end_at_the_wall(lo[axis], hi[axis], faces[axis], abs(wall - declared)))
+    return shape if hi == list(shape.corner_hi) else Box(lo, tuple(hi))
 
 
 def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
@@ -164,8 +180,10 @@ def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
                        grid.node_of(axis, grid.shape[axis] - getattr(grid, f'pad_{name}_hi') - 1)
                        for axis, name in enumerate('xyz'))
         grid = grid._replace(domain=domain)
+    from rfx.geometry.rasterize_grid import drawn_high_faces, volume_domain_faces
     from rfx.geometry.smoothing import _get_sdf_fn
 
+    drawn_faces, wall_faces = drawn_high_faces(grid), volume_domain_faces(grid)
     periodic_axes = getattr(grid, 'periodic_axes', '')
     pec_walls, pmc_walls = resolve_wall_faces(grid, tuple(a in periodic_axes for a in 'xyz'))
     walls = pec_walls | pmc_walls
@@ -205,19 +223,25 @@ def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
     sdf = np.full(tuple(len(line) for line in lines), np.inf, dtype=np.float64)
     from rfx.geometry.csg import Box, PolylineWire
     from rfx.geometry.smoothing import _ContinuedSheetShape
-    owner = np.zeros(sdf.shape, dtype=int)
+    owner, nearest = np.zeros(sdf.shape, dtype=int), sdf
     tol = 1e-6 * min(widths)
     carried = []
-    for index, shape in enumerate(pec_shapes):
-        shape = _continue_wall_cylinder(
-            grid, shape, axis_nodes, lines, axis_cells, getattr(grid, 'domain', None), walls,
+
+    def continued(shape):
+        if type(shape) is Box:
+            return _continue_wall_box(grid, shape, wall_faces, walls)
+        return _continue_wall_cylinder(
+            grid, shape, axis_nodes, lines, axis_cells, drawn_faces, walls,
         )
+
+    for index, (drawn, (shape, joined)) in enumerate(zip(pec_shapes, joined_rods(grid, pec_shapes), strict=True)):
+        shape = continued(shape)
         fn = _get_sdf_fn(shape)
         if fn is None and isinstance(shape, PolylineWire) and float(shape.radius) < 0.5 * min(widths):
             continue
         sheet = shape.declared if isinstance(shape, _ContinuedSheetShape) else shape
         if isinstance(sheet, Box) and min(h - lo for lo, h in zip(sheet.corner_lo, sheet.corner_hi)) <= 0:
-            _refuse_off_lattice_box(sheet, lattice, widths, grid.domain, 'this zero-thickness sheet')
+            _refuse_off_lattice_box(sheet, lattice, widths, drawn_faces, 'this zero-thickness sheet')
             continue
         if fn is None:
             raise NotImplementedError(
@@ -226,14 +250,15 @@ def build_cell_table(grid, pec_shapes, *, include_trailing_node=False):
         held = shape_sdf if include_trailing_node else np.broadcast_to(shape_sdf, sdf.shape)[:-1, :-1, :-1]
         if not np.any(held < -1e-9 * min(widths)) and np.min(held) < max(max_widths):
             if isinstance(sheet, Box):
-                _refuse_off_lattice_box(sheet, lattice, widths, grid.domain, 'this PEC Box')
+                _refuse_off_lattice_box(sheet, lattice, widths, drawn_faces, 'this PEC Box')
             else:
                 raise NotImplementedError(
                     f'conformal PEC: the {type(shape).__name__} holds no grid node, so the cut-cell '
                     'operands would drop it; refine the mesh or use the staircase')
         carried.append((shape, fn))
-        owner = np.where(shape_sdf < sdf, index, owner)
-        sdf = np.minimum(sdf, shape_sdf)
+        own = periodic_sdf(grid, continued(seamless(grid, [drawn])[0]), coords, _get_sdf_fn(drawn), xp=np) if joined else shape_sdf
+        owner = np.where(own < nearest, index, owner)
+        nearest, sdf = np.minimum(nearest, own), np.minimum(sdf, shape_sdf)
     base = sdf[:-1, :-1, :-1]
 
     def union_at(half_axes):

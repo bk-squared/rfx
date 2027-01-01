@@ -1,5 +1,6 @@
 """#2217: only conductive E components retain E_prev on the box tape."""
 
+from collections import Counter
 import re
 
 import jax
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, GaussianPulse, Simulation
+from rfx._runtime_floor import _version_key
 from rfx.core.yee import MaterialArrays
 import rfx.model.materials as material_model
 
@@ -140,10 +142,21 @@ def test_observation_residuals_match_box_estimate(feature, components, nfreq, ca
 
     print_saved_residuals(loss, jnp.full((3, 3, 3), 2., jnp.float32))
     residuals = capsys.readouterr().out
-    phases = re.findall(r"c64\[80," + str(nfreq) + r",1,1(,4)?\]", residuals)
-    assert sum(4 if component else 1 for component in phases) == components, residuals
     estimate = sim.estimate_ad_memory(STEPS, design_box=BOX, checkpoint=False)
-    assert estimate.tape_step_bytes == 6 * 4**3 * 4 + components * nfreq * 8
+    per_face = _version_key(jax.__version__) >= _version_key("0.12.1")
+    has_ntff = feature in ("ntff", "combined")
+    counted = components + (5 * 4 if per_face and has_ntff else 0)
+    assert estimate.tape_step_bytes == 6 * 4**3 * 4 + counted * nfreq * 8
+
+    histories = Counter(re.findall(rf"^\w+\[{STEPS}(?:,\d+)*\]", residuals, re.MULTILINE))
+    expected = Counter({f"f32[{STEPS},4,4,4]": 3})
+    dtype, parts = ("f32", 2) if per_face else ("c64", 1)
+    singles = components - (4 if has_ntff else 0)
+    if singles:
+        expected[f"{dtype}[{STEPS},{nfreq},1,1]"] = parts * singles
+    if has_ntff:
+        expected[f"{dtype}[{STEPS},{nfreq},1,1,4]"] = parts * (6 if per_face else 1)
+    assert histories == expected, residuals
 
 
 def test_unsegmented_checkpoint_bound_is_unchanged():
@@ -173,7 +186,7 @@ def test_zero_traced_conductivity_keeps_its_ca_derivative(carrier):
         elif carrier == "film":
             background = mats._replace(sigma_film=(None, None, sigma))
         else:
-            background = mats._replace(sigma=sigma, sigma_lumped=(None, None, sigma))
+            background = mats._replace(sigma_lumped=(None, None, sigma))
         _, ca, _ = material_model._design_box_edge_coeffs(
             bounds, eps, edge, background, 1e-12, shape)
         return jnp.sum(ca[2])

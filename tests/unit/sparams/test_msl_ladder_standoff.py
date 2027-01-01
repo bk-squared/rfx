@@ -332,7 +332,7 @@ def _instrument_smoke():
     """One 200-step call. Far too short for a settled S (the
     ring-down witness rightly screams and every number below is a truncation
     artifact) -- irrelevant here: the advisory is pure ladder GEOMETRY and
-    the witness's SHAPE/dtype/finiteness contract is step-count independent.
+    the witness's SHAPE/dtype contract is step-count independent.
     ``return_ladder_voltages=True`` because the split witness is opt-in with
     the ladder dump (None on a default call; pinned in
     tests/unit/sparams/test_coax_msl_transition_ladder_dump.py).
@@ -371,7 +371,8 @@ def test_realized_ladder_standoff_advisory_fires_on_aligned_junction(_instrument
 def test_witness_fields_are_on_the_result_and_report_only(_instrument_smoke):
     """The two witness fields exist (the fixture opted in with
     ``return_ladder_voltages=True``), are shaped like the diagnostics they
-    sit beside, and refuse nothing.
+    sit beside, and refuse nothing. A ladder that the pulse has not reached
+    holds no wave to split and reads NaN.
     The witness fields use [port_array, drive, freq] indexing.
     """
     res, _msgs = _instrument_smoke
@@ -381,7 +382,8 @@ def test_witness_fields_are_on_the_result_and_report_only(_instrument_smoke):
         assert arr.shape == (2, 2, n_f), (name, arr.shape)
         assert arr.dtype == np.float64, (name, arr.dtype)
     assert res.fit_residual.shape == res.ladder_split_gamma_dev.shape
-    assert np.all(np.isfinite(res.ladder_split_gamma_dev))
+    reached = np.stack([np.any(np.asarray(res.ladder_voltages[name]) != 0, axis=1) for name in ("coax_ladder_v", "msl_ladder_v")])
+    assert reached.any() and np.array_equal(np.isfinite(res.ladder_split_gamma_dev), reached)
     assert res.status == "experimental"
 
 

@@ -10,8 +10,9 @@ from dataclasses import dataclass, field, replace
 import jax
 import jax.numpy as jnp
 
-from rfx.core.yee import add_lumped_eps
+from rfx.core.yee import add_lumped_eps, lumped_components
 from rfx.geometry import conformal as conformal_module
+from rfx.model.thin_wire import magnetic_increments, scale_electric
 
 
 @jax.tree_util.register_dataclass
@@ -25,17 +26,48 @@ class TensorOperands:
     inv_eps_smooth: bool = field(default=False, metadata={"static": True})
 
     node_smoothing: object = field(default=None, kw_only=True)
+    volume_sigma: tuple | None = field(default=None, kw_only=True)
+    volume_eps: tuple | None = field(default=None, kw_only=True)
+    volume_mu: tuple | None = field(default=None, kw_only=True)
 
     @classmethod
     def of(cls, eps=None, inv_eps=None, conformal_weights=None, inv_eps_smooth=False,
            *, node_smoothing=None):
         """Represent an absent tensor by None, never an empty operand set."""
         from rfx.geometry.node_tensor import SmoothedEps
+        volume_eps = volume_sigma = volume_mu = None
         if isinstance(eps, SmoothedEps):
+            volume_eps, volume_sigma, volume_mu = eps.volume_eps, eps.sigma, eps.mu
             node_smoothing, eps = eps.nodes, eps.diagonal
         if eps is None and inv_eps is None and conformal_weights is None and node_smoothing is None:
             return None
-        return cls(eps, inv_eps, conformal_weights, inv_eps_smooth, node_smoothing=node_smoothing)
+        return cls(eps, inv_eps, conformal_weights, inv_eps_smooth,
+                   node_smoothing=node_smoothing, volume_eps=volume_eps, volume_sigma=volume_sigma, volume_mu=volume_mu)
+
+
+def _edge_conductivity(components, operands, materials):
+    """Give the smoothed edges their own conductivity, before stamps and films.
+
+    An edge shortened by conformal PEC keeps the cell conductivity, as it
+    keeps the cell permittivity.
+    """
+    from rfx.model.materials import finish_sigma
+
+    volume = operands.volume_sigma
+    update = scale_electric(finish_sigma(volume, components.sigma_lumped, materials), materials.wire_factors)
+
+    def keep(new, old):
+        if operands.conformal_weights is None:
+            return new
+        return tuple(jnp.where(w < 1, o, n) for n, o, w in zip(new, old, operands.conformal_weights))
+
+    return replace(components, sigma=keep(volume, components.sigma),
+                   sigma_update=keep(update, components.sigma_update))
+
+
+def finish_mu(volume, wire):
+    """Each pin increment belongs only to its own H component."""
+    return tuple(m if p is None else m + p for m, p in zip(volume, wire))
 
 
 def attach_tensor(materials, operands):
@@ -45,6 +77,18 @@ def attach_tensor(materials, operands):
         raise ValueError("tensor operands require realized material components")
     if components.tensor is not None and components.tensor is not operands:
         raise ValueError("two tensor operand sets for one model")
+    if operands is not None and operands.volume_mu is not None:
+        mu = operands.volume_mu
+        if materials.mu_r_wire is not None:
+            from rfx.sources.wire_radius import require_radius_permeability
+            require_radius_permeability(materials, mu)
+        increments = magnetic_increments(mu, lumped_components(materials.mu_r_wire), materials.wire_factors)
+        components = replace(components, mu=mu, mu_wire=increments, mu_update=finish_mu(mu, increments),
+                             smoothed_mu=True)
+        operands = replace(operands, volume_mu=None)
+    if operands is not None and operands.volume_sigma is not None:
+        components = _edge_conductivity(components, operands, materials)
+        operands = replace(operands, volume_sigma=None)
     return materials._replace(components=replace(components, tensor=operands))
 
 
@@ -77,6 +121,9 @@ def step_tensor(materials, operands):
             and _same_operand(attached.inv_eps, operands.inv_eps)
             and _same_operand(attached.conformal_weights, operands.conformal_weights)
             and _same_operand(attached.node_smoothing, operands.node_smoothing)
+            and (operands.volume_mu is None or _same_operand(materials.components.mu, operands.volume_mu))
+            and (operands.volume_sigma is None or operands.conformal_weights is not None or
+                 _same_operand(materials.components.sigma, operands.volume_sigma))
             and bool(attached.inv_eps_smooth) == bool(operands.inv_eps_smooth))
     if not same:
         raise ValueError("two tensor operand sets for one model")
@@ -95,8 +142,11 @@ def attach_run_tensor(materials, aniso_eps=None, aniso_inv_eps=None, conformal_w
     if operands is None:
         return materials
     from rfx.model import materials as model
-    return model.with_components(materials, None, periodic=materials.components.periodic,
-                                 tensor=operands)
+    materials = model.with_components(materials, None, periodic=materials.components.periodic, tensor=operands)
+    if getattr(aniso_eps, "poles", None) is not None:
+        from rfx.model.smoothed_poles import attach_poles
+        return attach_poles(materials, aniso_eps)
+    return materials
 
 
 def smoothing_nominal_h_max(sim, grid):
@@ -122,26 +172,154 @@ def smoothing_nominal_h_max(sim, grid):
     return max(maxima)
 
 
-def full_tensor_eps(sim, grid, materials, shape_eps_pairs):
-    """Build node tensors at the realized permittivity precision on either mesh."""
-    from rfx.geometry.node_tensor import compute_node_tensor_eps
-    return compute_node_tensor_eps(
-        grid, shape_eps_pairs, background_eps=1.0,
-        nominal_h_max=smoothing_nominal_h_max(sim, grid),
-        field_dtype=resolve_coefficient_dtype(sim._precision))
+def _constant_conductivity(grid, pairs, sigmas):
+    """Keep the original edge arithmetic for zero loss or a single medium filling the domain."""
+    import numpy as np
+    from rfx.geometry.box_content import is_exact_box
+    from rfx.geometry.csg import Box
+    from rfx.geometry.smoothing import _host_path, medium_key
+    from rfx.model.realization_integrals import _drawn_union_volume
+
+    if _host_path(*sigmas):
+        if not any(sigmas):
+            return True
+        if any(s != sigmas[0] for s in sigmas):
+            return False
+    elif any(s is not sigmas[0] for s in sigmas):
+        return False
+    if len({medium_key(e) for _, e in pairs}) != 1:
+        return False
+    boxes = [s for s, _ in pairs if is_exact_box(s)]
+    if not boxes or not _host_path(*(x for b in boxes for x in (*b.corner_lo, *b.corner_hi))):
+        return False
+    if not _host_path(*grid.domain):
+        return False
+    domain = np.array(grid.domain, dtype=float)
+    if getattr(grid, "is_2d", False):
+        domain[2] = grid.dx
+    clipped = [Box(tuple(np.clip(b.corner_lo, 0., domain)), tuple(np.clip(b.corner_hi, 0., domain)))
+               for b in boxes]
+    return bool(np.isclose(_drawn_union_volume(clipped), np.prod(domain), rtol=1e-14, atol=0.))
+
+
+def smoothed_eps(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_given=False,
+                 mu_r_override=None, conformal=False):
+    """A diagonal H operand is present only when a magnetic interface cuts cells."""
+    from rfx.geometry._smoothing_refusal import admitted_magnetic_cut, refuse_smoothed_body_that_moves
+    from rfx.geometry.magnetic_smoothing import smoothed_mu
+    from rfx.geometry.node_tensor import SmoothedEps
+
+    if smoothing:
+        refuse_smoothed_body_that_moves(sim, grid)
+    cut = admitted_magnetic_cut(sim, grid, shape_eps_pairs, smoothing, conformal, mu_r_override)
+    mu = None
+    if cut is not None:
+        from rfx.model.materials import with_components
+        periodic = tuple(a in grid.periodic_axes or (a == "z" and getattr(grid, "is_2d", False)) for a in "xyz")
+        realized = materials.components or with_components(materials, grid, periodic=periodic).components
+        mu = smoothed_mu(cut, realized.mu, resolve_coefficient_dtype(sim._precision))
+    electric = _electric_edges(sim, grid, materials, shape_eps_pairs, smoothing, sigma_given=sigma_given)
+    if mu is None:
+        return electric
+    if getattr(sim, "_current_moments", None) is not None:
+        from rfx.model.volume_medium import require_nonmagnetic_volume
+        require_nonmagnetic_volume(mu)
+    if isinstance(electric, SmoothedEps):
+        return replace(electric, mu=mu)
+    return SmoothedEps(electric, None, mu=mu)
+
+
+def _electric_edges(sim, grid, materials, shape_eps_pairs, smoothing, *, sigma_given):
+    """Build the smoothed permittivity of every E edge and the conductivity that goes with it.
+
+    ``smoothing`` is True (Yee-edge diagonal) or "full_tensor" (node tensors),
+    on a uniform or a graded grid. With poles the diagonal carries the full
+    susceptibility into the ADE factors. Otherwise a lossy face gets its
+    complex permittivity at half of ``freq_max``, less and less of it above a
+    loss tangent of 6.4 (:mod:`rfx.model.loss_fade`). No conductivity is returned
+    where the cell values stay: no loss, one medium in the whole domain, or a
+    conductivity the caller supplied per cell (``sigma_given``).
+    """
+    from rfx.geometry.cross_section import section_entries
+    from rfx.model.materials import assembled_as_pec
+
+    entries = [entry for entry in section_entries(sim, grid) if not assembled_as_pec(sim, entry)]
+    sigmas = tuple(sim._resolve_material(entry.material_name).sigma for entry in entries)
+    return dielectric_edges(sim, grid, materials, shape_eps_pairs, sigmas, smoothing,
+                            sigma_given=sigma_given, entries=entries)
+
+
+def dielectric_edges(sim, grid, materials, shape_eps_pairs, sigmas, smoothing, *, sigma_given=False, entries=None):
+    """Build edges for already classified dielectric bodies with their conductivities."""
+    from rfx.geometry._lossy_edges import lossy_edges, scale_couplings
+    from rfx.geometry.node_tensor import SmoothedEps, compute_node_tensor_eps
+    from rfx.geometry.smoothing import compute_smoothed_eps, compute_smoothed_eps_nonuniform
+    from rfx.core.jax_utils import is_tracer
+    from rfx.model.graded_grid import NonUniformGrid
+    from rfx.model.loss_fade import cell_conductivity, faded, law_share, strong_media
+    from rfx.model.smoothing_admission import TRACED_SIGMA_GEOMETRY
+
+    full = smoothing == "full_tensor"
+    dtype = resolve_coefficient_dtype(sim._precision)
+    nominal_h_max = smoothing_nominal_h_max(sim, grid)
+
+    def build(pairs=shape_eps_pairs, samples=None, keys=None):
+        if full:
+            return compute_node_tensor_eps(grid, pairs, background_eps=1.0, samples=samples, keys=keys,
+                                           nominal_h_max=nominal_h_max, field_dtype=dtype, matrices=False)
+        smooth = compute_smoothed_eps_nonuniform if isinstance(grid, NonUniformGrid) else compute_smoothed_eps
+        result = smooth(grid, pairs, background_eps=1.0, samples=samples, keys=keys,
+                        nominal_h_max=nominal_h_max, dtype=dtype)
+        return SmoothedEps(result, None) if samples is None else [SmoothedEps(e, None, s) for e, s in result]
+
+    def ordinary():
+        if sigma_given or _constant_conductivity(grid, shape_eps_pairs, sigmas):
+            return build(shape_eps_pairs)
+        if full and any(map(is_tracer, sigmas)) and any(is_tracer(grid.cells(a)) for a in range(3)):
+            raise RfxUnsupported(TRACED_SIGMA_GEOMETRY)
+        strong = strong_media(shape_eps_pairs, sigmas, sim._freq_max / 2)
+        edges, eps, sigma = lossy_edges(build, shape_eps_pairs, sigmas, sim._freq_max / 2, dtype,
+                                        apart=tuple(strong), traced_build=not full)
+        if eps is edges.diagonal:
+            return replace(edges, sigma=sigma)
+        periodic = tuple(a in grid.periodic_axes or (a == "z" and getattr(grid, "is_2d", False))
+                         for a in "xyz")
+        share = law_share(strong, edges, grid, materials, sim._freq_max / 2, periodic)
+        if share is not None:
+            eps, sigma = faded(share, (eps, sigma), (edges.diagonal, cell_conductivity(grid, materials, periodic)),
+                               sim._freq_max / 2)
+        nodes = edges.nodes
+        if full:
+            cross, reverse = scale_couplings(nodes, edges.diagonal, eps, periodic)
+            nodes = replace(nodes, cross=cross, cross_reverse=reverse)
+        return replace(edges, diagonal=eps, sigma=sigma, nodes=nodes)
+
+    if smoothing is True:
+        from rfx.geometry.cross_section import section_entries
+        from rfx.model.smoothed_poles import concrete_media, smooth_poles
+        mats = concrete_media(sim)
+        if mats:
+            entries = section_entries(sim, grid) if entries is None else entries
+            with jax.ensure_compile_time_eval():
+                return smooth_poles(sim, grid, mats, entries, build, ordinary, materials, sigma_given)
+    result = ordinary()
+    return result.diagonal if not full and result.sigma is None else result
 
 
 def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
                          conformal, conformal_min_weight, pec_shapes,
-                         zero_inverse_on=None):
+                         zero_inverse_on=None, mu_r_override=None, sigma_given=False):
     """Form geometry operands; finish eps after final source/material setup.
 
     The caller retains its warning policy and PEC-mask handling. Only the
     waveguide device supplies ``zero_inverse_on`` for interior PEC cells.
+    ``sigma_given`` keeps a caller's cell conductivity on every edge.
     """
     from rfx.model.realization_integrals import begin
     begin(sim, grid, conformal_shapes=pec_shapes or (), smoothing=subpixel_smoothing,
           conformal=conformal)
+    if conformal and materials.wire_factors is not None:
+        raise RfxUnsupported("PEC PolylineWire radius cannot share the conformal PEC face update")
     conformal_module.validate_conformal_min_weight(conformal_min_weight)
     _unextendable = []
     aniso_eps = None
@@ -153,7 +331,9 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             compute_inv_eps_tensor_diag, smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
-        refuse_unsmoothable_dielectrics(shape_eps_pairs)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
+        from rfx.geometry._smoothing_refusal import admitted_magnetic_cut
+        admitted_magnetic_cut(sim, grid, shape_eps_pairs, subpixel_smoothing, conformal, mu_r_override)
         begin(sim, grid, shapes=shape_eps_pairs)
         warn_curved_high_contrast(shape_eps_pairs, sim=sim)
         aniso_inv_eps = compute_inv_eps_tensor_diag(
@@ -175,18 +355,14 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
             smoothed_shape_pairs, warn_curved_high_contrast,
         )
         shape_eps_pairs, _unextendable = smoothed_shape_pairs(sim, grid)
-        refuse_unsmoothable_dielectrics(shape_eps_pairs)
+        refuse_unsmoothable_dielectrics(shape_eps_pairs, sim, grid)
         begin(sim, grid, shapes=shape_eps_pairs)
         if subpixel_smoothing != "full_tensor":
             warn_curved_high_contrast(shape_eps_pairs, sim=sim)
         if shape_eps_pairs:
-            if subpixel_smoothing == "full_tensor":
-                aniso_eps = full_tensor_eps(sim, grid, materials, shape_eps_pairs)
-            else:
-                from rfx.geometry.smoothing import compute_smoothed_eps
-                aniso_eps = compute_smoothed_eps(
-                    grid, shape_eps_pairs, background_eps=1.0,
-                    nominal_h_max=smoothing_nominal_h_max(sim, grid), dtype=resolve_coefficient_dtype(sim._precision))
+            aniso_eps = smoothed_eps(sim, grid, materials, shape_eps_pairs, subpixel_smoothing,
+                                     sigma_given=sigma_given, mu_r_override=mu_r_override,
+                                     conformal=conformal)
 
     conformal_weights = None
     conformal_areas = None
@@ -194,7 +370,13 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
         from rfx.geometry.cell_table import build_cell_table
         from rfx.geometry.conformal import warn_conformal_model
         from rfx.model.conformal_rules import conformal_fractions_from_table
-        warn_conformal_model(conformal)
+        from rfx.model.materials import conformal_wall_limits
+        walls = []
+        for axis in getattr(grid, "conformal_wall_ends", {}):
+            span = grid.interior["xyz".index(axis)]
+            lo, hi = conformal_wall_limits(sim, grid, axis)
+            walls.append((axis, lo, hi, span.stop - span.start - 1, grid.dx))
+        warn_conformal_model(conformal, walls=walls)
         from rfx.geometry.rasterize_grid import refuse_traced_conformal_shape
         for shape in pec_shapes:
             refuse_traced_conformal_shape(shape)
@@ -207,15 +389,19 @@ def form_tensor_operands(sim, grid, materials, *, subpixel_smoothing,
     aniso_inv_eps = add_lumped_eps(
         aniso_inv_eps, materials.eps_r_lumped, inverse=True)
 
+    aniso_inv_eps = scale_electric(aniso_inv_eps, materials.wire_factors, inverse=True)
     return aniso_eps, aniso_inv_eps, conformal_weights, _unextendable, conformal_areas
 
 
 def finish_tensor_operands(materials, aniso_eps, conformal_weights):
     """Merge conformal volume eps, then add edge-owned lumped capacitors."""
     from rfx.geometry.node_tensor import SmoothedEps
-    nodes = aniso_eps.nodes if isinstance(aniso_eps, SmoothedEps) else None
-    if nodes is not None:
-        aniso_eps = aniso_eps.diagonal
+    preserve = conformal_weights is not None or materials.wire_factors is not None or materials.eps_r_lumped is not None
+    smoothed = aniso_eps if isinstance(aniso_eps, SmoothedEps) else None
+    if smoothed is not None:
+        aniso_eps = smoothed.diagonal
+    elif aniso_eps is not None and preserve:
+        smoothed = SmoothedEps(aniso_eps, None)
     if conformal_weights is not None:
         w_ex, w_ey, w_ez = conformal_weights
         eps_mean = materials.components.eps
@@ -231,11 +417,20 @@ def finish_tensor_operands(materials, aniso_eps, conformal_weights):
     if materials.mu_r_wire is not None and aniso_eps is not None:
         from rfx.sources.wire_radius import require_radius_tensor
         unloaded = TensorOperands.of(aniso_eps, conformal_weights=conformal_weights,
-                                     node_smoothing=nodes)
+                                     node_smoothing=None if smoothed is None else smoothed.nodes)
         require_radius_tensor(materials, materials.mu_r_wire, unloaded=unloaded)
-    aniso_eps = add_lumped_eps(aniso_eps, materials.eps_r_lumped)
+    if smoothed is not None and smoothed.nodes is not None:
+        if materials.wire_factors is not None:
+            from rfx.model.thin_wire import check_couplings
+            check_couplings(materials.wire_factors, smoothed.nodes, materials.components.periodic)
+        from rfx.core.node_tensor import load_couplings
+        smoothed = replace(smoothed, nodes=load_couplings(
+            smoothed.nodes, aniso_eps, lumped_components(materials.eps_r_lumped)))
+    if smoothed is not None and preserve:
+        smoothed = replace(smoothed, volume_eps=aniso_eps)
+    aniso_eps = scale_electric(add_lumped_eps(aniso_eps, materials.eps_r_lumped), materials.wire_factors)
 
-    return SmoothedEps(aniso_eps, nodes) if nodes is not None else aniso_eps
+    return replace(smoothed, diagonal=aniso_eps) if smoothed is not None else aniso_eps
 
 
 def thin_metal_in_tensor(edge_masks, aniso_inv_eps, sheets=(), wires=(),
@@ -293,14 +488,32 @@ def finish_conformal_mu(materials, areas):
     return materials._replace(components=replace(components, mu_update=mu))
 
 
+def finish_conformal_materials(materials, areas, weights):
+    """Put the open length of a cut edge into its bulk conductivity, as it is in its permittivity.
+
+    The E update stores the voltage of an edge per full cell. The edge's own lumped load and film
+    already relate that voltage to a current and are added undivided.
+    """
+    if areas is None and weights is None:
+        return materials
+    if areas is None or weights is None:
+        raise ValueError("conformal materials require both edge and face metrics")
+    from rfx.model.materials import finish_sigma
+    materials = finish_conformal_mu(materials, areas)
+    components = materials.components
+    bulk = conformal_module.conformal_eps_correction(components.sigma, *weights)
+    return materials._replace(components=replace(
+        components, sigma=bulk, sigma_update=finish_sigma(bulk, components.sigma_lumped, materials)))
+
+
 def reference_conformal_materials(grid, materials, reference, periodic):
-    """Realize reference H operands using only its boundary-wall geometry."""
+    """Realize the reference conductivity and H operands using only its boundary-wall geometry."""
     if reference is None:
         return materials
     from rfx.model.materials import with_components
     from rfx._internal._uniform_specs import resolve_periodic
     materials = with_components(materials, grid, periodic=resolve_periodic(grid, periodic))
-    return finish_conformal_mu(materials, reference[1])
+    return finish_conformal_materials(materials, reference[1], reference[0])
 
 
 def refuse_full_tensor_conformal(smoothing, conformal, pec_shapes):
@@ -329,34 +542,17 @@ def refuse_tensor_conflicts(sim, grid, *, subpixel_smoothing, conformal_pec,
     if debye_spec is not None or lorentz_spec is not None:
         sim._refuse_unsupported_run_kwargs(
             "uniform mesh with Debye/Lorentz materials", {
-                "subpixel_smoothing": subpixel_smoothing,
+                "subpixel_smoothing": False if subpixel_smoothing is True else subpixel_smoothing,
                 "conformal_pec": conformal_pec if pec_shapes else False,
             },
             instead="remove the Debye/Lorentz poles",
             reason_overrides={
                 "subpixel_smoothing":
-                    "the dispersive E update does not read the smoothed "
-                    "per-component permittivity tensor, so interfaces "
-                    "would get scalar eps",
+                    "only subpixel_smoothing=True builds diagonal edge poles",
                 "conformal_pec":
                     "the dispersive E update does not read the Dey-Mittra "
                     "eps correction, so PEC would be staircased",
             })
-
-    if sim._boundary == "upml" and grid.cpml_layers > 0:
-        sim._refuse_unsupported_run_kwargs(
-            "uniform mesh with boundary='upml'", {
-                "subpixel_smoothing": (subpixel_smoothing
-                                       if subpixel_smoothing == "kottke_pec"
-                                       else False),
-            },
-            instead="use boundary='cpml'",
-            reason_overrides={"subpixel_smoothing":
-                "the UPML E update never reads the Stage-2 inverse-"
-                "permittivity tensor, so dielectric interfaces would get "
-                "unsmoothed eps and PEC the staircase mask"},
-            remedy_overrides={"subpixel_smoothing":
-                "use subpixel_smoothing=True (Stage 1, which UPML reads)"})
 
     use_kottke_pec = (subpixel_smoothing == "kottke_pec")
     if use_kottke_pec:

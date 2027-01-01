@@ -16,12 +16,13 @@ Use `rfx.PortDumpMetadata` plus `save_port_vi_dump_npz(...)` to write a compact
 | `freqs_hz` | yes | Frequency grid, shape `(n_freqs,)` |
 | `voltages` | yes | Raw complex V phasors, shape `(n_driven, n_ports, n_freqs)` |
 | `currents` | yes | Raw complex I phasors, same shape as `voltages` |
-| `port_impedances_ohm` | yes | Scalar or per-port impedance vector |
+| `port_impedances_ohm` | yes | Reference per port, or one for all: finite, positive and real. The replay refuses a complex reference |
 | `port_names` | yes | Port names in S-matrix order |
 | `driven_port_indices` | yes | Which physical port was driven for each raw dump row |
 | `production_smatrix` | recommended | Production output to compare against, shape `(n_ports, n_ports, n_freqs)` |
 | `reference_plane_offsets_m` | optional | Per-port raw-plane to reported-reference-plane offset |
 | `propagation_constants` | optional | Per-port/frequency propagation constants used for reference-plane shifts |
+| `drive_source_voltages` | with `diagonal_frame="power_wave"` | Source voltage W of each drive in the sign of `voltages`, shape `(n_driven, n_freqs)` |
 
 The S-matrix convention is always:
 
@@ -31,43 +32,63 @@ S[receiver_port, driven_port, frequency_index]
 
 ## Lumped/wire replay formula
 
-The independent replay uses the power-wave split, role-selected per port to
-match the production lumped decomposer (issue #308):
+rfx's lumped and wire S-matrix is formed from the voltage over each port's
+whole gap and the source voltage of the driven port. A dump of it records
+`diagonal_frame="power_wave"`, `drive_source_voltages` and `dt_s`:
 
 ```text
-a      = (V + Z0 I) / (2 sqrt(Z0))     # incident, at the driven port
-b      = (V - Z0 I) / (2 sqrt(Z0))     # reflected, at the driven port
-b_recv = -(V + Z0 I) / (2 sqrt(Z0))    # arriving, at a passive receive port
-S[driven, driven, f] = b[driven, f] / a[driven, f]
-S[recv,   driven, f] = b_recv[recv, f] / a[driven, f]   (recv != driven)
+c = cos(pi f dt_s)
+S[i, j, f] = 2 c (V_i / W_j) sqrt(Z_j / Z_i) - delta_ij
 ```
 
-The receive channel is the production receive wave `(V_fdtd - Z0 I)` expressed
-in this schema's into-DUT voltage convention (`V = -V_fdtd`); its overall sign
-is pinned empirically by the DC falsifier on the canonical 2-port thru
-(S21(DC) -> +1).
+`dump.voltages` and `drive_source_voltages` carry the same sign, so the
+convention drops out. The loop currents stay in the dump and are not read:
+they leave out the port cell's displacement current and the current of an
+element on the port's edge. With `drive_source_voltages` and no frame named,
+the replay uses this one.
 
-### The driven diagonal, and `diagonal_frame`
+## Voltage and current records
 
-The `b/a` above is the standard reflection for a pair that really is (voltage
-into the DUT, current into the DUT). rfx's own LUMPED dump is not quite that
-pair: it stores `-V_fdtd` as its into-DUT voltage, which is right at a passive
-receive port and inconsistent at the driven one. Since 2026-09-21 a driven
-lumped port's production diagonal is the terminal reflection
+A record without the source voltage is split into power waves. At every port
+the replay takes the terminal voltage `V` and the current `I` into the DUT:
 
 ```text
-S[driven, driven, f] = (V_fdtd - Z0 I) / (V_fdtd + Z0 I)    with V_fdtd = -V
+a = (V + Z0 I) / (2 sqrt(Z0))     # into the DUT
+b = (V - Z0 I) / (2 sqrt(Z0))     # out of the DUT
+S[recv, driven, f] = b[recv, f] / a[driven, f]
 ```
 
-so such a dump records `diagonal_frame="driven_terminal"` in its metadata and
-the replay reads it in that frame. Everything else — a dump from another
-source, and every dump written before the key existed — omits the key and
-replays with `b/a`, which is what its recorded production S used. The
-off-diagonal channel is the same either way.
+Every receiving port must be closed with its own reference impedance.
 
-On the known-load line the lumped known-load measurement,
-reading a driven lumped port with `b/a` gives `|S11| = 4.757` where the closed
-form is `0.333` — the reciprocal of the physical reflection.
+The records may drive only some of the ports. The column of a port that was
+not driven is NaN: no record measured it. `validate_port_smatrix` then reports
+`nonfinite_sparams`, and `write_touchstone` refuses the matrix. Take the
+measured column with `s_params[:, driven]`.
+
+### Which voltage the record stores: `diagonal_frame`
+
+| `diagonal_frame` | Record | How it is read |
+|---|---|---|
+| `port_branch` (default) | Terminal voltage and current into the DUT at every port: a circuit, a measurement, another solver | The formula above |
+| `power_wave` | rfx's own lumped and wire dump, with `drive_source_voltages` and `dt_s` | The formula at the top |
+| `driven_terminal` | A lumped dump of an earlier rfx, which stores `V = -V_fdtd` at every port | The formula above with `V_fdtd` |
+| `negated_receive` | A lumped dump rfx wrote before this key existed | `b/a` on the stored pair at the driven port, `-(V + Z0 I) / (2 sqrt(Z0))` over the same `a` at the others. This is the S that such a file holds |
+
+For new arrays, `save_port_vi_dump_npz` defaults to `power_wave` with `drive_source_voltages`
+and `port_branch` without. Use `PortDumpMetadata` to state the convention explicitly.
+Version 3 and later give `port_branch` one meaning. In a file or metadata dictionary with
+version 1, version 2 or no version, `port_branch` can mean either receive sign. For multiple
+ports the finite transmissions of the production S must identify one sign. A one-port
+record reads the same either way. A version 1 `rfx.port_vi_dump` without the frame key
+uses `negated_receive`.
+
+Saving a resolved record writes its frame under version 3. An unresolved record stays
+unresolved on resave. To replay it when you know the voltage convention, pass its arrays
+and the frame directly to `replay_smatrix_from_vi_dump`.
+
+On the known-load line, reading a driven lumped port of an rfx dump with `b/a`
+on the stored pair gives `|S11| = 4.757` where the closed form is `0.333`, the
+reciprocal of the physical reflection.
 
 By default current is positive into the DUT. If a dump uses current positive
 out of the DUT, record `current_convention="positive_out_of_dut"`; replay flips
@@ -91,8 +112,11 @@ resistance and fitted Z0 cannot fill missing references in historical dumps.
 
 MSL v3 uses voltage waves and v4 uses positive-real-reference power waves.
 Replay solves the full recorded system `B = S A` for `multi_drive_solve`,
-or reproduces the declared `single_ratio_fallback`. It keeps native MSL
-current orientation, without the lumped receiving-role transformation above.
+or reproduces the declared `single_ratio_fallback`. A record that lists
+`single_ratio_frequency_indices` used the fallback at those frequencies only;
+an older record used it at all of them, with a floor of 1e-30 in the
+denominator. Replay keeps native MSL
+current orientation, without the frames above.
 No reference-plane shifts are inferred. See the
 [MSL power contract](msl_power_contract.md) for formulas, compatibility,
 fallback limitations, and the distinction between algebraic replay and
@@ -115,9 +139,10 @@ save_port_vi_dump_npz(
     currents=i_raw,
     freqs=freqs_hz,
     port_impedances=50.0,
-    metadata=PortDumpMetadata(commit_hash="..."),
+    metadata={"commit_hash": "...", "diagonal_frame": "power_wave", "dt_s": dt},
     port_names=("in", "out"),
     production_smatrix=S_prod,
+    drive_source_voltages=w_raw,
 )
 
 dump = load_port_vi_dump_npz("port_dump.npz")

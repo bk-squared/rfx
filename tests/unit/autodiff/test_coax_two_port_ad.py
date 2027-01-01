@@ -1,23 +1,10 @@
-"""Coax two-port AD gates after the realized TEM source fix (#1356).
+"""Coax two-port derivative gates on a matched lossless through line.
 
-The matched lossless thru has constant transmitted power; electrical length
-provides the nonzero physical sensitivity. CPU calibration uses float32 field
-storage and AD, with scoped float64 DFT/phase arithmetic for the FD referee.
-
-CPU h-sweep (2026-09-30), phase AD = -1.2753862143 rad/eps_scale::
-
-    h       float64 central FD     relative AD/FD error
-    5e-4    -1.2754165638           2.37958e-5
-    1e-3    -1.2752600614           9.89232e-5
-    2e-3    -1.2752724880           8.91780e-5
-    5e-3    -1.2753441806           3.29587e-5
-    1e-2    -1.2753699495           1.27530e-5
-
-The full measured window is stable to 0.013%; h=2e-3 is interior.
-FD loss spans 2.87e12 to 5.74e13 float64 ULPs; field storage remains
-float32, so this does not claim float64 FDTD accuracy. The maximum
-column-normalized complex path difference is 8.22238e-6 (bar 1e-4).
-The phase and record-length phase-gradient bars are each 1.5 times their respective earlier measured CPU maxima of 0.0497% and 0.1236%, rounded up to 0.01%.
+Transmitted power is constant and the electrical length gives the nonzero physical sensitivity.
+The derivative is taken forward: it needs the memory of one solve (1.2 GiB), where the reverse
+derivative of the 100 mm line needs about 0.08 GiB for each time step. The reverse derivative is
+checked on the two-port solve from its voltages here, and through a whole field solve by
+``test_coax_end_to_end_ad.py``.
 """
 
 from __future__ import annotations
@@ -98,7 +85,7 @@ def test_compute_coaxial_two_port_has_a_traced_input_channel():
     )
 
 
-N_STEPS = 600
+N_STEPS = 1800
 FREQ = jnp.asarray([6.0e9, 8.0e9, 10.0e9], dtype=jnp.float32)
 PROBE_COUNT = 12
 PROBE_START_CELLS = None
@@ -149,10 +136,8 @@ def phase_sensitivity():
         s = line_s(_two_port(eps))
         return _band_mean_s21_phase(s), coax_band_mean_s21_sq(s)
 
-    values, pullback = jax.vjp(objectives, jnp.float32(1.0))
-    phase_grad = float(pullback((jnp.ones_like(values[0]), jnp.zeros_like(values[1])))[0])
-    power_grad = float(pullback((jnp.zeros_like(values[0]), jnp.ones_like(values[1])))[0])
-    return float(values[0]), phase_grad, power_grad
+    values, slopes = jax.jvp(objectives, (jnp.float32(1.0),), (jnp.float32(1.0),))
+    return float(values[0]), float(slopes[0]), float(slopes[1])
 
 
 def _closed_form(result):
@@ -167,7 +152,6 @@ def _closed_form(result):
 
 
 @pytest.mark.slow_physics
-@pytest.mark.highmem
 def test_compute_coaxial_two_port_ad_grad_finite_and_fd_consistent(phase_sensitivity):
     """The TEM fix removed spurious loss, making the old power objective flat.
     A relative AD/FD comparison then measured residual noise rather than AD
@@ -194,8 +178,8 @@ def test_compute_coaxial_two_port_ad_grad_finite_and_fd_consistent(phase_sensiti
     assert rel <= _REL_ERR_THRESHOLD
     concrete = _two_port()
     exact_phase, exact_grad = _closed_form(concrete)
-    phase_error = np.max(np.abs(np.unwrap(np.angle(np.asarray(line_s(concrete))[1, 0])) - exact_phase)
-                         / np.abs(exact_phase))
+    phase_error = np.max(np.abs(np.angle(np.asarray(line_s(concrete))[1, 0] * np.exp(-1j * exact_phase))
+                                / exact_phase))
     print(f"planes={concrete.reference_planes}, mesh phase error={phase_error:.6g}, exact gradient={exact_grad:.10g}")
     assert phase_error <= _PHASE_ERROR_BAR
     assert abs(g_ad - exact_grad) / abs(exact_grad) <= _PHASE_GRAD_BAR
@@ -203,7 +187,6 @@ def test_compute_coaxial_two_port_ad_grad_finite_and_fd_consistent(phase_sensiti
 
 
 @pytest.mark.slow_physics
-@pytest.mark.highmem
 def test_coax_two_port_eps_scale_unity_matches_concrete_path(phase_sensitivity):
     """The TEM fix drove S22 near zero, where its phase is ill-conditioned.
     The old phase gate amplified tiny complex reassociation errors instead of
@@ -221,3 +204,28 @@ def test_coax_two_port_eps_scale_unity_matches_concrete_path(phase_sensitivity):
     assert np.all(error <= 1.0e-4)
     _, exact_grad = _closed_form(a)
     assert abs(phase_sensitivity[1] - exact_grad) / abs(exact_grad) <= _PHASE_GRAD_BAR
+
+
+def test_reverse_derivative_of_the_two_port_solve_meets_the_forward_one():
+    """Voltages of a 50 ohm line with a small loss, driven from either end, at the size the field solve gives."""
+    from rfx.sparams.coax import _assemble_coaxial_two_port_from_voltages
+
+    z_bot, z_top = 0.004 + 0.001 * np.arange(12), 0.085 + 0.001 * np.arange(12)
+
+    def objective(scale):
+        gamma = 0.5 + 2j * jnp.pi * FREQ * jnp.sqrt(2.1 * scale) / 299792458.0
+        waves = [[5e-7 * jnp.exp(-gamma * jnp.asarray(d)[:, None]) for d in pair]
+                 for pair in ((0.1 - z_bot, 0.1 - z_top), (z_bot, z_top))]
+        s = _assemble_coaxial_two_port_from_voltages(
+            z_planes_bot_m=z_bot, z_planes_top_m=z_top, ref_bot_m=z_bot[0], ref_top_m=z_top[-1],
+            v_bot_by_drive=jnp.stack([w[0] for w in waves]), v_top_by_drive=jnp.stack([w[1] for w in waves]),
+            cond_warn=1e3, _prefer_jnp=True)[0]
+        return jnp.stack([jnp.mean(jnp.real(s[1, 0])), jnp.mean(jnp.imag(s[1, 0])), coax_band_mean_s21_sq(s)])
+
+    one = jnp.float32(1.0)
+    values, forward = jax.jvp(objective, (one,), (one,))
+    reverse = jax.jacrev(objective)(one)
+    length = z_top[-1] - z_bot[0]
+    exact = np.mean(np.exp(-(0.5 + 2j * np.pi * np.asarray(FREQ) * 2.1**0.5 / 299792458.0) * length))
+    assert abs(complex(values[0], values[1]) - exact) <= 1e-4
+    np.testing.assert_allclose(np.asarray(reverse), np.asarray(forward), rtol=0, atol=1e-3 * np.max(np.abs(forward)))

@@ -78,10 +78,11 @@ def test_segmented_emit_false_works():
     assert np.asarray(fr.time_series).size == 0
 
 
-def test_uniform_rejects_checkpoint_every():
+def test_uniform_rejects_competing_checkpoint_controls():
     sim = Simulation(freq_max=10e9, domain=(0.01, 0.01, 0.005), dx=0.5e-3,
                      cpml_layers=4)
     sim.add_source((0.005, 0.005, 0.001), "ez")
     sim.add_probe((0.005, 0.005, 0.003), "ez")
-    with pytest.raises(NotImplementedError, match="non-uniform"):
-        sim.forward(n_steps=20, checkpoint_every=5)
+    with pytest.raises(ValueError, match="checkpoint_every") as error:
+        sim.forward(n_steps=20, checkpoint_every=5, checkpoint_segments=4)
+    assert "checkpoint_segments" in str(error.value)

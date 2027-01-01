@@ -30,7 +30,7 @@ def plain_dft(y, dt, freqs, block=DFT_BLOCK):
                                       precision=HIGHEST)
 
 
-def tail_dft(s, c, n_ref, n_last, dt, freqs, tail_arg=None, *, mask=None):
+def tail_dft(s, c, n_ref, n_last, dt, freqs, tail_arg=None, *, mask=None, turns=None):
     """:func:`rfx.ringdown.tail_dft` in JAX.
 
     ``dt sum_k c_k lambda_k**(N+1-n_ref) z**(N+1) / (1 - lambda_k z)`` with
@@ -38,6 +38,9 @@ def tail_dft(s, c, n_ref, n_last, dt, freqs, tail_arg=None, *, mask=None):
     ``tail_arg (nf, K)`` is ``s0 dt + log z`` from :func:`host_poles`, formed in
     float64; the device adds ``(s - stop_gradient(s)) dt`` to it, zero in value.
     ``None`` forms the sum on the device in the working precision.
+    ``turns`` holds the host's phase words of ``s0``; ``lambda**(N+1-n_ref)``
+    then takes its phase from the whole step count, and the moving part of
+    ``s`` enters as ``(s - stop_gradient(s)) dt``, zero in value.
     """
     import jax
     import jax.numpy as jnp
@@ -58,7 +61,14 @@ def tail_dft(s, c, n_ref, n_last, dt, freqs, tail_arg=None, *, mask=None):
     else:
         dsdt = (s - jax.lax.stop_gradient(s)) * dt
         one_minus_lz = -jnp.expm1(tail_arg + dsdt[None, :])
-    amp = jnp.exp(sdt * float(int(n_last) + 1 - int(n_ref)))[:, None] * c
+    count = int(n_last) + 1 - int(n_ref)
+    if turns is None:
+        power = jnp.exp(sdt * float(count))
+    else:
+        from rfx.measurement.ringdown_blocked import step_exponential
+        held = jax.lax.stop_gradient(s)
+        power = step_exponential(held, count * dt, jnp.asarray(count), turns) * jnp.exp((s - held) * (count * dt))
+    amp = power[:, None] * c
     if mask is not None:
         one_minus_lz = jnp.where(mask[None, :], one_minus_lz, 1)
         amp = jnp.where(mask[:, None], amp, 0)

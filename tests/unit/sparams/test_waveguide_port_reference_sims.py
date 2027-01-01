@@ -8,24 +8,14 @@ Coverage
   ``'flux'``; one reference Simulation per waveguide port; each reference grid
   must match the device grid (shape + dx); multimode and eps/sigma-override
   combinations are unsupported.
-* Advisory warning: a compact T-junction whose probe planes sit on top of the
+* Advisory warning: a compact T-junction whose measured sections lie near the
   junction must fire the clearance advisory (band kept below the TE20 cutoff so
   the advisory is not skipped).
-* Behavioral witness: on the compact T-junction the matched reference lowers
-  ``|S11|`` (vacuum-reference blow-up 11.0 -> 3.15 here; |S11| band-mean well
-  below 1) yet the overall matrix stays NON-physical (max|S| > 1.05), locking
-  the necessary-but-not-sufficient finding. Those two numbers were 9.8 -> 3.1
-  before the port aperture was corrected to the guide's N cells: this port
-  declares ``y_range=(0.04, 0.08)`` inside a 0.12 m domain with interior PEC-box
-  walls, so its transverse span is a SUB-APERTURE and the +face DROP weight
-  never fired on ``u``. The pre-correction template therefore carried a
-  full-weight cell one past the wall (21 x 11 cells, ``aperture_dA.sum()``
-  8.4000e-04, ``f_cutoff`` 3.565631 GHz); corrected it is 20 x 10, 8.0000e-04
-  and 3.743554 GHz. The assertions here are inequalities and hold either way;
-  the two figures above are prose and are refreshed with the correction. Companion committed evidence lives
-  at ``tests/fixtures/waveguide_tjunction_e4/`` /
+* Power balance: below the second mode of its arms, the compact T-junction
+  returns all the power with matched references and not with the vacuum
+  reference. Companion committed evidence lives at
+  ``tests/fixtures/waveguide_tjunction_e4/`` /
   ``tests/crossval/test_waveguide_tjunction_e4e5_gates.py``.
-The quoted aperture areas, cutoffs and |S11| blow-up figures are earlier measurements on the 42 mm guide to be re-read on the 40 mm guide rather than translated.
 """
 
 import warnings
@@ -36,6 +26,7 @@ import jax.numpy as jnp
 import pytest
 
 from rfx.api import Simulation
+from rfx.errors import RfxRefusal
 from rfx.geometry.csg import Box
 from tests._realized_geometry import assert_wall_planes, realized
 
@@ -224,7 +215,7 @@ def _tj_refs(freqs, f0):
 
 
 def test_port_reference_sims_clearance_advisory_fires(monkeypatch):
-    """Probe planes sitting on top of the junction must fire the clearance
+    """Measured reference planes near the junction must fire the clearance
     advisory. The band is kept below the TE20 cutoff (fc2 = C0/a = 7.5 GHz for
     a = 0.04 m) so the advisory is not skipped for an in-band higher mode.
     Patch ``rfx.sparams.waveguide.extract_waveguide_s_matrix_flux`` because the waveguide function resolves its own module global rather than the ``rfx.api._sparams`` re-export.
@@ -303,6 +294,7 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
     locations is unchanged (different conductor orientations).
     """
     from rfx.api._sparams import _warn_junction_probe_clearance
+    from rfx.model.waveguide_modes import PortMedium
 
     shape = (8, 2, 2)
     dev_sigma = np.zeros(shape)
@@ -325,7 +317,7 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
     if difference == "reference_only":
         ref_edges[1][3] = True
         dev_edges = None
-    cfg = SimpleNamespace(a=0.04, normal_axis="x", probe_x=3)
+    cfg = SimpleNamespace(a=0.04, normal_axis="x", ref_x=3, probe_x=7, medium=PortMedium())
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         _warn_junction_probe_clearance(
@@ -341,39 +333,114 @@ def test_junction_clearance_reads_material_and_component_edges(difference, expec
     )
 
 
-def test_port_reference_sims_compact_junction_necessary_not_sufficient():
-    """A/B witness on the compact T-junction: the matched reference lowers
-    |S11| (vacuum blow-up -> physical diagonal) but the overall matrix stays
-    non-physical (max|S| > 1.05) and the passivity self-check still fires —
-    locking the necessary-but-not-sufficient finding in BOTH directions.
+def test_compact_junction_balances_power_with_matched_references():
+    """A lossless T-junction returns all the power below the second mode of its
+    arms (7.49 GHz for 40 x 20 mm). The matched reference gives that balance;
+    the empty reference lacks the guide walls and is refused. 8 GHz is left
+    out: three modes propagate there. After 30 periods 5.2 GHz is still 2.5 % off."""
+    freqs = jnp.linspace(5.2e9, 6.6e9, 3)
 
-    Full band (includes the TE20-propagating region) so the vacuum reference
-    blows up the way the 2026-07-06 verification documented (max|S| ~ 9.8)."""
-    freqs = jnp.linspace(4.5e9, 8.0e9, 6)
-    f0 = 6e9
-    num_periods = 30
+    def imbalance(**kwargs):
+        s = np.asarray(_tj_device(freqs, 6e9).compute_waveguide_s_matrix(
+            num_periods=60, normalize="flux", **kwargs).s_params)
+        return float(np.max(np.abs(np.sum(np.abs(s) ** 2, axis=0) - 1)))
 
-    s_vac = np.asarray(
-        _tj_device(freqs, f0)
-        .compute_waveguide_s_matrix(num_periods=num_periods, normalize="flux")
-        .s_params
-    )
-    with pytest.warns(UserWarning, match="passiv"):
-        result = _tj_device(freqs, f0).compute_waveguide_s_matrix(
-            num_periods=num_periods, normalize="flux",
-            port_reference_sims=_tj_refs(freqs, f0),
-        )
-    s_ref = np.asarray(result.s_params)
+    assert imbalance(port_reference_sims=_tj_refs(freqs, 6e9)) < 0.02
+    with pytest.raises(RfxRefusal, match="'left' is closed by metal drawn inside the domain.*port_reference_sims"):
+        imbalance()
 
-    s11_vac = float(np.mean(np.abs(s_vac[0, 0, :])))
-    s11_ref = float(np.mean(np.abs(s_ref[0, 0, :])))
-    max_vac = float(np.max(np.abs(s_vac)))
-    max_ref = float(np.max(np.abs(s_ref)))
 
-    assert s11_ref < s11_vac
-    assert s11_ref < 1.0
-    assert max_ref > 1.05
-    assert max_ref < max_vac
+def _lossy_slab_guide(walls_drawn, slab=True, **mesh):
+    """A 40 x 20 mm guide with a lossy slab, its side walls on the domain faces or drawn inside a wider domain."""
+    side = 0.02 if walls_drawn else 0.0
+    s = Simulation(freq_max=10e9, domain=(0.12, 0.04 + 2 * side, 0.02), dx=0.004, cpml_layers=8,
+                   boundary={"x": "cpml", "y": "cpml" if walls_drawn else "pec", "z": "pec"}, **mesh)
+    if walls_drawn:
+        s.add(Box((0, 0, 0), (0.12, side, 0.02)), material="pec")
+        s.add(Box((0, side + 0.04, 0), (0.12, 2 * side + 0.04, 0.02)), material="pec")
+    if slab:
+        s.add_material("lossy", eps_r=4.0, sigma=0.2)
+        s.add(Box((0.052, side, 0), (0.068, side + 0.04, 0.02)), material="lossy")
+    common = dict(mode=(1, 0), mode_type="TE", freqs=jnp.linspace(4.5e9, 6.5e9, 3), f0=5.5e9,
+                  y_range=(side, side + 0.04), z_range=(0, 0.02), ref_offset=2, probe_offset=5)
+    s.add_waveguide_port(0.012, direction="+x", name="left", **common)
+    s.add_waveguide_port(0.108, direction="-x", name="right", **common)
+    return s
+
+
+@pytest.mark.parametrize("normalize", [True, "flux"])
+def test_drawn_side_walls_are_refused_without_a_reference_that_keeps_them(normalize, before_step):
+    with pytest.raises(RfxRefusal, match=r"'left' is closed by metal drawn inside the domain \(y_lo node plane 20 mm; "
+                                         r"y_hi node plane 60 mm\).*normalize=False"):
+        _lossy_slab_guide(True).compute_waveguide_s_matrix(n_steps=20, normalize=normalize, skip_preflight=True)
+
+
+@pytest.mark.parametrize("normalize", [True, "flux"])
+def test_a_graded_mesh_names_the_way_that_it_offers(normalize, monkeypatch):
+    """``normalize=False`` and ``port_reference_sims`` do not exist there, so the text names neither as a setting."""
+    from rfx.runners import nonuniform
+
+    monkeypatch.setattr(nonuniform, "run_nonuniform_path", lambda *a, **k: pytest.fail("the device ran first"))
+    sim = _lossy_slab_guide(True, dy_profile=np.full(20, 0.004))
+    with pytest.raises(RfxRefusal, match="'left' is closed by metal drawn inside the domain.*domain as wide as the guide "
+                                         "and declare its faces PEC, or use a uniform mesh with normalize=False") as told:
+        sim.compute_waveguide_s_matrix(n_steps=20, normalize=normalize, skip_preflight=True)
+    assert "port_reference_sims" not in str(told.value)
+
+
+def test_drawn_side_walls_are_refused_for_ports_with_two_modes(before_step):
+    sim = Simulation(freq_max=10e9, domain=(0.12, 0.08, 0.02), dx=0.004, cpml_layers=8,
+                     boundary={"x": "cpml", "y": "cpml", "z": "pec"})
+    for low in (0.0, 0.06):
+        sim.add(Box((0, low, 0), (0.12, low + 0.02, 0.02)), material="pec")
+    for x, direction in ((0.012, "+x"), (0.108, "-x")):
+        sim.add_waveguide_port(x, direction=direction, name=direction, n_modes=2, freqs=np.array([8e9, 9e9]), f0=8.5e9,
+                               y_range=(0.02, 0.06), z_range=(0, 0.02), ref_offset=2, probe_offset=5)
+    with pytest.raises(RfxRefusal, match="is closed by metal drawn inside the domain.*normalize=False"):
+        sim.compute_waveguide_s_matrix(n_steps=20, normalize="flux", skip_preflight=True)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+@pytest.mark.parametrize("mode, top, height, named, modes", [
+    ((1, 0), 18e9, 0.004, "TE20 travels as well as TE10, from 13.6", 2),
+    ((2, 0), 18e9, 0.004, "TE10 travels as well as TE20, from 6.8", 2),
+    ((1, 0), 18e9, 0.010, "TE20 travels as well as TE10, from 13.6", 2),
+    ((0, 1), 18e9, 0.010, "TE10 travels as well as TE01, from 6.8", 3),
+    ((1, 0), 13e9, 0.004, None, None)])
+def test_flux_with_one_mode_names_another_mode_that_travels(graded, mode, top, height, named, modes, monkeypatch):
+    import jax
+
+    class Stepped(Exception):
+        pass
+
+    def scan(*args, **kwargs):
+        raise Stepped
+
+    monkeypatch.setattr(jax.lax, "scan", scan)
+    kwargs = dict(dy_profile=np.full(22, 1e-3)) if graded else {}
+    sim = Simulation(freq_max=20e9, domain=(0.080, 0.022, height), dx=1e-3, cpml_layers=10,
+                     boundary={"x": "cpml", "y": "pec", "z": "pec"}, **kwargs)
+    for x, direction in ((0.020, "+x"), (0.060, "-x")):
+        sim.add_waveguide_port(x, direction=direction, mode=mode, name=direction, freqs=np.array([12.9e9, top]), f0=13e9)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        with pytest.raises(Stepped):
+            sim.compute_waveguide_s_matrix(n_steps=20, normalize="flux", skip_preflight=True)
+    said = [str(w.message) for w in seen if "whole power" in str(w.message)]
+    assert len(said) == (2 if named else 0)
+    assert all(named in text and f"n_modes={modes} " in text for text in said)
+
+
+def test_the_two_ways_out_give_the_guide_with_its_walls_on_the_domain():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        def solve(walls_drawn, **kwargs):
+            return np.asarray(_lossy_slab_guide(walls_drawn).compute_waveguide_s_matrix(
+                n_steps=600, skip_preflight=True, **kwargs).s_params)
+        empty = _lossy_slab_guide(True, slab=False)
+        np.testing.assert_allclose(solve(True, normalize=False), solve(False, normalize=False), atol=1e-3)
+        np.testing.assert_allclose(solve(True, normalize="flux", port_reference_sims=[empty, empty]),
+                                   solve(False, normalize="flux"), atol=1e-3)
 
 
 def _stub_the_solve(monkeypatch):

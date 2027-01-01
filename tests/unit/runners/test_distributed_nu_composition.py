@@ -214,7 +214,7 @@ def test_forward_distributed_requested_devices_gt_available_raises():
 
     sim = _make_nu_sim_small(boundary="pec")
 
-    fake_extra_devices = devices + devices
+    fake_extra_devices = jax.devices() + devices
     assert len(fake_extra_devices) > len(jax.devices()), "The fake device list must exceed the number of available devices."
 
     with pytest.raises(ValueError, match="requested"):

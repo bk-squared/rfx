@@ -1,4 +1,4 @@
-"""Uniform model and spectral lanes are admitted; other lanes name their refusal."""
+"""Locally uniform single-device feeds are admitted; other lanes name their refusal."""
 import pytest
 import numpy as np
 
@@ -41,7 +41,7 @@ GATE_CASES = (
     ('eps_override', 'eps_override'), ('sigma_override', 'sigma_override'),
     ('short', 'domain too short; needs at least 92 line cells'), ('lateral', 'absorber.*1 cell'),
     ('ntff_shell', 'NTFF box.*shell'), ('ntff_pin', 'NTFF box.*reference and pin'),
-    ('nonuniform', 'add_coaxial_port'), ('distributed', 'add_coaxial_port'),
+    ('distributed', 'add_coaxial_port'),
     ('distributed_nu', 'add_coaxial_port'), ('subgridded', 'add_coaxial_port'),
 )
 
@@ -60,7 +60,7 @@ def test_admission_conditions(entry, gate, pattern):
     sim = scene()
     options = {}
     lane = ('run' if entry == 'run' else 'fwd') + '_uniform'
-    if gate in ('nonuniform', 'distributed', 'distributed_nu', 'subgridded'):
+    if gate in ('distributed', 'distributed_nu', 'subgridded'):
         lane = ('run' if entry == 'run' else 'fwd') + '_' + gate
     elif gate in ('precision', 'stencil_order', 'mode', 'periodic', 'boundary', 'zero_cpml'):
         attribute, value = {'precision': ('_precision', 'float64'), 'stencil_order': ('_stencil_order', 4),

@@ -92,14 +92,12 @@ def test_energy_conservation_pec_cavity():
 
     E_initial = total_energy(state)
 
-    energies = [E_initial]
     for _ in range(500):
         state = update_h(state, materials, grid.dt, grid.dx, high_wall=unpadded_high_walls(grid))
         state = update_e(state, materials, grid.dt, grid.dx, high_wall=unpadded_high_walls(grid))
         state = apply_pec(state)
-        energies.append(total_energy(state))
 
-    E_final = energies[-1]
+    E_final = total_energy(state)
     drift = abs(E_final - E_initial) / E_initial
 
     print("\nEnergy conservation (500 steps):")
@@ -318,4 +316,5 @@ def test_convergence_order():
     print(f"  Rate (medium→fine):   {rate_2:.2f}")
 
     avg_rate = (rate_1 + rate_2) / 2
+    assert errors[0] > errors[1] > errors[2], f"TM110 errors at 2, 1, 0.5 mm: {errors}"
     assert avg_rate > 1.0, f"Convergence rate {avg_rate:.2f} < 1.0 (expected ~2.0)"

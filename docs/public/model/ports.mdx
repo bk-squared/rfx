@@ -18,7 +18,7 @@ gives S-parameters for it:
 | discrete feed, component terminals | `add_port(...)` (lumped; with `extent=` a wire port) | `run(compute_s_params=True)`, or `forward(port_s11_freqs=...)` for gradients |
 | microstrip line | `add_msl_port(...)` | `compute_msl_s_matrix()` |
 | rectangular waveguide | `add_waveguide_port(...)` | `compute_waveguide_s_matrix()` |
-| coaxial line | `add_coaxial_port(...)` | experimental uniform `run()` / `forward()`; `compute_coaxial_line_reflection()`, `compute_coaxial_two_port()` |
+| coaxial line | `add_coaxial_port(...)` | experimental `run()` / `forward()` on one device; `compute_coaxial_line_reflection()`, `compute_coaxial_two_port()` |
 
 Each calculator takes one port family, apart from two that join families:
 `compute_mixed_s_matrix()` (lumped or wire plus microstrip) is experimental,
@@ -54,7 +54,7 @@ sweep = CustomWaveform(func=chirp)                   # any JAX-traceable f(t)
 | Waveform | Spectrum | Use it for |
 |---|---|---|
 | `GaussianPulse` | differentiated Gaussian; broad, extends well below `f0` | the default; broadband S-parameters |
-| `ModulatedGaussian` | Gaussian centred on `f0`, width `f0·bandwidth` | a band away from DC; resonance searches |
+| `ModulatedGaussian` | Gaussian centred on `f0`, width `f0·bandwidth` | a band away from DC; resonance searches. On a soft source keep `bandwidth` at most 0.35: a wider one leaves a static field that falsifies spectra ([why](/rfx/check/simulation-time/#how-the-checks-work)) |
 | `CWSource` | one frequency | steady-state field pictures |
 | `CustomWaveform` | whatever `func` gives | chirps, measured drive signals |
 
@@ -82,7 +82,7 @@ from rfx import Box, Simulation
 
 sim = Simulation(freq_max=6e9, domain=(0.05, 0.05, 0.02), dx=2.5e-3,
                  boundary="cpml", cpml_layers=6)
-sim.add_material("substrate", eps_r=3.2, sigma=0.01)
+sim.add_material("substrate", eps_r=3.2, sigma=0.01)  # S/m; for a tan δ: constant_loss_tangent
 sim.add(Box((0.010, 0.010, 0.005), (0.040, 0.040, 0.015)), material="substrate")
 
 sim.add_source((0.025, 0.025, 0.010), "ez",
@@ -129,15 +129,14 @@ gives any other ellipse. These need a waveform with a carrier; see the
 
 `add_tfsf_source` launches a plane wave inside a total-field region, for
 scattering and RCS. It travels along x (`"+x"` or `"-x"`) with `"ez"` or `"ey"`
-polarization, and needs CPML on the two x faces; UPML is refused. By default
-the plane wave fills the whole y-z cross-section. On the uniform mesh the
-faces across the beam (y, and z in 3-D; only z for an oblique
-`method="methodB"` source) are then solved periodic: with the
-default boundary or `boundary="cpml"`, preflight notes it, and a face declared
-CPML, PMC or PEC on those axes is refused. A structure that is not uniform
+polarization, and needs CPML on the two x faces. By default
+the plane wave fills the whole y-z cross-section. With the default boundary or
+`boundary="cpml"` the faces across the beam (y, and z in 3-D; only z for an
+oblique `method="methodB"` source) are then solved periodic, and preflight notes
+it. A face declared CPML, PMC or PEC on those axes is refused on the uniform mesh
+and solved as declared on a graded mesh. A structure that is not uniform
 across those faces is refused unless you declare them periodic, and it then
-repeats across them as an array. A graded mesh keeps the declared side faces
-and refuses such a structure. `closed_box=True` builds a
+repeats across them as an array. `closed_box=True` builds a
 finite total-field box instead and needs `boundary="cpml"` on all six faces.
 
 ```python
@@ -150,10 +149,9 @@ scatter.add_tfsf_source(f0=5e9, bandwidth=0.4, polarization="ez",
 For oblique incidence, set `angle_deg` and choose `method`:
 
 - `method="bloch"` (default): a periodic unit cell, for infinite arrays and
-  surfaces. Its fields are complex, so an NTFF box, DFT planes, flux monitors,
-  `snapshot=` and `until_decay=` are refused with it; probes and the final
-  `state` come back as physical fields. For monitor data around a compact
-  scatterer, use method B.
+  surfaces. Its fields are complex, so an NTFF box,
+  `snapshot=` and `until_decay=` are refused with it. DFT planes, flux monitors,
+  probes and the final `state` work.
 - `method="methodB"`: an open domain around a compact scatterer. It needs
   `polarization="ez"`, `direction="+x"` and a uniform grid.
 
@@ -167,8 +165,9 @@ modulated Gaussian centred on `f0`. Declare
 for an open domain. Every modulated Gaussian the plane wave launches peaks at
 t0 = 5τ, oblique Bloch included.
 
-TFSF cannot share a simulation with any port, and `add_tfsf_source` also
-refuses when a point source is already declared. It is not a port and gives no
+TFSF cannot share a simulation with any port. With `closed_box=True` it can
+share one with a soft source (`add_source`), declared before or after it; a plane
+wave across the domain does so only when the side faces are declared periodic. It is not a port and gives no
 S-parameters. For RCS, see [Far-Field & Radar Cross Section](/rfx/measure/far-field-and-rcs/).
 
 ## Lumped and wire ports
@@ -217,8 +216,12 @@ Touchstone export.
   the highest frequency you care about. No current test measures the accuracy
   at that resolution; a mesh series decides it
   ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)).
-- **Know the reference plane.** A one-cell port reads its voltage at the port
-  node and its current half a cell toward the line.
+- **Know the reference plane.** A lumped or wire port is a resistor of `impedance` ohm in series with its
+  source, across the port's gap. S11 is the reflection of everything else that
+  is connected to that gap, seen from the resistor. That includes the
+  capacitance of the port's own cells and any element drawn on the port's edge.
+  The cell's capacitance is of the order of the permittivity times the cell size
+  and falls as you refine.
 - **Refine where curved metal meets a port at a point.** An edge that touches
   the port tangentially, such as the bottom of an upright disc, meets it at one
   grid node. The port's current then crosses a contact one cell wide, which adds
@@ -269,10 +272,11 @@ port, driving each in turn, while the completion fits the port records of
 the one run it is given. Use a graded mesh, where one run fills the driven
 column. The source must be off in the
 second half of the record. Lumped, microstrip, waveguide and coaxial ports,
-TFSF, `until_decay` and `devices=` are refused.
+TFSF and `until_decay` are refused.
 `forward(..., ringdown=RingdownSpec())` puts the same completion inside the
-differentiable program, so `jax.grad` sees the ringing too; it is also refused
-with `distributed=True`.
+differentiable program, so `jax.grad` sees the ringing too. Over several devices
+both calls complete one wire port
+([Multi-device runs](/rfx/run/multi-device/)).
 
 ### Ending a line at a port
 
@@ -287,25 +291,20 @@ domain = (0.04, 0.02, 0.012)
 strip = Box((0.0, 0.009, 0.006), (0.04, 0.011, 0.006))
 line = Simulation(freq_max=6e9, domain=domain, dx=1e-3, boundary="cpml",
                   **edge_aware_profiles(domain, 1e-3, sheets=[strip],
-                                        faces={"x": [0.035], "y": [0.010]}))
+                                        faces={"x": [0.035], "y": [0.010]},
+                                        normal_cell=1e-3))
 line.add_thin_conductor(Box((0.0, 0.0, 0.003), (0.04, 0.02, 0.003)))  # ground
 line.add_thin_conductor(strip)
 line.add_port((0.035, 0.010, 0.003), "ez", extent=3e-3,
               waveform=GaussianPulse(f0=3e9), terminates=strip)
 ```
 
-Preflight takes a free sheet edge to lie 0.35 in-plane cell beyond the sheet's
-last node, so the edge-aware mesh puts the 2 mm strip's last nodes 0.35 cell
-inside its drawn edges. The 0.35 was measured where the cell normal to the
-sheet is as long as the in-plane cell beside its edge. Here the z cell is 1 mm
-and the in-plane cell beside each side edge 0.75 mm, a ratio of 1.33.
-Interpolated between the ratios measured for a free sheet in vacuum (1.18 and
-2, in [the accuracy notes](/rfx/check/model-on-grid/#accuracy)), the edge
-would lie 0.43 cell beyond the last node, and the strip would be 2.12 mm wide
-in vacuum. Three cells above a ground plane, as here, the offset at this ratio
-has not been measured. Preflight uses 0.35 at every ratio, so it accepts this
-strip; on a uniform 1 mm mesh it predicts 2.7 mm, and `run()` refuses the
-strip.
+A free sheet edge is solved a fraction of a cell beyond the sheet's last node.
+`normal_cell=` is the z cell at the strip: with it, the mesh has two equal
+cells on each side of the strip's edges and puts the last nodes where the 2 mm
+strip is solved at its drawn width
+([the accuracy notes](/rfx/check/model-on-grid/#accuracy)). On a uniform 1 mm
+mesh preflight predicts 2.71 mm, and `run()` refuses the strip.
 
 Preflight warns (`port_conductor_continues`) when a port's conductor runs into
 the absorber and no port terminates it. A ground plane should continue; name
@@ -317,8 +316,8 @@ trace under them.
 `add_lumped_rlc` puts a resistor, inductor, capacitor or RLC combination on
 one grid edge. It is **not a port**: it has no reference impedance. To measure
 the reflection it presents, drive the line with `add_port(...)` and put the RLC
-element on the line as the load, a cell or more from the port cell: on the port
-cell it sits in parallel with the source, and S11 does not see it.
+element on the line as the load. On the port's own edge it is counted too, in
+parallel with the port.
 
 ```python
 sim.add_lumped_rlc((0.03, 0.02, 0.01), "ez", R=50.0, C=0.2e-12)
@@ -327,6 +326,19 @@ sim.add_lumped_rlc((0.03, 0.02, 0.01), "ez", R=50.0, C=0.2e-12)
 `topology` is `"series"` (default) or `"parallel"`. On the uniform,
 single-device `forward()` path, `rlc_values_override={0: {"R": R}}` makes a
 component value differentiable. The key is the element's registration order.
+
+Under a pad wider than one cell, put the element on every edge row across the
+pad. On a single row the current has to gather from the full width into one
+cell, which adds a series inductance the real part does not have: for 100 Ω
+across a 0.2 mm gap in a 1 mm wide strip, 0.09, 0.13 and 0.17 nH at 10 GHz on
+cells of 0.2, 0.1 and 0.05 mm. It keeps growing as the mesh is refined.
+
+For a total resistance `R_total`, a pad N equal cells wide and a gap M equal cells
+long, fill all N + 1 rows along the whole gap: `R=N*R_total/M` on each edge of the
+inner rows and `R=2*N*R_total/M` on each edge of the two end rows. A resistive film
+over the gap gives the same impedance in one call: `add_thin_conductor` with
+`sigma_bulk * thickness` equal to `gap / (R_total * width)` and `sigma_bulk` below
+1e6 ([Thin conductors](/rfx/model/conductors/#thin-conductors)).
 
 ## Microstrip ports
 
@@ -355,17 +367,9 @@ print(np.abs(msl.S[1, 0]))     # |S21| across the band
   <figcaption>Microstrip line of the drawing above, one mesh. (a) |S21| and |S11| referred to 50 Ω. The line is 82 Ω, so it reflects most where its 12 mm are a quarter wave, at 4.0 GHz. Open markers: the two highest frequencies, where <code>msl.reliable</code> is False. (b) Line impedance fitted from the fields at the probe planes over the closed form (Hammerstad and Jensen) for the drawn 1 mm width, 81.6 Ω; every marker is open here, and the same two frequencies are the unreliable ones.</figcaption>
 </figure>
 
-On this board the edge-aware mesh puts the line's last nodes 0.35 cell inside
-its drawn edges, and the z cell is 0.25 mm. Along the line the in-plane cell
-beside each open end is also 0.25 mm, a ratio of 1, where the offset in the
-committed free-sheet vacuum diagnostic (0.345 to 0.354 cell; 0.35 is what
-preflight uses) applies. Across the line the cell beside each side edge is
-0.2125 mm, a ratio of 1.18. For a free sheet in vacuum the measured value at
-that ratio is 0.39 cell (record kept with the project; see [Check the model on
-the grid](/rfx/check/model-on-grid/#accuracy)), so in vacuum the line would be
-1.015 to 1.018 mm wide (the range covers E perpendicular and parallel to the
-edge). The line lies on the substrate's top face, where the offset has not
-been measured.
+This board's mesh comes from `edge_aware_profiles(..., normal_cell=0.25e-3)`,
+the z cell: every edge of the line has two equal cells on each side, and
+preflight predicts the line at its drawn 18.5 mm by 1 mm.
 
 `position` is `(feed plane, trace centre, substrate bottom)`. `direction` may
 be `"+x"`, `"-x"`, `"+y"` or `"-y"`; the substrate normal is always z. `S` is
@@ -385,6 +389,29 @@ S11 and S21 use the measured V and I, referred to each port's declared
 judging the fit: refining the mesh at fixed cell counts shortens the physical
 probe span and can worsen the Z0/β fit conditioning rather than improve it.
 
+The line model used to split the waves and shift S to the feed assumes
+a nonmagnetic substrate with a single real permittivity. Its frequency
+correction describes the line geometry. It omits material dispersion.
+Both `compute_msl_s_matrix()` and `compute_mixed_s_matrix()` warn when
+they find `mu_r` different from 1 or active Debye or Lorentz poles
+(including Drude) under the trace from the feed through the first probe.
+Magnitude and phase can both be wrong. Keep this section uniform,
+nonmagnetic and nondispersive. The check covers the width of the trace
+and cannot rule out effects from fringing fields outside it.
+
+The same line model assumes air above the trace. Both calculators warn
+if a cell directly above the trace between the feed and first probe has
+`eps_r` different from 1. This includes a resolved solder mask or dielectric
+cover. The check only inspects the first layer at the upper trace face.
+A layer separated by an air gap can still affect the line. Changing
+`eps_r_sub` cannot specify the cover.
+
+A constant `eps_r_sub` can approximate a nearly flat dielectric response
+over a narrow band. It cannot supply permeability or a frequency-dependent
+material model. With the default `mode="laplace"`, it also changes the
+feed profile. Check the actual in-band response before relying on this
+approximation.
+
 Getting an accurate microstrip result:
 
 - **The substrate sets the cell size.** On a thin substrate the substrate
@@ -399,6 +426,9 @@ Getting an accurate microstrip result:
   or automatic meshes. On a short feed, rfx warns if there is no clean place
   for them. Check `msl.probe_clearance`, and lengthen the feed if it is
   insufficient.
+- **Keep the line uniform up to the first probe.** A lumped element, another port,
+  or a change of material or metal between the feed and the first probe is refused,
+  because S would leave it out or count it twice.
 
 ## Waveguide ports
 
@@ -429,10 +459,11 @@ behind its source through its reference plane, must hold one homogeneous, isotro
 medium: an empty guide, or a fill that spans it wall to wall, whose cutoff,
 propagation constant and impedance the port then uses. Anything else there
 (a partial or lossy fill, metal, a sheet, a lumped element, a design region)
-is refused; start it beyond the reference plane. With `normalize="flux"` a loss
-before the probe plane, 10 cells inside the port by default, is reported as
-reflection: start a lossy device beyond that plane too, or set `probe_offset`
-equal to `ref_offset`.
+is refused; start it beyond the reference plane, and leave room for evanescent
+fields to decay before that plane. With `normalize="flux"` each port reads power
+and phase at the reference plane, so a loss anywhere beyond it counts as loss.
+`probe_offset` places only the second sample of a single port's through
+measurement.
 
 Compute the matrix with `guide.compute_waveguide_s_matrix(normalize=...)`.
 `waveform="differentiated_gaussian"` is refused on waveguide ports. The port
@@ -449,11 +480,11 @@ calibration planes and junctions.
 
 A coaxial port is used in two ways, and its arguments mean different things in each.
 
-**In `run()` and `forward()` (experimental).** `add_coaxial_port(...)` builds a coax line, a feed with a resistive load, a TEM drive and voltage planes in uniform single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane using the built line impedance, then renormalize it to `impedance`. The load behind the feed reflects part of the wave (0.34 near 12 GHz on 0.5 mm cells, 0.23 on 0.25 mm): S11 is not affected, but a Q read from ringing changes with the drawn line length, so read the coupling from S11. The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
+**In `run()` and `forward()` (experimental).** `add_coaxial_port(...)` builds a coax line, a feed with a matched load, a TEM drive and voltage planes in single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane against the impedance of the drawn radii, which the solved line has on every mesh, then renormalize it to `impedance`. At the aperture the field still sees the mesh's stairs, so read the phase of an open end on three meshes. The load behind the feed absorbs what the device sends back: up to 16 GHz it returns at most 0.012 of the wave on 0.5 mm cells and 0.005 on 1/3 mm (default line). The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
 
-Uniform mesh, one device, one coax port and no other S-port family; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.
+Uniform mesh, or a mesh graded outside the feed: the cells across the shell and along the line, its cap and voltage planes must be equal. A cell width may be traced in a `traced_cells` window of `nominal_profiles` that keeps its total length and stays clear of the feed; S11 then has a derivative with respect to a metal or dielectric edge that sits on a moving node. One device, one coax port and no other S-port family; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. Pin and shell are built from the cells whose centres lie inside them, so a port on a mesh node stays centred on it. A pin that holds no cell centre is refused; on a mesh node that needs a cell of at most 1.4 pin radii. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.
 
-Experimental uniform coax ports: same-line calculator equality, run()/forward() equality, bottom-feed, NTFF-leakage and occupancy-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown.
+Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown.
 
 **With the coaxial calculators.** The calculators build their own line: a coax
 along z with a matched feed, a TEM source, and a row of probe planes. You register one
@@ -462,7 +493,10 @@ waveform) and call a calculator:
 
 - `compute_coaxial_line_reflection(termination=...)`: one port. The line ends
   in a `"short"`, an `"open"` or a `"matched"` load; with `"matched"`,
-  `dut_impedance=R` makes the load a resistor.
+  `dut_impedance=R` makes the load a resistor. Each load sits on the plane S11
+  refers to, so a short reads −1 at every frequency. An open or a resistor also
+  carries the small capacitance of the line's open end: on the line below, S11 of
+  the open lags +1 by 0.08 rad at 4 GHz and 0.24 rad at 12 GHz.
 - `compute_coaxial_two_port()`: a through line with a port at each end.
 
 ```python
@@ -481,7 +515,7 @@ print(np.abs(refl.s11))
 
 Read both words. `status` does not judge the length of the record: with 500 steps
 it still says `passed` here, while the settling check does not pass and |S11| of
-this short reads 0.52 to 3.0 instead of 1.
+this short reads 0.48 to 2.4 instead of 1.
 
 The line's conductors are realized PEC. Their wall thickness is 1 mm, or the
 room to the nearest absorber less one cell if that is smaller; a line with
@@ -522,13 +556,13 @@ Getting an accurate result:
   `forward(port_s11_freqs=...)` works on either mesh; over
   several devices see [Multi-device runs](/rfx/run/multi-device/).
   Wire ports on a graded mesh are experimental.
-- **Microstrip** `mode="eigenmode"` runs only for an x-directed port on a
-  uniform mesh on one device and is refused elsewhere. Its S-parameters are
-  not validated; use the default `"laplace"`. Graded-mesh microstrip has
-  no external comparison yet. Subgridding and TFSF are refused.
+- **Microstrip** `mode="eigenmode"` does not run: its solver is not wired in, and
+  every call raises `NotImplementedError`. Use the default `"laplace"`. On a graded
+  mesh `mode="uniform"` gives the declared load; the default does not. Graded-mesh
+  microstrip has no external comparison yet. Subgridding and TFSF are refused.
 - **Coax** calculators are checked on one
   geometry family, and only azimuthally symmetric discontinuities.
 - **TFSF on a graded x axis:** normal incidence runs, with the incident line
   on the realized x cells; a closed box or an oblique wave there is refused.
 - Detailed scope for every port family is in the
-  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters).
+  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters).

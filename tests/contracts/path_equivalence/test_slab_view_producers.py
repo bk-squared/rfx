@@ -478,19 +478,18 @@ def test_view_without_local_conductors_keeps_shape_dtype_and_container():
 
 
 def test_view_cuts_sheet_metadata():
+    """The slab slices PEC ownership while the f0 solve cuts its weighted coefficients separately."""
     import rfx.boundaries.pec as pec
     scene = SCENES["material_seam"]
     view = slab_views(scene.grid, 3)[1]
     sheet = _conductors(scene)[0][0]
     sheet = replace(sheet, unwrapped_footprint=sheet.footprint,
-                    end_rows=(np.arange(view.nx) % 2 == 0, None, None),
                     drawn=((.001, .017, 1e-9), (.001, .002, 1e-9), None))
     end = min(view.hi + 1, view.nx)
     cut, = pec._slab_sheets([sheet], view, end)
     assert cut.drawn is sheet.drawn
     for name in ("footprint", "unwrapped_footprint"):
         np.testing.assert_array_equal(getattr(cut, name), getattr(sheet, name)[view.lo:end])
-    np.testing.assert_array_equal(cut.end_rows[0], sheet.end_rows[0][view.lo:end])
     whole = realized_pec_edge_masks(None, [sheet])
     local = realized_pec_edge_masks(None, [sheet], view=view)
     for w, m in zip(whole, local):
@@ -528,7 +527,7 @@ def test_view_refuses_a_one_row_slab_and_gives_an_empty_slab_no_rows():
     assert [v.hi - v.lo for v in views] == [3, 4, 4, 0]
 
 
-def _refusing_scene():
+def _split_host_scene(unstable):
     shape = (18, 6, 5)
     widths = (np.r_[np.full(9, .25e-3), np.full(9, 1e-3)],
               np.full(6, 1e-3), np.full(5, 1e-3))
@@ -537,6 +536,8 @@ def _refusing_scene():
     grid = SimpleNamespace(nx=18, shape=shape, dt=dt, cells=lambda a: widths[a])
     eps = np.full(shape, 4., np.float32)
     eps[15:] = 1.
+    if unstable:
+        eps[2, 2, 1] = 1.
     sigma = np.full(shape, .1, np.float32)
     sigma[15:] = 0.
     mask = np.zeros(shape, bool)
@@ -584,9 +585,9 @@ def _verdict(call):
 
 
 @pytest.mark.parametrize("n", DEVICES)
-@pytest.mark.parametrize("name", ("poles", "refusing"))
+@pytest.mark.parametrize("name", ("poles", "separated", "refusing"))
 def test_pole_extremes_and_refusal_equal_whole(name, n):
-    scene = SCENES[name] if name == "poles" else _refusing_scene()
+    scene = SCENES[name] if name == "poles" else _split_host_scene(name == "refusing")
     whole, slabs = _records(scene, n)
     combined = combine_pole_extremes(slabs)
     _assert_records(whole, combined)
@@ -598,6 +599,12 @@ def test_pole_extremes_and_refusal_equal_whole(name, n):
     assert _verdict(lambda: judge_pole_sets(combined, scene.grid.dt, budget, **kwargs)) == expected
     if name == "refusing":
         assert expected is not None
+        assert "unstable at this model's time step" in expected
+        failures = [_verdict(lambda: judge_pole_sets(rows, scene.grid.dt, budget, **kwargs))
+                    for rows in slabs]
+        assert [v for v in failures if v is not None] == [expected]
+    elif name == "separated":
+        assert expected is None
         mask = cells.lorentz_spec[1][0]
         eps, sigma = np.asarray(cells.materials.eps_r), np.asarray(cells.materials.sigma)
         eps_rows = np.where(np.any(mask & (eps == eps[mask].min()), axis=(1, 2)))[0]
@@ -627,7 +634,7 @@ def test_slab_lorentz_requires_global_judgement_and_view_identity():
             validate_components(ready, periodic=PERIODIC, grid=scene.grid, view=wrong)
 
 
-def test_upml_is_pointwise_with_stamps_without_halo():
+def test_cell_owned_materials_are_pointwise_with_stamps_without_halo():
     scene = SCENES["material_seam"]
     materials = _cells(scene).materials
     stamp = tuple(materials.sigma * f for f in (.1, .2, .3))

@@ -101,9 +101,9 @@ def test_graded_design_box_vacuum_planes(crossing):
             sim.forward(n_steps=120, design_box=box, design_eps_override=eps)
         assert str(caught.value) == (
             "TF/SF y_lo, y_hi: design_box prevents an invariant periodic "
-            "replacement; on the graded mesh a finite scatterer or an array "
-            "under a plane wave is not available: run it on the uniform mesh "
-            "(closed_box=True, or y='periodic')")
+            "replacement; declare boundary with y='periodic' and z='periodic' to "
+            "solve an array, or use closed_box=True on the uniform mesh for a "
+            "finite scatterer.")
 
 
 def test_traced_x_cell_sizes_refused():
@@ -142,6 +142,12 @@ def test_traced_x_cell_sizes_refused():
 ])
 def test_treated_edges_on_injection_planes(mesh, source, treatment, entry, placement):
     """An x-normal Box face in node 8's subpixel dual cell [7.5, 8.5] snaps to node 8, so the plain check already refuses it."""
+    if source == "methodB" and treatment == "boundary_conformal":
+        for treated in (False, True):
+            sim, kwargs = _treated_edge_scene(mesh, source, treatment, entry, placement, treated)
+            with pytest.raises(ValueError, match="methodB.*y_hi, y_lo.*would not reflect it"):
+                getattr(sim, entry)(n_steps=2, skip_preflight=True, **kwargs)
+        return
     pec_crossing = source != "closed_box" and treatment in ("kottke_pec", "conformal_pec")
     subpixel_crossing = (placement == "crossing" and mesh == "graded"
                          and treatment == "subpixel")

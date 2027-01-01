@@ -1,9 +1,37 @@
-"""JSON encoding failures leave existing exports and absent targets untouched."""
+"""JSON report contents and destination preservation on export failures."""
+
+import json
 
 import numpy as np
 import pytest
 
-from rfx import Result, Simulation, export_geometry_json, save_experiment_report
+from rfx import Grid, Result, Simulation, export_geometry_json, save_experiment_report
+
+
+@pytest.mark.parametrize("samples, peak", [
+    (np.empty((3, 0)), None),
+    (np.zeros((3, 1)), 0.0),
+    (np.array([[1.0], [-2.5], [0.0]]), 2.5),
+], ids=["no-probes", "measured-zero", "negative-extreme"])
+def test_experiment_report_preserves_grid_and_probe_summary(tmp_path, samples, peak):
+    domain = (0.010, 0.006, 0.001)
+    sim = Simulation(freq_max=9e9, domain=domain, boundary="pec", dx=0.001)
+    grid = Grid(9e9, domain, dx=0.001, cpml_layers=0)
+    result = Result(None, samples, np.array([[[0.25j]]]), np.array([5e9]), grid=grid)
+    path = tmp_path / "report.json"
+
+    save_experiment_report(path, sim, result)
+
+    report = json.loads(path.read_text())
+    assert report["grid"]["shape"] == list(grid.shape)
+    assert report["grid"]["dx"] == grid.dx
+    assert report["grid"]["dt"] == grid.dt
+    assert report["time_series"]["shape"] == list(samples.shape)
+    value = report["time_series"]["peak"]
+    if peak is None:
+        assert value is None
+    else:
+        assert isinstance(value, float) and value == peak
 
 
 @pytest.mark.parametrize("writer", [export_geometry_json, save_experiment_report])
@@ -56,8 +84,6 @@ def test_failed_json_export_preserves_destination(tmp_path, writer, previous, er
 
 
 def test_geometry_json_uses_one_bounds_snapshot_per_entry(tmp_path):
-    import json
-
     class Moving:
         reads = calls = 0
 

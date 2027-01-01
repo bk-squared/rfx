@@ -13,7 +13,7 @@ import pytest
 
 from tests.contracts.boundary_compare import BoundaryDeparture, classify, compare_values, departures
 from tests.contracts.boundary_fields import measure, measured_fields
-from tests.contracts.boundary_cases import ENTRIES
+from tests.contracts.boundary_cases import CASES, ENTRIES
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +22,7 @@ WALLED_DEFAULT_ENTRIES = {"run", "forward", "distributed", "sweep", "gpu-query",
 GUIDE_REFUSAL_ENTRIES = WALLED_DEFAULT_ENTRIES | {"nonuniform"}
 CELLS = [dict(c, status="REFUSED_AT_DISPATCH", departures=[])
          if c["case"] == "waveguide-cpml" and c["entry"] in GUIDE_REFUSAL_ENTRIES else c
-         for c in BASELINE["cells"] if c["entry"] in ENTRIES]
+         for c in BASELINE["cells"] if c["entry"] in ENTRIES and c["case"] in CASES]
 
 
 def backed(cell):
@@ -58,6 +58,15 @@ def periodic_graded(cell):
     return cell
 
 
+def periodic_wire_port_s(cell):
+    """Lifting run()'s periodic lumped/wire S refusal supersedes B1's refused periodic wire-fast cell with the
+    uniform run's record: the S drive steps through the same periodic time step as run()."""
+    if cell["case"] == "periodic-xy" and cell["entry"] == "wire-fast" and cell["status"] == "REFUSED":
+        reference = next(c for c in CELLS if c["case"] == cell["case"] and c["entry"] == "run")
+        return dict(cell, **{key: reference[key] for key in ("status", "faces", "departures")})
+    return cell
+
+
 def tfsf_slab_20261026(cell):
     """the TF/SF slab change supersedes B1's measured multi-device tfsf and waveguide-pec cells: the one-device fallback that produced them is removed and the request is refused by name; keep B1 immutable"""
     messages = {
@@ -70,7 +79,7 @@ def tfsf_slab_20261026(cell):
     return cell
 
 
-CELLS = [tfsf_slab_20261026(backed(magnetic_distributed(periodic_graded(c)))) for c in CELLS]
+CELLS = [tfsf_slab_20261026(backed(magnetic_distributed(periodic_wire_port_s(periodic_graded(c))))) for c in CELLS]
 BY_CELL = {(c["case"], c["entry"]): c for c in CELLS}
 
 
@@ -119,7 +128,7 @@ def test_no_unlisted_departures(cell):
         assert all(face in message for face in ("y_lo", "y_hi", "z_lo", "z_hi"))
         assert "declare boundary=" in message and "'y': 'pec'" in message and "'z': 'pec'" in message
         return
-    if cell["entry"] == "subgridded" and cell["case"] not in ("upml", "waveguide-pmc"):
+    if cell["entry"] == "subgridded" and cell["case"] != "waveguide-pmc":
         with pytest.raises(NotImplementedError, match="subgridded lane is unstable and unverified"):
             measured(cell["case"], cell["entry"])
         return

@@ -466,6 +466,8 @@ def save_field_vtk(
     components : tuple of str
         Field components to export. Each must have the grid shape or be a
         flat vector of all points in VTK order (x varying fastest).
+        Without PyVista the ASCII writer requires real-valued arrays.
+        Export real and imaginary parts separately for complex fields.
     scale : float
         Coordinate scale factor.
 
@@ -502,6 +504,13 @@ def save_field_vtk(
         with _staged_output(out_path) as staged:
             mesh.save(str(staged))
         return out_path
+
+    for comp, field in fields:
+        if np.iscomplexobj(field):
+            raise ValueError(
+                f"ASCII VTK cannot write complex field {comp}. "
+                "Export the real and imaginary parts separately."
+            )
 
     out_path = f"{filename}.vtk"
     with _staged_output(out_path) as staged, staged.open("w") as f:

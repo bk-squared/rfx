@@ -53,9 +53,9 @@ def _scene(entry, source, *, pec=True, dt=None, precision="float32"):
     return sim
 
 
-def _invoke(entry, source, *, pec=True, smoothing="kottke_pec", conformal=True):
+def _invoke(entry, source, *, pec=True, smoothing="kottke_pec", conformal=True, n_steps=1):
     sim = _scene(entry, source, pec=pec)
-    options = dict(n_steps=1, subpixel_smoothing=smoothing)
+    options = dict(n_steps=n_steps, subpixel_smoothing=smoothing)
     if source == "K":
         options["conformal_pec"] = conformal
     if entry in ("msl", "mixed"):
@@ -182,7 +182,7 @@ def test_conformal_faces_still_refuse_without_interior_pec(entry):
     pytest.param(True, "B", id="conformal-stage1"),
 ])
 def test_waveguide_controls_run(smoothing, source):
-    result = _invoke("waveguide", source, smoothing=smoothing)
+    result = _invoke("waveguide", source, smoothing=smoothing, n_steps=200)
     assert result.s_params.shape == (2, 2, 3)
     assert np.isfinite(np.asarray(result.s_params)).all()
 

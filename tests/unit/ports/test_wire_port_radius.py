@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from scipy.special import hankel2
 
-from rfx import Box, DebyePole, GaussianPulse, LorentzPole, Simulation
+from rfx import Box, GaussianPulse, Simulation
 from rfx.boundaries.spec import BoundarySpec
 from rfx.core.yee import component_h_materials, init_materials, init_state, precompute_coeffs, update_he_fast
 from rfx.stepping.yee import update_e, update_h, update_h_fast, update_h_nu
@@ -50,10 +50,13 @@ def _oracle():
 
 
 def _assert_oracle(z):
+    """``z`` on cells of 0.5 mm and 0.25 mm: impedance and resistance within 1 %, closer on the finer cells."""
     expected = _oracle()
-    np.testing.assert_array_less(np.abs(z-expected)/np.abs(expected), .01)
-    radiation = ETA0*(2*np.pi*FREQS/C0)*HEIGHT/4
-    np.testing.assert_array_less(np.abs(z.real/radiation-1), .01)
+    error = np.abs(z-expected)/np.abs(expected)
+    resistance = np.abs(z.real/(ETA0*(2*np.pi*FREQS/C0)*HEIGHT/4)-1)
+    assert np.all(error < .01), error
+    assert np.all(resistance < .01), resistance
+    assert error[1].max() < error[0].max()/2, error
     assert abs(z[1, 1].imag-z[0, 1].imag) <= 1.0
 
 
@@ -218,29 +221,14 @@ def test_shared_h_owner_all_axes_and_x64(axis):
             np.testing.assert_allclose(a, b, rtol=3e-7, atol=1e-12)
 
 
-@pytest.mark.parametrize("lane", ["uniform", "nonuniform"])
-@pytest.mark.parametrize("kind", ["debye", "lorentz"])
-def test_radius_refuses_dispersive_stencil_before_step(lane, kind, monkeypatch):
-    sim = _plates(.5e-3, lane)
-    poles = (dict(debye_poles=[DebyePole(delta_eps=1., tau=1e-11)]) if kind == "debye"
-             else dict(lorentz_poles=[LorentzPole(omega_0=2*np.pi*20e9,
-                                                 delta=1e9, kappa=(2*np.pi*20e9)**2)]))
-    sim.add_material("dispersive", eps_r=2., **poles)
-    sim.add(Box((.0035, .0035, .0005), (.004, .004, .001)), material="dispersive")
-    monkeypatch.setattr(jax.lax, "scan", lambda *a, **k: pytest.fail("stepped before refusal"))
-    with pytest.raises(NotImplementedError, match=r"port\[0\].*stencil cell.*ε∞/4"):
-        sim.run(n_steps=1, skip_preflight=True)
-
-
-@pytest.mark.parametrize("entry", [  "subgridded",
-                                   "upml"])
+@pytest.mark.parametrize("entry", ["subgridded"])
 def test_unsupported_radius_path_refuses_before_first_step(entry, monkeypatch):
     from rfx.runners.distributed_v2 import run_distributed
     options = {}
     if entry == "distributed_nu":
         options["dx_profile"] = np.full(12, .0005)
     sim = Simulation(freq_max=30e9, domain=(.006,)*3, dx=.0005,
-                     boundary="upml" if entry == "upml" else "pec", **options)
+                     boundary="pec", **options)
     sim.add_port((.003, .003, .001), "ez", extent=.003, radius=.00005)
     if entry == "subgridded":
         sim.add_refinement(z_range=(.001, .004), ratio=2)

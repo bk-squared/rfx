@@ -93,6 +93,10 @@
         "legacy"
       ],
       "properties": {
+        "faces_declared": {
+          "type": "boolean",
+          "description": "True for declared guide walls or an explicit all-CPML face declaration. False or absent selects the legacy interpretation. The writer omits false."
+        },
         "spec": {
           "type": "object",
           "description": "BoundarySpec.to_dict() verbatim; authoritative.",
@@ -552,6 +556,16 @@
             }
           }
         },
+        "port_and_source_order": {
+          "type": "array",
+          "description": "Declaration order across soft_sources and lumped_ports, one family name per entry. Present only when a lumped port was declared before a soft source; without it every soft source comes first. port_power(port=...) and the default forward() columns count in this order.",
+          "items": {
+            "enum": [
+              "soft_sources",
+              "lumped_ports"
+            ]
+          }
+        },
         "msl_ports": {
           "type": "array",
           "description": "n_probe_offset and n_probe_spacing are CELL COUNTS derived from dx at registration time, not physical lengths; they appear in non_portable.",
@@ -742,6 +756,14 @@
               "mode_profile": {
                 "type": "string",
                 "minLength": 1
+              },
+              "incident_table_tol": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "exclusiveMinimum": 0,
+                "maximum": 0.00001
               }
             }
           }
@@ -1080,6 +1102,11 @@
               "allow_in_absorber": {
                 "type": "boolean",
                 "default": false
+              },
+              "edge_voltage": {
+                "type": "boolean",
+                "default": false,
+                "description": "True for a probe that port_power() added: on an edge that conformal metal shortens it reads the edge voltage per cell length, not the field."
               }
             }
           }
@@ -1468,7 +1495,7 @@
         "pmc",
         "periodic"
       ],
-      "description": "rfx.boundaries.spec.BOUNDARY_TOKENS. Portability differs per token: pec/pmc/cpml/upml all have openEMS counterparts (this branch's emitter maps pmc to 'PMC'), while the per-axis conformal flag is rfx-only and the emitter refuses it rather than emitting a staircased face. Note that a shared token name does not mean a shared formulation: rfx CPML and openEMS PML are different absorbers at the same layer count, which is why the absorber appears in non_portable."
+      "description": "rfx.boundaries.spec.BOUNDARY_TOKENS. upml is another name for cpml. Portability differs per token: pec/pmc/cpml all have openEMS counterparts (this branch's emitter maps pmc to 'PMC'), while the per-axis conformal flag is rfx-only and the emitter refuses it rather than emitting a staircased face. Note that a shared token name does not mean a shared formulation: rfx CPML and openEMS PML are different absorbers at the same layer count, which is why the absorber appears in non_portable."
     },
     "shape": {
       "type": "object",

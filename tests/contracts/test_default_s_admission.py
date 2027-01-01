@@ -84,9 +84,10 @@ def test_forward_two_drives_order(before_step, waveguide):
     if not waveguide:
         sim._waveguide_ports.clear()
     error = NotImplementedError if waveguide else ValueError
+    devices = {} if waveguide else dict(distributed=True, devices=[jax.devices()[0]] * 2)
     message = r"add_waveguide_port\(.*\) uses compute_waveguide_s_matrix" if waveguide else "isolated drive"
     with pytest.raises(error, match=message):
-        sim.forward(n_steps=1, skip_preflight=True, port_s11_freqs=np.array([2.5e9]))
+        sim.forward(n_steps=1, skip_preflight=True, port_s11_freqs=np.array([2.5e9]), **devices)
 
 
 @pytest.mark.parametrize("kind", ["microstrip", "waveguide", "Floquet", "TFSF", "coaxial"])
@@ -123,13 +124,11 @@ def test_waveguide_microstrip_inventory_only_before_step(before_step, entry, opt
 
 
 @pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-@pytest.mark.parametrize("case,uniform_s,graded_s", [
-    ("lumped", True, True), ("wire", True, True),
-    ("passive_lumped", True, False), ("passive_wire", False, False),
-    ("receiver", True, True), ("two_lumped", True, False),
-    ("two_wire", True, True), ("plain_source", False, False),
+@pytest.mark.parametrize("case,expected", [
+    ("lumped", True), ("wire", True), ("passive_lumped", True), ("passive_wire", False),
+    ("receiver", True), ("two_lumped", True), ("two_wire", True), ("plain_source", False),
 ])
-def test_default_prediction_matches_runner(graded, case, uniform_s, graded_s):
+def test_default_prediction_matches_runner(graded, case, expected):
     sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
                      boundary="pec", **({"dz_profile": np.full(8, .001)} if graded else {}))
     wire = "wire" in case
@@ -142,7 +141,6 @@ def test_default_prediction_matches_runner(graded, case, uniform_s, graded_s):
                      **({"extent": .002} if wire else {}))
     if case == "plain_source":
         sim.add_source((.006, .004, .003), "ez")
-    expected = graded_s if graded else uniform_s
     assert default_run_forms_s(sim) is expected
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -166,20 +164,91 @@ def test_concrete_zero_is_passive_but_traced_amplitude_is_a_drive(kind):
     entries[0] = original
 
 
-@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
-def test_periodic_wire_default_equals_explicit_before_step(before_step, graded):
+def _periodic_wire_scene(graded):
     sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
                      boundary={"x": "periodic", "y": "pec", "z": "pec"},
                      **({"dz_profile": np.full(8, .001)} if graded else {}))
     sim.add_port((.003, .004, .003), "ez", extent=.002)
+    return sim
+
+
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_periodic_wire_multi_device_default_equals_explicit_before_step(before_step, graded):
     errors = []
     for options in ({}, {"compute_s_params": True}):
-        with pytest.raises(NotImplementedError) as caught:
-            sim.run(n_steps=1, skip_preflight=True, **options)
+        with pytest.raises((NotImplementedError, ValueError)) as caught:
+            _periodic_wire_scene(graded).run(n_steps=1, skip_preflight=True,
+                                             devices=[jax.devices()[0]] * 2, **options)
         errors.append(caught.value)
     assert type(errors[0]) is type(errors[1])
     assert str(errors[0]) == str(errors[1])
-    assert "does not honor periodic axes" in str(errors[0])
+    assert "periodic" in str(errors[0])
+
+
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_periodic_wire_default_forms_the_explicit_s(graded):
+    sim = _periodic_wire_scene(graded)
+    assert default_run_forms_s(sim) is True
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        default = sim.run(n_steps=60, skip_preflight=True)
+        explicit = sim.run(n_steps=60, skip_preflight=True, compute_s_params=True)
+    assert default.s_params is not None
+    np.testing.assert_array_equal(np.asarray(default.s_params), np.asarray(explicit.s_params))
+
+
+def _graded_lumped_scene(periodic, ports=1):
+    sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
+                     boundary={"x": "periodic" if periodic else "pec", "y": "pec", "z": "pec"},
+                     dz_profile=np.full(8, .001))
+    for position in ((.003, .004, .003), (.006, .004, .005))[:ports]:
+        sim.add_port(position, "ez", waveform=GaussianPulse(f0=5e9))
+    return sim
+
+
+def test_periodic_graded_lumped_default_forms_the_explicit_s():
+    sim = _graded_lumped_scene(True)
+    assert default_run_forms_s(sim) is True
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        default = sim.run(n_steps=60, skip_preflight=True)
+        explicit = sim.run(n_steps=60, skip_preflight=True, compute_s_params=True)
+    assert default.s_params is not None
+    np.testing.assert_array_equal(np.asarray(default.s_params), np.asarray(explicit.s_params))
+
+
+@pytest.mark.parametrize("periodic", [False, True], ids=["walls", "periodic"])
+def test_graded_s_param_n_steps_alone_is_an_explicit_request(periodic):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        steps_only = _graded_lumped_scene(periodic, 2).run(n_steps=70, s_param_n_steps=70, skip_preflight=True)
+        explicit = _graded_lumped_scene(periodic, 2).run(n_steps=70, compute_s_params=True, skip_preflight=True)
+    assert np.shape(explicit.s_params) == (2, 2, 50)
+    np.testing.assert_array_equal(np.asarray(steps_only.s_params), np.asarray(explicit.s_params))
+
+
+def _periodic_lane_refused(kind):
+    sim = Simulation(freq_max=10e9, domain=(.009, .008, .008), dx=.001,
+                     boundary={"x": "periodic", "y": "pec", "z": "pec"},
+                     **({"dx_profile": np.array([1.2, 1, .8, 1, 1, 1.2, 1, .8, 1]) * 1e-3}
+                        if kind == "graded" else {}))
+    sim.add_port((.003, .004, .003), "ez", extent=.002, waveform=GaussianPulse(f0=5e9))
+    if kind == "subgridded":
+        sim.add_refinement((.002, .006), ratio=2, validation="research")
+    return sim
+
+
+@pytest.mark.parametrize("kind,message", [
+    ("graded", "Graded periodic axis 'x' requires a constant profile"),
+    ("subgridded", "a periodic axis is not carried by the subgridded run() lane"),
+])
+def test_periodic_s_preflight_keeps_the_lane_refusal(before_step, kind, message):
+    with pytest.raises(ValueError) as report:
+        _periodic_lane_refused(kind).preflight_sparameters(calculator="run", strict=True)
+    assert message in str(report.value)
+    with pytest.raises((NotImplementedError, RfxUnsupported)) as caught:
+        _periodic_lane_refused(kind).run(n_steps=1, compute_s_params=True, skip_preflight=True)
+    assert message in str(caught.value)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -260,11 +329,9 @@ def test_graded_forward_default_mixed_drives_return_no_s(wire):
         assert not any("returning no S-parameters" in message for message in messages)
 
 
-def test_graded_run_default_two_lumped_and_microstrip_returns_no_s():
-    sim = _scene(True, "microstrip", wire=False)
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_default_run_two_lumped_and_microstrip_names_the_calculators(before_step, graded):
+    sim = _scene(graded, "microstrip", wire=False)
     sim.add_port((.003, .0015, 0.), "ez", impedance=50., excite=True)
-    with pytest.warns(UserWarning, match="returning no S-parameters"):
-        result = sim.run(n_steps=1, skip_preflight=True)
-    assert result.s_params is None
-    assert not result.lumped_port_sparams
-    assert not result.wire_port_sparams
+    with pytest.raises(NotImplementedError, match="single result schema"):
+        sim.run(n_steps=1, skip_preflight=True)

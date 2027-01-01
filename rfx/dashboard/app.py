@@ -159,6 +159,10 @@ with tab_results:
     run_clicked = st.button(
         "Run Simulation", type="primary", disabled=not can_run, key="run_sim",
     )
+    settings = repr((
+        freq_min, freq_max, dom_x, dom_y, dom_z, boundary, accuracy, mode, n_steps_override, cpml_layers,
+        st.session_state.get("geometries"), ports, probes,
+    ))
 
     if run_clicked:
         try:
@@ -242,11 +246,14 @@ with tab_results:
                 n_steps=n_steps_val,
                 num_periods=num_periods,
                 compute_s_params=True if port_entries else None,
+                s_param_freqs=np.linspace(freq_min_hz, freq_max_hz, 50) if port_entries else None,
             )
 
             elapsed = time.time() - t_start
             progress_bar.progress(100, text="Complete!")
-            st.success(f"Simulation complete in {elapsed:.1f}s ({actual_steps} steps)")
+            st.session_state["last_run"] = (
+                settings, sim, result, f"Simulation complete in {elapsed:.1f}s ({actual_steps} steps)",
+            )
 
         except (TimeoutError,): raise
         except Exception as exc:  # noqa: BLE001
@@ -256,6 +263,12 @@ with tab_results:
                 import traceback
                 st.code(traceback.format_exc(), language="python")
             st.stop()
+
+    ran_with, sim, result, message = st.session_state.get("last_run", (None, None, None, None))
+    if result is not None and ran_with != settings:
+        st.info("The settings changed after the last run. Run the simulation again to see its results.")
+    elif result is not None:
+        st.success(message)
 
         st.markdown("---")
 
@@ -305,7 +318,9 @@ with tab_results:
 
             if result.s_params is not None and result.freqs is not None:
                 n_p = result.s_params.shape[0]
-                touchstone_bytes = export_touchstone(result.s_params, result.freqs)
+                touchstone_bytes = export_touchstone(
+                    result.s_params, result.freqs, port_z0=[p.impedance for p in ports],
+                )
                 st.download_button(
                     f"Download .s{n_p}p (Touchstone)",
                     data=touchstone_bytes,

@@ -5,9 +5,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import rfx
 import rfx.api._execute as execute
 from rfx.api._gradient_witness import conductivity_gradient_record
 from rfx.core.yee import EPS_0
+from rfx.model import NominalProfile
 from tests.unit.autodiff.test_reciprocity_adjoint import fixture, BOX_LO, BOX_HI
 from tests.unit.autodiff.test_design_box_tape_nu_occupancy import (
     _nu_sim, _nu_box_cells, _eps_design, NU_BOX_LO, NU_BOX_HI,
@@ -172,6 +174,7 @@ def test_per_edge_and_override_trigger():
 
     def traced(s):
         d = record(conductivity_gradient_record(None, s, None, 10, 1e-12))
+        assert d.values["record_time_s"] == 10 * 1e-12
         assert d.values["x_min"] == "not evaluated (traced)"
         assert d.values["permittivity_used"] == "not available"
         return jnp.sum(s)
@@ -203,3 +206,76 @@ def test_a_result_without_a_grid_does_not_fail_the_solve():
     d = record(conductivity_gradient_record(np.array([0.1]), None, np.array([2.]), 10, None))
     assert d.values["record_time_s"] == d.values["x_min"] == "not available (no time step)"
     assert conductivity_gradient_record(None, None, None, 10, None) == ()
+
+
+def test_traced_clock_with_concrete_design_keeps_host_metadata():
+    sigma, eps = np.array([.15]), np.array([2.])
+
+    def advisory(dt):
+        assert conductivity_gradient_record(None, sigma, None, STEPS, dt) == ()
+        return conductivity_gradient_record(sigma, None, eps, STEPS, dt)
+
+    d = record(jax.jit(advisory)(1e-12))
+    assert d.values["record_time_s"] == d.values["x_min"] == "not evaluated (traced)"
+    assert d.values["permittivity_used"] == "design_eps_override"
+    concrete = record(advisory(1e-12))
+    assert concrete.values["record_time_s"] == STEPS * 1e-12
+    assert concrete.values["x_min"] == pytest.approx(STEPS * 1e-12 * .15 / (2 * EPS_0))
+
+
+@pytest.mark.parametrize("precision,a,rtol", [("float32", .2, 1e-5), ("float64", .125, 1e-10)])
+def test_moving_courant_step_and_conductivity_first_sample(precision, a, rtol):
+    """The source cell stays cubic. Only the Courant step carries the width derivative."""
+    h, sigma = .001, .15
+    widths = np.full(24, h)
+    widths[12:14] = [h * (1 - a), h * (1 + a)]
+    metric = 2 + (1 - a)**-2
+    dt = .99 * h / (299792458. * np.sqrt(metric))
+    den = EPS_0 + sigma * dt / 2
+    field = 1e-9 * dt / (h**3 * den)
+    slopes = -field * np.array([EPS_0 / (den * metric * (1 - a)**3), dt / (2 * den)])
+
+    def first(p, steps):
+        profile = jnp.full(24, h).at[12].set(h * (1 - p[0])).at[13].set(h * (1 + p[0]))
+        sim = rfx.Simulation(
+            domain=(.024, h, h), dx=h, dx_profile=profile, freq_max=6e9, precision=precision,
+            nominal_profiles={"x": NominalProfile(widths, traced_cells=(12, 14))},
+            boundary=dict(x="pec", y="periodic", z="periodic"),
+        )
+        point = (.006, 0., 0.)
+        impulse = rfx.CustomWaveform(lambda t: jnp.where(t == 0., 1e-9, 0.))
+        sim.add_source(point, "ez", waveform=impulse, amplitude_kind="current")
+        sim.add_probe(point, "ez")
+        result = sim.forward(n_steps=steps, sigma_override=jnp.full((25, 1, 1), p[1]),
+                             skip_preflight=True)
+        assert result.grid.shape == (25, 1, 1)
+        return result.time_series[0, 0], (result.dt, result.diagnostics)
+
+    def check_aux(aux, steps):
+        actual_dt, diagnostics = aux
+        np.testing.assert_allclose(actual_dt, dt, rtol=rtol, atol=0)
+        d = record(diagnostics)
+        assert d.values["record_time_s"] == d.values["x_min"] == "not evaluated (traced)"
+        assert d.values["n_steps"] == steps
+        assert d.values["permittivity_used"] == "not available"
+
+    with jax.enable_x64(precision == "float64"):
+        p = jnp.array([a, sigma])
+        reverse = jax.value_and_grad(first, has_aux=True)
+        (value, aux), grad = reverse(p, 16)
+        check_aux(aux, 16)
+        (compiled, aux), longer = jax.jit(reverse, static_argnums=1)(p, 32)
+        check_aux(aux, 32)
+        primal, tangent, aux = jax.jvp(lambda q: first(q, 32), (p,), (jnp.ones_like(p),),
+                                       has_aux=True)
+        check_aux(aux, 32)
+        np.testing.assert_allclose([value, compiled, primal], field, rtol=rtol, atol=0)
+        for derivative in (grad, longer):
+            np.testing.assert_allclose(derivative, slopes, rtol=rtol, atol=0)
+        np.testing.assert_allclose(tangent, slopes.sum(), rtol=rtol, atol=0)
+        np.testing.assert_allclose([compiled, primal], value, rtol=0,
+                                   atol=9 * np.spacing(np.float32(field)))
+        np.testing.assert_allclose(longer, grad, rtol=0,
+                                   atol=9 * np.spacing(np.float32(np.max(np.abs(slopes)))))
+        np.testing.assert_allclose(tangent, grad.sum(), rtol=0,
+                                   atol=9 * np.spacing(np.float32(abs(slopes.sum()))))

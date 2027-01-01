@@ -8,7 +8,7 @@ import jax.numpy as jnp
 import pytest
 
 from rfx import Simulation
-from rfx.boundaries import cpml, upml
+from rfx.boundaries import cpml
 from rfx.boundaries.model import (
     FACES, Features, Kind, electric_faces, magnetic_faces, realize, resolve_kinds,
 )
@@ -67,16 +67,13 @@ def test_asymmetric_faces_and_absorber_terminal_metres():
     assert planes.faces[3].plane_m == .020
 
 
-@pytest.mark.parametrize("absorber,profile,names", [
-    ("cpml", cpml._cpml_profile, ("order", "R_asymptotic", "kappa_max")),
-    ("upml", upml._sigma_profile_1d, ("order", "R_asymptotic")),
-])
-def test_absorber_parameters_match_profile_defaults(absorber, profile, names):
+def test_absorber_parameters_match_profile_defaults():
     """Absorber metadata keeps the public float32 cpml profile record."""
-    expected = {name: signature(profile).parameters[name].default for name in names}
-    if absorber == "cpml":
-        expected["alpha_max"] = float(profile(8, 1e-12, .001, dtype=jnp.float32).alpha.max())
-    model = resolve_kinds(BoundarySpec.uniform(absorber), mode="3d", features=Features())
+    profile = cpml._cpml_profile
+    expected = {name: signature(profile).parameters[name].default
+                for name in ("order", "R_asymptotic", "kappa_max")}
+    expected["alpha_max"] = float(profile(8, 1e-12, .001, dtype=jnp.float32).alpha.max())
+    model = resolve_kinds(BoundarySpec.uniform("cpml"), mode="3d", features=Features())
     compare_faces(expected, dict(model.absorber_parameters))
     for name, value in expected.items():
         changed = dict(model.absorber_parameters)
@@ -86,7 +83,7 @@ def test_absorber_parameters_match_profile_defaults(absorber, profile, names):
 
 
 @pytest.mark.parametrize("mode,equivalent", [("2d_tmz", Kind.PEC), ("2d_tez", Kind.PMC)])
-@pytest.mark.parametrize("token", ["pec", "pmc", "cpml", "upml", "periodic"])
+@pytest.mark.parametrize("token", ["pec", "pmc", "cpml", "periodic"])
 def test_invariant_z_scalar_and_explicit(mode, equivalent, token):
     spec = BoundarySpec.uniform(token)
     scalar = resolve_kinds(spec, mode=mode, features=Features(explicit_faces=False))

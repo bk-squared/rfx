@@ -44,6 +44,35 @@ def drawn_open_fractions(grid, shapes, component):
         nodes.append(_axis_node_positions(d, getattr(grid, f"pad_{axis}_lo")).reshape(shape))
         cells.append(d.reshape(shape))
     u, v = [a for a in range(3) if a != component]
+    tol = 1.e-6 * min(float(np.min(d)) for d in cells)
+    periodic = getattr(grid, "periodic_axes", "")
+    if periodic and all(isinstance(s, Box) for s in shapes):
+        from itertools import product
+        from rfx.model.realization_faces import wrapped_intervals
+
+        def images(box):
+            intervals = []
+            for a, bounds in enumerate(zip(box.corner_lo, box.corner_hi)):
+                if a != component and "xyz"[a] in periodic:
+                    intervals.append(wrapped_intervals(bounds, 0., float(grid.domain[a])))
+                else:
+                    intervals.append((bounds,))
+            for bounds in product(*intervals):
+                yield Box(*zip(*bounds))
+
+        shapes = [image for box in shapes for image in images(box)]
+
+    def on_box_section(box):
+        """A zero-width normal support includes either boundary of a solid."""
+        lo, hi = box.corner_lo[component], box.corner_hi[component]
+        if any(b <= a for a, b in zip(box.corner_lo, box.corner_hi)):
+            return np.zeros_like(nodes[component], dtype=bool)
+        if "xyz"[component] in periodic:
+            period = float(grid.domain[component])
+            distance = (nodes[component] - lo) % period
+            return (distance <= hi - lo + tol) | (distance >= period - tol)
+        return (lo - tol <= nodes[component]) & (nodes[component] <= hi + tol)
+
     occupied = np.zeros(tuple(len(grid.cells(a)) for a in range(3)))
     if all(isinstance(s, Box) for s in shapes) and len(shapes) > 1:
         ue = np.unique([edge[u] for s in shapes for edge in (s.corner_lo, s.corner_hi)])
@@ -54,8 +83,7 @@ def drawn_open_fractions(grid, shapes, component):
                 for s in shapes:
                     if (s.corner_lo[u] <= (ul+uh)/2 < s.corner_hi[u] and
                             s.corner_lo[v] <= (vl+vh)/2 < s.corner_hi[v]):
-                        active |= ((nodes[component] > s.corner_lo[component]) &
-                                   (nodes[component] < s.corner_hi[component]))
+                        active |= on_box_section(s)
                 occupied += (active * np.maximum(0., np.minimum(nodes[u]+cells[u], uh)-np.maximum(nodes[u], ul)) *
                              np.maximum(0., np.minimum(nodes[v]+cells[v], vh)-np.maximum(nodes[v], vl)))
         return np.clip(1.-occupied/(cells[u]*cells[v]), 0., 1.)
@@ -65,7 +93,7 @@ def drawn_open_fractions(grid, shapes, component):
             area = np.ones_like(occupied)
             for a in (u, v):
                 area *= np.maximum(0., np.minimum(nodes[a]+cells[a], hi[a])-np.maximum(nodes[a], lo[a]))
-            area *= (nodes[component] > lo[component]) & (nodes[component] < hi[component])
+            area *= on_box_section(solid)
         elif isinstance(solid, Sphere) or "xyz".index(solid.axis) == component:
             radius = (np.sqrt(np.maximum(0., solid.radius**2 -
                        (nodes[component]-solid.center[component])**2))

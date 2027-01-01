@@ -9,7 +9,6 @@ from rfx._internal._uniform_specs import (
     SimResult,
     SnapshotSpec,
     SourceSpec,
-    _ORDER4_CFL_FACTOR,
     _StepContext,
     _nearest_divisor,
     resolve_periodic,
@@ -17,26 +16,31 @@ from rfx._internal._uniform_specs import (
 
 from rfx.measurement import init_uniform_records, uniform_records
 from dataclasses import replace
-from typing import Callable, NamedTuple
+from functools import partial
+from typing import Any, Callable, NamedTuple
 from rfx._internal import _realized, _grid_metric
 import jax
 import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
+from rfx.model.host_assembly import on_target_device
 from rfx.model.source_coefficients import drive_table
 from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.model import with_edge_keep
 import numpy as np
 from rfx.boundaries.axes import drop_periodic_axes, resolve_cpml_axes
+from rfx.boundaries.spec import refuse_unresolved_name
 from rfx.grid import Grid
 from rfx.stepping.scan import recorded_scan
+from rfx.stepping.step_count import uniform_step_dt
 from rfx.core.yee import FDTDState, MaterialArrays, init_state, curl_h, CurlBoundary, precompute_coeffs
 from rfx.stepping.yee import update_e, update_e_aniso, update_e_aniso_inv
 from rfx.boundaries.pec import resolve_wall_faces, kottke_fenced_edge_masks, realized_pec_edge_masks
 from rfx.stepping.progress import ProgressReporter, check_not_traced, concat_chunks, validate_report_every
 from rfx.stepping.progress_scan import scan_with_progress
 from rfx.snapshots import plan_snapshot_pieces, snapshot_axes, snapshot_extractor, validate_snapshot_spec
-from rfx.model import design_box_bounds, resolve_design_box
+from rfx.model import design_box_bounds
+from rfx.model.design_box import _resolve_small_loss_design_box
 
 class _DesignOccupancyKeep(NamedTuple):
     """Resolved write window and ``1 - M`` factors, built once outside the scan."""
@@ -62,6 +66,7 @@ def _update_e_with_optional_dispersion(
     boundary=None,
     frame=None,
     owned=None,
+    free=None,
 ) -> tuple[FDTDState, object | None, object | None]:
     """Update E with standard, Debye, Lorentz, or mixed dispersion.
 
@@ -95,7 +100,7 @@ def _update_e_with_optional_dispersion(
                                   boundary=boundary, high_wall=high_wall), None, None
         return update_e(state, materials, dt, dx, periodic=periodic,
                         stencil_order=stencil_order, bloch=bloch, bloch_operand=bloch_operand, boundary=boundary, high_wall=high_wall,
-                        frame=frame, owned=owned), None, None
+                        frame=frame, owned=owned, free=free), None, None
 
     if debye is not None and lorentz is None:
         from rfx.stepping.poles import update_e_debye
@@ -115,77 +120,12 @@ def _update_e_with_optional_dispersion(
             frame=frame, owned=owned, bloch=bloch, bloch_operand=bloch_operand)
         return new_state, None, new_lorentz
 
-    from rfx.materials.debye import DebyeState
-    from rfx.materials.lorentz import LorentzState
-
-    debye_coeffs, debye_state = debye
-    lorentz_coeffs, lorentz_state = lorentz
-
-    _fdtype = state.ex.dtype
-    _dpdtype = jnp.promote_types(debye_state.px.dtype, _fdtype)
-    _lpdtype = jnp.promote_types(lorentz_state.px.dtype, _fdtype)
-
-    hx, hy, hz = state.hx, state.hy, state.hz
-
+    from rfx.stepping.pole_support import update_e_box_fields
     if bloch_operand is not None:
         bloch = bloch_operand
-    curl_x, curl_y, curl_z = curl_h(
-        hx, hy, hz, dx, periodic, bloch=bloch, boundary=boundary, scale_after=True, frame=frame, owned=owned)
-
-    ex_old, ey_old, ez_old = state.ex, state.ey, state.ez
-
-    from rfx.materials.debye import per_component
-    from rfx.materials.lorentz import (
-        lorentz_p_component, mixed_e_component_coeffs,
-    )
-    e_old = (ex_old, ey_old, ez_old)
-    curls = (curl_x, curl_y, curl_z)
-    p_l = (lorentz_state.px, lorentz_state.py, lorentz_state.pz)
-    v_l = (lorentz_state.vx, lorentz_state.vy,
-                lorentz_state.vz)
-    p_d = (debye_state.px, debye_state.py, debye_state.pz)
-    pv_l_new = tuple(
-        lorentz_p_component(lorentz_coeffs, c, e_old[c], p_l[c], v_l[c],
-                            _lpdtype)
-        for c in range(3))
-    p_l_new, v_l_new = zip(*pv_l_new)
-    px_l_new, py_l_new, pz_l_new = p_l_new
-
-    e_new, p_d_new = [], []
-    for c in range(3):
-        dp_l = jnp.sum(v_l_new[c], axis=0)
-        ca, cb, cc_debye, cc_lorentz = mixed_e_component_coeffs(
-            debye_coeffs, lorentz_coeffs, c, dt)
-        e_c = (
-            ca * e_old[c]
-            + cb * curls[c]
-            + jnp.sum(cc_debye * p_d[c], axis=0)
-            - cc_lorentz * dp_l
-        ).astype(_fdtype)
-        e_new.append(e_c)
-        beta_c = per_component(debye_coeffs.beta, "beta")[c]
-        p_d_new.append((debye_coeffs.alpha * p_d[c]
-                        + beta_c * (e_c[None] + e_old[c][None])
-                        ).astype(_dpdtype))
-    ex_new, ey_new, ez_new = e_new
-
-    new_fdtd = state._replace(
-        ex=ex_new,
-        ey=ey_new,
-        ez=ez_new,
-        step=state.step + 1,
-    )
-    new_debye = DebyeState(px=p_d_new[0], py=p_d_new[1], pz=p_d_new[2])
-    new_lorentz = LorentzState(
-        px=px_l_new,
-        py=py_l_new,
-        pz=pz_l_new,
-        vx=v_l_new[0],
-        vy=v_l_new[1],
-        vz=v_l_new[2],
-    )
-
-    return new_fdtd, new_debye, new_lorentz
+    curls = curl_h(state.hx, state.hy, state.hz, dx, periodic, bloch=bloch,
+                   boundary=boundary, scale_after=True, frame=frame, owned=owned)
+    return update_e_box_fields(state, curls, dt, debye, lorentz)
 
 
 class _SimSetup(NamedTuple):
@@ -198,6 +138,7 @@ class _SimSetup(NamedTuple):
     carry_init: dict
     ctx_kwargs: dict
     src_meta: list
+    src_carried: tuple
     mag_src_meta: list
     prb_meta: list
     dft_meta: tuple
@@ -213,6 +154,10 @@ class _SimSetup(NamedTuple):
     periodic: tuple
     pec_axes: str
     pec_faces: frozenset
+
+    def with_arrays_moved(self, move):
+        """This setup with the arrays the loop reads moved to its device."""
+        return self._replace(carry_init=move(self.carry_init), ctx_kwargs=move(self.ctx_kwargs))
 
 
 def _resolve_design_occupancy(
@@ -267,10 +212,18 @@ def _admit_lumped_rlc(materials, pec_edge_masks, use_conformal, use_aniso_inv,
                 conformal_zero_masks=conformal_zero_masks, frozen_masks=frozen_masks)
 
 
+@on_target_device(
+    'materials', 'waveguide_ports', 'flux_monitors', 'sources', 'mag_sources', 'probes',
+    'dft_planes', 'debye', 'lorentz', 'tfsf', 'ntff', 'current_moments', 'aniso_eps',
+    'aniso_inv_eps', 'pec_mask', 'pec_sheets', 'pec_wires', 'pec_edge_masks',
+    'pec_occupancy', 'conformal_weights', 'wire_port_sparams', 'lumped_port_sparams',
+    'wire_refplane_sparams', 'lumped_rlc', 'kerr_chi3', 'sheet_impedance',
+    'design_box', 'design_occupancy', commit=('materials',))
 def _build_step_setup(
     grid: "Grid",
     materials: "MaterialArrays",
     *,
+    n_steps: int,
     boundary: str,
     cpml_axes: str,
     pec_axes: "str | None",
@@ -306,6 +259,7 @@ def _build_step_setup(
     sheet_impedance: "object | None" = None,
     design_box: "DesignBoxSpec | None" = None,
     design_occupancy: "DesignOccupancySpec | None" = None,
+    gradient: str = "autodiff",
     current_moments: "object | None" = None,
     measurement=None,
 ) -> "_SimSetup":
@@ -324,7 +278,10 @@ def _build_step_setup(
             "dx. Step a non-uniform grid with rfx.run_nonuniform for a fixed number of "
             "steps or rfx.nonuniform.run_nonuniform_until_decay to stop on decay, or "
             "declare it on a Simulation, which dispatches to the graded update.")
-    dt = grid.dt
+    refuse_unresolved_name(boundary, "the uniform step setup")
+    from rfx.model.smoothing_admission import admit_option_word
+    admit_option_word("subpixel_smoothing", subpixel_smoothing)
+    dt = uniform_step_dt(grid, stencil_order)
     dx = grid.dx
     periodic = resolve_periodic(grid, periodic)
     from rfx.model.pole_stability import judge_prebuilt_poles
@@ -335,9 +292,18 @@ def _build_step_setup(
     from rfx.model.materials import with_components
     from rfx.model.tensor_operands import TensorOperands, step_tensor
     from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.overrides import admit_component_step
+    tensor = step_tensor(materials, TensorOperands.of(
+        aniso_eps, aniso_inv_eps, conformal_weights, aniso_inv_eps_smooth))
+    admit_component_step(materials, tensor=tensor, design_box=design_box, tfsf=tfsf,
+                         waveguide_ports=waveguide_ports, current_moments=current_moments,
+                         sheet_impedance=sheet_impedance, measurement=measurement,
+                         kerr_chi3=kerr_chi3, subpixel_smoothing=subpixel_smoothing,
+                         design_occupancy=design_occupancy, gradient=gradient)
     materials = with_components(materials, grid, periodic=periodic,
-        high_wall=unpadded_high_walls(grid), tensor=step_tensor(materials,
-        TensorOperands.of(aniso_eps, aniso_inv_eps, conformal_weights, aniso_inv_eps_smooth)))
+        high_wall=unpadded_high_walls(grid), tensor=tensor)
+    from rfx.model.wall_loss import hold_inner_field
+    materials = hold_inner_field(materials, sheet_impedance)
     tensor = materials.components.tensor
     if tensor is not None and (debye is not None or lorentz is not None):
         from rfx.errors import RfxUnsupported
@@ -350,11 +316,10 @@ def _build_step_setup(
     aniso_inv_eps_smooth = tensor.inv_eps_smooth if tensor else False
     from rfx.sources.wire_radius import require_radius_update
     require_radius_update(
-        materials, lane="uniform Yee with UPML, Kerr, higher-order or design-box updates",
-        debye=debye, lorentz=lorentz,
-        unsupported=(boundary == "upml"
-                     or stencil_order != 2 or design_box is not None
-                     or design_occupancy is not None or kerr_chi3 is not None))
+        materials, lane="uniform Yee with Kerr, higher-order or design-box updates",
+        unsupported=(stencil_order != 2 or design_box is not None
+                     or design_occupancy is not None
+                     or (kerr_chi3 is not None and materials.mu_r_wire is not None)))
     cpml_axes = drop_periodic_axes(cpml_axes, periodic)
     _pec_faces_frozen, _pmc_faces_frozen = resolve_wall_faces(
         grid, periodic, pec_axes)
@@ -365,7 +330,6 @@ def _build_step_setup(
         if f"{a}_lo" in _pec_faces_frozen and f"{a}_hi" in _pec_faces_frozen)
 
     use_cpml = boundary == "cpml" and grid.cpml_layers > 0
-    use_upml = boundary == "upml" and grid.cpml_layers > 0
     use_debye = debye is not None
     use_lorentz = lorentz is not None
     use_tfsf = tfsf is not None
@@ -376,6 +340,9 @@ def _build_step_setup(
         )
         ntff, current_moments = plan_monitor_objects(measurement, grid)
         validate_monitor_presence((ntff, current_moments), (runner_ntff, runner_moments))
+        witness = getattr(runner_ntff, 'witness', None)
+        if ntff is not None and witness is not None:
+            ntff = getattr(ntff, '_replace')(witness=witness)
     use_ntff = ntff is not None
     use_current_moments = current_moments is not None
     use_dft_planes = len(dft_planes) > 0
@@ -414,14 +381,13 @@ def _build_step_setup(
 
     from rfx.boundaries.setup import oblique_bloch
     _oblique_bloch = oblique_bloch(tfsf, use_ntff=use_ntff,
-                                 use_dft_planes=use_dft_planes, use_flux_monitors=use_flux_monitors,
                                  aniso_eps=aniso_eps, aniso_inv_eps=aniso_inv_eps,
                                  conformal_weights=conformal_weights,
                                  aniso_inv_eps_smooth=aniso_inv_eps_smooth,
                                  subpixel_smoothing=subpixel_smoothing,
                                  node_smoothing=tensor is not None and tensor.node_smoothing is not None,
                                  pec_present=use_pec_edges or use_pec_occupancy,
-                                 use_upml=use_upml, use_kerr=use_kerr)
+                                 use_kerr=use_kerr)
 
     from rfx.boundaries.tfsf import admit_setup
     waveguide_ports = admit_setup(grid=grid, tfsf=tfsf, materials=materials, waveguide_ports=waveguide_ports,
@@ -442,8 +408,6 @@ def _build_step_setup(
         _unsupported = []
         if use_cpml:
             _unsupported.append("boundary='cpml'")
-        if use_upml:
-            _unsupported.append("boundary='upml'")
         if use_debye:
             _unsupported.append("debye dispersion")
         if use_lorentz:
@@ -464,25 +428,27 @@ def _build_step_setup(
                 "Unsupported feature(s) present: " + ", ".join(_unsupported)
                 + ". Use stencil_order=2 (the default) for these."
             )
-        dt = dt * _ORDER4_CFL_FACTOR
 
     apply_cpml_h = apply_cpml_e = None
-    apply_upml_h = apply_upml_e = None
     cpml_params = None
-    upml_coeffs = None
     apply_tfsf_h = apply_tfsf_e = None
     update_tfsf_1d_h = update_tfsf_1d_e = None
     update_tfsf_2d_h = update_tfsf_2d_e = None
     _tfsf_is_2d = False
     tfsf_cfg = None
     _bloch = None
+    measurement_phase = None
     init_ntff_data_fn = accumulate_ntff_fn = None
-    apply_kerr_ade = None
-    update_rlc_elements = None
+    update_rlc_elements: Any = None
     debye_coeffs = lorentz_coeffs = None
 
     _field_dtype = field_dtype if field_dtype is not None else jnp.float32
     if _oblique_bloch:
+        if np.dtype(_field_dtype) not in (np.dtype("float32"), np.dtype("complex64")):
+            from rfx.errors import RfxUnsupported
+            raise RfxUnsupported(
+                f"field_dtype={np.dtype(_field_dtype)} with oblique Bloch would compute complex64 fields. "
+                "Use field_dtype=float32 or omit field_dtype.")
         _field_dtype = jnp.complex64
     _terminal_preparation = active_terminal_preparation()
     if _terminal_preparation is not None:
@@ -507,14 +473,6 @@ def _build_step_setup(
         from rfx.stepping.graded_precision import field_operands
         cpml_params = field_operands(cpml_params, _field_dtype)
         carry_init["cpml"] = cpml_state
-    elif use_upml:
-        if use_kerr:
-            from rfx.boundaries.setup import refuse_kerr_in_upml
-            refuse_kerr_in_upml(kerr_chi3, grid, cpml_axes)
-        from rfx.boundaries.upml import init_upml
-        from rfx.boundaries.upml import apply_upml_e, apply_upml_h
-        upml_coeffs = init_upml(grid, materials, axes=cpml_axes,
-                                aniso_eps=aniso_eps, periodic=periodic)
 
     if use_debye:
         debye_coeffs, debye_state = debye
@@ -539,7 +497,9 @@ def _build_step_setup(
         if _tfsf_is_2d:
             from rfx.sources.tfsf_2d import update_tfsf_2d_h, update_tfsf_2d_e
             from rfx.stepping.tfsf_2d import bloch_phase_tuple
+            from rfx.measurement.oblique import oblique_phase
             _bloch = bloch_phase_tuple(tfsf_cfg, grid.dx)
+            measurement_phase = oblique_phase(tfsf_cfg, grid)
 
     if use_ntff:
         from rfx.farfield import init_ntff_data as _init_ntff_data
@@ -550,11 +510,8 @@ def _build_step_setup(
 
     accumulate_current_moments_fn = None
     if use_current_moments:
-        from rfx.current_moments import (
-            accumulate_current_moments as _accumulate_cm,
-            init_current_moment_data as _init_cm,
-        )
-        accumulate_current_moments_fn = _accumulate_cm
+        from rfx.measurement.current_moments import init_current_moment_data as _init_cm, moment_accumulator
+        accumulate_current_moments_fn = moment_accumulator(current_moments, materials)
         carry_init["current_moments"] = _init_cm(
             runner_moments, field_dtype=_field_dtype)
 
@@ -562,9 +519,13 @@ def _build_step_setup(
         validate_monitor_carries(ntff, current_moments, carry_init)
 
     if use_dft_planes:
-        carry_init["dft_planes"] = plane_carry(dft_planes)
+        carry_init["dft_planes"] = plane_carry(
+            dft_planes, real_samples=measurement_phase is None and not jnp.issubdtype(_field_dtype, jnp.complexfloating))
 
     if use_waveguide_ports:
+        if _field_dtype == jnp.float16:
+            from rfx.stepping.waveguide_source import guard_waveguide_drive
+            waveguide_ports = [guard_waveguide_drive(cfg, dt, dx, dx, n_steps) for cfg in waveguide_ports]
         carry_init["waveguide_port_accs"] = tuple(
             (
                 cfg.v_probe_t,
@@ -624,44 +585,73 @@ def _build_step_setup(
     flux_meta_11: tuple = ()
     if use_flux_monitors:
         from rfx.measurement.accumulators import flux_metadata
-        flux_meta_8 = flux_metadata(flux_monitors, window=False)
-        flux_meta_11 = flux_metadata(flux_monitors, window=True)
+        flux_meta_8 = flux_metadata(flux_monitors, window=False, phase=measurement_phase)
+        flux_meta_11 = flux_metadata(flux_monitors, window=True, phase=measurement_phase)
         carry_init["flux_monitors"] = flux_carry(flux_monitors)
 
     rlc_meta: tuple = ()
+    rlc_columns = None
     if use_lumped_rlc:
         from rfx.lumped import init_rlc_state, rlc_carry_dtype
-        from rfx.stepping.lumped import update_rlc_elements
+        from rfx.stepping.lumped import element_columns, update_rlc_elements
         _rlc_dtype = rlc_carry_dtype(lumped_rlc, _field_dtype)
         carry_init["rlc_states"] = tuple(
             init_rlc_state(dtype=_rlc_dtype) for _ in lumped_rlc)
         rlc_meta = tuple(lumped_rlc)
+        if not (use_debye or use_lorentz):
+            rlc_columns = element_columns(rlc_meta, materials, dt, periodic=periodic,
+                                          boundary=CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, periodic))
+    src_carried: tuple = ()
+    if not (use_debye or use_lorentz):
+        from rfx.stepping.lumped import coupled_drive_columns
+        src_carried = coupled_drive_columns(sources, materials, dt, periodic=periodic, grid=grid,
+                                    boundary=CurlBoundary(_pec_faces_frozen, _pmc_faces_frozen, periodic))
 
+    kerr_strength = kerr_scale = kerr_falling = None
     if use_kerr:
-        from rfx.stepping.kerr import apply_kerr_ade
+        from rfx.materials.nonlinear import refuse_complex_chi3
+        from rfx.stepping.kerr import edge_chi3, edge_strength, falling_edges, free_edge_scale, refuse_solved_elements
+        refuse_complex_chi3(kerr_chi3, "kerr_chi3")
+        if not jnp.issubdtype(jnp.result_type(kerr_chi3), jnp.floating):
+            kerr_chi3 = jnp.asarray(kerr_chi3, dtype=_field_dtype)
+        kerr_sheet = None
+        if sheet_impedance is not None:
+            from rfx.materials.thin_conductor import sheet_edge_coeffs
+            kerr_sheet = sheet_edge_coeffs(sheet_impedance, materials.components, dt)
+        kerr_scale = free_edge_scale(conformal_weights)
+        kerr_strength = edge_strength(materials, dt, grid=grid, periodic=periodic, dtype=kerr_chi3.dtype,
+                                      scale=kerr_scale, sheet=sheet_impedance, sheet_coeffs=kerr_sheet)
+        if rlc_meta:
+            refuse_solved_elements(edge_chi3(jnp.abs(kerr_chi3), grid=grid, periodic=periodic), rlc_meta)
+        kerr_falling = falling_edges(kerr_chi3, grid=grid, periodic=periodic)
+        carry_init["kerr"] = tuple(jnp.zeros(grid.shape, _field_dtype) for _ in range(3))
 
+    from rfx.model.floquet_source import admit_planes, driven_edges, plane_columns
+    admit_planes(sources, grid, periodic, _pec_faces_frozen, pec_edge_masks,
+                 materials.edge_keep, aniso_inv_eps, conformal_weights)
+    src_carried += plane_columns(sources, grid.shape, materials.edge_keep, conformal_weights)
     src_meta = [(s.i, s.j, s.k, s.component) for s in sources]
     mag_src_meta = [(s.i, s.j, s.k, s.component) for s in mag_sources]
     prb_meta = [(p.i, p.j, p.k, p.component) for p in probes]
     from rfx.measurement.accumulators import plane_metadata
-    dft_meta = plane_metadata(dft_planes)
+    dft_meta = plane_metadata(dft_planes, phase=measurement_phase)
     if measurement is not None:
         from rfx.measurement.accumulators import plan_accumulator_meta
         dft_meta, flux_meta_11 = plan_accumulator_meta(
-            measurement, _field_dtype, grid=grid, dft_planes=dft_planes, flux_monitors=flux_monitors)
-        flux_meta_8 = tuple(meta[:8] for meta in flux_meta_11)
+            measurement, _field_dtype, grid=grid, dft_planes=dft_planes, flux_monitors=flux_monitors,
+            phase=measurement_phase)
+        flux_meta_8 = tuple(meta[:8] + meta[11:] for meta in flux_meta_11)
     waveguide_meta = tuple(waveguide_ports)
 
     design_box_coeffs = None
     if design_box is not None:
-        design_box_coeffs = resolve_design_box(
+        design_box_coeffs = _resolve_small_loss_design_box(
             design_box,
             grid=grid,
             materials=materials,
             dt=dt,
             periodic=periodic,
             use_cpml=use_cpml,
-            use_upml=use_upml,
             cpml_axes=cpml_axes,
             use_debye=use_debye,
             use_lorentz=use_lorentz,
@@ -672,7 +662,7 @@ def _build_step_setup(
             bloch=_bloch,
             sheet_impedance=sheet_impedance,
             cell_metas=(
-                ("source", [(s.i, s.j, s.k, s.component) for s in sources]),
+                ("source", driven_edges(sources, grid.shape)),
                 ("magnetic source", [(s.i, s.j, s.k) for s in mag_sources]),
                 ("lumped port", [(p.i, p.j, p.k, p.component)
                                  for p in lumped_sparam_meta]),
@@ -709,7 +699,6 @@ def _build_step_setup(
         periodic=periodic,
         pec_axes=pec_axes,
         stencil_order=stencil_order,
-        use_upml=use_upml,
         use_cpml=use_cpml,
         use_tfsf=use_tfsf,
         use_debye=use_debye,
@@ -740,7 +729,6 @@ def _build_step_setup(
         design_occupancy=design_occupancy_keep,
         cpml_params=cpml_params,
         cpml_axes=cpml_axes,
-        upml_coeffs=upml_coeffs,
         tfsf_cfg=tfsf_cfg,
         tfsf_is_2d=_tfsf_is_2d,
         bloch=_bloch,
@@ -748,7 +736,10 @@ def _build_step_setup(
         lorentz_coeffs=lorentz_coeffs,
         pec_edge_masks=pec_edge_masks,
         pec_static_edge_masks=pec_static_edge_masks,
-        kerr_chi3=kerr_chi3,
+        kerr_chi3=kerr_chi3 if use_kerr else None,
+        kerr_strength=kerr_strength,
+        kerr_scale=kerr_scale,
+        kerr_falling=kerr_falling,
         ntff=ntff,
         pec_faces_frozen=_pec_faces_frozen - getattr(sheet_impedance, "wall_faces", frozenset()),
         wall_loss_faces=getattr(sheet_impedance, "wall_faces", frozenset()),
@@ -763,8 +754,6 @@ def _build_step_setup(
         rlc_meta=rlc_meta,
         apply_cpml_h=apply_cpml_h,
         apply_cpml_e=apply_cpml_e,
-        apply_upml_h=apply_upml_h,
-        apply_upml_e=apply_upml_e,
         apply_tfsf_h=apply_tfsf_h,
         apply_tfsf_e=apply_tfsf_e,
         update_tfsf_1d_h=update_tfsf_1d_h,
@@ -774,8 +763,7 @@ def _build_step_setup(
         init_ntff_data=init_ntff_data_fn,
         accumulate_ntff=accumulate_ntff_fn,
         accumulate_current_moments=accumulate_current_moments_fn,
-        apply_kerr_ade=apply_kerr_ade if use_kerr else None,
-        update_rlc_elements=update_rlc_elements if use_lumped_rlc else None,
+        update_rlc_elements=partial(update_rlc_elements, columns=rlc_columns) if use_lumped_rlc else None,
     )
 
     lumped_rlc_admission = getattr(lumped_rlc, 'admission', None)
@@ -788,6 +776,7 @@ def _build_step_setup(
         carry_init=carry_init,
         ctx_kwargs=ctx_kwargs,
         src_meta=src_meta,
+        src_carried=src_carried,
         mag_src_meta=mag_src_meta,
         prb_meta=prb_meta,
         dft_meta=dft_meta,
@@ -808,7 +797,7 @@ def _build_step_setup(
 
 def make_core_step(ctx: _StepContext, invariants: dict | None = None,
                    *, design_hook=None, hooks=None, measurement=None, dtype=None,
-                   lumped_rlc_admission=None):
+                   lumped_rlc_admission=None, pole_states=None):
     """Compose the uniform step; retain the runner and adjoint call signatures.
 
     Returns ``core_step(carry, step_idx, src_vals, mag_src_vals)`` yielding
@@ -820,15 +809,22 @@ def make_core_step(ctx: _StepContext, invariants: dict | None = None,
     if invariants is None:
         admission_kwargs = ({} if lumped_rlc_admission is None else
                             {"lumped_rlc_admission": lumped_rlc_admission})
+        if pole_states is not None:
+            admission_kwargs["pole_states"] = pole_states
         invariants = (core_step_invariants(ctx, **admission_kwargs) if measurement is None else
                       core_step_invariants(ctx, measurement=measurement, dtype=dtype,
                                            **admission_kwargs))
+    elif pole_states is not None:
+        from rfx.stepping.pole_support import prepare_uniform_poles
+        invariants = dict(invariants)
+        prepare_uniform_poles(invariants, pole_states)
     return make_uniform_step(invariants["ctx"], invariants,
                              design_hook=design_hook, hooks=hooks)
 
 
+@on_target_device('ctx.materials', 'ctx.waveguide_meta', 'ctx.flux_meta', 'ctx.cpml_params')
 def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
-                         lumped_rlc_admission=None) -> dict:
+                         lumped_rlc_admission=None, pole_states=None) -> dict:
     """What :func:`make_core_step`'s kernel reads besides its arguments.
 
     ``ctx`` itself plus arrays derived from it once, before the loop: the
@@ -841,6 +837,8 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     compiled from its owners once here, in ``dtype``, before the loop.
     """
     from rfx.model.materials import with_components
+    from rfx.sources.drive_modes import admit_step_drives
+    admit_step_drives(ctx.grid, ctx.drives)
     ctx = replace(ctx, materials=with_components(ctx.materials, ctx.grid, periodic=ctx.periodic))
     materials = ctx.materials
     tensor = materials.components.tensor
@@ -852,26 +850,26 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     _admit_lumped_rlc(materials, ctx.pec_edge_masks, ctx.use_conformal,
                       ctx.use_aniso_inv, ctx.aniso_inv_eps_smooth, lumped_rlc_admission)
 
-    _aniso_is_live = not (ctx.use_debye or ctx.use_lorentz)
-    if _aniso_is_live and aniso_inv_eps is not None:
-        cpml_inv_eps_r = aniso_inv_eps
-    elif _aniso_is_live and aniso_eps is not None:
-        cpml_inv_eps_r = tuple(1.0 / e for e in aniso_eps)
-    else:
-        cpml_inv_eps_r = tuple(1.0 / e for e in materials.components.eps_update)
+    from rfx.model.materials import edge_inverse_permittivity
+    dispersive = ctx.use_debye or ctx.use_lorentz
+    cpml_inv_eps_r = edge_inverse_permittivity(materials, dispersive=dispersive) if ctx.use_cpml else None
 
     _sheet_coeffs = None
     if ctx.use_sheet_impedance:
-        from rfx.materials.thin_conductor import (
-            sheet_update_coeffs as _sheet_update_coeffs,
-        )
-        _sheet_coeffs = _sheet_update_coeffs(
-            ctx.sheet_impedance.sigma_sheet, materials, ctx.dt)
+        from rfx.materials.thin_conductor import sheet_edge_coeffs, sheet_meets_absorber
+        from rfx.measurement.decay import field_axes
+        from rfx.stepping.conductors import sheet_step_masks
+        _sheet_coeffs = sheet_edge_coeffs(
+            ctx.sheet_impedance, materials.components, ctx.dt,
+            added=(ctx.use_tfsf or ctx.use_waveguide_ports or ctx.use_cpml
+                   and sheet_meets_absorber(ctx.sheet_impedance, ctx.grid, ctx.cpml_axes)),
+            electric=field_axes(ctx.grid)[0] if getattr(ctx.grid, "is_2d", False) else (0, 1, 2))
+        ctx = replace(ctx, sheet_impedance=sheet_step_masks(ctx.sheet_impedance))
     from rfx.stepping.absorber import cpml_context
     ctx, e_loss = cpml_context(ctx)
     from rfx.boundaries.pmc import high_face_row_factors, magnetic_update_factors
     magnetic_factors = magnetic_update_factors(ctx.pmc_faces_frozen, ctx.grid.shape, ctx.periodic)
-    invariants = {"magnetic_factors": magnetic_factors, "ctx": ctx, "cpml_inv_eps_r": cpml_inv_eps_r if ctx.use_cpml else None,
+    invariants = {"magnetic_factors": magnetic_factors, "ctx": ctx, "cpml_inv_eps_r": cpml_inv_eps_r,
                   "sheet_coeffs": _sheet_coeffs, "e_loss": e_loss,
                   "conformal_zero_masks": conformal_zero_masks}
     invariants["h_row_factors"] = high_face_row_factors(ctx.grid.shape, ctx.periodic)
@@ -892,4 +890,7 @@ def core_step_invariants(ctx: _StepContext, *, measurement=None, dtype=None,
     if ctx.pad_plan is not None:
         from rfx.stepping.vector_pad import pad_invariants
         invariants = pad_invariants(invariants, ctx.pad_plan)
+    if pole_states is not None:
+        from rfx.stepping.pole_support import prepare_uniform_poles
+        prepare_uniform_poles(invariants, pole_states)
     return invariants

@@ -3,10 +3,12 @@
 """
 from __future__ import annotations
 
-from rfx._internal._precision import resolve_coefficient_dtype
-
 import math
 
+import jax
+
+from rfx._internal._precision import resolve_coefficient_dtype
+from rfx._runtime_floor import _version_key
 from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.model.design_box import design_box_bounds, design_box_window
 
@@ -15,22 +17,46 @@ AD_MEMORY_C0_PER_CELL = {"whole-grid": 320, "box": 192, "loads": 144}
 
 AD_MEMORY_WORKING_CARRIES = 6.5
 
+NTFF_FACES = tuple(f"ntff.{axis}_{side}" for axis in "xyz" for side in ("lo", "hi"))
+
+STEP_INDEX_BYTES = 4
+
+PHASE_PER_FACE_JAX = "0.12.1"
+
+
+def ntff_phase_faces():
+    """The far-field faces with their own phase in the compiled program: all six from JAX 0.12.1, else one for all.
+
+    Read on CPU, from the buffer assignments of 0.11.1 and 0.12.1 and the compiled totals of 0.10.2. The versions
+    between 0.11.1 and 0.12.1 were not read. From 0.12.2 a compiled gradient keeps whole-grid arrays too, which no
+    term here counts.
+    """
+    own = _version_key(jax.__version__) >= _version_key(PHASE_PER_FACE_JAX)
+    return NTFF_FACES if own else NTFF_FACES[:1]
+
+
+def _block_sums(leaf):
+    return leaf["name"].startswith("dft_planes[") and leaf["name"].endswith("[0]") and len(leaf["shape"]) == 4
+
 
 def box_observation_residual_bytes(excluded):
     """Read streaming observation phase sizes from the realized carry leaves.
 
     Each DFT-plane and flux accumulator is a (total, compensation) pair.
     print_saved_residuals on a box saves only the total's (nf, 1, 1) phase
-    per plane/flux component, not its spatial accumulator. NTFF shares one (nf, 1, 1, 4)
-    phase across all faces; neither face sums nor Kahan compensation are
-    per-step residuals. Frequency count and dtype come from read_carry.
+    per plane/flux component, not its spatial accumulator. A plane summed in blocks (its pair of sums is one
+    (2, nf, n1, n2) leaf) saves one step number in place of a phase. The six NTFF faces share one (nf, 1, 1, 4)
+    phase, which the compiler keeps once or once per face (:func:`ntff_phase_faces`). Neither face sums
+    nor Kahan compensation are per-step residuals. Frequency count and dtype come from read_carry.
     """
-    size = 0
+    size, faces = 0, ntff_phase_faces()
     for leaf in excluded:
-        if (leaf["name"].startswith(("dft_planes[", "flux_monitors["))
+        if _block_sums(leaf):
+            size += STEP_INDEX_BYTES
+        elif (leaf["name"].startswith(("dft_planes[", "flux_monitors["))
                 and leaf["name"].endswith("[0]")):
-            size += leaf["bytes"] // math.prod(leaf["shape"][1:])
-        elif leaf["name"] == "ntff.x_lo":
+            size += leaf["bytes"] // math.prod(leaf["shape"]) * leaf["shape"][-3]
+        elif leaf["name"] in faces:
             size += leaf["bytes"] // math.prod(leaf["shape"][1:-1])
     return size
 
@@ -73,23 +99,27 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
                                for d in range(3))
     else:
         shape = tuple(grid.shape) if grid is not None else ()
-    from rfx.api._ad_carry import load_step_bytes, read_carry
-    replay_tables = []
+    from rfx.api._ad_carry import kerr_pullback_bytes, pullback_step_bytes, read_carry
+    replay_tables, kerr_branches = [], []
     saved, excluded, carry_warnings = read_carry(sim, grid, n_steps, design_box=design_box, design=design,
         shape=shape, checkpoint=checkpoint, checkpoint_every=checkpoint_every,
-        checkpoint_segments=checkpoint_segments, n_warmup=n_warmup, replay_tables=replay_tables)
+        checkpoint_segments=checkpoint_segments, n_warmup=n_warmup, replay_tables=replay_tables,
+        kerr_branches=kerr_branches)
     carry = sum(x["bytes"] for x in saved)
     resident = face_record_resident_bytes(sim, grid, n_steps, checkpoint=checkpoint,
         checkpoint_every=checkpoint_every, checkpoint_segments=checkpoint_segments, n_warmup=n_warmup)
     tape = carry if window is None else (6 if design == "permittivity" else 3) * window * 4
     kind = "box" if window is not None else "whole-grid"
+    recomputed = checkpoint and not segmented
+    kerr = bool(kerr_branches) and not recomputed
+    step = (pullback_step_bytes(sim, design=design, design_box=design_box, shape=shape)
+            if design == "loads" or kerr else 0)
     if design == "loads":
-        step = load_step_bytes(sim)
         if step < accounting["cells"]:
             kind = "loads"
-            if segmented or not checkpoint:
-                tape = step
-    if window is None and kind != "loads" and not resident and not (checkpoint and not segmented):
+        if not recomputed:
+            tape = step
+    if window is None and design != "loads" and not resident and not (checkpoint and not segmented):
         tape -= carried_closed_box_line_bytes(sim, grid, n_steps, saved)
     bounded = window is not None and checkpoint and not segmented
     if bounded:
@@ -98,6 +128,13 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
         tape += box_observation_residual_bytes(excluded)
         if not resident:
             resident += carried_closed_box_line_bytes(sim, grid, n_steps, saved)
+        resident += STEP_INDEX_BYTES * int(n_steps)
+    fixed = AD_MEMORY_C0_PER_CELL[kind] * accounting["cells"]
+    if kerr:
+        tape = max(tape, step)
+        fixed += max(step - carry, 0)
+    if kerr_branches:
+        fixed += kerr_pullback_bytes(shape, falling=any(kerr_branches))
     return dict(saved=saved, excluded_linear=excluded, carry_warnings=carry_warnings,
                 replay_table_bytes=sum(size for _, size in replay_tables),
                 replay_table_bytes_by_kind=tuple(replay_tables),
@@ -106,7 +143,7 @@ def tape_accounting(sim, accounting, *, design_box, design, checkpoint, segmente
                 resident_bytes=resident,
                 tape_step_bytes=tape, tape_window_cells=window,
                 design_box_bounds=bounds, tape_is_bound=bounded,
-                c0_bytes=AD_MEMORY_C0_PER_CELL[kind] * accounting["cells"])
+                c0_bytes=fixed)
 
 
 def carried_closed_box_line_bytes(sim, grid, n_steps, saved):
@@ -119,7 +156,6 @@ def carried_closed_box_line_bytes(sim, grid, n_steps, saved):
     if sim._tfsf is None or not sim._tfsf.closed_box:
         return 0
     from collections import Counter
-    import jax
     from rfx.sources.tfsf import tfsf_from_declaration
     from rfx.sources.tfsf_discrete_plane_wave import COMPONENTS
 
@@ -195,7 +231,6 @@ def face_record_resident_bytes(sim, grid, n_steps, **knobs):
     """Read the selected record's static cost without allocating the line."""
     if sim._tfsf is None or not sim._tfsf.closed_box:
         return 0
-    import jax
     from rfx.sources.tfsf import tfsf_from_declaration
     resident = []
 

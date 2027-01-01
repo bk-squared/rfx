@@ -43,7 +43,7 @@ sim.add_waveguide_port(0.01, direction="+x", mode=(1, 0), mode_type="TE",
 sim.add_waveguide_port(0.09, direction="-x", mode=(1, 0), mode_type="TE",
                        freqs=freqs, f0=6e9, name="right")
 
-result = sim.compute_waveguide_s_matrix(num_periods=40, normalize="flux")
+result = sim.compute_waveguide_s_matrix(num_periods=60, normalize="flux")
 S = result.s_params            # (n_ports, n_ports, n_freqs), S[receiver, driven]
 print(np.abs(S[1, 0]).round(3))   # |S21| of the empty guide: 1.0 across the band
 ```
@@ -67,26 +67,24 @@ The 2 mm mesh is coarse, chosen so the example runs in seconds. rfx warns
 that the 16-layer absorber is thinner than it recommends at 5 GHz (see
 [Absorber depth](#absorber-depth)). Keep the measurement band inside the
 single-mode range: preflight warns when `freqs` reach toward the next mode's
-cutoff (see [Above the second mode's cutoff](#above-the-second-modes-cutoff)).
-Place the two ports as mirror images in the domain, as here, so both see the same
-grid.
+cutoff. Place the two ports as mirror images in the domain, as here, so both
+see the same grid.
 
 ## Choosing `normalize`
 
 | `normalize` | Runs | What it corrects | Use it for |
 |---|---|---|---|
-| `False` (default) | one per port | nothing; magnitudes carry a few-percent Yee impedance error | \|S11\| of strong reflectors (shorts, high-Q loads) on a uniform mesh; guides whose walls are drawn as metal inside the domain, as in a junction |
-| `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed. Not for \|S11\| of strong reflectors, nor for guide walls drawn inside the domain (use `False`). |
-| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use where the guide walls are faces of the domain, below the second mode's cutoff (above it, \|S\| of a one-mode port holds the power of every mode, see [Above the second mode's cutoff](#above-the-second-modes-cutoff)). Guide walls drawn inside it need `port_reference_sims`, see [Junctions and interior walls](#junctions-and-interior-walls). Recommended on a graded mesh (`normalize=False` is refused there). A loss before a port's probe plane is reported as reflection: keep the guide lossless up to `probe_offset`, or set it equal to `ref_offset` |
+| `False` (default) | one per port | nothing | general use on a uniform mesh with one mode per port, gradients included; guides whose walls are drawn as metal inside the domain, as in a junction |
+| `True` | two per port | the empty guide's own reflection at the driven port (subtracted from the driven port's diagonal entry), and device reflection leaking into the incident wave (taken from the reference run) | modal S with the empty guide's port reflection removed, when no gradient is needed. Refused for guide walls drawn inside the domain (use `False`) |
+| `"flux"` | two per port | magnitude from Poynting flux, phase from the mode | general use where the guide walls are faces of the domain, below the second mode's cutoff (above it, \|S\| of a one-mode port holds the power of every mode: use `n_modes=2`, see [Several modes](#several-modes)). Guide walls drawn inside the domain need `port_reference_sims`, see [Junctions and interior walls](#junctions-and-interior-walls). Recommended on a graded mesh (`normalize=False` is refused there). Power and phase are both read at the reference plane, `ref_offset` cells inside the port |
 
 `normalize=True` divides every entry by the incident wave of an empty-guide
 reference run at the driven port, so reflection and transmission share the
 declared planes. S21 keeps the one-way grid dispersion between the planes, as
 with `normalize=False`. For an insertion ratio, divide S21 by S21 of the same
 guide without the device, at the same planes. `normalize=True` cannot be
-differentiated; `False` and `"flux"` can. With `"flux"` the slope of S11 reads 0 at
-an exact match, so do not start an optimization from an empty guide with it (see
-[Known limitations](/rfx/support/known-limitations/)).
+differentiated; `False` and `"flux"` can, also at an exact match such as an empty
+guide.
 
 With `normalize=False`, a passive strong reflector can read slightly above
 |S| = 1. Every S-matrix is checked for a largest singular value above 1.01,
@@ -104,33 +102,6 @@ rfx also checks every result for reciprocity and warns when an entry of S differ
 from its mirror entry (S21 from S12) by more than 0.011 of the largest |S| at that frequency. These warnings almost always
 mean the extraction is wrong, not the physics.
 
-### Above the second mode's cutoff
-
-Two things go wrong there, and only the first has a setting that avoids it.
-
-- **`"flux"` with one mode per port is far off on every mesh.** The flux through the
-  port plane holds the power of all modes. Set `n_modes` so that it covers every
-  mode that travels in your band, or use `normalize=False`, which also gives
-  gradients. On a graded mesh, which takes one mode per port, use `normalize=True`.
-- **The port also launches some of the second mode**, in every setting. A device
-  that is off centre then reads differently from its mirror image, although the two
-  must reflect alike. A finer mesh reduces this.
-
-A dielectric block (εr 4, 6 × 6 mm, 3 mm from one side wall) in a 23 × 10 mm guide
-shows both. The second mode starts at 13.0 GHz there. The exact values come from a
-modal solution of the same block; rfx ran 60 periods:
-
-| \|S11\| of the block / of its mirror image | 17 GHz | 18 GHz |
-|---|---|---|
-| exact | 0.16 | 0.22 |
-| `normalize=False`, 1 mm cells | 0.15 / 0.20 | 0.16 / 0.25 |
-| `normalize=False`, 1/3 mm cells | 0.16 / 0.17 | 0.20 / 0.23 |
-| `"flux"`, `n_modes=2`, 1/3 mm cells | 0.16 / 0.17 | 0.20 / 0.23 |
-| `"flux"`, one mode, 1/3 mm cells | 0.45 / 0.45 | 0.43 / 0.47 |
-
-From 9 to 12 GHz, below that cutoff, every setting gives |S11| within
-0.01 of the exact value on 1/3 mm cells.
-
 ## A single port with `run()`
 
 A plain `run()` with one waveguide port gives per-port values in
@@ -147,7 +118,7 @@ single = Simulation(freq_max=10e9, domain=(0.12, 0.04, 0.02),
                     cpml_layers=10, dx=0.002)
 single.add_waveguide_port(0.01, mode=(1, 0), freqs=freqs, f0=6e9, name="input")
 
-res = single.run(n_steps=500)
+res = single.run(n_steps=2000)
 sp = res.waveguide_sparams["input"]      # sp.freqs, sp.s11, sp.s21
 ```
 
@@ -199,8 +170,23 @@ pair.add_waveguide_port(0.01, y_range=(0.06, 0.10), direction="+x", name="hi")
 The metal between these two guides is drawn inside the domain, so compute their S
 with `normalize=False`; see [Junctions and interior walls](#junctions-and-interior-walls).
 
+### Several modes
+
 `n_modes > 1` records several modes per port. Multimode results are assembled
 outside the differentiable path.
+
+With `"flux"`, a port with one mode counts the power of every mode that travels as
+its own. rfx then warns and names the `n_modes` that gives S of the port's own mode
+apart from the others. Modes count from the lowest cutoff up, so for TE10 it is
+`n_modes=2`. Ask for more only if you need S of the higher modes too. In a
+23 × 10 mm guide at 18 GHz, where five modes travel, |S11| of two dielectric blocks
+was the same with two modes, with five, and with one mode and `normalize=False`, to
+within 0.002 after 10,000 steps.
+
+With five modes that guide's ports also record TM modes. rfx stops with
+`incident table did not converge` when the source spectrum reaches the cutoff of a
+recorded TM mode, 16.3 GHz here. Use fewer modes, or a narrower source above
+the cutoff.
 
 ## Junctions and interior walls
 
@@ -211,13 +197,14 @@ walls are domain faces.
 
 It is wrong when the drawn metal is a wall of the guide at a port, as in a
 T-junction, a branch or two guides side by side. The reference then has no such
-wall, and an S computed with it is wrong. The two empty guides above read |S11| up
-to 1.06 with `"flux"`, where 0 is right. Two settings are right for drawn guide
-walls:
+wall, so rfx refuses `True` and `"flux"` there. Two settings are right for drawn
+guide walls:
 
 - `normalize=False`, which uses no reference;
 - `normalize="flux"` with one reference simulation per port
-  (`port_reference_sims`).
+  (`port_reference_sims`), where the guides at the ports have one width.
+
+Both need a uniform mesh.
 
 ```python
 from rfx import Box
@@ -252,7 +239,7 @@ junction = tee.compute_waveguide_s_matrix(num_periods=60, normalize=False)
 ```
 
 **A junction needs a longer record than a straight guide.** At 60 periods the power
-leaving this T is within 1 % of the power entering it, and 100 periods move no
+leaving this T is within 0.2 % of the power entering it, and 100 periods move no
 |S| by more than 0.005. At 20 periods it reads 0.24 to 2.3 times the power that
 enters. rfx may call the settling check `undetermined` here at 60 and at 100
 periods alike, so judge by comparing with a longer record, as here.
@@ -279,13 +266,12 @@ with_references = tee.compute_waveguide_s_matrix(
                          three_port(vertical)])
 ```
 
-Both settings give the same |S| here within 0.013. With references, rfx warns that the
-probe planes, 0 to 2 mm from the junction, are closer than its minimum of 28 mm; it recommends 47 mm.
-It also warns that S is not passive at 4.5 GHz, where the power reads 1.02.
+Both settings give the same |S| here within 0.004. With references, rfx warns that the
+reference planes, 24 to 26 mm from the junction, are closer than its minimum of 28 mm; it recommends 47 mm.
 
 For your own junction, first lengthen the record until S stops moving. Then refine
 the mesh, keep at least 8 graded absorber cells on each port's axis, and move the
-probe and reference planes away from the junction until S does not depend on them.
+reference planes away from the junction until S does not depend on them.
 
 The walls here are PEC volumes, so the guide width the solver sees is the
 width you drew. See
@@ -307,24 +293,43 @@ absorber.
 ## Gradients and memory
 
 `compute_waveguide_s_matrix` accepts `eps_override=` / `sigma_override=` for
-differentiation with `normalize=False` or `"flux"`, single-mode only. In
-2.3.1, call it outside `jax.jit`: under `jax.jit` it stops with
-`TracerArrayConversionError`
-([#3872](https://github.com/bk-squared/rfx/issues/3872)), and so does
-`jax.jit(jax.grad(...))` around it. `jax.grad` without `jax.jit` works, but
-prepares the solve again at every call. `forward()` with one driven waveguide
-port works under `jax.jit`. On a
+differentiation with `normalize=False` or `"flux"`, single-mode only. On a
 graded mesh, `normalize="flux"` also differentiates S with respect to the widths
 of a declared window of x cells, `nominal_profiles={"x": NominalProfile(cells,
 traced_cells=(i0, i1))}`: the window's cells grow and the air cells after it
-shrink by the same total, so both port planes stay fixed. Traced y or z widths,
-a window touching a port's planes or the absorber, a window whose total width
-changes, a time step that follows the traced widths (pin it with `dt=` and
-`dt_min_cell=`), and `run()` or `forward()` with a waveguide port on a traced mesh are
-refused. For
-long runs under `jax.grad`, `checkpoint_segments=K` trades compute for memory.
-On a uniform mesh `K` must divide the number of time steps exactly; on a
-graded mesh it is a target segment count.
+shrink by the same total, so both port planes stay fixed. Pin the time step
+with `dt=` and `dt_min_cell=`. This calculator refuses traced y or z widths,
+a window touching a port's planes or the absorber, and any change in the
+window's total width. For long runs under `jax.grad`, `checkpoint_segments=K`
+trades compute for memory. On a uniform mesh `K` must divide the number of
+time steps exactly. On a graded mesh it is a target segment count.
+
+### Moving a guide across the mesh
+
+To differentiate a reflection with respect to transverse position, use
+`forward(n_steps=...)` on a graded mesh with one device and read
+`result.waveguide_sparams[name].s11`. Use `run()` with concrete widths for
+the reference reflection and its energy check. To move a z-normal
+guide along y, declare `nominal_profiles={"y": NominalProfile(cells,
+traced_cells=((i0, i1), (j0, j1)))}` with `NominalProfile` from `rfx.model`.
+The half-open ranges count interior cells before padding. In `dy_profile`, add
+`d / (i1 - i0)` to each width in the first range and subtract
+`d / (j1 - j0)` from each width in the second. Differentiate with respect
+to the displacement `d` in metres. The solver checks the combined width at
+the evaluation point. Your two width changes must also cancel in the tangent.
+
+Use one traced axis transverse to every guide. The two windows must straddle
+every aperture, leaving at least one fixed cell between each aperture edge
+and its window. Keep the first and last interior cells fixed. Pin the walls
+with `add_pinned_sheet` so they move with the aperture. Other features on
+the moving nodes will move too. Keep the load interfaces outside that region
+to isolate feed motion.
+
+Pin the step with `dt=` and `dt_min_cell=` and use a fixed record length.
+Set the nominal widths to the current profile at each operating point.
+Keep port coordinates concrete and check that the snapped aperture nodes
+stay the same. Compare the derivative with a longer record before using it.
+The [support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md) reports the measured WR340 errors.
 
 ## Limits
 
@@ -339,12 +344,13 @@ graded mesh it is a target segment count.
   against mode matching). Phase is checked on fewer cases than magnitude.
   Junctions (branches, T-junctions, septa) are checked less: the T above, on
   one mesh, does not validate junctions in general.
-- **Ports with different cross-sections** are outside the validated scope.
-  Between ports in one medium, S is a ratio of each port's own modal waves, so
-  it equals a power-wave S only when all ports share one cross-section and
-  mode. Between ports in different media (an empty port facing a filled one),
-  `normalize=False` returns power waves, `(b_i / a_j)·√(Z_j / Z_i)`;
-  `normalize=True` and `"flux"` refuse unequal media.
+- **Ports with different cross-sections** are tested on one step of the guide
+  width (24 to 18 mm, 9.5 to 12 GHz) with `normalize=False`: S21 equals S12 and
+  each column carries the power 1, both within 1 %. S between two modes that
+  differ in type, cutoff or medium is the power-wave ratio
+  `(b_i / a_j)·√(Z_j / Z_i)`. `normalize=True` and `"flux"` refuse unequal media.
+  A step whose walls are drawn is refused with `True` and `"flux"`, and no
+  `port_reference_sims` can be built for it.
 - **Graded meshes** refuse `normalize=False`; use `"flux"` (or `True`). A guide
   whose walls are drawn inside the domain is therefore refused by
   `compute_waveguide_s_matrix` there in every setting; use a uniform mesh for its
@@ -356,4 +362,4 @@ graded mesh it is a target segment count.
   closed air pocket instead), and so is a dispersive material or a
   surface-impedance sheet.
 - Full scope, with the comparisons behind it, is in the
-  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters).
+  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters).

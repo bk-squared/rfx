@@ -1,4 +1,4 @@
-"""Run-specific source coefficient selection and absorber admission.
+"""Run-specific source coefficient selection.
 
 Standalone calls of ``make_current_source`` keep float32 sampling; run
 callers pass their dtype.
@@ -13,44 +13,44 @@ if TYPE_CHECKING:
     from rfx.core.yee import MaterialArrays
     from collections.abc import Sequence
 
-from rfx.errors import RfxRefusal
-
-from rfx._internal._grid_metric import field_index
-from dataclasses import replace
-
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.core.jax_utils import is_tracer
+from rfx.core.jax_utils import is_tracer, rounded_value
 from rfx.core.yee import EPS_0
 from rfx.grid import Grid
 from rfx.model.graded_grid import NonUniformGrid, e_node_dual_spacing_at
 
 
-def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=None, dtype=jnp.float32):
+def drive_columns(eps, sigma, keep, cells, owned, samples, volumes, dt, *, cb=None, sheet=None, dtype=jnp.float32):
     """Build graded increments from local realized edges in source order.
 
     Run eagerly (including eager vmap over ranks): compiling these products
     may replace division by a constant with reciprocal multiplication.
     ``cb`` supplies the unchanged ADE coefficients on dispersive edges.
+    ``sheet`` holds, per source, whether an impedance sheet steps the edge
+    and the sheet's own coefficient there.
     A None volume denotes an already resolved field increment.
+    Stamped ports use the same SI value and scaled derivative as port_drive_waveform.
     """
     import jax.numpy as jnp
+    from rfx.model.materials import drive_coefficient
 
     columns = []
     for n, ((axis, cell), volume) in enumerate(zip(cells, volumes)):
         if volume is None:
             column = jnp.where(owned[n], samples[:, n], 0.)
         else:
-            if cb is None:
-                e, s = eps[axis][cell], sigma[axis][cell]
-                pole = volume[1] if isinstance(volume, tuple) else 0.
-                coefficient = current_source_cb(jnp.where(owned[n], e, 1.),
-                    jnp.where(owned[n], s + pole, 0.), dt)
-            else:
-                coefficient = cb[n]
-            if isinstance(volume, tuple) and len(volume) == 4:
+            port = isinstance(volume, tuple) and len(volume) == 4
+            pole = volume[1] if isinstance(volume, tuple) else 0.
+            coefficient = drive_coefficient(
+                jnp.where(owned[n], eps[axis][cell], 1.),
+                jnp.where(owned[n], sigma[axis][cell] + pole, 0.), dt,
+                host=not port, cb=None if cb is None else cb[n])
+            if sheet is not None:
+                coefficient = jnp.where(sheet[0][n], sheet[1][n], coefficient)
+            if port:
                 scale = jnp.where(owned[n], coefficient * volume[2] * volume[3], 0.)
                 column = scale * samples[:, n]
             else:
@@ -117,23 +117,31 @@ def source_table(samples, kind=None, *, native="raw", coefficient=None, volume=1
     ``cb_over_dv`` and multi-device slabs in :func:`drive_columns`.
     On concrete profiles dV comes from declared float64 widths, multiplied
     in x*y*z order; traced profiles retain their float32 volume. Keeping Cb
-    in the waveform product also makes eager and jit agree with traced Cb.
+    in the waveform product also makes eager and jit agree with traced Cb;
+    the product is rounded before the volume, as in a plain call.
     """
     from rfx.api._source_semantics import needs_scale
     needs_scale(kind, native)
     if kind == "field" or (kind is None and native == "raw"):
         return samples
     cb = coefficient() if callable(coefficient) else coefficient
-    if native == "cb_over_dv":
-        return (1.0 / volume) * (cb * samples)
-    if kind == "current":
-        return (1.0 / volume) * (cb * samples)
+    from rfx.model.host_assembly import assembly_device, coefficient_device
+    from rfx.stepping.slab import place
+    if assembly_device() is not None:
+        target = coefficient_device()
+        cb = place(cb, target)
+        samples = place(samples, target)
+    if native == "cb_over_dv" or kind == "current":
+        return (1.0 / volume) * rounded_value(cb * samples)
     return cb * samples
 
 
 def uniform_source_table(grid, cell, component, waveform, n_steps, materials,
-                         kind=None, *, native="raw", periodic=(False,) * 3, dtype=None):
+                         kind=None, *, native="raw", periodic=None, dtype=None):
     """Uniform and sweep adapters share samples, edge reads and product order.
+
+    ``periodic=None`` takes the axes that the grid declares periodic, so an edge on the
+    cut of a periodic axis reads the cells on both of its sides.
 
     ``dtype=None`` takes the materials' dtype, because the frozen
     ``simulation.make_source``, ``make_j_source``, ``make_port_source`` and
@@ -148,19 +156,28 @@ def uniform_source_table(grid, cell, component, waveform, n_steps, materials,
     with concrete_waveform_eval(waveform, grid.dt):
         times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
         samples = jax.vmap(waveform)(times)
+    if kind == "field" or (kind is None and native == "raw"):
+        from rfx.measurement.cut_fields import stored_field
+        samples = stored_field(samples, materials, component, cell)
     return source_table(
         samples, kind, native=native,
         volume=_uniform_cell_volume(grid),
         coefficient=lambda: e_update_coefficient_at(
-            materials, cell, component, grid.dt, periodic,
+            materials, cell, component, grid.dt, periodic_flags(grid) if periodic is None else periodic,
             **electric_grid_kwargs(grid)))
+
+
+def periodic_flags(grid):
+    """Per axis, whether the grid declares it periodic."""
+    axes = getattr(grid, "periodic_axes", "")
+    return tuple(axis in axes for axis in "xyz")
 
 
 def vacuum_source_table(samples, kind, dt, volume):
     """The disjoint research stepper updates homogeneous vacuum only."""
-    from rfx.core.yee import e_update_coeffs
+    from rfx.model.materials import drive_coefficient
     return source_table(samples, kind, volume=volume,
-                        coefficient=lambda: e_update_coeffs(1.0, 0.0, dt)[1])
+                        coefficient=lambda: drive_coefficient(1.0, 0.0, dt, host=False))
 
 
 def field_source_samples(waveform, n_steps, dt, *, dtype):
@@ -176,10 +193,8 @@ def field_source_samples(waveform, n_steps, dt, *, dtype):
 def current_source_samples(grid, waveform_fn, n_steps, *, dtype):
     """The current moment ``I(t)`` in A·m at the ``n_steps`` step times
     ``t = coefficient_dtype(n)*dt``, promoted by dt, before ``Cb/dV`` normalisation."""
-    from rfx.sources._sampling import concrete_waveform_eval
-    with concrete_waveform_eval(waveform_fn, grid.dt):
-        times = jnp.arange(n_steps, dtype=jnp.promote_types(dtype, jnp.float32)) * grid.dt
-        return jax.vmap(waveform_fn)(times)
+    from rfx.sources.port_drive import drive_samples
+    return drive_samples(waveform_fn, grid.dt, n_steps, dtype)
 
 
 def current_source_cb(eps_r_c, sigma_c, dt):
@@ -196,7 +211,22 @@ def current_source_cb(eps_r_c, sigma_c, dt):
     """
     eps_r = jnp.asarray(eps_r_c)
     sigma = jnp.asarray(sigma_c)
-    return (dt / EPS_0) / (eps_r + sigma * (dt / (2.0 * EPS_0)))
+    return (dt / EPS_0) / (eps_r + rounded_value(sigma * (dt / (2.0 * EPS_0))))
+
+
+def uniform_source_cb(eps, sigma, dt):
+    """The uniform E update's own Cb of an edge, rounded in a compiled call as in a plain one."""
+    from rfx.core.yee import _ca_cb_eps_r_units, e_update_coeffs, si_value_eps_r_grad
+
+    if not any(isinstance(value, jax.Array) for value in (eps, sigma)):
+        return e_update_coeffs(eps, sigma, dt)[1]
+
+    def coefficient(eps_r, sigma, dt):
+        permittivity = rounded_value(jax.lax.optimization_barrier(eps_r) * EPS_0)
+        loss = rounded_value(rounded_value(sigma * dt) / rounded_value(2.0 * permittivity))
+        return dt / rounded_value(permittivity * rounded_value(1.0 + loss))
+
+    return si_value_eps_r_grad(coefficient, lambda *args: _ca_cb_eps_r_units(*args)[1], eps, sigma, dt)
 
 
 def current_source_volume(grid, position_ijk, component):
@@ -225,6 +255,8 @@ def current_source_volume(grid, position_ijk, component):
         if _a == p_axis:
             _w = (jnp.asarray(_profiles[_a])[_idx[_a]] if grid_traced
                   else float(np.asarray(_profiles[_a])[_idx[_a]]))
+        elif _idx[_a] == 0 and "xyz"[_a] in getattr(grid, "wrapped_axes", ""):
+            _w = 0.5 * (_profiles[_a][-1] + _profiles[_a][0])
         elif grid_traced:
             _w = e_node_dual_spacing_at(jnp.asarray(_profiles[_a]), _idx[_a])
         else:
@@ -271,9 +303,12 @@ def make_current_source(grid: NonUniformGrid, position_ijk: Sequence[int], compo
         current_source_samples(grid, waveform_fn, n_steps, dtype=dtype), amplitude_kind,
         native="cb_over_dv", volume=dV,
         coefficient=lambda: e_update_coefficient_at(
-            materials, (i, j, k), component, grid.dt, periodic=tuple(a in grid.periodic_axes for a in "xyz"), host=True, grid=grid))
+            materials, (i, j, k), component, grid.dt, periodic=grid.step_periodic, host=True, grid=grid))
 
     waveform_out = waveform if any_traced or is_tracer(waveform) else np.array(waveform)
+    if amplitude_kind == "field":
+        from rfx._internal._uniform_specs import FieldSourceSpec
+        return FieldSourceSpec(i, j, k, component, waveform_out)
     return (i, j, k, component, waveform_out)
 
 
@@ -362,84 +397,17 @@ def subgrid_source_tables(requests, grid, materials, n_steps, *, high_wall, nati
     return fine, coarse
 
 
-def edge_in_absorber_pad(grid, cell, component=None):
-    """Whether the UPML update on this edge carries an absorber conductivity.
+def resolve_run_sources(queue, materials, sheet=None):
+    """Resolve after all stamps, and after the run's tensor operands and sheet operator are known.
 
-    The UPML E update of a component uses only the conductivities of the
-    axes perpendicular to it, so an edge inside the pad of its own axis
-    alone keeps the interior coefficient. ``component=None`` asks about any
-    pad (a launch that drives more than one component).
+    ``sheet`` is the run's impedance-sheet operator: its edges are stepped by
+    the sheet's law, and a drive there takes its coefficient from it.
     """
-    axes = getattr(grid, "cpml_axes", "xyz")
-    own = component[-1] if component else None
-    return any(axis in axes and axis != own and (
-        cell[a] < getattr(grid, f"pad_{axis}_lo", 0) or
-        cell[a] >= grid.shape[a] - getattr(grid, f"pad_{axis}_hi", 0))
-        for a, axis in enumerate("xyz"))
-
-
-def _refuse_pad_edge(grid, cell, label, component=None):
-    if edge_in_absorber_pad(grid, cell, component):
-        raise RfxRefusal(
-            f"{label} edge {tuple(cell)} lies inside a UPML absorber pad; "
-            "its source coefficient does not include the absorber operator. "
-            "Move the source/port edge into the interior.")
-
-
-def upml_active(sim, grid):
-    """Whether the run's E update is the UPML one on the whole grid."""
-    return sim._boundary == "upml" and grid.cpml_layers > 0
-
-
-def drive_materials(materials, sim, grid):
-    """The materials a drive or element reads its edge coefficient from.
-
-    Under UPML the step's E coefficient is the UPML form on every edge, so
-    the readers take that branch (``source_upml``), with the attached
-    tensor's float32 diagonal when there is one. Elsewhere the materials
-    are returned unchanged.
-    """
-    if not upml_active(sim, grid):
-        return materials
-    return materials._replace(components=replace(
-        materials.components, source_upml=True))
-
-
-def resolve_run_sources(queue, materials, sim, grid):
-    """Resolve after all stamps and after the run's tensor operands are attached."""
-    upml = upml_active(sim, grid)
-    undriven = set()
-    if upml:
-        from rfx.sources.sources import _wire_port_cells, wire_port_from_entry
-        from rfx.sources.msl_port import _msl_yz_cells, msl_port_from_entry
-        for n, port in enumerate(sim._ports):
-            cells = (_wire_port_cells(grid, wire_port_from_entry(port))
-                     if port.extent is not None else
-                     [field_index(grid, port.position, port.component)])
-            prescribed = (port.is_soft_source
-                          and port.amplitude_kind == "field")
-            if prescribed or not getattr(port, "excite", True):
-                undriven.update((tuple(int(c) for c in cell), port.component)
-                                for cell in cells)
-                continue
-            for cell in cells:
-                _refuse_pad_edge(grid, cell, f"source/port[{n}]", port.component)
-        for n, port in enumerate(sim._msl_ports):
-            for cell in _msl_yz_cells(grid, msl_port_from_entry(port)):
-                _refuse_pad_edge(grid, cell, f"msl_port[{n}]")
-        for n, port in enumerate(sim._floquet_ports):
-            position = [length / 2 for length in sim._domain]
-            position["xyz".index(port.axis)] = port.position
-            _refuse_pad_edge(grid, grid.position_to_index(tuple(position)),
-                             f"floquet_port[{n}]")
-    sources = queue.resolve(drive_materials(materials, sim, grid))
-    if upml:
-        for source in sources:
-            cell = (int(source.i), int(source.j), int(source.k))
-            if (cell, source.component) not in undriven:
-                _refuse_pad_edge(grid, cell, f"{source.component} source",
-                                 source.component)
-    return sources
+    from rfx.measurement.cut_fields import stored_field
+    from rfx.model.floquet_source import FloquetSheet
+    from rfx.model.materials import with_sheet_law
+    return [src._replace(waveform=stored_field(src.waveform, materials, src.component, tuple(src[:3])))
+            if isinstance(src, FloquetSheet) else src for src in queue.resolve(with_sheet_law(materials, sheet))]
 
 
 def dispersive_drive_model(materials, debye_spec, lorentz_spec, grid=None, *,
@@ -466,25 +434,19 @@ def debye_pole_term(drive_model, cell, component, dt):
     sigma*dt/2)``, so ``sum(beta)`` equals a conductivity ``2*sum(beta)/dt``.
     It does not depend on eps_inf or sigma, so it stays a host constant
     under a traced override."""
-    import jax
-    from rfx.model.materials import EdgePoles
-    c = getattr(drive_model, "components", None)
-    with jax.ensure_compile_time_eval():
-        debye = c.at(cell, dt)[0] if isinstance(c, EdgePoles) else None
-        if debye is None:
-            return 0.0
-        axis = {"ex": 0, "ey": 1, "ez": 2}[str(component).lower()]
-        return 2.0 * float(debye[1][axis].sum()) / float(dt)
+    from rfx.model.materials import debye_share_at
+    share = debye_share_at(drive_model, cell, component, dt)
+    return 0. if share is None else 2. * share
 
 
-def tensor_replaced_edges(materials, *, aniso_eps=None, aniso_inv_eps=None, upml=False):
+def tensor_replaced_edges(materials, *, aniso_eps=None, aniso_inv_eps=None):
     """Audit predicate: edges whose tensor epsilon differs from the plain edge.
 
     This observes finished kernel operands, including the same final stamps.
     It does not refuse sources or change smoothing. Compare inverse values
     for Stage 2 so a frozen PEC edge (inverse=0) remains representable.
     """
-    baseline = materials.components.upml_eps if upml else materials.components.eps_update
+    baseline = materials.components.eps_update
     if aniso_inv_eps is not None:
         return tuple(tensor != 1.0 / plain for tensor, plain in
                      zip(aniso_inv_eps, baseline))

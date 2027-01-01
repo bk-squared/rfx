@@ -98,7 +98,8 @@ def test_order4_fenced_cpml():
         sim.run(n_steps=10, skip_preflight=True)
 
 
-def test_order4_fenced_nonuniform():
+@pytest.mark.parametrize("entry, options", [("run", {"skip_preflight": True}), ("run", {}), ("forward", {})])
+def test_order4_fenced_nonuniform(entry, options):
     """stencil_order=4 on a non-uniform (graded) mesh raises."""
     dz = np.full(20, 0.001)
     sim = Simulation(
@@ -107,7 +108,7 @@ def test_order4_fenced_nonuniform():
     )
     sim.add_source((0.008, 0.008, 0.01), component="ez")
     with pytest.raises(NotImplementedError, match="stencil_order=4"):
-        sim.run(n_steps=10, skip_preflight=True)
+        getattr(sim, entry)(n_steps=10, **options)
 
 
 def test_order4_fenced_dispersive():
@@ -148,8 +149,8 @@ def test_order4_cfl_derated():
         wire_port_sparams=[], lumped_port_sparams=[], lumped_rlc=[],
         kerr_chi3=None, field_dtype=None, mag_sources=[],
     )
-    setup2 = _build_step_setup(grid, mats, stencil_order=2, **common)
-    setup4 = _build_step_setup(grid, mats, stencil_order=4, **common)
+    setup2 = _build_step_setup(grid, mats, n_steps=1, stencil_order=2, **common)
+    setup4 = _build_step_setup(grid, mats, n_steps=1, stencil_order=4, **common)
 
     assert setup2.dt == grid.dt, "order=2 dt must equal the undertated grid.dt"
     assert setup4.dt == pytest.approx(grid.dt * _ORDER4_CFL_FACTOR, rel=1e-9)

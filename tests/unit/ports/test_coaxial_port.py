@@ -218,6 +218,132 @@ def test_coaxial_tem_reference_plane_cartesian_adapter_recovers_tem_fields():
     np.testing.assert_allclose(s11, gamma, rtol=2e-3, atol=2e-3)
 
 
+def _tem_plane(x, y, inner, outer):
+    """E (V/m) and H of a 1 V wave in an air line, zero inside the two conductors."""
+    import numpy as np
+
+    r2 = x[:, None] ** 2 + y[None, :] ** 2
+    inside = (r2 > inner**2 * (1 - 1e-9)) & (r2 < outer**2 * (1 + 1e-9))
+    e = np.where(inside, 1.0 / np.maximum(r2, 1e-30) / np.log(outer / inner), 0.0)
+    return e * x[:, None], e * y[None, :]
+
+
+@pytest.mark.parametrize("cells", [2, 4])
+def test_cartesian_plane_vi_keeps_the_samples_on_the_conductors_at_every_place(cells):
+    import numpy as np
+
+    eta, inner, outer, d = 376.730313668, 1e-3, 4e-3, 1e-3 / cells
+    half = 5 * cells
+    voltages, matches = [], []
+    for shift in range(20):
+        middle = half + 1 + shift
+        axis = np.arange(middle + half + 1) * d
+        y = np.arange(-half, half + 1) * d
+        eu, ev = _tem_plane((np.arange(axis.size) - middle) * d, y, inner, outer)
+        got = coaxial_tem_reference_plane_vi_from_cartesian_plane(
+            axis, y, eu, ev, -ev / eta, eu / eta, center_u_m=axis[middle], center_v_m=0.0,
+            inner_radius=inner, outer_radius=outer, eps_r=1.0)
+        assert got.radial_positions_m.size == 3 * cells + 1
+        voltages.append(abs(got.vi.voltage))
+        matches.append(abs(coaxial_tem_reference_plane_s11(
+            got.vi.voltage, got.vi.current, eta * np.log(outer / inner) / (2 * np.pi))))
+    assert np.ptp(voltages) < 1e-9
+    assert max(matches) < {2: 1e-2, 4: 2e-3}[cells]
+
+
+def test_cartesian_plane_vi_covers_the_gap_when_no_node_lies_on_a_conductor():
+    import numpy as np
+
+    eta, inner, outer, d = 376.730313668, 1.1e-3, 4.15e-3, 0.25e-3
+    axis = np.arange(-20, 21) * d
+    eu, ev = _tem_plane(axis, axis, inner, outer)
+    got = coaxial_tem_reference_plane_vi_from_cartesian_plane(
+        axis, axis, eu, ev, -ev / eta, eu / eta, center_u_m=0.0, center_v_m=0.0,
+        inner_radius=inner, outer_radius=outer, eps_r=1.0)
+    assert abs(got.vi.voltage) == pytest.approx(1.0, abs=5e-3)
+
+
+def test_one_sample_in_the_gap_gives_the_whole_voltage_and_none_is_refused():
+    import numpy as np
+
+    axis = np.arange(-8, 9) * .5e-3
+    eu, ev = _tem_plane(axis, axis, 1.2e-3, 1.8e-3)
+
+    def read(inner, outer):
+        return coaxial_tem_reference_plane_vi_from_cartesian_plane(
+            axis, axis, eu, ev, -ev, eu, center_u_m=0.0, center_v_m=0.0,
+            inner_radius=inner, outer_radius=outer, eps_r=1.0)
+
+    assert abs(read(1.2e-3, 1.8e-3).vi.voltage) == pytest.approx(1.0, rel=1e-12)
+    with pytest.raises(ValueError, match="no sample of the plane lies in the coax gap"):
+        read(1.6e-3, 1.9e-3)
+
+
+@pytest.mark.parametrize("widths,node", [
+    (None, 16),
+    ([.5, .4, .3, .4] + [.5] * 24 + [.4, .3, .4, .5], 16),
+], ids=["uniform", "graded"])
+def test_a_matched_wave_on_the_built_line_reads_no_reflection(widths, node):
+    """The mode of the line as the cells fill it: 1 V, the current of its own impedance, on 0.5 mm cells."""
+    import numpy as np
+
+    from rfx.grid import Grid
+    from rfx.model.coax_mesh import feed_mesh
+    from rfx.model.coax_stamp import _coaxial_tem_edge_profile, coaxial_built_line_impedance
+    from rfx.sources.coaxial_port import extract_coaxial_plane_vi_from_dft
+
+    d, eta, inner, outer = .5e-3, 376.730313668, .8e-3, 3.2e-3
+    if widths is None:
+        grid = Grid(freq_max=1e9, domain=(16e-3, 16e-3, 2e-3), dx=d, cpml_layers=0)
+        centre = node * d
+    else:
+        cells = np.array(widths) * 1e-3
+        sim = Simulation(freq_max=1e9, domain=(cells.sum(), cells.sum(), 2e-3), dx=d, boundary="pec",
+                         dx_profile=cells, dy_profile=cells)
+        grid, centre = sim._build_nonuniform_grid(), float(cells[:node].sum())
+    port = CoaxialPort(position=(centre, centre, 0.0), face="bottom", pin_length=d,
+                       pin_radius=inner, outer_radius=outer, impedance=50., excitation=None)
+    mesh = feed_mesh(grid, port)
+    ex, ey = _coaxial_tem_edge_profile(mesh, port, 0, outer)
+    planes = dict(ex_dft=ex, ey_dft=ey, hx_dft=-ey / eta, hy_dft=ex / eta)
+    got = extract_coaxial_plane_vi_from_dft(grid=grid, port=port, plane_axial_index=1, eps_r=1.0, **planes)
+    assert got.vi.voltage == pytest.approx(1.0, rel=1e-6)
+    assert abs(coaxial_tem_reference_plane_s11(
+        got.vi.voltage, got.vi.current, coaxial_built_line_impedance(mesh, ex, ey, 1.0))) < 5e-3
+    with pytest.raises(ValueError, match="identical shapes"):
+        extract_coaxial_plane_vi_from_dft(
+            grid=grid, port=port, plane_axial_index=1, eps_r=1.0, **dict(planes, ex_dft=np.stack([ex, ex])))
+
+
+def test_graded_coax_gap_voltage_uses_each_ex_edge_length():
+    import numpy as np
+
+    from rfx.model.coax_mesh import feed_mesh
+    from rfx.model.coax_stamp import coax_conductor_cells
+    from rfx.sources.coaxial_port import coaxial_line_plane_voltage_jnp, extract_coaxial_plane_vi_from_dft
+
+    widths = np.full(32, .5e-3)
+    widths[19:21] = .7e-3
+    sim = Simulation(freq_max=1e9, domain=(widths.sum(), 16e-3, 2e-3),
+                     dx=.5e-3, dx_profile=widths, boundary="pec")
+    grid = sim._build_nonuniform_grid()
+    port = CoaxialPort(position=(8e-3, 8e-3, 0.), face="bottom", pin_length=.5e-3,
+                       pin_radius=.8e-3, outer_radius=3.2e-3, impedance=50., excitation=None)
+    ex = np.zeros((2, *grid.shape[:2]))
+    ex[0, 19, 16] = ex[1, 18, 16] = 1000.
+    zeros = np.zeros_like(ex)
+    read = extract_coaxial_plane_vi_from_dft(
+        grid=grid, port=port, plane_axial_index=1, ex_dft=ex, ey_dft=zeros, hx_dft=zeros, hy_dft=zeros)
+    np.testing.assert_allclose(read.vi.voltage, [.7, .5])
+
+    mesh = feed_mesh(grid, port)
+    metal = coax_conductor_cells(mesh, port, port.outer_radius)
+    voltage = coaxial_line_plane_voltage_jnp(
+        mesh, ex, center_xy=port.position[:2], pin_radius=port.pin_radius, outer_radius=port.outer_radius,
+        pec_cell_mask=np.broadcast_to(metal[:, :, None], grid.shape), plane_index=1)
+    np.testing.assert_allclose(voltage, [.7, .5])
+
+
 def test_coaxial_tem_reference_plane_vi_validates_sampling_geometry():
     import numpy as np
 

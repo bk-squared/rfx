@@ -436,13 +436,9 @@ def test_refplane_registers_two_planes_per_port_with_phase0_geometry():
     Hand-derived indices for the canonical thru (dx=0.5mm, CPML pad 8 on
     x/y, PEC z_lo): port 1 at x=8mm -> i=24; planes at 9.5/11.0mm ->
     27/30; port 2 at 24mm -> i=56; planes at 22.5/21.0mm -> 53/50.  Ampere
-    loop legs half a cell outside the trace bbox (y 7.5..12.5mm -> j
-    23..33 realized; z 1.0..1.5mm -> k 2): Hz columns at j=22/34 spanning
-    k=[2,4), Hy rows at k=1/3 spanning j=[23,35) — the Phase-0 probe
-    layout with the hi leg one node out (#931: the trace footprint is
-    sampled CLOSED, so the drawn 5.0 mm strip realizes y 23..33 where the
-    old half-open rule stopped at 32, and the loop leg half a cell outside
-    the bbox follows it).
+    loop legs half a cell outside the nodes of the trace (y 7.5..12.5mm ->
+    j 23..33; z 1.0mm -> k 2). H index n stands at n + 1/2, so the Hz
+    columns are j=22/33 over k=[2,3) and the Hy rows k=1/2 over j=[23,34).
     """
     raw = _raw_drive(_build_thru(reference_plane_cells=3))
     rp = raw["wire_refplane"]
@@ -461,10 +457,10 @@ def test_refplane_registers_two_planes_per_port_with_phase0_geometry():
         assert spec.n_cells_outboard == (3 if key[1] == 0 else 6)
         assert (spec.e_lo, spec.e_hi) == (0, 2)
         assert spec.third_index == PADDED_Y_10MM_INDEX
-        assert (spec.u_lo_leg, spec.u_hi_leg) == (22, 34)
-        assert (spec.v_lo_leg, spec.v_hi_leg) == (1, 3)
-        assert (spec.u_span_lo, spec.u_span_hi) == (23, 35)
-        assert (spec.v_span_lo, spec.v_span_hi) == (2, 4)
+        assert (spec.u_lo_leg, spec.u_hi_leg) == (22, 33)
+        assert (spec.v_lo_leg, spec.v_hi_leg) == (1, 2)
+        assert (spec.u_span_lo, spec.u_span_hi) == (23, 34)
+        assert (spec.v_span_lo, spec.v_span_hi) == (2, 3)
         assert spec.hu_component == "hy" and spec.hv_component == "hz"
 
     for _, accs in rp:
@@ -518,16 +514,11 @@ def test_refplane_requires_pec_trace_at_plane():
         _raw_drive(sim)
 
 
-def test_forward_bitwise_unaffected_by_optin():
-    """#2454: the former bitwise lock pinned an accepted, dropped input."""
-    with pytest.raises(ValueError) as error:
-        _build_thru(reference_plane_cells=3).forward(
-            n_steps=64, port_s11_freqs=_FREQS, skip_preflight=True)
-    assert str(error.value) == (
-        "forward() does not form reference-plane S-parameters: "
-        "add_port(reference_plane_cells=...) is set on port 0; "
-        "use run(compute_s_params=True) for reference-plane S, "
-        "or remove the option for forward()")
+def test_forward_reads_the_planes():
+    """#2454: forward() once accepted the option and dropped it, then refused it; now the planes are read."""
+    plain, planes = (np.asarray(_build_thru(reference_plane_cells=cells).forward(
+        n_steps=64, port_s11_freqs=_FREQS, skip_preflight=True).s_params) for cells in (None, 3))
+    assert np.max(np.abs(planes[1, 0] - plain[1, 0])) > 1e-6
 
 
 def test_run_short_diagonals_byte_frozen_offdiagonals_move():
@@ -679,7 +670,7 @@ def test_preflight_partial_optin_advisory():
     partial = report.by_code("refplane_partial_optin")
     assert partial, (
         f"expected refplane_partial_optin, got {[i.code for i in report]}")
-    assert any("legacy" in i for i in partial)
+    assert any("refuses" in i for i in partial)
 
 
 def test_preflight_silent_at_n10_all_opted():

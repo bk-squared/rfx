@@ -19,10 +19,10 @@ TEST_DT = 1.7e-12
 
 POLICIES = {
     'pole_mask': (False, False),
-    'debye_ca': (1., 1.), 'debye_cb': ('dt/eps0', 'dt/eps0'),
-    'debye_cc': ('1/eps0', '1/eps0'), 'debye_alpha': (0., 0.),
+    'debye_loss': (0., 0.), 'debye_cb': ('dt/eps0', 'dt/eps0'),
+    'debye_cc': ('1/eps0', '1/eps0'), 'debye_relax': (1., 1.),
     'debye_beta': (0., 0.), 'debye_state': (0., 0.),
-    'lorentz_ca': (1., 1.), 'lorentz_cb': ('dt/eps0', 'dt/eps0'),
+    'lorentz_loss': (0., 0.), 'lorentz_cb': ('dt/eps0', 'dt/eps0'),
     'lorentz_cc': ('1/eps0', '1/eps0'), 'lorentz_damping': (1., 1.),
     'lorentz_restoring': (1., 1.), 'lorentz_c': (0., 0.), 'lorentz_state': (0., 0.),
     'eps_r': (1., 1.), 'mu_r': (1., 1.), 'sigma': (0., 0.),
@@ -302,6 +302,7 @@ def test_device_selection_is_not_spatial_placement():
 
 
 PLACEMENT_ALLOWLIST = {
+    ('model/materials.py', 'e_update_coefficient_at', 'cell_component_e_materials(materials, cell, component, periodic, high_wall=unpadded_high_walls(model_grid), cell_sizes=electric_cell_sizes(model_grid), device=coefficient_device())'): (1, 'Gathered cell scalars placed on the default device before the port and source drive coefficient is formed, so its divisions keep the device arithmetic; no whole-grid array is placed.'),
     ('runners/_distributed_common.py', 'init_cpml_slabs', "jnp.zeros((n_devices * shape[0], *shape[1:]), jnp.float32, device=NamedSharding(mesh, P('x')))"): (1, 'Single-device field-order CPML state placed per rank (#952).'),
     ('runners/distributed_nu.py', 'shard_cpml_state_x_slab', 'shard_stacked(value, shd)'): (1, 'Merge rank into field-order x for the shared CPML kernel (#952).'),
     ('runners/_distributed_ntff.py', 'initial', "jax.device_put(jnp.zeros((self.n_devices, self.capacity), self.dtype), NamedSharding(self.mesh, P('x')))"): (1, 'NTFF observer buffer; source/observer packing is step 3c.'),

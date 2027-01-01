@@ -89,6 +89,12 @@ def _measure(n, *, box, checkpoint, k=None, occupancy=False, graded=False, preci
     return row
 
 
+SHORT, LONG = 800, 12800
+"""Record lengths of the slopes. The compiled size also moves by up to 5.2 kB with the length without growing (JAX 0.11.1,
+16 segments, 800 to 6400 steps). Over 800 steps that is 6.4 B per step, more than the lower bar allows; over 12,000
+steps 0.4."""
+
+
 def _assert_slope(label, estimated, compiled):
     ratio = estimated / compiled
     print("AD_TAPE_B1 " + json.dumps(dict(row=label, est_slope=estimated,
@@ -269,7 +275,10 @@ def test_carry_contract(feature, graded):
 
 @pytest.mark.parametrize("n_steps", (80, 160))
 def test_box_incident_line_is_resident_not_per_step_tape(n_steps):
-    """Six write windows plus one frequency's four complex64 NTFF phases determine the tape-step bytes."""
+    """Six write windows plus one frequency's four complex64 NTFF phases determine the tape-step bytes.
+
+    The index of the step is an int32 array over the whole run, however the run is segmented.
+    """
     from rfx.sources.tfsf import tfsf_from_declaration
 
     sim, grid, corners, _ = _scene()
@@ -278,8 +287,65 @@ def test_box_incident_line_is_resident_not_per_step_tape(n_steps):
     arrays = [getattr(state, name) for name in ("ex", "ey", "ez", "hx", "hy", "hz")]
     expected_resident = sum(math.prod(a.shape) * a.dtype.itemsize for a in arrays)
     estimate = sim.estimate_ad_memory(n_steps, checkpoint=False, design_box=corners)
-    assert estimate.ad_fixed_gb == (192 * math.prod(grid.shape) + expected_resident) * 1e-9
-    assert estimate.tape_step_bytes == 6 * 8**3 * 4 + 1 * 4 * 8
+    assert estimate.ad_fixed_gb == (192 * math.prod(grid.shape) + expected_resident + 4 * n_steps) * 1e-9
+    assert estimate.tape_step_bytes == 6 * 8**3 * 4 + phase_copies() * 4 * 8
+
+
+def phase_copies():
+    """The compiled program keeps the phase of the six far-field faces once, and once per face from JAX 0.12.1."""
+    from rfx._runtime_floor import _version_key
+
+    return 6 if _version_key(jax.__version__) >= _version_key("0.12.1") else 1
+
+
+@pytest.mark.parametrize("segments", (None, 8))
+def test_a_small_box_with_many_far_field_frequencies_grows_as_compiled(segments):
+    """Fifty phases of 32 bytes weigh as much as the six windows of 4**3 cells.
+
+    Six phases counted for one, or one for six, would read 3.6 or 0.3 times the growth. In segments the compiler's
+    layout moves it by up to 3 %.
+    """
+    from rfx.sources.sources import GaussianPulse
+
+    corners = ((.010, .008, .006), (.014, .012, .010))
+    rows = []
+    for n in (1600, 4800):
+        sim = Simulation(freq_max=16e9, domain=(.024, .020, .016), dx=.002, boundary="cpml", cpml_layers=5)
+        sim.add_source((.004, .010, .008), "ez", amplitude_kind="field", waveform=GaussianPulse(f0=8e9, bandwidth=.8))
+        sim.add_ntff_box((.006, .006, .006), (.018, .014, .012), freqs=np.linspace(6e9, 9e9, 50))
+        grid = sim._build_realized_grid()
+        bounds = sim._design_box_bounds_from_corners(grid, corners)
+        shape = tuple(bounds[2 * a + 1] - bounds[2 * a] for a in range(3))
+
+        def objective(value):
+            result = sim.forward(design_box=corners, design_eps_override=jnp.full(shape, value),
+                                 design_sigma_override=jnp.full(shape, .01 * value), n_steps=n,
+                                 checkpoint=False, checkpoint_segments=segments, skip_preflight=True)
+            far = compute_far_field(result.ntff_data, result.ntff_box, grid,
+                                    jnp.array([jnp.pi / 2]), jnp.array([jnp.pi]))
+            return jnp.sum(jnp.abs(far.E_theta) ** 2)
+
+        with jax.default_device(jax.devices("cpu")[0]):
+            memory = jax.jit(jax.value_and_grad(objective)).lower(jnp.float32(2.)).compile().memory_analysis()
+        estimate = sim.estimate_ad_memory(n, checkpoint=False, checkpoint_segments=segments, design_box=corners)
+        rows.append((estimate.ad_segmented_gb * 1e9 if segments else estimate.ad_full_gb * 1e9,
+                     memory.argument_size_in_bytes + memory.output_size_in_bytes
+                     + memory.temp_size_in_bytes - memory.alias_size_in_bytes))
+        jax.clear_caches()
+    (low, held), (high, more) = rows
+    assert high - low == pytest.approx(more - held, rel=.05 if segments else .001)
+
+
+@pytest.mark.parametrize("version, faces", [("0.10.2", 1), ("0.11.1", 1), ("0.12.1", 6), ("0.12.2.1", 6),
+                                            ("0.13.0rc1", 6)])
+def test_the_estimate_counts_the_phases_of_the_installed_jax(version, faces, monkeypatch):
+    from rfx.api._ad_memory_model import box_observation_residual_bytes, ntff_phase_faces
+
+    monkeypatch.setattr(jax, "__version__", version)
+    assert len(ntff_phase_faces()) == faces
+    leaves = [dict(name=f"ntff.{axis}_{side}", bytes=3 * 40 * 30 * 4 * 8, shape=(3, 40, 30, 4))
+              for axis in "xyz" for side in ("lo", "hi")]
+    assert box_observation_residual_bytes(leaves) == faces * 3 * 4 * 8
 
 
 def test_ad_memory_tape_terms():
@@ -295,14 +361,14 @@ def test_ad_memory_tape_terms():
                   dict(box=True, checkpoint=False, k=40, graded=True)))
     for case in cases:
         label = json.dumps(case, sort_keys=True)
-        a, b = (_measure(n, **case) for n in (800, 1600))
-        est_slope = (b["estimate_bytes"] - a["estimate_bytes"]) / 800
-        compiled_slope = (b["compiled_bytes"] - a["compiled_bytes"]) / 800
+        a, b = (_measure(n, **case) for n in (SHORT, LONG))
+        est_slope = (b["estimate_bytes"] - a["estimate_bytes"]) / (LONG - SHORT)
+        compiled_slope = (b["compiled_bytes"] - a["compiled_bytes"]) / (LONG - SHORT)
         _assert_slope(label, est_slope, compiled_slope)
         if case.get("k") in (8, 16) and case["checkpoint"]:
             pairs[case["box"], case["k"]] = (
-                a["estimate_bytes"] - 800 * est_slope,
-                a["compiled_bytes"] - 800 * compiled_slope)
+                a["estimate_bytes"] - SHORT * est_slope,
+                a["compiled_bytes"] - SHORT * compiled_slope)
         jax.clear_caches()
     for box in (False, True):
         a, b = pairs[box, 8], pairs[box, 16]

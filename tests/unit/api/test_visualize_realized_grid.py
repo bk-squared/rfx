@@ -41,6 +41,25 @@ def test_geometry_slice_draws_realized_cell_widths(graded_axis):
         plt.close(fig)
 
 
+def test_geometry_slice_draws_a_body_where_it_was_declared_behind_an_absorber():
+    from rfx.visualize import plot_geometry_2d_slice
+
+    sim = Simulation(freq_max=10e9, domain=(0.02, 0.016, 0.012), dx=1e-3, boundary="cpml", cpml_layers=6)
+    sim.add_material("dielectric", eps_r=4.0)
+    sim.add(Box((0.005, 0.004, 0), (0.012, 0.010, 0.012)), material="dielectric")
+    fig = plot_geometry_2d_slice(sim, axis=2)
+    try:
+        image = fig.axes[0].images[0]
+        x0, x1, y0, y1 = image.get_extent()
+        rows, columns = np.nonzero(np.asarray(image.get_array()) > 2)
+        ny, nx = image.get_array().shape
+        x = x0 + np.array([columns.min(), columns.max() + 1]) * (x1 - x0) / nx
+        y = y0 + np.array([rows.min(), rows.max() + 1]) * (y1 - y0) / ny
+        np.testing.assert_allclose([*x, *y], [5, 12, 4, 10], atol=1e-6)
+    finally:
+        plt.close(fig)
+
+
 def test_rasterized_slice_and_stack_exclude_bounding_nodes():
     from rfx.visualize import plot_rasterized_slice, plot_stack_profile
 
@@ -82,6 +101,41 @@ def test_radiation_pattern_clips_and_shifts_decibels():
                                    [0.0, 0.0, 1.0, -threshold_db], atol=1e-10)
     finally:
         plt.close(fig)
+
+
+@pytest.mark.parametrize("kind", ["pattern", "rcs"])
+def test_polar_plot_draws_the_opposite_cut_or_leaves_it_empty(kind):
+    from rfx.measurement.farfield import FarFieldResult
+    from rfx.rcs import RCSResult
+    from rfx.visualize import plot_radiation_pattern, plot_rcs
+
+    theta = np.radians([30.0, 60.0, 90.0])
+    phi = np.radians([0.0, 90.0, 180.0, 270.0])
+    level = np.array([[-3.0, -9.0, -20.0, -9.0], [-1.0, -9.0, -15.0, -9.0], [0.0, -9.0, -12.0, -30.0]])
+
+    def curves(columns, phi_idx):
+        power = 10 ** (level[None][:, :, columns] / 10)
+        if kind == "pattern":
+            fig = plot_radiation_pattern(FarFieldResult(
+                np.sqrt(power) + 0j, 0j * power, theta, phi[columns], np.array([1e9])), phi_idx=phi_idx)
+        else:
+            fig = plot_rcs(RCSResult(
+                freqs=np.array([1e9]), theta=theta, phi=phi[columns], rcs_dbsm=10 * np.log10(power),
+                rcs_linear=power, monostatic_rcs=np.array([0.0])), phi_idx=phi_idx)
+        out = [(np.degrees(line.get_xdata()), line.get_ydata()) for line in fig.axes[0].lines]
+        plt.close(fig)
+        return out
+
+    for phi_idx, expected_near, expected_far in (
+        (0, [37, 39, 40], [20, 25, 28]), (3, [40, 40, 19], [40, 40, 40]),
+    ):
+        (a, near), (b, far) = curves([0, 1, 2, 3], phi_idx)
+        np.testing.assert_allclose(a, [30, 60, 90])
+        np.testing.assert_allclose(b, [330, 300, 270])
+        np.testing.assert_allclose(near, expected_near, atol=1e-9)
+        np.testing.assert_allclose(far, expected_far, atol=1e-9)
+    np.testing.assert_allclose(curves([1], 0)[0][1], 40)
+    assert len(curves([0, 1], 0)) == 1
 
 
 @pytest.mark.parametrize("three_dimensional", [True, False])

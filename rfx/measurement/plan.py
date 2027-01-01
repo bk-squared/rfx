@@ -28,7 +28,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx._internal._grid_metric import field_index
+from rfx._internal._grid_metric import field_index, plane_index
+from rfx.measurement.plane_records import dft_plane_shape
 from rfx.model.graded_admission import host_cells
 
 
@@ -469,10 +470,9 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
                                      e_time_offset=0., h_time_offset=0.),)))
     for i, entry in enumerate(sim._dft_planes):
         axis = 'xyz'.index(entry.axis)
-        point = [0.0, 0.0, 0.0]
-        point[axis] = entry.coordinate
-        index = _index(grid, tuple(point))[axis]
+        index = plane_index(grid, axis, entry.coordinate, entry.component)
         region = getattr(sim, '_dft_plane_regions', {}).get(entry.name)
+        dft_plane_shape(grid.shape, axis, region)
         channel = field_channel(entry.component,
                           _plane_nodes(grid, axis, index, entry.component, region), box=(axis, index, region),
                           e_time_offset=0., h_time_offset=0.)
@@ -546,9 +546,7 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
                                                     jnp.asarray(frequencies, dtype=jnp.float32))
                                                    if frequencies is not None else None)),
                             reference_planes=references,
-                            known_differences=(('NU port weights retain solver-store float32 rounding',) if nu else ())
-                            + (('wire reference planes belong to multi-drive scan, not diagonal forward',)
-                               if references else ()),
+                            known_differences=(('NU port weights retain solver-store float32 rounding',) if nu else ()),
                             availability=(('V/I unavailable in main scan; sampled in second scan when compute_s_params is on'
                                            if not nu else 'V/I unavailable in run without wire extent')
                                           if entry.extent is None and path.startswith('run') else 'sampled')))
@@ -556,9 +554,11 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
             from rfx.boundaries.pec import clear_edges
             edges = clear_edges(edges, list(live), component=entry.component)
     from .ports import waveguide_owners
-    owners.extend(waveguide_owners(sim, grid, n_steps, nu))
+    from rfx.stepping.step_count import uniform_drive_grid
+    drive_grid = uniform_drive_grid(grid, sim._stencil_order)
+    owners.extend(waveguide_owners(sim, drive_grid, n_steps, nu))
     supplied = {owner.id: owner for owner in calculator_owners}
-    if sim._coaxial_ports and path in ('run_uniform', 'fwd_uniform') and conductors is not None:
+    if sim._coaxial_ports and path in ('run_uniform', 'fwd_uniform', 'run_nonuniform', 'fwd_nonuniform') and conductors is not None:
         from .coax_port import port_owner
         owner = port_owner(sim, grid, conductors, frequencies)
         supplied.setdefault(owner.id, owner)
@@ -581,7 +581,7 @@ def _build_measurement_plan(sim, grid, *, n_steps, path, frequencies,
     ids = [o.id for o in owners]
     if len(ids) != len(set(ids)):
         raise ValueError('duplicate measurement owner id')
-    return MeasurementPlan(path, TimeBase(grid.dt, int(n_steps)), tuple(owners),
+    return MeasurementPlan(path, TimeBase(drive_grid.dt, int(n_steps)), tuple(owners),
                            known_differences=KERNEL_KNOWN_DIFFERENCES)
 
 

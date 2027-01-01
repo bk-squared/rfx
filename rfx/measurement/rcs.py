@@ -5,14 +5,83 @@ from __future__ import annotations
 import jax.numpy as jnp
 import numpy as np
 
+from rfx.boundaries.spec import declared_name
 from rfx.core.yee import MaterialArrays
+from rfx.errors import RfxRefusal
 from rfx.farfield import FarFieldResult, NTFFBox, _ntff_face_pads
 from rfx.grid import C0, Grid
-from rfx.measurement.farfield import compute_far_field
+from rfx.measurement.farfield import _StripAperture, _face_sample_offsets, compute_far_field
 from rfx.measurement.incident import measure_normal_incident_spectrum
 from rfx.rcs import RCSResult, ScatteringResponse
+from rfx.sources._tfsf_bounds import grid_pads
 from rfx.sources.tfsf import init_tfsf, is_oblique
 from rfx.stepping import run_uniform_loop as run
+
+
+def _volume_arrays(materials):
+    from rfx.model.volume_medium import magnetic_volumes, smoothed_volume
+    medium = smoothed_volume(materials)
+    if medium is None:
+        yield "eps_r", materials.eps_r, 1.
+        yield "sigma", materials.sigma, 0.
+    else:
+        for eps, sigma in zip(medium.eps, medium.sigma):
+            yield "eps_r", eps, 1.
+            yield "sigma", sigma, 0.
+        for support in medium.support():
+            for mask in support:
+                yield "pole coupling", mask, False
+    for mu in magnetic_volumes(materials):
+        yield "mu_r", mu, 1.
+
+
+def _target_cells(materials) -> dict[str, tuple[int, int]]:
+    """First and last cell of everything that is not vacuum, per axis; empty for a vacuum model."""
+    from rfx._traced_refusal import TracedStructureRefusal
+    from rfx.core.jax_utils import is_tracer
+    if any(is_tracer(a) for _, a, _ in _volume_arrays(materials)):
+        raise TracedStructureRefusal(
+            "ntff:numpy-postprocessing: compute_rcs requires concrete materials; "
+            "compute_rcs_jax takes traced surface data")
+    target = np.logical_or.reduce([np.asarray(a) != vacuum for _, a, vacuum in _volume_arrays(materials)])
+    if not target.any():
+        return {}
+    spans = (np.flatnonzero(target.any(axis=other)) for other in ((1, 2), (0, 2), (0, 1)))
+    return {axis: (int(cells[0]), int(cells[-1])) for axis, cells in zip("xyz", spans)}
+
+
+def _require_lit_target(cells, planes, *, tfsf_margin: int) -> None:
+    """Refuse a target that reaches out of the total field, where there is no incident wave."""
+    for axis, (lo, hi) in planes.items():
+        if cells and (cells[axis][0] < lo or cells[axis][1] + 1 > hi):
+            raise RfxRefusal(
+                f"compute_rcs: the incident wave exists only between cells {lo} and {hi - 1} along {axis}, and the "
+                f"target reaches from cell {cells[axis][0]} to cell {cells[axis][1]}. A part outside is not lit, "
+                f"and its scattering would be missing from the result. Lower tfsf_margin (now {tfsf_margin}) or "
+                "enlarge the domain, so that the target lies between these cells with one vacuum cell on each side."
+            )
+
+
+def _require_enclosed_target(cells, box, axes, *, ntff_offset: int) -> None:
+    """Refuse a surface that cuts or misses the target: each of its samples lies outside the target's edges."""
+    low, high = _face_sample_offsets(box)
+    moves = {}
+    for axis in axes if cells else "":
+        first, last = cells[axis]
+        lo, hi = (int(getattr(box, f"{'ijk'['xyz'.index(axis)]}_{side}")) for side in ("lo", "hi"))
+        moves.update({f"{axis}_lo": lo + high - (first - 1), f"{axis}_hi": last + 1 - (hi + low)})
+    cut = {face: cells_in for face, cells_in in moves.items() if cells_in > 0}
+    if cut:
+        largest = ntff_offset - max(cut.values())
+        remedy = (f"Use ntff_offset={largest} or smaller" if largest > 0 else
+                  "Enlarge the domain: no ntff_offset leaves room between the target and the absorber")
+        spans = ", ".join(f"{axis} {first} to {last}" for axis, (first, last) in cells.items())
+        raise RfxRefusal(
+            "compute_rcs: the surface that collects the scattered field does not enclose the target. Faces that cut "
+            f"or miss it at ntff_offset={ntff_offset}: {', '.join(cut)} (target cells: {spans}). What lies outside "
+            f"the surface is missing from the cross section. {remedy}. A larger ntff_offset moves the x faces away "
+            "from the target and the y and z faces towards it."
+        )
 
 
 def compute_rcs(
@@ -40,14 +109,16 @@ def compute_rcs(
     Parameters
     ----------
     grid : Grid
-        Simulation grid (must already include CPML padding).
+        Uniform simulation grid (must already include CPML padding). A
+        non-uniform grid is refused at every incidence.
     materials : MaterialArrays
         Material arrays with the scatterer defined (e.g., PEC regions
         with very high conductivity or high eps_r).
     n_steps : int
         Number of FDTD timesteps.
     f0 : float
-        Center frequency of the Gaussian pulse (Hz).
+        Frequency (Hz) that sets the pulse width together with ``bandwidth``.
+        The spectrum peaks at ``f0*bandwidth/sqrt(2)``, not at ``f0``.
     bandwidth : float
         Fractional bandwidth of the pulse.
     theta_inc : float
@@ -84,7 +155,8 @@ def compute_rcs(
         Requires ``polarization='ez'`` and a uniform
         grid; other combos raise ``NotImplementedError``.
     phi_inc : float
-        Incident azimuth in degrees (reserved for future oblique support).
+        Not implemented: any value but 0 raises ``NotImplementedError``. Turn
+        the target instead.
     polarization : str
         Electric field polarization: "ez" or "ey".
     theta_obs : array or None
@@ -96,13 +168,18 @@ def compute_rcs(
     boundary : str
         Boundary condition type ("cpml" or "pec").
     cpml_layers : int
-        Number of CPML layers (must match grid.cpml_layers).
+        Grid allocation. Each injected axis uses its two realized pad depths.
+        The phase-reference path still requires matching symmetric depths.
     tfsf_margin : int
-        Cells between CPML edge and TFSF boundary.
+        Cells between CPML edge and TFSF boundary. A target that reaches
+        out of the total field, where there is no incident wave, is refused.
     ntff_offset : int
         Cells between TFSF boundary and NTFF box (NTFF must be in the
         scattered-field region, i.e., outside the TFSF box). The default
         (1) places the Huygens surface deep in the reactive near field.
+        On y and z it is the inset from the absorber, so a larger value
+        moves those faces towards the target; a surface that does not
+        enclose the target is refused.
         See "Bistatic pattern caveat" below: this default is validated
         for the backscatter/monostatic bin, but is NOT a validated
         bistatic setup, and increasing it does not close the oblique gap
@@ -138,7 +215,12 @@ def compute_rcs(
         monostatic_rcs (dBsm, evaluated exactly at the true backscatter
         direction — for +x incidence that is (theta=pi/2, phi=pi) under
         the farfield r_hat convention; it does not depend on
-        theta_obs/phi_obs).
+        theta_obs/phi_obs). ``settling_witness`` says for each frequency
+        whether the record was long enough for ``monostatic_rcs``, and one
+        ``AccuracyWarning`` names those that may still change; one that is
+        undetermined only for a remainder below 1 % is not named. Where
+        the pulse has not passed when the record ends, the warning says so
+        and names no frequency. The other angles are not judged.
         With ``phase_reference`` set, ``ScatteringResponse.rcs`` holds the
         RCS normalized by the incident measured at that reference, consistent
         with its complex F components. Frequencies are the realized NTFF bins.
@@ -168,6 +250,14 @@ def compute_rcs(
 
     This route is float32 only: it has no run-precision argument.
     """
+    boundary = declared_name(boundary)
+    if getattr(grid, "dz", None) is not None:
+        raise NotImplementedError(
+            "compute_rcs is not supported on non-uniform grids, at normal or "
+            "oblique incidence: it steps the uniform Yee loop, not the graded "
+            "update, and on a graded grid with a conductor that run diverges. "
+            "Use a uniform Grid."
+        )
     if theta_obs is None:
         theta_obs = np.linspace(0.01, np.pi - 0.01, 37)
     else:
@@ -218,6 +308,11 @@ def compute_rcs(
                 or not np.all(np.isfinite(freqs_arr)) or np.any(freqs_arr <= 0)
                 or np.any(freqs_arr >= 0.5 / float(dt))):
             raise ValueError("phase_reference needs positive n_steps and frequencies below Nyquist")
+    if float(phi_inc) != 0.0:
+        raise NotImplementedError(
+            f"compute_rcs(phi_inc={phi_inc}): the incident wave travels along +x, tilted in the x-y plane "
+            "by theta_inc; an azimuth is not implemented. Leave phi_inc at 0 and turn the target instead."
+        )
     if _oblique:
         if polarization != "ez":
             raise NotImplementedError(
@@ -225,14 +320,8 @@ def compute_rcs(
                 "— oblique RCS is supported for polarization='ez' only (the "
                 "open-domain Method-B TFSF is ez / transverse-y); 'ey' is future work."
             )
-        if getattr(grid, "dz", None) is not None:
-            raise NotImplementedError(
-                "compute_rcs oblique incidence is not supported on non-uniform "
-                "grids (Method B requires a uniform single-device grid). "
-                "Use a uniform Grid or theta_inc=0.0."
-            )
-        for _mname in ("eps_r", "sigma", "mu_r"):
-            _marr = np.asarray(getattr(materials, _mname))
+        for _mname, values, _ in _volume_arrays(materials):
+            _marr = np.asarray(values)
             if _marr.ndim == 3 and _marr.shape[2] > 1 and not np.array_equal(
                 _marr, np.broadcast_to(_marr[:, :, :1], _marr.shape)
             ):
@@ -243,12 +332,20 @@ def compute_rcs(
                     "z-invariant targets. Make the target z-invariant or use "
                     "theta_inc=0.0."
                 )
+        if grid.nz < 4:
+            raise RfxRefusal(
+                f"compute_rcs(theta_inc={theta_inc}): the surface that collects the "
+                "scattered field is two cells high on the periodic z axis and needs one "
+                f"cell on each side, so the grid needs at least 4 cells along z; it has "
+                f"{grid.nz}. The target is z-invariant, so more cells change nothing else.")
 
+    from rfx.boundaries.cpml import band_peak_shift
     tfsf_cfg, tfsf_st = init_tfsf(
         nx=grid.nx,
         dx=dx,
         dt=dt,
         cpml_layers=cpml_layers,
+        face_pads=grid_pads(grid),
         tfsf_margin=tfsf_margin,
         f0=f0,
         bandwidth=bandwidth,
@@ -259,11 +356,12 @@ def compute_rcs(
         ny=grid.ny,
         nz=grid.nz,
         method="methodB" if _oblique else "bloch",
+        peak_shift=band_peak_shift(getattr(grid, "freq_max", None)),
         dtype=jnp.float32)
     from rfx.boundaries.depths import FACES, grid_face_depths
     from rfx.boundaries.features import refuse_ntff_reflecting_faces
     walls = (tuple(face for face in FACES if not (_oblique and face.startswith("z_")))
-             if boundary not in ("cpml", "upml") else None)
+             if boundary != "cpml" else None)
     faces = grid_face_depths(grid, pec_faces=walls)
     if _oblique:
         faces = tuple(face for face in faces if not face.name.startswith("z_"))
@@ -275,6 +373,10 @@ def compute_rcs(
         from rfx.sources.tfsf_oblique_open import validate_vacuum_boundary
 
         validate_vacuum_boundary(materials, tfsf_cfg)
+    from rfx.sources.tfsf import tfsf_injection_planes
+
+    target = _target_cells(materials)
+    _require_lit_target(target, tfsf_injection_planes(tfsf_cfg), tfsf_margin=tfsf_margin)
 
     fl = _ntff_face_pads(grid)
     ntff_i_lo = tfsf_cfg.x_lo - ntff_offset
@@ -282,9 +384,7 @@ def compute_rcs(
     ntff_j_lo = fl["y_lo"] + ntff_offset
     ntff_j_hi = grid.ny - fl["y_hi"] - ntff_offset
     if _oblique:
-        _kz = grid.nz // 2
-        ntff_k_lo = _kz - 1
-        ntff_k_hi = _kz + 1
+        ntff_k_lo, ntff_k_hi = _StripAperture.bounds(grid.nz)
     else:
         ntff_k_lo = fl["z_lo"] + ntff_offset
         ntff_k_hi = grid.nz - fl["z_hi"] - ntff_offset
@@ -293,10 +393,11 @@ def compute_rcs(
     ntff_i_hi = min(ntff_i_hi, grid.nx - 2)
     ntff_j_lo = max(ntff_j_lo, 1)
     ntff_j_hi = min(ntff_j_hi, grid.ny - 2)
-    ntff_k_lo = max(ntff_k_lo, 1)
-    ntff_k_hi = min(ntff_k_hi, grid.nz - 2)
+    if not _oblique:
+        ntff_k_lo = max(ntff_k_lo, 1)
+        ntff_k_hi = min(ntff_k_hi, grid.nz - 2)
 
-    ntff_box = NTFFBox.from_grid(
+    ntff_box = (_StripAperture if _oblique else NTFFBox).from_grid(
         grid,
         i_lo=ntff_i_lo,
         i_hi=ntff_i_hi,
@@ -308,7 +409,6 @@ def compute_rcs(
     )
 
     from rfx.farfield import require_box_encloses_injected_region
-    from rfx.sources.tfsf import tfsf_injection_planes
 
     _clamped = [
         name for name, wanted, got in (
@@ -341,11 +441,34 @@ def compute_rcs(
     require_box_encloses_injected_region(
         ntff_box, tfsf_injection_planes(tfsf_cfg), context=_ctx,
         shape=grid.shape)
+    _require_enclosed_target(target, ntff_box, "y" if _oblique else "yz", ntff_offset=ntff_offset)
+
+    theta_inc_rad = float(np.radians(theta_inc))
+    if polarization == "ey":
+        k_hat = np.array([np.cos(theta_inc_rad), 0.0, np.sin(theta_inc_rad)])
+    else:
+        k_hat = np.array([np.cos(theta_inc_rad), np.sin(theta_inc_rad), 0.0])
+    b_hat = -k_hat
+    theta_back = float(np.arccos(np.clip(b_hat[2], -1.0, 1.0)))
+    phi_back = float(np.mod(np.arctan2(b_hat[1], b_hat[0]), 2.0 * np.pi))
+
+    from types import SimpleNamespace
+
+    from rfx.measurement.coverage import accumulator_coverage, warn_uncovered, with_coverage
+    from rfx.measurement.rcs_settling import BackscatterRecord, warn_unsettled
+    coverage = accumulator_coverage(SimpleNamespace(
+        time_series=np.empty((n_steps, 0)), grid=grid, ntff_box=ntff_box), tfsf=tfsf_cfg)
+    source_end = coverage.max_end()
+    uncovered = next((row["verdict"] for row in coverage.rows() if row["verdict"] != "covered"), "")
+    record = BackscatterRecord(ntff_box, grid, materials, n_steps, target=target, uncovered=uncovered,
+                               direction=(theta_back, phi_back), tfsf=tfsf_cfg, source_end=source_end,
+                               records=1 if reference_index is None else 2)
 
     _run_kw = {"boundary": boundary, "tfsf": (tfsf_cfg, tfsf_st), "ntff": ntff_box}
     if _oblique:
         _run_kw.update(cpml_axes="xy", periodic=(False, False, True))
-    result = run(grid, materials, n_steps, **_run_kw)
+    _judged_kw = {**_run_kw, "ntff": record.box}
+    result = run(grid, materials, n_steps, **_judged_kw)
 
     ff = compute_far_field(
         result.ntff_data,
@@ -365,7 +488,7 @@ def compute_rcs(
             vacuum = MaterialArrays(jnp.ones_like(materials.eps_r),
                                     jnp.zeros_like(materials.sigma),
                                     jnp.ones_like(materials.mu_r))
-        ref_result = run(grid, vacuum, n_steps, **_run_kw)
+        ref_result = run(grid, vacuum, n_steps, **(_run_kw if reference_index is None else _judged_kw))
         ff_ref = compute_far_field(
             ref_result.ntff_data, ntff_box, grid, theta_obs, phi_obs,
         )
@@ -397,22 +520,13 @@ def compute_rcs(
     E_phi = np.asarray(ff.E_phi, dtype=np.complex128)
 
     power_scat = np.abs(E_theta) ** 2 + np.abs(E_phi) ** 2
-    power_inc = np.abs(E_inc_spectrum) ** 2
+    power_inc = np.abs(np.asarray(E_inc_spectrum, dtype=np.complex128)) ** 2
 
     safe_power_inc = np.where(power_inc > 0, power_inc, 1e-30)
 
     rcs_linear = 4.0 * np.pi * power_scat / safe_power_inc[:, None, None]
 
     rcs_dbsm = 10.0 * np.log10(np.maximum(rcs_linear, 1e-30))
-
-    theta_inc_rad = float(np.radians(theta_inc))
-    if polarization == "ey":
-        k_hat = np.array([np.cos(theta_inc_rad), 0.0, np.sin(theta_inc_rad)])
-    else:
-        k_hat = np.array([np.cos(theta_inc_rad), np.sin(theta_inc_rad), 0.0])
-    b_hat = -k_hat
-    theta_back = float(np.arccos(np.clip(b_hat[2], -1.0, 1.0)))
-    phi_back = float(np.mod(np.arctan2(b_hat[1], b_hat[0]), 2.0 * np.pi))
 
     ff_back = compute_far_field(
         result.ntff_data,
@@ -437,21 +551,11 @@ def compute_rcs(
     mono_linear = 4.0 * np.pi * power_back / safe_power_inc
     monostatic_rcs = 10.0 * np.log10(np.maximum(mono_linear, 1e-30))
 
-    from rfx.measurement.record_end import injection_end
-    from types import SimpleNamespace
-
-    from rfx.measurement.coverage import (
-        accumulator_coverage,
-        warn_uncovered,
-        with_coverage,
-    )
-    coverage = accumulator_coverage(SimpleNamespace(
-        time_series=np.empty((n_steps, 0)), grid=grid, ntff_box=ntff_box), tfsf=tfsf_cfg)
-    source_end = coverage.max_end()
-    settling_db = None
-    settling_witness = {"status": "absent", "source_end_index": source_end, "reason":
-                        "no time-domain record; add an identification probe"}
-
+    settling_db, settling_witness = record.judge(
+        ff_back, result.ntff_data, None if reference_index is None else ref_result.ntff_data)
+    if not uncovered:
+        warn_unsettled(settling_witness, n_steps)
+    settling_witness["source_end_index"] = source_end
     settling_db, settling_witness = with_coverage(settling_db, settling_witness, coverage)
     warn_uncovered(settling_witness)
 

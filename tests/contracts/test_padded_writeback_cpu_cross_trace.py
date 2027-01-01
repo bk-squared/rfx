@@ -18,15 +18,13 @@ MM = 1e-3
 
 
 def port_material_samples(materials, cell):
-    """Gather the raw operands at the four cells incident to the interior Ez edge."""
+    """The raw operands at the four cells around the interior Ez edge and the edge's own stamps."""
     i, j, k = cell
     cells = np.s_[i-1:i+1, j-1:j+1, k]
 
     def operands(values, stamps):
-        parts = stamps or (None,) * 3
-        bulk_stamps = tuple(part[cells] for part in parts if part is not None)
-        own = np.float32(0) if parts[2] is None else parts[2][cell]
-        return values[cells], bulk_stamps, own
+        own = np.float32(0) if stamps is None or stamps[2] is None else stamps[2][cell]
+        return values[cells], own
 
     film = materials.sigma_film
     film_sigma = np.float32(0) if film is None or film[2] is None else film[2][cell]
@@ -34,12 +32,9 @@ def port_material_samples(materials, cell):
             operands(materials.sigma, materials.sigma_lumped), film_sigma)
 
 
-def loaded_edge_mean(values, stamps, own):
-    """Remove all cell stamps before averaging and restore the edge's own stamp in full."""
-    bulk = np.asarray(values, np.float64).reshape(4).copy()
-    for stamp in stamps:
-        bulk -= np.asarray(stamp, np.float64).reshape(4)
-    return bulk.mean() + np.float64(own)
+def loaded_edge_mean(values, own):
+    """The mean of the volume's cells with the edge's own stamp in full."""
+    return np.asarray(values, np.float64).mean() + np.float64(own)
 
 
 @pytest.mark.parametrize("n_steps", (120, 240))
@@ -78,8 +73,8 @@ def test_padded_writeback_cpu_plain_vs_jit(monkeypatch, n_steps, record_property
         port_edges.add((tuple(map(int, cell)), port.component, float(grid.dt)))
         return stamped
 
-    def observe(materials, cell, component, dt, **kwargs):
-        cb = original(materials, cell, component, dt, **kwargs)
+    def observe(materials, cell, component, dt, *args, **kwargs):
+        cb = original(materials, cell, component, dt, *args, **kwargs)
         cell = tuple(map(int, cell))
         if (cell, component, float(kwargs['grid'].dt)) in port_edges:
             assert component == 'ez'

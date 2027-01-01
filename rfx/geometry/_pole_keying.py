@@ -84,20 +84,21 @@ def _pole_key(pole):
         return id(pole)
 
 
-def _accumulate_pole_mask(masks_by_pole: dict, pole, mask) -> None:
-    """Merge ``mask`` into the entry for ``pole`` (see ``_pole_key``).
+def accumulate_poles(masks_by_pole: dict, poles, mask) -> None:
+    """Merge the cells of one body into the entries of its material's poles (see ``_pole_key``).
 
-    Values are ``(pole, mask)`` pairs so iteration yields the pole
-    object regardless of key form (pole itself, coerced value tuple,
-    or ``id(pole)``). The first-seen pole object is kept on merge,
-    matching the historical dict-key behaviour byte-for-byte.
+    Values are ``(pole, mask)`` pairs, and the first pole object seen is kept. A pole listed again in the material
+    has an entry of its own for every repetition, which the same repetition in another body shares: the cell then
+    holds the pole as often as its material lists it, and two bodies on one cell hold it no more often.
     """
-    key = _pole_key(pole)
-    prev = masks_by_pole.get(key)
-    if prev is not None:
-        masks_by_pole[key] = (prev[0], prev[1] | mask)
-    else:
-        masks_by_pole[key] = (pole, mask)
+    listed: dict = {}
+    for pole in poles or ():
+        key = _pole_key(pole)
+        listed[key] = nth = listed.get(key, 0) + 1
+        if nth > 1:
+            key = "repeated", key, nth
+        first, cells = masks_by_pole.get(key, (pole, None))
+        masks_by_pole[key] = first, mask if cells is None else cells | mask
 
 
 def _clear_pole_masks(masks_by_pole: dict, mask) -> None:
@@ -118,3 +119,11 @@ def _spec_from_pole_masks(masks_by_pole: dict):
         return None
     entries = list(masks_by_pole.values())
     return ([p for p, _ in entries], [m for _, m in entries])
+
+
+def spec_without_cells(spec, window):
+    """The ``(poles, masks)`` spec without the poles of the cells in ``window``."""
+    if spec is None:
+        return None
+    entries = {k: (pole, mask.at[window].set(False)) for k, (pole, mask) in enumerate(zip(*spec))}
+    return _spec_from_pole_masks({k: entry for k, entry in entries.items() if bool(entry[1].any())})

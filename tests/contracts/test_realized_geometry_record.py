@@ -69,14 +69,15 @@ def _compare(sim, record, report):
 
 @pytest.mark.parametrize("nonuniform", [False, True])
 def test_one_record_many_readers(nonuniform):
-    """The off-centre sheet has node x bounds 3..7 mm, with solved bounds 2.65..7.35 mm."""
+    """The off-centre sheet has node x bounds 3..7 mm, with solved bounds sqrt(2)/4 mm beyond them."""
     sim = _model(nonuniform)
     record = sim.realized_geometry()
     assert sim.realized_geometry() is record
     _compare(sim, record, sim.fidelity_report(print_report=False))
     assert [e.kind for e in record.entities] == ["material", "sheet", "volume", "material"]
     sheet = record.entities[1]
-    np.testing.assert_allclose(sheet.axes[0].bounds_m, (0.00265, 0.00735), atol=1e-17, rtol=0)
+    past = 2**0.5 / 4 * 1e-3
+    np.testing.assert_allclose(sheet.axes[0].bounds_m, (0.003 - past, 0.007 + past), atol=1e-12, rtol=0)
     assert sheet.axes[0].extent_m != 0.004
     assert sheet.plane == (2, 5, 0.005)
     assert record.domain[0].padding == (0, 2)
@@ -218,7 +219,7 @@ def _terminated_trace(nonuniform):
     sim.add(Box((0, 13*d, 2*d), (60.4*d, 17*d, 2*d)), material="pec")
     sim.add(Box((0, 0, 0), (60.4*d, 30*d, 0)), material="pec")
     before = sim.realized_geometry()
-    for x, direction in ((10, "+x"), (50, "-x")):
+    for x, direction in ((10, "+x"), (51, "-x")):
         sim.add_msl_port(position=(x*d, 15*d, 0), width=4*d, height=2*d,
                          direction=direction, impedance=50)
     return sim, before

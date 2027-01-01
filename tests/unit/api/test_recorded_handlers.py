@@ -167,8 +167,8 @@ def _g5_call(case, monkeypatch, error):
             sim._ntff = (None, None, None)
             monkeypatch.setattr(farfield, "make_ntff_box", fail)
             return lambda: placement._ntff_row(sim, ctx, fail).error
-        from rfx.model import materials
-        monkeypatch.setattr(materials, "volume_eps_mu", fail)
+        from rfx.model import volume_medium
+        monkeypatch.setattr(volume_medium, "volume_eps_mu", fail)
         domain = [SimpleNamespace(padding=(0, 0), n_cells=1)] * 3
         mats = SimpleNamespace(eps_r=np.ones((1, 1, 1)), mu_r=1.)
         return lambda: placement.cells_per_wavelength(sim, [np.ones(1)] * 3,

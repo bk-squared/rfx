@@ -67,7 +67,7 @@ def test_t2_on_lattice_area_and_traced_fold():
 
 @pytest.mark.parametrize('snap,severity', [('strict', 'error'), ('declared', 'warning')])
 def test_t3_f0_sheet_effective_size(snap, severity):
-    """Closed nodes 4..7 span 3 mm, giving a solved span of 3.7 mm vs 3.5 mm drawn."""
+    """Closed nodes 4..7 span 3 mm, giving a solved span of 3 + sqrt(2)/2 = 3.707 mm vs 3.5 mm drawn."""
     sim = Simulation(10e9, (.024, .016, .012), dx=.001, boundary='pec', snap=snap)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
@@ -78,7 +78,7 @@ def test_t3_f0_sheet_effective_size(snap, severity):
     assert len(issues) == 1
     assert issues[0].severity == severity
     assert 'add_thin_conductor(surface_impedance_f0=...)' in str(issues[0])
-    assert '+5.71%' in str(issues[0])
+    assert '+5.92%' in str(issues[0])
 
 
 

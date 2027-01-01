@@ -127,12 +127,12 @@ def test_periodic_flux_stop_matches_uniform():
     assert lengths[0] == PERIODIC_FLUX_STOP_STEPS
 
 
-@pytest.mark.parametrize("seam", [False, True])
-def test_ntff_record_and_runner_share_box(seam, monkeypatch):
+@pytest.mark.parametrize("span", ["inside", "to_the_end", "whole"])
+def test_ntff_record_and_runner_share_box(span, monkeypatch):
     from rfx import farfield
 
-    lo = (0. if seam else .002, .004, .004)
-    hi = (.012 if seam else .010, .012, .012)
+    lo = (0. if span == "whole" else .002, .004, .004)
+    hi = (.010 if span == "inside" else .012, .012, .012)
     from rfx.sources.sources import GaussianPulse
 
     sims = []
@@ -149,15 +149,15 @@ def test_ntff_record_and_runner_share_box(seam, monkeypatch):
     for sim in sims:
         sim.add_ntff_box(lo, hi, freqs=[10e9])
         rows.append(next(row for row in sim.realized_geometry().probes if row.kind == "ntff"))
-    message = "NTFF box requires an interior plane with a sampling margin; move its high face inside the period"
-    if seam:
+    message = "the high x face lies on the end of the period"
+    if span == "to_the_end":
         for row in rows:
             assert row.index_box is None
             assert message in row.error
         with pytest.raises(ValueError, match=message):
             sims[1].run(n_steps=1, skip_preflight=True)
     else:
-        expected = ((2, 10), (12, 20), (12, 20))
+        expected = ((0, 12) if span == "whole" else (2, 10), (12, 20), (12, 20))
         assert rows[0].index_box == rows[1].index_box == expected
         captured = []
         original = farfield.make_ntff_box

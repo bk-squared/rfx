@@ -138,6 +138,11 @@ FALLBACK_LANE_LABELS = (
     # Created 2026-10-13 for the conductor modules of the model layer (PEC occupancy,
     # thin conductors, conformal metal); owner: the idm session.
     "lane:conductors",
+    "lane:layers",
+    "lane:materials",
+    "lane:results",
+    "lane:records",
+    "lane:design-tools",
 )
 
 # Em dash, en dash or a plain hyphen. Codex-written bodies use the hyphen and a

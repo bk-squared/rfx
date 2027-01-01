@@ -115,7 +115,7 @@ sim = Simulation(freq_max=12e9, domain=(0.10, 0.02286, 0.01016),
 sim.add_waveguide_port(0.024, direction="+x", freqs=freqs, f0=9.75e9, name="in")
 sim.add_waveguide_port(0.076, direction="-x", freqs=freqs, f0=9.75e9, name="out")
 
-result = sim.compute_waveguide_s_matrix(num_periods=48)
+result = sim.compute_waveguide_s_matrix(num_periods=60, normalize="flux")
 s11 = result.s_params[0, 0, :]   # shape (n_ports, n_ports, n_freqs)
 ```
 
@@ -124,14 +124,15 @@ so the solved guide is the declared 22.86 × 10.16 mm. A cell size that misses
 a PEC- or PMC-walled length by more than 1 % is refused (`snap="declared"`
 accepts it with a warning). The example runs in seconds on a CPU. The
 calculator's warnings name the absorber depth and simulation time it needs; 26
-layers and 48 periods satisfy them here. `normalize=False` (the default) is the
+layers and 60 periods satisfy them here. The default `normalize=False` is the
 modal V/I decomposition from one run per port; `normalize=True` divides every
 entry by the incident wave of an empty-guide reference run and subtracts that
 guide's own reflection from S11, while S21 keeps the grid's one-way dispersion,
 as with `normalize=False`; `normalize="flux"` takes every |S|, S11
 included, from the Poynting flux and the phase from the modal V/I. The last two
 cost 2 × N_ports runs. There is no single `CalcPort` equivalent:
-`run(compute_s_params=True)` is only for lumped and wire `add_port(...)` ports.
+`run(compute_s_params=True)` is for lumped and wire `add_port(...)` ports and for
+S11 of one coaxial port (experimental).
 See [Probes and S-Parameters](/rfx/measure/s-parameters/).
 
 ### Meep adjoint: inverse design

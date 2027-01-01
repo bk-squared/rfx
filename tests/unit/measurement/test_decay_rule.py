@@ -179,6 +179,19 @@ def test_echo_ready_diagnostic_is_nan_for_a_directly_edited_rule():
     assert math.isnan(diagnostic.values["echo_ready_step"])
 
 
+def test_echo_after_cap_reports_first_eligible_check_without_scanning():
+    rule = DecayStop(.1, 0, 10, 2, 1, dt=1., echo_bound={"tau_max": 1e12})
+    values = finish_decay(rule, 30).values
+    assert values["criterion"] == "cap" and values["stop_step"] == 30
+    assert values["echo_ready_step"] == 4_100_000_000_000
+
+
+@pytest.mark.parametrize("tau,end,interval,expected", [(1., 0, 1, 5), (1.5, 0, 1, 8), (1., 8, 3, 12)])
+def test_first_echo_check_respects_rounded_half_record(tau, end, interval, expected):
+    rule = DecayStop(.1, 0, interval, 2, end, dt=1., echo_bound={"tau_max": tau})
+    assert finish_decay(rule, 3).values["echo_ready_step"] == expected
+
+
 def test_forced_length_has_no_record():
     assert finish_decay(DecayStop(0., 0, 10, 2, 10, enabled=False), 30) is None
 

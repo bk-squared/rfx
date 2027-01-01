@@ -105,16 +105,6 @@ The checks below and their thresholds were fixed before any run.
 python scripts/showcase/design_filter.py --stage describe --out out/filter   # builds the three meshes, no solve
 ```
 
-The stages that use the gradient stop with an error in rfx 2.3.1
-([#3872](https://github.com/bk-squared/rfx/issues/3872)). Run the full stages with
-the script and the rfx of the `v2.0.0` tag, in an environment of their own:
-
-```bash
-git clone --branch v2.0.0 https://github.com/bk-squared/rfx.git rfx-2.0.0
-cd rfx-2.0.0
-pip install -e ".[optimization]"
-```
-
 The full stages need a GPU. A `--stage trial` run comes first; the descent is
 `--stage main --record <trial output> --out <new folder> --start S1 --iterations 400 --y-uniform`,
 and `--stage resolve --record <main output> --out <new folder>` solves its final

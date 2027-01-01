@@ -11,7 +11,7 @@ from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.measurement.accumulators import plane_carry, flux_carry
 
 
-def linear_accumulators(sim, grid, n_steps):
+def linear_accumulators(sim, grid, n_steps, *, real_samples=True):
     """Abstract shapes from the features' own linear-accumulator initializers.
 
     Forward's default request has no port_s11_freqs, hence no in-scan port
@@ -42,7 +42,7 @@ def linear_accumulators(sim, grid, n_steps):
         add("ntff", lambda: init_ntff_data(make_ntff_box(grid, lo, hi, freqs), field_dtype=dtype))
     if sim._dft_planes:
         from rfx.measurement.setup import build_planes
-        add("dft_planes", lambda: plane_carry(build_planes(sim, grid, n_steps)))
+        add("dft_planes", lambda: plane_carry(build_planes(sim, grid, n_steps), real_samples=real_samples))
     if sim._flux_monitors:
         from rfx.measurement.flux_weights import build_flux_monitor_cfgs
         add("flux_monitors", lambda: flux_carry(build_flux_monitor_cfgs(sim, grid, n_steps, periodic=sim._periodic_flags())))
@@ -81,21 +81,36 @@ def load_values(sim):
             for index, spec in enumerate(sim._lumped_rlc)}
 
 
-def load_step_bytes(sim, steps=(16, 32)):
-    """Bytes one unsegmented step keeps when only load values are traced.
+def design_inputs(sim, design, design_box, shape):
+    """The forward overrides one design traces, and an abstract value for each."""
+    if design == "loads":
+        return ("rlc_values_override",), (load_values(sim),)
+    names = (("design_occupancy_override",) if design_box is not None and design == "occupancy"
+             else ("pec_occupancy_override",) if design == "occupancy"
+             else ("design_eps_override", "design_sigma_override") if design_box is not None
+             else ("eps_override", "sigma_override"))
+    return names, tuple(jax.ShapeDtypeStruct(shape, jnp.float32) for _ in names)
+
+
+def pullback_step_bytes(sim, *, design, design_box, shape, steps=(16, 32)):
+    """Bytes one step keeps for the backward pass when steps are not recomputed.
 
     An element solved on its own edge keeps a few numbers per step. An R or C
-    added into the material arrays makes the whole array traced, and each
-    step then keeps full fields. The pullbacks of two short records are
-    traced, never run; what grows with the record is the per-step tape.
+    added to the material of one field component makes that array traced, and each
+    step then keeps whole arrays for that component. A Kerr material keeps its inputs for each step
+    (:func:`kerr_pullback_bytes` gives what one recomputed update holds). The pullbacks of
+    two short records are traced, never run; what grows with the record is
+    the per-step tape.
     """
+    names, inputs = design_inputs(sim, design, design_box, shape)
+
     def held(n_steps):
-        def forward(values):
+        def forward(*values):
             result = sim.forward(n_steps=n_steps, checkpoint=False, skip_preflight=True,
-                                 rlc_values_override=values)
+                                 design_box=design_box, **dict(zip(names, values)))
             return result.time_series, result.ntff_data
 
-        pullback = jax.eval_shape(lambda values: jax.vjp(forward, values)[1], load_values(sim))
+        pullback = jax.eval_shape(lambda *values: jax.vjp(forward, *values)[1], *inputs)
         return sum(math.prod(leaf.shape) * leaf.dtype.itemsize
                    for leaf in jax.tree_util.tree_leaves(pullback))
 
@@ -105,22 +120,36 @@ def load_step_bytes(sim, steps=(16, 32)):
     except TimeoutError:
         raise
     except Exception as error:
-        raise ADMemoryUnavailable(f"AD memory load tape could not be read: {error}") from error
+        raise ADMemoryUnavailable(f"AD memory per-step tape could not be read: {error}") from error
+
+
+def kerr_pullback_bytes(shape, *, falling):
+    """Bytes the backward pass holds while it recomputes one Kerr update, once per program and not per step."""
+    from rfx.core.yee import FDTDState
+    from rfx.stepping.kerr import kerr_step
+    cell = jax.ShapeDtypeStruct(shape, jnp.float32)
+    edge = jax.ShapeDtypeStruct(shape, bool)
+    fields = (cell,) * 3
+    geometry = dict(periodic=(False,) * 3, high_wall=(False,) * 3, shape=shape)
+
+    def pullback(e, stored, strength, chi3, falling):
+        def update(e, stored, strength):
+            state = FDTDState(*e, *e, step=0)
+            state, kept = kerr_step(state, stored, chi3, strength, falling=falling, **geometry)
+            return (state.ex, state.ey, state.ez), kept
+        return jax.vjp(update, e, stored, strength)[1]
+
+    held = jax.eval_shape(pullback, fields, fields, fields, cell, (edge,) * 3 if falling else None)
+    return sum(math.prod(leaf.shape) * leaf.dtype.itemsize for leaf in jax.tree_util.tree_leaves(held))
 
 
 def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
-               checkpoint_every, checkpoint_segments, n_warmup, replay_tables=None):
+               checkpoint_every, checkpoint_segments, n_warmup, replay_tables=None, kerr_branches=None):
     """Trace the requested forward with abstract overrides, without executing it."""
     try:
         if grid is None:
             raise ValueError("grid could not be built")
-        names = (("rlc_values_override",) if design == "loads"
-                 else ("design_occupancy_override",) if design_box is not None and design == "occupancy"
-                 else ("pec_occupancy_override",) if design == "occupancy"
-                 else ("design_eps_override", "design_sigma_override") if design_box is not None
-                 else ("eps_override", "sigma_override"))
-        inputs = ((load_values(sim),) if design == "loads"
-                  else tuple(jax.ShapeDtypeStruct(shape, jnp.float32) for _ in names))
+        names, inputs = design_inputs(sim, design, design_box, shape)
 
         def forward(*values):
             result = sim.forward(n_steps=n_steps, checkpoint=checkpoint,
@@ -131,7 +160,17 @@ def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
                 replay_tables.extend(replay_table_accounting(result))
             return result.time_series, result.ntff_data
 
-        traced = jax.make_jaxpr(forward)(*inputs)
+        from rfx.stepping.kerr import has_falling_edges
+        from rfx.stepping.staging import _intercept
+
+        def observe(stepper, args, kwargs):
+            chi3 = kwargs.get("kerr_chi3")
+            if kerr_branches is not None and chi3 is not None:
+                kerr_branches.append(has_falling_edges(chi3))
+            return stepper(*args, **kwargs)
+
+        with _intercept(observe):
+            traced = jax.make_jaxpr(forward)(*inputs)
         from rfx.model.graded_grid import NonUniformGrid
         from rfx.stepping.vector_pad import planned_extents
         extents = {tuple(grid.shape), planned_extents(tuple(grid.shape), sim._periodic_flags(),
@@ -141,7 +180,8 @@ def read_carry(sim, grid, n_steps, *, design_box, design, shape, checkpoint,
                       if sum(tuple(a.shape) in extents for a in leaves) >= 6]
         carry = max(candidates, key=lambda leaves: len(leaves))
         declared = defaultdict(deque)
-        accumulators, warnings = linear_accumulators(sim, grid, n_steps)
+        accumulators, warnings = linear_accumulators(sim, grid, n_steps, real_samples=not any(
+            tuple(a.shape) in extents and jnp.issubdtype(a.dtype, jnp.complexfloating) for a in carry))
         for record in accumulators:
             declared[tuple(record["shape"]), record["dtype"]].append(record)
         saved, excluded = [], []

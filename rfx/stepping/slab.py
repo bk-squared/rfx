@@ -26,13 +26,13 @@ FILL = {
     'cpml_psi': Fill(0., 0.),
     'cpml_zero': Fill(0., 0.),
     'cpml_one': Fill(1., 1.),
-    'debye_ca': Fill(1., 1.),
+    'debye_loss': Fill(0., 0.),
     'debye_cb': Fill('dt/eps0', 'dt/eps0'),
     'debye_cc': Fill('1/eps0', '1/eps0'),
-    'debye_alpha': Fill(0., 0.),
+    'debye_relax': Fill(1., 1.),
     'debye_beta': Fill(0., 0.),
     'debye_state': Fill(0., 0.),
-    'lorentz_ca': Fill(1., 1.),
+    'lorentz_loss': Fill(0., 0.),
     'lorentz_cb': Fill('dt/eps0', 'dt/eps0'),
     'lorentz_cc': Fill('1/eps0', '1/eps0'),
     'lorentz_damping': Fill(1., 1.),
@@ -163,7 +163,13 @@ def forward_sharding(arr):
 
 
 def place(array, sharding):
-    """Place a logical array, allowing batching to insert unpartitioned axes."""
+    """Place a logical array, allowing batching to insert unpartitioned axes.
+
+    Eager reverse mode adds the drive and field derivatives at the source
+    array. Give device_put that placement for the return trip. An array that
+    is on the mesh already returns on the mesh: there device_put would hold
+    the returning axes to the source's placement, also behind a batch axis.
+    """
     pending, seen = [array], set()
     while pending:
         value = pending.pop()
@@ -173,7 +179,13 @@ def place(array, sharding):
         if getattr(value, 'batch_dim', None) is not None:
             return _placement_map(sharding)(array)
         pending.extend(getattr(value, attr, None) for attr in ('primal', 'tangent'))
-    return jax.device_put(array, sharding)
+    primal = array
+    while isinstance(primal, jax.core.Tracer) and hasattr(primal, 'primal'):
+        primal = primal.primal
+    source = getattr(primal, 'sharding', None) if primal is not array else None
+    if isinstance(source, NamedSharding) and source.mesh == sharding.mesh:
+        return _placement_map(sharding)(array)
+    return jax.device_put(array, sharding, src=source)
 
 
 @lru_cache(maxsize=128)
@@ -347,9 +359,9 @@ def cut(array, layout, kind, *, mesh=None, dt=None, host=False, uniform=False):
 @lru_cache(maxsize=None)
 def _vacuum_dispersion_values(kind, n_poles, dt):
     """Per field, the coefficient ``init_debye`` / ``init_lorentz`` give ONE
-    vacuum cell (eps_r 1, sigma 0, no pole reaching it) at this ``dt``: Debye ``ca = 1, cb = dt/eps_0, cc = 1/eps_0,
-    alpha = beta = 0``;
-    Lorentz ``ca = 1, cb = dt/eps_0, cc = 1/eps_0, damping = restoring = 1, c = 0``.
+    vacuum cell (eps_r 1, sigma 0, no pole reaching it) at this ``dt``: Debye ``loss = 0, cb = dt/eps_0, cc = 1/eps_0,
+    relax = 1, beta = 0``;
+    Lorentz ``loss = 0, cb = dt/eps_0, cc = 1/eps_0, damping = restoring = 1, c = 0``.
 
     No pole reaches the cell (all-False masks), so the pole parameters do not
     enter; placeholder poles only fix the pole count. Returned as Python
@@ -382,14 +394,17 @@ def _vacuum_dispersion_values(kind, n_poles, dt):
     return values
 
 
+def _pole_count(coeffs):
+    """Each component of a spatially varying damping map has the same pole axis."""
+    terms = coeffs.relax if hasattr(coeffs, "relax") else coeffs.damping
+    return jax.tree.leaves(terms)[0].shape[0]
+
+
 def vacuum_dispersion_values(coeffs, dt):
     """:func:`_vacuum_dispersion_values` for a coefficient bundle's type and
     pole count (a per-pole field's leading axis)."""
-    if hasattr(coeffs, "alpha"):
-        kind, n_poles = "debye", coeffs.alpha.shape[0]
-    else:
-        kind, n_poles = "lorentz", coeffs.damping.shape[0]
-    return _vacuum_dispersion_values(kind, int(n_poles), float(dt))
+    kind = "debye" if hasattr(coeffs, "relax") else "lorentz"
+    return _vacuum_dispersion_values(kind, _pole_count(coeffs), float(dt))
 
 
 def shard_stacked(arr, shd):
@@ -428,6 +443,12 @@ def pole_fill(kind, dt=None, n_poles=1):
     return fill
 
 
+def split_pole_state(state, n_devices, ghost=1, *, kind):
+    """Partition by domain length even when only a few rows store polarization."""
+    nx = state.px.shape[1] if state.box is None else state.box.domain_shape[0]
+    return cut_poles(state, Slab(nx, n_devices, ghost), kind)
+
+
 def cut_poles(array, layout, kind, *, mesh=None, dt=None):
     """Pack (pole, x, ...) as (rank * pole, local x, ...) on a mesh.
 
@@ -436,6 +457,27 @@ def cut_poles(array, layout, kind, *, mesh=None, dt=None):
     """
     if array is None:
         return None
+    if getattr(array, 'box', None) is not None:
+        box = slab_box(array.box, layout)
+        lo, hi = array.box.bounds[0]
+        def pack(a):
+            x0, x1 = box.bounds[0]
+            pieces = []
+            for start, _ in layout.owned:
+                offset = start - layout.ghost_width + x0
+                left = max(lo, offset)
+                right = min(hi, offset + x1 - x0)
+                if right <= left:
+                    pieces.append(jnp.zeros((a.shape[0],) + box.shape, dtype=a.dtype))
+                else:
+                    pieces.append(jnp.pad(a[:, left-lo:right-lo],
+                        ((0, 0), (left-offset, offset+x1-x0-right), (0, 0), (0, 0))))
+            stacked = jnp.stack(pieces)
+            if mesh is None:
+                return stacked
+            sharding = mesh if isinstance(mesh, NamedSharding) else NamedSharding(mesh, P('x'))
+            return shard_stacked_poles(stacked, sharding)
+        return jax.tree.map(pack, array)._replace(box=box)
     if isinstance(array, (tuple, list, dict)):
         return jax.tree.map(lambda a: cut_poles(a, layout, kind, mesh=mesh, dt=dt), array)
     fill = pole_fill(kind, dt, array.shape[0])
@@ -450,8 +492,8 @@ def cut_pole_coeffs(coeffs, layout, family, *, dt, mesh=None):
     """Apply the field's named policy and its spatial or pole-axis layout."""
     if coeffs is None:
         return None
-    spatial = ('ca', 'cb') if family == 'debye' else ('ca', 'cb', 'cc')
-    n_poles = coeffs.alpha.shape[0] if family == 'debye' else coeffs.damping.shape[0]
+    spatial = ('loss', 'cb') if family == 'debye' else ('loss', 'cb', 'cc')
+    n_poles = _pole_count(coeffs)
     def field(name, value):
         kind = family + '_' + name
         if name in spatial:
@@ -464,8 +506,8 @@ def fill_pole_rows(coeffs, dt, nx_per, nx, *, rank):
     """Reset physical and alignment rows of coefficients formed on a slab."""
     if rank is None:
         raise ValueError('slab rank must be supplied as data')
-    family = 'debye' if hasattr(coeffs, 'alpha') else 'lorentz'
-    n_poles = coeffs.alpha.shape[0] if family == 'debye' else coeffs.damping.shape[0]
+    family = 'debye' if hasattr(coeffs, 'relax') else 'lorentz'
+    n_poles = _pole_count(coeffs)
     rows = rank * nx_per + jnp.arange(nx_per + 2) - 1
     real = ((rows >= 0) & (rows < nx))[:, None, None]
     return type(coeffs)(*(
@@ -473,24 +515,38 @@ def fill_pole_rows(coeffs, dt, nx_per, nx, *, rank):
         for name, field in zip(coeffs._fields, coeffs)))
 
 
-def zero_pole_state(state_type, n_poles, layout, shape, *, mesh, dtype, kind):
+def slab_box(box, layout):
+    """Smallest common local x interval containing every rank's support, ghosts included."""
+    from rfx.model.pole_support import PoleBox
+    lo, hi = box.bounds[0]
+    n = layout.nx_local
+    starts = [start - layout.ghost_width for start, _ in layout.owned]
+    active = [start for start in starts if max(start, lo) < min(start + n, hi)]
+    rows = (max(0, lo - max(active)), min(n, hi - min(active))) if active else (0, 0)
+    return PoleBox((rows,) + box.bounds[1:], (n,) + box.domain_shape[1:])
+
+
+def zero_pole_state(state_type, n_poles, layout, shape, *, mesh, dtype, kind, box=None):
     """Allocate the packed polarization carry directly on its owning devices."""
     fill = FILL[kind]
     assert fill == Fill(0., 0.)
-    zeros = jnp.zeros((layout.n_devices * n_poles, layout.nx_local) + tuple(shape),
+    spatial = (layout.nx_local,) + tuple(shape) if box is None else box.shape
+    zeros = jnp.zeros((layout.n_devices * n_poles,) + spatial,
                       dtype=dtype, device=NamedSharding(mesh, P('x')))
-    return state_type(*(zeros for _ in state_type._fields))
+    return state_type(**{name: zeros for name in state_type._fields if name != 'box'}, box=box)
 
 
-def stage_poles(build_coeffs, masks, layout, shape, *, mesh, n_poles, state_type, dtype, kind):
+def stage_poles(build_coeffs, masks, layout, shape, *, mesh, n_poles, state_type, dtype, kind, box):
     """Place locally built pole factors and their zero state in rank/pole order.
 
     The callback owns pole arithmetic on local masks; this module owns its
-    partition spec, rank data and the matching packed state layout.
+    partition spec, rank data and the matching packed state layout. The box
+    is computed from host masks before their slab cut.
     """
+    box = slab_box(box, layout) if box is not None else None
     local = rank_shard_map(build_coeffs, mesh=mesh, in_specs=P('x'),
                            out_specs=P('x'), check_rep=False)
     coeffs = jax.jit(local)(mesh_ranks(mesh), masks)
     state = zero_pole_state(state_type, n_poles, layout, shape, mesh=mesh,
-                            dtype=dtype, kind=kind + '_state')
+                            dtype=dtype, kind=kind + '_state', box=box)
     return coeffs, state

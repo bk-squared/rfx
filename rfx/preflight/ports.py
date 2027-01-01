@@ -6,11 +6,13 @@ They read the campaign's realized conductor set through the composed simulation.
 
 from __future__ import annotations
 
+from rfx._traced_inputs import declared_as_pec
 from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from rfx.preflight._subjects import SubjectMessage, finding_subjects, public_probes
 
 from rfx._internal._grid_metric import field_index
+from rfx.model.lumped_stamp import wire_port_realized_cells as _wire_port_realized_cells
 import math
 
 import numpy as np
@@ -38,10 +40,8 @@ def _validate_cfg_refplane_placement(self, _w) -> None:
     planes (N and 2N cells) >= 10 cells from every port.
 
     (b) When SOME but not ALL impedance-carrying wire ports opt in, the
-    off-diagonal S entries involving a non-opted port silently stay on
-    the legacy port-cell path (only pairs where both ports opt in use
-    the plane waves) — surface that at preflight instead of letting the
-    mixed matrix pass unremarked.
+    plane waves cover only the pairs where both ports opt in. An S request
+    then refuses the model; preflight says so first.
     """
     wire_ports = [
         pe for pe in self._ports
@@ -80,9 +80,7 @@ def _validate_cfg_refplane_placement(self, _w) -> None:
             PreflightWarning(
                 f"{len(opted)} of {len(wire_ports)} impedance-carrying "
                 "wire ports opt into reference_plane_cells — "
-                "off-diagonal S entries involving a non-opted port "
-                "SILENTLY stay on the legacy port-cell path (only "
-                "pairs where BOTH ports opt in use the plane waves). "
+                "an S request then refuses the model. "
                 "Opt in every wire port of the S-matrix, or none.",
                 **finding_subjects(self, objects=wire_ports),
                 code="refplane_partial_optin",
@@ -143,8 +141,8 @@ def _validate_cfg_port_inside_pec(self, _w, dx: float) -> None:
     if not has_conductor:
         try:
             has_conductor = any(
-                self._resolve_material(e.material_name).sigma
-                >= self._PEC_SIGMA_THRESHOLD for e in self._geometry)
+                declared_as_pec(self._resolve_material(e.material_name).sigma, self._PEC_SIGMA_THRESHOLD, e.material_name)
+                for e in self._geometry)
         except KeyError:
             has_conductor = False
     if ctx.error is None and has_conductor:
@@ -443,39 +441,6 @@ def _check_coax_declared_short(self):
             code="coax_declared_short", severity="info",
             source="_check_coax_declared_short"), stacklevel=2)
 
-def _wire_port_realized_cells(grid, pe):
-    """The E-edge cells a wire port drives on ``grid``, either mesh lane.
-
-    The production endpoint snap and the shared half-open edge span
-    (``wire_port_edge_span`` / ``_wire_port_cells``), so a preflight reader
-    and the runner count the same driven edges. Indices are into the padded
-    arrays. May raise; callers that must not crash catch.
-    """
-    from rfx.sources.sources import (
-        WirePort, _wire_port_cells, wire_port_edge_span,
-    )
-    from rfx.nonuniform import NonUniformGrid
-    from rfx._internal._periodic import interval_indices
-    axis = {"ex": 0, "ey": 1, "ez": 2}[pe.component]
-    end = list(pe.position)
-    end[axis] += pe.extent
-    if isinstance(grid, NonUniformGrid):
-        start_idx, end_idx = interval_indices(grid, pe.position, tuple(end))
-        lo, hi = sorted((start_idx[axis], end_idx[axis]))
-        first, last = wire_port_edge_span(
-            grid, axis, lo, hi, float(pe.position[axis]),
-            float(end[axis]))
-        cells = []
-        for k in range(first, last + 1):
-            cell = list(start_idx)
-            cell[axis] = k
-            cells.append(tuple(cell))
-        return cells
-    wp = WirePort(start=tuple(pe.position), end=tuple(end),
-                  component=pe.component, impedance=pe.impedance, allow_in_absorber=pe.allow_in_absorber)
-    return list(_wire_port_cells(grid, wp))
-
-
 def _wire_port_cell_centers(self, pe):
     """Per-cell physical sample centers of a wire port's rasterization.
 
@@ -629,9 +594,9 @@ def half_node_split_findings(sim, grid=None) -> list[SubjectMessage]:
     nodes go to the LOWER node (``wire_vertex_nodes``,
     ``_nearest_plane``). On the non-uniform lane a port, source or probe
     there does too (``rfx._grid_metric.nearest_node_index``). The
-    uniform lane shares that rule. On either lane, distinct
-    coordinates outside the tie band can still straddle a half node (a
-    port end at float32(3.5 mm) against a sheet at 3.5 mm).
+    uniform lane shares that rule. The lower node ends half a
+    ``node_tie_tol`` above the half node. On either lane, two coordinates
+    within the pairing window can lie on the two sides of that point.
 
     Compares, per axis, every port position (and a wire port's far end),
     source and probe with every sub-cell wire vertex and PEC sheet plane
@@ -760,7 +725,7 @@ def half_node_split_findings(sim, grid=None) -> list[SubjectMessage]:
                     0.5 * (float(lo[a]) + float(hi[a])), int(sheet.plane)))
                 continue
             sigma = sim._resolve_material(entry.material_name).sigma
-            if is_tracer(sigma) or float(sigma) < threshold:
+            if is_tracer(sigma) or not declared_as_pec(sigma, threshold, entry.material_name):
                 if is_tracer(sigma):
                     not_judged(None, "_validate_cfg_half_node_split")
                 continue
@@ -816,9 +781,9 @@ def half_node_split_findings(sim, grid=None) -> list[SubjectMessage]:
                 f"{int(idx[a])} ({_mm(node_axes[a][int(idx[a])])}), the "
                 f"conductor on node {node} ({_mm(node_axes[a][node])}). A "
                 "wire vertex or a sheet plane at a half node goes to the "
-                "lower node, as do point features. On either lane two "
-                "coordinates a float step apart that straddle the half node "
-                "split the same way. The feature sits one cell off the "
+                "lower node, as do point features, up to a small distance above "
+                "it. On either lane two coordinates on the two sides of that "
+                "distance split. The feature sits one cell off the "
                 "conductor it was drawn on and does not drive or sample it. "
                 "Move both off the half node (a quarter cell is enough).",
                 (point_owners[pkey], conductor_owners[ckey[1]])))
@@ -832,6 +797,7 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
     depends on the realized footprint, not whether a declared edge rounds.
     """
     from rfx._internal._grid_metric import node_tie_tol
+    from rfx.boundaries._plane_mask import SheetFootprint
     from rfx.geometry.rasterize_grid import (
         _local_cell, cell_sizes_from_nonuniform_grid, cell_sizes_from_uniform_grid,
         coords_from_nonuniform_grid, coords_from_uniform_grid, sheet_spec_from_shape,
@@ -882,9 +848,13 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
                    for a in tangent):
                 continue
             sheet = sheet_spec_from_shape(shape, coords, sizes, name=name, grid=grid)
-            occupied = np.nonzero(np.asarray(sheet.footprint))
+            footprint = SheetFootprint.normalize(sheet.footprint, sheet.normal_axis, sheet.plane)
+            occupied = np.nonzero(footprint.mask)
             if not occupied[0].size:
                 continue
+            span = {footprint.normal_axis: (footprint.plane, footprint.plane)}
+            span.update((a, (int(o.min()), int(o.max()))) for a, o in zip(
+                (t for t in range(3) if t != footprint.normal_axis), occupied))
             if nu:
                 from rfx.nonuniform import position_to_index
                 port_node = (position_to_index(grid, pe.position) if pe.extent is not None
@@ -892,8 +862,8 @@ def trace_far_end_findings(sim, grid=None) -> list[SubjectMessage]:
             else:
                 port_node = (grid.position_to_index(pe.position) if pe.extent is not None
                              else field_index(grid, pe.position, pe.component))
-            for dimension, a in enumerate(tangent):
-                first, last = int(occupied[dimension].min()), int(occupied[dimension].max())
+            for a in tangent:
+                first, last = span[a]
                 if not first <= port_node[a] <= last:
                     messages.append(SubjectMessage(
                         f"Port at {pe.position} touches trace {name!r}, but its realized "
@@ -1009,12 +979,16 @@ def wire_port_radius_findings(sim, grid=None) -> list[dict]:
         mid = cells[len(cells) // 2]
         d = {"xyz"[t]: float(widths[t][mid[t]]) for t in range(3)
              if t != axis}
-        f0 = getattr(pe.waveform, "f0", None) if pe.excite else None
+        f0 = getattr(getattr(pe.waveform, "declaration", pe.waveform), "f0", None) if pe.excite else None
+        if is_tracer(f0):
+            name = getattr(pe, "name", None) or f"port {index} ({pe.component}) at {pe.position}"
+            not_judged(None, f"preflight_wire_port_radius for {name}")
+            continue
         if f0 is not None:
-            f_c, f_c_from = float(f0), "the port's pulse centre f0"
+            f_c, f_c_from = float(f0), "the f0 of the port's pulse"
         else:
             f_c = float(sim._freq_max) / 2.0
-            f_c_from = "freq_max/2, the default pulse centre"
+            f_c_from = "freq_max/2, the f0 of the default pulse"
         dX = 2.0 * math.pi * f_c * (MU_0 * length / (2.0 * math.pi)) * math.log(2.0)
         out.append(dict(index=index, component=pe.component,
                         excite=bool(pe.excite), length=length,
@@ -1023,9 +997,42 @@ def wire_port_radius_findings(sim, grid=None) -> list[dict]:
     return out
 
 
+def _joined_wire_radii(sim, warn):
+    """Compare each port with the wire edges at its feed, as the solver reads the two."""
+    from rfx.model.thin_wire import _feeds, _metal, _step, incident_edges, live_feed
+
+    ports = [(i, p) for i, p in enumerate(sim._ports) if p.is_port and p.component in ("ex", "ey", "ez")]
+    if not ports or not any(hasattr(e.shape, "points") for e in sim._geometry):
+        return
+    ctx = sim._campaign_ctx()
+    metal = ctx.metal() if ctx.error is None else None
+    if metal is None:
+        return
+    held = _metal(ctx.grid, metal.pec_cells, metal.sheets, metal.periodic)[1]
+    around = ctx.grid.shape, metal.periodic
+    wires, _ = incident_edges(metal.wires, held, *around)
+    for (index, port), (axis, cells, _) in zip(ports, _feeds(sim, ctx.grid, held)):
+        lumped = port.extent is None
+        nodes = {node for cell in live_feed(axis, cells, wires) for node in (cell, _step(cell, axis, 1, *around))}
+        for radius in (r for node in nodes for r in wires.get(node, {}).values()):
+            if bool(radius) != (port.radius is not None and not lumped):
+                mismatch = ("has no radius but its PEC PolylineWire has a physical radius"
+                            if radius else "has a radius but its PEC PolylineWire uses radius=0")
+                remedy = ("Declare the port with extent= and radius=." if lumped else
+                          "Give both the pin and the arm their physical radii.")
+                warn.warn(PreflightWarning(
+                    f"{'Lumped' if lumped else 'Wire'} port {index} {mismatch}. "
+                    f"The lattice filament gets thinner on refinement. {remedy}",
+                    **finding_subjects(sim, objects=(("_ports", index),)),
+                    code="wire_radius_mismatch", severity="warning",
+                    source="preflight_wire_port_radius", loc=f"_ports[{index}]"), stacklevel=3)
+                break
+
+
 def preflight_wire_port_radius(sim, warn) -> None:
     """ONE advisory per preflight naming every radius-less wire port."""
     try:
+        _joined_wire_radii(sim, warn)
         findings = wire_port_radius_findings(sim)
     except (ValueError, NotImplementedError):
         return
@@ -1060,13 +1067,12 @@ def preflight_wire_port_radius(sim, warn) -> None:
         "finest transverse cell you will run (one fixed a then serves every "
         f"coarser mesh; on this mesh 0.20*d = "
         f"{_fmt_len(MAX_RADIUS_RATIO * d_min)}). "
-        "A declared radius also adds the port contour's electric storage on the four E edges "
-        "around each port cell, which the port without a radius lacks, so S changes even at a = 0.20*d "
-        "(by up to 0.027 in S11 and S21 on a microstrip thru at d = 0.5 mm); "
-        "the declared port is the closer of the two to the parallel-plate closed form. "
+        "The radius sets only the port's own pin: give a PolylineWire arm joined to it its physical "
+        "radius as well, or draw the arm as a Box, because an arm with radius=0 gets thinner with "
+        "every refinement. "
         "The model needs square, "
         "locally uniform transverse cells at the port and uniform spacing "
-        "along it, and is supported on single-device run()/forward(); "
+        "along it, and is supported in run() and forward(); "
         "elsewhere it refuses.",
         **finding_subjects(sim, objects=tuple(("_ports", f["index"]) for f in findings)),
         code="wire_port_no_radius",

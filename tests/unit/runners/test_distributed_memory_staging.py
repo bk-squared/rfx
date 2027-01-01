@@ -270,9 +270,9 @@ def _measure(case, multi_process):
             result = entry(*entry_args, **entry_kwargs)
             for kind in _dispersion_kinds(case):
                 coeffs = bound['invariants'][kind + '_coeffs']
-                assert all(value is not None for value in (coeffs.ca, coeffs.cb, coeffs.cc))
+                assert all(value is not None for value in (coeffs.loss, coeffs.cb, coeffs.cc))
                 eps0 = np.float32(EPS_0)
-                vacuum = {"ca": np.float32(1.0), "cb": np.float32(grid.dt) / eps0,
+                vacuum = {"relax": np.float32(1.0), "cb": np.float32(grid.dt) / eps0,
                           "cc": np.float32(1.0) / eps0,
                           "damping": np.float32(1.0), "restoring": np.float32(1.0)}
                 for name, field in zip(coeffs._fields, coeffs):
@@ -576,6 +576,7 @@ def _addressable_dispersion_slabs():
     reads, constructions = [], []
 
     class MaskRecorder:
+        is_fully_addressable = False
         shape = mask.shape
         ndim = mask.ndim
         dtype = mask.dtype
@@ -783,6 +784,7 @@ def _peak_pin(mode):
                     patch.setattr(uniform, 'run_wrapped_uniform', run_checked)
                 elif mode == 'T3c':
                     patch.setattr(setup, 'uniform_apply', apply_without_aliases)
+                    patch.setattr(setup, 'kernel_materials', lambda materials: materials)
                     patch.setattr(setup, '_publish_materials', publish_checked)
                 else:
                     patch.setattr(setup, 'uniform_apply', apply_checked)

@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from rfx._internal._grid_metric import field_index
 from dataclasses import Field, InitVar, dataclass, fields
+from functools import cache
 from typing import Any, ClassVar, Protocol, cast
 from rfx.model.realization_transport import GeometryMetadata
 
 import numpy as np
 
-from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask
+from rfx.boundaries.pec import SheetFootprint, SparsePlaneMask, joined_footprint
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,12 @@ class AxisGeometry:
 
     Sheet in-plane axes also expose ``comparison_bounds_m`` (the drawing
     with non-free ends replaced by their solved coordinates) and ``free_ends`` for size verdicts.
+    ``edge_offsets`` holds the :class:`rfx.mesh_edges.EdgeOffset` of the lower and upper end,
+    None at an end that is not free: how far past its last node that edge is solved, and whether
+    the edge rule, an estimate by it or the fixed 0.35 cell was used.
     ``declared_bounds_m`` and ``face_residual_m`` retain the original drawing.
+    On a periodic axis ``bounds_m`` lies in the period of the drawing, and ``node_range`` and ``cell_range`` run on past
+    the last stored index where the entity crosses the seam: take an index modulo the number of stored nodes.
     """
 
     axis: str
@@ -37,6 +43,13 @@ class AxisGeometry:
     comparison_bounds_m: tuple[float, float] | None = None
     free_ends: tuple[bool, bool] | None = None
     occupied_intervals_m: tuple = ()
+    edge_offsets: tuple | None = None
+
+    @property
+    def edge_offsets_text(self) -> str:
+        """Which offset each free sheet edge used, "" when the axis has none."""
+        from rfx.mesh_edges import edge_offsets_text
+        return edge_offsets_text(*(self.edge_offsets or (None, None)))
 
 
 @dataclass(frozen=True)
@@ -63,12 +76,15 @@ class EntityGeometry:
     edge_ranges: tuple = ()
     radii_m: tuple[float, float] | None = None
     declared_radii_m: tuple[float, float] | None = None
+    axis_m: tuple[float, float] | None = None
+    declared_axis_m: tuple[float, float] | None = None
     provenance: str | None = None
     port_id: str | None = None
     sampling: str | None = None
     realized_footprint_area_m2: float | None = None
     declared_footprint_area_m2: float | None = None
     edge_note: str | None = None
+    edge_offsets: tuple = ()
 
     def __eq__(self, other):
         return _entity_eq(self, other)
@@ -162,6 +178,12 @@ class DomainAxisGeometry:
     length_m: float
     padding: tuple[int, int]
     declared_length_m: float
+    conformal_end_m: float | None = None
+
+    @property
+    def solved_length_m(self):
+        """Domain span to the physical boundary before any port aperture restriction."""
+        return self.length_m if self.conformal_end_m is None else self.conformal_end_m
 
 
 @dataclass(frozen=True)
@@ -367,12 +389,23 @@ def _build_record(sim, ctx, *, compact=False):
     conductors = {e.label: e for e in ctx.entry_realizations()}
     interior = {e.label: e for e in ctx.interior_pec_entries()}
     sheet_neighbors = [*interior.values(), *ctx.impedance_sheet_entries()]
-    declarations = [(f"geometry[{i}]", e.material_name, e.shape)
-                    for i, e in enumerate(sim._geometry)]
+    from rfx.geometry.composite import entry_labels
+    declarations = [(label, e.material_name, e.shape)
+                    for label, e in zip(entry_labels(sim), sim._geometry)]
     declarations.extend((f"thin_conductor[{i}]", f"thin_conductor[{i}]", e.shape)
                         for i, e in enumerate(sim._thin_conductors))
     entities = []
     f0_specs = _f0_specs_by_conductor(sim, assembled, refused_tc)
+    from rfx.model.film_edges import film_sheets
+    from rfx.model.sheet_surroundings import SheetSurroundings
+    films = {film.entry: film.sheet for film in film_sheets(ctx)}
+
+    @cache
+    def film_footprints():
+        from rfx.model.film_geometry import diagnostic_film_footprints
+        return diagnostic_film_footprints(sim, ctx.grid)[1]
+
+    around = SheetSurroundings.of(assembled, nodes, sim._domain)
     for index, (label, name, shape) in enumerate(declarations):
         mask_error = None
         node_based = traced_f0 = False
@@ -385,12 +418,15 @@ def _build_record(sim, ctx, *, compact=False):
         if e is None:
             mask = np.asarray(assembled.geometry_masks[id(sim._geometry[index])], dtype=bool)
         elif sheet is not None:
-            mask = (SparsePlaneMask.from_footprint(sheet.footprint)
-                    if isinstance(sheet.footprint, SheetFootprint) else np.asarray(sheet.footprint, dtype=bool))
+            joined = joined_footprint(sheet, ctx.periodic)
+            mask = SparsePlaneMask.from_footprint(joined) if isinstance(joined, SheetFootprint) else np.asarray(joined, dtype=bool)
         elif e.cells is not None:
             mask = e.cells
         elif e.kind == "wire":
             mask = np.logical_or.reduce(raw_edges)
+            if e.wire.radius:
+                points = np.asarray(shape.points)
+                bounds = (points.min(axis=0), points.max(axis=0), False)
         elif e.kind == "lossy" and id(sim._thin_conductors[index - len(sim._geometry)]) in assembled.geometry_masks:
             from rfx.geometry.rasterize_grid import interior_lattice_mask
             mask = interior_lattice_mask(
@@ -427,7 +463,8 @@ def _build_record(sim, ctx, *, compact=False):
             raw_edges = _realized_edges_np(None, (impedance_sheet,), (), ctx.periodic, ctx.grid.shape)
         axes = []
         if mask is not None and mask.any() and not traced_f0:
-            widths = assembled.width_axes(sim, mask, kind=kind, sheet=sheet,
+            widths = assembled.width_axes(sim, mask, kind=kind,
+                sheet=films.get(index - len(sim._geometry), sheet) if index >= len(sim._geometry) else sheet,
                 node_based=node_based, f0_spec=f0_spec, bounds=bounds,
                 sizes=sizes, nodes=nodes, interior=sheet_neighbors, wire_edges=raw_edges)
             for a, width in enumerate(widths):
@@ -449,7 +486,8 @@ def _build_record(sim, ctx, *, compact=False):
                 axes.append(AxisGeometry(
                     'xyz'[a], (i0, i1 if cell_range is None else i1 + 1), cell_range,
                     declared, (rlo, rhi), rhi - rlo, residual,
-                    float(np.mean(sizes[a][i0:i1 + 1])), comparison, free_ends, intervals))
+                    float(np.mean(sizes[a][i0:i1 + 1])), comparison, free_ends, intervals,
+                    width.edge_offsets))
         edge_counts = tuple(int(m.sum()) for m in raw_edges)
         edge_ranges = tuple(_mask_ranges(m) for m in raw_edges)
         edges = () if compact else tuple(_readonly(m) for m in raw_edges)
@@ -476,6 +514,7 @@ def _build_record(sim, ctx, *, compact=False):
                                   for a in range(3) for side in (0, 1)
                                   if section_bounds[side][a] != solved_bounds[side][a])
         areas = (None, None)
+        area_offsets: tuple = ()
         tc_index = index - len(sim._geometry)
         if tc_index >= 0:
             tc = sim._thin_conductors[tc_index]
@@ -484,7 +523,8 @@ def _build_record(sim, ctx, *, compact=False):
                 from rfx.model.thin_conductors import dc_footprint_areas
                 lo, hi = sheet_bounds(shape)
                 if lo is not None and hi is not None:
-                    areas = dc_footprint_areas(shape, ctx.grid, mask, sheet_normal_axis(lo, hi))
+                    share = getattr(film_footprints().get(tc_index), "share", None)
+                    areas = dc_footprint_areas(shape, ctx.grid, mask, sheet_normal_axis(lo, hi), share)
             if tc_index in refused_tc:
                 kind = 'refused'
         from rfx.geometry.coverage import realized_sheet_size_metrics
@@ -493,8 +533,8 @@ def _build_record(sim, ctx, *, compact=False):
         area_spec = sheet if sheet is not None else f0_spec
         if area_spec is not None and not isinstance(shape, Box):
             metrics = realized_sheet_size_metrics(
-                shape, area_spec, ctx.grid, normal_axis=area_spec.normal_axis)
-            areas = metrics.realized_area, metrics.declared_area
+                shape, area_spec, ctx.grid, normal_axis=area_spec.normal_axis, surroundings=around)
+            areas, area_offsets = (metrics.realized_area, metrics.declared_area), metrics.edge_offsets
         from rfx.model.conductors import f0_edge_note
         entities.append(EntityGeometry(
             label, name, kind, tuple(axes),
@@ -506,7 +546,8 @@ def _build_record(sim, ctx, *, compact=False):
             int(mask.sum()) if mask is not None and kind in ("sheet", "wire") else 0,
             edge_counts, edge_ranges, realized_footprint_area_m2=areas[0],
             declared_footprint_area_m2=areas[1],
-            edge_note=None if f0_spec is None else f0_edge_note(f0_spec)))
+            edge_note=None if f0_spec is None else f0_edge_note(f0_spec),
+            edge_offsets=area_offsets))
         if compact and e is not None:
             e._edges = None
     domain = []
@@ -518,12 +559,14 @@ def _build_record(sim, ctx, *, compact=False):
             end += 1
         domain.append(DomainAxisGeometry(axis, end - plo,
                                         float(nodes[a][end] - nodes[a][plo]),
-                                        (plo, phi), float(sim._domain[a])))
+                                        (plo, phi), float(sim._domain[a]),
+                                        getattr(ctx.grid, "conformal_wall_ends", {}).get(axis)))
     entities.extend(_pinned_entities(sim, ctx, assembled, nodes, sizes, compact=compact))
     if assembled.stamped_entities:
         from rfx.model.coax import stamped_geometry_entities
         entities.extend(stamped_geometry_entities(assembled, nodes, sizes, compact=compact))
     from rfx.realized_placement import cells_per_wavelength, placement_rows
+    from rfx.stepping.step_count import uniform_step_dt
     sources, probes = placement_rows(sim, ctx)
     scale = cells_per_wavelength(sim, sizes, domain, assembled.materials, assembled.pec_mask)
     record = RealizedGeometry(tuple(entities), _ports(sim, ctx, assembled), tuple(domain),
@@ -535,7 +578,7 @@ def _build_record(sim, ctx, *, compact=False):
                             tuple(refused.items()), tuple(refused_tc.items()),
                             tuple(tuple(row.items()) for row in pad_findings), ctx.lane,
                             snap=sim._snap, sources=sources, probes=probes,
-                            dt=float(ctx.grid.dt), cells_per_wavelength=scale)
+                            dt=float(uniform_step_dt(ctx.grid, sim._stencil_order)), cells_per_wavelength=scale)
     return record if compact else _conductor_view(record, assembled)
 
 
@@ -567,8 +610,10 @@ def _pinned_entities(sim, ctx, assembled, nodes, sizes, *, compact=False):
         for a in range(3):
             lo, hi = ranges[a]
             bounds = (float(nodes[a][lo]), float(nodes[a][hi]))
+            span = getattr(sheet, "solved_spans", (None, None, None))[a]
             axes.append(AxisGeometry('xyz'[a], (lo, hi), None, None, bounds,
-                                     bounds[1] - bounds[0], None, float(sizes[a][lo])))
+                                     bounds[1] - bounds[0], None, float(sizes[a][lo]),
+                                     edge_offsets=None if span is None else (span.offset_lo, span.offset_hi)))
         a, k = int(sheet.normal_axis), int(sheet.plane)
         edges = (sheet_sparse_edge_masks(sheet, ctx.grid.shape, ctx.periodic)
                  if (isinstance(sheet.footprint, SheetFootprint)
@@ -638,9 +683,7 @@ def _ports(sim, ctx, assembled):
                     from rfx.runners.nonuniform import _range_to_slice_nu
                     sl, _ = _range_to_slice_nu(grid, axis, getattr(pe, f'{axis}_range'))
                 else:
-                    sl, _ = sim._range_to_slice(getattr(pe, f'{axis}_range'), sim._domain[b],
-                                                grid.boundary_cell(b, "lo"), grid.shape[b], grid.axis_pads[b],
-                                                getattr(grid, f"pad_{axis}_hi"))
+                    sl, _ = sim._waveguide_axis_slice(pe, grid, axis)
                 aperture.append((int(sl[0]), int(sl[1] - 1)))
         rows.append(PortGeometry(f"waveguide_port[{i}]", "waveguide", None, (), tuple(aperture)))
     for attr, kind in (("_msl_ports", "msl"), ("_coaxial_ports", "coaxial"),

@@ -19,7 +19,7 @@
       ],
       "result_type": [
         "Result.s_params / Result.freqs",
-        "ForwardResult.s_params / ForwardResult.freqs (S11 vectors only)"
+        "ForwardResult.s_params / ForwardResult.freqs, shape (ports, ports, frequencies)"
       ],
       "supported_configurations": [
         "uniform_yee_rf",
@@ -27,10 +27,10 @@
       ],
       "validation_status": "Limited to the one-cell impedance model on uniform and graded meshes. Analytic extractor, real V/I replay, replay/passivity/reciprocity, and narrow rfx/OpenEMS PEC-box magnitude checks exist. Broad matched/open/short/load external validation is absent.",
       "known_limits": [
-        "on a graded mesh, run() on one device forms every column (one drive per port); run() on several devices forms S only for a record with one lumped port (a passive port is refused there); forward(port_s11_freqs=...) reads the driven column on one device or several; graded periodic run() S requests are refused",
-        "forward(port_s11_freqs=...) returns S11 vectors on uniform and graded meshes, on one device or with distributed=True",
+        "on a graded mesh, run() and forward(port_s11_freqs=...) form every column (one drive per port), on one device or several; on a uniform mesh forward(port_s11_freqs=...) reads the driven column only, and several devices refuse a port with excite=False; several devices refuse periodic axes",
+        "forward(port_s11_freqs=...) runs on uniform and graded meshes, on one device or with distributed=True; every column on a graded mesh, the driven port's column on a uniform one",
         "TFSF, waveguide ports, and mixed port families are unsupported in the same S-parameter calculation",
-        "automatic runtime checks cover non-finite and excessive individual |S| values; they do not apply the full column-power guard"
+        "automatic runtime checks cover non-finite values, a single |S| above 1.1 and a largest singular value above 1.01"
       ],
       "evidence_level": "E2/E3/E4-partial",
       "validation_gaps": [
@@ -68,7 +68,7 @@
       ],
       "result_type": [
         "Result.s_params / Result.freqs",
-        "ForwardResult.s_params / ForwardResult.freqs (S11 vectors only)"
+        "ForwardResult.s_params / ForwardResult.freqs, shape (ports, ports, frequencies)"
       ],
       "supported_configurations": [
         "uniform_yee_rf",
@@ -77,9 +77,9 @@
       "validation_status": "Limited one-cell transverse-feed result. Uniform-grid V/I replay, replay/passivity/reciprocity, patch/OpenEMS magnitude, and a mesh/length OpenEMS comparison exist. Absolute modal calibration remains limited. Nonuniform use is experimental.",
       "known_limits": [
         "wire ports are one-cell transverse feed models, not full microstrip or modal ports",
-        "forward(port_s11_freqs=...) returns S11 vectors on uniform and graded meshes, on one device or with distributed=True",
+        "forward(port_s11_freqs=...) runs on uniform and graded meshes, on one device or with distributed=True; every column on a graded mesh, the driven port's column on a uniform one or with ringdown= on a graded one",
         "nonuniform regression and AD coverage are not external RF validation",
-        "automatic runtime checks cover non-finite and excessive individual |S| values; they do not apply the full column-power guard",
+        "automatic runtime checks cover non-finite values, a single |S| above 1.1 and a largest singular value above 1.01",
         "With reference_plane_cells=10 on both wire ports, one 16 mm thru at 0.5 mm pitch checks |S21| against rfx closed-box flux. Independent transmission accuracy remains unverified."
       ],
       "evidence_level": "E2/E3/E4-partial",
@@ -132,7 +132,7 @@
         "the larger strong-reflector staircase-Z0 floor this matrix used to quote is RETIRED (#487: extractor defects fixed in PR #516); a smaller floor survives, tracking |Gamma_implied|=|(Z0-Z0_HJ)/(Z0+Z0_HJ)| on resolvable #487 re-sweep points; the sweep cannot resolve whether the mechanism still holds below its resolution limit (band-mean-Z0 vs band-mean-|S11| comparison, no per-bin trace, and a fitted-Z0 estimator) -- a resolution limit, not a confirmed second mechanism; no single envelope number is published either way, since the floors are fixture-specific; see the msl z0 bias floor sweep investigation",
         "the automatic guard includes full driven-column power; passing it is not an accuracy guarantee",
         "the auto n_probe_offset solves the upstream/downstream clearance interval at driver time and warns loudly when a short feed cannot satisfy both (#469); library witness probes are excluded from preflight advisories and the #332 tail advisory (#470)",
-        "surface-impedance (surface_impedance_f0) sheets are applied on this lane's device runs (#679; realized on its node plane by the #677 per-step operator inside run()/forward()); the trace itself must remain hard PEC (a Box volume, a zero-thickness Box, or a PEC add_thin_conductor sheet) because the Ampere-loop current and V span anchor on realized PEC wall planes and an f0 sheet realizes no PEC edge; the lane finds the trace through realized_wall_planes, so a sheet-declared trace works (#931); combination refusals (dispersive, subpixel/conformal, UPML, subgridded/distributed) fire at the run-lane entry; a sheet inside a probed span biases the lossless-line N-probe Z0/q fit while the V-I S extraction stays valid; the mixed (wire+MSL junction) lane still refuses f0 sheets"
+        "surface-impedance (surface_impedance_f0) sheets are applied on this lane's device runs (#679; realized on its node plane by the #677 per-step operator inside run()/forward()); the trace itself must remain hard PEC (a Box volume, a zero-thickness Box, or a PEC add_thin_conductor sheet) because the Ampere-loop current and V span anchor on realized PEC wall planes and an f0 sheet realizes no PEC edge; the lane finds the trace through realized_wall_planes, so a sheet-declared trace works (#931); combination refusals (dispersive, subpixel/conformal, subgridded/distributed) fire at the run-lane entry; a sheet inside a probed span biases the lossless-line N-probe Z0/q fit while the V-I S extraction stays valid; the mixed (wire+MSL junction) lane still refuses f0 sheets"
       ],
       "evidence_level": "thru-band-means/chain-mesh-sensitivity/notch-cross-comparison/eigenmode-blocked",
       "validation_gaps": [
@@ -195,7 +195,7 @@
         "The dielectric-step magnitude record covers three uniform and three graded meshes only for run(). The current tests check run() and forward() and the forward() slab derivative on one mesh of each kind. The uniform phase comparison is internal.",
         "chain-closed (v1.8) is a statement about the uniform single-mode guide on the differentiable lanes with forward identity and AD-vs-FD read under x64 on the normalize=flux lane: the float32 forward identity on that lane misses the bound due to Poynting DFT reassociation under the reverse-mode tape, so a float32 gradient pipeline on the flux lane is outside the declaration; normalize=False is bit-identical in float32 and is not declared; the pre-declared zero-derivative AD leg (PEC-short |S11|^2 under eps_override, flux) is report-only, with AD and FD outside the acceptance band",
         "power closure is BOUNDED, not demonstrated: at the coarse rung interior add_flux_monitor planes and the port route agree to within the column-power tolerance, but both sit at the float32 field-noise floor of that rung, so the witness caps the disagreement rather than resolving it. The witness is independent in the PLANE INDEX ONLY - both routes integrate the same transverse window with the same uniform dA through the same flux kernel, so an area-weighting or shared-kernel error cancels in both ratios, and neither route sees the reference-plane de-embedding, which is phase-only. That measurement landed on main in PR #870",
-        "accuracy statement for the normalize=False lane (issue #873, closed as a stated accuracy, not a defect): on an EMPTY WR-90 guide its column-power error falls with mesh refinement (historical fixture_v18_close.json). The flux lane's empty-guide reading is a construction (its reference run is the device run), so the comparisons that carry weight are the dielectric slab in the same artifact and the interior monitors. Mechanism measured on the same artifact: the templates are cell-centred while Ez and Hy are node-registered in the broad-wall direction; the half-cell offset launches a TE20 near field at the driven port and reads it back as TE10, second order in dx; TE20's decay matches the attenuation constant tabulated before the run; the note's pre-declared rule came out NOT CONFIRMED because it named TE30. Not gated"
+        "accuracy statement for the normalize=False lane: on an EMPTY WR-90 guide over 8.2-12.4 GHz its column power stays within 2.5e-5 of 1 with 18, 36 and 54 cells across the broad wall and within 4.1e-4 with 9 (measured; record kept with the project). The flux lane's empty-guide reading is a construction (its reference run is the device run), so the comparisons that carry weight are the dielectric slab in the historical fixture_v18_close.json and the interior monitors. Not gated"
       ],
       "evidence_level": "limited-single-mode/WR-90-chain",
       "validation_gaps": [
@@ -231,7 +231,7 @@
         "tests/oracle/test_waveguide_one_driven_column.py",
         "tests/unit/ports/test_waveguide_one_driven.py",
         "tests/fixtures/waveguide_chain_battery/fixture_931_realized_pec_forward2_run369367259427.json",
-        "tests/fixtures/waveguide_chain_battery/fixture_1012_cpml_half_cell_run369367264100.json"
+        "tests/fixtures/waveguide_chain_battery/fixture_live_cells_20261227.json"
       ],
       "numeric_metrics": [
         "port validation battery: column power with a reflecting obstacle below 1.02; PEC short |S11| at least 0.99 (tests/oracle/test_waveguide_port_validation_battery.py)",
@@ -274,11 +274,12 @@
       ],
       "supported_configurations": [
         "experimental_uniform_single_device_run_forward_one_top_or_bottom_coax_port",
+        "experimental_graded_single_device_run_forward_one_top_or_bottom_coax_port_uniform_feed_cells",
         "3d_float32_second_order_uniform_yee_positive_xyz_cpml_no_periodic_rf_coaxial_line_reflection_exactly_one_top_face_port"
       ],
-      "validation_status": "Experimental uniform coax ports: same-line calculator equality, run()/forward() equality, bottom-feed, NTFF-leakage and occupancy-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown. The one-port TEM-line reflection comparison with ideal loads and frozen Meep magnitudes shows mixed refinement trends. See the coaxial reflection table in support_matrix.md. It is differentiable through eps_scale. The older single-plane V/I S-matrix API has been removed. compute_coaxial_two_port(...) (issue #489 stage 2) is a separate, two-drive through-line extension -- not covered by the 1-port evidence above -- whose own label is VALIDATED WITH SCOPE after its external-referee, mesh-refinement, wiring-pin, and AD legs all closed; see its own known_limits entry and tests/unit/sparams/test_coax_two_port_smatrix.py. The separate coax<->MSL transition lane (compute_coax_msl_transition) stays EXPERIMENTAL, diagnostic-only regardless of this promotion.",
+      "validation_status": "Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown. The one-port TEM-line reflection comparison with ideal loads and frozen Meep magnitudes shows mixed refinement trends. See the coaxial reflection table in support_matrix.md. It is differentiable through eps_scale. The older single-plane V/I S-matrix API has been removed. compute_coaxial_two_port(...) (issue #489 stage 2) is a separate, two-drive through-line extension -- not covered by the 1-port evidence above -- whose own label is VALIDATED WITH SCOPE after its external-referee, mesh-refinement, wiring-pin, and AD legs all closed; see its own known_limits entry and tests/unit/sparams/test_coax_two_port_smatrix.py. The separate coax<->MSL transition lane (compute_coax_msl_transition) stays EXPERIMENTAL, diagnostic-only regardless of this promotion.",
       "known_limits": [
-        "Uniform run() and forward() coax ports are experimental. Experimental uniform coax ports: same-line calculator equality, run()/forward() equality, bottom-feed, NTFF-leakage and occupancy-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown. Uniform mesh, one device, one coax port and no other S-port family; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.",
+        "run() and forward() coax ports are experimental. Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown. One device, one coax port and no other S-port family, on a uniform mesh or on a graded one whose cells are uniform throughout the feed; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.",
         "compute_coaxial_line_reflection(...) requires exactly one registered coaxial port with face='top' and no mixed port family",
         "compute_coaxial_line_reflection(...) is not a general multi-port coaxial network solver",
         "compute_coaxial_line_reflection(...) requires mode='3d', solver='yee', precision='float32', stencil_order=2, a uniform grid, and boundary='cpml' with cpml_layers > 0",
@@ -289,7 +290,7 @@
         "use four or more annulus cells; the method requires at least 3.5 and reports coarser cases as under-resolved",
         "The removed compute_coaxial_s_matrix(...) could report non-physical |S11| > 1 for a lossless short",
         "compute_coaxial_s_matrix(...) has been removed; do not use it as evidence for either the 1-port compute_coaxial_line_reflection(...) or the 2-port compute_coaxial_two_port(...) result",
-        "nonuniform, Floquet, TFSF, SBP-SAT, arbitrary launches, and mixed-port combinations are unsupported",
+        "Floquet, TFSF, SBP-SAT, arbitrary launches, and mixed-port combinations are unsupported; the calculators also need a uniform mesh",
         "compute_coaxial_line_reflection(...) has no shared automatic passivity guard; status and residual diagnostics do not replace RF validation",
         "compute_coaxial_two_port(...) drives each end of one through line and is VALIDATED WITH SCOPE (issue #489): an external openEMS referee brackets -- it does not judge -- this method's own |S21| and, via the port's own measured beta, its phase on the through-line class; a mesh-refinement convergence witness and the GRAD_SAFE eps_scale AD channel check that scope (tests/unit/autodiff/test_ad_surface_contract.py). NOT covered: every DUT it can currently gate against (none, a matched feed, or a coaxial dielectric plug) is azimuthally symmetric and excites only TM0n modes, while the transition discontinuities issue #489 targets excite TE11, evanescently surviving to the first probe plane -- coax<->planar transitions use the SEPARATE compute_coax_msl_transition(...) primitive/lane (own entry, own status); nor does this evidence generalize to other coax geometry families; unlike compute_coaxial_line_reflection(...) its result IS routed through the shared automatic passivity guard",
         "The C20 thru and bead ladder compares 4 and 6 annulus cells with rfx at 9 cells at the built line impedances. The drift test checks the four-cell mesh only. The bead records include a realized-length TEM comparison but lack settling results at all three pitches."
@@ -477,12 +478,12 @@
         "PEC z_lo ground required for magnitude_channel='flux' (the default)",
         "imperative forward path only (no eps_override AD channel)"
       ],
-      "validation_status": "EXPERIMENTAL. Diagonals come from the per-family extractors but are NOT verified on this lane (both the wire port-cell V*I accounting and the MSL analytic-Z0 anchor are open), and the shipped values are additionally rewritten by the passivity projection when the raw matrix is non-passive. off-diagonal MAGNITUDES come from Poynting flux with the incident power normalized as P_net/(1-|S_jj|^2). Reciprocity is the only independent internal check; the committed probe-fed MSL reference fixture exceeds the default warning tolerance, so it warns (tests/unit/sparams/test_mixed_port_sparam.py). NO external-solver referee has been run, so ABSOLUTE magnitude is NOT validated. Off-diagonal PHASE mixes two reference-plane conventions and is provisional. Do not cite this family as validation.",
+      "validation_status": "EXPERIMENTAL. Diagonals come from the per-family extractors but are NOT verified on this lane (both the wire port-cell V*I accounting and the MSL analytic-Z0 anchor are open), and the shipped values are additionally rewritten by the passivity projection when the raw matrix is non-passive. off-diagonal MAGNITUDES come from the Poynting flux at the microstrip planes and the loss in a receiving lumped or wire port's own resistor, with the incident power normalized as P_net/(1-|S_jj|^2). Reciprocity is the only independent internal check, and it acts between two microstrip ports only: the column driven at a lumped or wire port is refused (NaN), so a model with one microstrip port, such as the committed probe-fed fixture, has no such check (tests/unit/sparams/test_mixed_port_sparam.py). NO external-solver referee has been run, so ABSOLUTE magnitude is NOT validated. Off-diagonal PHASE mixes two reference-plane conventions and is provisional. Do not cite this family as validation.",
       "known_limits": [
         "absolute |S| unvalidated — openEMS referee pending",
         "with enforce_passivity=True (default) the returned diagonal is a JOINT SVD-projected value, not the raw per-family measurement — on the committed test fixture it differs markedly from the unprojected value; read S_raw/passivity_correction for what was measured",
         "off-diagonal phase provisional (cross-family reference-plane mismatch)",
-        "per-column power is an ALGEBRAIC IDENTITY on the flux channel and is not a passivity check; reciprocity is the only independent internal witness",
+        "per-column power is an ALGEBRAIC IDENTITY on the flux channel and is not a passivity check; reciprocity is the only independent internal witness, and it acts between two microstrip ports only",
         "residual reciprocity disagreement traced to a driven-port diagonal; which diagonal is open (issue #313 wire port-cell vs the MSL analytic Z0 anchor)",
         "waveguide, Floquet, coaxial, TFSF, bare sources, 0-ohm ports, mixed lumped+wire sets, reference_plane_cells, non-uniform meshes and SBP-SAT are all rejected loudly"
       ],
@@ -496,7 +497,7 @@
         "tests/unit/sparams/test_mixed_port_sparam.py"
       ],
       "numeric_metrics": [
-        "reciprocity is the only independent internal check; the method warns above reciprocity_tol (default 0.06) (rfx/sparams/mixed.py, tests/unit/sparams/test_mixed_port_sparam.py)",
+        "reciprocity is the only independent internal check, between two microstrip ports only, since a column driven at a lumped or wire port is refused; the method warns above reciprocity_tol (default 0.06) (rfx/sparams/mixed.py, tests/unit/sparams/test_mixed_port_sparam.py)",
         "absolute magnitude not compared with another solver; column power is an identity of the flux normalization, not a passivity check"
       ],
       "validated_scope": "NONE — this is a diagnostic CALCULATION over the already-registered lumped/wire and microstrip_line port families, not a new port primitive and not a validated result. It is listed so the matrix does not read as 'mixed families are impossible in rfx', which the per-extractor limits elsewhere in this document would otherwise imply. Those per-extractor statements remain accurate: compute_msl_s_matrix, the lumped/wire scan driver, and the coaxial calculators each still reject foreign port families.",

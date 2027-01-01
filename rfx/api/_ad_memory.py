@@ -212,14 +212,23 @@ class _AdMemoryMixin:
         the real scan carry except declared linear accumulators; box tape
         saves six write-window arrays for designed permittivity and
         conductivity, or three for occupancy, plus streaming observation
-        phase residuals read from the realized measurement carry. Carried
-        closed-box incident-line arrays add their realized resident bytes.
+        phase residuals read from the realized measurement carry. The six far-field
+        faces share one phase; JAX 0.12.1 keeps it once per face, and the estimate
+        counts six from that version on. JAX 0.12.2 keeps whole-grid arrays at every
+        step, which the estimate does not count. A traced conductivity with
+        ``subpixel_smoothing="full_tensor"`` holds about 250 to 350 numbers per cell once,
+        whatever ``n_steps`` is, where the fixed term counts 80: add about 1 kB per cell. The index of the step adds
+        4 bytes per step to a tape that is not the bound named below, however it is
+        segmented. Carried closed-box incident-line arrays add their realized resident bytes.
         A permittivity-only design on
         a lossless window keeps three arrays: the estimate is then an upper
         bound, twice that field term plus the observation term, and plan_ad_memory may choose checkpointing
         that was not needed. A rematted, unsegmented box retains its labelled
         carry-plus-computation-window bound. The fixed term is calibrated on GPU with
         JAX 0.10.2, rather than a bound for CPU compiler temporaries.
+        One solve is counted. ``forward(port_s11_freqs=...)`` with N lumped or wire
+        ports solves once per port and a gradient of S keeps the tapes of N solves;
+        ``warning`` gives that size unless it fits the available memory.
         ``cotangents`` outputs pulled back at once add 7.5 carries each beyond
         the first: one boundary carry plus 6.5 carries of working arrays.
         This is calibrated on one graded whole-grid scene (GPU, JAX 0.10.2).
@@ -231,12 +240,20 @@ class _AdMemoryMixin:
         The other choices assume a traced material array, whose tape
         keeps full fields at every step. An inductor, or two components in
         series, keeps a few numbers per step, so the run without checkpointing
-        needs the least memory. A lone R or C, or R and C in parallel, is added into the
-        material arrays and keeps full fields; the estimate reads which holds
+        needs the least memory. A lone R or C, or R and C in parallel, is added to the
+        material of its own field component and keeps whole arrays, a third of the fields
+        for each component that has one; the estimate reads which holds
         from a gradient in every R, L and C the model declares, so one lone
-        R or C brings full fields even if only another element is traced.
+        R or C brings whole arrays even if only another element is traced.
 
         The far-field transform adds at most one face-chunk phase factor under the gradient, outside this pre-solve estimate.
+
+        A Kerr (``chi3``) material makes the update nonlinear, and a step that
+        is not recomputed keeps several full arrays more than the carry. With
+        ``checkpoint=False`` or segments the estimate reads that tape from the
+        gradient itself, traced over two short records and never run. The
+        fixed term then also counts those arrays once, for the step the
+        backward pass is working on.
 
         Segments save one carry per active boundary and one live segment,
         independently of the per-step checkpoint flag.
@@ -331,6 +348,14 @@ class _AdMemoryMixin:
         warning = tape_warning(model, checkpoint=checkpoint,
                                segments=segmented_active_segments,
                                live=segmented_live_tape_steps, active=active_steps)
+        ports = sum(p.is_port for p in self._ports)  # type: ignore[attr-defined]
+        tape = (active_steps * model["tape_step_bytes"] if segmented_active_segments is None
+                else segmented_active_segments * model["carry_bytes"])
+        every_port = (primary_bytes + (ports - 1) * tape) * to_gb
+        if ports > 1 and (avail_gb is None or every_port > avail_gb * 0.85):
+            warning = " ".join(filter(None, (
+                warning, f"One solve is counted. With port_s11_freqs, forward() solves once for each of the {ports} "
+                f"ports and a gradient of S keeps {ports} tapes: {_format_memory_gb(every_port)}.")))
         if memory_errors:
             warning = " ".join(filter(None, (*dict.fromkeys(memory_errors), warning)))
         if isinstance(checkpoint_every_i, tuple):
@@ -556,7 +581,9 @@ class _AdMemoryMixin:
                 recommendation=f"{advice}; estimate {_format_memory_with_safety(memory, safety)}, target {_format_memory_gb(target)}"
                 + ("; counted for a traced material array: pass design='loads' for a gradient in lumped R, L or C alone"
                    if getattr(self, "_lumped_rlc", ()) and design != "loads" and design_box is None and not graded else "")
-                + (f"; {estimate.warning}" if isinstance(estimate.checkpoint_every, tuple) else ""))
+                + (f"; {estimate.warning}" if isinstance(estimate.checkpoint_every, tuple) else "")
+                + ("; one solve is counted, and a gradient of S (port_s11_freqs) keeps one tape per port"
+                   if sum(p.is_port for p in self._ports) > 1 else ""))  # type: ignore[attr-defined]
 
         if checkpoint_every is not None:
             estimate = self.estimate_ad_memory(n, available_memory_gb=available,

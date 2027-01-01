@@ -12,7 +12,6 @@ element does not flag, because not every element round-trips through float32.
 FLOAT32_UNSEEN_2613 records the remaining unreached FIX sites.
 Conformal face areas now have an independent value row. U-smooth's True declaration
 selects full node tensors, already float64, not the old Kottke cast paths.
-UPML source coefficients (materials.py:692,694) fall with A1's refusal.
 
 Each pending name pins its per-scene violation count (omitted scenes mean zero).
 More arrays fail as "new violation under a listed name"; fewer fail as

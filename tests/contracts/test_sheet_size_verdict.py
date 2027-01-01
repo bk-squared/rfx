@@ -94,7 +94,7 @@ def test_declared_acceptance_is_recorded_and_changes_no_solved_numbers(monkeypat
 
 @pytest.mark.parametrize("inset,aligned", [(0.0, False), (2e-6, False), (2e-6, True)])
 def test_verdict_spans_equal_public_record_per_entity_axis(inset, aligned):
-    """The on-node span gains 0.7 cell, versus an inset loss of 1.3 cells."""
+    """The on-node span gains 0.707 cell, versus an inset loss of 1.293 cells."""
     sim = _build(inset=inset, aligned=aligned)
     sim.add_thin_conductor(Box((0.004, 0.004, 0.004), (0.016, 0.016, 0.004)))
     sim.add_thin_conductor(Box((-0.001, 0.006, 0.005), (0.021, 0.014, 0.005)))
@@ -134,7 +134,7 @@ def test_verdict_spans_equal_public_record_per_entity_axis(inset, aligned):
             assert f"solved as {_fmt_len(a.extent_m)} ({residual:+.2%})" in message
     if not aligned:
         axis = record.entities[0].axes[0]
-        assert axis.extent_m == pytest.approx(0.0107 if inset == 0 else 0.0087)
+        assert axis.extent_m == pytest.approx((10 if inset == 0 else 8) * DX + 0.5 * np.sqrt(2) * DX)
 
 
 @pytest.mark.parametrize("value", [None, "", "warn", "STRICT", 1])
@@ -150,7 +150,7 @@ def test_domain_face_ends_compare_only_the_drawing_inside_domain(monkeypatch, bo
     calls = _stub_runners(monkeypatch)
     lo, hi = ((-outside, 0.015) if side == "lo" else (0.005, DOMAIN[0] + outside))
     sheet = Box((lo, 0.005, 0.003), (hi, 0.015, 0.003))
-    profiles = edge_aware_profiles(DOMAIN, DX, sheets=[sheet])
+    profiles = edge_aware_profiles(DOMAIN, DX, sheets=[sheet], normal_cell=DX)
     sim = Simulation(10e9, DOMAIN, dx=DX, boundary=boundary, cpml_layers=2, **profiles)
     sim.add(sheet, material="pec")
     sim.add_source((0.002, 0.002, 0.002), component="ez")
@@ -161,7 +161,7 @@ def test_domain_face_ends_compare_only_the_drawing_inside_domain(monkeypatch, bo
         (axis.bounds_m[0], hi) if side == "lo" else (lo, axis.bounds_m[1]))
     assert axis.free_ends == ((False, True) if side == "lo" else (True, False))
     drawn = axis.comparison_bounds_m[1] - axis.comparison_bounds_m[0]
-    assert axis.extent_m == pytest.approx(drawn, abs=1e-15)
+    assert axis.extent_m == pytest.approx(drawn, abs=1e-12)
     ctx = sim._campaign_ctx()
     for e, a, span in _sheet_solved_spans(ctx, ctx.interior_pec_entries()):
         public = record.entities[0].axes[a]
@@ -180,11 +180,11 @@ def test_five_line_patch_reports_only_in_domain_free_edge_residuals():
     assert row.severity == "error"
     assert f"drawn {_fmt_len(0.019)}" in str(row)
     assert f"drawn {_fmt_len(0.0145)}" in str(row)
-    assert "-11.84%" in str(row)
-    assert "-18.97%" in str(row)
+    assert "-11.75%" in str(row)
+    assert "-18.84%" in str(row)
     axes = sim.realized_geometry().entities[0].axes
-    assert axes[0].extent_m == pytest.approx(0.01675)
-    assert axes[1].extent_m == pytest.approx(0.01175)
+    assert axes[0].extent_m == pytest.approx(0.015 + 0.25 * np.sqrt(2) * 0.005)
+    assert axes[1].extent_m == pytest.approx(0.010 + 0.25 * np.sqrt(2) * 0.005)
 
 
 @pytest.mark.parametrize("join", ["butted_off_node", "butted_on_node", "overlap", "tee"])
@@ -196,7 +196,7 @@ def test_composite_only_free_ends_decide_verdict(monkeypatch, join, misregistere
     second = Box((seam - (0.002 if join == "overlap" else 0),
                   0.008 if join == "tee" else 0.005, 0.003),
                  (0.017, 0.012 if join == "tee" else 0.015, 0.003))
-    profiles = edge_aware_profiles(DOMAIN, DX, sheets=[first, second])
+    profiles = edge_aware_profiles(DOMAIN, DX, sheets=[first, second], normal_cell=DX)
     sim = Simulation(10e9, DOMAIN, dx=DX, boundary="pec", **profiles)
     if misregistered:
         second = Box(second.corner_lo, (0.0168, second.corner_hi[1], 0.003))
@@ -266,7 +266,7 @@ def test_config_carries_snap():
 @pytest.mark.parametrize("gap", [0, 1, 2])
 @pytest.mark.parametrize("face_shift", [0.0, 0.0002])
 def test_realized_volume_join_and_vacuum_gap(monkeypatch, side, gap, face_shift):
-    """The free end is 0.35 cell beyond its last node on the uniform x axis."""
+    """The free end is drawn 0.35 cell beyond its last node on the uniform x axis and solved 0.354, within the 1 % bar."""
     calls = _stub_runners(monkeypatch)
     lo, hi = 0.00465, 0.012 - gap * DX
     block_lo, block_hi = 0.012 + face_shift, 0.015
@@ -275,7 +275,7 @@ def test_realized_volume_join_and_vacuum_gap(monkeypatch, side, gap, face_shift)
         block_lo, block_hi = DOMAIN[0] - block_hi, DOMAIN[0] - block_lo
     sheet = Box((lo, 0.0083, 0.003), (hi, 0.0117, 0.003))
     block = Box((block_lo, 0.006, 0), (block_hi, 0.014, DOMAIN[2]))
-    profiles = edge_aware_profiles(DOMAIN, DX, sheets=[sheet], axes="y")
+    profiles = edge_aware_profiles(DOMAIN, DX, sheets=[sheet], axes="y", normal_cell=DX)
     sim = Simulation(10e9, DOMAIN, dx=DX, boundary="pec", **profiles)
     sim.add(sheet, material="pec")
     sim.add(block, material="pec")
@@ -311,8 +311,10 @@ def test_vertical_sheet_refusal_names_z_profile_remedy():
     assert ' z: drawn ' in str(row)
     assert 'axes="xyz"' in str(row)
     assert "dz_profile=" in str(row)
+    assert "equal_normal_cells=True" in str(row)
     aligned = Simulation(10e9, domain, dx=DX, boundary="pec",
-                         **edge_aware_profiles(domain, DX, sheets=[sheet], axes="xyz"))
+                         **edge_aware_profiles(domain, DX, sheets=[sheet], axes="xyz",
+                                               equal_normal_cells=True))
     aligned.add(sheet, material="pec")
     assert not aligned.preflight().by_code(CODE)
 

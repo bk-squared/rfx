@@ -38,10 +38,10 @@ class Site:
 SITES = {
     'waveguide_graded': Site('rfx/sparams/waveguide.py', 'compute_waveguide_s_matrix', 1,
         'compute_waveguide_s_matrix (graded)',
-        'rfx/preflight/waveguide.py:1601,1379: info audits delivered through the live sink'),
+        'rfx/preflight/waveguide.py:_validate_cfg_layout_from_band_low_edge: info audit delivered through the live sink'),
     'waveguide_uniform': Site('rfx/sparams/waveguide.py', 'compute_waveguide_s_matrix', 1,
         'compute_waveguide_s_matrix (uniform)',
-        'rfx/preflight/waveguide.py:1601,1379: info audits delivered through the live sink'),
+        'rfx/preflight/waveguide.py:_validate_cfg_layout_from_band_low_edge: info audit delivered through the live sink'),
     'gate': Site('rfx/preflight/_impl.py', 'run_preflight_gate', 1, 'run',
         'rfx/preflight/_impl.py:303: issues.warnings excludes info'),
     'junction': Site('rfx/measurement/sparam_advisories.py', '_warn_junction_probe_clearance', 1,
@@ -70,9 +70,8 @@ SITES = {
 }
 WAVEGUIDE_ROWS = ('waveguide_uniform', 'waveguide_graded')
 INFO_CODES = {
-    'mirror': ('port_index_mirror_known_e_plane_offset',),
-    'near_cutoff': ('port_index_mirror_known_e_plane_offset',
-                    'layout_measured_from_band_low_edge', 'layout_measured_from_band_low_edge'),
+    'mirror': (),
+    'near_cutoff': ('layout_measured_from_band_low_edge', 'layout_measured_from_band_low_edge'),
 }
 
 
@@ -238,7 +237,7 @@ def test_existing_live_delivery(name, monkeypatch):
     check_site(name, capture_other(name, monkeypatch))
 
 
-def test_live_sink_severity_partition(capsys):
+def test_live_sink_severity_partition():
     """Unknown severities remain warnings and error carriers retain their existing route."""
     from rfx.preflight import _live
     from rfx.preflight._common import PreflightErrorWarning, PreflightReport
@@ -247,13 +246,14 @@ def test_live_sink_severity_partition(capsys):
              PreflightWarning('future tier', severity='future'),
              PreflightWarning('information', severity='info'),
              PreflightErrorWarning('blocking', severity='error'))
-    with warnings.catch_warnings(record=True) as caught:
+    output = io.StringIO()
+    with redirect_stdout(output), warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         for item in items:
             _live.warn(item)
     assert [w.message for w in caught] == [items[0], items[1], items[3]]
     assert PreflightReport(items).warnings == [items[0], items[1]]
-    assert capsys.readouterr().out == '  [PREFLIGHT] information\n'
+    assert output.getvalue() == '  [PREFLIGHT] information\n'
 
 
 @pytest.mark.parametrize('bound', (False, True))
@@ -451,19 +451,26 @@ def test_source_inventory_ignores_blank_line_in_listed_file(tmp_path, source_cen
 CENSUS_ALLOWANCES = (
     ('rfx/api/_preflight.py', '_PreflightMixin.preflight_sparameters', 2, 'collecting preflight_sparameters at :512,:533; config hub under _impl.py:85'),
     ('rfx/api/_preflight.py', '_PreflightMixin._validate_simulation_config', 1, 'collecting preflight_sparameters at :512,:533; config hub under _impl.py:85'),
+    ('rfx/batch.py', 'run_batch_with_manifest', 1, 'non-preflight runtime warning'),
     ('rfx/model/coax.py', 'stamp_check_findings', 1, 'sheet findings collected at :57'),
     ('rfx/model/realization_verdict.py', 'replay_legacy_findings', 1, 'legacy replay uses the collecting reader sink'),
     ('rfx/model/thin_conductors.py', 'warn_dc_films', 1, 'film findings collected at :501'),
-    ('rfx/preflight/_impl.py', '_preflight_impl_body', 1, 'warn_dc_films collected at :85'),
+    ('rfx/preflight/_impl.py', '_preflight_impl_body', 4, 'warn_dc_films, warn_wall_staircase, preflight_drive_band and preflight_line_side_absorber collected at :91'),
+    ('rfx/topology.py', '_name_partly_metal_cells', 1, 'a warning on the returned design, after the solves'),
+    ('rfx/measurement/rcs_settling.py', 'warn_unsettled', 1, 'a warning on the returned cross section, after the solve'),
     ('rfx/preflight/mesh.py', '_warn_small_curved_body', 1, 'mesh checks collected by _impl.py:85'),
-    ('rfx/preflight/mesh.py', '_validate_mesh_quality', 6, 'mesh checks collected by _impl.py:85'),
+    ('rfx/preflight/_mesh_import.py', 'warn_lost_mesh_features', 1, 'mesh checks collected by _impl.py:85'),
+    ('rfx/preflight/negative_permittivity.py', 'warn_curved_negative_permittivity', 1, 'mesh checks collected by _impl.py:85'),
+    ('rfx/preflight/mesh.py', '_validate_mesh_quality', 7, 'mesh checks collected by _impl.py:85'),
     ('rfx/preflight/mesh.py', '_check_numerical_dispersion', 1, 'mesh checks collected by _impl.py:85'),
     ('rfx/preflight/mesh.py', '_validate_thin_metal_on_nu_mesh', 1, 'mesh checks collected by _impl.py:85'),
     ('rfx/preflight/msl.py', '_check_msl_port_geometry', 17, 'MSL checks collected by _impl.py:85'),
     ('rfx/preflight/ports.py', '_check_coax_declared_short', 1, 'coax declared-short check; findings go through the single delivery'),
     ('rfx/preflight/realization.py', '_CampaignStaticsContext._emit_assembly_warnings', 1, 'deferred assembly replay remains inside _impl.py:85 collection'),
+    ('rfx/preflight/ntff.py', '_warn_cell_cut', 1, 'NTFF checks collected by _impl.py:85'),
     ('rfx/preflight/ntff.py', '_validate_ntff_inverse_design', 2, 'NTFF checks collected by _impl.py:85'),
     ('rfx/preflight/ntff.py', '_validate_ntff_small_ground_plane', 1, 'NTFF checks collected by _impl.py:85'),
+    ('rfx/preflight/ntff.py', '_warn_ntff_body_outside', 1, 'NTFF checks collected by _impl.py:85'),
     ('rfx/preflight/waveguide.py', 'resolve_preflight_port_configs', 1, 'config checks collected by _impl.py:85'),
     ('rfx/preflight/waveguide.py', '_check_waveguide_port_aperture_snap', 2, 'config checks collected by _impl.py:85'),
     ('rfx/preflight/waveguide.py', '_emit_waveguide_port_cutoff_findings', 4, 'config checks collected by _impl.py:85'),
@@ -474,6 +481,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/_minimize.py', 'minimize', 1, 'non-preflight runtime warning'),
     ('rfx/_moved_names.py', 'resolve_moved', 1, 'non-preflight runtime warning'),
     ('rfx/_runtime_floor.py', 'check', 1, 'non-preflight runtime warning'),
+    ('rfx/antenna.py', '_supplied_power', 1, 'non-preflight runtime warning'),
     ('rfx/api/__init__.py', 'Simulation.add_refinement', 1, 'non-preflight runtime warning'),
     ('rfx/api/__init__.py', 'Simulation.add_source', 1, 'non-preflight runtime warning'),
     ('rfx/api/__init__.py', 'Simulation.add_port', 1, 'non-preflight runtime warning'),
@@ -486,11 +494,13 @@ CENSUS_ALLOWANCES = (
     ('rfx/api/_spec.py', '_warn_if_nonfinite_result', 1, 'non-preflight runtime warning'),
     ('rfx/api/_spec.py', 'Result.find_resonances', 1, 'non-preflight runtime warning'),
     ('rfx/api/_spec.py', 'Result.assert_finite', 1, 'non-preflight runtime warning'),
-    ('rfx/auto_config.py', 'auto_configure', 1, 'non-preflight runtime warning'),
+    ('rfx/auto_config.py', '_configure', 1, 'non-preflight runtime warning'),
     ('rfx/auto_config.py', 'simulation_auto', 2, 'non-preflight runtime warning'),
     ('rfx/boundaries/features.py', '_warn_caller', 2, 'non-preflight runtime warning'),
     ('rfx/boundaries/tfsf.py', 'check_arrays', 1, 'non-preflight runtime warning'),
+    ('rfx/config/loader.py', '_name_default_thickness', 1, 'non-preflight runtime warning'),
     ('rfx/core/jax_utils.py', 'compile_time_switch', 1, 'non-preflight runtime warning'),
+    ('rfx/floquet.py', 'warn_unread_analysis', 1, 'non-preflight runtime warning'),
     ('rfx/geometry/_pole_keying.py', '_pole_key', 1, 'non-preflight runtime warning'),
     ('rfx/geometry/conformal.py', 'warn_conformal_model', 1, 'non-preflight runtime warning'),
     ('rfx/geometry/rasterize_grid.py', 'coords_from_nonuniform_grid', 1, 'non-preflight runtime warning'),
@@ -501,19 +511,23 @@ CENSUS_ALLOWANCES = (
     ('rfx/harminv.py', 'harminv', 1, 'non-preflight runtime warning'),
     ('rfx/harminv.py', 'harminv_from_probe', 1, 'non-preflight runtime warning'),
     ('rfx/harminv.py', 'harminv_record_duration', 1, 'non-preflight runtime warning'),
+    ('rfx/differentiable_material_fit.py', 'differentiable_material_fit', 1, 'non-preflight runtime warning'),
     ('rfx/material_fit.py', '_warn_fit_bounds', 1, 'non-preflight runtime warning'),
     ('rfx/materials/thin_conductor.py', 'warn_sheet_planes_inside_dielectric', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/coax_records.py', 'solve_two_port_from_wave_amplitudes', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/coverage.py', 'warn_uncovered', 1, 'non-preflight runtime warning'),
+    ('rfx/measurement/coverage.py', 'warn_windowed_flux', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/decay.py', 'warn_unused_decay_monitor', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/decay.py', 'finish_decay', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/decay.py', 'warn_dc_floor', 3, 'non-preflight runtime warning'),
     ('rfx/measurement/decay.py', 'static_remnant_advisory', 2, 'non-preflight runtime warning'),
     ('rfx/measurement/declared.py', 'package_declared_measurements', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/identification.py', 'resolve_identification_probes', 1, 'non-preflight runtime warning'),
+    ('rfx/measurement/msl_planes.py', 'warn_msl_line_materials', 2, 'non-preflight runtime warning'),
     ('rfx/measurement/probes.py', '_warn_if_flux_subnormal_flush', 1, 'non-preflight runtime warning'),
+    ('rfx/measurement/settling.py', '_warn_growing_probes', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/settling.py', 'warn_postrun_energy_witness', 3, 'non-preflight runtime warning'),
-    ('rfx/measurement/settling.py', 'attach_run_settling_witness', 2, 'non-preflight runtime warning'),
+    ('rfx/measurement/settling.py', 'attach_run_settling_witness', 3, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_msl_wave_split_unreliable', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_msl_beta_scan_railed', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_resolve_msl_auto_offsets', 2, 'non-preflight runtime warning'),
@@ -522,8 +536,10 @@ CENSUS_ALLOWANCES = (
     ('rfx/measurement/sparam_advisories.py', '_warn_if_nonpassive_smatrix', 3, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_ntff_box_dropped', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/sparam_advisories.py', '_warn_thin_absorber_vs_guide_wavelength', 1, 'non-preflight runtime warning'),
+    ('rfx/measurement/waveguide_power.py', 'warn_other_modes', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/waveguide_power.py', 'warn_power_waves.emit', 1, 'non-preflight runtime warning'),
     ('rfx/measurement/waveguide_power.py', 'warn_power_waves', 1, 'non-preflight runtime warning'),
+    ('rfx/mesh_edges.py', '_rule_profiles', 1, 'ConfigurationWarning for sheet normal cells that differ from the given one'),
     ('rfx/mesh_edges.py', 'edge_aware_profiles', 2, 'ConfigurationWarning for a coincident face with and without a cell floor'),
     ('rfx/microstrip.py', 'microstrip_width', 1, 'non-preflight runtime warning'),
     ('rfx/model/conductors.py', 'release_port_occupancy', 1, 'non-preflight runtime warning'),
@@ -540,13 +556,16 @@ CENSUS_ALLOWANCES = (
     ('rfx/model/thin_conductors.py', 'admit_thin_conductor', 2, 'non-preflight runtime warning'),
     ('rfx/optimize.py', '_jit_with_fallback.evaluate', 1, 'non-preflight runtime warning'),
     ('rfx/optimize.py', '_run_optimizer', 1, 'non-preflight runtime warning'),
+    ('rfx/optimize.py', '_warn_held_by_floor', 1, 'non-preflight runtime warning'),
     ('rfx/optimizers.py', '_mma_subproblem', 2, 'non-preflight runtime warning'),
     ('rfx/optimizers.py', '_GCMMA.tell', 1, 'non-preflight runtime warning'),
     ('rfx/probes/flux_region.py', 'resolve_flux_region', 1, 'non-preflight runtime warning'),
-    ('rfx/probes/refplane.py', 'decompose_wire_s_matrix_with_reference_planes', 1, 'non-preflight runtime warning'),
-    ('rfx/ringdown/__init__.py', 'RingdownRun._finish', 2, 'non-preflight runtime warning'),
+    ('rfx/probes/refplane.py', '_judge_plane_line', 1, 'non-preflight runtime warning'),
+    ('rfx/resumable/storage.py', 'save_segment', 1, 'RuntimeWarning when obsolete payload cleanup fails after manifest commit'),
+    ('rfx/ringdown/__init__.py', 'RingdownReport._warn_failed_witnesses', 1, 'non-preflight runtime warning'),
+    ('rfx/ringdown/__init__.py', 'RingdownRun._finish', 1, 'non-preflight runtime warning'),
     ('rfx/ringdown/_jax.py', '_first_order_only_jvp', 1, 'non-preflight runtime warning'),
-    ('rfx/ringdown/_probe_channels.py', 'finish_probe_run', 2, 'non-preflight runtime warning'),
+    ('rfx/ringdown/_probe_channels.py', 'finish_probe_run', 1, 'non-preflight runtime warning'),
     ('rfx/runners/_admission.py', '_warn_implicit_s', 1, 'non-preflight runtime warning'),
     ('rfx/runners/_distributed_nu_execute.py', 'execute_from_materials', 1, 'non-preflight runtime warning'),
     ('rfx/runners/_smoothing_admission.py', 'warn_kottke_pec_volume', 1, 'non-preflight runtime warning'),
@@ -557,6 +576,7 @@ CENSUS_ALLOWANCES = (
     ('rfx/sparams/_coax_msl_stages.py', '_prepare_coax_msl_ladder', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/_mixed_checks.py', '_warn_refused_mixed_entries', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/_mixed_checks.py', '_warn_partial_nonpassive', 1, 'non-preflight runtime warning'),
+    ('rfx/sparams/_mixed_checks.py', '_warn_dependent_msl_drives', 2, 'non-preflight runtime warning'),
     ('rfx/sparams/_mixed_stages.py', '_check_mixed_ladder', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/_mixed_stages.py', '_fit_mixed_impedance', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/_msl_stages.py', '_check_msl_extraction', 2, 'non-preflight runtime warning'),
@@ -567,7 +587,6 @@ CENSUS_ALLOWANCES = (
     ('rfx/sparams/dispatch.py', 'compute_s_matrix', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/mixed.py', 'compute_mixed_s_matrix', 3, 'non-preflight runtime warning'),
     ('rfx/sparams/msl.py', '_assemble_msl_plane_records', 2, 'non-preflight runtime warning'),
-    ('rfx/sparams/msl.py', 'compute_msl_s_matrix', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/passivity_warning.py', 'warn_if_singular_value_exceeds_one', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/passivity_warning.py', 'warn_if_nonpassive_lumped_s11', 1, 'non-preflight runtime warning'),
     ('rfx/sparams/waveguide.py', 'compute_waveguide_s_matrix', 2, 'non-preflight runtime warning'),
@@ -576,5 +595,6 @@ CENSUS_ALLOWANCES = (
     ('rfx/topology.py', 'topology_optimize', 1, 'non-preflight runtime warning'),
     ('rfx/visualize.py', '_warn_if_refined', 1, 'non-preflight runtime warning'),
     ('rfx/vmap_sweep.py', 'vmap_material_sweep', 2, 'non-preflight runtime warning'),
+    ('rfx/vmap_sweep.py', 'vmap_material_sweep.rebuild_conductors', 1, 'non-preflight runtime warning'),
     ('rfx/preflight/_live.py', 'warn', 1, 'shared live-delivery policy'),
 )

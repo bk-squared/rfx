@@ -13,5 +13,5 @@ from rfx.measurement.fresnel import (
 )
 from rfx.probes.fresnel import (
     extract_fresnel_from_planes,  # noqa: F401
-    fresnel_r_te,  # noqa: F401
+    fresnel_r_te, fresnel_r_tm,  # noqa: F401
 )

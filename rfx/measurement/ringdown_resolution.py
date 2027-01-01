@@ -76,6 +76,53 @@ def undamped_rows(model, record_s, channel_names, tail_bound, static_pole):
     return rows
 
 
+def same_growing_pole(pole, member):
+    """Frequencies within 1e-4 and growths within 1e-2 of the larger value."""
+    f1, f2 = abs(pole['frequency_hz']), abs(member['frequency_hz'])
+    g1, g2 = pole['growth_per_step'], member['growth_per_step']
+    return (abs(f1 - f2) <= 1e-4 * max(f1, f2)
+            and abs(g1 - g2) <= 1e-2 * max(g1, g2))
+
+
+def _group_growing_poles(poles):
+    """Group physical poles across windows, channels and conjugate members.
+
+    Absolute frequencies must agree within 1e-4 of their larger value and
+    growth per step within 1e-2 of its larger value. The largest-share
+    member supplies the nonnegative frequency; the largest growth supplies
+    growth and reciprocal e-folding time. Any discarded member makes the
+    group's rule discarded growing. Groups are ordered by descending growth.
+    """
+    groups: list[list[dict]] = []
+    for pole in poles:
+        matches = []
+        for index, group in enumerate(groups):
+            for member in group:
+                if same_growing_pole(pole, member):
+                    matches.append(index)
+                    break
+        members = [pole]
+        for index in reversed(matches):
+            members.extend(groups.pop(index))
+        groups.append(members)
+    grouped = []
+    for members in groups:
+        largest_share = max(members, key=lambda row: row['max_share'])
+        growth = max(row['growth_per_step'] for row in members)
+        grouped.append(dict(
+            frequency_hz=abs(largest_share['frequency_hz']),
+            growth_per_step=growth, e_folding_steps=1 / growth,
+            max_share=largest_share['max_share'],
+            rule=('discarded growing' if any(row['rule'] == 'discarded growing' for row in members)
+                  else 'kept non-static growing')))
+    return tuple(sorted(grouped, key=lambda row: row['growth_per_step'], reverse=True))
+
+
+def merge_growing_poles(*groups):
+    """Merge the growing-pole records of several runs by the grouping one run uses."""
+    return _group_growing_poles(tuple(pole for group in groups for pole in group))
+
+
 def _group_undamped_poles(poles):
     """Group undamped-within-resolution poles whose |f| agree within 1e-4.
 
@@ -147,3 +194,80 @@ def growth_log_bound(rate, edge, z, H, dt, offset, c, denominator):
     bound = log_dt + start + log_sum + log_c - log_den
     scale = (abs(log_dt) + np.abs(start) + np.abs(log_sum) + np.abs(log_c) + np.abs(log_den))
     return bound + np.where(np.isfinite(scale), 4 * np.finfo(float).eps * scale, 0.)
+
+
+def entries_with_ended_columns(reader, bins, dt, spectra, aligned_tails, sigma):
+    """The reader's entries, after its ``sources`` have entered the three column tables.
+
+    A source ended inside the record, so its column has a spectrum but no tail and no rounding floor.
+    """
+    from rfx.measurement.dft import host_stamp
+
+    for name, raw in reader.get('sources', {}).items():
+        kind, factor = reader['sampling'][name]
+        spectra[name] = factor * host_stamp(bins, dt, (kind,))[:, 0] * plain_dft(np.asarray(raw), dt, bins)
+        aligned_tails[name] = (np.zeros(bins.size, complex),) * 2
+        sigma[name] = 0.
+    entries = reader['entries']
+    return entries(bins, dt) if callable(entries) else entries
+
+
+def _pole_contributions(model, series, bins, denominator, record_s, *, identification, growth=None,
+                        growing_poles=None, observe=None):
+    """Return per-bin maxima and collect above-bar growing poles when requested."""
+    judge_growing_poles = identification.judge_growing_poles
+    _static_pole = identification._static_pole
+    _fit_residues = identification._fit_residues
+    RingdownPole = identification.RingdownPole
+
+    window = series[model.n_ref:model.n_ref + model.n_window]
+    indices: dict[str, list] = {'discarded growing': [], 'non-decaying sinusoidal': []}
+    for k in range(len(model.s)):
+        pole = model.pole(k)
+        if _static_pole(pole, record_s, 1e-6):
+            continue
+        if abs(model.s[k].real * model.dt) < 1e-12:
+            indices['non-decaying sinusoidal'].append(k)
+    for k, pole_s in enumerate(model.s_growing):
+        pole = RingdownPole(float(pole_s.imag / (2*np.pi)), 0.,
+                            float(-pole_s.real), float(abs(np.exp(pole_s*model.dt))), 0.)
+        if not _static_pole(pole, record_s, 1e-6):
+            indices['discarded growing'].append(k)
+    joint = None
+    if indices['discarded growing']:
+        joint_s = np.concatenate([model.s, model.s_growing])
+        if model.coefficient_record is not None:
+            joint = model.coefficient_record.raw[model.coefficient_record.role == 1]
+        else:
+            joint = _fit_residues(window, joint_s, model.dt,
+                                  column_reference=True)[len(model.s):]
+    time = np.arange(len(window)) * model.dt
+    if growth is None:
+        growth = judge_growing_poles(model, round(record_s / model.dt), bins, denominator)
+    values = {"kept non-static growing": growth.growing_share_per_bin}
+
+    def collect(pole_s, max_share, rule):
+        if growing_poles is not None and max_share > 1e-2:
+            rate = float(pole_s.real * model.dt)
+            growing_poles.append(dict(
+                frequency_hz=float(pole_s.imag / (2 * np.pi)),
+                growth_per_step=rate, e_folding_steps=1 / rate,
+                max_share=float(max_share), rule=rule))
+
+    for rule, selected in indices.items():
+        value = np.zeros(len(bins))
+        if rule == 'non-decaying sinusoidal':
+            if selected:
+                value = np.max(in_window_shares(model, selected, bins, denominator), axis=(1, 2))
+            values[rule] = value
+            continue
+        for k in selected:
+            samples = np.exp((time - time[-1]) * model.s_growing[k])[:, None] * joint[k]
+            with np.errstate(divide='ignore', invalid='ignore'):
+                ratio = np.abs(plain_dft(samples, model.dt, bins)) / denominator
+            if observe is not None:
+                observe(model.s_growing[k], samples)
+            collect(model.s_growing[k], np.max(ratio), rule)
+            value = np.maximum(value, np.max(ratio, axis=1))
+        values[rule] = value
+    return values

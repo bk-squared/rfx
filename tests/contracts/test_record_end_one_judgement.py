@@ -67,8 +67,8 @@ def _hand_tfsf_geometry(cfg, grid, inside=False):
         cells = np.asarray(grid.cells("x"), dtype=float)
         nodes = np.array([grid.node_of("x", int(i)) for i in indices[:, 0]])
         if cfg.direction == "+x":
-            paths = ((cfg.i0 - cfg.src_idx) * cells[cfg.x_lo - 1]
-                     + nodes - grid.node_of("x", cfg.x_lo))
+            paths = ((cfg.i0 - cfg.src_idx - 1) * cells[cfg.x_lo - 2]
+                     + nodes - grid.node_of("x", cfg.x_lo - 1))
         else:
             paths = (grid.node_of("x", cfg.x_hi + 1) - nodes
                      + (cfg.src_idx - cfg.i0 - cfg.x_hi + cfg.x_lo - 1) * cells[cfg.x_hi + 1])
@@ -91,13 +91,14 @@ def _hand_tfsf_samples(cfg, grid, n):
 
 
 GRADED_X = {"-graded": (.002, np.array([.002] * 5 + [.001] * 20 + [.002] * 5)),
+            "-graded-entry": (.001, np.array([1, 1, .9, .9, 1.2] + [1]*30 + [1.2, .9, .9, 1, 1]) * .001),
             "-graded-wide": (.001, np.array([.001] * 10 + [.002] * 10 + [.001] * 10))}
 
 
 def _s2b_tfsf(kind):
     """The default pulse leaves a near-DC field."""
     from rfx import Simulation
-    suffix = next((g for g in ("-graded-wide", "-graded") if kind.endswith(g)), "")
+    suffix = next((g for g in GRADED_X if kind.endswith(g)), "")
     dx, profile = GRADED_X.get(suffix, (.002, None))
     assert profile is None or (profile[0] == dx and profile[-1] == dx), "Graded x end cells must equal dx for CPML."
     sim = Simulation(freq_max=10e9, domain=(.040, .024, .024), dx=dx, boundary="cpml",
@@ -117,7 +118,7 @@ TF_KINDS = ("slab+x", "slab-x", "slab+x-graded", "slab-x-graded", "slab+x-graded
             "closed-oblique", "bloch", "methodB")
 
 
-@pytest.mark.parametrize("kind", TF_KINDS)
+@pytest.mark.parametrize("kind", (*TF_KINDS, "slab+x-graded-entry", "slab-x-graded-entry"))
 def test_s2b_r1_tfsf_hand_reach(kind):
     from rfx.measurement.record_end import injection_end
     from rfx.sources.tfsf import tfsf_from_declaration
@@ -410,9 +411,11 @@ def test_s2b_r4_rcs_ntff_coverage(n, monkeypatch):
         warns = [w for w in caught if "cannot judge" in str(w.message)]
         assert len(warns) == 1 and row["verdict"] in str(warns[0].message)
     else:
-        assert witness["status"] == "absent" and row["verdict"] == "covered"
-        assert witness["reason"] == "no time-domain record; add an identification probe"
-        assert not [w for w in caught if "cannot judge" in str(w.message)]
+        assert row["verdict"] == "covered"
+        assert witness["status"] == "undetermined" and "round trips" in witness["reason"]
+        assert witness["shortest_judged_steps"] > n
+        warns = [w for w in caught if "monostatic_rcs" in str(w.message)]
+        assert len(warns) == 1 and f"n_steps={witness['shortest_judged_steps']} " in str(warns[0].message)
 
 
 @pytest.mark.parametrize("fallback", [False, True, "spectral"])
@@ -438,7 +441,7 @@ def test_s2b_r5_sweep_member_witnesses(fallback):
         warnings.simplefilter("ignore")
         sweep = vmap_material_sweep(sim, "slab.eps_r", values, **(
             {"n_steps": 800} if fallback == "spectral" else
-            {"num_periods": 2} if fallback else {"n_steps": 400}))
+            {"n_steps": 105} if fallback else {"n_steps": 400}))
         members = []
         for value in values:
             member = copy.deepcopy(sim)
@@ -489,7 +492,7 @@ def test_s2b_realized_accumulator_corners_and_forward_jit(kind):
         far = np.array([6., 9., 18.])
     drive = SimpleNamespace(impedance=0., position=(0., 0., 0.),
                             waveform=lambda t: jnp.where(t < 2., 1., 0.))
-    sim = SimpleNamespace(_ports=[drive], _msl_ports=[], _tfsf=None)
+    sim = SimpleNamespace(_ports=[drive], _msl_ports=[], _tfsf=None, _stencil_order=2)
     coverage = accumulator_coverage(result, sim=sim)
     row, = coverage.rows()
     assert row["end_step"] == 2 + math.ceil(np.linalg.norm(far))
@@ -594,9 +597,7 @@ def _expected(kind, sim, grid, call):
             probed += [None if o is None else o + _transit(reach, dt) for o in whole]
     if kind == "floquet":
         (entry,) = sim._floquet_ports
-        center = np.asarray(sim._domain, dtype=float) / 2
-        center["xyz".index(entry.axis)] = entry.position
-        reach = max(np.linalg.norm(center - p) for p in probes)
+        reach = max(abs(p["xyz".index(entry.axis)] - entry.position) for p in probes)
         probed = [o + _transit(reach, dt) for o in whole]
     for cfg in kw.get("waveguide_ports") or ():
         off = _off(cfg.e_inc_table, edge=True)
@@ -737,8 +738,8 @@ SOURCE_END_NAMES = {"source_end_step", "simulation_source_end_step", "sampled_so
                     "drive_end", "injection_end"}
 CALLERS = ("rfx/api/_settling.py", "rfx/probes/sparam_driver.py", "rfx/sparams/_msl_stages.py",
            "rfx/sparams/_mixed_stages.py", "rfx/sparams/coax.py", "rfx/runners/uniform.py",
-           "rfx/runners/nonuniform.py", "rfx/measurement/rcs.py", "rfx/measurement/decay.py",
-           "rfx/measurement/settling.py", "rfx/ringdown/__init__.py")
+           "rfx/runners/nonuniform.py", "rfx/measurement/rcs_settling.py", "rfx/measurement/coverage.py",
+           "rfx/measurement/decay.py", "rfx/measurement/settling.py", "rfx/ringdown/__init__.py")
 OFF_STEP = re.compile(r"nonzero\([^\n]*>[^\n]*peak")
 
 
@@ -816,8 +817,9 @@ def test_s2_rule_first_eligible_check(kind, min_steps, n_d, monkeypatch):
     expected = (max(ceil_check(n_end) + (consecutive - 1) * interval,
                     ceil_check(max(min_steps, n_d))) if kind == "energy"
                 else first + (consecutive - 1) * interval)
+    confirmation = {"ahead": lambda: 1.} if kind == "flux" else {}
     for count in range(interval, 501, interval):
-        stopped = rule.check(count, lambda: 1.)
+        stopped = rule.check(count, lambda: 1., **confirmation)
         if count < expected:
             assert stopped is None
         else:
@@ -939,7 +941,7 @@ def test_s2_flux_peak_keeps_drive_checks():
         assert flux.check(count, lambda: value) is None
     assert flux.peak == 100. and flux.below == 1
     assert flux.check(45, lambda: pytest.fail("off-interval flux read")) is None
-    assert flux.check(50, lambda: 1.) == 50
+    assert flux.check(50, lambda: 1., ahead=lambda: 1.) == 50
 
 
 
@@ -1077,7 +1079,7 @@ def test_s4_reader_closed_pole_tail(frame):
     if waveguide:
         from rfx.model.waveguide_modes import PortMedium
         cfg = SimpleNamespace(freqs=bins, f_cutoff=0., mode_type='TE', medium=PortMedium(),
-                              dt=dt, dx=0., direction='+x')
+                              dt=dt, dx=0., direction='+x', ref_x=0)
         from rfx.core.yee import MU_0, EPS_0
         zero_cutoff_impedance = np.sqrt(MU_0 / EPS_0)
         reader = waveguide_s_reader([cfg], 0)
@@ -1279,6 +1281,33 @@ def test_s4_deep_null_fails():
           f'e_Q={result["record_end_error_per_bin"]}')
 
 
+@pytest.mark.parametrize('case,status', [('rounding', 'pass'), ('rounding, long tail', 'fail'),
+                                         ('null of 1e-3', 'fail'), ('weak wave', 'fail')])
+def test_a_wave_cancelled_into_rounding_is_judged_against_its_records(case, status):
+    """V - ZI of an empty guide is rounding of V, so its error counts against V. A null or a weak wave that the
+    record resolves, and a cancelled one whose tail is above the rounding, keep the error of their own value."""
+    from rfx.measurement.record_end import record_end_error
+    from rfx.sparams._tail_witness import _IDENTIFICATION
+    n, dt, bins = 1500, 1e-12, np.array([9e9])
+    decay = 300. if case == 'rounding, long tail' else 3e4
+    poles = -np.log(decay)/(n*dt) + 2j*np.pi*np.array([9e9])
+    left = 1e-3 if case == 'null of 1e-3' else 1e-6
+    v, vd, vt = _s4_closed_record(n, dt, poles, np.ones(1), bins)
+    slow = -np.log(3.)/(n*dt) + 2j*np.pi*np.array([9e9])
+    out, od, ot = _s4_closed_record(n, dt, slow, np.array([1e-5]), bins)
+    records = [(name, y.astype(np.complex64)) for name, y in (('v', v), ('i', (1 - left)*v), ('out', out))]
+    weak = case == 'weak wave'
+    wave = {'out': 1.} if weak else {'v': .5, 'i': -.5}
+    result = record_end_error(records, dt, 0, bins, identification=_IDENTIFICATION, freq_max=12e9,
+        scale_groups={'v': 'V', 'i': 'V', 'out': 'O'},
+        reader={'entries': {'S': (wave, {'v': .5, 'i': .5})}, 'sampling': {k: ('E', 1.) for k in ('v', 'i', 'out')}})
+    share, own = abs(vt[0]/vd[0]), abs(ot[0]/od[0])
+    assert result.status == status, result
+    expected = share + (own if weak else share if case == 'rounding' else 2*share/left)
+    if case != 'rounding, long tail':
+        np.testing.assert_allclose(result.record_end_error_per_bin, expected, rtol=.1)
+
+
 @pytest.mark.parametrize('seed', range(20))
 def test_s4_noisy_two_poles_nonpass(seed):
     from rfx.sparams._tail_witness import tail_share_witness
@@ -1339,17 +1368,16 @@ def test_s4_b8_realized_transit_window(s4_spg_records):
         assert witness['window_starts'][n][0] == max(round(n/2), expected)
 
 
-def test_s4_spg_s11_lengthening_reduces_error(s4_spg_records):
-    short = s4_spg_records[30][0].settling_witness[0]
-    long = s4_spg_records[99][0].settling_witness[0]
-    assert short['status_per_entry']['S11'] == 'fail', short
-    e30 = short['record_end_error_per_entry']['S11'][-1]
-    e99 = long['record_end_error_per_entry']['S11'][-1]
-    assert e30 > 1e-2
-    assert e99 < e30
+def test_s4_spg_s11_is_judged_by_the_longer_record(s4_spg_records):
+    """Thirty periods read S11 within their own error estimate, but end before a second round trip."""
+    (short_run, _, _), (long_run, _, _) = (s4_spg_records[periods] for periods in (30, 99))
+    short, long = (run.settling_witness[0] for run in (short_run, long_run))
+    assert short['status_per_entry']['S11'] == 'undetermined', short
+    assert 'cannot judge: the record ends less than' in short['reason'], short
     assert long['status_per_entry']['S11'] == 'pass', long
-    assert e99 <= 1e-2
-    print(f'SP-g S11 at 8 GHz: P30 e_Q={e30:.12g}, P99 e_Q={e99:.12g}', file=sys.stderr)
+    assert max(long['record_end_error_per_entry']['S11']) <= 1e-2
+    before, after = (np.asarray(run.s_params)[0, 0, -1] for run in (short_run, long_run))
+    assert abs(before - after) <= short['record_end_error_per_entry']['S11'][-1] * abs(after)
 
 
 def test_s4_spg_short_record_does_not_judge_s22(s4_spg_records):
@@ -1385,7 +1413,7 @@ def test_s4_entry_windows_disagree(scales, status):
         return dataclasses.replace(model, c=model.c*scales[len(starts) - 1])
 
     actual = record_end_error([('x', x), ('y', -.75*x)], dt, 0, bins,
-        identification=dataclasses.replace(_IDENTIFICATION, identify=identify), freq_max=12e9,
+        identification=dataclasses.replace(_IDENTIFICATION, identify=identify, thinned=None), freq_max=12e9,
         scale_groups={'x': 'E', 'y': 'E'},
         reader={'entries': {'Q': ({'x': 1., 'y': 1.},)},
                 'sampling': {'x': ('E', 1.), 'y': ('E', 1.)}})

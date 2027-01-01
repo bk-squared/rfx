@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from rfx.measurement.accumulators import plane_result, flux_result
+from rfx.measurement.accumulators import plane_result, plane_sums, flux_result
 from rfx.model.waveguide_aperture import validate_uniform_waveguide_ports
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 from rfx._host_limits import check_map_count
 
 if TYPE_CHECKING:
@@ -18,37 +18,34 @@ from rfx._internal._uniform_specs import (
     SimResult,
     SnapshotSpec,
     SourceSpec,
-    _ORDER4_CFL_FACTOR,
     _StepContext,
-    _nearest_divisor,
-    resolve_periodic,
 )
 
 from rfx.measurement import init_uniform_records, uniform_records
 from dataclasses import replace
-from typing import Callable, NamedTuple
-from rfx._internal import _realized, _grid_metric
+from rfx._internal import _grid_metric
 from rfx.measurement.plane_records import init_plane_records
 from rfx.measurement.coax_port import init_coax_records, coax_records
 
 import jax
 import jax.numpy as jnp
 from rfx.core.drives import StepDrives, drive_layout
+from rfx.measurement.cut_fields import stored_sources
+from rfx.measurement.dft import refuse_windows_of_open_length, windows_over_record
 from rfx.measurement.decay import make_field_decay_stop, refuse_radiated_flux_stop, warn_unused_decay_monitor
 from rfx.measurement import AUTO_END, finish_decay, make_decay_stop, one_step_xs
+from rfx.model.host_assembly import commit_scan_rows
 from rfx.model.source_coefficients import drive_table
-from rfx.model import with_edge_keep
-import numpy as np
 from rfx.boundaries.axes import drop_periodic_axes, padded_axes, resolve_cpml_axes
+from rfx.boundaries.spec import declared_name
 from rfx.grid import Grid
 from rfx.stepping.scan import recorded_scan
-from rfx.core.yee import FDTDState, MaterialArrays, init_state, curl_h, CurlBoundary
-from rfx.stepping.yee import update_e, update_e_aniso, update_e_aniso_inv
-from rfx.boundaries.pec import resolve_wall_faces, kottke_fenced_edge_masks, realized_pec_edge_masks
+from rfx.core.yee import MaterialArrays
 from rfx.stepping.progress import ProgressReporter, check_not_traced, concat_chunks, validate_report_every
 from rfx.stepping.progress_scan import scan_with_progress
-from rfx.snapshots import admit_uniform_snapshot, plan_snapshot_pieces, snapshot_axes, snapshot_extractor, validate_snapshot_spec
-from rfx.model import design_box_bounds, resolve_design_box
+from rfx.snapshots import snapshot_axes, snapshot_extractor, validate_snapshot_spec
+from rfx.stepping import segments
+from rfx.stepping.segments import UniformLoop
 
 from rfx.stepping.uniform_setup import (
     _build_step_setup,
@@ -56,6 +53,14 @@ from rfx.stepping.uniform_setup import (
     core_step_invariants,
     make_core_step,
 )
+
+
+def _guard_field_transpose(carry, *records):
+    if carry["fdtd"].ex.dtype == jnp.float16:
+        from rfx.stepping.mixed_precision import mixed_outputs
+        return mixed_outputs((carry, *records))
+    return (carry, *records)
+
 
 def run(
     grid: Grid,
@@ -81,6 +86,7 @@ def run(
     checkpoint: bool = False,
     gradient: str = "autodiff",
     checkpoint_segments: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     aniso_eps: tuple | None = None,
     aniso_inv_eps: tuple | None = None,
     aniso_inv_eps_smooth: bool = False,
@@ -126,7 +132,7 @@ def run(
         Adjoint requires a uniform real-valued design box. It stores local
         DFTs instead of checkpoints; checkpoint options are unused.
         See the module docstring of ``rfx.adjoint``.
-    boundary : "pec", "cpml", or "upml"
+    boundary : "pec" or "cpml" ("upml" is another name for "cpml")
     cpml_axes : str or None: the grid's absorbing axes when omitted; subsets accepted
     pec_axes : axes string or None
         Axes on which to enforce PEC after each update. If None, uses
@@ -177,6 +183,10 @@ def run(
         If True, wrap the unsegmented step body with ``jax.checkpoint`` to
         trade compute for memory during reverse-mode AD. With segments,
         each segment is rematerialised regardless of ``checkpoint``.
+    checkpoint_every : int, tuple of decreasing lengths, or None
+        Segment lengths in steps, outermost first. A partial segment runs
+        for its actual length. Requires autodiff without snapshots, progress,
+        early stopping or ``checkpoint_segments``.
     return_state : bool
         If False, do not expose the final FDTD state in the result.
         This shrinks the differentiable output surface for optimisation.
@@ -203,7 +213,7 @@ def run(
 
         Forward-only: it reads the host wall clock, so it raises under
         ``jax.jit``/``grad``/``vmap`` and is rejected together with
-        ``checkpoint_segments``. The trace check inspects the carry, the
+        ``checkpoint_segments`` or ``checkpoint_every``. The trace check inspects the carry, the
         per-step ``xs`` and the material / geometry arrays — the routes
         ``forward()`` and ``optimize()`` actually trace through — rather
         than asking JAX whether a trace is active, which its current API
@@ -221,7 +231,7 @@ def run(
         ones. ``None`` (default) is the unchanged path.
 
         ``resolve_design_box`` rejects, from what this function resolves:
-        UPML, Debye/Lorentz, anisotropic eps, Kerr, ``stencil_order=4``, the
+        Debye/Lorentz, anisotropic eps, Kerr, ``stencil_order=4``, the
         Bloch path, a box reaching into the CPML absorber, and a box holding
         a source, magnetic source, lumped/wire S-param port or RLC cell or a
         surface-impedance sheet edge. It does NOT carry the checks that need
@@ -255,7 +265,7 @@ def run(
         returns them), ``grid`` and ``dt``. A true return ends the run
         there, and every output is the one a run of ``steps_done`` steps
         returns (the chunked scan is a continuation of the single one).
-        Refused with a snapshot or ``checkpoint_segments``. ``None``
+        Refused with a snapshot, ``checkpoint_segments`` or ``checkpoint_every``. ``None``
         (default) is the unchanged path.
     stop_interval : int
         Chunk length of the ``stop_fn`` loop (default 250). Ignored when
@@ -265,449 +275,95 @@ def run(
     -------
     SimResult with final state, time series, and optional NTFF data.
     """
-    cpml_axes = resolve_cpml_axes(grid, cpml_axes)
-    sources = sources or []
-    probes = probes or []
-    dft_planes = dft_planes or []
-    flux_monitors = flux_monitors or []
-    waveguide_ports = waveguide_ports or []
-    validate_uniform_waveguide_ports(grid, waveguide_ports, pec_axes, periodic)
-    wire_port_sparams = wire_port_sparams or []
-    lumped_port_sparams = lumped_port_sparams or []
-    wire_refplane_sparams = wire_refplane_sparams or []
-    lumped_rlc = lumped_rlc or []
-    mag_sources = mag_sources or []
-
-    if gradient not in ("autodiff", "adjoint"):
-        raise ValueError("gradient must be 'autodiff' or 'adjoint'")
-
-    if isinstance(materials, list):
-        materials = materials.pop()
-    _setup = _build_step_setup(
-        measurement=measurement,
-        grid=grid,
-        materials=materials,
-        boundary=boundary,
-        cpml_axes=cpml_axes,
-        pec_axes=pec_axes,
-        periodic=periodic,
-        debye=debye,
-        lorentz=lorentz,
-        tfsf=tfsf, _feature_tfsf=_feature_tfsf,
-        sources=sources,
-        probes=probes,
-        dft_planes=dft_planes,
-        flux_monitors=flux_monitors,
-        waveguide_ports=waveguide_ports,
-        ntff=ntff,
-        current_moments=current_moments,
+    loop = prepare_loop(
+        grid, materials, n_steps, boundary=boundary, cpml_axes=cpml_axes, pec_axes=pec_axes,
+        periodic=periodic, debye=debye, lorentz=lorentz, tfsf=tfsf,
+        _feature_tfsf=_feature_tfsf, sources=sources, probes=probes, dft_planes=windows_over_record(dft_planes, n_steps),
+        flux_monitors=windows_over_record(flux_monitors, n_steps), waveguide_ports=waveguide_ports, ntff=ntff,
+        current_moments=current_moments, snapshot=snapshot, checkpoint=checkpoint,
+        gradient=gradient, checkpoint_segments=checkpoint_segments, checkpoint_every=checkpoint_every,
         aniso_eps=aniso_eps,
-        aniso_inv_eps=aniso_inv_eps,
-        aniso_inv_eps_smooth=aniso_inv_eps_smooth,
-        subpixel_smoothing=subpixel_smoothing,
-        pec_mask=pec_mask,
-        pec_sheets=pec_sheets,
-        pec_wires=pec_wires,
-        pec_edge_masks=pec_edge_masks,
-        pec_occupancy=pec_occupancy,
-        conformal_weights=conformal_weights,
-        wire_port_sparams=wire_port_sparams,
-        lumped_port_sparams=lumped_port_sparams,
-        wire_refplane_sparams=wire_refplane_sparams,
-        lumped_rlc=lumped_rlc,
-        kerr_chi3=kerr_chi3,
-        field_dtype=field_dtype,
-        mag_sources=mag_sources,
-        stencil_order=stencil_order,
-        sheet_impedance=sheet_impedance,
-        design_box=design_box,
-        design_occupancy=design_occupancy,
+        aniso_inv_eps=aniso_inv_eps, aniso_inv_eps_smooth=aniso_inv_eps_smooth,
+        subpixel_smoothing=subpixel_smoothing, pec_mask=pec_mask, pec_sheets=pec_sheets,
+        pec_wires=pec_wires, pec_edge_masks=pec_edge_masks, pec_occupancy=pec_occupancy,
+        conformal_weights=conformal_weights, wire_port_sparams=wire_port_sparams,
+        lumped_port_sparams=lumped_port_sparams, wire_refplane_sparams=wire_refplane_sparams,
+        lumped_rlc=lumped_rlc, kerr_chi3=kerr_chi3, field_dtype=field_dtype,
+        return_state=return_state, mag_sources=mag_sources, stencil_order=stencil_order,
+        report_every=report_every, report_label=report_label, sheet_impedance=sheet_impedance,
+        design_box=design_box, design_occupancy=design_occupancy, stop_fn=stop_fn,
+        stop_interval=stop_interval, record_dft=record_dft,
+        port_record_specs=port_record_specs, energy_plan=energy_plan, measurement=measurement,
     )
-    carry_init = _setup.carry_init
-    init_coax_records(carry_init, measurement, n_steps)
-    init_plane_records(carry_init, dft_planes, record_dft, n_steps)
-    init_uniform_records(carry_init, n_steps, wire_port_sparams, lumped_port_sparams, wire_refplane_sparams, field_dtype, port_record_specs)
-    dt = _setup.dt
-    periodic = _setup.periodic
-    waveguide_meta = _setup.waveguide_meta
-    wire_sparam_meta = _setup.wire_sparam_meta
-    lumped_sparam_meta = _setup.lumped_sparam_meta
-    wire_refplane_meta = _setup.wire_refplane_meta
-    flux_meta = _setup.flux_meta_11
-    use_snapshot = snapshot is not None
-    use_flux_monitors = len(flux_monitors) > 0
-    use_wire_sparams = len(wire_port_sparams) > 0
-    use_wire_refplanes = len(wire_refplane_sparams) > 0
-    use_dft_planes = len(dft_planes) > 0
-    use_waveguide_ports = len(waveguide_ports) > 0
+    del materials
+    final_carry, outputs = scan_loop(loop)
+    if loop.pad is not None:
+        from rfx.stepping import vector_pad
+        final_carry = vector_pad.unpad_carry(final_carry, loop.pad)
+    final_carry, outputs = _guard_field_transpose(final_carry, outputs)
+    return assemble_loop(loop, final_carry, outputs)
 
-    _ctx = _setup.ctx_kwargs
-    use_fast_he = False
-    _fast_coeffs = None
 
-    from rfx.stepping import vector_pad
-    plan = vector_pad.uniform_plan(grid, _setup.periodic, unsupported=vector_pad.uniform_unsupported(
-        _ctx, stencil_order=stencil_order, field_dtype=carry_init["fdtd"].ex.dtype))
-    _pad = plan if plan.active else None
-    if _pad is not None:
-        carry_init = vector_pad.pad_carry(carry_init, _pad)
-
-    if use_snapshot:
-        snap_interval = admit_uniform_snapshot(snapshot, n_steps,
-            checkpoint_segments=checkpoint_segments, stop_fn=stop_fn, gradient=gradient)
-        snap_components = tuple(snapshot.components)
-        _take_snapshot = vector_pad.physical_reader(snapshot_extractor(snapshot), _pad)
-    else:
-        snap_interval = 1
-        snap_components = ()
-        _take_snapshot = None
-    snap_in_body = use_snapshot and snap_interval == 1
-    snap_by_block = use_snapshot and snap_interval > 1
-
-    if _realized.ACTIVE is not None:
-        _realized.sources(grid, materials, sources, "uniform.sources")
-    src_waveforms = drive_table([s.waveform for s in sources], _setup.src_meta, n_steps,
-        occupancy=pec_occupancy, periodic=periodic,
-        sheet_edge_masks=_ctx["pec_static_edge_masks"],
-        design=design_occupancy, shape=grid.shape,
-        keep=_ctx["materials"].edge_keep, dtype=field_dtype or jnp.float32)
-
-    if mag_sources:
-        mag_src_waveforms = jnp.stack([s.waveform for s in mag_sources], axis=-1)
-    else:
-        mag_src_waveforms = jnp.zeros((n_steps, 0), dtype=jnp.promote_types(field_dtype or jnp.float32, jnp.float32))
-
-    _step_ctx = _StepContext(
-        port_record_specs=port_record_specs,
-        **_setup.ctx_kwargs,
-        drives=StepDrives(
-            drive_layout(_setup.src_meta, src_waveforms.dtype),
-            drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype)),
-        use_fast_he=use_fast_he,
-        use_snapshot=snap_in_body,
-        use_monitor=False,
-        use_flux_window=True,
-        fast_coeffs=_fast_coeffs,
-        flux_meta=flux_meta if use_flux_monitors else (),
-        monitor_component="ez",
-        mon_idx=None,
-        snapshot_extractor=_take_snapshot if snap_in_body else None,
-        pad_plan=_pad,
+def prepare_loop(
+    grid: Grid, materials: MaterialArrays, n_steps: int,
+    *, boundary: str = "pec", cpml_axes: str | None = None, pec_axes: str | None = None,
+    periodic: tuple[bool, bool, bool] | None = None, debye: tuple | None = None,
+    lorentz: tuple | None = None, tfsf: tuple | None = None, _feature_tfsf: bool = False,
+    sources: list[SourceSpec] | None = None, probes: list[ProbeSpec] | None = None,
+    dft_planes: list | None = None, flux_monitors: list | None = None,
+    waveguide_ports: list | None = None, ntff: object | None = None,
+    current_moments: object | None = None, snapshot: SnapshotSpec | None = None,
+    checkpoint: bool = False, gradient: str = "autodiff",
+    checkpoint_segments: int | None = None, checkpoint_every: int | tuple[int, ...] | None = None,
+    aniso_eps: tuple | None = None,
+    aniso_inv_eps: tuple | None = None, aniso_inv_eps_smooth: bool = False,
+    subpixel_smoothing: object = False, pec_mask: object | None = None, pec_sheets: object = (),
+    pec_wires: object = (), pec_edge_masks: object | None = None,
+    pec_occupancy: object | None = None, conformal_weights: tuple | None = None,
+    wire_port_sparams: list | None = None, lumped_port_sparams: list | None = None,
+    wire_refplane_sparams: list | None = None, lumped_rlc: list | None = None,
+    kerr_chi3: jnp.ndarray | None = None, field_dtype: DTypeLike | None = None,
+    return_state: bool = True, mag_sources: list | None = None, stencil_order: int = 2,
+    report_every: int | None = None, report_label: str = "",
+    sheet_impedance: object | None = None, design_box: DesignBoxSpec | None = None,
+    design_occupancy: DesignOccupancySpec | None = None, stop_fn: Callable | None = None,
+    stop_interval: int = 250, record_dft: bool | tuple[bool, ...] = False,
+    port_record_specs: tuple | None = None, energy_plan: EnergyPlan | None = None,
+    measurement: object | None = None,
+) -> UniformLoop:
+    """Build the uniform step, observations and source rows without scanning."""
+    loop = segments.prepare_uniform(
+        _build_step_setup, make_core_step, drive_layout, recorded_scan,
+        grid, materials, n_steps, boundary=declared_name(boundary), cpml_axes=cpml_axes, pec_axes=pec_axes,
+        periodic=periodic, debye=debye, lorentz=lorentz, tfsf=tfsf,
+        _feature_tfsf=_feature_tfsf, sources=sources, probes=probes, dft_planes=dft_planes,
+        flux_monitors=flux_monitors, waveguide_ports=waveguide_ports, ntff=ntff,
+        current_moments=current_moments, snapshot=snapshot, checkpoint=checkpoint,
+        gradient=gradient, checkpoint_segments=checkpoint_segments, checkpoint_every=checkpoint_every,
+        aniso_eps=aniso_eps,
+        aniso_inv_eps=aniso_inv_eps, aniso_inv_eps_smooth=aniso_inv_eps_smooth,
+        subpixel_smoothing=subpixel_smoothing, pec_mask=pec_mask, pec_sheets=pec_sheets,
+        pec_wires=pec_wires, pec_edge_masks=pec_edge_masks, pec_occupancy=pec_occupancy,
+        conformal_weights=conformal_weights, wire_port_sparams=wire_port_sparams,
+        lumped_port_sparams=lumped_port_sparams, wire_refplane_sparams=wire_refplane_sparams,
+        lumped_rlc=lumped_rlc, kerr_chi3=kerr_chi3, field_dtype=field_dtype,
+        return_state=return_state, mag_sources=mag_sources, stencil_order=stencil_order,
+        report_every=report_every, report_label=report_label, sheet_impedance=sheet_impedance,
+        design_box=design_box, design_occupancy=design_occupancy, stop_fn=stop_fn,
+        stop_interval=stop_interval, record_dft=record_dft,
+        port_record_specs=port_record_specs, energy_plan=energy_plan, measurement=measurement,
     )
-    _core_step = (make_core_step(_step_ctx) if measurement is None else make_core_step(
-        _step_ctx, measurement=measurement, dtype=carry_init["fdtd"].ex.dtype))
-    from rfx.model.materials import kernel_context
-    if gradient != "adjoint":
-        _step_ctx = kernel_context(_step_ctx)
-        _setup.ctx_kwargs["materials"] = _step_ctx.materials
-        materials = _step_ctx.materials
+    return loop._replace(xs=commit_scan_rows(loop.xs, loop.carry_init))
 
-    def step_fn(carry, xs):
-        _step_idx, src_vals, mag_src_vals = xs
-        new_carry, probe_out, extras = _core_step(
-            carry, _step_idx, src_vals, mag_src_vals)
-        if snap_in_body:
-            output = (probe_out, extras["snap_fields"])
-        else:
-            output = (probe_out,)
-        return new_carry, output
 
-    def _make_full_recorder(body):
-        """``record(carry, xs_seg, lo)``: scan ``xs_seg`` (global steps
-        ``lo, lo+1, ...``) with ``body`` and take a frame after every step
-        whose completed-step count is a multiple of ``snap_interval``.
+def scan_loop(loop: UniformLoop) -> tuple[dict, tuple]:
+    """Advance the prepared uniform scan and return its allocated carry."""
+    return segments.scan_uniform(loop, loop.xs, recorded_scan, scan_with_progress)
 
-        The steps run as the pieces :func:`rfx.snapshots.plan_snapshot_pieces`
-        lays out, in step order:
 
-        * ``plain`` -- a scan of ``body``, with the frame read from the carry
-          when the piece ends on a multiple;
-        * ``blocks`` -- a scan over blocks of ``snap_interval`` steps whose
-          body is an inner scan of ``body`` followed by the frame read from
-          the carry;
-        * ``rec`` -- a scan of ``body`` over two or three steps that also
-          outputs each step's frame, of which the rows ending on a multiple
-          are kept.
-
-        A one-step plain piece never runs on its own (XLA inlines a loop that
-        runs once, and the inlined step moved the last bit of Ex/Ey on a PEC
-        box): the planner joins it with ONE step of a neighbour into a
-        ``rec`` piece, so at most three frames exist before the unwanted ones
-        are dropped, whatever the interval. Every piece calls the same
-        ``body`` on the same ``xs`` rows in the same order, inside a loop of
-        at least two steps, so the carry is the one a single scan produces;
-        the probe rows are joined back in step order. Returns
-        ``(carry, (probe_rows, [frames per component]))``, the output layout
-        of the ``interval == 1`` path. A segment of one step is run as the
-        one-step scan the unchunked path would also run.
-
-        The block and recording bodies are built once per ``body`` so
-        repeated calls (one per ``report_every`` chunk) reuse their traces
-        and compiled executables.
-        """
-        m = snap_interval
-
-        def block_body(c, block_xs):
-            c, (p,) = jax.lax.scan(body, c, block_xs)
-            return c, (p, _take_snapshot(c["fdtd"]))
-
-        def rec_body(c, x):
-            c, (p,) = body(c, x)
-            return c, (p, _take_snapshot(c["fdtd"]))
-
-        def record(carry, xs_seg, lo):
-            n = int(jax.tree_util.tree_leaves(xs_seg)[0].shape[0])
-            probe_parts, frame_parts = [], []
-            for piece in plan_snapshot_pieces(n, lo, m):
-                a, b = piece.start, piece.start + piece.length
-                rows = jax.tree_util.tree_map(lambda x: x[a:b], xs_seg)
-                if piece.kind == "plain":
-                    carry, (p,) = recorded_scan(body, carry, rows)
-                    probe_parts.append(p)
-                    if piece.frame_rows:
-                        frame_parts.append(
-                            [f[None] for f in _take_snapshot(carry["fdtd"])])
-                elif piece.kind == "blocks":
-                    nb = piece.length // m
-                    blocks = jax.tree_util.tree_map(
-                        lambda x: x.reshape(nb, m, *x.shape[1:]), rows)
-                    carry, (p, f) = recorded_scan(block_body, carry, blocks)
-                    probe_parts.append(p.reshape(nb * m, *p.shape[2:]))
-                    frame_parts.append(list(f))
-                else:
-                    carry, (p, f) = recorded_scan(rec_body, carry, rows)
-                    probe_parts.append(p)
-                    if piece.frame_rows:
-                        idx = jnp.asarray(piece.frame_rows, dtype=jnp.int32)
-                        frame_parts.append([ff[idx] for ff in f])
-
-            if not probe_parts:
-                carry, (p,) = recorded_scan(body, carry, xs_seg)
-                probe_parts.append(p)
-            probes = (probe_parts[0] if len(probe_parts) == 1
-                      else jnp.concatenate(probe_parts, axis=0))
-            if frame_parts:
-                frames = [
-                    parts[0] if len(parts) == 1
-                    else jnp.concatenate(parts, axis=0)
-                    for parts in zip(*frame_parts)]
-            else:
-                frames = [
-                    jnp.zeros((0,) + s.shape, s.dtype)
-                    for s in jax.eval_shape(_take_snapshot, carry["fdtd"])]
-            return carry, (probes, frames)
-
-        return record
-
-    late_snapshot = snapshot is not None and snapshot.start_step > 0
-    if late_snapshot:
-        from rfx.stepping.snapshot_window import window_recorder
-
-        def _make_window_recorder(body):
-            return window_recorder(body, _take_snapshot, snapshot)
-
-        _make_recorder = _make_window_recorder
-    else:
-        _make_recorder = _make_full_recorder
-
-    xs = (jnp.arange(n_steps, dtype=jnp.int32), src_waveforms, mag_src_waveforms)
-    if energy_plan is not None:
-        step_fn, xs = energy_plan.attach(step_fn, carry_init, xs, materials.components)
-
-    if stop_fn is not None and (use_snapshot or checkpoint_segments is not None):
-        raise NotImplementedError(
-            "run(stop_fn=...) ends the record at a step chosen during the run; "
-            "a snapshot's frame axes and checkpoint_segments' segment lengths "
-            "are fixed from n_steps before it.")
-
-    if gradient == "adjoint":
-        if snapshot is not None or stop_fn is not None or report_every is not None:
-            raise NotImplementedError(
-                "gradient='adjoint' does not support snapshots, stopping or progress")
-        from rfx.stepping.adjoint_scan import design_adjoint_scan
-        final_carry, outputs = design_adjoint_scan(_step_ctx, carry_init, xs)
-    elif checkpoint_segments is None:
-        body = jax.checkpoint(step_fn) if checkpoint else step_fn
-        if stop_fn is not None:
-            from types import SimpleNamespace
-
-            from rfx.stepping.progress import concat_chunks
-
-            def _after_chunk(done, carry, chunk_outputs):
-                def peek():
-                    (series,) = concat_chunks(chunk_outputs)
-                    wps = (tuple(zip(wire_sparam_meta, carry["wire_sparam_accs"]))
-                           if use_wire_sparams else None)
-                    return SimpleNamespace(time_series=series,
-                                           wire_port_sparams=wps,
-                                           grid=grid, dt=dt)
-                return bool(stop_fn(int(done), peek))
-
-            final_carry, outputs = scan_with_progress(
-                body, carry_init, xs,
-                n_steps=n_steps,
-                report_every=report_every,
-                label=report_label,
-                trace_probes=(_step_ctx.materials,
-                              pec_mask, pec_edge_masks, pec_occupancy,
-                              kerr_chi3, debye, lorentz, tfsf),
-                stop_fn=_after_chunk,
-                chunk=int(stop_interval),
-            )
-        elif report_every is None and (snap_by_block or late_snapshot):
-            final_carry, outputs = _make_recorder(body)(carry_init, xs, 0)
-        elif report_every is None:
-            final_carry, outputs = recorded_scan(body, carry_init, xs)
-        else:
-            final_carry, outputs = scan_with_progress(
-                body, carry_init, xs,
-                n_steps=n_steps,
-                report_every=report_every,
-                label=report_label,
-                trace_probes=(_step_ctx.materials,
-                              pec_mask, pec_edge_masks, pec_occupancy,
-                              kerr_chi3, debye, lorentz, tfsf),
-                chunk_scan=(_make_recorder(body) if snap_by_block or late_snapshot else None),
-            )
-    else:
-        if report_every is not None:
-            raise NotImplementedError(
-                "report_every is not supported together with "
-                "checkpoint_segments: segmented checkpointing is itself a "
-                "scan-of-scans whose segment boundaries pin the AD "
-                "rematerialisation points, and host-side progress chunking "
-                "would have to cut the same axis. Progress reporting is a "
-                "forward-only feature — drop checkpoint_segments for a "
-                "monitored forward solve, or drop report_every for the "
-                "memory-limited gradient solve."
-            )
-        if isinstance(checkpoint_segments, tuple):
-            raise ValueError("uniform_loop checkpoint_segments must be an int; use checkpoint_every for levels on the graded path")
-        K = int(checkpoint_segments)
-        if K < 1:
-            raise ValueError(
-                f"checkpoint_segments must be ≥ 1, got {checkpoint_segments}")
-        if n_steps % K != 0:
-            raise ValueError(
-                f"checkpoint_segments={K} does not divide n_steps={n_steps}; "
-                f"pick a divisor (e.g. K={_nearest_divisor(n_steps, K)} for "
-                f"≈ √n_steps memory). Padding is intentionally rejected "
-                f"because it would shift DFT accumulator integration windows."
-            )
-        s = n_steps // K
-        if snap_by_block and s % snap_interval != 0:
-            raise ValueError(
-                f"snapshot interval={snap_interval} does not divide the "
-                f"checkpoint segment length n_steps/checkpoint_segments="
-                f"{n_steps}/{K}={s}: every segment must record the same "
-                f"number of frames. Pick an interval that divides {s}, or a "
-                f"checkpoint_segments whose segment length is a multiple of "
-                f"{snap_interval}.")
-        xs_segmented = jax.tree_util.tree_map(
-            lambda a: a.reshape(K, s, *a.shape[1:]), xs)
-
-        _record_segment = _make_recorder(step_fn) if snap_by_block else None
-
-        def segment_body(carry, seg_xs):
-            if snap_by_block:
-                return _record_segment(carry, seg_xs, 0)
-            new_carry, seg_outputs = jax.lax.scan(step_fn, carry, seg_xs)
-            return new_carry, seg_outputs
-
-        seg_body_ckpt = jax.checkpoint(segment_body, prevent_cse=False)
-        final_carry, seg_outputs = recorded_scan(
-            seg_body_ckpt, carry_init, xs_segmented)
-        outputs = jax.tree_util.tree_map(
-            lambda a: a.reshape(a.shape[0] * a.shape[1], *a.shape[2:]),
-            seg_outputs)
-
-    if _pad is not None:
-        final_carry = vector_pad.unpad_carry(final_carry, _pad)
-
-    if use_snapshot:
-        time_series = outputs[0]
-        snapshots = {comp: outputs[1][i]
-                     for i, comp in enumerate(snap_components)}
-        snap_axes = snapshot_axes(grid, snapshot, n_steps, dt=dt)
-        for comp in snap_components:
-            n_frames = int(snapshots[comp].shape[0])
-            if n_frames != len(snap_axes[comp].steps):
-                raise RuntimeError(
-                    f"snapshot {comp!r} recorded {n_frames} frames, expected "
-                    f"{len(snap_axes[comp].steps)} for n_steps={n_steps}, "
-                    f"interval={snap_interval}")
-    else:
-        time_series = outputs[0]
-        snapshots = None
-        snap_axes = None
-
-    final_dft_planes = None
-    if use_dft_planes:
-        final_dft_planes = tuple(
-            plane_result(probe, acc[0])
-            for probe, acc in zip(dft_planes, final_carry["dft_planes"])
-        )
-
-    final_flux_monitors = None
-    if use_flux_monitors:
-        final_flux_monitors = tuple(
-            flux_result(fm, tuple(a[0] for a in accs))
-            for fm, accs in zip(flux_monitors, final_carry["flux_monitors"])
-        )
-
-    final_waveguide_ports = None
-    if use_waveguide_ports:
-        final_waveguide_ports = tuple(
-            cfg_meta._replace(
-                dt=float(dt),
-                v_probe_t=accs[0],
-                v_ref_t=accs[1],
-                i_probe_t=accs[2],
-                i_ref_t=accs[3],
-                v_inc_t=accs[4],
-                n_steps_recorded=accs[5],
-            )
-            for cfg_meta, accs in zip(waveguide_meta, final_carry["waveguide_port_accs"])
-        )
-
-    from rfx.measurement.port_records import pack_port_records
-    final_wire_sparams, final_lumped_sparams = pack_port_records(
-        ('wire',) * len(wire_sparam_meta) + ('lumped',) * len(lumped_sparam_meta),
-        final_carry.get("wire_sparam_accs", ()) + final_carry.get("lumped_sparam_accs", ()),
-        wire_sparam_meta + lumped_sparam_meta)
-
-    final_wire_refplanes = None
-    if use_wire_refplanes:
-        final_wire_refplanes = tuple(
-            (rp_meta, accs)
-            for rp_meta, accs in zip(wire_refplane_meta,
-                                     final_carry["wire_refplane_accs"])
-        )
-
-    return SimResult(
-        energy_windows=energy_plan.result(final_carry) if energy_plan is not None else None,
-        state=final_carry["fdtd"] if return_state else None,
-        time_series=time_series,
-        ntff_data=final_carry.get("ntff"),
-        dft_planes=final_dft_planes,
-        flux_monitors=final_flux_monitors,
-        waveguide_ports=final_waveguide_ports,
-        wire_port_sparams=final_wire_sparams,
-        lumped_port_sparams=final_lumped_sparams,
-        coax_sparam_accs=final_carry.get("coax_sparam_accs"),
-        sparam_time_records=uniform_records(final_carry, _step_ctx, int(final_carry["fdtd"].step) if stop_fn is not None else None) + coax_records(final_carry, measurement, int(final_carry["fdtd"].step) if stop_fn is not None else None),
-        dft_time_records=tuple(r[:int(final_carry["fdtd"].step)] if stop_fn is not None else r
-                                for r in final_carry.get("dft_time_records", ()) if r is not None),
-        snapshots=snapshots,
-        ntff_box=ntff,
-        grid=grid,
-        wire_refplane_sparams=final_wire_refplanes,
-        snapshot_axes=snap_axes,
-        dt=dt,
-        current_moment_data=final_carry.get("current_moments"),
-        current_moment_monitor=current_moments,
-        adjoint_settling=final_carry.get("adjoint_settling"),
-    )
+def assemble_loop(loop: UniformLoop, final_carry: dict, outputs: tuple) -> SimResult:
+    """Assemble the uniform result from a carry on the physical grid."""
+    return segments.assemble_uniform(loop, final_carry, outputs, SimResult)
 
 
 def run_until_decay(
@@ -716,7 +372,7 @@ def run_until_decay(
     *,
     decay_by: float = 1e-3,
     n_end: int | None = AUTO_END,
-    echo_bound: Mapping[str, float | str | None] | None = None,
+    echo_bound: Mapping[str, float | str | None] | Callable | None = None,
     check_interval: int = 50,
     min_steps: int = 100,
     max_steps: int = 50_000,
@@ -787,6 +443,9 @@ def run_until_decay(
     n_end : int or None
         Step at which every drive has ended (None: still on at ``max_steps``,
         no energy stop). Default: computed from this call's drive tables.
+    echo_bound : mapping, callable or None
+        ``tau_max`` of the longest echo, or a function that gives it from the
+        waveguide ports as the setup resolved them. Default: from this call.
     advisory : dict or None
         ``rfx.measurement.decay.advisory_inputs`` (soft drives' DC, lossy
         materials) for the cap advisory; None: this call's tables and arrays.
@@ -840,8 +499,8 @@ def run_until_decay(
       :func:`run` does; axes in ``SimResult.snapshot_axes``.
     * ``checkpoint`` (``jax.checkpoint`` gradient tape) is accepted and has
       no effect on the host-driven decay path.
-    * Flux-monitor DFT accumulation uses a rectangular (no-window) weight
-      instead of the streaming Hann window used by :func:`run`.  Flux values
+    * Flux-monitor DFT accumulation uses a rectangular (no-window) weight; a
+      monitor or plane with another window is refused.  Flux values
       from the two paths are therefore not numerically identical even for
       the same step count.
 
@@ -849,9 +508,8 @@ def run_until_decay(
 
        **The stop criterion depends on the boundary.**
 
-       * **Absorbing boundaries (``cpml`` / ``upml``)** — the stop reads the
-         leapfrog-conserved interior energy
-         ``W = sum((eps E^n.E^n + (mu0/eps0) mu H^(n-1/2).H^(n+1/2)) dV)``
+       * **Absorbing boundaries (``cpml``)** — the stop reads the
+         interior energy of the Yee fields, polarization and lumped loads
          at checks from ``n_end`` on, against the running maximum of W over
          those checks: the drive's near field never enters the reference.
          It stops after ``decay_energy_consecutive`` consecutive checks with
@@ -885,6 +543,7 @@ def run_until_decay(
     SimResult
     """
     check_map_count()
+    boundary = declared_name(boundary)
     warn_unused_decay_monitor(monitor_component, monitor_position)
     cpml_axes = resolve_cpml_axes(grid, cpml_axes)
     if checkpoint_segments is not None:
@@ -899,7 +558,8 @@ def run_until_decay(
         raise ValueError(f"check_interval must be >= 1, got {check_interval}")
     if max_steps < 1:
         raise ValueError(f"max_steps must be >= 1, got {max_steps}")
-    sources = sources or []
+    refuse_windows_of_open_length(flux_monitors, dft_planes)
+    sources = stored_sources(sources or [], materials, conformal_weights)
     probes = probes or []
     dft_planes = dft_planes or []
     flux_monitors = flux_monitors or []
@@ -913,6 +573,7 @@ def run_until_decay(
     if isinstance(materials, list):
         materials = materials.pop()
     _setup = _build_step_setup(
+        n_steps=max_steps,
         measurement=measurement,
         grid=grid,
         materials=materials,
@@ -949,6 +610,8 @@ def run_until_decay(
         stencil_order=stencil_order,
         sheet_impedance=sheet_impedance,
     )
+    from rfx.measurement.cut_fields import CutReadout
+    cut_readout = CutReadout.of(_setup.ctx_kwargs["materials"], probes)
     carry = _setup.carry_init
     init_coax_records(carry, measurement, max_steps)
     init_plane_records(carry, dft_planes, record_dft, max_steps)
@@ -961,6 +624,9 @@ def run_until_decay(
         carry = vector_pad.pad_carry(carry, _pad)
     dx = _setup.dx
     waveguide_meta = _setup.waveguide_meta
+    waveguide_ports = list(waveguide_meta)
+    if callable(echo_bound) and not isinstance(echo_bound, Mapping):
+        echo_bound = echo_bound(waveguide_meta)
     wire_sparam_meta = _setup.wire_sparam_meta
     lumped_sparam_meta = _setup.lumped_sparam_meta
     flux_meta_decay = _setup.flux_meta_8
@@ -991,7 +657,7 @@ def run_until_decay(
         port_record_specs=port_record_specs,
         **_setup.ctx_kwargs,
         drives=StepDrives(
-            drive_layout(_setup.src_meta, src_waveforms.dtype),
+            drive_layout(_setup.src_meta, src_waveforms.dtype, carried=_setup.src_carried),
             drive_layout(_setup.mag_src_meta, mag_src_waveforms.dtype)),
         use_fast_he=False,
         use_snapshot=False,
@@ -1024,7 +690,6 @@ def run_until_decay(
             raise NotImplementedError("SnapshotSpec.start_step > 0 is not supported with until_decay")
         _take_snapshot = vector_pad.physical_reader(snapshot_extractor(snapshot), _pad)
         snap_shapes = jax.eval_shape(_take_snapshot, carry["fdtd"])
-        snap_chunks = []
 
     def step_fn(carry_in, xs, inv_args=_inv_args):
         step_idx, src_vals, mag_src_vals = xs
@@ -1075,21 +740,24 @@ def run_until_decay(
 
     refuse_radiated_flux_stop(radiated_flux_box, decay_by, boundary)
     use_flux_stop = radiated_flux_box is not None
-    from rfx.measurement import flux_box_bounds, radiated_power
     if use_flux_stop:
-        _bl = flux_box_bounds(grid, radiated_flux_box)
+        from rfx.measurement.radiated_flux import make_power_ahead, make_radiated_power
+        flux_power = vector_pad.physical_reader(make_radiated_power(grid, radiated_flux_box), _pad)
 
+    side_step = (lambda c, xs, inv: jax.lax.scan(lambda cc, x: step_fn(cc, x, inv), c, xs)[0],
+                 lambda n: one_step_xs(n, src_waveforms, mag_src_waveforms), _inv_args)
     energy_stop, energy = make_decay_stop(
         grid, _setup.ctx_kwargs["materials"], dt=_setup.dt, thr=decay_by, min_steps=min_steps,
+        rlc_metas=_setup.rlc_meta,
         interval=check_interval, consecutive=decay_energy_consecutive, n_end=n_end,
         criterion=not use_flux_stop, echo_bound=echo_bound, debye=debye, lorentz=lorentz, max_steps=max_steps, sources=sources,
-        absorbing=bool(boundary in ("cpml", "upml") and grid.cpml_layers > 0
+        absorbing=bool(boundary == "cpml" and grid.cpml_layers > 0
                        and padded_axes(grid, drop_periodic_axes(cpml_axes, _setup.periodic))),
         mag_sources=mag_sources, tfsf=tfsf, waveguide_ports=waveguide_ports, dx=dx,
-        periodic=_setup.periodic, side_step=(lambda c, xs, inv: jax.lax.scan(lambda cc, x: step_fn(
-            cc, x, inv), c, xs)[0], lambda n: one_step_xs(n, src_waveforms, mag_src_waveforms), _inv_args))
+        periodic=_setup.periodic, side_step=side_step)
     stop_rule = energy_stop
     if use_flux_stop:
+        power_ahead = make_power_ahead(flux_power, side_step, check_interval, max_steps)
         stop_rule = make_field_decay_stop(
             grid, materials=_setup.ctx_kwargs["materials"], dt=_setup.dt,
             thr=decay_by, min_steps=min_steps, interval=check_interval,
@@ -1106,6 +774,7 @@ def run_until_decay(
         materials = materials._replace(sigma=None)
     decayed_fired = False
     probe_chunks = []
+    snap_chunks = []
     actual_steps = 0
 
     _reporter = None
@@ -1134,8 +803,10 @@ def run_until_decay(
             if keep_previous:
                 this += 1
             hi = lo + this
-            xs = (jnp.arange(lo, hi, dtype=jnp.int32), src_waveforms[lo:hi],
-                  mag_src_waveforms[lo:hi])
+            xs = commit_scan_rows((
+                jnp.arange(lo, hi, dtype=jnp.int32), src_waveforms[lo:hi],
+                mag_src_waveforms[lo:hi],
+            ), carry)
             chunk_scan = _run_tail_chunk if keep_previous else _run_chunk
             (carry, (probe_out, monitor_vals)), frames = chunk_scan(carry, xs)
             if keep_previous:
@@ -1162,9 +833,8 @@ def run_until_decay(
             _reporter.report(actual_steps)
 
         if use_flux_stop:
-            stopped = stop_rule.check(
-                actual_steps, lambda: vector_pad.physical_reader(
-                    lambda st: radiated_power(st, _bl, grid.shape), _pad)(carry["fdtd"]))
+            stopped = stop_rule.check(actual_steps, lambda: flux_power(carry["fdtd"]),
+                                      lambda: power_ahead(carry, actual_steps))
         else:
             stopped = stop_rule.check(actual_steps, lambda: energy(carry, actual_steps))
         if stopped is not None:
@@ -1178,6 +848,8 @@ def run_until_decay(
     if _pad is not None:
         carry = vector_pad.unpad_carry(carry, _pad)
 
+    carry, probe_chunks, snap_chunks = _guard_field_transpose(carry, probe_chunks, snap_chunks)
+
     decay_stop = finish_decay(
         stop_rule, actual_steps, fired=decayed_fired, reporter=_reporter,
         state=carry["fdtd"],
@@ -1188,8 +860,9 @@ def run_until_decay(
     final_dft_planes = None
     if use_dft_planes:
         final_dft_planes = tuple(
-            plane_result(probe, acc[0])
-            for probe, acc in zip(dft_planes, carry["dft_planes"])
+            plane_result(probe, total)
+            for probe, total in zip(dft_planes, plane_sums(
+                carry["dft_planes"], _step_ctx.dft_meta, _setup.dt, actual_steps))
         )
 
     final_waveguide_ports = None
@@ -1209,7 +882,7 @@ def run_until_decay(
     final_wire_sparams, final_lumped_sparams = pack_port_records(
         ('wire',) * len(wire_sparam_meta) + ('lumped',) * len(lumped_sparam_meta),
         carry.get("wire_sparam_accs", ()) + carry.get("lumped_sparam_accs", ()),
-        wire_sparam_meta + lumped_sparam_meta)
+        wire_sparam_meta + lumped_sparam_meta, n_steps=actual_steps)
 
     final_flux_monitors = None
     if use_flux_monitors:
@@ -1231,6 +904,13 @@ def run_until_decay(
         snap_axes = snapshot_axes(
             grid, snapshot, actual_steps, dt=_setup.dt)
 
+    plane_records = carry.get("dft_time_records", ())
+    if cut_readout is not None:
+        time_series = cut_readout.series(time_series)
+        final_dft_planes = cut_readout.planes(final_dft_planes)
+        plane_records = cut_readout.plane_records(plane_records, final_dft_planes)
+        snapshots = cut_readout.snapshots(snapshots, snapshot)
+
     return SimResult(
         state=carry["fdtd"] if return_state else None,
         time_series=time_series,
@@ -1242,7 +922,7 @@ def run_until_decay(
         lumped_port_sparams=final_lumped_sparams,
         coax_sparam_accs=carry.get("coax_sparam_accs"),
         sparam_time_records=uniform_records(carry, _step_ctx, actual_steps) + coax_records(carry, measurement, actual_steps),
-        dft_time_records=tuple(r[:actual_steps] for r in carry.get("dft_time_records", ()) if r is not None),
+        dft_time_records=tuple(r[:actual_steps] for r in plane_records if r is not None),
         snapshots=snapshots,
         ntff_box=ntff,
         grid=grid,

@@ -69,7 +69,7 @@ import pytest
 from rfx.grid import Grid, C0
 from rfx.core.yee import MaterialArrays
 from rfx.geometry.csg import Box, rasterize
-from rfx.farfield import NTFFBox
+from rfx.measurement.farfield import _StripAperture
 from rfx.sources.tfsf_oblique_open import init_tfsf_methodB
 from rfx.simulation import run, SnapshotSpec
 from rfx.measurement.rcs import compute_rcs, _incident_spectrum_amplitude
@@ -130,7 +130,7 @@ def _methodB_pattern(theta_deg):
                                 direction="+x", theta_deg=theta_deg, dtype='float32')
     off = 3
     kz = nz // 2
-    box = NTFFBox.from_grid(
+    box = _StripAperture.from_grid(
         grid, i_lo=cfg.x_lo - off, i_hi=cfg.x_hi + off,
         j_lo=cfg.y_lo - off, j_hi=cfg.y_hi + off,
         k_lo=kz - 1, k_hi=kz + 1, freqs=jnp.asarray([F0], jnp.float32))

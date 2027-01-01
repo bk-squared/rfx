@@ -7,8 +7,9 @@ bandwidth, and the summary plot using synthetic far-field data.
 import numpy as np
 import pytest
 
-from rfx.farfield import FarFieldResult
+from rfx.farfield import FarFieldResult, radiation_pattern
 from rfx.antenna import (
+    ETA_0,
     antenna_gain,
     antenna_gain_dB,
     antenna_efficiency,
@@ -184,6 +185,62 @@ def test_beamwidth_symmetric():
     print(f"\nSymmetric HPBW: E={hpbw_e:.1f}, H={hpbw_h:.1f} deg")
 
 
+THETA = np.linspace(0, np.pi, 721)
+
+
+def _width(e_theta, e_phi=0.0, *, phi, plane="E"):
+    """Beamwidth of a pattern given as functions of theta (rows) and phi (columns)."""
+    t, p = THETA[:, None], np.asarray(phi)[None]
+    fields = [np.broadcast_to(f(t, p) if callable(f) else f, (len(THETA), len(phi)))[None] + 0j
+              for f in (e_theta, e_phi)]
+    return half_power_beamwidth(FarFieldResult(*fields, THETA, np.asarray(phi), np.array([3e9])), plane=plane)
+
+
+AROUND = np.arange(8) * np.pi / 4
+
+
+@pytest.mark.parametrize("start", (0.0, -np.pi / 2))
+def test_beamwidth_reads_the_named_plane_whatever_the_azimuth_origin(start):
+    """A z dipole and an x dipole in quadrature: sin^2 + b^2 cos^2 in the E cut, sin^2 + b^2 in the H cut."""
+    b = 0.7
+    cuts = dict(e_theta=lambda t, p: -np.sin(t) + 1j * b * np.cos(t) * np.cos(p),
+                e_phi=lambda t, p: -1j * b * np.sin(p), phi=start + AROUND)
+    e, h = (2 * np.degrees(np.arccos(np.sqrt(x))) for x in ((0.5 - b**2) / (1 - b**2), (1 - b**2) / 2))
+    assert _width(**cuts, plane="E") == pytest.approx(e, abs=0.01)
+    assert _width(**cuts, plane="H") == pytest.approx(h, abs=0.01)
+
+
+def test_beamwidth_is_the_main_lobe_and_nan_without_one():
+    spacing = np.pi * 0.15 * 3e9 / 299792458.0
+    pair = _width(lambda t, p: np.sin(t) * np.cos(spacing * np.cos(t)), phi=AROUND)
+    assert pair == pytest.approx(18.836, abs=0.01)
+    assert np.isnan(_width(1.0, phi=AROUND))
+
+
+@pytest.mark.parametrize("axis", (1, -1))
+def test_beamwidth_of_a_beam_along_z_spans_both_halves_of_the_cut(axis):
+    beam = lambda t, p: np.maximum(axis * np.cos(t), 0.0)  # noqa: E731
+    assert _width(beam, phi=AROUND) == pytest.approx(90.0, abs=0.01)
+    assert _width(beam, phi=AROUND, plane="H") == pytest.approx(90.0, abs=0.01)
+    assert np.isnan(_width(beam, phi=[0.0, np.pi / 2]))
+
+
+def test_beamwidth_refuses_a_plane_that_was_not_sampled():
+    with pytest.raises(ValueError, match="H-plane cut needs phi = 90 degrees"):
+        _width(lambda t, p: np.sin(t), phi=[0.0], plane="H")
+
+
+@pytest.mark.parametrize("theta", [
+    np.linspace(0, np.pi, 91), np.linspace(0.01, np.pi - 0.01, 91), np.linspace(0, np.pi, 90, endpoint=False),
+])
+@pytest.mark.parametrize("axis", [1, -1])
+def test_beamwidth_of_a_beam_along_z_does_not_need_a_sample_on_the_axis(theta, axis):
+    """cos^2 in one half space is 90 degrees wide, also where 0 or 180 degrees is not a sample."""
+    field = np.repeat(np.maximum(axis * np.cos(theta), 0)[None, :, None], 2, axis=2) + 0j
+    ff = FarFieldResult(field, 0 * field, theta, np.array([0.0, np.pi]), np.array([3e9]))
+    assert half_power_beamwidth(ff) == pytest.approx(90.0, abs=0.2)
+
+
 def test_beamwidth_narrow():
     """Directional pattern should have narrow beamwidth.
     """
@@ -215,6 +272,29 @@ def test_front_to_back_symmetric():
     assert abs(fb) < 3, \
         f"Dipole F/B = {fb:.1f} dB, expected ~0 dB"
     print(f"\nDipole F/B ratio: {fb:.1f} dB (expected ~0)")
+
+
+@pytest.mark.parametrize("front, back, ratio", [
+    (0.0, 0.0, np.nan), (1.0, 0.0, np.inf), (0.0, 1.0, -np.inf), (1.0, 1.0, 0.0), (1.0, 1e-3, 60.0)])
+@pytest.mark.parametrize("strength, dtype", [(1.0, np.complex128), (1.0, np.complex64), (1e-22, np.complex64)])
+def test_front_to_back_of_dark_hemispheres_and_weak_fields(front, back, ratio, strength, dtype):
+    theta, phi = np.linspace(0, np.pi, 37), np.arange(36) * np.pi / 18
+    level = strength * np.where(theta < np.pi / 2, front, back)
+    e = (level[None, :, None] * np.ones((1, 37, 36))).astype(dtype)
+    ff = FarFieldResult(E_theta=e, E_phi=np.zeros_like(e), theta=theta, phi=phi, freqs=np.array([3e9]))
+    np.testing.assert_allclose(front_to_back_ratio(ff), ratio, atol=1e-5)
+
+
+@pytest.mark.parametrize("strength", [1.0, 1e-19, 7e-22, 1e-22, 1e-25])
+def test_short_dipole_reads_alike_at_every_strength(strength):
+    theta, phi = np.linspace(0, np.pi, 181), np.arange(72) * np.pi / 36
+    e = (strength * np.sin(theta)[None, :, None] * np.ones((1, 181, 72))).astype(np.complex64)
+    ff = FarFieldResult(E_theta=e, E_phi=np.zeros_like(e), theta=theta, phi=phi, freqs=np.array([3e9]))
+    power = strength ** 2 / (2 * ETA_0) * 8 * np.pi / 3
+    np.testing.assert_allclose(antenna_gain(ff).max(), 1.5, rtol=2e-4)
+    np.testing.assert_allclose(antenna_efficiency(ff, power), 1.0, rtol=2e-4)
+    np.testing.assert_allclose(half_power_beamwidth(ff), 90.0, atol=0.05)
+    np.testing.assert_allclose(radiation_pattern(ff)[0, 30, 0], 20 * np.log10(0.5), atol=1e-4)
 
 
 

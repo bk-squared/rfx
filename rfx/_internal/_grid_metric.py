@@ -191,7 +191,7 @@ def axis_name(axis) -> str:
 
 
 NODE_TIE_REL = 1e-9
-SOLVER_WIDTH_EPS = 4 * float(np.finfo(np.float32).eps)
+COORDINATE_TIE_EPS = 16 * float(np.finfo(np.float32).eps)
 
 
 class Float32WidthResolutionWarning(AccuracyWarning):
@@ -202,17 +202,40 @@ def node_tie_tol(x, d_local, dtype=np.float64):
     """Metre band for a declared coordinate on a solver node line.
 
     Float32 width and coordinate rounding grow with distance from the
-    interior origin. Cap that contribution at half the touching width.
-    Beyond about 8,400 cells from the origin, float32-valued widths can
-    exceed the cap again. Dtype metadata is static; values may be traced.
+    interior origin. Cap the coordinate term at 0.0005 local widths.
+    The same band applies to float32 and float64. When float32 spacing
+    approaches the cap, shifting the origin closer may be necessary.
     """
     from rfx.core.jax_utils import is_tracer
     if is_tracer(x) or is_tracer(d_local):
         import jax.numpy as xp
     else:
         xp = np
-    rel = max(SOLVER_WIDTH_EPS, 16 * float(np.finfo(dtype).eps))
+    rel = max(COORDINATE_TIE_EPS, 16 * float(np.finfo(dtype).eps))
     return NODE_TIE_REL * d_local + xp.minimum(rel * abs(x), 0.5 * NODE_TOUCH_REL * d_local)
+
+
+def surface_tie_tol(reach, *coords):
+    """Metre band of a curved surface: ``node_tie_tol`` at its farthest coordinate.
+
+    ``reach`` is the largest distance of the shape from the origin along an
+    axis; the local width is the smallest spacing of the sampled ``coords``.
+    """
+    import jax.numpy as jnp
+    from rfx.core.jax_utils import is_tracer
+    xp = jnp if any(is_tracer(c) for c in coords) else np
+    steps = [xp.min(xp.abs(c[1:] - c[:-1])) for c in coords if len(c) > 1]
+    width = reach
+    if steps:
+        width = steps[0]
+        for step in steps[1:]:
+            width = xp.minimum(width, step)
+    return node_tie_tol(reach, width)
+
+
+def at_or_above_face(coords, face, d_local):
+    """An on-plane sample belongs to the volume above the plane."""
+    return coords >= face - node_tie_tol(face, d_local, coords.dtype)
 
 
 def half_open_volume_mask(coords, lo, hi, d_local):
@@ -224,8 +247,29 @@ def half_open_volume_mask(coords, lo, hi, d_local):
     scalar or one width per sample). Arithmetic stays in numpy or traced
     JAX according to the input arrays; no host conversion is performed.
     """
-    return ((coords >= lo - node_tie_tol(lo, d_local, coords.dtype))
-            & (coords < hi - node_tie_tol(hi, d_local, coords.dtype)))
+    return at_or_above_face(coords, lo, d_local) & ~at_or_above_face(coords, hi, d_local)
+
+
+def round_volume_mask(lines, widths, offsets, radius):
+    """Samples inside or on a round surface.
+
+    The surface is closed, so a body with a sample on it stays symmetric.
+    Each component of the distance has its own local roundoff band, taken at the
+    farthest coordinate it can round, which is the same on both sides. Squares and
+    their sum round by up to two float32 epsilons more, capped like that band.
+    """
+    import jax.numpy as jnp
+    from rfx.core.jax_utils import is_tracer
+    xp = jnp if any(is_tracer(v) for v in (*lines, *widths, *offsets)) else np
+    distance2 = 0.
+    cell = widths[0]
+    for line, width, offset in zip(lines, widths, offsets):
+        reach = abs(line - offset) + abs(offset)
+        distance2 = distance2 + xp.maximum(abs(offset) - node_tie_tol(reach, width, line.dtype), 0.)**2
+        cell = xp.minimum(cell, width)
+    least = jnp.minimum if is_tracer(radius) or is_tracer(cell) else np.minimum
+    rounding = least(2. * float(np.finfo(np.float32).eps) * radius, 0.5 * NODE_TOUCH_REL * cell)
+    return distance2 <= (radius + rounding)**2
 
 
 def nearest_node_index(nodes, x: float, d_local: float, *, xp=None) -> int:
@@ -355,3 +399,24 @@ def field_index(grid, position, component, *, allow_in_absorber=None):
                 and index[axis] == grid.shape[axis] - 1):
             index[axis] -= 1
     return tuple(index)
+
+
+def image_offset(grid, axis, coordinate):
+    """Cells between a declared coordinate and its stored index: one period on the upper face of a periodic axis."""
+    from rfx.grid import Grid
+    if not isinstance(grid, Grid) or axis == 2 and grid.is_2d:
+        return 0
+    ratio = coordinate / grid.dx
+    return grid._rounded_index(axis, ratio, wrap=False) - grid._rounded_index(axis, ratio)
+
+
+def image_offsets(grid, position):
+    """:func:`image_offset` of a point along x, y and z."""
+    return tuple(image_offset(grid, axis, position[axis]) for axis in range(3))
+
+
+def plane_index(grid, axis, coordinate, component):
+    """Index along ``axis`` (0, 1, 2) of the plane of one component, as :func:`field_index` places a point."""
+    position = [0.0, 0.0, 0.0]
+    position[axis] = coordinate
+    return field_index(grid, tuple(position), component)[axis]

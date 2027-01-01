@@ -495,12 +495,8 @@ def test_a_weakly_driven_bin_is_completed_as_run_completes_it():
 
 
 def test_an_x64_run_weights_the_port_dft_in_complex128():
-    """Under float64 the port V and I accumulators are complex128 and so are
-    their Fourier weights (S2 pre-declaration 7.3): S is the float64 sum of the
-    run's own port record at the port's bins, with E at (n+1) dt and H at
-    (n+1/2) dt. Until M2 the weights were complex64 on an x64 run too, and the
-    weak bins of this pulse carried their rounding: 2.5e-5 of peak before M2,
-    5.6e-5 with the one kernel and complex64 weights (3000 steps), 2e-12 now."""
+    """Under float64 the port accumulators are complex128 and so are their Fourier weights: S is the float64 sum of
+    the run's own port record and drive at the port's bins, with E at (n+1) dt and the drive at (n+1/2) dt."""
     pulse = GaussianPulse(f0=13.0e9, bandwidth=0.42, cutoff=4.5)
     with enable_x64():
         f = _box("uniform", pulse=pulse, precision="float64").forward(
@@ -510,11 +506,12 @@ def test_an_x64_run_weights_the_port_dft_in_complex128():
         record = f.sparam_time_records[0]
         bins = np.asarray(meta.freqs, dtype=np.float64)
         S = np.asarray(f.s_params).ravel()
+        drive = -np.asarray(meta.source, dtype=np.float64)
     n = np.arange(record.samples.shape[0], dtype=np.float64)
     dt = float(f.dt)
-    vp = np.exp(-2j * np.pi * bins[:, None] * (n + 1.0) * dt) @ np.asarray(record['V_port'], dtype=np.float64)
-    ii = np.exp(-2j * np.pi * bins[:, None] * (n + 0.5) * dt) @ np.asarray(record['I'], dtype=np.float64)
-    ref = (vp - 50.0 * ii) / (vp + 50.0 * ii)
+    voltage = np.exp(-2j * np.pi * bins[:, None] * (n + 1.0) * dt) @ np.asarray(record['V_port'], dtype=np.float64)
+    source = np.exp(-2j * np.pi * bins[:, None] * (n + 0.5) * dt) @ drive
+    ref = 2 * np.cos(np.pi * bins * dt) * voltage / source - 1
     err = float(np.max(np.abs(S - ref)) / np.max(np.abs(ref)))
     print(f"\n[x64, 600 steps] |S - float64 sum of the record| {err:.3g} of peak")
     assert err <= 1.0e-9, err
@@ -522,11 +519,12 @@ def test_an_x64_run_weights_the_port_dft_in_complex128():
 
 def _stub_identification(monkeypatch):
     """Poles and tail stubbed out: the check reads only the tail-free S."""
-    def poles(identify_window, window, k_max, dt, freqs):
+    def poles(identify_window, window, k_max, dt, freqs, *, guard=False):
         _, cdt = rj.working_dtypes()
-        return (jnp.full(4, np.log(rj.INERT_LAMBDA) / dt, cdt), jnp.zeros(4, jnp.int32),
+        out = (jnp.full(4, np.log(rj.INERT_LAMBDA) / dt, cdt), jnp.zeros(4, jnp.int32),
                 jnp.int32(rj.STATUS_OK),
                 jnp.full((np.size(freqs), 4), np.log(rj.INERT_LAMBDA), cdt), jnp.int32(0))
+        return (*out, out[0], out[1], jnp.int32(0), jnp.bool_(False)) if guard else out
 
     monkeypatch.setattr(rj, "host_poles", poles)
     monkeypatch.setattr(rj, "completion",
@@ -587,11 +585,11 @@ def _no_pencil(*_a, **_k):
 
 
 def _long_window_fails(monkeypatch):
-    """The identification on [T/4, T] raises; the one on [T/2, T] runs."""
+    """The identification on [T/4, 3T/4] raises; the one on [T/2, T] runs."""
     orig = rd._identify_completion_poles
 
     def ident(series, dt, n_start, n_stop, **kw):
-        if int(n_stop) - int(n_start) > 0.6 * N_GRAD_SHORT:
+        if kw["n_record"] < N_GRAD_SHORT:
             raise ValueError("a window of 3 decimated samples is too short")
         return orig(series, dt, n_start, n_stop, **kw)
 
@@ -638,11 +636,11 @@ def test_the_gradient_witness_is_not_formed_when_both_completions_failed(monkeyp
     print(f"\n[both failed] {w.note}")
     assert not w.judged and not w.ok and math.isnan(w.value)
     assert w.note.startswith("not formed") and "against='longer_record'" in w.note
-    assert "[window_start T, T]" in w.note and "[window_start/2 T, T]" in w.note
+    assert "[window_start T, T]" in w.note and "[window_start/2 T, (1 - window_start/2) T]" in w.note
 
 
 def test_the_gradient_witness_is_not_formed_when_the_long_completion_failed(monkeypatch):
-    """Only [T/4, T] fails. The witness says which window and the fallback.
+    """Only [T/4, 3T/4] fails. The witness says which window and the fallback.
     An objective on ``s_params`` alone keeps a finite gradient (the long window
     is not in its program). The two-cotangent pattern of the witness (jacrev,
     or vjp with (1, 0) and (0, 1)) reads NaN in both gradients: the failed
@@ -660,12 +658,8 @@ def test_the_gradient_witness_is_not_formed_when_the_long_completion_failed(monk
     w = gradient_witness(float(jac[0]), float(jac[1]), ringdown=rd_out)
     print(f"\n[long window failed] {w.note}")
     assert not w.judged and not w.ok and math.isnan(w.value)
-    assert "[window_start/2 T, T]: the host identification failed" in w.note
+    assert "[window_start/2 T, (1 - window_start/2) T]: the host identification failed" in w.note
     assert "[window_start T, T]:" not in w.note and "against='longer_record'" in w.note
-
-
-def _case_distributed():
-    return _box("graded"), {"distributed": True}, "distributed=True"
 
 
 def _case_no_time_series():
@@ -707,7 +701,7 @@ def _case_not_a_spec():
     return _box("uniform"), {"ringdown": {"window_start": 0.5}}, "RingdownSpec"
 
 
-@pytest.mark.parametrize("case", [_case_distributed, _case_no_time_series,
+@pytest.mark.parametrize("case", [_case_no_time_series,
                                   _case_uniform_without_bins, _case_graded_without_bins,
                                   _case_uniform_two_ports,
                                   _case_lumped, _case_source_on, _case_stencil_order_4,
@@ -751,9 +745,10 @@ def _loss(S):
 @pytest.mark.slow
 def test_plain_and_jitted_gradients_agree_on_a_witness_passing_record():
     """On a record both witnesses pass, jax.grad and jax.jit(jax.grad) agree (#2485).
-    Witnesses come first: at 800 steps report.ok holds while the gradient witness fails.
+    Witnesses come first: at 1000 steps report.ok holds while the gradient witness,
+    which leaves out the last quarter of the record, still reads 1.9e-2.
     """
-    n = 1000
+    n = 1300
     sim = _box("uniform")
     eps = jnp.full(tuple(sim._build_grid().shape), 2.2, jnp.float32)
 
@@ -822,23 +817,27 @@ def test_a_short_record_completed_gradient_is_the_long_one():
 
 def test_the_gradient_witness_reads_the_actual_gradient_error():
     """WE on the gradient against the actual error of the completed gradient
-    (the completed 4000-step one as reference): at 600 and 800 steps, where the
-    completed gradient is 9 % and 5 % off, it reads within 2x and fails its
-    1e-2 bar; at 1500 steps (0.16 % off) it passes."""
+    (the completed 4000-step one as reference): at 550 steps, where the
+    completed gradient is 1.6 % off, it fails its 1e-2 bar and reads at least
+    half the error; at 1500 steps (0.02 % off) it passes. At 600 and 800 steps
+    the gradient is right to 1 %: 9 % and 5 % off when the growing poles that
+    the value leaves out are missing from the derivative's fit."""
     g_ref = _grads(N_GRAD_LONG)[0]
-    rows = []
-    for n in (600, 800, N_GRAD_SHORT):
+    rows = {}
+    for n in (550, 600, 800, N_GRAD_SHORT):
         g, g_long, _gp, rd_out = _grads(n)
         w = gradient_witness(g, g_long, ringdown=rd_out)
         actual = abs(g - g_ref) / abs(g_ref)
-        rows.append((n, w, actual))
+        rows[n] = w, actual
         print(f"\n[{n} steps] WE_gradient {w.value:.3e} ({'ok' if w.ok else 'FAILED'}), "
               f"actual {actual:.3e}, ratio {w.value / actual:.2f}")
-    for n, w, actual in rows[:2]:
-        assert w.judged and not w.ok, (n, w)
-        assert 0.5 < w.value / actual < 2.0, (n, w.value, actual)
-    n, w, actual = rows[2]
-    assert w.judged and w.ok and actual < w.bar, (n, w, actual)
+    w, actual = rows[550]
+    assert w.judged and not w.ok and actual > w.bar, (w, actual)
+    assert w.value > 0.5 * actual, (w.value, actual)
+    for n in (600, 800):
+        assert rows[n][1] < 1.0e-2, (n, rows[n])
+    w, actual = rows[N_GRAD_SHORT]
+    assert w.judged and w.ok and actual < w.bar, (w, actual)
 
 
 def test_the_gradient_witness_says_when_it_is_not_formed():
@@ -910,15 +909,15 @@ def test_forward_caps_the_pole_count_for_both_long_windows(monkeypatch):
     seen = []
     host_poles = rj.host_poles
 
-    def capture(identify_window, window, k_max, dt, freqs):
+    def capture(identify_window, window, k_max, dt, freqs, *, guard=False):
         seen.append((window.shape[0], k_max))
-        return host_poles(identify_window, window, k_max, dt, freqs)
+        return host_poles(identify_window, window, k_max, dt, freqs, guard=guard)
 
     monkeypatch.setattr(rj, "host_poles", capture)
     jax.eval_shape(lambda p: sim.forward(
         n_steps=140000, skip_preflight=True, eps_override=eps * p,
         ringdown=RingdownSpec(), **_kw("graded")).ringdown, jnp.float32(1.0))
-    assert [m for m, _k in seen] == [70000, 105000]
+    assert [m for m, _k in seen] == [70000, 70000]
     assert all(0 < k <= rd.TRACED_POLE_BUDGET for _m, k in seen), seen
 
 
@@ -955,9 +954,9 @@ def test_over_budget_reports_the_kept_count_and_each_window_budget(monkeypatch):
     host_poles = rj.host_poles
     kept = rd.TRACED_POLE_BUDGET + 1
 
-    def over_budget(identify_window, window, k_max, dt, freqs):
+    def over_budget(identify_window, window, k_max, dt, freqs, *, guard=False):
         return host_poles(lambda _w: np.full(kept, -1e8 + 1j),
-                          window, k_max, dt, freqs)
+                          window, k_max, dt, freqs, guard=guard)
 
     monkeypatch.setattr(rj, "host_poles", over_budget)
     sim = _box("graded")

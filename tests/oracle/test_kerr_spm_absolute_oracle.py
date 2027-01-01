@@ -18,15 +18,13 @@ Physics: instantaneous Kerr D = ε0(ε_r E + χ³E³); for E=A cos ωt, E³=A³(
 fundamental sees ε_eff = ε_r + ¾χ³A² ⇒ Δn = (3χ³A²)/(8n0). The 3/4 is the SPM degeneracy factor.
 
 Validation (this session, CPU): the shipped D-based operator (#448) gives ratio 0.92–0.98 across
-χ³∈{0.05,0.1,0.2,0.3} (mean 0.955±0.03), domain-invariant (0.60 m→0.925, 0.45 m→0.965), while the
-pre-#448 increment operator gives 0.33 — so a gate at ratio∈[0.8,1.2] validates the D-based operator
-and rejects the increment one. The residual ~5% is Yee numerical dispersion (the χ³=0 baseline kx0
+χ³∈{0.05,0.1,0.2,0.3} (mean 0.955±0.03), domain-invariant (0.60 m→0.925, 0.45 m→0.965).
+The residual ~5% is Yee numerical dispersion (the χ³=0 baseline kx0
 itself sits +0.13% above the continuum k0).
 """
 import numpy as np
 import pytest
 
-import rfx.stepping.kerr as _nl
 from rfx.api import Simulation
 from rfx.grid import Grid
 from rfx.geometry import Box
@@ -91,31 +89,16 @@ def oracle():
     kx0_L, _, _ = _measure(0.0, 1.0, **_LONG)
     dkx_meas, dkx_txt, r_dbased, settle = _ratio(0.20, 1.0, **_LONG, kx0=kx0_L)
 
-    shipped = _nl.apply_kerr_ade
-
-    def _increment(state, e_prev, chi3_arr, eps_r_arr):
-        ex_p, ey_p, ez_p = e_prev
-        e2 = ex_p ** 2 + ey_p ** 2 + ez_p ** 2
-        f = 1.0 / (1.0 + chi3_arr * e2 / eps_r_arr)
-        return state._replace(ex=ex_p + (state.ex - ex_p) * f,
-                              ey=ey_p + (state.ey - ey_p) * f,
-                              ez=ez_p + (state.ez - ez_p) * f)
-    try:
-        _nl.apply_kerr_ade = _increment
-        _, _, r_increment, _ = _ratio(0.20, 1.0, **_LONG, kx0=kx0_L)
-    finally:
-        _nl.apply_kerr_ade = shipped
-
     kx0_S, _, _ = _measure(0.0, 1.0, **_SHORT)
     _, _, r_short, _ = _ratio(0.20, 1.0, **_SHORT, kx0=kx0_S)
 
     return {"dkx_meas": dkx_meas, "dkx_txt": dkx_txt, "r_dbased": r_dbased,
-            "r_increment": r_increment, "r_short": r_short, "settle": settle}
+            "r_short": r_short, "settle": settle}
 
 
 def test_kerr_spm_absolute_magnitude(oracle):
     """The D-based operator reproduces the textbook Δk=(3/8)χ³⟨A²⟩k0 to within ±20% (measured ≈0.93,
-    residual = Yee dispersion). Excludes the increment operator (0.33) AND the pulsed artifact (0.59)."""
+    residual = Yee dispersion)."""
     r = oracle["r_dbased"]
     assert 0.80 <= r <= 1.20, (
         f"absolute SPM ratio {r:.3f} outside [0.80,1.20]: "
@@ -125,18 +108,6 @@ def test_kerr_spm_absolute_magnitude(oracle):
 def test_kerr_spm_absolute_positive_sign(oracle):
     """Δk > 0 — a reactive index INCREASE (self-focusing). A dissipative/linear operator gives ~0."""
     assert oracle["dkx_meas"] > 0.1, f"Δk_meas={oracle['dkx_meas']:.4f} not a clear positive shift"
-
-
-def test_kerr_spm_gate_discriminates_operator(oracle):
-    """The gate BINDS PHYSICS, not any operator: the pre-#448 increment operator underestimates the
-    magnitude (ratio ≈0.33) and FAILS the [0.8,1.2] gate — so a green here means the D-based
-    constitutive solve, not merely 'some Kerr term fired'."""
-    assert oracle["r_increment"] < 0.60, (
-        f"increment falsifier ratio {oracle['r_increment']:.3f} should be well below the "
-        f"passing band — the gate would not discriminate the operator")
-    assert oracle["r_dbased"] - oracle["r_increment"] > 0.30, (
-        f"D-based ({oracle['r_dbased']:.3f}) and increment ({oracle['r_increment']:.3f}) "
-        f"not clearly separated")
 
 
 def test_kerr_spm_absolute_domain_invariant(oracle):

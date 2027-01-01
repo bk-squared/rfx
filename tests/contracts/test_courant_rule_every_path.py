@@ -66,7 +66,7 @@ def invoke(sim, path, entry='run', *, n=2, **overrides):
 
 
 def assert_cell_message(message, grid, eps, mu=1., *, order=2, lo=LO, hi=HI,
-                        slab=False, conservative=False, step=None, owned_x=None,
+                        conservative=False, step=None, owned_x=None,
                         neighbour_minima=None):
     assert 'cell Courant limit' in message
     step = float(grid.dt) * (.857 if order == 4 else 1.) if step is None else step
@@ -82,8 +82,6 @@ def assert_cell_message(message, grid, eps, mu=1., *, order=2, lo=LO, hi=HI,
         widths = np.asarray(grid.cells(axis))
         nodes = np.array([grid.node_of(axis, i) for i in range(len(widths))])
         indices = np.flatnonzero((nodes >= lo[axis] - 1e-12) & (nodes < hi[axis] - 1e-12))
-        if slab and axis == 0:
-            indices = indices[indices < (grid.shape[0] + 1)//2]
         if owned_x is not None and axis == 0:
             indices = indices[(indices >= owned_x[0]) & (indices < owned_x[1])]
         count *= len(indices)
@@ -116,8 +114,7 @@ def test_declared_cells_refused(path, eps, mu, pole, monkeypatch):
         with pytest.raises(ValueError, match='cell Courant limit') as error:
             invoke(sim, path, entry)
         message = str(error.value)
-        assert_cell_message(message, grid_of(sim, path), eps, mu,
-                            slab=path.startswith('distributed') or path == 'legacy')
+        assert_cell_message(message, grid_of(sim, path), eps, mu)
         messages.append(message)
     assert messages[0] == messages[1]
 
@@ -228,13 +225,24 @@ def test_forward_override_refused(path, kind):
     assert_cell_message(str(error.value), grid, .5)
 
 
+@pytest.mark.parametrize('path', ['uniform', 'graded', 'distributed_uniform', 'distributed_graded'])
+def test_the_storage_beyond_a_wall_is_neither_read_nor_judged(path):
+    def fields(beyond):
+        sim = scene(path, 2., impulse=True)
+        eps = np.full(grid_of(sim, path).shape, 2.)
+        for axis in range(3):
+            eps[(slice(None),) * axis + (-1,)] = beyond
+        return np.asarray(invoke(sim, path, 'forward', n=40, eps_override=jnp.asarray(eps)).time_series)
+    np.testing.assert_array_equal(fields(.25), fields(2.))
+
+
 def test_raw_material_arrays_refused():
     import rfx
     grid = grid_of(scene(), 'uniform')
     materials = MaterialArrays(jnp.full(grid.shape, .5), jnp.zeros(grid.shape), jnp.ones(grid.shape))
     with pytest.raises(ValueError, match='cell Courant limit') as error:
         rfx.run(grid, materials, n_steps=1, boundary='pec')
-    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.009,)*3)
+    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.008,)*3)
 
 
 def test_vmap_fast_members_refused():
@@ -338,12 +346,14 @@ def test_single_device_checkpoint_grad_control_and_refusal():
 
 
 @pytest.mark.parametrize('path', ['distributed_uniform', 'distributed_graded'])
-@pytest.mark.xfail(strict=True, reason='#2755: a jit-traced permittivity on several devices is not judged')
-def test_multidevice_traced_gap(path):
+def test_multidevice_traced_cells_refused(path):
     def loss(eps):
         return jnp.sum(invoke(scene(path, eps), path, 'forward').time_series)
+    compiled = jax.jit(loss)
+    assert np.isfinite(np.asarray(compiled(jnp.float32(2.))))
     with pytest.raises(Exception, match='cell Courant limit'):
-        np.asarray(jax.jit(loss)(jnp.float32(.5)))
+        np.asarray(compiled(jnp.float32(.5)))
+    jax.effects_barrier()
 
 
 def test_drude_mu_changes_pole_limit():
@@ -514,7 +524,7 @@ def test_vmap_scan_check_scope(compiled):
         batch = jax.jit(batch)
     with pytest.raises(Exception, match='cell Courant limit') as error:
         jax.device_get(batch(jnp.array([2., .5])))
-    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.009,)*3)
+    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.008,)*3)
     print(f'VMAP_SCOPE {"staged batch returns no result" if compiled else "eager failing member refused on host"}')
 
 
@@ -532,7 +542,7 @@ def test_eager_probe_builder_refused(wire):
     extract = extract_s_matrix_wire if wire else extract_s_matrix
     with pytest.raises(ValueError, match='cell Courant limit') as error:
         extract(grid, materials, [port], jnp.array([5e9]), 2, boundary='pec')
-    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.009,)*3)
+    assert_cell_message(str(error.value), grid, .5, lo=(0.,)*3, hi=(.008,)*3)
 
 
 def test_public_sweep_traced_values_unreachable():

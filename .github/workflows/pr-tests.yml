@@ -238,7 +238,7 @@ jobs:
       # classify step that died after its checkout, a future refactor that
       # renames the output — must run everything, not skip everything. Only the
       # one value the classifier is known to emit for "nothing to see" skips.
-      - name: Guard + preflight suite (incl. upml/Floquet regression locks)
+      - name: Guard + preflight suite (incl. Floquet regression locks)
         if: needs.changes.outputs.code_changed != 'false'
         # -o addopts="" overrides the pyproject default marker filter so a
         # future slow/gpu mark inside these files cannot silently deselect
@@ -300,11 +300,13 @@ jobs:
     # 2026-10-16 stopgap: main's slowest shard measured 55.4-58.2 min over four runs, and the hosted
     # runner's CPU alone spreads a shard by ~1.4x (actual/predicted 0.71-0.85 on EPYC 9V74/9V45,
     # 1.03-1.16 on EPYC 7763), so a correct PR was ~2 min from a false cancel.
-    # 2026-11-12: the limit stays 75. A re-price leaves a run's slowest shard about 1.3x the mean shard (18 runs
+    # 2026-11-12: the limit stayed 75. A re-price leaves a run's slowest shard about 1.3x the mean shard (18 runs
     # after the 2026-11-05 re-price), so the suite total, not the prices, decides when 75 is reached again.
     # 2026-11-12: twenty shards; 75 kept: predicted p90 slowest shard 42 min today, 54 min after two
     # weeks at 12.4 min/day suite growth (60 would leave ~6 min then).
-    timeout-minutes: 75
+    # 2026-12-26: 100. Shard 1 of run 51808481968 was cancelled at 75 min after all its tests had passed
+    # (4416 s on EPYC 7763, 2731 s predicted, 500 of its 3039 tests without a recorded price).
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -342,6 +344,9 @@ jobs:
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\))'
           echo "SIMD flags: $(grep -m1 -oE 'avx512[a-z_0-9]*|avx2|fma' /proc/cpuinfo | sort -u | tr '\n' ' ')"
+
+      - name: Expand test durations for pytest-split
+        run: python scripts/ci/merge_test_durations.py --expand .test_durations
 
       - name: Contract tests — shard ${{ matrix.group }} of 20 (the diff is not code)
         if: needs.changes.outputs.code_changed == 'false'
@@ -430,6 +435,7 @@ jobs:
       - name: Fast suite — Python ${{ matrix.python-version }}, shard ${{ matrix.group }} of 20
         if: needs.changes.outputs.code_changed != 'false' && (needs.changes.outputs.code_changed != 'true' || needs.changes.outputs.test_only != 'true')
         env:
+          PYTHONPATH: ${{ github.workspace }}/scripts/ci
           # issue #594 remedy (a): the same per-test RSS delta/peak reporter +
           # live VmHWM sampler the weekly lane got in PR #592 (issue #545).
           # Without it, an OOM-adjacent kill in THIS lane is the undiagnosable
@@ -452,7 +458,7 @@ jobs:
         # CI (the list is uploaded by the next step, pass or fail).
         run: |
           echo "branch=full — code, merge train/group, or fail-open classification"
-          set -- -p no:cacheprovider --splits 20 --group ${{ matrix.group }}
+          set -- -p no:cacheprovider -p rfx_gate_memory --splits 20 --group ${{ matrix.group }}
           pytest --collect-only -q "$@" > "$RUNNER_TEMP/fast-suite-collection.txt" || echo "::warning::collect-only failed; the run below reports the collection error"
           cat "$RUNNER_TEMP/fast-suite-collection.txt"
           pytest -q -ra "$@"

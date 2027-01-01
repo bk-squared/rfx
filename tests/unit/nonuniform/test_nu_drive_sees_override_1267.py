@@ -161,8 +161,7 @@ def _drawn(sim):
 
 def _lumped_total(record):
     """The cell-level sum of a lumped record: since #1236 a record is None or
-    a 3-tuple of per-E-component arrays / None; the cell total is their sum
-    (what ``materials.sigma`` / ``eps_r`` carry on top of the volume)."""
+    a 3-tuple of per-E-component arrays / None."""
     if record is None:
         return None
     if not isinstance(record, (tuple, list)):
@@ -186,12 +185,7 @@ def _pre_override_drive(drawn):
     inner_msl = _msl.make_msl_port_sources
 
     def _back(m):
-        eps_l = _lumped_total(getattr(m, "eps_r_lumped", None))
-        sig_l = _lumped_total(getattr(m, "sigma_lumped", None))
-        return m._replace(
-            eps_r=drawn.eps_r if eps_l is None else drawn.eps_r + eps_l,
-            sigma=drawn.sigma if sig_l is None else drawn.sigma + sig_l,
-            components=None)
+        return m._replace(eps_r=drawn.eps_r, sigma=drawn.sigma, components=None)
 
     def _port(grid, ijk, comp, wf, n, materials, *a, **kw):
         return inner_port(grid, ijk, comp, wf, n, _back(materials), *a, **kw)

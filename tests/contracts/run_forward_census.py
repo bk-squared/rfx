@@ -81,10 +81,6 @@ def build_b_periodic(path):
     return base_scene(path, boundary=BoundarySpec(x='cpml', y='periodic', z='cpml'))
 
 
-def build_b_upml(path):
-    return base_scene(path, boundary='upml')
-
-
 def build_b_asym(path):
     return base_scene(path, boundary=BoundarySpec(x=Boundary(lo='cpml', hi='pec'), y='cpml', z='pec'))
 
@@ -98,7 +94,8 @@ def build_s_field(path):
 
 
 def build_s_polarized(path):
-    return base_scene(path, source=False).add_polarized_source(SOURCE, polarization='slant45')
+    sim = base_scene(path, source=False).add_polarized_source(SOURCE, polarization='slant45')
+    return sim.add_polarized_source((.009, .007, .0045), polarization='rhcp')
 
 
 def build_pw_a(path):
@@ -200,11 +197,10 @@ def build_p_wire_refplane(path):
 
 
 def build_p_coax(path):
-    """Uniform entries carry the coax line; graded and distributed entries refuse it."""
-    if path == 'uniform':
-        return base_scene(path, domain=(.030, .020, .080), source=False).add_coaxial_port(
-            (.006, .006, .004), face='top', pin_length=0.)
-    return base_scene(path, source=False).add_coaxial_port((.006, .006, .008), face='bottom', pin_length=.004)
+    """The axis passes through a cell centre, so the pin fills one 1 mm cell. Several devices refuse the port."""
+    mesh = {'dx_profile': 1e-3 * np.r_[np.ones(20), np.full(4, 1.25), np.ones(5)]} if 'graded' in path else {}
+    return base_scene(domain=(.030, .020, .080), source=False, **mesh).add_coaxial_port(
+        (.0065, .0065, .004), face='top', pin_length=0.)
 
 
 def build_p_msl(path):
@@ -322,7 +318,8 @@ def build_c_sheet(path):
 
 def build_c_film(path):
     z = .0042 if 'graded' in path else .004
-    return base_scene(path).add_thin_conductor(Box((.014, .006, z), (.020, .014, z)), sigma_bulk=1e5)
+    return base_scene(path, snap='declared').add_thin_conductor(
+        Box((.014, .006, z), (.020, .014, z)), sigma_bulk=1e5)
 
 
 def build_c_wire(path):
@@ -363,7 +360,9 @@ def build_r_rlc(path):
 
 
 def build_o_dft(path):
-    return base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
+    sim = base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
+    return sim.add_dft_plane_probe(axis='x', coordinate=.017, component='ey', freqs=np.array([6e9, 10e9]),
+                                   name='window', region=(8, 19, 6, 14))
 
 
 def build_o_energy(path):
@@ -391,7 +390,7 @@ def build_o_cm(path):
 BUILDERS = {
     'B-cpml': build_b_cpml, 'B-pecsides': build_b_pecsides,
     'B-pmcpair': build_b_pmcpair, 'B-pmcone': build_b_pmcone,
-    'B-periodic': build_b_periodic, 'B-upml': build_b_upml,
+    'B-periodic': build_b_periodic,
     'B-asym': build_b_asym, 'B-closed': build_b_closed,
     'S-field': build_s_field, 'S-polarized': build_s_polarized,
     'PW-A': build_pw_a, 'PW-B': build_pw_b, 'PW-oblique': build_pw_oblique,
@@ -591,14 +590,15 @@ class CaptureFailure(RuntimeError):
     """A measurement failed (distinct from a product admission refusal)."""
 
 
-def invoke(sim, entry, path, n_steps, entry_options=None):
+def invoke(sim, entry, path, n_steps, entry_options=None, *, platform='cpu'):
     kwargs = {'n_steps': n_steps, 'skip_preflight': True}
     if entry == 'forward':
         kwargs['checkpoint'] = False
     if path.startswith('multi-device'):
-        devices = jax.devices('cpu')
-        if len(devices) < 2:
+        devices = jax.local_devices(backend=platform)
+        if len(devices) < 2 and platform == 'cpu':
             pytest.skip('Need >=2 JAX devices. Set XLA_FLAGS=--xla_force_host_platform_device_count=2 before importing jax.')
+        assert len(devices) >= 2 and all(d.platform == platform for d in devices[:2])
         kwargs['devices'] = devices[:2]
         if entry == 'forward':
             kwargs['distributed'] = True
@@ -760,21 +760,21 @@ def observables(result):
     return {'arrays': found, 'raises': raises}
 
 
-def run_l2(builder, entry, path, n_steps=150, *, entry_options=None):
+def run_l2(builder, entry, path, n_steps=150, *, entry_options=None, platform='cpu'):
     """Admission covers only the entry call; collection happens after both calls."""
     try:
         sim = builder(path)
     except Exception as exc:
         return {'outcome': 'not_called', 'construction': exception_record(exc)}
     try:
-        result = invoke(sim, entry, path, n_steps, entry_options)
+        result = invoke(sim, entry, path, n_steps, entry_options, platform=platform)
     except Exception as exc:
         return exception_record(exc)
     return {'outcome': 'admitted', 'result': result}
 
 
 def equal_request_pair(declaration, path, direction, *, level=None, n_steps=150,
-                       entry_options=None, seams=SEAMS):
+                       entry_options=None, seams=SEAMS, platform='cpu'):
     """The same S request on both entries: (a) S requested, (b) none.
 
     (a) P-wire explicitly requests S on run; its contaminated default now
@@ -796,7 +796,7 @@ def equal_request_pair(declaration, path, direction, *, level=None, n_steps=150,
             return capture(BUILDERS[declaration], entry, path, level,
                            n_steps=n_steps, entry_options=requested, seams=seams)
         return run_l2(BUILDERS[declaration], entry, path, n_steps=n_steps,
-                      entry_options=requested)
+                      entry_options=requested, platform=platform)
     run_options = options
     if direction == 'a' and declaration == 'P-wire':
         sim = BUILDERS[declaration](path)
@@ -893,9 +893,10 @@ def _assert_same_witness_value(left, right, where):
 
 
 def port_drive_witness_leaves(sim, run, forward):
-    """Check separate S drives before excluding their eight run-only leaves.
+    """Equal witnesses on one device; on several, check the drives before excluding their eight run-only leaves.
 
-    Decision C: forward judges its declared drive's port record; run also
+    On one device both entries drive every port in turn and judge each drive.
+    On several, forward judges its declared drive's port record; run also
     judges the passive port's separate drive. A witness has no drive-id field:
     attribution rests on the driver's loop order (rfx/probes/sparam_driver.py
     drives the impedance ports in registration order, one per_drive entry each).
@@ -913,6 +914,12 @@ def port_drive_witness_leaves(sim, run, forward):
                 if row.get('route') == 's_channels']
     forward_rows = [row for row in expected['runs'] if row.get('route') == 's_channels']
     assert len(run_rows) == len(forward_rows) == 1
+    if 'per_drive' in forward_rows[0]:
+        assert len(forward_rows[0]['per_drive']) == len(ports)
+        assert np.isfinite(np.asarray(forward.s_params)).all()
+        assert actual.get('run_records_scored') is True and 'run_records_scored' not in expected
+        _assert_same_witness_value({k: v for k, v in actual.items() if k != 'run_records_scored'}, expected, 'settling_witness')
+        return ()
     row_index, run_row = run_rows[0]
     forward_row = forward_rows[0]
     assert 'per_drive' not in expected
@@ -949,36 +956,34 @@ def port_drive_witness_leaves(sim, run, forward):
     return tuple(leaves)
 
 
-def port_s_pair(declaration, path, *, n_steps=150, entry_options=None):
-    """Equal bin requests; run is the independent reference for measured columns.
-    Independent drive solves make columns of non-excited ports run-only."""
+def port_s_pair(declaration, path, *, n_steps=150, entry_options=None, platform='cpu'):
+    """Equal bin requests; run is the reference for every column, but on several devices forward leaves undriven ones empty."""
     options = dict(entry_options or {})
     sim = BUILDERS[declaration](path)
-    RUN_ONLY_PORT_COLUMNS = tuple(k for k, port in enumerate(
-        pe for pe in sim._ports if pe.impedance != 0) if not port.excite)
-    if path == 'multi-device-graded' and RUN_ONLY_PORT_COLUMNS:
-        with pytest.raises(NotImplementedError, match='needs a drive of its own'):
-            invoke(sim, 'run', path, n_steps, dict(options, compute_s_params=True))
-        return {'run': {'outcome': 'refused'}, 'forward': {'outcome': 'not compared'}}
-    run = invoke(sim, 'run', path, n_steps, options)
+    run = invoke(sim, 'run', path, n_steps, options, platform=platform)
     if run.s_params is None:
         freqs = np.array([2e9, 5e9, 8e9])
         explicit = invoke(sim, 'run', path, n_steps,
-                          dict(options, compute_s_params=True, s_param_freqs=freqs))
+                          dict(options, compute_s_params=True, s_param_freqs=freqs), platform=platform)
         forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                         dict(options, port_s11_freqs=freqs))
+                         dict(options, port_s11_freqs=freqs), platform=platform)
         np.testing.assert_array_equal(explicit.s_params, forward.s_params)
         assert np.asarray(explicit.s_params).tobytes() == np.asarray(forward.s_params).tobytes()
         return None
     forward = invoke(BUILDERS[declaration](path), 'forward', path, n_steps,
-                     dict(options, port_s11_freqs=np.asarray(run.freqs)))
+                     dict(options, port_s11_freqs=np.asarray(run.freqs)), platform=platform)
     expected, actual = np.asarray(run.s_params), np.asarray(forward.s_params)
     assert actual.shape == expected.shape
     np.testing.assert_array_equal(forward.freqs, run.freqs)
-    np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=0,
-                               atol=1e-4 * np.max(np.abs(expected)))
-    for column in RUN_ONLY_PORT_COLUMNS:
-        assert np.isnan(actual[:, column]).all()
+    if path == 'multi-device-uniform':
+        undriven = [k for k, port in enumerate(p for p in sim._ports if p.impedance != 0) if not port.excite]
+        assert np.isfinite(expected).all() and np.isnan(actual[:, undriven]).all()
+        actual, expected = np.delete(actual, undriven, axis=1), np.delete(expected, undriven, axis=1)
+    if 'graded' in path:
+        assert np.isfinite(expected).all() and np.isfinite(actual).all()
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
+    else:
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
     return {'run': {'outcome': 'admitted', 'result': run},
             'forward': {'outcome': 'admitted', 'result': forward}}
 

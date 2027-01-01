@@ -1,6 +1,7 @@
 """Shared run/forward lane admission, before execution or sharding."""
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 
@@ -47,6 +48,15 @@ class _DispatchPlan(NamedTuple):
 
 
 
+def admit_forward_checkpoints(sim, options):
+    """Check uniform rematerialization before the adjoint and snapshot admissions."""
+    every = options["checkpoint_every"]
+    if every is not None and not options["distributed"] and not sim._uses_nonuniform_mesh:
+        from rfx.stepping.segments import admit_uniform_checkpoint_every
+        admit_uniform_checkpoint_every(every, checkpoint_segments=options["checkpoint_segments"],
+                                       gradient=options["gradient"], snapshot=options["snapshot"])
+
+
 def _admitted_dispatch(select):
     @functools.wraps(select)
     def dispatch(self, **kwargs):
@@ -77,7 +87,7 @@ def _dispatch_plan(
     port_s11_freqs: object | None = None,
     checkpoint_segments: int | None = None,
     emit_time_series: bool = True,
-    checkpoint_every: int | None = None,
+    checkpoint_every: int | tuple[int, ...] | None = None,
     n_warmup: int = 0,
     devices: list | None = None,
     exchange_interval: int = 1,
@@ -119,6 +129,11 @@ def _dispatch_plan(
     admit_waveguide(self, lane=f"{mode} dispatch",
                     edges=not (distributed or (devices is not None and len(devices) > 1)))
     admit_ntff(self, lane=f"{mode} dispatch")
+    if getattr(self, '_ntff_witness', None) is not None:
+        if mode != 'run' or distributed or devices is not None or self._refinement is not None:
+            from rfx.errors import RfxRefusal
+            raise RfxRefusal('ntff:witness-lane: concrete fixed-length single-device run required')
+
     from rfx.boundaries.tfsf import admit_simulation
     admit_simulation(self, material_overrides=tfsf_material_overrides)
     self._require_mode_the_nonuniform_lane_solves()
@@ -167,12 +182,11 @@ def _dispatch_plan(
                     else devices is not None and len(devices) > 1)
     if multi_device and is_nonuniform:
         from rfx.model.graded_admission import admit_distributed_grading
-        admit_distributed_grading((self._dx_profile, self._dy_profile, self._dz_profile))
+        admit_distributed_grading(
+            (self._dx_profile, self._dy_profile, self._dz_profile), sim=self, devices=devices)
     if not multi_device and not is_nonuniform and self._refinement is None:
         from rfx.runners._smoothing_admission import warn_kottke_pec_volume
         warn_kottke_pec_volume(self, subpixel_smoothing)
-    if multi_device and self._boundary == "upml":
-        raise ValueError("boundary='upml' does not support distributed execution")
 
     if mode == "forward":
         def _admit_forward_plan(plan: _DispatchPlan) -> _DispatchPlan:
@@ -181,7 +195,7 @@ def _dispatch_plan(
             return plan
 
         if isinstance(checkpoint_segments, tuple):
-            raise ValueError("forward checkpoint_segments must be an int; use checkpoint_every for levels on the graded path")
+            raise ValueError("forward checkpoint_segments must be an int. Use checkpoint_every for levels on one device.")
         def _fwd_nu_n_steps() -> int:
             return self._nu_n_steps(num_periods)
 
@@ -199,15 +213,12 @@ def _dispatch_plan(
                 _reject_lane_precision("run_distributed")
                 release_inspection(self)
                 return _admit_forward_plan(_DispatchPlan(lane="fwd_distributed", n_steps=_n))
-            self._reject_upml_on_nonuniform(
-                "distributed non-uniform forward()")
             _n = n_steps if n_steps is not None else _fwd_nu_n_steps()
             _reject_lane_precision("fwd_distributed_nu")
             release_inspection(self)
             return _admit_forward_plan(_DispatchPlan(lane="fwd_distributed_nu", n_steps=_n))
 
         if is_nonuniform:
-            self._reject_upml_on_nonuniform("non-uniform forward()")
             _n = n_steps if n_steps is not None else _fwd_nu_n_steps()
             _reject_lane_precision("fwd_nonuniform")
             release_inspection(self)
@@ -219,12 +230,6 @@ def _dispatch_plan(
                 "non-uniform forward path. Frequency-domain objectives "
                 "(NTFF, S-params) on uniform meshes still emit time series."
             )
-        if checkpoint_every is not None:
-            raise NotImplementedError(
-                "checkpoint_every (segmented remat) is currently only "
-                "supported on the non-uniform forward path. For the "
-                "uniform path, use checkpoint_segments instead."
-            )
         if n_warmup > 0:
             raise NotImplementedError(
                 "n_warmup is currently only supported on the "
@@ -234,7 +239,7 @@ def _dispatch_plan(
                 "silently ignored (measured bit-identical "
                 "gradient at n_warmup=0 vs n_warmup=60), which is worse "
                 "than an error. For reverse-mode memory relief on the "
-                "uniform lane use checkpoint_segments instead "
+                "uniform lane use checkpoint_segments or checkpoint_every "
                 "— it is EXACT (no gradient approximation), unlike "
                 "n_warmup which trades memory/compute for a truncated, "
                 "increasingly biased gradient as n_warmup approaches the "
@@ -259,7 +264,6 @@ def _dispatch_plan(
         return _DispatchPlan(lane="run_distributed_nu" if is_nonuniform else "run_distributed", n_steps=_n)
 
     if is_nonuniform:
-        self._reject_upml_on_nonuniform("non-uniform run()")
         _n = n_steps
         if _n is None:
             _n = self._nu_n_steps(num_periods)
@@ -311,6 +315,18 @@ def _setup_evaluated_at_trace_time(*, distributed: bool) -> bool:
     return _staged_by_an_outer_trace()
 
 
+@contextlib.contextmanager
+def _setup_region(distributed):
+    """The set-up region of a staged entry; no region if it leaves constants staged."""
+    if _setup_evaluated_at_trace_time(distributed=distributed):
+        from rfx.core.jax_utils import declaration_setup
+        with declaration_setup():
+            if not _staged_by_an_outer_trace():
+                yield
+                return
+    yield
+
+
 def _declaration_setup_at_trace_time(entry=None, *, run=False):
     """Give a shared forward entry the set-up / time-stepping boundary.
 
@@ -349,10 +365,20 @@ def _declaration_setup_at_trace_time(entry=None, *, run=False):
 
     @functools.wraps(entry)
     def staged_entry(self, *args, **kwargs):
-        admit_traced_inputs("Simulation." + entry.__name__, bound_arguments(self, args, kwargs))
+        options = bound_arguments(self, args, kwargs)
+        if options.get("subpixel_smoothing") is True:
+            from rfx.model.smoothed_poles import concrete_media
+            concrete_media(self)
+        admit_traced_inputs("Simulation." + entry.__name__, options)
+        smoothing = options.get("subpixel_smoothing", False) and options.get("mu_r_override") is None
+        if smoothing:
+            from rfx.runners._smoothing_admission import require_concrete_magnetic_geometry
+            require_concrete_magnetic_geometry(self)
         if entry.__name__ == 'forward':
             from rfx.runners._admission import admit_coax_declaration
-            admit_coax_declaration(self, 'forward', bound_arguments(self, args, kwargs))
+            from rfx.runners._wire_admission import refuse_wire_overrides
+            refuse_wire_overrides(self, options)
+            admit_coax_declaration(self, 'forward', options)
         self._resolve_field_dtype()
         guard_shape_tangents(self)
         distributed = bool(kwargs.get("distributed", False))
@@ -364,10 +390,14 @@ def _declaration_setup_at_trace_time(entry=None, *, run=False):
                     or kwargs.get("until_identified", False) is not False
                     or self._refinement is not None):
                 return entry(self, *args, **kwargs)
-        if _setup_evaluated_at_trace_time(distributed=distributed):
-            from rfx.core.jax_utils import declaration_setup
-            with declaration_setup():
-                if not _staged_by_an_outer_trace():
-                    return entry(self, *args, **kwargs)
-        return entry(self, *args, **kwargs)
+        from rfx.model.device_checks import device_checks
+        with device_checks(distributed) as checked:
+            with _setup_region(distributed):
+                if entry.__name__ == 'forward':
+                    from rfx.model.host_assembly import execution_context
+                    with execution_context() as context:
+                        result = context.run(entry, self, *args, **kwargs)
+                else:
+                    result = entry(self, *args, **kwargs)
+            return checked(result)
     return staged_entry

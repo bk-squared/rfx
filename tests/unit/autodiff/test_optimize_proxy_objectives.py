@@ -111,7 +111,7 @@ class TestSParamGuards:
         loss_s21 = maximize_s21(target_freqs)(result)
         assert jnp.isfinite(loss_s21)
 
-        loss_zi = target_impedance(freq=5e9)(result)
+        loss_zi = target_impedance(freq=5e9, z0=50.0)(result)
         assert jnp.isfinite(loss_zi)
 
         loss_bw = maximize_bandwidth(f_center=5e9, f_bw=4e9)(result)

@@ -182,22 +182,16 @@ def test_matched_load_s11_empty_waveguide():
     s22 = np.abs(s[port_idx["right"], port_idx["right"], :])
     assert np.all(np.isfinite([s11, s22]))
     max_refl = float(max(s11.max(), s22.max()))
-    min_absorbed = float(min((1.0 - s11**2).min(), (1.0 - s22**2).min()))
 
     print("\n[matched-load] |S11| per freq:", np.array2string(s11, precision=3))
     print("[matched-load] |S22| per freq:", np.array2string(s22, precision=3))
-    print(f"[matched-load] max reflection = {max_refl:.4f}; "
-          f"min absorbed fraction (1-|S11|^2) = {min_absorbed:.4f}")
+    print(f"[matched-load] max reflection = {max_refl:.4f}")
     print("[matched-load] With the magnetic CPML profile at the Yee half cell the 10-layer load reflects at most 0.0135 over 4.5–8 GHz (0.156 on 2026-07-20; 0.119 with the integer-node profile on today's tree) and 4 layers reflect 0.119, so the earlier 13–16 % floor was the absorber, not the source plane. Gate 0.05; the 4-layer witness must clear 0.08.")
 
     assert max_refl < 0.05, (
         f"Matched-load reflection |S11|={max_refl:.4f} exceeds 0.05 — the "
         "CPML termination is not absorbing as well as the validated "
         "envelope, or the single-run extractor regressed."
-    )
-    assert min_absorbed > 0.95, (
-        f"Matched load absorbs only {min_absorbed:.4f} of incident power "
-        "(<0.95) — degraded CPML absorber."
     )
 
     sim_bad = _build_sim(freqs, solved_domain=True, cpml_layers=4, waveform="modulated_gaussian")
@@ -247,7 +241,11 @@ def test_tight_passivity_reflecting_dut():
 
 
 def test_reciprocity_symmetric_obstacle():
-    """Two-run normalization on a symmetric obstacle measured 0.0005 mean reciprocity error in an earlier run."""
+    """Regression check that |S21| and |S12| of a symmetric obstacle agree on average, no physical accuracy.
+
+    An earlier run measured a mean difference of 0.0005. The physical check of a dielectric two-port is
+    ``test_normalized_twoport_dielectric_binds_reciprocity_and_transmission``.
+    """
     freqs = np.linspace(4.5e9, 8.0e9, 10)
     obstacles = [((0.05, 0.0, 0.0), (0.07, 0.04, 0.02), 4.0)]
     assert np.isclose(obstacles[0][0][0] + obstacles[0][1][0], DOMAIN[0]), (
@@ -262,16 +260,17 @@ def test_reciprocity_symmetric_obstacle():
     rel_err = np.abs(s21 - s12) / denom
     mean_err = float(rel_err.mean())
 
-    print(f"\n[reciprocity-sym] mean |S21-S12|/max = {mean_err:.4f}")
-    print("[reciprocity-sym] gate 0.05")
+    print(f"\n[reciprocity-sym] mean directional magnitude difference = {mean_err:.4f}")
+    print("[reciprocity-sym] gate 0.01")
 
     assert mean_err < 0.01, (
-        f"Reciprocity on symmetric obstacle worse than gate: "
+        f"Mean directional magnitude difference on the symmetric obstacle above the gate: "
         f"{mean_err:.4f} (0.01). Possible extractor regression."
     )
 
 
 def test_reciprocity_converges_with_num_periods():
+    """Regression check that a longer record does not worsen the agreement of |S21| and |S12|, no physical accuracy."""
     freqs = np.array([6.0e9])
     obstacles = [((0.05, 0.0, 0.0), (0.07, 0.04, 0.02), 4.0)]
     errors = []
@@ -293,7 +292,10 @@ def test_reciprocity_converges_with_num_periods():
 
 
 def test_reciprocity_asymmetric_obstacle_known_gap():
-    """0.10 keeps headroom for frequency-dependent reciprocity residuals while catching genuine regressions."""
+    """Regression check that |S21| and |S12| of an asymmetric obstacle agree on average, no physical accuracy.
+
+    0.10 keeps headroom for the difference's change over frequency. The settling witnesses do not pass at 40 periods.
+    """
     freqs = np.linspace(4.5e9, 8.0e9, 10)
     obstacles = [((0.03, 0.0, 0.0), (0.05, 0.02, 0.02), 6.0)]
     sim = _build_sim(freqs, solved_domain=True, obstacles=obstacles, waveform="modulated_gaussian")
@@ -304,11 +306,11 @@ def test_reciprocity_asymmetric_obstacle_known_gap():
     denom = np.maximum(np.maximum(s21, s12), 1e-12)
     mean_err = float((np.abs(s21 - s12) / denom).mean())
 
-    print(f"\n[reciprocity-asym-lock] mean |S21-S12|/max = {mean_err:.4f}")
-    print("[reciprocity-asym-lock] gate 0.30 (known extractor gap ~0.22)")
+    print(f"\n[reciprocity-asym-lock] mean directional magnitude difference = {mean_err:.4f}")
+    print("[reciprocity-asym-lock] gate 0.10")
 
     assert mean_err < 0.10, (
-        f"Asymmetric-obstacle reciprocity regression: {mean_err:.4f} > 0.10. "
+        f"Asymmetric-obstacle mean directional magnitude difference: {mean_err:.4f} > 0.10. "
         "Current-state upper bound was ~0.06. Investigate extractor."
     )
 
@@ -535,7 +537,7 @@ def test_below_cutoff_z_mode_no_nan():
     cfg = _MinCfg(freqs, f_cutoff, "TE")
     V = jnp.asarray([1.0 + 0j, 1.0 + 0j, 1.0 + 0j], dtype=jnp.complex64)
     I = jnp.asarray([0.01 + 0j, 0.01 + 0j, 0.01 + 0j], dtype=jnp.complex64)
-    fwd, bwd = _extract_global_waves(cfg, V, I)
+    fwd, bwd = _extract_global_waves(cfg, V, I, plane=1)
     fwd_np = np.asarray(fwd)
     bwd_np = np.asarray(bwd)
     assert not np.any(np.isnan(fwd_np)), (

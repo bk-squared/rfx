@@ -32,13 +32,15 @@ class JointCoefficients(NamedTuple):
 
 
 class JointPoleExtraction(tuple):
-    """Backward-compatible pole/mask pair carrying the extracted J roles."""
+    """Pole/mask pair with joint roles and separate derivative-only poles."""
 
     role: object
+    s_guard: object
 
-    def __new__(cls, poles, completion, role):
+    def __new__(cls, poles, completion, role, *, s_guard=()):
         value = super().__new__(cls, (poles, completion))
         value.role = role
+        value.s_guard = s_guard
         return value
 
 
@@ -84,16 +86,21 @@ def identify_completion_poles(series, dt, n_start, n_stop, *, n_record, freq_max
         freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol)
     s, complete, role, _ = extracted_joint(found, guard, n_record, unit_tol, context=rd)
     _check_joint_fit_memory(found, len(s), context=rd)
-    return JointPoleExtraction(s, complete, role)
+    s_guard = np.empty(0, np.complex128)
+    if guard is not None and found.D > 1:
+        lam = np.asarray(found.extracted[0], np.complex128)
+        outside = np.abs(np.angle(lam)) > float(guard)*np.pi
+        s_guard = np.log(lam[outside])/(found.D*found.dt)
+    return JointPoleExtraction(s, complete, role, s_guard=s_guard)
 
 
 def identify(series, dt, n_start, n_stop, *, freq_max, guard=.9,
-             sv_rel=1e-6, unit_tol=1e-6, svd='full', context):
+             sv_rel=1e-6, unit_tol=1e-6, svd='full', thin=False, context):
     """Fit both objectives once on J; D1 keeps the old kept-only completion."""
     rd = context
 
     found = rd._extract_identification(series, dt, n_start, n_stop,
-        freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol, svd=svd)
+        freq_max=freq_max, guard=guard, sv_rel=sv_rel, unit_tol=unit_tol, svd=svd, **({'thin': True} if thin else {}))
     win, retained, factors, D, dt, freq_max, n_start, extracted = found
     s, complete, role, dropped = extracted_joint(found, guard, len(series), unit_tol, context=rd)
     nk = int(np.sum(role == 0))

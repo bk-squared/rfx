@@ -79,7 +79,7 @@ def test_filament_ending_at_period_owns_last_edge_under_jit():
 
 
 @pytest.mark.parametrize('jit', [False, True])
-def test_positive_subcell_filament_radius_at_period_refuses(jit):
+def test_positive_subcell_filament_radius_at_period_wraps(jit):
     import jax
     from rfx import PolylineWire
     sim = model()
@@ -88,10 +88,10 @@ def test_positive_subcell_filament_radius_at_period_refuses(jit):
     grid = sim._build_grid()
 
     def assemble():
-        return sim._assemble_materials(grid)
+        return sim._assemble_materials(grid, pec_wires=[])[0].wire_factors.electric[0]
 
-    with pytest.raises(ValueError, match='resolve the wire as a volume'):
-        (jax.jit(assemble) if jit else assemble)()
+    factor = (jax.jit(assemble) if jit else assemble)()
+    assert float(factor[0, 3, 2]) == pytest.approx(2.497, rel=.001)
 
 
 def test_microstrip_plane_and_substrate_endpoint_at_period():

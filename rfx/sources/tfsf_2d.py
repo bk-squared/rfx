@@ -1,6 +1,6 @@
 """2D auxiliary grid for oblique-incidence TFSF plane waves.
 
-Supports two modes:
+Supports three auxiliary field layouts:
 
 **TMz** (xy-plane): Ez out-of-plane, Hx/Hy in-plane.
   Used for ``ez`` polarization oblique incidence.
@@ -10,7 +10,10 @@ Supports two modes:
   Used for ``ey`` polarization oblique incidence.
   Periodic in z, CFS-CPML on x boundaries.
 
-Both modes use the same cell size ``dx`` as the 3D simulation so
+**TMxy** (xy-plane): Hz out-of-plane, Ex/Ey in-plane.
+  The y-uniform envelope for ``p`` needs only a single x line.
+
+All modes use the same cell size ``dx`` as the 3D simulation so
 numerical dispersion matches exactly at any angle.
 
 Oblique wavevector — Bloch field-transformation
@@ -49,8 +52,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx.boundaries.cpml import CPMLParams, _cpml_profile
+from rfx.boundaries.cpml import CPMLParams, PEAK_SHIFT, _cpml_profile
 from rfx.core.yee import EPS_0, MU_0, MaterialArrays, component_h_materials
+from rfx.errors import RfxRefusal
+from rfx.sources._tfsf_bounds import axis_nodes
+from rfx.sources.launch_amplitude import carrier_drive
 
 
 AUX_N_CPML = 200
@@ -68,6 +74,9 @@ class TFSF2DState(NamedTuple):
     Field semantics depend on mode:
       TMz: ez_2d=Ez, hx_2d=Hx, hy_2d=Hy  (xy-plane)
       TEz: ez_2d=Ey, hx_2d=Hx, hy_2d=Hz  (xz-plane)
+      TMxy: ez_2d=Ey, hx_2d=Ex, hy_2d=Hz (xy-plane). ``remainder`` holds what
+      rounding leaves out of each of the seven arrays, in the same order, and
+      the absorber memories are those of the undivided difference.
     """
     ez_2d: jnp.ndarray
     hx_2d: jnp.ndarray
@@ -77,12 +86,66 @@ class TFSF2DState(NamedTuple):
     psi_hy_xlo: jnp.ndarray
     psi_hy_xhi: jnp.ndarray
     step: jnp.ndarray
+    remainder: tuple = ()
+
+
+class Azimuth(NamedTuple):
+    """The split of the line's wave onto the two transverse axes of the 3-D grid.
+
+    A Yee wave with transverse phases ty and tz per cell is the rotation of the line's
+    wave with one phase T, where 2 sin(T/2) is the root of the sum of the squares of
+    2 sin(ty/2) and 2 sin(tz/2). ``faces`` holds (electric component, magnetic component,
+    curl sign, electric weight, magnetic weight). A weight carries the direction and the
+    half-cell phases, so the launch leaks as little as at zero azimuth. T is real up to |ty| + |tz| = pi, where its
+    derivative in the angle has no limit unless one of the two is zero; :func:`require_travelling_carrier` ends just
+    before.
+    """
+    phi_deg: float
+    k_y: float
+    k_z: float
+    faces: tuple
+
+
+LINE_SHARE = 1 - 1e-4
+"""The part of the source line's range a turned wave may use, so that single precision still resolves the distance to
+its end."""
+
+
+def _turn(phi_deg):
+    """Cosine and sine of the azimuth in double precision, whatever number declares it."""
+    turn = np.radians(float(phi_deg))
+    return np.cos(turn), np.sin(turn)
+
+
+def split_azimuth(k_t, phi_deg, dx, polarization, xp):
+    """Return the line's wavenumber and the split for a transverse wavenumber turned by ``phi_deg``.
+
+    With a = |ty|/2 and b = |tz|/2 the line has sin^2(T/2) = sin^2 a + sin^2 b and cos^2(T/2) = cos(a + b) cos(a - b),
+    which keeps its digits where T comes near pi.
+    """
+    cosine, sine = _turn(phi_deg)
+    k_y, k_z = k_t * cosine, k_t * sine
+    y, z = cosine * xp.sinc(k_y * dx / 2 / np.pi), sine * xp.sinc(k_z * dx / 2 / np.pi)
+    size = xp.sqrt(y * y + z * z)
+    both, apart = (xp.cos(k_t * float(dx / 2 * (abs(cosine) + side * abs(sine)))) for side in (1, -1))
+    line = 2 * xp.arctan2(k_t * dx * size / 2, xp.sqrt(xp.maximum(both * apart, 0.))) / dx
+    y, z = y / size, z / size
+    shift = line if polarization == "p" else 0.
+    at_y, at_z = (xp.cos(turn) - 1j * xp.sin(turn) for turn in ((k_y - shift) * dx / 2, (k_z - shift) * dx / 2))
+    if polarization == "p":
+        faces = (("ey", "hz", -1., y * at_y, y * at_y), ("ez", "hy", 1., z * at_z, -z * at_z))
+    else:
+        faces = (("ez", "hy", 1., y * at_z, y * at_z), ("ey", "hz", -1., -z * at_y, z * at_y))
+    return line, Azimuth(float(phi_deg), k_y, k_z, faces)
 
 
 class TFSF2DConfig(NamedTuple):
     """Configuration for 2D auxiliary grid TFSF.
 
-    ``n2y`` counts the periodic transverse dimension along y for TMz and along z for TEz.
+    ``n2y`` counts y samples for TMz, z samples for TEz and one for TMxy.
+    ``sheet`` is the TMxy magnetic drive per step for ``src_amp`` = 1, sign included,
+    up to where the Gaussian is zero in float32. ``amplitude`` is the launched
+    ``|E|`` declared; ``src_amp`` is the drive that launches it at this angle.
     """
     x_lo: int
     x_hi: int
@@ -115,7 +178,11 @@ class TFSF2DConfig(NamedTuple):
     mode: str
     magnetic_lo: CPMLParams
     magnetic_hi: CPMLParams
-
+    far_wall: str = ""
+    sheet: Any = ()
+    amplitude: float = 1.0
+    dt: float = 0.0
+    azimuth: Azimuth | None = None
 
 
 def init_tfsf_2d(
@@ -126,6 +193,7 @@ def init_tfsf_2d(
     *,
     nz: int | None = None,
     cpml_layers: int = 0,
+    face_pads=None,
     tfsf_margin: int = 3,
     f0: float = 5e9,
     bandwidth: float = 0.5,
@@ -138,11 +206,17 @@ def init_tfsf_2d(
     aux_cpml_order: int | None = None,
     aux_cpml_kappa_max: float | None = None,
     aux_cpml_r_asymptotic: float | None = None,
+    far_wall: str = "",
+    peak_shift: float = PEAK_SHIFT,
+    phi_deg: float = 0.0,
 ) -> tuple[TFSF2DConfig, TFSF2DState]:
     """Initialize 2D auxiliary grid for oblique-incidence TFSF.
 
     TMz mode (ez polarization): 2D grid in xy-plane, periodic in y.
     TEz mode (ey polarization): 2D grid in xz-plane, periodic in z.
+    TMxy mode (p polarization): one line with the y Bloch phase.
+    A nonzero ``phi_deg`` turns the plane of incidence of ``s`` or ``p`` from xy toward xz; the line
+    then has one transverse sample.
     CFS-CPML on x boundaries only.
 
     The auxiliary absorber profiles are float32 because run admission refuses
@@ -156,34 +230,42 @@ def init_tfsf_2d(
 
     A positive incidence angle tilts the injected energy flow toward the positive transverse axis for ``direction="+x"`` and toward the negative one for ``"-x"``.
     """
-    from rfx.sources.tfsf import pulse_timing, resolve_waveform
+    return _build_bloch(nx, ny, dx, dt, nz=nz, cpml_layers=cpml_layers, face_pads=face_pads,
+                        tfsf_margin=tfsf_margin, f0=f0, bandwidth=bandwidth, amplitude=amplitude,
+                        polarization=polarization, direction=direction, theta_deg=theta_deg,
+                        waveform=waveform, far_wall=far_wall, peak_shift=peak_shift, phi_deg=phi_deg,
+                        aux_n_cpml=aux_n_cpml,
+                        aux_cpml_order=aux_cpml_order, aux_cpml_kappa_max=aux_cpml_kappa_max,
+                        aux_cpml_r_asymptotic=aux_cpml_r_asymptotic)
+
+
+def _build_bloch(nx, ny, dx, dt, *, nz, cpml_layers, face_pads, tfsf_margin, f0,
+                 bandwidth, amplitude, polarization, direction, theta_deg, waveform,
+                 far_wall, peak_shift=PEAK_SHIFT, phi_deg=0.0, angle_override=None, aux_n_cpml=None, aux_cpml_order=None,
+                 aux_cpml_kappa_max=None, aux_cpml_r_asymptotic=None):
+    """The declaration selects the auxiliary grid. Only the stepped angle sets propagation."""
+    from rfx.sources.tfsf import pulse_timing, resolve_waveform, slab_bounds
     resolve_waveform(waveform, theta_deg, "bloch")
     if waveform != "modulated_gaussian":
         raise ValueError('Bloch requires waveform="modulated_gaussian"')
-    if polarization not in ("ez", "ey"):
-        raise ValueError(f"polarization must be 'ez' or 'ey', got {polarization!r}")
+    polarization = "ez" if polarization == "s" else polarization
+    if polarization not in ("ez", "ey", "p"):
+        raise ValueError(f"polarization must be 'ez', 'ey', 's' or 'p', got {polarization!r}")
+    if phi_deg != 0 and polarization == "ey":
+        raise ValueError("nonzero phi_deg requires polarization='s' or 'p'")
     if direction not in ("+x", "-x"):
         raise ValueError(f"direction must be '+x' or '-x', got {direction!r}")
     if abs(theta_deg) >= 90.0:
         raise ValueError(f"|angle_deg| must be < 90, got {theta_deg}")
 
-    if polarization == "ez":
-        mode = "TMz"
-    else:
-        mode = "TEz"
+    mode = {"ez": "TMz", "ey": "TEz", "p": "TMxy"}[polarization]
 
+    inner = axis_nodes("x", nx, tfsf_margin, cpml_layers, face_pads)
+    x_lo, x_hi = slab_bounds(nx, inner, far_wall)
 
-    offset = cpml_layers + tfsf_margin
-    x_lo = offset
-    x_hi = nx - offset - 1
-
-    if x_lo <= 0 or x_hi >= nx - 1 or x_lo >= x_hi:
-        raise ValueError(
-            "TFSF margin/cpml_layers too large for the grid: "
-            f"nx={nx}, cpml_layers={cpml_layers}, tfsf_margin={tfsf_margin}"
-        )
-
-    if mode == "TMz":
+    if mode == "TMxy" or phi_deg != 0:
+        n2y = 1
+    elif mode == "TMz":
         n2y = ny
     else:
         if nz is None:
@@ -204,13 +286,14 @@ def init_tfsf_2d(
     if direction == "+x":
         src_x = n_cpml_2d + AUX_SRC_OFFSET
     else:
-        src_x = n2x - n_cpml_2d - AUX_SRC_OFFSET - 1
+        src_x = n2x - n_cpml_2d - AUX_SRC_OFFSET - 2
 
     profile_options: dict[str, Any] = dict(
         order=AUX_CPML_ORDER if aux_cpml_order is None else int(aux_cpml_order),
         kappa_max=AUX_CPML_KAPPA_MAX if aux_cpml_kappa_max is None else float(aux_cpml_kappa_max),
         R_asymptotic=(AUX_CPML_R_ASYMPTOTIC if aux_cpml_r_asymptotic is None
                       else float(aux_cpml_r_asymptotic)),
+        alpha_max=peak_shift,
     )
     prof = _cpml_profile(n_cpml_2d, dt, dx, dtype=jnp.float32, **profile_options)
     magnetic_lo = _cpml_profile(
@@ -219,6 +302,7 @@ def init_tfsf_2d(
         n_cpml_2d, dt, dx, dtype=jnp.float32, sample_offset=-0.5, **profile_options)
     b_prof, c_prof, kappa_prof = prof.b, prof.c, prof.kappa
 
+    require_travelling_carrier(theta_deg if angle_override is None else angle_override, f0, dx, dt, phi_deg)
     tau, t0 = pulse_timing(waveform, f0, bandwidth)
 
     if polarization == "ez":
@@ -230,19 +314,26 @@ def init_tfsf_2d(
         electric_component = "ey"
         magnetic_component = "hz"
         curl_sign = -1.0
-        transverse_axis = "z"
+        transverse_axis = "y" if mode == "TMxy" else "z"
 
     direction_sign = 1.0 if direction == "+x" else -1.0
 
     theta, cos_theta, sin_theta, k_transverse = oblique_angle_fields(
         float(theta_deg), f0, direction_sign, np)
+    azimuth = None
+    if phi_deg != 0:
+        k_transverse, azimuth = split_azimuth(k_transverse, phi_deg, float(dx), polarization, np)
+
+    launch = float(carrier_drive(f0, float(dt), float(dx), float(k_transverse) * dx / 2))
 
     config = TFSF2DConfig(
         x_lo=x_lo, x_hi=x_hi,
         n2x=n2x, n2y=n2y,
         i0_x=i0_x, i0_y=i0_y,
         src_x=src_x,
-        src_amp=float(amplitude),
+        src_amp=float(amplitude) * launch,
+        amplitude=float(amplitude),
+        dt=float(dt),
         src_t0=float(t0),
         src_tau=float(tau),
         src_fcen=float(f0),
@@ -260,12 +351,14 @@ def init_tfsf_2d(
         b_cpml=jnp.asarray(b_prof, dtype=jnp.float32),
         c_cpml=jnp.asarray(c_prof, dtype=jnp.float32),
         kappa_cpml=jnp.asarray(kappa_prof, dtype=jnp.float32),
-        grid_pad=cpml_layers,
+        grid_pad=inner[0] - tfsf_margin,
         angle_deg=float(theta_deg),
         dx_1d=float(dx),
         mode=mode,
         magnetic_lo=magnetic_lo,
         magnetic_hi=magnetic_hi,
+        far_wall=far_wall,
+        azimuth=azimuth,
     )
 
     state = TFSF2DState(
@@ -278,7 +371,14 @@ def init_tfsf_2d(
         psi_hy_xhi=jnp.zeros((n_cpml_2d, n2y), dtype=jnp.complex64),
         step=jnp.array(0, dtype=jnp.int32),
     )
+    if mode == "TMxy":
+        from rfx.stepping.tfsf_2d import _magnetic_sheet
+        config = config._replace(sheet=_magnetic_sheet(config, float(dt)))
+        state = state._replace(remainder=tuple(
+            jnp.zeros_like(getattr(state, name)) for name in _AUX_CARRY_FIELDS))
 
+    if angle_override is not None:
+        config = with_angle(config, angle_override)
     return config, state
 
 
@@ -339,11 +439,14 @@ def update_tfsf_2d_h(cfg: TFSF2DConfig, st: TFSF2DState,
                       dx: float, dt: float) -> TFSF2DState:
     """Advance 2D auxiliary H: H^{n-1/2} -> H^{n+1/2}.
 
-    Dispatches to TMz or TEz based on ``cfg.mode``.
+    TMxy includes the magnetic drive here.
     """
     from rfx.stepping.tfsf_2d import _update_h_tez
     from rfx.stepping.tfsf_2d import _update_h_tmz
-    if cfg.mode == "TEz":
+    if cfg.mode == "TMxy":
+        from rfx.stepping.tfsf_2d import _update_h_tmxy
+        out = _update_h_tmxy(cfg, st, dx, dt)
+    elif cfg.mode == "TEz":
         out = _update_h_tez(cfg, st, dx, dt)
     else:
         out = _update_h_tmz(cfg, st, dx, dt)
@@ -354,11 +457,14 @@ def update_tfsf_2d_e(cfg: TFSF2DConfig, st: TFSF2DState,
                       dx: float, dt: float, t: float) -> TFSF2DState:
     """Advance 2D auxiliary E: E^n -> E^{n+1} + source injection.
 
-    Dispatches to TMz or TEz based on ``cfg.mode``.
+    TMxy updates both in-plane electric fields from Hz.
     """
     from rfx.stepping.tfsf_2d import _update_e_tez
     from rfx.stepping.tfsf_2d import _update_e_tmz
-    if cfg.mode == "TEz":
+    if cfg.mode == "TMxy":
+        from rfx.stepping.tfsf_2d import _update_e_tmxy
+        out = _update_e_tmxy(cfg, st, dx, dt)
+    elif cfg.mode == "TEz":
         out = _update_e_tez(cfg, st, dx, dt, t)
     else:
         out = _update_e_tmz(cfg, st, dx, dt, t)
@@ -370,7 +476,7 @@ def update_tfsf_2d_e(cfg: TFSF2DConfig, st: TFSF2DState,
 
 def _sample_e_at_x(cfg: TFSF2DConfig, st: TFSF2DState,
                     ix_2d: int, n_trans: int) -> jnp.ndarray:
-    """Sample E (out-of-plane) from 2D grid at x-index. Returns (n_trans,)."""
+    """Read the tangential electric envelope, possibly a singleton."""
     return st.ez_2d[ix_2d, :n_trans]
 
 
@@ -407,6 +513,18 @@ def _face_incident(sample_vals, cfg: TFSF2DConfig, n_trans: int, dx: float,
 
 
 
+def _apply_turned(state, cfg, coeff, driven, weight, low, high):
+    """Correct both components of a field at the two launch planes of a wave turned out of xy."""
+    fields = {}
+    for face in cfg.azimuth.faces:
+        field = getattr(state, face[driven])
+        for (plane, value), sign, wall in ((low, -1., "x_lo"), (high, 1., "x_hi")):
+            if cfg.far_wall != wall:
+                field = field.at[plane].add((sign * face[2] * coeff * face[weight] * value).astype(field.dtype))
+        fields[face[driven]] = field
+    return state._replace(**fields)
+
+
 def apply_tfsf_2d_e(state, cfg: TFSF2DConfig, tfsf_st: TFSF2DState,
                      dx: float, dt: float):
     """Apply E-field TFSF correction using 2D aux grid (call AFTER update_e).
@@ -424,13 +542,16 @@ def apply_tfsf_2d_e(state, cfg: TFSF2DConfig, tfsf_st: TFSF2DState,
     Both correction signs are multiplied by ``curl_sign``, which is -1 for the ``ey`` (TEz) polarization.
     """
     coeff = dt / (EPS_0 * dx)
+    if cfg.azimuth is not None:
+        lo, hi = (tfsf_st.hy_2d[i, 0] for i in (cfg.i0_x - 1, cfg.i0_x + cfg.x_hi - cfg.x_lo))
+        return _apply_turned(state, cfg, coeff, 0, 4, (cfg.x_lo, lo), (cfg.x_hi + 1, hi))
     i0 = cfg.i0_x
     e_ref = getattr(state, cfg.electric_component)
     ny_3d = e_ref.shape[1]
     nz_3d = e_ref.shape[2]
     transformed = bool(jnp.iscomplexobj(e_ref))
 
-    if cfg.mode == "TEz":
+    if cfg.transverse_axis == "z":
         h_inc_lo = _face_incident(_sample_h2_at_x(cfg, tfsf_st, i0 - 1, nz_3d), cfg, nz_3d, dx, transformed)
         h_inc_hi = _face_incident(_sample_h2_at_x(cfg, tfsf_st, i0 + (cfg.x_hi - cfg.x_lo), nz_3d), cfg, nz_3d, dx, transformed)
 
@@ -444,10 +565,12 @@ def apply_tfsf_2d_e(state, cfg: TFSF2DConfig, tfsf_st: TFSF2DState,
         h_hi_3d = jnp.broadcast_to(h_inc_hi[:, None], (ny_3d, nz_3d))
 
     e_field = e_ref
-    e_field = e_field.at[cfg.x_lo, :, :].add(
-        (-cfg.curl_sign * coeff * h_lo_3d).astype(e_ref.dtype))
-    e_field = e_field.at[cfg.x_hi + 1, :, :].add(
-        (cfg.curl_sign * coeff * h_hi_3d).astype(e_ref.dtype))
+    if cfg.far_wall != "x_lo":
+        e_field = e_field.at[cfg.x_lo, :, :].add(
+            (-cfg.curl_sign * coeff * h_lo_3d).astype(e_ref.dtype))
+    if cfg.far_wall != "x_hi":
+        e_field = e_field.at[cfg.x_hi + 1, :, :].add(
+            (cfg.curl_sign * coeff * h_hi_3d).astype(e_ref.dtype))
 
     return state._replace(**{cfg.electric_component: e_field})
 
@@ -464,13 +587,16 @@ def apply_tfsf_2d_h(state, cfg: TFSF2DConfig, tfsf_st: TFSF2DState,
     """
     mu_abs = component_h_materials(MaterialArrays(None, None, 1.0), high_wall=(False, False, False))[0] * MU_0
     coeff = dt / (mu_abs * dx)
+    if cfg.azimuth is not None:
+        lo, hi = (tfsf_st.ez_2d[i, 0] for i in (cfg.i0_x, cfg.i0_x + cfg.x_hi + 1 - cfg.x_lo))
+        return _apply_turned(state, cfg, coeff, 1, 3, (cfg.x_lo - 1, lo), (cfg.x_hi, hi))
     i0 = cfg.i0_x
     h_ref = getattr(state, cfg.magnetic_component)
     ny_3d = h_ref.shape[1]
     nz_3d = h_ref.shape[2]
     transformed = bool(jnp.iscomplexobj(h_ref))
 
-    if cfg.mode == "TEz":
+    if cfg.transverse_axis == "z":
         e_inc_lo = _face_incident(_sample_e_at_x(cfg, tfsf_st, i0, nz_3d), cfg, nz_3d, dx, transformed)
         e_inc_hi = _face_incident(_sample_e_at_x(cfg, tfsf_st, i0 + (cfg.x_hi + 1 - cfg.x_lo), nz_3d), cfg, nz_3d, dx, transformed)
 
@@ -484,10 +610,12 @@ def apply_tfsf_2d_h(state, cfg: TFSF2DConfig, tfsf_st: TFSF2DState,
         e_hi_3d = jnp.broadcast_to(e_inc_hi[:, None], (ny_3d, nz_3d))
 
     h_field = h_ref
-    h_field = h_field.at[cfg.x_lo - 1, :, :].add(
-        (-cfg.curl_sign * coeff * e_lo_3d).astype(h_ref.dtype))
-    h_field = h_field.at[cfg.x_hi, :, :].add(
-        (cfg.curl_sign * coeff * e_hi_3d).astype(h_ref.dtype))
+    if cfg.far_wall != "x_lo":
+        h_field = h_field.at[cfg.x_lo - 1, :, :].add(
+            (-cfg.curl_sign * coeff * e_lo_3d).astype(h_ref.dtype))
+    if cfg.far_wall != "x_hi":
+        h_field = h_field.at[cfg.x_hi, :, :].add(
+            (cfg.curl_sign * coeff * e_hi_3d).astype(h_ref.dtype))
 
     return state._replace(**{cfg.magnetic_component: h_field})
 
@@ -513,14 +641,48 @@ def oblique_angle_fields(theta_deg, f0, direction_sign, xp):
     return theta, cos_theta, sin_theta, k_transverse
 
 
+def require_travelling_carrier(theta_deg, f0, dx, dt, phi_deg=0.0):
+    """Refuse a carrier for which the mesh or the source's line has no travelling plane wave at this angle.
+
+    The phases per cell along y and z must each stay below half a wavelength on the mesh: beyond it the cells show a
+    wave that travels the other way. The line has one phase T for the two, sin^2(T/2) = sin^2(ty/2) + sin^2(tz/2),
+    which is real only where |ty| + |tz| stays within half a wavelength. A turned wave may use ``LINE_SHARE`` of it.
+    """
+    from rfx._traced_check import traced_check
+
+    from rfx.sources.launch_amplitude import require_carrier
+    c0 = 1.0 / np.sqrt(EPS_0 * MU_0)
+    turn = _turn(phi_deg)
+
+    def check_angle(angle):
+        angle = float(angle)
+        across = np.pi * f0 * dx * abs(np.sin(np.radians(angle))) / c0
+        along = [across * abs(part) for part in turn]
+        if phi_deg != 0 and max(along) < np.pi / 2:
+            if sum(along) > np.pi / 2 * LINE_SHARE:
+                raise RfxRefusal(
+                    f"TF/SF: at {f0 / 1e9:g} GHz, {angle:g} degrees and phi_deg={phi_deg:g} the phase of the wave turns "
+                    f"by {along[0] / np.pi:.3g} and {along[1] / np.pi:.3g} wavelengths per cell along y and z. The line "
+                    f"that launches a turned wave carries at most {LINE_SHARE / 2:.5g} wavelengths for the two together, "
+                    "both counted without sign; use smaller cells or a lower f0")
+            across = np.arcsin(np.hypot(*np.sin(along)))
+        require_carrier(f0, dt, dx, angle=angle, across=across)
+
+    traced_check("tfsf_angle_override", "travelling carrier", check_angle, theta_deg)
+
+
 def with_angle(cfg, theta_deg):
     """Replace stepped angle fields; retain the declaration's kind and sizes."""
     xp = jnp if isinstance(theta_deg, jax.Array) else np
-    if xp is np:
-        theta_deg = float(theta_deg)
+    theta_deg = float(theta_deg) if xp is np else theta_deg.astype(jnp.promote_types(theta_deg.dtype, jnp.float32))
     theta, cosine, sine, transverse = oblique_angle_fields(
         theta_deg, cfg.src_fcen, cfg.direction_sign, xp)
+    azimuth = None
+    if cfg.azimuth is not None:
+        transverse, azimuth = split_azimuth(transverse, cfg.azimuth.phi_deg, cfg.dx_1d,
+                                            "p" if cfg.mode == "TMxy" else "s", xp)
+    drive = cfg.amplitude * carrier_drive(cfg.src_fcen, cfg.dt, cfg.dx_1d, transverse * cfg.dx_1d / 2, xp)
     if xp is np:
-        theta, cosine, sine, transverse = map(float, (theta, cosine, sine, transverse))
+        theta, cosine, sine, transverse, drive = map(float, (theta, cosine, sine, transverse, drive))
     return cfg._replace(theta=theta, cos_theta=cosine, sin_theta=sine,
-                        k_transverse=transverse)
+                        k_transverse=transverse, src_amp=drive, azimuth=azimuth)

@@ -6,8 +6,9 @@ PolylineWire filament vertex or a PEC sheet plane there goes to the LOWER node
 the model below lands its feed on its conductor. The shared lower-node tie
 rule now holds on both uniform and non-uniform lanes (#1342).
 On either lane, a port end at float32(3.5 mm) against a sheet at 3.5 mm
-is inside the solver-width band and lands on the sheet's lower node.
-A port end outside the tie but within the pairing window is refused.
+is inside the tie band and lands on the sheet's lower node.
+The lower node ends half a band above the half node. Two coordinates inside the
+pairing window on the two sides of that point still take two nodes, and are refused.
 The 19-cell y domain puts 9.5 mm at a half node with odd lower node 9.
 """
 from __future__ import annotations
@@ -18,9 +19,16 @@ import numpy as np
 import pytest
 
 from rfx import Box, PolylineWire, Simulation
+from rfx._internal._grid_metric import node_tie_tol
 
 DX = 1e-3
 DOM = (20e-3, 19e-3, 17e-3)
+
+
+def split_pair(h, gap):
+    """Two coordinates ``gap`` apart around the point above the half node ``h`` where the lower node ends."""
+    end = h + float(node_tie_tol(h, DX)) / 2
+    return end - gap / 2, end + gap / 2
 
 
 def _sim(lane, dom=DOM):
@@ -155,11 +163,10 @@ def test_the_same_model_on_a_node_runs(case, lane):
 @pytest.mark.parametrize("lane", ["uniform", "nu"])
 def test_a_float32_port_end_straddling_the_half_node_of_a_sheet_lands_on_the_sheet_node(
         lane, h):
-    """The float32 port end stays within the sheet's solver-width tie band."""
+    """The float32 port end stays within the sheet's tie band."""
     h32 = float(np.float32(h))
     assert 0 < h32 - h <= 2.0 ** -24 * h
-    band = 1e-9 * DX + 4 * float(np.finfo(np.float32).eps) * h
-    assert h32 - h < band
+    assert h32 - h < node_tie_tol(h, DX) / 2
     n = int(round(h / DX + 0.5))
     sim = _sim(lane, dom=(20e-3, 19e-3, (n + 9) * DX))
     sim.add(Box((5e-3, 5e-3, h), (15e-3, 14e-3, h)), material="pec")
@@ -170,20 +177,15 @@ def test_a_float32_port_end_straddling_the_half_node_of_a_sheet_lands_on_the_she
     assert np.all(np.isfinite(np.asarray(_run(sim, skip_preflight=True).time_series)))
 
 
+@pytest.mark.parametrize("h", [3.5e-3, 50.5e-3])
 @pytest.mark.parametrize("lane", ["uniform", "nu"])
-def test_a_port_end_outside_the_half_node_band_of_a_sheet_is_refused(lane):
-    """A split inside the pairing window is refused on both lanes.
-
-    At 50.5 mm, band/2 exceeds the pairing window, so that scene cannot
-    witness a split: every pair the detector compares takes one node.
-    """
-    h = 3.5e-3
-    band = 1e-9 * DX + 4 * float(np.finfo(np.float32).eps) * h
-    assert band / 2 < 0.95e-9 <= 1e-6 * DX
+def test_a_port_end_outside_the_half_node_band_of_a_sheet_is_refused(lane, h):
+    """A split inside the pairing window is refused on both lanes, near the origin and far from it."""
     n = int(round(h / DX + 0.5))
+    h, end = split_pair(h, 0.95e-9)
     sim = _sim(lane, dom=(20e-3, 19e-3, (n + 9) * DX))
     sim.add(Box((5e-3, 5e-3, h), (15e-3, 14e-3, h)), material="pec")
-    sim.add_port((10e-3, 9e-3, 0.0), component="ez", extent=h + 0.95e-9)
+    sim.add_port((10e-3, 9e-3, 0.0), component="ez", extent=end)
     point, conductor = _nodes(sim, lane)
     assert (point, conductor) == (n, {n - 1})
     _refused(sim)
@@ -196,13 +198,11 @@ def test_the_same_declared_coordinate_has_no_split_message():
 @pytest.mark.parametrize("lane", ["uniform", "nu"])
 def test_the_message_names_both_features_and_both_nodes(lane):
     from dataclasses import replace
-    band = 1e-9 * DX + 4 * float(np.finfo(np.float32).eps) * 3.5e-3
-    assert band / 2 < 0.95e-9 <= 1e-6 * DX
-    wire_y = 3.5e-3 + 0.95e-9
+    port_y, wire_y = split_pair(3.5e-3, 0.95e-9)
     sim = _dipole(lane, wire_y)
-    sim._ports[0] = replace(sim._ports[0], position=(10e-3, 3.5e-3, 8e-3))
+    sim._ports[0] = replace(sim._ports[0], position=(10e-3, port_y, 8e-3))
     text = str(_split_findings(sim)[0])
-    assert "add_port at (0.01, 0.0035, 0.008)" in text
+    assert f"add_port at {(10e-3, port_y, 8e-3)}" in text
     assert "PolylineWire 'pec'" in text
     assert "y = 3.5 mm" in text
     assert "y node 3 (3 mm)" in text and "node 4 (4 mm)" in text
@@ -211,9 +211,8 @@ def test_the_message_names_both_features_and_both_nodes(lane):
 @pytest.mark.parametrize("lane", ["uniform", "nu"])
 @pytest.mark.parametrize("factor,reported", [(0.95, True), (1.05, False)])
 def test_half_node_pairing_window_on_both_sides(lane, factor, reported):
-    h = 3.5e-3
-    window = 1e-6 * DX
+    h, end = split_pair(3.5e-3, factor * 1e-6 * DX)
     sim = _sim(lane)
     sim.add(Box((5e-3, 5e-3, h), (15e-3, 14e-3, h)), material="pec")
-    sim.add_port((10e-3, 9e-3, 0.0), component="ez", extent=h + factor * window)
+    sim.add_port((10e-3, 9e-3, 0.0), component="ez", extent=end)
     assert bool(_split_findings(sim)) == reported

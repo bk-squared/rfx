@@ -39,9 +39,6 @@ def main():
     elif mode == "rebuild-loses-default":
         serialization.constructor_boundary = lambda sim: sim._boundary_spec
         judge = "test_default_provenance_survives"
-    elif mode == "upml-guard-lifted":
-        tfsf.validate_source_boundary = lambda *args, **kwargs: None
-        judge = "test_upml_remains_refused"
     elif mode in ("seam-exemption-removed", "seam-exemption-widened"):
         def mask(name, host, axis, index):
             if mode.endswith("widened") and "pec_edge_masks" in name:

@@ -117,6 +117,9 @@ python scripts/changelog/assemble.py --check
   The page then stops failing, but later blocks on it do not run until the
   defect is fixed. The check fails again as soon as the marked block runs, so the
   mark is removed with the fix.
+  A `text` fence directly below a Python block is read as its printed output: the
+  check compares the words and ignores the numbers. Put a sentence between the two
+  when the lines are not literal output.
 
 ## Add a feature
 
@@ -159,7 +162,7 @@ rfx/
   simulation.py      compiled uniform-grid time loop
   runners/           uniform, non-uniform and multi-device runners
   core/              Yee update equations
-  boundaries/        CPML, UPML, PEC and PMC handling
+  boundaries/        CPML, PEC and PMC handling
   sources/           waveforms, plane waves, waveguide and coaxial ports
   sparams/           S-parameter extraction for each port family
   geometry/          shapes, CAD mesh import, rasterization

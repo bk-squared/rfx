@@ -254,14 +254,13 @@ def _debye_sim(nonuniform, pec_cylinder=False):
 
 
 @pytest.mark.parametrize("nonuniform,kw,val,pec", [
-    (False, "subpixel_smoothing", True, False),
+    (False, "subpixel_smoothing", "full_tensor", False),
     (False, "subpixel_smoothing", "kottke_pec", False),
     (False, "conformal_pec", True, True),
-    (True, "subpixel_smoothing", True, False),
-], ids=["uniform-subpixel", "uniform-kottke", "uniform-conformal",
-        "nonuniform-subpixel"])
+    (True, "subpixel_smoothing", "full_tensor", False),
+], ids=["uniform-full", "uniform-kottke", "uniform-conformal", "nonuniform-full"])
 def test_dispersive_lanes_refuse_smoothing_and_conformal(nonuniform, kw, val, pec):
-    """The dispersive E update reads neither the smoothed tensor nor the Dey-Mittra eps correction."""
+    """Only diagonal dielectric smoothing carries dispersive edge poles."""
     sim = _debye_sim(nonuniform, pec_cylinder=pec)
     label = ("non-uniform" if nonuniform else "uniform") + (
         " mesh with Debye/Lorentz materials")
@@ -301,8 +300,7 @@ def _wr90_sim(debye, conformal=False, dz=None, *, solved_domain=False):
 ], ids=["subpixel", "kottke", "conformal-boundary"])
 def test_waveguide_s_matrix_refuses_smoothing_and_conformal_with_debye(
         kw, val, conformal):
-    """compute_waveguide_s_matrix() shares the uniform lane's dispersive
-    E update, so it refuses the same two requests."""
+    """The waveguide S-matrix runner has no smoothed edge poles or conformal pole correction."""
     sim = _wr90_sim(debye=True, conformal=conformal)
     kwargs = {} if val is None else {kw: val}
     with pytest.raises(NotImplementedError, match=_refusal(
@@ -596,33 +594,6 @@ def test_nu_smoothing_mask_failure(monkeypatch, fault):
     else:
         assert caught.value.__cause__ is failure
         assert "cannot place _MaskOnlyOnCoords" in str(caught.value)
-
-
-def _upml_sim(boundary):
-    def build():
-        cell = 1e-3
-        sim = Simulation(freq_max=10e9, domain=(0.014, 0.014, 0.014),
-                         dx=1e-3, boundary=boundary, cpml_layers=4)
-        sim.add(Box((0.0035, 0.0035, 0.0035), (0.0075, 0.0075, 0.0075)),
-                material="fr4")
-        sim.add(Cylinder((9.5 * cell, 9.5 * cell, 7 * cell), 1.5 * cell, 8 * cell, axis="z"),
-                material="pec")
-        sim.add_source((0.004, 0.010, 0.007), "ez", amplitude_kind="field")
-        sim.add_probe((0.009, 0.004, 0.007), "ez")
-        return sim
-    return _quiet(build)
-
-
-def test_upml_refuses_kottke_pec_and_its_remedies_run():
-    """The UPML E update never reads the Stage-2 tensor kottke_pec builds."""
-    with pytest.raises(NotImplementedError, match=_refusal(
-            "uniform mesh with boundary='upml'", "subpixel_smoothing")):
-        _upml_sim("upml").run(n_steps=8, subpixel_smoothing="kottke_pec",
-                              skip_preflight=True)
-    for boundary, sp in (("upml", True), ("cpml", "kottke_pec")):
-        res = _quiet(lambda: _upml_sim(boundary).run(
-            n_steps=8, subpixel_smoothing=sp, skip_preflight=True))
-        assert np.all(np.isfinite(np.asarray(res.time_series))), boundary
 
 
 def test_fidelity_report_names_the_nu_thin_conductor_refusal():

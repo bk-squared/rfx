@@ -212,8 +212,6 @@ class _Preparation:
                        for face in faces for a in ['xyz'.index(face[0])] if a != axis)
             tensor = getattr(components, 'tensor', None)
             reasons = []
-            if self.sim._boundary == "upml" and grid.cpml_layers > 0:
-                reasons.append("UPML final E operator is not attributed")
             if tensor is not None and any(getattr(tensor, name, None) is not None
                                           for name in ('eps', 'inv_eps', 'conformal_weights', 'node_smoothing')):
                 reasons.append('tensor/conformal E operator')
@@ -405,7 +403,8 @@ def _graph(sim, root, *, global_graph):
         targets.update(canonical(node) for node, on_spine in zip((lower, upper), valid)
                        if on_spine)
     unavailable: dict[tuple[int, ...], list[str]] = {}
-    for index, declaration in enumerate(sim._geometry):
+    from rfx.geometry.composite import entry_labels
+    for label, declaration in zip(entry_labels(sim), sim._geometry):
         mask = root.geometry_masks.get(id(declaration))
         if mask is None:
             continue
@@ -413,7 +412,7 @@ def _graph(sim, root, *, global_graph):
         drude = any(pole.omega_0 == 0.0 for pole in material.lorentz_poles or ())
         if drude or material.sigma > 0:
             operator = 'Drude finite-conductivity' if drude else 'finite-conductivity'
-            reason = f'geometry[{index}]: {operator} contact operator'
+            reason = f'{label}: {operator} contact operator'
             for node in _lossy_volume_contacts(mask, targets, periodic):
                 unavailable.setdefault(node, []).append(reason)
     owners: dict[tuple[int, ...], set[str]] = {}

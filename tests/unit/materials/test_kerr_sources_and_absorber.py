@@ -125,17 +125,3 @@ def test_a_kerr_body_that_ends_on_the_faces_is_continued_into_the_absorber():
     for to_the_face, through in zip(*solved):
         np.testing.assert_array_equal(to_the_face, through)
     assert (solved[0][1] != 0).all()
-
-
-@ENTRIES
-@pytest.mark.parametrize("end,refused", [(16e-3, True), (12e-3, False)])
-def test_a_kerr_material_that_reaches_the_upml_is_refused(entry, end, refused):
-    sim = Simulation(freq_max=15e9, domain=(16e-3,) * 3, dx=1e-3, cpml_layers=4, boundary="upml")
-    sim.add_material("medium", eps_r=EPS_R, chi3=0.1)
-    sim.add(Box((4e-3, 4e-3, 4e-3), (12e-3, 12e-3, end)), material="medium")
-    sim.add_probe((8e-3, 8e-3, 8e-3), "ex")
-    if refused:
-        with pytest.raises(RfxUnsupported, match="inside the UPML"):
-            getattr(sim, entry)(n_steps=1, skip_preflight=True)
-    else:
-        getattr(sim, entry)(n_steps=1, skip_preflight=True)

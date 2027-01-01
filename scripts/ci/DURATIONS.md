@@ -9,6 +9,107 @@ moves that week's pull request forward; it never adds a second one. Prices are r
 significant figures when merged, so a refresh rewrites only the prices that moved. Before this
 rule, four re-pricings in two weeks changed about 144,000 lines.
 
+## Reading and refreshing grouped files
+
+The two tracked files group prices by file, test (including the class) and
+parameter suffix. An unparameterized test uses the empty suffix. The merge
+command accepts grouped and flat inputs. It writes grouped JSON when the output
+name is `.test_durations` or `.test_durations_weekly`, and flat JSON otherwise.
+The repository readers use `load_durations` in `merge_test_durations.py`.
+It restores the full sorted nodeids for the headroom check.
+
+**Before running pytest-split locally**, expand the input into a separate file.
+Pin the root so that a temporary file outside the checkout cannot change the
+test IDs. To reproduce fast group 4 from the repository root in Bash:
+
+```sh
+prices=$(mktemp)
+python scripts/ci/merge_test_durations.py --expand .test_durations "$prices"
+python -m pytest --rootdir=. --collect-only -q -p no:cacheprovider --splits 20 --group 4 --durations-path="$prices"
+```
+
+Use the same option with the weekly file, selection and group count below.
+The workflow steps expand in place on disposable checkouts before selection
+or copying a seed. Uploads stay flat. Comparing the expanded files with the
+original sorted merge output byte for byte verified all 48,009 fast and 49,143
+weekly prices. Grouping reduced the two files from 5,816,660 and 5,972,082 bytes
+to 2,214,788 and 2,285,882 bytes respectively.
+
+## 2026-12-29 fast measurements
+
+[Fast run 52365335769](https://github.com/bk-squared/rfx/actions/runs/52365335769)
+measured the joint selection at `20fe3c5bbe`. All 20 jobs finished and uploaded
+47,570 distinct measurements. The IDs in each upload match its expected group.
+Group 1 recorded two changelog failures on that revision. Both have timings.
+Every result interval was checked against the raw price on its own runner.
+The largest excess was 59.17 s at the start of group 5, below the 600 s
+phase-loss threshold. Artifact totals fall 0.99–3.34% short of session times.
+In groups 2 and 5 the gaps of 60.52 and 60.89 s include 58.43 and 59.17 s
+before the first result beyond its own measured duration. No log corrections.
+
+Use the 2026-10-29 factors below to convert fast times to EPYC 7763 seconds.
+
+| CPU | Groups | Factor |
+|---|---|---:|
+| 7763 | 2, 3, 5, 9, 14, 17, 20 | 1.000 |
+| 9V45 | 1, 6, 12, 19 | 1.602 |
+| 9V74 | 7, 11, 18 | 1.283 |
+| 8370C | 8 | 0.960 |
+| 8573C | 4, 10, 13, 15 | 1.094 |
+| 6975P-C | 16 | no factor |
+
+As on November 24, omit 6975P-C from the merge. Of its 476 tests, 425 retain
+their old prices and 51 remain unpriced. Collect the full inventory with CAD,
+`RFX_S0_FULL=1` and `-o addopts=""` (50,279 IDs). Prune the old file to the
+inventory or fresh measurements, dropping 1,520 of 34,591 entries. Merge that
+file first and scaled fast artifacts in numeric order with
+`scripts/ci/merge_test_durations.py`. The result has **48,009 entries**,
+47,094 fresh and 915 carried. The renamed weekly shard check and three new
+contract cases bring the joint fast selection to 55 unpriced IDs out of 47,573.
+
+All 129 tests in `tests/unit/geometry/test_smoothing_edge_volume.py` have
+fresh prices. On the joint collection they contribute 1,669.94 s to group 13.
+The 20 predicted group totals range from 3,662.60 to 3,931.58 s, with group 4
+at 3,854.49 s. Check elapsed times on the PR and after landing.
+
+## 2026-12-29 weekly measurements
+
+[Weekly run 52331920580](https://github.com/bk-squared/rfx/actions/runs/52331920580)
+at `6ce6cfa32d` completed all 26 slow sessions. Groups 2 and 11 took 173.4 and
+175.4 minutes against the 153-minute budget. Group 25 reported an assertion failure
+and finished recording times. The 26 pruned artifacts contain 49,143 distinct fresh
+prices, exactly the weekly collection on the PR base. Merge `weekly_1.json` through
+`weekly_26.json` in numerical order with `scripts/ci/merge_test_durations.py`. All
+12,536 previously unpriced IDs have measurements. No old or fallback price is needed.
+
+The sum of raw test times is 133,660.62 s. The largest session shortfall is 255.72 s.
+Groups 8 and 9 have gaps above 5% (101.01 and 106.57 s). All 15 intervals of at
+least 600 s between successive test results agree with their artifact prices to
+within 2.4 s. No log estimates replace measurements. The fine coax short now has
+two measurements, 2,285.01 s for run and 2,677.53 s for calculator. Their prices
+round to 2,300 and 2,700 s. Together they would project to at least 9,500 s.
+
+### Weekly group count
+
+Use `duration_based_chunks` on the weekly collection with `RFX_S0_FULL=1` and
+`-m "not gpu and not highmem and not docs_consistency and not weekly_field_duplicate"`.
+Apply the whole-file rule after splitting. Missing prices take the mean over the
+matched IDs. The separate sorted contract uses the priced IDs in file order.
+Each column projects the largest group × 1.78 + 600 s against 9,180 s.
+
+| Groups | Collection before #3913 (s) | Collection with #3913 (s) | Sorted contract (s) |
+|---|---:|---:|---:|
+| 26 | 13,521.98 | 13,521.98 | 11,207.98 |
+| 33 | 12,246.46 | 12,246.46 | 9,487.02 |
+| 34 | 9,192.13 | 8,925.13 | 8,713.78 |
+| 35 | 9,937.79 | 10,355.14 | 9,192.12 |
+
+Use 34 groups with the collection from [#3913](https://github.com/bk-squared/rfx/pull/3913)
+at `20fe3c5bbe`. All 34 groups have tests, with the fine run in group 2 and the
+calculator in group 3. The 49,666 weekly IDs include 544 without prices after
+the shard-count check changed name and three contract cases were added.
+The earlier collection would exceed the budget by 12.13 s. Recheck the actual landing and the next scheduled elapsed times.
+
 2026-12-07: weekly prices refreshed. Weekly run
 [47896248516](https://github.com/bk-squared/rfx/actions/runs/47896248516) at main `2bd284532`,
 raw runner seconds. All 16 shards completed and stored their durations. The run is red only
@@ -697,8 +798,9 @@ measurements in the weekly file using the procedure above.
    Check every result-line gap against the merged duration (first test: session-start line);
    re-price entries whose gap exceeds the stored value by more than 600 s from the log, because
    pytest-split drops setup/teardown phases above that threshold.
-3. Take only the 14 GPU-only entries above (highmem and slow or slow_physics) from an a6000 run of
-   the highmem selection. Leave the fast-lane highmem test on its runner value.
+3. Keep highmem cases outside the weekly shard prices. The merge train runs the non-GPU highmem selection
+   separately on CPU each week and per release tag. Preserve the fast runner time for any highmem case in
+   the fast selection. The A6000 measurements above describe the historical refresh.
 4. **Do not add a floor.** Commit the measurements with the log-derived phase-loss corrections
    above. The additive 0.3 s this step used to require was retired on 2026-09-18 for the reason
    above; if a future lane really does carry

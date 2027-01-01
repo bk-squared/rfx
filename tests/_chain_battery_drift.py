@@ -83,7 +83,7 @@ def db(x) -> np.ndarray:
     return 20.0 * np.log10(np.maximum(np.abs(np.asarray(x)), DB_FLOOR))
 
 
-def realized_differences(stored, live, where: str = "") -> list[str]:
+def realized_differences(stored, live, where: str = "", *, abs_tol: float = REALIZED_ABS_TOL) -> list[str]:
     """Every place the live realized block differs from the recorded one.
 
     Each recorded key has to be present live with the same value. Keys the
@@ -100,14 +100,14 @@ def realized_differences(stored, live, where: str = "") -> list[str]:
             if key not in live:
                 out.append(f"{sub}: recorded {value!r}, absent from the build")
             else:
-                out.extend(realized_differences(value, live[key], sub))
+                out.extend(realized_differences(value, live[key], sub, abs_tol=abs_tol))
         return out
     if isinstance(stored, (list, tuple)):
         if not isinstance(live, (list, tuple)) or len(live) != len(stored):
             return [f"{here}: recorded {stored!r}, built {live!r}"]
         out = []
         for i, (a, b) in enumerate(zip(stored, live)):
-            out.extend(realized_differences(a, b, f"{where}[{i}]"))
+            out.extend(realized_differences(a, b, f"{where}[{i}]", abs_tol=abs_tol))
         return out
     if isinstance(stored, bool) or stored is None or isinstance(stored, str):
         return [] if stored == live else [f"{here}: recorded {stored!r}, built {live!r}"]
@@ -116,7 +116,7 @@ def realized_differences(stored, live, where: str = "") -> list[str]:
                                                            np.floating)):
             return [f"{here}: recorded {stored!r}, built {live!r}"]
         if math.isclose(float(stored), float(live), rel_tol=REALIZED_REL_TOL,
-                        abs_tol=REALIZED_ABS_TOL):
+                        abs_tol=abs_tol):
             return []
         return [f"{here}: recorded {stored!r}, built {live!r}"]
     return [] if stored == live else [f"{here}: recorded {stored!r}, built {live!r}"]

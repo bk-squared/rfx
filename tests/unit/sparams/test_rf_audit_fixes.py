@@ -31,7 +31,7 @@ def test_modal_net_power_applies_halfstep_colocation():
         v_ref_t=jnp.asarray(v), i_ref_t=jnp.asarray(i),
         freqs=jnp.asarray([f0]), dt=dt, n_steps_recorded=n,
     )
-    P = np.asarray(_modal_net_power(cfg))
+    P = np.ldexp(*map(np.asarray, _modal_net_power(cfg)))
 
     v_dft = np.array(_rect_dft(cfg.v_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded))
     i_dft = np.array(_rect_dft(cfg.i_ref_t, cfg.freqs, cfg.dt, cfg.n_steps_recorded))

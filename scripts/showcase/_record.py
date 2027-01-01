@@ -226,7 +226,10 @@ def write_result(directory, rec: dict, file_names) -> Path:
 
 
 def _jsonable(o):
+    import jax
     import numpy as np
+    if isinstance(o, jax.Array):
+        return np.asarray(o).tolist()
     if isinstance(o, np.generic):
         return o.item()
     if isinstance(o, np.ndarray):

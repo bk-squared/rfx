@@ -13,7 +13,8 @@ from rfx.model.materials import with_components
 def test_label_partition(graded):
     def model(labelled):
         options = {"dx_profile": .001 * np.array([1., 1., 1., 1., .9, 1.1, 1., 1., 1., 1.])} if graded else {}
-        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec", precision="float64", **options)
+        sim = Simulation(freq_max=10e9, domain=(.010, .008, .006), dx=.001, boundary="pec", precision="float64",
+                         snap="declared", **options)
         sim.add_material("block", sigma=.75 if labelled else 0.)
         sim.add_material("other", sigma=.25)
         sim.add(Box((.002, .002, .001), (.006, .006, .005)), material="block")
@@ -40,6 +41,21 @@ def test_label_partition(graded):
         assert np.all(film[1:, 6, 4, 3] > 0) and not film[0].any()
         assert not block[:, 3, 3, 2].any() and np.all(remainder[:, 3, 3, 2] > 0)
         np.testing.assert_allclose(block + film + remainder, full, rtol=1e-14, atol=0)
+
+
+def test_two_films_that_share_a_cell_add_up_to_the_solved_film():
+    sim = Simulation(freq_max=10e9, domain=(.012, .012, .008), dx=.001, boundary="pec", snap="declared")
+    for first, last in ((.002, .0037), (.0037, .00395)):
+        sim.add_thin_conductor(Box((first, .002, .004), (last, .010, .004)), sigma_bulk=4e4, thickness=1e-5)
+    sim.add_energy_windows("parts", [(0, 1, None)], ("thin_conductor[0]", "thin_conductor[1]"))
+    root = prepare_solve(sim).realized()
+    solved, total = np.asarray(root.materials.sigma_film[0]), np.zeros(root.grid.shape)
+    for slices in prepare(sim, root).losses.values():
+        for axis, box, sigma in slices:
+            if axis == 0:
+                total[box] += np.asarray(sigma)
+    np.testing.assert_allclose(solved[3, 6, 4], 400., rtol=1e-6)
+    np.testing.assert_allclose(total, solved, rtol=1e-6)
 
 
 @pytest.mark.parametrize("replacement", [.3, 4e-6, .750004])

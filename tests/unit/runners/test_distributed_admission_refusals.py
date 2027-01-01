@@ -1,6 +1,6 @@
 """Refuse the input classes the distributed lanes would drop or get wrong.
 
-Periodic/Bloch boundaries, reference-plane and passive ports, surface monitors
+Periodic/Bloch boundaries, reference-plane ports, surface monitors
 (flux, DFT planes), Kerr materials, subgridding.
 
 Exercise the public dispatch and the shard_map runner entry with two CPU
@@ -77,8 +77,7 @@ def test_mixed_lorentz_refusal_matches_one_device(entry):
     assert str(distributed.value) == str(native.value)
 
 
-TRACED_MULTI_DEVICE = (r"cannot judge Lorentz/Drude time-step stability: this multi-device run's "
-                       r"material values or cell sizes are traced by an outer jax\.jit")
+UNSTABLE_POLE = r"Lorentz/Drude poles \(omega_0=.*unstable at this model's time step"
 
 
 def _devices():
@@ -87,7 +86,7 @@ def _devices():
     return devices[:2]
 
 
-def test_two_device_pole_override_is_judged_eagerly_and_refused_under_outer_jit():
+def test_two_device_pole_override_is_judged_eagerly_and_under_outer_jit():
     import jax.numpy as jnp
 
     sim = _mixed_lorentz_admission_scene(2.0)
@@ -111,26 +110,28 @@ def test_two_device_pole_override_is_judged_eagerly_and_refused_under_outer_jit(
         jax.vmap(forward)(jnp.stack([stable, unstable]))
 
     compiled = jax.jit(forward)
-    for eps in (stable, unstable):
-        with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
-            compiled(eps)
+    np.testing.assert_allclose(np.asarray(compiled(stable)), eager, rtol=1e-6, atol=0)
+    with pytest.raises(Exception, match=UNSTABLE_POLE):
+        jax.block_until_ready(compiled(unstable))
 
 
 @pytest.mark.parametrize("mesh", ["uniform", "graded"])
-def test_two_device_run_refuses_traced_pole_material(mesh, before_step):
-    """Outer jit prevents a stability verdict for the distributed run's traced medium."""
+def test_two_device_run_judges_traced_pole_material(mesh):
+    """JAX keeps the error of a program whose first call fails; forget it for the tests that follow."""
+    from jax._src import dispatch
     from tests.contracts.test_multidevice_setup_boundary import scene
 
     def run(eps):
-        sim = scene("lorentz", mesh, eps_r=eps)
+        sim = scene("unstable_lorentz", mesh, eps_r=eps)
         return sim.run(n_steps=2, devices=_devices(), skip_preflight=True,
                        compute_s_params=False).time_series
 
-    with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
-        jax.jit(run)(3.)
+    with pytest.raises(Exception, match=UNSTABLE_POLE):
+        jax.block_until_ready(jax.jit(run)(3.))
+    dispatch.runtime_tokens.clear()
 
 
-def test_two_device_traced_declared_pole_material_is_refused():
+def test_two_device_traced_declared_pole_material_is_judged():
     import jax.numpy as jnp
 
     devices = _devices()
@@ -143,8 +144,10 @@ def test_two_device_traced_declared_pole_material_is_refused():
     with pytest.raises(ValueError, match=r"Lorentz/Drude poles \(omega_0=.*unstable at this model's time step"):
         forward(jnp.float32(1.0))
     assert np.all(np.isfinite(np.asarray(forward(jnp.float32(2.0)))))
-    with pytest.raises(ValueError, match=TRACED_MULTI_DEVICE):
-        jax.jit(forward)(jnp.float32(2.0))
+    compiled = jax.jit(forward)
+    assert np.all(np.isfinite(np.asarray(compiled(jnp.float32(2.0)))))
+    with pytest.raises(Exception, match=UNSTABLE_POLE):
+        jax.block_until_ready(compiled(jnp.float32(1.0)))
 
 
 def test_one_device_distributed_outer_jit_refuses_unstable_pole_override(monkeypatch):
@@ -265,14 +268,20 @@ def test_reference_plane_wire_port_is_refused(entry):
 
 @pytest.mark.parametrize("entry", ENTRIES)
 @pytest.mark.parametrize("waveform", ("explicit", "default"))
-def test_passive_port_is_refused(entry, waveform):
+def test_passive_lumped_load_is_not_driven(entry, waveform):
     """A passive 50 ohm port has no applied excitation, including waveform=None."""
     port = {"impedance": 50.0, "excite": False}
     if waveform == "explicit":
         port["waveform"] = GaussianPulse(f0=7.5e9, bandwidth=0.8)
     sim = _build(entry=entry, port=port)
     assert (sim._ports[0].waveform is None) == (waveform == "default")
-    _assert_refused(sim, entry, "excite=False", "drive the port", "waveform=None")
+    result = _run(sim, entry, compute_s_params=False)
+    assert not np.any(result.time_series)
+    assert not np.any(result.sparam_time_records[0].samples)
+    assert result.s_params is None
+    meta, spectra = result.lumped_port_sparams[0]
+    assert not meta.excite and meta.source is None
+    assert all(channel.shape == (50,) and not np.any(channel) for channel in spectra)
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
@@ -559,7 +568,7 @@ def test_graded_passive_port_is_carried(entry):
     assert len(multi.sparam_time_records) == 2
     if entry == 'forward':
         witness = multi.settling_witness
-        assert any(row.get('reader_frame') == 'whole-port'
+        assert any(row.get('reader_frame') == 'power waves'
                    for row in witness.get('runs', (witness,))), witness
     for a, b in zip(one.sparam_time_records, multi.sparam_time_records):
         np.testing.assert_array_equal(a.samples, b.samples)
@@ -715,29 +724,41 @@ def test_msl_forward_is_carried(lane):
     np.testing.assert_array_equal(actual, expected)
 
 
-@pytest.mark.parametrize('name', [
-    'eps_override', 'sigma_override', 'pec_mask_override', 'pec_occupancy_override',
-    'design_box', 'checkpoint_every', 'grad', 'jvp', 'vmap',
-])
+@pytest.mark.parametrize("name", ["design_box", "checkpoint_every"])
 def test_msl_uniform_forward_design_refusals(name):
+    from tests.unit.runners._msl_multidevice_scene import build_scene
+    sim = build_scene('T1A', excite_all=True).sim
+    value = ((.004, .003, 0.), (.005, .004, .0006)) if name == 'design_box' else 2
+    with pytest.raises(NotImplementedError, match=name):
+        sim.forward(n_steps=2, distributed=True, devices=_devices(), **{name: value})
+
+
+@pytest.mark.parametrize("transform", ["grad", "jvp", "vmap"])
+def test_msl_uniform_forward_override(transform):
     import jax.numpy as jnp
     from tests.unit.runners._msl_multidevice_scene import build_scene
     sim = build_scene('T1A', excite_all=True).sim
+    sim.add_probe((.002, .004, .0004), 'ez')
     grid = sim._build_realized_grid()
-    eps = jnp.ones(grid.shape, jnp.float32)
-    def solve(eps):
-        return jnp.sum(sim.forward(eps_override=eps, n_steps=2,
-                                  distributed=True, devices=_devices()).time_series)
-    with pytest.raises(NotImplementedError, match='eps_override|sigma_override|pec_mask_override|pec_occupancy_override|design_box|checkpoint_every'):
-        if name == 'grad':
-            jax.grad(solve)(eps)
-        elif name == 'jvp':
-            jax.jvp(solve, (eps,), (eps,))
-        elif name == 'vmap':
-            jax.vmap(solve)(eps[None])
-        else:
-            value = ((.004, .003, 0.), (.005, .004, .0006)) if name == 'design_box' else 2 if name == 'checkpoint_every' else eps
-            sim.forward(n_steps=2, distributed=True, devices=_devices(), **{name: value})
+    eps = sim._assemble_materials(grid, pec_sheets=[], pec_wires=[])[0].eps_r
+    block = (eps > 1).astype(jnp.float32)
+
+    def evaluate(**lane):
+        def solve(p):
+            return sim.forward(eps_override=eps + p * block, n_steps=8,
+                               skip_preflight=True, **lane).time_series
+        if transform == "grad":
+            return jax.grad(lambda p: jnp.sum(solve(p) ** 2))(.2)
+        if transform == "jvp":
+            return jax.jvp(solve, (.2,), (1.,))[1]
+        return jax.vmap(solve)(jnp.array([.2, .4]))
+
+    one = np.asarray(evaluate(checkpoint=False))
+    two = np.asarray(evaluate(distributed=True, devices=_devices()))
+    peak = np.max(np.abs(one))
+    assert np.isfinite(peak) and peak > 0
+    bar = 1e-4 * peak if transform == "grad" else 9 * np.spacing(np.float32(peak))
+    assert np.max(np.abs(two - one)) <= bar
 
 
 @pytest.mark.parametrize('lane', ['uniform', 'graded'])
@@ -745,7 +766,7 @@ def test_msl_forward_ringdown_refused(lane):
     from rfx.ringdown import RingdownSpec
     from tests.unit.runners._msl_multidevice_scene import build_scene
     sim = build_scene('T1A' + ('_graded' if lane == 'graded' else ''), excite_all=True).sim
-    with pytest.raises(NotImplementedError, match='ringdown=.*distributed=True'):
+    with pytest.raises(NotImplementedError, match=r'completes wire-port S-parameters only.*microstrip \(add_msl_port\)'):
         sim.forward(n_steps=2, distributed=True, devices=_devices(), ringdown=RingdownSpec())
 
 

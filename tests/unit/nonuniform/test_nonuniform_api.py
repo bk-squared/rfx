@@ -123,16 +123,6 @@ class TestSimulationNonUniform:
 
         Pins that nonuniform + absorber (a) constructs, (b) runs,
         (c) produces a non-trivial signal, (d) does not blow up.
-
-        Was written as ``boundary='upml'`` and titled a UPML regression.
-        It never exercised UPML: the NU runner dispatches its absorber on
-        ``cpml_layers > 0`` and never reads the boundary type, so this
-        fixture ran CPML the whole time (issue #680 — measured 0
-        ``apply_upml_e`` calls on the NU lane against 1 on the uniform
-        lane for otherwise identical configs). Since #680 the NU lane
-        REFUSES ``boundary='upml'``; this fixture now names the absorber
-        it actually runs, and the refusal itself is pinned in
-        ``tests/unit/nonuniform/test_nonuniform_upml_guard.py``.
         """
         dz = np.array([0.4e-3] * 4 + [0.6e-3] * 6)
         sim = Simulation(

@@ -7,7 +7,7 @@ import warnings
 from pathlib import Path
 
 from rfx.api import Simulation, Result
-from rfx.geometry.csg import Box, OrientedBox, PolylineWire
+from rfx.geometry.csg import Box, Cylinder, OrientedBox, PolylineWire
 from rfx.geometry.curved import CurvedPatch
 from rfx.surrogate import export_training_data, export_geometry_sdf
 from rfx.sweep import parametric_sweep, SweepResult
@@ -110,6 +110,30 @@ class TestExportGeometrySDF:
         np.testing.assert_array_equal(np.flatnonzero(occupied.any(axis=(0, 1))), [2])
         assert occupied[2, 2, 2]
 
+    @pytest.mark.parametrize("filling", ["vacuum", "air", "gas", 1.0006, np.float32(1.0006)])
+    def test_sdf_follows_the_paint_order(self, filling):
+        """A vacuum shape is a hole in the dielectric before it, never in metal or in a later shape."""
+        mm = 1e-3
+        sim = Simulation(freq_max=5e9, domain=(18 * mm, 18 * mm, 9 * mm), boundary="pec")
+        sim.add_material("ceramic", eps_r=6.0)
+        if not isinstance(filling, str):
+            sim.add_material("custom_air", eps_r=filling)
+            filling = "custom_air"
+        sim.add_material("gas", eps_r=1.0)
+        sim.add(Box((0, 0, 0), (18 * mm, 18 * mm, 9 * mm)), material=filling)
+        sim.add(Box((2.1 * mm, 2.1 * mm, 1.6 * mm), (15.9 * mm, 15.9 * mm, 7.4 * mm)), material="ceramic")
+        sim.add(Cylinder((9 * mm, 9 * mm, 4.5 * mm), radius=1.3 * mm, height=5.8 * mm, axis="z"), material="pec")
+        sim.add(Cylinder((9 * mm, 9 * mm, 4.5 * mm), radius=3.7 * mm, height=5.8 * mm, axis="z"), material=filling)
+        sim.add(Box((11.1 * mm, 8.1 * mm, 1.6 * mm), (11.9 * mm, 9.9 * mm, 7.4 * mm)), material="ceramic")
+        sdf = export_geometry_sdf(sim, resolution=18 * mm / 72.5)
+        x = np.linspace(0, 18, sdf.shape[0])
+        at = lambda px, py: sdf[np.abs(x - px).argmin(), np.abs(x - py).argmin(), sdf.shape[2] // 2] / mm
+        assert at(1, 9) > 0
+        assert at(9, 9) == pytest.approx(-1.3, abs=.25)
+        assert at(9, 11.5) == pytest.approx(1.2, abs=.25)
+        assert at(11.5, 9) < 0
+        assert at(9, 14.3) < 0
+
     def test_sdf_fallback_uses_singleton_axis_requested_pitch(self, monkeypatch):
         import builtins
 
@@ -191,6 +215,14 @@ class TestExportGeometrySDF:
                     (x_plane + 17.5e-6, 0.020, 0.020)), material="pec")
         sdf = export_geometry_sdf(sim, resolution=1e-3)
         assert sdf[13, 15, 15] == pytest.approx(3 * 0.03 / 29, rel=0, abs=1e-12)
+
+    @pytest.mark.parametrize("boundary", ["pec", "cpml"])
+    def test_sdf_of_a_two_dimensional_rod_has_no_ends(self, boundary):
+        """The rod of radius 8 mm fills the height of a 2-D model, so the depth on its axis is the radius."""
+        sim = Simulation(freq_max=5e9, domain=(0.024, 0.024, 0.001), dx=1e-3, boundary=boundary, mode="2d_tmz")
+        sim.add_material("glass", eps_r=2.5)
+        sim.add(Cylinder((0.012, 0.012, 0.0005), 0.008, 0.001, "z"), material="glass")
+        assert export_geometry_sdf(sim, resolution=0.25e-3).min() == pytest.approx(-0.008, abs=0.3e-3)
 
     def test_sdf_sees_curved_patch_occupancy(self):
         """At 1 mm sample spacing, (15,20,15) mm is inside the radius-10 mm sphere but outside the patch's y interval [13,17] mm given its 4 mm width."""
@@ -311,6 +343,50 @@ class TestExportGeometrySDF:
         assert sdf[cx, cy, cz] < 0, "SDF at box centre should be negative"
 
         assert sdf[0, 0, 0] > 0, "SDF at domain corner should be positive"
+
+    @staticmethod
+    def _sdf_of(shape, pitch, boundary="pec", side=0.016):
+        sim = Simulation(freq_max=5e9, domain=(side,) * 3, boundary=boundary, dx=0.001)
+        sim.add_material("glass", eps_r=2.5)
+        sim.add(shape, material="glass")
+        sdf = export_geometry_sdf(sim, resolution=side / (side / pitch + 0.5))
+        assert sdf.shape == (round(side / pitch) + 1,) * 3
+        return sdf
+
+    @pytest.mark.parametrize("pitch", [1e-3, 0.5e-3, 0.25e-3])
+    @pytest.mark.parametrize("start", [0.0, 0.004, 0.008])
+    @pytest.mark.parametrize("axis", [0, 1, 2])
+    def test_sdf_measures_to_both_faces_of_a_box_at_a_wall(self, axis, start, pitch):
+        lo, hi = [0.001] * 3, [0.015] * 3
+        lo[axis], hi[axis] = start, start + 0.008
+        sdf = np.moveaxis(self._sdf_of(Box(tuple(lo), tuple(hi)), pitch), axis, 0)
+        middle = round(0.008 / pitch)
+        for depth in (0.001, 0.007):
+            got = sdf[round((start + depth) / pitch), middle, middle]
+            assert abs(got + 0.001) <= pitch * (1 + 1e-9)
+
+    @pytest.mark.parametrize("pitch", [0.75e-3, 0.375e-3, 0.1875e-3])
+    @pytest.mark.parametrize("flush", ["low", "high", "none"])
+    @pytest.mark.parametrize("axis", [0, 1, 2])
+    def test_sdf_measures_to_the_caps_of_a_cylinder_at_a_wall(self, axis, flush, pitch):
+        side, height = 0.024, 0.009
+        centre = [side / 2] * 3
+        centre[axis] = {"low": height / 2, "high": side - height / 2, "none": side / 2}[flush]
+        sdf = np.moveaxis(self._sdf_of(
+            Cylinder(tuple(centre), 0.0095, height, "xyz"[axis]), pitch, side=side), axis, 0)
+        middle = round(side / 2 / pitch)
+        for cap, inward in ((centre[axis] - height / 2, 1), (centre[axis] + height / 2, -1)):
+            got = sdf[round((cap + inward * 0.0015) / pitch), middle, middle]
+            assert abs(got + 0.0015) <= pitch * (1 + 1e-9)
+
+    @pytest.mark.parametrize("boundary, reach", [
+        ("pec", 0.004), ("cpml", 0.0), (dict(x="periodic", y="periodic", z="pec"), 0.0)],
+        ids=["beyond-the-wall", "absorbing", "periodic"])
+    def test_sdf_puts_no_face_where_a_slab_goes_on(self, boundary, reach):
+        slab = Box((-reach, -reach, 0.006), (0.016 + reach + 1e-6, 0.016 + reach + 1e-6, 0.012))
+        sdf = self._sdf_of(slab, 1e-3, boundary)
+        np.testing.assert_allclose(sdf, np.broadcast_to(sdf[8:9, 8:9, :], sdf.shape), rtol=1e-12)
+        assert sdf.min() == pytest.approx(-0.003)
 
     def test_export_geometry_sdf_sees_a_sheet_declared_conductor(self):
         """A sheet must not vanish from the exported training data (#931).

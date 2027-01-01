@@ -16,7 +16,7 @@ pytestmark = pytest.mark.distributed
 BINS = np.array([3e9, 7e9, 13e9], np.float32)
 
 
-def scene(case, devices, boundary='pec'):
+def scene(case, devices, boundary='pec', *, excite=True):
     if case.startswith('C4'):
         boundary = 'cpml'
         case = 'C2' if case == 'C4-wire' else 'C1-mid'
@@ -39,7 +39,7 @@ def scene(case, devices, boundary='pec'):
     extent = None
     if component == 'ex':
         extent = _axis_node_position(grid, 0, seam + 3) - pos[0]
-    sim.add_port(pos, component, impedance=50., extent=extent,
+    sim.add_port(pos, component, impedance=50., extent=extent, excite=excite,
         waveform=GaussianPulse(f0=20e9, bandwidth=.9))
     if case == 'C3':
         receiver = (x + 1, cell[1] + 1, cell[2])
@@ -114,6 +114,12 @@ def test_port_records_and_s(case, n, entry):
     sim = scene(case, len(devices))
     one, raw_one = evaluate_with_raw_spectra(sim, entry, n)
     multi, raw_multi = evaluate_with_raw_spectra(sim, entry, n, devices)
+    if case == 'C3' and entry == 'forward':
+        for result in (one, multi):
+            s = np.asarray(result.s_params)
+            assert s.shape == (2, 2, len(BINS))
+            np.testing.assert_array_equal(result.freqs, BINS)
+            assert np.isfinite(s).all(), s
     row = dict(case=case, devices=len(devices), entry=entry, n=n, records={}, accumulators={}, S=None)
     if entry == 'run':
         row['final_fields'] = {field: measure(getattr(one.state, field), getattr(multi.state, field))
@@ -148,6 +154,25 @@ def test_port_records_and_s(case, n, entry):
             assert row['S']['bit_equal'], row['S']
 
 
+def _wire_gradient(sim, eps, n, devices, *, compiled=False):
+    """A single driven wire has no unmeasured columns to mask during comparison."""
+    def objective(e):
+        result = evaluate(sim, 'forward', n, devices, e)
+        s = result.s_params
+        return jnp.sum(jnp.abs(s[:, 0]) ** 2), (s, result.freqs)
+
+    differentiate = jax.value_and_grad(objective, has_aux=True)
+    if compiled:
+        differentiate = jax.jit(differentiate)
+    (value, (s, freqs)), gradient = differentiate(eps)
+    np.testing.assert_array_equal(freqs, BINS)
+    assert value.shape == () and s.shape == (1, 1, len(BINS))
+    assert gradient.shape == eps.shape
+    for name, array in (('S', s), ('objective', value), ('gradient', gradient)):
+        assert np.isfinite(np.asarray(array)).all(), (name, n, 1 if devices is None else len(devices), compiled)
+    return s, gradient
+
+
 @pytest.mark.parametrize('n', [288])
 def test_c5_gradient(n):
     devices = jax.devices('cpu')
@@ -155,11 +180,8 @@ def test_c5_gradient(n):
         pytest.skip('requires multiple devices')
     sim = scene('C5', len(devices))
     eps = jnp.full(sim._build_nonuniform_grid().shape, 1.7, jnp.float32)
-    def objective(e, selected):
-        result = evaluate(sim, 'forward', n, selected, e)
-        return jnp.sum(jnp.abs(result.s_params[:, 0]) ** 2), result.s_params
-    (_, one), g_one = jax.value_and_grad(lambda e: objective(e, None), has_aux=True)(eps)
-    (_, multi), g_multi = jax.value_and_grad(lambda e: objective(e, devices), has_aux=True)(eps)
+    one, g_one = _wire_gradient(sim, eps, n, None)
+    multi, g_multi = _wire_gradient(sim, eps, n, devices)
     row = dict(case='C5', devices=len(devices), entry='forward', n=n,
                S=measure(one, multi), gradient=measure(g_one, g_multi))
     record(row)
@@ -190,11 +212,8 @@ def test_c5_gradient_under_user_jit():
         pytest.skip('requires multiple devices')
     sim = scene('C5', len(devices))
     eps = jnp.full(sim._build_nonuniform_grid().shape, 1.7, jnp.float32)
-    def objective(e, selected):
-        result = evaluate(sim, 'forward', 128, selected, e)
-        return jnp.sum(jnp.abs(result.s_params[:, 0]) ** 2), result.s_params
-    (_, one), g_one = jax.value_and_grad(lambda e: objective(e, None), has_aux=True)(eps)
-    (_, multi), g_multi = jax.jit(jax.value_and_grad(lambda e: objective(e, devices), has_aux=True))(eps)
+    one, g_one = _wire_gradient(sim, eps, 128, None)
+    multi, g_multi = _wire_gradient(sim, eps, 128, devices, compiled=True)
     row = dict(case='C5-jit', devices=len(devices), entry='forward', n=128,
                S=measure(one, multi), gradient=measure(g_one, g_multi))
     record(row)
@@ -274,32 +293,44 @@ def test_override_pole_edge_refuses_before_staging(kind, monkeypatch):
         evaluate(sim, 'forward', 8, jax.devices(), jnp.ones(sim._build_nonuniform_grid().shape))
 
 
-def test_two_excited_wire_ports_refuse_run_s_before_staging(monkeypatch):
-    """Several devices read one record, so two excited ports cannot supply isolated drives."""
-    from rfx.model import electric_metrics
-    from tests.admission import forbid_steps, two_devices
+@pytest.mark.parametrize('case,excited', [
+    ('C2', (True, False)), ('C2', (True, True)), ('C2', (False, False)),
+    ('C3', (True, False)), ('C1-mid', (True, False)),
+])
+def test_graded_multi_device_scan_matches_single_device(case, excited):
+    """A passive or concurrent main drive cannot supply isolated S columns."""
+    from tests.admission import two_devices
 
     devices = two_devices()
-
-    def two_excited():
-        sim = scene('C2', len(devices))
+    sim = scene(case, len(devices), excite=excited[0])
+    if case != 'C3':
         grid = sim._build_nonuniform_grid()
         cell = (4, grid.ny // 2 - 1, grid.nz // 2 - 1)
         pos = tuple(_axis_node_position(grid, a, i) for a, i in enumerate(cell))
-        sim.add_port(pos, 'ex', impedance=50., extent=_axis_node_position(grid, 0, 7) - pos[0],
-            waveform=GaussianPulse(f0=20e9, bandwidth=.9))
-        return sim
-    s = two_excited().run(n_steps=8, compute_s_params=True, s_param_freqs=BINS,
-                          skip_preflight=True).s_params
-    assert np.isfinite(np.asarray(s)).all()
-    def staging(*args, **kwargs):
-        pytest.fail('refusal reached material staging')
-    monkeypatch.setattr(electric_metrics, 'stage_forward_materials', staging)
-    forbid_steps(monkeypatch)
-    sim = two_excited()
-    with pytest.raises(ValueError, match='isolated drive'):
-        sim.run(n_steps=8, devices=devices, compute_s_params=True,
-                s_param_freqs=BINS, skip_preflight=True)
+        sim.add_port(pos, 'ex', impedance=65., extent=_axis_node_position(grid, 0, 7) - pos[0],
+                     excite=excited[1], waveform=GaussianPulse(f0=20e9, bandwidth=.9))
+    options = dict(n_steps=128, skip_preflight=True)
+    scan = dict(options, compute_s_params=True, s_param_freqs=BINS)
+    reference = sim.run(**scan)
+    multi = sim.run(**scan, devices=devices)
+    forward = sim.forward(**options, distributed=True, devices=devices, port_s11_freqs=BINS)
+    for result in (multi, forward):
+        np.testing.assert_array_equal(result.freqs, BINS)
+        assert result.s_params.shape == (2, 2, len(BINS))
+        assert np.isfinite(result.s_params).all()
+        assert measure(reference.s_params, result.s_params)['relative'] <= 1e-4
+        assert len(result.sparam_time_records) == 2
+        for expected, observed in zip(reference.sparam_time_records, result.sparam_time_records, strict=True):
+            assert (observed.id, observed.channels) == (expected.id, expected.channels)
+            if any(excited):
+                assert measure(expected.samples, observed.samples)['ulp_peak'] <= 9
+            else:
+                np.testing.assert_array_equal(observed.samples, 0.)
+        witness = result.settling_witness
+        drives, = (row['per_drive'] for row in witness.get('runs', (witness,)) if 'per_drive' in row)
+        assert len(drives) == 2
+    np.testing.assert_array_equal(multi.time_series, forward.time_series)
+    assert tuple(p.excite for p in sim._ports) == excited
 
 
 @pytest.mark.parametrize('case,n,entry', [
@@ -446,8 +477,7 @@ def restored_defect(monkeypatch):
             staged, inverse, loss = original(materials, grid, layout, mesh, *args, **kwargs)
             sigma = tuple(a.at[layout.nx_local:2*layout.nx_local].set(0.)
                           for a in staged.components.sigma_update)
-            from dataclasses import replace
-            staged = staged._replace(components=replace(staged.components, sigma_update=sigma))
+            staged = staged._replace(components=staged.components._replace(sigma_update=sigma))
             return staged, inverse, loss
         monkeypatch.setattr(slab_setup, 'realize_materials', broken)
     elif defect == 'M4':
@@ -595,5 +625,5 @@ def test_ringdown_request_uses_shared_graded_result():
     pms = [SimpleNamespace(meta=meta, owner=SimpleNamespace(kind=record.kind))
            for (meta, _), record in zip(pairs, result.sparam_time_records)]
     actual = _assemble_core('graded', pms, [a[3] for _, a in pairs],
-        [a[1] for _, a in pairs], BINS, result.grid.dt, v_mid=[a[0] for _, a in pairs])
+        BINS, result.grid.dt)
     assert measure(result.s_params, actual)['bit_equal']

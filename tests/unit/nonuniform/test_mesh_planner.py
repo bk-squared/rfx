@@ -1,4 +1,5 @@
 import json
+import dataclasses
 import numpy as np
 import pytest
 
@@ -141,26 +142,21 @@ def test_plan_simulation_mesh_suppresses_preflight_output_and_captures_sparam_is
     assert all(row["message"] not in payload["warnings"] for row in payload["support_checks"])
 
 
-def test_waveguide_plan_files_the_e_plane_note_as_info_not_warn():
-    """A healthy two-port guide must not show a "warn" row for a record.
-
-    The waveguide setup audits always report the known E-plane offset, and
-    _support_rows used to key row status on the "ERROR:" text prefix alone, so
-    every waveguide mesh plan showed it as something to fix. Severity-aware
-    rows file it as ``status="info"``, a state this schema already uses.
-    """
+def test_waveguide_plan_reports_a_port_pair_only_where_it_is_not_mirrored():
     from tests import _waveguide_chain_battery_fixture as F
 
     sim = F.build_simulation("thru", F.DX_LADDER[0])
-    plan = plan_simulation_mesh(sim, n_steps=4, sparameter_calculator="waveguide")
-    rows = [r for r in plan.support_checks
-            if r["source"] == "sparameter_preflight"]
-    assert rows
-    info_rows = [r for r in rows if "mirror audit" in r["message"]]
-    assert info_rows and all(r["status"] == "info" for r in info_rows), rows
-    assert any(r["status"] == "warn" and "T/tau_far" in r["message"]
-               for r in rows), rows
-    assert not any(r["status"] == "fail" for r in rows), rows
+
+    def rows():
+        plan = plan_simulation_mesh(sim, n_steps=4, sparameter_calculator="waveguide")
+        return [(r["status"], r["message"]) for r in plan.support_checks if r["source"] == "sparameter_preflight"]
+
+    mirrored = rows()
+    assert ["T/tau_far" in message for _, message in mirrored] == [True, True], mirrored
+    port = sim._waveguide_ports[1]
+    sim._waveguide_ports[1] = dataclasses.replace(port, x_position=port.x_position - F.DX_LADDER[0])
+    moved = [status for status, message in rows() if "mirror audit" in message]
+    assert moved == ["warn"] * 4
 
 
 def test_plan_simulation_mesh_propagates_unexpected_sparam_errors(monkeypatch):
@@ -240,8 +236,56 @@ def test_simulation_plan_mesh_method_matches_function():
 
 
 def test_simulation_planner_refuses_profiles_the_solver_cannot_build():
-    """The domain lengths written as 1 * .005 are whole numbers of cells of dx, so the solved lengths equal the declared ones."""
-    sim = Simulation(freq_max=3e9, domain=(.006, 1 * .005, 1 * .005),  boundary="pec",
+    """An absorber on x needs its first cell as wide as dx; the lengths 1 * .005 are whole numbers of cells."""
+    sim = Simulation(freq_max=3e9, domain=(.006, 1 * .005, 1 * .005),
+                     boundary={"x": "cpml", "y": "pec", "z": "pec"},
                      dx=.005, dx_profile=np.array([.001, .002, .003]))
     with pytest.raises(ValueError, match=r"dx_profile\[0\].*boundary"):
         plan_simulation_mesh(sim, n_steps=4)
+
+
+def _absorber_widths(grid):
+    expected = {}
+    for face in grid.boundary_depths:
+        axis, side = face.name.split("_")
+        cells = np.asarray(grid.cells(axis))
+        n = face.realized
+        pad = cells[:n] if side == "lo" else cells[-1-n:-1]
+        expected[face.name] = float(pad.sum())
+    return expected
+
+
+def test_graded_absorber_report_uses_both_endpoint_cells_and_face_depths():
+    h = 1e-3
+    z = np.r_[.5, .5, .5, .5, .6, .8, np.ones(8), .8, .6, .5, .5, .5, .5] * h
+    sim = Simulation(freq_max=10e9, domain=(12*h, 12*h, z.sum()), dx=h,
+                     dz_profile=z, snap="declared")
+    plan = plan_simulation_mesh(sim)
+    assert plan.absorber["physical_thickness"]["z"] == pytest.approx(.008)
+    assert plan.absorber["physical_thickness_by_face"] == pytest.approx(
+        _absorber_widths(sim.freeze_mesh()), abs=1e-12)
+
+    z = z.copy()
+    z[-4:] = .75 * h
+    boundary = {
+        "x": "pec",
+        "y": {"lo": "pmc", "hi": "cpml", "hi_thickness": 10},
+        "z": {"lo": "cpml", "hi": "cpml", "lo_thickness": 12, "hi_thickness": 6},
+    }
+    sim = Simulation(freq_max=10e9, domain=(12*h, 12*h, z.sum()), dx=h,
+                     dz_profile=z, boundary=boundary, snap="declared")
+    absorber = json.loads(sim.plan_mesh().to_json())["absorber"]
+    assert absorber["physical_thickness_by_face"] == pytest.approx(
+        _absorber_widths(sim.freeze_mesh()), abs=1e-12)
+    assert absorber["physical_thickness"] == pytest.approx(
+        {"x": 0., "y": .010, "z": .0045}, abs=1e-12)
+    assert set(absorber["disabled_faces"]) == {"x_lo", "x_hi", "y_lo"}
+
+
+@pytest.mark.parametrize("boundary", ["cpml", "pec"])
+def test_geometry_plan_absorber_matches_constructed_pad(boundary):
+    plan = plan_mesh(_geometry(), (1e9, 3e9), materials=_materials(), boundary=boundary,
+                     dx_override=.001, margin_override=0.)
+    grid = Simulation(**plan.to_sim_kwargs(), snap="declared").freeze_mesh()
+    assert plan.absorber["physical_thickness_by_face"] == pytest.approx(
+        _absorber_widths(grid), abs=1e-12)

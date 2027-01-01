@@ -209,7 +209,7 @@ def _build_guided(probe=False):
     sim = Simulation(
         freq_max=0.25 * _C0 / a,
         domain=(domain_x, domain_y, dx), dx=dx,
-        boundary=BoundarySpec.uniform("upml"),
+        boundary=BoundarySpec.uniform("cpml"),
         cpml_layers=cpml_n, mode="2d_tmz",
     )
     sim.add_material("wg", eps_r=_EPS_WG)
@@ -257,7 +257,7 @@ def test_issue169_decay_reaches_flux_converged_value(monkeypatch):
     """run_until_decay on a guided eps=12 sim must reach the converged flux.
 
     RESOLVED by Criterion A (total interior-domain-energy decay). On absorbing
-    boundaries (upml here) the stop now gates on the whole-domain energy
+    boundaries (cpml here) the stop now gates on the whole-domain energy
     ``U = sum(E^2 + H^2)`` over the non-CPML interior, declared decayed once
     ``U < decay_by * peak_U`` on ``decay_energy_consecutive`` (default 2)
     consecutive checks. Unlike the old single-cell point-field stop — which

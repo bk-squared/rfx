@@ -13,7 +13,6 @@ from rfx.measurement import port_s_from_record
 from tests.contracts.run_forward_census import (
     BUILDERS, SOURCE, base_scene, build_p_waveguide,
 )
-from tests.contracts.test_graded_port_reference import constant_scene
 from tests.unit.nonuniform.test_nu_wire_port_lane_parity import (
     FREQS, PORT_Y, PORT_Z, _build,
 )
@@ -38,18 +37,18 @@ def _before_step(*args, **kwargs):
 
 
 def test_low_level_all_passive_record_refuses():
-    spec = SimpleNamespace(impedance=50., excite=False)
+    spec = SimpleNamespace(impedance=50., excite=False, source=None)
     for wire in (False, True):
         channels = [(jnp.ones(3, dtype=jnp.complex64),) * (5 if wire else 3)]
         with pytest.raises(ValueError, match=REFUSAL):
-            port_s_from_record(channels, [spec], wire_mode=wire)
+            port_s_from_record(channels, [spec], wire_mode=wire, dt=1e-12)
 
 
 def test_plain_source_refused_before_stepping(monkeypatch):
     monkeypatch.setattr(jax.lax, "scan", _before_step)
     monkeypatch.setattr(jax.lax, "while_loop", _before_step)
     with pytest.raises(ValueError, match=REFUSAL):
-        _scene().forward(n_steps=64, port_s11_freqs=BINS, skip_preflight=True)
+        _scene(single=True).forward(n_steps=64, port_s11_freqs=BINS, skip_preflight=True)
 
 
 @pytest.mark.parametrize("mesh,entry,wire", [
@@ -62,8 +61,7 @@ def test_plain_source_refused_before_stepping(monkeypatch):
 def test_explicit_main_record_refuses(mesh, entry, wire, illumination, monkeypatch):
     monkeypatch.setattr(jax.lax, "scan", _before_step)
     monkeypatch.setattr(jax.lax, "while_loop", _before_step)
-    sim = _scene(mesh, wire=wire, illumination=illumination,
-                 single=entry == "run")
+    sim = _scene(mesh, wire=wire, illumination=illumination, single=True)
     requests = ([{"port_s11_freqs": BINS}] if entry == "forward" else
                 [{"compute_s_params": True}, {"s_param_freqs": BINS}])
     for request in requests:
@@ -99,6 +97,11 @@ def test_all_passive_drive_scan_forms_every_column(mesh, wire):
     assert not any("needs a driven port" in str(w.message) for w in caught)
     pairs = result.wire_port_sparams if wire else result.lumped_port_sparams
     assert len(pairs) == 2
+    forward = np.asarray(_scene(mesh, wire=wire, illumination="none").forward(
+        n_steps=64, skip_preflight=True, port_s11_freqs=BINS).s_params)
+    if mesh == "graded":
+        np.testing.assert_array_equal(forward, result.s_params)
+    np.testing.assert_allclose(forward, result.s_params, rtol=0, atol=1e-4 * np.abs(forward).max())
 
 
 def test_graded_all_passive_wire_default_scans_without_refusal():
@@ -186,17 +189,16 @@ def test_graded_multi_device_default_and_explicit(wire, monkeypatch):
         result = _scene("graded", wire=wire).run(
             n_steps=64, skip_preflight=True, devices=devices)
     assert result.s_params is None and result.sparam_time_records
-    assert sum("A passive port's S column needs a drive of its own" in str(w.message)
-               for w in caught) == int(wire)
+    assert sum("do not support plain sources" in str(w.message)
+               for w in caught) == 1
     assert not any("Lumped/wire S needs a driven port" in str(w.message) for w in caught)
     monkeypatch.setattr(jax.lax, "scan", _before_step)
     monkeypatch.setattr(jax.lax, "while_loop", _before_step)
     for entry in ("run", "forward"):
         request = (dict(compute_s_params=True, devices=devices) if entry == "run"
                    else dict(port_s11_freqs=BINS, distributed=True, devices=devices))
-        error, message = ((NotImplementedError, "A passive port's S column needs a drive")
-                          if entry == "run" else (ValueError, REFUSAL))
-        with pytest.raises(error, match=message):
+        from rfx.errors import RfxUnsupported
+        with pytest.raises(RfxUnsupported, match="do not support plain sources"):
             getattr(_scene("graded", wire=wire), entry)(
                 n_steps=64, skip_preflight=True, **request)
 
@@ -241,23 +243,10 @@ def test_driven_and_passive_output_matches_main(mesh):
     result = sim.forward(n_steps=150, skip_preflight=True, port_s11_freqs=run.freqs)
     actual = np.asarray(result.s_params)
     assert actual.dtype == np.complex64
-    assert np.isfinite(actual[:, 0]).all() and np.isnan(actual[:, 1]).all()
+    assert np.isfinite(actual).all()
+    np.testing.assert_allclose(actual, run.s_params, rtol=0, atol=1e-4 * np.max(np.abs(run.s_params)))
     main = MAIN_DRIVEN_COLUMN[mesh]
     expected = np.asarray(main["col0_re"]) + 1j * np.asarray(main["col0_im"])
     scale = np.max(np.abs(expected))
     np.testing.assert_allclose(actual[:, 0], expected.reshape(actual[:, 0].shape),
                                rtol=0, atol=1e-5 * scale)
-
-
-def test_mixed_uniform_record_selects_the_driven_family():
-    sim = constant_scene(False, "wire")
-    sim.add_port((6/1024, 3/1024, 2/1024), "ez", impedance=75., excite=False)
-    result = sim.forward(n_steps=32, skip_preflight=True, port_s11_freqs=BINS)
-    assert result.s_params.shape == (1, 1, 3)
-    assert result.lumped_port_sparams and result.wire_port_sparams
-    assert result.sparam_read_ids.ids == ("port:0:mode:0",)
-    (meta, accs), = result.wire_port_sparams
-    v_port, i = np.asarray(accs[3]), np.asarray(accs[1])
-    expected = (v_port - meta.impedance * i) / (v_port + meta.impedance * i)
-    np.testing.assert_allclose(np.asarray(result.s_params)[0, 0], expected, rtol=1e-5)
-    assert np.all(np.abs(expected) > 0.9)

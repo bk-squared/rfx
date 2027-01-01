@@ -52,10 +52,38 @@ def refuse_bare_waveguide_edges(sim, grid, *, lane, conformal_weights=_DEFAULT):
         _check_edges(sim, grid, masks, lane)
 
 
-def default_conformal_weights(sim, grid, root):
+def refuse_walls_missing_from_reference(sim, grid, reference, *, normalize):
+    """Refuse ``normalize=True`` or ``"flux"`` where the empty guide it divides by would not be a guide.
+
+    That reference keeps the walls of the domain and nothing that was drawn. *reference* builds it; it is
+    asked for only when the domain faces alone do not close every aperture.
+    """
+    with jax.ensure_compile_time_eval():
+        if not any(_bare_edges(sim, grid, {})):
+            return
+    try:
+        refuse_bare_waveguide_edges(reference(), grid, lane="reference")
+    except ValueError:
+        name, bare = next(_bare_edges(sim, grid, {}))
+        way = ("Make the domain as wide as the guide and declare its faces PEC, or use a uniform mesh with "
+               "normalize=False." if sim._uses_nonuniform_mesh else
+               "Use normalize=False, or normalize='flux' with port_reference_sims=[...]: one model per port that "
+               "keeps that port's guide walls, carried straight through, and leaves out the device. Where the guides "
+               "at the ports differ in width there is no such model; use normalize=False.")
+        raise RfxRefusal(
+            f"compute_waveguide_s_matrix(normalize={normalize!r}) divides by a second run of the empty guide, "
+            f"and that run has only the walls of the domain. Waveguide port {name!r} is closed by metal drawn "
+            "inside the domain (" + "; ".join(edge.partition(",")[0] for edge in bare)
+            + f"), so the reference wave would spread past those walls and S would be wrong. {way}") from None
+
+
+def default_conformal_weights(sim, grid, root=None):
     """Weights run() forms when ``conformal_pec`` follows Boundary(conformal=True)."""
     if sim._uses_nonuniform_mesh or not sim._boundary_spec.conformal_faces():
         return None
+    if root is None:
+        from rfx.model.conductors import realized_conductors
+        root = realized_conductors(sim, grid)
     pec_shapes = root.assembly[4]
     if not pec_shapes:
         return None
@@ -72,6 +100,17 @@ def default_conformal_weights(sim, grid, root):
 
 
 def _check_edges(sim, grid, masks, lane):
+    for name, bare in _bare_edges(sim, grid, masks):
+        raise ValueError(
+            f"{lane}: Waveguide port {name!r} has bare aperture edges: "
+            + "; ".join(bare)
+            + ". Draw a PEC wall on each aperture edge, or make the domain cross-section "
+            "equal to the aperture and declare its transverse faces PEC. The TE mode "
+            "requires conductors at its aperture edges on both meshes.")
+
+
+def _bare_edges(sim, grid, masks):
+    """Name of each port with an aperture edge that no conductor covers, and those edges."""
     from rfx.geometry.rasterize_grid import _axis_node_positions
     from rfx.model.graded_grid import position_to_index
     from rfx.runners.nonuniform import _range_to_slice_nu
@@ -89,13 +128,10 @@ def _check_edges(sim, grid, masks, lane):
         spans = {}
         for a in transverse:
             axis = "xyz"[a]
-            requested = getattr(entry, f"{axis}_range")
             if sim._uses_nonuniform_mesh:
-                spans[a], _ = _range_to_slice_nu(grid, axis, requested)
+                spans[a], _ = _range_to_slice_nu(grid, axis, getattr(entry, f"{axis}_range"))
             else:
-                spans[a], _ = sim._range_to_slice(
-                    requested, sim._domain[a], float(host_cells(grid, axis)[0]), grid.shape[a],
-                    getattr(grid, f"pad_{axis}_lo"), getattr(grid, f"pad_{axis}_hi"))
+                spans[a], _ = sim._waveguide_axis_slice(entry, grid, axis)
         bare = []
         for a in transverse:
             axis = "xyz"[a]
@@ -121,9 +157,4 @@ def _check_edges(sim, grid, masks, lane):
                 bare.append(f"{axis}_{side} node plane {nodes[axis][plane] * 1e3:.9g} mm, "
                             f"nearest conductor distance {distance}")
         if bare:
-            raise ValueError(
-                f"{lane}: Waveguide port {entry.name or number!r} has bare aperture edges: "
-                + "; ".join(bare)
-                + ". Draw a PEC wall on each aperture edge, or make the domain cross-section "
-                "equal to the aperture and declare its transverse faces PEC. The TE mode "
-                "requires conductors at its aperture edges on both meshes.")
+            yield entry.name or number, bare

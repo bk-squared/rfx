@@ -56,7 +56,9 @@ def test_e14_internal_sample_helpers():
 
 
 def test_e17_waveguide_conformal():
-    from tests.contracts.float64_value_reference import assert_spacings, conformal_reference, clamp_reference
+    from tests.contracts.float64_value_reference import (
+        assert_spacings, clamp_reference, conformal_reference,
+    )
     with jax.enable_x64():
         rows = capture('conformal-guide')
         observed = [value for _, value in rows['default_conformal_weights'] if value is not None]
@@ -67,12 +69,12 @@ def test_e17_waveguide_conformal():
             lengths, areas = conformal_reference(samples)
             lengths = tuple(a[table.sc_lattice_slice] for a in lengths)
             areas = tuple(a[table.sc_lattice_slice] for a in areas)
-            expected = clamp_reference(lengths, areas)
+            physical = table.sc_physical_slice
+            expected = tuple(a[physical] for a in clamp_reference(lengths, areas))
             for actual, raw, reference in zip(actual_lengths, lengths, expected):
-                physical = table.sc_physical_slice
-                bound = (reference < raw)[physical]
-                assert_spacings(np.asarray(actual)[~bound], reference[physical][~bound], 8)
-                assert_spacings(np.asarray(actual)[bound], reference[physical][bound], 64)
+                bound = reference < raw[physical]
+                assert_spacings(np.asarray(actual)[~bound], reference[~bound], 8)
+                assert_spacings(np.asarray(actual)[bound], reference[bound], 64)
         for arrays in observed:
             assert all(a.dtype == jnp.float64 for a in arrays)
 
@@ -173,10 +175,10 @@ def test_e14_public_msl_pinned():
         with observe() as rows:
             result = sim.run(n_steps=2, compute_s_params=False, conformal_pec='cut_cell_floor')
             jax.block_until_ready(result)
-        calls = rows['port_drive_waveform']
-        assert calls
-        for local, _ in calls:
-            assert type(local['grid'].dt) is float
-            times = np.arange(local['n_steps'], dtype=np.float64)*local['grid'].dt
+        calls = rows['drive_samples']
+        assert calls and rows['port_drive_waveform']
+        for local, samples in calls:
+            assert type(local['dt']) is float
+            times = np.arange(local['n_steps'], dtype=np.float64)*local['dt']
             assert_value(local['times'], times, 0)
-            assert_value(local['samples'], gaussian(times, local['excitation']), 307)
+            assert_value(samples, gaussian(times, local['excitation']), 307)

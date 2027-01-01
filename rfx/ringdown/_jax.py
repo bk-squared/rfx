@@ -1,4 +1,4 @@
-"""The ring-down completion as a JAX map whose derivative is right.
+"""Ring-down completion with a frozen first-order pole derivative.
 
 Physics. After the pulse, every port voltage and current is a finite sum of the
 same damped oscillations, ``y_n = sum_k r_k lambda_k**n``; the completion
@@ -19,11 +19,17 @@ The map, ``y (n, C) -> completed spectra (nf, C)``, is the research lane's E3':
 * DERIVATIVE of the poles: the Gauss-Newton implicit derivative at ``s0`` with
   the Jacobian and the channel weights frozen at their primal values,
   ``s(y) = s0 + Dmat (y - stop_gradient(y))``, ``Dmat dy`` the least-squares
-  solution of ``A ds = W^(1/2) dy`` with ``A = W^(1/2) P_B^perp D`` (variable
+  solution of ``A ds = W^(1/2) P_B^perp F(dy)`` with
+  ``A = W^(1/2) P_B^perp D`` (variable
   projection, Kaufman's Jacobian, ``D[:, ch, k] = F(t exp(s_k t)) c_k,ch``,
-  ``W`` the squared inverse-RMS(F(y)) channel weights) held constant. D1
-  retains its original-window arithmetic. The right-hand side is zero
-  in value, so ``s(y) == s0`` bit for bit.
+  ``W`` the squared inverse-RMS(F(y)) channel weights) held constant. For
+  D>1 the optional guard data restore dropped eigenvalues to B, D and the
+  frozen residue solve for this step only. Only the original joint poles
+  move in the refit. This agrees with model tangents at zero residual
+  in the augmented fit. D1 retains its original-window arithmetic for the
+  value; its derivative also fits the growing poles the value leaves out.
+  The original zero step supplies the value even if the guard derivative
+  is refused, so ``s(y) == s0`` bit for bit.
 * RESIDUES re-fitted differentiably at ``s(y)`` (QR of the traced basis).
 * TAIL. ``1 - lambda z = -expm1(s dt + log z)``: near a resonance the two
   imaginary parts, each about ``omega dt``, cancel to about ``alpha dt``, so in
@@ -32,14 +38,19 @@ The map, ``y (n, C) -> completed spectra (nf, C)``, is the research lane's E3':
   ``s0 dt + log z`` in float64 with the poles; the device adds only the
   zero-valued ``ds dt``, so the value keeps float32's relative precision at
   any Q and the derivative is unchanged.
+* PHASE. In complex64 the product ``s t`` loses ``omega t 2**-24`` rad, which
+  grows with the record. The host also sends each pole's turns per step as the
+  DFT kernel's 64-bit fixed-point words; every basis row, filter gain,
+  reference and the tail's ``lambda**n`` take their phase from the whole step
+  number. Double precision keeps the direct product.
 
 Static shapes. ``jax.jit`` needs a fixed pole count: the host returns ``k_max``
 poles, the real ones first, padded with an inert pole (``lambda = 0.5`` per
 step) and a mask. Every least-squares problem is solved on
 ``[A * mask; diag(1 - mask)]`` against ``[b; 0]``: a padded column is a unit
 vector in its own extra row, so the real columns see exactly their unpadded
-problem, and the solution is multiplied by the mask, so a padded residue and a
-padded pole derivative are exactly 0.0 in value and in derivative.
+problem. Guard poles occupy spare slots only during the derivative solve.
+For an accepted step the padded residues and pole derivatives are zero.
 
 Transport. The window goes to the host as ``uint32`` words of its samples and
 the poles come back as ``uint32`` words of their real and imaginary parts
@@ -58,6 +69,7 @@ float64 and cast.
 from __future__ import annotations
 
 import inspect
+from typing import NamedTuple
 import warnings
 from hashlib import sha256
 
@@ -74,6 +86,39 @@ STATUS_TRACED_POLE_STEP_RANK = 6
 STATUS_TRACED_FIT_NONFINITE = 7
 STATUS_JOINT_CAPACITY = 8
 STATUS_JOINT_BASIS_RANK = 9
+STATUS_GUARD_CAPACITY = 10
+STATUS_GUARD_RANK = 11
+STATUS_GUARD_NONFINITE = 12
+
+
+@jax.tree_util.register_pytree_node_class
+class _WindowRecords(tuple):
+    """Main and long coefficient records with separate derivative status leaves."""
+
+    derivative_status: object
+
+    def __new__(cls, records, derivative_status):
+        pair = super().__new__(cls, records)
+        pair.derivative_status = derivative_status
+        return pair
+
+    def __getnewargs__(self):
+        return tuple(self), self.derivative_status
+
+    def tree_flatten(self):
+        return (tuple(self), self.derivative_status), None
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        return cls(*children)
+
+
+class HostPhases(NamedTuple):
+    """``tail_arg`` with the phase words ``(4, K)`` of the poles and of the guard poles."""
+
+    tail_arg: jax.Array
+    turns: jax.Array
+    guard_turns: jax.Array | None = None
 
 
 def working_dtypes():
@@ -94,7 +139,32 @@ def _callback_keywords():
     return {"vectorized": False}
 
 
-def host_poles(identify_window, window, k_max, dt, freqs):
+def _replicated_like(array):
+    """Return the replica layout for a concrete multi-device identification window."""
+    while hasattr(array, "primal"):
+        array = array.primal
+    if isinstance(array, jax.core.Tracer):
+        return None
+    sharding = getattr(array, "sharding", None)
+    if sharding is None or len(sharding.device_set) == 1:
+        return None
+    if isinstance(sharding, jax.sharding.NamedSharding):
+        return jax.sharding.NamedSharding(sharding.mesh, jax.sharding.PartitionSpec())
+    return jax.sharding.NamedSharding(
+        jax.sharding.Mesh(np.asarray(sharding._device_assignment), ("d",)),
+        jax.sharding.PartitionSpec())
+
+
+def _window_callback(window, host, shapes, *inputs):
+    """Run on one device and replicate every output before decoding its words."""
+    target = _replicated_like(window)
+    if target is not None:
+        inputs = jax.device_put(inputs, target.mesh.devices.flat[0])
+    outputs = jax.pure_callback(host, shapes, *inputs, **_callback_keywords())
+    return outputs if target is None else jax.device_put(outputs, target)
+
+
+def host_poles(identify_window, window, k_max, dt, freqs, *, guard=False):
     """``(s, mask, status, tail_arg, count)`` from the host, traced constants.
 
     ``identify_window(w)`` gets the window as a numpy array of the traced
@@ -109,25 +179,34 @@ def host_poles(identify_window, window, k_max, dt, freqs):
     :data:`STATUS_OVER_BUDGET` (more than ``k_max`` poles), on either failure
     with an all-zero mask; and ``tail_arg (nf, k_max)``, ``s dt + log z`` at
     ``freqs`` formed in float64 on the host and then cast (see the module
-    docstring, TAIL). ``count`` is the active joint count before padding or budget
+    docstring, TAIL). In single precision it comes as :class:`HostPhases`,
+    with the phase words of the poles; :func:`completion` takes it as it is. ``count`` is the active joint count before padding or budget
     rejection, or -1 if identification raised; it survives an empty failure mask.
+    With ``guard=True``, append the derivative-only poles and mask in unused
+    slots starting at count, the full dropped count and a capacity flag.
+    On overflow no partial guard basis is returned.
+
+    On a concrete mesh, place the callback input on one device before
+    broadcasting its outputs. Reinterpreting a maximal callback output
+    as replicated can leave the other devices with empty pole masks.
     """
-    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=False)
+    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=False, guard=guard)
 
 
 _DEFAULT_HOST_POLES = host_poles
 
 
-def _host_poles_with_digest(identify_window, window, k_max, dt, freqs):
+def _host_poles_with_digest(identify_window, window, k_max, dt, freqs, *, guard=False):
     if host_poles is not _DEFAULT_HOST_POLES:
-        return (*host_poles(identify_window, window, k_max, dt, freqs), None)
-    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=True)
+        return (*host_poles(identify_window, window, k_max, dt, freqs, guard=guard), None)
+    return _host_poles_callback(identify_window, window, k_max, dt, freqs, with_digest=True, guard=guard)
 
 
-def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_digest):
+def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_digest, guard=False):
     import jax
     import jax.numpy as jnp
 
+    from rfx.measurement.dft import _words
     from rfx.ringdown import IdentificationMemoryRefused
 
     rdt, cdt = working_dtypes()
@@ -140,6 +219,10 @@ def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_dige
     inert = complex(np.log(INERT_LAMBDA)) / dt
     logz = -2j * np.pi * np.asarray(freqs, dtype=np.float64) * dt
     nf = int(logz.size)
+
+    def turns(s):
+        """Host phase words of the poles, none where the caller works in float64."""
+        return () if n_words > 1 else (_words(-s.imag / (2.0 * np.pi), dt, 0.0),)
 
     def words(z):
         """Complex float64 values as uint32 words of their working-precision parts."""
@@ -156,6 +239,7 @@ def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_dige
         s_out = np.full(K, inert, dtype=np.complex128)
         mask = np.zeros(K, dtype=np.int32)
         status = STATUS_OK
+        identified = None
         try:
             identified = identify_window(w)
             if isinstance(identified, tuple) and len(identified) == 3:
@@ -177,27 +261,48 @@ def _host_poles_callback(identify_window, window, k_max, dt, freqs, *, with_dige
         if s.size:
             mask[:s.size] = np.where(np.asarray(role) == 1, 3, np.where(complete, 1, 2))
         arg = s_out[None, :] * dt + logz[:, None]
-        return (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
-                np.asarray(count, dtype=np.int32)) + digest
+        result = (words(s_out), mask, np.asarray(status, dtype=np.int32), words(arg),
+                  np.asarray(count, dtype=np.int32), *turns(s_out))
+        if not guard:
+            return result + digest
+        dropped = np.asarray(getattr(identified, "s_guard", ()), np.complex128).ravel()
+        overflow = dropped.size > 0 and count + dropped.size > K
+        s_guard = np.full(K, inert, dtype=np.complex128)
+        guard_mask = np.zeros(K, dtype=np.int32)
+        if status == STATUS_OK and not overflow:
+            slots = slice(count, count + dropped.size)
+            s_guard[slots] = dropped
+            guard_mask[slots] = 1
+        return (*result, words(s_guard), guard_mask, np.int32(dropped.size), np.bool_(overflow), *turns(s_guard)) + digest
 
     w_in = jax.lax.bitcast_convert_type(jax.lax.stop_gradient(window), jnp.uint32)
-    shapes: tuple = (
+    shapes: tuple[jax.ShapeDtypeStruct, ...] = (
         jax.ShapeDtypeStruct((K, 2, n_words), jnp.uint32),
         jax.ShapeDtypeStruct((K,), jnp.int32),
         jax.ShapeDtypeStruct((), jnp.int32),
         jax.ShapeDtypeStruct((nf, K, 2, n_words), jnp.uint32),
-        jax.ShapeDtypeStruct((), jnp.int32),
-    )
+        jax.ShapeDtypeStruct((), jnp.int32))
+    phase_words = (jax.ShapeDtypeStruct((4, K), jnp.uint32),) if n_words == 1 else ()
+    shapes += phase_words
+    if guard:
+        shapes += (shapes[0], shapes[1], shapes[4], jax.ShapeDtypeStruct((), jnp.bool_), *phase_words)
     if with_digest:
         shapes += (jax.ShapeDtypeStruct((8,), jnp.uint32),)
-    s_words, mask_i, status, arg_words, count, *digest = jax.pure_callback(
-        host, shapes, w_in, **_callback_keywords())
+    s_words, mask_i, status, arg_words, count, *extra = _window_callback(
+        window, host, shapes, w_in)
 
     def from_words(x):
         parts = jax.lax.bitcast_convert_type(x[..., 0] if n_words == 1 else x, rdt)
         return jax.lax.complex(parts[..., 0], parts[..., 1]).astype(cdt)
 
-    return (from_words(s_words), mask_i, status, from_words(arg_words), count, *digest)
+    tail_arg = from_words(arg_words)
+    if phase_words:
+        pole_turns, *extra = extra
+        tail_arg = HostPhases(tail_arg, pole_turns, extra.pop(4) if guard else None)
+    result = from_words(s_words), mask_i, status, tail_arg, count
+    if guard:
+        return (*result, from_words(extra[0]), *extra[1:])
+    return (*result, *extra)
 
 
 
@@ -218,8 +323,11 @@ def _qr_masked(A, mask):
     scaling does not change a full-rank least-squares solution, so treating it
     as a constant leaves the derivative unchanged) and 1 on padded columns.
     """
+    from functools import partial
+
     import jax
     import jax.numpy as jnp
+    from rfx.core.jax_utils import one_matrix_per_call
     mask = jnp.real(mask)
     A = A * mask.astype(A.dtype)[None, :]
     norms = jnp.sqrt(jnp.sum(jnp.abs(A) ** 2, axis=0))
@@ -227,7 +335,7 @@ def _qr_masked(A, mask):
     aug = jnp.diag((1.0 - mask).astype(A.dtype))
     A_aug = jnp.concatenate([A / norms.astype(A.dtype)[None, :], aug], axis=0)
     with jax.default_matmul_precision("highest"):
-        Q, R = jnp.linalg.qr(A_aug, mode="reduced")
+        Q, R = one_matrix_per_call(partial(jnp.linalg.qr, mode="reduced"))(A_aug)
     return Q, R, norms
 
 
@@ -311,7 +419,7 @@ def _pole_step_jvp(primals, tangents):
 
 
 def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
-               mutation=None, return_aux=False, factors=()):
+               mutation=None, return_aux=False, factors=(), guard=None):
     """Completed spectra of the record ``y (n, C)`` (samples 0..n-1).
 
     ``s0, mask, tail_arg`` come from :func:`host_poles` for the window
@@ -330,8 +438,16 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     ``aux['fit_status']`` is private; callback poles and masks survive a
     residue refusal. D1 executes its existing numerical path without checks.
 
-    Derivatives. First derivatives follow that frozen surrogate, as does every derivative of
-    an objective that reads no completed output. The poles move by a
+    Derivatives. For D>1, ``guard`` is the four extra outputs of
+    ``host_poles(guard=True)``. If any eigenvalues were dropped, the frozen
+    pole derivative jointly fits them with the original columns. On D=1
+    nothing is dropped, but the value fits no discarded growing pole; the
+    pole derivative jointly fits those with the kept ones
+    (:mod:`rfx.ringdown._growing_step`). The
+    residue refit and tail use only the original columns. Capacity, rank
+    or finiteness failure of the augmented step gives a NaN derivative
+    and a separate ``aux['derivative_status']``, preserving the value.
+    With no drops the original step supplies the derivative. The poles move by a
     first-order step (:func:`_pole_step`), so an entry of a second-order form
     (``jax.hessian``, or ``jax.grad``, ``jax.jvp``, ``jax.jacfwd``,
     ``jax.jacrev`` nested) that needs the completed spectrum's second
@@ -364,19 +480,32 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
 
     from rfx.measurement.ringdown_blocked import fit_window
 
+    clock, turns = {}, None
+    if isinstance(tail_arg, HostPhases):
+        tail_arg, turns, guard_turns = tail_arg
+        clock = {'turns': jnp.where(mask > 0, turns, 0), 'guard_turns': guard_turns}
     fit_poles = jnp.where(mask > 0, s0, jnp.log(INERT_LAMBDA)/dt)
+    growing = None
+    if not factors:
+        from rfx.ringdown._growing_step import with_growing
+
+        def growing(y, ds):
+            return with_growing(y, ds, s0, dt, mask > 0, role == 1, turns)
     fitted = fit_window(Yw, fit_poles, dt, mask_c, pole_step=_pole_step,
-                        constant_poles=mutation == "poles_constant", factors=factors, return_bounded=bool(factors))
+                        constant_poles=mutation == "poles_constant", factors=factors,
+                        return_bounded=bool(factors), guard=guard, growing=growing, **clock)
+    if factors and guard is not None:
+        fitted, derivative_status = fitted
     if factors:
         s, c, c0, ds, fit_status = fitted[:5]
     else:
-        s, c, c0, ds = fitted
+        (s, c, c0, ds), others = fitted
         fit_status = jnp.asarray(STATUS_OK, jnp.int32)
-        s = jnp.where(role == 1, s0, s)
+        s = jnp.where(role == 1, s0 + others, s)
     from rfx.measurement.ringdown_joint import JointCoefficients
     reference = jax.lax.stop_gradient(jnp.where(s0.real > 0, (len(Yw)-1)*dt, 0.))
     filtered = fitted[5] if len(fitted) == 6 else c*jnp.exp(s*reference)[:, None]
-    raw, raw_status = traced_raw(Yw, s, dt, joint_active.astype(cdt))
+    raw, raw_status = traced_raw(Yw, s, dt, joint_active.astype(cdt), turns)
     if not factors:
         filtered = raw
     if factors:
@@ -391,7 +520,8 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     if plain is None:
         plain = plain_dft(y, dt, freqs)
     spectra = plain + tail_dft(s, c, n_start, n - 1, dt, freqs,
-                               None if mutation == "device_tail_arg" else tail_arg, mask=tail_mask)
+                               None if mutation == "device_tail_arg" else tail_arg, mask=tail_mask,
+                               **({} if turns is None else {"turns": turns}))
     if factors:
         completion_finite = jnp.all(jnp.isfinite(plain)) & ((fit_status != STATUS_OK) | jnp.all(jnp.isfinite(spectra)))
         fit_status = jnp.where(~completion_finite,
@@ -403,10 +533,12 @@ def completion(y, dt, freqs, n_start, s0, mask, tail_arg, *, plain=None,
     aux = {"s_pencil": s0, "mask": mask, "delta_s": ds, "s": s, "c": c, "c0": c0,
            "n_real": jnp.sum(mask), "k_max": K, "n_start": n_start, "n_record": n,
            "fit_status": fit_status, "coefficient_record": record}
+    if factors and guard is not None:
+        aux["derivative_status"] = derivative_status
     return spectra, aux
 
 
-def traced_raw(y, s, dt, mask):
+def traced_raw(y, s, dt, mask, turns=None):
     """Raw joint LS with both moving-basis terms and bounded references.
 
     The supplied pole tangent includes G's filtered implicit pencil step.
@@ -418,7 +550,7 @@ def traced_raw(y, s, dt, mask):
     from rfx.measurement import ringdown_blocked as b
 
     frozen = jax.lax.stop_gradient(s)
-    geometry = b._filtered_geometry(frozen, dt, len(y), ())
+    geometry = b._filtered_geometry(frozen, dt, len(y), (), *(() if turns is None else (turns,)))
     plan = b._block_plan(len(y), 2*s.size+y.shape[1], s.dtype)
     blocks, norms, _, finite = b._filtered_factor(jax.lax.stop_gradient(y), frozen, dt, mask, geometry, plan)
     blocks = jax.tree_util.tree_map(jax.lax.stop_gradient, blocks)
@@ -472,6 +604,6 @@ def traced_diagnostics(y, s, dt, factors, coefficients, active):
 
     sizes = (jax.ShapeDtypeStruct(shape+(() if words_per_real == 1 else (words_per_real,)), jnp.uint32),
              jax.ShapeDtypeStruct(shape, jnp.bool_))
-    words, identified = jax.pure_callback(host, sizes, encode(y), encode(s), encode(coefficients),
-                                         jax.lax.stop_gradient(active), **_callback_keywords())
+    words, identified = _window_callback(
+        y, host, sizes, encode(y), encode(s), encode(coefficients), jax.lax.stop_gradient(active))
     return jax.lax.bitcast_convert_type(words, coefficients.real.dtype), identified

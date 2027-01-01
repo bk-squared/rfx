@@ -39,7 +39,7 @@ report = sim.preflight()
 if report.by_code("absorber_overlap") or report.by_code("ntff_near_field"):
     raise RuntimeError("move the NTFF box before running:\n" + report.format())
 
-result = sim.run(n_steps=1000)
+result = sim.run(n_steps=1500)
 
 theta = np.linspace(0, np.pi, 91)            # radians
 phi = np.linspace(0, 2 * np.pi, 72, endpoint=False)
@@ -66,14 +66,16 @@ The far field is a Fourier transform of the recorded surface fields, so the
 run must last until the fields have died out. rfx judges that from your probe
 records: when a run has an NTFF box, it warns if a probe is still ringing at
 the end, and warns that the check is missing if you added no probe. Put the
-probe where the field is live but not on the source cell.
+probe where the field is live but not on the source cell. To judge the far field in
+the directions you read instead of a probe, declare an `NTFFWitness`
+([how it works](/rfx/check/simulation-time/#how-the-checks-work)).
 
 ### Placing the box
 
 - Put every face between the radiator and the absorber, with clearance from
   both. Everything that is not vacuum must end inside the box, a dielectric
   board too: a face that passes through a board leaves the outer part of it out
-  of the pattern, and no message says so (see
+  of the pattern. The run then warns and names the body and the face (see
   [Known limitations](/rfx/support/known-limitations/)).
 - Preflight's `ntff_near_field` check warns when a face is closer than
   λ/2 to a source, port or tangentially overlapping geometry, and more
@@ -100,15 +102,10 @@ print(f"Directivity: {D[0]:.2f} dBi")   # a short dipole is about 1.76 dBi
 (D = 4π U_max / P_rad). Sample `theta` over [0, π] and `phi` over [0, 2π), as
 above. A single cut gives the wrong P_rad.
 
-Space `phi` evenly and leave out 2π (`endpoint=False`). The integral weights
-each φ sample by its spacing to its neighbours, so with `endpoint=True` the
-seam at 0 and 2π counts twice: N evenly spaced samples carry a total φ weight
-of 2π·N/(N − 1). For a pattern that does not change with φ, `directivity()`
-and `antenna_gain()` without `input_power` then read 10·log10(N/(N − 1)) dB
-low (0.35 dB at N = 13, 0.09 dB at N = 49), and `antenna_efficiency()` reads
-N/(N − 1) times high. Unevenly spaced φ samples also give a total weight other
-than 2π. Realized gain (`antenna_gain(..., input_power=...)`) does not
-integrate over the sphere and is unaffected.
+Let `phi` cover a full turn; the spacing may vary, and a sample at 2π that
+repeats the one at 0 is counted once. A single φ sample stands for a pattern
+that does not change with φ. Realized gain (`antenna_gain(..., input_power=...)`)
+does not integrate over the sphere and takes any angles.
 
 For optimization, `compute_far_field_jax(..., max_phase_bytes=4e9)` is the
 differentiable version. The byte budget splits the theta grid into chunks to
@@ -137,7 +134,7 @@ sim.add_port((.10, .10, .096), "ez", extent=.008, impedance=50.,
 sim.add_probe((.12, .10, .10), "ez")
 sim.add_ntff_box((.024,) * 3, (.176,) * 3, freqs=np.array([3e9]))
 meter = rfx.port_power(sim, port=0)
-result = sim.run(n_steps=1000, compute_s_params=False)
+result = sim.run(n_steps=1500, compute_s_params=False)
 theta = np.linspace(0, np.pi, 91)
 phi = np.linspace(0, 2 * np.pi, 72, endpoint=False)
 ff = rfx.compute_far_field(result.ntff_data, result.ntff_box, result.grid, theta, phi)
@@ -166,12 +163,69 @@ two cells wide and with their faces on nodes of every mesh: filament arms, as in
 example above, get thinner with every refinement. Radiation efficiency and gain on
 accepted power leave the mismatch out.
 
+## Arrays: one cell with periodic faces
+
+A model with periodic faces is one cell of an infinite array whose cells are fed
+in phase. Such an array radiates only toward broadside and, above one wavelength
+of pitch, toward its grating lobes. rfx sums the power of the cell over these
+directions, so `antenna_efficiency(ff, p.accepted)` is the efficiency of the array
+and not that of one cell alone.
+
+```python
+import numpy as np
+import rfx
+
+pitch, freqs = 0.018, np.arange(6e9, 12.5e9, 1e9)
+sim = rfx.Simulation(freq_max=15e9, domain=(.060, pitch, pitch), dx=1.5e-3, cpml_layers=12,
+                     boundary=dict(x="cpml", y="periodic", z="periodic"))
+sim.add_material("board", eps_r=2.2, sigma=0.05)  # S/m; for a tan δ: constant_loss_tangent
+sim.add(rfx.Box((.021, 0, 0), (.024, pitch, pitch)), material="pec")
+sim.add(rfx.Box((.024, 0, 0), (.030, pitch, pitch)), material="board")
+for lo, hi in ((.003, .006), (.012, .015)):
+    sim.add(rfx.Box((.030, .006, lo), (.033, .012, hi)), material="pec")
+sim.add_port((.030, .009, .006), "ez", extent=.006, impedance=50., radius=1e-4,
+             waveform=rfx.GaussianPulse(f0=10e9, bandwidth=.45))
+sim.add_probe((.045, .009, .009), "ez")
+sim.add_ntff_box((.012, 0, 0), (.048, pitch, pitch), freqs=freqs)
+meter = rfx.port_power(sim, port=0)
+result = sim.run(n_steps=5000, compute_s_params=False)
+broadside = np.array([np.pi / 2]), np.array([0.0])          # the open side is +x here
+ff = rfx.compute_far_field(result.ntff_data, result.ntff_box, result.grid, *broadside)
+p = meter(result, freqs)
+efficiency = rfx.antenna_efficiency(ff, p.accepted)
+realized_gain_per_cell = rfx.antenna_gain(ff, input_power=p.available)[:, 0, 0]
+```
+
+- **Let the box span the whole period**, from 0 to the end of the cell, when a board
+  or a ground plane runs through the periodic faces. A box inside the cell counts
+  only what it encloses; `ntff_cell_cut` names what it leaves out.
+- **Gain is per cell**: the gain of the array divided by its number of cells. It holds
+  toward broadside and the grating lobes. In other directions `E_theta` and
+  `E_phi` are the pattern of one cell with its currents in the array, and the array
+  itself does not radiate there.
+- `directivity(ff)` is taken toward the strongest lobe. No full sphere of angles is needed.
+- `ff.array_lobes` holds the lobes one by one: `direction`, `solid_angle`, `E_theta`
+  and `E_phi`. The share of a lobe in the radiated power is
+  `intensity * solid_angle / power` of it.
+- With one periodic axis the model is a row of feeds, and each lobe is a cone around it.
+- A frequency where a grating lobe just appears (pitch equal to the wavelength at
+  normal incidence) needs a long record: the wave along the array leaves it slowly.
+  The mesh also moves that frequency a little, so judge the efficiency a few
+  percent away from it, or refine the cells. At 14 cells per wavelength the new
+  lobe's own power reads 5 % high at 5 % above it and 2 % at 15 %.
+
+A lossless array of short feeds, with and without grating lobes, and one on a
+grounded board read an efficiency within 2 % of 1 on cells of 1.5, 1 and 0.75 mm
+from 6 to 14 GHz (`tests/oracle/test_array_lobes.py`).
+
 ## Radar cross section
 
 `compute_rcs` illuminates a target with a plane wave travelling along +x,
 records the scattered field on an NTFF box, and returns
 RCS(θ, φ) = 4π r² |E_scat|² / |E_inc|². It is a functional API: you pass a
 `Grid` and `MaterialArrays` holding the target, not a `Simulation`.
+The grid must be uniform: `compute_rcs` refuses a non-uniform (graded) grid
+at every incidence.
 
 ```python
 import jax.numpy as jnp
@@ -222,8 +276,9 @@ to that volume the staircase volume differs from the body's by up to ±0.3 dB,
 which moves the result by about as much,
 so a mesh series on such meshes need not converge (λ/40, λ/60, λ/80 did not show it);
 choose meshes whose filled-cell volume matches the body's. Above ka 1.00 the
-volume-matched meshes were not run. It is always taken from the plain run,
-whatever you set for `subtract_incident_reference`.
+volume-matched meshes were not run. It is taken from the plain run,
+whatever you set for `subtract_incident_reference`; only with
+`phase_reference` is the run without the target subtracted from it too.
 
 **Bistatic.** With the default `subtract_incident_reference=False`, the
 **bistatic pattern is not validated**: off-backscatter angles can be several
@@ -274,6 +329,9 @@ run otherwise, naming the faces that don't clear it.
   belongs to a strip of height 2 `dx`; scale by (L_z / (2 dx))² for a strip
   of height L_z.
 
+The wave always comes along +x, tilted by `theta_inc`. `phi_inc` is refused
+unless it is 0: to light the target from another side, turn the target.
+
 If you build an `NTFFBox` yourself around a plane-wave source, it too must
 surround the injected region; rfx refuses a box that doesn't.
 
@@ -302,7 +360,9 @@ plot_rcs(rcs, freq_idx=0, polar=True)                # polar cut, phi_idx = 0
 plot_rcs(rcs, freq_idx=0, polar=False)               # dBsm vs angle
 ```
 
-Both helpers return a matplotlib figure for one frequency and one φ cut. See
+Both helpers return a matplotlib figure for one frequency and one φ cut. A
+polar plot shows the cut at φ + 180 degrees on its other half when the result
+holds that angle; otherwise that half stays empty. See
 [Visualization & Result Analysis](/rfx/measure/plots-and-export/)
 for the other helpers.
 
@@ -338,7 +398,7 @@ Both solvers read slightly above the closed form: rfx by 0.41–0.61 % and
 The filament's pattern at 10 GHz, from rfx's far-field transform, follows the
 closed form for a uniform segment, sin²θ·[sin(½kl·cosθ)/(½kl·cosθ)]², to
 0.30 % of the peak. At this length that closed form differs from sin²θ by
-0.99 % of the peak. The directivity rfx integrates from its own pattern is
+0.82 % of the peak. The directivity rfx integrates from its own pattern is
 1.811 dBi, against 1.789 dBi from the closed form.
 
 <figure data-rfx="media">
@@ -357,10 +417,15 @@ part of this repository.
   patterns.
 - **`compute_rcs` warns that the record ends before the drive has passed the
   NTFF box** → raise `n_steps`. The step it names is the drive's end plus a
-  light-speed transit to the box, a geometric bound. Without that warning a
-  resonant target can still be ringing at the end of the record;
-  `compute_rcs` does not check this, so compare the RCS from two record
-  lengths.
+  light-speed transit to the box, a geometric bound.
+- **`compute_rcs` warns that the steps may be too few for `monostatic_rcs`** →
+  the target may still ring at the frequencies it names, or the record is too
+  short to tell. A number of steps in the warning is the shortest record that
+  can be judged, not one that is sure to be settled: raise `n_steps` until the
+  warning goes or two record lengths agree. The bound behind the warning is
+  conservative, so a value that has already settled can get it too.
+  `settling_witness` holds the verdict for each frequency. Only the
+  backscatter is judged; for other angles compare two record lengths.
 - **Directivity looks wrong** → sample the full sphere; a single cut gives
   the wrong total power.
 - **Box too close to the radiator or touching the absorber** → preflight
@@ -391,5 +456,5 @@ part of this repository.
 - **Reporting an RCS** → state the incident direction, polarization,
   observation angles and frequency band with it.
 
-The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)
+The [support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md)
 lists the current status of each far-field and RCS path.

@@ -222,17 +222,18 @@ class SheetSpec:
     with one fewer entry along the direction of each edge. Periodic input
     uses the unwrapped node plane before the edge origins are folded.
     ``drawn`` stores the transverse bounds, tolerance, and index-wrap length.
+    ``joints`` holds the extra edges on this plane that join the sheet to metal it touches inside a cell.
     """
     normal_axis: int
     plane: int
     footprint: object
     name: str | None = None
     unwrapped_footprint: object | None = None
-    end_rows: tuple = (None, None, None)
     drawn: tuple | None = None
     edge_u: np.ndarray | None = None
     edge_v: np.ndarray | None = None
     join_by_bounds: bool = True
+    joints: SheetSpec | None = None
 
     @classmethod
     def from_node_ranges(cls, grid_shape, *, normal_axis: int, plane: int,
@@ -340,17 +341,41 @@ class SheetSpec:
                     object.__setattr__(self, name, data)
 
 
+def with_joints(sheet):
+    """A sheet and, where it has joints, the sheet that holds them."""
+    joints = getattr(sheet, "joints", None)
+    return (sheet,) if joints is None else (sheet, joints)
+
+
+def joined_footprint(sheet, periodic, *, whole_rows=False):
+    """The nodes of a sheet and those its joints reach. With *whole_rows*, only end rows that are reached in full."""
+    joints = getattr(sheet, "joints", None)
+    if joints is None or not isinstance(sheet.footprint, SheetFootprint):
+        return sheet.footprint
+    own, joined = sheet.footprint.mask, joints.footprint.mask
+    if whole_rows:
+        reached = np.zeros_like(own)
+        around = [periodic[a] for a in range(3) if a != sheet.normal_axis]
+        for t in range(2):
+            for by in (-1, 1):
+                row = _shift(own, t, around, by, xp=np) & ~own
+                reached |= row & np.all(joined | ~row, axis=1 - t, keepdims=True)
+        joined = joined & reached
+    return SheetFootprint(sheet.footprint.shape, sheet.normal_axis, sheet.plane, own | joined)
+
+
 @dataclass(frozen=True)
 class WireSpec:
     """One PEC filament: the E edges of an axis-aligned lattice path (§1.4).
 
     ``edges`` is the ``(Mx, My, Mz)`` boolean triple naming the edges on the
     path — built by :func:`wire_path_edge_masks` from the path's node
-    indices. A wire owns no cell. Positive subcell radii are refused by
-    the PEC classifier; this is the legacy filament without a physical radius.
+    indices. A positive radius in metres sets the self field on neighbouring
+    edges and faces. Zero keeps the unmodified lattice filament.
     """
     edges: tuple
     name: str | None = None
+    radius: float = 0.0
 
 
 def wire_path_edge_masks(nodes, shape):
@@ -371,7 +396,11 @@ def wire_path_edge_masks(nodes, shape):
     pts = [tuple(int(v) for v in n) for n in nodes]
     if len(pts) < 2:
         raise ValueError("a PolylineWire filament needs at least two nodes")
-    for a, b in zip(pts[:-1], pts[1:]):
+    for i, (a, b) in enumerate(zip(pts[:-1], pts[1:])):
+        if a == b:
+            raise ValueError(
+                f"PolylineWire vertices {i} and {i + 1} fall on the same node {a} of this mesh. "
+                "Drop the redundant vertex or refine the mesh to separate the vertices.")
         moving = [ax for ax in range(3) if a[ax] != b[ax]]
         if len(moving) != 1:
             raise ValueError(
@@ -386,7 +415,7 @@ def wire_path_edge_masks(nodes, shape):
     return tuple(jnp.asarray(m) for m in masks)
 
 
-def wire_node_footprint(wires, shape=None):
+def wire_node_footprint(wires, shape=None, *, periodic=(False, False, False)):
     """NODE mask covered by ``wires`` — both end nodes of every path edge.
 
     A filament owns no cell, so ``pec_mask`` cannot carry it and an
@@ -397,11 +426,7 @@ def wire_node_footprint(wires, shape=None):
     joins node ``i`` to node ``i+1`` along axis ``c``, so the nodes are
     ``M_c | shift_bwd(M_c)`` unioned over the three components.
 
-    There is no ``periodic`` argument, for the same reason
-    :func:`wire_path_edge_masks` has none: a path is the list of edges the
-    caller named, and a wire meant to cross a seam is drawn as two legs.
-    The zero-padded shift is therefore exact at both rims — node 0 is an
-    endpoint of edge 0 only, node ``n-1`` of edge ``n-2`` only.
+    On a periodic axis the far end of edge ``n-1`` is node zero.
 
     ``shape`` seeds an all-False result when ``wires`` is empty; without
     it an empty list returns ``None`` rather than inventing a grid size.
@@ -410,7 +435,7 @@ def wire_node_footprint(wires, shape=None):
     for w in wires or ():
         for c in range(3):
             m = jnp.asarray(w.edges[c], dtype=bool)
-            nodes = m | _shift(m, c, (False, False, False), +1)
+            nodes = m | _shift(m, c, periodic, +1)
             out = nodes if out is None else (out | nodes)
     if out is None and shape is not None:
         return jnp.zeros(tuple(shape), dtype=bool)
@@ -479,23 +504,49 @@ def _fold_sheet_nodes(mask, shape, *, edge_axis=None, xp=jnp):
     return mask
 
 
-def _sheet_pair_touches(left, right, axis, periodic):
-    """Drawn intervals authorize cross-sheet edges; indices retain legacy joins."""
+def nearest_images(lo, hi, points, length, xp=np):
+    """The two images of a drawn interval beside each point, and which of them are nearest to it.
+
+    Returns ``(shifts, near)`` with the image on the leading axis. A point that a footprint holds by
+    rounding, or by the nearest-cell rule of a narrow strip, still belongs to the image beside it.
+    """
+    first = xp.floor((points - lo) / length)
+    shifts = xp.stack((first, first + 1)) * length
+    away = xp.maximum(xp.maximum(lo + shifts - points, points - hi - shifts), 0.)
+    return shifts, away <= xp.min(away, axis=0) + 1e-9 * length
+
+
+def _sheet_pair_touches(left, right, axis, periodic, *, unwrapped=False, samples=(0., 1.)):
+    """Whether two drawn sheets touch where left holds one sample of a row and right holds the other.
+
+    A periodic axis returns one decision per row, for the images nearest to the two samples, given in
+    cells from the row's node: the ends of an edge, or cell centres for DC films. A sheet that goes all
+    the way around has no end there and touches every other. On an unwrapped node
+    plane the trailing node has no forward neighbour.
+    """
     if left.drawn is None or right.drawn is None:
         return True
     from rfx.core.jax_utils import is_tracer
+    from rfx.geometry.coverage import spans_period
     a, b = left.drawn[axis], right.drawn[axis]
     xp = jnp if any(is_tracer(v) for v in (*a, *b)) else np
-    shifts = (0.0,)
-    if periodic[axis] and left.footprint.shape[axis] > 1:
-        if len(a) < 4 and len(b) < 4:
-            raise ValueError("periodic drawn-sheet joins require the grid domain length")
-        length = a[3] if len(a) == 4 else b[3]
-        shifts = (0.0, length, -length)
-    gap = xp.minimum.reduce(xp.asarray([
-        xp.maximum(b[0] + shift - a[1], a[0] - b[1] - shift)
-        for shift in shifts]))
-    return gap <= xp.maximum(a[2], b[2])
+    tol = xp.maximum(a[2], b[2])
+    n = left.footprint.shape[axis]
+    if not periodic[axis] or n == 1:
+        return xp.maximum(b[0] - a[1], a[0] - b[1]) <= tol
+    if len(a) < 4 and len(b) < 4:
+        raise ValueError("periodic drawn-sheet joins require the grid domain length")
+    length = a[3] if len(a) == 4 else b[3]
+    extent = [1, 1, 1]
+    extent[axis] = n + int(unwrapped)
+    row = xp.arange(extent[axis]).reshape(extent)
+    (sa, near_a), (sb, near_b) = (
+        nearest_images(v[0], v[1], (row + sample) * (length / n), length, xp)
+        for v, sample in zip((a, b), samples))
+    sa, near_a = sa[:, None], near_a[:, None]
+    gap = xp.maximum(b[0] + sb - a[1] - sa, a[0] + sa - b[1] - sb)
+    around = spans_period(a[0], a[1], length) | spans_period(b[0], b[1], length)
+    return xp.any(near_a & near_b & (gap <= tol), axis=(0, 1)) | around
 
 
 def _sheet_entry(sp, footprint):
@@ -602,14 +653,16 @@ def _sheet_plane_edges(entries, normal, axis, periodic, *, unwrapped=False):
                 if not _sheet_ranges_can_join(ranges, other_ranges, normal, axis,
                                               footprint.shape, neighbour_periodic):
                     continue
-                touch = _sheet_pair_touches(sp, other, axis, periodic)
-                if isinstance(touch, (bool, np.bool_)) and not touch:
+                forward = _sheet_pair_touches(sp, other, axis, periodic, unwrapped=unwrapped)
+                if isinstance(forward, (bool, np.bool_)) and not forward:
                     continue
-                cross = (view & other_shifted) | (other_view & shifted)
+                reverse = (_sheet_pair_touches(other, sp, axis, periodic, unwrapped=unwrapped)
+                           if periodic[axis] else forward)
+                cross = (view & other_shifted & forward) | (other_view & shifted & reverse)
                 if concrete:
-                    edge[index] |= cross & touch
+                    edge[index] |= cross
                 else:
-                    edge = edge | (cross & touch)
+                    edge = edge | cross
         item = (sp, view, shifted, ranges)
         previous.append(item)
         (unknown if plane is None else by_plane.setdefault(plane, [])).append(item)
@@ -661,8 +714,9 @@ def _unwrapped_sheet_edge_masks(sheets, shape, periodic):
 
 
 def sheet_sparse_edge_masks(sheet, shape, periodic):
-    """Realize one concrete sheet's own edges using only its host plane."""
+    """Realize one concrete sheet's own edges using only its host plane, its joints included."""
     shape = tuple(shape)
+    joints = None if sheet.joints is None else sheet_sparse_edge_masks(sheet.joints, shape, periodic)
     if tuple(sheet.footprint.shape) != shape:
         raise ValueError("SheetSpec footprint shape does not match grid shape")
     a, k = int(sheet.normal_axis), int(sheet.plane)
@@ -702,6 +756,11 @@ def sheet_sparse_edge_masks(sheet, shape, periodic):
                         view = view[tuple(first)]
                     else:
                         view = np.concatenate((view[tuple(first)] | view[tuple(last)], view[tuple(middle)]), axis=p)
+        if joints is not None:
+            _, on, (row, column), crop = joints[c]._parts()
+            if on is not None:
+                view = np.array(view)
+                view[row:row + crop.shape[0], column:column + crop.shape[1]] |= crop
         out.append(SparsePlaneMask.from_plane(shape, a, k, view))
     return tuple(out)
 
@@ -790,9 +849,7 @@ def _slab_sheets(sheets, view, end):
             unwrapped_footprint=(None if sheet.unwrapped_footprint is None
                 else sheet.unwrapped_footprint.slab(view.lo, end)
                 if isinstance(sheet.unwrapped_footprint, SheetFootprint)
-                else sheet.unwrapped_footprint[view.lo:end]),
-            end_rows=(None if sheet.end_rows[0] is None
-                      else sheet.end_rows[0][view.lo:end],) + sheet.end_rows[1:]))
+                else sheet.unwrapped_footprint[view.lo:end])))
     return cut
 
 
@@ -815,7 +872,7 @@ def realized_pec_edge_masks(cell_mask: jax.Array | np.ndarray | None, sheets: It
         lane MUST pass their own; the default is the non-periodic
         convention.
     view : SlabView or None
-        Cell rows are already local; sheet and wire specs remain global.
+        Cell rows are already local and hold every metal cell; sheet and wire specs remain global.
 
     Returns
     -------
@@ -827,6 +884,7 @@ def realized_pec_edge_masks(cell_mask: jax.Array | np.ndarray | None, sheets: It
     the rule is invariant under mirror and axis permutation.
     """
     sheets = list(sheets or ())
+    sheets += [sheet.joints for sheet in sheets if sheet.joints is not None]
     wires = list(wires or ())
     if view is not None and periodic[0]:
         raise ValueError("realized_pec_edge_masks: periodic x is not supported with a view")
@@ -852,9 +910,8 @@ def realized_pec_edge_masks(cell_mask: jax.Array | np.ndarray | None, sheets: It
             _slab_sheets(sheets, view, end), (end - view.lo,) + shape[1:], periodic)
         sheet_edges = [None if m is None else m[:shape[0]] for m in sheet_edges]
         wires = [replace(w, edges=tuple(m[view.lo:view.hi] for m in w.edges)) for w in wires]
-    cells = cell_mask
-    if cells is not None:
-        out = list(_volume_edge_masks(cells.astype(bool), periodic))
+    if cell_mask is not None:
+        out = list(_volume_edge_masks(cell_mask.astype(bool), periodic))
     else:
         out = [jnp.zeros(shape, dtype=bool) for _ in range(3)]
     for c in range(3):
@@ -1189,8 +1246,9 @@ def apply_pec_occupancy(state, pec_occupancy, periodic=(False, False, False),
     """Differentiable PEC: relaxed occupancy on the §1.2 incident rule (§1.6).
 
     ``pec_occupancy`` is a float CELL field in ``[0, 1]``.  Each E component
-    is scaled by ``1 - M`` with ``M`` the noisy-OR of its four incident
-    cells, ``M = 1 - Π(1 - o_c)``, under the same shifts as the hard
+    is scaled by the product ``Π(1 - o_c)`` over its four incident cells,
+    formed directly (``1 - M`` loses it to rounding near full occupancy),
+    under the same shifts as the hard
     rule — so at binary occupancy this is bit-identical to
     :func:`apply_pec_mask` (pinned on a battery that includes bodies on
     faces 0 and n-1 of a non-periodic axis and the periodic seam).  Sheets
@@ -1198,20 +1256,11 @@ def apply_pec_occupancy(state, pec_occupancy, periodic=(False, False, False),
     :func:`realized_pec_edge_masks`) OR'd in; a sheet's plane is not a
     traced quantity.
     """
-    from rfx.model.occupancy import clip_occupancy
+    from rfx.model.occupancy import _edge_factors
 
-    occ = clip_occupancy(pec_occupancy.astype(state.ex.dtype))
-    m_ex, m_ey, m_ez = _volume_occupancy_masks(occ, periodic)
-    if sheet_edge_masks is not None:
-        sx, sy, sz = sheet_edge_masks
-        m_ex = jnp.maximum(m_ex, sx.astype(m_ex.dtype))
-        m_ey = jnp.maximum(m_ey, sy.astype(m_ey.dtype))
-        m_ez = jnp.maximum(m_ez, sz.astype(m_ez.dtype))
-    return state._replace(
-        ex=state.ex * (1.0 - m_ex),
-        ey=state.ey * (1.0 - m_ey),
-        ez=state.ez * (1.0 - m_ez),
-    )
+    keep_x, keep_y, keep_z = _edge_factors(
+        pec_occupancy, sheet_edge_masks, dtype=state.ex.dtype, periodic=periodic)
+    return state._replace(ex=state.ex * keep_x, ey=state.ey * keep_y, ez=state.ez * keep_z)
 
 
 def pec_occupancy_box_keep(box, design_occupancy, *, shape, dtype,
@@ -1269,7 +1318,7 @@ def pec_occupancy_box_keep(box, design_occupancy, *, shape, dtype,
     inner = tuple(slice(a - c, b - c)
                   for a, b, c in zip(lo, c_hi, c_lo))
 
-    from rfx.model.occupancy import clip_occupancy
+    from rfx.model.occupancy import _edge_factors, clip_occupancy
 
     if pec_occupancy is None:
         occ = jnp.zeros(tuple(b - a for a, b in zip(c_lo, c_hi)), dtype)
@@ -1279,8 +1328,7 @@ def pec_occupancy_box_keep(box, design_occupancy, *, shape, dtype,
     occ = occ.at[box_local].set(
         clip_occupancy(jnp.asarray(design_occupancy).astype(dtype)))
 
-    masks = _volume_occupancy_masks(occ, (False, False, False))
-    return write, tuple(1.0 - m[inner] for m in masks)
+    return write, tuple(k[inner] for k in _edge_factors(occ, None, dtype=dtype, periodic=(False,) * 3))
 
 
 def apply_pec_occupancy_box(state, prev, write, keep):

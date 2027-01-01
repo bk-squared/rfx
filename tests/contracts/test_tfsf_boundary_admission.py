@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from rfx import Box, Simulation
+from rfx.boundaries.spec import BoundarySpec
 
 
 @pytest.fixture(autouse=True)
@@ -229,11 +230,11 @@ def test_traced_singleton_transverse_axis_is_constant():
     assert bool(check(jnp.arange(15.).reshape(15, 1, 1)))
 
 
-def assert_graded_admitted(sim, skip, distributed, monkeypatch, *, wall_pair=False):
+def assert_graded_admitted(sim, skip, distributed, monkeypatch, *, wall_pair=False, wrapped=True):
     import jax
     import rfx.stepping.graded_loop as kernel
 
-    assert not any(issue.code == "tfsf_transverse_periodic" for issue in sim.preflight(check_ntff=False))
+    assert wrapped == any(issue.code == "tfsf_transverse_periodic" for issue in sim.preflight(check_ntff=False))
     original = kernel._build_nu_scan
 
     def stop(grid, *args, **kwargs):
@@ -254,8 +255,11 @@ def assert_graded_admitted(sim, skip, distributed, monkeypatch, *, wall_pair=Fal
 
 @pytest.mark.parametrize("skip", [False, True])
 @pytest.mark.parametrize("distributed", [False, True])
-def test_graded_plane_wave_keeps_absorbers(skip, distributed, monkeypatch):
-    sim = plane(finite=False, dz_profile=np.full(10, .001))
+@pytest.mark.parametrize("declared", [False, True])
+def test_graded_plane_wave_side_faces(skip, distributed, declared, monkeypatch):
+    """Undeclared sides are periodic and named; declared absorbers stay."""
+    sim = plane(finite=False, boundary=BoundarySpec.uniform("cpml") if declared else "cpml",
+                dz_profile=np.full(10, .001))
     if distributed:
         import jax
         assert len(jax.devices()) >= 2
@@ -263,7 +267,7 @@ def test_graded_plane_wave_keeps_absorbers(skip, distributed, monkeypatch):
             sim.run(n_steps=1, skip_preflight=skip, devices=jax.devices()[:2])
         assert 'TFSF plane-wave sources (add_tfsf_source) are not supported on the graded multi-device lane (run_distributed_nu)' in str(caught.value)
         return
-    assert_graded_admitted(sim, skip, distributed, monkeypatch)
+    assert_graded_admitted(sim, skip, distributed, monkeypatch, wrapped=not declared)
 
 
 def oblique_plane(finite_axis, polarization, *, method="bloch", angle_deg=20, **mesh):
@@ -411,7 +415,7 @@ def test_small_angle_has_normal_incidence_admission(scene, graded, polarization,
     elif scene == "wall_pair":
         sim = oblique_slab(polarization, angle_deg=.005, eps_r=4.,
                            boundary={"x": "cpml", "y": "pmc", "z": "pec"}, **mesh)
-        assert_graded_admitted(sim, True, False, monkeypatch, wall_pair=True)
+        assert_graded_admitted(sim, True, False, monkeypatch, wall_pair=True, wrapped=False)
     else:
         sim = oblique_slab(polarization, angle_deg=.005, **mesh)
         if graded:

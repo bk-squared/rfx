@@ -135,12 +135,16 @@ def msl_auto_probe_spacing_cells(span_m: float, n_probes: int,
 
 
 def msl_auto_probe_declaration(sim, *, position, width, height, n_probes,
-                               eps_r_sub):
+                               eps_r_sub, automatic=True, name=None):
     """Estimate automatic probe lengths and scalar counts from a declaration.
 
     Keep the bounding-box estimate used at registration; admission calls this
     again after all geometry has been declared. Explicit permittivity wins.
     ``height`` measures substrate thickness along z, the substrate normal.
+
+    A traced substrate permittivity has no integer counts. With
+    ``automatic=False`` (both counts given) the estimate only feeds advice, so
+    ``None`` is returned; otherwise the call is refused by name.
     """
     from rfx.grid import C0
     from rfx.sources.msl_eigenmode import hammerstad_jensen_z0_eps_eff
@@ -167,7 +171,17 @@ def msl_auto_probe_declaration(sim, *, position, width, height, n_probes,
                 and lo2 <= probe_pt[2] <= hi2
             ):
                 continue
-            mat_eps = float(sim._resolve_material(ge.material_name).eps_r)
+            mat_eps = sim._resolve_material(ge.material_name).eps_r
+            if is_tracer(mat_eps):
+                if not automatic:
+                    return None
+                from rfx._traced_refusal import TracedStructureRefusal
+                port = f"MSL port {name!r}" if name else f"MSL port at {tuple(position)}"
+                raise TracedStructureRefusal(
+                    f"{port}: automatic probe counts are integers taken from the "
+                    f"substrate permittivity, and material {ge.material_name!r} is "
+                    "traced. Pass both n_probe_offset= and n_probe_spacing=.")
+            mat_eps = float(mat_eps)
             if mat_eps > 1.0:
                 eps_r_sub_estimate = max(eps_r_sub_estimate, mat_eps)
     lam_min_eff = C0 / sim._freq_max / math.sqrt(eps_r_sub_estimate)
@@ -192,9 +206,13 @@ def admit_msl_auto_probes(sim):
     for pe in getattr(sim, "_msl_ports", ()):
         if pe.name not in lengths and pe.name not in offsets and pe.name not in spacings:
             continue
-        _, near_field_m, span_total, eps_eff, offset, _ = msl_auto_probe_declaration(
+        estimate = msl_auto_probe_declaration(
             sim, position=pe.position, width=pe.width, height=pe.height,
-            n_probes=pe.n_probes, eps_r_sub=pe.eps_r_sub)
+            n_probes=pe.n_probes, eps_r_sub=pe.eps_r_sub, name=pe.name,
+            automatic=pe.name in offsets or pe.name in spacings)
+        if estimate is None:
+            continue
+        _, near_field_m, span_total, eps_eff, offset, _ = estimate
         lengths[pe.name] = (float(near_field_m), float(span_total))
         if pe.name in offsets:
             offsets[pe.name] = int(offset)
@@ -211,7 +229,7 @@ def msl_admitted_scalar_counts(sim, pe):
     """
     _, _, _, _, offset, spacing = msl_auto_probe_declaration(
         sim, position=pe.position, width=pe.width, height=pe.height,
-        n_probes=pe.n_probes, eps_r_sub=pe.eps_r_sub)
+        n_probes=pe.n_probes, eps_r_sub=pe.eps_r_sub, name=pe.name)
     auto_offset = pe.name in getattr(sim, "_msl_auto_offset_min", {})
     auto_spacing = pe.name in getattr(sim, "_msl_auto_probe_spacing", {})
     return (int(offset) if auto_offset else pe.n_probe_offset,

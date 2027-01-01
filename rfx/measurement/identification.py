@@ -10,14 +10,20 @@ from rfx._internal._grid_metric import field_index
 
 def resolve_identification_probes(probes, grid, pads, add, *, warn_duplicates=True):
     """Keep declared columns and warn once for repeated cell/component keys."""
+    from rfx._traced_check import traced_check
+
+    def interior(lower, upper, coord):
+        if not (lower <= coord <= upper):
+            raise ValueError("identification probe position is outside the probeable interior (absorber pad or domain)")
+
     keys = []
     groups = {}
     for number, (position, component) in enumerate(probes):
         for ax, coord in enumerate(position):
             lo = pads[ax]
             hi = grid.shape[ax] - int(getattr(grid, f"pad_{'xyz'[ax]}_hi", 0))
-            if not (grid.node_of(ax, lo) <= coord <= grid.node_of(ax, hi - 1)):
-                raise ValueError("identification probe position is outside the probeable interior (absorber pad or domain)")
+            traced_check("graded mesh", "identification probe bounds", interior,
+                         grid.node_of(ax, lo), grid.node_of(ax, hi - 1), coord)
         idx = tuple(int(v) for v in field_index(grid, position, component))
         key = (component, idx)
         keys.append(key)

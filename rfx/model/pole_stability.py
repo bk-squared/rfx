@@ -1,20 +1,23 @@
 """Admission of the explicit Lorentz update on realized cell pole patterns.
 
 The state is (e, h, p_1, v_1, ...), with polarization in eps0 units and
-v the per-step polarization increment. Cell patterns use their lowest epsilon and
-both conductivity extrema, including Debye polarizations in the same cells.
+v the per-step polarization increment. Extrema can certify a passive set.
+Any uncertain decision uses co-located materials, poles and curl budgets.
 """
 from __future__ import annotations
 
-from rfx.errors import RfxRefusal
+import functools
 
-from typing import NamedTuple
+from rfx.errors import RfxRefusal, RfxUnsupported
+from rfx.model.cell_step import C0, ROOT_TOLERANCE, cell_permeability, face_shares, refined_product
+from rfx.model.pole_hosts import (Hosts, _concrete, _is_abstract, actual_rows, loaded_cells, passive_cover,
+                                  passive_debye)
+
+from typing import Any, NamedTuple
 
 import numpy as np
 
-C0 = 299792458.0
 EPS_0 = 8.8541878128e-12
-ROOT_TOLERANCE = 1e-6
 X_SAMPLES = 129
 
 
@@ -84,9 +87,13 @@ class CourantBudget(float):
     1 mm cells beside 0.25 mm cells is bounded up to the 1 mm limit).
     """
 
-    def __new__(cls, cells):
+    cells: tuple
+    periodic: tuple
+
+    def __new__(cls, cells, periodic=(False, False, False)):
         self = super().__new__(cls, C0 * C0 * sum(1.0 / float(np.min(c)) ** 2 for c in cells))
         self.cells = tuple(np.asarray(c, dtype=np.float64) for c in cells)
+        self.periodic = periodic
         return self
 
     def local(self, selected):
@@ -97,9 +104,9 @@ class CourantBudget(float):
     def local_axes(self, occupied_per_axis):
         """Budget of global axis projections, including one neighbour."""
         if any(_is_abstract(v) for v in occupied_per_axis):
-            return _ArrayBudget(self.cells).local_axes(occupied_per_axis)
+            return _ArrayBudget(self.cells, self.periodic).local_axes(occupied_per_axis)
         total = 0.0
-        for occupied, sizes in zip(occupied_per_axis, self.cells):
+        for axis, (occupied, sizes) in enumerate(zip(occupied_per_axis, self.cells)):
             occupied = np.asarray(_concrete(occupied), dtype=bool)
             if sizes.size == occupied.size - 1:
                 sizes = np.append(sizes, sizes[-1])
@@ -108,6 +115,9 @@ class CourantBudget(float):
             near = occupied.copy()
             near[1:] |= occupied[:-1]
             near[:-1] |= occupied[1:]
+            if self.periodic[axis]:
+                near[0] |= occupied[-1]
+                near[-1] |= occupied[0]
             total += 1.0 / float(np.min(sizes[near])) ** 2
         return C0 * C0 * total
 
@@ -115,13 +125,14 @@ class CourantBudget(float):
 class _ArrayBudget:
     """Local metric reductions when the cell spine or occupancy is abstract."""
 
-    def __init__(self, cells):
+    def __init__(self, cells, periodic=(False, False, False)):
         self.cells = cells
+        self.periodic = periodic
 
     def local_axes(self, occupied_per_axis):
         import jax.numpy as jnp
         total = 0.
-        for occupied, sizes in zip(occupied_per_axis, self.cells):
+        for axis, (occupied, sizes) in enumerate(zip(occupied_per_axis, self.cells)):
             occupied, sizes = jnp.asarray(occupied), jnp.atleast_1d(sizes)
             if sizes.size == occupied.size - 1:
                 sizes = jnp.concatenate((sizes, sizes[-1:]))
@@ -129,13 +140,10 @@ class _ArrayBudget:
                 raise ValueError("pole stability: occupied axes and cell sizes do not align")
             near = occupied | jnp.concatenate((occupied[1:], jnp.array([False])))
             near |= jnp.concatenate((jnp.array([False]), occupied[:-1]))
+            if self.periodic[axis]:
+                near = occupied | jnp.roll(occupied, 1) | jnp.roll(occupied, -1)
             total += 1. / jnp.min(jnp.where(near, sizes, jnp.inf)) ** 2
         return C0 * C0 * total
-
-
-def _is_abstract(value):
-    from rfx.core.jax_utils import is_tracer
-    return is_tracer(_concrete(value))
 
 
 def courant_budget(grid):
@@ -144,9 +152,10 @@ def courant_budget(grid):
     if not callable(getattr(grid, "cells", None)):
         return None
     cells = tuple(_concrete(grid.cells(a)) for a in axes)
+    periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
     if any(_is_abstract(c) for c in cells):
-        return _ArrayBudget(cells)
-    return CourantBudget([_cells(grid, a) for a in axes])
+        return _ArrayBudget(cells, periodic)
+    return CourantBudget([_cells(grid, a) for a in axes], periodic)
 
 
 def _cells(grid, axis):
@@ -166,21 +175,120 @@ def _host_checks_unavailable():
     return False
 
 
+def live_samples(xp, values, grid, periodic):
+    """The electric components that a step updates, with ``inf`` where it does not: clamped edges and the storage row.
+
+    A live sample on a high face joins the row before it, by the smaller of the two.
+    """
+    from rfx.boundaries.pec import resolve_wall_faces
+    from rfx.core.drives import mode_field_axes
+
+    pec, _ = resolve_wall_faces(grid, periodic)
+    parts = []
+    for c in mode_field_axes(getattr(grid, "mode", "3d"))[0]:
+        value = xp.asarray(values[c])
+        for a, letter in enumerate("xyz"):
+            if periodic[a] or grid.shape[a] == 1:
+                continue
+            rows = xp.moveaxis(value, a, 0)
+            if a != c and f"{letter}_lo" in pec:
+                adjacent = rows[1:2] if len(rows) > 2 or f"{letter}_hi" not in pec else xp.full_like(rows[:1], xp.inf)
+                rows = xp.concatenate((adjacent, rows[1:]))
+            if a != c and f"{letter}_hi" not in pec:
+                last = xp.minimum(rows[-2:-1], rows[-1:])
+                rows = xp.concatenate((rows[:-2], last, xp.full_like(last, xp.inf)))
+            else:
+                rows = xp.concatenate((rows[:-1], xp.full_like(rows[-1:], xp.inf)))
+            value = xp.moveaxis(rows, 0, a)
+        parts.append(value)
+    return xp.stack(parts)
+
+
+def live_maximum(xp, values, grid):
+    """The largest of nonnegative edge values per cell, over the edges that a step updates."""
+    periodic = tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz")
+    return xp.maximum(0., -xp.min(live_samples(xp, [-v for v in values], grid, periodic), axis=0))
+
+
+def _reserved(xp, eps, rows):
+    from rfx.model.smoothed_poles import reserve_oscillators
+
+    return reserve_oscillators(xp, eps, [tuple(map(xp.asarray, v)) for v in rows])
+
+
+def _products(xp, eps, mu, local, widths, grid, periodic, box_eps, box):
+    """Permittivity times permeability of every cell; ``eps`` holds the cells or, as a tuple, the edges of the step.
+
+    An edge gives each cell around it a part of its permittivity in the ratio of what the cells need, their curl
+    budget ``local`` over their permeability, and a cell has the least that its live edges leave it. A drawing of
+    whole cells is then judged as by its cells.
+    """
+    from rfx.core.yee import edge_mean_components
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+
+    if not isinstance(eps, tuple):
+        if box_eps is not None:
+            eps = _put(xp, eps, box, box_eps)
+        return eps if mu is None else eps * mu
+    needs = edge_mean_components(local if mu is None else local / mu, periodic, high_wall=unpadded_high_walls(grid),
+                                 cell_sizes=(*widths, None)[:3], array_module=xp)
+    left = live_samples(xp, [e / need for e, need in zip(eps, needs)], grid, periodic)
+    product = local * xp.min(left, axis=0)
+    return product if box_eps is None else _put(xp, product, box, box_eps if mu is None else box_eps * mu[box])
+
+
+def _put(xp, values, box, inside):
+    if xp is not np:
+        return values.at[box].set(inside)
+    values = np.array(values, copy=True)
+    values[box] = inside
+    return values
+
+
+class CellCourantRefusal(RfxRefusal):
+    """Cells whose own Courant limit is below the time step, whole model or one slab."""
+
+    def __init__(self, count, low, step, stable, bounds, *, graded, conservative):
+        self.found = (count, low, step, stable, bounds)
+        self.form = dict(graded=graded, conservative=conservative)
+        remedy = (f"pass dt={stable:.16g}" if graded else
+                  f"declare a dx_profile/dy_profile/dz_profile so that dt={stable:.16g} can be passed")
+        if conservative:
+            remedy = "conservative on this path; raise eps_r or mu_r to 1"
+        spans = ', '.join(f"{'xyz'[axis]}=[{lo:.16g}, {hi:.16g}] m" for axis, (lo, hi) in enumerate(bounds))
+        super().__init__(
+            f"cell Courant limit: {count} cells; bounds {spans}; "
+            f"(eps_r*mu_r)_min = {low:.16g}; dt = {step:.16g} s; "
+            f"largest stable step = {stable:.16g} s; dt/stable = {step/stable:.9g}. "
+            f"To run: {remedy}; or raise eps_r / eps_inf / mu_r to 1.")
+
+    def join(self, failures):
+        """One refusal for the slabs of one model, as a single device words it."""
+        counts, lows, steps, stables, bounds = zip(
+            *(f.found for f in failures if isinstance(f, CellCourantRefusal)))
+        return CellCourantRefusal(
+            sum(counts), min(lows), steps[0], min(stables),
+            [(min(lo for lo, _ in axis), max(hi for _, hi in axis)) for axis in zip(*bounds)], **self.form)
+
+
 def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=None,
                            design_box=None, stencil_order=2, in_program=True,
                            x_range=None, origin=None, conservative=None, subgridded=False):
-    """Judge final cell epsilon * mu against the step's local curl budget.
+    """Judge volume epsilon * mu against the step's local curl budget.
 
+    Smoothing uses the live component minima, including PMC wall samples.
     Widths include one neighbour on each side, wrapping periodic seams. Material
     values belong to the cell itself, never to the conformally scaled H faces.
+    The storage row beyond an electric or magnetic wall on a high face is no
+    cell of the model and no update reads it, so it is not judged.
     ``x_range`` selects owned global rows when materials contain just one slab.
     ``conservative`` is either the fine-grid budget for coarse subgrid cells or
     ``'conformal'`` for the cut-cell floor's unmeasured material margin.
     The largest stable step comes from the tightest failing cell, because a
     union's smallest epsilon and smallest width may belong to different cells.
-    Traced values are not judged out of program, which keeps multi-device
-    ``jit(grad)`` running until checks can run there, nor where no host callback
-    can run, which keeps those compiled runs running.
+    Traced values of a multi-device run are judged before its first step, by
+    ``device_checks``. They are not judged where no host callback can run,
+    which keeps those compiled runs running.
     """
     import jax
     from rfx._traced_check import traced_check
@@ -193,28 +301,47 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
                 if periodic is None else periodic)
     widths = budget.cells
     pads = tuple(getattr(grid, f'pad_{a}_lo', 0) for a in 'xyz')
-    eps = materials.eps_r
+    from rfx.model.volume_medium import smoothed_volume
+    from rfx.core.yee import electric_cells
+    components = getattr(materials, "components", None)
+    magnetic = getattr(components, "smoothed_mu", False)
+    medium = smoothed_volume(materials)
+    eps = medium.eps if medium is not None else electric_cells(materials, "eps_r")
     mu = getattr(materials, 'mu_r', None)
+    if components is not None and magnetic:
+        import jax.numpy as jnp
+        mu = (*components.mu, jnp.ones_like(components.mu[0]) if mu is None else mu)
     box_eps = None if design_box is None else design_box.eps_r
+    box = None if design_box is None else tuple(slice(design_box.bounds[2*a], design_box.bounds[2*a+1]) for a in range(3))
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    beyond = [(slice(None),) * axis + (-1,) for axis, wall in enumerate(unpadded_high_walls(grid))
+              if wall and not periodic[axis] and grid.shape[axis] > 1
+              and (axis or x_range is None or x_range[1] == grid.shape[0])]
     factor = 1.
     if stencil_order == 4:
         from rfx.core.yee import _C4_NEAR, _C4_FAR
         factor = (abs(_C4_NEAR) + abs(_C4_FAR)) ** 2
 
-    def check(eps, mu, box_eps, step, *widths):
-        eps = np.min(np.asarray(eps), axis=0) if isinstance(eps, (tuple, list)) else np.asarray(eps)
-        eps = np.array(eps, dtype=np.float64, copy=True)
-        if box_eps is not None:
-            b = design_box.bounds
-            eps[tuple(slice(b[2*a], b[2*a+1]) for a in range(3))] = box_eps
-        product = eps * (1. if mu is None else np.asarray(mu, dtype=np.float64))
+    def check(eps, mu, box_eps, step, oscillators, *widths):
+        if mu is not None:
+            mu = [np.asarray(v, dtype=np.float64) for v in mu] if magnetic else np.asarray(mu, dtype=np.float64)
+        if medium is not None:
+            eps = tuple(np.asarray(e, dtype=np.float64) for e in eps)
+        else:
+            eps = np.asarray(np.min(np.asarray(eps), axis=0) if isinstance(eps, (tuple, list)) else eps, dtype=np.float64)
+        shape = eps[0].shape if medium is not None else eps.shape
         widths = tuple(np.atleast_1d(np.asarray(w, dtype=np.float64)) for w in widths)
-        local = np.zeros(product.shape, dtype=np.float64)
+        local = np.zeros(shape, dtype=np.float64)
+        rates: list = []
+        lengths: list = []
         positions: list[tuple[np.ndarray, np.ndarray]] = []
+        spans: list = []
         for axis, sizes in enumerate(widths):
-            size = product.shape[axis] if axis or x_range is None else x_range[1]
+            size = shape[axis] if axis or x_range is None else x_range[1]
             if sizes.size == size - 1:
                 sizes = np.append(sizes, sizes[-1])
+            spans.append(None if np.all(sizes == sizes[0]) else sizes)
+            lengths.append(sizes)
             previous, following = np.roll(sizes, 1), np.roll(sizes, -1)
             if not periodic[axis]:
                 previous[0], following[-1] = sizes[0], sizes[-1]
@@ -224,81 +351,119 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
             rows = slice(*x_range) if axis == 0 and x_range is not None else slice(None)
             position = np.arange(sizes.size)[rows]
             positions.append((nodes[position], nodes[position + 1]))
-            shape = [1] * product.ndim
-            shape[axis] = near[rows].size
-            local += C0**2 / near[rows].reshape(shape)**2
+            along = [1] * len(shape)
+            along[axis] = near[rows].size
+            rates.append(C0**2 / near[rows].reshape(along)**2)
+            local += rates[-1]
         local *= factor
         if conservative is not None and conservative != 'conformal':
-            local = np.full(product.shape, float(conservative))
-        failed = ((product < 1.) & (float(step)**2 * local > product * (1. + ROOT_TOLERANCE)))
-        if conservative == 'conformal':
-            failed = product < 1.
-        count = int(np.count_nonzero(failed))
-        if not count:
+            local = np.full(shape, float(conservative))
+        def judge(eps):
+            """The product of every cell and the failing ones, from the better split, or None where one split passes."""
+            best = None
+            for halves in ((False, True) if magnetic else (False,)):
+                if magnetic:
+                    shares = face_shares(np, mu[:3], mu[3], spans, grid, periodic, halves=halves)
+                    cells = cell_permeability(np, shares, rates)
+                else:
+                    cells = mu
+                    shares = {a: (np.ones(shape) if mu is None else np.broadcast_to(1. / mu, shape),) * 2 for a in range(3)}
+                product = np.array(_products(np, eps, cells, local, spans, grid, periodic, box_eps, box), copy=True)
+                for row in beyond:
+                    product[row] = np.inf
+                failed = (product < 1.) & (float(step)**2 * local > product * (1. + ROOT_TOLERANCE))
+                if conservative == 'conformal':
+                    failed = product < 1.
+                elif np.any(failed) and medium is not None and conservative is None and box is None and x_range is None:
+                    product = refined_product(eps, cells, shares, local, lengths, step, grid, periodic)
+                    failed = (product < 1.) & (float(step)**2 * local > product * (1. + ROOT_TOLERANCE))
+                if not np.any(failed):
+                    return None
+                if best is None or np.min(product / local) > np.min(best[0] / local):
+                    best = product, failed
+            return best
+
+        verdict = judge(eps)
+        if verdict is None:
+            if oscillators is not None and judge(_reserved(np, eps, oscillators)) is not None:
+                raise RfxUnsupported("subpixel_smoothing=True cannot certify the Lorentz time step on a smoothed edge. "
+                                     "Reduce dt or use subpixel_smoothing=False")
             return
+        product, failed = verdict
+        count = int(np.count_nonzero(failed))
         low = float(np.min(product[failed]))
         stable = float(np.sqrt(np.min(product[failed] / local[failed])))
-        bounds: list[str] = []
+        bounds = []
         for axis in range(product.ndim):
             occupied = np.any(failed, axis=tuple(a for a in range(product.ndim) if a != axis))
             lo, hi = positions[axis] if axis < len(positions) else (np.zeros(1), np.zeros(1))
-            bounds.append(f"{'xyz'[axis]}=[{np.min(lo[occupied]):.16g}, {np.max(hi[occupied]):.16g}] m")
-        remedy = (f"pass dt={stable:.16g}" if type(grid).__name__ == 'NonUniformGrid' else
-                  f"declare a dx_profile/dy_profile/dz_profile so that dt={stable:.16g} can be passed")
-        if conservative is not None or subgridded:
-            remedy = "conservative on this path; raise eps_r or mu_r to 1"
-        raise RfxRefusal(
-            f"cell Courant limit: {count} cells; bounds {', '.join(bounds)}; "
-            f"(eps_r*mu_r)_min = {low:.16g}; dt = {float(step):.16g} s; "
-            f"largest stable step = {stable:.16g} s; dt/stable = {float(step)/stable:.9g}. "
-            f"To run: {remedy}; or raise eps_r / eps_inf / mu_r to 1.")
+            bounds.append((float(np.min(lo[occupied])), float(np.max(hi[occupied]))))
+        raise CellCourantRefusal(count, low, float(step), stable, bounds,
+                                 graded=type(grid).__name__ == 'NonUniformGrid',
+                                 conservative=conservative is not None or subgridded)
 
-    def cell_courant_maybe(eps, mu, box_eps, step, *widths):
-        """Delta covers operand-dtype rounding so every host-failed cell remains a possible refusal."""
+    def cell_courant_maybe(eps, mu, box_eps, step, oscillators, *widths):
+        """Delta covers operand-dtype rounding so every host-failed cell remains a possible refusal, and so does a NaN."""
         import jax.numpy as jnp
 
-        if isinstance(eps, (tuple, list)):
-            eps = jnp.min(jnp.stack([jnp.asarray(e) for e in eps]), axis=0)
-        eps = jnp.asarray(eps)
-        dtype = jnp.promote_types(eps.dtype, jnp.float32)
-        eps = eps.astype(dtype)
-        if box_eps is not None:
-            b = design_box.bounds
-            eps = eps.at[tuple(slice(b[2*a], b[2*a+1]) for a in range(3))].set(box_eps)
-        product = eps if mu is None else eps * jnp.asarray(mu, dtype)
-        delta = jnp.asarray(2. ** -16, dtype)
-        if conservative == 'conformal':
-            return product < 1. + delta
-        local = jnp.zeros(product.shape, dtype)
+        if medium is not None:
+            eps = tuple(map(jnp.asarray, eps))
+            dtype = jnp.promote_types(eps[0].dtype, jnp.float32)
+            eps = tuple(e.astype(dtype) for e in eps)
+        else:
+            if isinstance(eps, (tuple, list)):
+                eps = jnp.min(jnp.stack([jnp.asarray(e) for e in eps]), axis=0)
+            eps = jnp.asarray(eps)
+            dtype = jnp.promote_types(eps.dtype, jnp.float32)
+            eps = eps.astype(dtype)
+        shape = eps[0].shape if medium is not None else eps.shape
+        if mu is not None:
+            mu = [jnp.asarray(v, dtype) for v in mu] if magnetic else jnp.asarray(mu, dtype)
+        local, rates, spans = jnp.zeros(shape, dtype), [], []
         for axis, sizes in enumerate(widths):
             sizes = jnp.atleast_1d(jnp.asarray(sizes, dtype))
-            size = product.shape[axis] if axis or x_range is None else x_range[1]
+            size = shape[axis] if axis or x_range is None else x_range[1]
             if sizes.size == size - 1:
                 sizes = jnp.concatenate((sizes, sizes[-1:]))
+            spans.append(sizes)
             previous, following = jnp.roll(sizes, 1), jnp.roll(sizes, -1)
             if not periodic[axis]:
                 previous = previous.at[0].set(sizes[0])
                 following = following.at[-1].set(sizes[-1])
             near = jnp.minimum(sizes, jnp.minimum(previous, following))
             rows = slice(*x_range) if axis == 0 and x_range is not None else slice(None)
-            shape = [1] * product.ndim
-            shape[axis] = near[rows].size
-            local = local + jnp.asarray(C0**2, dtype) / near[rows].reshape(shape)**2
+            along = [1] * len(shape)
+            along[axis] = near[rows].size
+            rates.append(jnp.asarray(C0**2, dtype) / near[rows].reshape(along)**2)
+            local = local + rates[-1]
         local = local * jnp.asarray(factor, dtype)
         if conservative is not None:
-            local = jnp.full(product.shape, conservative, dtype)
+            local = jnp.full(shape, 1. if conservative == 'conformal' else conservative, dtype)
+        if magnetic:
+            mu = cell_permeability(jnp, face_shares(jnp, mu[:3], mu[3], spans, grid, periodic), rates)
+        product = _products(jnp, eps, mu, local, spans, grid, periodic, box_eps, box)
+        if oscillators is not None:
+            product = jnp.minimum(product, _products(jnp, _reserved(jnp, eps, oscillators), mu, local, spans, grid,
+                                                     periodic, box_eps, box))
+        for row in beyond:
+            product = product.at[row].set(jnp.inf)
+        delta = jnp.asarray(2. ** -16, dtype)
+        if conservative == 'conformal':
+            return ~(product >= 1. + delta)
         step = jnp.asarray(step, dtype)
-        return ((product < 1. + delta) &
-                (step**2 * local * (1. + delta) > product * (1. + ROOT_TOLERANCE)))
+        return ~((product >= 1. + delta) |
+                 (step**2 * local * (1. + delta) <= product * (1. + ROOT_TOLERANCE)))
 
-    operands = jax.tree.map(_concrete, (eps, mu, box_eps, dt, *widths))
+    operands = jax.tree.map(_concrete, (eps, mu, box_eps, dt, None if medium is None else medium.lorentz, *widths))
     leaves, tree = jax.tree.flatten(operands)
     members = _eager_batch_members(leaves)
     if members is not None:
         for member in members:
             check(*jax.tree.unflatten(tree, member))
         return
-    if not in_program and any(_is_abstract(v) for v in leaves):
+    from rfx.model.device_checks import collecting
+    deferred = not in_program and collecting()
+    if not in_program and not deferred and any(_is_abstract(v) for v in leaves):
         return
     if any(_is_abstract(v) for v in leaves) and _host_checks_unavailable():
         return
@@ -307,6 +472,9 @@ def refuse_subluminal_cells(materials, grid, dt=None, *, budget=None, periodic=N
 
         maybe = cell_courant_maybe(*operands)
         n = jnp.sum(maybe)
+        if deferred:
+            traced_check('cell Courant limit', 'time-step stability', check, *operands, ordered=True, when=n > 0)
+            return
 
         def host_branch():
             traced_check('cell Courant limit', 'time-step stability', check, *operands, ordered=True)
@@ -355,6 +523,9 @@ class PoleSetExtremes(NamedTuple):
     debye: tuple = ()
     map_corners: tuple = ()
     mu_low: object = 1.
+    hosts: tuple = ()
+    readers: tuple = ()
+    component: str | None = None
 
 
 def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
@@ -386,7 +557,8 @@ def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
             "profile or a traced Sphere radius). Any subset of them could share a cell, so all "
             f"{2**len(poles) - 1} subsets would be judged; at most 8 poles (255 subsets) are judged. "
             "Give poles that describe one medium equal values or one pole object (equal values "
-            "count once), keep that axis or shape concrete, or, for a traced mesh profile, take "
+            "of two bodies count once), list one pole of the summed strength where a material repeats "
+            "a pole, keep that axis or shape concrete, or, for a traced mesh profile, take "
             "the gradient with jax.grad or jax.jvp without jax.jit or jax.vmap, where the cells "
             "are concrete and any number of poles is judged."
         )
@@ -418,7 +590,7 @@ def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
     sigma = values[1]
     xs = np if not (abstract_masks or is_tracer(sigma)
                     or not getattr(sigma, "is_fully_addressable", True)) else xp
-    records = []
+    records: list = []
     for index, (pattern, count) in enumerate(zip(patterns, counts)):
         if not np.any(pattern):
             continue
@@ -433,10 +605,12 @@ def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
         from rfx.materials.pole_map import SampledPoleMap, pattern_corner
         chosen_list: list = []
         map_corners = []
+        mapped = []
         for p, present in zip(lp, pattern):
             if not present:
                 continue
             if isinstance(p, SampledPoleMap):
+                mapped.append((p.delta, _concrete(p.kappa), p.centres))
                 p, position = pattern_corner(p, selected, xp)
                 map_corners.append((len(chosen_list), position))
             chosen_list.append(p)
@@ -454,8 +628,12 @@ def pole_set_extremes(materials, lorentz_spec, *, view=None, debye_spec=None):
             if not abstract_masks:
                 global_x[view.x0:view.x1] = occupied[0]
             occupied = (global_x,) + occupied[1:]
+        host = Hosts(selected, materials.eps_r, materials.sigma, mu,
+                     0 if view is None else view.x0, shape[0] if view is None else view.nx,
+                     tuple(mapped))
         records.append(PoleSetExtremes(int(unique_codes[index]), chosen, eps_low,
-                                      sigma_low, sigma_high, count, occupied, debye, tuple(map_corners), mu_low))
+                                      sigma_low, sigma_high, count, occupied, debye,
+                                      tuple(map_corners), mu_low, (host,)))
     return tuple(records)
 
 
@@ -476,6 +654,8 @@ def combine_pole_extremes(records_from_all_slabs):
                       previous.count, record.count, *previous.occupied, *record.occupied)
             xp = jnp if any(is_tracer(v) for v in values) else np
             combined[record.code] = previous._replace(
+                hosts=previous.hosts + record.hosts,
+                readers=previous.readers + record.readers,
                 mu_low=xp.minimum(previous.mu_low, record.mu_low),
                 eps_low=xp.minimum(previous.eps_low, record.eps_low),
                 sigma_low=xp.minimum(previous.sigma_low, record.sigma_low),
@@ -483,19 +663,6 @@ def combine_pole_extremes(records_from_all_slabs):
                 count=xp.add(previous.count, record.count),
                 occupied=tuple(xp.logical_or(a, b) for a, b in zip(previous.occupied, record.occupied)))
     return tuple(combined[code] for code in sorted(combined))
-
-
-def _concrete(value):
-    """The concrete value under an eager trace (jvp, grad), else the value."""
-    from rfx.core.jax_utils import is_tracer
-    from rfx.materials.relative_strength import RelativeStrength
-
-    if isinstance(value, RelativeStrength):
-        return RelativeStrength(value.reference, _concrete(value.value)).si
-    if not is_tracer(value):
-        return value
-    concrete = value.to_concrete_value()
-    return value if concrete is None else concrete
 
 
 def _refuse_traced_out_of_program():
@@ -530,81 +697,188 @@ def _eager_batch_members(args):
     return [tuple(member(v, i) for v in args) for i in range(size)]
 
 
-def _passive_debye(record):
-    """Concrete Debye poles with delta_eps >= 0, tau > 0 and a concrete sigma_low >= 0."""
-    values = [_concrete(record.sigma_low)] + [_concrete(v) for p in record.debye for v in p]
-    if any(_is_abstract(v) for v in values):
-        return False
-    sigma, *flat = (float(v) for v in values)
-    return sigma >= 0 and all(de >= 0 and tau > 0 for de, tau in zip(flat[::2], flat[1::2]))
-
-
-def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True):
-    """Judge concrete values; stage checks only in single-device programs.
+def judge_pole_sets(records, dt, budget, *, grid_kind, in_program=True, component=None):
+    """Judge concrete values now and traced values when the program runs.
 
     Out of program (multi-device) the members of an eager ``jax.vmap`` are judged
-    one by one; any other traced value is refused: it cannot be judged there.
+    one by one. Any other traced value is judged on the host before the first step,
+    each slab's cells by themselves, or refused where ``device_checks`` is not open.
     Cells whose step is above their Courant limit without any pole are left to
     ``refuse_subluminal_cells`` at step setup.
     """
-    from rfx._traced_check import traced_check
+    import jax
+    from rfx._traced_check import require_host_callbacks, traced_check
+    from rfx.model.device_checks import ask, collect_slabs, collecting
 
     if budget is None:
         return
-    for record in records:
+    widths = getattr(budget, "cells", ())
+    periodic = getattr(budget, "periodic", (False, False, False))
+
+    def failures(eps, low, high, step, bound, mu, count, corners, hosts, sizes, *parameters,
+                 n_lorentz, readers, member, component):
+        if not int(count):
+            return
+        poles = np.asarray(parameters[:3 * n_lorentz], dtype=np.float64).reshape(-1, 3)
+        debye = np.asarray(parameters[3 * n_lorentz:], dtype=np.float64).reshape(-1, 2)
+        eps, low, high, step, bound, mu = map(float, (eps, low, high, step, bound, mu))
+        if not hosts:
+            yield evaluate(component, eps, low, high, step, bound, mu, int(count), corners, poles, debye)
+            return
+        if covered(eps, low, high, step, bound, mu, poles, debye):
+            return
+        for e, sigma, m, b, n, active, positions in actual_rows(
+                hosts, sizes, periodic, bound, poles, corners, readers, member, debye, step):
+            yield evaluate(component, e, sigma, sigma, step, b, m, n, positions, active, debye)
+
+    def covered(eps, low, high, step, bound, mu, poles, debye):
+        """Whether the extremes of the whole set already prove every cell stable."""
+        if not passive_cover(eps, mu, low, high, poles, debye, step, bound):
+            return False
+        upper_x = 4.0 * step**2 * bound / mu
+        return max(largest_growth(eps, s, poles, step, upper_x, debye=debye)
+                   for s in (low, high)) <= 1.0 + ROOT_TOLERANCE
+
+    def uncovered(eps, low, high, step, bound, mu, count, *parameters, n_lorentz):
+        if not int(count):
+            return False
+        poles = np.asarray(parameters[:3 * n_lorentz], dtype=np.float64).reshape(-1, 3)
+        debye = np.asarray(parameters[3 * n_lorentz:], dtype=np.float64).reshape(-1, 2)
+        eps, low, high, step, bound, mu = map(float, (eps, low, high, step, bound, mu))
+        return not covered(eps, low, high, step, bound, mu, poles, debye)
+
+    def evaluate(component, eps, low, high, step, budget, mu, count, corners, pole_values, debye):
+        if not (np.all(np.isfinite([eps, low, high, step, mu, budget]))
+                and np.all(np.isfinite(pole_values)) and np.all(np.isfinite(debye))
+                and eps > 0 and mu > 0):
+            raise RfxRefusal("cannot judge pole stability on invalid material or cell data")
+        budget /= float(mu)
+        if eps * mu < 1. and step * step * budget > eps * (1.0 + ROOT_TOLERANCE):
+            return
+        growth = max(largest_growth(eps, s, pole_values, step, 4.0 * step * step * budget, debye=debye)
+                     for s in (low, high))
+        if growth <= 1.0 + ROOT_TOLERANCE:
+            return
+        return growth, (component, eps, low, high, step, budget, count, corners, pole_values, debye)
+
+    def stable_step(tightest, component, eps, low, high, step, budget, count, corners, pole_values, debye):
+        """The largest stable step of a failed host, or None where a tighter host already covers it."""
+        sigmas = tuple(dict.fromkeys((low, high)))
+        if tightest is not None and max(largest_growth(
+                eps, s, pole_values, tightest, 4.0 * tightest * tightest * budget, debye=debye)
+                for s in sigmas) <= 1.0 + ROOT_TOLERANCE:
+            return None
+        limits = [largest_stable_step(eps, s, pole_values, step, budget, debye=debye) for s in sigmas]
+        return 0. if any(v is None for v in limits) else min(limits)
+
+    def message(growth, stable, component, eps, low, high, step, budget, count, corners, pole_values, debye):
+        if not stable:
+            limit = "no stable step found"
+            remedy = "use finer cells; or raise eps_inf"
+        else:
+            limit = (f"largest stable step for this set is {stable} s; "
+                     f"dt/stable = {step / stable:.6g}")
+            remedy = (f"pass dt={stable}" if grid_kind == "NonUniformGrid" else
+                      "use finer cells, or declare a dz_profile/dx_profile/dy_profile "
+                      f"so that dt={stable} can be passed") + "; or raise eps_inf"
+        names = ", ".join(f"(omega_0={w:.6g}, delta={d:.6g}, kappa={k:.6g})"
+                          for w, d, k in pole_values)
+        if corners:
+            names += "; " + ", ".join(
+                f"LorentzPoleMap corner {int(i)} at {tuple(float(x) for x in position)} m"
+                for i, position in corners)
+        label = "Lorentz/Drude poles"
+        if component is not None:
+            label = f"CellComponents E{component} " + (label if len(pole_values) else "Debye poles")
+        return (
+            f"{label} {names} on {count} cells, eps_low={eps:.6g}, "
+            f"sigma_low={low:.6g}, sigma_high={high:.6g}: unstable at this model's time step "
+            f"dt = {step:.6g} s; growth per step = {growth:.9g}; {limit}. To run: {remedy}.")
+
+    judged_in_program = collecting() and not _host_checks_unavailable()
+    inputs, metadata = [], []
+    for index, record in enumerate(records):
         local = budget.local_axes(record.occupied) if hasattr(budget, "local_axes") else float(budget)
-
-        def check(eps, low, high, step, budget, mu, count, corners, *parameters, n_lorentz=len(record.poles)):
-            pole_values = np.asarray(parameters[:3 * n_lorentz], dtype=np.float64).reshape(-1, 3)
-            debye = np.asarray(parameters[3 * n_lorentz:], dtype=np.float64).reshape(-1, 2)
-            eps, low, high, step = map(float, (eps, low, high, step))
-            count, budget = int(count), float(budget)
-            budget /= float(mu)
-            if not count:
-                return
-            if not (np.all(np.isfinite([eps, low, high, step])) and np.all(np.isfinite(pole_values)) and eps > 0):
-                return
-            if step * step * budget > eps * (1.0 + ROOT_TOLERANCE):
-                return
-            growth = max(largest_growth(eps, s, pole_values, step, 4.0 * step * step * budget, debye=debye)
-                         for s in (low, high))
-            if growth <= 1.0 + ROOT_TOLERANCE:
-                return
-            limits = [largest_stable_step(eps, s, pole_values, step, budget, debye=debye) for s in (low, high)]
-            stable = None if any(v is None for v in limits) else min(limits)
-            if stable is None:
-                limit = "no stable step found"
-                remedy = "use finer cells; or raise eps_inf"
-            else:
-                limit = (f"largest stable step for this set is {stable:.16g} s; "
-                         f"dt/stable = {step / stable:.6g}")
-                remedy = (f"pass dt={stable:.16g}" if grid_kind == "NonUniformGrid" else
-                          "use finer cells, or declare a dz_profile/dx_profile/dy_profile "
-                          f"so that dt={stable:.16g} can be passed") + "; or raise eps_inf"
-            names = ", ".join(f"(omega_0={w:.6g}, delta={d:.6g}, kappa={k:.6g})"
-                              for w, d, k in pole_values)
-            if corners:
-                names += "; " + ", ".join(
-                    f"LorentzPoleMap corner {int(i)} kappa_max at {tuple(float(x) for x in position)} m"
-                    for i, position in corners)
-            raise ValueError(
-                f"Lorentz/Drude poles {names} on {count} cells, eps_low={eps:.6g}, "
-                f"sigma_low={low:.6g}, sigma_high={high:.6g}: unstable at this model's time step "
-                f"dt = {step:.6g} s; growth per step = {growth:.9g}; {limit}. To run: {remedy}.")
-
-        args = (record.eps_low, record.sigma_low, record.sigma_high, dt, local, record.mu_low, record.count, record.map_corners,
-                *(v for p in record.poles + record.debye for v in p))
-        args = tuple(_concrete(v) for v in args)
-        if not in_program and any(_is_abstract(v) for v in args):
-            if not record.poles and _passive_debye(record):
-                continue
-            members = _eager_batch_members(args)
-            if members is None:
-                _refuse_traced_out_of_program()
-            for member in members:
-                check(*member)
+        args = (record.eps_low, record.sigma_low, record.sigma_high, dt, local, record.mu_low,
+                record.count, record.map_corners, record.hosts, widths,
+                *(_concrete(v) for p in record.poles + record.debye for v in p))
+        args = jax.tree.map(_concrete, args)
+        if not in_program and not judged_in_program and not record.poles and passive_debye(record) and any(
+                _is_abstract(v) for v in jax.tree.leaves(args)):
             continue
-        traced_check("Lorentz/Drude poles", "time-step stability", check, *args, ordered=True)
+        inputs.append(args)
+        metadata.append((index, len(record.poles), record.readers, record.component or component))
+
+    def refusal(failed):
+        """The tightest failed host, with the equal hosts of one record counted over all tiles and slabs."""
+        equal: dict = {}
+        for growth, host, record in failed:
+            *cell, count, corners, pole_values, debye = host
+            key = (record, *cell, pole_values.tobytes(), debye.tobytes())
+            if key in equal:
+                count += equal[key][1][-4]
+                corners = equal[key][1][-3]
+            equal[key] = growth, (*cell, count, corners, pole_values, debye)
+        tightest = worst = None
+        for growth, host in sorted(equal.values(), key=lambda failure: -failure[0]):
+            stable = stable_step(tightest, *host)
+            if stable is not None and (tightest is None or stable < tightest):
+                tightest, worst = stable, (growth, stable, *host)
+                if not stable:
+                    break
+        if worst is None:
+            return None
+        error: Any = ValueError(message(*worst))
+        error.failed = failed
+        error.join = lambda errors: refusal([f for e in errors if getattr(e, 'judge', None) is refusal for f in e.failed])
+        error.judge = refusal
+        return error
+
+    def check(*sets, member=None, metadata=metadata):
+        """Report the tightest failed host across all tiles, components and pole patterns."""
+        error = refusal([(*failure, record) for args, (record, n, readers, axis) in zip(sets, metadata, strict=True)
+                         for failure in failures(*args, n_lorentz=n, readers=readers, member=member, component=axis)
+                         if failure is not None])
+        if error is not None:
+            raise error
+
+    def doubt(sets, metadata):
+        """Whether the extremes of any set leave a cell unproven; asked with a few scalars."""
+        def question(*scalars):
+            return any(uncovered(*values, n_lorentz=n) for values, (_, n, _, _) in zip(scalars, metadata, strict=True))
+        return ask(question, *((*args[:7], *args[10:]) for args in sets))
+
+    def judge_slab(rank, tiles, sets):
+        """One slab's cells of every record, each with the record's own extremes."""
+        own_sets, own_metadata = [], []
+        for cells, args, (record, n, readers, axis) in zip(tiles, sets, metadata, strict=True):
+            for host, reader in zip(args[8], readers, strict=True):
+                if reader.rank == rank:
+                    eps, sigma, mu = map(reader.own, cells)
+                    own_sets.append((*args[:8], (host._replace(eps=eps, sigma=sigma, mu=mu),), *args[9:]))
+                    own_metadata.append((record, n, (), axis))
+        if own_sets:
+            traced_check("Lorentz/Drude poles", "time-step stability", functools.partial(check, metadata=own_metadata),
+                         *own_sets, ordered=True, when=doubt(own_sets, own_metadata))
+
+    leaves, tree = jax.tree.flatten(inputs)
+    if not in_program and any(_is_abstract(v) for v in leaves):
+        members = _eager_batch_members(leaves)
+        if members is not None:
+            for index, member in enumerate(members):
+                check(*jax.tree.unflatten(tree, member), member=index)
+            return
+        if not collecting():
+            _refuse_traced_out_of_program()
+        require_host_callbacks("Lorentz/Drude poles", "time-step stability")
+        if inputs and all(readers for _, _, readers, _ in metadata):
+            tiles = tuple(jax.tree.map(_concrete, readers[0].tiles) for _, _, readers, _ in metadata)
+            collect_slabs(metadata[0][2][0].mesh, judge_slab, tiles, tuple(inputs))
+            return
+        traced_check("Lorentz/Drude poles", "time-step stability", check, *inputs, ordered=True,
+                     when=doubt(inputs, metadata) if inputs else None)
+        return
+    traced_check("Lorentz/Drude poles", "time-step stability", check, *inputs, ordered=True)
 
 
 def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, debye_spec=None,
@@ -612,8 +886,24 @@ def refuse_unstable_cells(materials, lorentz_spec, dt, budget, *, grid_kind, deb
     """Judge whole-cell pole patterns, retaining the legacy entry point."""
     if (lorentz_spec is None and debye_spec is None) or budget is None:
         return
-    judge_pole_sets(pole_set_extremes(materials, lorentz_spec, debye_spec=debye_spec),
-                    dt, budget, grid_kind=grid_kind, in_program=in_program)
+    from rfx.core.yee import electric_cells
+    from rfx.model.device_checks import collecting
+    if lorentz_spec is not None and collecting():
+        from rfx.model.dispersive_poles import judge_relative_strengths
+        judge_relative_strengths(pole.kappa for pole in lorentz_spec[0])
+    if any(getattr(materials, f, None) is not None for f in ("eps_r_cells_xyz", "sigma_cells_xyz")):
+        records: list = []
+        for axis in range(3):
+            pair = materials._replace(eps_r=electric_cells(materials, "eps_r", axis),
+                                      sigma=electric_cells(materials, "sigma", axis),
+                                      eps_r_cells_xyz=None, sigma_cells_xyz=None)
+            records.extend(r._replace(component="xyz"[axis]) for r in
+                           pole_set_extremes(pair, lorentz_spec, debye_spec=debye_spec))
+        judge_pole_sets(records, dt, budget, grid_kind=grid_kind, in_program=in_program)
+        return
+    records = [record for cells in (materials, *loaded_cells(materials))
+               for record in pole_set_extremes(cells, lorentz_spec, debye_spec=debye_spec)]
+    judge_pole_sets(records, dt, budget, grid_kind=grid_kind, in_program=in_program)
 
 
 def _prebuilt_cell_error(edges, component, precision):
@@ -681,15 +971,16 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
                          in_program=True, mu_r=None):
     """Judge prebuilt component ADE terms, without assuming their source spec.
 
-    Invert the coefficients actually used: gamma=1/cc, eps=(1+ca)gamma/2,
-    sigma=(1-ca)gamma/dt; 1+delta dt=2/(1-b), w0^2 dt^2=2-a(1+delta dt),
+    Invert the coefficients actually used: gamma=1/cc, eps=(1-loss/2)gamma,
+    sigma=loss*gamma/dt; 1+delta dt=2/(1-b), w0^2 dt^2=2-a(1+delta dt),
     kappa=c(1+delta dt)/(eps0 dt^2). Debye tau and delta_eps follow from
-    alpha and beta by the same inversion. Undo backward edge means with the
+    relax and beta by the same inversion. Undo backward edge means with the
     run's periodic flags, check their round trip, then group pole parameters, reducing
     eps/sigma over their occupied cells and neighbours, never a global surrogate.
     """
     if lorentz is None:
         return
+    from rfx.model.device_checks import collecting
     from rfx._traced_check import traced_check
     from rfx.materials.debye import per_component
     from rfx.geometry.rasterize_grid import unpadded_high_walls
@@ -705,16 +996,19 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
 
     def check(step, widths, coeffs, debye_coeffs, mu):
         step = float(step)
-        budget = CourantBudget(widths)
+        from rfx.core.yee import _material_wall_view, _walls_off_periodic
+        budget = CourantBudget(widths, periodic)
+        if mu is not None and np.ndim(mu):
+            mu = _material_wall_view(np.asarray(mu), _walls_off_periodic(high_wall, periodic), array_module=np)
         groups = {}
         for component in range(3):
-            ca = np.asarray(per_component(coeffs.ca, "ca")[component])
+            loss = np.asarray(per_component(coeffs.loss, "loss")[component])
             cc = np.asarray(per_component(coeffs.cc, "cc")[component])
-            precision = max(np.finfo(ca.dtype).eps, np.finfo(cc.dtype).eps)
-            ca = ca.astype(np.float64)
+            precision = max(np.finfo(loss.dtype).eps, np.finfo(cc.dtype).eps)
+            loss = loss.astype(np.float64)
             damping, restoring = np.asarray(coeffs.damping), np.asarray(coeffs.restoring)
             c = np.asarray(per_component(coeffs.c, "c")[component])
-            shape, n = ca.shape, damping.shape[0]
+            shape, n = loss.shape, damping.shape[0]
             def unaverage(values, *, positive=False):
                 return _unaverage_prebuilt(values, component, periodic, precision, positive=positive, high_wall=high_wall)
 
@@ -736,16 +1030,16 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
                 return _check_prebuilt_cells(result, values, component, periodic, precision, high_wall=high_wall)
 
             with np.errstate(divide="ignore", invalid="ignore"):
-                eps = unaverage((1. + ca) / (2. * cc * EPS_0), positive=True)
-                sigma = unaverage((1. - ca) / (cc * step))
+                eps = unaverage((2. - loss) / (2. * cc * EPS_0), positive=True)
+                sigma = unaverage(loss / (cc * step))
             cell_c = np.stack([pole_cells(v) for v in c])
             columns = [v.reshape(-1) for terms in (damping, restoring, cell_c) for v in terms]
-            nd = 0 if debye_coeffs is None else debye_coeffs.alpha.shape[0]
+            nd = 0 if debye_coeffs is None else debye_coeffs.relax.shape[0]
             if nd:
                 beta = per_component(debye_coeffs.beta, "beta")[component]
                 cell_beta = np.stack([pole_cells(v) for v in beta])
                 columns.extend(np.asarray(v).reshape(-1) for terms in
-                               (debye_coeffs.alpha, cell_beta) for v in terms)
+                               (debye_coeffs.relax, cell_beta) for v in terms)
             rows, inverse = np.unique(np.stack(columns, axis=1), axis=0, return_inverse=True)
             for index, row in enumerate(rows):
                 dv, rv, cv = row[:3 * n].reshape(3, n)
@@ -760,31 +1054,34 @@ def judge_prebuilt_poles(grid, lorentz, debye=None, *, periodic=(False, False, F
                 selected = (inverse == index).reshape(shape)
                 dp = ()
                 if nd:
-                    alpha, beta = row[3 * n:].reshape(2, nd)
+                    relax, beta = row[3 * n:].reshape(2, nd)
                     present = beta != 0.
-                    dp = tuple(zip(2. * beta[present] / (EPS_0 * (1. - alpha[present])),
-                                   step * (1. + alpha[present]) / (2. * (1. - alpha[present]))))
+                    dp = tuple(zip(2. * beta[present] / (EPS_0 * relax[present]),
+                                   step * (2. - relax[present]) / (2. * relax[present])))
                 if not np.all(np.isfinite([v for p in poles + dp for v in p])):
                     raise ValueError("cannot judge prebuilt Lorentz coefficients: non-finite recovered pole parameters")
                 key = (poles, dp)
                 low, sig_low, sig_high = np.min(eps[selected]), np.min(sigma[selected]), np.max(sigma[selected])
+                host = Hosts(selected, eps, sigma, 1. if mu is None else mu, 0, shape[0])
                 if key in groups:
-                    previous, e, lo, hi = groups[key]
-                    groups[key] = (previous | selected, min(e, low), min(lo, sig_low), max(hi, sig_high))
+                    previous, e, lo, hi, hosts = groups[key]
+                    groups[key] = (previous | selected, min(e, low), min(lo, sig_low),
+                                   max(hi, sig_high), hosts + (host,))
                 else:
-                    groups[key] = (selected, low, sig_low, sig_high)
+                    groups[key] = (selected, low, sig_low, sig_high, (host,))
         records = []
-        for code, ((poles, dp), (selected, eps, low, high)) in enumerate(groups.items()):
+        for code, ((poles, dp), (selected, eps, low, high, hosts)) in enumerate(groups.items()):
             occupied = tuple(np.any(selected, axis=tuple(a for a in range(3) if a != axis))
                              for axis in range(3))
             records.append(PoleSetExtremes(code, poles, eps, low, high,
                                           np.count_nonzero(selected), occupied, dp,
-                                          mu_low=1. if mu is None else np.min(np.broadcast_to(mu, selected.shape)[selected])))
+                                          mu_low=1. if mu is None else np.min(np.broadcast_to(mu, selected.shape)[selected]),
+                                          hosts=hosts))
         judge_pole_sets(records, step, budget, grid_kind=type(grid).__name__, in_program=in_program)
 
     import jax
     operands = (grid.dt, tuple(cells(a) for a in axes), lc, dc, mu_r)
     operands = jax.tree.map(_concrete, operands)
-    if not in_program and any(_is_abstract(v) for v in jax.tree.leaves(operands)):
+    if not in_program and not collecting() and any(_is_abstract(v) for v in jax.tree.leaves(operands)):
         _refuse_traced_out_of_program()
     traced_check("prebuilt Lorentz coefficients", "time-step stability", check, *operands, ordered=True)

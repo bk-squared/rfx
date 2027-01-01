@@ -12,6 +12,7 @@ import numpy as np
 from rfx.api._artifact_serialization import _load_context_json
 from rfx._traced_inputs import admit_traced_inputs
 from rfx._traced_refusal import TracedStructureRefusal
+from rfx.boundaries.spec import declared_name
 from rfx.core.jax_utils import is_tracer
 
 
@@ -38,8 +39,18 @@ def _validate_constructor_choices(
             "Simulation(dx=...) is traced (under jax.jit, jax.grad or jax.vmap): the cell size "
             "sets the grid's cell counts on the host. Keep dx concrete; for a differentiable mesh "
             "trace dx_profile, dy_profile or dz_profile instead and declare its concrete widths at "
-            "the primal point in nominal_profiles so positions on that axis resolve.")
+            "the primal point in nominal_profiles so positions on that axis resolve. "
+            "Permeability is averaged only for concrete geometry. For magnetic media keep "
+            "all mesh widths concrete or run with subpixel_smoothing=False to trace a profile.")
     return snap, interface_eps, pec_occupancy_model
+
+
+def _validated_scalar_boundary(boundary: str) -> str:
+    """The boundary that ``Simulation(boundary=<name>)`` builds on all six faces."""
+    built = declared_name(boundary)
+    if built not in ("pec", "cpml"):
+        raise ValueError(f"boundary must be 'pec', 'cpml', or 'upml', got {boundary!r}")
+    return built
 
 
 def _require_integral_param(name: str, value: object) -> int:

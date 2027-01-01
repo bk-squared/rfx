@@ -229,19 +229,26 @@ def test_simulation_lane_vacuum_guard_fires_on_y_plane():
 
 
 
-def test_oblique_nu_grid_fence_fails_loud_on_ez():
-    """compute_rcs(theta_inc != 0) on a NonUniformGrid must raise the
-    non-uniform NotImplementedError even for the SUPPORTED ez polarization
-    (both prior fence tests asserted only the ey rejection, which fires
-    earlier and never reaches the grid check)."""
+@pytest.mark.parametrize("theta_inc", [0.0, 20.0])
+def test_a_graded_grid_is_refused_at_every_incidence(theta_inc, monkeypatch):
+    """compute_rcs steps the uniform Yee loop; on a z-graded grid with a
+    conductor that run diverged (+84 dBsm at 400 steps where the flat profile
+    gives -47 dBsm), so a NonUniformGrid is refused before any field step, also
+    without a declared domain, where it used to fail formatting its context."""
     from rfx.nonuniform import make_nonuniform_grid
+    import rfx.measurement.rcs as rcs_module
 
-    grid = make_nonuniform_grid((0.04, 0.04), np.full(6, DX), DX,
-                                cpml_layers=4)
+    def no_run(*args, **kwargs):
+        raise AssertionError("compute_rcs stepped a non-uniform grid")
+
+    monkeypatch.setattr(rcs_module, "run", no_run)
+    dz = np.full(6, DX)
+    dz[:2] = DX / 2
+    grid = make_nonuniform_grid((0.04, 0.04), dz, DX, cpml_layers=4)
     mats = init_materials(grid.shape)
-    with pytest.raises(NotImplementedError, match="non-uniform"):
+    with pytest.raises(NotImplementedError, match="non-uniform grids, at normal or oblique"):
         compute_rcs(grid, mats, n_steps=8, f0=F0, bandwidth=0.5,
-                    theta_inc=20.0, polarization="ez", theta_obs=TH_OBS,
+                    theta_inc=theta_inc, polarization="ez", theta_obs=TH_OBS,
                     phi_obs=np.array([np.pi]), freqs=np.array([F0]))
 
 
@@ -274,20 +281,22 @@ def test_sigma_scales_as_aperture_height_squared():
     sigma must scale by 4.000 (measured exactly at both dx=2 mm and 1 mm).
     Guards the h_eff=(k_hi-k_lo)*dx statement in the compute_rcs docstring
     against a future off-by-one in the box quadrature."""
-    grid, mats, _ = _gate_grid_and_plate()
-    nx, ny, nz = grid.shape
-    dt = grid.dt
+    _, plate, _ = _gate_grid_and_plate()
     sigs = {}
-    for k_half in (1, 2):
+    for height in (2 * DX, 4 * DX):
+        grid = Grid(freq_max=F0 * 3, domain=(*DOMAIN[:2], height), dx=DX,
+                    cpml_layers=CPML, cpml_axes="xy", periodic_axes="z")
+        nx, ny, nz = grid.shape
+        dt = grid.dt
+        mats = MaterialArrays(*(v[:, :, :nz] for v in plate[:3]))
         cfg, st = init_tfsf_methodB(nx, ny, DX, dt, nz=nz, cpml_layers=CPML,
                                     tfsf_margin=MARGIN, f0=F0,
                                     polarization="ez", direction="+x",
                                     theta_deg=20.0, dtype='float32')
-        kz = nz // 2
         box = NTFFBox.from_grid(
             grid, i_lo=cfg.x_lo - 3, i_hi=cfg.x_hi + 3,
             j_lo=cfg.y_lo - 3, j_hi=cfg.y_hi + 3,
-            k_lo=kz - k_half, k_hi=kz + k_half,
+            k_lo=0, k_hi=nz,
             freqs=jnp.asarray([F0], jnp.float32))
         res = run(grid, mats, N_STEPS, boundary="cpml", cpml_axes="xy",
                   periodic=(False, False, True), pec_axes="",
@@ -295,6 +304,6 @@ def test_sigma_scales_as_aperture_height_squared():
         S = measure_incident_spectrum(cfg, st, N_STEPS, np.array([F0]), DX)
         sig = np.asarray(compute_rcs_jax(res.ntff_data, box, grid, TH_OBS,
                                          PHI, S))[0, 0, :]
-        sigs[k_half] = sig[int(round(180.0 - 20.0))]
-    ratio = sigs[2] / sigs[1]
+        sigs[height] = sig[int(round(180.0 - 20.0))]
+    ratio = sigs[4 * DX] / sigs[2 * DX]
     assert 3.8 <= ratio <= 4.2, ratio

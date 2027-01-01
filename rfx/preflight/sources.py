@@ -48,7 +48,7 @@ acyclic. This module moves no module-level name, so
 
 from __future__ import annotations
 
-from rfx.preflight._not_judged import is_tracer_error, not_judged
+from rfx.preflight._not_judged import is_tracer_error, not_judged, traced_skip
 
 from rfx.preflight._subjects import finding_subjects
 
@@ -190,6 +190,58 @@ def _validate_cfg_no_sources(self, _w) -> None:
         )
 
 
+def _class_pulse(sim, entry, waveform, *, waveguide=False):
+    """The pulse object a drive declared by waveform name samples, or None."""
+    from rfx.sources.sources import GaussianPulse, ModulatedGaussian
+
+    f0 = getattr(entry, "f0", None)
+    f0 = float(sim._freq_max) / 2.0 if f0 is None else float(f0)
+    if waveguide:
+        from rfx.preflight.waveguide import _waveguide_source_freqs
+
+        try:
+            freqs = _waveguide_source_freqs(sim, entry)
+        except (TypeError, ValueError):
+            pass
+        else:
+            f0 = float(sim._resolve_waveguide_f0(entry, freqs))
+    bw, amp = float(entry.bandwidth), float(entry.amplitude)
+    if not (f0 > 0.0 and bw > 0.0):
+        return None
+    if waveform == "modulated_gaussian":
+        return ModulatedGaussian(f0=f0, bandwidth=bw, amplitude=amp)
+    if waveform == "differentiated_gaussian":
+        return GaussianPulse(f0=f0, bandwidth=bw, amplitude=amp)
+    return None
+
+
+def drive_pulses(sim):
+    """Every excited drive as ``(kind, entry, waveform object or None)``."""
+    from rfx._declarations import drive_groups
+    from rfx.sources.port_drive import PreparedDrive
+    pending = []
+    for group, entries in drive_groups(sim):
+        for entry in entries:
+            if group in ("_ports", "_msl_ports"):
+                kind = "source/port" if group == "_ports" else "MSL port"
+                wf = getattr(entry, "waveform", None)
+                if isinstance(wf, PreparedDrive):
+                    wf = wf.declaration
+            elif group == "_coaxial_ports":
+                kind, wf = "coaxial port", getattr(entry, "excitation", None)
+            elif group == "_waveguide_ports":
+                kind = "waveguide port"
+                wf = _class_pulse(sim, entry, getattr(entry, "waveform", None), waveguide=True)
+            elif group == "_floquet_ports":
+                kind, wf = "Floquet port", _class_pulse(sim, entry, "differentiated_gaussian")
+            else:
+                kind = "TF/SF source"
+                wf = entry.waveform
+                wf = _class_pulse(sim, entry, wf) if isinstance(wf, str) else wf
+            pending.append((kind, entry, wf))
+    return pending
+
+
 def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     """Warn when a pulse waveform is unresolved by the time step.
 
@@ -202,10 +254,8 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     misses by ~9 orders of magnitude), so this fires regardless of
     ``until_decay`` — a sub-dt spike is always broken.
 
-    ``dt`` is that of the realized grid an existing campaign context holds
-    (uniform or graded; preflight builds it before this check), else the
-    uniform-lane Courant estimate from the preflight ``dx``; the check never
-    builds either.
+    Use the campaign grid when available. Fourth-order admission also
+    needs the realized spacing when advisory preflight was skipped.
 
     Every excited drive is judged -- sources and lumped, wire
     and MSL ports by their waveform, coaxial ports by their excitation,
@@ -216,55 +266,17 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
     ``undriven_pulse``); one that still has samples gets the warning.
     """
     dt = dx / (C0 * math.sqrt(3.0)) * 0.99
-    if not self._uses_nonuniform_mesh and self._dt_pin is not None:
+    uniform = not self._uses_nonuniform_mesh
+    if uniform and self._dt_pin is not None:
         dt = float(self._dt_pin)
     cached = getattr(self, "_pf_campaign_ctx", None)
     grid = getattr(cached[1], "grid", None) if cached is not None else None
+    if grid is None and uniform and self._stencil_order == 4:
+        grid = self._build_grid()
     if grid is not None:
-        dt = float(grid.dt)
-    from rfx.sources.sources import GaussianPulse, ModulatedGaussian
-
-    def _class_pulse(entry, waveform, *, waveguide=False):
-        f0 = getattr(entry, "f0", None)
-        f0 = float(self._freq_max) / 2.0 if f0 is None else float(f0)
-        if waveguide:
-            from rfx.preflight.waveguide import _waveguide_source_freqs
-
-            try:
-                freqs = _waveguide_source_freqs(self, entry)
-            except (TypeError, ValueError):
-                pass
-            else:
-                f0 = float(self._resolve_waveguide_f0(entry, freqs))
-        bw, amp = float(entry.bandwidth), float(entry.amplitude)
-        if not (f0 > 0.0 and bw > 0.0):
-            return None
-        if waveform == "modulated_gaussian":
-            return ModulatedGaussian(f0=f0, bandwidth=bw, amplitude=amp)
-        if waveform == "differentiated_gaussian":
-            return GaussianPulse(f0=f0, bandwidth=bw, amplitude=amp)
-        return None
-
-    from rfx._declarations import drive_groups
-    pending = []
-    for group, entries in drive_groups(self):
-        for entry in entries:
-            if group in ("_ports", "_msl_ports"):
-                kind = "source/port" if group == "_ports" else "MSL port"
-                wf = getattr(entry, "waveform", None)
-            elif group == "_coaxial_ports":
-                kind, wf = "coaxial port", getattr(entry, "excitation", None)
-            elif group == "_waveguide_ports":
-                kind = "waveguide port"
-                wf = _class_pulse(entry, getattr(entry, "waveform", None), waveguide=True)
-            elif group == "_floquet_ports":
-                kind, wf = "Floquet port", _class_pulse(entry, "differentiated_gaussian")
-            else:
-                kind = "TF/SF source"
-                wf = entry.waveform
-                wf = _class_pulse(entry, wf) if isinstance(wf, str) else wf
-            pending.append((kind, entry, wf))
-    for kind, entry, wf in pending:
+        from rfx.stepping.step_count import uniform_step_dt
+        dt = float(uniform_step_dt(grid, self._stencil_order))
+    for kind, entry, wf in drive_pulses(self):
         if wf is None or isinstance(wf, str):
             continue
         try:
@@ -280,13 +292,18 @@ def _validate_cfg_unresolved_pulse(self, _w, dx: float) -> None:
         loc = f"{kind} {where}: waveform {type(wf).__name__}"
         amp = getattr(wf, "amplitude", None)
         t0 = getattr(wf, "t0", None)
+        if any(traced_skip(v, "_validate_cfg_unresolved_pulse") for v in (amp, t0)):
+            continue
         if amp is not None and t0 is not None and float(amp) != 0.0:
             import jax
             import jax.numpy as jnp
             n_pulse = int(math.ceil((float(t0) + 3.0 * tau) / dt)) + 1
             from rfx.sources._sampling import field_time_step
             times = jnp.arange(n_pulse, dtype=jnp.float32) * field_time_step(dt, self._precision)
-            table = np.abs(np.asarray(jax.vmap(wf)(times), dtype=np.float64))
+            samples = jax.vmap(wf)(times)
+            if traced_skip(samples, "_validate_cfg_unresolved_pulse"):
+                continue
+            table = np.abs(np.asarray(samples, dtype=np.float64))
             if not np.any(table > 1e-6 * abs(float(amp))):
                 raise PreflightConfigError(
                     f"{loc} (component {getattr(entry, 'component', '-')}): "

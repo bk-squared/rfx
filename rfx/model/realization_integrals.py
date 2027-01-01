@@ -1,7 +1,7 @@
-"""Reduce the fill fractions and open areas already formed by the solver.
+"""Keep the volumes and open areas that a run solves for each drawn body, and put them into its size rows.
 
-Equal-material unions are partitioned by their minimum signed-distance owner.
-Exact Box supports use their dual subintervals in place of the preliminary node fill.
+The fill of averaged dielectrics is divided in :mod:`rfx.model.realization_fill`. An open area belongs to the
+conductor nearest to it.
 """
 from typing import Any
 from weakref import ReferenceType
@@ -26,7 +26,13 @@ def quantities(grid, *, create=False):
     return store
 
 
+def recording(grid):
+    """Whether the fills of this grid's bodies are read for a report."""
+    return bool(quantities(grid))
+
+
 def begin(sim, grid, *, shapes=(), conformal_shapes=(), smoothing=None, conformal=None):
+    from rfx.geometry.composite import added_object, drawn_entry
     from rfx.geometry.cross_section import section_entries
     store = quantities(grid, create=True)
     if conformal is not None:
@@ -34,85 +40,45 @@ def begin(sim, grid, *, shapes=(), conformal_shapes=(), smoothing=None, conforma
     if smoothing is not None:
         store["smoothing"] = (2 if smoothing == "full_tensor" else 3 if smoothing == "kottke_pec"
                               else int(bool(smoothing)))
-    if shapes and store.get("smoothing") == 2:
-        from rfx.core.jax_utils import is_tracer
+    if shapes:
         from rfx.geometry.box_content import is_exact_box
-        boxes = [shape for shape, _ in shapes]
-        if (not grid.periodic_axes and not getattr(grid, "is_2d", False)
-                and all(is_exact_box(s) for s in boxes)
-                and not any(is_tracer(x) for s in boxes for x in (*s.corner_lo, *s.corner_hi))):
-            store["exact_boxes"] = {id(s) for s in boxes if _separate_box(s, boxes)}
-    owners = {id(entry.shape): i for i, entry in enumerate(section_entries(sim, grid))}
-    store.setdefault("owners", {}).update({id(shape): owners[id(shape)]
-        for shape in (*[s for s, _ in shapes], *conformal_shapes) if id(shape) in owners})
+        store["curved"] = [shape for shape, _ in shapes if not is_exact_box(shape)]
+    entries = section_entries(sim, grid)
+    drawn = {id(entry.shape): i for i, entry in enumerate(entries)}
+    store.setdefault("owners", {}).update({id(shape): drawn[id(shape)]
+        for shape in (*[s for s, _ in shapes], *conformal_shapes) if id(shape) in drawn})
+    if shapes:
+        added = {id(drawn_entry(entry)): added_object(entry) for entry in sim._geometry}
+        store["shared"] = len(set(map(id, added.values()))) < len(added)
+        numbers = [store["owners"].get(id(shape), -1) for shape, _ in shapes]
+        store["media"] = [(n, shape, _medium(sim, entries[n].material_name if n >= 0 else None, eps))
+                          for n, (shape, eps) in zip(numbers, shapes, strict=True)]
 
 
-def _weights(grid, component, *, face=False):
-    """Clip the primal/dual integration cells to the physical domain."""
-    x, y, z = _axis_weights(grid, component, face=face)
-    return x * y * z
+def _medium(sim, name, eps):
+    """What two bodies must share for the later one to leave the size of the earlier one alone."""
+    from rfx.geometry.smoothing import medium_key
+    if name is None:
+        return (medium_key(eps),)
+    held = sim._resolve_material(name)
+    return (medium_key(eps), medium_key(held.sigma), medium_key(held.mu_r), medium_key(held.chi3),
+            name if held.debye_poles or held.lorentz_poles else None)
 
 
-def _separate_box(shape, group):
-    """Overlapping or touching members need a union verdict."""
-    from rfx.geometry.csg import Box
-    return all(isinstance(other, Box) and any(
-        shape.corner_hi[a] < other.corner_lo[a] or other.corner_hi[a] < shape.corner_lo[a]
-        for a in range(3)) for other in group if other is not shape)
-
-
-def _box_dual_extents(grid, shape):
-    """Integrate exact Box content over the physical halves of the node supports."""
-    from rfx.geometry.cell_table.nodes import _axis_node_positions
-    extents = []
-    for a, axis in enumerate("xyz"):
-        d = np.asarray(grid.cells(a), dtype=float)
-        lo = getattr(grid, f"pad_{axis}_lo")
-        end = len(d) - 1 - getattr(grid, f"pad_{axis}_hi")
-        nodes = _axis_node_positions(d, lo)[lo:end + 1]
-        left = nodes - np.r_[0., d[lo:end]] / 2
-        right = nodes + np.r_[d[lo:end], 0.] / 2
-        inside = np.minimum(right, shape.corner_hi[a]) - np.maximum(left, shape.corner_lo[a])
-        extents.append(float(np.sum(np.maximum(inside, 0.))))
-    return tuple(extents)
-
-
-def _line_extents(fraction, axis_weights):
-    """Per-axis fill integral, averaged over the transverse samples that reach full fill.
-
-    Along each axis, every line with a fully filled sample inside the domain is
-    an interior line of the shape; its integral of f is weighted by the
-    transverse cell area of the line.
-    """
-    f = np.asarray(fraction, dtype=float)
-    extents: list[float | None] = []
-    for a, w in enumerate(axis_weights):
-        b, c = (axis_weights[k] for k in range(3) if k != a)
-        across = b * c
-        interior = np.any((f >= 1.) & (w > 0), axis=a, keepdims=True) & (across > 0)
-        area = np.where(interior, across, 0.)
-        total = float(np.sum(area))
-        extents.append(float(np.sum(np.sum(f * w, axis=a, keepdims=True) * area)) / total
-                       if total > 0 else None)
-    return tuple(extents)
-
-
-def _axis_weights(grid, component, *, face=False):
-    result = []
+def _face_weights(grid, component):
+    """The area of each cell face inside the domain."""
+    from rfx._internal._grid_metric import dual_spacings_from_cells
+    result = np.ones((1, 1, 1))
     for a, axis in enumerate("xyz"):
         d = np.asarray(grid.cells(a), dtype=float)
         lo, hi = getattr(grid, f"pad_{axis}_lo"), getattr(grid, f"pad_{axis}_hi")
         periodic = axis in getattr(grid, "periodic_axes", "")
-        end = len(d) - hi - (not periodic)
         w = np.zeros_like(d)
-        w[lo:end] = d[lo:end]
-        dual = (a != component) if not face else a == component
-        if dual:
-            from rfx._internal._grid_metric import dual_spacings_from_cells
-            w = dual_spacings_from_cells(np.r_[w[-1] if periodic else 0., w])[1:]
-        if face and a == component:
-            w = (w > 0).astype(float)
-        result.append(w.reshape(tuple(len(w) if b == a else 1 for b in range(3))))
+        inside = slice(lo, len(d) - hi - (not periodic))
+        w[inside] = d[inside]
+        if a == component:
+            w = (dual_spacings_from_cells(np.r_[w[-1] if periodic else 0., w])[1:] > 0).astype(float)
+        result = result * w.reshape(tuple(len(w) if b == a else 1 for b in range(3)))
     return result
 
 
@@ -128,70 +94,65 @@ def host_owner(sdf, index=0, owner=None, union=None):
     return owner
 
 
-def capture(grid, shapes, fraction, owner, component, *, face=False):
+def capture(grid, shapes, fraction, owner, component, *, face=False, drawn=None):
+    """Reduce one fill, or one table of open ``face`` shares, to the bodies in it.
+
+    ``drawn`` holds the declared bodies where the solver joined them into ``shapes``.
+    """
     from rfx.core.jax_utils import is_tracer
-    from rfx.geometry.csg import Box
     store = quantities(grid)
     if owner is None or not store or is_tracer(fraction) or any(is_tracer(grid.cells(a)) for a in range(3)):
         return
     ids = store.get("owners", {})
-    if not any(id(s) in ids for s in shapes):
+    if not any(id(s) in ids for s in (shapes if drawn is None else drawn)):
         return
+    if not face:
+        from rfx.model.realization_fill import record_fill
+        record_fill(store, grid, shapes, fraction, owner, component, drawn)
+        return
+    from rfx.model.realization_reference_area import drawn_open_fractions
     group = tuple(ids[id(s)] for s in shapes if id(s) in ids)
     for key in group:
         store.setdefault("groups", {})[key] = group
-    axis_weights = _axis_weights(grid, component, face=face)
-    weights = axis_weights[0] * axis_weights[1] * axis_weights[2]
+    weights = _face_weights(grid, component)
     values = np.asarray(fraction) * weights
-    reference = None
-    if face:
-        from rfx.model.realization_reference_area import drawn_open_fractions
-        reference = drawn_open_fractions(grid, shapes, component)
+    reference = drawn_open_fractions(grid, shapes, component)
     for index, shape in enumerate(shapes):
         if id(shape) not in ids:
             continue
         selected = np.asarray(owner) == index
-        total = float(np.sum(np.where(selected, values, 0.)))
         key = ids[id(shape)]
-        if not face and isinstance(shape, Box):
-            if component == 3 and id(shape) in store.get("exact_boxes", ()):
-                extents = _box_dual_extents(grid, shape)
-                total = float(np.prod(extents))
-            elif len(shapes) == 1 or (not grid.periodic_axes and _separate_box(shape, shapes)):
-                extents = _line_extents(np.where(selected, fraction, 0.), axis_weights)
-            else:
-                extents = None
-            if extents is not None:
-                store.setdefault("extents", {}).setdefault(key, {})[component] = extents
-        store.setdefault("open" if face else "filled", {}).setdefault(key, {})[component] = total
-        if face and reference is not None:
+        store.setdefault("open", {}).setdefault(key, {})[component] = float(np.sum(np.where(selected, values, 0.)))
+        if reference is not None:
             store.setdefault("drawn_open", {}).setdefault(key, {})[component] = float(
                 np.sum(np.where(selected, reference * weights, 0.)))
             deviation = float(np.max(np.where(selected & (weights > 0),
                 np.abs(np.asarray(fraction)-reference), 0.)))
             store.setdefault("owner_deviation", {})[key] = max(
                 store.get("owner_deviation", {}).get(key, 0.), deviation)
-        if not face:
-            occupied = selected & (np.asarray(fraction) > 0)
-            faces = store.setdefault("smoothed_continued", {}).setdefault(key, {})
-            for a, axis in enumerate("xyz"):
-                for side, word in enumerate(("lo", "hi")):
-                    depth = getattr(grid, f"pad_{axis}_{word}")
-                    if depth:
-                        region = [slice(None)] * 3
-                        region[a] = slice(-depth, None) if side else slice(0, depth)
-                        if occupied[tuple(region)].any():
-                            faces[2*a+side] = True
 
 
 def read_rows(rows, grid, sim):
     from dataclasses import replace
-    geometry = getattr(sim, "_geometry", ())
+    from rfx.geometry.composite import entry_labels
+    from rfx.model.realization_withheld import (
+        AVERAGED, NEAR_CURVED, NO_REFERENCE, REPLACED, REPLACED_BESIDE, SHARED, close_to_curved, replaced)
+    geometry = [entry.shape for entry in getattr(sim, "_geometry", ())]
+    depth = None
+    if getattr(grid, "is_2d", False):
+        from rfx.geometry.cross_section import section_entries
+        geometry = [entry.shape for entry in section_entries(sim, grid)]
+        depth = float(grid.cells(2)[0])
+    geometry = [_in_domain(shape, grid) for shape in geometry]
+    labels = entry_labels(sim)
     store = quantities(grid) or {}
+    media = store.get("media", ())
+    mixed = close_to_curved(grid, media) if store.get("smoothing") == 2 else ()
+    over = replaced(grid, media, (2,) if depth is not None else ())
     result = []
     for row in rows:
         if row.label.startswith("geometry["):
-            index = int(row.label[9:-1])
+            index = labels.index(row.label)
             if row.family == "material" and "continued" in store:
                 row = replace(row, continued_faces=tuple(
                     f"{'xyz'[face//2]}-{'hi' if face%2 else 'lo'}"
@@ -199,30 +160,47 @@ def read_rows(rows, grid, sim):
             volume = store.get("filled", {}).get(index)
             area = store.get("open", {}).get(index)
             group = store.get("groups", {}).get(index, (index,))
-            if volume:
-                filled = volume.get(3, float(np.mean(list(volume.values()))))
-                drawn = _drawn_volume(geometry[index].shape) if index < len(geometry) else None
-                row = replace(row, filled_volume_m3=filled, declared_volume_m3=drawn,
-                              volume_equivalent_length_m=float(np.cbrt(filled)),
-                              volume_miss_percent=None if not drawn else 100*(float(np.cbrt(filled/drawn))-1),
-                              model="smoothed fill; union owner partition")
-                reference = (_drawn_union_volume([geometry[k].shape for k in group])
-                             if all(k < len(geometry) for k in group) else None)
-                if reference is not None and reference > 0:
-                    total = sum(values.get(3, float(np.mean(list(values.values()))))
-                                for k in group if (values := store.get("filled", {}).get(k)))
-                    row = replace(row, integral_comparison=("filled volume", reference, total, 3))
-                else:
-                    row = replace(row, status="not judged: no reference")
+            by, lost = over.get(index, ((), False))
+            if row.family == "material" and store.get("shared"):
+                row = replace(row, status=SHARED, model=AVERAGED)
+            elif volume and (index in mixed or lost):
+                row = replace(row, status=NEAR_CURVED if index in mixed else
+                              REPLACED + _names(labels, by), model=AVERAGED)
+            elif volume:
+                filled = _node_or_mean(volume)
+                own = store.get("drawn", {}).get(index)
+                drawn = (_node_or_mean(own) if own else
+                         _drawn_volume(geometry[index], depth) if index < len(geometry) else None)
+                row = replace(row, model=AVERAGED)
+                if not by:
+                    row = replace(row, filled_volume_m3=filled, declared_volume_m3=drawn,
+                                  volume_equivalent_length_m=float(np.cbrt(filled)),
+                                  volume_miss_percent=None if not drawn else 100*(float(np.cbrt(filled/drawn))-1))
                 extents = store.get("extents", {}).get(index, {})
                 samplings = [extents[3]] if 3 in extents else [extents[c] for c in range(3) if c in extents]
                 if (row.family == "material" and samplings
                         and all(s[a] is not None for s in samplings for a in range(3))):
                     row = replace(row, filled_extents_m=tuple(
                         float(np.mean([s[a] for s in samplings])) for a in range(3)))
-                row = replace(row, continued_faces=tuple(
-                    f"{'xyz'[face//2]}-{'hi' if face%2 else 'lo'}" for face in
-                    sorted(store.get("smoothed_continued", {}).get(index, ()))))
+                shares = [store.get("drawn", {}).get(k) for k in group]
+                reference = (sum(_node_or_mean(share) for share in shares) if all(shares) else
+                             _drawn_union_volume([geometry[k] for k in group], depth)
+                             if all(k < len(geometry) for k in group) else None)
+                if any(k in over for k in group):
+                    if row.filled_extents_m is None:
+                        row = replace(row, status=REPLACED + _names(labels, by) if by else REPLACED_BESIDE)
+                elif reference is not None and reference > 0:
+                    total = sum(_node_or_mean(values) for k in group if (values := store.get("filled", {}).get(k)))
+                    row = replace(row, integral_comparison=(
+                        ("filled volume", reference, total, 3) if depth is None else
+                        ("filled section area", reference / depth, total / depth, 2)))
+                else:
+                    row = replace(row, status=NO_REFERENCE)
+                faces = sorted(store.get("smoothed_continued", {}).get(index, ()))
+                mat = sim._resolve_material(sim._geometry[index].material_name) if faces and index < len(geometry) else None
+                if mat is None or not (mat.debye_poles or mat.lorentz_poles):
+                    row = replace(row, continued_faces=tuple(
+                        f"{'xyz'[face//2]}-{'hi' if face%2 else 'lo'}" for face in faces))
             if area:
                 row = replace(row, open_area_m2=tuple(area.get(a, 0.) for a in range(3)),
                               model="conformal open faces; union owner partition")
@@ -247,8 +225,49 @@ def read_rows(rows, grid, sim):
     return tuple(result)
 
 
-def _drawn_volume(shape):
+def _names(labels, numbers):
+    return ", ".join(labels[k] for k in numbers if k >= 0) or "another body"
+
+
+def _node_or_mean(values):
+    """The node sample of a volume where a run has one, else the mean of its three components."""
+    return values.get(3, float(np.mean(list(values.values()))))
+
+
+def _in_domain(shape, grid):
+    """The part of a rod between the ends of the domain; None for another curved body that a wall cuts.
+
+    A Box is returned as drawn: its content inside the domain is formed with the fill.
+    """
+    from dataclasses import replace
+    from rfx.geometry.csg import Cylinder, Sphere
+    if type(shape) not in (Cylinder, Sphere):
+        return shape
+    low, high = shape.bounding_box()
+    center, height = list(shape.center), None
+    for a, axis in enumerate("xyz"):
+        if a == 2 and getattr(grid, "is_2d", False):
+            continue
+        length, slack = float(grid.domain[a]), 1e-9 * float(np.max(np.asarray(grid.cells(a), dtype=float)))
+        below, above, periodic = float(low[a]), float(high[a]), axis in getattr(grid, "periodic_axes", "")
+        if above - below <= length + slack and (periodic or (below >= -slack and above <= length + slack)):
+            continue
+        if type(shape) is Sphere or shape.axis != axis:
+            return None
+        below, above = (below, below + length) if periodic else (max(below, 0.), min(above, length))
+        center[a], height = (below + above) / 2, above - below
+    return shape if height is None else replace(shape, center=tuple(center), height=height)
+
+
+def _drawn_volume(shape, depth=None):
+    """The volume of a drawn body, or None; a two-dimensional model holds a layer of this ``depth`` of its section."""
     from rfx.geometry.csg import Box, Sphere, Cylinder
+    if depth is not None:
+        if isinstance(shape, Box):
+            return float(np.prod(np.asarray(shape.corner_hi)[:2]-np.asarray(shape.corner_lo)[:2])) * depth
+        if isinstance(shape, Cylinder) and shape.axis == "z":
+            return float(np.pi*shape.radius**2) * depth
+        return None
     if isinstance(shape, Box):
         return float(np.prod(np.asarray(shape.corner_hi)-np.asarray(shape.corner_lo)))
     if isinstance(shape, Sphere):
@@ -258,10 +277,10 @@ def _drawn_volume(shape):
     return None
 
 
-def _drawn_union_volume(shapes):
+def _drawn_union_volume(shapes, depth=None):
     """Closed-form union of Boxes, or disjoint analytic primitive volumes."""
     from rfx.geometry.csg import Box
-    if all(isinstance(s, Box) for s in shapes):
+    if depth is None and all(isinstance(s, Box) for s in shapes):
         nodes = [np.unique([edge[a] for s in shapes for edge in (s.corner_lo, s.corner_hi)])
                  for a in range(3)]
         centres = np.meshgrid(*[(n[:-1]+n[1:])/2 for n in nodes], indexing="ij", sparse=True)
@@ -272,7 +291,7 @@ def _drawn_union_volume(shapes):
                          (centres[2] >= s.corner_lo[2]) & (centres[2] < s.corner_hi[2]))
         weights = np.diff(nodes[0])[:, None, None]*np.diff(nodes[1])[None, :, None]*np.diff(nodes[2])[None, None, :]
         return float(np.sum(weights*occupied))
-    volumes = [_drawn_volume(s) for s in shapes]
+    volumes = [_drawn_volume(s, depth) for s in shapes]
     if any(v is None for v in volumes):
         return None
     for i, first in enumerate(shapes):

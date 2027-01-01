@@ -23,12 +23,65 @@ def box_axis_volume(centres, lo: float, hi: float, cell_widths, domain_face=None
     else:
         c = np.asarray(centres, dtype=np.float64)
     if domain_face is not None:
-        declared, realized = domain_face
-        xp = jnp if is_tracer(c) or is_tracer(cell_widths) or is_tracer(realized) else np
-        hi = xp.where((declared > 0) & (realized > declared) & (hi > lo) &
-                      (abs(hi - declared) <= node_tie_tol(declared, cell_widths, c.dtype)),
-                      realized, hi)
+        hi = end_at_the_wall(lo, hi, domain_face, cell_widths, c.dtype)
     return half_open_volume_mask(c, lo, hi, cell_widths)
+
+
+def cell_sampler(shape):
+    """The sampler that also reads cell widths, or None where a subclass draws its own ``mask_on_coords``."""
+    kind = type(shape)
+    owner = next((k for k in kind.__mro__ if "_mask_on_cells" in vars(k)), None)
+    if owner is None or getattr(kind, "mask_on_coords", None) is not getattr(owner, "mask_on_coords", None):
+        return None
+    return shape._mask_on_cells
+
+
+def end_at_the_wall(lo, hi, face, widths, dtype=np.float64):
+    """The solved wall for a drawn end on the declared high face, else the drawn end."""
+    declared, wall = face
+    xp = jnp if any(is_tracer(v) for v in (lo, hi, widths, declared, wall)) else np
+    return xp.where((declared > 0) & (wall > declared) & (hi > lo) &
+                    (abs(hi - declared) <= node_tie_tol(declared, widths, dtype)), wall, hi)
+
+
+def lines_to_the_wall(lines, cell_widths, faces):
+    """Cell centres on which a body drawn to a declared face reaches its wall.
+
+    Only the centre of the last solved cell moves: its cell ends on the wall.
+    A sample at another place of that cell keeps its place.
+    """
+    def moved(line, widths, face):
+        if face is None:
+            return line
+        declared, wall = face
+        xp = jnp if any(is_tracer(v) for v in (line, widths, declared, wall)) else np
+        inside = declared - 2 * node_tie_tol(declared, widths)
+        last = abs(line + .5 * widths - wall) <= node_tie_tol(wall, widths, line.dtype)
+        return xp.where((declared > 0) & (declared < wall) & (line > inside) & last, inside, line)
+
+    return [moved(*row) for row in zip(lines, cell_widths, faces, strict=True)]
+
+
+def nodes_to_the_wall(nodes, faces):
+    """Node lines on which a sheet drawn to a declared face reaches its wall.
+
+    The node on the wall moves just inside the declared face. A node on that
+    face keeps its place before it, so no edge gets the length zero.
+    """
+    def moved(line, face):
+        if face is None:
+            return line
+        declared, wall = face
+        xp = jnp if any(is_tracer(v) for v in (line, declared, wall)) else np
+        before = xp.concatenate((line[:1], line[:-1]))
+        cell = line - before
+        tol = node_tie_tol(declared, abs(wall - declared))
+        on_wall = (cell > 0) & (abs(line - wall) <= node_tie_tol(wall, cell, line.dtype))
+        on_face = (line > declared - 4 * tol) & (line <= declared + tol)
+        placed = xp.where(on_wall, declared - 2 * tol, xp.where(on_face, declared - 4 * tol, line))
+        return xp.where((declared > 0) & (declared < wall), placed, line)
+
+    return [moved(*row) for row in zip(nodes, faces, strict=True)]
 
 
 def cell_volume_coverage(shape, grid, *, centres, cell_sizes, domain_faces=None):
@@ -37,18 +90,24 @@ def cell_volume_coverage(shape, grid, *, centres, cell_sizes, domain_faces=None)
     Box: the shared half-open window and on-lattice band per axis, using
     the primal ``cell_sizes`` at each centre. The Box's own node sampler
     carries a thin-sheet branch that must never decide a PEC volume.
-    Sphere / Cylinder / any other shape: the centre
-    lies inside the shape (``mask_on_coords`` on the centre coordinates).
+    Other volumes receive the same primal widths, including periodic
+    images. Custom coordinate-only samplers receive cell centres.
     """
     from rfx.geometry.rasterize_grid import GridCoords, volume_domain_faces
 
     if domain_faces is None:
         domain_faces = volume_domain_faces(grid)
     faces = domain_faces if domain_faces is not None else (None,) * 3
+    lines = lines_to_the_wall(centres[:3], cell_sizes, faces)
+    sampler = cell_sampler(shape)
+    if sampler is not None:
+        from rfx._internal._periodic import periodic_mask
+        return jnp.asarray(periodic_mask(
+            grid, shape, lines, sample=lambda *at: sampler(at, cell_sizes)))
     if getattr(grid, 'periodic_axes', ''):
         from rfx._internal._periodic import periodic_mask
         if getattr(shape, 'corner_lo', None) is None or getattr(shape, 'corner_hi', None) is None:
-            return periodic_mask(grid, shape, centres[:3])
+            return periodic_mask(grid, shape, lines)
         def sample(x, y, z):
             return cell_volume_coverage(
                 shape, None, centres=GridCoords(x, y, z, (len(x), len(y), len(z))),
@@ -67,7 +126,7 @@ def cell_volume_coverage(shape, grid, *, centres, cell_sizes, domain_faces=None)
         my = box_axis_volume(centres.y, float(lo[1]), float(hi[1]), cell_sizes[1], faces[1])
         mz = box_axis_volume(centres.z, float(lo[2]), float(hi[2]), cell_sizes[2], faces[2])
         return jnp.asarray(mx[:, None, None] & my[None, :, None] & mz[None, None, :])
-    return jnp.asarray(shape.mask_on_coords(centres.x, centres.y, centres.z))
+    return jnp.asarray(shape.mask_on_coords(*lines))
 
 
 class SheetCoverage(NamedTuple):
@@ -87,6 +146,13 @@ def box_axis_sheet_edges(nodes, lo, hi):
     width = right - left
     return ((left >= lo - node_tie_tol(lo, width, nodes.dtype)) &
             (right <= hi + node_tie_tol(hi, width, nodes.dtype)))
+
+
+def spans_period(lo, hi, period):
+    """Whether a drawn span closes on itself, so that its two ends open no edge."""
+    from rfx._internal._periodic import drawn_tol
+    lo, hi = (v if is_tracer(v) else float(v) for v in (lo, hi))
+    return hi - lo >= period - drawn_tol(period)
 
 
 def edge_endpoints(edges, xp=np):
@@ -116,7 +182,7 @@ def enclosed_faces(edge_u, edge_v):
     return edge_u[:, :-1] & edge_u[:, 1:] & edge_v[:-1, :] & edge_v[1:, :]
 
 
-def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
+def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes, domain_faces=None):
     """Sample a sheet on the two tangential Yee edge carriers.
 
     Tangential periodic coordinates include the period endpoint. Consumers
@@ -125,7 +191,20 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
     from rfx._internal._periodic import _fill_image_range
     from rfx.geometry.mesh_import import MeshShape
 
+    from rfx.geometry.rasterize_grid import volume_domain_faces
+
     u, v = tangents = tuple(t for t in range(3) if t != normal_axis)
+    faces = domain_faces if domain_faces is not None else volume_domain_faces(grid)
+    if faces is not None:
+        faces = tuple(None if t == normal_axis else face for t, face in enumerate(faces))
+        if isinstance(shape, Box):
+            ends = list(shape.corner_hi)
+            for t in tangents:
+                if faces[t] is not None and len(coords[t]) > 1:
+                    ends[t] = end_at_the_wall(shape.corner_lo[t], ends[t], faces[t], abs(faces[t][1] - faces[t][0]))
+            shape = Box(shape.corner_lo, (ends[0], ends[1], ends[2]))
+        else:
+            coords = nodes_to_the_wall(coords, faces)
     periodic = getattr(grid, "periodic_axes", "")
     images = tuple(_fill_image_range(grid, shape, t, closed_footprint=True)
                    if "xyz"[t] in periodic else (0,) for t in tangents)
@@ -147,6 +226,10 @@ def sheet_edge_coverage(shape, grid, *, normal_axis, plane, coords, cell_sizes):
             for k in offsets:
                 selected = selected | box_axis_sheet_nodes(
                     shifted(t, k), shape.corner_lo[t], shape.corner_hi[t])
+            if "xyz"[t] in periodic:
+                around = spans_period(shape.corner_lo[t], shape.corner_hi[t], float(grid.domain[t]))
+                covered, selected = covered | around, selected | around
+                edges[-1] = covered
             node_masks.append(selected)
         eu, ev = edges
         nu, nv = node_masks
@@ -214,6 +297,7 @@ class SheetSizeMetrics(NamedTuple):
     realized_area: float | None
     declared_area: float | None
     axis_misses: tuple = ()
+    edge_offsets: tuple = ()
 
     @property
     def linear_miss(self):
@@ -229,15 +313,89 @@ def sheet_area_finding(metrics, snap, tolerance):
         return ("sheet_size_unjudged", "warning", "sheet size unjudged. "
                 "A positive declared area and at least one enclosed face are required.")
     if abs(miss) > tolerance:
+        used = sorted(set(map(str, metrics.edge_offsets)))
         return ("sheet_effective_size", "error" if snap == "strict" else "warning",
                 f"conductor sheet equivalent linear size miss {miss:+.2%} "
                 f"(limit {tolerance:.0%}), effective area {metrics.realized_area:.6g} m², "
-                f"declared area {metrics.declared_area:.6g} m².")
+                f"declared area {metrics.declared_area:.6g} m²."
+                + (f" Its free edges are solved past their last nodes: {'; '.join(used)}."
+                   if used else ""))
     return None
 
 
-def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=None):
-    """Judge Box spans or the effective area of enclosed non-Box faces."""
+def straight_outline(shape, normal_axis) -> bool:
+    """Whether a mesh's outline in the sheet plane runs along the grid axes.
+
+    The outline is the set of directed triangle sides that no neighbouring
+    triangle runs back along. A disc or a slanted side makes it False.
+    """
+    triangles = getattr(shape, "_projected_triangles", None)
+    if triangles is None:
+        return False
+    corners = np.asarray(triangles(normal_axis), dtype=float)
+    size = float(np.max(np.ptp(corners.reshape(-1, 2), axis=0), initial=0.0))
+    if size <= 0.0:
+        return False
+    a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    area = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+    flat = np.abs(area) > 1e-12 * size**2
+    corners = np.where((area < 0)[:, None, None], corners[:, ::-1], corners)[flat]
+    points = np.round((corners - corners.reshape(-1, 2).min(axis=0)) / (1e-9 * size)).astype(np.int64)
+    sides = {(tuple(p), tuple(q)) for tri in points.tolist()
+             for p, q in zip(tri, tri[1:] + tri[:1])}
+    outline = [(p, q) for p, q in sides if (q, p) not in sides]
+    return bool(outline) and all(min(abs(p[0] - q[0]), abs(p[1] - q[1])) <= 2 for p, q in outline)
+
+
+def _judged_fringe(faces, along, across, axis, spec, surroundings, walls):
+    """Area past the free edges across ``axis``, each with its own offset.
+
+    The least and the most it can be: they differ where a traced material
+    leaves two offsets open.
+    """
+    periodic = surroundings.periodic[axis]
+    count = faces.shape[1]
+    cells = np.arange(count)
+    least, most, used = 0.0, 0.0, []
+    for side in (1, -1):
+        beyond = np.roll(faces, -side, axis=1)
+        second = np.roll(faces, -2 * side, axis=1)
+        inner = np.roll(faces, side, axis=1)
+        if not periodic:
+            last = cells if side > 0 else cells[::-1]
+            second[:, last[-2:]] = False
+            inner[:, last[0]] = True
+        free = faces & ~beyond
+        for cell in np.flatnonzero(free.any(axis=0)):
+            node = int(cell) + (side > 0)
+            if not periodic and (node in walls or node in (0, count)):
+                continue
+            columns = np.flatnonzero(free[:, cell])
+            rows = np.zeros(len(along) + 1, dtype=bool)
+            rows[columns] = rows[columns + 1] = True
+            offset = surroundings.edge(
+                axis, node, side, spec.normal_axis, int(spec.plane),
+                rows[:surroundings.shape[3 - axis - spec.normal_axis]],
+                width=2 if inner[columns, cell].all() else 1,
+                one_cell_gap=bool(second[columns, cell].any()))
+            values = (offset.cells, offset.cells if offset.other is None else offset.other)
+            strip = across[(cell + side) % count] * float(along[columns].sum())
+            least += min(values) * strip
+            most += max(values) * strip
+            used.append(offset)
+    return least, most, used
+
+
+def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=None,
+                                surroundings=None):
+    """Judge Box spans or the effective area of enclosed non-Box faces.
+
+    A mesh whose outline runs along the grid axes uses the edge offset that
+    ``surroundings`` finds at each free side. Where a traced material leaves
+    two offsets open, the area between them that lies closest to the drawn
+    one counts. A curved or slanted outline keeps ``EDGE_OFFSET`` on its
+    steps.
+    """
     if isinstance(shape, Box):
         rows = []
         for a, span in solved_spans or ():
@@ -259,6 +417,16 @@ def realized_sheet_size_metrics(shape, spec, grid, *, normal_axis, solved_spans=
     area = float(np.sum(faces * du[:, None] * dv[None, :]))
     if not area:
         return SheetSizeMetrics(None, drawn)
+    if surroundings is not None and straight_outline(shape, normal_axis):
+        least = most = 0.
+        used: list = []
+        for f, along, across, axis in ((faces, du, dv, v), (faces.T, dv, du, u)):
+            walls = (getattr(grid, f"pad_{'xyz'[axis]}_lo", 0),
+                     f.shape[1] - getattr(grid, f"pad_{'xyz'[axis]}_hi", 0))
+            low, high, offsets = _judged_fringe(f, along, across, axis, spec, surroundings, walls)
+            least, most, used = least + low, most + high, used + offsets
+        fringe = least if drawn is None else min(max(drawn - area, least), most)
+        return SheetSizeMetrics(area + fringe, drawn, (), tuple(used))
     fringe = 0.
     for f, along, across, axis in ((faces, du, dv, v), (faces.T, dv, du, u)):
         left, right = f[:, :-1], f[:, 1:]

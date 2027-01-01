@@ -60,6 +60,7 @@ def test_the_pec_sheet_realizes_one_plane_at_the_declared_x():
     the plane is where the declaration put it. This reads it back off the
     single owner (#931 §1.7) instead of trusting the Box coordinates.
     The normal component Ex stays live so charge can sit on the film.
+    The plane wave makes y periodic: the film covers the edge that closes the period too, so no gap is left there.
     """
     from tests._realized_geometry import assert_sheet_planes, realized
 
@@ -71,7 +72,7 @@ def test_the_pec_sheet_realizes_one_plane_at_the_declared_x():
     mx, my, mz = (np.asarray(m) for m in rz.edge_masks)
     assert mx.sum() == 0, mx.sum()
     assert mz.sum() == rz.grid.shape[1], (mz.sum(), rz.grid.shape)
-    assert my.sum() == rz.grid.shape[1] - 1, my.sum()
+    assert my.sum() == rz.grid.shape[1], my.sum()
 
 
 @pytest.fixture(scope="module")

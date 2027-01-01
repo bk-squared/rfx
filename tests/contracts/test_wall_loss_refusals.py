@@ -17,8 +17,8 @@ LANE_ROWS = ["optimize-uniform", "optimize-graded", "gradient-check", "topology"
              "coax-msl", "mixed-msl-junction", "ad-memory", "distributed-v2", "distributed-entry-run",
              "distributed-entry-forward", "distributed-nu-forward", "distributed-dispatch-run", "distributed-dispatch-forward",
              "subgrid-dispatch", "subgrid-run", "waveguide-and-multimode", "distributed-lumped-scan",
-             "current-moments", "upml", "kottke", "kottke-forward", "conformal", "traced-mesh", "solid-cpml-pad",
-             "debye-overlap", "lorentz-overlap", "drude-overlap", "shape-sheet", "face-cpml-pad"]
+             "current-moments", "kottke", "kottke-forward", "conformal", "traced-mesh",
+             "debye-overlap", "lorentz-overlap", "drude-overlap", "shape-sheet"]
 
 
 def model(graded=False, boundary="pec"):
@@ -112,9 +112,7 @@ def lane_call(row, monkeypatch):
         return lambda: monitor_for_simulation(sim, None)
     if row == "kottke-forward":
         return lambda: sim.forward(n_steps=1, skip_preflight=True, subpixel_smoothing=True)
-    if row in ("upml", "kottke", "conformal"):
-        if row == "upml":
-            sim._boundary = "upml"
+    if row in ("kottke", "conformal"):
         return lambda: sim.run(n_steps=1, compute_s_params=False, skip_preflight=True,
                                subpixel_smoothing=row=="kottke", conformal_pec=True if row=="conformal" else None)
     if row == "traced-mesh":
@@ -123,14 +121,9 @@ def lane_call(row, monkeypatch):
             sim.forward(n_steps=1, skip_preflight=True)
             return profile.sum()
         return lambda: jax.make_jaxpr(traced)(np.full(8, .0015))
-    if row == "face-cpml-pad":
-        from rfx.boundaries.spec import BoundarySpec
-        sim = Simulation(freq_max=10e9, domain=(.012, .006, .006), dx=.0015,
-                         boundary=BoundarySpec(x="cpml", y="pec", z="pec"), cpml_layers=4)
-        sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, faces=("y_lo",))
-    elif row in ("solid-cpml-pad", "shape-sheet"):
+    if row == "shape-sheet":
         sim = model(boundary="cpml")
-        solid = Box((-.003, .003, .003), (.003, .009, .009)) if row == "solid-cpml-pad" else Box((.003, .003, .006), (.009, .009, .006))
+        solid = Box((.003, .003, .006), (.009, .009, .006))
         sim.add(solid, material="pec")
         sim.add_wall_loss(shape=solid, sigma_bulk=5.8e5, f0=8e9)
     elif row.endswith("-overlap"):
@@ -152,8 +145,7 @@ def lane_call(row, monkeypatch):
 @pytest.mark.parametrize("site", API_ROWS + LANE_ROWS)
 def test_wall_loss_refused_by_name(site, monkeypatch):
     call = api_call(site) if site in API_ROWS else lane_call(site, monkeypatch)
-    reason = "add_wall_loss.*lossy PEC domain face enters a CPML pad" if site == "face-cpml-pad" else "add_wall_loss"
-    with pytest.raises(RfxRefusal, match=reason):
+    with pytest.raises(RfxRefusal, match="add_wall_loss"):
         call()
 
 
@@ -222,3 +214,27 @@ def test_wall_loss_s_measurements_refused(entry, before_step):
     sim.add_wall_loss(sigma_bulk=5.8e5, f0=8e9, faces=("y_lo",))
     with pytest.raises(RfxRefusal, match="add_wall_loss"):
         measure(sim, entry, skip_preflight=True)
+
+
+@pytest.mark.parametrize("again", ["all walls", "one wall", "the same solid"])
+def test_a_wall_has_one_metal(again):
+    """Two calls for one wall would lie in parallel: the same call twice would halve the loss."""
+    sim = model()
+    solid = Box((.003,)*3, (.006,)*3)
+    sim.add(solid, material="pec")
+    first = dict(shape=solid) if again == "the same solid" else dict(faces=("x_lo", "y_lo", "y_hi"))
+    second = dict(faces=("z_lo", "y_hi")) if again == "one wall" else first
+    sim.add_wall_loss(sigma_bulk=3.5e5, f0=8e9, **first)
+    with pytest.raises(RfxRefusal, match="Box" if again == "the same solid" else "y_hi"):
+        sim.add_wall_loss(sigma_bulk=1.4e4, f0=8e9, **second)
+    assert len(sim._wall_losses) == 1
+
+
+def test_different_walls_and_solids_may_have_different_metals():
+    sim = model()
+    solids = Box((.003,)*3, (.0045,)*3), Box((.006,)*3, (.0075,)*3)
+    for solid in solids:
+        sim.add(solid, material="pec")
+    for n, wall in enumerate((dict(faces=("x_lo", "x_hi")), dict(faces="y_lo"), dict(shape=solids[0]), dict(shape=solids[1]))):
+        sim.add_wall_loss(sigma_bulk=1e5*(n + 1), f0=8e9, **wall)
+    assert len(sim._wall_losses) == 4

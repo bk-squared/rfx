@@ -68,9 +68,8 @@ by step, and checks that the rebuilt series, accumulated the way the run
 accumulates them, reproduce the run's own accumulators to within
 ``W0_REL_BAR`` of each array's peak (W0; the same differences in ULPs are
 reported as information). It then completes the spectra and assembles the
-S-matrix with the lane's own assembly (the graded lane's
-``rfx.nonuniform._assemble_nu_result``, the uniform lane's
-``rfx.probes.probes.driven_port_reflection``). When W0, W1 or the pole
+S-matrix with the assembly the run itself uses
+(``rfx.measurement.port_s.port_s_from_record``). When W0, W1 or the pole
 identification fails, the run is returned as it is, uncompleted, with the
 failed check in ``Result.ringdown.report`` and a warning.
 Main-completion memory refusals raise :class:`IdentificationMemoryRefused`.
@@ -129,6 +128,7 @@ import inspect
 import math
 import warnings
 from dataclasses import dataclass, field, replace as _dc_replace
+from functools import partial
 from importlib import import_module
 from typing import Any, NamedTuple
 
@@ -140,19 +140,8 @@ from rfx.measurement.ringdown_resolution import _static_pole, _zero_frequency
 
 _harminv = import_module("rfx.harminv")
 
-_HARMINV_DEFAULTS = {
-    k: v.default for k, v in inspect.signature(_harminv.matrix_pencil).parameters.items()
-    if v.default is not inspect.Parameter.empty
-}
-PENCIL_PARAMETER = float(_HARMINV_DEFAULTS["pencil_parameter"])
-HARMINV_MAX_MODES = int(_HARMINV_DEFAULTS["max_modes"])
-
-IDENTIFY_MEMORY_BOUND_BYTES = 4 * 2**30
-"""Host bound for the decimated pencil and blocked original-rate residue fit.
-
-Fixed-record run and forward check both stages before stepping, with the pencil's
-full reachable rank as the static stage-2 capacity, including growing poles.
-"""
+from rfx.ringdown._constants import (
+    _HARMINV_DEFAULTS, PENCIL_PARAMETER, HARMINV_MAX_MODES, IDENTIFY_MEMORY_BOUND_BYTES)
 
 TRACED_POLE_BUDGET = 512
 
@@ -176,6 +165,8 @@ __all__ = [
     "RingdownForwardResult",
     "static_pole_bound",
     "gradient_witness",
+    "pole_slope",
+    "PoleSlope",
     "select_pole",
     "pole_selection_reason",
     "GRADIENT_WITNESS_BAR",
@@ -372,6 +363,17 @@ class RingdownReport:
         """True when the completion was produced and every judged witness reads ok."""
         return self.completed and all(w.ok for w in self.witnesses if w.judged)
 
+    def _warn_failed_witnesses(self, result: str, field: str) -> None:
+        if not self.completed or self.ok:
+            return
+        failed = ", ".join(f"{w.name} {w.value:.3e} (bar {w.bar:.3e})"
+                           + (f" -- {w.note}" if w.note else "")
+                           for w in self.witnesses if w.judged and not w.ok)
+        warnings.warn(
+            f"ring-down completion: witness failed -- {failed}; "
+            f"{result}.ringdown.{field} is not supported by its own check "
+            f"(see {result}.ringdown.report).", AccuracyWarning, stacklevel=user_stacklevel())
+
     def witness(self, name: str) -> RingdownWitness:
         for w in self.witnesses:
             if w.name == name:
@@ -430,7 +432,11 @@ from rfx.measurement.ringdown_tail import _given_spectra
 
 
 def complete_spectra(series, dt, freqs, model: RingdownModel, n_record: int, *, unit_tol=1e-6) -> np.ndarray:
-    """Plain DFT of samples ``0 .. n_record - 1`` plus the closed-form tail after them."""
+    """Plain DFT of samples ``0 .. n_record - 1`` plus the closed-form tail after them.
+
+    ``series`` holds the channels ``model`` was identified from, in the same
+    order; another number of channels raises. Select a channel afterwards.
+    """
     from rfx.measurement.ringdown_tail import plain_dft, completion_tail as tail_dft
     Y, one_d = _as_2d(series)
     n_record = int(n_record)
@@ -438,6 +444,10 @@ def complete_spectra(series, dt, freqs, model: RingdownModel, n_record: int, *, 
         raise ValueError(f"n_record={n_record} outside a series of {Y.shape[0]} samples")
     if float(dt) != float(model.dt):
         raise ValueError(f"dt={dt} differs from the model's dt={model.dt}")
+    if Y.shape[1] != model.c.shape[1]:
+        raise ValueError(
+            f"the series has {Y.shape[1]} channel(s) and the model {model.c.shape[1]}: pass every "
+            "channel the model was identified from, in the same order, and select afterwards")
     out = plain_dft(Y[:n_record], dt, freqs) + tail_dft(model, n_record - 1, freqs, unit_tol=unit_tol)
     return out[:, 0] if one_d else out
 
@@ -524,7 +534,7 @@ class _CompletionPoleView(NamedTuple):
 
 
 def _extract_identification(series, dt, n_start, n_stop, *, freq_max, guard,
-                            sv_rel, unit_tol, svd="full"):
+                            sv_rel, unit_tol, svd="full", thin=False):
     """Share the base normalization, planning and pencil-check order."""
     Y, _ = _as_2d(series)
     n_start, n_stop = int(n_start), int(n_stop)
@@ -535,7 +545,8 @@ def _extract_identification(series, dt, n_start, n_stop, *, freq_max, guard,
     dt, freq_max = float(dt), float(freq_max)
     win = Y[n_start:n_stop]
     win = win.astype(np.float64 if np.isrealobj(win) else np.complex128)
-    factors, _kept = _identification_plan(win.shape[0], dt, freq_max, win.shape[1])
+    factors, _kept = _identification_plan(win.shape[0], dt, freq_max, win.shape[1],
+                                          **({'thin': True} if thin else {}))
     Yd = _decimate(win, factors) if factors else win
     D = int(np.prod(factors)) if factors else 1
     from rfx.ringdown._pencil import _partial_fits
@@ -613,8 +624,7 @@ def two_window_witness(series, dt, freqs, n_record, n_start, *, freq_max,
     spectra = plain + tail_dft(model, n_record - 1, freqs, unit_tol=unit_tol)
     spectra_short = plain + tail_dft(model_short, n_record - 1, freqs, unit_tol=unit_tol)
     obs = (lambda a: a) if observable is None else observable
-    value = float(np.max(np.abs(np.asarray(obs(spectra), dtype=np.complex128)
-                                - np.asarray(obs(spectra_short), dtype=np.complex128))))
+    value = _witness_peak(obs(spectra), obs(spectra_short))
     return TwoWindowWitness(value, spectra, spectra_short, model, model_short)
 
 
@@ -672,8 +682,7 @@ def early_start_witness(series, dt, freqs, n_record, window_start, *, freq_max,
         model_long = identify(*earlier, **kw)
     spectra_long = plain + tail_dft(model_long, n_record - 1, freqs, unit_tol=unit_tol)
     obs = (lambda a: a) if observable is None else observable
-    value = float(np.max(np.abs(np.asarray(obs(spectra), dtype=np.complex128)
-                                - np.asarray(obs(spectra_long), dtype=np.complex128))))
+    value = _witness_peak(obs(spectra), obs(spectra_long))
     return EarlyStartWitness(value, spectra_long, model_long, n_long)
 
 
@@ -707,6 +716,7 @@ def _lane_resolver(lane: str, grid):
 
 from rfx.ringdown._geometry import _user_geometry
 from rfx.ringdown._host_bins import host_bins
+from rfx.ringdown._pole_slope import PoleSlope, pole_slope
 
 
 def _node_position(grid, idx) -> tuple:
@@ -716,10 +726,20 @@ def _node_position(grid, idx) -> tuple:
     return tuple(host_node_of(grid, ax, int(idx[ax])) for ax in range(3))
 
 
-def _ringdown_probe_entries(grid, keys):
-    from rfx.api._spec import _ProbeEntry
-    return tuple(_ProbeEntry(position=_node_position(grid, idx), component=comp,
-                             allow_in_absorber=True) for comp, idx in keys)
+def _channel_index(keys):
+    """The first column of each key; a port's channel comes before an identification probe on the same edge."""
+    index: dict = {}
+    for n, key in enumerate(keys):
+        index.setdefault(key, n)
+    return index
+
+
+def _ringdown_probe_entries(grid, keys, n_port_keys=0):
+    """The run's extra probes: the port channels, summed over whole cells, then the declared field probes."""
+    from rfx.api._spec import _EdgeVoltageProbeEntry, _ProbeEntry
+    return tuple((_EdgeVoltageProbeEntry if n < n_port_keys else _ProbeEntry)(
+        position=_node_position(grid, idx), component=comp, allow_in_absorber=True)
+        for n, (comp, idx) in enumerate(keys))
 
 
 def _read_port_metas(lane: str, result, grid, boundary=None, port_ids=None) -> list:
@@ -824,38 +844,47 @@ from rfx.measurement.ringdown_port_s import (
 )
 
 
+def _witness_peak(a, b=None, *, axis=None):
+    """Peak magnitude or difference, omitting shared NaNs and failing empty or inconsistent comparisons."""
+    a = np.asarray(a, dtype=np.complex128)
+    skip = np.isnan(a)
+    if b is not None:
+        b = np.asarray(b, dtype=np.complex128)
+        skip = skip & np.isnan(b)
+        with np.errstate(invalid="ignore"):
+            a = a - b
+    peak = np.max(np.abs(a), where=~skip, initial=-np.inf, axis=axis)
+    peak = np.where(np.isfinite(peak), peak, np.inf)
+    return float(peak) if axis is None else peak
+
+
 def _passivity_value(S, driven) -> float:
     """``max |S_kk|`` over the driven ports ``driven``: the passivity witness's
     number. ``driven=None`` reads ``max |S|`` over everything (a synthetic
     observable). The report (:meth:`RingdownRun._complete`) and the early stop
     (:func:`_judge_record`) share it."""
     if driven is None:
-        return float(np.max(np.abs(np.asarray(S))))
-    return max(float(np.max(np.abs(S[p, p, :]))) for p in driven)
+        return _witness_peak(S)
+    return max(_witness_peak(S[p, p, :]) for p in driven)
 
 
 def _relative_at_peak(rebuilt, rfx_values) -> float:
     """``max |rebuilt - rfx| / max |rfx|``: W0's judged number for one array."""
-    a = np.asarray(rebuilt).astype(np.complex128)
-    b = np.asarray(rfx_values).astype(np.complex128)
-    d = float(np.max(np.abs(a - b))) if b.size else 0.0
-    if d == 0.0:
-        return 0.0
-    peak = float(np.max(np.abs(b)))
+    d = _witness_peak(rebuilt, rfx_values)
+    if d == 0.0 or not math.isfinite(d):
+        return d
+    peak = _witness_peak(rfx_values)
     return d / peak if peak > 0.0 else math.inf
 
 
 def _ulps(rebuilt, rfx_values) -> float:
     """``max |rebuilt - rfx|`` in units of the spacing of the rfx array's own
     real dtype at that array's peak (the cross-trace ULP reading)."""
-    a = np.asarray(rebuilt).astype(np.complex128)
-    b_raw = np.asarray(rfx_values)
-    b = b_raw.astype(np.complex128)
-    d = float(np.max(np.abs(a - b))) if b.size else 0.0
-    if d == 0.0:
-        return 0.0
-    real = np.real(b_raw.ravel()[:1]).dtype
-    peak = float(np.max(np.abs(b)))
+    d = _witness_peak(rebuilt, rfx_values)
+    if d == 0.0 or not math.isfinite(d):
+        return d
+    real = np.asarray(rfx_values).real.dtype
+    peak = _witness_peak(rfx_values)
     return d / float(np.spacing(np.asarray(peak, dtype=real)))
 
 
@@ -910,6 +939,7 @@ class RingdownRun:
         self.n_start = int(round(float(spec.window_start) * self.n_steps))
         self.n_split = int(round(float(spec.split) * self.n_steps))
         self.n_long = _long_window_start(self.n_steps, spec.window_start)
+        self.n_long_stop = self.n_long + self.n_steps - self.n_start
         if not (0 < self.n_start < self.n_split < self.n_steps):
             raise ValueError(
                 f"a record of {self.n_steps} steps is too short for the windows "
@@ -969,12 +999,13 @@ class RingdownRun:
         """
         resolve = _lane_resolver(self.lane, self.grid)
         keys = []
-        seen = set()
+        seen, declared = set(), set()
 
         def add(comp, idx, *, wire=True):
             key = (comp, tuple(int(v) for v in idx))
-            if key not in seen and (not wire or tuple(map(int, resolve(p := _node_position(self.grid, key[1])))) != key[1] or field_index(self.grid, p, comp) == key[1]):
-                seen.add(key)
+            taken = declared if not wire and comp.startswith("e") else seen
+            if key not in taken and (not wire or tuple(map(int, resolve(p := _node_position(self.grid, key[1])))) != key[1] or field_index(self.grid, p, comp) == key[1]):
+                taken.add(key)
                 keys.append(key)
 
         pads = tuple(int(getattr(self.grid, f"pad_{ax}_lo", 0)) for ax in "xyz")
@@ -1005,6 +1036,7 @@ class RingdownRun:
                                 "Move the port at least one cell inside.")
                         add(hname, back)
         from rfx.measurement.identification import resolve_identification_probes
+        self.n_port_keys = len(keys)
         self.identification_keys = resolve_identification_probes(
             self.spec.identification_probes, self.grid, pads, add, warn_duplicates=warn_identification)
         for comp, idx in keys:
@@ -1017,7 +1049,10 @@ class RingdownRun:
         return tuple(keys)
 
     def _identification_columns(self):
-        return [self.probe_keys.index(key) for key in self.identification_keys]
+        """The column of each identification probe: its own on an E edge, which a port's channel reads as a voltage."""
+        column = _channel_index(self.probe_keys)
+        column.update((key, n) for n, key in enumerate(self.probe_keys) if n >= self.n_port_keys)
+        return [column[key] for key in self.identification_keys]
 
     def _append_identification(self, Y, ts_all, n_user):
         columns = [n_user + j for j in self._identification_columns()]
@@ -1031,7 +1066,7 @@ class RingdownRun:
         _check_run_identification_memory(self)
         probes = self.sim._probes
         n_user = len(probes)
-        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.probe_keys), "RingdownRun.run"):
+        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.probe_keys, self.n_port_keys), "RingdownRun.run"):
             kwargs = {"keep_wire_port_sparams": True} if self.lane == "uniform" else {}
             result = call(**kwargs)
         return self._finish(result, n_user)
@@ -1064,14 +1099,7 @@ class RingdownRun:
                 "output of this run is as without ringdown=.", AccuracyWarning, stacklevel=user_stacklevel())
             return stripped._replace(ringdown=RingdownResult(
                 s_params=refused_s, freqs=result.freqs, report=report))
-        if not report.ok:
-            failed = ", ".join(f"{w.name} {w.value:.3e} (bar {w.bar:.3e})"
-                               + (f" -- {w.note}" if w.note else "")
-                               for w in report.witnesses if w.judged and not w.ok)
-            warnings.warn(
-                f"ring-down completion: witness failed -- {failed}; "
-                "Result.ringdown.s_params is not supported by its own check "
-                "(see Result.ringdown.report).", AccuracyWarning, stacklevel=user_stacklevel())
+        report._warn_failed_witnesses("Result", "s_params")
         warn_if_singular_value_exceeds_one(S, result.freqs, extractor="run(ringdown)")
         return stripped._replace(ringdown=RingdownResult(
             s_params=S, freqs=result.freqs, report=report))
@@ -1178,7 +1206,7 @@ class RingdownRun:
                     "W0", math.nan, W0_REL_BAR,
                     f"port-channel probe {comp}{idx} resolved to {got} on the "
                     "run's own grid.")
-        col = {key: n_user + j for j, key in enumerate(self.probe_keys)}
+        col = {key: n_user + j for key, j in _channel_index(self.probe_keys).items()}
         pms = self._read_metas_checked(result, run_grid)
         e_cols, h_cols = [], []
         for layout in self._layouts_checked(pms, col):
@@ -1250,9 +1278,7 @@ class RingdownRun:
                 rel[f"port{p}/{name}"] = _relative_at_peak(a, b)
         freqs32 = pms[0].freqs
         S_run = np.asarray(result.s_params)
-        S_check = _assemble(self.lane, pms, [pm.accs[2] for pm in pms],
-                            [pm.accs[1] for pm in pms], freqs32, dt,
-                            v_mid=[pm.accs[0] for pm in pms])
+        S_check = _assemble(self.lane, pms, [pm.accs[2] for pm in pms], freqs32, dt)
         for j in range(S_run.shape[0]):
             for k in [p for p, pm in enumerate(pms) if pm.excite]:
                 ulps[f"S[{j},{k}]"] = _ulps(S_check[j, k], S_run[j, k])
@@ -1267,6 +1293,8 @@ class RingdownRun:
         w0_note = (f"largest in ULPs at the array's peak: {max(ulps.values()):.3g} "
                    f"({max(ulps, key=ulps.get)}; information)")
         if not w0 <= W0_REL_BAR:
+            if np.isnan(measured_s(pms, S_run)).all() and np.isnan(measured_s(pms, S_check)).all():
+                raise _NotCompleted("W0", w0, W0_REL_BAR, "No measured S bin remains after drive cancellation.")
             raise _NotCompleted(
                 "W0", w0, W0_REL_BAR,
                 f"{worst} differs from the run by {w0:.3g} of its peak ({ulps[worst]:.3g} "
@@ -1282,9 +1310,9 @@ class RingdownRun:
         Y32 = np.stack([np.asarray(c, dtype=np.float64)
                         for per_step in replayed for c in per_step], axis=1)
         S_plain = to_s.measured(plain).astype(np.complex128)
-        w1 = float(np.max(np.abs(S_plain - to_s.measured(plain_dft(Y32, dt, f_bins))
-                                 .astype(np.complex128))))
-        roundoff = float(np.max(np.abs(S_plain - measured_s(pms, S_run).astype(np.complex128))))
+        w1 = _witness_peak(S_plain, to_s.measured(plain_dft(Y32, dt, f_bins)))
+        measured = measured_s(pms, S_run)
+        roundoff = _witness_peak(S_plain, measured)
         state["s_accumulator_roundoff"] = roundoff
         w1_rule = ("max |S of the float64 DFT of the float64 rebuild of the port "
                    "V/I - S of the float64 DFT of the float32 per-step V/I the W0 "
@@ -1311,7 +1339,8 @@ class RingdownRun:
         S = to_s(w2.spectra)
         model = w2.model
 
-        growth = judge_growing_poles(model, self.n_steps, f_bins, np.abs(plain),
+        valid = ~np.all(np.isnan(S_plain) & np.isnan(measured), axis=(0, 1))
+        growth = judge_growing_poles(model, self.n_steps, f_bins[valid], np.abs(plain[valid]),
                                      unit_tol=spec.unit_tol)
         g = np.asarray(model.growing_amplitude, dtype=np.float64)
         if g.size:
@@ -1322,7 +1351,7 @@ class RingdownRun:
             g_max, g_f = 0.0, math.nan
         driven = [p for p, pm in enumerate(pms) if pm.excite]
         s_diag = _passivity_value(S, driven)
-        s_plain = max(float(np.max(np.abs(S_run[p, p, :]))) for p in driven)
+        s_plain = _passivity_value(S_run, driven)
         p_bar = 1.0 + float(spec.passivity_tol)
         p_note = (f"plain record max |S_kk| = {s_plain:.6g}"
                   + ("; the plain record reads non-passive without the completion (the board or port itself, or a record cut while it still rings)"
@@ -1351,9 +1380,9 @@ class RingdownRun:
                             "largest source waveform over the window, as a "
                             "fraction of its peak"),
         ]
-        tail = w2.spectra - plain
+        tail = w2.spectra[valid] - plain[valid]
         tail_share = float(np.max(np.max(np.abs(tail), axis=0)
-                                  / np.maximum(np.max(np.abs(w2.spectra), axis=0),
+                                  / np.maximum(np.max(np.abs(w2.spectra[valid]), axis=0),
                                                1e-300)))
         amp = np.asarray(model.amplitude, dtype=np.float64)
         alpha = -model.s.real
@@ -1466,7 +1495,7 @@ def _tail_influence(model: RingdownModel, n_record: int, f_bins, spectra,
 
     ``influence[k] = max |obs(spectra) - obs(spectra - tail_k)|`` over every
     bin and entry, ``tail_k`` pole ``k``'s term of the completion's tail at
-    the requested bins with the pole moved onto the nearest bin within
+    the requested bins with the pole moved onto the nearest bin that has a value, within
     ``1 / T`` (:func:`_on_nearest_bin`, ``T`` the record), ``obs`` the
     observable (the lane's S assembly) and ``peak = max |obs(spectra)|``. The
     observable is called once, on every copy stacked along the bins, and must
@@ -1475,10 +1504,12 @@ def _tail_influence(model: RingdownModel, n_record: int, f_bins, spectra,
     """
     from rfx.measurement.ringdown_tail import _pole_tails
     record_s = int(n_record) * float(model.dt)
-    shifted = _dc_replace(model, s=_on_nearest_bin(model.s, f_bins, record_s))
-    tails = _pole_tails(shifted, int(n_record) - 1, f_bins)
     full = np.asarray(observable(spectra))
-    peak = float(np.max(np.abs(full))) if full.size else 0.0
+    peak = _witness_peak(full)
+    by_bin = np.moveaxis(full, -1 if full.shape[-1] == len(f_bins) else 0, 0).reshape(len(f_bins), -1)
+    read = np.isfinite(by_bin).any(axis=1)
+    shifted = _dc_replace(model, s=_on_nearest_bin(model.s, np.asarray(f_bins)[read] if read.any() else f_bins, record_s))
+    tails = _pole_tails(shifted, int(n_record) - 1, f_bins)
     nf, K, C = tails.shape
     if K == 0:
         return np.zeros(0), peak
@@ -1497,8 +1528,8 @@ def _tail_influence(model: RingdownModel, n_record: int, f_bins, spectra,
     out = np.moveaxis(out, axis, -1)
     full = np.moveaxis(full, axis, -1)
     out = out.reshape(out.shape[:-1] + (K, nf)).astype(np.complex128)
-    diff = np.abs(out - full.astype(np.complex128)[..., None, :])
-    return np.max(np.moveaxis(diff, -2, 0).reshape(K, -1), axis=1), peak
+    axes = tuple(range(out.ndim - 2)) + (-1,)
+    return _witness_peak(out, full[..., None, :], axis=axes), peak
 
 
 def _floor_pole(model: RingdownModel, record_s: float, influence, peak: float,
@@ -1570,8 +1601,12 @@ def _judge_record(Y, dt: float, f_bins, n_record: int, n_start: int,
     record_s = n_record * dt
     influence, peak = _tail_influence(model, n_record, f_bins, spectra, observable)
     tau, pole, static, below = _floor_pole(model, record_s, influence, peak, spec)
-    passivity = _passivity_value(observable(spectra), driven)
-    growth = judge_growing_poles(model, n_record, f_bins, np.abs(plain),
+    measured = observable(spectra)
+    passivity = _passivity_value(measured, driven)
+    magnitude = np.abs(plain)
+    if driven is not None:
+        magnitude[np.all(np.isnan(measured), axis=(0, 1))] = np.inf
+    growth = judge_growing_poles(model, n_record, f_bins, magnitude,
                                  unit_tol=spec.unit_tol)
     return dict(we=float(we), we_ok=bool(we <= float(spec.witness_tol)),
                 tau_own_s=tau, own_pole=pole, zero_frequency_poles=static,
@@ -1795,7 +1830,7 @@ class RingdownStop:
         probes = self.sim._probes
         n_user = len(probes)
         self.n_user = n_user
-        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.base.probe_keys), "RingdownStop.run"):
+        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.base.probe_keys, self.base.n_port_keys), "RingdownStop.run"):
             kwargs = {"keep_wire_port_sparams": True} if self.lane == "uniform" else {}
             result = call(stop_fn=self.after_chunk, stop_interval=self.chunk,
                           **kwargs)
@@ -1957,25 +1992,36 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
     the SAME objective through
 
     * ``against="early_start"`` (the witness):
-      ``ringdown.s_params_long`` of the same call, the completion from the
-      window that starts twice as early -- WE on the gradient, one extra
-      backward pass. ``ringdown`` must be that call's
+      ``ringdown.s_params_long`` of the same call, the completion that uses
+      the record only up to ``(1 - window_start/2) T``, with a window of the
+      main one's length -- one extra backward pass. A mode that the record does
+      not hold and its derivative does (a source or a probe on a node of the
+      mode, before the design breaks the symmetry) is missing from both
+      completed tails; the two gradients then differ because they end at
+      different samples. ``ringdown`` must be that call's
       ``ForwardResult.ringdown`` (traced or concrete): WE is formed only when
       every source is off (at or below ``source_off_tol`` of its peak) over
       ``[window_start/2 T, T]``, and, when its status is concrete, only
       when neither completion failed (a failed one is NaN in value and
       gradient). When it is not formed, the returned witness is not judged,
       its value is NaN, and its note gives the reason and the fallback. In
-      the two-cotangent pattern below a failed long window makes the MAIN
-      gradient NaN too: the failed window's zero cotangent times its NaN
-      multiplier reaches the port channels both windows share. An objective
-      built on ``s_params`` alone keeps its gradient;
+      the two-cotangent pattern below a failed long window, or one whose
+      derivative is refused, makes the MAIN gradient NaN too: that window's
+      zero cotangent times its NaN multiplier reaches the port channels both
+      windows share. An objective built on ``s_params`` alone keeps its
+      gradient;
     * ``against="longer_record"`` (the fallback): ``ringdown.s_params`` of the
       same model on a record 1.5-2x longer.
 
     With ``pole_target`` set, a concrete early-start result must select a
     unique pole in BOTH windows. Otherwise the witness cannot judge: its
     value is NaN, ``judged`` and ``ok`` are False, and the note names why.
+    The slopes of a selected pole's f and 1/Q have no completed tail. When a
+    mode is missing from the record they are wrong in both windows, by different
+    amounts: the witness then fails, except at record lengths where the two
+    happen to agree. On a structure with a symmetry plane that the parameter
+    breaks, add an identification probe off the plane, or repeat the witness at
+    a second record length.
     With ``against="longer_record"``, pass ``ringdown=(res_T, res_2T)`` in
     gradient order. Both results must be concrete and unbatched. Each main
     window must complete and, with ``pole_target``, select a unique pole.
@@ -1993,6 +2039,8 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
     A scalar objective's gradient is already per objective. Near a stationary
     point its reference maximum can be tiny, making this relative comparison
     misleading; inspect the gradient magnitude too. NaNs fail the check.
+    A concrete result reporting a refused guard derivative cannot be
+    judged. Its traced witness note also names the affected window.
 
     One forward pass serves both gradients of the early-start form::
 
@@ -2031,6 +2079,11 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
     record_note = ""
     if against == "longer_record" and ringdown is not None:
         records = _read_witness_records(ringdown)
+        reasons = [f"{label}: {reason}" for label, result in zip(("grad", "grad_other"), records)
+                   if (reason := _derivative_reason(result, main_only=True))]
+        if reasons:
+            return RingdownWitness(name, math.nan, float(bar), False, rule,
+                                   "cannot judge: " + "; ".join(reasons), judged=False)
     if against == "early_start":
         if not isinstance(ringdown, RingdownForwardResult):
             raise TypeError(
@@ -2043,6 +2096,10 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
         from rfx.ringdown import _jax as rj
         from rfx.core.jax_utils import is_tracer
         status = ringdown._status
+        reason = _derivative_reason(ringdown)
+        if reason:
+            return RingdownWitness(name, math.nan, float(bar), False, rule,
+                                   "cannot judge: " + reason, judged=False)
         if pole_target is not None and not any(is_tracer(a) for a in
                 (status, ringdown.poles, ringdown.poles_long)):
             reasons = [f"{window}: {reason}" for window, poles, mask, code in (
@@ -2055,13 +2112,14 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
                                        "cannot judge: " + "; ".join(reasons), judged=False)
         if not is_tracer(status):
             st = np.asarray(status).ravel()
-            failed = [w for w, code in zip(("[window_start T, T]", "[window_start/2 T, T]"), st)
+            windows = ("[window_start T, T]", "[window_start/2 T, (1 - window_start/2) T]")
+            failed = [w for w, code in zip(windows, st)
                       if int(code) != rj.STATUS_OK]
             if failed:
                 reasons = "; ".join(
                     f"{w}: {_status_reason(code, kept_count=count, pole_budget=budget)}"
                     for w, code, count, budget in zip(
-                        ("[window_start T, T]", "[window_start/2 T, T]"), st,
+                        windows, st,
                         np.asarray(ringdown._pole_counts), np.asarray(ringdown._pole_budgets))
                     if int(code) != rj.STATUS_OK)
                 return RingdownWitness(
@@ -2127,11 +2185,17 @@ def gradient_witness(grad, grad_other, *, against: str = "early_start",
 
 
 def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> str:
-    """Why a traced completion is NaN, from its status code."""
+    """Why a traced completion or its derivative was refused."""
     from rfx.ringdown import _jax as rj
     code = int(code)
     if code == rj.STATUS_FAILED:
         return "the host identification failed"
+    if code == rj.STATUS_GUARD_CAPACITY:
+        return "derivative refused: guard poles exceed the available pole slots"
+    if code == rj.STATUS_GUARD_RANK:
+        return "derivative refused: guard poles make the augmented fit rank deficient"
+    if code == rj.STATUS_GUARD_NONFINITE:
+        return "derivative refused: guard poles give a non-finite augmented fit"
     if code == rj.STATUS_TRACED_FIT_RANK:
         return "the traced filtered residue basis is numerically rank deficient at the working precision"
     if code == rj.STATUS_TRACED_POLE_STEP_RANK:
@@ -2159,6 +2223,41 @@ def _status_reason(code: int, consistency=None, *, kept_count, pole_budget) -> s
 from rfx.ringdown._forward_context import _ForwardReportContext, report_context
 
 
+def _derivative_reason(result, *, main_only=False):
+    """Read guard failures independently of window completion and pole selection."""
+    from rfx.core.jax_utils import is_tracer
+
+    codes = getattr(result._coefficient_records, "derivative_status", None)
+    if codes is None or is_tracer(codes) or is_tracer(result._status):
+        return ""
+    codes = np.asarray(codes).reshape(-1, 2)
+    status = np.asarray(result._status).reshape(-1, 2)
+    windows = ("main",) if main_only else ("main", "long")
+    return "; ".join(
+        f"{window}: {_status_reason(code, kept_count=-1, pole_budget=-1)}"
+        for i, window in enumerate(windows)
+        for code in sorted({int(c) for c, s in zip(codes[:, i], status[:, i]) if int(c) and not int(s)}))
+
+
+class _DerivativeReportContext(_ForwardReportContext):
+    """Keep the value witness and add the derivative reason to its note."""
+
+    def __init__(self, ctx):
+        super().__init__(ctx.plan, ctx.metas, ctx.grid, ctx.bins, ctx.step,
+                         traced_axes=ctx.traced_axes, ports=ctx.ports, meta_traced=ctx.meta_traced)
+        self.identification_recipe = ctx.identification_recipe
+        self.identification_failure = ctx.identification_failure
+
+    def report(self, res):
+        report = super().report(res)
+        reason = _derivative_reason(res)
+        if not reason:
+            return report
+        witnesses = tuple(
+            w._replace(note="; ".join(filter(None, (w.note, reason)))) if w.name == "traced" else w
+            for w in report.witnesses)
+        return _dc_replace(report, witnesses=witnesses)
+
 
 def _rdt_nan(result):
     """The real dtype of the run's S (for a NaN consistency reading)."""
@@ -2185,7 +2284,7 @@ class RingdownForward(RingdownRun):
         _check_run_identification_memory(self)
         probes = self.sim._probes
         n_user = len(probes) or (len(self.sim._ports) if self.lane == "uniform" else 0)
-        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.probe_keys), "RingdownForward.run"):
+        with ringdown_probes(probes, _ringdown_probe_entries(self.grid, self.probe_keys, self.n_port_keys), "RingdownForward.run"):
             result = call()
         self.sim = None
         return self._finish_forward(result, n_user)
@@ -2219,13 +2318,15 @@ class RingdownForward(RingdownRun):
                 else np.asarray(result.freqs, dtype=np.float64))
         ctx = report_context(self, result, bins)
         cells = tuple(getattr(result.grid, store) for _axis, store in ctx.traced_axes)
+        from rfx.ringdown._forward_context import drive_sources
+        sources = drive_sources(meta for meta, _ in (result.wire_port_sparams or ()))
         status_fail = jnp.asarray([rj.STATUS_PRECONDITION, rj.STATUS_PRECONDITION],
                                   dtype=jnp.int32)
         try:
             self._check_solver_step(result)
             pms = self._read_metas_checked(result, result.grid)
             layouts = self._layouts_checked(
-                pms, {key: j for j, key in enumerate(self.probe_keys)})
+                pms, _channel_index(self.probe_keys))
         except _NotCompleted as exc:
             _forward_recipe(ctx, channels, failure=exc.message)
             nan = result.s_params * jnp.nan
@@ -2237,7 +2338,7 @@ class RingdownForward(RingdownRun):
                                          jnp.full(2, -1, jnp.int32), jnp.zeros(2, jnp.int32), ctx,
                                          poles=pole_nan, poles_long=pole_nan,
                                          pole_mask=empty_mask, pole_mask_long=empty_mask,
-                                         cells=cells)
+                                         cells=cells, sources=sources)
         pms = [pm._replace(accs=None) for pm in pms]
         host_pms = pms
         if self.lane == "graded":
@@ -2275,26 +2376,25 @@ class RingdownForward(RingdownRun):
                         columns=identification_cols, arguments=_identify_kwargs(spec, ref_hz),
                         callee=identify)
 
-        def identify_window(w_raw):
+        def identify_window(w_raw, n_record=n):
             arrays = [_port_arrays(w_raw, lay) for lay in local]
             Yw = _rebuild_channels(lane, host_pms, [a[0] for a in arrays],
                                    [a[1] for a in arrays])
             Yw = np.concatenate((Yw, np.asarray(w_raw[:, identification_cols], dtype=np.float64)), axis=1)
             return _identify_completion_poles(
-                Yw, dt, 0, Yw.shape[0], n_record=n, **_identify_kwargs(spec, ref_hz))
+                Yw, dt, 0, Yw.shape[0], n_record=n_record, **_identify_kwargs(spec, ref_hz))
 
+        from rfx.measurement.dft import phase
+        stamp = phase(0, f_bins, dt, 'E', dtype=cdt) / dt
         half = jnp.asarray(np.asarray(half_step_current_phase(f_bins, dt))
                            .astype(np.complex128), dtype=cdt)
 
         def to_s(spectra):
-            vp = [spectra[:, 2 * p].astype(acc_dtype) for p in range(len(pms))]
-            ii = [(spectra[:, 2 * p + 1] * half).astype(acc_dtype) for p in range(len(pms))]
-            return _assemble_core(lane, pms, vp, ii, pms[0].freqs, dt)
+            vp = [(spectra[:, 2 * p] * stamp).astype(acc_dtype) for p in range(len(pms))]
+            return _assemble_core(lane, pms, vp, pms[0].freqs, dt)
 
         from rfx.measurement.ringdown_tail_jax import plain_dft
         plain = plain_dft(Y, dt, f_bins)
-        from rfx.measurement.dft import phase
-        stamp = phase(0, f_bins, dt, 'E', dtype=cdt) / dt
         worst = []
         for p in range(len(pms)):
             for ours, theirs in ((plain[:, 2 * p] * stamp, accs[p][3]),
@@ -2307,16 +2407,18 @@ class RingdownForward(RingdownRun):
         consistency = jax.lax.stop_gradient(jnp.max(jnp.stack(worst)))
         consistent = consistency <= CONSISTENCY_BAR
         out, status, pole_counts, pole_budgets = [], [], [], []
-        poles, masks, records, digests = [], [], [], []
-        for n0 in (self.n_start, self.n_long):
-            factors, _retained = _identification_plan(n - n0, dt, ref_hz, Y.shape[1])
-            k_max = min(static_pole_bound(n - n0, Y.shape[1], dt, ref_hz),
+        poles, masks, records, digests, derivative_status = [], [], [], [], []
+        for n0, n1 in ((self.n_start, n), (self.n_long, self.n_long_stop)):
+            factors, _retained = _identification_plan(n1 - n0, dt, ref_hz, Y.shape[1])
+            k_max = min(static_pole_bound(n1 - n0, Y.shape[1], dt, ref_hz),
                         TRACED_POLE_BUDGET)
-            s0, mask, st, tail_arg, count, digest = rj._host_poles_with_digest(
-                identify_window if n0 == self.n_start else _witness_identification(identify_window),
-                raw[n0:], k_max, dt, f_bins)
-            spectra, aux = rj.completion(Y, dt, f_bins, n0, s0, mask.astype(rdt),
-                                         tail_arg, plain=plain, return_aux=True, factors=factors)
+            s0, mask, st, tail_arg, count, *guard, digest = rj._host_poles_with_digest(
+                identify_window if n1 == n else _witness_identification(partial(identify_window, n_record=n1)),
+                raw[n0:n1], k_max, dt, f_bins, guard=True)
+            spectra, aux = rj.completion(Y[:n1], dt, f_bins, n0, s0, mask.astype(rdt),
+                                         tail_arg, plain=plain if n1 == n else plain_dft(Y[:n1], dt, f_bins),
+                                         return_aux=True, factors=factors, guard=guard)
+            derivative_status.append(aux.get("derivative_status", jnp.int32(rj.STATUS_OK)))
             st = jnp.where(st == rj.STATUS_OK, aux.get('fit_status', rj.STATUS_OK), st)
             S = to_s(spectra)
             st = jnp.where(consistent, st, rj.STATUS_INCONSISTENT)
@@ -2333,11 +2435,11 @@ class RingdownForward(RingdownRun):
         out = [value * closing for value in out]
         return RingdownForwardResult(out[0], out[1], result.freqs, channels, accs,
                                      result.s_params, jnp.stack(status), consistency,
-                                     jnp.stack(pole_counts), jnp.asarray(pole_budgets), ctx,
+                                     jnp.stack(pole_counts), jnp.asarray(pole_budgets), _DerivativeReportContext(ctx),
                                      poles=poles[0], poles_long=poles[1],
                                      pole_mask=masks[0], pole_mask_long=masks[1],
-                                     cells=cells, echo_index=result.settling_echo_bound,
-                                     coefficient_records=tuple(records))._with_window_digests(digests)
+                                     cells=cells, sources=sources, echo_index=result.settling_echo_bound,
+                                     coefficient_records=rj._WindowRecords(records, jnp.stack(derivative_status)))._with_window_digests(digests)
 
 
 _LAZY_EXPORTS = {

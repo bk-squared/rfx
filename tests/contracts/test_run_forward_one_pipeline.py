@@ -19,7 +19,7 @@ import numpy as np
 from tests.contracts.run_forward_census import (
     BUILDERS, SEAMS, FrozenArray, capture, compare, compare_l2, equal_request_pair, freeze,
     l2_differences, normalize_inputs, observables, run_l2, port_s_pair, port_drive_witness_leaves,
-    build_p_msl_s, msl_noop_eps_override,
+    build_p_msl_s, msl_noop_eps_override, invoke,
 )
 
 KNOWN_ROWS = ()
@@ -138,8 +138,10 @@ def test_multi_device_s_request_shared_refusal(declaration, compute_s_params, er
 ASSEMBLY_ROWS = (
     ('B-cpml', 'multi-device-uniform'),
     ('P-lumped', 'multi-device-uniform'),
+    ('P-lumped2', 'multi-device-uniform'),
     ('P-wire-driven', 'multi-device-uniform'),
     ('P-wire', 'multi-device-uniform'),
+    ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('C-conformal', 'uniform'),
     ('P-conformal', 'uniform'),
@@ -170,7 +172,6 @@ ASSEMBLY_ROWS = (
     ('B-pmcpair', 'graded'),
     ('B-pmcpair', 'multi-device-graded'),
     ('B-pmcpair', 'uniform'),
-    ('B-upml', 'uniform'),
     ('C-film', 'graded'),
     ('C-film', 'multi-device-graded'),
     ('C-film', 'uniform'),
@@ -253,6 +254,7 @@ ASSEMBLY_ROWS = (
 )
 
 FIELD_ROWS = (
+    ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('C-conformal', 'uniform'),
     ('P-conformal', 'uniform'),
@@ -289,7 +291,6 @@ FIELD_ROWS = (
     ('B-pmcpair', 'multi-device-graded'),
     ('B-pmcpair', 'multi-device-uniform'),
     ('B-pmcpair', 'uniform'),
-    ('B-upml', 'uniform'),
     ('C-film', 'graded'),
     ('C-film', 'multi-device-graded'),
     ('C-film', 'multi-device-uniform'),
@@ -353,6 +354,7 @@ FIELD_ROWS = (
     ('P-floquet', 'uniform'),
     ('P-lumped', 'graded'),
     ('P-lumped', 'multi-device-uniform'),
+    ('P-lumped2', 'multi-device-uniform'),
     ('P-lumped', 'uniform'),
     ('P-lumped2', 'graded'),
     ('P-lumped2', 'uniform'),
@@ -393,6 +395,7 @@ FIELD_ROWS = (
 )
 
 ADMISSION_ROWS = (
+    ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('O-cm', 'multi-device-graded'),
     ('O-dft', 'multi-device-graded'),
@@ -424,6 +427,7 @@ ADMISSION_ROWS = (
     ('O-ntff', 'multi-device-uniform'),
     ('O-vector', 'multi-device-uniform'),
     ('P-lumped', 'multi-device-uniform'),
+    ('P-lumped2', 'multi-device-uniform'),
     ('P-msl', 'multi-device-graded'),
     ('P-msl', 'multi-device-uniform'),
     ('P-wire', 'graded'),
@@ -455,16 +459,11 @@ BOTH_REFUSE_ROWS = tuple((declaration, path)
     ('P-floquet', 'multi-device-graded'),
     ('B-periodic', 'multi-device-graded'),
     ('B-periodic', 'multi-device-uniform'),
-    ('B-upml', 'graded'),
-    ('B-upml', 'multi-device-graded'),
-    ('B-upml', 'multi-device-uniform'),
     ('C-smooth', 'multi-device-graded'),
     ('C-smooth', 'multi-device-uniform'),
-    ('P-coax', 'graded'),
     ('P-coax', 'multi-device-graded'),
     ('P-coax', 'multi-device-uniform'),
     ('P-floquet', 'multi-device-uniform'),
-    ('P-lumped2', 'multi-device-uniform'),
     ('P-waveguide', 'multi-device-graded'),
     ('P-waveguide', 'multi-device-uniform'),
     ('P-waveguide-2mode', 'graded'),
@@ -511,7 +510,7 @@ OPEN_CAUSE_REFUSALS = {
 def uses_port_s_pair(declaration, path, direction):
     return (direction == 'a' and declaration in ('P-lumped', 'P-lumped2', 'P-wire-driven',
                                                  'P-wire-radius-smooth')
-            and path in ('uniform', 'graded'))
+            and (path in ('uniform', 'graded') or (path == 'multi-device-uniform' and declaration == 'P-lumped2')))
 
 
 def parameters(rows, level, *, slow=False):
@@ -685,10 +684,9 @@ def test_assembly(declaration, path, direction):
                 ran = pair['run']['value'].get(section, {}).get('wire_ports') or ()
                 fwd = pair['forward']['value'].get(section, {}).get('wire_ports') or ()
                 assert len(ran) == len(fwd)
-                assert [port.pop('record_s', None) for port in ran] == (
-                    [False] * len(ran) if direction == 'a' and declaration == 'P-lumped2'
-                    else [None] * len(ran))
-                assert all('record_s' not in port for port in fwd)
+                expected = False if direction == 'a' and declaration == 'P-lumped2' else None
+                for ports in (ran, fwd):
+                    assert all(port.get('record_s') is expected for port in ports)
         if level == 'a' and capture_path == 'graded':
             continue
         comparison_path = path if level == 'a' else capture_path
@@ -697,17 +695,18 @@ def test_assembly(declaration, path, direction):
     classify(declaration, path, 'L1', differences, ids)
 
 
-def check_fields(declaration, path, direction=None):
+def check_fields(declaration, path, direction=None, *, platform='cpu'):
     assert_graded_conductor_plane(declaration, path)
     port_s = uses_port_s_pair(declaration, path, direction)
     if port_s:
-        pair = port_s_pair(declaration, path, entry_options=entry_options(declaration))
+        pair = port_s_pair(declaration, path, entry_options=entry_options(declaration), platform=platform)
     elif direction:
         pair = equal_request_pair(declaration, path, direction,
-                                  entry_options=entry_options(declaration))
+                                  entry_options=entry_options(declaration), platform=platform)
     else:
         pair = {entry: run_l2(BUILDERS[declaration], entry, path,
-                              entry_options=entry_options(declaration)) for entry in ('run', 'forward')}
+                              entry_options=entry_options(declaration), platform=platform)
+                for entry in ('run', 'forward')}
     ids = outcomes(declaration, path, 'L2', pair, direction)
     if declaration == 'P-waveguide2-one-driven':
         ran = pair['run']['result'].waveguide_sparams
@@ -726,7 +725,45 @@ def check_fields(declaration, path, direction=None):
     if port_s:
         for value in values.values():
             value['arrays'].pop('s_params', None)
-        if declaration == 'P-lumped2':
+        if declaration == 'P-lumped2' and not path.startswith('multi-device'):
+            if path == 'uniform':
+                assert port_drive_witness_leaves(BUILDERS[declaration](path), pair['run']['result'], pair['forward']['result']) == ()
+            from rfx.measurement.time_records import _without_v_ref
+            from rfx.sources.sources import GaussianPulse
+            from tests.contracts.run_forward_census import SOURCE, base_scene
+            reverse = base_scene(path, source=False)
+            reverse.add_port(SOURCE, 'ez', impedance=50., excite=False)
+            reverse.add_port((.022, .009, .0055), 'ez', impedance=50.)
+            declared = BUILDERS[declaration](path)._ports
+            assert [p.position for p in reverse._ports] == [p.position for p in declared]
+            assert [p.excite for p in reverse._ports] == [not p.excite for p in declared]
+            control = reverse.run(n_steps=pair['run']['result'].time_series.shape[0],
+                                  compute_s_params=False, skip_preflight=True)
+            drives = pair['forward']['result'].sparam_read_ids.drives
+            for column, (reference, evidence) in enumerate(zip(
+                    (pair['run']['result'], control), drives, strict=True)):
+                records, metadata, _, echo = evidence
+                prefix = f'sparam_read_ids/drives/{column}'
+                expected_records = reference.sparam_time_records
+                if path == 'graded':
+                    expected_records = _without_v_ref(expected_records)
+                for k, (expected, actual) in enumerate(zip(expected_records, records, strict=True)):
+                    assert (expected.id, expected.channels) == (actual.id, actual.channels)
+                    *port, source = metadata[actual.id]
+                    assert port == [50., 1, k == column]
+                    if k == column:
+                        pulse = GaussianPulse(f0=reverse._freq_max / 2, bandwidth=0.8)
+                        np.testing.assert_allclose(source, pulse(np.arange(len(source)) * float(reference.dt)),
+                                                   rtol=0, atol=2e-6)
+                        values['run']['arrays'][f'{prefix}/1/{actual.id}/3'] = freeze(source)
+                    else:
+                        assert source is None
+                    values['run']['arrays'][f'{prefix}/0/{k}/samples'] = freeze(expected.samples)
+                for key in echo or {}:
+                    leaf = f'{prefix}/3/{key}'
+                    if leaf in values['forward']['arrays']:
+                        values['run']['arrays'][leaf] = freeze(reference.settling_echo_bound[key])
+        elif declaration == 'P-lumped2':
             leaves = port_drive_witness_leaves(BUILDERS[declaration](path),
                                                pair['run']['result'], pair['forward']['result'])
             assert len(leaves) == 8
@@ -738,6 +775,7 @@ def check_fields(declaration, path, direction=None):
                             left_raises=values['run']['raises'], right_raises=values['forward']['raises'])
     differences = l2_differences(comparison)
     classify(declaration, path, 'L2', differences, ids)
+    return {entry: record['result'] for entry, record in pair.items()}
 
 
 ALWAYS_ON_FIELDS = tuple(row for row in FIELD_ROWS if row[0] in ('B-cpml', 'C-conformal', 'P-conformal', 'P-waveguide2-one-driven') or row in (
@@ -750,9 +788,11 @@ ALWAYS_ON_FIELDS = tuple(row for row in FIELD_ROWS if row[0] in ('B-cpml', 'C-co
     ('P-wire-driven', 'multi-device-uniform'),
     ('P-wire-radius-smooth', 'graded'),
     ('P-wire-radius-smooth', 'uniform'),
+    ('P-coax', 'graded'),
     ('P-coax', 'uniform'),
     ('O-dft', 'uniform'), ('O-ntff', 'uniform'), ('O-cm', 'uniform'), ('P-msl', 'uniform'),
-    ('B-closed', 'uniform'), ('P-lumped', 'multi-device-uniform'), ('P-lumped2', 'uniform')) or any(
+    ('B-closed', 'uniform'), ('P-lumped', 'multi-device-uniform'), ('P-lumped2', 'uniform'),
+    ('P-lumped2', 'multi-device-uniform')) or any(
     (d, p, level) == (*row, 'L2') for d, p, level, ident, reason in KNOWN_ROWS))
 
 
@@ -1053,18 +1093,15 @@ def test_msl_s_devices_is_keyword_only():
 ])
 @pytest.mark.parametrize('skip_preflight', [True, False])
 def test_port_s_refplane_refusals(entry, skip_preflight):
-    """Partial reference-plane opt-in is intentionally refused at different raising sites by the two public entries."""
+    """Both public entries refuse a partial reference-plane opt-in with the same message."""
+    request = {'port_s11_freqs': np.array([5e9])} if entry == 'forward' else {}
     record = run_l2(BUILDERS['P-wire-refplane'], entry, 'uniform', n_steps=1,
-                    entry_options={'skip_preflight': skip_preflight})
+                    entry_options={'skip_preflight': skip_preflight, **request})
     assert record['outcome'] == 'raised'
     assert record['type'] in ('ValueError', 'RfxRefusal')
     assert raised_in_rfx(record)
     assert 'reference_plane_cells' in record['message']
-    expected = {
-        'forward': 'forward() does not form reference-plane S-parameters',
-        'run': 'reference_plane_cells must be set on every wire port of the S-parameter solve',
-    }
-    assert expected[entry] in record['message']
+    assert 'reference_plane_cells must be set on every wire port of the S-parameter solve' in record['message']
 
 
 def test_default_port_probes_equal_requests():
@@ -1162,3 +1199,38 @@ def test_coax_requested_bins_reach_measurement(monkeypatch, entry):
     options = {'s_param_freqs': requested} if entry == 'run' else {'port_s11_freqs': requested}
     with pytest.raises(Captured):
         getattr(scene(), entry)(n_steps=3, skip_preflight=True, **options)
+
+
+def _periodic_ports(path, driven):
+    from rfx.boundaries.spec import BoundarySpec
+    from tests.contracts.run_forward_census import base_scene
+    sim = base_scene(path, source=False, boundary=BoundarySpec(x='cpml', y='periodic', z='cpml'))
+    for k, x in enumerate(driven):
+        sim.add_port((.011 + .011 * k, 0., .0055), 'ez', impedance=50., extent=.003, excite=x)
+    return sim
+
+
+@pytest.mark.parametrize('path', ('uniform', 'graded'))
+def test_periodic_seam_port_s_equal_requests(path):
+    run = invoke(_periodic_ports(path, (True,)), 'run', path, 150)
+    forward = invoke(_periodic_ports(path, (True,)), 'forward', path, 150,
+                     dict(port_s11_freqs=np.asarray(run.freqs)))
+    sim = _periodic_ports(path, (True,))
+    if path == 'graded':
+        from rfx.nonuniform import position_to_index
+        assert position_to_index(sim._build_nonuniform_grid(), sim._ports[0].position)[1] == 0
+    else:
+        assert sim._build_grid().position_to_index(sim._ports[0].position)[1] == 0
+    np.testing.assert_array_equal(np.asarray(forward.s_params), np.asarray(run.s_params))
+
+
+@pytest.mark.parametrize('path', ('uniform', 'graded'))
+def test_periodic_seam_two_port_run_s_equals_one_drive_per_column(path):
+    freqs = np.array([4e9, 8e9, 12e9])
+    run = np.asarray(invoke(_periodic_ports(path, (True, False)), 'run', path, 150,
+                            dict(compute_s_params=True, s_param_freqs=freqs)).s_params)
+    columns = [np.asarray(invoke(_periodic_ports(path, tuple(k == j for k in range(2))), 'forward', path, 150,
+                                 dict(port_s11_freqs=freqs)).s_params)[:, j] for j in range(2)]
+    expected = np.stack(columns, axis=1)
+    assert run.shape == expected.shape == (2, 2, 3)
+    np.testing.assert_allclose(run, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))

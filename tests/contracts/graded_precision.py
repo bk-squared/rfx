@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from rfx import Box, DebyePole, Simulation, drude_pole
+from rfx import Box, DebyePole, Simulation, drude_pole, lorentz_pole
 from rfx.sources.sources import GaussianPulse
 
 
@@ -72,7 +72,9 @@ def check_graded_storage(monkeypatch, entry, precision):
             else:
                 sim.add_material('dispersive', eps_r=2.,
                                  debye_poles=[DebyePole(.2, 1e-11)],
-                                 lorentz_poles=[drude_pole(2*np.pi*3e9, 2.300874e8)])
+                                 lorentz_poles=[lorentz_pole(.2, 2*np.pi*12e9, 2.300874e8)
+                                                if entry == 'graded_decay' else
+                                                drude_pole(2*np.pi*3e9, 2.300874e8)])
                 sim.add(Box((.009, .006, .006), (.015, .012, .012)), material='dispersive')
                 sim.add_port((.006, .009, .009), 'ez', impedance=50.,
                              waveform=GaussianPulse(f0=3e9, bandwidth=.8))

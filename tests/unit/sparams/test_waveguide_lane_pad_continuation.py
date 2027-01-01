@@ -5,7 +5,7 @@ runners do, pad included (issue #1066).
 ``sim._geometry`` at both its smoothing sites, under a comment saying it
 mirrored ``rfx/runners/uniform.py``. Since #1043 stage B the runner sites build
 theirs through ``rfx.geometry.smoothing.smoothed_shape_pairs``, which continues
-a dielectric reaching a CPML/UPML face out through that pad. The lane did not,
+a dielectric reaching a CPML face out through that pad. The lane did not,
 so such a structure was solved with ``eps_r = 1`` in its own absorber -- the
 #831 end facet -- and only a comment said so.
 

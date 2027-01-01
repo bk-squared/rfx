@@ -3,9 +3,17 @@
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
+from .coax_admission import refuse_magnetic_bore
+from .coax_mesh import check_feed, feed_mesh
 from rfx.model.coax_stamp import (
     build_coaxial_tem_plane_source_specs,
+    coax_cross_section,
+    coax_pin_cross_section,
+    coax_tube_cells,
+    coaxial_impedance_scale,
+    scale_coaxial_impedance,
     stamp_coaxial_annular_resistor,
+    stamp_coaxial_feed_match,
     stamp_coaxial_line,
 )
 
@@ -20,6 +28,8 @@ def coax_shield_gap_cells(outer_radius_m, dx_m):
 def coax_pin_cells(pin_length_m, dx_m):
     """Round the decimal representation ratio exactly, with half ties to even."""
     from fractions import Fraction
+    if not float(pin_length_m) >= 0:
+        raise ValueError(f'add_coaxial_port(): pin_length must be zero or positive, got {pin_length_m}')
     return int(round(Fraction(str(float(pin_length_m))) / Fraction(str(float(dx_m)))))
 
 
@@ -74,16 +84,21 @@ def build_coax_line(
     z_lo_index, z_hi_index, ends, n_steps, field_scale,
     finish_line=None, stamp_line=stamp_coaxial_line,
     stamp_resistor=stamp_coaxial_annular_resistor,
-    build_source=build_coaxial_tem_plane_source_specs,
+    build_source=build_coaxial_tem_plane_source_specs, fill_admitted=False,
 ):
     """Stamp a common line, shield declared ends, then build feeds and sources.
 
     Shielded ends retain the extremity cell as a PEC cap and leave
     max(2, ceil(outer_radius / dx)) fill cells between it and the pin.
+    A magnetic wall closes the tube half a cell behind their feed resistor.
+    The fill then takes the drawn line's impedance from the stairs of the mesh
+    (:func:`rfx.model.coax_stamp.scale_coaxial_impedance`), loads and sources included.
+    A declared permeability in the tube is refused here, unless the caller read its own materials
+    (``fill_admitted``) and gives probe values to find the cells that the line writes.
     Open ends retain the calculators' original masks and entity inventory.
 
-    finish_line(materials, shell_inner_radius, pec_cells) returns materials
-    and PEC cells after calculator-owned DUT termination or junction splicing.
+    finish_line(materials, shell_inner_radius, pec_cells, impedance_scale) returns
+    materials and PEC cells after calculator-owned DUT termination or junction splicing.
     It runs after all feed stamps and before source construction, preserving
     the source's view of the complete conductor mask. Optional operations
     retain the calculators' established instrumentation seams; model callers
@@ -96,28 +111,39 @@ def build_coax_line(
         z_hi_index=z_hi_index, pin_radius=pin_radius, outer_radius=outer_radius,
         realized_entities=entities,
     )
+    tube = coax_tube_cells(grid, center_xy, shell_inner, z_lo_index, z_hi_index)
+    if not fill_admitted:
+        refuse_magnetic_bore(materials.mu_r, tube)
     for end in ends:
         if end.shielded:
             from rfx.model.coax_shield import shield_coax_end
             materials, pec_cells, entities = shield_coax_end(
                 grid, materials, pec_cells, entities, end=end, center_xy=center_xy,
                 outer_radius=outer_radius, z_lo_index=z_lo_index, z_hi_index=z_hi_index)
+    section = ends[0].source_index if ends else (z_lo_index + z_hi_index) // 2
+    scale = coaxial_impedance_scale(grid, center_xy, pin_radius, section, shell_inner, pec_cells)
     for end in ends:
         materials = stamp_resistor(
             grid, materials, center_xy=center_xy, z_index=end.feed_index,
             pin_radius=pin_radius, outer_radius=outer_radius,
-            target_impedance=end.feed_impedance, shell_inner_radius=shell_inner,
+            target_impedance=end.feed_impedance * scale, shell_inner_radius=shell_inner,
             pec_cell_mask=pec_cells,
         )
+        if end.shielded:
+            materials = stamp_coaxial_feed_match(
+                grid, materials, center_xy=center_xy, z_index=end.feed_index,
+                toward_line=-1 if end.port.face == 'top' else 1,
+                outer_radius=shell_inner)
+    materials = scale_coaxial_impedance(materials, scale, tube, pec_cells)
     if finish_line is not None:
-        materials, pec_cells = finish_line(materials, shell_inner, pec_cells)
+        materials, pec_cells = finish_line(materials, shell_inner, pec_cells, scale)
     built_ends = []
     for end in ends:
         spec = build_source(
             grid=grid, port=end.port, n_steps=int(n_steps),
             plane_axial_index=end.source_index, field_scale=float(field_scale),
             magnetic_ratio=1.0, shell_inner_radius=shell_inner,
-            pec_cell_mask=pec_cells,
+            pec_cell_mask=pec_cells, impedance_scale=scale,
         )
         built_ends.append(CoaxLineEndResult(spec, end.plane_indices, spec.z_tem_ohm))
     return CoaxLineResult(materials, pec_cells, entities, shell_inner, tuple(built_ends))
@@ -136,7 +162,7 @@ class CoaxPortLayout:
 
 
 def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
-    """Lay out the uniform port behind its declared reference node.
+    """Lay out the locally uniform port behind its declared reference node.
 
     Pads are the six per-face cell counts in x-lo, x-hi, y-lo, y-hi,
     z-lo, z-hi order. A bottom line is a node mirror, including its
@@ -146,11 +172,12 @@ def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
     import numpy as np
     from rfx.errors import RfxUnsupported
     from rfx.model.coax_stamp import SHELL_THICKNESS_M
+    grid = feed_mesh(grid, port)
     dx = float(grid.dx)
     room: list[tuple[str, float]] = []
     for axis, name in enumerate('xy'):
         low, high = absorber_pads[2 * axis:2 * axis + 2]
-        span = (grid.shape[axis] - 1 - low - high) * dx
+        span = grid.node_of(axis, grid.shape[axis] - 1 - high)
         room.extend(((f'{name}-lo', port.position[axis]), (f'{name}-hi', span - port.position[axis])))
     face, clearance = min(room, key=lambda item: item[1])
     available = clearance - port.outer_radius - dx
@@ -159,9 +186,9 @@ def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
             f'add_coaxial_port(): {face} absorber leaves {available / dx:.2f} wall cells '
             'after keeping 1 cell of vacuum; needs at least 1 wall cell')
     radius = port.outer_radius + min(SHELL_THICKNESS_M, available)
-    coords = [(np.arange(grid.shape[a]) - absorber_pads[2 * a]) * dx - port.position[a] for a in (0, 1)]
-    radial = coords[0][:, None] ** 2 + coords[1][None, :] ** 2
-    shell = (radial <= radius ** 2) & (radial > port.outer_radius ** 2)
+    coax_pin_cross_section(grid, port.position[:2], port.pin_radius)
+    shell = (coax_cross_section(grid, port.position[:2], radius)
+             & ~coax_cross_section(grid, port.position[:2], port.outer_radius))
     indices = np.nonzero(shell)
     for axis, name in enumerate('xy'):
         low, high = absorber_pads[2 * axis:2 * axis + 2]
@@ -171,7 +198,7 @@ def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
         for face, gap in ((f'{name}-lo', first - low), (f'{name}-hi', grid.shape[axis] - 1 - high - last)):
             if gap < 1:
                 raise RfxUnsupported(f'add_coaxial_port(): shell is {gap} cells from the {face} absorber; needs at least 1 cell of vacuum')
-        if ntff is not None and ((first - low) * dx < ntff[0][axis] or (last - low) * dx > ntff[1][axis]):
+        if ntff is not None and (grid.node_of(axis, first) < ntff[0][axis] or grid.node_of(axis, last) > ntff[1][axis]):
             raise RfxUnsupported('add_coaxial_port(): NTFF box must contain the realized shell')
     ref = int(grid.position_to_index(port.position)[2])
     dz = float(grid.dx)
@@ -191,8 +218,7 @@ def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
             raise RfxUnsupported('add_coaxial_port(): NTFF box must contain the reference and pin')
     distance = direction * (far - ref)
     from .coax_planes import coax_plane_rule, layout_kappa
-    if not grid.is_constant(2):
-        raise RfxUnsupported('coaxial line: non-uniform z cells are unsupported')
+    check_feed(grid, port, shell, ref, far)
     tolerance = port.layout_tolerance
     rule = coax_plane_rule(inner_radius=port.pin_radius, outer_radius=port.outer_radius,
         eps_r=2.1, dz=dz, freq_max=freq_max, freq_min=port.freq_min,
@@ -214,6 +240,7 @@ def build_coax_port_line(grid, materials, port, *, absorber_pads, ntff=None, fre
                          n_steps, finish_line=None):
     """Build the single uniform port with the calculator's feed and TEM drive."""
     from rfx.sources.coaxial_port import coaxial_tem_characteristic_impedance
+    grid = feed_mesh(grid, port)
     layout = coax_port_layout(grid, port, absorber_pads=absorber_pads, ntff=ntff, freq_max=freq_max)
     end = CoaxLineEnd(layout.feed_index, layout.source_index, layout.plane_indices,
                       float(coaxial_tem_characteristic_impedance(
@@ -222,7 +249,8 @@ def build_coax_port_line(grid, materials, port, *, absorber_pads, ntff=None, fre
         line = build_coax_line(grid, materials, center_xy=port.position[:2],
             pin_radius=port.pin_radius, outer_radius=port.outer_radius,
             z_lo_index=layout.z_lo_index, z_hi_index=layout.z_hi_index,
-            ends=(end,), n_steps=n_steps, field_scale=1.0e4, finish_line=finish_line)
+            ends=(end,), n_steps=n_steps, field_scale=1.0e4, finish_line=finish_line,
+            fill_admitted=True)
     except ValueError as error:
         if 'absorber' not in str(error):
             raise
@@ -233,9 +261,8 @@ def build_coax_port_line(grid, materials, port, *, absorber_pads, ntff=None, fre
         from rfx.errors import RfxUnsupported
         indices = np.nonzero(line.pec_cells)
         for axis, name in enumerate('xyz'):
-            pad = getattr(grid, f'pad_{name}_lo')
-            lo = (indices[axis].min() - pad) * grid.dx
-            hi = (indices[axis].max() + 1 - pad) * grid.dx
+            lo = grid.node_of(axis, indices[axis].min())
+            hi = grid.node_of(axis, indices[axis].max() + 1)
             if lo < ntff[0][axis] or hi > ntff[1][axis]:
                 raise RfxUnsupported('add_coaxial_port(): NTFF box must contain the realized shell')
     return layout, line

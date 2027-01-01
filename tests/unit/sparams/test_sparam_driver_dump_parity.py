@@ -11,8 +11,7 @@ that the driver bundle is *byte-close* to the eager bundle on CPML (where the
 production scan and the eager loop agree) AND that the driver bundle is
 **replay-faithful** — feeding it through the public replay path
 (``save_port_vi_dump_npz`` → ``load_port_vi_dump_npz`` →
-``replay_smatrix_from_port_vi_dump`` for lumped; the wire replay diagnostic for
-wire) reproduces the driver's own ``s_params``.  That proves Stage 3 can delete
+``replay_smatrix_from_port_vi_dump``) reproduces the driver's own ``s_params``.  That proves Stage 3 can delete
 the eager dump path.
 
 Each driver array agrees with the eager one within 1e-5 of the eager array's
@@ -24,9 +23,6 @@ tolerance cannot see them.  A tolerance bump to pass is a failure, not a fix
 
 from __future__ import annotations
 
-import importlib.util
-import json
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +32,7 @@ from rfx import (
     compare_replayed_smatrix,
     load_port_vi_dump_npz,
     replay_smatrix_from_port_vi_dump,
+    replay_smatrix_from_vi_dump,
     save_port_vi_dump_npz,
 )
 from rfx.api import Simulation
@@ -77,18 +74,7 @@ def _driver_sim():
                       boundary="cpml", cpml_layers=_CPML_LAYERS)
 
 
-def _load_replay_wire_module():
-    path = REPO_ROOT / "tests" / "unit" / "sparams" / "_wire_dump_replay.py"
-    spec = importlib.util.spec_from_file_location("replay_wire_port_vi_dump", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["replay_wire_port_vi_dump"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_driver_lumped_dump_matches_eager_and_replays():
-    LUMPED_DRIVEN_TERMINAL_FRAME = "driven_terminal"
     wf = _waveform()
     pos0 = (0.008, 0.006, 0.006)
     pos1 = (0.016, 0.006, 0.006)
@@ -113,6 +99,7 @@ def test_driver_lumped_dump_matches_eager_and_replays():
     assert drv._fields == eager._fields == (
         "s_params", "freqs", "voltages", "currents",
         "port_impedances", "port_names", "driven_port_indices",
+        "drive_source_voltages", "dt",
     )
 
     n = len(_FREQS)
@@ -145,8 +132,9 @@ def test_driver_lumped_dump_matches_eager_and_replays():
             metadata=PortDumpMetadata(
                 commit_hash="stage2-driver",
                 geometry={"kind": "two_port_lumped_cpml_driver"},
-                diagonal_frame=LUMPED_DRIVEN_TERMINAL_FRAME,
+                diagonal_frame="power_wave", dt_s=drv.dt,
             ),
+            drive_source_voltages=drv.drive_source_voltages,
             port_names=drv.port_names,
             driven_port_indices=drv.driven_port_indices,
             production_smatrix=np.asarray(drv.s_params),
@@ -166,8 +154,7 @@ def test_driver_lumped_dump_matches_eager_and_replays():
 
 
 def test_driver_wire_dump_matches_eager_and_replays():
-    """The physical driven diagonal cannot be replayed from midpoint-cell voltage alone without the whole-port gap-voltage channel."""
-    WIRE_WHOLE_PORT_FRAME = "wholeport"
+    """The whole-gap voltages and the drive replay S; the midpoint-cell voltage would not."""
     wf = _waveform()
     start0 = (0.008, 0.006, 0.005)
     end0 = (0.008, 0.006, 0.008)
@@ -200,7 +187,7 @@ def test_driver_wire_dump_matches_eager_and_replays():
         "s_params", "freqs", "raw_voltages_fdt", "raw_currents",
         "port_impedances", "port_cell_counts", "port_names",
         "driven_port_indices", "raw_port_voltages_fdt",
-        "raw_drive_ref_voltages_fdt",
+        "raw_drive_ref_voltages_fdt", "drive_source_voltages", "dt",
     )
 
     n = len(_FREQS)
@@ -231,31 +218,11 @@ def test_driver_wire_dump_matches_eager_and_replays():
         f"wire dump raw_port_voltages_fdt diverged: {d_vp:.3e}")
     assert d_s <= _GATE_RTOL, f"wire dump s_params diverged: {d_s:.3e}"
 
-    replay_wire = _load_replay_wire_module()
-    tmp = Path(REPO_ROOT) / ".pytest_wire_dump_parity.npz"
-    try:
-        np.savez(
-            tmp,
-            metadata_json=np.asarray(json.dumps(
-                {"schema": "rfx.wire_port_vi_dump",
-                 "offdiag_frame": WIRE_WHOLE_PORT_FRAME})),
-            freqs_hz=np.asarray(drv.freqs),
-            raw_voltages_fdt=np.asarray(drv.raw_voltages_fdt),
-            raw_currents=np.asarray(drv.raw_currents),
-            port_impedances_ohm=np.asarray(drv.port_impedances),
-            port_cell_counts=np.asarray(drv.port_cell_counts),
-            production_smatrix=np.asarray(drv.s_params),
-            port_names=np.asarray(drv.port_names, dtype=object),
-            driven_port_indices=np.asarray(drv.driven_port_indices),
-            raw_port_voltages_fdt=np.asarray(drv.raw_port_voltages_fdt),
-            raw_drive_ref_voltages_fdt=np.asarray(
-                drv.raw_drive_ref_voltages_fdt),
-        )
-        payload = replay_wire.replay_wire_port_vi_dump(tmp)
-        print(f"[wire] replay status={payload['status']} "
-              f"max_abs_diff={payload['max_abs_diff']:.3e} "
-              f"allowed={payload['max_allowed']:.3e}")
-        assert payload["status"] == "passed", payload
-        assert payload["max_abs_diff"] <= payload["max_allowed"]
-    finally:
-        tmp.unlink(missing_ok=True)
+    replayed = replay_smatrix_from_vi_dump(
+        drv.raw_port_voltages_fdt, drv.raw_currents, freqs=np.asarray(drv.freqs),
+        port_impedances=drv.port_impedances, driven_port_indices=drv.driven_port_indices,
+        diagonal_frame="power_wave", drive_source_voltages=drv.drive_source_voltages, dt_s=drv.dt)
+    comparison = compare_replayed_smatrix(replayed, drv)
+    print(f"[wire] replay max_abs_diff={comparison.max_abs_diff:.3e} "
+          f"allowed={comparison.max_allowed:.3e} ok={comparison.ok}")
+    assert comparison.ok, comparison.summary()

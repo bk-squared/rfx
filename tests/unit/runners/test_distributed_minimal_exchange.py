@@ -101,7 +101,7 @@ def _reference(patch, *, exchange=True, probes=True):
             original_wrap, original_step = runner.wrap_uniform, runner.make_uniform_step
             project = projector.project
 
-            def wrap(context, layout, mesh, *, table, port_table=None, exchange_interval=1):
+            def wrap(context, layout, mesh, *, table, **options):
                 specs, owners = [None] * table.n_channels, [None] * table.n_channels
                 for term in table.components:
                     for channel, i, j, k, weight in zip(
@@ -123,8 +123,7 @@ def _reference(patch, *, exchange=True, probes=True):
                         return original_step(ctx, invariants, **kwargs)
 
                 p.setattr(runner, 'make_uniform_step', make_step)
-                return original_wrap(context, layout, mesh, table=table, port_table=port_table,
-                                     exchange_interval=exchange_interval)
+                return original_wrap(context, layout, mesh, table=table, **options)
 
             p.setattr(runner, 'wrap_uniform', wrap)
         yield
@@ -326,7 +325,7 @@ def _compiled_hlo(patch, source_kind="field", grad=False):
 
         def run(*a, **k):
             if grad:
-                carry, invariants, waves, ranks = a
+                carry, invariants, waves, ranks, owned = a
                 materials = invariants['materials']
 
                 def loss(eps, ranks):
@@ -335,7 +334,7 @@ def _compiled_hlo(patch, source_kind="field", grad=False):
                         materials=materials._replace(components=components),
                         cpml_inv_eps_r=tuple(1.0 / e for e in eps),
                         e_loss=(eps, invariants['e_loss'][1]))
-                    samples = entry(carry, inputs, waves, ranks)[1]
+                    samples = entry(carry, inputs, waves, ranks, owned)[1]
                     return jnp.sum(jnp.sum(samples, axis=1) ** 2)
 
                 compiled = jax.jit(jax.grad(loss)).lower(

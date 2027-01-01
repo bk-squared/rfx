@@ -319,3 +319,21 @@ def test_oblique_bloch_phase_from_incidence(direction, sign, angle, polarization
     expected = np.exp(1j * sign * wave_number * np.sin(np.deg2rad(angle)) * dx)
     np.testing.assert_allclose(phase[axis], expected, rtol=1e-6, atol=1e-7)
     assert all(phase[i] == 1 for i in range(3) if i != axis)
+
+
+@pytest.mark.parametrize("polarization", ["ez", "ey"])
+def test_oblique_waves_of_both_directions_start_at_the_same_distance(polarization):
+    """The mirror image of a wave at 20 degrees towards +x is one at -20 degrees towards -x."""
+    from rfx import Simulation
+    from rfx.boundaries.spec import BoundarySpec
+    records = []
+    for direction, angle in (("+x", 20.), ("-x", -20.)):
+        sim = Simulation(freq_max=15e9, domain=(.024, .004, .004), dx=1e-3, cpml_layers=8,
+                         boundary=BoundarySpec(x="cpml", y="periodic", z="periodic"))
+        sim.add_tfsf_source(f0=8e9, bandwidth=.3, polarization=polarization, direction=direction,
+                            angle_deg=angle, margin=3)
+        sim.add_probe((.012, .002, .002), polarization)
+        records.append(np.asarray(sim.run(n_steps=600).time_series)[:, 0])
+    first, second = records
+    assert np.abs(first).max() > .1
+    assert np.abs(first - second).max() < 1e-4 * np.abs(first).max()

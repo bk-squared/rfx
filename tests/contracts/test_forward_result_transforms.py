@@ -198,6 +198,14 @@ def _static_compared(actual, primal):
 
 
 def _compare(actual, expected, label, *, arrays_only=False):
+    """Bound every array by its cross-trace bar.
+
+    The probe record of ``GT``, whose time step is traced, is bounded by 1.2e-7
+    of its running sum of magnitudes: XLA compiles the step differently for
+    different requested outputs, and the rounding adds up over the record.
+    Between the two forms it reads 1.0e-6 to 1.8e-6 of the peak over 150, 300
+    and 600 steps, at most 0.76 of this bound.
+    """
     ratios = {}
     actual_arrays = list(_arrays(actual))
     expected_arrays = ([(name, value, temporal) for (name, _, temporal), value
@@ -213,6 +221,10 @@ def _compare(actual, expected, label, *, arrays_only=False):
         difference = float(np.max(np.abs(got - want)))
         bar = (0. if name == "settling_echo_bound['n_max']" else
                9 * float(np.spacing(np.float32(peak))) if temporal else 1e-4 * peak)
+        if temporal and label.startswith('GT/') and name.startswith('time_series'):
+            budget = np.maximum(bar, 1.2e-7 * np.cumsum(np.abs(want), axis=0, dtype=np.float64))
+            worst = np.unravel_index(np.argmax(np.abs(got - want) / budget), want.shape)
+            difference, bar = float(np.abs(got - want)[worst]), float(budget[worst])
         ratio = difference / bar if bar else (0. if difference == 0 else float('inf'))
         ratios[name] = dict(difference=difference, peak=peak, bar=bar, ratio=ratio)
     print('COMPARE', label, json.dumps(ratios, sort_keys=True))

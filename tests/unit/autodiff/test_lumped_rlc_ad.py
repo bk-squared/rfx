@@ -160,6 +160,14 @@ def test_run_series_rlc_byte_identity():
     passes 1e-3 of the peak at step 25, has 1494 of 1500 samples outside
     and grows to 7.5e3x the golden's peak; the current update reads 0.
     The 1e-5-of-peak tolerance is about ten times the earlier measured 1.06e-6-of-peak move from float64 drive samples.
+
+    Re-recorded when a source on the element's own edge became part of the
+    element's solve. The earlier golden had the source added after the solve,
+    as if the element drew nothing from it, and its peak was 45 % higher. On
+    the first driven step the field with the element over the field without it
+    is 1/(1 + dt/(2 eps0 d Z)), Z = R + 2L/dt + dt/(2C): 0.9705802029868775 by
+    that formula and in a float64 run, 0.9705802 in this float32 golden. The
+    float32 and float64 records differ by at most 1.5e-6 of the peak.
     """
     golden = np.load(os.path.join(_FIXTURE_DIR, "golden_lumped_rlc_run_series.npy"))
     R, L, C = 50.0, 10e-9, 1e-12
@@ -183,17 +191,26 @@ def test_forward_no_rlc_byte_identity():
     forward(); the new self._lumped_rlc branch must be a pure skip when there
     is no RLC element.
     The port in a six-layer CPML box makes this no-element golden sensitive to the magnetic profile's Yee half-cell staggering.
+
+    The golden's S11 left the port cell's own displacement current out and took
+    the voltage at the full step, the current at the half step. S now counts
+    the cell's capacitance ``eps0 dx`` and the mean of the two voltages:
+    ``y_now = y_golden / cos(w dt/2) + j Z eps0 dx (2/dt) tan(w dt/2)`` with
+    ``y = (1 - S)/(1 + S)``. The two agree to 5e-7.
     """
     golden = np.load(os.path.join(_FIXTURE_DIR, "golden_forward_no_rlc_s11.npy"))
     sim = Simulation(freq_max=10e9, domain=(0.02, 0.02, 0.02), dx=0.02 / 15,
                      boundary="cpml", cpml_layers=6)
     sim.add_port(position=(0.0093, 0.0093, 0.0093), component="ez",
                  impedance=50.0, waveform=GaussianPulse(f0=5e9, bandwidth=0.9))
-    got = np.asarray(sim.forward(
-        port_s11_freqs=np.array([3., 4., 5., 6., 7.]) * 1e9, n_steps=1200,
-    ).s_params[0, 0])
+    freqs = np.array([3., 4., 5., 6., 7.]) * 1e9
+    result = sim.forward(port_s11_freqs=freqs, n_steps=1200)
+    got = np.asarray(result.s_params[0, 0])
     assert got.shape == golden.shape
-    np.testing.assert_allclose(got, golden, rtol=1e-5, atol=1e-6)
+    half_step = np.pi * freqs * float(result.dt)
+    cell = 1j * 50. * 8.8541878128e-12 * (0.02 / 15) * 2 / float(result.dt) * np.tan(half_step)
+    y = (1 - golden) / (1 + golden) / np.cos(half_step) + cell
+    np.testing.assert_allclose(got, (1 - y) / (1 + y), rtol=0, atol=1e-6)
 
 
 def test_forward_with_rlc_is_not_noop():

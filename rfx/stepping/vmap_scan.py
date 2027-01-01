@@ -78,8 +78,8 @@ def _build_vmap_scan_fn(
     use_pec_edges = pec_edge_masks is not None
     use_dft = len(dft_probes) > 0
     dft_meta = plane_metadata(dft_probes)
-    from rfx.measurement.accumulators import plane_carry
-    dft_acc_init = plane_carry(dft_probes)
+    from rfx.measurement.accumulators import plane_carry, plane_sums
+    dft_acc_init = plane_carry(dft_probes, real_samples=True)
 
     if use_cpml:
         from rfx.boundaries.cpml import init_cpml, apply_cpml_e, apply_cpml_h
@@ -119,7 +119,7 @@ def _build_vmap_scan_fn(
         ctx = _StepContext(
             grid=grid, materials=materials, dt=dt, dx=dx, periodic=periodic,
             pec_axes=pec_axes, stencil_order=2, use_fast_he=False,
-            use_upml=False, use_cpml=use_cpml, use_tfsf=False,
+            use_cpml=use_cpml, use_tfsf=False,
             use_debye=False, use_lorentz=False, use_ntff=False,
             use_dft_planes=use_dft, use_flux_monitors=False,
             use_waveguide_ports=False, use_pec_faces=bool(pec_axes),
@@ -167,7 +167,8 @@ def _build_vmap_scan_fn(
         if pad is not None:
             init_carry = vector_pad.pad_carry(init_carry, pad)
         final_carry, time_series = jax.lax.scan(step_fn, init_carry, xs)
-        final_dft_accs = tuple(p[0] for p in final_carry.get("dft_planes", ()))
+        final_dft_accs = plane_sums(
+            final_carry.get("dft_planes", ()), dft_meta, dt, n_steps)
         return time_series, final_dft_accs
 
     return run_one

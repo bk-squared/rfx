@@ -14,11 +14,12 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.yee import EPS_0, MU_0, si_value_eps_r_grad, h_neighbor
-from rfx.boundaries._cpml_slab import ALL_FACES, selected_faces, slab_neighbor, apply_ordered, face_windows, store_psi, cpml_grid_metadata
+from rfx.boundaries._cpml_slab import ALL_FACES, selected_faces, slab_neighbor, apply_ordered, face_windows, owned_psi, store_psi, cpml_grid_metadata
 from rfx.core.jax_utils import is_tracer
 
 
@@ -108,6 +109,22 @@ class CPMLState(NamedTuple):
 
 
 
+PEAK_SHIFT = 0.05
+PEAK_SHIFT_BAND_HZ = 1e9
+
+
+def band_peak_shift(freq_max) -> float:
+    """Peak frequency shift alpha (S/m) of the absorber for a model up to ``freq_max``.
+
+    Well below alpha / (2 pi eps_0), 0.9 GHz for 0.05 S/m, the stretched layer
+    stops absorbing. Below 1 GHz the shift therefore follows ``freq_max``, so
+    a model at 100 MHz has the absorber of the same model at 1 GHz, scaled.
+    """
+    if freq_max is None or freq_max >= PEAK_SHIFT_BAND_HZ:
+        return PEAK_SHIFT
+    return PEAK_SHIFT * float(freq_max) / PEAK_SHIFT_BAND_HZ
+
+
 def _cpml_profile(
     n_layers: int,
     dt,
@@ -119,6 +136,7 @@ def _cpml_profile(
     *,
     dtype,
     sigma_max: float | None = None,
+    alpha_max: float = PEAK_SHIFT,
 ) -> CPMLParams:
     """Compute graded CPML profile using polynomial grading.
 
@@ -155,6 +173,8 @@ def _cpml_profile(
         use it directly instead of deriving it from R_asymptotic. This keeps
         finite conductivities representable even when the implied reflection
         target is below the floating-point range.
+    alpha_max : float, optional
+        Peak frequency shift in S/m, reached at the interior end of the layer.
 
     Index 0 is the outer boundary of a low face, where sigma is largest, and a high face uses the profile reversed.
     """
@@ -177,7 +197,7 @@ def _cpml_profile(
         )
     sigma = sigma_max * rho**order
     kappa = 1.0 + (kappa_max - 1.0) * rho**order
-    alpha = 0.05 * (1.0 - rho)
+    alpha = alpha_max * (1.0 - rho)
 
     denom = sigma * kappa + kappa**2 * alpha
     b = xp.exp(-(sigma / kappa + alpha) * dt / EPS_0)
@@ -196,6 +216,30 @@ def _get_axis_cell_sizes(grid):
     """Return the six face cell widths, preserving traced mesh entries."""
     return tuple(grid.boundary_cell(axis, side)
                  for axis in "xyz" for side in ("lo", "hi"))
+
+
+def _of_end_cell(profile, grid, face, width):
+    """``profile(dt, width)`` of one face, with the derivative by the end cell that the pads copy.
+
+    Where a declared window leaves that cell out, ``width`` is its declared number. The profile is then formed on the
+    host and the step divides by the number, so every execution path holds the same bits. The step multiplies each
+    curl over the width by c or by 1/κ - 1 and by nothing else, so the derivative of the division goes with c and κ.
+    Outside a compiled call the values are put where the cell is, so a derivative finds its way back to the cell.
+    """
+    if is_tracer(width) or not hasattr(grid, "cells") or not is_tracer(cells := grid.cells(face[0])):
+        return profile(grid.dt, width)
+
+    def declared(dt, cell):
+        p = profile(dt, width)
+        while hasattr(cell, "batch_dim"):
+            cell = cell.val
+        return p if is_tracer(cell) or not cell.committed else jax.device_put(p, cell.sharding)
+
+    def at_cell(dt, cell):
+        p, ratio = profile(dt, cell), width / cell
+        return p._replace(c=p.c * ratio, kappa=1.0 / (1.0 + (1.0 / p.kappa - 1.0) * ratio))
+
+    return si_value_eps_r_grad(declared, at_cell, grid.dt, cells[0 if face.endswith("lo") else -1])
 
 
 def _pad_profile_at_end(p: CPMLParams, n_active: int, n_alloc: int) -> CPMLParams:
@@ -456,6 +500,7 @@ def init_cpml(grid, *, kappa_max: float | None = None,
         pmc_faces = getattr(grid, "pmc_faces", None) or set()
     noop_faces = set(pec_faces) | set(pmc_faces)
     n = grid.cpml_layers
+    alpha_max = band_peak_shift(getattr(grid, "freq_max", None))
     dx_x_lo, dx_x_hi, dx_y_lo, dx_y_hi, dz_lo, dz_hi = _get_axis_cell_sizes(grid)
 
     dtype = jnp.promote_types(jnp.finfo(field_dtype).dtype, jnp.float32)
@@ -471,13 +516,17 @@ def init_cpml(grid, *, kappa_max: float | None = None,
         if face_name[0] not in grid_axes and face_name not in noop_faces:
             depths[face_name] = int(face_layers.get(face_name, n))
 
+    def _face_profile(n_active, cell_size, face_name, sample_offset):
+        return _of_end_cell(
+            lambda dt, width: _cpml_profile(n_active, dt, width, kappa_max=kappa_max, sample_offset=sample_offset,
+                                            dtype=dtype, alpha_max=alpha_max), grid, face_name, cell_size)
+
     def _lo_face_profile(is_noop: bool, cell_size, face_name: str,
                          sample_offset: float = 0.0) -> CPMLParams:
         n_active = depths[face_name]
         if is_noop or n_active == 0:
             return noop
-        p = _cpml_profile(n_active, grid.dt, cell_size, kappa_max=kappa_max,
-                          sample_offset=sample_offset, dtype=dtype)
+        p = _face_profile(n_active, cell_size, face_name, sample_offset)
         return _pad_profile_at_end(p, n_active, n)
 
     def _hi_face_profile(is_noop: bool, cell_size, face_name: str,
@@ -485,8 +534,7 @@ def init_cpml(grid, *, kappa_max: float | None = None,
         n_active = depths[face_name]
         if is_noop or n_active == 0:
             return noop
-        base = _cpml_profile(n_active, grid.dt, cell_size, kappa_max=kappa_max,
-                             sample_offset=sample_offset, dtype=dtype)
+        base = _face_profile(n_active, cell_size, face_name, sample_offset)
         return _pad_profile_at_start(_flip_profile(base), n_active, n)
 
     prof_x_lo = _lo_face_profile("x_lo" in noop_faces, dx_x_lo, "x_lo")
@@ -592,6 +640,55 @@ def _ce_from_inv_eps_r(inv, dt):
     return (dt / EPS_0) * inv
 
 
+def _edge_materials(materials, grid, boundary):
+    """The permittivity and conductivity per E component that ``update_e`` steps these materials with."""
+    from rfx.core.yee import component_e_materials
+    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.materials import electric_cell_sizes
+    if materials.sigma is None:
+        materials = materials._replace(sigma=jnp.zeros_like(materials.eps_r))
+    if materials.components is not None:
+        return materials.components.eps_update, materials.components.sigma_update
+    periodic = (boundary.periodic if boundary is not None
+                else tuple(a in getattr(grid, "periodic_axes", "") for a in "xyz"))
+    return component_e_materials(materials, periodic, high_wall=unpadded_high_walls(grid),
+                                 cell_sizes=electric_cell_sizes(grid))
+
+
+def _curl_operand(field):
+    """Accumulate both neighbour contributions before rounding back to storage."""
+    return field.astype(jnp.promote_types(field.dtype, jnp.float32))
+
+
+class FaceCurl(NamedTuple):
+    """Tangential inverse permittivity, permittivity and conductivity by face."""
+
+    ex: dict
+    ey: dict
+    ez: dict
+
+
+def _inverse_curl(inv, materials, dt):
+    inv = jnp.asarray(inv)
+    dtype = getattr(getattr(materials, "eps_r", None), "dtype", None)
+    if dtype is not None:
+        inv = inv.astype(dtype)
+    return si_value_eps_r_grad(_ce_from_inv_si, _ce_from_inv_eps_r, inv, dt)
+
+
+def face_curl(grid, field, inverse, loss, boundary, frame=None):
+    """Window Lorentz operands before scan, retaining the slab arithmetic in the step."""
+    depths = _axis_buffer_depths(grid, grid.cpml_layers)
+    periodic = boundary.periodic if boundary is not None else (False,) * 3
+    _, windows, _, _ = face_windows(field.shape, depths, frame, periodic, grid)
+    eps, sigma, use_inverse = loss
+    if use_inverse:
+        raise ValueError("Lorentz CPML requires the electric edge permittivity")
+    return FaceCurl(*(
+        {name: (inv[w], e[w], s[w]) for name, w in windows.items() if name[0] != axis}
+        for axis, inv, e, s in zip("xyz", inverse, eps, sigma)))
+
+
 def apply_cpml_e(
     state, cpml_params, cpml_state: CPMLState, grid,
     axes: str = "xyz", materials=None,
@@ -623,8 +720,8 @@ def apply_cpml_e(
         subpixel-smoothing paths: ``1/aniso_eps`` for Stage 1
         (``update_e_aniso``) and ``aniso_inv_eps`` as-is for Stage 2
         (``update_e_aniso_inv``, where ``inv = 0`` is a frozen PEC cell and
-        correctly receives no psi correction). ``None`` uses
-        ``materials.eps_r`` for this permittivity factor.
+        correctly receives no psi correction). ``None`` forms the edge
+        values of ``materials`` as ``update_e`` does.
 
         **Why this exists.** The E update in a CPML cell is assembled
         from two halves, and until this parameter they could take their
@@ -656,9 +753,9 @@ def apply_cpml_e(
     Debye/mixed owner's ``e_curl_coeff`` overrides it.
 
     e_loss : tuple of three arrays or None
-        The E update's per-component loss. Defaults to cell material loss.
-    e_curl_coeff : tuple of three arrays or None
-        The E update's dispersive curl coefficient; overrides all other inputs.
+        The E update's per-component loss. Defaults to the loss of the material on each edge.
+    e_curl_coeff : tuple of three arrays, FaceCurl or None
+        The E update's dispersive curl coefficient or its tangential face operands.
     """
     faces = selected_faces(axes, faces)
     n = grid.cpml_layers
@@ -670,20 +767,12 @@ def apply_cpml_e(
     from rfx.boundaries.electric_coefficient import coefficient_dt
     dt = coefficient_dt(grid.dt, state.ex.dtype)
     if inv_eps_r_update is not None:
-        _mat_dtype = (materials.eps_r.dtype if materials is not None
-                      and hasattr(materials.eps_r, "dtype") else None)
-
-        def _ce_from_inv(inv):
-            inv = jnp.asarray(inv)
-            if _mat_dtype is not None:
-                inv = inv.astype(_mat_dtype)
-            return si_value_eps_r_grad(_ce_from_inv_si, _ce_from_inv_eps_r,
-                                       inv, dt)
-
-        _ce_ex, _ce_ey, _ce_ez = (_ce_from_inv(v) for v in inv_eps_r_update)
+        _ce_ex, _ce_ey, _ce_ez = (_inverse_curl(v, materials, dt) for v in inv_eps_r_update)
+    elif isinstance(e_curl_coeff, FaceCurl):
+        _ce_ex, _ce_ey, _ce_ez = e_curl_coeff
     elif materials is not None:
-        _ce_ex = _ce_ey = _ce_ez = si_value_eps_r_grad(
-            _ce_si, _ce_eps_r, materials.eps_r, dt)
+        eps_edge, sigma_edge = _edge_materials(materials, grid, boundary)
+        _ce_ex, _ce_ey, _ce_ez = (si_value_eps_r_grad(_ce_si, _ce_eps_r, eps, dt) for eps in eps_edge)
     else:
         _ce_ex = _ce_ey = _ce_ez = None
 
@@ -691,20 +780,24 @@ def apply_cpml_e(
     from rfx.core.yee import e_coeffs_eps_r_units
     if e_loss is None and e_curl_coeff is None and materials is not None:
         if materials.sigma is not None:
-            if inv_eps_r_update is None:
-                loss, _ = e_coeffs_eps_r_units(materials.eps_r, materials.sigma, dt)
-                e_loss = (loss,) * 3
-            else:
-                e_loss = tuple(e_coeffs_eps_r_units(inv, materials.sigma, dt, inverse=True)[0]
-                               for inv in inv_eps_r_update)
+            inverse = inv_eps_r_update is not None
+            if inverse:
+                _, sigma_edge = _edge_materials(materials, grid, boundary)
+            e_loss = tuple(e_coeffs_eps_r_units(eps, sigma, dt, inverse=inverse)[0]
+                           for eps, sigma in zip(inv_eps_r_update if inverse else eps_edge, sigma_edge))
 
     def _face(arr, axis: int, lo: bool):
         """Slice a per-component coefficient to one PML face region."""
         if arr is None:
             return dt / EPS_0
-        return arr[windows[f"{'xyz'[axis]}_{'lo' if lo else 'hi'}"]]
+        face = f"{'xyz'[axis]}_{'lo' if lo else 'hi'}"
+        if isinstance(e_curl_coeff, FaceCurl):
+            inv, eps, sigma = arr[face]
+            loss, _ = e_coeffs_eps_r_units(eps, sigma, dt)
+            return corrected_coefficient(_inverse_curl(inv, materials, dt), loss)
+        return arr[windows[face]]
 
-    if e_loss is not None or e_curl_coeff is not None:
+    if not isinstance(e_curl_coeff, FaceCurl) and (e_loss is not None or e_curl_coeff is not None):
         _ce_ex, _ce_ey, _ce_ez = tuple(
             corrected_coefficient(
                 _face(None, 0, True) if ce is None else ce,
@@ -758,6 +851,12 @@ def apply_cpml_e(
 
     _fdtype = state.ex.dtype
     _work = jnp.promote_types(_fdtype, jnp.float32)
+    stored = state
+    state = state._replace(
+        hx=_curl_operand(state.hx),
+        hy=_curl_operand(state.hy),
+        hz=_curl_operand(state.hz),
+    )
     ex = state.ex.astype(_work)
     terms_ex = []
     ey = state.ey.astype(_work)
@@ -772,6 +871,7 @@ def apply_cpml_e(
         curl_hz_dx_xlo = (hz_xlo - hz_shifted_xlo) / dx_x_lo
 
         new_psi_ey_xlo = b_x_lo * cpml_state.psi_ey_xlo[psi_windows["x_lo"]] + c_x_lo * curl_hz_dx_xlo
+        new_psi_ey_xlo = owned_psi(new_psi_ey_xlo, cpml_state.psi_ey_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_ey.append((windows["x_lo"], -ce_ey_xlo * new_psi_ey_xlo, owned.get("x_lo")))
         terms_ey.append((windows["x_lo"], -ce_ey_xlo * (1.0 / k_x_lo - 1.0) * curl_hz_dx_xlo, owned.get("x_lo")))
     else:
@@ -783,6 +883,7 @@ def apply_cpml_e(
         curl_hz_dx_xhi = (hz_xhi - hz_shifted_xhi) / dx_x_hi
 
         new_psi_ey_xhi = b_x_hi * cpml_state.psi_ey_xhi[psi_windows["x_hi"]] + c_x_hi * curl_hz_dx_xhi
+        new_psi_ey_xhi = owned_psi(new_psi_ey_xhi, cpml_state.psi_ey_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_ey.append((windows["x_hi"], -ce_ey_xhi * new_psi_ey_xhi, owned.get("x_hi")))
         terms_ey.append((windows["x_hi"], -ce_ey_xhi * (1.0 / k_x_hi - 1.0) * curl_hz_dx_xhi, owned.get("x_hi")))
     else:
@@ -794,6 +895,7 @@ def apply_cpml_e(
         curl_hy_dx_xlo = (hy_xlo - hy_shifted_xlo) / dx_x_lo
 
         new_psi_ez_xlo = b_x_lo * cpml_state.psi_ez_xlo[psi_windows["x_lo"]] + c_x_lo * curl_hy_dx_xlo
+        new_psi_ez_xlo = owned_psi(new_psi_ez_xlo, cpml_state.psi_ez_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_ez.append((windows["x_lo"], ce_ez_xlo * new_psi_ez_xlo, owned.get("x_lo")))
         terms_ez.append((windows["x_lo"], ce_ez_xlo * (1.0 / k_x_lo - 1.0) * curl_hy_dx_xlo, owned.get("x_lo")))
     else:
@@ -805,6 +907,7 @@ def apply_cpml_e(
         curl_hy_dx_xhi = (hy_xhi - hy_shifted_xhi) / dx_x_hi
 
         new_psi_ez_xhi = b_x_hi * cpml_state.psi_ez_xhi[psi_windows["x_hi"]] + c_x_hi * curl_hy_dx_xhi
+        new_psi_ez_xhi = owned_psi(new_psi_ez_xhi, cpml_state.psi_ez_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_ez.append((windows["x_hi"], ce_ez_xhi * new_psi_ez_xhi, owned.get("x_hi")))
         terms_ez.append((windows["x_hi"], ce_ez_xhi * (1.0 / k_x_hi - 1.0) * curl_hy_dx_xhi, owned.get("x_hi")))
     else:
@@ -917,17 +1020,20 @@ def apply_cpml_e(
         new_psi_ey_zhi = cpml_state.psi_ey_zhi
 
 
-    state = state._replace(ex=apply_ordered(ex, terms_ex).astype(_fdtype), ey=apply_ordered(ey, terms_ey).astype(_fdtype),
-                           ez=apply_ordered(ez, terms_ez).astype(_fdtype))
+    state = stored._replace(
+        ex=apply_ordered(ex, terms_ex).astype(_fdtype),
+        ey=apply_ordered(ey, terms_ey).astype(_fdtype),
+        ez=apply_ordered(ez, terms_ez).astype(_fdtype),
+    )
     cpml_state = cpml_state._replace(
         psi_ey_xlo=store_psi(cpml_state.psi_ey_xlo, new_psi_ey_xlo,
-            psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_ey_xlo,
+            psi_windows["x_lo"], None) if "x_lo" in faces else cpml_state.psi_ey_xlo,
         psi_ey_xhi=store_psi(cpml_state.psi_ey_xhi, new_psi_ey_xhi,
-            psi_windows["x_hi"], owned.get("x_hi")) if "x_hi" in faces else cpml_state.psi_ey_xhi,
+            psi_windows["x_hi"], None) if "x_hi" in faces else cpml_state.psi_ey_xhi,
         psi_ez_xlo=store_psi(cpml_state.psi_ez_xlo, new_psi_ez_xlo,
-            psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_ez_xlo,
+            psi_windows["x_lo"], None) if "x_lo" in faces else cpml_state.psi_ez_xlo,
         psi_ez_xhi=store_psi(cpml_state.psi_ez_xhi, new_psi_ez_xhi,
-            psi_windows["x_hi"], owned.get("x_hi")) if "x_hi" in faces else cpml_state.psi_ez_xhi,
+            psi_windows["x_hi"], None) if "x_hi" in faces else cpml_state.psi_ez_xhi,
         psi_ex_ylo=store_psi(cpml_state.psi_ex_ylo, new_psi_ex_ylo,
             psi_windows["y_lo"], owned.get("y_lo")) if "y_lo" in faces else cpml_state.psi_ex_ylo,
         psi_ex_yhi=store_psi(cpml_state.psi_ex_yhi, new_psi_ex_yhi,
@@ -966,7 +1072,7 @@ def apply_cpml_h(
 
     Accepts either legacy ``CPMLParams`` or ``CPMLAxisParams``.
     When *materials* is provided, uses local mu_r for impedance-matched
-    guided-mode absorption (equivalent to UPML).
+    guided-mode absorption.
 
     Magnetic derivatives lie at half-cell coordinates relative to electric nodes.
     """
@@ -1037,6 +1143,12 @@ def apply_cpml_h(
 
     _fdtype = state.hx.dtype
     _work = jnp.promote_types(_fdtype, jnp.float32)
+    stored = state
+    state = state._replace(
+        ex=_curl_operand(state.ex),
+        ey=_curl_operand(state.ey),
+        ez=_curl_operand(state.ez),
+    )
     hx = state.hx.astype(_work)
     terms_hx = []
     hy = state.hy.astype(_work)
@@ -1051,6 +1163,7 @@ def apply_cpml_h(
         curl_ez_dx_xlo = (ez_shifted_xlo - ez_xlo) / dx_x_lo
 
         new_psi_hy_xlo = b_x_lo * cpml_state.psi_hy_xlo[psi_windows["x_lo"]] + c_x_lo * curl_ez_dx_xlo
+        new_psi_hy_xlo = owned_psi(new_psi_hy_xlo, cpml_state.psi_hy_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_hy.append((windows["x_lo"], _h_face(1, 0, True) * new_psi_hy_xlo, owned.get("x_lo")))
         terms_hy.append((windows["x_lo"], _h_face(1, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ez_dx_xlo, owned.get("x_lo")))
     else:
@@ -1062,6 +1175,7 @@ def apply_cpml_h(
         curl_ez_dx_xhi = (ez_shifted_xhi - ez_xhi) / dx_x_hi
 
         new_psi_hy_xhi = b_x_hi * cpml_state.psi_hy_xhi[psi_windows["x_hi"]] + c_x_hi * curl_ez_dx_xhi
+        new_psi_hy_xhi = owned_psi(new_psi_hy_xhi, cpml_state.psi_hy_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_hy.append((windows["x_hi"], _h_face(1, 0, False) * new_psi_hy_xhi, owned.get("x_hi")))
         terms_hy.append((windows["x_hi"], _h_face(1, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ez_dx_xhi, owned.get("x_hi")))
     else:
@@ -1073,6 +1187,7 @@ def apply_cpml_h(
         curl_ey_dx_xlo = (ey_shifted_xlo - ey_xlo) / dx_x_lo
 
         new_psi_hz_xlo = b_x_lo * cpml_state.psi_hz_xlo[psi_windows["x_lo"]] + c_x_lo * curl_ey_dx_xlo
+        new_psi_hz_xlo = owned_psi(new_psi_hz_xlo, cpml_state.psi_hz_xlo[psi_windows["x_lo"]], owned.get("x_lo"))
         terms_hz.append((windows["x_lo"], -_h_face(2, 0, True) * new_psi_hz_xlo, owned.get("x_lo")))
         terms_hz.append((windows["x_lo"], -_h_face(2, 0, True) * (1.0 / k_x_lo - 1.0) * curl_ey_dx_xlo, owned.get("x_lo")))
     else:
@@ -1084,6 +1199,7 @@ def apply_cpml_h(
         curl_ey_dx_xhi = (ey_shifted_xhi - ey_xhi) / dx_x_hi
 
         new_psi_hz_xhi = b_x_hi * cpml_state.psi_hz_xhi[psi_windows["x_hi"]] + c_x_hi * curl_ey_dx_xhi
+        new_psi_hz_xhi = owned_psi(new_psi_hz_xhi, cpml_state.psi_hz_xhi[psi_windows["x_hi"]], owned.get("x_hi"))
         terms_hz.append((windows["x_hi"], -_h_face(2, 0, False) * new_psi_hz_xhi, owned.get("x_hi")))
         terms_hz.append((windows["x_hi"], -_h_face(2, 0, False) * (1.0 / k_x_hi - 1.0) * curl_ey_dx_xhi, owned.get("x_hi")))
     else:
@@ -1196,17 +1312,20 @@ def apply_cpml_h(
         new_psi_hy_zhi = cpml_state.psi_hy_zhi
 
 
-    state = state._replace(hx=apply_ordered(hx, terms_hx).astype(_fdtype), hy=apply_ordered(hy, terms_hy).astype(_fdtype),
-                           hz=apply_ordered(hz, terms_hz).astype(_fdtype))
+    state = stored._replace(
+        hx=apply_ordered(hx, terms_hx).astype(_fdtype),
+        hy=apply_ordered(hy, terms_hy).astype(_fdtype),
+        hz=apply_ordered(hz, terms_hz).astype(_fdtype),
+    )
     cpml_state = cpml_state._replace(
         psi_hy_xlo=store_psi(cpml_state.psi_hy_xlo, new_psi_hy_xlo,
-            psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_hy_xlo,
+            psi_windows["x_lo"], None) if "x_lo" in faces else cpml_state.psi_hy_xlo,
         psi_hy_xhi=store_psi(cpml_state.psi_hy_xhi, new_psi_hy_xhi,
-            psi_windows["x_hi"], owned.get("x_hi")) if "x_hi" in faces else cpml_state.psi_hy_xhi,
+            psi_windows["x_hi"], None) if "x_hi" in faces else cpml_state.psi_hy_xhi,
         psi_hz_xlo=store_psi(cpml_state.psi_hz_xlo, new_psi_hz_xlo,
-            psi_windows["x_lo"], owned.get("x_lo")) if "x_lo" in faces else cpml_state.psi_hz_xlo,
+            psi_windows["x_lo"], None) if "x_lo" in faces else cpml_state.psi_hz_xlo,
         psi_hz_xhi=store_psi(cpml_state.psi_hz_xhi, new_psi_hz_xhi,
-            psi_windows["x_hi"], owned.get("x_hi")) if "x_hi" in faces else cpml_state.psi_hz_xhi,
+            psi_windows["x_hi"], None) if "x_hi" in faces else cpml_state.psi_hz_xhi,
         psi_hx_ylo=store_psi(cpml_state.psi_hx_ylo, new_psi_hx_ylo,
             psi_windows["y_lo"], owned.get("y_lo")) if "y_lo" in faces else cpml_state.psi_hx_ylo,
         psi_hx_yhi=store_psi(cpml_state.psi_hx_yhi, new_psi_hx_yhi,

@@ -134,7 +134,7 @@ How long the run must be, in decay times of the slowest mode, is on
   `forward(rlc_values_override=...)`, and the waveguide and microstrip
   S-matrix calculators where they accept `eps_override`. Each is
   differentiable only within its own support entry; see the
-  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters).
+  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters).
 
 ## What is noisy or stiff
 
@@ -149,8 +149,15 @@ How long the run must be, in decay times of the slowest mode, is on
 One device, on a uniform or graded mesh, also accepts `precision="float64"` once
 JAX x64 is enabled (enabling x64 alone does not switch the fields to float64).
 A uniform mesh on one device also accepts
-`precision="mixed"` (float16 field storage, float32 accumulators). Mixed
-precision with CPML has a higher absorber residual, so do not use it for
+`precision="mixed"` (float16 field storage, float32 accumulators) for
+ordinary runs and forward-mode derivatives (`jax.jvp`). Reverse mode
+through float16 fields raises `RfxUnsupported`. In reverse, the time
+step in a DFT weight can round to zero at the field storage boundary,
+and a magnetic field sensitivity can overflow even for a finite loss.
+Use `precision="float32"` for `jax.grad` and reverse-mode optimization.
+Scaling the loss cannot reliably avoid both failures.
+
+Mixed precision with CPML has a higher absorber residual, so do not use it for
 low-reflection or S-parameter observables near that floor. Several devices
 and subgridding refuse both non-default modes; a graded mesh refuses mixed.
 

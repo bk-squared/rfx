@@ -244,35 +244,41 @@ def test_shielded_end_closure(monkeypatch,entry):
         _closure(grid,port,cells,entities,k,source,face)
 
 
-@pytest.mark.parametrize('dz,minimum',[(1e-3,L_MIN_T1E3_1MM),
-    pytest.param(.5e-3,276,marks=pytest.mark.slow),
-    pytest.param(.25e-3,L_MIN_T1E3_025MM,marks=pytest.mark.slow)])
-def test_lossless_short_spectral_pin(dz,minimum):
+def _checked_short(dz, minimum):
     from rfx.model.coax_planes import coax_plane_rule
     assert coax_plane_rule(inner_radius=.001,outer_radius=.006,eps_r=2.1,dz=dz,
         freq_max=4.5e9,freq_min=1.5e9,kappa=1.09,tolerance=1e-3).min_line_cells==minimum
-    sim=Simulation(freq_max=4.5e9,domain=(.024,.024,(minimum+6)*dz),dx=dz,
-        boundary='cpml',cpml_layers=8,snap='declared')
-    short=Box((0.,0.,3*dz),(.024,.024,4*dz))
-    sim.add(short,material='pec')
-    sim.add_coaxial_port((.012,.012,4*dz),face='top',pin_length=dz,
-        pin_radius=1e-3,outer_radius=6e-3,freq_min=1.5e9,
-        layout_tolerance=1e-3,terminates=short)
+    sim = short_scene(dz, minimum)
     grid,realized=layout(sim)
     assert realized.z_hi_index-realized.reference_index==minimum+1
     if dz==.5e-3:
         assert realized.plane_indices[0]-realized.reference_index==56
         assert np.diff(realized.plane_indices).tolist()==[16]*11
+    return sim
+
+
+def test_shortest_line_layout_at_quarter_millimetre():
+    _checked_short(.25e-3, L_MIN_T1E3_025MM)
+
+
+@pytest.mark.parametrize("dz,minimum", [
+    (1e-3, L_MIN_T1E3_1MM), pytest.param(.5e-3, 276, marks=pytest.mark.slow)])
+def test_lossless_short_spectral_pin(dz, minimum):
+    sim = _checked_short(dz, minimum)
     steps=100*int(np.ceil(.6*minimum))
-    run=sim.run(n_steps=steps,s_param_freqs=np.linspace(1.5e9,4.5e9,11),skip_preflight=True)
-    calculator=scene(dz=dz,length=(minimum+6)*dz,tolerance=1e-3).compute_coaxial_line_reflection(
-        termination='short',n_steps=steps,freqs=np.linspace(1.5e9,4.5e9,11))
-    for name,s11 in [('run',run.s_params),('calculator',calculator.s11)]:
-        assert np.isfinite(s11).all()
-        error=float(np.max(abs(abs(s11)-1)))
-        print(f'lossless_short dz={dz} {name} max_error={error}',file=sys.stderr)
-        assert error<=1e-3
-    assert calculator.settling_db<=-40
+    run = sim.run(n_steps=steps, s_param_freqs=np.linspace(1.5e9, 4.5e9, 11), skip_preflight=True)
+    calculator = scene(dz=dz, length=(minimum+6)*dz, tolerance=1e-3).compute_coaxial_line_reflection(
+        termination="short", n_steps=steps, freqs=np.linspace(1.5e9, 4.5e9, 11))
+    _check_short_spectrum(dz, "run", run.s_params)
+    _check_short_spectrum(dz, "calculator", calculator.s11)
+    assert calculator.settling_db <= -40
+
+
+def _check_short_spectrum(dz, name, s11):
+    assert np.isfinite(s11).all()
+    error = float(np.max(abs(abs(s11)-1)))
+    print(f'lossless_short dz={dz} {name} max_error={error}', file=sys.stderr)
+    assert error <= 1e-3
 
 
 def short_scene(dz,minimum):
@@ -421,6 +427,7 @@ def test_port_layout_fraction_gap(face):
         proxy.position_to_index=grid.position_to_index
         proxy.is_constant=grid.is_constant
         proxy.cells=grid.cells
+        proxy.node_of=grid.node_of
         realized=coax_port_layout(proxy,sim._coaxial_ports[0],absorber_pads=pads,freq_max=sim._freq_max)
         far=grid.shape[2]-grid.pad_z_hi-2 if face=='top' else grid.pad_z_lo+1
         direction=1 if face=='top' else -1

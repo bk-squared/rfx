@@ -744,7 +744,11 @@ def test_compute_coaxial_two_port_routes_through_finalize_sparam_result():
 
 @pytest.mark.slow_physics
 def test_matched_through_line_transmits_reciprocally(monkeypatch):
-    """The fit_residual < 0.02 number is borrowed from the recurrence gate for convenience (same repo, same 2-decimal round number, ~1.6x margin over the earlier measured max 0.0127)."""
+    """The fit_residual < 0.02 number is borrowed from the recurrence gate for convenience (same repo, same 2-decimal round number, ~1.6x margin over the earlier measured max 0.0127).
+
+    The line is lossless, so each column of S carries power 1. Measured on records of 6220, 9330 and 12440 steps it is
+    1 within 2e-7, also before the line had its drawn impedance; one processor gave 1.00000003.
+    """
     sim = _sim()
     import rfx.sparams.coax as coax
 
@@ -761,7 +765,7 @@ def test_matched_through_line_transmits_reciprocally(monkeypatch):
     import warnings
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        res = sim.compute_coaxial_two_port(n_steps=6000, freqs=BAND)
+        res = sim.compute_coaxial_two_port(n_steps=6220, freqs=BAND)
     assert [str(w.message) for w in caught] == []
 
     assert res.status == "passed"
@@ -794,9 +798,7 @@ def test_matched_through_line_transmits_reciprocally(monkeypatch):
     drawn_impedance = np.sqrt(mu0 / (eps0 * eps_r)) * np.log(
         float(port.outer_radius) / float(port.pin_radius)
     ) / (2.0 * np.pi)
-    assert np.all(np.abs(line_impedances - drawn_impedance) > 1.0), (
-        line_impedances, drawn_impedance,
-    )
+    np.testing.assert_allclose(line_impedances, drawn_impedance, rtol=1e-6)
 
     rho_b = (50.0 - line_impedances) / (50.0 + line_impedances)
     R = np.diag(rho_b)
@@ -823,7 +825,8 @@ def test_matched_through_line_transmits_reciprocally(monkeypatch):
 
     col1 = np.abs(s11) ** 2 + np.abs(s21) ** 2
     col2 = np.abs(s22) ** 2 + np.abs(s12) ** 2
-    assert np.all(col1 < 1.0) and np.all(col2 < 1.0)
+    SINGLE_PRECISION_ROUNDING = 1e-6
+    assert np.all(col1 < 1.0 + SINGLE_PRECISION_ROUNDING) and np.all(col2 < 1.0 + SINGLE_PRECISION_ROUNDING)
 
 
 

@@ -178,8 +178,8 @@ _SHEET_OWNS_NO_CELL = "a sheet or wire owns no cell, and this lane applies PEC f
 SUBGRID_SHEETS = refuses(_SHEET_OWNS_NO_CELL, raises="does not realize PEC sheets or wires")
 F0 = "surface_impedance_f0) thin conductors are not supported"
 DIST_FWD_PORTS = carries("shared graded load, voltage drive and wrapped in-loop V/I/S; passive ports carry a load only")
-RUN_COAX = refuses("coax ports require a uniform single-device run()", raises="a coaxial port (add_coaxial_port)")
-FWD_COAX = refuses("coax ports require a uniform single-device forward()", raises="a coaxial port (add_coaxial_port)")
+RUN_COAX = refuses("coax ports require a single-device run()", raises="a coaxial port (add_coaxial_port)")
+FWD_COAX = refuses("coax ports require a single-device forward()", raises="a coaxial port (add_coaxial_port)")
 GRADED_REFINEMENT = refuses("refinement on a graded mesh refused (#1282)",
                             raises="asks for subgridding on a non-uniform mesh")
 
@@ -301,8 +301,8 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
                                 raises="nominal_profiles="),
         fwd_uniform=not_reachable("the constructor refuses it without a traced profile"),
         fwd_nonuniform=carries("read by the graded grid build; resolves positions on a traced axis"),
-        fwd_distributed_nu=refuses("build_sharded_nu_grid host-coerces every cell profile, so a "
-                                   "traced profile cannot run there", raises="nominal_profiles="),
+        fwd_distributed_nu=carries("read by _build_nonuniform_grid before the slab split; resolves "
+                                   "positions on a traced axis"),
 
     )},
     "_precision": {"": lanes(
@@ -542,7 +542,7 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
             run_nonuniform=carries(),
             run_subgridded=carries("inside the refined slab"),
 
-            run_distributed=refuses("excite=False refused (#1241)", raises="(passive port) is not supported"),
+            run_distributed=carries("passive lumped load in the main record, isolated drive for S"),
             fwd_uniform=carries(),
             fwd_nonuniform=carries(),
             fwd_distributed_nu=DIST_FWD_PORTS,
@@ -597,12 +597,12 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
     )},
     "_coaxial_ports": {"coax_port": lanes(
         run_uniform=carries("coax line model, TEM drive and voltage-spectrum S11"),
-        run_nonuniform=RUN_COAX,
+        run_nonuniform=carries("coax TEM drive and S11 with a locally uniform feed"),
         run_subgridded=RUN_COAX,
 
         run_distributed=RUN_COAX,
         fwd_uniform=carries("coax line model, TEM drive and voltage-spectrum S11"),
-        fwd_nonuniform=FWD_COAX,
+        fwd_nonuniform=carries("coax TEM drive and S11 with a locally uniform feed"),
         fwd_distributed_nu=FWD_COAX,
 
     )},
@@ -716,24 +716,6 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
             fwd_distributed_nu=carries(),
 
         ),
-        "upml": lanes(
-            run_uniform=carries(),
-            run_nonuniform=refuses("the graded runner implements CPML only",
-                                   raises="boundary='upml' does not support the non-uniform run() lane"),
-            run_subgridded=_subgrid("subgrid_overlaps_absorber",
-                                    "no absorber on every face in the guarded envelope; a UPML lid "
-                                    "inside it runs as CPML (measured), so it is refused too"),
-
-            run_distributed=refuses("boundary='upml' refused",
-                                    raises="boundary='upml' does not support distributed execution"),
-            fwd_uniform=carries(),
-            fwd_nonuniform=refuses("the graded runner implements CPML only",
-                                   raises="boundary='upml' does not support the non-uniform forward() lane"),
-            fwd_distributed_nu=refuses(
-                "boundary='upml' refused by the multi-device check both entries call",
-                raises="boundary='upml' does not support distributed execution"),
-
-        ),
     },
     "_pec_faces": {"pec_face": lanes(
         run_uniform=carries(),
@@ -773,7 +755,7 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
                 "the refined slab touches the PEC floor: production validation's guarded envelope, "
                 "admitted in every validation mode through LANE_GATES. The lid moves the late field "
                 "(#1355 review); whether it absorbs as well as the uniform lane's is not measured "
-                "here. A UPML lid is refused by the upml row: this lane runs CPML in its place"),
+                "here"),
 
             run_distributed=carries(),
             fwd_uniform=carries(),
@@ -808,13 +790,13 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
 
     )},
     "_cpml_kappa_max": {"kappa": lanes(
-        run_uniform=carries("CPML carries kappa; UPML refuses cpml_kappa_max != 1 before stepping"),
+        run_uniform=carries(),
         run_nonuniform=admission("cpml_kappa_max != 1", RUN_NU, "the graded grid build was never given it "
                                  "(#1310)"),
         run_subgridded=_subgrid("subgrid_overlaps_absorber", "a CPML box: " + GUARDED_LID_NOTE),
 
         run_distributed=carries("uniform only; graded shared staging refuses nondefault kappa (#1461)"),
-        fwd_uniform=carries("CPML carries kappa; UPML refuses cpml_kappa_max != 1 before stepping"),
+        fwd_uniform=carries(),
         fwd_nonuniform=admission("cpml_kappa_max != 1", FWD_NU, "it was dropped (#1310)"),
         fwd_distributed_nu=admission("cpml_kappa_max != 1", FWD_DNU, "it was dropped (#1310)"),
 
@@ -902,6 +884,16 @@ TABLE: dict[str, dict[str, dict[str, Cell]]] = {
         fwd_distributed_nu=carries("graded owned records through SlabRecords"),
 
     )},
+    "_ntff_witness": {"tail": lanes(
+        run_uniform=carries("fixed-length projection channels"),
+        run_nonuniform=carries("fixed-length projection channels"),
+        run_subgridded=refuses("reflecting faces", raises="an NTFF box radiates its surface currents into free space"),
+        run_distributed=refuses(raises="ntff:witness-lane"),
+        run_distributed_nu=refuses(raises="ntff:witness-lane"),
+        fwd_uniform=refuses(raises="ntff:witness-lane"),
+        fwd_nonuniform=refuses(raises="ntff:witness-lane"),
+        fwd_distributed_nu=refuses(raises="ntff:witness-lane"),
+    )},
     "_ntff": {"ntff_box": lanes(
         run_uniform=carries(),
         run_nonuniform=carries(),
@@ -939,7 +931,7 @@ ROW_CLASS: dict[str, str] = {
         "_msl_auto_probe_spacing", "_msl_auto_probe_lengths", "_boundary_model", "_boundary_explicit", "_snap",
         "_boundary_scalar_spec", "_pec_occupancy_model")},
     **{attr: OBSERVER for attr in (
-        "_probes", "_dft_planes", "_flux_monitors", "_energy_windows", "_ntff", "_current_moments")},
+        "_probes", "_dft_planes", "_flux_monitors", "_energy_windows", "_ntff", "_ntff_witness", "_current_moments")},
     **{attr: PHYSICS for attr in (
         "_materials", "_geometry", "_thin_conductors", "_pinned_sheets",
         "_ports", "_msl_ports", "_waveguide_ports", "_coaxial_ports",
@@ -988,7 +980,7 @@ CALCULATOR_CELLS = {
         'coaxial_line_reflection': carries('rfx/sparams/coax.py: compute_coaxial_line_reflection stamped grid and TEM run'),
         'coaxial_two_port': carries('rfx/sparams/coax.py: compute_coaxial_two_port stamped grid and TEM runs'),
         'coax_msl_transition': carries('rfx/sparams/coax.py: compute_coax_msl_transition registered geometry assembly and TEM/MSL runs'),
-        'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn', wrong="#1293"),
+        'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn; num_periods is refused when the values would mesh to different step counts'),
         'material_fit': carries('rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss'),
     },
     ('_dt_pin', ''): {
@@ -1400,17 +1392,6 @@ CALCULATOR_CELLS = {
         'vmap_sweep_batched': carries('rfx/vmap_sweep.py: _build_full_scan_fn and rfx/stepping/vmap_scan.py: _build_vmap_scan_fn'),
         'material_fit': carries('rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss'),
     },
-    ('_boundary', 'upml'): {
-        's_matrix_scan': carries('rfx/probes/sparam_driver.py: assembly and _forward_from_materials device scans'),
-        'mixed_s_matrix': carries('rfx/sparams/mixed.py: assembly; rfx/sparams/_mixed_stages.py:_run_mixed_drive: per-drive _forward_from_materials'),
-        'topology_optimize': carries('rfx/topology.py: base assembly and the objective forward solve'),
-        'waveguide_s_matrix': refuses('admission before the scan; rfx/sparams/waveguide.py: device extractors; graded run_nonuniform_path, with its existing conditional guards', raises='a UPML absorber'),
-        'coaxial_line_reflection': refuses('admission before the scan; rfx/sparams/coax.py: compute_coaxial_line_reflection stamped grid and TEM run', raises='a UPML absorber'),
-        'coaxial_two_port': refuses('admission before the scan; rfx/sparams/coax.py: compute_coaxial_two_port stamped grid and TEM runs', raises='a UPML absorber'),
-        'coax_msl_transition': refuses('admission before the scan; rfx/sparams/coax.py: compute_coax_msl_transition registered geometry assembly and TEM/MSL runs', raises='a UPML absorber'),
-        'vmap_sweep_batched': not_reachable("_build_full_scan_fn returns None or the mesh gate selects sequential run() before the batched entry"),
-        'material_fit': carries('rfx/differentiable_material_fit.py: factory assembly, sim_run and probe-spectrum loss'),
-    },
     ('_pec_faces', 'pec_face'): {
         's_matrix_scan': carries('rfx/probes/sparam_driver.py: assembly and _forward_from_materials device scans'),
         'mixed_s_matrix': carries('rfx/sparams/mixed.py: assembly; rfx/sparams/_mixed_stages.py:_run_mixed_drive: per-drive _forward_from_materials'),
@@ -1594,6 +1575,17 @@ CALCULATOR_CELLS = {
         'vmap_sweep_batched': not_reachable("_build_full_scan_fn returns None or the mesh gate selects sequential run() before the batched entry"),
         'material_fit': ignorable('observer: existing calculator handling retained; no observer field returned'),
     },
+    ('_ntff_witness', 'tail'): {
+        's_matrix_scan': ignorable('S-matrix drive scan returns no far field'),
+        'mixed_s_matrix': ignorable('mixed drive scan returns no far field'),
+        'topology_optimize': refuses('objective receives a forward result', raises='an NTFF tail witness'),
+        'waveguide_s_matrix': ignorable('NTFF box dropped with warning'),
+        'coaxial_line_reflection': refuses(raises='an NTFF tail witness'),
+        'coaxial_two_port': refuses(raises='an NTFF tail witness'),
+        'coax_msl_transition': refuses(raises='an NTFF tail witness'),
+        'vmap_sweep_batched': not_reachable('NTFF boxes select the sequential fallback'),
+        'material_fit': ignorable('material fit returns no far field'),
+    },
     ('_ntff', 'ntff_box'): {
         's_matrix_scan': ignorable('observer: existing calculator handling retained; no observer field returned'),
         'mixed_s_matrix': ignorable('observer: existing calculator handling retained; no observer field returned'),
@@ -1622,8 +1614,8 @@ for (_attr, _feature), _cells in CALCULATOR_CELLS.items():
     TABLE[_attr][_feature].update(_cells)
 
 LANE_GATES.update({
-    (lane, ("_coaxial_ports", "coax_port")): "uniform single-device coax conditions and grid layout"
-    for lane in ("run_uniform", "fwd_uniform")
+    (lane, ("_coaxial_ports", "coax_port")): "single-device coax conditions and locally uniform feed"
+    for lane in ("run_uniform", "fwd_uniform", "run_nonuniform", "fwd_nonuniform")
 })
 
 LANE_GATES.update({
@@ -1640,7 +1632,7 @@ for _attr, _feature in (
     ("_msl_ports", "msl_port"), ("_coaxial_ports", "coax_port"),
     ("_floquet_ports", "floquet_port"), ("_floquet_ports", "scan_angle"),
     ("_lumped_rlc", "R"), ("_lumped_rlc", "series_RL"),
-    ("_boundary", "upml"), ("_interface_eps", "dual_average"),
+    ("_interface_eps", "dual_average"),
 ):
     TABLE[_attr][_feature]["run_distributed_nu"] = TABLE[_attr][_feature]["run_distributed"]
 TABLE["_cpml_kappa_max"]["kappa"]["run_distributed_nu"] = admission(
@@ -1658,10 +1650,10 @@ for _features in TABLE.values():
         if "run_distributed" in _cells:
             _cells["fwd_distributed"] = _cells["run_distributed"]
 TABLE["_msl_ports"]["msl_port"]["fwd_distributed"] = carries(
-    "laplace/uniform forward fields; uniform overrides and eigenmode refused")
+    "laplace/uniform forward with material overrides; eigenmode refused")
 TABLE["_coaxial_ports"]["coax_port"]["fwd_distributed"] = FWD_COAX
 TABLE["_pec_occupancy_model"]["kottke"]["fwd_distributed"] = refuses(
-    "uniform distributed forward refuses the occupancy override", raises="pec_occupancy_override")
+    "uniform slabs support edge_keep only", raises="pec_occupancy_override")
 
 
 COAX_MSL_MODE_REFUSAL = refuses(
@@ -1700,5 +1692,4 @@ WIRE_RADIUS_PATHS = {
     "fwd_uniform": carries("unchanged one-device radius model"),
     "fwd_nonuniform": carries("unchanged one-device radius model"),
     "subgridded": refuses("no radius record carrier", raises="radius"),
-    "upml": refuses("no H component record carrier", raises="radius"),
 }

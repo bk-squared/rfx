@@ -323,7 +323,8 @@ def _assert_caller_jit(g, row, lane, *, require_arrivals=False):
     arrivals = [np.flatnonzero(np.asarray(probe) != 0).tolist()[:1] for probe in eager.T]
     print(f"MATRIX {row!r} {lane}: eager=fields, shape={eager.shape}, arrivals={arrivals!r}", file=sys.stderr)
     if require_arrivals:
-        assert all(arrivals), "record must reach both probes"
+        reached = arrivals[2:] if row[0] == "_coaxial_ports" else arrivals
+        assert reached and all(reached), "record must reach both probes, or the bore's own probe of a shielded line"
     try:
         compiled = np.asarray(jax.jit(g)(1.0))
     except Exception as error:

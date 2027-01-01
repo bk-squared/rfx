@@ -6,6 +6,7 @@ from typing import NamedTuple
 import numpy as np
 
 from rfx.model.realization_transport import with_forward_geometry
+from rfx.model.waveguide_modes import IncidentDC
 
 
 @with_forward_geometry
@@ -38,7 +39,8 @@ class WaveguideSMatrixResult(NamedTuple):
     port witness. It is REPORTED, never gated — nothing in the library compares it
     with a threshold. ``None`` when the residual is not defined: a result that
     is not a single-mode two-port, a traced AD run, two ports with different
-    discrete cutoffs or on different axes, a band whose every bin fell
+    discrete cutoffs or on different axes, a varying axial pitch, or a band
+    whose every bin fell
     below the weak-signal phase mask
     (``rfx.api._sparams.WAVEGUIDE_PHASE_MAG_FLOOR``). All normalization
     lanes retain propagation phase and report this residual.
@@ -56,6 +58,7 @@ class WaveguideSMatrixResult(NamedTuple):
     s21_phase_residual_deg_rms: float | None = None
     s21_phase_residual_meta: dict | None = None
     settling_witness: tuple | None = None
+    incident_dc: tuple[IncidentDC | None, ...] | None = None
 
 
 class WaveguideSParamResult(NamedTuple):
@@ -78,6 +81,7 @@ class WaveguideSParamResult(NamedTuple):
     probe_plane: float
     driven_port: str | None = None
     s_driven: np.ndarray | None = None
+    incident_dc: IncidentDC | None = None
 
 
 WaveguideSParamResult.driven_port.__doc__ = (

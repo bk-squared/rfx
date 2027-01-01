@@ -72,6 +72,7 @@ def run_graded_legacy_slab_loop(
     n_src,
     n_steps,
     n_warmup,
+    ntff,
     nx_local,
     nx_per,
     nx_real,
@@ -126,6 +127,8 @@ def run_graded_legacy_slab_loop(
             inv_dx_sharded, inv_dy_rep, inv_dz_rep = spacings[:3]
             _has_db = use_debye
             _has_lr = use_lorentz
+            db_box = db_st_in.box if _has_db else None
+            lr_box = lr_st_in.box if _has_lr else None
 
 
             db_in_count = 0
@@ -201,13 +204,13 @@ def run_graded_legacy_slab_loop(
 
                 if _has_db:
                     from rfx.materials.debye import DebyeCoeffs, DebyeState
-                    d_ca = args[idx]
+                    d_loss = args[idx]
                     idx += 1
                     d_cb = args[idx]
                     idx += 1
                     d_cc = args[idx]
                     idx += 1
-                    d_alpha = args[idx]
+                    d_relax = args[idx]
                     idx += 1
                     d_beta = args[idx]
                     idx += 1
@@ -219,10 +222,10 @@ def run_graded_legacy_slab_loop(
                     idx += 1
                     db_local = (
                         slab_dispersion_coeffs(
-                            DebyeCoeffs(ca=d_ca, cb=d_cb, cc=d_cc,
-                                        alpha=d_alpha, beta=d_beta),
+                            DebyeCoeffs(loss=d_loss, cb=d_cb, cc=d_cc,
+                                        relax=d_relax, beta=d_beta),
                             means, dt, nx_per, nx_real, rank=rank),
-                        DebyeState(px=d_px, py=d_py, pz=d_pz),
+                        DebyeState(px=d_px, py=d_py, pz=d_pz, box=db_box),
                     )
                 else:
                     db_local = None
@@ -231,7 +234,7 @@ def run_graded_legacy_slab_loop(
                     from rfx.materials.lorentz import (
                         LorentzCoeffs, LorentzState,
                     )
-                    l_ca = args[idx]
+                    l_loss = args[idx]
                     idx += 1
                     l_cb = args[idx]
                     idx += 1
@@ -257,12 +260,12 @@ def run_graded_legacy_slab_loop(
                     idx += 1
                     lr_local = (
                         slab_dispersion_coeffs(
-                            LorentzCoeffs(ca=l_ca, cb=l_cb, cc=l_cc,
+                            LorentzCoeffs(loss=l_loss, cb=l_cb, cc=l_cc,
                                           damping=l_damping, restoring=l_restoring, c=l_c),
                             means, dt, nx_per, nx_real, rank=rank),
                         LorentzState(px=l_px, py=l_py, pz=l_pz,
                                      vx=l_vx, vy=l_vy,
-                                     vz=l_vz),
+                                     vz=l_vz, box=lr_box),
                     )
                 else:
                     lr_local = None
@@ -303,13 +306,13 @@ def run_graded_legacy_slab_loop(
             ]
             if _has_db:
                 call_args.extend([
-                    debye_coeffs.ca, debye_coeffs.cb, debye_coeffs.cc,
-                    debye_coeffs.alpha, debye_coeffs.beta,
+                    debye_coeffs.loss, debye_coeffs.cb, debye_coeffs.cc,
+                    debye_coeffs.relax, debye_coeffs.beta,
                     db_st_in.px, db_st_in.py, db_st_in.pz,
                 ])
             if _has_lr:
                 call_args.extend([
-                    lorentz_coeffs.ca, lorentz_coeffs.cb, lorentz_coeffs.cc,
+                    lorentz_coeffs.loss, lorentz_coeffs.cb, lorentz_coeffs.cc,
                     lorentz_coeffs.damping, lorentz_coeffs.restoring, lorentz_coeffs.c,
                     lr_st_in.px, lr_st_in.py, lr_st_in.pz,
                     lr_st_in.vx, lr_st_in.vy, lr_st_in.vz,
@@ -332,7 +335,7 @@ def run_graded_legacy_slab_loop(
             if _has_db:
                 from rfx.materials.debye import DebyeState
                 new_db_st = DebyeState(
-                    px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2],
+                    px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2], box=db_box,
                 )
                 ridx += 3
             if _has_lr:
@@ -340,7 +343,7 @@ def run_graded_legacy_slab_loop(
                 new_lr_st = LorentzState(
                     px=results[ridx], py=results[ridx + 1], pz=results[ridx + 2],
                     vx=results[ridx + 3], vy=results[ridx + 4],
-                    vz=results[ridx + 5],
+                    vz=results[ridx + 5], box=lr_box,
                 )
                 ridx += 6
 
@@ -534,6 +537,17 @@ def run_graded_legacy_slab_loop(
         )
         return new_st, new_cs
 
+    def _close_debye_shmap(coeffs, p_old, before, after, *, ranks):
+        """Close the polarization slab by slab: the pole arrays pack the slabs along their pole axis."""
+        from rfx.materials.debye import close_debye_polarization
+
+        def close(coeffs, p_old, before, after, *, rank):
+            old, new = (SimpleNamespace(ex=e[0], ey=e[1], ez=e[2]) for e in (before, after))
+            return close_debye_polarization(coeffs, p_old, old, new)
+
+        return rank_shard_map(close, mesh=mesh, in_specs=(P("x"),) * 4, out_specs=P("x"), check_rep=False)(
+            ranks, coeffs, p_old, before, (after.ex, after.ey, after.ez))
+
     def step_fn(carry, xs, invariants, e_materials=None, *, ranks):
         (sharded_materials, sharded_pec_mask, edge_keep,
          debye_coeffs, lorentz_coeffs, cpml_params, spacings) = invariants
@@ -542,7 +556,7 @@ def run_graded_legacy_slab_loop(
         if magnetic_cpml_spacings:
             cpml_params = cpml_params._replace(
                 magnetic=cpml_params.magnetic._replace(**magnetic_cpml_spacings))
-        _step_idx, src_vals = xs
+        step_idx, src_vals = xs
         st = carry["fdtd"]
         cs = carry.get("cpml")
         db_st = carry.get("debye")
@@ -597,10 +611,13 @@ def run_graded_legacy_slab_loop(
             probe_out = jnp.zeros(0, dtype=jnp.float32)
 
         new_carry = {"fdtd": st}
+        if ntff is not None:
+            new_carry["ntff"] = ntff.update(carry["ntff"], st, dt, step_idx, ranks=ranks)
         if use_cpml:
             new_carry["cpml"] = cs
         if use_debye:
-            new_carry["debye"] = db_st
+            new_carry["debye"] = _close_debye_shmap(
+                debye_coeffs, carry["debye"], (ex_old_snapshot, ey_old_snapshot, ez_old_snapshot), st, ranks=ranks)
         if use_lorentz:
             new_carry["lorentz"] = lr_st
         return new_carry, probe_out
@@ -608,7 +625,10 @@ def run_graded_legacy_slab_loop(
     step_indices = _concrete_on_mesh(np.arange(n_steps, dtype=np.int32), rep)
     xs_full = (step_indices, src_waveforms_rep)
 
-    carry_init = {"fdtd": sharded_state}
+    from rfx.model.device_checks import checked_carry
+    carry_init = checked_carry({"fdtd": sharded_state}, mesh)
+    if ntff is not None:
+        carry_init["ntff"] = ntff.initial()
     if use_cpml:
         carry_init["cpml"] = cpml_state
     if use_debye:
@@ -666,29 +686,31 @@ def run_graded_legacy_slab_loop(
         opt_xs = _drive_xs(opt_xs, scales, ranks, weights)
         e_materials = slab_e_materials_shmap(
             invariants[0], mesh, nx_per, nx_real, ranks=ranks, grid=electric_grid, high_wall=high_wall)
-        scan_step = partial(step_fn, invariants=invariants, e_materials=e_materials, ranks=ranks)
-        if warmup_xs is not None:
-            warmup_final, warmup_ys = lax.scan(scan_step, c0, warmup_xs)
-            c0_opt = jax.tree_util.tree_map(lax.stop_gradient, warmup_final)
-            warmup_ys = lax.stop_gradient(warmup_ys)
-        else:
-            c0_opt = c0
-            warmup_ys = None
+        from rfx.model.host_assembly import stepping_scope
+        with stepping_scope():
+            scan_step = partial(step_fn, invariants=invariants, e_materials=e_materials, ranks=ranks)
+            if warmup_xs is not None:
+                warmup_final, warmup_ys = lax.scan(scan_step, c0, warmup_xs)
+                c0_opt = jax.tree_util.tree_map(lax.stop_gradient, warmup_final)
+                warmup_ys = lax.stop_gradient(warmup_ys)
+            else:
+                c0_opt = c0
+                warmup_ys = None
 
-        if use_segmented:
-            final_, opt_ys = segmented_scan(
-                scan_step, c0_opt, opt_xs, int(checkpoint_every), scan=lax.scan
-            )
-        else:
-            final_, opt_ys = lax.scan(scan_step, c0_opt, opt_xs)
+            if use_segmented:
+                final_, opt_ys = segmented_scan(
+                    scan_step, c0_opt, opt_xs, int(checkpoint_every), scan=lax.scan
+                )
+            else:
+                final_, opt_ys = lax.scan(scan_step, c0_opt, opt_xs)
 
-        if warmup_ys is not None:
-            full_ys = jnp.concatenate([warmup_ys, opt_ys], axis=0)
-        else:
-            full_ys = opt_ys
-        if emit_time_series:
-            full_ys = jnp.sum(full_ys, axis=1)
-        return final_, full_ys
+            if warmup_ys is not None:
+                full_ys = jnp.concatenate([warmup_ys, opt_ys], axis=0)
+            else:
+                full_ys = opt_ys
+            if emit_time_series:
+                full_ys = jnp.sum(full_ys, axis=1)
+            return final_, full_ys
 
     from rfx.stepping.sharded import recorded_sharded_call
     final_carry, probe_ts = recorded_sharded_call(run_fn,
@@ -704,4 +726,4 @@ def run_graded_legacy_slab_loop(
     final_debye_sharded = final_carry.get("debye") if use_debye else None
     final_lorentz_sharded = final_carry.get("lorentz") if use_lorentz else None
 
-    return final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts
+    return final_cpml_sharded, final_debye_sharded, final_lorentz_sharded, final_state_sharded, probe_ts, final_carry.get("ntff")

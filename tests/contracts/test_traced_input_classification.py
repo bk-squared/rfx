@@ -20,7 +20,7 @@ import pytest
 
 import rfx
 from rfx import Simulation
-from rfx._traced_input_table import DEFAULT_PARAMETERS, ROWS, state_counts
+from rfx._traced_input_table import DEFAULT_PARAMETERS, ROWS, VALUE_TYPES, state_counts
 from rfx._traced_inputs import TracedStaticInput
 from rfx.errors import RfxError
 
@@ -34,7 +34,7 @@ VALUE_CLASSES = {
         "Box", "OrientedBox", "Cylinder", "Sphere", "PolylineWire", "CurvedPatch",
         "MeshShape", "Via", "GaussianPulse", "ModulatedGaussian", "CWSource",
         "CustomWaveform", "DebyePole", "LorentzPole", "LorentzPoleMap",
-        "RelativeStrength", "SnapshotSpec", "Grid", "NonUniformGrid",
+        "NTFFWitness", "RelativeStrength", "SnapshotSpec", "Grid", "NonUniformGrid", "CellComponents",
     )
 }
 for name, module in (
@@ -116,7 +116,7 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
                 else:
                     assert not _admits_number(_annotation(fn, parameter)), key
             if owner in EXPORTED_FUNCTIONS:
-                assert state in {"traceable", "undecided", "no_number"}, key
+                assert state in {"traceable", "undecided", "no_number", "refused"}, key
             try:
                 annotation = _annotation(fn, parameter)
             except NameError:
@@ -137,6 +137,7 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         fn = getattr(rfx, name)
         visit(name, fn, _parameters(fn))
     for name, cls in VALUE_CLASSES.items():
+        assert VALUE_TYPES.get(name) == cls.__module__, name
         constructor = cls.__new__ if issubclass(cls, tuple) and hasattr(cls, "_fields") else cls.__init__
         if is_dataclass(cls):
             class_fields = fields(cls)
@@ -154,11 +155,11 @@ def test_t1_every_parameter_and_value_field_has_exactly_one_state():
         fn = getattr(Simulation, owner.split(".")[1])
         assert names == tuple(p.name for p in _parameters(fn, drop_first=True))
     counts = Counter(rows.get((o, p), rows.get((o, "*")))[0].split(":", 1)[0] for o, p in covered)
-    assert len(covered) == 652
-    assert counts["static"] == 92
-    assert counts["undecided"] == 464
+    assert len(covered) == 665
+    assert counts["static"] == 217
+    assert counts["undecided"] == 206
     assert state_counts() == {state: counts[state] for state in (
-        "traceable", "value_only", "static", "undecided", "no_number", "forwards")}
+        "traceable", "value_only", "static", "undecided", "no_number", "forwards", "refused")}
 
 
 def test_t1_forwarding_rows_match_real_delegates():
@@ -196,7 +197,7 @@ def test_t2_evidence_exists():
                     scope = matches[0]
         elif state == "undecided":
             assert evidence.startswith("step 2 decides") or evidence == "static in the follow-up PR (A3-7)", (owner, parameter)
-        elif state in {"traceable", "value_only"}:
+        elif state in {"traceable", "value_only", "refused"}:
             pins = re.findall(r"(tests/[\w/]+\.py)::(test_\w+)", evidence)
             assert pins, (owner, parameter)
             if state == "value_only":
@@ -243,12 +244,16 @@ STATIC_CASES = (
     ('Simulation.add_lumped_rlc', 'position', 'tuple', 'Simulation.add_lumped_rlc(position='),
     ('Simulation.add_ntff_box', 'corner_lo', 'tuple', 'Simulation.add_ntff_box(corner_lo='),
     ('Simulation.add_ntff_box', 'corner_hi', 'tuple', 'Simulation.add_ntff_box(corner_hi='),
+    ('Simulation.add_ntff_box', 'witness', 'scalar', 'Simulation.add_ntff_box(witness='),
+    ('NTFFWitness', 'bins', 'tuple', 'NTFFWitness(bins='),
+    ('NTFFWitness', 'directions', 'pair', 'NTFFWitness(directions='),
     ('Simulation.add_ntff_box', 'n_freqs', 'scalar', 'Simulation.add_ntff_box(n_freqs='),
     ('Simulation.add_polarized_source', 'position', 'tuple', 'Simulation.add_polarized_source(position='),
     ('Simulation.add_port', 'position', 'tuple', 'Simulation.add_port(position='),
     ('Simulation.add_port', 'reference_plane_cells', 'scalar', 'Simulation.add_port(reference_plane_cells='),
     ('Simulation.add_probe', 'position', 'tuple', 'Simulation.add_probe(position='),
     ('Simulation.add_source', 'position', 'tuple', 'Simulation.add_source(position='),
+    ('Simulation.add_waveguide_port', 'incident_table_tol', 'scalar', 'Simulation.add_waveguide_port(incident_table_tol='),
     ('Simulation.add_vector_probe', 'position', 'tuple', 'Simulation.add_vector_probe(position='),
     ('Simulation.add_tfsf_source', 'margin', 'scalar', 'Simulation.add_tfsf_source(margin='),
     ('Simulation.add_tfsf_source', 'direction_tol_deg', 'scalar', 'Simulation.add_tfsf_source(direction_tol_deg='),
@@ -312,6 +317,99 @@ STATIC_CASES = (
 )
 
 
+COUNTS_AND_CHOICES = {
+    '__init__': 'cpml_layers stencil_order',
+    'add_current_moment_monitor': 'order margin_cells off_cells',
+    'add_floquet_port': 'n_modes',
+    'add_msl_port': 'excite n_probe_offset n_probe_spacing n_probes',
+    'add_pinned_sheet': 'plane_index i_range j_range normal_axis',
+    'add_port': 'excite allow_in_absorber',
+    'add_probe': 'allow_in_absorber',
+    'add_refinement': 'ratio',
+    'add_source': 'allow_in_absorber',
+    'add_tfsf_source': 'closed_box',
+    'add_vector_probe': 'allow_in_absorber',
+    'add_waveguide_port': 'mode n_freqs probe_offset ref_offset n_modes',
+    'compute_coax_msl_transition': 'strict_passivity skip_preflight return_ladder_voltages',
+    'compute_coaxial_line_reflection': 'probe_count',
+    'compute_coaxial_two_port': 'probe_count strict_passivity',
+    'compute_mixed_s_matrix': 'strict_extractor enforce_passivity skip_preflight return_diagnostics',
+    'compute_msl_s_matrix': 'strict_extractor checkpoint_every enforce_passivity report_every devices',
+    'compute_waveguide_s_matrix': 'normalize subpixel_smoothing strict_passivity skip_preflight',
+    'distributed_override_layout': 'devices',
+    'forward': 'design_box_holds_ports subpixel_smoothing checkpoint emit_time_series checkpoint_every skip_preflight distributed devices exchange_interval',
+    'run': 'checkpoint compute_s_params subpixel_smoothing conformal_pec devices exchange_interval skip_preflight report_every until_identified',
+    'shard_distributed_override': 'devices',
+}
+STATIC_CASES += tuple(
+    (f'Simulation.{method}', name, 'pair' if name in {'i_range', 'j_range', 'mode'} else 'scalar',
+     f'Simulation.{method}({name}=')
+    for method, names in COUNTS_AND_CHOICES.items() for name in names.split())
+
+MEASURED_ON_THE_HOST = (
+    ('__init__', 'freq_max', 'scalar'),
+    ('__init__', 'domain', 'tuple'),
+    ('__init__', 'cpml_kappa_max', 'scalar'),
+    ('__init__', 'dt', 'scalar'),
+    ('add_flux_monitor', 'dft_window_alpha', 'scalar'),
+    ('add_floquet_port', 'f0', 'scalar'),
+    ('add_floquet_port', 'bandwidth', 'scalar'),
+    ('add_floquet_port', 'amplitude', 'scalar'),
+    ('add_floquet_port', 'scan_theta', 'scalar'),
+    ('add_floquet_port', 'scan_phi', 'scalar'),
+    ('add_msl_port', 'position', 'tuple'),
+    ('add_msl_port', 'width', 'scalar'),
+    ('add_msl_port', 'height', 'scalar'),
+    ('add_msl_port', 'impedance', 'scalar'),
+    ('add_msl_port', 'eps_r_sub', 'scalar'),
+    ('add_pinned_sheet', 'sigma_bulk', 'scalar'),
+    ('add_pinned_sheet', 'thickness', 'scalar'),
+    ('add_pinned_sheet', 'eps_r', 'scalar'),
+    ('add_pinned_sheet', 'surface_impedance_f0', 'scalar'),
+    ('add_polarized_source', 'polarization', 'pair'),
+    ('add_port', 'impedance', 'scalar'),
+    ('add_port', 'extent', 'scalar'),
+    ('add_thin_conductor', 'eps_r', 'scalar'),
+    ('add_waveguide_port', 'freqs', 'scalar'),
+    ('compute_coax_msl_transition', 'junction_x', 'scalar'),
+    ('compute_coax_msl_transition', 'eps_r_sub', 'scalar'),
+    ('compute_coax_msl_transition', 'freqs', 'scalar'),
+    ('compute_coax_msl_transition', 'field_scale', 'scalar'),
+    ('compute_coax_msl_transition', 'feed_impedance', 'scalar'),
+    ('compute_coaxial_line_reflection', 'freqs', 'scalar'),
+    ('compute_coaxial_line_reflection', 'field_scale', 'scalar'),
+    ('compute_coaxial_line_reflection', 'feed_impedance', 'scalar'),
+    ('compute_coaxial_line_reflection', 'dut_impedance', 'scalar'),
+    ('compute_coaxial_two_port', 'freqs', 'scalar'),
+    ('compute_coaxial_two_port', 'field_scale', 'scalar'),
+    ('compute_coaxial_two_port', 'feed_impedance', 'scalar'),
+    ('compute_msl_s_matrix', 'freqs', 'scalar'),
+    ('run', 'decay_monitor_position', 'tuple'),
+    ('run', 's_param_freqs', 'scalar'),
+)
+STATIC_CASES += tuple(
+    (f'Simulation.{method}', name, shape, f'Simulation.{method}({name}=')
+    for method, name, shape in MEASURED_ON_THE_HOST)
+STATIC_CASES += tuple(('Boundary', name, 'scalar', f'Boundary({name}=') for name in ('lo_thickness', 'hi_thickness'))
+STATIC_CASES += (
+    ('Grid', 'domain', 'tuple', 'Grid(domain='), ('Grid', 'cpml_layers', 'scalar', 'Grid(cpml_layers='),
+    ('Grid', 'face_layers', 'pair', 'Grid(face_layers='),
+)
+STATIC_CASES += tuple(
+    (owner, name, shape, f'{name}=') for owner, name, shape in (
+        ('Via', 'center', 'pair'), ('Via', 'drill_radius', 'scalar'), ('Via', 'pad_radius', 'scalar'), ('Via', 'layers', 'pair'),
+        ('CurvedPatch', 'center', 'tuple'), ('CurvedPatch', 'length', 'scalar'), ('CurvedPatch', 'width', 'scalar'),
+        ('CurvedPatch', 'radius', 'scalar'), ('CurvedPatch', 'axis', 'scalar'), ('PolylineWire', 'points', 'corners'),
+        ('Simulation.add_thin_conductor', 'shape', 'box'), ('Simulation.add_wall_loss', 'shape', 'box')))
+
+
+ADDED_SHAPES = {
+    'Via': dict(center=(0., 0.), drill_radius=.5, pad_radius=2., layers=[(0., 1.)]),
+    'CurvedPatch': dict(center=(0., 0., 0.), length=1., width=1., radius=2., axis='x'),
+    'PolylineWire': dict(points=((0., 0., 0.), (1., 0., 0.)), radius=.1),
+}
+
+
 def test_t3_cells_cover_every_static_row():
     assert {(o, p) for o, p, _, _ in STATIC_CASES} == {(o, p) for o, p, s, _ in ROWS if s == "static"}
 
@@ -333,16 +431,23 @@ def test_t3_static_refuses_before_body(owner, parameter, shape, message, transfo
     original_objects = vars(sim).copy()
     original_contents = deepcopy(vars(sim))
     target = getattr(sim, owner.split(".")[1]) if owner.startswith("Simulation.") else VALUE_CLASSES[owner]
+    if owner in ADDED_SHAPES:
+        def added(**kwargs):
+            return sim.add(VALUE_CLASSES[owner](**{**ADDED_SHAPES[owner], **kwargs}), material="existing")
 
     def call(t):
         value = {
             "corners": ((t, 0.0, 0.0), (1.0, 1.0, 1.0)),
+            "box": rfx.Box((0.0, 0.0, 0.0), (t, 1.0, 0.0)),
             "tuple": (t, 0.0, 0.0),
             "pair": (t, 0.0),
             "region": (t, 0, 1, 1),
             "scalar": t,
         }[shape]
-        target(**_sentinel_arguments(target, parameter, value))
+        if owner in ADDED_SHAPES:
+            added(**{parameter: value})
+        else:
+            target(**_sentinel_arguments(target, parameter, value))
         return t * 0
 
     with pytest.raises(TracedStaticInput) as caught:
@@ -392,6 +497,7 @@ def test_named_wire_radius_refusal_is_preserved():
     ("x_position", "x_position must be a finite scalar"),
     ("reference_plane", "reference_plane must be a finite scalar"),
     ("probe_plane", "probe_plane must be a finite scalar"),
+    ("x_range", "x_range must contain finite scalars"),
     ("y_range", "y_range must contain finite scalars"),
     ("z_range", "z_range must contain finite scalars"),
 ])
@@ -405,6 +511,14 @@ def test_named_waveguide_plane_refusals_are_preserved(parameter, message):
 
     with pytest.raises(ValueError, match=message) as caught:
         jax.make_jaxpr(declare)(.005)
+    assert not isinstance(caught.value, TracedStaticInput)
+
+
+@pytest.mark.parametrize("name", ["f0", "bandwidth", "amplitude", "angle_deg", "theta_deg", "phi_deg"])
+def test_named_plane_wave_refusals_are_preserved(name):
+    sim = Simulation(freq_max=10e9, domain=(.02, .02, .02), dx=.001, boundary="cpml", cpml_layers=2)
+    with pytest.raises(RfxError, match=f"incident source {name} must be concrete at declaration") as caught:
+        jax.make_jaxpr(lambda t: sim.add_tfsf_source(**{name: t}))(.5)
     assert not isinstance(caught.value, TracedStaticInput)
 
 

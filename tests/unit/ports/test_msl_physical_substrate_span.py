@@ -8,6 +8,7 @@ import pytest
 
 from rfx import Box, Simulation
 from rfx.boundaries.pec import realized_pec_edge_masks, realized_wall_planes
+from rfx.core.yee import cell_totals
 from rfx.sources.msl_port import (
     MSLPort,
     _msl_yz_cells,
@@ -66,7 +67,7 @@ def test_laplace_source_uses_wall_span_for_voltage_and_load(direction, n_sub, gr
     voltage = float(np.sum(ez[iw, :upper-lower])*grid.dx)
     assert voltage == pytest.approx(1., rel=1e-12)
     loaded = setup_msl_port(grid, port, materials, mode_profile=profile)
-    sigma = np.asarray(loaded.sigma)-np.asarray(materials.sigma)
+    sigma = np.asarray(cell_totals(loaded, "sigma"))-np.asarray(materials.sigma)
     power = sum(
         sigma[cell] * ez[cell[width_axis]-profile["j_grid_lo"], cell[2]-lower]**2
         * grid.dx**3 for cell in profile["cell_indices"])
@@ -83,7 +84,7 @@ def test_uniform_source_cells_and_span_metadata_distinguish_edges_from_nodes():
     span = msl_cross_section_span(grid, port)
     assert (span["n_lo"], span["n_hi"]) == (lower, upper)
     loaded = setup_msl_port(grid, port, materials)
-    sigma = np.asarray(loaded.sigma)-np.asarray(materials.sigma)
+    sigma = np.asarray(cell_totals(loaded, "sigma"))-np.asarray(materials.sigma)
     assert not np.any(sigma[:, :, upper:])
 
 
@@ -144,7 +145,7 @@ def test_graded_source_voltage_and_load_use_actual_walls(direction, z_ratio):
     voltage = float(np.sum(ez[row, :upper-lower]*dz[lower:upper]))
     assert voltage == pytest.approx(1., rel=1e-12)
     loaded = setup_msl_port(grid, port, materials, mode_profile=profile)
-    sigma = np.asarray(loaded.sigma)-np.asarray(materials.sigma)
+    sigma = np.asarray(cell_totals(loaded, "sigma"))-np.asarray(materials.sigma)
     inv_x, inv_y = np.asarray(grid.inv_dx), np.asarray(grid.inv_dy)
     power = 0.
     for cell in profile["cell_indices"]:
@@ -281,7 +282,7 @@ def test_laplace_load_includes_fringe_power_outside_trace():
     grid, port, materials, _, (lower, upper), _ = _board("+x", 4, 8)
     profile = compute_msl_mode_profile(grid, port, 3.66, pad_y_cells=4)
     loaded = setup_msl_port(grid, port, materials, mode_profile=profile)
-    sigma = np.asarray(loaded.sigma) - np.asarray(materials.sigma)
+    sigma = np.asarray(cell_totals(loaded, "sigma")) - np.asarray(materials.sigma)
     ez = np.asarray(profile["ez_profile"])
     power_by_width = {}
     for cell in profile["cell_indices"]:

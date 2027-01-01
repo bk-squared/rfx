@@ -42,6 +42,10 @@ from rfx.model.graded_profile import (
     make_band_profile,
     make_z_profile,
 )
+from rfx.model.host_assembly import (
+    admit as admit_host_assembly,
+    entry_scope as host_assembly_scope,
+)
 from rfx.model.materials import (
     e_update_coefficient_at,
     electric_grid_kwargs,
@@ -68,6 +72,7 @@ from rfx.model.thin_conductors import (
     refuse_design_films,
 )
 from rfx.model.waveguide_modes import (
+    admit_incident_table_tol,
     C0_LOCAL,
     cutoff_frequency,
     init_multimode_waveguide_port,
@@ -84,6 +89,7 @@ from rfx.model.waveguide_waveform import (
 
 __all__ = [
     "admit_solver",
+    "admit_host_assembly",
     "admit_graded_profiles",
     "admit_thin_conductor",
     "apply_material_overrides",
@@ -107,6 +113,7 @@ __all__ = [
     "forward_sheet_context",
     "graded_conductor_masks",
     "held_edge_masks",
+    "host_assembly_scope",
     "init_multimode_waveguide_port",
     "init_waveguide_port",
     "make_band_profile",
@@ -131,6 +138,7 @@ __all__ = [
     "uniform_solve_inputs",
     "uniform_source_table",
     "admit_waveguide_freqs",
+    "admit_incident_table_tol",
     "waveguide_waveform_error",
     "WaveguidePort",
     "WaveguidePortConfig",

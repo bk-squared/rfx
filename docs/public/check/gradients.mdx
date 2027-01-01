@@ -134,8 +134,9 @@ With `forward(..., ringdown=RingdownSpec())` the completed S-parameters
 (`out.ringdown.s_params`, see
 [tail extrapolation](/rfx/check/simulation-time/#tail-extrapolation-by-matrix-pencil))
 are differentiable, and their gradient has its own check: the same gradient
-through the completion fitted on a window that starts twice as early
-(`out.ringdown.s_params_long`). One forward pass gives both gradients:
+through a second completion that uses only the first three quarters of the
+record (`out.ringdown.s_params_long`; the share is `1 - window_start/2`). One
+forward pass gives both gradients:
 
 ```text
 import jax
@@ -167,6 +168,12 @@ On a weakly coupled high-Q resonator, add
 `RingdownSpec(identification_probes=...)` with a probe inside the resonator. A
 fit from the port alone can get the value right and the gradient of that
 resonance wrong.
+
+The same happens on a symmetric structure whose parameter breaks the symmetry.
+A mode with its node at the probe leaves nothing in the record, so it is not
+fitted, but its derivative is there. The check above then fails. Add an
+identification probe away from the node. If the source itself sits on the node,
+no probe can show the mode: use a longer record without the extrapolation.
 
 ### Frequency and Q of one resonance, per cell
 
@@ -264,6 +271,10 @@ Limits:
 - **No unique pole cannot be judged.** With `pole_target`, `gradient_witness`
   needs a unique pole in both windows. Otherwise `check.judged` and `check.ok`
   are False, `check.value` is NaN and `check.note` starts `cannot judge:`.
+- **A missing mode can make the slope wrong, and can pass by chance.** On a symmetric structure whose parameter
+  breaks the symmetry, the slopes of f and 1/Q can be wrong when a mode has its node at the source or at every probe. The two
+  windows can then agree on a wrong slope. Use `pole_slope` (below) for this parameter,
+  or add an identification probe away from the node when only the probe lies on it.
 - **The two windows are matched by frequency only.** The match assumes isolated
   neighbours. `gradient_witness` is the check for a wrong match.
 - **Plain and `jax.jit` gradients agree once the witnesses pass.** On the 1.0 mm box above the pole
@@ -271,6 +282,41 @@ Limits:
   differs by up to 1.7e-2, and the pole outputs differ more; that record is too short, and both
   `report.ok` and the early-start `gradient_witness` reject it. From 1200 steps on that box, where both pass, the
   two agree within 5.5e-6. Read a gradient through `forward(ringdown=...)` only when its witnesses pass.
+
+### The slope when a parameter breaks a symmetry
+
+`rfx.ringdown.pole_slope` fits the slope of one pole to the derivative's own record, where a mode missing from
+the record can appear. It takes the result and its forward-mode tangent, so it gives one parameter per call:
+
+```text
+import jax
+from rfx.ringdown import RingdownSpec, pole_slope
+
+def solve(p):
+    return sim.forward(n_steps=n_steps, eps_override=eps * (1 + p * slab),
+                       ringdown=RingdownSpec(identification_probes=probes, probe_freqs=freqs))
+
+result, tangent = jax.jvp(solve, (0.0,), (1.0,))
+slope = pole_slope(result, tangent, f_target=9.95e9)
+slope.d_inv_q, slope.df            # per unit of p
+slope.witness.ok, slope.witness.note
+```
+
+`witness.value` is the largest relative spread of the two slopes over three windows of the record, against 1 %.
+`residual` is the share of the derivative's record that the fit leaves over, against 1e-4, and `added_poles` holds
+the poles found only there. `bend` is above 0 when a missing mode seems to lie closer to the resonance than half a
+resolution cell (the inverse length of the main window). The fit cannot separate the two, and the check fails.
+
+A failed check shows that the record does not support the slope; the slope can still be right. A passed one does not
+prove it: of about 3,100 random records whose slope was more than 2 % wrong, fewer than 2 % passed. Compare one case
+with a difference of two runs.
+
+In a nearly square cavity two modes can lie so close that even the bend is lost in the record's rounding. The slope
+is then the one that the probe sees of both, and a difference of two runs with the same probe gives that slope too.
+Add a second identification probe where the two modes have another ratio: `residual` then shows the mismatch.
+
+Pass the two values that one `jax.jvp` call returned. A tangent from another call of the same compiled function is not
+noticed.
 
 ## How the checks work
 
@@ -300,11 +346,12 @@ leaf's largest gradient, against 1 %. A NaN in either gradient fails it.
 | an integer or boolean parameter leaf | `ValueError`: it carries no gradient | cast it to a float |
 | `gradient_record_length_witness` without `tol` | `TypeError` | state the tolerance |
 | `gradient_record_length_witness` with a record ratio `ceil(factor * n_steps) / n_steps` outside 1.5–2 | `ValueError` | use `factor` between 1.5 and 2 |
-| `forward(ringdown=...)` with `distributed=True` | refused | run on one device |
+| `forward(ringdown=...)` with `distributed=True` and several wire ports | refused | use one wire port, or run on one device with a graded mesh |
+| `forward(ringdown=...)` with `snapshot=` on a graded mesh or with `start_step > 0` | refused | request snapshots in a separate call |
 | `forward(ringdown=...)` with `emit_time_series=False` | refused: the port signals are recorded as probe series | keep the time series |
-| `forward(ringdown=...)` without `port_s11_freqs=`, on either mesh | refused | pass the frequencies |
+| `forward(ringdown=...)` for port S without `port_s11_freqs=`, on either mesh | refused | pass the frequencies |
 | a gradient with respect to a declared shape's size or position (a sphere radius, a box corner) | `NotImplementedError` naming the supported routes, on `run()` and `forward()` | differentiate through material overrides (`eps_override`) or a design region |
-| `forward(ringdown=...)` with more than one wire port on a uniform mesh | refused | use a graded mesh |
+| `forward(ringdown=...)` with more than one wire port on a uniform mesh | refused | use a graded mesh on one device |
 | `forward(ringdown=...)` or `run(ringdown=...)` under `jax.grad`, `jax.jvp`, `jax.vmap` or `jax.jit` with a traced drive waveform, or on a traced graded mesh without `dt=` | refused: the drive's off time inside the fit window cannot be judged | declare the waveform with concrete values (S does not depend on the drive's amplitude), or pin `dt=` |
 | `gradient_witness(..., against="early_start")` without `ringdown=` | `TypeError` | pass the call's `out.ringdown` |
 | `gradient_witness(..., pole_target=..., against="longer_record")` without a result pair | needs `ringdown=(res, res_longer)` | pass each record's concrete, unbatched `out.ringdown`, in gradient order |
@@ -314,8 +361,9 @@ leaf's largest gradient, against 1 %. A NaN in either gradient fails it.
 The refusals of `run(ringdown=...)` that concern the model (port kinds, solver
 paths, the source in the fit window) on the
 [Is the run long enough?](/rfx/check/simulation-time/#inputs-rfx-refuses)
-page apply to `forward(ringdown=...)` too. Like `run()`, `forward(ringdown=...)`
-needs a driven wire port, which the slab model above does not have.
+page apply to `forward(ringdown=...)` too. S-parameter completion requires
+a driven wire port, which the slab model above does not have. For a
+port-free model, use `probe_freqs` to complete identification probe spectra.
 
 ## Where it is tested
 

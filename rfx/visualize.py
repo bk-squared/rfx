@@ -130,7 +130,7 @@ def plot_geometry_2d_slice(
     eps = np.asarray(_geo_mats.eps_r)
     from rfx.boundaries.pec import wire_node_footprint as _wire_nodes
     from rfx.materials.thin_conductor import conductor_footprint as _cond_fp
-    _wn = _wire_nodes(_geo_wires)
+    _wn = _wire_nodes(_geo_wires, periodic=tuple(a in grid.periodic_axes for a in "xyz"))
     cond = np.asarray(_cond_fp(
         pec_mask=_geo_pec, sigma=_geo_mats.sigma, sigma_film=_geo_mats.sigma_film,
         sheet_masks=[sp.footprint for sp in _geo_sheets]
@@ -162,9 +162,9 @@ def plot_geometry_2d_slice(
         xlabel, ylabel = "x (mm)", "y (mm)"
 
     fig, ax = plt.subplots(figsize=figsize)
+    coords = _slice_coords(sim, grid)
+    keep = [a for a in (0, 1, 2) if a != axis]
     if nonuniform:
-        coords = _slice_coords(sim, grid)
-        keep = [a for a in (0, 1, 2) if a != axis]
         xe = _axis_edges(grid, keep[0], coords[keep[0]]) * 1e3
         ye = _axis_edges(grid, keep[1], coords[keep[1]]) * 1e3
         slc = slc[:xe.size - 1, :ye.size - 1]
@@ -173,7 +173,8 @@ def plot_geometry_2d_slice(
                            vmin=float(slc.min()), vmax=float(slc.max()))
     else:
         dx_mm = float(grid.dx) * 1e3
-        extent = [0.0, slc.shape[0] * dx_mm, 0.0, slc.shape[1] * dx_mm]
+        x0, y0 = (float(coords[a][0]) * 1e3 for a in keep)
+        extent = [x0, x0 + slc.shape[0] * dx_mm, y0, y0 + slc.shape[1] * dx_mm]
         im = ax.imshow(slc.T, origin="lower", cmap=cmap, aspect="auto",
                        extent=extent, vmin=float(slc.min()), vmax=float(slc.max()))
     fig.colorbar(im, ax=ax, label="relative permittivity εᵣ")
@@ -911,6 +912,26 @@ def plot_s_params(
     return fig
 
 
+def _cut_and_opposite(phi, phi_idx):
+    """Index of the cut and, when ``phi`` holds it, of the cut half a turn away."""
+    phi = np.atleast_1d(np.asarray(phi, dtype=float))
+    miss = np.abs((phi - phi[phi_idx]) % (2 * np.pi) - np.pi)
+    opposite = int(np.argmin(miss))
+    return [phi_idx, opposite] if miss[opposite] < 1e-5 else [phi_idx]
+
+
+def _polar_radius(relative_db):
+    return np.maximum(relative_db, _RADIATION_PATTERN_MIN_DB) + _RADIATION_PATTERN_DB_SHIFT
+
+
+def _plot_polar_cuts(ax, theta, phi, cuts, values, **style):
+    """Draw each cut on its own half of the circle and name it."""
+    for column, (cut, angle) in enumerate(zip(cuts, (theta, 2 * np.pi - theta))):
+        ax.plot(angle, values[:, column], color="C0", ls=("-", "--")[column],
+                label=f"phi = {np.degrees(np.atleast_1d(phi)[cut]):.4g} deg", **style)
+    ax.legend(loc="lower right")
+
+
 def plot_radiation_pattern(
     ff: FarFieldResult,
     *,
@@ -920,6 +941,10 @@ def plot_radiation_pattern(
     title: str | None = None,
 ) -> object:
     """Plot radiation pattern in polar coordinates.
+
+    From 0 to 180 degrees the plot shows the cut ``phi_idx``, on the other half
+    the cut half a turn away when ``ff.phi`` holds it. Otherwise that half stays
+    empty. Both are relative to the larger peak of the two.
 
     Parameters
     ----------
@@ -934,9 +959,10 @@ def plot_radiation_pattern(
     matplotlib Figure
     """
     plt = _pyplot()
-    theta = ff.theta
-    power = np.abs(ff.E_theta[freq_idx, :, phi_idx]) ** 2 + \
-            np.abs(ff.E_phi[freq_idx, :, phi_idx]) ** 2
+    theta = np.asarray(ff.theta)
+    cuts = _cut_and_opposite(ff.phi, phi_idx)
+    power = np.abs(np.asarray(ff.E_theta)[freq_idx][:, cuts]) ** 2 + \
+            np.abs(np.asarray(ff.E_phi)[freq_idx][:, cuts]) ** 2
 
     peak = np.max(power)
     if peak > 0:
@@ -945,15 +971,12 @@ def plot_radiation_pattern(
         power_norm = power
 
     if db:
-        r = 10 * np.log10(np.maximum(power_norm, 1e-10))
-        r = np.maximum(r, _RADIATION_PATTERN_MIN_DB)
-        r = r + _RADIATION_PATTERN_DB_SHIFT
+        r = _polar_radius(10 * np.log10(np.maximum(power_norm, 1e-10)))
     else:
         r = power_norm
 
     fig, ax = plt.subplots(figsize=(6, 6), subplot_kw={"projection": "polar"})
-    ax.plot(theta, r)
-    ax.plot(-theta + 2 * np.pi, r)
+    _plot_polar_cuts(ax, theta, ff.phi, cuts, r)
     freq_ghz = ff.freqs[freq_idx] / 1e9
     ax.set_title(title or f"Radiation Pattern ({freq_ghz:.2f} GHz)")
     return fig
@@ -1014,6 +1037,10 @@ def plot_rcs(
 ) -> object:
     """Plot RCS pattern in polar or rectangular coordinates.
 
+    In polar coordinates the plot shows the cut ``phi_idx`` from 0 to 180
+    degrees, on the other half the cut half a turn away when ``rcs_result.phi``
+    holds it. Otherwise that half stays empty.
+
     Parameters
     ----------
     rcs_result : RCSResult
@@ -1042,10 +1069,10 @@ def plot_rcs(
 
     if polar:
         fig, ax = plt.subplots(figsize=(6, 6), subplot_kw={"projection": "polar"})
-        rcs_display = np.maximum(rcs_db, np.max(rcs_db) - 40)
-        rcs_display = rcs_display - np.min(rcs_display)
-        ax.plot(theta, rcs_display, linewidth=1.5)
-        ax.plot(-theta + 2 * np.pi, rcs_display, linewidth=1.5, alpha=0.5)
+        cuts = _cut_and_opposite(rcs_result.phi, phi_idx)
+        rcs_display = np.asarray(rcs_result.rcs_dbsm)[freq_idx][:, cuts]
+        rcs_display = _polar_radius(rcs_display - np.max(rcs_display))
+        _plot_polar_cuts(ax, np.asarray(theta), rcs_result.phi, cuts, rcs_display, linewidth=1.5)
         ax.set_title(plot_title)
     else:
         fig, ax = plt.subplots(figsize=(8, 5))

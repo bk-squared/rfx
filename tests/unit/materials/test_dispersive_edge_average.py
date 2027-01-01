@@ -219,8 +219,9 @@ def _legacy_debye(eps_r, sigma, mask, dt):
 
 def test_homogeneous_regions_keep_the_one_per_cell_bits():
     """Inside a block of one material (with the pole, and without it) the four
-    cells of every edge agree, and the coefficients are the one-per-cell
-    formula's bit for bit -- the property that keeps homogeneous dispersive
+    cells of every edge agree: the drive and polarization coefficients are the
+    one-per-cell formula's bit for bit, and the stored loss is ``1 - Ca`` of that
+    formula to rounding -- the property that keeps homogeneous dispersive
     fixtures and locks where they were."""
     shape = (12, 12, 12)
     eps = np.full(shape, 1.0, np.float32)
@@ -233,11 +234,13 @@ def test_homogeneous_regions_keep_the_one_per_cell_bits():
                           jnp.ones(shape, jnp.float32))
     coeffs, _ = init_debye([DebyePole(delta_eps=DE, tau=TAU)], mats, DT,
                            mask=jnp.asarray(mask), high_wall=(False, False, False))
-    ca0, cb0, cc0 = (np.asarray(v) for v in
-                     _legacy_debye(mats.eps_r, mats.sigma, jnp.asarray(mask), DT))
+    _, cb0, cc0 = (np.asarray(v) for v in
+                   _legacy_debye(mats.eps_r, mats.sigma, jnp.asarray(mask), DT))
+    beta = np.where(mask, EPS_0 * DE * DT / (2.0 * TAU + DT), 0.0)
+    loss0 = (2.0 * beta + sig * DT) / (np.asarray(eps, np.float64) * EPS_0 + beta + sig * DT / 2.0)
     for sl in (slice(0, 5), slice(7, 12)):
         for c in range(3):
-            np.testing.assert_array_equal(np.asarray(coeffs.ca[c])[sl], ca0[sl])
+            np.testing.assert_allclose(np.asarray(coeffs.loss[c])[sl], loss0[sl], rtol=5e-7)
             np.testing.assert_array_equal(np.asarray(coeffs.cb[c])[sl], cb0[sl])
             np.testing.assert_array_equal(np.asarray(coeffs.cc[c])[0][sl],
                                           cc0[sl])

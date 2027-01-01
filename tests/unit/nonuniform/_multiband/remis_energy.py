@@ -51,20 +51,9 @@ def remis_energy(grid, materials, state, weights=None) -> float:
     ex, ey, ez = f64(state.ex), f64(state.ey), f64(state.ez)
     hx, hy, hz = f64(state.hx), f64(state.hy), f64(state.hz)
     dt = float(grid.dt)
-
-
-
-
-
-
-
-
-    er32 = np.asarray(materials.eps_r, dtype=np.float32)
-    mr32 = np.asarray(materials.mu_r, dtype=np.float32)
-    cb32 = (np.float32(dt) / (er32 * np.float32(EPS_0))).astype(np.float32)
-    dtmu32 = (np.float32(dt) / (mr32 * np.float32(MU_0))).astype(np.float32)
-    eps = dt / f64(cb32)
-    mu = dt / f64(dtmu32)
+    real = np.asarray(materials.eps_r).dtype.type
+    eps = dt / f64(real(dt) / (np.asarray(materials.eps_r) * real(EPS_0)))
+    mu = dt / f64(real(dt) / (np.asarray(materials.mu_r) * real(MU_0)))
     ivxh = f64(grid.inv_dx_h)
     ivyh = f64(grid.inv_dy_h)
     ivzh = f64(grid.inv_dz_h)

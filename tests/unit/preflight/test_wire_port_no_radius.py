@@ -66,7 +66,7 @@ def test_one_mm_wire_port_without_radius_reports_dX_per_halving():
     assert _dX_of(line) == f"{expected:.3g}"
     assert "l = 1mm" in line
     assert "d = 250µm (x) x 250µm (z)" in line
-    assert "f_c = 5.8GHz (the port's pulse centre f0)" in line
+    assert "f_c = 5.8GHz (the f0 of the port's pulse)" in line
     assert "does not converge" in str(issue)
 
 
@@ -79,6 +79,17 @@ def test_wire_port_warning_distinguishes_lower_bound_from_observed_value():
     text = str(found[0])
     assert "a lower bound" in text
     assert "not a bound" in text
+
+
+def test_the_remedy_names_the_arm_as_well_as_the_pin():
+    from rfx import PolylineWire
+
+    sim = _uniform()
+    sim.add(PolylineWire(((3 * MM, 1 * MM, 3 * MM), (3 * MM, 2.5 * MM, 3 * MM)), radius=0.), material="pec")
+    sim.add_port((3 * MM, 2.5 * MM, 3 * MM), "ey", extent=1 * MM,
+                 waveform=GaussianPulse(f0=5.8e9, bandwidth=0.8))
+    found, = _findings(sim)
+    assert "PolylineWire arm joined to it its physical radius as well" in str(found)
 
 
 def test_wire_port_with_radius_reports_nothing():
@@ -203,3 +214,18 @@ def test_remedy_finest_mesh_radius_is_admitted_on_the_whole_ladder():
         assert build_port(meshes[0], old_radius).mu_r_wire is not None
         with pytest.raises(ValueError, match="exceeds the supported bound"):
             build_port(meshes[1], old_radius)
+
+
+def test_a_prepared_graded_run_names_the_port_pulse_centre():
+    from rfx.resumable import prepare
+
+    sim = Simulation(freq_max=15e9, domain=(6 * MM,) * 3, dx=MM, boundary="pec",
+                     dz_profile=np.array([.9, 1.1, 1., 1., 1., 1.]) * MM)
+    sim.add_port((3 * MM, 3 * MM, 2 * MM), "ez", extent=2 * MM, waveform=GaussianPulse(f0=3e9, bandwidth=0.8))
+    sim.add_probe((4 * MM,) * 3, "ez")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        prepare(sim, total_steps=20)
+    texts = [str(w.message) for w in caught if "dX per mesh halving" in str(w.message)]
+    assert texts
+    assert all("f_c = 3GHz (the f0 of the port's pulse)" in text for text in texts)

@@ -54,7 +54,41 @@ sim.add_polarized_source((0.010, 0.020, 0.015), polarization="slant45",
 | `add_source` | `add_source(position, component="ez", *, waveform=None, amplitude_kind=None)` | soft source on one E component at one grid edge; no load, so it suits resonance work (`find_resonances`) |
 | `add_polarized_source` | `add_polarized_source(position, *, polarization="ez", waveform=None, amplitude_kind=None)` | `"ex"`, `"ey"`, `"ez"`, `"slant45"`, `"rhcp"` (or `"circular"`), `"lhcp"`, or an `(Ex, Ey)` tuple of weights. Each component gets the waveform times its weight; a complex weight needs a `ModulatedGaussian` or a `CWSource` |
 | `add_tfsf_source` | `add_tfsf_source(*, f0=None, bandwidth=0.5, amplitude=1.0, margin=3, polarization="ez", direction="+x", angle_deg=0.0, waveform=None, method="bloch", closed_box=False, theta_deg=0.0, phi_deg=0.0, direction_tol_deg=0.1, max_component=100)` | plane wave travelling along x, for scattering, with CPML along x. Runs in a 3-D or a 2-D simulation (`Simulation(mode="2d_tmz")` or `"2d_tez"`); a closed box and a `CustomWaveform` need 3-D. `angle_deg` tilts the two-plane wave (`closed_box=False`) away from x, toward +y for `"ez"` and toward +z for `"ey"` (toward −y or −z with `direction="-x"`); `theta_deg` and `phi_deg` give a closed box's direction |
-| `add_floquet_port` | see the [generated reference](/rfx/api/generated/) | experimental; no documented S-parameter API. In `run()` and `forward()` it drives one edge of its plane (see [Known limitations](/rfx/support/known-limitations/)) |
+| `add_floquet_port` | see the [generated reference](/rfx/api/generated/) | experimental TE field excitation at normal incidence on a uniform mesh; no documented S-parameter API |
+
+`add_floquet_port` in `run()` and `forward()` adds the same Gaussian field to
+every edge of one tangential component on the port's plane, so it launches a
+uniform wave along its axis in both directions. `amplitude` is the field added
+to each edge. Both axes along the plane are periodic. A plane that touches
+metal, a PEC wall or the absorber is refused, and so is a scan angle.
+
+**TM illumination on a periodic cell.** On a uniform 3-D grid with x CPML
+and periodic y and z, use
+`add_tfsf_source(f0=10e9, bandwidth=.14, polarization="p", angle_deg=30)`.
+This drives Ex, Ey and Hz in the xy plane. At positive angles energy travels
+toward +y for `direction="+x"` and toward −y for `"-x"`. An oblique run
+fixes transverse momentum. At frequency f the sine of the angle is
+`sin(angle_deg × π/180) × f0/f` where the incident order propagates.
+Use point probes or flux planes with `run()` or `forward()`. For reflection or
+transmission take an empty-cell reference with the same drive;
+[At one angle of incidence](/rfx/measure/s-parameters/#at-one-angle-of-incidence) shows it for TE and TM.
+Floquet-port TM extraction remains unavailable.
+
+`phi_deg` turns the plane of incidence about x on the same grid: 0 is the xy plane, 90
+the xz plane. Use `polarization="s"` for TE and `"p"` for TM; `"s"` at 0 is `"ez"`.
+
+Use zero degrees for the normal Ey source (default differentiated Gaussian).
+For oblique TM use a magnitude above 0.01° and below 90°.
+With the modulated Gaussian, `amplitude` is the peak of |E| of the arriving wave,
+at every angle, for a narrow pulse. For TM its Ey part is `amplitude` times the
+cosine of the angle.
+
+**Uniform 2-D drives.** Every active source and driven port must use a field
+carried by the model. For normal incidence in `mode="2d_tez"` (Ex, Ey, Hz),
+call `add_tfsf_source(polarization="ey")`. The default `"ez"` drives
+`mode="2d_tmz"` (Ez, Hx, Hy). Tilting the Ey wave introduces variation
+along z and requires 3-D. A vector probe can still read all six fields.
+A passive port becomes a drive when an S-matrix calculation excites its column.
 
 **`amplitude_kind`.** The default is `"current"`: the waveform amplitude is
 a current moment I in A·m, injected as the current density I/dV over the
@@ -62,8 +96,8 @@ source cell (dV is the cell's volume), so E gains `Cb * I / dV` each step,
 where Cb is the coefficient that also multiplies the curl of H in the E
 update.
 `"field"` adds the waveform directly to E each step. Inside a Kerr material
-(`chi3`) either kind adds ε_r times its increment to D/ε0, and E follows from
-the Kerr law. The signature sentinel
+(`chi3`) either kind adds its increment to the linear part of the edge's
+equation, and E follows from the Kerr law. The signature sentinel
 `None` also resolves to `"current"` and warns once per simulation; pass the
 kind explicitly to silence that warning.
 Tested in `tests/unit/sources/test_source_amplitude_kind.py`.
@@ -85,7 +119,7 @@ A closed box or an oblique wave on a graded x is refused. Far-field and RCS use 
 | `add_port(...)` | lumped (one cell) or wire (`extent=`) | `run(compute_s_params=True)`, or `forward(port_s11_freqs=...)` for S11 gradients |
 | `add_msl_port(...)` | microstrip line | `compute_msl_s_matrix()` |
 | `add_waveguide_port(...)` | rectangular waveguide | `compute_waveguide_s_matrix()` |
-| `add_coaxial_port(...)` | coaxial line | experimental uniform `run()` / `forward()`; `compute_coaxial_line_reflection()` (one-port), `compute_coaxial_two_port()` |
+| `add_coaxial_port(...)` | coaxial line | experimental `run()` / `forward()` on one device; `compute_coaxial_line_reflection()` (one-port), `compute_coaxial_two_port()` |
 
 ### Lumped and wire ports
 
@@ -101,6 +135,7 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
 - `radius`: the physical probe-pin radius for a wire port, subject to the
   local thin-probe mesh restrictions. With `radius=None`, the effective pin
   radius follows the mesh, so refining changes its series inductance.
+  On a PMC face, give the radius and the impedance of the whole pin.
   With `radius` on one device, `run()` and `forward()` also
   take `subpixel_smoothing=True` or `"full_tensor"`, if the pin and the four
   parallel edges next to it keep the plain permittivity (within four float32 ULP)
@@ -109,14 +144,18 @@ add_port(position, component="ez", *, impedance=50.0, waveform=None,
   permittivity with a smoothed pin.
 - `excite=False`: a matched load only, no source. Use it for ports that only
   receive.
-- `direction`: outward normal of the port (`"+x"`, `"-x"`, `"+y"`, `"-y"`),
-  used to split V and I into incoming and outgoing waves. Detected from the
-  nearest face if omitted.
-- `terminates`: the conductor(s) this port ends, given as the shape or its
-  index in the geometry list. A line should end at its ports, not in the
+- `direction` (`"+x"`, `"-x"`, `"+y"`, `"-y"`): with `reference_plane_cells`,
+  specify the wire port's outward normal. rfx places the reference planes
+  in the opposite direction, into the device. Without reference planes,
+  changing `direction` leaves the S-parameters of lumped and wire ports
+  unchanged. Resumable runs accept only `None` or `"-x"`.
+- `terminates`: the conductor(s) this port ends, given as the shape or the
+  number of its `add(...)` call, counted from 0. A line should end at its ports, not in the
   absorber.
-- `reference_plane_cells=N`: opt-in reference planes for a wire port's
-  off-diagonal terms. See the [generated reference](/rfx/api/generated/).
+- `reference_plane_cells=N`: opt-in reference planes for the S of wire ports,
+  S11 included, in `run()` and `forward()` on a uniform mesh on one device.
+  Set it on every port: at least two, all wire ports. `ringdown=` is refused with it. See the
+  [generated reference](/rfx/api/generated/).
 
 For a one-cell lumped port, use `sim.port_terminal_readback()` to inspect its
 PEC contacts and discrete load. Preflight reports
@@ -133,7 +172,7 @@ lp.add_lumped_rlc((0.015, 0.015, 0.016), "ez", R=50.0, C=1e-12,
 
 print(lp.s_matrix_lane())                                   # run(compute_s_params=True)
 print(lp.preflight_sparameters(calculator="run").ok)
-result = lp.run(n_steps=600, compute_s_params=True,
+result = lp.run(n_steps=1000, compute_s_params=True,
                 s_param_freqs=np.linspace(1e9, 5e9, 9))
 print(result.s_params.shape)                                # (n_ports, n_ports, n_freqs)
 ```
@@ -158,13 +197,17 @@ Puts an R, L and/or C in one cell, updated with the fields. `topology` is
 one non-zero value is folded into the cell's material, so give at least two
 to get the series circuit.
 
+An element one cell wide adds a series inductance that the real part does not
+have and that grows as the mesh is refined. Under a pad wider than one cell, spread the
+element over every edge row across the pad, with its values scaled ([how](/rfx/model/ports/#lumped-circuit-elements)).
+
 `add_lumped_rlc` is **not** a port. It embeds a circuit element in the FDTD
 update, but it is not a reflection-referenced port: it fixes no reference
 impedance, so it gives no Z0-referenced S11. To measure what a load
 does to a line, drive with `add_port(..., impedance=Z0)` and place the
-`add_lumped_rlc` element **a cell or more away from the port cell**, as the
-example above does (it has no line, so it shows only the placement). An element on the port cell sits in parallel with the source,
-and S11 does not see it.
+`add_lumped_rlc` element on the line, as the
+example above does (it has no line, so it shows only the placement). An element on the port's own edge is
+counted in S11, in parallel with the port.
 
 For gradients with respect to R, L or C, pass
 `forward(rlc_values_override={index: {"R": R, "L": L, "C": C}})` on the
@@ -190,9 +233,10 @@ a short probe array downstream of the feed.
   z.
 - `impedance`: the port's reference impedance in ohms. S is referred to it;
   the line's analytic impedance is reported as `line_impedances`.
-- `mode`: `"laplace"` (default, quasi-TEM) or `"uniform"`. `"eigenmode"`
-  runs only for an x-directed port on a uniform mesh on one device, and its
-  S-parameters are not validated.
+- `mode`: `"laplace"` (default, quasi-TEM) or `"uniform"`. On a graded mesh
+  `"uniform"` gives the declared load; the default does not. `"eigenmode"`
+  does not run: its solver is not wired in, and every call raises
+  `NotImplementedError`.
 - `n_probe_offset`, `n_probe_spacing`: in cells. Left at `None`, each is set
   from a length and counted again at run time in the cells where the probes
   lie. The offset starts at the larger of five substrate heights, over which
@@ -235,22 +279,19 @@ multiples of it. The calculators refuse a stub with one of those frequencies
 between the band's lowest frequency divided by 1.5 and 1.5 times its highest. A
 tail short enough that its quarter-wave frequency lies above 1.5 times the
 band's highest frequency passes, as the 3.25 mm tails behind the ports of
-`examples/tutorials/ports_and_sparams_101.py` do for its band up to 6 GHz. Preflight takes a free sheet edge to lie 0.35 in-plane cell beyond the
-sheet's last node, so the edge-aware in-plane mesh puts the 600 µm strip's last
-nodes 0.35 cell inside its drawn side edges. `edge_aware_profiles` does not
+`examples/tutorials/ports_and_sparams_101.py` do for its band up to 6 GHz. A free sheet edge is solved a fraction of a cell beyond the sheet's last
+node, so the edge-aware in-plane mesh puts the 600 µm strip's last nodes 0.35
+cell inside its drawn side edges. `edge_aware_profiles` does not
 know where the ports are, so it meshes the two ends as free edges too, with
 the last node 0.35 cell inside each; a plane declared in `faces=` on a sheet
 edge would be dropped with a warning, so the example declares only the trace's
 centre line. The microstrip ports feed those ends over the trace's full width,
 so preflight takes each end at its last node and leaves it out of the size
-check. The 0.35 was measured where the cell
-normal to the sheet is as long as the in-plane cell beside its edge. Here the
-z cell is 100 µm and the in-plane cell beside each side edge 90 µm, a ratio of
-1.11. For a free sheet in vacuum the offset at that ratio was measured as 0.37
-to 0.38 cell (E perpendicular and parallel to the edge), so in vacuum this
-strip would be 604 to 605 µm wide. On the substrate's top face, where the
-strip lies, the offset has not been measured. On a uniform 100 µm mesh
-preflight predicts 670 µm, and `run()` refuses the strip. A cell of 100 µm puts 3 cells across the 300 µm substrate, which is coarse for speed:
+check. Here the z cell is 100 µm and the in-plane cell beside each side edge
+90 µm, so preflight predicts each side edge 0.37 cell past its last node and
+the strip 604 µm wide; `normal_cell=100e-6` would place the nodes for these
+cells ([the accuracy notes](/rfx/check/model-on-grid/#accuracy)). On a uniform 100 µm mesh
+preflight predicts 671 µm, and `run()` refuses the strip. A cell of 100 µm puts 3 cells across the 300 µm substrate, which is coarse for speed:
 preflight warns below 4. For microstrip, the substrate thickness
 sets the cell size, not the wavelength.
 
@@ -263,7 +304,7 @@ add_waveguide_port(x_position, *, x_range=None, y_range=None, z_range=None,
                    probe_offset=10, ref_offset=3, calibration_preset=None,
                    reference_plane=None, probe_plane=None, name=None,
                    n_modes=1, waveform="modulated_gaussian",
-                   mode_profile="discrete") -> Simulation
+                   mode_profile="discrete", incident_table_tol=None) -> Simulation
 ```
 
 `x_position` is the port plane's coordinate along the axis named by
@@ -276,12 +317,41 @@ smaller aperture needs a conductor on every edge: draw PEC walls there, or a bar
 edge is refused on both meshes. Waveguide ports
 need a 3-D simulation (`Simulation(mode="3d")`, the default), and cannot share a simulation with a lumped or wire port, or a soft source (`add_source`).
 
+Omit `incident_table_tol` to keep the original sampled pulse and the
+1e-5 stopping tolerance. An explicit static value in (0, 1e-5], including
+1e-5, removes the DC area of the truncated modulated Gaussian. Below TE
+cutoff the admittance grows as 1/f near DC, so even a small pulse area
+can leave a persistent H offset. The builder subtracts the sampled Gaussian
+envelope scaled by the ratio of the pulse sum to the envelope sum before
+forming both E and H. If the correction would exceed exp(−12.5) of peak E,
+the port refuses before stepping. Narrow the pulse bandwidth or omit
+`incident_table_tol` to keep the original pulse.
+
+For a tolerance t, the last sixteenth of the retained H table and the change
+from the previous build (when available) must each be within t of peak H.
+The discarded half must be within 2t. At FFT length 2²⁴ a failure names
+the tolerance and failing checks. In an air-filled TE10 example with
+f0 near 1.53 times cutoff and relative bandwidth 0.40759, the
+discarded fraction was about 4–5e-7 on a 1 mm grid. Rounding the bandwidth
+to 0.41 changes the phase at the cut and can push this fraction above 2e-6.
+That floor depends on the pulse and sampling.
+
+Read `result.waveguide_ports[name].incident_dc` or
+`result.waveguide_sparams[name].incident_dc` for the unit pulse.
+`area_s` is the signed removed area (dt times the original sum),
+`fraction_l1` is the absolute sum divided by the sum of absolute values,
+and `peak_shift` is the largest absolute E correction divided by the
+original peak. These describe the float64 source before field storage.
+`compute_waveguide_s_matrix()` reports `incident_dc` in `port_names` order.
+An uncorrected port has value `None`, as does a matrix with no corrections.
+
 A port measures at `freqs`, or at `n_freqs` points from `freq_max/10` to
 `freq_max` when `freqs` is not given (50 by default), on every path.
 Every path that takes several waveguide ports (`forward()`, a graded `run()`
 and `compute_waveguide_s_matrix()`) refuses ports whose bins differ: declare
-the same `freqs`, or the same `n_freqs`, on every port. A uniform `run()` takes
-one waveguide port.
+the same `freqs`, or the same `n_freqs`, on every port. One
+`run()` or `forward()` record drives at most one waveguide port: declare the
+others with `amplitude=0.0`, or use `compute_waveguide_s_matrix()` for the full matrix.
 
 ```python
 wg = Simulation(freq_max=12e9, domain=(0.10, 0.023, 0.010), dx=1e-3,
@@ -299,11 +369,11 @@ planes and `normalize`.
 
 ### Coaxial ports
 
-`add_coaxial_port(...)` builds a coax line, a feed with a resistive load, a TEM drive and voltage planes in experimental uniform single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane using the built line impedance, then renormalize it to `impedance`. The load behind the feed reflects part of the wave (0.34 near 12 GHz on 0.5 mm cells, 0.23 on 0.25 mm): S11 is not affected, but a Q read from ringing changes with the drawn line length, so read the coupling from S11. The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
+`add_coaxial_port(...)` builds a coax line, a feed with a matched load, a TEM drive and voltage planes in experimental single-device `run()` and `forward()`. `position` is the reference plane; `face="top"` or `"bottom"` selects the feed side and `pin_length` extends the pin toward the device. With `pin_length=0` a post drawn from the plane joins the line there; name it in `terminates`. `run(compute_s_params=True, s_param_freqs=...)` and `forward(port_s11_freqs=...)` read S11 at that plane using the built line impedance, then renormalize it to `impedance`. The load behind the feed absorbs what the device sends back: up to 16 GHz it returns at most 0.012 of the wave on 0.5 mm cells and 0.005 on 1/3 mm (default line). The radii, `pin_length` and `impedance` are static declarations; PEC occupancy elsewhere can be differentiated. The coaxial calculators remain available with their own line layouts and limits.
 
-Uniform mesh, one device, one coax port and no other S-port family; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.
+One device, one coax port and no other S-port family, on a uniform mesh or on a graded one whose cells are uniform throughout the feed; face top or bottom, float32, three-dimensional second-order Yee, CPML on all six faces, no periodic axis or TF/SF. The shell needs at least one whole cell from every lateral absorber, enough axial room for the line, and an NTFF box, when declared, containing the whole port. No conformal PEC, subpixel smoothing, eps_override or sigma_override.
 
-Experimental uniform coax ports: same-line calculator equality, run()/forward() equality, bottom-feed, NTFF-leakage and occupancy-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown.
+Experimental coax ports: same-line calculator equality, run()/forward() equality, equality of uniform and graded meshes, bottom-feed, NTFF-leakage, occupancy-gradient and moving-dimension-gradient checks define the validation scope; the antenna-level result against an independent solver is not yet shown.
 
 ```text
 add_coaxial_port(position, face="top", *, pin_length=0.005,
@@ -315,7 +385,8 @@ add_coaxial_port(position, face="top", *, pin_length=0.005,
 The coaxial calculators build their own line, TEM source, probe planes and
 termination. The port supplies the x/y centre, `face`, the two radii, the
 waveform and `impedance`. `compute_coaxial_two_port` refers S to `impedance` and
-reports the line's TEM impedance as `line_impedances`;
+reports the impedance of the drawn radii as `line_impedances`, which the solved line
+has on every mesh;
 `compute_coaxial_line_reflection` returns Γ at the line and does not use
 `impedance`.
 See the complete example below.
@@ -325,15 +396,16 @@ See the complete example below.
 | Calculator | Signature (key arguments) | Returns |
 |---|---|---|
 | lumped/wire | `run(..., compute_s_params=True, s_param_freqs=None, s_param_n_steps=None)` | `Result.s_params`, `Result.freqs` |
-| lumped/wire, differentiable | `forward(..., port_s11_freqs=freqs)` | `ForwardResult.s_params`, shape (ports, ports, frequencies); only the driven port's column is filled (one driven port per run; a record with two or more is refused), the others are complex NaN |
+| lumped/wire, differentiable | `forward(..., port_s11_freqs=freqs)` | `ForwardResult.s_params`, shape (ports, ports, frequencies); every column is filled. With `ringdown=` (wire ports only), or on a uniform mesh over several devices (where S has no gradient), only the driven port's column is filled, the others are complex NaN, and two or more driven ports are refused |
 | microstrip | `compute_msl_s_matrix(*, n_steps=None, num_periods=40.0, freqs=None, n_freqs=100, enforce_passivity=False, eps_override=None, ...)` | `MSLSMatrixResult` |
 | waveguide | `compute_waveguide_s_matrix(*, n_steps=None, num_periods=20.0, normalize=False, eps_override=None, sigma_override=None, strict_passivity=False, ...)` | `WaveguideSMatrixResult` |
 | coax, one-port | `compute_coaxial_line_reflection(*, termination="short", n_steps=6000, freqs=None, n_freqs=11, cpml_axes=None, probe_count=None, probe_start_cells=None, probe_spacing_cells=None, feed_impedance=None, dut_impedance=None, eps_scale=None, ...)` | `CoaxialLineReflectionResult` |
 | coax, two-port | `compute_coaxial_two_port(*, n_steps=6000, freqs=None, n_freqs=11, cpml_axes=None, probe_count=None, probe_start_cells=None, probe_spacing_cells=None, feed_impedance=None, eps_scale=None, ...)` | `CoaxialTwoPortResult` |
 
 Result fields are listed on [Results & Observables](/rfx/api/results/#s-parameter-results).
-`run(compute_s_params=True)` handles lumped and wire ports only. It does not
-dispatch to the other families.
+`run(compute_s_params=True)` handles lumped and wire ports, and S11 of one coaxial
+port ([above](#ports); experimental, one device). It does not dispatch to the calculators of
+the other families.
 
 **Let rfx choose.** `sim.compute_s_matrix(method=None, **kwargs)` reads the
 registered ports, calls the matching calculator and forwards your keyword
@@ -386,9 +458,7 @@ For waveguides it also audits the setup:
   `record_far_boundary_band_below_cutoff` means the lowest frequency is below
   the port's cutoff, so the check could not be made.
 - `port_index_mirror_asymmetry`: an opposite-facing port pair is not placed
-  symmetrically. A healthy two-port guide always shows the informational
-  `port_index_mirror_known_e_plane_offset` note, so a non-empty report is not a
-  failure.
+  symmetrically.
 - `layout_measured_from_band_low_edge` (information): the band's lowest bin is
   less than 6 % above the port's cutoff, where the guide wavelength changes
   fast with frequency. Size the distance to the far wall and the absorber from
@@ -453,13 +523,19 @@ print(np.abs(refl.s11))
   measures the accuracy at that resolution; a mesh series decides it
   ([Is the mesh fine enough?](/rfx/check/mesh-convergence/)). Coax: at least 4 cells across the annulus. Microstrip: at least 4 cells
   through the substrate (preflight warns below that).
-- **Port reference plane.** A one-cell lumped or wire port reads V at its node
-  and I half a cell toward the line.
+- **Port reference plane.** A lumped or wire port is a resistor of `impedance` ohm in series with its
+  source, across the port's gap. S11 is the reflection of everything else that
+  is connected to that gap, seen from the resistor. That includes the
+  capacitance of the port's own cells and any element drawn on the port's edge.
+  The received wave uses the whole-gap voltage. Its power equals the loss in the port's
+  own resistor only when the voltage divides equally among the edges. The `port_power` meter
+  sums power edge by edge. At an undriven port the resistor loss is the negative of its `accepted` power.
 - **End lines at their ports, not in the CPML.** CPML terminates a guided
   line much less well than a plane wave. Let the ports terminate the line.
 - **Coax results from before the three-axis absorber** (`cpml_axes="z"`, now
   refused) came from a line in a closed metal can and do not reproduce.
-- **Graded meshes.** Coaxial ports raise on a graded mesh. Lumped-port
+- **Graded meshes.** Coaxial ports run in `run()` and `forward()` where the feed's
+  cells are uniform. The coaxial calculators need a uniform mesh. Lumped-port
   S-parameters come from `run(compute_s_params=True)` or
   `forward(port_s11_freqs=...)`. Microstrip and waveguide calculators run there but are
   experimental. See [Support](/rfx/support/).

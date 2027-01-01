@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from typing import NamedTuple
 import jax.numpy as jnp
+from rfx.core.jax_utils import is_tracer
 from rfx.model.waveguide_modes import (
     WaveguidePortConfig,
-    _aperture_dA,
-    _compute_beta,
+    component_areas,
     _compute_mode_impedance,
+    port_dispersion,
 )
+from rfx.measurement.waveguide_power import current_samples
+from rfx.model.waveguide_planes import h_weights
 from rfx.measurement.waveguide_s import (
     _shift_modal_waves,
 )
@@ -24,46 +27,15 @@ def _plane_field(field, cfg: WaveguidePortConfig, plane_index: int):
 
 
 def _plane_h_field(field, cfg: WaveguidePortConfig, plane_index: int):
-    """Extract a tangential H field slice averaged to the E plane along the normal."""
+    """Extract a tangential H field slice interpolated to the E plane along the normal."""
     prev_index = plane_index - 1
+    if cfg.h_weights:
+        below, above = h_weights(cfg, plane_index)
+        return above * _plane_field(field, cfg, plane_index) + below * _plane_field(field, cfg, prev_index)
     return 0.5 * (
         _plane_field(field, cfg, plane_index)
         + _plane_field(field, cfg, prev_index)
     )
-
-
-def _plane_h_field_at_dual(
-    field,
-    cfg: WaveguidePortConfig,
-    plane_index: int,
-    h_offset: tuple[float, float],
-):
-    """Extract H on the normal-averaged plane and optional transverse dual mesh."""
-    base = _plane_h_field(field, cfg, plane_index)
-    if h_offset == (0.0, 0.0):
-        return base
-    out = base
-    for axis, offset in enumerate(h_offset):
-        if offset == 0.0:
-            continue
-        if offset != 0.5:
-            raise ValueError(
-                "h_offset currently supports only 0.0 or 0.5 per axis, "
-                f"got {h_offset!r}"
-            )
-        n = out.shape[axis]
-        plus = jnp.concatenate(
-            [jnp.take(out, jnp.array([0]), axis=axis),
-             jnp.take(out, jnp.arange(n - 1), axis=axis)],
-            axis=axis,
-        )
-        minus = jnp.concatenate(
-            [jnp.take(out, jnp.arange(1, n), axis=axis),
-             jnp.take(out, jnp.array([n - 1]), axis=axis)],
-            axis=axis,
-        )
-        out = 0.25 * (plus + 2.0 * out + minus)
-    return out
 
 
 def modal_voltage(state, cfg: WaveguidePortConfig, x_idx: int,
@@ -71,75 +43,78 @@ def modal_voltage(state, cfg: WaveguidePortConfig, x_idx: int,
     """Modal voltage: V = integral E_t . e_mode dA."""
     e_u_sim = _plane_field(getattr(state, cfg.e_u_component), cfg, x_idx)
     e_v_sim = _plane_field(getattr(state, cfg.e_v_component), cfg, x_idx)
-    dA = _aperture_dA(cfg)
-    return jnp.sum((e_u_sim * cfg.ey_profile + e_v_sim * cfg.ez_profile) * dA)
+    area_u, area_v = component_areas(cfg)
+    return jnp.sum(e_u_sim * cfg.ey_profile * area_u + e_v_sim * cfg.ez_profile * area_v)
 
 
 def modal_current(state, cfg: WaveguidePortConfig, x_idx: int,
                   dx: float) -> jnp.ndarray:
     """Modal current: I = integral H_t . h_mode dA.
 
-    H is averaged between x_idx-1 and x_idx to co-locate with E
+    H is interpolated between x_idx-1 and x_idx to co-locate with E
     on the Yee grid (H sits at x+1/2, E sits at x).
     """
-    h_u_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_u_component), cfg, x_idx, cfg.h_offset,
-    )
-    h_v_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_v_component), cfg, x_idx, cfg.h_offset,
-    )
-    dA = _aperture_dA(cfg)
-    return jnp.sum((h_u_sim * cfg.hy_profile + h_v_sim * cfg.hz_profile) * dA)
+    h_u_sim = _plane_h_field(getattr(state, cfg.h_u_component), cfg, x_idx)
+    h_v_sim = _plane_h_field(getattr(state, cfg.h_v_component), cfg, x_idx)
+    area_u, area_v = component_areas(cfg)
+    return jnp.sum(h_u_sim * cfg.hy_profile * area_v + h_v_sim * cfg.hz_profile * area_u)
 
 
 def mode_self_overlap(cfg: WaveguidePortConfig, dx: float) -> float:
-    """Mode self-overlap: C = ∫∫ (e_mode × h*_mode) · n̂ dA.
+    """Mode self-overlap: C = ∫∫ (e_mode × h_mode) · n̂ dA, positive for each guide axis.
 
-    For x-normal: (e_mode × h_mode) · x̂ = ey*hz - ez*hy.
-    Returns a positive real scalar for a properly defined mode.
+    The two transverse axes of the profiles and the guide axis are
+    right-handed for guides along x and z and left-handed along y.
     """
-    cross = (cfg.ey_profile * cfg.hz_profile
-             - cfg.ez_profile * cfg.hy_profile)
-    dA = _aperture_dA(cfg)
-    return float(jnp.sum(cross * dA))
+    area_u, area_v = component_areas(cfg)
+    turn = -1. if cfg.normal_axis == "y" else 1.
+    overlap = turn * jnp.sum(
+        cfg.ey_profile * cfg.hz_profile * area_u - cfg.ez_profile * cfg.hy_profile * area_v)
+    return overlap if is_tracer(overlap) else float(overlap)
 
 
 def overlap_modal_amplitude(
-    state, cfg: WaveguidePortConfig, x_idx: int, dx: float,
+    state, cfg: WaveguidePortConfig, x_idx: int, dx: float, *, freq: float | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Forward/backward modal amplitudes via overlap integral.
+    """Modal voltages at one instant of the waves that travel up and down the guide axis.
 
-    Uses the Lorentz reciprocity overlap:
-      P1 = ∫∫ (E_sim × H*_mode) · n̂ dA
-      P2 = ∫∫ (E*_mode × H_sim) · n̂ dA
-      a_forward  = (P1 + P2) / (2 * C_mode)
-      a_backward = (P1 - P2) / (2 * C_mode)
+    With V = ∫ E · e_mode dA, I = ∫ H · h_mode dA and the wave impedance Z of
+    the mode on this mesh:
 
-    For x-normal port with n̂ = x̂:
-      (E × H_mode) · x̂ = Ey_sim * Hz_mode - Ez_sim * Hy_mode
-      (E_mode × H) · x̂ = Ey_mode * Hz_sim - Ez_mode * Hy_sim
+      a_forward  = (V + Z I) / (2 C_mode)
+      a_backward = (V - Z I) / (2 C_mode)
 
-    Returns (a_forward, a_backward) as scalars.
+    One instant holds no frequency, so Z is taken at ``freq`` in Hz, by
+    default the centre frequency of the port's drive. The state holds H half
+    a time step before E; the slope of the voltage along the guide brings I to
+    the instant of V. The split is exact for a wave of that frequency.
+    Outside the propagation band no wave travels: a ``ValueError``, or NaN where ``freq``
+    is traced.
     """
-    e_u_sim = _plane_field(getattr(state, cfg.e_u_component), cfg, x_idx)
-    e_v_sim = _plane_field(getattr(state, cfg.e_v_component), cfg, x_idx)
-    h_u_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_u_component), cfg, x_idx, cfg.h_offset,
-    )
-    h_v_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_v_component), cfg, x_idx, cfg.h_offset,
-    )
-
-    dA = _aperture_dA(cfg)
-    p1 = jnp.sum((e_u_sim * cfg.hz_profile - e_v_sim * cfg.hy_profile) * dA)
-    p2 = jnp.sum((cfg.ey_profile * h_v_sim - cfg.ez_profile * h_u_sim) * dA)
-
-    c_mode = mode_self_overlap(cfg, dx)
-    safe_c = max(abs(c_mode), 1e-30)
-
-    a_fwd = (p1 + p2) / (2.0 * safe_c)
-    a_bwd = (p1 - p2) / (2.0 * safe_c)
-    return a_fwd, a_bwd
+    freq = cfg.src_fcen if freq is None else freq
+    freqs = jnp.asarray([freq], dtype=jnp.result_type(cfg.freqs, jnp.float32))
+    dispersion = port_dispersion(cfg, freqs, plane=x_idx)
+    travels = dispersion.travels[0]
+    if not is_tracer(travels) and not travels:
+        reason = ("at or above the mesh propagation limit" if dispersion.at_mesh_limit[0] else
+                  f"not above the mode's cutoff of {float(cfg.f_cutoff):g} Hz")
+        raise ValueError(
+            f"overlap_modal_amplitude: freq={float(freq):g} Hz is {reason}, so no wave of this mode travels. "
+            "Choose a frequency in the propagation band or refine the axial mesh.")
+    down, up, mean = current_samples(cfg, x_idx, freqs)
+    down, up, mean = down[0]**2, up[0]**2, mean[0].real
+    z_mode = jnp.real(_compute_mode_impedance(
+        freqs, cfg.f_cutoff, cfg.mode_type, medium=cfg.medium, dt=cfg.dt, dx=dispersion.pitch, dispersion=dispersion)[0])
+    voltage = modal_voltage(state, cfg, x_idx, dx)
+    late = jnp.where(travels, z_mode, 0.) / jnp.where(travels, mean, 1.) * modal_current(state, cfg, x_idx, dx)
+    slope = (modal_voltage(state, cfg, x_idx + 1, dx) - modal_voltage(state, cfg, x_idx - 1, dx)
+             - voltage * (up.real - down.real))
+    turn = jnp.where(travels, jnp.pi * freqs[0] * cfg.dt, 0.)
+    along = jnp.where(travels, up.imag + down.imag, 1.)
+    current = (late - jnp.sin(turn) * slope / along) / jnp.cos(turn)
+    scale = 2.0 * mode_self_overlap(cfg, dx)
+    forward, backward = (voltage + current) / scale, (voltage - current) / scale
+    return jnp.where(travels, forward, jnp.nan), jnp.where(travels, backward, jnp.nan)
 
 
 def update_waveguide_port_probe(cfg: WaveguidePortConfig, state,
@@ -185,18 +160,14 @@ def _overlap_cross_products(
 
     Returns (P1, P2) as scalars.
     """
-    dA = _aperture_dA(cfg)
+    area_u, area_v = component_areas(cfg)
     e_u_sim = _plane_field(getattr(state, cfg.e_u_component), cfg, x_idx)
     e_v_sim = _plane_field(getattr(state, cfg.e_v_component), cfg, x_idx)
-    h_u_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_u_component), cfg, x_idx, cfg.h_offset,
-    )
-    h_v_sim = _plane_h_field_at_dual(
-        getattr(state, cfg.h_v_component), cfg, x_idx, cfg.h_offset,
-    )
+    h_u_sim = _plane_h_field(getattr(state, cfg.h_u_component), cfg, x_idx)
+    h_v_sim = _plane_h_field(getattr(state, cfg.h_v_component), cfg, x_idx)
 
-    p1 = jnp.sum((e_u_sim * cfg.ey_profile + e_v_sim * cfg.ez_profile) * dA)
-    p2 = jnp.sum((h_u_sim * cfg.hy_profile + h_v_sim * cfg.hz_profile) * dA)
+    p1 = jnp.sum(e_u_sim * cfg.ey_profile * area_u + e_v_sim * cfg.ez_profile * area_v)
+    p2 = jnp.sum(h_u_sim * cfg.hy_profile * area_v + h_v_sim * cfg.hz_profile * area_u)
 
     return p1, p2
 
@@ -235,21 +206,18 @@ def update_overlap_dft(
 def _overlap_to_waves(
     p1_dft: jnp.ndarray,
     p2_dft: jnp.ndarray,
-    z_mode: jnp.ndarray,
+    cfg: WaveguidePortConfig,
+    plane: int,
     c_stored: float,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Convert overlap cross-product DFTs to forward/backward modal amplitudes.
+    """Convert the overlap cross-product DFTs of one plane to forward/backward modal amplitudes.
 
-    a_fwd(f) = 0.5 * (P1(f) + Z_mode(f) * P2(f)) / C_stored
-    a_bwd(f) = 0.5 * (P1(f) - Z_mode(f) * P2(f)) / C_stored
-
-    The Z_mode scaling compensates for the stored h_mode profiles being
-    un-normalized by impedance (h_stored = Z_mode * H_mode_physical).
+    The voltage waves of ``modal_waves`` over the self-overlap C_stored of the mode.
     """
+    from rfx.measurement.waveguide_power import modal_waves
     safe_c = max(abs(c_stored), 1e-30)
-    a_fwd = 0.5 * (p1_dft + z_mode * p2_dft) / safe_c
-    a_bwd = 0.5 * (p1_dft - z_mode * p2_dft) / safe_c
-    return a_fwd, a_bwd
+    a_fwd, a_bwd = modal_waves(cfg, p1_dft, p2_dft, plane)
+    return a_fwd / safe_c, a_bwd / safe_c
 
 
 def extract_waveguide_sparams_overlap(
@@ -281,26 +249,17 @@ def extract_waveguide_sparams_overlap(
         S-parameters at the (optionally shifted) planes.
     """
     from rfx.measurement.waveguide_s import require_probe_medium
-    from rfx.measurement.waveguide_power import power_wave_ratio, warn_power_waves
+    from rfx.measurement.waveguide_power import beta_beside, power_wave_ratio, warn_power_waves
     require_probe_medium(cfg)
-    beta = _compute_beta(cfg.freqs, cfg.f_cutoff, dt=cfg.dt, dx=cfg.dx, medium=cfg.medium)
-    z_mode = _compute_mode_impedance(
-        cfg.freqs,
-        cfg.f_cutoff,
-        cfg.mode_type,
-        medium=cfg.medium,
-        dt=cfg.dt,
-        dx=cfg.dx,
-    )
     c_stored = mode_self_overlap(cfg, cfg.dx)
     p2_ref = acc.p2_ref_dft
     p2_probe = acc.p2_probe_dft
 
     fwd_ref, bwd_ref = _overlap_to_waves(
-        acc.p1_ref_dft, p2_ref, z_mode, c_stored
+        acc.p1_ref_dft, p2_ref, cfg, cfg.ref_x, c_stored
     )
     fwd_probe, bwd_probe = _overlap_to_waves(
-        acc.p1_probe_dft, p2_probe, z_mode, c_stored
+        acc.p1_probe_dft, p2_probe, cfg, cfg.probe_x, c_stored
     )
 
     if cfg.direction.startswith("+"):
@@ -311,21 +270,19 @@ def extract_waveguide_sparams_overlap(
         a_inc_probe = bwd_probe
 
     step_sign = 1 if cfg.direction.startswith("+") else -1
-    a_inc_ref, a_out_ref = _shift_modal_waves(a_inc_ref, a_out_ref, beta, ref_shift, step_sign)
+    a_inc_ref, a_out_ref = _shift_modal_waves(
+        a_inc_ref, a_out_ref, beta_beside(cfg, cfg.ref_x, ref_shift), ref_shift, step_sign)
     a_inc_probe, _ = _shift_modal_waves(
         a_inc_probe,
         jnp.zeros_like(a_inc_probe),
-        beta,
+        beta_beside(cfg, cfg.probe_x, probe_shift),
         probe_shift,
         step_sign,
     )
 
-    safe_ref = jnp.where(
-        jnp.abs(a_inc_ref) > 0, a_inc_ref, jnp.ones_like(a_inc_ref)
-    )
     warn_power_waves([cfg])
-    s11 = power_wave_ratio(a_out_ref, safe_ref, cfg, cfg)
-    s21 = power_wave_ratio(a_inc_probe, safe_ref, cfg, cfg)
+    s11 = power_wave_ratio(a_out_ref, a_inc_ref, cfg, cfg)
+    s21 = power_wave_ratio(a_inc_probe, a_inc_ref, cfg, cfg)
 
     return s11, s21
 

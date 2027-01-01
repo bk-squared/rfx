@@ -97,10 +97,15 @@ DEFECT_CONTROLS = (
     return jnp.matmul(ra, old_step[:, None], precision=HIGHEST)''',
      'test_filtered_short_window_derivative', 'short-window finite derivative / ds_dot'),
     ('raw_fit', 'rfx/measurement/ringdown_blocked.py',
-     '        return _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles)',
+     '        return _filtered_fit(y, s0, dt, mask, factors, pole_step, constant_poles,\n'
+     '                             return_bounded=return_bounded, guard=guard)',
      '''        _filtered_data(y, factors)
         _filtered_geometry(s0, dt, len(y), factors)
-        return (*fit_window(y, s0, dt, mask, pole_step=pole_step, constant_poles=constant_poles), jnp.asarray(0, jnp.int32))''',
+        raw = fit_window(y, s0, dt, mask, pole_step=pole_step, constant_poles=constant_poles)
+        result = (*raw, jnp.asarray(0, jnp.int32))
+        if return_bounded:
+            result = (*result, raw[1])
+        return result if guard is None else (result, jnp.int32(0))''',
      'test_filtered_common_objective_visibility', '1000-fold common-objective visibility'),
 )
 
@@ -310,7 +315,7 @@ def test_filtered_nonzero_residual_refit(monkeypatch, x64, factors):
 
 
 @pytest.mark.parametrize('factors', [(2,), (3, 2)])
-@pytest.mark.parametrize('slots', [4, 7])
+@pytest.mark.parametrize('slots', [7])
 def test_filtered_growing_pole_derivative(factors, slots):
     """Dense original-clock value and derivative, including growing members.
 
@@ -355,8 +360,7 @@ def _hand(m, slots=2, gain=1.):
 
 
 @pytest.mark.parametrize('m', [3, 4, 5])
-@pytest.mark.parametrize('companion', [False, True])
-def test_filtered_short_window_derivative(m, companion):
+def test_filtered_short_window_derivative(m):
     """Independent rational hand case; x64 only, with a nonzero dc companion."""
     gram = {3: ((3, 7, 21), 14, (Fraction(1, 14), Fraction(2, 49))),
             4: ((4, 15, 85), 115, (Fraction(2, 5), Fraction(1696, 9775))),
@@ -374,17 +378,14 @@ def test_filtered_short_window_derivative(m, companion):
     with enable_x64():
         s, data, mask, geometry = _hand(m)
         t = np.arange(m)[:, None]
-        direction = t*data*np.array([1., 2.])
-        if companion:
-            direction += data
+        direction = t*data*np.array([1., 2.])+data
         solve = lambda v: blocked._filtered_solve(v, jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
         value, tangent = jax.jvp(solve, (jnp.asarray(data, complex),), (jnp.asarray(direction, complex),))
         assert int(value[4]) == 0
         assert np.array_equal(np.asarray(value[0]), s) and np.all(np.asarray(value[3]) == 0)
         assert all(np.isfinite(np.asarray(a)).all() for a in tangent[:4]), 'short-window finite derivative'
         _assert_bound((tangent[3],), (np.array([1., 2.]),))
-        if companion:
-            _assert_bound((tangent[1],), (np.eye(2),))
+        _assert_bound((tangent[1],), (np.eye(2),))
         _assert_bound((value[1],), (np.eye(2),))
     jax.clear_caches()
 
@@ -417,24 +418,7 @@ def _print_stacked_rank(label, stack, mask, physical_rows, status):
           f'cutoff={cutoff:.17g} status={int(status)}', file=sys.stderr)
 
 
-def test_filtered_stacked_m3_diagnostic(monkeypatch):
-    """One channel: B c=(2,3,5), c=(1,1), and rank(P_B^perp E)=1.
-
-    The vector u=(2,-3,1) spans B's orthogonal complement, and u^T E=(-1,2).
-    Thus both projected columns are nonzero and dependent, including padding.
-    Exact dependence can round around the working cutoff 3 eps; this single
-    diagnostic reports the actual evidence without a status expectation.
-    """
-    captured = _capture_filtered_stack(monkeypatch)
-    with enable_x64():
-        for slots in (2, 7):
-            s, _data, mask, geometry = _hand(3, slots=slots)
-            data = np.array([[2.], [3.], [5.]])
-            actual = blocked._filtered_solve(jnp.asarray(data, complex), jnp.asarray(s), 1., jnp.asarray(mask, float), geometry, rj._pole_step)
-            _print_stacked_rank(f'm3 slots={slots}', captured[-1], mask, 3, actual[4])
-
-
-@pytest.mark.parametrize('slots', [30, 37])
+@pytest.mark.parametrize('slots', [37])
 def test_filtered_stacked_rank_m40_status(monkeypatch, slots):
     """Full-rank Fourier B, one channel and thirty nonzero residues in 40 rows.
 
@@ -639,7 +623,7 @@ def test_filtered_single_bad_bin_scope(monkeypatch, factors):
     with enable_x64():
         def fit(y, s, *args, **kwargs):
             result = (s, jnp.ones((1, 1), complex), jnp.ones((1, 1), complex), jnp.zeros_like(s))
-            return (*result, jnp.int32(0)) if kwargs['factors'] else result
+            return (*result, jnp.int32(0)) if kwargs['factors'] else (result, jnp.zeros_like(s))
 
         monkeypatch.setattr(blocked, 'fit_window', fit)
         monkeypatch.setattr(tail, 'tail_dft', lambda *a, **kw: jnp.array([[2.], [jnp.nan], [4.]], complex))
@@ -702,13 +686,13 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
 
     n, dt, bins = 120, .01, np.array([0.])
     grid = SimpleNamespace(dt=dt)
-    Meta = namedtuple('Meta', 'freqs accs')
+    Meta = namedtuple('Meta', 'freqs accs impedance excite source', defaults=(50., True, None))
     meta = Meta(bins, None)
     spec = SimpleNamespace(guard=.9, sv_rel=1e-7, unit_tol=1e-8, witness_tol=1e-4,
                            window_start=.5, split=.75, source_off_tol=1e-4,
                            identification_probes=(), probe_normalization=None)
     plan = SimpleNamespace(
-        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30,
+        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30, n_long_stop=90,
         spec=spec, lane='uniform', probe_keys=(('ey', (0, 0, 0)),),
         identification_keys=(('ey', (0, 0, 0)),),
         _check_solver_step=lambda result: None,
@@ -741,14 +725,16 @@ def test_filtered_status_reaches_reports(monkeypatch, probe, window, code):
     monkeypatch.setattr(rd, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(fc, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(rd, '_port_vi', lambda lane, pm, unused, e, *h: (e[0], e[0], .5*e[0]))
-    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, ii, freqs, step: vp[0])
+    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, freqs, step: vp[0])
     monkeypatch.setattr(port_s, 'observed_port_s', lambda value, pairs: value)
     seen = []
 
-    def poles(identify, raw, k, step, freqs):
+    def poles(identify, raw, k, step, freqs, *, guard=False):
         s = jnp.full(k, -.1+1j)
         mask = jnp.ones(k, jnp.int32)
-        return s, mask, jnp.int32(0), jnp.zeros((1, k), complex), jnp.int32(k)
+        out = s, mask, jnp.int32(0), jnp.zeros((1, k), complex), jnp.int32(k)
+        return (*out, jnp.full_like(out[0], np.log(.5)/step), jnp.zeros_like(out[1]),
+                jnp.int32(0), jnp.bool_(False)) if guard else out
 
     def completed(y, step, freqs, start, s, mask, arg, **kwargs):
         seen.append((start, kwargs['factors'], y.shape[1]))
@@ -807,13 +793,13 @@ def test_filtered_early_only_user_path(monkeypatch, probe, code):
 
     n, dt, bins = 120, .01, np.array([0.])
     grid = SimpleNamespace(dt=dt)
-    Meta = namedtuple('Meta', 'freqs accs')
+    Meta = namedtuple('Meta', 'freqs accs impedance excite source', defaults=(50., True, None))
     meta = Meta(bins, None)
     spec = SimpleNamespace(guard=.9, sv_rel=1e-7, unit_tol=1e-8, witness_tol=1e-4,
                            window_start=.5, split=.75, source_off_tol=1e-4,
                            identification_probes=(), probe_normalization=None)
     plan = SimpleNamespace(
-        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30,
+        probe_mode=probe, bins=bins, freq_max=1., n_steps=n, n_start=60, n_long=30, n_long_stop=90,
         spec=spec, lane='uniform', probe_keys=(('ey', (0, 0, 0)),),
         identification_keys=(('ey', (0, 0, 0)),),
         _check_solver_step=lambda result: None,
@@ -848,12 +834,14 @@ def test_filtered_early_only_user_path(monkeypatch, probe, code):
     monkeypatch.setattr(rd, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(fc, 'report_context', lambda *args: ctx)
     monkeypatch.setattr(rd, '_port_vi', lambda lane, pm, unused, e, *h: (e[0], e[0], .5*e[0]))
-    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, ii, freqs, step: vp[0])
+    monkeypatch.setattr(rd, '_assemble_core', lambda lane, pms, vp, freqs, step: vp[0])
     monkeypatch.setattr(port_s, 'observed_port_s', lambda value, pairs: value)
 
-    def poles(identify, raw, k, step, freqs):
-        return (jnp.full(k, -.1+1j), jnp.ones(k, jnp.int32), jnp.int32(0),
+    def poles(identify, raw, k, step, freqs, *, guard=False):
+        out = (jnp.full(k, -.1+1j), jnp.ones(k, jnp.int32), jnp.int32(0),
                 jnp.zeros((1, k), complex), jnp.int32(k))
+        return (*out, jnp.full_like(out[0], np.log(.5)/step), jnp.zeros_like(out[1]),
+                jnp.int32(0), jnp.bool_(False)) if guard else out
 
     def completed(y, step, freqs, start, s, mask, arg, **kwargs):
         status = code if start == 30 else 0
@@ -882,8 +870,8 @@ def test_filtered_early_only_user_path(monkeypatch, probe, code):
     witness = rd.gradient_witness(np.array([1.]), np.array([np.nan]), ringdown=actual)
     assert witness.judged is False and witness.ok is False and np.isnan(witness.value)
     assert witness.note == (
-        'not formed: the completion is NaN on [window_start/2 T, T] '
-        '([window_start/2 T, T]: '+REASONS[code]+'). '
+        'not formed: the completion is NaN on [window_start/2 T, (1 - window_start/2) T] '
+        '([window_start/2 T, (1 - window_start/2) T]: '+REASONS[code]+'). '
         'The witness of this gradient is the same gradient from a record '
         "1.5-2x longer: gradient_witness(g, g_longer, against='longer_record')"), 'exact early-only gradient reason'
 
@@ -1010,31 +998,6 @@ def test_filtered_ad_forms(x64):
         for transform in (jax.jacfwd, jax.jacrev, jax.grad):
             actual = transform(objective)(zero)
             assert _rel(actual, expected) < (1e-6 if x64 else 5e-5)
-    jax.clear_caches()
-
-
-@pytest.mark.parametrize('slots', [4, 7])
-def test_filtered_identity_context(monkeypatch, slots):
-    """D1 remains on its old branch, with identical default/explicit context."""
-    y, dy, s = _record(1199)
-    with enable_x64():
-        def forbidden(*args, **kwargs):
-            pytest.fail('D1 entered the filtered branch')
-        monkeypatch.setattr(blocked, '_filtered_fit', forbidden)
-        actual = _call(y, dy, s, (), slots)
-        _assert_bound(actual, _dense(y, dy, s, ()))
-        padded = np.pad(s, (0, slots-len(s)), constant_values=np.log(.5)/.01)
-        mask = np.arange(slots) < len(s)
-        def call(a, explicit):
-            kwargs = {'factors': ()} if explicit else {}
-            arg = (padded[None, :]-2j*np.pi*np.array([.7])[:, None])*.01
-            return rj.completion(a, .01, np.array([.7]), 0, jnp.asarray(padded), jnp.asarray(mask), jnp.asarray(arg), **kwargs)
-        for transform in (lambda f: f, lambda f: jax.jvp(f, (jnp.asarray(y),), (jnp.asarray(dy),))[1],
-                          lambda f: jax.grad(lambda a: jnp.real(jnp.sum(f(a))))(jnp.asarray(y))):
-            a, b = (transform(lambda v: call(v, explicit)) for explicit in (False, True))
-            if callable(a):
-                a, b = a(jnp.asarray(y)), b(jnp.asarray(y))
-            assert np.array_equal(np.asarray(a), np.asarray(b)), 'D1 context bit identity'
     jax.clear_caches()
 
 

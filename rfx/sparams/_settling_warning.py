@@ -25,6 +25,20 @@ def _memory_only_reason(reason: str) -> bool:
     return False
 
 
+def growing_pole_text(poles) -> str:
+    """Say that the recorded fields grow, and name up to three growing poles."""
+    named = "; ".join(
+        f"{pole['frequency_hz'] / 1e9:.6g} GHz, e-folding {pole['e_folding_steps']:,.6g} steps, "
+        f"max share {pole['max_share']:.6g}"
+        for pole in poles[:3])
+    if len(poles) > 3:
+        named += f"; and {len(poles) - 3} more"
+    return ("The recorded fields contain a term growing after the source ended. "
+            "A passive structure cannot gain energy after its source ends. "
+            "A longer record carries a larger error from this term. "
+            f"Growing poles (largest growth first): {named}. ")
+
+
 def _warn_if_ringdown_truncated(
     settling_db: np.ndarray,
     port_names: tuple,
@@ -39,12 +53,16 @@ def _warn_if_ringdown_truncated(
 ) -> None:
     """Warn for excessive pole tails or concrete undetermined witnesses."""
     from rfx.sparams._common import settling_verdict, _SETTLING_WITNESS_DB
+    from rfx.measurement.settling_bins import eligible_values
 
     values = np.atleast_1d(np.asarray(settling_db, dtype=float))
     hot = np.array([settling_verdict(v) == "fail" for v in values], dtype=bool)
     unknown = np.zeros(len(values), dtype=bool)
     if witnesses is not None:
         for i, row in enumerate(witnesses):
+            if i < len(values) and row.get('selection') == 'withheld':
+                hot[i] = False
+                continue
             if i < len(values) and 'share_per_bin' in row and 'traced' not in row['reason']:
                 unknown[i] = row['status'] in {'undetermined', 'absent'}
     hot |= unknown
@@ -65,8 +83,8 @@ def _warn_if_ringdown_truncated(
         label = f"port {port_names[i] if i < len(port_names) else i} driven"
         if witnesses is not None and i < len(witnesses):
             row = witnesses[i]
-            error = np.asarray(row.get('record_end_error_per_bin', ()))
-            kappa = np.asarray(row.get('kappa_per_bin', ()))
+            error = eligible_values(row, 'record_end_error_per_bin')
+            kappa = eligible_values(row, 'kappa_per_bin')
             if error.size and kappa.size:
                 label += f", e_Q {float(np.max(error)):.8g}, kappa_Q {float(np.max(kappa)):.8g}"
         return label
@@ -76,7 +94,7 @@ def _warn_if_ringdown_truncated(
          if unknown[i] else f"{_label(i)}: {values[i]:+.1f} dB")
         for i in np.flatnonzero(hot)
     )
-    from rfx.measurement.record_end import merge_growing_poles
+    from rfx.measurement.ringdown_resolution import merge_growing_poles
 
     poles = merge_growing_poles(*(witnesses[i].get('growing_poles', ())
                                  for i in np.flatnonzero(hot)
@@ -96,7 +114,7 @@ def _warn_if_ringdown_truncated(
         verdict = "cannot judge (identification refused by the memory bound)"
     advice = ("Check identification before quoting " if memory_refused else
               f"Increase {knob} and check identification before quoting ")
-    drive = max((float(np.max(row['drive_share_per_bin'])) for i, row in enumerate(witnesses or ())
+    drive = max((float(np.max(eligible_values(row, 'drive_share_per_bin'))) for i, row in enumerate(witnesses or ())
                  if i < len(hot) and hot[i] and len(row.get('drive_share_per_bin', ()))), default=0.)
     if drive > 0 and not poles:
         advice = (f"Up to {drive:.3g} of that share is the port's known drive beyond the record (a waveguide "
@@ -104,18 +122,7 @@ def _warn_if_ringdown_truncated(
                   "energy and does not judge this per-bin budget, and until_identified does not yet admit "
                   "waveguide ports. " + advice)
     if poles:
-        named = "; ".join(
-            f"{pole['frequency_hz'] / 1e9:.6g} GHz, e-folding {pole['e_folding_steps']:,.6g} steps, "
-            f"max share {pole['max_share']:.6g}"
-            for pole in poles[:3])
-        if len(poles) > 3:
-            named += f"; and {len(poles) - 3} more"
-        advice = (
-            "The recorded fields contain a term growing after the source ended. "
-            "A passive structure cannot gain energy after its source ends. "
-            "A longer record carries a larger error from this term. "
-            f"Growing poles (largest growth first): {named}. "
-            "No passing value witness supports quoting ")
+        advice = growing_pole_text(poles) + "No passing value witness supports quoting "
     warnings.warn(
         f"ring-down settling witness {verdict} (pole-tail amplitude threshold "
         f"{_SETTLING_WITNESS_DB:.0f} dB): {per_run}. The {record} "

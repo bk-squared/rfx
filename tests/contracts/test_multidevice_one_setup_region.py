@@ -57,6 +57,7 @@ X64_OFF_RETURNS_32_BIT = {
     'grid.dx_arr_f64': 'one float32 ULP of |eager|',
     'grid.dy_arr_f64': 'one float32 ULP of |eager|',
     'grid.dz_f64': 'one float32 ULP of |eager|',
+    'settling_witness.freqs_hz': 'one float32 ULP of |eager|',
     'current_moment_monitor.centres': 'one float32 ULP of |eager|',
     'current_moment_monitor.block_key': 'equal values',
 }

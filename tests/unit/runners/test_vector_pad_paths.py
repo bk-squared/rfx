@@ -37,17 +37,19 @@ NOT_BITWISE = {
 }
 
 
-COAX_TARGETS = ('aligned', 'odd', 'aligned_slow')
+COAX_TARGETS = ('odd', 'aligned_slow')
 COAX_STEPS = 300
 
 
-def _coax_scene():
+def _coax_scene(*, shorted=True):
     dx = .0005
     sim = Simulation(freq_max=10e9, domain=(.0115, .0115, .052), dx=dx,
                      boundary='cpml', cpml_layers=4, snap='declared')
-    disc = Cylinder(center=(.006, .006, .002 - dx / 2), radius=.0035, height=dx, axis='z')
-    sim.add(disc, material='pec')
-    sim.add_coaxial_port((.006, .006, .002), face='top', pin_length=dx, terminates=disc)
+    load = {}
+    if shorted:
+        load['terminates'] = Cylinder(center=(.006, .006, .002 - dx / 2), radius=.0035, height=dx, axis='z')
+        sim.add(load['terminates'], material='pec')
+    sim.add_coaxial_port((.006, .006, .002), face='top', pin_length=dx, **load)
     assert tuple(sim._build_grid().shape) == (32, 32, 113)
     return sim
 
@@ -159,7 +161,8 @@ def test_coax_port_until_decay_padded(target, monkeypatch):
 
 
 def _coax_forward_records(target, n_steps):
-    sim = _coax_scene()
+    """The open end: metal in the cell before the aperture moves S. Behind a short no field reaches it."""
+    sim = _coax_scene(shorted=False)
     shape = sim._build_grid().shape
 
     def objective(value):

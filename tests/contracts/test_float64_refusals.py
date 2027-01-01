@@ -1,48 +1,38 @@
 """Precision combination contracts: rfx#2613 (PR A)."""
 import pytest
 
-from rfx import GaussianPulse, Simulation
+from rfx import Simulation
 from tests._x64_compat import enable_x64
 
 
-def precision_scene(kind, precision):
-    if kind == 'upml':
-        sim = Simulation(freq_max=6e9, domain=(.04, .03, .026), dx=.0005,
-                         cpml_layers=8, boundary='upml', precision=precision)
-        sim.add_source((.00985, .01235, .01085), 'ez', waveform=GaussianPulse(f0=3e9))
-        sim.add_probe((.03035, .01785, .01435), 'ez')
-    else:
-        domain = (.12, .12, .008)
-        sim = Simulation(freq_max=5e9, domain=domain, dx=.004,
-                         cpml_layers=8, boundary='cpml', precision=precision)
-        sim.add_tfsf_source(f0=5e9, bandwidth=.2, amplitude=1., margin=3,
-                            polarization='ez', angle_deg=30.)
-        sim.add_probe((.04, .06, .003), 'ez')
+def oblique_scene(precision):
+    sim = Simulation(freq_max=5e9, domain=(.12, .12, .008), dx=.004,
+                     cpml_layers=8, boundary='cpml', precision=precision)
+    sim.add_tfsf_source(f0=5e9, bandwidth=.2, amplitude=1., margin=3,
+                        polarization='ez', angle_deg=30.)
+    sim.add_probe((.04, .06, .003), 'ez')
     return sim
 
 
 @pytest.mark.parametrize('entry', ['run', 'forward'])
-@pytest.mark.parametrize('kind,words', [('upml', 'float32 UPML update'),
-                                      ('oblique', 'complex64 fields')])
-def test_float64_combination_refused(entry, kind, words):
+def test_float64_oblique_plane_wave_refused(entry):
     """rfx#2613: both public entries refuse before stepping, without tracker text."""
     with enable_x64():
-        sim = precision_scene(kind, 'float64')
-        with pytest.raises(NotImplementedError, match=words) as error:
+        sim = oblique_scene('float64')
+        with pytest.raises(NotImplementedError, match='complex64 fields') as error:
             getattr(sim, entry)(n_steps=1)
         assert "precision='float32'" in str(error.value)
         assert '#' not in str(error.value)
 
 
-@pytest.mark.parametrize('kind', ['upml', 'oblique'])
-@pytest.mark.parametrize('precision', ['float32', 'mixed'])
-def test_lower_precision_still_admitted(kind, precision):
-    """rfx#2613: the new combination rule applies only to float64 declarations."""
+def test_an_oblique_plane_wave_runs_in_float32_only():
+    """rfx#2613: the complex fields of a Bloch cell are complex64, which is neither float64 nor half precision."""
     from rfx.runners._admission import admit
     with enable_x64():
-        sim = precision_scene(kind, precision)
-        admit(sim, 'run_uniform')
-        admit(sim, 'fwd_uniform')
+        for lane in ('run_uniform', 'fwd_uniform'):
+            admit(oblique_scene('float32'), lane)
+            with pytest.raises(NotImplementedError, match="precision='mixed' with oblique Bloch"):
+                admit(oblique_scene('mixed'), lane)
 
 
 def test_supported_boundary_field_storage_dtype(monkeypatch):
@@ -58,16 +48,3 @@ def test_supported_boundary_field_storage_dtype(monkeypatch):
         result = sim.run(n_steps=2, skip_preflight=True, compute_s_params=False)
     assert all(np.asarray(getattr(result.state, c)).dtype == np.dtype('float64')
                for c in ('ex', 'ey', 'ez', 'hx', 'hy', 'hz'))
-
-
-@pytest.mark.parametrize("entry", ["Rg", "Fg"])
-def test_graded_float64_upml_refused(entry, before_step):
-    """Graded meshes refuse UPML before checking the update's precision."""
-    import numpy as np
-    from tests.admission import solve
-
-    with enable_x64():
-        sim = Simulation(10e9, (.010,)*3, dx=.001, boundary="upml", cpml_layers=2,
-                         precision="float64", dz_profile=np.full(10, .001))
-        with pytest.raises(ValueError, match="boundary='upml' does not support.*non-uniform"):
-            solve(sim, entry)

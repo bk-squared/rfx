@@ -164,3 +164,13 @@ def fresnel_r_te(angle_deg: float, eps_r: float) -> float:
     r_te = (n1 * np.cos(theta) - n2 * np.cos(theta_t)) / \
            (n1 * np.cos(theta) + n2 * np.cos(theta_t))
     return float(abs(r_te))
+
+
+def fresnel_r_tm(angle_deg: float, eps_r: float) -> float:
+    """Magnitude of vacuum to lossless dielectric TM reflection."""
+    if not np.isfinite(eps_r) or eps_r <= 0 or not abs(angle_deg) < 90:
+        raise ValueError("TM reflection requires positive finite eps_r and |angle_deg| < 90.")
+    theta = np.radians(angle_deg)
+    normal = np.sqrt(complex(eps_r - np.sin(theta) ** 2))
+    incident = eps_r * np.cos(theta)
+    return float(abs((normal - incident) / (normal + incident)))

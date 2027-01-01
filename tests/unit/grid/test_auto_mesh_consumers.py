@@ -41,6 +41,27 @@ def test_mesh_planning_and_export_use_solver_timestep_and_domain():
     assert "NonUniformGrid" in repr(sim)
 
 
+@pytest.mark.parametrize("walls", ["pec", "periodic"])
+def test_a_saved_automatic_cell_size_is_the_one_the_model_ran_on(walls):
+    import json
+    from rfx.boundaries.spec import BoundarySpec
+    from rfx.interop import design_to_json, simulation_from_design
+
+    side = .0133
+    boundary = "pec" if walls == "pec" else BoundarySpec(x="periodic", y="periodic", z="pec")
+    sim = Simulation(freq_max=12e9, domain=(side, side, side), boundary=boundary)
+    sim.add_material("fill", eps_r=3.)
+    sim.add(Box((0, 0, 0), (side, side, side)), material="fill")
+    sim.add_source((.005, .006, .006), "ez", amplitude_kind="current")
+    sim.add_probe((.008, .007, .006), "ez")
+    text = design_to_json(sim)
+    original = sim.run(n_steps=60)
+    assert json.loads(text)["mesh"]["dx"] == float(original.grid.dx) < sim._dx
+    rebuilt = simulation_from_design(json.loads(text)).run(n_steps=60)
+    assert rebuilt.grid.shape == original.grid.shape and rebuilt.dt == original.dt
+    np.testing.assert_array_equal(rebuilt.time_series, original.time_series)
+
+
 def test_vmap_routes_before_uniform_assembly(monkeypatch):
     module = importlib.import_module("rfx.vmap_sweep")
     sim = _board()

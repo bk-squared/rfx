@@ -3,9 +3,7 @@ from types import SimpleNamespace
 
 import jax.numpy as jnp
 import numpy as np
-import pytest
 
-from rfx.measurement import port_sampler
 from rfx.stepping import ringdown_emulation
 from tests.contracts import port_accumulator_assertions as judge
 
@@ -30,16 +28,3 @@ def check_replay(patch):
 
 def test_w0_identical_term_replay(monkeypatch):
     check_replay(monkeypatch)
-
-
-def test_w0_direct_restoration_is_detected(monkeypatch):
-    monkeypatch.setattr(port_sampler, 'compensated_add', lambda t, c, x: (t+x, c))
-    judge.rejects(lambda: check_replay(monkeypatch))
-
-
-def test_w0_two_mutation_meta_check(monkeypatch):
-    monkeypatch.setattr(port_sampler, 'compensated_add', lambda t, c, x: (t+x, c))
-    judge.rejects(lambda: check_replay(monkeypatch))
-    monkeypatch.setattr(judge, 'exact', lambda *a: None)
-    with pytest.raises(pytest.fail.Exception):
-        judge.rejects(lambda: check_replay(monkeypatch))

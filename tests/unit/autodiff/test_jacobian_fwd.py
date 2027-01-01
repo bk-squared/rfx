@@ -24,20 +24,12 @@ FENCE TAXONOMY (G6) -- read before editing G6: `jacobian_fwd` is generic
 over `sim_fn` (signature pinned to `sim_fn, params, tangents,
 batch_tangents` by `scripts/check_api_reference.py`'s inventory) and never
 sees `Simulation.forward()`'s own keyword arguments -- they live inside the
-caller's closure. Two of the three documented fences are RUNTIME RAISES
-that `jacobian_fwd` INHERITS for free (the underlying `forward()` call
-raises before `jacobian_fwd`'s own machinery runs, so the raise just
-propagates up through `jax.jvp`): non-uniform+distributed with a
-registered DFT-plane probe (the #619 fence), and `n_warmup` on the
-uniform lane (issue #626's own fence -- it used to be a measured SILENT
-NO-OP; the uniform lane now raises instead of silently ignoring it). The
-remaining one -- `checkpoint`/`checkpoint_segments` (measured EXACTLY
-NEUTRAL under forward mode) -- has NO raise to inherit and cannot be
-intercepted from outside the closure without breaking the pinned generic
-signature, so it is a DOCUMENTED trap rather than a runtime check; G6
-pins the docstring text for that one instead of a raise.
+caller's closure. G6 checks DFT-plane Jacobians on both distributed
+meshes. The uniform n_warmup refusal propagates through jax.jvp.
+G6 also pins the documentation for `checkpoint` and
+`checkpoint_segments`, which have no effect under forward mode.
 
-(A fourth candidate, `design_mask`, was removed with the parameter itself
+(`design_mask` was removed with the parameter itself
 in issue #625: the mask was measured to corrupt the gradient rather than
 merely fail to save memory, so it was deleted from every public surface
 including `forward()`. Passing `design_mask=` anywhere now raises a plain
@@ -487,30 +479,9 @@ def test_g5_batched_and_sequential_agree_many_output():
     )
 
 
-def test_g6a_uniform_distributed_raises_a_different_earlier_check():
-    """Uniform distributed forward refuses eps_override before its DFT fence.
-
-    The override refusal propagates through jvp/jacobian_fwd. The named
-    graded DFT-plane fence is exercised separately below.
-    """
-    sim = _build_sim()
-
-    def sim_fn(alpha):
-        eps = jnp.ones(sim._build_grid().shape, dtype=jnp.float32) * alpha
-        result = sim.forward(
-            eps_override=eps, n_steps=2, distributed=True, skip_preflight=True,
-        )
-        return dft_field(_PLANE)(result)
-
-    with pytest.raises(NotImplementedError, match="eps_override"):
-        jacobian_fwd(sim_fn, jnp.asarray(1.0, dtype=jnp.float32))
-
-
-def test_g6a_distributed_nu_dft_plane_jacobian_matches_one_device():
-    """Graded forward(distributed=True) carries DFT planes since #1402 step 4g,
-    so the former fence #1 is gone: jacobian_fwd of a DFT-plane objective
-    through the graded multi-device forward equals the one-device one within
-    the summed-quantity cross-trace bar (CPML: compile-form rounding)."""
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+def test_g6a_distributed_dft_plane_jacobian_matches_one_device(graded):
+    """Compare the plane energy and its permittivity derivative on both meshes."""
     from tests._multi_device_scene import host_devices
     nx, ny, nz = 16, 12, 12
     dx = 1e-3
@@ -518,16 +489,19 @@ def test_g6a_distributed_nu_dft_plane_jacobian_matches_one_device():
         freq_max=8e9, domain=(nx * dx, ny * dx, nz * dx), dx=dx,
         boundary="cpml", cpml_layers=4,
     )
-    sim._dx_profile = np.full(nx, dx)
-    sim._dy_profile = np.full(ny, dx)
-    sim._dz_profile = np.full(nz, dx)
+    if graded:
+        sim._dx_profile = np.full(nx, dx)
+        sim._dy_profile = np.full(ny, dx)
+        sim._dz_profile = np.full(nz, dx)
     sim.add_source(
         position=(4 * dx, 6 * dx, 6 * dx), component="ez", amplitude_kind="current",
     )
     sim.add_dft_plane_probe(
         axis="x", coordinate=10 * dx, component="ez", freqs=_FREQS,
     )
-    eps = jnp.asarray(sim._assemble_materials_nu(sim._build_nonuniform_grid())[0].eps_r)
+    materials = (sim._assemble_materials_nu(sim._build_nonuniform_grid()) if graded
+                 else sim._assemble_materials(sim._build_grid()))
+    eps = jnp.asarray(materials[0].eps_r)
 
     def objective(alpha, **options):
         result = sim.forward(eps_override=eps * alpha, n_steps=8, skip_preflight=True,

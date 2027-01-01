@@ -269,25 +269,6 @@ def test_forward_kottke_occupancy_with_poles_refused(angle, kind, skip, monkeypa
         "Use no pec_occupancy_override, or a material without poles.")
 
 
-@pytest.mark.parametrize("tensor", [False, True])
-def test_low_level_oblique_upml_refused(tensor, monkeypatch):
-    import rfx
-
-    grid, materials, eps, options = low_level()
-    options["boundary"] = "upml"
-    if tensor:
-        options["aniso_eps"] = eps
-    def stop(*args, **kwargs):
-        raise AssertionError("oblique UPML reached a scan")
-    monkeypatch.setattr(jax.lax, "scan", stop)
-    with pytest.raises(RfxUnsupported) as caught:
-        rfx.run(grid, materials, 2, **options)
-    assert str(caught.value) == (
-        "An oblique Bloch plane wave (angle_deg=30.0, method='bloch') cannot be combined with "
-        "the UPML absorber: the electric-field update for it does not apply the Bloch phase, "
-        "so the fields would be wrong. Use normal incidence, or the CPML absorber.")
-
-
 def test_smoothed_dielectric_with_conformal_pec_keeps_only_pec_refusal(monkeypatch):
     sim, options = slab("conformal", "run", "ez", False, 30)
     sim.add(Box((.09, 0, 0), (.11, .016, .008)), material="slab")
@@ -358,14 +339,28 @@ def test_low_level_realized_tensor_matches_high_level_probe_record(kind, monkeyp
 
 
 @pytest.mark.parametrize("kind,pol,angle,digest", [
-    ('plain', 'ez', 30, '5c0b0fa223c360448be858d0298a30f4bb0e6a645b9f947433fea5d850e30f27'),
-    ('plain', 'ey', 30, '5c0b0fa223c360448be858d0298a30f4bb0e6a645b9f947433fea5d850e30f27'),
-    ('diagonal', 'ez', 0, 'a537be2179a2fd5d1f44280478427dea6ab14625e2a7b463df98021cc56c64b8'),
-    ('debye', 'ez', 0, 'f09bc39f1e0095e1e585cdfe5dd05e4afa593b5c8cad3c5547022f0b93b73efe'),
+    ('plain', 'ez', 30, '3bb4e7deb3cc8ad85c75d39ef4042a0e6bfa68bc764b8700cd5eeddc3e0959dc'),
+    ('plain', 'ey', 30, '3bb4e7deb3cc8ad85c75d39ef4042a0e6bfa68bc764b8700cd5eeddc3e0959dc'),
+    ('diagonal', 'ez', 0, '9ed3469ad51041c68780ac298ed5df23b3a3f753ca9f58e6a3ffcbeeb194a553'),
+    ('debye', 'ez', 0, 'ae6de2c1230951fc973596184087654cdaaaefadbad7e866fcb101c8c1b0e2ac'),
 ])
 def test_supported_probe_record_bytes_unchanged(kind, pol, angle, digest):
-    """Hash every byte of the complete float32 record, including its settled tail."""
+    """Pin all bytes including the tail. LLVM fuses a different Debye product on JAX 0.11.1 with AVX2."""
     import hashlib
+    import os
+    import platform
+
+    import jaxlib
+
+    if (
+        (kind, pol, angle) == ("debye", "ez", 0)
+        and jax.__version__ == jaxlib.__version__ == "0.11.1"
+        and platform.system() == "Linux"
+        and platform.machine() == "x86_64"
+        and jax.default_backend() == "cpu"
+        and "--xla_cpu_max_isa=AVX2" in os.environ.get("XLA_FLAGS", "").split()
+    ):
+        digest = "23ee6643d85422f4f8c249bac4fc62320344d89a67b6a110ccb4399b6411229a"
 
     sim, options = slab(kind, "run", pol, False, angle, steps=1798)
     data = np.asarray(sim.run(**options).time_series)

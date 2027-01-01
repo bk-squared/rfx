@@ -99,12 +99,12 @@ def _cut(axis, index, region, start, end, nx_per):
 
 
 class PlaneRecords(Packed):
-    def __init__(self, mesh, templates, shape, nx_per, *, flux=False, window_from_state=True):
+    def __init__(self, mesh, templates, shape, nx_per, *, metadata=None, flux=False):
         """Empty flux products retain zero-width regions in metadata order."""
         self.templates, self.flux = templates, flux
-        self.window_from_state = window_from_state
-        metadata = (accumulators.flux_metadata(templates, window=True) if flux
-                    else accumulators.plane_metadata(templates))
+        if metadata is None:
+            metadata = (accumulators.flux_metadata(templates, window=True) if flux
+                        else accumulators.plane_metadata(templates))
         self.parts, shapes = [], []
         for rank in range(mesh.size):
             start, end = rank * nx_per, min((rank + 1) * nx_per, shape[0])
@@ -148,8 +148,7 @@ class PlaneRecords(Packed):
                 meta = [entry[1] for entry in part]
                 if self.flux:
                     grouped = [tuple(arrays[i:i + 4]) for i in range(0, len(arrays), 4)]
-                    values = accumulators.flux(fields, grouped, meta, dt, n,
-                                               window_step=fields.step if self.window_from_state else None)
+                    values = accumulators.flux(fields, grouped, meta, dt, n)
                     arrays = [a for group in values for a in group]
                 else:
                     arrays, _ = accumulators.planes(fields, arrays, meta, dt, n)
@@ -199,8 +198,8 @@ class PlaneRecords(Packed):
 class TimePlaneRecords:
     """Selected real plane frames, with histories outside the rank conditional."""
 
-    def __init__(self, mesh, templates, shape, nx_per, n_steps, dtype):
-        layout = PlaneRecords(mesh, templates, shape, nx_per)
+    def __init__(self, mesh, templates, shape, nx_per, n_steps, dtype, *, metadata=None):
+        layout = PlaneRecords(mesh, templates, shape, nx_per, metadata=metadata)
         self.mesh, self.templates, self.parts = mesh, templates, layout.parts
         self.frames, self.dtype = n_steps, dtype
         self.shapes = []
@@ -229,8 +228,9 @@ class TimePlaneRecords:
                  in_specs=(P("x"), _field_specs(state), P()), out_specs=P("x"), check_rep=False)
         def apply(local, fields, n, *, rank):
             frames = lax.switch(rank, branches, fields)
-            return tuple(lax.stop_gradient(lax.dynamic_update_slice(
-                history, value[None, None], (0, n, 0, 0)))
+            zero = jnp.zeros((), n.dtype)
+            return tuple(lax.dynamic_update_slice(
+                history, value[None, None], (zero, n, zero, zero))
                 for history, value in zip(local, frames))
         return apply(ranks, buffer, state, step)
 
@@ -259,7 +259,6 @@ class TimePlaneRecords:
                 value = join_owned(history, owners, shape, self.dtype, mesh=self.mesh,
                                    kind="time_planes", record_size=record_size,
                                    x_axis=None if self.templates[number].axis == 0 else 1)
-                value = lax.stop_gradient(value)
             result.append(value)
         return tuple(result)
 
@@ -316,12 +315,13 @@ class SnapshotRecords:
             owned, frames = lax.switch(rank, branches, fields)
             write = owned & ((n + 1) % self.spec.interval == 0)
             row = jnp.minimum(n // self.spec.interval, self.frames - 1)
+            zero = jnp.zeros((), row.dtype)
             arrays = []
             for history, value in zip(local, frames):
                 old = lax.dynamic_index_in_dim(history[0], row, 0, keepdims=False)
                 value = jnp.where(write, value, old)
                 arrays.append(lax.dynamic_update_slice(
-                    history, value[None, None], (0, row) + (0,) * value.ndim))
+                    history, value[None, None], (zero, row) + (zero,) * value.ndim))
             return tuple(arrays)
         return apply(ranks, buffer, state, step)
 
@@ -389,13 +389,14 @@ class MomentRecords(Packed):
         return moment_operands(self.parts, self.mesh)
 
     def update(self, buffer, state, dt, step, *, ranks, previous, operands):
-        from rfx.current_moments import accumulate_current_moments
+        from rfx.measurement.current_moments import accumulate_current_moments, slab_mu
         branches = []
         for rank, m in enumerate(map(moment_metadata, self.parts)):
             def branch(args, rank=rank, m=m):
                 local, fields, n, old, weights = args
                 return self.pack(accumulate_current_moments(
-                    self.unpack(local[0], rank), fields, self.previous.unpack(old[0], rank), local_monitor(m, weights), dt, n))
+                    self.unpack(local[0], rank), fields, self.previous.unpack(old[0], rank),
+                    local_monitor(m, weights), dt, n, mu=slab_mu(m, weights.get("mu"))))
             branches.append(branch)
         return self.mapped(buffer, state, step, branches, ranks=ranks, previous=previous, operands=operands)
 
@@ -420,20 +421,20 @@ def _host_arrays(value):
 
 
 class SlabRecords:
-    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None):
+    def __init__(self, sim, grid, nx_per, mesh, field_dtype, n_steps, snapshot=None, *, overrides=None, product=None):
         from rfx.measurement.setup import build_planes
         from rfx.measurement.flux_weights import build_flux_monitor_cfgs
         from rfx.current_moments import monitor_for_simulation
         self.layouts: dict[str, Any] = {}
         self.sim, self.grid = sim, grid
-        self.ntff_box = None
+        box = None
         if sim._ntff is not None:
-            from rfx.farfield import make_ntff_box
-            self.ntff_box = make_ntff_box(grid, *sim._ntff)
-            self.layouts["ntff"] = SlabNTFF(self.ntff_box, grid.shape, nx_per, mesh, field_dtype)
+            from rfx.farfield import make_ntff_box, _require_face_centre_margin
+            box = make_ntff_box(grid, *sim._ntff)
+            _require_face_centre_margin(box, grid.shape)
         planes = build_planes(sim, grid, n_steps)
         flux = build_flux_monitor_cfgs(sim, grid, n_steps)
-        monitor = monitor_for_simulation(sim, grid, sim._periodic_flags())
+        monitor = monitor_for_simulation(sim, grid, sim._periodic_flags(), overrides=overrides)
         for what, template in (("a DFT plane probe", planes), ("a flux monitor", flux),
                                ("a current-moment monitor", monitor)):
             if any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree.leaves(template)):
@@ -444,15 +445,30 @@ class SlabRecords:
         flux = _host_arrays(flux)
         if any(m.axis == 0 and m.index == 0 for m in flux):
             raise NotImplementedError("x-normal flux at global x index 0 is not supported on the distributed path; use one device")
+        plan = None
+        if product is not None:
+            from rfx.measurement.prepared import finish_measurement
+            finish_measurement(product)
+            plan = getattr(product._prepared_solve, "measurement", None)
+        if plan is not None:
+            declared = (box, monitor)
+            box, monitor = accumulators.plan_monitor_objects(plan, grid)
+            accumulators.validate_monitor_presence((box, monitor), declared)
+        self.ntff_box = box
+        if box is not None:
+            self.layouts["ntff"] = SlabNTFF(box, grid.shape, nx_per, mesh, field_dtype)
+        plane_meta, flux_meta = (
+            (accumulators.plane_metadata(planes), accumulators.flux_metadata(flux, window=True)) if plan is None else
+            accumulators.plan_accumulator_meta(plan, field_dtype, grid=grid, dft_planes=planes, flux_monitors=flux))
         if planes:
-            self.layouts["planes"] = PlaneRecords(mesh, planes, grid.shape, nx_per)
-        selected = tuple(p for p, keep in zip(planes, time_recorded_dft_selection(sim)) if keep)
+            self.layouts["planes"] = PlaneRecords(mesh, planes, grid.shape, nx_per, metadata=plane_meta)
+        selected = [(p, m) for p, m, keep in zip(planes, plane_meta, time_recorded_dft_selection(sim)) if keep]
         if selected:
+            templates, metadata = zip(*selected)
             self.layouts["time_planes"] = TimePlaneRecords(
-                mesh, selected, grid.shape, nx_per, n_steps, field_dtype)
+                mesh, templates, grid.shape, nx_per, n_steps, field_dtype, metadata=metadata)
         if flux:
-            self.layouts["flux"] = PlaneRecords(mesh, flux, grid.shape, nx_per, flux=True,
-                window_from_state=not sim._uses_nonuniform_mesh)
+            self.layouts["flux"] = PlaneRecords(mesh, flux, grid.shape, nx_per, metadata=flux_meta, flux=True)
         self.monitor = _host_arrays(monitor)
         if self.monitor is not None:
             self.layouts["moments"] = MomentRecords(mesh, self.monitor, nx_per, field_dtype)
@@ -468,7 +484,12 @@ class SlabRecords:
     def operands(self):
         return {"moments": self.layouts["moments"].operands()} if "moments" in self.layouts else {}
 
-    def update(self, buffer, state, dt, step, *, ranks, previous, operands):
+    def update(self, buffer, state, dt, step, *, ranks, previous, operands, materials):
+        if "moments" in operands:
+            from rfx.measurement.current_moments import wire_mu
+            mu = wire_mu(materials)
+            if mu is not None:
+                operands = dict(operands, moments=dict(operands["moments"], mu=mu))
         return {kind: layout.update(buffer[kind], state, dt, step, ranks=ranks,
                                     **({"previous": previous, "operands": operands[kind]} if kind == "moments" else {}))
                 for kind, layout in self.layouts.items()}

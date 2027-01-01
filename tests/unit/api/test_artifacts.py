@@ -249,6 +249,46 @@ def test_export_artifact_bundle_writes_manifest_and_hashes(tmp_path: Path):
         assert hashlib.sha256(data).hexdigest() == entry["sha256"]
 
 
+def _loaded_sim(change=None) -> Simulation:
+    from rfx.materials.debye import DebyePole
+
+    sim = Simulation(freq_max=8e9, domain=(0.012, 0.012, 0.012), boundary="cpml", dx=1.0e-3, cpml_layers=4,
+                     stencil_order=4 if change == "stencil" else 2)
+    tau = 1e-12 if change == "pole" else 8e-12
+    sim.add_material("water", eps_r=5.2, debye_poles=[DebyePole(delta_eps=70.0, tau=tau)])
+    sim.add(Box((0.002, 0.002, 0.002), (0.005, 0.005, 0.005)), material="water")
+    sim.add_lumped_rlc((0.008, 0.008, 0.006), "ez", R=1000.0 if change == "resistor" else 10.0)
+    if change != "no strip":
+        sim.add_thin_conductor(Box((0.006, 0.002, 0.004), (0.010, 0.004, 0.004)), sigma_bulk=5.8e7, thickness=35e-6)
+    sim.add_probe((0.006, 0.003, 0.006), "ez")
+    return sim
+
+
+@pytest.mark.parametrize("change", ["resistor", "pole", "stencil", "no strip"])
+def test_bundles_of_two_different_models_differ(tmp_path: Path, change):
+    def design(name, sim):
+        bundle = export_artifact_bundle(tmp_path / name, sim)
+        assert bundle.root / "design.json" in bundle.files
+        report = json.loads(bundle.report_json.read_text())
+        assert validate_artifact_report(report, bundle_root=bundle.root) == []
+        return (bundle.root / "design.json").read_text()
+
+    first = design("first", _loaded_sim())
+    assert first == design("again", _loaded_sim())
+    assert first != design("changed", _loaded_sim(change))
+
+
+def test_bundle_names_the_model_its_design_document_cannot_hold(tmp_path: Path):
+    import jax.numpy as jnp
+
+    sim = _minimal_sim()
+    sim.add_source((0.004, 0.003, 0.002), "ez", waveform=lambda t: jnp.sin(t * 2e10))
+    bundle = export_artifact_bundle(tmp_path / "bundle", sim)
+    report = json.loads(bundle.report_json.read_text())
+    assert not (bundle.root / "design.json").exists()
+    assert any("design.json was not written" in line and "waveform" in line for line in report["limitations"])
+
+
 def test_bundle_validation_detects_missing_declared_file(tmp_path: Path):
     bundle = export_artifact_bundle(tmp_path / "bundle", _minimal_sim())
     report = json.loads(bundle.report_json.read_text())

@@ -1,4 +1,8 @@
-"""Default plane/flux bins and records match the one-device public calls."""
+"""Default plane/flux bins and records match the one-device public calls.
+
+One device adds the samples of these planes in blocks and several devices at every step, so their plane sums agree within
+nine float32 steps of the peak. Everything else is equal bit for bit.
+"""
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -34,7 +38,10 @@ def compare(one, many, kind, **metadata):
         assert many.freqs is None
     else:
         values['result.freqs'] = measure(many.freqs, one.freqs)
-    with_bars(values, 'array_equal')
+    in_blocks = kind == 'planes' and metadata['devices'] > 1
+    with_bars({name: v for name, v in values.items() if not (in_blocks and name == 'accumulator')}, 'array_equal')
+    if in_blocks:
+        with_bars({'accumulator': values['accumulator']}, 'snapshot_ulp')
     record('default_frequencies', dict(record=kind, **metadata), values)
     assert max(values[name]['peak'] for name in fields) > 0
     assert all(v['passed'] for v in values.values()), ('default frequency bar', values)

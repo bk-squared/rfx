@@ -9,7 +9,9 @@ also run under a scan tripwire; the no-step assertion is outside strict-xfail
 classification. Internal assembly errors are retained as findings, not accepted
 as feature-naming refusals. Distributed TFSF/waveguide cells test the explicit
 lane admission gate: their public API intentionally falls back to one device,
-so forcing that public dispatcher is not a refusal test.
+so forcing that public dispatcher is not a refusal test. `nominal_profiles` needs
+a traced mesh, which an eager builder cannot hold: a pair whose lanes both admit
+it is compared by `tests/contracts/test_multidevice_graded_profile.py` instead.
 
 The base is an asymmetric CPML box, dielectric block, soft source and two
 probes. `dx = 1/1024 m`; box lengths are `(10.3, 7.2, 6.4) * dx`, x-low/high
@@ -77,6 +79,10 @@ including frequencies, indices, windows and area weights) remain exact.
 The named `NTFF_KAHAN_RESIDUALS` list excludes `c_x_lo`, `c_x_hi`,
 `c_y_lo`, `c_y_hi`, `c_z_lo`, `c_z_hi`: these are internal Kahan carries, never
 read by the far-field transform (`rfx/farfield.py:127`).
+`current_moment_data` is (total, Kahan carry), and users read only the total.
+On CPU both leaves keep the accumulated bar on their own scale. On GPUs the
+total keeps it; the carry must be nonzero on both sides and agree to 9 ULP of
+the total, because several GPUs add the same terms in another order.
 Missing shared channels fail. Live canaries detect a disabled `compare`,
 `_comparison`, or `_tree`, including traversal through a dict containing a list.
 Known numeric discrepancies retain a same-bar fingerprint so a further change

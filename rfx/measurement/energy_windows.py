@@ -11,6 +11,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from rfx._traced_inputs import declared_as_pec
+from rfx.core.jax_utils import traced_or_nonzero
 from rfx.core.yee import EPS_0, MU_0
 from rfx.errors import RfxUnsupported
 from .decay import _interior, field_axes
@@ -105,15 +107,13 @@ def _validate_label(sim, label):
         if index >= len(sim._thin_conductors):
             raise ValueError(f"energy_windows unknown loss label {label!r}")
         film = sim._thin_conductors[index]
-        if film.surface_impedance_f0 is not None:
-            raise RfxUnsupported(f"energy_windows cannot measure surface_impedance_f0 on {label}")
         pec = film.is_pec
     else:
         try:
             material = sim._resolve_material(label)
         except KeyError as error:
             raise ValueError(f"energy_windows unknown loss label {label!r}") from error
-        pec = material.sigma >= sim._PEC_SIGMA_THRESHOLD
+        pec = declared_as_pec(material.sigma, sim._PEC_SIGMA_THRESHOLD, label)
         if not pec and not any(g.material_name == label for g in sim._geometry):
             raise ValueError(f"energy_windows unplaced loss label {label!r}")
         if material.sigma == 0:
@@ -143,8 +143,6 @@ def admit_energy_windows(sim, options):
         refuse("multiple devices")
     if options.get("gradient") == "adjoint":
         refuse("gradient='adjoint'")
-    if sim._boundary == "upml":
-        refuse("boundary='upml'")
     if sim._boundary_spec.pmc_faces():
         refuse("PMC domain faces")
     if sim._boundary_spec.conformal_faces():
@@ -164,15 +162,13 @@ def admit_energy_windows(sim, options):
         material = sim._resolve_material(entry.material_name)
         if material.debye_poles or material.lorentz_poles:
             refuse("Debye or Lorentz poles")
-        if material.chi3:
+        if traced_or_nonzero(material.chi3):
             refuse("Kerr (chi3)")
     if sim._coaxial_ports and any(spec.loss for spec in sim._energy_windows):
         refuse("loss labels with coaxial ports")
     for spec in sim._energy_windows:
         for label in spec.loss:
             _validate_label(sim, label)
-    if any(tc.surface_impedance_f0 is not None for tc in sim._thin_conductors):
-        refuse("surface_impedance_f0 sheets")
 
 
 def _dtype():
@@ -255,6 +251,7 @@ class EnergyPlan:
     region: tuple
     axes: tuple
     widths: tuple
+    sheets: tuple = ()
 
     def attach(self, step, carry, xs, components):
         """Augment only a declared scan, after the same source injection as snapshots."""
@@ -274,11 +271,15 @@ class EnergyPlan:
         region = self.region
         e_axes, h_axes = self.axes
         ve, vh = self.widths
+        sheets = tuple((a, box, jnp.where(mask, stored.astype(dtype) - eps[a][box].astype(dtype), 0))
+                       for a, box, mask, stored in self.sheets if a in e_axes)
 
         def observe(old, new):
             electric = sum(_integral(
                 eps[a][region].astype(dtype) * old[a][region].astype(dtype) ** 2, ve[a], region)
                 for a in e_axes)
+            electric = electric + sum(_integral(
+                extra * old[a][box].astype(dtype) ** 2, ve[a], box) for a, box, extra in sheets)
             magnetic = sum(_integral(
                 mu[a][region].astype(dtype) * old[3+a][region].astype(dtype)
                 * new[3+a][region].astype(dtype), vh[a], region) for a in h_axes)
@@ -318,7 +319,7 @@ class EnergyPlan:
 
 def prepare(sim, product):
     """Read geometry ownership before the prepared solve releases its cell arrays."""
-    from .energy_loss import loss_support
+    from .energy_loss import loss_support, sheet_storage
     grid = product.grid
     region = tuple(slice(lo, hi) for lo, hi in _interior(grid))
     primal = tuple(jnp.asarray(grid.cells(a), _dtype()) for a in range(3))
@@ -327,4 +328,5 @@ def prepare(sim, product):
                    for p, d in ((primal, dual), (dual, primal)))
     labels = dict.fromkeys(k for spec in sim._energy_windows for k in spec.loss)
     losses = {k: loss_support(sim, product, k, _film_index(k), region) for k in labels}
-    return EnergyPlan(tuple(sim._energy_windows), losses, region, field_axes(grid), widths)
+    return EnergyPlan(tuple(sim._energy_windows), losses, region, field_axes(grid), widths,
+                      sheet_storage(product, region))

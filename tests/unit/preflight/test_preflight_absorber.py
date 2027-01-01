@@ -40,10 +40,9 @@ Sections, each formerly its own file:
    replicated (#636 factorial measured naive re-addition divergent, Drude
    divergent even under the CFS alpha rule); since #808 a pole-carrying
    column's statics are not promoted by the hi-face fallback either. The
-   advisory ``dispersive_pole_at_absorber_face`` flags EVERY pole family
-   touching a face that carries an absorber (#808 broadened it from
-   {high-Q in-band Lorentz, Drude}: the quiet Debye configuration silently
-   moved a committed recovery observable past its gate). Inset structures
+   advisory ``dispersive_pole_at_absorber_face`` flags every Lorentz and
+   Drude body touching a face that carries an absorber. A body with Debye
+   poles only is continued whole and stays quiet. Inset structures
    and non-absorbing boundaries stay quiet. Module constants of this
    section carry a ``DP_`` prefix (``DP_DX``, ``_dp_sim``) to coexist with
    section 2's ``DX`` / ``_sim``; values are unchanged.
@@ -884,48 +883,46 @@ def test_out_of_band_high_q_lorentz_touching_face_warns():
     assert "out-of-band" in str(found[0])
 
 
-def test_debye_touching_face_warns():
-    """Inverted from stays-quiet by #808 — the #808 fixture IS a Debye
-    face-toucher, and the regression it took (recovery 11% -> 32% error
-    when the pad surround changed under it) is exactly what the original
-    "warning on every lossy PCB substrate would be noise" scoping said
-    could not matter.
-    The background-pad wording is truthful for a box ending exactly at x-hi."""
-    sim = _dp_sim()
-    sim.add_material("fr4ish", eps_r=4.0,
-                     debye_poles=[DebyePole(delta_eps=0.4, tau=1e-11)])
-    sim.add(_touching_box(), material="fr4ish")
-    found = _findings(sim)
-    assert len(found) == 1, found
-    issue = found[0]
-    assert issue.severity == "warning"
-    assert "Debye" in str(issue)
-    assert "eps_inf-without-pole surround" in str(issue)
-    assert "the pad stays background" in str(issue)
-    assert "drawn PAST the domain" not in str(issue)
-    assert "divergence-risk class" not in str(issue)
+def _over(low, high):
+    return Box((low * DP_DX, 3 * DP_DX, 3 * DP_DX), (high * DP_DX, 8 * DP_DX, 7 * DP_DX))
 
 
-def test_overdrawn_hi_face_names_the_realized_pad_truthfully():
-    """A dispersive box drawn PAST a hi face rasterizes its own statics —
-    and pole cells up to the overdraw depth — into the absorber (measured
-    2026-09-01: the whole hi pad reads eps_r 4.0 and the first overdraw
-    layers carry the pole mask). The advisory must say that, not the
-    exact-touch branch's 'the pad stays background'."""
+@pytest.mark.parametrize("box", [_touching_box(), _over(10, NA + 3), _over(-3, 5)], ids=["to", "past high", "past low"])
+def test_debye_body_at_a_face_stays_quiet(box):
+    """The absorber continues its poles, so nothing is lost there."""
     sim = _dp_sim()
-    sim.add_material("fr4ish", eps_r=4.0,
-                     debye_poles=[DebyePole(delta_eps=0.4, tau=1e-11)])
-    sim.add(Box((10 * DP_DX, 3 * DP_DX, 3 * DP_DX),
-                ((NA + 3) * DP_DX, 8 * DP_DX, 7 * DP_DX)), material="fr4ish")
-    found = _findings(sim)
-    assert len(found) == 1, found
-    msg = str(found[0])
-    assert "x-hi" in found[0].loc
-    assert "drawn PAST the domain" in msg, msg
-    assert "the pad carries the material's statics" in msg, msg
-    assert "the pad stays background" not in msg, (
-        "overdrawn hi face still claims a background pad — the realized "
-        "pad there carries the statics and pole cells: " + msg)
+    sim.add_material("fr4ish", eps_r=4.0, debye_poles=[DebyePole(delta_eps=0.4, tau=1e-11)])
+    sim.add(box, material="fr4ish")
+    assert _findings(sim) == []
+
+
+@pytest.mark.parametrize("box,said,unsaid,mirrored", [
+    (_touching_box(), "the pad stays background", "drawn PAST the domain", True),
+    (_over(10, NA + 3), "the pad carries the material's statics", "the pad stays background", False),
+], ids=["to the face", "past the face"])
+def test_a_body_with_both_kinds_of_pole_is_named_with_its_realized_pad(box, said, unsaid, mirrored):
+    sim = _dp_sim()
+    sim.add_material("both", eps_r=4.0, debye_poles=[DebyePole(delta_eps=0.4, tau=1e-11)],
+                     lorentz_poles=[LorentzPole(omega_0=W0, delta=W0 / 4.0, kappa=3.0 * W0 ** 2)])
+    sim.add(box, material="both")
+    (issue,) = _findings(sim)
+    assert "Debye" in str(issue) and "Q=2" in str(issue)
+    assert said in str(issue) and unsaid not in str(issue)
+    assert ("its mirror image" in str(issue)) == mirrored
+
+
+@pytest.mark.parametrize("eps_inf", [1.0, 4.0])
+def test_a_debye_body_keeps_the_notices_of_a_plain_dielectric(eps_inf):
+    def codes(shape):
+        sim = _dp_sim()
+        sim.add_material("d", eps_r=eps_inf, debye_poles=[DebyePole(delta_eps=3., tau=1e-11)])
+        sim.add(shape, material="d")
+        return [issue.code for issue in sim.preflight()]
+
+    film = Box((0., 0., 0.), (NA * DP_DX, NB * DP_DX, 2 * DP_DX))
+    across = Cylinder((3 * DP_DX, NB * DP_DX / 2, NZ * DP_DX / 2), 3 * DP_DX, 4 * DP_DX, axis="z")
+    assert "body_flush_on_absorber" in codes(film)
+    assert "dielectric_at_absorber_seam" in codes(across)
 
 
 def test_pec_boundary_stays_quiet():
@@ -1234,21 +1231,20 @@ def test_the_conjunction_is_load_bearing(monkeypatch):
 
 
 
-@pytest.mark.parametrize("boundary,label", [("cpml", "CPML"), ("upml", "UPML")])
-def test_geometry_in_the_pad_is_reported_for_every_absorbing_kind(boundary, label):
+def test_geometry_in_the_pad_is_reported():
     sim = Simulation(freq_max=10e9, domain=(LX, LY, LZ), dx=DX,
-                     cpml_layers=8, boundary=boundary)
+                     cpml_layers=8, boundary="cpml")
     sim.add_material("ro4003c", eps_r=3.55)
     sim.add(_x_overshoot_box(0.0013), material="ro4003c")
     issues = _absorber_issues(sim)
     assert len(issues) == 1
-    assert f"extends into {label} region along x-axis" in str(issues[0])
+    assert "extends into CPML region along x-axis" in str(issues[0])
     assert "1.3mm past the x-hi absorber boundary" in str(issues[0])
 
 
 def test_a_pec_face_has_no_pad_to_report():
     sim = Simulation(freq_max=10e9, domain=(LX, LY, LZ), dx=DX, cpml_layers=8,
-                     boundary=BoundarySpec(x=Boundary(lo="upml", hi="pec"), y="upml", z="upml"))
+                     boundary=BoundarySpec(x=Boundary(lo="cpml", hi="pec"), y="cpml", z="cpml"))
     sim.add_material("ro4003c", eps_r=3.55)
     sim.add(_x_overshoot_box(0.0013), material="ro4003c")
     assert _absorber_issues(sim) == []

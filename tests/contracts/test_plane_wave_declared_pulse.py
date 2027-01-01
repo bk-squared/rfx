@@ -160,7 +160,8 @@ def test_p3_explicit_bloch_dg_refused(entry):
 def test_p4_measured_incident_spectrum_ratio():
     """E_DG(f)/E_MG(f) equals DFT[DG(n·dt)]/DFT[MG(n·dt)] over the same samples t = n·dt.
 
-    The linear auxiliary-line launch factor cancels in this ratio.
+    Each spectrum is taken per unit drive ``src_amp``: DG launches its amplitude for long
+    waves and MG at its carrier, so their drives differ.
     The TF/SF line launches GaussianPulse's charge-free DG.
     """
     n_steps, dt = 2000, 1e-12
@@ -175,7 +176,7 @@ def test_p4_measured_incident_spectrum_ratio():
     measured = []
     for waveform in (DG, MG):
         cfg, state = _build("methodB", waveform=waveform)
-        measured.append(measure_incident_spectrum(cfg, state, n_steps=n_steps, freqs=freqs, dx=.001))
+        measured.append(measure_incident_spectrum(cfg, state, n_steps=n_steps, freqs=freqs, dx=.001) / cfg.src_amp)
     actual = measured[0] / measured[1]
     error = np.abs(actual / expected - 1)
     for f, e in zip(freqs, error):

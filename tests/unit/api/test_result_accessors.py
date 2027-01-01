@@ -287,3 +287,55 @@ def test_find_resonances_threads_waveform_to_auto_window(monkeypatch):
 
     r.find_resonances()
     assert seen["wf"] is None
+
+
+@pytest.mark.parametrize("bandwidth", [0.7, 0.2])
+def test_default_resonance_window_starts_after_the_drive_that_ran(bandwidth):
+    """An empty metal box, 66 x 42 mm: its modes are known, whatever pulse rings them."""
+    from rfx import ModulatedGaussian, Simulation
+
+    sim = Simulation(freq_max=9e9, domain=(.066, .042, .012), dx=2e-3, boundary="pec")
+    sim.add_source((.022, .018, .006), "ez", waveform=ModulatedGaussian(f0=6.5e9, bandwidth=bandwidth),
+                   amplitude_kind="current")
+    sim.add_probe((.040, .012, .006), "ez")
+    result = sim.run(num_periods=60.)
+    box = np.array([299792458. / 2 * np.hypot(m / .066, n / .042) for m in range(1, 5) for n in range(1, 4)])
+    found = [mode.freq for mode in result.find_resonances() if 5e9 < mode.freq < 8e9]
+    assert len(found) >= 2
+    assert max(np.min(np.abs(box / f - 1)) for f in found) < 3e-3
+
+
+def test_default_resonance_window_refuses_a_drive_that_does_not_end():
+    from rfx import CWSource, Simulation
+
+    sim = Simulation(freq_max=9e9, domain=(.066, .042, .012), dx=3e-3, boundary="pec")
+    sim.add_source((.021, .018, .006), "ez", waveform=CWSource(f0=6.5e9), amplitude_kind="current")
+    sim.add_probe((.042, .012, .006), "ez")
+    result = sim.run(num_periods=20.)
+    assert result.source_end_index == len(result.time_series)
+    with pytest.raises(ValueError, match="longer record"):
+        result.find_resonances()
+
+
+def test_exact_twenty_samples_after_measured_drive():
+    from rfx import CustomWaveform, Simulation
+
+    sim = Simulation(freq_max=15e9, domain=(.006,) * 3, dx=.001, boundary="pec")
+    dt = sim._build_grid().dt
+    point = (.003,) * 3
+    sim.add_source(point, "ez", amplitude_kind="field",
+                   waveform=CustomWaveform(lambda t: (t < 244.5 * dt) * 1.))
+    sim.add_probe(point, "ez")
+    result = sim.run(n_steps=265)
+    assert result.source_end_index == 245
+    result.find_resonances(freq_range=(5e9, 15e9))
+    with pytest.raises(ValueError, match="n_post=19"):
+        result._replace(time_series=result.time_series[:-1]).find_resonances(freq_range=(5e9, 15e9))
+
+
+def test_previous_positional_result_keeps_diagnostics_and_drives():
+    saved = (None,) * 30 + (("warning",), ("field",))
+    restored = Result(*saved)
+    assert restored.diagnostics == ("warning",)
+    assert restored.drive_fields == ("field",)
+    assert restored.source_end_index is None

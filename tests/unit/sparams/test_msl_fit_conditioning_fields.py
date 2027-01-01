@@ -143,7 +143,7 @@ def test_extractor_fields_are_detached_under_jit_and_vmap():
 
 
 def test_s_and_gradient_are_bit_identical_with_zero_fields(monkeypatch, tmp_path, capsys):
-    """Reuse the one-port, one-step manufactured spatial-driver scene with eps_override."""
+    """The constant manufactured voltage has no wave split, but V/I still gives S."""
     start = perf_counter()
     sim, grid, profiles = _build_case("+x", False)
     calls, _ = _install_manufactured_backends(monkeypatch, sim, grid, profiles, "+x", False)
@@ -169,8 +169,10 @@ def test_s_and_gradient_are_bit_identical_with_zero_fields(monkeypatch, tmp_path
         assert baseline.fit_span_phase.shape == baseline.beta_railed.shape == (1, len(FREQS))
         assert baseline.fit_amplification.shape == baseline.beta_railed.shape
         assert np.all(baseline.fit_span_phase > 0)
-        assert np.all(baseline.fit_amplification > 0)
+        assert np.all(baseline.beta_railed)
+        assert np.isnan(baseline.fit_amplification).all()
         with np.load(dump) as saved:
+            np.testing.assert_array_equal(np.diff(saved["raw_v"], axis=-2), 0)
             for field in ("fit_span_phase", "fit_amplification"):
                 np.testing.assert_array_equal(saved[field], getattr(baseline, field))
 
@@ -244,3 +246,10 @@ def test_clearance_satisfied_z0_warning_points_to_conditioning():
             "and does not make the fitted Z0 more accurate. Otherwise "
             "reconcile the rasterized board with the declared one "
             "(sim.fidelity_report()) before quoting Z0.") in message
+
+
+def test_conditioning_needs_no_factorization_kernel():
+    """The Apple GPU backend has no complex QR, and the fit is part of every microstrip S-matrix."""
+    x, beta = jnp.arange(5) * 1e-3, jnp.asarray([100. + 0j, 200. + 0j], jnp.complex64)
+    program = str(jax.make_jaxpr(_msl_fit_conditioning)(x, beta, jnp.ones_like(beta), .3 * jnp.ones_like(beta)))
+    assert not any(name in program for name in ("geqrf", "householder", "qr[", "svd", "eigh", "lu["))

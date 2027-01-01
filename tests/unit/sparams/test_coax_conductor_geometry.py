@@ -10,8 +10,9 @@ from the stamped arrays alone:
    count alone would call an open ring sealed; the test asks the 8-connected
    question, which is the one the Yee lattice answers (a corner contact does not
    kill the tangential E edge running through it).
-2. **The line does not move with the mesh** — the realized outer radius of the
-   dielectric stays within half a cell of the declared one at every cell size.
+2. **The line does not move with the mesh** — the bore, dielectric and pin
+   together, has the area of a circle within half a cell of the declared outer
+   radius at every cell size.
    Before the wall's inner radius was pinned to the declared ``b`` it was
    ``b - min(dx, (b-a)/2)``, so a dx ladder refined the GEOMETRY as well as the
    mesh: the annulus ran to 1700.0 um at 355.00 um cells and to 1897.2 um at
@@ -63,10 +64,11 @@ def _line(dx: float):
     return grid, materials, shell_inner, np.asarray(cells)
 
 
-def _radius(grid):
+def _radius(grid, *, centres=False):
+    """Distance from the axis, of the mesh nodes or of the cell centres."""
     dx = float(grid.dx)
-    i = np.arange(int(grid.shape[0]))
-    j = np.arange(int(grid.shape[1]))
+    i = np.arange(int(grid.shape[0])) + (0.5 if centres else 0.0)
+    j = np.arange(int(grid.shape[1])) + (0.5 if centres else 0.0)
     x = (i - int(grid.pad_x_lo)) * dx - CENTRE[0]
     y = (j - int(grid.pad_y_lo)) * dx - CENTRE[1]
     return np.hypot(x[:, None], y[None, :])
@@ -113,16 +115,22 @@ def test_the_realized_wall_seals_the_annulus_from_the_outside(dx):
         "did not short — the wall is not a closed screen")
 
 
+def _bore_radius(grid, built):
+    """Radius of the circle with the area of the dielectric and the pin's cells."""
+    _, materials, _, cells = built
+    k = int(grid.shape[2]) // 2
+    r = _radius(grid, centres=True)
+    fill = (np.asarray(materials.eps_r)[:, :, k] > 1.0 + 1e-6) & ~cells[:, :, k]
+    assert fill.any(), f"no dielectric cell at dx = {float(grid.dx)*1e6:.2f} um"
+    pin = cells[:, :, k] & (r < 0.5 * (SMA_PIN_RADIUS + SMA_OUTER_RADIUS))
+    return float(np.sqrt((fill | pin).sum() / np.pi) * float(grid.dx))
+
+
 def test_the_realized_line_does_not_move_with_the_cell_size():
     rows = []
     for dx in CELL_SIZES_M:
-        grid, materials, shell_inner, cells = _line(dx)
-        k = int(grid.shape[2]) // 2
-        r = _radius(grid)
-        eps = np.asarray(materials.eps_r)[:, :, k]
-        fill = (eps > 1.0 + 1e-6) & ~cells[:, :, k]
-        assert fill.any(), f"no dielectric cell at dx = {dx*1e6:.2f} um"
-        rows.append((dx, float(r[fill].max()), float(shell_inner)))
+        grid, _materials, shell_inner, _cells = built = _line(dx)
+        rows.append((dx, _bore_radius(grid, built), float(shell_inner)))
 
     for dx, fill_max, shell_inner in rows:
         assert shell_inner == pytest.approx(SMA_OUTER_RADIUS, rel=0, abs=0), (
@@ -130,7 +138,7 @@ def test_the_realized_line_does_not_move_with_the_cell_size():
             f"dx = {dx*1e6:.2f} um, not the declared "
             f"{SMA_OUTER_RADIUS*1e6:.3f} um")
         assert abs(fill_max - SMA_OUTER_RADIUS) <= 0.5 * dx, (
-            f"at dx = {dx*1e6:.2f} um the dielectric reaches "
+            f"at dx = {dx*1e6:.2f} um the bore has the area of a circle of "
             f"{fill_max*1e6:.2f} um, more than half a cell from the declared "
             f"{SMA_OUTER_RADIUS*1e6:.2f} um")
 
@@ -141,12 +149,12 @@ def test_the_realized_line_does_not_move_with_the_cell_size():
 
 
 def test_the_wall_no_longer_contributes_to_the_impedance_s_mesh_dependence():
-    """``Z_TEM`` from the DECLARED pin and the REALIZED dielectric outer radius.
+    """``Z_TEM`` from the DECLARED pin and the REALIZED area of the bore.
 
-    That term is the wall's own contribution, and it is what this change moves:
-    measured 48.320 / 48.522 / 48.534 / 48.540 ohm at 2, 4, 6 and 9 annulus
-    cells against a declared 48.591 — 0.6 % at the coarsest and 0.1 % at the
-    rest. Before the wall's inner radius was pinned to ``b`` the same quantity
+    That term is the wall's own contribution: 48.340 / 48.734 / 48.690 /
+    48.594 ohm at 2, 4, 6 and 9 annulus cells against a declared 48.591, 0.5 %
+    at the coarsest and at most 0.3 % at the rest. Before the wall's inner
+    radius was pinned to ``b`` the same quantity
     ran 40.7 -> 45.3 ohm over that ladder.
 
     The pin's own rasterized radius is NOT in this figure and is NOT gated here.
@@ -165,16 +173,12 @@ def test_the_wall_no_longer_contributes_to_the_impedance_s_mesh_dependence():
         SMA_PIN_RADIUS, SMA_OUTER_RADIUS, float(PTFE_EPS_R))
     worst = 0.0
     for dx in CELL_SIZES_M:
-        grid, materials, _shell_inner, cells = _line(dx)
-        k = int(grid.shape[2]) // 2
-        r = _radius(grid)
-        eps = np.asarray(materials.eps_r)[:, :, k]
-        fill = (eps > 1.0 + 1e-6) & ~cells[:, :, k]
+        built = _line(dx)
         z = coaxial_tem_characteristic_impedance(
-            SMA_PIN_RADIUS, float(r[fill].max()), float(PTFE_EPS_R))
+            SMA_PIN_RADIUS, _bore_radius(built[0], built), float(PTFE_EPS_R))
         worst = max(worst, abs(z - declared) / declared)
     assert worst <= 0.01, (
-        f"the realized dielectric outer radius implies an impedance up to "
+        f"the realized bore implies an impedance up to "
         f"{worst*100:.2f} % from the declared {declared:.3f} ohm; the wall's "
         "inner radius is supposed to be the declared one at every cell size")
 
@@ -196,15 +200,14 @@ def test_a_wall_thinner_than_one_cell_is_refused_rather_than_silently_open():
             shell_thickness_m=1.0e-9)
 
 
-def test_a_wall_on_a_lateral_absorbers_face_is_refused():
+def test_a_clamped_wall_keeps_a_cell_from_the_lateral_absorber():
     """The coax lanes absorb on x and y (issue 1218), and a conductor on or in a
     CPML pad diverges, so the wall has to keep a whole cell of vacuum from every
-    lateral absorber — measured on the REALIZED wall. The clamp keeps a cell in
-    continuous arithmetic, but a conductor cell i shorts edges on nodes i AND
-    i + 1: when the clamp binds on a high face the realized wall lands on that
-    absorber's inner face. Here the line's axis is 3 mm from the x-hi pad face
-    on 0.25 mm cells; the clamp thins the 1 mm wall to 0.695 mm, which leaves
-    one cell in continuous terms and none once rasterized."""
+    lateral absorber — measured on the REALIZED wall, whose cell i shorts edges
+    on nodes i AND i + 1. Here the line's axis is 3 mm from the x-hi pad face on
+    0.25 mm cells and the clamp thins the 1 mm wall to 0.695 mm. Cells taken by
+    their centres keep the clamp's one cell; taken by their low nodes, as before,
+    the same wall landed on the absorber's inner face and was refused."""
     from rfx.sources.coaxial_port import SHELL_THICKNESS_M
 
     dx = 0.25e-3
@@ -218,11 +221,12 @@ def test_a_wall_on_a_lateral_absorbers_face_is_refused():
     assert dx <= room < SHELL_THICKNESS_M, (
         "this case has to be one the continuous clamp alone accepts (a wall of at "
         f"least one cell fits: {room / dx:.2f} cells), or it tests the old refusal")
-    with pytest.raises(ValueError, match=r"0 cell\(s\) from the x-hi absorber"):
-        stamp_coaxial_line(
-            g, materials, center_xy=(cx, 0.004), z_lo_index=int(g.pad_z_lo) + 4,
-            z_hi_index=int(g.shape[2]) - int(g.pad_z_hi) - 2,
-            pin_radius=SMA_PIN_RADIUS, outer_radius=SMA_OUTER_RADIUS)
+    _, _, cells = stamp_coaxial_line(
+        g, materials, center_xy=(cx, 0.004), z_lo_index=int(g.pad_z_lo) + 4,
+        z_hi_index=int(g.shape[2]) - int(g.pad_z_hi) - 2,
+        pin_radius=SMA_PIN_RADIUS, outer_radius=SMA_OUTER_RADIUS)
+    last = int(np.nonzero(np.asarray(cells).any(axis=(1, 2)))[0].max())
+    assert int(g.shape[0]) - 1 - int(g.pad_x_hi) - (last + 1) == 1
 
 
 @pytest.mark.parametrize("dx", CELL_SIZES_M[1:])
@@ -260,11 +264,11 @@ def test_the_conductor_is_not_written_into_sigma():
         "would damp the plus-side edges a second time")
     eps = np.asarray(materials.eps_r)
     k = int(grid.shape[2]) // 2
-    r = _radius(grid)
+    r = _radius(grid, centres=True)
     fill = (eps[:, :, k] > 1.0 + 1e-6) & ~cells[:, :, k]
     assert np.all(r[fill] > SMA_PIN_RADIUS), "dielectric inside the pin radius"
-    assert np.all(r[fill] <= SMA_OUTER_RADIUS + math.sqrt(2.0) * float(grid.dx)), (
-        "dielectric beyond the declared outer radius by more than a cell diagonal")
+    assert np.all(r[fill] <= SMA_OUTER_RADIUS * (1 + 1e-6)), (
+        "dielectric beyond the declared outer radius")
 
 
 @pytest.mark.parametrize("dx", CELL_SIZES_M)

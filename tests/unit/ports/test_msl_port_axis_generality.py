@@ -579,7 +579,7 @@ def test_y_directed_thru_reproduces_the_x_directed_thru():
 
     def _canon(ms, *, mirrored):
         """Blanking both lanes' axis letters to one placeholder hides a real asymmetry, e.g. the y lane
-        reporting a different dimension as off-size."""
+        reporting a different dimension as off-size. The absorber line alone names the first of equal faces."""
         out = []
         for m in ms:
             if "deprecated" in m.lower():
@@ -588,6 +588,7 @@ def test_y_directed_thru_reproduces_the_x_directed_thru():
             if mirrored:
                 m = _axis.sub(lambda k: "y" if k.group(1) == "x" else "x", m)
             m = re.sub(r"[-+]?\d[\d.,]*(?:[eE][-+]?\d+)?", "#", m)
+            m = re.sub(r"face [xy]_lo with # layers, and", "face # with # layers, and", m)
             if m.startswith("[run] preflight found"):
                 header, *lines = m.split("\n  - ")
                 m = "\n  - ".join([header, *sorted(lines)])

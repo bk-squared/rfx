@@ -7,11 +7,12 @@ program contains any of it.
 
 * ``drive_end`` (``rfx.measurement.record_end``): the step at which every
   built drive has ended, the source-end rule at distance zero.
-* ``boundary_energy``: the leapfrog-conserved field energy
-  ``W_c = sum((eps E^c . E^c + (mu0/eps0) mu H^(c-1/2) . H^(c+1/2)) dV)``.
+* ``boundary_energy``: the leapfrog field energy
+  ``sum((eps E^c . E^c + (mu0/eps0) mu H^(c-1/2) . H^(c+1/2)) dV)``
+  plus the stored energy of polarization and lumped circuit states.
   ``H^(c+1/2)`` comes from one side step of the loop's own chunk program on
   the boundary state (scan length 1); that step's output is discarded except
-  its H fields, so the measure reads whatever the step does (UPML, PEC
+  its H fields, so the measure reads whatever the step does (absorber, PEC
   damping, cut-face stages) and the run's trajectory is untouched.
 * ``DecayStop``: reference = running max of W over boundaries at or after
   the drive end; a boundary is below when ``W_c < max(thr * ref,
@@ -40,6 +41,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from rfx.core.yee import EPS_0, MU_0
+from rfx.measurement.reactive_energy import circuit_energy, dot as _dot, pole_energy, wide as _wide
 from rfx.measurement.record_end import drive_end
 
 AUTO_END = object()
@@ -146,22 +148,8 @@ def _interior(grid):
 def field_axes(grid):
     """(E axes, H axes) the grid's mode carries: 2-D TMz Ez, Hx, Hy; 2-D TEz
     Ex, Ey, Hz; 3-D all six."""
-    mode = getattr(grid, "mode", "3d")
-    if mode == "2d_tmz":
-        return (2,), (0, 1)
-    if mode == "2d_tez":
-        return (0, 1), (2,)
-    return (0, 1, 2), (0, 1, 2)
-
-
-def _wide(x):
-    """At least float32 (a float16 field of precision='mixed' squared overflows)."""
-    x = jnp.asarray(x)
-    return x.astype(jnp.promote_types(x.dtype, jnp.float32))
-
-
-def _dot(a, b):
-    return a * b if not jnp.iscomplexobj(a) else jnp.real(jnp.conj(a) * b)
+    from rfx.core.drives import mode_field_axes
+    return mode_field_axes(getattr(grid, "mode", "3d"))
 
 
 def conserved_energy(state, next_h, eps, mu, volume, region, *, axes=((0, 1, 2), (0, 1, 2))):
@@ -201,8 +189,8 @@ def yee_volumes(grid, region):
     return e, h
 
 
-def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
-                    periodic=(False, False, False)):
+def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True, design_box=None,
+                    periodic=(False, False, False), debye=None, lorentz=None, rlc_metas=()):
     """``measure(carry, count) -> float``: W at the chunk boundary ``count``.
 
     ``side_step = (program, xs_of, extra)``: ``program(carry, xs, extra)`` is
@@ -219,46 +207,62 @@ def boundary_energy(grid, materials, side_step, *, dx=None, absorbing=True,
     """
     from rfx._internal import _realized
     from rfx.core.jax_utils import split_loop_invariants
-    from rfx.model.materials import with_components
+    from rfx.model.materials import edge_permittivity, with_components
 
     graded = hasattr(grid, "dx_arr")
     if not graded and dx is None:
         raise ValueError("the uniform energy measure needs the loop's cell size dx")
-    periodic = tuple(a in grid.periodic_axes for a in "xyz") if graded else tuple(periodic)
+    periodic = grid.step_periodic if graded else tuple(periodic)
     materials = with_components(materials, grid, periodic=periodic)
     sizes = (grid.dx_arr, grid.dy_arr, grid.dz) if graded else None
     bounds = _interior(grid) if absorbing else ((0, grid.nx), (0, grid.ny), (0, grid.nz))
     region = tuple(slice(lo, hi) for lo, hi in bounds)
     axes = field_axes(grid)
     from rfx.model.materials import kernel_materials
-    materials = kernel_materials(materials)
-    arrays, rebuild = split_loop_invariants(dict(materials=materials), (grid.nx, grid.ny, grid.nz))
+    eps = edge_permittivity(materials, dispersive=debye is not None or lorentz is not None)
+    if design_box is not None:
+        from rfx.model.overrides import design_edge_permittivity
+        eps = design_edge_permittivity(materials, grid, design_box, eps)
+    arrays, rebuild = split_loop_invariants(dict(materials=kernel_materials(materials, epsilon=False), eps=eps),
+                                            (grid.nx, grid.ny, grid.nz))
     if graded:
         arrays = dict(arrays=arrays, volumes=yee_volumes(grid, region))
         rebuild_inner = rebuild
         rebuild = lambda a: rebuild_inner(a["arrays"])
 
-    def energy(state, next_h, arrays):
-        m = rebuild(arrays)["materials"]
-        eps, sigma, mu = (m.components.eps_update, m.components.sigma_update,
-                          m.components.mu_update)
+    def energy(carry, next_h, arrays, debye_coeffs, lorentz_coeffs):
+        operands = rebuild(arrays)
+        m, eps = operands["materials"], operands["eps"]
+        sigma, mu = m.components.sigma_update, m.components.mu_update
         if _realized.ACTIVE is not None:
             kw = dict(cell_sizes=sizes, periodic=periodic) if graded else dict(periodic=periodic)
             eps, _ = _realized.electric(m, eps, sigma, "yee.E", periodic=periodic)
             mu = _realized.magnetic(m, mu, "yee.H", **kw)
         volume = arrays["volumes"] if graded else dx ** 3
-        return conserved_energy(state, next_h, eps, mu, volume, region, axes=axes)
+        w = conserved_energy(carry["fdtd"], next_h, eps, mu, volume, region, axes=axes)
+        if debye_coeffs is not None or lorentz_coeffs is not None:
+            w += pole_energy(carry, debye_coeffs, lorentz_coeffs, region, volume, axes[0])
+        if rlc_metas:
+            w += circuit_energy(carry["rlc_states"], rlc_metas, region, axes[0])
+        return w
 
     program, xs_of, extra = side_step
+    coeffs = tuple(pair[0] if pair is not None else None for pair in (debye, lorentz))
+    reactive = debye is not None or lorentz is not None or any(
+        m.has_inductor or m.is_series for m in rlc_metas)
 
     @jax.jit
-    def stepped_energy(carry, xs, extra, arrays):
-        return energy(carry["fdtd"], program(carry, xs, extra)["fdtd"], arrays)
+    def stepped_energy(carry, xs, extra, arrays, coeffs):
+        return energy(carry, program(carry, xs, extra)["fdtd"], arrays, *coeffs)
 
     def measure(carry, count):
-        return float(stepped_energy(carry, xs_of(count), extra, arrays))
+        w = float(stepped_energy(carry, xs_of(count), extra, arrays, coeffs))
+        if reactive and (not math.isfinite(w) or w < 0):
+            raise RfxRefusal("until_decay: invalid total stored energy on a reactive grid. "
+                             "Check the material and load parameters or use fixed n_steps.")
+        return w
 
-    measure.lower = lambda carry, count: stepped_energy.lower(carry, xs_of(count), extra, arrays)
+    measure.lower = lambda carry, count: stepped_energy.lower(carry, xs_of(count), extra, arrays, coeffs)
     return measure
 
 
@@ -299,6 +303,7 @@ class DecayStop:
     n_d: int = 0
     echo_bound: Mapping[str, float | str | None] | None = None
     dt: float | None = None
+    remnant_eps: tuple | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if self.enabled and self.consecutive < 2:
@@ -345,18 +350,22 @@ def refuse_radiated_flux_stop(box, until_decay, boundary):
     if until_decay is None or not until_decay > 0:
         raise RfxRefusal(
             "radiated_flux_box selects the radiated-flux until_decay stop; use a positive "
-            "until_decay with cpml/upml, or omit the box and use add_flux_monitor() "
+            "until_decay with cpml, or omit the box and use add_flux_monitor() "
             "for a fixed n_steps measurement")
-    if boundary not in ("cpml", "upml"):
+    if boundary != "cpml":
         raise RfxRefusal(
             "radiated_flux_box selects the radiated-flux until_decay stop and requires "
-            "cpml/upml; use an absorbing boundary, or omit the box to use the "
+            "cpml; use an absorbing boundary, or omit the box to use the "
             "after-drive energy stop")
 
 
 @dataclass
 class FluxStop:
-    """Radiated-power envelope, with its peak tracked from the first check."""
+    """Radiated-power envelope, with its peak tracked from the first check.
+
+    ``ahead`` gives the largest power over the next interval, or None if incomplete. A stop needs it low as well:
+    readings one interval apart can all fall on the zeros of a ringing mode's power.
+    """
 
     thr: float
     min_steps: int
@@ -373,10 +382,15 @@ class FluxStop:
     echo_bound: Mapping[str, float | str | None] | None = None
     dt: float | None = None
 
-    def check(self, count, power):
+    def check(self, count, power, ahead=None):
         if count % self.interval:
             return self.stop
-        self.history.append(abs(float(power())))
+        sample = abs(float(power()))
+        if not math.isfinite(sample) or not math.isfinite(self.peak):
+            raise RfxRefusal(
+                f"until_decay: radiated flux or peak is nonfinite at step {count}. "
+                "Cannot judge decay. Check field magnitudes and precision.")
+        self.history.append(sample)
         env = max(self.history[-self.env_checks:])
         self.peak = max(self.peak, env)
         if (self.n_end is not None and count >= max(self.min_steps, self.n_end, self.n_d)
@@ -384,19 +398,41 @@ class FluxStop:
             self.below += 1
             if (self.stop is None and self.below >= self.consecutive and self.thr > 0
                     and echo_stop_ready(self, count)):
-                self.stop = count
+                coming = ahead() if ahead is not None else None
+                if coming is not None and not math.isfinite(coming):
+                    raise RfxRefusal(
+                        f"until_decay: radiated flux is nonfinite during confirmation after step {count}. "
+                        "Cannot judge decay. Check field magnitudes and precision.")
+                if coming is not None and abs(coming) < self.thr * self.peak:
+                    self.stop = count
+                else:
+                    self.below = 0
         else:
             self.below = 0
         return self.stop
 
 
-def echo_stop_ready(rule, count):
-    """A would-stop record must contain the complete identification window."""
+def _echo_ready_step(rule):
+    """First check with k steps past both drive end and round(count / 2).
+
+    At count = 2k - 1, ties to even leave k steps exactly when k is odd.
+    """
     from rfx.measurement.record_end import ECHO_BOUND_FACTOR
 
-    return (rule.echo_bound is None or
-            (int(count) - max(int(rule.n_end or 0), round(0.5 * int(count)))) * float(rule.dt)
-            >= ECHO_BOUND_FACTOR * float(rule.echo_bound['tau_max']))
+    duration = ECHO_BOUND_FACTOR * float(rule.echo_bound['tau_max'])
+    dt = float(rule.dt)
+    if not math.isfinite(duration / dt):
+        return math.nan
+    k = math.floor(duration / dt)
+    if k * dt < duration:
+        k += 1
+    first = max(int(rule.n_end or 0) + k, 2 * k - k % 2, rule.interval)
+    return ((first + rule.interval - 1) // rule.interval) * rule.interval
+
+
+def echo_stop_ready(rule, count):
+    """A would-stop record must contain the complete identification window."""
+    return rule.echo_bound is None or count >= _echo_ready_step(rule)
 
 
 def _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz):
@@ -422,7 +458,7 @@ def make_field_decay_stop(grid, *, thr, min_steps, interval, max_steps,
     drives = dict(sources=sources, mag_sources=mag_sources, tfsf=tfsf,
                   waveguide_ports=waveguide_ports)
     if n_end is AUTO_END:
-        n_end = drive_end(grid, max_steps, **drives) if thr > 0 else None
+        n_end = drive_end(grid, max_steps, dt=dt, **drives) if thr > 0 else None
     n_d = known_drive_ready_step(waveguide_ports, interval) if thr > 0 else 0
     common = dict(thr=thr, min_steps=min_steps, interval=interval, n_end=n_end, n_d=n_d)
     rule = FluxStop(**common, consecutive=consecutive, env_checks=env_checks)
@@ -432,17 +468,18 @@ def make_field_decay_stop(grid, *, thr, min_steps, interval, max_steps,
     if n_end is None and thr > 0:
         from rfx.measurement.record_end import injection_end
         _, rule.drive_reason, _ = injection_end(
-            max_steps, grid.dt, grid=grid, **dict(drives, tfsf=None if tfsf is None else tfsf[0]),
+            max_steps, grid.dt if dt is None else dt, grid=grid, **dict(drives, tfsf=None if tfsf is None else tfsf[0]),
             return_detail=True)
     return rule
 
 
 def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
                     criterion, max_steps, side_step, n_end=AUTO_END, rows=False, dx=None, absorbing=True,
+                    rlc_metas=(),
                     sources=(), mag_sources=(), tfsf=None, waveguide_ports=(),
                     periodic=(False, False, False),
                     echo_bound: Mapping[str, float | str | None] | None = None,
-                    debye=None, lorentz=None, dt=None):
+                    debye=None, lorentz=None, dt=None, design_box=None):
     """The rule and its W measurement for one loop.
 
     ``criterion``: the energy criterion is this run's stop rule (no flux
@@ -458,18 +495,26 @@ def make_decay_stop(grid, materials, *, thr, min_steps, interval, consecutive,
     elif n_end is AUTO_END:
         try:
             n_end = drive_end(grid, max_steps, sources=sources, mag_sources=mag_sources,
-                              tfsf=tfsf, waveguide_ports=waveguide_ports)
+                              tfsf=tfsf, waveguide_ports=waveguide_ports, dt=dt)
         except ValueError:
             if enabled:
                 raise
             n_end = None
     rule = DecayStop(thr, min_steps, interval, consecutive, n_end, enabled)
     if enabled:
+        if materials is not None and (getattr(materials.components, "has_tensor", False) or any(
+                part is not None for part in (materials.wire_factors, materials.mu_r_wire, materials.eps_r_lumped))):
+            from rfx.model.materials import edge_permittivity, with_components
+            materials = with_components(materials, grid, periodic=getattr(grid, "step_periodic", periodic))
+            rule.remnant_eps = edge_permittivity(materials, dispersive=debye is not None or lorentz is not None)
         rule.n_d = known_drive_ready_step(waveguide_ports, interval)
-        rule.echo_bound = _decay_echo_bound(grid, materials, waveguide_ports, echo_bound, debye, lorentz)
+        from rfx.model.overrides import with_design_region
+        rule.echo_bound = _decay_echo_bound(
+            grid, with_design_region(materials, design_box), waveguide_ports, echo_bound, debye, lorentz)
         rule.dt = float(grid.dt if dt is None else dt)
-    measure = (boundary_energy(grid, materials, side_step, dx=dx,
-                               absorbing=absorbing, periodic=periodic)
+    measure = (boundary_energy(grid, materials, side_step, dx=dx, design_box=design_box,
+                               absorbing=absorbing, periodic=periodic,
+                               debye=debye, lorentz=lorentz, rlc_metas=rlc_metas)
                if n_end is not None else None)
     return rule, measure
 
@@ -553,22 +598,17 @@ def finish_decay(rule, steps, *, fired=False, flux=None, reporter=None,
     if criterion == "cap" and quantity == "conserved_energy" and state is not None:
         if advisory is None:
             advisory = dict(drives=table_dc(sources), lossy=None)
-        static_remnant_advisory(state, materials, grid, advisory["drives"], advisory["lossy"])
+        static_remnant_advisory(state, materials, grid, advisory["drives"], advisory["lossy"],
+                                 eps=rule.remnant_eps)
     if reporter is not None:
         reporter.note(f"{criterion} | {message}")
     from rfx.measurement.record_end import ECHO_BOUND_FACTOR
     echo_values = {}
     if rule.echo_bound is not None:
         tau_max = float(rule.echo_bound['tau_max'])
-        echo_ready: int | None = None
-        if math.isfinite(tau_max):
-            echo_ready = next((count for count in range(rule.interval,
-                               2 * (int(math.ceil(ECHO_BOUND_FACTOR * tau_max / float(rule.dt)))
-                                    + (rule.n_end or 0) + rule.interval), rule.interval)
-                               if echo_stop_ready(rule, count)), None)
         echo_values = {"echo_tau_max_s": tau_max,
                        "echo_factor": float(ECHO_BOUND_FACTOR),
-                       "echo_ready_step": nan if echo_ready is None else float(echo_ready)}
+                       "echo_ready_step": float(_echo_ready_step(rule))}
     return Diagnostic(
         "until_decay.stop", "info" if criterion == "threshold" else "warning", criterion,
         message,
@@ -763,8 +803,9 @@ def advisory_inputs(sim, *, dt, n_table):
 def array_lossy(materials):
     """``advisory_inputs`` lossy rows from a loop's material arrays (direct
     loop calls, which have no material names): distinct (eps_r, sigma > 0)."""
-    sigma = np.atleast_1d(np.asarray(materials.sigma, dtype=np.float64))
-    eps = np.broadcast_to(np.asarray(materials.eps_r, dtype=np.float64), sigma.shape)
+    from rfx.core.yee import cell_totals
+    sigma = np.atleast_1d(np.asarray(cell_totals(materials, "sigma"), dtype=np.float64))
+    eps = np.broadcast_to(np.asarray(cell_totals(materials, "eps_r"), dtype=np.float64), sigma.shape)
     lossy = sigma > 0
     if not lossy.any():
         return []
@@ -772,13 +813,51 @@ def array_lossy(materials):
     return [(f"cells with eps_r {e:g}, sigma {g:g} S/m", float(e), float(g)) for e, g in pairs[:5]]
 
 
-def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None) -> None:
+def _curl_share(state, grid, sl, e_axes, u_e, volumes=None):
+    """Magnetic energy that the curl of E would build at ``freq_max``, over the electric energy.
+
+    A static field has no curl. A standing wave read at an instant without H has one, in proportion to the square of
+    its frequency over ``freq_max``. A plane without both differences of a curl component is left out.
+    ``volumes`` holds the magnetic volumes of a graded mesh, in the unit that ``u_e`` uses.
+    """
+    freq_max = getattr(grid, "freq_max", None)
+    if not freq_max or u_e <= 0:
+        return 0.0
+    graded = hasattr(grid, "dx_arr")
+    cells = [_wide(width)[sl[i]] if graded else width for i, width in enumerate(
+        (grid.dx_arr, grid.dy_arr, grid.dz) if graded else
+        (grid.dx, getattr(grid, "dy", grid.dx), getattr(grid, "dz", grid.dx)))]
+
+    def slope(component, axis):
+        if component not in e_axes:
+            return 0.0
+        field = getattr(state, "e" + "xyz"[component])[sl]
+        if field.shape[axis] < 2:
+            return 0.0
+        width = cells[axis].reshape([-1 if a == axis else 1 for a in range(3)]) if graded else cells[axis]
+        return (jnp.roll(field, -1, axis=axis) - field) / width
+
+    def curl2(b, c):
+        curl = slope(c, b) - slope(b, c)
+        if not jnp.ndim(curl):
+            return 0.0
+        held = tuple(slice(-1) if a in (b, c) and curl.shape[a] > 1 and "xyz"[a] not in grid.periodic_axes
+                     else slice(None) for a in range(3))
+        weight = 1.0 if volumes is None else volumes[3 - b - c][held]
+        return float(jnp.sum(jnp.square(curl[held]) * weight))
+
+    total = sum(curl2(b, c) for b, c in ((0, 1), (1, 2), (0, 2)))
+    return 0.5 * total / (MU_0 * (2.0 * np.pi * float(freq_max)) ** 2) / u_e
+
+
+def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None, *, eps=None) -> None:
     """Post-run advisory on an energy "cap" end.
 
     Warns when the final interior energy is electrostatic: physical energy
-    (1/2 eps |E|^2 against 1/2 mu |H|^2) with ``H-share < 1e-2``. A
-    propagating field is equipartitioned (H-share about 0.5, and about 0.2
-    even at an E-max instant), a static remnant is E-only (about 1e-10).
+    (1/2 eps |E|^2 against 1/2 mu |H|^2) with ``H-share < 1e-2``, and E has
+    no curl. A propagating field is equipartitioned (H-share about 0.5), a
+    static remnant is E-only (about 1e-10). One standing mode is E-only too at
+    its E-max instant, and only its curl tells it from a static field.
     Names each soft drive in ``soft_drives`` (``dc_census`` rows) whose
     relative DC exceeds ``DC_ADVISE``, with its class and value. When none
     does, the remnant is quasi-static charge left by the drive or relaxing in
@@ -788,34 +867,44 @@ def static_remnant_advisory(state, materials, grid, soft_drives=(), lossy=None) 
     """
     import warnings
 
-    from rfx.core.yee import component_h_materials
-    from rfx.geometry.rasterize_grid import unpadded_high_walls
+    from rfx.model.materials import edge_permittivity, h_components, with_components
 
     e_axes, h_axes = field_axes(grid)
     (ix0, ix1), (iy0, iy1), (iz0, iz1) = _interior(grid)
     sl = (slice(ix0, ix1), slice(iy0, iy1), slice(iz0, iz1))
-    eps_r = _wide(materials.eps_r[sl])
+    periodic = tuple(a in grid.periodic_axes for a in "xyz")
+    if eps is None and any(part is not None for part in (
+            materials.wire_factors, materials.mu_r_wire, materials.eps_r_lumped)):
+        materials = with_components(materials, grid, periodic=periodic)
+        eps = edge_permittivity(materials, dispersive=False)
     state = state._replace(**{n: _wide(getattr(state, n)) for n in ("ex", "ey", "ez", "hx", "hy", "hz")})
-    mu_h = component_h_materials(
-        materials, high_wall=unpadded_high_walls(grid), cell_sizes=(grid.dx_arr, grid.dy_arr, grid.dz)
-        if hasattr(grid, "dx_arr") else None)
+    mu_h = h_components(materials, grid, periodic=periodic)
     mu_h = tuple(_wide(m[sl]) if jnp.ndim(m) else m for m in mu_h)
-    e2 = sum(getattr(state, "e" + "xyz"[a])[sl] ** 2 for a in e_axes)
-    u_e = 0.5 * EPS_0 * float(jnp.sum(eps_r * e2))
-    if h_axes == (0, 1, 2):
-        h2 = state.hx[sl] ** 2 + state.hy[sl] ** 2 + state.hz[sl] ** 2
-        weighted_h2 = (mu_h[0] * state.hx[sl] ** 2 + mu_h[1] * state.hy[sl] ** 2
-                       + mu_h[2] * state.hz[sl] ** 2)
-        same = (mu_h[0] == mu_h[1]) & (mu_h[0] == mu_h[2])
-        weighted_h2 = jnp.where(same, mu_h[0] * h2, weighted_h2)
+
+    def squared(component):
+        field = getattr(state, component)[sl]
+        return _dot(field, field)
+
+    ve = vh = None
+    if hasattr(grid, "dx_arr"):
+        ve, vh = (tuple(_wide(v / grid.dx**3) for v in part) for part in yee_volumes(grid, sl))
+    e2 = {a: squared("e" + "xyz"[a]) * (1. if ve is None else ve[a]) for a in e_axes}
+    if eps is None:
+        weighted_e2 = _wide(materials.eps_r[sl]) * sum(e2.values())
     else:
-        weighted_h2 = sum(mu_h[a] * getattr(state, "h" + "xyz"[a])[sl] ** 2 for a in h_axes)
+        weighted_e2 = sum(_wide(eps[a][sl]) * e2[a] for a in e_axes)
+    u_e = 0.5 * EPS_0 * float(jnp.sum(weighted_e2))
+    h2 = {a: squared("h" + "xyz"[a]) * (1. if vh is None else vh[a]) for a in h_axes}
+    weighted_h2 = sum(mu_h[a] * h2[a] for a in h_axes)
+    if h_axes == (0, 1, 2):
+        same = (mu_h[0] == mu_h[1]) & (mu_h[0] == mu_h[2])
+        weighted_h2 = jnp.where(same, mu_h[0] * sum(h2.values()), weighted_h2)
     u_h = 0.5 * MU_0 * float(jnp.sum(weighted_h2))
     tot = u_e + u_h
     if tot <= 0.0:
         return
     h_share = u_h / tot
-    if h_share >= 1e-2:
+    if h_share >= 1e-2 or _curl_share(state, grid, sl, e_axes, u_e, vh) >= 1e-2:
         return
     named = []
     for row in soft_drives:

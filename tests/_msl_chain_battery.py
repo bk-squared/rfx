@@ -119,6 +119,38 @@ def probe_ladder(dx: float, dut: str) -> tuple[int, int]:
     return {"notch": {100: (27, 3), 50: (53, 7), 25: (103, 15)},
             "thru": {100: (18, 39), 50: (36, 80), 25: (71, 162)}}[dut][rung]
 
+REPORTED_EDGES = ("free_edges_m", "trace_y_m", "trace_w_geometric_m", "stub_x_m",
+                  "stub_w_geometric_m", "stub_len_m", "stub_len_centreline_m")
+FREE_ENDS = {("trace", "y"): (0, 1), ("stub", "x"): (0, 1), ("stub", "y"): (1,)}
+REPORTED_EDGE_TOL_CELLS = 0.05
+
+def board_differences(stored: dict, live: dict, dx: float) -> list[str]:
+    """What makes the board built today another board than the recorded one.
+
+    The size report states a free edge by its rule for the cells beside it. The records state it 0.35 cell past
+    the last node, up to 0.025 cell from the rule on these cells, so the free edges are compared within
+    ``REPORTED_EDGE_TOL_CELLS`` and every other value within rounding. :func:`assert_realized` holds the live
+    edges to the nodes.
+    """
+    from tests._chain_battery_drift import realized_differences
+
+    def split(block):
+        edges = {key: value for key, value in block.items() if key in REPORTED_EDGES}
+        rest = {key: value for key, value in block.items() if key not in edges and key != "solved_bounds_m"}
+        for name, bounds in block["solved_bounds_m"].items():
+            for axis, ends in bounds.items():
+                for side, at in enumerate(ends):
+                    free = side in FREE_ENDS.get((name, axis), ())
+                    (edges if free else rest)[f"solved_bounds_m.{name}.{axis}[{side}]"] = at
+        return edges, rest
+
+    (edges, rest), (live_edges, live_rest) = split(stored), split(live)
+    out = realized_differences(rest, live_rest)
+    out += realized_differences(edges, live_edges, abs_tol=REPORTED_EDGE_TOL_CELLS * dx)
+    if abs(live["dt_s"] / stored["dt_s"] - 1) > 1e-9:
+        out.append(f"dt_s: recorded {stored['dt_s']!r}, built {live['dt_s']!r}")
+    return out
+
 def _profile_stats(nodes, cells, padding) -> dict:
     """Interior profile statistics and contiguous runs of refined cell widths.
 
@@ -208,6 +240,13 @@ def realized_geometry(sim: Simulation, dx: float, dut: str) -> dict:
     rec["ports"] = ports
     return rec
 
+def _solved_edge(nodes, drawn: float, side: int, normal: float) -> float:
+    """The profiles put the last metal node 0.35 cell inside a drawn edge; it solves by the edge rule."""
+    inside = np.flatnonzero(side * (nodes - drawn) <= 1e-15)
+    last = int(inside[-1] if side > 0 else inside[0])
+    cell = abs(float(nodes[last + side] - nodes[last]))
+    return drawn + side * (0.25 * np.hypot(cell, normal) - 0.35 * cell)
+
 def assert_realized(sim: Simulation, dx: float, dut: str) -> dict:
     """Refuse before any step unless free edges, seam, substrate and ladders agree.
 
@@ -220,7 +259,11 @@ def assert_realized(sim: Simulation, dx: float, dut: str) -> dict:
         xc = domain()[0] / 2
         expected.update({"stub_x": [xc - W_STUB / 2, xc + W_STUB / 2],
                          "stub_open_y": [MARGIN_LAT + W_TRACE + L_STUB]})
+    nodes = sim.realized_geometry().nodes
     for name, drawn in expected.items():
+        sides = (-1, 1) if len(drawn) == 2 else (1,)
+        drawn = [_solved_edge(np.asarray(nodes["xy".index(name[-1])]), at, side, dx)
+                 for at, side in zip(drawn, sides)]
         if not np.allclose(m["free_edges_m"][name], drawn, rtol=0, atol=1e-9):
             raise AssertionError(f"battery free edge {name}: {m['free_edges_m'][name]} != {drawn}")
     if dut == "notch":

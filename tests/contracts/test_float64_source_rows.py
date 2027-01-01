@@ -42,7 +42,7 @@ def test_e1_empty_tables(realized, label):
     """The two empty electric builders use the same run carrier even when no
     source declaration calls for a column."""
     rows = realized(label)
-    tables = [local['mag_src_waveforms'] for name in ('run', 'run_until_decay')
+    tables = [local['mag_src_waveforms'] for name in ('prepare_uniform', 'run_until_decay')
               for local, _ in rows[name] if 'mag_src_waveforms' in local]
     assert tables
     for table in tables:
@@ -57,7 +57,7 @@ def test_e1_empty_tables(realized, label):
 
 
 def test_e1_closed_empty_electric_table(realized):
-    rows = realized('closed')['run']
+    rows = realized('closed')['prepare_uniform']
     tables = [local['xs'][1] for local, _ in rows if 'xs' in local]
     assert tables
     for table in tables:
@@ -257,15 +257,15 @@ def test_e12_methodb_interpolation(realized):
 def test_e14_public_time_axes(realized, label):
     """Port rows read the samples before the already-qualified Cb scaling."""
     rows = realized(label)
-    calls = rows['port_drive_waveform' if label == 'port' else 'uniform_source_table']
+    calls = rows['drive_samples' if label == 'port' else 'uniform_source_table']
     assert calls
     for local, actual in calls:
-        assert type(local['grid'].dt) is float
+        dt = local['dt'] if label == 'port' else local['grid'].dt
+        assert type(dt) is float
         waveform = local['excitation' if label == 'port' else 'waveform']
-        times = np.arange(local['n_steps'], dtype=np.float64)*local['grid'].dt
+        times = np.arange(local['n_steps'], dtype=np.float64)*dt
         assert_value(local['times'], times, 0)
-        reference = gaussian(times, waveform)
-        assert_value(local['samples'] if label == 'port' else actual, reference, 307)
+        assert_value(actual, gaussian(times, waveform), 307)
 
 
 @pytest.mark.parametrize('kind', ['uniform', 'graded', 'inverse'])
@@ -288,20 +288,22 @@ def test_e15_traced_background(kind):
 
 
 def test_e16_traced_wire():
+    from rfx._internal._grid_metric import surface_tie_tol
     from rfx.model.wire_mask import polyline_tube_mask
     coords = (np.linspace(0, .024, 25),)*3
-    radius = .003088688805814657
+    limit = .003088688805814657
+    radius = limit - surface_tie_tol(float(np.max(np.abs(POINTS))) + limit, *coords)
     exact = wire_distance(POINTS, coords)
     mutated = wire_distance(POINTS, coords, mutated=True)
     node = (19, 13, 16)
-    assert (exact[node] <= radius**2) != (mutated[node] <= radius**2)
-    select = np.abs(exact-radius**2) > 20*U*radius**2
+    assert (exact[node] <= limit**2) != (mutated[node] <= limit**2)
+    select = np.abs(exact-limit**2) > 20*U*limit**2
     select[node] = True
     print('E16 compared', select.sum(), 'excluded', select.size-select.sum())
     assert select.mean() >= .9
     actual = jax.jit(lambda x, y, z: polyline_tube_mask(POINTS, radius, x, y, z))(
         *(jnp.asarray(v, jnp.float64) for v in coords))
-    np.testing.assert_array_equal(np.asarray(actual)[select], (exact <= radius**2)[select])
+    np.testing.assert_array_equal(np.asarray(actual)[select], (exact <= limit**2)[select])
 
 
 def test_float32_kottke_wide_eps_override():

@@ -3,6 +3,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
+from rfx import Box, DebyePole
 from rfx.api import Simulation
 
 LOADS = {"series R+L": ("series", dict(R=50.0, L=2e-9), False),
@@ -21,10 +22,11 @@ def _sim(topology="series", values=None):
     return sim
 
 
-def _compiled_bytes(sim, values, n_steps, transform, **knobs):
+def _compiled_bytes(sim, values, n_steps, transform, loads=1, **knobs):
     def objective(scale):
         traced = {name: value * scale for name, value in values.items()}
-        result = sim.forward(n_steps=n_steps, skip_preflight=True, rlc_values_override={0: traced}, **knobs)
+        result = sim.forward(n_steps=n_steps, skip_preflight=True,
+                             rlc_values_override={i: traced for i in range(loads)}, **knobs)
         return jnp.sum(result.time_series ** 2)
 
     with jax.default_device(jax.devices("cpu")[0]):
@@ -44,10 +46,24 @@ def test_tape_of_a_load_gradient(load):
     compiled = gradient - run
     if whole_fields:
         assert .999 <= estimate.tape_step_bytes / compiled <= 1.6
-        assert estimate.tape_step_bytes == estimate.carry_bytes
+        assert estimate.tape_step_bytes == pytest.approx(estimate.carry_bytes / 3, rel=1e-3)
     else:
         assert compiled < .01 * estimate.carry_bytes
         assert compiled <= estimate.tape_step_bytes < .01 * estimate.carry_bytes
+
+
+def test_tape_of_three_loads_beside_a_pole():
+    sim = _sim()
+    sim.add_material("debye", eps_r=3., debye_poles=[DebyePole(delta_eps=1., tau=1e-11)])
+    sim.add(Box((.009,) * 3, (.015,) * 3), material="debye")
+    for i, component in enumerate(("ez", "ex", "ey")):
+        sim.add_lumped_rlc((.012 - .003 * i, .012, .012), component, topology="parallel", R=50.)
+    estimate = sim.estimate_ad_memory(400, checkpoint=False, design="loads")
+    sizes = [_compiled_bytes(sim, dict(R=50.), n, transform, loads=3, checkpoint=False)
+             for transform in (jax.value_and_grad, lambda objective: objective) for n in (400, 800)]
+    compiled = (sizes[1] - sizes[0] - sizes[3] + sizes[2]) / 400
+    assert compiled == pytest.approx(estimate.carry_bytes, rel=1e-3)
+    assert estimate.tape_step_bytes == pytest.approx(compiled, rel=1e-3)
 
 
 def test_plan_for_loads_needs_no_checkpointing_where_the_material_plan_does():

@@ -1,6 +1,5 @@
 """Build requested diagnostic arrays from current declarations, never a snapshot."""
 
-from rfx._internal._precision import resolve_coefficient_dtype
 from dataclasses import replace
 
 
@@ -13,7 +12,7 @@ def rebuild_view(sim, solved, smoothing, conformal=None):
 
     reader = copy.copy(sim)
     release_inspection(reader)
-    root = PreparedSolve(reader, report_only=True).take()
+    root = PreparedSolve(reader, realization_options=(smoothing, conformal), report_only=True).take()
     if solved.lane == "run_subgridded":
         from rfx.runners.subgridded import _run_subgridded_once
         root.grid._prepared_conductors = root
@@ -42,6 +41,45 @@ def rebuild_view(sim, solved, smoothing, conformal=None):
     return record
 
 
+def smoothed_rows(sim, mode):
+    """The size rows of the dielectrics as a run with this ``subpixel_smoothing`` solves them, by label.
+
+    Each comes with the bodies judged together with it. The run's own averages are formed on a fresh assembly, and a
+    smoothing mode that the run refuses for this model is refused here too.
+    """
+    import copy
+    from types import SimpleNamespace
+    from rfx._declarations import release_inspection
+    from rfx.geometry.composite import entry_labels
+    from rfx.model.conductors import PreparedSolve, preview_port_stages
+    from rfx.model.realization_withheld import AVERAGED
+    from rfx.model.realization_integrals import quantities, read_rows
+    from rfx.runners._smoothing_admission import refuse_forward_smoothing
+
+    refuse_forward_smoothing(sim, subpixel_smoothing=mode, eps_override=None, pec_occupancy=None, design_occupancy=None)
+    code = {True: 1, "full_tensor": 2, "kottke_pec": 3}[mode]
+    reader = copy.copy(sim)
+    release_inspection(reader)
+    root = PreparedSolve(reader, realization_options=(code, False), report_only=True).take()
+    root = preview_port_stages(reader, root)
+    _integrals(reader, root, SimpleNamespace(rows=()), code, conformal=False)
+    labels = entry_labels(reader)
+    groups = quantities(root.grid).get("groups", {})
+    return {row.label: (row, tuple(labels[k] for k in groups.get(labels.index(row.label), ()) if labels[k] != row.label))
+            for row in read_rows(root.realization_table.rows, root.grid, reader)
+            if row.family == "material" and row.model == AVERAGED}
+
+
+def with_smoothed_rows(rows, solved):
+    """The size rows with those of the averaged dielectrics in the place of the whole-cell ones."""
+    return tuple(solved[row.label][0] if row.label in solved else row for row in rows)
+
+
+def use_smoothed_rows(sim, table, mode):
+    """Put the sizes of the averaged dielectrics into a table."""
+    object.__setattr__(table, "rows", with_smoothed_rows(table.rows, smoothed_rows(sim, mode)))
+
+
 def _integrals(sim, root, table, smoothing, conformal=None):
     """Use the solver's producers for optional fill and open-area quantities."""
     if conformal is None:
@@ -51,18 +89,14 @@ def _integrals(sim, root, table, smoothing, conformal=None):
     mode = {0: False, 1: True, 2: "full_tensor", 3: "kottke_pec"}[smoothing]
     if root.lane == "nonuniform":
         from rfx.geometry._smoothing_refusal import refuse_unsmoothable_dielectrics
-        from rfx.geometry.smoothing import smoothed_shape_pairs, compute_smoothed_eps_nonuniform
+        from rfx.geometry.smoothing import smoothed_shape_pairs
         from rfx.model.realization_integrals import begin
-        from rfx.model.tensor_operands import full_tensor_eps, smoothing_nominal_h_max
+        from rfx.model.tensor_operands import smoothed_eps
         pairs, _ = smoothed_shape_pairs(sim, root.grid)
         if smoothing:
-            refuse_unsmoothable_dielectrics(pairs)
+            refuse_unsmoothable_dielectrics(pairs, sim, root.grid)
         begin(sim, root.grid, shapes=pairs, smoothing=mode)
-        if mode == "full_tensor":
-            full_tensor_eps(sim, root.grid, root.materials, pairs)
-        else:
-            compute_smoothed_eps_nonuniform(
-                root.grid, pairs, nominal_h_max=smoothing_nominal_h_max(sim, root.grid), dtype=resolve_coefficient_dtype(sim._precision))
+        smoothed_eps(sim, root.grid, root.materials, pairs, mode, sigma_given=not mode)
     else:
         from rfx.model.tensor_operands import form_tensor_operands
         shapes = root.assembly[4]
@@ -72,8 +106,8 @@ def _integrals(sim, root, table, smoothing, conformal=None):
 
 
 def preview_coax_port(sim, root, lane):
-    """Assemble uniform diagnostic ports without publishing calculator caches."""
-    if sim._coaxial_ports and lane in ('run_uniform', 'fwd_uniform'):
+    """Assemble diagnostic ports without publishing calculator caches."""
+    if sim._coaxial_ports and lane in ('run_uniform', 'fwd_uniform', 'run_nonuniform', 'fwd_nonuniform', 'nonuniform'):
         import copy
         from rfx.model.coax_port import assemble_coax_port
         from rfx.sources.port_drive import PortSourceQueue
