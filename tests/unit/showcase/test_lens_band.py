@@ -66,6 +66,7 @@ def test_lens_band(monkeypatch, tmp_path):
         assert len(calls) == 1
         assert response.shape[0] == 21
         assert response.dtype == np.float64
+        np.testing.assert_allclose(response, 1.0, rtol=1e-3, err_msg="a source that radiates equally in every direction has directivity 1")
         for key in ("strip_min_dbi", "strip_max_dbi", "narrow_hpbw_deg", "outside_max_dbi"):
             assert np.asarray(row[key]).shape == (21,)
             assert np.asarray(row[key]).dtype == np.float64
