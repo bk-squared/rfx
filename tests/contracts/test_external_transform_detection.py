@@ -4,7 +4,7 @@ The answer comes from jax's public trace state, compared with the state of a thr
 transformation has entered. On jax 0.11 the earlier route (reading the state inside
 take_current_trace) raised AssertionError outside every transformation, so an eager
 closed-box plane-wave run() could not start (#2115). The weekly latest-jax job runs this
-file on the newest JAX release above the cap. The PR lane uses JAX 0.10.2.
+file alternately on supported and newest JAX. The PR lane uses JAX 0.10.2.
 """
 
 import sys

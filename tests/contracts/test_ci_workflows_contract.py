@@ -387,13 +387,40 @@ def _check_latest_jax_install(step: str, tmp_path: Path) -> None:
         assert (result.returncode == 0) == accepted, (status, report, unreadable, result)
 
 
-def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011(tmp_path: Path) -> None:
-    """jax 0.11 broke estimate_ad_memory on Python 3.12 while every other lane ran 3.11/jax 0.10.2.
+def test_weekly_jax_choices_follow_the_original_run(tmp_path: Path) -> None:
+    """The same run keeps its wheels after a delay, a year boundary or a retry."""
+    steps = load(WORKFLOW_DIR / "validation.yml")["jobs"]["latest-jax"]["steps"]
+    select, = [step for step in steps if step.get("id") == "wheels"]
+    output = tmp_path / "outputs"
+    receipt = tmp_path / "repos/project/solver/actions/runs/123"
+    receipt.parent.mkdir(parents=True)
+    env = {**os.environ, "GITHUB_API_URL": tmp_path.as_uri(), "GITHUB_REPOSITORY": "project/solver",
+           "GITHUB_RUN_ID": "123", "GITHUB_OUTPUT": str(output),
+           "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}"}
 
-    The weekly job installs the newest release of both wheels, with no upper bound, on 3.12, records what it got, runs the
-    gradient and contract tests over all of its shards, and the lane's verdict waits for it.
-    The latest-JAX lane caps XLA at AVX2 because earlier test outcomes varied with the runner's CPU.
-    """
+    def choose(event: str, attempt: str = "1") -> subprocess.CompletedProcess:
+        output.write_text("")
+        return subprocess.run(["bash", "-e", "-c", select["run"]], cwd=REPO, capture_output=True,
+                              env={**env, "GITHUB_EVENT_NAME": event, "GITHUB_RUN_ATTEMPT": attempt})
+
+    choose("workflow_dispatch").check_returncode()
+    assert output.read_text().strip() == "mode=newest"
+    for created, attempt, expected in (
+        ("2026-12-28T16:00:49Z", "1", "supported"),
+        ("2027-01-04T06:00:00Z", "1", "newest"),
+        ("2027-01-12T01:10:18Z", "1", "supported"),
+        ("2027-01-12T01:10:18Z", "2", "supported"),
+        ("2027-01-18T06:00:00Z", "1", "newest"),
+    ):
+        receipt.write_text(json.dumps({"created_at": created, "run_started_at": "2027-01-18T06:00:00Z"}))
+        choose("schedule", attempt).check_returncode()
+        assert output.read_text().strip() == f"mode={expected}"
+    receipt.write_text("{}")
+    assert choose("schedule").returncode != 0 and not output.read_text()
+
+
+def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011(tmp_path: Path) -> None:
+    """The supported install must stay intact on its weeks. Only newest weeks can cross the cap."""
     jobs = load(WORKFLOW_DIR / "validation.yml")["jobs"]
     assert jobs["latest-jax"]["if"] == "${{ !inputs.release_sha || inputs.only_latest_jax }}"
     steps = jobs["latest-jax"]["steps"]
@@ -408,10 +435,17 @@ def test_the_weekly_latest_jax_job_runs_python_312_on_jax_011(tmp_path: Path) ->
     pins = {r.name: str(r.specifier) for r in map(Requirement, over[3:])}
     assert pins == {"jax": ">=0.11", "jaxlib": ">=0.11"}, installs[1]
     _check_latest_jax_install(installs[1], tmp_path)
-    records = [s for s in steps if s.get("name", "").startswith("Record the resolved")]
-    assert len(records) == 1 and "if" not in records[0]
-    for package in ("jax", "jaxlib", "numpy"):
-        assert f"{package}.__version__" in records[0]["run"]
+    upgrade, = [step for step in steps if step.get("run") == installs[1]]
+    assert upgrade["if"] == "${{ steps.wheels.outputs.mode == 'newest' }}"
+    supported, = [step for step in steps if step.get("run") == "python -m pip check"]
+    assert supported["if"] == "${{ steps.wheels.outputs.mode == 'supported' }}"
+    record, = [s for s in steps if s.get("name", "").startswith("Record the resolved")]
+    assert "if" not in record and record["env"]["JAX_MODE"] == "${{ steps.wheels.outputs.mode }}"
+    assert record["run"] == 'python scripts/ci/record_jax.py "$JAX_MODE"'
+    assert steps.index(upgrade) < steps.index(record) and steps.index(supported) < steps.index(record)
+    reported = subprocess.check_output([sys.executable, "scripts/ci/record_jax.py", "newest"], cwd=REPO, text=True)
+    for package in ("python", "jax", "jaxlib", "numpy"):
+        assert re.search(rf"\b{package} \d+\.\d+", reported), reported
     cpu = [s for s in steps if s.get("name", "") == "Record the runner CPU"]
     assert len(cpu) == 1 and "if" not in cpu[0], cpu
     assert "model name" in cpu[0]["run"] and "avx512f" in cpu[0]["run"], cpu[0]["run"]
