@@ -161,7 +161,8 @@ def _cause(sim, n_steps, from_periods):
             "is in Hz and every length in metres." if from_periods else "")
 
 
-def judge_record(sim, n_steps, *, memory=None, probes=True, counter=True, from_periods=False, subject="run", other=""):
+def judge_record(sim, n_steps, *, memory=None, probes=True, counter=True, from_periods=False, subject="run", other="",
+                 length="n_steps="):
     """A finding where the steps alone do not fit, or None.
 
     Severity is ``error`` above what the machine can hold at all, and ``warning`` above its memory
@@ -186,9 +187,10 @@ def judge_record(sim, n_steps, *, memory=None, probes=True, counter=True, from_p
     return PreflightIssue(measured(
         "{who}: {n_steps:.4g} time steps need at least {needed_text} for what each step stores "
         "(bytes per step: {stored}){usual}, and {has}. The mesh is not the cause.{cause} "
-        "Shorten the record with n_steps= or num_periods=.{other}",
+        "Shorten the record with {length}.{other}",
         who=subject, n_steps=Quantity(int(n_steps), "step"), needed_text=_size(need), stored=stored, usual=usual,
-        has=has, cause=_cause(sim, n_steps, from_periods), other=other, freq_max=Quantity(float(sim._freq_max), "Hz"),
+        has=has, cause=_cause(sim, n_steps, from_periods), other=other,
+        length="n_steps= or num_periods=" if from_periods else length, freq_max=Quantity(float(sim._freq_max), "Hz"),
         needed=Quantity(int(need), "byte", None if memory.limit is None else int(memory.limit)),
         expected=Quantity(int(grown), "byte", None if bound is None else int(bound)),
         **{f"{key}_per_step": Quantity(parts[key], "byte") for _, key in _PARTS}),
@@ -273,7 +275,7 @@ def admit_record(sim, *, mode, plan, options):
     finding = judge_record(
         sim, n_steps, memory=memory, counter=not decay, subject=mode,
         probes=not decay and options.get("emit_time_series", True) and not _staged_by_enclosing_program(),
-        from_periods=not decay and options.get("n_steps") is None)
+        from_periods=not decay and options.get("n_steps") is None, length="decay_max_steps=" if decay else "n_steps=")
     if finding is None and mode == "forward":
         finding = judge_tape(sim, n_steps, options, memory)
     _deliver(finding)
