@@ -21,7 +21,7 @@ def scene():
     sim.add_port(position=(0.002, 0.002, 0.002), component="ez",
                  waveform=GaussianPulse(f0=5e9), extent=0.001)
     grid = sim._build_realized_grid()
-    values = np.broadcast_to(np.linspace(0, 1, grid.shape[0])[:, None, None], grid.shape)
+    values = np.broadcast_to(np.linspace(0, 2, grid.shape[0])[:, None, None], grid.shape)
     return sim, grid, SimpleNamespace(ez=values)
 
 
@@ -166,6 +166,11 @@ def _pyvista_double(monkeypatch):
 def test_threshold_filters_fraction_of_absolute_peak(scene, monkeypatch, backend, sign):
     _, grid, original_state = scene
     state = SimpleNamespace(ez=sign * original_state.ez)
+    amplitudes = np.abs(state.ez)
+    peak = amplitudes.max()
+    i, j, k = (n // 2 for n in grid.shape)
+    slices = (amplitudes[:, :, k], amplitudes[:, j, :], amplitudes[i, :, :])
+    thresholds = (0.25, 0.75)
     captured = []
     if backend == "pyvista":
         _, captured = _pyvista_double(monkeypatch)
@@ -183,28 +188,29 @@ def test_threshold_filters_fraction_of_absolute_peak(scene, monkeypatch, backend
     figures = []
     masks = []
     try:
-        for threshold in (0.25, 0.75):
+        for threshold in thresholds:
             fig = visual.plot_field_3d(state, grid, threshold=threshold,
                                       backend="pyvista" if backend == "pyvista" else "matplotlib")
             figures.append(fig)
             if backend == "matplotlib-2d":
-                masks.append(np.ma.getmaskarray(fig.axes[0].collections[0].get_array()))
+                masks.extend(np.ma.getmaskarray(ax.collections[0].get_array()) for ax in fig.axes[:3])
         if backend == "pyvista":
-            low, high = (np.asarray(item["opacity"]) for item in captured)
-            assert low.ndim == high.ndim == 1, "threshold needs an explicit opacity transfer table"
-            assert low.dtype == high.dtype == np.uint8
-            np.testing.assert_array_equal(np.unique(low), [0, 127])
-            np.testing.assert_array_equal(np.unique(high), [0, 127])
-            levels = np.linspace(-1, 1, low.size)
-            np.testing.assert_array_equal(low > 0, np.abs(levels) >= 0.25)
-            np.testing.assert_array_equal(high > 0, np.abs(levels) >= 0.75)
-        elif backend == "matplotlib":
-            np.testing.assert_array_equal(captured[0][..., 3] > 0, np.abs(state.ez[:, :, 2]) >= 0.25)
-            np.testing.assert_array_equal(captured[3][..., 3] > 0, np.abs(state.ez[:, :, 2]) >= 0.75)
+            for item, threshold in zip(captured, thresholds, strict=True):
+                opacity = np.asarray(item["opacity"])
+                assert opacity.ndim == 1, "threshold needs an explicit opacity transfer table"
+                assert opacity.dtype == np.uint8
+                np.testing.assert_array_equal(np.unique(opacity), [0, 127])
+                np.testing.assert_array_equal(item["clim"], [-peak, peak])
+                levels = np.linspace(*item["clim"], opacity.size)
+                np.testing.assert_array_equal(opacity > 0, np.abs(levels) >= threshold * peak)
         else:
-            expected = state.ez[:-1, :-1, 2].T
-            np.testing.assert_array_equal(masks[0], np.abs(expected) < 0.25)
-            np.testing.assert_array_equal(masks[1], np.abs(expected) < 0.75)
+            expected = [slc >= threshold * peak for threshold in thresholds for slc in slices]
+            if backend == "matplotlib":
+                for colors, visible in zip(captured, expected, strict=True):
+                    np.testing.assert_array_equal(colors[..., 3] > 0, visible)
+            else:
+                for mask, visible in zip(masks, expected, strict=True):
+                    np.testing.assert_array_equal(mask, ~visible[:-1, :-1].T)
     finally:
         for fig in figures:
             if backend != "pyvista":

@@ -237,7 +237,7 @@ def test_nep18_fast_paths_and_universal_fallback(plane_pair):
             assert_same(actual, expected)
         for actual, expected in zip(np.nonzero(mask), np.nonzero(dense), strict=True):
             assert_same(actual, expected)
-        assert np.array_equal(mask, dense) and np.array_equal(mask, mask)
+        assert np.array_equal(mask, dense) and np.array_equal(dense, mask)
         np.testing.assert_array_equal(mask, dense)
         assert_same(np.flatnonzero(mask), np.flatnonzero(dense))
         assert_same(np.argwhere(mask), np.argwhere(dense))
@@ -984,9 +984,7 @@ def test_public_sheet_identity():
     first = SheetSpec.from_node_ranges((7, 8, 9), normal_axis=2, plane=3, in_plane_ranges=((1, 4), (2, 5)))
     second = SheetSpec.from_node_ranges((7, 8, 9), normal_axis=2, plane=3, in_plane_ranges=((1, 4), (2, 5)))
     assert isinstance(hash(first), int)
-    assert first == first
     assert not (first == second)
-    assert first.footprint == first.footprint
     assert first.footprint != second.footprint
     with pytest.raises(TypeError):
         hash(SparsePlaneMask.from_footprint(first.footprint))
@@ -1009,7 +1007,7 @@ def test_public_entity_masks_keep_main_contract(monkeypatch, scenario):
             assert type(actual) is np.ndarray
             assert_same(actual, dense)
             assert actual.dtype == bool and not actual.flags.writeable
-        assert entity == entity and replace(entity) == entity and copy.copy(entity) == entity
+        assert replace(entity) == entity and copy.copy(entity) == entity
         if entity.kind != 'sheet':
             assert entity.mask is entity.mask
         mask = entity.mask
