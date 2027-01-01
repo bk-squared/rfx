@@ -48,7 +48,7 @@ def _read_number(path):
 
 
 def _compressor_limit():
-    """Bytes that macOS keeps outside plain memory at most, however much disk is free."""
+    """Bytes that macOS keeps outside plain memory at most. A waveform that is mostly zeros needs almost no disk there."""
     import ctypes
     import os
     try:
@@ -77,7 +77,7 @@ def _host_memory() -> MachineMemory:
         except OSError:
             return MachineMemory(None, physical, "this machine", True)
         kept = _compressor_limit() if system == "Darwin" else None
-        return MachineMemory(physical + (paging if kept is None else min(paging, kept)), physical, "this machine", True)
+        return MachineMemory(physical + (paging if kept is None else kept), physical, "this machine", True)
     swap = None
     try:
         with open("/proc/meminfo") as stream:
@@ -116,9 +116,9 @@ def machine_memory(devices=None) -> MachineMemory:
     from rfx.backend import backend_class
     devices = [] if devices is None else list(np.ravel(devices))
     if not devices:
-        default = jax.config.jax_default_device
+        from rfx.api._ad_memory_compiled import _default_device
         try:
-            devices = [default] if hasattr(default, "platform") else jax.local_devices()[:1]
+            devices = [_default_device()]
         except RuntimeError:
             return MachineMemory(None, None, "the device")
     read = {backend_class(device.platform).device_memory for device in devices}
@@ -140,7 +140,7 @@ def bytes_per_step(sim, *, probes=True, counter=True) -> dict[str, int]:
               or sim._tfsf is not None or any(
                   getattr(sim, name, None) for name in ("_msl_ports", "_waveguide_ports", "_coaxial_ports")))
     return {"step_counter": 4 if counter else 0, "source_waveform": real if drives else 0,
-            "probe_samples": 4 * len(sim._probes) if probes else 0}
+            "probe_samples": (2 if sim._precision == "mixed" else 4) * len(sim._probes) if probes else 0}
 
 
 def _size(value):
@@ -161,7 +161,7 @@ def _cause(sim, n_steps, from_periods):
             "is in Hz and every length in metres." if from_periods else "")
 
 
-def judge_record(sim, n_steps, *, memory=None, probes=True, counter=True, from_periods=False, subject="run"):
+def judge_record(sim, n_steps, *, memory=None, probes=True, counter=True, from_periods=False, subject="run", other=""):
     """A finding where the steps alone do not fit, or None.
 
     Severity is ``error`` above what the machine can hold at all, and ``warning`` above its memory
@@ -186,9 +186,9 @@ def judge_record(sim, n_steps, *, memory=None, probes=True, counter=True, from_p
     return PreflightIssue(measured(
         "{who}: {n_steps:.4g} time steps need at least {needed_text} for what each step stores "
         "(bytes per step: {stored}){usual}, and {has}. The mesh is not the cause.{cause} "
-        "Shorten the record with n_steps= or num_periods=.",
+        "Shorten the record with n_steps= or num_periods=.{other}",
         who=subject, n_steps=Quantity(int(n_steps), "step"), needed_text=_size(need), stored=stored, usual=usual,
-        has=has, cause=_cause(sim, n_steps, from_periods), freq_max=Quantity(float(sim._freq_max), "Hz"),
+        has=has, cause=_cause(sim, n_steps, from_periods), other=other, freq_max=Quantity(float(sim._freq_max), "Hz"),
         needed=Quantity(int(need), "byte", None if memory.limit is None else int(memory.limit)),
         expected=Quantity(int(grown), "byte", None if bound is None else int(bound)),
         **{f"{key}_per_step": Quantity(parts[key], "byte") for _, key in _PARTS}),
@@ -209,6 +209,7 @@ def judge_tape(sim, n_steps, options, memory):
     import jax
     import math
     import warnings
+    from rfx.api._ad_memory_model import segment_counts
     from rfx.api._ad_memory_types import ADMemoryUnavailable
     from rfx.preflight._common import PreflightIssue
     from rfx.preflight.findings import Quantity, measured
@@ -217,7 +218,14 @@ def judge_tape(sim, n_steps, options, memory):
                 [v for name, v in options.items() if name.endswith("_override")])))):
         return None
     grid = sim._build_nonuniform_grid() if sim._uses_nonuniform_mesh else sim._build_grid()
-    if math.prod(grid.shape) * n_steps * 400 <= memory.resident:
+    warmup = options.get("n_warmup") or 0
+    try:
+        segments, live = segment_counts(
+            n_steps, warmup, options.get("checkpoint_every"), options.get("checkpoint_segments"))
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+    kept = 400 * (n_steps - warmup) if segments is None else 1000 * segments + 400 * live
+    if math.prod(grid.shape) * kept <= memory.resident:
         return None
     asked = {name: options[name] for name in (
         "checkpoint", "checkpoint_every", "checkpoint_segments", "n_warmup", "design_box", "distributed")
@@ -255,6 +263,7 @@ def admit_record(sim, *, mode, plan, options):
     if _estimating.get():
         return _admit_estimate(options["n_steps"])
     from rfx.stepping.step_count import uniform_steps_for_periods
+    from rfx.stepping.rank import _staged_by_enclosing_program
     decay = options.get("until_decay") is not None
     n_steps = options["decay_max_steps"] if decay else plan.n_steps
     if n_steps is None:
@@ -263,7 +272,7 @@ def admit_record(sim, *, mode, plan, options):
     memory = machine_memory(options.get("devices"))
     finding = judge_record(
         sim, n_steps, memory=memory, counter=not decay, subject=mode,
-        probes=not decay and options.get("emit_time_series", True),
+        probes=not decay and options.get("emit_time_series", True) and not _staged_by_enclosing_program(),
         from_periods=not decay and options.get("n_steps") is None)
     if finding is None and mode == "forward":
         finding = judge_tape(sim, n_steps, options, memory)
@@ -322,7 +331,8 @@ def preflight_record(sim, n_steps=None):
         if n_steps is None:
             return None
     finding = judge_record(sim, int(n_steps), from_periods=not given,
-                           subject="run" if given else "run() at its default length")
+                           subject="run" if given else "run() at its default length",
+                           other="" if given else " preflight(n_steps_for_memory=) judges the length you will run.")
     if finding is not None and not given and finding.severity == "error":
         finding = PreflightIssue(finding, severity="warning", code=finding.code, source=finding.source)
     return finding

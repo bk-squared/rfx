@@ -339,6 +339,8 @@ def compute_coaxial_line_reflection(
         impedance=port.impedance,
         excitation=port.excitation if calculator_drive(True) else None,
     )
+    from rfx.api._record_memory import admit_steps
+    admit_steps(self, n_steps, subject="compute_coaxial_line_reflection", from_periods=False)
     line = build_coax_line(
         grid, materials, center_xy=center_xy, pin_radius=a, outer_radius=b,
         z_lo_index=z_dut, z_hi_index=z_hi_coax,
@@ -750,6 +752,8 @@ def compute_coaxial_two_port(
         impedance=port.impedance,
         excitation=port.excitation if calculator_drive(True) else None,
     )
+    from rfx.api._record_memory import admit_steps
+    admit_steps(self, n_steps, subject="compute_coaxial_two_port", from_periods=False)
     line = build_coax_line(
         grid, materials, center_xy=center_xy, pin_radius=a, outer_radius=b,
         z_lo_index=z_lo_coax_bot, z_hi_index=z_hi_coax_top,

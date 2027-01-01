@@ -150,13 +150,14 @@ checkpointing.
 
 ## What rfx refuses by itself
 
-Before the first large array, `run()` and `forward()` compare the time steps and the cells with the memory of the
-machine.
+Before the first large array, `run()`, `forward()` and the calls that compute an S-matrix of waveguide, microstrip,
+mixed or coaxial ports compare the time steps and the cells with the memory of the machine. `vmap_material_sweep()`
+and a run with `until_identified=True` compare the cells only.
 
 | Code | What does not fit | What happens |
 |---|---|---|
 | `record_memory` | what each time step stores | refused above everything the machine can hold, a warning above its memory without paging |
-| `cell_memory` | the field or material arrays of the mesh | the same |
+| `cell_memory` | the field or material arrays of the mesh | refused the same way; the warning comes from `preflight()` only |
 | `gradient_memory` | the steps a gradient keeps, as estimated | a warning in `forward()` |
 
 A refusal counts only what every run of this kind stores. So it never stops a run that fits, and a run that it lets

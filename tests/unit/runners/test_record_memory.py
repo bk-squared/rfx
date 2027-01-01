@@ -205,9 +205,15 @@ def launcher():
     return lambda **more: sim.compute_coax_msl_transition(**{**asked, **more})
 
 
-@pytest.mark.parametrize("entry", [lambda: guide("uniform"), lambda: guide("graded"), lambda: strip(True),
+def coaxial(entry):
+    from tests.contracts.test_cause_c20_coax_layout import scene
+    return lambda num_periods: getattr(scene(), entry)(n_steps=int(num_periods * 10))
+
+
+@pytest.mark.parametrize("entry", [lambda: coaxial("compute_coaxial_line_reflection"),
+                                   lambda: coaxial("compute_coaxial_two_port"), lambda: guide("uniform"), lambda: guide("graded"), lambda: strip(True),
                                    lambda: strip(False), launcher],
-                         ids=["guide", "graded guide", "mixed", "microstrip", "coax to microstrip"])
+                         ids=["coax line", "coax two-port", "guide", "graded guide", "mixed", "microstrip", "coax to microstrip"])
 def test_an_s_matrix_entry_refuses_a_record_that_cannot_fit(entry):
     with pytest.raises(RfxRefusal, match="time steps need at least"):
         entry()(num_periods=1e12)
@@ -254,3 +260,63 @@ def test_two_gpus_offer_the_sum_of_their_limits():
     devices = [SimpleNamespace(platform="gpu", memory_stats=lambda: {"bytes_limit": 8e9})] * 2
     memory = record_memory.machine_memory(devices)
     assert memory.limit == memory.resident == 16e9 and not memory.host
+
+
+@pytest.mark.parametrize("precision", ["float32", "mixed"])
+@pytest.mark.parametrize("mesh", MESHES)
+def test_the_count_of_probe_samples_is_what_a_run_stores(precision, mesh):
+    sim = Simulation(freq_max=7e9, domain=(0.02, 0.02, 0.018 if mesh == "graded" else 0.02), dx=MM, boundary="cpml",
+                     cpml_layers=4, precision=precision, **MESHES[mesh])
+    sim.add_source((0.01, 0.01, 0.008), "ez", amplitude_kind="field")
+    for n in range(30):
+        sim.add_probe((0.005 + n % 10 * MM, 0.006 + n // 10 * MM, 0.01), "ez")
+    stored = sim.run(n_steps=20, compute_s_params=False, skip_preflight=True).time_series.nbytes
+    assert 0 < 20 * record_memory.bytes_per_step(sim)["probe_samples"] <= stored
+
+
+def test_probe_samples_that_a_compiled_program_may_drop_are_not_counted(machine):
+    """Under a caller's jit the compiler stores the samples only if the program reads them."""
+    sim = board(1e9)
+    for n in range(50):
+        sim.add_probe((0.005 + n % 10 * MM, 0.006 + n // 10 * MM, 0.01), "ez")
+    machine(limit=20 * 100, resident=20 * 100)
+
+    def loss(eps):
+        return jnp.sum(sim.forward(n_steps=20, eps_override=eps, skip_preflight=True).time_series[-1])
+    eps = jnp.ones(sim._build_grid().shape)
+    jax.jit(loss).lower(eps)
+    with pytest.raises(RfxRefusal, match="probe samples 204"):
+        loss(eps)
+
+
+def test_a_default_device_given_by_name_is_the_one_read(monkeypatch):
+    gpu = SimpleNamespace(platform="gpu", memory_stats=lambda: {"bytes_limit": 8e9})
+    cpu = jax.local_devices(backend="cpu")[0]
+    monkeypatch.setattr(jax, "local_devices", lambda backend=None, **_: [cpu if backend == "cpu" else gpu])
+    with jax.default_device("cpu"):
+        assert record_memory.machine_memory() == record_memory._host_memory()
+    with jax.default_device("gpu"):
+        assert record_memory.machine_memory().limit == 8e9
+
+
+def test_a_full_disk_does_not_lower_what_macos_can_compress(monkeypatch):
+    import platform
+    import shutil
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=1e6))
+    monkeypatch.setattr(record_memory, "_compressor_limit", lambda: 40e9)
+    memory = record_memory._host_memory()
+    assert memory.limit == memory.resident + 40e9
+
+
+def test_a_gradient_whose_segments_fit_is_not_estimated_again(machine, monkeypatch):
+    machine(limit=1e9, resident=1e9)
+    sim = board(1e9)
+    plan = sim._dispatch_plan(mode="forward", n_steps=2000, num_periods=20.0)
+    monkeypatch.setattr(sim, "estimate_ad_memory", lambda *a, **k: pytest.fail("traced a second forward"))
+
+    def admitted(eps):
+        record_memory.admit_record(sim, mode="forward", plan=plan, options=dict(
+            n_steps=2000, num_periods=20.0, eps_override=eps, checkpoint=False, checkpoint_every=50))
+        return jnp.sum(eps)
+    jax.grad(admitted)(jnp.ones(sim._build_grid().shape))
