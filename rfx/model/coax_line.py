@@ -230,7 +230,17 @@ def coax_port_layout(grid, port, *, absorber_pads, ntff=None, freq_max):
     shortfall = max(rule.min_line_cells - distance,
                     rule.clearance_cells - direction * (source - planes[-1]))
     if shortfall > 0:
-        raise RfxUnsupported(f'add_coaxial_port(): domain too short; needs at least {rule.min_line_cells} line cells; lengthen the line by {shortfall} cells ({shortfall * dz * 1e3:.6g} mm), or raise freq_min=')
+        from .coax_planes import shorter_line_frequency
+        low = port.freq_min or freq_max / 10
+        better = shorter_line_frequency(rule, inner_radius=port.pin_radius, outer_radius=port.outer_radius,
+            eps_r=2.1, dz=dz, freq_min=low, kappa=layout_kappa(tolerance), tolerance=tolerance)
+        advice = '' if better is None else (
+            f' With Simulation(freq_max={better[0]:.3g}) and freq_min={low:.6g} it needs {better[1] * dz * 1e3:.4g} mm on these cells.')
+        raise RfxUnsupported(
+            f'add_coaxial_port(): domain too short; needs at least {rule.min_line_cells} line cells; lengthen the '
+            f'line by {shortfall} cells ({shortfall * dz * 1e3:.6g} mm), or raise freq_min=. '
+            f'The line needs {rule.min_line_cells * dz * 1e3:.4g} mm at freq_max={freq_max:.6g}; '
+            f'{11 * rule.spacing_cells * dz * 1e3:.4g} mm of it hold the twelve voltage planes that separate the two waves.{advice}')
     return CoaxPortLayout(ref if direction == 1 else far - 1,
                           far if direction == 1 else ref - 1,
                           far - direction * (1 + setback), source, planes, ref)

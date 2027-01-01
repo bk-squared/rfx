@@ -2,6 +2,7 @@
 from collections import deque
 from dataclasses import replace
 from decimal import localcontext
+import re
 from types import SimpleNamespace
 import sys
 
@@ -57,6 +58,34 @@ def test_realized_layout(face,tolerance,start,spacing,clearance,min_cells):
     short = scene(dz=.5e-3, length=(min_cells+4)*.5e-3,face=face,tolerance=tolerance)
     with pytest.raises(RfxUnsupported,match='lengthen the line by.*cells.*mm.*raise freq_min='):
         layout(short)
+
+
+@pytest.mark.parametrize('face', ('bottom', 'top'))
+@pytest.mark.parametrize('freq_max,freq_min,line,needed', (
+    (6e9, 2.5e9, .0395, 32.), (20e9, 2.5e9, .033, 32.), (6e9, None, .041, 39.75)))
+def test_short_line_is_accepted_at_the_freq_max_the_refusal_names(face, freq_max, freq_min, line, needed):
+    def connector(high, low):
+        sim = Simulation(freq_max=high, domain=(.016, .016, line + .001), dx=.25e-3,
+                         boundary='cpml', cpml_layers=8, snap='declared')
+        sim.add_coaxial_port((.008, .008, line if face == 'bottom' else .001), face=face, pin_length=0.,
+                             pin_radius=.635e-3, outer_radius=2.125e-3, freq_min=low)
+        return sim
+
+    with pytest.raises(RfxUnsupported, match='twelve voltage planes') as refusal:
+        layout(connector(freq_max, freq_min))
+    named, low, length = map(float, re.search(
+        r'Simulation\(freq_max=([^)]+)\) and freq_min=(\S+) it needs (\S+) mm', str(refusal.value)).groups())
+    assert length == needed
+    layout(connector(named, low))
+
+
+def test_short_line_refusal_names_no_freq_max_when_none_shortens_it():
+    sim = Simulation(freq_max=18.4e9, domain=(.016, .016, .025), dx=.25e-3, boundary='cpml', cpml_layers=8, snap='declared')
+    sim.add_coaxial_port((.008, .008, .024), face='bottom', pin_length=0., pin_radius=.635e-3,
+                         outer_radius=2.125e-3, freq_min=2.5e9)
+    with pytest.raises(RfxUnsupported, match='twelve voltage planes') as refusal:
+        layout(sim)
+    assert 'Simulation(freq_max=' not in str(refusal.value)
 
 
 def test_exact_fraction_ties():
