@@ -514,8 +514,22 @@ class Simulation(
     ) -> "Simulation":
         """Register a named material.
 
+        For a board with a datasheet loss tangent, use
+        :func:`rfx.constant_loss_tangent` and pass its ``eps_inf`` and
+        ``poles``. A loss tangent given as ``sigma`` is a legal
+        conductivity, so nothing reports it.
+
         Parameters
         ----------
+        eps_r : float
+            Relative permittivity; with poles, its high-frequency limit.
+        sigma : float
+            Conductivity in S/m, not the loss tangent. At one frequency f
+            it is 2 pi f eps0 eps_r tan(delta).
+        mu_r : float
+            Relative permeability.
+        debye_poles, lorentz_poles : list, optional
+            Poles of a dispersive material.
         chi3 : float
             Third-order (Kerr) susceptibility in m^2/V^2: the material
             follows D = eps0 (eps_r + chi3 |E|^2) E, solved for E in every

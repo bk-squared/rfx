@@ -43,6 +43,10 @@ rejects advisories.
 
 ## Python sketch
 
+`sigma` is a conductivity in S/m. Do not put a datasheet loss tangent there: rfx
+cannot notice it. Use `constant_loss_tangent`, as in
+[A board from its datasheet](/rfx/model/materials/#a-board-from-its-datasheet).
+
 ```python
 from rfx import Simulation, Box, GaussianPulse, auto_configure
 

@@ -34,7 +34,7 @@ def build_demo_simulation() -> Simulation:
         boundary="pec",
         dx=1.0e-3,
     )
-    sim.add_material("substrate", eps_r=3.55, sigma=0.0027)
+    sim.add_material("substrate", eps_r=3.55, sigma=5.33e-3)
     sim.add(Box((2e-3, 2e-3, 0.5e-3), (8e-3, 8e-3, 1.5e-3)), material="substrate")
     sim.add_port((2e-3, 5e-3, 1e-3), "ez", impedance=50.0)
     sim.add_probe((10e-3, 5e-3, 1e-3), "ez")

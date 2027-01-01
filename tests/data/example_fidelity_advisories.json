@@ -26,13 +26,13 @@
      "\"\"\""
     ],
     [
-     "sim.add_material(\"substrate\", eps_r=3.55, sigma=0.0027)",
+     "sim.add_material(\"substrate\", eps_r=3.55, sigma=5.33e-3)",
      "sim.add_probe((10e-3, 5e-3, 1e-3), \"ez\")"
     ]
    ],
    "code": "lumped.terminal_contact_unavailable",
    "disposition": "intended",
-   "reason": "The build-only artifact-bundle demo intentionally places a single-cell lumped port touching a lossy substrate (sigma=0.0027 S/m) with no PEC conductors and never runs FDTD. Local terminal contact readback is intentionally unavailable on V_minus, and V_plus is uncontacted.",
+   "reason": "The build-only artifact-bundle demo intentionally places a single-cell lumped port touching a lossy substrate (sigma=5.33e-3 S/m) with no PEC conductors and never runs FDTD. Local terminal contact readback is intentionally unavailable on V_minus, and V_plus is uncontacted.",
    "ref": "examples/tutorials/artifact_report_demo.py:9-13,37-40",
    "rows": 1,
    "variant": "examples/tutorials/artifact_report_demo.py::build_demo_simulation::default"
@@ -610,7 +610,7 @@
   {
    "anchor": [
     [
-     "sim.add_material(\"substrate\", eps_r=3.55, sigma=0.0027)",
+     "sim.add_material(\"substrate\", eps_r=3.55, sigma=5.33e-3)",
      "sim.add(Box((2e-3, 2e-3, 0.5e-3), (8e-3, 8e-3, 1.5e-3)), material=\"substrate\")"
     ]
    ],

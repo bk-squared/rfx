@@ -289,6 +289,9 @@ hi = tuple(v + d for v, d in zip(board.corner_hi, cfg.offset))
 auto_sim.add(Box(lo, hi), material="fr4")
 ```
 
+`sigma` is in S/m. For a board with a datasheet loss tangent, see
+[A board from its datasheet](/rfx/model/materials/#a-board-from-its-datasheet).
+
 `cfg.uses_nonuniform` tells you whether it chose a graded z mesh. The profile
 spans `cfg.domain[2]`; `cfg.offset` places the board with free space below and
 above it. Translate every shape, source and probe by that offset. The profile
