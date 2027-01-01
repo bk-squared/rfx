@@ -19,6 +19,16 @@ _LOW_FREQUENCY_HZ = 1e6
 _estimating = contextvars.ContextVar("rfx_record_memory_estimating", default=False)
 
 
+@contextlib.contextmanager
+def estimating():
+    """Trace a run whose memory is being estimated: it may be meant for another machine, so only the trace is judged."""
+    token = _estimating.set(True)
+    try:
+        yield
+    finally:
+        _estimating.reset(token)
+
+
 class MachineMemory(NamedTuple):
     """Bytes that arrays can take at most (``limit``) and without paging (``resident``); None where unknown."""
 
@@ -52,20 +62,21 @@ def _compressor_limit():
 
 def _host_memory() -> MachineMemory:
     import os
+    import platform
     import shutil
-    import sys
     try:
         physical = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
     except (AttributeError, ValueError, OSError):
         return MachineMemory(None, None, "this machine", True)
     if physical <= 0:
         return MachineMemory(None, None, "this machine", True)
-    if not sys.platform.startswith("linux"):
+    system = platform.system()
+    if system != "Linux":
         try:
             paging = shutil.disk_usage(os.path.expanduser("~")).free
         except OSError:
             return MachineMemory(None, physical, "this machine", True)
-        kept = _compressor_limit() if sys.platform == "darwin" else None
+        kept = _compressor_limit() if system == "Darwin" else None
         return MachineMemory(physical + (paging if kept is None else min(paging, kept)), physical, "this machine", True)
     swap = None
     try:
@@ -86,10 +97,23 @@ def _host_memory() -> MachineMemory:
     return MachineMemory(physical + swap, physical, "this machine", True)
 
 
+def _device_limit(device):
+    """Bytes a device says arrays can take, or None where it says nothing usable."""
+    import math
+    from numbers import Real
+    try:
+        limit = (device.memory_stats() or {}).get("bytes_limit")
+    except (AttributeError, RuntimeError, NotImplementedError):
+        return None
+    usable = isinstance(limit, Real) and not isinstance(limit, bool) and math.isfinite(limit) and limit > 0
+    return limit if usable else None
+
+
 def machine_memory(devices=None) -> MachineMemory:
     """The memory of the devices a run uses: what a GPU reports, or the host's for a CPU."""
     import jax
     import numpy as np
+    from rfx.backend import backend_class
     devices = [] if devices is None else list(np.ravel(devices))
     if not devices:
         default = jax.config.jax_default_device
@@ -97,15 +121,13 @@ def machine_memory(devices=None) -> MachineMemory:
             devices = [default] if hasattr(default, "platform") else jax.local_devices()[:1]
         except RuntimeError:
             return MachineMemory(None, None, "the device")
-    if all(device.platform == "cpu" for device in devices):
+    read = {backend_class(device.platform).device_memory for device in devices}
+    if read == {"none"}:
         return _host_memory()
     total = 0
     for device in devices:
-        try:
-            limit = (device.memory_stats() or {}).get("bytes_limit")
-        except (RuntimeError, NotImplementedError):
-            limit = None
-        if not limit:
+        limit = _device_limit(device) if read <= {"memory_stats", "memory_stats_if_available"} else None
+        if limit is None:
             return MachineMemory(None, None, "the device")
         total += limit
     return MachineMemory(total, total, "the device" if len(devices) == 1 else f"the {len(devices)} devices")
@@ -230,6 +252,8 @@ def admit_record(sim, *, mode, plan, options):
     """Refuse a run whose steps alone exceed the memory; warn where that is likely but not certain."""
     if options.get("until_identified"):
         return
+    if _estimating.get():
+        return _admit_estimate(options["n_steps"])
     from rfx.stepping.step_count import uniform_steps_for_periods
     decay = options.get("until_decay") is not None
     n_steps = options["decay_max_steps"] if decay else plan.n_steps
@@ -244,6 +268,22 @@ def admit_record(sim, *, mode, plan, options):
     if finding is None and mode == "forward":
         finding = judge_tape(sim, n_steps, options, memory)
     _deliver(finding)
+
+
+def _admit_estimate(n_steps):
+    """Refuse an estimate whose own trace cannot fit: it builds the source waveform of every step on this host."""
+    from rfx.preflight._common import PreflightIssue
+    from rfx.preflight.findings import Quantity, measured
+    memory = _host_memory()
+    need = int(n_steps or 0) * _CPU_GROWTH_PER_STEP
+    if memory.limit is None or memory.resident is None or need <= memory.resident:
+        return
+    _deliver(PreflightIssue(measured(
+        "estimating the memory of {n_steps:.4g} time steps builds their source waveform on this host: about {needed_text}, "
+        "and {where} has {memory_text}. Estimate a shorter record: what one step keeps does not depend on the length.",
+        n_steps=Quantity(int(n_steps), "step"), needed_text=_size(need), where=memory.where, memory_text=_size(memory.resident),
+        needed=Quantity(need, "byte", int(memory.resident))),
+        severity="error" if need > memory.limit else "warning", code="record_memory", source="record_memory"))
 
 
 def admit_steps(sim, n_steps, *, subject, from_periods):

@@ -9,6 +9,7 @@ import jax.numpy as jnp
 
 from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.api._compiled_memory import _normalize_compiled_memory_analysis
+from rfx.api._record_memory import estimating
 from rfx.api._validators import _require_integral_param
 from rfx.backend import backend_class
 from rfx.stepping.remat import active_levels, validate_cotangents
@@ -105,6 +106,7 @@ def compiled_estimate(sim, n_steps, *, available_memory_gb, checkpoint_every,
     grid = sim._build_realized_grid()
     inputs = tuple(jax.ShapeDtypeStruct(grid.shape, jnp.float32) for _ in range(2))
 
+    @estimating()
     def forward(eps, sigma):
         return _measured_outputs(sim.forward(
             n_steps=n_steps, checkpoint=checkpoint, checkpoint_every=checkpoint_every,

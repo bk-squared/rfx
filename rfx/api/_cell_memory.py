@@ -12,10 +12,7 @@ _AXES = "xyz"
 
 def bytes_per_cell(sim) -> int:
     """Bytes that every solve of ``sim`` holds at once for each cell of its grid."""
-    import jax.numpy as jnp
-    import numpy as np
-    from rfx._internal._precision import resolve_field_dtype
-    field = np.dtype(resolve_field_dtype(sim._precision) or jnp.float32).itemsize
+    field = {"float64": 8, "mixed": 2}.get(sim._precision, 4)
     components = 6 if getattr(sim, "_mode", "3d") == "3d" else 3
     return max(components * field, 3 * max(field, 4))
 
@@ -113,7 +110,9 @@ def judge_cells(sim, grid=None, *, subject="run"):
 
 def admit_cells(sim, grid=None, *, subject="run", warn=True):
     """Refuse a mesh that cannot fit before the first array of its size."""
-    from rfx.api._record_memory import _deliver
+    from rfx.api._record_memory import _deliver, _estimating
+    if _estimating.get():
+        return
     finding = judge_cells(sim, grid, subject=subject)
     if finding is not None and (warn or finding.severity == "error"):
         _deliver(finding)

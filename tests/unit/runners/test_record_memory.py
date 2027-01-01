@@ -1,6 +1,7 @@
 """A record whose time steps alone do not fit the memory is refused before it is built."""
 import warnings
 from functools import partial
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -11,6 +12,7 @@ from rfx import Box, GaussianPulse, Simulation
 from rfx.boundaries.spec import Boundary
 from rfx.errors import RfxRefusal
 from rfx.api import _record_memory as record_memory
+from rfx.api._ad_memory_types import ADMemoryUnavailable
 from rfx.api._record_memory import MachineMemory
 
 MM = 1e-3
@@ -221,3 +223,34 @@ def test_devices_that_cannot_be_listed_count_as_unknown_memory(monkeypatch):
     monkeypatch.setattr(jax, "local_devices", fail)
     memory = machine_memory()
     assert memory.limit is None and memory.resident is None
+
+
+def test_a_gradient_can_be_planned_for_a_larger_machine(machine):
+    """The estimate traces a run that may be meant for another machine, so this one must not refuse it."""
+    sim = board(1e9)
+    machine(1e5, 1e5)
+    with pytest.raises(RfxRefusal, match="time steps need at least"):
+        sim.forward(n_steps=10**5, skip_preflight=True)
+    found = sim.estimate_ad_memory(10**5, available_memory_gb=1e6)
+    assert found.ad_full_gb > 1e-4 and found.available_gb == 1e6
+
+
+def test_an_estimate_too_long_for_this_host_is_refused_before_its_waveform(monkeypatch):
+    """The trace holds 77 bytes for each step here: 1e9 steps took 41 GB of a 17 GB machine before it was stopped."""
+    monkeypatch.setattr(record_memory, "_host_memory", lambda: MachineMemory(17e9, 17e9, "this machine", True))
+    with pytest.raises(ADMemoryUnavailable, match="1e\\+09 time steps builds their source waveform.*65 GB.*17 GB"):
+        board(1e9).estimate_ad_memory(10**9, available_memory_gb=1e6)
+
+
+@pytest.mark.parametrize("stats", [None, {}, {"bytes_limit": 0}, {"bytes_limit": -1}, {"bytes_limit": float("nan")},
+                                   {"bytes_limit": float("inf")}, {"bytes_limit": "bad"}, {"bytes_limit": True}])
+def test_a_device_without_a_usable_limit_counts_as_unknown_memory(stats):
+    device = SimpleNamespace(platform="mps", memory_stats=lambda: stats)
+    memory = record_memory.machine_memory([device])
+    assert memory.limit is None and memory.resident is None
+
+
+def test_two_gpus_offer_the_sum_of_their_limits():
+    devices = [SimpleNamespace(platform="gpu", memory_stats=lambda: {"bytes_limit": 8e9})] * 2
+    memory = record_memory.machine_memory(devices)
+    assert memory.limit == memory.resident == 16e9 and not memory.host
