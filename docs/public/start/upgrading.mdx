@@ -29,6 +29,9 @@ If you already run 2.3.1, read [From 2.3.1 to 2.3.2](#from-231-to-232) alone.
   keep them. For example, both can stay at 0.10.2 on Python 3.12.
   If jaxlib is below 0.11.1, see the
   [CPU limitation for traced full-tensor builds](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md#traced-full-tensor-cpu-builds-on-older-jaxlib-issue-pieces-serially).
+  On a Mac with Apple silicon and JAX 0.10.2, a traced size with
+  `subpixel_smoothing` [can end Python](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md#on-apple-silicon-with-jax-0102-a-compiled-smoothing-call-with-a-traced-size-can-end-the-python-process).
+  Use JAX 0.11.1 there, which needs Python 3.12 or newer.
   To stay on rfx 1.x, pin `"rfx-fdtd<2"`.
 - Switching installation sources or changing tags in an editable checkout?
   Follow [Check the install](/rfx/start/install/#check-the-install) before
