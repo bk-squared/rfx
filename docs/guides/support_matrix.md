@@ -170,10 +170,10 @@ nor settling.
 `tests/locks/test_patch_edgefed_resonance_harminv.py` checks the signed
 offset of the **isolated** patch's TM010 frequency from the Balanis estimate
 for the realized grid, with four cells through the substrate. The quoted
-openEMS frequency also describes an isolated patch. After the feed stub was
-removed, the test could no longer identify the corresponding fed mode.
-The fed-mode and frequency-shift tests are expected failures (#1512).
-There is no accuracy verdict for the edge-fed resonance.
+openEMS frequency also describes an isolated patch. With its feed the patch
+is compared with the same patch on a line that runs into the absorber without
+a port: with the microstrip port the resonance lies 1.6 % lower and its Q is
+1.4 % lower (limits 2.5 % and 15 %, on one mesh). There is no accuracy verdict for the edge-fed resonance.
 
 Oblique TF/SF validation has an angular limit; near grazing incidence the
 injected-wave error is not characterized, and the auxiliary-grid instrument's
