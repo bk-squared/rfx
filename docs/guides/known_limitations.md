@@ -633,7 +633,9 @@ cells, with a puck of permittivity 11.7 on a board of 4.4, one resonance is at 8
 plane, at 8.791 with the face 1e-12 m above it and at 8.899 with the face 1e-12 m below it. For a slab with a hole that
 ends at its face the shifts were -0.12 and +0.28 %. Offsets from 1e-16 m on do this, so a coordinate from a `float32`
 number does; the rounding of a sum or product of plain Python numbers did not. Give the face as a whole number of cells:
-`3 * dx`, or `round(z / dx) * dx`.
+`3 * dx`, or `round(z / dx) * dx`. Also with such numbers a compiled call with a traced size, which works in single
+precision, can take another side of the step than the plain call beside a round body: 2.72 for 1.83 at one edge where a rod
+and two Boxes meet.
 
 ### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
 
@@ -659,6 +661,46 @@ probe records of the two runs were 2 % and 1.4 % of their peak apart. It concern
 and gradients of `rfx.geometry.smoothing.compute_smoothed_eps`; `run()` and `forward()` refuse a gradient by it. To check a
 model, run it once with the number and once with the same value under `jax.jit`: where it is not affected the two records
 agree within about 1e-4 of their peak.
+
+### With subpixel smoothing an edge at the rim of two stacked rods steps when their joint enters its cell
+
+Tracker: #4011
+
+It needs three bodies in one cell: two coaxial `Cylinder`s of different permittivity, joined end to end, and a third body
+beside their rim. While the joint lies outside the cell, the cell is read along the tangent plane of the rim. With the joint
+inside, it is read in layers. Both values lie within the limits that the content of the cell sets, but they differ. With
+permittivities 4 and 2.2 in the rods and 6.5 beside them one edge stepped from 2.21 to 1.90, where the content allows 1.77 to
+2.26. A gradient by the place of the joint is right on each side and does not contain the step. To avoid it, keep a moving
+joint within one cell, or keep third bodies one cell away from the rim there.
+
+### With subpixel smoothing a drawing with several traced bodies takes long to compile
+
+Tracker: #4014
+
+The first call takes about 3.5 times as long as in 2.3.1 and needs 2.3 to 3.4 times the memory: 21 s and 2 GB for two pads of
+traced width on a board, 139 s and 17 GB for nine. Later calls with other sizes use the compiled function again. To make it
+cheaper, pass the sizes that do not change as plain numbers.
+
+### On Apple silicon with JAX 0.10.2 a compiled smoothing call with a traced size can end the Python process
+
+Tracker: #4018
+
+The compiler of `jaxlib` 0.10.2 can generate machine code that writes past the end of a field; the program it gets from rfx is
+correct. It needs `subpixel_smoothing`, a size or position traced through `jax.jit`, `jax.vmap` or a gradient, and several
+bodies that touch. Python then stops with a bus error or a segmentation fault. Of 25 random drawings of two to four such
+bodies on a graded mesh one did this, of 120 on a uniform mesh none, and with JAX 0.11.1 none of 22. Use JAX 0.11.1, which
+needs Python 3.12 or newer, or set `XLA_FLAGS=--xla_cpu_use_fusion_emitters=false` before Python starts.
+
+### The gradient of `compute_smoothed_eps` by a face that lies exactly on the end of a cell is too small
+
+Tracker: #4017
+
+The averaging cells end on grid planes and halfway between them, so a face drawn at a round number of cells is enough. There
+the smoothed permittivity has a kink: its slope below the face differs from the one above. The gradient should lie between the
+two, but it can lose a part of both. For the top of a box at 3.5 cells it was 28.9 per cell for 99.6 below and 115.5 above, and
+2.3.1 gives 30.7. The permittivity itself is right. `run()` and `forward()` refuse a gradient by a drawn face, so only a caller
+of `rfx.geometry.smoothing.compute_smoothed_eps` meets this. Move the face by 0.001 cell before you differentiate: at 3.499
+and 3.501 cells the gradients were 99.8 and 115.5.
 
 ### The gradient of `compute_smoothed_eps` by the place of a rod or ball is NaN when a field sample lies on its axis or centre
 
