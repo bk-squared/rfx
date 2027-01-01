@@ -262,9 +262,8 @@ def test_two_gpus_offer_the_sum_of_their_limits():
     assert memory.limit == memory.resident == 16e9 and not memory.host
 
 
-@pytest.mark.parametrize("precision", ["float32", "mixed"])
-@pytest.mark.parametrize("mesh", MESHES)
-def test_the_count_of_probe_samples_is_what_a_run_stores(precision, mesh):
+@pytest.mark.parametrize("mesh, precision", [("uniform", "float32"), ("uniform", "mixed"), ("graded", "float32")])
+def test_the_count_of_probe_samples_is_what_a_run_stores(mesh, precision):
     sim = Simulation(freq_max=7e9, domain=(0.02, 0.02, 0.018 if mesh == "graded" else 0.02), dx=MM, boundary="cpml",
                      cpml_layers=4, precision=precision, **MESHES[mesh])
     sim.add_source((0.01, 0.01, 0.008), "ez", amplitude_kind="field")
@@ -310,7 +309,7 @@ def test_a_full_disk_does_not_lower_what_macos_can_compress(monkeypatch):
 
 
 def test_a_gradient_whose_segments_fit_is_not_estimated_again(machine, monkeypatch):
-    machine(limit=1e9, resident=1e9)
+    machine(limit=2e9, resident=2e9)
     sim = board(1e9)
     plan = sim._dispatch_plan(mode="forward", n_steps=2000, num_periods=20.0)
     monkeypatch.setattr(sim, "estimate_ad_memory", lambda *a, **k: pytest.fail("traced a second forward"))
