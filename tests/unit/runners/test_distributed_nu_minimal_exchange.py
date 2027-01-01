@@ -53,7 +53,8 @@ def legacy_poles_cpml(monkeypatch):
 
 def _model(source_kind="field"):
     """Rows 4 and 13 share local index 5 on the two ranks of a 2-device split, so a sample kept without its owner mask adds the other rank's live value."""
-    dx = np.full(14, 1e-3)
+    n_devices = len(jax.devices("cpu"))
+    dx = np.full(14 if n_devices < 5 else 4 * n_devices + 2, 1e-3)
     dx[3:6] *= .8
     dx[6:9] *= 1.2
     sim = Simulation(
@@ -63,8 +64,7 @@ def _model(source_kind="field"):
             z=Boundary(lo="pec", hi="cpml")), cpml_layers=1,
     )
     grid = sim._build_nonuniform_grid()
-    n_devices = len(jax.devices("cpu"))
-    assert grid.nx == 17 and grid.nx % n_devices, grid.shape
+    assert grid.nx == len(dx) + 3 and grid.nx % n_devices, grid.shape
     width = (grid.nx + n_devices - 1) // n_devices
     edges = np.r_[0., np.cumsum(np.asarray(grid.dx_arr))]
     indices = sorted({i for rank in range(1, n_devices)

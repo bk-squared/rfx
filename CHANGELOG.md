@@ -14,6 +14,27 @@ SemVer — **BREAKING** entries are flagged in upper-case.
   memory, 1.0 GB in 2.3.1. Later calls of the same function do not compile again. `run()` and `forward()` refuse a
   gradient by a drawn size, so they are not affected.
 
+### Fixed — subpixel smoothing where bodies touch, lie level or run into each other (#4007)
+
+The first five faults are new since 2.3.1; no release has them.
+
+- With `subpixel_smoothing`, a rod could fill a plate drawn between its two pieces again: 8.3 instead of 3.5 (#4004).
+- A block with sides flush to its host gave wrong cells beside the shared side for many cell sizes, 7.5 instead of 4.8.
+- On a graded mesh a cell that a box fills to its end had too low a permittivity, 7.1 instead of 9.0.
+- `jax.grad` of `compute_smoothed_eps` by a face level with another body's face was 4 to 10 times too small.
+- `jax.jit` with a traced size did not finish compiling beside many neighbours or periodic images, as with six pads on a board.
+- In a compiled call a body that reaches a cell only by rounding no longer changes it: a board that starts on a grid plane
+  took the smoothed side from a rod below it, 1.0 instead of 1.36, in 2.3.1 as well.
+- On a graded mesh a body could change cells beside its edges that it does not reach, 3.4 instead of 1.0, in 2.3.1 as well.
+
+### Fixed — the check for a growing probe record no longer costs seconds after a run (#4010)
+
+This check is new since 2.3.1; no release has the cost.
+
+- After `run()` with a probe, a record whose level rises over its last half is searched for a growing field. In a closed box
+  without loss, close resonances that beat can rise in the same way. That search then took 1.5 to 3 s on the CPU, longer than
+  the whole run on a GPU. A fit of 300 samples, about 0.02 s, now comes first and ends the search for most such records.
+
 ### Fixed — two faults of subpixel smoothing that no release had (#3996)
 
 - With `subpixel_smoothing=True` or `"full_tensor"`, three or more cylinders of one material whose numbers differed only
@@ -180,6 +201,10 @@ step on two GPUs, against 1.91 ms before this change and 1.81 ms with the older 
 
 - Inside `jax.jit`, `run(devices=...)` and `forward(distributed=True)` now check the cell Courant limit. A block of
   `eps_r=0.2` returned NaN without a message.
+- Every device gives the message also where one call solves several times, such as an S-matrix with several ports
+  (#4003). No release had this fault. In the first form of these checks nothing ordered the message of one solve
+  against the next one, and on two simulated CPU devices with JAX 0.11.1 about one refused call in ten ended the
+  Python process.
 - A body smaller than a cell raises its message inside `jax.jit`. It ended the Python process.
 - A Drude or Lorentz medium with traced values, or a Debye medium with a traced strength, runs on several devices
   inside `jax.jit`. An unstable one raises the message of one device. Each was refused before, stable or not.

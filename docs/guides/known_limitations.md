@@ -379,6 +379,17 @@ nearest mesh planes and join them with an upright sheet at each step.
 
 Tracker: #3890
 
+### The solved size that rfx reports for sheet metal with slanted edges is 0.2 to 0.7 cell too small
+
+Tracker: #1958
+
+The figure is `sheet_effective_size`, by which `run()` refuses a sheet solved more than 1 % off its drawn size. A square
+patch of 16 mm resonates at the same frequency however it is turned, so its resonance shows its real size. Turned by 45
+degrees it was solved 3.5 % too large on 0.75 mm cells, where rfx said +0.5 % and accepted it. On 0.5 mm cells it was right
+within 0.1 %, and rfx said -2.0 % and refused it. At 15 and 30 degrees the figure was 0.24 to 0.57 cell too small. The solved
+field is not affected, and a sheet with edges along the axes is judged correctly. A round edge follows the same rule and was
+not measured. Judge such metal by its resonance on three meshes; `snap="declared"` turns the refusal into a warning.
+
 ### A sheet that ends on a round, slanted or imported metal solid inside a cell can stay open
 
 A flat PEC sheet that ends inside a cell on a `Box`, or on an upright sheet, is joined to it. A solid of another shape
@@ -518,7 +529,11 @@ If any magnetic interface cuts cells, smoothing refuses the model when any mediu
 volume is not a Box. This includes a separate dielectric sphere and a vacuum
 cylinder that cuts into an earlier magnetic host. Smoothing only permittivity
 there can cause spurious reflection or unstable fields. Place magnetic
-interfaces on grid-aligned Box faces or use `subpixel_smoothing=False`. When all
+interfaces on grid-aligned Box faces or use `subpixel_smoothing=False`. Some drawings are
+refused although no smoothed surface meets a step of the permeability, and ran in 2.3.1 (#4020):
+a sphere clear of an edge or corner of a magnetic Box whose bounding box still reaches into it, a
+sphere in a nonmagnetic pocket of one, a magnetic sphere that a later Box covers, and a magnetic sphere
+inside a Box of the same `mu_r`. When all
 magnetic interfaces follow cell faces, the solver retains the cell means without
 a permeability notice. On the uniform single-device path a `mu_r_override`, concrete
 or traced, sets every cell, and no permeability is averaged. The Courant check applies to the
@@ -632,8 +647,13 @@ At the rim of a round body that ends at the face it does not, and no message app
 cells, with a puck of permittivity 11.7 on a board of 4.4, one resonance is at 8.830 GHz with the board's face on the
 plane, at 8.791 with the face 1e-12 m above it and at 8.899 with the face 1e-12 m below it. For a slab with a hole that
 ends at its face the shifts were -0.12 and +0.28 %. Offsets from 1e-16 m on do this, so a coordinate from a `float32`
-number does; the rounding of a sum or product of plain Python numbers did not. Give the face as a whole number of cells:
-`3 * dx`, or `round(z / dx) * dx`.
+number does. The rounding of plain Python numbers in the height of the face did not. In the centre or radius of the round body
+it can, in cells of any size: rods on quarter-cell coordinates that end at the joint of two Boxes had single edges up to 75 %
+apart. With offsets of 1e-6 to 2.3e-6 of a cell, different for centre and radius, none of ten such drawings changed. It can
+also where a body reaches 1,000 cells or more beyond the grid. Give the face as a whole number of cells:
+`3 * dx`, or `round(z / dx) * dx`. Also with such numbers a compiled call with a traced size, which works in single
+precision, can take another side of the step than the plain call beside a round body: 2.72 for 1.83 at one edge where a rod
+and two Boxes meet.
 
 ### With `subpixel_smoothing=True` a derivative by a cell outside `traced_cells` is wrong
 
@@ -659,6 +679,70 @@ probe records of the two runs were 2 % and 1.4 % of their peak apart. It concern
 and gradients of `rfx.geometry.smoothing.compute_smoothed_eps`; `run()` and `forward()` refuse a gradient by it. To check a
 model, run it once with the number and once with the same value under `jax.jit`: where it is not affected the two records
 agree within about 1e-4 of their peak.
+
+### With `subpixel_smoothing` a body can be painted over where it is drawn in another period of a periodic cell than the body around it
+
+Tracker: #4020
+
+It needs a periodic axis and three bodies: two touching ones of one material, and one of another material that lies inside them
+and is added between them. Where the first and the inner one are drawn in different periods, the second one covers part of the
+inner one, without a message. In 20 of 24 such drawings of Boxes the permittivity of some edges moved by up to 47 %, and in
+whole runs a probe moved by up to 6 % of its peak. In these drawings 2.3.1 gives one result wherever the bodies are drawn. Draw
+all bodies inside the cell, or add the inner one last. A body that crosses the periodic boundary did not show this fault.
+
+### A direct call of `compute_smoothed_eps` beside a PMC wall, or its slope by a cell width, can be wrong or stop
+
+Tracker: #4020
+
+`run()` and `forward()` do not meet these. A `Sphere`, or a `Cylinder` along the wall, that lies outside a PMC wall within half
+a cell of it holds nothing of the cells inside. With a traced centre, under `jax.jit`, edges at the wall were up to 6.0 for 1.0
+beside a ball that touches it; the plain call is right, and 2.3.1 gives 3.4 in both. Draw such a body inside, or more than half
+a cell away. And `jax.jvp` or `jax.grad` of `compute_smoothed_eps_nonuniform` by a cell width ends with a `TypeError` on a grid
+made without `domain`: without `nominal_h_max`, as in 2.3.1, and with it where the grid has a PMC wall or two bodies. Give
+`make_nonuniform_grid` the `domain`, or take the slope as the difference of two calls with plain widths. 2.3.1 gives the slope 0
+wherever it does not stop. `forward()` does not give it: it refuses a body whose surface the traced cells can move.
+
+### With subpixel smoothing an edge at the rim of a rod steps when the rod's end or its joint with another rod enters the cell
+
+Tracker: #4011
+
+Two coaxial `Cylinder`s of different permittivity, joined end to end, and a third body beside their rim: while the joint lies
+outside the cell, the cell is read along the tangent plane of the rim; with the joint inside, it is read in layers. With
+permittivities 4 and 2.2 in the rods and 6.5 beside them one edge stepped from 2.21 to 1.90, where the content of the cell
+allows 1.77 to 2.26. One rod that ends just above the face of a Box does this too. With permittivity 9 in the rod, 4 in the Box
+and air above, an edge was 4.5 while the rod's end lay in the cell, more than the 4.06 that the content allows, and 3.57 with
+the end above the cell; 2.3.1 gives 4.5 in both. A gradient by the place of the joint or the end does not contain the step.
+These cells end on mesh planes and halfway between them. Between two such places this step does not occur, but another one can,
+as in 2.3.1: where the end is as far from a sample as the round side, an edge went from 2.6 to 6.6.
+
+### With subpixel smoothing a drawing with several traced bodies takes long to compile
+
+Tracker: #4014
+
+The first call takes about 3.5 times as long as in 2.3.1 and needs about 2.6 to 3.6 times the memory: about 2.3 GB for two pads
+of traced width on a board, about 19 GB and some minutes for nine. Later calls with other sizes use the compiled function
+again. To make it cheaper, pass the sizes that do not change as plain numbers.
+
+### On Apple silicon with JAX 0.10.2 a compiled smoothing call with a traced size can end the Python process
+
+Tracker: #4018
+
+The compiler of `jaxlib` 0.10.2 can generate machine code that writes past the end of a field; the program it gets from rfx is
+correct. It needs `subpixel_smoothing`, a size or position traced through `jax.jit`, `jax.vmap` or a gradient, and several
+bodies that touch. Python then stops with a bus error or a segmentation fault. Of 25 random drawings of two to four such
+bodies on a graded mesh one did this, of 120 on a uniform mesh none, and with JAX 0.11.1 none of 22. Use JAX 0.11.1, which
+needs Python 3.12 or newer, or set `XLA_FLAGS=--xla_cpu_use_fusion_emitters=false` before Python starts.
+
+### The gradient of `compute_smoothed_eps` by a face that lies exactly on the end of a cell is too small
+
+Tracker: #4017
+
+The averaging cells end on grid planes and halfway between them, so a face drawn at a round number of cells is enough. There
+the smoothed permittivity has a kink: its slope below the face differs from the one above. The gradient should lie between the
+two, but it can lose a part of both. For the top of a box at 3.5 cells it was 28.9 per cell for 99.6 below and 115.5 above, and
+2.3.1 gives 30.7. The permittivity itself is right. `run()` and `forward()` refuse a gradient by a drawn face, so only a caller
+of `rfx.geometry.smoothing.compute_smoothed_eps` meets this. Move the face by 0.001 cell before you differentiate: at 3.499
+and 3.501 cells the gradients were 99.8 and 115.5.
 
 ### The gradient of `compute_smoothed_eps` by the place of a rod or ball is NaN when a field sample lies on its axis or centre
 
@@ -1958,6 +2042,18 @@ What to do: for a pattern, run `compute_rcs` with two record lengths, for exampl
 the angles where the two agree.
 
 ## Absorbing boundaries
+
+### Behind a Box that ends exactly at an absorbing high face, the absorber can hold an earlier body
+
+Tracker: #4022
+
+A Box holds the nodes from its low face up to its high face, the last ones not included. A Box that ends at an absorbing high
+face is continued into the absorber all the same, unless an earlier body still holds the last plane of nodes: one drawn past
+that face, or a sphere or cylinder that crosses it. Then the whole absorber behind that body takes its material. With an earlier
+Box of permittivity 10 drawn 1 mm past the face, and a later one of 4 that ends on it, three probes changed by 19 to 22 % of
+their peak, as in 2.3.1. Preflight says that the earlier body extends into the absorber, not that the later one is lost there.
+With `subpixel_smoothing` two nonmagnetic bodies did not show this; under a magnetic Box the probes changed by up to 8 %. Draw
+the later Box past the face as well, by one cell or more.
 
 ### A dielectric near a CPML face can hold a field that grows after the source ends
 

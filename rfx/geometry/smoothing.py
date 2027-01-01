@@ -48,7 +48,7 @@ from rfx.geometry._smoothing_pads import (
     end_on_the_wall, pad_values)
 from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
 from rfx.geometry._smoothing_stack import bound_rounding, keep_end_rounding
-from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support, omitted, wall_end
+from rfx.geometry._smoothing_support import Surface, edge_supports, entry_rounding, normal_support, omitted, wall_end
 
 
 def _exterior_norm(xp, *terms):
@@ -1315,8 +1315,12 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             if pieces.own is not None:
                 f = xp.where(pieces.own.thin, pieces.own.fill, f)
             f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
+            touched, entered = None, f
+            if xp is not np and corner is None:
+                touched = f * support.length <= entry_rounding(surface, sdf_shapes, support.length)
+                entered = xp.where(touched, 0., f)
             cells = None if corner is not None else read_cells(
-                xp, lattice, contacts, component, normal, support, f, medium, background[comp], pieces,
+                xp, lattice, contacts, component, normal, support, entered, medium, background[comp], pieces,
                 (positions, normal_source, normal_image), readers, media=media, boxes=boxes)
             drawn = f if cells is None or owner is None else cells.fill(f)
             if corner is None and recording(grid):
@@ -1327,7 +1331,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             bnd = (f > 0.0) & (f < 1.0)
             for n, table in enumerate(edges):
                 table.cut(comp, medium, pieces, bnd, inside, (support, f, normal, corner),
-                          None if cells is None else cells._replace(table=n))
+                          None if cells is None else cells._replace(table=n), touched)
             del pieces
 
     results = [table.result() for table in edges]
