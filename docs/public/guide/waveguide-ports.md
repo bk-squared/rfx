@@ -329,7 +329,7 @@ Pin the step with `dt=` and `dt_min_cell=` and use a fixed record length.
 Set the nominal widths to the current profile at each operating point.
 Keep port coordinates concrete and check that the snapped aperture nodes
 stay the same. Compare the derivative with a longer record before using it.
-The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md) reports the measured WR340 errors.
+The [support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md) reports the measured WR340 errors.
 
 ## Limits
 
@@ -362,4 +362,4 @@ The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/sup
   closed air pocket instead), and so is a dispersive material or a
   surface-impedance sheet.
 - Full scope, with the comparisons behind it, is in the
-  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters).
+  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters).

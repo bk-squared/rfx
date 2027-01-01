@@ -158,7 +158,7 @@ A model that takes the fast path is refused, not run one by one, when it holds
 an input the fast path does not carry: among them a Kerr material, a PMC face,
 conformal PEC, a refined region (`add_refinement`), `stencil_order=4` and a
 precision other than `float32`. The
-[support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)
+[support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md)
 names each one under `vmap_sweep_batched`. A current-moment monitor is refused
 on either route, and so is `add_wall_loss` on a uniform mesh.
 
@@ -234,7 +234,7 @@ for i, (params, result) in enumerate(results):
 
 A Touchstone file is an exchange format, not a validation. Check the port type
 in the
-[S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters)
+[S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters)
 before you rely on the numbers.
 
 ## Limits

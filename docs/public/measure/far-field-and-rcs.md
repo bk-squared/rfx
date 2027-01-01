@@ -456,5 +456,5 @@ part of this repository.
 - **Reporting an RCS** → state the incident direction, polarization,
   observation angles and frequency band with it.
 
-The [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)
+The [support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md)
 lists the current status of each far-field and RCS path.

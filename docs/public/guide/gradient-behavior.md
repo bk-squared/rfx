@@ -134,7 +134,7 @@ How long the run must be, in decay times of the slowest mode, is on
   `forward(rlc_values_override=...)`, and the waveguide and microstrip
   S-matrix calculators where they accept `eps_override`. Each is
   differentiable only within its own support entry; see the
-  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters).
+  [S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters).
 
 ## What is noisy or stiff
 

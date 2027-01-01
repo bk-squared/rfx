@@ -79,7 +79,7 @@ sim.add_material("my_board", eps_r=board.eps_inf, debye_poles=board.poles)
 The loss tangent then holds over the whole `band`, within 1 %. The function is
 provisional: it is checked against theory in a filled cavity, not yet against a
 published laminate
-([support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)).
+([support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md)).
 Each pole takes memory; see the
 [API reference](/rfx/api/geometry-materials/#materials). If one frequency
 f₀ is enough, a constant conductivity costs less: σ = 2π f₀ ε₀ ε_r tan δ, which
@@ -316,5 +316,5 @@ examples.
 - **Surface-impedance sheets** run on uniform and graded meshes, including
   multi-device `run()` and `forward()`; S-parameter paths have their own limits. Subgridded,
   multimode-waveguide, MSL-junction and optimization paths refuse them.
-  See the [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md).
+  See the [support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md).
 - **`MeshShape`** is not differentiable.

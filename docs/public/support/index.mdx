@@ -7,7 +7,7 @@ sidebar:
 
 This page says what rfx supports today, feature by feature and port family by
 port family. Its source is the
-[support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)
+[support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md)
 in the repository. That file also carries the full list of refused inputs, per
 solver path, written from the code's own per-path table. Defects you
 can hit inside these limits are on
@@ -31,7 +31,7 @@ mesh or on a graded mesh (`dx_profile` / `dy_profile` / `dz_profile`), on one
 device or on several (`run(devices=...)`, `forward(distributed=True)`). Some
 calculators, such as `compute_waveguide_s_matrix(...)`, build and run a model
 themselves. A feature can be solved on one path and refused on another; the
-[refused inputs](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#refused-inputs)
+[refused inputs](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#refused-inputs)
 tables in the support matrix give the answer for each input and each path, with
 what to do instead.
 
@@ -110,7 +110,7 @@ accurate.
 
 rfx refuses an input it would not solve, before the first time step, so a model
 it cannot solve does not come back as a wrong number. The
-[refused inputs](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#refused-inputs)
+[refused inputs](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#refused-inputs)
 section of the support matrix lists each one: a table per topic (materials,
 conductors, sources and ports, boundaries, mesh, observers, run settings) with
 the answer on each solver path, and a table of refused combinations with the

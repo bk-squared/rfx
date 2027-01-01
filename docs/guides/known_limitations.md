@@ -1,10 +1,6 @@
 # rfx Known Limitations
 
-> **Using an installed release?** This list is for the current `main`. The release has
-> limits that `main` has since repaired: read the [list of 2.3.2](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md),
-> which also gains the limits found after the release.
-
-Defects and limits that a user can hit today, on the current `main`. This page
+Defects and limits that a user of rfx 2.3.2 can hit. This page
 is the companion to the [support matrix](support_matrix.md): that page says what
 is supported and within what limits, this one says what is known to be wrong or
 unevidenced inside those limits.
@@ -23,6 +19,29 @@ and leaves this page.
 
 Nothing here is a substitute for the repo's standing rule: a warning's absence is
 not an accuracy guarantee, and a preflight pass is not a convergence study.
+
+## Found after 2.3.2 was finished
+
+### With `subpixel_smoothing` a compiled call can give an edge the permittivity of a round body that a mesh line only touches
+
+Tracker: #4028
+
+It needs a size or position of a `Cylinder` or `Sphere` traced through `jax.jit` or `jax.vmap`, and a mesh line that exactly
+touches the side of another round body, as with a centre and a radius on mesh planes. One edge beside that body can then take
+its permittivity although the body does not reach the cell, and no message appears. The same call with plain numbers is right.
+The compiled program rounds one number in two ways, and one of them says that the line cuts the body. 2.3.1 does the same.
+Of 100 random drawings of two crossing rods on half-millimetre steps, the two calls differed by more than 1 at an edge in 17, by
+up to 9.1; a few of these are the step at the rim of a round body (#2441), where either value is right. In a closed metal box one such edge moved the resonances by at most 0.001 % and the field at a probe by up to 2 %
+of its peak. Which drawings are hit depends on the processor. Check a final design once with plain numbers.
+
+### `preflight()` and the start of a run take long where a metal sheet lies on a round metal body
+
+Tracker: #4029
+
+`preflight()` takes about 20 s for a sheet of 38 x 37 mm on a round post of 14 mm diameter with cells of 0.5 mm, and about 3 s
+with cells of 1 mm; on a square post it takes less than half a second, and 2.3.1 took 0.02 s. `run()` and `forward()` do the
+same search before the first step. The results are right. The time goes into a search over all pairs of contacts between the
+sheet and the rim and face of the round body, so it grows fast as the cells shrink. Try a design on coarser cells first.
 
 ## General constraints
 

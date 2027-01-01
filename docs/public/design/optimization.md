@@ -222,7 +222,7 @@ impedance as `z0=`.
 
 An objective is only as good as the S-parameter extraction behind it. Check the
 port's status in the
-[S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters)
+[S-parameter section of the support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters)
 before you treat an optimized number as a physical result.
 
 ## Write your own gradient loop
