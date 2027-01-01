@@ -11,7 +11,7 @@ from rfx import Box, CustomWaveform, GaussianPulse, Simulation
 from rfx.core.yee import init_materials, init_state
 from rfx.grid import Grid
 from rfx.measurement.decay import static_remnant_advisory
-from rfx.measurement.late_growth import growing_probe_poles
+from rfx.measurement.late_growth import growing_probe_poles, level_rise
 
 DT = 2.8e-12
 STEPS = np.arange(24000)
@@ -124,6 +124,20 @@ def test_a_line_above_the_band_is_judged_like_one_inside(record, named, freq_max
     if named:
         assert poles[0]["frequency_hz"] == pytest.approx(8.3e9, rel=1e-4)
         assert poles[0]["e_folding_steps"] == pytest.approx(16000, rel=1e-2)
+
+
+@pytest.mark.parametrize("record,read", [
+    (sum(_line(f) for f in np.linspace(8.30e9, 8.33e9, 3)), 0), (_line(8.3e9, 1 / 16000), 3)], ids=["beats", "grows"])
+def test_only_a_record_with_a_growing_line_is_identified(record, read, monkeypatch):
+    """The full identification takes seconds; close modes that only beat upward end before it."""
+    from rfx.measurement import settling
+
+    assert level_rise(record[len(record) // 2:, None])[0] > 0
+    calls, identify = [], settling.settling_db_from_named_records
+    monkeypatch.setattr(settling, "settling_db_from_named_records",
+                        lambda *args, **options: calls.append(1) or identify(*args, **options))
+    assert bool(growing_probe_poles(record[:, None], DT, lambda: 200, 15e9)) is bool(read)
+    assert len(calls) == read
 
 
 def test_a_drive_in_the_last_half_leaves_the_record_unjudged():
