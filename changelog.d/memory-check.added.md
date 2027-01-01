@@ -11,5 +11,3 @@
   `preflight()` warns. A gradient whose stored steps are estimated above it warns too and names `checkpoint_every=`.
 - `preflight()` reports the same findings under the codes `record_memory` and `cell_memory`; `gradient_memory` appears
   only in `forward()`.
-- A preflight finding with measured numbers carries them in `PreflightIssue.values` (value, unit, limit) and the parts it
-  concerns in `PreflightIssue.subject_names`; both are in its JSON form.
