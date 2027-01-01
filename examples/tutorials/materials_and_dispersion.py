@@ -8,9 +8,9 @@ This tutorial makes one material decision at a time:
 
 The important loss rule is simple. A perfectly lossless dielectric in an open
 domain can keep ringing forever in the model, so a resonance calculation can
-report an artificially infinite Q. Real laminates dissipate energy. When a
-datasheet gives loss tangent, convert it to conductivity at the frequency of
-interest before interpreting Q.
+report an artificially infinite Q. Real laminates dissipate energy. Convert a
+datasheet loss tangent to conductivity in S/m at the frequency of interest before
+interpreting Q, or hold it over a band with ``rfx.constant_loss_tangent``.
 
 Run as::
 

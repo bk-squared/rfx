@@ -178,7 +178,7 @@ import rfx
 pitch, freqs = 0.018, np.arange(6e9, 12.5e9, 1e9)
 sim = rfx.Simulation(freq_max=15e9, domain=(.060, pitch, pitch), dx=1.5e-3, cpml_layers=12,
                      boundary=dict(x="cpml", y="periodic", z="periodic"))
-sim.add_material("board", eps_r=2.2, sigma=0.05)
+sim.add_material("board", eps_r=2.2, sigma=0.05)  # S/m; for a tan δ: constant_loss_tangent
 sim.add(rfx.Box((.021, 0, 0), (.024, pitch, pitch)), material="pec")
 sim.add(rfx.Box((.024, 0, 0), (.030, pitch, pitch)), material="board")
 for lo, hi in ((.003, .006), (.012, .015)):

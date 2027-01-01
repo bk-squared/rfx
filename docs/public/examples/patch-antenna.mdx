@@ -50,7 +50,8 @@ dL = 0.412 * h * ((eps_eff + 0.3) * (W / h + 0.264)
                   / ((eps_eff - 0.258) * (W / h + 0.8)))
 L = C0 / (2 * f0 * np.sqrt(eps_eff)) - 2 * dL
 
-# A constant conductivity that matches tan(delta) at f0 only.
+# A constant conductivity (S/m) that matches tan(delta) at f0 only.
+# Over a band, use rfx.constant_loss_tangent instead.
 sigma_fr4 = 2 * np.pi * f0 * 8.854_187_8128e-12 * eps_r * tan_d
 print(f"L = {L * 1e3:.2f} mm, W = {W * 1e3:.2f} mm")
 ```

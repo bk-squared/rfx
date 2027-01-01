@@ -82,7 +82,7 @@ from rfx import Box, Simulation
 
 sim = Simulation(freq_max=6e9, domain=(0.05, 0.05, 0.02), dx=2.5e-3,
                  boundary="cpml", cpml_layers=6)
-sim.add_material("substrate", eps_r=3.2, sigma=0.01)
+sim.add_material("substrate", eps_r=3.2, sigma=0.01)  # S/m; for a tan δ: constant_loss_tangent
 sim.add(Box((0.010, 0.010, 0.005), (0.040, 0.040, 0.015)), material="substrate")
 
 sim.add_source((0.025, 0.025, 0.010), "ez",

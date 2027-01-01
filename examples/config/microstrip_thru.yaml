@@ -45,7 +45,7 @@ cpml_layers: 8
 dx: 0.0005
 
 materials:
-  fr4: {eps_r: 4.4, sigma: 0.02}   # small loss avoids artificially infinite Q
+  fr4: {eps_r: 4.4, sigma: 0.02}   # sigma in S/m; a small loss avoids artificially infinite Q
 
 geometry:
   # FR4 substrate, 1 mm thick, between the two foils.

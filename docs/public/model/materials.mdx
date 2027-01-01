@@ -47,7 +47,8 @@ sim.add(Box((0.005, 0.005, 0.005), (0.045, 0.045, 0.005)), material="pec")
 The laminate σ values are a constant conductivity that matches the datasheet
 loss tangent at one frequency. Loss away from that frequency scales as 1/f, so
 it is not a frequency-dependent loss model. For a loss tangent that holds over
-a band, use `constant_loss_tangent` (API reference, geometry and materials).
+a band, use `constant_loss_tangent`, shown in
+[A board from its datasheet](#a-board-from-its-datasheet).
 
 The two Rogers entries hold the data sheet's design permittivity, which is
 measured on a line from 8 to 40 GHz. The sheet's process values, 3.38 for
@@ -61,8 +62,33 @@ inputs, pass an explicit `dx` (and any profiles) up front.
 
 ## Custom materials
 
+### A board from its datasheet
+
+A datasheet gives the loss of a board as a loss tangent, tan δ (also written
+Df). `sigma` is another quantity, a conductivity in S/m. A loss tangent typed
+as `sigma` is a legal conductivity, so rfx cannot notice it, and the loss comes
+out wrong. Pass the loss tangent to `constant_loss_tangent`:
+
 ```python
-sim.add_material("my_ceramic", eps_r=9.0, sigma=0.001, mu_r=1.0)
+from rfx import constant_loss_tangent
+
+board = constant_loss_tangent(3.55, 0.0027, f_ref=10e9, band=(2e9, 10e9))
+sim.add_material("my_board", eps_r=board.eps_inf, debye_poles=board.poles)
+```
+
+The loss tangent then holds over the whole `band`, within 1 %. The function is
+provisional: it is checked against theory in a filled cavity, not yet against a
+published laminate
+([support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md)).
+Each pole takes memory; see the
+[API reference](/rfx/api/geometry-materials/#materials). If one frequency
+f₀ is enough, a constant conductivity costs less: σ = 2π f₀ ε₀ ε_r tan δ, which
+is 5.33×10⁻³ S/m for this board at 10 GHz.
+
+### A material with a known conductivity
+
+```python
+sim.add_material("my_ceramic", eps_r=9.0, sigma=0.001, mu_r=1.0)  # sigma in S/m
 sim.add(Box((0.01, 0.01, 0.0), (0.04, 0.04, 0.002)), material="my_ceramic")
 ```
 
