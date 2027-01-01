@@ -142,6 +142,7 @@ class _DrawnMetal:
         self._touches: dict = {}
         self._blocks: dict = {}
         self._partners: dict = {}
+        self._level: dict = {}
         nowhere = np.full(3, -np.inf), np.full(3, np.inf)
         self.low, self.high = (np.array([(p.bounds or nowhere)[side] for p in self.pieces]) for side in (0, 1))
 
@@ -407,6 +408,12 @@ class _DrawnMetal:
         first, second = self.pieces[i].solved, self.pieces[j].solved
         return _is_flat(first) and _is_flat(second) and (first.normal_axis, first.plane) == (second.normal_axis, second.plane)
 
+    def _coplanar(self, i):
+        """The contacts of the drawing ``i`` with sheets that lie on its plane."""
+        if i not in self._level:
+            self._level[i] = [contact for contact in self._direct(i) if self._extends(i, contact[0])]
+        return self._level[i]
+
     def _within_half_a_cell(self, first, second):
         """Whether two blocks lie at most half a cell apart along every axis, as a drawing from its node."""
         for a, (nodes, sizes) in enumerate(zip(self.nodes, self.sizes, strict=True)):
@@ -423,7 +430,7 @@ class _DrawnMetal:
         A sheet drawn in parts meets what its parts meet: a contact counts for each part within half a cell of it.
         """
         parts: list = [(i, np.zeros(3), None)]
-        parts += [(k, shift, (low, high)) for k, low, high, shift in self._direct(i) if self._extends(i, k)]
+        parts += [(k, shift, (low, high)) for k, low, high, shift in self._coplanar(i)]
         found: dict = {}
         for k, moved, seam in parts:
             for j, low, high, shift in self._direct(k):
@@ -431,8 +438,8 @@ class _DrawnMetal:
                 if seam is not None and not self._within_half_a_cell(seam, block):
                     continue
                 ends = [(j, shift)]
-                ends += [(m, shift + further) for m, lower, upper, further in self._direct(j)
-                         if self._extends(j, m) and self._within_half_a_cell((lower + shift, upper + shift), block)]
+                ends += [(m, shift + further) for m, lower, upper, further in self._coplanar(j)
+                         if self._within_half_a_cell((lower + shift, upper + shift), block)]
                 for m, shift_m in ends:
                     if m != i:
                         found.setdefault(m, []).append((*block, shift_m))

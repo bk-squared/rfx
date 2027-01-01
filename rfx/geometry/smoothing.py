@@ -49,7 +49,7 @@ from rfx.geometry._smoothing_pads import (
     _drop_unseen, end_on_the_wall, pad_values)
 from rfx.geometry._smoothing_solid import join_groups, solver_media, solver_pairs
 from rfx.geometry._smoothing_stack import bound_rounding, keep_end_rounding
-from rfx.geometry._smoothing_support import _cell_width_pairs, edge_supports, omitted, wall_end
+from rfx.geometry._smoothing_support import _cell_width_pairs, edge_supports, omitted, root, wall_end
 
 
 def _exterior_norm(xp, *terms):
@@ -76,8 +76,7 @@ def _exterior_norm(xp, *terms):
     s = terms[0] ** 2
     for t in terms[1:]:
         s = s + t ** 2
-    positive = s > 0
-    return xp.where(positive, xp.sqrt(xp.where(positive, s, 1.0)), 0.0)
+    return root(xp, s)
 
 
 def _sdf_sphere(x, y, z, shape, xp=jnp):

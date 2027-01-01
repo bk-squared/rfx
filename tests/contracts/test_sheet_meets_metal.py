@@ -1,4 +1,6 @@
 """A flat sheet is joined to the metal it touches, also where the two meet inside a cell."""
+import time
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -354,6 +356,17 @@ def test_a_round_post_through_a_step_leaves_the_screen_closed_in_every_order():
             np.testing.assert_array_equal(one, other)
     alone, _ = _solved(screen)
     assert all((m | ~a).all() for m, a in zip(orders[0], alone, strict=True))
+
+
+def test_the_preflight_of_a_sheet_on_a_round_block_ends_in_seconds():
+    """6,400 contacts on half-millimetre cells: 20 s when each contact is held against all others."""
+    sim = Simulation(freq_max=10e9, domain=(44*H, 40*H, 10*H), boundary="pec", dx=.5*H)
+    sim.add(Box((3*H, 1.5*H, 2*H), (41*H, 38.5*H, 2*H)), material="pec")
+    sim.add(Cylinder((22*H, 20*H, H), 7*H, 2*H, "z"), material="pec")
+    sim.add_source((1.5*H, 20*H, 5*H), "ez", waveform=GaussianPulse(f0=5e9, bandwidth=.8))
+    start = time.perf_counter()
+    sim.preflight()
+    assert time.perf_counter() - start < 6.
 
 
 def _screen(end, *, loss=None, mesh=None):

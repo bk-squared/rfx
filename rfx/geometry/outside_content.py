@@ -24,7 +24,7 @@ import jax
 import numpy as np
 
 from rfx.core.jax_utils import is_tracer
-from rfx.geometry._smoothing_support import omitted, ranked, rounding
+from rfx.geometry._smoothing_support import omitted, ranked, root, rounding
 from rfx.model.line_streams import _merge_stream, _own_stream
 
 
@@ -109,6 +109,9 @@ def _line_interval(xp, shape, points, normal, reach, contact=None):
     Parallel face tests reuse the SDF's contact decision. Away from contact
     they retain its centre/half-size arithmetic on the shifted coordinates.
     Unused divisions and square roots have finite primal and AD operands.
+    A compiled call knows only up to rounding whether a line that touches a round side meets it. Such a line gets an
+    empty interval at the point of contact, and one that misses by little more has its ends there in reverse order.
+    So no end jumps along the line where two copies of the calculation disagree.
     """
     from rfx.geometry.csg import Box, Cylinder
 
@@ -135,17 +138,19 @@ def _line_interval(xp, shape, points, normal, reach, contact=None):
         cc = rr - shape.radius ** 2
         discriminant = bb * bb - aa * cc
         moving = aa > 0
-        positive = moving & (discriminant > 0)
-        root = xp.where(positive, xp.sqrt(xp.where(positive, discriminant, 1)), 0)
-        left = xp.where(moving, -bb - root, 0) / xp.where(moving, aa, 1)
-        right = xp.where(moving, -bb + root, 0) / xp.where(moving, aa, 1)
-        radial = xp.where(rr > 0, xp.sqrt(xp.where(rr > 0, rr, 1)), 0) - shape.radius
+        slack = 0. if xp is np else 2 * rounding(bb * bb, aa * rr, aa * shape.radius ** 2)
+        half = xp.where(discriminant > slack, root(xp, discriminant), 0)
+        if xp is not np:
+            half = xp.where(discriminant < -slack, -root(xp, -discriminant), half)
+        left = xp.where(moving, -bb - half, 0) / xp.where(moving, aa, 1)
+        right = xp.where(moving, -bb + half, 0) / xp.where(moving, aa, 1)
+        radial = root(xp, rr) - shape.radius
         inside = radial <= 0
         if contact is not None and contact.wall is not None:
             inside = inside | contact.wall
         left = xp.where(moving, left, xp.where(inside, -reach, reach))
         right = xp.where(moving, right, xp.where(inside, reach, -reach))
-        valid = ~moving | (discriminant >= 0)
+        valid = ~moving | (discriminant >= -4 * slack)
         lo = xp.maximum(lo, xp.where(valid, left, reach))
         hi = xp.minimum(hi, xp.where(valid, right, -reach))
     return lo, hi

@@ -383,9 +383,13 @@ two cells apart there.
 Tracker: #1958
 
 The mesh gives such an edge steps, and where the fields end on them depends on the mode. So rfx states no solved size for the
-sheet and does not refuse it. Preflight names every such sheet (`sheet_outline_unjudged`). A
+sheet and does not refuse it. Preflight names such a sheet (`sheet_outline_unjudged`). A
 square patch of 16 mm turned by 45 degrees was solved 3.5 % too large on 0.75 mm cells and right within 0.1 % on 0.5 mm.
 Compare the result on three cell sizes. A sheet with edges along the axes is judged by its size (`sheet_effective_size`).
+
+The outline of a shape of your own is read on about a thousand lines. A round part smaller than about 0.3 % of the sheet,
+or a disc drawn in square pixels, counts as straight there. Straight strips narrower than about 0.05 % of the sheet can
+count as round; such a sheet then gets the warning and no size check.
 
 ### A sheet that ends on a round, slanted or imported metal solid inside a cell can stay open
 
@@ -448,9 +452,9 @@ The first gradient of `rfx.geometry.smoothing.compute_smoothed_eps` by a drawn s
 `run()` and `forward()` refuse such a gradient, so a gradient through `Simulation` does not meet this wait. `jax.jit` or `jax.vmap` over the radius of a rod in `forward()` with `subpixel_smoothing` traces the same smoothing.
 With two boxes on 12 × 26 × 26 nodes, the smoothing alone takes 27 s on one Linux node, where rfx 2.3.1 takes 40 s and rfx 2.0.0 took 2 s. A later call takes 0.13 s, where rfx 2.3.1 takes 0.09 s.
 On 12 × 41 × 41 nodes three boxes take 36 s, four 48 s and eight 103 s, with 2.5, 3.2 and 5.9 GB of host memory. A later call takes 0.8, 1.4 and 7.9 s.
-What remains is the smoothing calculation with its backward pass, one copy for boxes or rods of traced size that follow each other, one for each other body. rfx 2.0.0 did not have it.
-Bodies that touch share a copy only if each meets the same neighbours on the same sides, and if their fixed faces lie on sample planes in the same way. Otherwise each is compiled by itself: on one Mac 15 s instead of 9 s for two touching boxes. Values do not depend on it.
-On a GPU each body keeps its own copy, because the shared one made later calls slower there. Measured before the repairs of #4007 on an RTX PRO 4000, the first gradient takes 84 s for two boxes on 65 nodes a side and 189 s for four rods on 49.
+What remains is the smoothing calculation with its backward pass: one copy where bodies share it, otherwise one for each material. rfx 2.0.0 did not have it.
+Bodies of different materials share one copy if the drawing holds only Boxes, or only rods along one axis, with every face traced, or at most one Box and one rod along each axis, no more than one of them wholly fixed. With a periodic axis, a PMC face, or two pads on a fixed board most bodies are compiled by themselves: on one Mac 15 s instead of 9 s for two touching boxes. Nothing is shared with a conductivity, or for float32 results under `jax_enable_x64`. Values do not depend on it.
+On a GPU nothing is shared, because the shared calculation made later calls slower there. On an RTX PRO 4000, measured on a state shortly before 2.3.2, the first gradient takes 84 s for two boxes on 65 nodes a side and 189 s for four rods on 49.
 The gradient itself is right: it agrees with a central difference in float64.
 Later calls of the same compiled function do not compile again. A design with fixed geometry is not affected.
 
@@ -677,9 +681,13 @@ number does. The rounding of plain Python numbers in the height of the face did 
 it can, in cells of any size: rods on quarter-cell coordinates that end at the joint of two Boxes had single edges up to 75 %
 apart. With offsets of 1e-6 to 2.3e-6 of a cell, different for centre and radius, none of ten such drawings changed. It can
 also where a body reaches 1,000 cells or more beyond the grid. Give the face as a whole number of cells:
-`3 * dx`, or `round(z / dx) * dx`. Also with such numbers a compiled call with a traced size, which works in single
-precision, can take another side of the step than the plain call beside a round body: 2.72 for 1.83 at one edge where a rod
-and two Boxes meet.
+`3 * dx`, or `round(z / dx) * dx`.
+
+Also with such numbers a compiled call with a traced size can take another side of the step than the plain call beside a
+round body, in single precision and with `jax_enable_x64`: 2.72 for 1.83 at one edge where a rod and two Boxes meet, and
+in double precision 9.0 for 5.41 where a traced end of a rod lies at the face of a Box of the same material. Of 1000
+drawings of two crossing rods on multiples of half a cell, 86 had such an edge in double precision, up to 3.43 for 2.50;
+with 2.3.1 none of these had one.
 
 ### With `subpixel_smoothing=True` a gradient by a fixed cell under a smoothed body is not a number
 
@@ -692,20 +700,6 @@ it returns NaN for these cells and leaves the others as they are. `jax_debug_nan
 `widths + delta * mask`, multiplies that NaN by zero and gets NaN too: write `widths.at[first:last].add(delta)`, or
 join the fixed and the moving cells with `jnp.concatenate`. To differentiate by such a cell, put it into `traced_cells`
 and leave smoothing off.
-
-### With `subpixel_smoothing=True` a traced radius can give another permittivity than the same number where a round body and Boxes meet
-
-Tracker: #3987
-
-This needs four things together: a `Cylinder` or `Sphere` with a traced size, a touching `Box` of the same material, further
-Boxes of another material that share a corner with that Box, and a surface that passes the corner within a cell. In some
-drawing orders one edge at the corner is then averaged across another face than in a run with the same size as a plain
-number, and no message appears. In a model with permittivities 6 and 4.5 one edge was 4.22 with a traced radius and 3.99
-with the number, where the content of the cell gives 4.19; in another order 5.6 and 6.0, for 5.65. In a closed metal box the
-probe records of the two runs were 2 % and 1.4 % of their peak apart. It concerns `jax.jit` and `jax.vmap` over such a size,
-and gradients of `rfx.geometry.smoothing.compute_smoothed_eps`; `run()` and `forward()` refuse a gradient by it. To check a
-model, run it once with the number and once with the same value under `jax.jit`: where it is not affected the two records
-agree within about 1e-4 of their peak.
 
 ### With subpixel smoothing an edge at the rim of a rod steps when the rod's end or its joint with another rod enters the cell
 
@@ -724,10 +718,12 @@ as in 2.3.1: where the end is as far from a sample as the round side, an edge we
 
 Tracker: #4014
 
-On a GPU every body keeps its own copy of the smoothing calculation, as in rfx 2.3.2. Compiled for a CPU, that form took about
-3.5 times as long as in 2.3.1 and about 2.6 to 3.6 times the memory: about 2.3 GB for two pads of traced width on a board, about
+On a GPU each component and each material keeps its own copy of the smoothing calculation, as in rfx 2.3.2. Compiled for a CPU, that form took about
+3.5 times as long as in 2.3.1 and about 2.6 to 3.6 times the memory: about 2.3 GB for two pads of one material and traced width on a board, about
 19 GB and some minutes for nine. It was not timed on a GPU. Later calls with other sizes use the compiled function again. To make
-it cheaper, pass the sizes that do not change as plain numbers. On a CPU alike pads share one copy: nine compile in 8 s with 1.9 GB.
+it cheaper, pass the sizes that do not change as plain numbers. On a CPU pads of one
+material are read in one calculation: nine compile in 8 s with 1.9 GB on a Mac Studio. Pads of different materials on a fixed
+board keep one each and take two to three times as long.
 
 ### On Apple silicon with JAX 0.10.2 a compiled smoothing call with a traced size can end the Python process
 

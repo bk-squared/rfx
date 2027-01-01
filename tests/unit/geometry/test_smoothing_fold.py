@@ -65,9 +65,12 @@ def test_four_box_gradient_program_size():
 
 
 def test_a_batched_call_still_leaves_out_empty_blocks():
-    """A condition that differs from drawing to drawing turns into both of its sides, and every empty block is computed."""
+    """A condition that differs from drawing to drawing turns into both of its sides, and every empty block is computed.
+
+    The grid is small enough for one group of blocks, where no second condition hides the loss of the first.
+    """
     h = 5e-4
-    grid = Grid(20e9, (12*h, 40*h, 40*h), dx=h, cpml_layers=0)
+    grid = Grid(20e9, (12*h, 40*h, 12*h), dx=h, cpml_layers=0)
     with jax.enable_x64(False):
         program = jax.make_jaxpr(jax.vmap(lambda size: _four_boxes(grid, h, size, jnp.float32)))(jnp.float32([1.013, .9]))
     always, whole = (_operations(program.jaxpr, branches=branches) for branches in (False, True))

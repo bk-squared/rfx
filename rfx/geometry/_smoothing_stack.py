@@ -23,7 +23,7 @@ import numpy as np
 from rfx._internal._periodic import cell_bound
 from rfx.core.jax_utils import is_tracer
 from rfx.geometry._smoothing_contact import Contact
-from rfx.geometry._smoothing_support import CellSupport, _cutting_face, double_number, normal_support, omitted, span
+from rfx.geometry._smoothing_support import CellSupport, _cutting_face, double_number, normal_support, omitted, root, span
 from rfx.geometry.csg import Box, Cylinder, Sphere
 from rfx.model.line_streams import _cell_stream
 
@@ -150,9 +150,6 @@ def _held(xp, shape, axis, moves, section, disk):
     ``moves`` shifts the body and ``section`` gives the two ends of the section, both by axis. ``disk`` is the centre
     and the radius of a round section.
     """
-    def root(value):
-        return xp.where(value > 0, xp.sqrt(xp.where(value > 0, value, 1.)), 0.)
-
     held: Any = True
     curved = [b for b in range(3) if span(shape, b) is None]
     for b in moves:
@@ -167,10 +164,10 @@ def _held(xp, shape, axis, moves, section, disk):
     centre = {b: shape.center[b] + moves[b] for b in across}
     far = sum(xp.maximum(abs(section[b][0] - centre[b]), abs(section[b][1] - centre[b])) ** 2 for b in across)
     if disk is not None and len(across) == 2:
-        far = xp.minimum(far, (root(sum((disk[0][b] - centre[b]) ** 2 for b in across)) + disk[1]) ** 2)
+        far = xp.minimum(far, (root(xp, sum((disk[0][b] - centre[b]) ** 2 for b in across)) + disk[1]) ** 2)
     slack = _slack(xp, *(v for b in across for v in (*section[b], centre[b])))
-    held = held & (root(far) <= shape.radius + slack)
-    return held, root(shape.radius ** 2 - far) if axis in curved else None
+    held = held & (root(xp, far) <= shape.radius + slack)
+    return held, root(xp, shape.radius ** 2 - far) if axis in curved else None
 
 
 def _cuts(xp, own, other, left, right, half):

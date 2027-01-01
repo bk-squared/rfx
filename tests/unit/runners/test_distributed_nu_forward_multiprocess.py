@@ -30,6 +30,7 @@ import pytest
 from rfx.runners import distributed_nu as nu
 from rfx.stepping import slab as slab_placement
 from rfx.stepping import slab_gather
+from rfx.stepping import slab_view
 from tests.unit.runners.test_distributed_nu_forward_arguments import loop_program as _loop_program
 from tests.unit.runners.test_distributed_nu_forward_staging import _model
 
@@ -213,12 +214,13 @@ def _mutate(kind):
     elif kind == "whole":
         retained = []
 
-        def copy_whole(arr, sg, mesh, pad_value):
+        def copy_whole(arr, layout, mesh, *, outside="replicate"):
             local = jnp.asarray(np.asarray(arr), device=jax.devices()[0])
             retained.append(local)
-            return slab_placement.cut(local[:sg.nx], sg, pad_value, mesh=mesh)
+            return slab_view.stack_and_place(local[:layout.nx], slab_view.uniform_slab_rows(layout),
+                                             mesh, outside=outside)
 
-        slab_placement._halo = copy_whole
+        slab_view.uniform_from_owned = copy_whole
     else:
         raise AssertionError(kind)
 

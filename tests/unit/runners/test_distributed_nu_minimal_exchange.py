@@ -346,6 +346,7 @@ def _long_run(patch, sharded=True):
     samples = [0]
 
     def observe(rank, *fields):
+        rank = int(rank)
         for i, (name, field) in enumerate(zip(_FIELDS, fields)):
             dead = [np.zeros(1)]
             if name in ("ex", "hx", "ey", "ez") and rank > 0:
