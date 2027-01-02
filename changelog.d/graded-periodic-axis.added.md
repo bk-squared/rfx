@@ -1,4 +1,4 @@
-### Added — on a graded mesh the cells along a periodic axis may be unequal (#4037)
+### Added — on a graded mesh the cells along a periodic axis may be unequal (#PR)
 
 - An array with a narrow gap can have fine cells at the gap and coarse ones in the rest of the period, on x, y or z, in
   `run()` and in `forward()` on one device. Before, such a profile was refused and the whole axis took the gap's cell.
