@@ -217,6 +217,22 @@ def test_open_face_tiles_leave_out_the_conformal_wall_footprint():
         assert sorted({p[2] for p in points}) == pytest.approx([8.0, 10.0])
 
 
+@pytest.mark.parametrize("face, kind", [("absorbing", "radiation"), ("pmc", "pmc")])
+def test_a_metal_sheet_in_a_face_is_left_out_of_that_face_boundary(face, kind):
+    sim = Simulation(freq_max=2.0e9, domain=(0.030, 0.020, 0.015), dx=5.0e-3, cpml_layers=8,
+                     boundary=BoundarySpec(x="cpml", y="cpml",
+                                           z=Boundary(lo="cpml" if face == "absorbing" else "pmc", hi="cpml")))
+    sim.add(Box((0.005, 0.005, 0.0), (0.025, 0.015, 0.0)), material="pec")
+    sim.add_port(position=(0.015, 0.010, 0.005), component="ez", impedance=50.0,
+                 waveform=GaussianPulse(f0=1.0e9, bandwidth=0.8))
+    out = _emit(design_to_dict(sim))
+    tiles = [t for t in out["TILES"] if t["name"].startswith("rfxbnd_zmin")]
+    assert {t["kind"] for t in tiles} == {kind}
+    spans = [[(min(p[a] for p in t["points"]), max(p[a] for p in t["points"])) for a in (0, 1)] for t in tiles]
+    assert sum((x1 - x0) * (y1 - y0) for (x0, x1), (y0, y1) in spans) == pytest.approx(30 * 20 - 20 * 10)
+    assert not any(x0 < 15 < x1 and y0 < 10 < y1 for (x0, x1), (y0, y1) in spans)
+
+
 def test_waveguide_slab_wave_ports_cover_the_faces_behind_on_rfx_report_grid():
     out = _emit(design_to_dict(_waveguide()))
     left, right = out["PORTS"]

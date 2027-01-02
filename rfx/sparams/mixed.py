@@ -96,15 +96,12 @@ def compute_mixed_s_matrix(
     substrate poles. An AccuracyWarning names affected microstrip ports.
 
     MAGNITUDE CHANNEL (``magnitude_channel``, default ``"flux"``):
-    the mixed-family falsifier battery + an independent Poynting-flux referee
-    measured the port-cell V*I accounting undercounting delivered
-    power ~3x at a wire probe feed (near-field deflation) and
-    the analytic Hammerstad-Jensen Z0 anchor diverging from the
-    measured line ratio on an interface-aligned mesh. Off-diagonal
+    the analytic Hammerstad-Jensen Z0 of the microstrip waves differs from
+    the measured line ratio on an interface-aligned mesh. Off-diagonal
     MAGNITUDES are therefore taken from Poynting flux by default:
-    auto-registered surfaces (a closed 5-face box around each
-    lumped/wire port over the z-lo ground and each MSL port's share of
-    its chamber at probe 0) give per-drive net powers, and
+    each MSL port's share of its chamber at probe 0 gives the net power
+    on that line, a receiving lumped or wire port takes the loss in its
+    own resistor, summed edge by edge as ``port_power`` does, and
 
         |S_ij|^2 = P_arrive,i / (P_net,j / (1 - |S_jj|^2))
 
@@ -112,19 +109,15 @@ def compute_mixed_s_matrix(
     correction; no Z0 anchor enters the magnitude. Off-diagonal PHASE
     still comes from the wave channel (see below).
     ``magnitude_channel="wave"`` keeps the raw power-wave magnitudes
-    (diagnostic). At a receiving lumped or wire port the wave uses the
-    whole-gap voltage. Its power equals the loss in the port's own resistor
-    only when that voltage divides equally across the edges. The
-    ``port_power`` meter sums power edge by edge. At an undriven port
-    the resistor loss is the negative of its ``accepted`` power.
+    (diagnostic). There a receiving lumped or wire port uses the
+    whole-gap voltage, whose power equals the loss in the port's own
+    resistor only when the voltage divides equally across the edges.
 
     HONESTY NOTES (read before quoting numbers):
 
     * **Neither diagonal is verified on this lane, and the returned
       diagonal is not always the measured one.** Two separate
-      findings: (a) the wire port-cell V*I accounting was measured
-      undercounting delivered power ~3x against an independent
-      Poynting referee (at a near-field-dominated vertical probe), and on an end-fed
+      findings: (a) on an end-fed
       fixture the MSL probe plane's local ``V/I`` was ~591 ohm and
       strongly reactive while the reported ``|S22|`` was 0.03 — those
       cannot both be right. (b) With ``enforce_passivity=True`` (the
@@ -137,8 +130,8 @@ def compute_mixed_s_matrix(
       what was actually measured, and treat any diagonal-derived
       conclusion accordingly.
 
-    * The flux magnitudes inherit a flux-accounting envelope (box
-      leakage + finite DFT; the Phase-0 referee class measured ~1.3%
+    * The flux magnitudes inherit a flux-accounting envelope
+      (finite DFT; the Phase-0 referee class measured ~1.3%
       on the canonical thru) and an ill-conditioning guard: when
       ``1 - |S_jj|^2`` is small (near-total reflection at the driven
       port) the normalization is unreliable and a warning names the
@@ -153,10 +146,10 @@ def compute_mixed_s_matrix(
       still detects power GAIN, i.e. ``P_arr > P_net``). The
       independent internal check on this channel is RECIPROCITY:
       ``S_ij`` and ``S_ji`` come from different runs with different
-      normalizations, so their agreement is real evidence. It runs
-      automatically on every extraction (see ``reciprocity_tol``),
-      audits the RAW matrix, and is the check that a wrong diagonal
-      trips.
+      normalizations, so their agreement is real evidence. It is judged
+      on the RAW matrix (see ``reciprocity_tol``) between two microstrip
+      ports only: the column driven at a lumped or wire port is refused
+      (NaN), so a model with one microstrip port has no such check.
     * The returned ``S`` warns (``AccuracyWarning``, nothing changed)
       where its largest singular value exceeds ``1 + 1e-2``; on a bin
       with a refused (NaN) column, the finite columns are judged as a
@@ -176,8 +169,8 @@ def compute_mixed_s_matrix(
     ``reference_plane_cells`` wire ports, no mixed lumped+wire set
     (same fence as the production scan driver), imperative only (no
     ``eps_override`` AD channel). The default ``"flux"`` channel adds
-    two more, because the per-port flux box omits its bottom face and
-    treats the port extent as a height: a **PEC ``z_lo`` boundary**
+    two more, because the diagnostic flux box (``box_lw_flux``) omits its
+    bottom face and treats the port extent as a height: a **PEC ``z_lo`` boundary**
     and **vertical (``component="ez"``) lumped/wire ports** are
     required. ``magnitude_channel="wave"`` makes neither assumption.
 
@@ -197,7 +190,10 @@ def compute_mixed_s_matrix(
 
     Notes
     -----
-    Lumped and wire box flux is outward-positive and microstrip plane flux is positive along x.
+    With ``return_diagnostics=True``, ``port_loss_lw`` is the loss in each lumped or wire port's own resistor
+    in the microstrip drives, and microstrip plane flux is positive along x. ``box_lw_flux`` is outward-positive
+    through a box of 3 cells around the port, from the ground to its length plus 3 cells: it holds other loads
+    in the box, misses a port that starts above it, and enters no returned magnitude.
     """
     admit_traced_inputs("Simulation.compute_mixed_s_matrix", locals())
     refuse_mixed_traced_entry(self, locals())
@@ -307,7 +303,7 @@ def compute_mixed_s_matrix(
     if magnitude_channel == "flux":
         from rfx.sparams._line_surfaces import power_windows
         line_windows = power_windows(self, entries, port_idx_meta, trace_k_per_port, _mx_pec_edge_masks, grid)
-    observers, _witness_base, _witness_total, flux_faces_lw, flux_names_msl = _mixed_stages._prepare_mixed_observers(
+    observers, _witness_base, _witness_total, flux_faces_lw, flux_names_msl, lw_edges = _mixed_stages._prepare_mixed_observers(
         declaration_variant, entries, freqs_arr, grid, jnp, lw_entries, magnitude_channel,
         probe_xs, self, line_windows,
     )
@@ -325,7 +321,9 @@ def compute_mixed_s_matrix(
     settling_details = [{"status": "undetermined", "reason": "traced or unavailable S channels"} for _ in range(n_runs)]
     box_lw = np.zeros((n_runs, n_lw, n_freqs_used))
     plane_msl = np.zeros((n_runs, n_msl, n_freqs_used))
+    port_loss = np.full((n_runs, n_lw, n_freqs_used), np.nan)
     flux_runs: list = []
+    edge_runs: list = []
 
     for run_idx, (fam, loc) in enumerate(drive_plan):
         variant, names, h_names = _mixed_stages._prepare_mixed_drive(
@@ -339,11 +337,12 @@ def compute_mixed_s_matrix(
             n_freqs_used, n_lw, n_steps, pec_mask, plane_msl, run_idx,
             v_lw, variant, wire_mode,
         )
-        if fam == "msl" and n_msl > 1 and magnitude_channel == "flux":
-            flux_runs.append(jax.device_get({
-                name: raw["flux_monitors"][name]
-                for name in [face for faces in flux_faces_lw for face, _ in faces]
-                + [name for pieces in flux_names_msl for name in pieces]}))
+        if fam == "msl" and magnitude_channel == "flux":
+            edge_runs.append(_mixed_stages._lumped_edge_voltages(raw, lw_edges, freqs_arr))
+            port_loss[run_idx] = _mixed_stages._lumped_losses(edge_runs[-1], lw_entries, freqs_arr, raw["dt"])
+            if n_msl > 1:
+                flux_runs.append(jax.device_get({
+                    name: raw["flux_monitors"][name] for pieces in flux_names_msl for name in pieces}))
 
         settling_db_runs, settling_details = _mixed_stages._score_mixed_record(
             _witness_base, _witness_total, dy_arr, dz_arr, freqs_arr, grid, h_names,
@@ -411,12 +410,17 @@ def compute_mixed_s_matrix(
         msl_away = [
             (+1.0 if pe.direction == "+x" else -1.0) for pe in entries
         ]
-        box_single, plane_single = box_lw, plane_msl
+        plane_single = plane_msl
+        loss_single = {run: port_loss[run] for run, (fam, _) in enumerate(drive_plan) if fam == "msl"}
         if n_msl > 1:
-            box_single, plane_single = _mixed_stages._single_line_fluxes(
-                flux_runs, single_line, box_lw, plane_msl, flux_faces_lw, flux_names_msl, drive_plan)
+            plane_single, loss_single = _mixed_stages._single_line_powers(
+                flux_runs, edge_runs, single_line, plane_msl, flux_names_msl, drive_plan,
+                lambda voltages: _mixed_stages._lumped_losses(voltages, lw_entries, freqs_arr, raw["dt"]))
+        outward_lw = box_lw.copy()
+        for run, loss in loss_single.items():
+            outward_lw[run] = -loss
         S, _ill_cond, _neg_power = _mixed_flux_magnitude_override(
-            S, box_single, plane_single, drive_plan, msl_away, n_lw,
+            S, outward_lw, plane_single, drive_plan, msl_away, n_lw,
             refused_columns=np.flatnonzero(np.all(refused_positions, axis=0)),
         )
         S = jnp.asarray(S, dtype=_complex_dtype)
@@ -577,6 +581,7 @@ def compute_mixed_s_matrix(
             "fit_span_phase": fit_span_phase,
             "fit_amplification": fit_amplification,
             "box_lw_flux": box_lw,
+            "port_loss_lw": port_loss,
             "plane_msl_flux": plane_msl,
         }
         release_inspection(self)

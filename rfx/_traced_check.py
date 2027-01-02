@@ -121,15 +121,22 @@ def _host_with_concrete_leaves(check, leaves, tree):
     return host, staged
 
 
+def host_flag(host, *operands):
+    """An integer from the host that a program can depend on, also under ``jax.vmap``."""
+    return jax.pure_callback(host, jax.ShapeDtypeStruct((), jnp.int32), *operands,
+                             vmap_method="sequential")
+
+
 def traced_check(feature, check_name, check, *operands, ordered=False,
-                 result_shape=None):
+                 result_shape=None, when=None):
     """Run concrete checks now; retain callbacks (and optional tokens) in traces.
 
     Inspect pytree leaves: records can contain arrays nested in dictionaries
     or material tuples. ``result_shape`` retains an IO token's data dependency.
     Only tracer and ``jax.Array`` leaves pass through the callback; Python
     scalars and NumPy arrays reach the host function unchanged, with their
-    own types and dtypes.
+    own types and dtypes. On several devices ``when`` limits a collected
+    callback to runs in which the check can fail.
     """
     leaves, tree = jax.tree.flatten(operands)
     if not any(isinstance(value, jax.core.Tracer) for value in leaves):
@@ -137,9 +144,9 @@ def traced_check(feature, check_name, check, *operands, ordered=False,
     require_host_callbacks(feature, check_name)
     host, staged = _host_with_concrete_leaves(check, leaves, tree)
     host, staged = _callback_transport(host, tuple(staged))
-    if feature == "graded mesh" and result_shape is None:
-        from rfx.model.profile_checks import collect
-        if collect(host, staged):
+    if result_shape is None:
+        from rfx.model.device_checks import collect
+        if collect(host, staged, when):
             return None
     if result_shape is not None:
         from jax.experimental import io_callback

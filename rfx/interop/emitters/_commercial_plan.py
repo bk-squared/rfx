@@ -20,11 +20,11 @@ bricks. The ports are read in ``_commercial_ports``.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from rfx.boundaries.serialization import with_declared_names
-from rfx.interop._read_ledger import ReadLedger
+from rfx.interop._read_ledger import NotCarried, ReadLedger
 from rfx.interop.emitters._commercial import (
     AXES,
     PEC_SIGMA_THRESHOLD,
@@ -187,12 +187,6 @@ def _plan_materials(rd: Reader, doc: dict, used: set[str], notes: Notes) -> dict
             f"materials {overlap}",
             "the same name appears in both 'materials' and 'material_library', "
             "so which value applies is ambiguous",
-        )
-    unused = sorted(set(registered) - used)
-    if unused:
-        notes.not_carried.append(
-            f"materials {unused}: registered but painted by no geometry entry; "
-            "neither model contains them"
         )
     taken: set[str] = set()
     plans: dict[str, MaterialPlan] = {}
@@ -387,6 +381,7 @@ def _plan_geometry(rd: Reader, entries: list[_Entry], materials: dict[str, Mater
             for params in wire_cylinders(e.params, what, rd.refuse):
                 segment = _Entry(e.index, "cylinder", params, e.material)
                 _round_solid(rd, what, segment, mat, domain, names, solids)
+                solids[-1] = replace(solids[-1], wire=True)
             notes.approx.append(f"{what} uses round segments at the declared wire radius.")
         else:
             raise rd.refuse(f"{what} shape kind {e.kind!r}", "unknown shape kind")
@@ -660,13 +655,12 @@ def plan_document(document: Any, tool: str) -> CommercialPlan:
     sheets += _plan_pinned_sheets(rd, doc, mesh, names)
     ports, band, report = plan_ports(rd, doc, mesh, domain, faces, solids, sheets, walls, freq_max, notes)
     farfield = _plan_observables(rd, doc, faces, notes)
-    refinement = rd.get(doc, "refinement", "document")
-    if refinement is not None:
-        notes.not_carried.append(
-            f"refinement = {refinement!r}: rfx's subgrid; the tool refines its own mesh"
-        )
     non_portable = tuple(rd.listing(rd.get(doc, "non_portable", "document"), "non_portable"))
-    notes.not_carried.extend(ledger.close())
+    painted = {e.material for e in entries}
+    left_out = {f"materials.{name}": NotCarried("registered but painted by no geometry entry; neither model contains it")
+                for name in rd.mapping(rd.get(doc, "materials", "document"), "materials") if name not in painted}
+    left_out["refinement"] = NotCarried("rfx's subgrid; the tool refines its own mesh")
+    notes.not_carried.extend(ledger.close(left_out))
     return CommercialPlan(
         tool=tool, schema=schema, rfx_version=rfx_version, document_sha256=document_sha256(document),
         domain=domain, faces=faces, materials=materials, solids=solids, sheets=tuple(sheets),

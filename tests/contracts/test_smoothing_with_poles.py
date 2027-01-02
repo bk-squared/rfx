@@ -315,7 +315,9 @@ def test_review_pad_and_export(monkeypatch, tmp_path):
     m = seen[-1]
     np.testing.assert_array_equal(np.asarray(m.components.eps_update)[:, :7, 4, 4], 4.)
     np.testing.assert_array_equal(np.asarray(m.components.sigma_update)[:, :7, 4, 4], np.float32(.01))
-    assert not np.any(np.asarray(m.components.debye.coefficients[-1])[:, :, :6])
+    drive = np.asarray(m.components.debye.coefficients[-1])[:, :, :, 4, 4]
+    assert np.all(drive[:, 0, 6] != 0)
+    np.testing.assert_array_equal(drive[:, :, :6], np.repeat(drive[:, :, 6:7], 6, axis=2))
     with pytest.raises(NotImplementedError, match="save_materials"):
         rfx.save_materials(tmp_path / "edges.h5", m)
 

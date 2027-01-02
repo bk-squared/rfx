@@ -131,6 +131,8 @@ def continued_geometry(sim, grid, geometry, materials, metal_base, lines):
                 subject = f"excitations.msl_ports[{index}] conductor planes"
                 if len(metals) == 1 and not sim._thin_conductors:
                     subject += f" (check the metal extent in geometry[{metals[0]}].shape)"
+                if entry.position[2] == 0 and "z_lo" not in sim._boundary_spec.pec_faces():
+                    subject += " (if the lower wall supplies the ground, check boundary.spec.z.lo)"
                 validate_msl_port_geometry(
                     grid, msl_port_from_entry(entry), pec_edge_masks=realized.edges,
                     conductors=realized, periodic=realized.periodic,

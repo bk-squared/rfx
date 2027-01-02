@@ -48,7 +48,7 @@ from rfx.geometry._smoothing_pads import (
     end_on_the_wall, pad_values)
 from rfx.geometry._smoothing_solid import capture_solid, join_groups, solver_media, solver_pairs
 from rfx.geometry._smoothing_stack import bound_rounding, keep_end_rounding
-from rfx.geometry._smoothing_support import Surface, edge_supports, normal_support, omitted, wall_end
+from rfx.geometry._smoothing_support import Surface, edge_supports, entry_rounding, normal_support, omitted, wall_end
 
 
 def _exterior_norm(xp, *terms):
@@ -527,7 +527,7 @@ def extend_shapes_into_cpml_pad(
         The pairs the smoothing is about to be handed, a shape whose material
         carries a dispersion pole among them. Such a shape is continued for
         its last edge inside; the edges of the pad read the cells there, and
-        those hold no continued pole.
+        those hold continued Debye poles and no Lorentz or Drude pole.
     node_coords : (x, y, z)
         1-D E-NODE coordinate arrays over the FULL array, pads included --
         ``coords_from_uniform_grid`` / ``coords_from_nonuniform_grid``.
@@ -960,7 +960,7 @@ def smoothed_shape_pairs(sim, grid):
     disagree today; a future caller that wants the flag honoured here has to
     thread it. A material with poles is continued like any other, so its last edge before the absorber does not
     depend on a gap within the face tolerance; the edges of the pad itself read its cells
-    (:func:`rfx.model.smoothed_poles.smooth_poles`), which hold no continued pole.
+    (:func:`rfx.model.smoothed_poles.smooth_poles`), which hold continued Debye poles and no Lorentz or Drude pole.
 
     Conductors leave the dielectric average: the field inside metal is
     zero, and the realized PEC edge masks / ``pec_shapes`` carry the metal.
@@ -999,12 +999,11 @@ def smoothed_shape_pairs(sim, grid):
     for idx, entry in enumerate(entries):
         shape = entry.shape
         mat = sim._resolve_material(entry.material_name)
-        has_poles = (getattr(mat, "debye_poles", None)
-                     or getattr(mat, "lorentz_poles", None))
+        resonant = getattr(mat, "lorentz_poles", None)
         if assembled_as_pec(sim, entry):
             unext: list[UnextendableShape] = []
             continued_conductor_shape(sim, grid, shape, entry=entry, unextendable=unext)
-            if not has_poles:
+            if not (resonant or getattr(mat, "debye_poles", None)):
                 unextendable.extend(u._replace(entry_index=idx,
                                               material_name=entry.material_name)
                                     for u in unext)
@@ -1019,7 +1018,7 @@ def smoothed_shape_pairs(sim, grid):
         unextendable.extend(
             u._replace(shape=shape, entry_index=idx, material_name=entry.material_name,
                        mu_r=_concrete_eps(mat.mu_r))
-            for u in unext if not has_poles)
+            for u in unext if not resonant)
     for idx, tc in enumerate(getattr(sim, "_thin_conductors", ())):
         unext = []
         continued_conductor_shape(sim, grid, tc.shape, entry=tc, unextendable=unext)
@@ -1316,8 +1315,12 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             if pieces.own is not None:
                 f = xp.where(pieces.own.thin, pieces.own.fill, f)
             f, corner, boxes = box_support(xp, lattice, component, pieces.bodies, positions, f)
+            touched, entered = None, f
+            if xp is not np and corner is None:
+                touched = f * support.length <= entry_rounding(surface, sdf_shapes, support.length)
+                entered = xp.where(touched, 0., f)
             cells = None if corner is not None else read_cells(
-                xp, lattice, contacts, component, normal, support, f, medium, background[comp], pieces,
+                xp, lattice, contacts, component, normal, support, entered, medium, background[comp], pieces,
                 (positions, normal_source, normal_image), readers, media=media, boxes=boxes)
             drawn = f if cells is None or owner is None else cells.fill(f)
             if corner is None and recording(grid):
@@ -1328,7 +1331,7 @@ def _kottke_region(xp, groups, sample_coords, cell_len, eps, masks, grid,
             bnd = (f > 0.0) & (f < 1.0)
             for n, table in enumerate(edges):
                 table.cut(comp, medium, pieces, bnd, inside, (support, f, normal, corner),
-                          None if cells is None else cells._replace(table=n))
+                          None if cells is None else cells._replace(table=n), touched)
             del pieces
 
     results = [table.result() for table in edges]

@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.sharding import PartitionSpec as P
 
+from rfx.boundaries._face_frame import write_plane
 from rfx.core.drives import StepDrives
 from rfx.model.terminal_readback import active_terminal_preparation
 from rfx.stepping.rank import rank_shard_map
@@ -60,9 +61,8 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
                         [(r, r + 1) for r in range(layout.n_devices - 1)])
                     right = jax.lax.ppermute(field[1], 'x',
                         [(r, r - 1) for r in range(1, layout.n_devices)])
-                    field = field.at[0].set(jnp.where(rank > 0, left, field[0]))
-                    fields[name] = field.at[-1].set(
-                        jnp.where(rank < layout.n_devices - 1, right, field[-1]))
+                    field = write_plane(field, 0, 0, left, rank > 0)
+                    fields[name] = write_plane(field, 0, -1, right, rank < layout.n_devices - 1)
                 return state._replace(**fields)
 
             frame.st = jax.lax.cond(frame.step_idx % exchange_interval == 0,
@@ -79,8 +79,8 @@ def wrap_uniform(context, layout, mesh, *, table, port_table=None, exchange_inte
             hx = frame.st.hx
             received = jax.lax.ppermute(hx[1], 'x',
                 [(r, r - 1) for r in range(1, layout.n_devices)])
-            frame.st = frame.st._replace(hx=hx.at[-1].set(
-                jnp.where(rank < layout.n_devices - 1, received, hx[-1])))
+            frame.st = frame.st._replace(
+                hx=write_plane(hx, 0, -1, received, rank < layout.n_devices - 1))
 
         inputs = dict(invariants)
         if preserve_division:
@@ -377,7 +377,9 @@ def run_prepared(prepared, records, mesh, *, n_steps):
     from rfx.stepping.rank import mesh_ranks
     from rfx.stepping.slab_measurements import sum_partials
     from rfx.stepping.slab_wrap import run_steps
+    from rfx.model.device_checks import checked_carry
     carry, invariants, waves, field_advance = prepared
+    carry = checked_carry(carry, mesh)
     carry = dict(carry, records=records.initial())
     invariants = dict(invariants, record_operands=records.operands())
 

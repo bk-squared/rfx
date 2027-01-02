@@ -1,6 +1,8 @@
 """Off-diagonal part of the mean of eight node triplets (WBC Eq. 10)."""
 from dataclasses import replace
+from functools import partial
 
+import jax
 import jax.numpy as jnp
 
 from rfx.core.yee import EPS_0, _shift_fwd, h_neighbor
@@ -77,7 +79,14 @@ def add_node_increment(updated, before, curls, nodes, eps, sigma, dt, *, periodi
     the edge's own field, ``w`` is multiplied by ``(2 s w)^-1/2``. So resistors and
     conducting material only take energy out. The share of a lumped capacitor is
     in the couplings (:func:`load_couplings`).
+
+    The backward pass keeps the operands and forms the intermediate arrays again.
     """
+    step = partial(_node_increment, dt=dt, periodic=periodic, boundary=boundary)
+    return jax.checkpoint(step)(updated, before, curls, nodes, eps, sigma)
+
+
+def _node_increment(updated, before, curls, nodes, eps, sigma, *, dt, periodic, boundary):
     share = tuple(w * jnp.sqrt(0.5 / jnp.maximum(1.0 - w, 0.5)) for w in (
         1.0 / (1.0 + sig * (dt / (2.0 * EPS_0)) / e) for sig, e in zip(sigma, eps)))
     displaced = tuple((curl - sig * old.astype(curl.dtype)) * w

@@ -17,6 +17,7 @@ from rfx.boundaries.spec import Boundary, BoundarySpec
 from rfx.core.yee import EPS_0
 from rfx.geometry.rasterize_grid import unpadded_high_walls
 from rfx.materials.debye import DebyePole
+from rfx.materials.lorentz import LorentzPole
 from tests.contracts.test_absorber_curl_coefficients import (
     coefficient_scene, coefficient_ulp_bar, edge_mean, ulps,
 )
@@ -142,7 +143,10 @@ def test_distributed_face_uses_owner_coefficient(monkeypatch, owner, lane, face,
 @pytest.mark.parametrize('lane', ['distributed_uniform', 'distributed_graded'])
 @pytest.mark.parametrize('face', ['x_lo', 'x_hi'])
 def test_boundary_rank_x_debye_slice(monkeypatch, lane, face, record_property):
-    """Pin Ey/Ez operands where a pole begins or ends inside an outer rank's pad."""
+    """Pin Ey/Ez operands where a pole begins or ends inside an outer rank's pad.
+
+    The Lorentz pole of no strength keeps the Debye pole as drawn there. A Debye pole alone fills the pad.
+    """
     assert len(jax.devices('cpu')) >= 2
     dx = 1e-3
     dimensions = (30, 8, 6)
@@ -156,7 +160,8 @@ def test_boundary_rank_x_debye_slice(monkeypatch, lane, face, record_property):
     sim = Simulation(
         freq_max=20e9, domain=tuple(n * dx for n in dimensions), dx=dx,
         boundary=BoundarySpec(x=boundary, y='pec', z='pec'), cpml_layers=10, **profiles)
-    sim.add_material('debye_box', eps_r=2., debye_poles=[DebyePole(delta_eps=50., tau=5e-12)])
+    sim.add_material('debye_box', eps_r=2., debye_poles=[DebyePole(delta_eps=50., tau=5e-12)],
+                     lorentz_poles=[LorentzPole(omega_0=1e10, delta=1e9, kappa=0.)])
     x_start, x_end = (-5e-3, 10e-3) if low else (20e-3, 35e-3)
     sim.add(Box((x_start, 2e-3, 1e-3), (x_end, 6e-3, 5e-3)), material='debye_box')
     sim.add_source((6e-3, 3e-3, 2e-3), 'ez', amplitude_kind='field')

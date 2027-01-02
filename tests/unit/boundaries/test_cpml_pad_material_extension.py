@@ -15,10 +15,10 @@ the (pre-existing) uniform path:
     further in. Measured pre-fix on the #582 fixture: x-lo pad eps_r=4.0,
     x-hi pad eps_r=1.0, for a slab spanning the full x extent. **FIXED**
     here, in the shared ``rfx.geometry.rasterize_grid.extend_cpml_pad_materials``.
-(b) Debye/Lorentz dispersion-pole masks are never extended into the pad
-    at all (only the static eps_r/sigma/mu_r are), so a dispersive
-    edge-touching material is impedance-matched at DC but not across the
-    band. **NOT FIXED.** An earlier revision of this change extended pole
+(b) Lorentz and Drude pole masks are never extended into the pad
+    (only the static eps_r/sigma/mu_r are), so such an edge-touching
+    material is impedance-matched at DC but not across the band. Debye
+    masks are extended: a Debye term has no eps < 0 band. An earlier revision of this change extended pole
     masks the same way as (a); review's controlled discriminator found
     that turns a stable high-Q (Q~60) edge-touching Lorentz-slab
     simulation into a divergent one (20,000-step last/mid energy ratio
@@ -41,7 +41,7 @@ untouched; that invariant is locked here too (test 4), since an earlier,
 rejected design (an unbounded backward scan for "the last non-vacuum
 column") would have silently bridged it.
 
-(c) #808 (2026-09): for a POLE-CARRYING column, the hi-face fallback (a)
+(c) #808 (2026-09): for a LORENTZ or DRUDE column, the hi-face fallback (a)
     promoted the statics anyway, so the pad — and after #655 the dropped
     boundary node itself — carried the material's eps_inf WITHOUT its
     poles: a material no declared model has. That surround moved the
@@ -56,6 +56,7 @@ The ratio assertion in test_pole_extension_stability_lock is not trustworthy if 
 
 from __future__ import annotations
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -68,16 +69,16 @@ from rfx.runners.nonuniform import build_nonuniform_grid, assemble_materials_nu
 NA, NB, NZ = 45, 39, 4
 DX = 1e-3
 F0 = 3e9
+DEBYE = DebyePole(delta_eps=1.0, tau=1e-10)
+LORENTZ = LorentzPole(omega_0=2e10, delta=2e8, kappa=4e20)
 
 
-def _build_uniform(*, dispersive: bool):
+def _build_uniform(*, dispersive=None):
     sim = Simulation(freq_max=2.5 * F0, domain=(NA * DX, NB * DX, NZ * DX),
                       dx=DX, boundary="cpml", cpml_layers=8)
-    if dispersive:
-        sim.add_material("slab", eps_r=4.0,
-                          debye_poles=[DebyePole(delta_eps=1.0, tau=1e-10)])
-    else:
-        sim.add_material("slab", eps_r=4.0)
+    poles = {None: {}, "debye": dict(debye_poles=[DEBYE]), "lorentz": dict(lorentz_poles=[LORENTZ]),
+             "both": dict(debye_poles=[DEBYE], lorentz_poles=[LORENTZ])}[dispersive]
+    sim.add_material("slab", eps_r=4.0, **poles)
     sim.add(Box((0.0, 0.0, 0.3 * DX), (NA * DX, NB * DX, 2.0 * DX)), material="slab")
     return sim
 
@@ -85,7 +86,7 @@ def _build_uniform(*, dispersive: bool):
 def _assemble_uniform(sim):
     grid = sim._build_grid()
     materials, debye_spec, lorentz_spec, pec_mask, *_ = sim._assemble_materials(grid)
-    return materials, debye_spec, grid.pad_x_lo, grid.pad_x_hi, grid.pad_y_lo, grid.pad_z_lo
+    return materials, lorentz_spec or debye_spec, grid.pad_x_lo, grid.pad_x_hi, grid.pad_y_lo, grid.pad_z_lo
 
 
 def _assemble_nu(sim):
@@ -94,14 +95,14 @@ def _assemble_nu(sim):
         dx_profile=np.full(NA, DX), dy_profile=np.full(NB, DX),
     )
     materials, debye_spec, lorentz_spec, pec_mask = assemble_materials_nu(sim, grid)
-    return materials, debye_spec, grid.pad_x_lo, grid.pad_x_hi, grid.pad_y_lo, grid.pad_z_lo
+    return materials, lorentz_spec or debye_spec, grid.pad_x_lo, grid.pad_x_hi, grid.pad_y_lo, grid.pad_z_lo
 
 
 def test_hi_face_pad_matches_lo_face_for_domain_touching_box_uniform():
     """(#627a) x-hi pad must carry the slab's eps_r, not vacuum.
     The interior cell is well away from the y-edge artifact.
     """
-    sim = _build_uniform(dispersive=False)
+    sim = _build_uniform()
     materials, _, plx, phx, ply, plz = _assemble_uniform(sim)
     eps = np.asarray(materials.eps_r)
     j, k = ply + 1, plz + 1
@@ -115,7 +116,7 @@ def test_hi_face_pad_matches_lo_face_for_domain_touching_box_uniform():
 
 def test_hi_face_pad_matches_lo_face_for_domain_touching_box_nu():
     """(#627a) NU mirror of the uniform-path lock above."""
-    sim = _build_uniform(dispersive=False)
+    sim = _build_uniform()
     materials, _, plx, phx, ply, plz = _assemble_nu(sim)
     eps = np.asarray(materials.eps_r)
     j, k = ply + 1, plz + 1
@@ -127,26 +128,16 @@ def test_hi_face_pad_matches_lo_face_for_domain_touching_box_nu():
 
 
 def test_pole_carrying_column_gets_no_hi_face_static_promotion_uniform():
-    """(#808) The dispersive twin of the lock above: for a POLE-CARRYING
+    """(#808) The dispersive twin of the lock above: for a LORENTZ or DRUDE
     face-touching box, the hi-face fallback must NOT promote the statics.
     The promoted material would carry eps_inf without its poles — a
-    material that exists in no declared model — and #808 measured that
-    surround moving the committed Debye-recovery observable from its
-    pinned 11% error to 32% (past its 20% gate), with a controlled
-    pad-rule swap toggling the two states digit-for-digit. So the hi pad
-    takes the background instead and the rasterizer's dropped boundary
-    node stays unrepaired: the pre-#638 hi-face state the pin was
-    measured with.
-
-    The lo pad deliberately KEEPS the static copy. That behaviour
-    predates #638, every committed dispersive envelope is pinned against
-    it, and the #808 discriminator's identity arm (all pads background)
-    measured the same recovery's tau at 64% error — "less pad material"
-    is not automatically better.
+    material that exists in no declared model. So the hi pad takes the
+    background instead and the rasterizer's dropped boundary node stays
+    unrepaired. The lo pad deliberately KEEPS the static copy.
 
     This is the F4 revert-probe guard: it reds if
     the pole gate in extend_cpml_pad_materials is reverted."""
-    sim = _build_uniform(dispersive=True)
+    sim = _build_uniform(dispersive="lorentz")
     materials, _, plx, phx, ply, plz = _assemble_uniform(sim)
     eps = np.asarray(materials.eps_r)
     nx = eps.shape[0]
@@ -166,7 +157,7 @@ def test_pole_carrying_column_gets_no_hi_face_static_promotion_uniform():
 
 def test_pole_carrying_column_gets_no_hi_face_static_promotion_nu():
     """(#808) NU mirror of the lock above."""
-    sim = _build_uniform(dispersive=True)
+    sim = _build_uniform(dispersive="lorentz")
     materials, _, plx, phx, ply, plz = _assemble_nu(sim)
     eps = np.asarray(materials.eps_r)
     nx = eps.shape[0]
@@ -180,7 +171,7 @@ def test_pole_carrying_column_gets_no_hi_face_static_promotion_nu():
 
 def test_dispersion_poles_are_not_extended_into_the_pad_uniform():
     """(#627b, deliberately NOT fixed) Lock the reverted state: NEITHER
-    pad gets the slab's Debye pole (THIS face-ending box's rasterized mask
+    pad gets the slab's Lorentz pole (THIS face-ending box's rasterized mask
     covers no pad index — its extent stops at the domain face, and pad
     nodes lie beyond it; a box drawn PAST a face DOES rasterize pole cells
     into the pad, see the preflight advisory's overdraw branch — and no
@@ -192,7 +183,7 @@ def test_dispersion_poles_are_not_extended_into_the_pad_uniform():
     that test and the CHANGELOG entry for #627). Contrast with the
     static eps_r, which DOES reach both pads (test 1/2 above) — that
     asymmetry is exactly what this test locks."""
-    sim = _build_uniform(dispersive=True)
+    sim = _build_uniform(dispersive="lorentz")
     materials, debye_spec, plx, phx, ply, plz = _assemble_uniform(sim)
     assert debye_spec is not None
     poles, masks = debye_spec
@@ -208,7 +199,7 @@ def test_dispersion_poles_are_not_extended_into_the_pad_uniform():
 
 def test_dispersion_poles_are_not_extended_into_the_pad_nu():
     """(#627b) NU mirror of the uniform-path lock above."""
-    sim = _build_uniform(dispersive=True)
+    sim = _build_uniform(dispersive="lorentz")
     materials, debye_spec, plx, phx, ply, plz = _assemble_nu(sim)
     assert debye_spec is not None
     poles, masks = debye_spec
@@ -257,7 +248,7 @@ def test_genuine_vacuum_buffer_before_cpml_is_not_bridged():
 def test_corner_pad_refuses_lo_pad_replica_promotion():
     """(#808 corner sub-rule) The ``poleish`` mask must be REPLICATED through
     the pad passes, not just consulted where the geometry itself rasterized.
-    A Debye box touching y-lo and z-hi puts a lo-pad STATICS replica of a
+    A Lorentz box touching y-lo and z-hi puts a lo-pad STATICS replica of a
     pole column into the y-lo pad (the pinned lo behaviour); the later z
     pass's hi-face fallback then sees that replica as its promotion source
     for the (y-lo, z-hi) CORNER pad. Without the replication the corner pad
@@ -271,8 +262,7 @@ def test_corner_pad_refuses_lo_pad_replica_promotion():
     nzc = 12
     sim = Simulation(freq_max=2.5 * F0, domain=(NA * DX, NB * DX, nzc * DX),
                      dx=DX, boundary="cpml", cpml_layers=8)
-    sim.add_material("slab", eps_r=4.0,
-                     debye_poles=[DebyePole(delta_eps=1.0, tau=1e-10)])
+    sim.add_material("slab", eps_r=4.0, lorentz_poles=[LORENTZ])
     sim.add(Box((10 * DX, 0.0, 3 * DX), (20 * DX, 8 * DX, nzc * DX)),
             material="slab")
     grid = sim._build_grid()
@@ -295,11 +285,10 @@ def test_corner_pad_refuses_lo_pad_replica_promotion():
 
 def test_uniform_and_nu_assemblers_stay_byte_identical_after_the_fix():
     """Extends #582's verified byte-identity property to the #627(a) fix:
-    both assemblers must still agree exactly on eps_r/sigma/mu_r, and the
-    (un-extended, per #627b's revert) pole masks must still agree with
-    each other too.
+    both assemblers must still agree exactly on eps_r/sigma/mu_r and on
+    the pole masks.
     """
-    for dispersive in (False, True):
+    for dispersive in (None, "debye", "lorentz", "both"):
         sim_u = _build_uniform(dispersive=dispersive)
         mat_u, debye_u, *_ = _assemble_uniform(sim_u)
         sim_n = _build_uniform(dispersive=dispersive)
@@ -312,6 +301,158 @@ def test_uniform_and_nu_assemblers_stay_byte_identical_after_the_fix():
             _, masks_u = debye_u
             _, masks_n = debye_n
             assert np.array_equal(np.asarray(masks_u[0]), np.asarray(masks_n[0]))
+
+
+def _debye_box(lo, hi, past, medium="debye", graded=False):
+    """A box that touches the faces marked in ``lo`` and ``hi``, or runs past them by more than the absorber."""
+    cells = (12, 10, 9)
+    kw = {}
+    if graded:
+        kw = {f"d{a}_profile": DX * np.r_[np.ones(3), np.tile([1.1, .9], 1), np.ones(n - 5)] for a, n in zip("xyz", cells)}
+    sim = Simulation(freq_max=4e9, domain=tuple(n * DX for n in cells), dx=DX, boundary="cpml", cpml_layers=8, **kw)
+    poles = dict(debye_poles=[DEBYE]) if medium == "debye" else dict(debye_poles=[DEBYE], lorentz_poles=[LORENTZ])
+    sim.add_material("slab", eps_r=4.0, **poles)
+    reach = 20 * DX if past else 0.
+    sim.add(Box(tuple(-reach if f else 3 * DX for f in lo),
+                tuple(n * DX + reach if f else (n - 3) * DX for f, n in zip(hi, cells))), material="slab")
+    if graded:
+        grid = sim._build_nonuniform_grid()
+        materials, debye, *_ = assemble_materials_nu(sim, grid)
+    else:
+        grid = sim._build_grid()
+        materials, debye, *_ = sim._assemble_materials(grid)
+    return grid, [np.asarray(a) for a in (materials.eps_r, materials.sigma, materials.mu_r, debye[1][0])]
+
+
+@pytest.mark.parametrize("graded", [False, True], ids=["uniform", "graded"])
+@pytest.mark.parametrize("lo,hi", [((1, 0, 0), (0, 0, 0)), ((0, 0, 0), (1, 0, 0)), ((1, 0, 0), (0, 1, 0)),
+                                   ((0, 0, 0), (1, 1, 1)), ((1, 1, 1), (1, 1, 1))],
+                         ids=["low", "high", "low and high edge", "high corner", "all faces"])
+def test_a_debye_body_drawn_to_a_face_and_past_it_are_one_model(lo, hi, graded):
+    _, to_face = _debye_box(lo, hi, past=False, graded=graded)
+    _, past = _debye_box(lo, hi, past=True, graded=graded)
+    for a, b in zip(to_face, past):
+        np.testing.assert_array_equal(a, b)
+    eps, _, _, pole = to_face
+    np.testing.assert_array_equal(pole, eps == 4.0)
+    for axis in range(3):
+        pads = np.moveaxis(pole, axis, 0)
+        assert pads[0].any() == bool(lo[axis]) and pads[-1].any() == bool(hi[axis])
+
+
+def test_a_body_with_both_kinds_of_pole_keeps_them_out_of_the_pad():
+    grid, (eps, _, _, pole) = _debye_box((1, 0, 0), (1, 0, 0), past=False, medium="both")
+    low, high = grid.pad_x_lo, eps.shape[0] - grid.pad_x_hi
+    assert pole[low:high].any() and not pole[:low].any() and not pole[high:].any()
+    assert (eps[:low] == 4.0).any() and (eps[high:] == 1.0).all()
+
+
+@pytest.mark.parametrize("under,over,relaxing", [("both", "plain", [False, True, True, True]),
+                                                 ("lorentz", "debye", [True, False, False, False])])
+def test_pad_cells_drawn_with_a_lorentz_pole_keep_their_poles(under, over, relaxing):
+    """A body past the face lies under another one that ends there."""
+    media = {"plain": dict(eps_r=2.0), "debye": dict(eps_r=3.0, debye_poles=[DEBYE]),
+             "lorentz": dict(eps_r=4.0, lorentz_poles=[LORENTZ]),
+             "both": dict(eps_r=4.0, debye_poles=[DEBYE], lorentz_poles=[LORENTZ])}
+    sim = Simulation(freq_max=4e9, domain=(12 * DX, 10 * DX, 9 * DX), dx=DX, boundary="cpml", cpml_layers=4)
+    for name in (under, over):
+        sim.add_material(name, **media[name])
+    sim.add(Box((-3 * DX, 2 * DX, 2 * DX), (5 * DX, 5 * DX, 4 * DX)), material=under)
+    sim.add(Box((0.0, 2 * DX, 2 * DX), (5 * DX, 5 * DX, 4 * DX)), material=over)
+    _, debye, lorentz, *_ = sim._assemble_materials(sim._build_grid())
+    line = [np.asarray(spec[1][0])[:4, 7, 7].tolist() for spec in (debye, lorentz)]
+    assert line == [relaxing, [False, True, True, True]]
+
+
+def _layered(media, bodies):
+    sim = Simulation(freq_max=4e9, domain=(12 * DX, 10 * DX, 9 * DX), dx=DX, boundary="cpml", cpml_layers=4)
+    for name, values in media.items():
+        sim.add_material(name, **values)
+    for name, lo, hi in bodies:
+        sim.add(Box(tuple(v * DX for v in lo), tuple(v * DX for v in hi)), material=name)
+    materials, debye, *_ = sim._assemble_materials(sim._build_grid())
+    return [np.asarray(materials.eps_r)] + [np.asarray(m) for m in (debye[1] if debye else ())]
+
+
+def test_a_debye_body_to_the_faces_over_air_continues_like_one_drawn_past_them():
+    media = {"air": dict(eps_r=1.0), "water": dict(eps_r=4.9, debye_poles=[DEBYE])}
+    air = ("air", (-20,) * 3, (30,) * 3)
+    to_face = _layered(media, [air, ("water", (0, 0, 2), (12, 10, 4))])
+    past = _layered(media, [air, ("water", (-20, -20, 2), (30, 30, 4))])
+    for a, b in zip(to_face, past, strict=True):
+        np.testing.assert_array_equal(a, b)
+    assert to_face[1][-1, -1, 7]
+
+
+def test_a_plain_body_over_a_drude_film_fills_the_corner_of_two_high_absorbers():
+    media = {"film": dict(eps_r=1.0, lorentz_poles=[LorentzPole(omega_0=0.0, delta=1e9, kappa=1e20)]),
+             "plain": dict(eps_r=3.0)}
+    eps_r, = _layered(media, [("film", (2, 2, 2), (30, 10, 4)), ("plain", (2, 2, 2), (12, 10, 4))])
+    np.testing.assert_array_equal(eps_r[-5:, -5:, 7], 3.0)
+
+
+def test_a_debye_slab_to_the_side_absorbers_under_a_plane_wave_is_the_periodic_slab():
+    """The slab is uniform through the side absorbers, which the open plane wave replaces by periodic sides."""
+    from rfx.boundaries.spec import BoundarySpec
+
+    def record(boundary, graded):
+        sim = Simulation(freq_max=10e9, domain=(30 * DX, 8 * DX, 8 * DX), dx=DX, cpml_layers=8, boundary=boundary,
+                         **({"dz_profile": np.full(8, DX)} if graded else {}))
+        sim.add_material("slab", eps_r=2.0, debye_poles=[DEBYE])
+        sim.add(Box((14 * DX, 0.0, 0.0), (18 * DX, 8 * DX, 8 * DX)), material="slab")
+        sim.add_tfsf_source(f0=5e9, bandwidth=0.5, margin=3, polarization="ez", direction="+x")
+        for x in (8, 25):
+            sim.add_probe((x * DX, 4 * DX, 4 * DX), "ez")
+        return np.asarray(sim.run(n_steps=600, skip_preflight=True, compute_s_params=False).time_series)
+
+    periodic = record(BoundarySpec(x="cpml", y="periodic", z="periodic"), False)
+    assert np.abs(periodic).max(axis=0).min() > 0.1
+    bar = 1.2e-7 * np.cumsum(np.abs(periodic).max(axis=1))[:, None]
+    for graded in (False, True):
+        assert np.all(np.abs(record("cpml", graded) - periodic) <= bar)
+
+
+def test_a_batched_permittivity_leaves_the_debye_masks_concrete():
+    """Traced occupancy would allocate the polarization on the whole grid and refuse a many-pole laminate."""
+    import jax
+
+    from rfx.core.jax_utils import is_tracer
+    seen = []
+
+    def cells(eps):
+        sim = Simulation(freq_max=4e9, domain=(12 * DX, 10 * DX, 9 * DX), dx=DX, boundary="cpml", cpml_layers=4)
+        sim.add_material("slab", eps_r=4.0, debye_poles=[DEBYE])
+        sim.add_material("part", eps_r=eps)
+        sim.add(Box((0.0, 0.0, 2 * DX), (12 * DX, 10 * DX, 4 * DX)), material="slab")
+        sim.add(Box((4 * DX, 4 * DX, 4 * DX), (8 * DX, 6 * DX, 6 * DX)), material="part")
+        materials, debye, *_ = sim._assemble_materials(sim._build_grid())
+        seen.append(debye[1][0])
+        return materials.eps_r
+
+    batched = jax.vmap(cells)(jnp.array([6.0, 9.0]))
+    assert not is_tracer(seen[0])
+    np.testing.assert_array_equal(np.asarray(batched[1]), np.asarray(cells(9.0)))
+    np.testing.assert_array_equal(np.asarray(seen[0]), np.asarray(seen[1]))
+
+
+def test_a_debye_body_at_either_face_does_not_reflect():
+    """Water fills the line. Statics alone in the absorber return -4 dB at the low face and -2 dB at the high one."""
+    from rfx.boundaries.spec import BoundarySpec
+
+    def record(length, source, probe):
+        sim = Simulation(freq_max=4e9, domain=(length * DX, 3 * DX, 3 * DX), dx=DX, cpml_layers=16,
+                         boundary=BoundarySpec(x="cpml", y="pec", z="pmc"))
+        sim.add_material("water", eps_r=4.9, debye_poles=[DebyePole(delta_eps=74.1, tau=8.3e-12)])
+        sim.add(Box((0., 0., 0.), (length * DX, 3 * DX, 3 * DX)), material="water")
+        sim.add_source((source * DX, DX, DX), "ey", waveform=GaussianPulse(1.5e9, 1.), amplitude_kind="current")
+        sim.add_probe((probe * DX, DX, DX), "ey")
+        result = sim.run(n_steps=3000, compute_s_params=False, skip_preflight=True)
+        t = (np.arange(3000) + 1) * float(result.grid.dt)
+        return np.exp(-2j * np.pi * np.array([1e9, 1.5e9, 2e9])[:, None] * t) @ np.asarray(result.time_series[:, 0], float)
+
+    open_line = record(500, 250, 250 - 28)
+    for probe in (12, 68):
+        assert (np.abs(record(80, 40, probe) / open_line - 1) < 1e-2).all()
 
 
 def test_pole_extension_stability_lock():

@@ -75,6 +75,10 @@ class VmapSweepResult:
     ----------
     time_series : ndarray, shape (n_batch, n_steps, n_probes)
         Probe recordings for every sweep value.
+    dt : ndarray of shape (n_batch,) or None
+        Time step in seconds for each row of ``time_series``. An automatic
+        mesh can give different rows different time steps. The training
+        archive stores this array as ``dt`` when available.
     param_name : str
         Name of the swept parameter.
     param_values : ndarray, shape (n_batch,)

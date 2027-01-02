@@ -34,7 +34,7 @@ def test_the_eager_drive_uses_the_dispersive_update(wire):
 @pytest.mark.parametrize("driven", ["lumped", "wire"])
 @pytest.mark.parametrize("order", [("lumped", "wire"), ("wire", "lumped")])
 def test_forward_returns_both_port_kinds(order, driven):
-    """The uniform mesh gives the graded mesh's driven column, wires first."""
+    """The uniform mesh gives the graded mesh's matrix, wires first."""
     def solve(**mesh):
         sim = rfx.Simulation(freq_max=6e9, domain=BOX, dx=1e-3, boundary="pec", **mesh)
         ports = {"lumped": dict(position=(5e-3, 5e-3, 2e-3), impedance=50.0),
@@ -48,13 +48,13 @@ def test_forward_returns_both_port_kinds(order, driven):
     column = 0 if driven == "wire" else 1
     assert s.shape == full.shape == (2, 2, 3)
     assert np.abs(full[1 - column, column]).max() > 1e-3
-    np.testing.assert_allclose(s[:, column], full[:, column], rtol=0, atol=1e-4)
-    assert np.isnan(s[:, 1 - column]).all()
-    assert sorted(uniform.sparam_read_ids.ids) == ["port:0:mode:0", "port:1:mode:0"]
+    np.testing.assert_allclose(s, full, rtol=0, atol=1e-4)
+    assert [sorted(record.id for record in drive[0]) for drive in uniform.sparam_read_ids.drives] == [
+        ["port:0:mode:0", "port:1:mode:0"]] * 2
 
 
 def test_a_mixed_receiver_counts_only_its_own_resistor():
-    """An equal resistor on every edge of the port takes half of the power in its box, none of its wave's."""
+    """An equal resistor on every edge of the port enters neither its wave nor its received power."""
     from tests.unit.sparams.test_mixed_port_sparam import _DX, _H_SUB, _add_msl, _base_sim
 
     sim, y = _base_sim()
@@ -66,4 +66,4 @@ def test_a_mixed_receiver_counts_only_its_own_resistor():
         freqs=np.array([1e9, 2e9, 3e9]), num_periods=4.0, skip_preflight=True, return_diagnostics=True)
     ratio = np.abs(np.asarray(result.S_wave)[0, 1]) ** 2 / np.abs(np.asarray(result.S)[0, 1]) ** 2
     assert raw["drive_plan"][1] == ("msl", 0)
-    np.testing.assert_allclose(ratio, 0.5, atol=0.03)
+    np.testing.assert_allclose(ratio, 1, atol=0.03)

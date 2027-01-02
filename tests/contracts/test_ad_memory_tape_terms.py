@@ -89,6 +89,12 @@ def _measure(n, *, box, checkpoint, k=None, occupancy=False, graded=False, preci
     return row
 
 
+SHORT, LONG = 800, 12800
+"""Record lengths of the slopes. The compiled size also moves by up to 5.2 kB with the length without growing (JAX 0.11.1,
+16 segments, 800 to 6400 steps). Over 800 steps that is 6.4 B per step, more than the lower bar allows; over 12,000
+steps 0.4."""
+
+
 def _assert_slope(label, estimated, compiled):
     ratio = estimated / compiled
     print("AD_TAPE_B1 " + json.dumps(dict(row=label, est_slope=estimated,
@@ -355,14 +361,14 @@ def test_ad_memory_tape_terms():
                   dict(box=True, checkpoint=False, k=40, graded=True)))
     for case in cases:
         label = json.dumps(case, sort_keys=True)
-        a, b = (_measure(n, **case) for n in (800, 1600))
-        est_slope = (b["estimate_bytes"] - a["estimate_bytes"]) / 800
-        compiled_slope = (b["compiled_bytes"] - a["compiled_bytes"]) / 800
+        a, b = (_measure(n, **case) for n in (SHORT, LONG))
+        est_slope = (b["estimate_bytes"] - a["estimate_bytes"]) / (LONG - SHORT)
+        compiled_slope = (b["compiled_bytes"] - a["compiled_bytes"]) / (LONG - SHORT)
         _assert_slope(label, est_slope, compiled_slope)
         if case.get("k") in (8, 16) and case["checkpoint"]:
             pairs[case["box"], case["k"]] = (
-                a["estimate_bytes"] - 800 * est_slope,
-                a["compiled_bytes"] - 800 * compiled_slope)
+                a["estimate_bytes"] - SHORT * est_slope,
+                a["compiled_bytes"] - SHORT * compiled_slope)
         jax.clear_caches()
     for box in (False, True):
         a, b = pairs[box, 8], pairs[box, 16]

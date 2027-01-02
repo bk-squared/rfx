@@ -60,7 +60,7 @@ from rfx._internal._precision import HIGHEST
 from rfx._traced_inputs import host_loop
 from rfx._warning_origin import user_stacklevel
 from rfx.core.jax_utils import is_tracer
-from rfx.optimize import _value_and_grad_with_fallback
+from rfx.optimize import _value_and_grad_with_fallback, _warn_held_by_floor
 from rfx.optimizers import _Adam
 from rfx.preflight.realization import release_inspection
 from rfx.stepping.step_count import uniform_steps_for_periods
@@ -448,6 +448,10 @@ def topology_optimize(
 ) -> TopologyResult:
     """Run density-based topology optimization.
 
+    The optimizer holds fixed floors in the unit of the objective. For an objective far below one they shorten
+    the steps, and the design can stay at its start; a ``ConfigurationWarning`` says so. Divide such an
+    objective by a fixed reference.
+
     Optimizes a continuous density field within the design region to
     minimize an objective function, using gradient information from
     ``jax.value_and_grad`` through the full FDTD pipeline.
@@ -656,6 +660,8 @@ def topology_optimize(
         last_good = (req.x, applied_beta)
         loss_val = float(loss)
         history.append(loss_val)
+        if it == 0:
+            _warn_held_by_floor("topology_optimize", opt, state, loss, grad)
 
         state = opt.tell(state, req, loss, grad, None, None)
         logit = state.x

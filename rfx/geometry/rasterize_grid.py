@@ -11,7 +11,7 @@ from rfx._warning_origin import user_stacklevel
 from rfx.errors import AccuracyWarning, RfxRefusal
 
 import warnings
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import jax
@@ -869,6 +869,8 @@ def interior_sheet_spec(spec, grid):
     if not any(getattr(grid, f"pad_{a}_{side}") for a in "xyz" for side in ("lo", "hi")):
         return spec
     footprint = interior_lattice_mask(spec.footprint, grid)
+    if spec.joints is not None:
+        spec = replace(spec, joints=interior_sheet_spec(spec.joints, grid))
     if spec.edge_u is None or spec.edge_v is None:
         return replace(spec, footprint=footprint)
     a = spec.normal_axis
@@ -1550,6 +1552,8 @@ def extend_cpml_pad_materials(
     plz: int, phz: int,
     dispersion_pole_mask: jnp.ndarray | None = None,
     chi3: jnp.ndarray | None = None,
+    carried_masks: tuple = (),
+    drawn_order: jnp.ndarray | None = None,
 ):
     """Extend eps_r/sigma/mu_r into the CPML padding so guided modes see an
     impedance-matched absorber. Each CPML face copies
@@ -1629,52 +1633,42 @@ def extend_cpml_pad_materials(
     and reach the same state through the float32 knife edge instead, which
     an array-pattern repair covers and a rasterizer edit would not.
 
-    **Do not extend dispersion-pole masks into CPML pads.** Extending Debye/Lorentz masks to match an edge-touching
-    material across the band turns a stable simulation
-    into a divergent one for an edge-touching structure carrying a
-    high-Q Lorentz pole (Q~60): the same 20,000-step fixture that decays
-    with statics-only extension and without extension
-    (last/mid energy ratio 0.12–0.16) grows without bound once the pole
-    mask is also extended (last/mid ratio 649, no NaN and no exception —
-    values stay finite and simply grow, so nothing downstream flags it).
-    Extending the pole alone, on top of an otherwise-unpatched static
-    extension, reproduces the divergence; the static extension alone,
-    with the same high-Q pole left un-extended in the interior, decays
-    cleanly. Do not re-add pole-mask extension here without a stability
-    argument for the resonant-pole-in-a-CPML-pad regime — see the physics-level regression lock in
-    ``tests/unit/boundaries/test_cpml_pad_material_extension.py``, which reds if pole
-    extension is naively reintroduced.
+    **Debye poles are continued, Lorentz and Drude poles are not.** ``carried_masks`` (the Debye pole masks)
+    take the same source cell as the statics on every face, so a Debye body drawn to a face and one drawn past
+    it are one model. Statics alone would leave eps_inf in the absorber: water (4.9 against 79) then returns
+    about -4 dB.
 
-    **Pole-carrying columns get NO hi-face fallback promotion.**
-    Promoting a dispersive structure's statics alone at the hi face gives the pad and the dropped boundary node eps_inf
-    without its poles, a material absent from the declared model. Measured on a committed observable: a face-touching
-    Debye slab's differentiable recovery moved from its pinned
-    delta_eps 3.330 (11% err) to 3.969 (32%, past the 20% gate), and a
-    controlled pad-rule swap (geometry, observation and optimizer held
-    fixed) toggled the result between the two states digit-for-digit.
-    So when ``dispersion_pole_mask`` marks the fallback's SOURCE (inner)
-    column as pole-carrying, the promotion and the boundary write
-    are suppressed for that transverse cell: the hi pad takes the naive
-    outer-column copy (background) and the dropped node stays as
-    rasterized. Lo faces are deliberately NOT gated: the
-    lo pad replicates a boundary column the material genuinely occupies.
-    The discriminator's identity arm measured that removing it too moves
-    the same recovery's tau to
-    64% error — "less pad material" is not automatically better; the
-    committed envelopes pin the lo-statics state. Callers that pass no mask allow hi-face fallback promotion.
+    A Lorentz or Drude column keeps its poles out. Continued, a high-Q Lorentz slab (Q about 60) that touches a
+    face grows without bound, with finite values and no exception, because its eps < 0 band holds interface
+    waves on which a stretched-coordinate absorber is not stable. A Debye term has no such band. Do not continue
+    those masks without a stability argument; ``tests/unit/boundaries/test_cpml_pad_material_extension.py``
+    holds the measured case.
+
+    **A Lorentz or Drude column gets no hi-face promotion.** Its statics alone would be a material that is not
+    in the declared model, so the hi pad takes the outer column as it is and the dropped node stays as
+    rasterized. The lo pad copies a column that the material does occupy, and keeps the statics. A model and
+    its mirror image therefore differ for these media.
 
     Parameters
     ----------
     dispersion_pole_mask : bool array or None
-        OR of every Debye/Lorentz per-pole mask on the same padded grid
-        as the material arrays, or None when the simulation declares no
-        dispersive material (or a caller deliberately wants the ungated
-        rule, e.g. the factorial harness). The mask is replicated
-        through the same lo/hi passes as the statics (as ``poleish``
-        below), so a LO-pad copy of a pole-carrying column also refuses a
-        later axis's hi-face promotion — without that, the y/z corner
-        pads would promote the lo-pad chimera copy and realize a state
-        the pinned pipeline never had.
+        OR of every Lorentz and Drude mask on the same padded grid as the
+        material arrays, or None without such a medium. It is replicated
+        through the same lo/hi passes as the statics, so a LO-pad copy of
+        such a column also refuses a later axis's hi-face promotion.
+
+    carried_masks : sequence of bool arrays
+        Debye pole masks to continue with the statics. Under a column of
+        ``dispersion_pole_mask``, and in a pad cell drawn with such a pole,
+        they stay as drawn. A cell that holds one does not count as vacuum.
+
+    drawn_order : int array or None
+        Per cell the rank of the dielectric body that covers it, in the order
+        they are painted, and 0 without one. At a hi face a Debye column is
+        promoted where the outer cell shows no body, or one painted before the
+        inner cell's. That reads no material value, so a traced permittivity
+        leaves the masks concrete. None reads it from the values. Used only
+        with ``carried_masks``.
 
     chi3 : float array or None
         Kerr susceptibility on the same grid, continued by the same rule: a Kerr
@@ -1683,78 +1677,76 @@ def extend_cpml_pad_materials(
 
     Returns
     -------
-    (eps_r, sigma, mu_r), followed by chi3 when it is given
+    (eps_r, sigma, mu_r), followed by chi3 when it is given, then the carried masks
     """
-    arrays = [eps_r, sigma, mu_r] + ([] if chi3 is None else [chi3])
-    poleish = dispersion_pole_mask
+    statics = 3 if chi3 is None else 4
+    arrays = [eps_r, sigma, mu_r] + ([] if chi3 is None else [chi3]) + list(carried_masks)
+    resonant: Any = dispersion_pole_mask
+    poleish = held = resonant
+    order: Any = drawn_order
 
-    def _vacuum(e, s, m, *kerr):
+    def _vacuum(where):
+        e, s, m, *kerr = (a[where] for a in arrays[:statics])
         empty = (e == 1.0) & (s == 0.0) & (m == 1.0)
         return empty & (kerr[0] == 0.0) if kerr else empty
 
+    def _relaxing(where):
+        poles = arrays[statics][where]
+        for mask in arrays[statics + 1:]:
+            poles = poles | mask[where]
+        return poles if held is None else poles & ~held[where]
+
+    if carried_masks and order is None:
+        everywhere = np.s_[:, :, :]
+        order = (~_vacuum(everywhere) | _relaxing(everywhere)).astype(jnp.int32)
+
+    def _fill(arrays, sources, src, dst):
+        nonlocal held
+        blocked = None if held is None else held[src] | held[dst]
+        if held is not None:
+            held = held.at[dst].set(blocked)
+        return [a.at[dst].set(src if i < statics or blocked is None else jnp.where(blocked, a[dst], src))
+                for i, (a, src) in enumerate(zip(arrays, sources))]
+
     def _extend_lo(arrays, poleish, pad_lo, lo_src, lo_dst):
+        nonlocal order
         if pad_lo <= 0:
             return arrays, poleish
-        arrays = [a.at[lo_dst].set(a[lo_src]) for a in arrays]
+        arrays = _fill(arrays, [a[lo_src] for a in arrays], lo_src, lo_dst)
+        if carried_masks:
+            order = order.at[lo_dst].set(order[lo_src])
         if poleish is not None:
             poleish = poleish.at[lo_dst].set(poleish[lo_src])
         return arrays, poleish
 
     def _extend_hi(arrays, poleish, n, pad_lo, pad_hi,
                    outer_sl, inner_sl, dst_sl):
+        nonlocal order
         if pad_hi <= 0:
             return arrays, poleish
-        outer_vac = _vacuum(*(a[outer_sl] for a in arrays))
-        use_inner = None
+        sources = [a[outer_sl] for a in arrays]
         if n - pad_lo - pad_hi >= 2:
-            inner_vac = _vacuum(*(a[inner_sl] for a in arrays))
-            use_inner = outer_vac & (~inner_vac)
+            free = True if poleish is None else ~poleish[inner_sl]
+            use_inner = _vacuum(outer_sl) & ~_vacuum(inner_sl) & free
+            taken = use_inner
+            if carried_masks:
+                inner = _relaxing(inner_sl)
+                later = order[inner_sl] > order[outer_sl]
+                taken = inner & later if held is None else inner & later & ~held[outer_sl]
+                use_inner = jnp.where(inner, taken, use_inner & ~_relaxing(outer_sl))
+                later = later if held is None else later & ~held[inner_sl]
+                order = order.at[outer_sl].set(jnp.where(later, order[inner_sl], order[outer_sl]))
+            sources = [jnp.where(use_inner if i < statics else taken, a[inner_sl], src)
+                       for i, (a, src) in enumerate(zip(arrays, sources))]
+            arrays = [a.at[outer_sl].set(src) for a, src in zip(arrays, sources)]
             if poleish is not None:
-
-
-
-
-
-
-
-
-
-                use_inner = use_inner & (~poleish[inner_sl])
-        new_arrays = []
-        for a in arrays:
-            src = a[outer_sl]
-            if use_inner is not None:
-                src = jnp.where(use_inner, a[inner_sl], src)
-
-
-
-
-
-
-
-
-
-
-
-                a = a.at[outer_sl].set(src)
-            new_arrays.append(a.at[dst_sl].set(src))
+                poleish = poleish.at[outer_sl].set(poleish[outer_sl] & ~use_inner)
+        arrays = _fill(arrays, sources, outer_sl, dst_sl)
+        if carried_masks:
+            order = order.at[dst_sl].set(order[outer_sl])
         if poleish is not None:
-
-
-
-
-
-
-
-
-
-
-            psrc = poleish[outer_sl]
-            if use_inner is not None:
-                psrc = jnp.where(use_inner, poleish[inner_sl], psrc)
-                poleish = poleish.at[outer_sl].set(psrc)
-            poleish = poleish.at[dst_sl].set(psrc)
-        return new_arrays, poleish
+            poleish = poleish.at[dst_sl].set(poleish[outer_sl])
+        return arrays, poleish
 
 
     arrays, poleish = _extend_lo(

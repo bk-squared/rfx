@@ -144,9 +144,9 @@ normal to the sheet):
 
 Rs is the resistance of one metal face. A real strip carries current on both
 faces, and its thickness spreads the current at its edges, so a strip declared
-with `surface_impedance_f0` reads too much conductor loss on any mesh: 1.6 to 3
-times that of a 17.5 or 35 µm copper foil on three microstrips calculated at 10
-and 20 GHz. Take its loss as an upper estimate, or draw the strip as a solid
+with `surface_impedance_f0` reads too much conductor loss on any mesh: 1.4 to 4.2
+times that of a 17.5 or 35 µm copper foil with 8 to 32 cells across, by the mesh,
+and 1.8 to 3.4 times on a fine one (three microstrips, calculated at 10 and 20 GHz). Take its loss as an upper estimate, or draw the strip as a solid
 ([Conductor loss of a strip](#conductor-loss-of-a-strip)). On a ground plane with
 the field on one side, Rs is right.
 
@@ -168,16 +168,33 @@ reads about 7 % low with 12 cells across it, 3.5 % with 24 and 1.8 % with 48.
 Preflight therefore judges such a film by its solved size. `run()` refuses it
 when that size is more than 1 % off, and the mesh of
 [`edge_aware_profiles(..., equal_normal_cells=True)`](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)
-solves it at its drawn size. This holds up to 35 ohm per square with cells up
-to 1/30 of the free-space wavelength; beyond that the size of a film is known
-to about 0.25 cell at each edge. A round or slanted edge of such a film
+solves it at its drawn size. Preflight does so up to 35 ohm per square with cells
+up to 1/30 of the free-space wavelength. Beyond that it reports the size the film
+covers, but the film is still solved about 0.35 cell longer at each edge where its
+current ends, and by less only where a high sheet resistance meets coarse cells
+([the rule](/rfx/model/domain-mesh/#mesh-lines-at-sheet-edges)). A round or slanted edge of such a film
 is solved as steps of whole cells, and there it is the loss that comes out too
 high, about in proportion to the cell. Preflight says so (`film_edge_loss`) and
 gives an upper value for a film that is compact and alone in its plane.
-A gap drawn between two lossy films on one plane stays open
+
+A film of low sheet resistance that carries current along a free edge can lose up to
+about 30 % too much. The current crowds at that edge
+within about R/(ωμ₀), with R the sheet resistance, and wider cells spread it over half
+a cell. The excess is largest between about 2 and 40 ohm per square at 20 cells per
+wavelength, and falls to about 10 % where the cell is R/800 Ω of a wavelength, so a
+resistor of some hundred ohm per square is normally outside this range. Refining does not help at first: a film of 2.4 ohm per square and 12 mm
+width read 18, 21, 17 and 9 % too high at 7.9 GHz on cells of 1, 0.5, 0.25 and 0.125 mm.
+`edge_aware_profiles` does not reduce it. Preflight names a `Box` film that is joined at an
+end (`film_edge_current`), but not one with four free edges. The
+[known limitations](/rfx/support/known-limitations/) give the range.
+
+A gap drawn between two lossy films on one plane, along an axis, stays open
 at any width, as between metal sheets: where both films reach the same row of
 cells along the gap, the film that covers less of that row gives it up, so the
-gap is solved at least one cell wide. When the cell widths or the film
+gap is solved at least one cell wide. Films that come close only at a corner or
+along a curve, less than about a cell apart, can still be joined there. Preflight names the two films
+and the place (`conductor_gap_joined`) unless the gap is below about a tenth of a
+cell; use smaller cells there, or draw them two cells apart. When the cell widths or the film
 coordinates are traced (differentiated by `jax.grad`, as when the mesh is a
 design variable), the gap cannot be decided from the values, so two films on
 one plane within one cell of each other are refused (`dc_film_traced_pair`).
@@ -249,23 +266,21 @@ for x, direction in ((24 * dx, "+x"), (lx - 24 * dx, "-x")):
 the feed line is too short for a clean measurement, because the start of the
 copper counts as a reflector. S21 is not affected: all probe planes lie before it.
 
-- **Ends:** keep the strip lossless inside the absorber, where rfx refuses a
-  lossy solid, and from each port to its last probe plane.
+- **Ends:** keep the strip lossless from each port to its last probe plane. Without
+  a port the lossy strip may run into the absorber.
 - **Loss per length:** run two copper lengths and divide the change of |S21| in
   dB by the change of length. The ports cancel. On this line, with a surface
   resistance of 0.1 ohm, that gives 9.7 dB/m, 8 % less than the static current of
   the strip (10.55 dB/m). For a closer value read the power: put two
   `add_flux_monitor` planes across the copper, let the line run into the
   absorber, and take off the drop of the same line with a lossless strip. That
-  gives 10.2 dB/m.
+  gives 10.2 dB/m in the mean over the band, and 9.9 to 10.8 dB/m along it.
 - **Frequency:** the surface resistance is that of `f0` over the whole band. A
   small loss in dB at another frequency f is that value times √(f/f0).
-- **Ground:** a PEC domain face under an absorber on another axis cannot be
-  lossy. Draw a PEC plate of its own and give it wall loss in the same way.
+- **Ground:** a PEC domain face is given wall loss with `faces=`, also where it runs
+  into the absorber of another axis.
 - **Metal thickness:** the surface resistance assumes metal several skin depths
   thick. Thinner metal loses more.
-- **Round or slanted metal** loses 14 to 26 % too much in our cases, however fine
-  the mesh: its loss follows the steps the mesh makes of it.
 - **Rough foil is not modelled.** It loses more than smooth metal.
 
 **Accuracy.** On a gold strip 51 µm wide and 9 µm thick on 75 µm of GaAs (Rautio
@@ -312,6 +327,11 @@ boxes, each body with the next four declared, so it misses a gap between bodies
 side by side across a diagonal. It does not check sheets, so read
 `fidelity_report()` for those.
 
+A flat PEC sheet that ends on a `Box`, or on an upright sheet, is joined to it, also where they
+meet inside a cell. Metal of another shape (`Cylinder`, `Sphere`, `OrientedBox`,
+`MeshShape`) gets no such joint: a slot one cell wide can stay open, and no message names it. Let
+the sheet reach one cell into such metal.
+
 ### Curved metal
 
 Metal on a curved or slanted surface lands as a staircase of cell faces. On a
@@ -346,17 +366,18 @@ known-limitations list has the numbers and the shapes conformal PEC refuses.
 
 **Wall loss on curves and slopes.** The mesh builds a round or slanted wall as
 stairs, whose area does not shrink to the drawn one as the cells get finer. For a
-`Cylinder`, `Sphere`, `PolylineWire` or `OrientedBox`, `add_wall_loss(shape=...)`
+`Cylinder`, `Sphere`, `PolylineWire`, `OrientedBox` or `MeshShape`, `add_wall_loss(shape=...)`
 therefore counts each stair for its part of the drawn surface, and the loss
 approaches that of the drawn metal: a round wire in a square shield loses 0.93,
-0.95 and 0.98 times the closed form with 4, 8 and 16 cells per radius.
+0.95 and 0.98 times the closed form with 4, 8 and 16 cells per radius. Metal from a
+CAD file follows its triangles, so a coarse export keeps the area of its flat facets.
 
-Every other shape except `Box` keeps the loss of the stairs: `MeshShape`,
-`CurvedPatch` and shapes of your own. On a fine mesh of equal cells that is 1.27
+Every other shape except `Box` keeps the loss of the stairs: `CurvedPatch`, shapes
+of your own and a CAD surface that is not closed. On a fine mesh of equal cells that is 1.27
 times the loss of a round rod and up to 1.73 times that of a plane. A curved or
-slanted body of the four also keeps it while such metal takes or touches a cell at
+slanted body of the five also keeps it while such metal takes or touches a cell at
 its open surface. Preflight names these bodies (`wall_loss_staircase`). Draw metal
-from the four shapes and `Box` where its loss decides.
+from the five shapes and `Box` where its loss decides.
 
 Give a narrow gap beside the metal several cells: with 1.5 cells between a ground
 plane and a wire of 12 cells radius, the loss reads 16 % too low. Keep the cells across the metal equal;
@@ -431,7 +452,9 @@ longer than declared on each in-plane axis, inside its 1 % limit. The z rows rea
 ```
 
 A floor at a round `z = 4 mm` would not be a node plane (4 mm / 196.75 µm =
-20.33). The sheet would land at node 20, 65 µm below the dielectric. Drawing
+20.33). The sheet and the laminate's floor would both land at node 20, so the
+whole board would sit 65 µm lower than drawn, with no gap between them. The default
+`snap="strict"` refuses that run. Drawing
 the foil as a one-cell `Box` is also wrong: it becomes a volume that takes the
 laminate's bottom cell, and the report flags that 25 % of the dielectric's
 cells are also PEC.
@@ -479,6 +502,9 @@ Preflight checks every conductor against the grid before the first step:
 | `sheet_cavity_spacing` | error, or warning with `snap="declared"` | a cavity between parallel PEC faces solved more than 1 % off its drawn spacing; see [Check the model on the grid](/rfx/check/model-on-grid/) |
 | `mesh_resolution` | warning | a gap between `material="pec"` volumes under three cells |
 | `film_edge_loss` | warning | a resistive film whose round or slanted edge can make its loss more than about 10 % too high; the message gives an upper value, or says why it gives none |
+| `film_edge_current` | warning | a resistive film that can carry current along a free edge, where its loss comes out too high |
+| `conductor_gap_joined` | warning | two resistive films that the mesh joins across a drawn gap, at a corner or along a curve |
+| `sheet_strip_loss` | warning | a surface-impedance sheet that does not fill its plane: a strip reads too much loss |
 | `thin_conductor_leontovich_thin_film` | warning | a surface-impedance sheet thinner than about three skin depths |
 
 `sim.fidelity_report()` prints every conductor's drawn and realized extent;

@@ -201,9 +201,9 @@ def _validate_cfg_thin_conductor_surface_impedance(self, _w) -> None:
         thick-conductor (Leontovich) model is invalid for thin films;
         the DC sheet path (omit ``surface_impedance_f0``) is the
         correct model there.
-    (b) ``|f0 - source centre| / source centre > 0.20`` — Rs is frozen
+    (b) ``|f0 - source f0| / source f0 > 0.20`` — Rs is frozen
         at ``f0`` with relative band error ``|sqrt(f/f0)-1|``; a source
-        band centred far from f0 makes that error claims-relevant.
+        band read far from f0 makes that error claims-relevant.
 
     Thresholds 3x and 20% are fixed by the implementation
     contract.
@@ -269,9 +269,9 @@ def _validate_cfg_thin_conductor_surface_impedance(self, _w) -> None:
                     PreflightWarning(
                         f"surface_impedance_f0 thin conductor #{i}: "
                         f"f0 = {f0:.4g} Hz is more than 20% away from "
-                        f"the source centre frequency {sf:.4g} Hz. Rs "
+                        f"the source's f0 = {sf:.4g} Hz. Rs "
                         f"is frozen at f0 with relative band error "
-                        f"|sqrt(f/f0)-1| — at the source centre that "
+                        f"|sqrt(f/f0)-1| — at the source's f0 that "
                         f"is {abs(math.sqrt(sf / f0) - 1.0):.1%}. Set "
                         f"surface_impedance_f0 to the band centre you "
                         f"actually analyse.",
@@ -1375,11 +1375,12 @@ def _sheet_solved_spans(ctx, boxes):
     PEC-like f0 sheets, and of films that carry their spans, from :func:`rfx.mesh_edges.solved_sheet_span` -- the
     one solved-edge model the sheet-size and census advisories share with
     ``fidelity_report``. The seam test reads realized sheets and PEC volume edges."""
+    from rfx.boundaries.pec import joined_footprint
     from rfx.mesh_edges import solved_sheet_span, sheet_continuation_masks
     from rfx.geometry.rasterize_grid import interior_lattice_mask
     domain = tuple(float(v) for v in getattr(ctx.sim, "_domain", (0.0,) * 3))
     sheets = [e for e in boxes if e.kind == "sheet"]
-    fps = [interior_lattice_mask(e.sheet.footprint, ctx.grid) for e in sheets]
+    fps = [interior_lattice_mask(joined_footprint(e.sheet, ctx.periodic, whole_rows=True), ctx.grid) for e in sheets]
     union = volume_edges = around = None
     if any(not hasattr(e.sheet, 'solved_spans') for e in sheets):
         from rfx.model.sheet_surroundings import SheetSurroundings
@@ -1584,6 +1585,8 @@ def _validate_cfg_off_lattice_design_edges(self, _w, ctx) -> None:
         lo, hi = e.lo, e.hi
         for a in range(3):
             ext = float(hi[a] - lo[a])
+            if a == 2 and getattr(ctx.grid, "is_2d", False):
+                continue
             if e.kind == "sheet" and a == int(e.sheet.normal_axis):
                 n_normal_axes += 1
                 continue

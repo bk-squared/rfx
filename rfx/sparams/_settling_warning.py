@@ -25,6 +25,20 @@ def _memory_only_reason(reason: str) -> bool:
     return False
 
 
+def growing_pole_text(poles) -> str:
+    """Say that the recorded fields grow, and name up to three growing poles."""
+    named = "; ".join(
+        f"{pole['frequency_hz'] / 1e9:.6g} GHz, e-folding {pole['e_folding_steps']:,.6g} steps, "
+        f"max share {pole['max_share']:.6g}"
+        for pole in poles[:3])
+    if len(poles) > 3:
+        named += f"; and {len(poles) - 3} more"
+    return ("The recorded fields contain a term growing after the source ended. "
+            "A passive structure cannot gain energy after its source ends. "
+            "A longer record carries a larger error from this term. "
+            f"Growing poles (largest growth first): {named}. ")
+
+
 def _warn_if_ringdown_truncated(
     settling_db: np.ndarray,
     port_names: tuple,
@@ -108,18 +122,7 @@ def _warn_if_ringdown_truncated(
                   "energy and does not judge this per-bin budget, and until_identified does not yet admit "
                   "waveguide ports. " + advice)
     if poles:
-        named = "; ".join(
-            f"{pole['frequency_hz'] / 1e9:.6g} GHz, e-folding {pole['e_folding_steps']:,.6g} steps, "
-            f"max share {pole['max_share']:.6g}"
-            for pole in poles[:3])
-        if len(poles) > 3:
-            named += f"; and {len(poles) - 3} more"
-        advice = (
-            "The recorded fields contain a term growing after the source ended. "
-            "A passive structure cannot gain energy after its source ends. "
-            "A longer record carries a larger error from this term. "
-            f"Growing poles (largest growth first): {named}. "
-            "No passing value witness supports quoting ")
+        advice = growing_pole_text(poles) + "No passing value witness supports quoting "
     warnings.warn(
         f"ring-down settling witness {verdict} (pole-tail amplitude threshold "
         f"{_SETTLING_WITNESS_DB:.0f} dB): {per_run}. The {record} "

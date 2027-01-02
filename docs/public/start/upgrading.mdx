@@ -14,6 +14,8 @@ because 1.x solved some structures differently from how they were drawn. This
 page lists them by what you see. The full list of changes is the
 [changelog](/rfx/project/changelog/).
 
+If you already run 2.3.1, read [From 2.3.1 to 2.3.2](#from-231-to-232) alone.
+
 ## Before you start
 
 - **Python 3.11 or newer**, with JAX and jaxlib at least 0.10.2 and below
@@ -21,8 +23,8 @@ page lists them by what you see. The full list of changes is the
   newer and 0.10.2 on Python 3.11. Python 3.10 users stay on rfx 1.x
   (1.7.0 from PyPI or 1.8.0 from the GitHub releases).
 - From an older version, including an editable 2.1.0 install,
-  **`pip install --upgrade rfx-fdtd`** installs 2.3.1 from PyPI (also a
-  [GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.1)).
+  **`pip install --upgrade rfx-fdtd`** installs 2.3.2 from PyPI (also a
+  [GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.2)).
   If your JAX and jaxlib versions already meet the requirements, pip can
   keep them. For example, both can stay at 0.10.2 on Python 3.12.
   If jaxlib is below 0.11.1, see the
@@ -34,6 +36,83 @@ page lists them by what you see. The full list of changes is the
 - Run your script once and read the preflight output before you compare any
   number with a 1.x result. Most of what follows shows up there first, with
   the input, the reason and what to do instead.
+
+## From 2.3.1 to 2.3.2
+
+A script that ran on 2.3.1 can need a change in four places. The
+[changelog](/rfx/project/changelog/) lists the results to run again.
+
+**Take out corrections.** Each of these made up for an error of 2.3.1. Kept on 2.3.2, it
+puts an error of the same size back.
+
+| If your script has | On 2.3.2 |
+|---|---|
+| A plane-wave `amplitude` raised, or fields divided, because `add_tfsf_source` launched about 0.875 of it | The wave is `amplitude` times the waveform; the default pulse itself peaks at 0.858. To repeat a 2.3.1 run with the default pulse, multiply it by `dx/(2*c*dt)`. |
+| `z_target` of `target_impedance` scaled by 50 over the port impedance | Pass the target itself. Without port records, pass `z0=`. |
+| The conjugate of `oblique_reflection_coefficient` | Use the result as it is. |
+| The voltages of undriven ports negated before `replay_smatrix_from_vi_dump` | Pass terminal voltages. For older lumped records see the frames `"driven_terminal"` and `"negated_receive"`. |
+| S11 of `termination="short"` multiplied by `exp(-2*gamma*dx)` | Use S11 as it is. A short needs `dut_offset_cells` of 1 or more. |
+| S of an exported openEMS script multiplied by `sqrt(Z_j / Z_i)` | Export the script again and use its S. |
+| The `amplitude` of a waveguide port along +y or -y reversed to match one along x or z | Do not reverse it. |
+| `settling_echo_bound` of a graded mesh multiplied by the index of the design region | Use the bound as it is. |
+| `half_power_beamwidth()` doubled for a beam along z | Use it as it is, and sample both halves of the plane: phi = 0 and pi for `"E"`, pi/2 and 3 pi/2 for `"H"`. |
+| A resonator tuned around `rogers4350b` at 3.48 | It is 3.66 now. To repeat an earlier result, declare `eps_r=3.48, sigma=7.163e-3` under your own name. |
+
+**Requests that are refused now**
+
+| Request | Instead |
+|---|---|
+| A `Cylinder` axis, smoothing word, conformal word or boundary key that rfx does not know | Correct the spelling. To switch smoothing off, pass `False`; `"off"` was solved as `True`. |
+| An unknown key of a body or film in a YAML or dictionary model | Put `sigma` in the material, and `thickness` in metres in the film. |
+| A resistive film or a sheet that `snap="strict"` took on 2.3.1 and refuses now | Build the mesh with `edge_aware_profiles(..., equal_normal_cells=True)`, or pass `snap="declared"`. |
+| A metal `Via` whose barrel is thinner than a cell | Refine the mesh there, or draw the via as a `PolylineWire` with `radius=0` and its pads as `Box` sheets of zero thickness. `snap="declared"` does not help. |
+| A metal `Via` whose pad is solved more than 1 % too large | Refine the mesh or pass `snap="declared"`. |
+| A lumped part, another port or a change of the line between a port and its measurement plane | Move it beyond the plane (for `reference_plane_cells=N`, beyond 2N cells), or bring the plane closer. |
+| S from `forward()` or `run()` with a lumped or wire port beside a magnetic wall on which another port stands | Solve the whole structure without the wall. For S11 of the port on the wall alone, replace each other port without `radius` by resistors: `add_lumped_rlc(R=Z0)` for a port of one cell, `R=Z0/m` on each of the m live edges of a wire port. |
+| `forward(port_s11_freqs=...)` in a model with `chi3` | Leave the frequencies out and read probes. |
+| `compute_waveguide_s_matrix` with `normalize=True` or `"flux"` for a guide drawn inside the domain | Use `normalize=False`, or `normalize="flux"` with `port_reference_sims`. Both need a uniform mesh. |
+| `reference_plane` and `probe_plane` of a waveguide port along -x, -y or -z in the order 2.3.1 took | Exchange them: the wave must reach `reference_plane` first. |
+| `compute_rcs(phi_inc=...)` other than 0 | Turn the target. |
+| A target that the wave or the collecting surface of `compute_rcs` does not cover | Use the largest `ntff_offset` the message names, or a larger domain. |
+| A default plane wave or an `"ez"` source in `mode="2d_tez"` | `polarization="ey"`, or a source along x or y. |
+| A far-field box beside an open plane wave without declared periodic faces, or one that cuts material at a periodic face | For one finite body use `closed_box=True` on a uniform mesh. For an array declare the faces periodic and let the box span the period. For slabs use flux monitors or DFT planes. |
+| The same wall or solid in two `add_wall_loss` calls | Name each wall once, with its one metal. On 2.3.1 the same call twice doubled Q. |
+| `subpixel_smoothing` with a traced `dx_profile`, `dy_profile` or `dz_profile` that can move a dielectric body | `subpixel_smoothing=False`, or declare the cells that move with `nominal_profiles={"x": NominalProfile(cells, traced_cells=(first, last))}` (from `rfx.model`) when the body ends before them. |
+| `rfx.run_until_decay` with a windowed DFT plane or flux monitor | The window `"rect"`, or `rfx.run` with a fixed number of steps. |
+| `jax.grad` through fields with `precision="mixed"` | `precision="float32"`. |
+| `jax.grad` of a number-valued `pec_mask_override` | `pec_occupancy_override` or `design_occupancy_override`. |
+| `vmap_material_sweep(num_periods=...)` where the automatic mesh gives the values different step counts | Set `dx=` or `n_steps=`. |
+| `topology_optimize` between materials with poles, `chi3` or unlike `mu_r` | Use materials that differ in permittivity and conductivity only. |
+| A saved design that holds the old value of a changed library material | Declare that material under your own name. |
+
+**Defaults and shapes that moved**
+
+| What | 2.3.1 | 2.3.2 | To keep the 2.3.1 behaviour |
+|---|---|---|---|
+| `forward(port_s11_freqs=...)` with N ports | one solve, NaN in the columns of undriven ports | N solves, or N + 1 | For one S11 alone, replace the other ports by resistors: `R=Z0` for one cell, `R=Z0/m` on each of the m live edges of a wire port. |
+| `run()` without an S argument on a graded mesh, with several driven lumped ports or a periodic axis | no S | S on 50 frequencies; with two or more ports, one more solve for each port | `compute_s_params=False`. |
+| `deembed_thru` behind mirrored or unlike launches | wrong | right with `s_launch=`, the S-matrix of the left launch alone; without it as before | Leave `s_launch` out. |
+| Automatic mesh with poles, permeability or conductivity | cells from `eps_r` alone | 20 cells per shortest wavelength, more cells | Give `dx=`. |
+| `boundary="upml"` | an absorber of its own | the same as `"cpml"`; the module `rfx.boundaries.upml` is gone | None. |
+| An open plane wave on a graded mesh, side faces not declared | absorbing | periodic | Declare them with a `BoundarySpec`. |
+| The load of `compute_coaxial_line_reflection(termination="matched")` with only `feed_impedance` given | the feed's value | the line's impedance | `dut_impedance=`. |
+| S at a frequency without an incident wave; a gain without a known input power | 0, −1 or a very large number | NaN | None. Leave NaN bins out of sums and losses. |
+| A starting design (`init_latent`, `init_density`) for a region that ends at a period or, with the filter, at a closed wall | the old number of layers | one layer more at the period, one less at the wall | None. Rebuild the array; the old shape is refused. |
+| `topology_optimize` without `beta_schedule` | starts at sharpness 1 | starts at the region's `beta_projection` | `beta_schedule=[(0, 1), (30, 4), (60, 16), (80, 64)]`. Nothing to do if `beta_projection` is 1. |
+| `materials.eps_r` and `materials.sigma` of the low-level API | with lumped elements | without them | `rfx.core.yee.cell_totals`. |
+| `ConvergenceResult.errors` at a limit of exactly 0 | a ratio without meaning | NaN | Use `absolute_errors`. |
+| `rfx run --num-periods` with `n_steps` in the file | no effect | sets the length | Leave the option out. |
+
+**A longer first gradient of the smoothing.** If you call `rfx.geometry.smoothing.compute_smoothed_eps`
+yourself, its first gradient by a drawn size or position of a shape can compile for a minute or more. For
+two boxes on 8 CPU cores it took 85 s and 2.7 GB of host memory, where 2.3.1 took 21 s and 1.0 GB. The
+gradient is right, and later calls of the same compiled function do not compile again. `run()` and
+`forward()` refuse a gradient by a drawn size, so a gradient through `Simulation` does not meet this.
+
+**Saved files.** Loss values of `sparam_loss` cannot be compared with earlier ones. A batch whose
+manifest holds JAX arrays runs once more. Material files written by 2.3.2 with lumped elements give wrong
+fields in 2.3.1. A waveguide design saved by 2.3.1 does not say which side walls you declared. If one of
+them was open, save the design again from your script.
 
 ## Renamed
 
@@ -157,7 +236,7 @@ through. [Refused inputs](/rfx/check/refusals/) explains how they read, and the
 | `precision="float64"` without JAX 64-bit mode | Build and run the model inside `with jax.enable_x64():`. |
 | `jax.jit` around a run on two or more GPUs | Call it without `jax.jit`, or start the process with `XLA_FLAGS=--xla_gpu_enable_command_buffer=`. |
 | `solver="adi"` | Removed. Use `solver="yee"`, on a graded mesh for thin layers. |
-| `mode="2d_tez"` on a graded mesh, or `mode="2d_tmz"` on more than one z cell between PEC walls | `mode="3d"`, an explicit uniform `dx=`, or the z cell count between walls the message gives. |
+| `mode="2d_tez"` or `mode="2d_tmz"` on a graded mesh | An explicit uniform `dx=`, or `mode="3d"` on the thin box the message describes. On a uniform mesh a 2-D model is one cell thick in z, whatever z extent you declare. |
 
 **Preflight reports**
 
@@ -192,7 +271,8 @@ size of each change and the test that pins it.
   entry (`run()`, `forward()`, multi-device runs, waveguide calculators,
   oblique RCS); lossy and dispersive media in the absorber get the correction
   that includes their loss and poles; and conductors and dielectrics that
-  reach a face continue into the absorber. Results of open structures move,
+  reach a face continue into the absorber, but a dispersive body that preflight
+  names (`dispersive_pole_at_absorber_face`) does so without its dispersion. Results of open structures move,
   most where a conductor or a lossy material crosses the absorber.
 - **Material interfaces.** Each E component takes the average of the cells
   around its edge, weighted by cell size on a graded mesh, and H uses the
@@ -241,7 +321,8 @@ size of each change and the test that pins it.
   move with it.
 - **The settling check** (`result.settling_witness`, `settling_db`) judges
   each frequency a result reads from the poles still ringing after the source
-  ends, and ignores a static field the source leaves behind. A run that passed
+  ends, and ignores a static field the source leaves behind, although that field
+  changes the spectra (soft source with a `ModulatedGaussian` wider than 0.35). A run that passed
   in 1.x can fail now, and the reverse. See
   [Is the run long enough?](/rfx/check/simulation-time/).
 - **Rectangular waveguide ports** in `run()` report S at the port's own plane,

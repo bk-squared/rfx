@@ -258,7 +258,8 @@ def compute_msl_s_matrix(
     bin exceeds 0. A passive structure cannot scatter more power than it
     receives, so such a bin is a measurement artifact — the usual causes
     are a record that ended before the structure rang down and a mesh too
-    coarse for the geometry (``settling_db`` and ``reliable`` say which).
+    coarse for the geometry (``settling_db`` and ``reliable`` say which), and,
+    beside an absorber, too few absorber layers.
 
     ``enforce_passivity=True`` opts back into the post-process: the
     assembled S(f) is projected onto the passive set per frequency

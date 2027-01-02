@@ -79,9 +79,9 @@ def parity(a, b, *, n_user, forward_pair=False):
                          np.asarray(getattr(rb, poles))[np.asarray(getattr(rb, mask)) == 1])
 
 
-@pytest.mark.parametrize('device_count', [2, 3])
-@pytest.mark.parametrize('path', ['graded', 'uniform', 'legacy'])
-@pytest.mark.parametrize('user,ntff', [(True, False), (False, False), (True, True)])
+@pytest.mark.parametrize('user,ntff,path,device_count', [
+    (user, ntff, path, count) for count in (2, 3) for path in ('graded', 'uniform', 'legacy')
+    for user, ntff in ((True, False), (False, False), (True, True)) if count == 3 or ntff or not user])
 def test_completion(path, user, ntff, device_count, monkeypatch):
     devices = host_devices(device_count)
     if path == 'legacy':

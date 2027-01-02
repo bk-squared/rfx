@@ -186,7 +186,7 @@ def _refit_jvp(plan, primals, tangents):
 
 
 def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
-               return_bounded=False, guard=None, turns=None, guard_turns=None):
+               return_bounded=False, guard=None, turns=None, guard_turns=None, growing=None):
     """Return poles, residues, initial residues and the zero pole step for one window.
 
     The private byte target is read while tracing; existing jitted functions
@@ -198,6 +198,9 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
     Opting into guard data for D>1 pairs the usual result with a separate
     derivative status. ``turns`` and ``guard_turns`` are the host's phase
     words of ``s0`` and of the guard poles (:func:`step_exponential`).
+    ``growing(y, ds)``, for D=1, returns the step with the derivative that
+    accounts for discarded growing poles, and those poles' own step; the
+    result is then paired with the latter.
     """
     if factors:
         clock = {} if turns is None else {'turns': turns, 'guard_turns': guard_turns}
@@ -216,9 +219,12 @@ def fit_window(y, s0, dt, mask, *, pole_step, constant_poles=False, factors=(),
     else:
         _, q2 = _project(y, frozen_s, dt, mask, blocks, plan, turns)
         ds = pole_step(q2, ghat, weights, mask)
+    others = None
+    if growing is not None:
+        ds, others = growing(y, ds)
     s = s0 + ds
     c = _refit(y, s, frozen_s, dt, mask, blocks, c0, plan, turns)
-    return s, c, c0, ds
+    return (s, c, c0, ds) if growing is None else ((s, c, c0, ds), others)
 
 
 def _filtered_data(y, factors):

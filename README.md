@@ -2,27 +2,27 @@
 
 **A differentiable 3-D electromagnetic simulator for RF and microwave engineering, built in JAX.**
 
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/bk-squared/rfx/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/bk-squared/rfx/blob/v2.3.2/LICENSE)
 [![Tests](https://github.com/bk-squared/rfx/actions/workflows/pr-tests.yml/badge.svg)](https://github.com/bk-squared/rfx/actions)
 [![PyPI](https://img.shields.io/pypi/v/rfx-fdtd)](https://pypi.org/project/rfx-fdtd/)
 
 See waves propagate, measure a component's response, and differentiate a design objective.
 Start with the [documentation and examples](https://remilab.ai/rfx/).
-The published guides cover rfx 2.3.1. If you already have rfx installed,
+The published guides cover rfx 2.3.2. If you already have rfx installed,
 [check which version and file Python imports](https://remilab.ai/rfx/start/install/#check-the-install).
 
 | You want to… | Start here |
 |---|---|
 | See results computed with the current code | [Showcase](https://remilab.ai/rfx/showcase/) |
-| Run a first model | [Quick Start](https://remilab.ai/rfx/start/first-simulation/#check-your-install-with-a-small-run) · [runnable examples](https://github.com/bk-squared/rfx/blob/main/examples/README.md) |
+| Run a first model | [Quick Start](https://remilab.ai/rfx/start/first-simulation/#check-your-install-with-a-small-run) · [runnable examples](https://github.com/bk-squared/rfx/blob/v2.3.2/examples/README.md) |
 | Look up an argument or result | [API reference](https://remilab.ai/rfx/api/) |
 | Use rfx with a coding assistant | [Machine-readable documentation](https://remilab.ai/rfx/llms.txt) |
-| Check whether a result is supported | [Support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md) · [S-parameter limits](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md#s-parameters) · [known limitations](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md) |
+| Check whether a result is supported | [Support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md) · [S-parameter limits](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md#s-parameters) · [known limitations](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md) |
 
-## Release status: 2.3.1
+## Release status: 2.3.2
 
-rfx 2.3.1 is the current release, on PyPI as `rfx-fdtd` and as a
-[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.1).
+rfx 2.3.2 is the current release, on PyPI as `rfx-fdtd` and as a
+[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.2).
 What the 2.x release line changes for a user:
 
 - **An input a solver path does not implement is refused, never dropped.** If `run()`,
@@ -34,8 +34,8 @@ What the 2.x release line changes for a user:
   magnitudes within 2 dB, resonances and cutoffs within 1 %, group delay within 1 %
   of the reference. These are the criteria the project tests against, not a guarantee for every
   model. What is supported, and within which limits, is in the
-  [support matrix](https://github.com/bk-squared/rfx/blob/main/docs/guides/support_matrix.md); what is currently wrong is in
-  [known limitations](https://github.com/bk-squared/rfx/blob/main/docs/guides/known_limitations.md).
+  [support matrix](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/support_matrix.md); what is currently wrong is in
+  [known limitations](https://github.com/bk-squared/rfx/blob/docs/v2.3.x/docs/guides/known_limitations.md).
 - **Python 3.11 or newer**, with JAX and jaxlib at least 0.10.2 and below
   0.11.2. In a fresh environment, pip selects 0.11.1 on Python 3.12 or newer
   and 0.10.2 on Python 3.11. When you upgrade rfx, pip can keep your
@@ -63,8 +63,8 @@ To update it, run
 pip install --upgrade rfx-fdtd
 ```
 
-You can also install 2.3.1 from its GitHub tag with
-`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.1"`.
+You can also install 2.3.2 from its GitHub tag with
+`pip install "git+https://github.com/bk-squared/rfx.git@v2.3.2"`.
 
 For NVIDIA GPU execution with CUDA 12, use a compatible JAX/CUDA installation:
 
@@ -79,7 +79,7 @@ The [installation guide](https://remilab.ai/rfx/start/install/) covers optional 
 
 A pulse in a small closed PEC box checks your installation. It records one field
 probe; it does not measure a device's S-parameters, resonance accuracy, or Q.
-This code is generated from [hello_world.py](https://github.com/bk-squared/rfx/blob/main/examples/quickstart/hello_world.py),
+This code is generated from [hello_world.py](https://github.com/bk-squared/rfx/blob/v2.3.2/examples/quickstart/hello_world.py),
 the same runnable example tested by CI.
 
 <!-- rfx-hello-world:start -->
@@ -121,8 +121,8 @@ or an agreeing automatic/finite-difference gradient is not a convergence study.
 The [accuracy guide](https://remilab.ai/rfx/guide/validation/) explains the checks;
 [benchmarks](https://remilab.ai/rfx/guide/benchmarks/) link results to their scope.
 
-To change rfx itself, read [Contributing to rfx](https://github.com/bk-squared/rfx/blob/main/docs/public/project/contributing.md).
-Release changes are in [CHANGELOG.md](https://github.com/bk-squared/rfx/blob/main/CHANGELOG.md).
+To change rfx itself, read [Contributing to rfx](https://github.com/bk-squared/rfx/blob/v2.3.2/docs/public/project/contributing.md).
+Release changes are in [CHANGELOG.md](https://github.com/bk-squared/rfx/blob/v2.3.2/CHANGELOG.md).
 
 ## Citation
 
@@ -131,8 +131,11 @@ Release changes are in [CHANGELOG.md](https://github.com/bk-squared/rfx/blob/mai
   author = {Byungkwan Kim},
   title = {rfx: An End-to-End Differentiable 3-D FDTD Simulator for RF and Microwave Engineering},
   journal = {IEEE Transactions on Microwave Theory and Techniques},
+  volume = {74},
+  number = {10},
+  pages = {8796--8810},
+  month = oct,
   year = {2026},
-  pages = {1--15},
   doi = {10.1109/TMTT.2026.3729863}
 }
 ```
@@ -164,5 +167,5 @@ The software itself:
 }
 ```
 
-MIT License — see [LICENSE](https://github.com/bk-squared/rfx/blob/main/LICENSE). Developed at the
+MIT License — see [LICENSE](https://github.com/bk-squared/rfx/blob/v2.3.2/LICENSE). Developed at the
 [Radar & ElectroMagnetic Intelligence Laboratory](https://remilab.cnu.ac.kr).

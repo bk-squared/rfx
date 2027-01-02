@@ -26,7 +26,7 @@ def test_waveguide_driver_preserves_declared_mesh_on_solve_failure(monkeypatch, 
     else:
         sim = Simulation(freq_max=40e9, domain=(0.012, 0.006, 0.004),
                          dx=0.0005, dx_profile=np.full(24, 0.0005),
-                         boundary="cpml", cpml_layers=2)
+                         boundary={"x": "cpml", "y": "pec", "z": "pec"}, cpml_layers=2)
     sim.add_waveguide_port(0.003, direction="+x", n_freqs=2,
                           probe_offset=1, ref_offset=1)
     resolved = sim._resolve_mesh()

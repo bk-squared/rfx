@@ -16,7 +16,7 @@
         ],
         "Permeability": 1.0,
         "Permittivity": 3.38,
-        // Recorded eigen runs (9.199 GHz shielded) used LossTan=1e-3 (Q~1154 reflects
+        // Recorded eigen runs (9.229 GHz shielded) used LossTan=1e-3 (Q~1159 reflects
         // it); frequency effect negligible. The driven config is lossless by the
         // #273 convention -- set 0.0 here too on the next Palace rerun.
         "LossTan": 0.001

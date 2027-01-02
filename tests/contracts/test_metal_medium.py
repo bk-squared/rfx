@@ -41,7 +41,7 @@ def test_the_medium_of_a_metal_acts_nowhere(body, medium, graded):
 @pytest.mark.parametrize("sigma,named", [(5.8e7, False), (0., True)])
 def test_the_poles_of_a_metal_at_an_absorber_are_not_reported(sigma, named):
     sim = Simulation(8e9, (.012,) * 3, dx=.001, boundary="cpml", cpml_layers=8, snap="declared")
-    sim.add_material("body", sigma=sigma, debye_poles=[DebyePole(delta_eps=10., tau=2e-12)])
+    sim.add_material("body", sigma=sigma, lorentz_poles=[LorentzPole(omega_0=2e10, delta=5e9, kappa=4e20)])
     sim.add(Box((.010, .003, .003), (.012, .009, .009)), material="body")
     assert ("dispersive_pole_at_absorber_face" in [issue.code for issue in sim.preflight()]) == named
 

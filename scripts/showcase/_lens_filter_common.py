@@ -305,11 +305,24 @@ def setup(case, out, dx, precision, smoke, **kwargs):
 
 
 def observe_field_dtypes(model, e, n, precision):
-    """Observe the realized NTFF dtype with one eager solve in requested precision."""
+    """The dtypes of the grid-shaped arrays the solve steps in time, read from its trace."""
+    import jax
+    seen = set()
+
+    def walk(jaxpr):
+        for eqn in jaxpr.eqns:
+            if eqn.primitive.name in ("scan", "while"):
+                seen.update(str(v.aval.dtype) for v in eqn.outvars
+                            if v.aval.shape == tuple(model.grid.shape) and v.aval.dtype.kind in "fc")
+            for value in eqn.params.values():
+                for inner in value if isinstance(value, (tuple, list)) else (value,):
+                    inner = getattr(inner, "jaxpr", inner)
+                    if hasattr(inner, "eqns"):
+                        walk(inner)
+
     e = np.asarray(e, dtype=np.float64 if precision == "float64" else np.float32)
-    result = model.response_fn(n).run(e)
-    observed = str(result.ntff_data.x_lo.dtype) if result.ntff_data is not None else None
-    return [{"requested": precision, "observed": observed}]
+    walk(jax.make_jaxpr(model.response_fn(n))(e).jaxpr)
+    return [{"requested": precision, "observed": dtype} for dtype in sorted(seen)]
 
 
 def require_field_dtypes(seen, precision):

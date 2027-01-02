@@ -519,7 +519,8 @@ def _build_step_setup(
         validate_monitor_carries(ntff, current_moments, carry_init)
 
     if use_dft_planes:
-        carry_init["dft_planes"] = plane_carry(dft_planes)
+        carry_init["dft_planes"] = plane_carry(
+            dft_planes, real_samples=measurement_phase is None and not jnp.issubdtype(_field_dtype, jnp.complexfloating))
 
     if use_waveguide_ports:
         if _field_dtype == jnp.float16:

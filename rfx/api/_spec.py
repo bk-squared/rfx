@@ -891,9 +891,11 @@ class ForwardResult(NamedTuple):
     POST-injection physical channels (I carrying the Yee half-step phase);
     ``V_ref`` is the PRE-injection drive sample. ``s_params`` has shape
     ``(n_ports, n_ports, n_freqs)`` on both meshes: receive port, drive port,
-    frequency. A record with a driven port fills its driven column and
-    returns complex NaN in non-driven columns. None when no port is driven;
-    see ``lumped_port_sparams`` for the per-port spectra.
+    frequency. Every column is filled, whichever ports are driven, on one
+    device and on several with a graded mesh. ``distributed=True`` on a uniform
+    mesh, and ``ringdown=``, fill the driven port's column and leave complex NaN
+    in the others. See
+    ``lumped_port_sparams`` for the per-port spectra.
 
     ``dft_planes`` exposes the JIT-scan-accumulated complex DFT plane
     probes registered via :meth:`Simulation.add_dft_plane_probe`.  Each

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import jax
 
-from rfx.measurement.accumulators import plane_result, flux_result
+from rfx.measurement.accumulators import plane_result, plane_sums, flux_result
 from rfx.measurement.time_records import with_graded_records
 
 if TYPE_CHECKING:
@@ -42,8 +42,9 @@ def assemble_graded_result(setup: _NUScanSetup, final: dict, time_series, n_reco
 
     if use_dft_planes:
         result["dft_planes"] = tuple(
-            plane_result(probe, acc[0])
-            for probe, acc in zip(dft_planes, final["dft_planes"])
+            plane_result(probe, total)
+            for probe, total in zip(dft_planes, plane_sums(
+                final["dft_planes"], setup.dft_meta, dt, final["fdtd"].step))
         )
 
     if use_flux_monitors:

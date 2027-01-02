@@ -94,7 +94,8 @@ def build_s_field(path):
 
 
 def build_s_polarized(path):
-    return base_scene(path, source=False).add_polarized_source(SOURCE, polarization='slant45')
+    sim = base_scene(path, source=False).add_polarized_source(SOURCE, polarization='slant45')
+    return sim.add_polarized_source((.009, .007, .0045), polarization='rhcp')
 
 
 def build_pw_a(path):
@@ -359,7 +360,9 @@ def build_r_rlc(path):
 
 
 def build_o_dft(path):
-    return base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
+    sim = base_scene(path).add_dft_plane_probe(axis='x', coordinate=.020, freqs=np.array([10e9]), name='census')
+    return sim.add_dft_plane_probe(axis='x', coordinate=.017, component='ey', freqs=np.array([6e9, 10e9]),
+                                   name='window', region=(8, 19, 6, 14))
 
 
 def build_o_energy(path):
@@ -890,9 +893,10 @@ def _assert_same_witness_value(left, right, where):
 
 
 def port_drive_witness_leaves(sim, run, forward):
-    """Check separate S drives before excluding their eight run-only leaves.
+    """Equal witnesses on one device; on several, check the drives before excluding their eight run-only leaves.
 
-    Decision C: forward judges its declared drive's port record; run also
+    On one device both entries drive every port in turn and judge each drive.
+    On several, forward judges its declared drive's port record; run also
     judges the passive port's separate drive. A witness has no drive-id field:
     attribution rests on the driver's loop order (rfx/probes/sparam_driver.py
     drives the impedance ports in registration order, one per_drive entry each).
@@ -910,6 +914,12 @@ def port_drive_witness_leaves(sim, run, forward):
                 if row.get('route') == 's_channels']
     forward_rows = [row for row in expected['runs'] if row.get('route') == 's_channels']
     assert len(run_rows) == len(forward_rows) == 1
+    if 'per_drive' in forward_rows[0]:
+        assert len(forward_rows[0]['per_drive']) == len(ports)
+        assert np.isfinite(np.asarray(forward.s_params)).all()
+        assert actual.get('run_records_scored') is True and 'run_records_scored' not in expected
+        _assert_same_witness_value({k: v for k, v in actual.items() if k != 'run_records_scored'}, expected, 'settling_witness')
+        return ()
     row_index, run_row = run_rows[0]
     forward_row = forward_rows[0]
     assert 'per_drive' not in expected
@@ -947,12 +957,9 @@ def port_drive_witness_leaves(sim, run, forward):
 
 
 def port_s_pair(declaration, path, *, n_steps=150, entry_options=None, platform='cpu'):
-    """Equal bin requests; run is the independent reference for measured columns.
-    Only uniform forward leaves passive columns unmeasured."""
+    """Equal bin requests; run is the reference for every column, but on several devices forward leaves undriven ones empty."""
     options = dict(entry_options or {})
     sim = BUILDERS[declaration](path)
-    RUN_ONLY_PORT_COLUMNS = tuple(k for k, port in enumerate(
-        pe for pe in sim._ports if pe.impedance != 0) if not port.excite)
     run = invoke(sim, 'run', path, n_steps, options, platform=platform)
     if run.s_params is None:
         freqs = np.array([2e9, 5e9, 8e9])
@@ -968,14 +975,15 @@ def port_s_pair(declaration, path, *, n_steps=150, entry_options=None, platform=
     expected, actual = np.asarray(run.s_params), np.asarray(forward.s_params)
     assert actual.shape == expected.shape
     np.testing.assert_array_equal(forward.freqs, run.freqs)
+    if path == 'multi-device-uniform':
+        undriven = [k for k, port in enumerate(p for p in sim._ports if p.impedance != 0) if not port.excite]
+        assert np.isfinite(expected).all() and np.isnan(actual[:, undriven]).all()
+        actual, expected = np.delete(actual, undriven, axis=1), np.delete(expected, undriven, axis=1)
     if 'graded' in path:
         assert np.isfinite(expected).all() and np.isfinite(actual).all()
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
     else:
-        np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=0,
-                                   atol=1e-4 * np.max(np.abs(expected)))
-        for column in RUN_ONLY_PORT_COLUMNS:
-            assert np.isnan(actual[:, column]).all()
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4 * np.max(np.abs(expected)))
     return {'run': {'outcome': 'admitted', 'result': run},
             'forward': {'outcome': 'admitted', 'result': forward}}
 

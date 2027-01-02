@@ -72,7 +72,7 @@ def test_returned_entries_and_witnesses(measured):
         run = raw['drive_plan'].index(('msl', 0))
         net = np.maximum(-raw['plane_msl_flux'][run, 0], 0.0)
         incident_power = net / np.maximum(1 - np.abs(expected[1])**2, 0.05)
-        arriving = np.maximum(-raw['box_lw_flux'][run, 0], 0.0)
+        arriving = raw['port_loss_lw'][run, 0]
         magnitude = np.sqrt(np.divide(arriving, incident_power,
                                      out=np.zeros_like(arriving), where=incident_power > 0))
         flux_receive = magnitude * np.exp(1j * np.angle(expected[0]))

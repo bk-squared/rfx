@@ -12,7 +12,7 @@ from rfx.errors import RfxRefusal
 from rfx.geometry.composite import drawn_entry
 from rfx.geometry.csg import OrientedBox
 from rfx.model.graded_grid import e_node_dual_spacings
-from rfx.model.stair_area import DRAWN_NORMALS, drawn_normals, stair_area
+from rfx.model.stair_area import drawn_normals, stair_area, states_normals
 
 
 @dataclass(frozen=True)
@@ -158,20 +158,22 @@ def _empty(shape):
 
 class _Solids:
     """The metal solids on the cells: ``seen`` holds the cells each one keeps, ``metal`` all of them, ``drawn`` their
-    shapes, ``near_unstated`` the cells that shapes without stated normals take or adjoin. A later solid takes the
+    shapes, carried on through an absorber where the solve carries them on, ``near_unstated`` the cells that shapes without stated normals take or adjoin. A later solid takes the
     cells it shares with an earlier one, as one material does from another."""
 
     def __init__(self, sim, root):
         self.shape, self.periodic, self.mirrors = root.grid.shape, root.periodic, sim._boundary_spec.pmc_faces()
         cells = {key: np.asarray(cells, dtype=bool) for key, cells, _, _, _ in root.assembly_entries
                  if cells is not None}
-        self.drawn = [e.shape for e in sim._geometry if id(e) in cells]
+        solved = {key: shape for key, _, _, _, shape in root.assembly_entries}
+        self.drawn = [solved[id(e)] if states_normals(solved[id(e)]) else e.shape
+                      for e in sim._geometry if id(e) in cells]
         metal, self.seen = np.zeros(self.shape, dtype=bool), {}
         for key in reversed(cells):
             self.seen[key], metal = self.with_images(cells[key] & ~metal), metal | cells[key]
         self.metal = self.with_images(metal)
         unstated = np.any([np.zeros(self.shape, dtype=bool), *(
-            cells[id(e)] for e in sim._geometry if id(e) in cells and type(e.shape) not in DRAWN_NORMALS)], axis=0)
+            cells[id(e)] for e in sim._geometry if id(e) in cells and not states_normals(e.shape))], axis=0)
         near = np.any([unstated, *(_shift(unstated, d, self.periodic, step, xp=np)
                                    for d in range(3) for step in (+1, -1))], axis=0)
         self.near_unstated = self.with_images(near)
@@ -287,14 +289,7 @@ def build_wall_operator(sim, root, film, *, lane):
                 refuse_wall_loss(sim, lane, "shape must realize as a PEC solid, not a sheet or wire")
             own = np.any([solids.seen[key] for key in keys], axis=0)
             stated = not solids.mixed(own) and all(
-                type(e.shape) in DRAWN_NORMALS for e in sim._geometry if id(e) in keys)
-            for a, axis in enumerate("xyz"):
-                for side in ("lo", "hi"):
-                    pad = getattr(grid, f"pad_{axis}_{side}")
-                    sl: list[Any] = [slice(None)] * 3
-                    sl[a] = slice(0, pad) if side == "lo" else slice(shape[a] - pad, None)
-                    if pad and own[tuple(sl)].any():
-                        refuse_wall_loss(sim, lane, "lossy PEC solid enters a CPML pad")
+                states_normals(e.shape) for e in sim._geometry if id(e) in keys)
             own_edges = realized_pec_edge_masks(own, periodic=periodic)
             for a in range(3):
                 face_edges = list(_empty(shape))
@@ -313,7 +308,7 @@ def build_wall_operator(sim, root, film, *, lane):
                                      & (facet | behind(facet, b)))
                     for d in range(3):
                         if not periodic[d]:
-                            sl = [slice(None)] * 3
+                            sl: list[Any] = [slice(None)] * 3
                             sl[d] = -1
                             if d == c:
                                 face_edges[c][tuple(sl)] = False
@@ -333,14 +328,6 @@ def build_wall_operator(sim, root, film, *, lane):
                 for _, component, index in root.released_port_edges:
                     if component == "e" + "xyz"[c]:
                         selected[index] = False
-                if entry.faces:
-                    for d, axis in enumerate("xyz"):
-                        for side in ("lo", "hi"):
-                            pad = getattr(grid, f"pad_{axis}_{side}")
-                            sl = [slice(None)] * 3
-                            sl[d] = slice(0, pad) if side == "lo" else slice(shape[d] - pad, None)
-                            if pad and selected[tuple(sl)].any():
-                                refuse_wall_loss(sim, lane, "lossy PEC domain face enters a CPML pad")
                 kept += int(selected.sum())
                 masks[c] |= selected
                 sigma[c] = sigma[c] + jnp.where(selected, density * share[c], 0)

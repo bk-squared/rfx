@@ -7,6 +7,10 @@ The first non-blank body line describes what changes for a user:
   Physics: none — <reason>
 The text must be non-empty, without angle brackets. `none` (case-insensitive)
 requires a reason after an em dash (—), en dash (–), or hyphen (-).
+For each fix add one line of each kind, flush left; the merge train copies them,
+with the Physics line, into the batch and the commit on main:
+  Cause: <why it happened, in the code or the model>
+  Test: <the test that fails without the fix>
   Review: <who read it> (separate instance) - ACCEPT   |   ... - ACCEPT WITH CHANGES
   Review: skipped - docs-only
   Review: skipped - user waived (<when>)
@@ -28,5 +32,7 @@ Keep the repo habit of quoting measured evidence below.
 -->
 
 Physics: <user number that changes, or none — reason>
+Cause: <for a fix: why it happened>
+Test: <for a fix: the test that fails without it>
 Lane: lane:
 Review:

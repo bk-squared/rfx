@@ -54,7 +54,7 @@ def build():
     return sim
 
 
-for n in (200, 300, 400):
+for n in (200, 400, 1300, 2000):
     result = build().run(n_steps=n, s_param_freqs=np.linspace(2e9, 4e9, 11),
                          skip_preflight=True)
     check = result.settling_witness
@@ -63,8 +63,9 @@ for n in (200, 300, 400):
 
 ```text
 200 undetermined nan dB
-300 pass -103.4 dB
-400 pass -96.1 dB
+400 undetermined nan dB
+1300 pass -104.6 dB
+2000 pass -97.8 dB
 ```
 
 <figure data-rfx="media">
@@ -74,15 +75,19 @@ for n in (200, 300, 400):
 
 <figure data-rfx="media">
   <img src="/rfx/check/assets/simulation-time/s11.png" loading="lazy" alt="Three plots: the probe's field with the ends of the three runs marked, the largest field still to come falling with time, and the spectra of the three records, with the 200-step one slightly off." />
-  <figcaption>When the run is long enough. (a) Field at the probe, with the ends of the 200, 300 and 400-step runs. (b) Largest field still to come after each instant, relative to the peak. (c) Spectrum of the probe record. The 200-step run stops while 9 % of the peak is still to come and its spectrum is up to 2 % off that of a 1200-step run, which the code above does not include; the 300-step run lies on the 1200-step curve.</figcaption>
+  <figcaption>What the end of the run cuts off. (a) Field at the probe, with the ends of runs of 200, 300 and 400 steps. (b) Largest field still to come after each instant, relative to the peak. (c) Spectrum of the probe record. The 200-step run stops while 9 % of the peak is still to come and its spectrum is up to 2 % off that of a 1200-step run; the 300-step run already lies on the 1200-step curve. The code above does not include the runs of 300 and 1200 steps.</figcaption>
 </figure>
 
 At 200 steps the source pulse has not ended inside the run, so the check
 cannot be formed and says `undetermined` (its `reason` says the source end is
-unavailable, once for each signal judged). From 300 steps on it passes. Both
-values are far below −40 dB. The 300-step value changes with the CPU: it read
-−103.4 dB on one and −71.8 dB on another. The dB figure does not measure
-convergence. Read the status, not the number.
+unavailable, once for each signal judged). At 400 steps the source has ended,
+but the check still says `undetermined`: after the source it needs a record of
+2.05 longest round trips of the domain and materials, 2.4 ns here, because a
+reflection still on its way is not visible in a shorter one. This model passes from about 1300 steps
+on. That the check cannot judge a run does not say its values are wrong: the
+300-step spectrum in the figure is already right, but only the longer run shows it.
+The dB figure does not measure convergence and its last digits change with the
+CPU. Read the status, not the number.
 Near 1 % the status itself can differ between machines: the fields stepped
 on two CPUs differ in the last float32 digit, and in the cases measured that
 moved one entry's estimated share by as much as 36 % (one entry read `fail`
@@ -92,7 +97,7 @@ The four states:
 
 | `status` | Meaning | What to do |
 |---|---|---|
-| `pass` | At every frequency the result reads, the estimated part of the value beyond the end of the run is at most 1 % of the value (−40 dB), and the identification window holds at least 2.05 longest round trips of the realized domain and materials. | Nothing for the simulation time. Check the mesh next. |
+| `pass` | At every frequency the result reads, the estimated part of the value beyond the end of the run is at most 1 % of the value (−40 dB), and the identification window holds at least 2.05 longest round trips of the realized domain and materials. A wave that cancels into the rounding of its records, such as the reflection of an empty waveguide, is compared with those records instead: a reflection below about 1.2e-4 (−78 dB) then passes as small, and its digits are not a measured value. | Nothing for the simulation time. Check the mesh next. |
 | `fail` | At some frequency that share is above 1 %. `worst_freq_hz` names it. | Run longer, or use [tail extrapolation](#tail-extrapolation-by-matrix-pencil). |
 | `undetermined` | The check could not be formed: the source was still on at the end of the run, the record ended before the drive has passed a far-field box, DFT plane, flux monitor or current-moment monitor (the drive's end plus a light-speed transit; `coverage` names it, and `run()` warns once, combining coverage and echo-bound reasons when both refuse), the identification window holds fewer than 2.05 longest round trips of the realized domain and materials (which turns a `pass` into `undetermined` with NaN dB, while a `fail` stays `fail`), the part of the run after the source is too short to fit, no decaying term was found, a receiving port recorded no field throughout the run (it may be isolated, or the run may have ended before the wave arrived), the two fits disagree on whether a frequency passes, a growing term was found (the warning names each growing pole once and stops advising a longer record), or the fit would exceed its memory bound (when every reported row is refused only by the memory bound, the warning reads `"cannot judge (identification refused by the memory bound)"` rather than `"NOT PASSED"`). `reason` says which. | Not a pass. Run longer; if the reason is a growing term, look for an instability first (a longer record carries a larger error from it); if the reason is the memory bound, raise `IDENTIFY_MEMORY_BOUND_BYTES` or decimate/shorten the window. |
 | `absent` | The run reads nothing at a frequency (no S-parameters, DFT planes, flux or far field; only probe time series), or a far-field box, DFT plane, flux monitor or current-moment monitor is read with no probe recording the fields it comes from. | Not a pass. With probe time series alone, judge their decay yourself, as in [Quick Start](/rfx/start/first-simulation/). For a far-field box, DFT plane, flux monitor or current-moment monitor, add a probe away from every source and port, somewhere the field is live. |
@@ -102,6 +107,27 @@ check was not formed. One run's status is a statement about that run. When the s
 time matters to a result you report, read the result itself over at least three
 simulation times and say how it moves, as the
 [terms for agreement with a reference](/rfx/check/agreement/) ask.
+
+## A field that grows after the source has ended
+
+A dielectric near an absorber can hold a field that grows slowly after the source
+has ended. A passive structure cannot gain energy, so this field is an error of
+the absorber, and a longer run makes it worse. `run()` on one device warns when a
+probe record shows it, whether you set `n_steps`, `num_periods` or `until_decay`:
+
+```text
+probe record: The recorded fields contain a term growing after the source ended. ...
+Growing poles (largest growth first): 8.30108 GHz, e-folding 16,352.7 steps, ...
+```
+
+The frequency can lie above `freq_max`. This example is a guide of 18 × 12 mm with a
+small block of εr 2.4 and 40,000 steps; the first 4,000 steps of the same run give
+no warning, because the growth is still below the rest of the field. Compare the
+result with a deeper absorber, or end the record before the growth matters.
+
+`forward()`, a run without a probe and a run on several devices do not name the
+growth. [Known limitations](/rfx/support/known-limitations/) lists the other cases
+that are not named.
 
 ## The decay stop
 
@@ -221,7 +247,10 @@ round trips of the realized domain and materials (`settling_echo_bound`, with
 dispersive susceptibility bound, rounded up by 1 float32 ULP). For a plane wave, the source's end for each record is the end of the
 waveform plus the travel time from the source plane to each corner of the
 plane-wave box and from there to that record, so an echo from the target is not read as ringing. A term that does not change with time (a static field left by the source)
-is exempt, because it does not ring. A growing term above 1 % of a frequency's
+is exempt, because it does not ring. It still enters DFT planes, flux, far fields and
+probe spectra: a soft source with a `ModulatedGaussian` of bandwidth 0.5 put a plane 8 to 10 % off at
+half its centre frequency while the check said `pass`, and a longer run did not help. Use `GaussianPulse`
+for such a source, or a bandwidth of at most 0.35 ([Known limitations](/rfx/support/known-limitations/)). A growing term above 1 % of a frequency's
 value makes the result `undetermined` (the warning lists each growing pole
 once and does not advise lengthening the record). A pole whose decay or growth per time
 step is too small for the fit to resolve (below ln(1 + 10⁻⁶) divided by the

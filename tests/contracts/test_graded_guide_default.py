@@ -120,14 +120,14 @@ def test_explicit_graded_dispatch_reaches_distributed_nu(method, boundary, monke
 def test_legacy_graded_document_is_refused(provenance, monkeypatch):
     """5f: unknown provenance and explicit imported cpml both refuse.
 
-    The real importer calls restore_legacy_boundary at interop/_design.py:2010.
-    boundaries/serialization.py:15-16,38-39 leaves graded imports explicit;
+    The legacy reader leaves graded imports explicit;
     only the synthetic None case has unknown provenance. Keep that behavior.
     """
     from rfx.interop import design_to_dict, simulation_from_design
     sim = guide(boundary="cpml")
     if provenance == "document":
         document = design_to_dict(sim)
+        document["boundary"].pop("faces_declared", None)
         sim = simulation_from_design(document)
         assert design_to_dict(sim) == document
         assert sim._boundary_explicit is True

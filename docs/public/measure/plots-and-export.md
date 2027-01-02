@@ -1,5 +1,6 @@
 ---
 title: "Visualization & Result Analysis"
+description: Plot rfx results, record field snapshots with their positions and times, analyse them with NumPy and export results and models.
 sidebar:
   order: 5
 ---
@@ -32,7 +33,7 @@ sim.add_ntff_box(corner_lo=(0.012, 0.012, 0.012),
                  corner_hi=(0.048, 0.048, 0.048),
                  freqs=np.array([12e9]))
 
-result = sim.run(n_steps=800, compute_s_params=True)
+result = sim.run(n_steps=1000, compute_s_params=True)
 ```
 
 <figure data-rfx="media">
@@ -142,8 +143,9 @@ them out yourself:
   account for both.
 - `slice_index` and the coordinate arrays include the absorber cells.
 
-`run(until_decay=...)` records snapshots too; the frame count then depends on
-where the run stopped. To see the frame layout before running, call
+On a uniform mesh on one device, `run(until_decay=...)` records snapshots too;
+the frame count then depends on where the run stopped. A graded mesh and several
+devices need a fixed `n_steps`. To see the frame layout before running, call
 `rfx.snapshot_axes(grid, spec, n_steps)`.
 
 ## Analysis with NumPy
@@ -248,15 +250,31 @@ can rebuild the simulation.
   built. `simulation_from_design` exports the rebuilt simulation again and
   compares it with the document, and a difference raises
   `UnsupportedDesignFeature` instead of returning a different model.
+- A guide with an explicit boundary records `boundary.faces_declared: true`.
+  On reload a full-aperture guide still refuses an absorbing side wall and
+  names the face. A missing or false marker keeps the historical behavior.
+  The writer omits a false marker. On the uniform mesh a zero-depth CPML side wall can then act as
+  PEC. Rebuild from the original declaration if the distinction matters.
+- For a model with six CPML faces, the same marker distinguishes an explicit
+  `BoundarySpec.uniform("cpml")` from scalar `boundary="cpml"`. The scalar
+  leaves the sides available for periodic wrapping by an open plane wave,
+  even one added after import. An older unmarked all-CPML document uses
+  the scalar interpretation.
+- Compare an openEMS export with another model, or two meshes with each other,
+  only with equal cells at the feed. An `add_port(..., extent=...)` without `radius`
+  is one line of cell edges, in rfx and in openEMS, so its series inductance follows the
+  cell: it changes by (μ₀h/2π)·ln(ratio of the cells) for a port of length h. That
+  moves the depth of a matched dip and hardly the resonance. For a patch on a
+  3.175 mm substrate, the export with 0.265 mm feed cells and a hand-built openEMS
+  model with 0.600 mm cells agree in resonance within 0.12 %, but differ by up to
+  5 dB at the bottom of the dip; with the formula's 0.52 nH taken out, by at most 1.4 dB. Declaring
+  `radius` does not help here, because the openEMS export refuses it.
 - The CST and HFSS scripts carry the model, not rfx's grid: each tool meshes on
   its own. The header of each script lists what that tool does differently, and a
   design with a part neither tool can take raises `UnsupportedDesignFeature`.
   One model has been run in both tools without an edit: a WR-90 guide with two
-  metal fins and two waveguide ports, 8.2 to 12.4 GHz, against mode matching. On
-  the finest of four meshes CST is within 0.005 in |S11| and |S21| and 1.0° in
-  phase, and on the finest of three HFSS is within 0.0051 and 0.5°. At those
-  meshes both agree with rfx within 0.06 dB. Scripts with lumped or microstrip
-  ports, metal sheets or open faces have not been run in either tool.
+  metal fins and two waveguide ports, 8.2 to 12.4 GHz. Scripts with lumped or
+  microstrip ports, metal sheets or open faces have not been run in either tool.
 - `export_geometry_json`, `save_experiment_report` and
   `save_simulation_dataset` write the kind of every face as `boundary_faces`
   (a JSON object), as the run solves it: the side faces of an open plane wave

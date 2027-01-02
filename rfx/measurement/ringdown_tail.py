@@ -6,7 +6,10 @@ import numpy as np
 from rfx.measurement.ringdown_model import RingdownModel, _as_2d, _cmul
 
 
-def plain_dft(series, dt, freqs, *, chunk: int = 4096) -> np.ndarray:
+DFT_CHUNK = 4096
+
+
+def plain_dft(series, dt, freqs, *, chunk: int = DFT_CHUNK) -> np.ndarray:
     """``dt * sum_n y_n exp(-j 2 pi f n dt)`` over the whole ``series``.
 
     ``series`` is ``(n,)`` or ``(n, C)``; returns ``(nf,)`` or ``(nf, C)``,

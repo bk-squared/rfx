@@ -264,12 +264,13 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
 
     ``j_centre`` indexes the interior substrate cell beside the centre node.
     Reads ``eps_override`` on that column, every substrate cell
-    ``k_lo <= k < k_hi``, from the feed cell to the probe-0 cell inclusive.
+    ``k_lo <= k < k_hi``, over the ``n_probe_offset`` cells between the feed
+    plane ``i_feed`` and probe 0.
     The shift applies ONE closed-form line over that length, so a
     permittivity that varies there is refused by name rather than read at
     one cell (per batch member under ``vmap``). Returns the value at
-    ``(i_feed, j_centre, (k_lo + k_hi) // 2)`` -- the cell the calculator
-    samples without an override -- traced. ``drawn`` says the array is the
+    that first cell, ``j_centre`` and ``(k_lo + k_hi) // 2`` -- the cell the
+    calculator samples without an override -- traced. ``drawn`` says the array is the
     assembled permittivity of a traced material, not an override.
     """
     call = ("compute_msl_s_matrix with a traced material" if drawn
@@ -279,7 +280,8 @@ def msl_line_permittivity(eps_override, *, port_name: str, direction: str,
     from rfx._traced_inputs import NotJudgedTraced, host_read
     from rfx._traced_refusal import TracedStructureRefusal
     from rfx.sources.msl_port import msl_cell
-    i_end = int(i_feed) + int(sign) * int(n_probe_offset)
+    i_feed = int(i_feed) - int(sign < 0)
+    i_end = i_feed + int(sign) * max(int(n_probe_offset) - 1, 0)
     i_range = range(min(i_feed, i_end), max(i_feed, i_end) + 1)
     k_range = range(int(k_lo), max(int(k_hi), int(k_lo) + 1))
     cells = [msl_cell(direction, i, j_centre, k) for i in i_range for k in k_range]

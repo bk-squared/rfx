@@ -36,8 +36,9 @@ def _declarations(sim):
     return entries, positions
 
 
-def _probe_sites(sim, grid, port, entry):
-    plan = build_measurement_plan(sim, grid, n_steps=0)
+def _probe_sites(sim, grid, port, entry, plan=None):
+    """Position and voltage weight of every live edge of a lumped or wire port."""
+    plan = plan or build_measurement_plan(sim, grid, n_steps=0)
     owner = next(o for o in plan.owners if o.id == f"port:{port}:mode:0")
     voltage = "V" if entry.extent is None else "V_port"
     nodes = next(c.nodes for c in owner.channels if c.name == voltage)
@@ -69,6 +70,31 @@ def _check_live(recorded):
     if np.any(recorded) and not np.all(recorded):
         raise ValueError("port_power found a port cell without a field: metal added to the run covers it, "
                          "or the field is zero there by symmetry")
+
+
+def _add_edge_probes(sim, positions, entry):
+    from rfx.api._spec import _EdgeVoltageProbeEntry
+    for position in positions:
+        sim.add_probe(position, entry.component, allow_in_absorber=entry.allow_in_absorber)
+        sim._probes[-1] = _EdgeVoltageProbeEntry(**vars(sim._probes[-1]))
+
+
+def edge_voltages(series, freqs, dt, weights):
+    """Voltage phasors ``(freq, edge)`` of a port's live edges from their recorded columns.
+
+    An edge in a closed space that no field enters has zero voltage and takes no power.
+    """
+    samples = np.asarray(series)
+    return plain_dft(samples, dt, freqs) * host_stamp(freqs, dt, ("H", "E"))[:, 1:] * np.asarray(weights)
+
+
+def resistor_loss(voltages, freqs, dt, impedance):
+    """Power an undriven port's own resistor takes, as the time sum ``Re(V I*)`` of the flux monitors.
+
+    Each of the ``m`` live edges holds ``impedance / m`` and carries its own
+    voltage. This is minus twice the ``accepted`` power of ``port_power``.
+    """
+    return voltages.shape[1] * np.cos(np.pi * freqs * dt) / impedance * np.sum(np.abs(voltages) ** 2, axis=1)
 
 
 def _power(series, freqs, dt, weights, entry, dtype):
@@ -137,10 +163,7 @@ def port_power(sim: Any, port: int = 0) -> Callable[[Any, Any], _Power]:
             sim.add_probe(declared.position, declared.component,
                           allow_in_absorber=declared.allow_in_absorber)
     start = len(sim._probes)
-    from rfx.api._spec import _EdgeVoltageProbeEntry
-    for position in positions:
-        sim.add_probe(position, entry.component, allow_in_absorber=entry.allow_in_absorber)
-        sim._probes[-1] = _EdgeVoltageProbeEntry(**vars(sim._probes[-1]))
+    _add_edge_probes(sim, positions, entry)
     declarations = _declarations(sim)
     shape, dt = grid.shape, float(grid.dt)
     dtype = jnp.float64 if sim._precision == "float64" else jnp.float32

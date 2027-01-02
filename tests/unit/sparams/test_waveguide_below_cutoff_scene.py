@@ -68,7 +68,16 @@ def test_e1_issue_scene_cpu(monkeypatch):
     defined[:, [1, 3], :8] = False
     assert np.isnan(s[~defined]).all()
     assert np.isfinite(s[defined]).all()
-    assert s[defined].tobytes() == old[defined].tobytes()
+    te10, te01 = [0, 2], [1, 3]
+    assert s[np.ix_(te10, te10)].tobytes() == old[np.ix_(te10, te10)].tobytes()
+    assert s[np.ix_(te01, te01, [8, 9])].tobytes() == old[np.ix_(te01, te01, [8, 9])].tobytes()
+    f = np.asarray(result.freqs)[8:]
+    admittance = {i: np.sqrt(1 - (float(waves[1 + i][0].f_cutoff) / f)**2) for i in range(4)}
+    for receiving, driving in [(i, j) for i in range(4) for j in range(4) if (i - j) % 2]:
+        np.testing.assert_allclose(
+            s[receiving, driving, 8:] / old[receiving, driving, 8:],
+            np.sqrt(admittance[receiving] / admittance[driving]), rtol=1e-2,
+            err_msg="between TE10 and TE01 the ratio of the waves takes the root of their impedances")
     power = (np.abs(s[:, :, -2:])**2).sum(axis=0)
     assert power.max() <= 1.005
     assert_no_nonfinite_advisory(caught)
@@ -79,7 +88,7 @@ def test_e1_issue_scene_cpu(monkeypatch):
         assert f"port {port}, TE01" in message
     assert message.count("bins [0, 1, 2, 3, 4, 5, 6, 7]") == 2
     print(f"E1 wall_seconds={elapsed:.6f}; column_powers={power.tolist()}; "
-          f"unmasked_max={np.abs(old).max():.12g}; NaNs={np.isnan(s).sum()}; unchanged=True")
+          f"unmasked_max={np.abs(old).max():.12g}; NaNs={np.isnan(s).sum()}; like modes unchanged=True")
 
 
 def test_e2_wr90_cpu(monkeypatch):

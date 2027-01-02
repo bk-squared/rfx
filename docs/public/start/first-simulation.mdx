@@ -21,8 +21,8 @@ In a fresh Python environment, run
 pip install rfx-fdtd
 ```
 
-This guide covers rfx 2.3.1, available on PyPI and as a
-[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.1).
+This guide covers rfx 2.3.2, available on PyPI and as a
+[GitHub release](https://github.com/bk-squared/rfx/releases/tag/v2.3.2).
 If you already have rfx installed, pip can keep an older version.
 [Check which version and file Python imports](/rfx/start/install/#check-the-install)
 before running the example.
@@ -117,7 +117,9 @@ sim = Simulation(
 - The CPML absorber is added **outside** the `domain` you give, so `domain`
   is the region you model. Structures that reach the domain edge continue into
   the absorber, which is how an infinite slab or a line leaving the box is
-  modelled. Keep sources and probes a few cells in from the edge.
+  modelled. A body of a dispersive material that preflight names
+  (`dispersive_pole_at_absorber_face`) continues at most with its static
+  permittivity and conductivity, without its dispersion, and can reflect there. Keep sources and probes a few cells in from the edge.
 
 ## 2. Materials and geometry
 

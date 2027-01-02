@@ -32,14 +32,14 @@ solver, version and mesh produced them.
 |---|---|
 | Structure | A 39.7 × 49.25 mm patch on 3.175 mm RT/Duroid 5880 (εr 2.2, tan δ 0.001) over a 55.6 × 65.1 mm ground, fed by a 50 Ω probe 8.73 mm off centre. |
 | Reference | openEMS, the same board on three meshes, judged against its finest one. |
-| rfx meshes | three uniform meshes at h/4, h/8 and h/12 (4, 8 and 12 cells through the substrate). The board is drawn so all three meshes realize the same patch, and the test refuses a mesh that does not. |
-| Judged | the TM010 resonance (where Re(Z_in) peaks) within 1 %, and the input resistance there within 2 %, on the finest mesh; the last two meshes must agree within 1 % (mesh statement), and the record must ring down to −40 dB. |
-| Reported, not judged | the `\|S11\|` dip frequency and depth, the reactance at resonance and the −10 dB band edges. Neither solver declares a probe radius, so each feed cell sets the probe's series reactance, and that moves the dip. |
+| rfx meshes | three graded meshes with h/4, h/8 and h/12 through the substrate (4, 8 and 12 cells) and h/4, h/8 and h/11 in the plane. Each free edge of the patch is placed so all three meshes realize the drawn patch, and the test refuses a mesh that does not. |
+| Judged | on the finest mesh, the TM010 resonance (where Re(Z_in) peaks) and the `\|S11\|` dip within 1 %, and the input resistance at resonance within 2 %; on every mesh, the `\|S11\|` curve within 2 dB after both dips are aligned and both probes are referred to one wire radius (below −20 dB only the dip's position counts), and the reactance at resonance with the reference's sign. The three meshes must converge, and the record must ring down to −40 dB. |
+| Reported, not judged | `\|S11\|` as solved, the value of the reactance at resonance and the −10 dB band edges. Neither solver declares a probe radius, so each feed cell sets the probe's series reactance, and that moves the dip. |
 | Result | not repeated under the current settling check, which judges each frequency a result reads; no agreement figure is given. |
 | Test | [`test_rt5880_patch.py`](https://github.com/bk-squared/rfx/blob/main/tests/crossval/rt5880_patch/test_rt5880_patch.py) |
 
-The case judges the resonance and the input resistance, not the `|S11|`
-curve, because the two solvers' probe models differ. A pass would say that the cavity,
+The case judges `|S11|` on one probe wire because the two solvers' feed cells give
+probes of different radius. A pass would say that the cavity,
 its fringing and its radiation loss agree with openEMS on this board, not that a
 patch on a different board or mesh is within 1 %.
 
@@ -49,7 +49,7 @@ patch on a different board or mesh is within 1 %.
 |---|---|
 | Structure | A 600 µm microstrip on 254 µm of lossless εr 3.66, with a 12 mm open stub of the same width at the middle of the line. Near 3.67 GHz the stub is a quarter wave, so its open end becomes a short across the line and `\|S21\|` has a deep notch. |
 | Reference | openEMS 0.37, its own `MSL_NotchFilter` tutorial re-run at three cell sizes, judged against the finest (223.9 µm). |
-| rfx meshes | 127, 63.5 and 42.3 µm (2, 4 and 6 cells through the substrate). The meshes are graded in the plane of the metal, so the trace and the stub are solved at their drawn 600 µm on every mesh. |
+| rfx meshes | 127, 63.5 and 42.3 µm (2, 4 and 6 cells through the substrate). The meshes are graded in the plane of the metal, so the trace and the stub are solved within 1 % of their drawn 600 µm on the two finer meshes. On 127 µm rfx's own check estimates 609 µm. |
 | Judged | the notch frequency within 1 % and `\|S21\|` within 2 dB on the finest mesh. The last two meshes must agree within 1 % (mesh statement), and the record must ring down to −40 dB. Before the magnitudes are compared, the two frequency axes are aligned at the notch. A bin where either curve is below −20 dB is judged by its position only. |
 | Result | The notch lies at 3.66797, 3.67047 and 3.67218 GHz on the three meshes: steps of +0.068 % and +0.047 %, both inside the test's 0.1 % band for a flat step. On the finest mesh rfx reads 3.6722 GHz against openEMS's 3.6744 GHz, 0.059 %. `\|S21\|` is within 0.26 dB of openEMS over 2–7 GHz. Both curves are referenced to the line's own impedance (47.9 Ω in rfx), as openEMS reports them. Read at the 50 Ω that rfx returns by default, the largest difference is 0.53 dB. |
 | Also judged | no singular value of the extracted S-matrix may exceed 1.01. The largest is 1.003, and about half the bins lie above 1. A passive board cannot do that, so it is an error of the measurement. |

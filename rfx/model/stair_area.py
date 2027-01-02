@@ -7,21 +7,35 @@ import numpy as np
 
 from rfx.geometry.coverage import lines_to_the_wall
 from rfx.geometry.cross_section import cross_section_2d
-from rfx.geometry.csg import Box, Cylinder, OrientedBox, PolylineWire, Sphere
+from rfx.geometry.csg import Box, Cylinder, OrientedBox, PolylineWire, Sphere, _grid_coords
+from rfx.geometry.mesh_import import MeshShape
 from rfx.geometry.rasterize_grid import (
     centres_from_nonuniform_grid, centres_from_uniform_grid, volume_domain_faces)
+from rfx.model.mesh_stairs import MeshLines
 
-DRAWN_NORMALS = (Box, Cylinder, OrientedBox, PolylineWire, Sphere)
-SAME, INSIDE, GRAZED, LEVEL, BAND = 1e-9, 1e-5, 1e-4, 1e-5, 5e-3
+DRAWN_NORMALS = (Box, Cylinder, OrientedBox, PolylineWire, Sphere, MeshShape)
+SAME, INSIDE, GRAZED, LEVEL, BAND, BESIDE = 1e-9, 1e-5, 1e-4, 1e-5, 5e-3, 1e-3
 """Lengths in cells: a face at one depth with another; how deep a metal centre on a surface is moved; how deep a line
-passes a body that it only grazes; how far apart along a line two faces are met together; and more than the band in
-which the rasteriser rounds a centre to one side of a face."""
+passes a body that it only grazes; how far apart along a line two faces are met together, and how far apart across it
+the lines beside it lie; more than the band in which the rasteriser rounds a centre to one side of a face; and how far
+from the first face on a line one that is met on a line beside it counts."""
+AROUND = [(np.cos(turn), np.sin(turn)) for turn in np.radians(3.2 + np.arange(7) * 360 / 7)]
+"""Where the lines beside a line lie: away from edges along the cells and their diagonals, and no two of them opposite
+each other, so that a straight edge through the line passes through one of them at most."""
+
+
+def states_normals(shape):
+    """Whether the drawn normals of the shape are known: the shapes above themselves, a mesh only where it is closed."""
+    return type(shape) in DRAWN_NORMALS and (type(shape) is not MeshShape or shape._is_watertight)
 
 
 def along_the_mesh(shape):
-    """Whether every face of the shape is a face of the mesh's cells."""
+    """Whether the shape is closed and every face of it is a face of the mesh's cells."""
     if type(shape) is Box:
         return True
+    if type(shape) is MeshShape:
+        triangles = np.asarray(shape._mesh.triangles)
+        return shape._is_watertight and np.all(np.any(np.ptp(triangles, axis=1) == 0., axis=1))
     if type(shape) is not OrientedBox:
         return False
     rotation = np.abs(np.asarray(shape.rotation))
@@ -193,12 +207,18 @@ def drawn_normals(shapes, axis, grid, facets, metal):
     together from its shapes, their order and faces buried in it change nothing. Of faces met together the one that
     faces the line most is taken. A body that the line only grazes before it ends in another one does not count, nor
     one that it only touches, unless it meets no other. A metal centre that lies on a surface up to rounding is moved
-    into the metal first, with its line.
+    into the metal first, with its line. Where faces of several bodies are met together, a line meets the edge of a
+    triangle, or the rounding of a file puts its start into metal, only the faces that the lines beside it meet first
+    count: the others are buried. A line beside it that meets several faces together too counts only where all of them
+    do, and one that starts in metal never does. Where none of them meets the face near its own place, as with a line
+    in the surface of buried metal, they decide alone.
 
     None where all faces lie along the mesh. A facet has the normal of the mesh where no surface is found.
     """
-    shapes = [cross_section_2d(shape, grid) for shape in shapes if type(shape) in DRAWN_NORMALS]
-    if all(map(along_the_mesh, shapes)):
+    shapes = [shape for shape in shapes if states_normals(shape)]
+    meshes = [shape for shape in shapes if type(shape) is MeshShape]
+    shapes = [cross_section_2d(shape, grid) for shape in shapes if type(shape) is not MeshShape]
+    if all(map(along_the_mesh, shapes)) and all(map(along_the_mesh, meshes)):
         return None
     bodies = [body for shape in shapes for body in _convex_parts(_one_period(shape, grid))]
     sizes = [np.asarray(grid.cells(a), dtype=np.float64) for a in "xyz"]
@@ -207,6 +227,9 @@ def drawn_normals(shapes, axis, grid, facets, metal):
     faces = volume_domain_faces(grid)
     if faces is not None:
         centres = [np.asarray(line, dtype=np.float64) for line in lines_to_the_wall(centres, sizes, faces)]
+    flat = np.array([1., 1., 0.]) if getattr(grid, "is_2d", False) else np.ones(3)
+    if meshes and not flat[2]:
+        centres[2] = np.asarray(_grid_coords(grid)[2], dtype=np.float64)
     line, size = centres[axis], sizes[axis]
     seam = "xyz"[axis] in getattr(grid, "periodic_axes", "")
     before = np.append(line[-1] - size.sum() if seam else line[0] - size[0], line[:-1])
@@ -218,16 +241,115 @@ def drawn_normals(shapes, axis, grid, facets, metal):
     held[:, axis] = np.where(ahead, line[index[axis]], before[index[axis]])
     steps = np.zeros_like(held)
     steps[:, axis] = np.where(ahead, 1., -1.) * (line - before)[index[axis]]
-    moved = _pushed_in(bodies, grid, held, cell, wide)
+    limits = dict(level=LEVEL, same=SAME)
+    solids, holds = None, np.zeros(len(held), dtype=bool)
+    if meshes and len(held) and flat[axis]:
+        images = [(mesh, shift) for mesh in meshes for shift in _images(*mesh.bounding_box(), grid)]
+        cells = [np.where(ahead, i, i - 1) if a == axis else i for a, i in enumerate(index)]
+        solids = MeshLines(images, axis, centres, sizes, flat, cells, held, steps, cell)
+        holds = solids.homes(near=0., **limits)
+    across = [a for a in range(3) if a != axis and flat[a]]
+
+    def read(rows, aside, beyond, apart, near):
+        """The first face on the lines of these facets, moved aside by parts of their cells."""
+        away = aside * widths[rows]
+        slack = 2 * np.abs(aside).max() * wide[rows] / cell[rows]
+        passes, starts, along = ([], [], False) if solids is None else solids.entries(
+            rows, away, grazed=GRAZED, beyond=beyond, band=BAND, slack=slack, near=near, **limits)
+        first, part, several, covered = _first_faces(
+            bodies, (holds[rows], passes, starts, beyond, slack), grid, axis, held[rows] + away, steps[rows],
+            cell[rows], wide[rows], flat, apart)
+        return first, part, several | along, covered
+
+    first, parts, several, covered = read(np.arange(len(held)), np.zeros(3), LEVEL, LEVEL, 4 * LEVEL)
+    rows = np.nonzero(several if solids is None else several | covered | np.isinf(first))[0]
+    if not len(rows):
+        return parts
+    beside, reach = [], 1. + BESIDE * cell[rows] / np.abs(steps[rows, axis])
+    for way in AROUND if len(across) == 2 else ((1.,), (-1.,)):
+        aside = np.zeros(3)
+        aside[across] = LEVEL * np.array(way)
+        begin, part, unclear, covered = read(rows, aside, BESIDE, SAME, SAME)
+        with np.errstate(invalid="ignore"):
+            off = np.abs(begin - first[rows]) * np.abs(steps[rows, axis])
+            close = ~covered & ((off <= BESIDE * cell[rows]) | (off * part[:, axis] <= 2 * LEVEL * wide[rows]))
+        beside.append((part, np.stack([close & ~unclear, close, ~covered & (begin <= reach) & ~unclear])))
+    kind = np.argmax(np.any([counts for _, counts in beside], axis=0), axis=0)
+    facing, spread = np.full(len(rows), -1.), np.full(len(rows), np.inf)
+    for part, counts in beside:
+        level, area = np.abs(part[:, axis] - facing) <= LEVEL, part.sum(axis=1)
+        better = counts[kind, np.arange(len(rows))] & np.where(level, area < spread, part[:, axis] > facing)
+        facing[better], spread[better], parts[rows[better]] = part[better, axis], area[better], part[better]
+    return parts
+
+
+def _on_the_line(enter, faces, points, steps, cell, flat, axis, beyond, slack):
+    """Where the lines enter the faces of a convex body, and which of them count in the first and in the second pass.
+
+    The lines are those of an imported solid that holds the metal centre: they are not moved, and what counts is the
+    rule of ``MeshLines.entries``. A line that lies in the surface of the body counts in the second pass; the last
+    result marks it.
+    """
+    into, leave = enter(points, steps, -SAME * cell)
+    begin, length = into.max(axis=1), np.abs(steps[:, axis]) / cell
+
+    def facing(at, face=None):
+        away, normals = faces(points + np.where(np.isfinite(at), at, 0.)[:, None] * steps)
+        normals = np.take_along_axis(np.abs(normals * flat), (
+            away.argmax(axis=1) if face is None else face)[:, None, None], axis=1)[:, 0]
+        size = np.sqrt((normals**2).sum(axis=1))
+        return normals[:, axis] / np.where(size > 0., size, 1.)
+
+    front, back = facing(begin, into.argmax(axis=1)), facing(leave)
+    with np.errstate(invalid="ignore"):
+        meets = (begin <= leave) & (leave > 0.) & (
+            (begin <= 1. + beyond / length) | ((begin - 1.) * length * front <= slack)) & (
+            (begin >= -BAND / length) | (-begin * length * front <= slack))
+        through = (leave >= 1.) | ((leave - begin) * length * np.minimum(front, back) >= 2 * GRAZED)
+        behind, end = enter(points, steps, 100 * SAME * cell)
+        within = behind.max(axis=1) <= end
+    return into, meets & through & within, meets, meets & ~within
+
+
+def _first_faces(bodies, entries, grid, axis, held, steps, cell, wide, flat, apart):
+    """Where each line meets metal first, the normal there and whether faces of several bodies are met together.
+
+    ``apart``: how far apart, in cells, two faces are met together; farther where the plane of the second one passes
+    through the point where the first is met, since rounding moves such a face far along the line. A metal centre that a
+    mesh holds stays in place. On a line that meets a mesh too, faces a rounding before the centre outside keep their
+    order. ``covered`` tells the lines that start in metal and meet nothing else before they leave it.
+    """
+    holds, passes, starts, beyond, slack = entries
+    moved = np.where(np.reshape(holds, (-1, 1)), 0., _pushed_in(bodies, grid, held, cell, wide))
     start = held + moved - steps
     inside = _depth(bodies, grid, start, BAND * wide, cell)[0] <= 0.
     start = np.where(inside[:, None], held - steps, start)
     steps = held + moved - start
 
-    met, flat = [], np.array([1., 1., 0.]) if getattr(grid, "is_2d", False) else np.ones(3)
-    first, together = np.full(len(held), np.inf), LEVEL * cell / np.abs(steps).max(axis=1)
-    for less, depths in ((0., ((INSIDE / 2, 1.), (GRAZED, 0.))), (-INSIDE, ((-INSIDE, 1.),))):
+    met, clip = [], np.where(holds, -np.inf, 0.)
+    for near, *_ in passes:
+        clip[near] = -np.inf
+    first, together = np.full(len(held), np.inf), apart * cell / np.abs(steps).max(axis=1)
+    several, length, last = np.zeros(len(held), dtype=bool), np.abs(steps[:, axis]) / cell, np.full(len(held), -np.inf)
+    for near, leave in starts:
+        last[near] = np.maximum(last[near], leave)
+    for shift, enter, faces, near in _around(bodies, grid, start, steps, BAND * wide):
+        into, leave = enter(start[near] + shift, steps[near], 0.)
+        at = into.max(axis=1)
+        early = np.nonzero((at <= leave) & (leave > 0.) & (at < -BAND / length[near]))[0]
+        near, into, at, leave = near[early], into[early], at[early], leave[early]
+        out = faces(start[near] + shift + np.maximum(at, -1e9)[:, None] * steps[near])[1]
+        out = np.abs(np.take_along_axis(out, into.argmax(axis=1)[:, None, None], axis=1)[:, 0, axis])
+        early = -at * length[near] * out > slack[near]
+        np.maximum.at(last, near[early], leave[early])
+    for turn, (less, depths) in enumerate(((0., ((INSIDE / 2, 1.), (GRAZED, 0.))), (-INSIDE, ((-INSIDE, 1.),)))):
         rest = np.nonzero(np.isinf(first))[0]
+        if passes:
+            near, begin, normals, others = passes[turn]
+            use = np.isinf(first[near])
+            near, begin, normals, others = near[use], begin[use], normals[use], others[use]
+            first[near] = begin
+            met.append((near, begin, np.ones((len(near), 1), dtype=bool), normals[:, None], others))
         for shift, enter, faces, near in _around(bodies, grid, start[rest], steps[rest], BAND * wide[rest]):
             near = rest[near]
             into = enter(start[near] + shift, steps[near], less * cell[near])[0]
@@ -235,26 +357,40 @@ def drawn_normals(shapes, axis, grid, facets, metal):
             for depth, least in depths:
                 deep, end = enter(start[near] + shift, steps[near], depth * cell[near])
                 hit |= (deep.max(axis=1) <= np.minimum(end, 1.)) & (end >= least)
+            own = np.nonzero(holds[near])[0]
+            if len(own):
+                into[own], *counts, along = _on_the_line(enter, faces, start[near[own]] + shift, steps[near[own]],
+                                                         cell[near[own]], flat, axis, beyond, slack[near[own]])
+                hit[own] = counts[turn]
+                several[near[own]] |= along
             if not hit.any():
                 continue
             near, into, at = near[hit], into[hit], into[hit].max(axis=1)
-            begin = np.maximum(at, 0.)
+            begin = np.maximum(at, clip[near])
             first[near] = np.minimum(first[near], begin)
             met.append((near, begin, into >= (at - together[near])[:, None],
-                        np.abs(faces(start[near] + shift + at[:, None] * steps[near])[1] * flat)))
+                        np.abs(faces(start[near] + shift + at[:, None] * steps[near])[1] * flat), False))
     facing, spread = np.full(len(held), -1.), np.full(len(held), np.inf)
     parts = np.tile(np.eye(3)[axis], (len(held), 1))
-    for near, begin, shown, outward in met:
+    for near, begin, shown, outward, others in met:
         length = np.sqrt((outward**2).sum(axis=2))
-        shown = shown & (begin <= first[near] + together[near])[:, None] & (length > SAME)
+        shown = shown & (length > SAME)
         outward = outward / np.where(shown, length, 1.)[..., None]
+        behind = (begin - first[near]) * np.abs(steps[near]).max(axis=1)
+        later = begin > first[near] + together[near]
+        through = behind[:, None] * outward[..., axis] <= 10 * SAME * cell[near, None]
+        several[near] |= later & np.any(shown & through, axis=1)
+        shown = shown & ~later[:, None]
+        before = facing[near] >= 0.
+        several[near] |= shown.any(axis=1) & others
         for face in range(shown.shape[1]):
             part, area = outward[:, face], outward[:, face].sum(axis=1)
+            several[near] |= before & shown[:, face] & np.any(np.abs(part - parts[near]) > LEVEL, axis=1)
             level = np.abs(part[:, axis] - facing[near]) <= LEVEL
             better = shown[:, face] & np.where(level, area < spread[near], part[:, axis] > facing[near])
             which = near[better]
             facing[which], spread[which], parts[which] = part[better, axis], area[better], part[better]
-    return parts
+    return first, parts, several, last >= first
 
 
 def stair_area(shapes, axis, grid, facets, metal):

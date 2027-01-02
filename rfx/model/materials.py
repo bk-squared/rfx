@@ -180,6 +180,8 @@ def assemble_cells(
         pec_mask = jnp.zeros(grid.shape, dtype=jnp.bool_)
     pec_shapes: list = []
     has_kerr = has_pec_cells = False
+    order: Any = None
+    rank = 0
 
     debye_masks_by_pole: dict[DebyePole | int, tuple[DebyePole, jnp.ndarray]] = {}
     lorentz_masks_by_pole: dict[LorentzPole | int, tuple[LorentzPole, jnp.ndarray]] = {}
@@ -204,6 +206,8 @@ def assemble_cells(
                        and sim._boundary == "cpml" and sim._cpml_layers > 0)
     from rfx.geometry.smoothing import UnextendableShape, continued_conductor_shape, warn_unextendable_shapes
     conductor_findings: list[UnextendableShape] = []
+    drawn_metal: list = []
+    pinned: list = []
 
     sections = realize_sections(sim._geometry, grid)
     for declared_entry, entry in zip(sim._geometry, sections, strict=True):
@@ -218,6 +222,7 @@ def assemble_cells(
                     domain_faces=domain_faces, nominal_grid=grid)
             if assembly_entries is not None:
                 assembly_entries.append((id(declared_entry), cells, sheet, wire, solved_shape))
+            drawn_metal.append((solved_shape, sheet if wire is None else wire))
             if cells is not None:
                 with contact_context():
                     pec_mask = pec_mask | cells
@@ -254,6 +259,8 @@ def assemble_cells(
         if traced_or_nonzero(mat.chi3):
             chi3_arr = jnp.where(mask, mat.chi3, chi3_arr)
             has_kerr = True
+        rank += 1
+        order = jnp.where(mask, rank, 0 if order is None else order)
         accumulate_poles(debye_masks_by_pole, mat.debye_poles, mask)
         accumulate_poles(lorentz_masks_by_pole, mat.lorentz_poles, mask)
 
@@ -266,32 +273,37 @@ def assemble_cells(
         plx, phx = grid.pad_x_lo, grid.pad_x_hi
         ply, phy = grid.pad_y_lo, grid.pad_y_hi
         plz, phz = grid.pad_z_lo, grid.pad_z_hi
-        _pole_mask_any = None
-        for _, _pmask in (list(debye_masks_by_pole.values())
-                          + list(lorentz_masks_by_pole.values())):
-            _pole_mask_any = (_pmask if _pole_mask_any is None
-                              else (_pole_mask_any | _pmask))
+        resonant = None
+        for _, _pmask in lorentz_masks_by_pole.values():
+            resonant = _pmask if resonant is None else resonant | _pmask
+        relaxing = tuple(m for _, m in debye_masks_by_pole.values())
         from rfx.model.realization_continuation import retain_continuation
-        retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, _pole_mask_any,
-                            chi3_arr if has_kerr else None)
-        eps_r, sigma, mu_r, *kerr = extend_cpml_pad_materials(
+        retain_continuation(sim, grid, geometry_masks, eps_r, sigma, mu_r, resonant,
+                            chi3_arr if has_kerr else None, relaxing)
+        eps_r, sigma, mu_r, *more = extend_cpml_pad_materials(
             eps_r, sigma, mu_r, plx, phx, ply, phy, plz, phz,
-            dispersion_pole_mask=_pole_mask_any, chi3=chi3_arr if has_kerr else None,
+            dispersion_pole_mask=resonant, chi3=chi3_arr if has_kerr else None, carried_masks=relaxing,
+            drawn_order=order,
         )
-        if kerr:
-            chi3_arr = kerr[0]
+        if has_kerr:
+            chi3_arr, *more = more
+        debye_masks_by_pole = {key: (pole, mask) for (key, (pole, _)), mask
+                               in zip(debye_masks_by_pole.items(), more, strict=True)}
 
     materials = MaterialArrays(eps_r=eps_r, sigma=sigma, mu_r=mu_r)
 
     if include_thin_conductors:
         materials, pec_mask = _fold_thin_conductors(
             sim, grid, materials, pec_mask, pec_shapes, _pec_sheets,
-            sheet_specs, geometry_masks, assembly_entries, conductor_findings)
+            sheet_specs, geometry_masks, assembly_entries, conductor_findings, drawn_metal)
 
     if include_thin_conductors:
         from rfx.materials.thin_conductor import pinned_sheet_spec
-        for _ps in getattr(sim, "_pinned_sheets", ()) or ():
-            _pec_sheets.append(pinned_sheet_spec(grid, _ps))
+        pinned = [pinned_sheet_spec(grid, _ps) for _ps in getattr(sim, "_pinned_sheets", ()) or ()]
+        _pec_sheets.extend(pinned)
+    from rfx.geometry.sheet_contacts import join_sheets_to_metal
+    join_sheets_to_metal(drawn_metal, _pec_sheets, assembly_entries, grid=grid, coords=_coords, cell_sizes=_cell_sizes,
+                          domain_faces=domain_faces, pinned=pinned)
 
     boundary_pec_shapes: list = []
     conformal_faces = () if nonuniform else grid.conformal_faces
@@ -357,7 +369,7 @@ def _optional_pec_mask(mask, has_pec_cells):
 
 
 def _fold_thin_conductors(sim, grid, materials, pec_mask, pec_shapes, pec_sheets,
-                          sheet_specs, geometry_masks, assembly_entries, findings):
+                          sheet_specs, geometry_masks, assembly_entries, findings, drawn_metal):
     """Continue declarations and apply the one model fold in declared order."""
     from rfx.model.film_geometry import prepare_film_footprints
     conductors = [replace(tc, shape=continued_conductor_shape(
@@ -376,6 +388,7 @@ def _fold_thin_conductors(sim, grid, materials, pec_mask, pec_shapes, pec_sheets
                                      None, tc.shape))
         if tc.is_pec:
             pec_shapes.append(tc.shape)
+            drawn_metal.append((tc.shape, pec_sheets[-1]))
     return materials, pec_mask
 
 
@@ -753,7 +766,7 @@ def pole_component_weights(mask, periodic=(False, False, False), *, high_wall: t
                                 high_wall=high_wall, cell_sizes=cell_sizes)
 
 
-def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, contours=None, wire_factors=None):
+def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=None, view=None, field_dtype, wire_factors=None):
     if spec is None:
         return None
     from rfx.materials.pole_map import sample_spec, is_map, build_map_coeffs
@@ -768,11 +781,8 @@ def _realize_poles(spec, periodic, kind, grid, shape, *, high_wall, cell_sizes=N
     from rfx.model.pole_support import mask_support
     weights = tuple(pole_component_weights(_view_wall_cells(m, grid, view, high_wall), periodic,
                     high_wall=high_wall, cell_sizes=cell_sizes, field_dtype=field_dtype) for m in masks)
-    from rfx.sources.wire_radius import share_pole_weights
-    weights = share_pole_weights(weights, contours, shape, poles)
     box = None if view is not None else mask_support(
-        shape, masks, periodic, high_wall=high_wall, weights=weights,
-        shares=getattr(contours, "shares", ()))
+        shape, masks, periodic, high_wall=high_wall, weights=weights)
     if wire_factors is not None and (grid is None or not any(is_map(p) for p in poles)):
         weights = tuple(scale_electric(w if w is not None else (jnp.ones(shape),) * 3, wire_factors)
                         for w in weights)
@@ -885,7 +895,6 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
                                periodic, high_wall=high_wall, cell_sizes=widths)
     factors = materials.wire_factors
     mu_wire = magnetic_increments(mu, lumped_components(materials.mu_r_wire), factors)
-    contours = materials.mu_r_wire if view is None else None
     eps_update = add_lumped_eps(eps, materials.eps_r_lumped)
     sigma_update = finish_sigma(sigma, sigma_lumped, materials)
     eps_update = scale_electric(eps_update, factors)
@@ -896,10 +905,10 @@ def realize_components(cells, grid, *, periodic, view=None, dt=None, budget=None
         eps_update, sigma_update, mu_update,
         _realize_poles(debye_spec, periodic, "Debye", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype, contours=contours, wire_factors=factors),
+                       field_dtype=field_dtype, wire_factors=factors),
         _realize_poles(lorentz_spec, periodic, "Lorentz", grid, materials.eps_r.shape,
                        high_wall=high_wall, cell_sizes=electric_widths, view=view,
-                       field_dtype=field_dtype, contours=contours, wire_factors=factors),
+                       field_dtype=field_dtype, wire_factors=factors),
         materials, tuple(periodic), _component_grid_key(grid, view),
         pole_sets_judged=pole_sets_judged)
 

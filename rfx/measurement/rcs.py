@@ -117,7 +117,8 @@ def compute_rcs(
     n_steps : int
         Number of FDTD timesteps.
     f0 : float
-        Center frequency of the Gaussian pulse (Hz).
+        Frequency (Hz) that sets the pulse width together with ``bandwidth``.
+        The spectrum peaks at ``f0*bandwidth/sqrt(2)``, not at ``f0``.
     bandwidth : float
         Fractional bandwidth of the pulse.
     theta_inc : float
@@ -214,7 +215,12 @@ def compute_rcs(
         monostatic_rcs (dBsm, evaluated exactly at the true backscatter
         direction — for +x incidence that is (theta=pi/2, phi=pi) under
         the farfield r_hat convention; it does not depend on
-        theta_obs/phi_obs).
+        theta_obs/phi_obs). ``settling_witness`` says for each frequency
+        whether the record was long enough for ``monostatic_rcs``, and one
+        ``AccuracyWarning`` names those that may still change; one that is
+        undetermined only for a remainder below 1 % is not named. Where
+        the pulse has not passed when the record ends, the warning says so
+        and names no frequency. The other angles are not judged.
         With ``phase_reference`` set, ``ScatteringResponse.rcs`` holds the
         RCS normalized by the incident measured at that reference, consistent
         with its complex F components. Frequencies are the realized NTFF bins.
@@ -437,10 +443,32 @@ def compute_rcs(
         shape=grid.shape)
     _require_enclosed_target(target, ntff_box, "y" if _oblique else "yz", ntff_offset=ntff_offset)
 
+    theta_inc_rad = float(np.radians(theta_inc))
+    if polarization == "ey":
+        k_hat = np.array([np.cos(theta_inc_rad), 0.0, np.sin(theta_inc_rad)])
+    else:
+        k_hat = np.array([np.cos(theta_inc_rad), np.sin(theta_inc_rad), 0.0])
+    b_hat = -k_hat
+    theta_back = float(np.arccos(np.clip(b_hat[2], -1.0, 1.0)))
+    phi_back = float(np.mod(np.arctan2(b_hat[1], b_hat[0]), 2.0 * np.pi))
+
+    from types import SimpleNamespace
+
+    from rfx.measurement.coverage import accumulator_coverage, warn_uncovered, with_coverage
+    from rfx.measurement.rcs_settling import BackscatterRecord, warn_unsettled
+    coverage = accumulator_coverage(SimpleNamespace(
+        time_series=np.empty((n_steps, 0)), grid=grid, ntff_box=ntff_box), tfsf=tfsf_cfg)
+    source_end = coverage.max_end()
+    uncovered = next((row["verdict"] for row in coverage.rows() if row["verdict"] != "covered"), "")
+    record = BackscatterRecord(ntff_box, grid, materials, n_steps, target=target, uncovered=uncovered,
+                               direction=(theta_back, phi_back), tfsf=tfsf_cfg, source_end=source_end,
+                               records=1 if reference_index is None else 2)
+
     _run_kw = {"boundary": boundary, "tfsf": (tfsf_cfg, tfsf_st), "ntff": ntff_box}
     if _oblique:
         _run_kw.update(cpml_axes="xy", periodic=(False, False, True))
-    result = run(grid, materials, n_steps, **_run_kw)
+    _judged_kw = {**_run_kw, "ntff": record.box}
+    result = run(grid, materials, n_steps, **_judged_kw)
 
     ff = compute_far_field(
         result.ntff_data,
@@ -460,7 +488,7 @@ def compute_rcs(
             vacuum = MaterialArrays(jnp.ones_like(materials.eps_r),
                                     jnp.zeros_like(materials.sigma),
                                     jnp.ones_like(materials.mu_r))
-        ref_result = run(grid, vacuum, n_steps, **_run_kw)
+        ref_result = run(grid, vacuum, n_steps, **(_run_kw if reference_index is None else _judged_kw))
         ff_ref = compute_far_field(
             ref_result.ntff_data, ntff_box, grid, theta_obs, phi_obs,
         )
@@ -500,15 +528,6 @@ def compute_rcs(
 
     rcs_dbsm = 10.0 * np.log10(np.maximum(rcs_linear, 1e-30))
 
-    theta_inc_rad = float(np.radians(theta_inc))
-    if polarization == "ey":
-        k_hat = np.array([np.cos(theta_inc_rad), 0.0, np.sin(theta_inc_rad)])
-    else:
-        k_hat = np.array([np.cos(theta_inc_rad), np.sin(theta_inc_rad), 0.0])
-    b_hat = -k_hat
-    theta_back = float(np.arccos(np.clip(b_hat[2], -1.0, 1.0)))
-    phi_back = float(np.mod(np.arctan2(b_hat[1], b_hat[0]), 2.0 * np.pi))
-
     ff_back = compute_far_field(
         result.ntff_data,
         ntff_box,
@@ -532,21 +551,11 @@ def compute_rcs(
     mono_linear = 4.0 * np.pi * power_back / safe_power_inc
     monostatic_rcs = 10.0 * np.log10(np.maximum(mono_linear, 1e-30))
 
-    from rfx.measurement.record_end import injection_end
-    from types import SimpleNamespace
-
-    from rfx.measurement.coverage import (
-        accumulator_coverage,
-        warn_uncovered,
-        with_coverage,
-    )
-    coverage = accumulator_coverage(SimpleNamespace(
-        time_series=np.empty((n_steps, 0)), grid=grid, ntff_box=ntff_box), tfsf=tfsf_cfg)
-    source_end = coverage.max_end()
-    settling_db = None
-    settling_witness = {"status": "absent", "source_end_index": source_end, "reason":
-                        "no time-domain record; add an identification probe"}
-
+    settling_db, settling_witness = record.judge(
+        ff_back, result.ntff_data, None if reference_index is None else ref_result.ntff_data)
+    if not uncovered:
+        warn_unsettled(settling_witness, n_steps)
+    settling_witness["source_end_index"] = source_end
     settling_db, settling_witness = with_coverage(settling_db, settling_witness, coverage)
     warn_uncovered(settling_witness)
 

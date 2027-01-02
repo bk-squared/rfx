@@ -30,8 +30,11 @@ def port_s_reader(records, metadata, *, drive_id=None, whole_port=None):
     Metadata values are (Z0, live cell count, excited, source voltage per
     step). A drive without its source voltage (a dump of raw records) is read
     in the loop-current frames: whole-port V_port (wire) or V (lumped), even
-    without V_ref, or per-cell.
+    without V_ref, or per-cell. Without metadata there is no reader and each
+    channel is judged by itself.
     """
+    if metadata is None:
+        return None
     records = tuple(records)
     sampling = {f'{r.id}[{c}]': ('H' if c == 'I' else 'E', 1.)
                 for r in records for c in r.channels}
@@ -71,7 +74,15 @@ def port_s_reader(records, metadata, *, drive_id=None, whole_port=None):
 
 
 def realized_port_metadata(records, pairs):
-    """Join records to realized S specs by kind and midpoint identity, never order."""
+    """Join records to realized S specs by kind and midpoint identity, never order.
+
+    None where two ports load one E edge: the current recorded there is that of both, so no wave of one port can be
+    read from it. S itself is formed from the voltage and the drive.
+    """
+    records = tuple(records)
+    placed = [r.identity for r in records if r.identity is not None]
+    if len(set(placed)) < len(placed):
+        return None
     by_identity = {}
     for kind, meta in pairs:
         if meta is None:

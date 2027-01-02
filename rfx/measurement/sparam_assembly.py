@@ -341,10 +341,7 @@ def _assemble_mixed_power_wave_s(
     committed internal falsifier for this normalization.
 
     Also returns the extractor-independent |S21| power witness for
-    lumped/wire-driven columns: the port-cell
-    off-diagonal wave MAGNITUDES are near-field polluted on the default
-    lumped/wire path (measured |S21| 0.52-0.67 vs flux-true 0.97-1.0 on
-    the canonical thru), so ``|a_drive|`` is re-derived from delivered
+    lumped/wire-driven columns: ``|a_drive|`` is re-derived from delivered
     power ``P_del = 0.5*Re(Z_in)*|I|^2`` and ``(1 - |S_jj|^2)`` via the
     real-Z0 power-wave identity ``P_del = 0.5*|a|^2*(1 - |S11|^2)``.
 
@@ -426,8 +423,8 @@ def _mixed_flux_magnitude_override(
 
     with P_net,j the net flux leaving the driven port through its own
     surface (outward box for lumped/wire; away-signed plane for MSL) and
-    P_arr,i the toward-port flux at receive port i (inward box / toward-
-    signed plane). Diagonals are NOT touched — they stay on the validated
+    P_arr,i the power that arrives at receive port i (the loss in a lumped or
+    wire port's own resistor / the toward-signed plane). Diagonals are NOT touched — they stay on the validated
     per-family channels. The identity P_net = P_inc*(1-|S_jj|^2) holds for
     the net flow at ANY closed surface / cross-section around the driven
     port, so no Z0 anchor enters the magnitude (the point of arch A: both
@@ -441,7 +438,8 @@ def _mixed_flux_magnitude_override(
     i came out negative and was clipped to zero — tracked for BOTH the
     driven port's net launched power and every receive port's arriving
     power, because either sign defect silently produces a plausible
-    ``|S| = 0`` instead of failing loudly.
+    ``|S| = 0`` instead of failing loudly. A column in ``refused_columns``
+    is NaN, not zero, and marks neither.
     """
     S_wave = jnp.asarray(S_wave)
     n_tot = int(S_wave.shape[0])
@@ -453,14 +451,15 @@ def _mixed_flux_magnitude_override(
         col = loc if fam == "lw" else n_lw + loc
         s_jj = np.asarray(jax.lax.stop_gradient(S_wave[col, col, :]))
         one_minus = 1.0 - np.abs(s_jj) ** 2
-        ill_cond[col, :] = one_minus < ill_cond_floor
+        refused = col in refused_columns
+        ill_cond[col, :] = (one_minus < ill_cond_floor) & (not refused)
         if fam == "lw":
             p_net = box_lw[run_idx, loc, :]
         else:
             p_net = msl_away_signs[loc] * plane_msl[run_idx, loc, :]
-        neg_power[col, :] |= p_net < 0.0
+        neg_power[col, :] |= (p_net < 0.0) & (not refused)
         p_inc = np.clip(p_net, 0.0, None) / np.clip(one_minus, ill_cond_floor, None)
-        safe_pinc = (np.full_like(p_inc, np.nan) if col in refused_columns
+        safe_pinc = (np.full_like(p_inc, np.nan) if refused
                      else np.where(p_inc > 0.0, p_inc, np.where(p_net == 0.0, np.nan, np.inf)))
         for i in range(n_tot):
             if i == col:
@@ -469,7 +468,7 @@ def _mixed_flux_magnitude_override(
                 p_arr = -box_lw[run_idx, i, :]
             else:
                 p_arr = -msl_away_signs[i - n_lw] * plane_msl[run_idx, i - n_lw, :]
-            neg_power[i, :] |= p_arr < 0.0
+            neg_power[i, :] |= (p_arr < 0.0) & (not refused)
             mag = np.sqrt(np.clip(p_arr, 0.0, None) / safe_pinc)
             S_out = S_out.at[i, col, :].set(
                 (jnp.asarray(mag) * exp_j(jnp.angle(S_wave[i, col, :]), xp=jnp)).astype(S_wave.dtype)

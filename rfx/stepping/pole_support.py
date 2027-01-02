@@ -1,4 +1,6 @@
 """Polarization corrections on independent Debye and Lorentz support boxes."""
+from functools import partial
+
 import jax
 import jax.numpy as jnp
 
@@ -69,8 +71,13 @@ def correction(cc, p, box, shape):
     """Keep a single pole's multiply next to the E addition for fused rounding.
 
     With several poles the reduction precedes the addition, so reduce on
-    the support before extending the result to the field.
+    the support before extending the result to the field. The backward pass
+    keeps the support and extends it again, not the extended arrays.
     """
+    return jax.checkpoint(partial(_correction, box=box, shape=tuple(shape)))(cc, p)
+
+
+def _correction(cc, p, *, box, shape):
     weight = local_factor(cc, box)
     if p.shape[0] == 1:
         return expand(weight[0], box, shape) * expand(p[0], box, shape)

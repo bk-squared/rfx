@@ -7,8 +7,8 @@ authors:
     given-names: "Byungkwan"
     email: "byungkwan.kim@cnu.ac.kr"
     affiliation: "REMI Lab, Chungnam National University"
-version: "2.3.1"
-date-released: "2026-12-26"
+version: "2.3.2"
+date-released: "2027-01-03"
 license: MIT
 repository-code: "https://github.com/bk-squared/rfx"
 url: "https://remilab.ai/rfx/"
@@ -28,8 +28,11 @@ preferred-citation:
       affiliation: "REMI Lab, Chungnam National University"
   journal: "IEEE Transactions on Microwave Theory and Techniques"
   year: 2026
-  start: 1
-  end: 15
+  month: 10
+  volume: 74
+  issue: 10
+  start: 8796
+  end: 8810
   doi: "10.1109/TMTT.2026.3729863"
 references:
   - type: article

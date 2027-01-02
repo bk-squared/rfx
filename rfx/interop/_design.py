@@ -686,7 +686,7 @@ class _BoundaryPlan(NamedTuple):
     legacy_views: dict | None
 
 
-def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False) -> _BoundaryPlan:
+def _plan_boundary(payload: dict, *, has_floquet: bool) -> _BoundaryPlan:
     """Choose the construction path that reproduces a recorded boundary state.
 
     ``Simulation`` accepts either a ``BoundarySpec`` (authoritative; the
@@ -753,7 +753,8 @@ def _plan_boundary(payload: dict, *, has_floquet: bool, open_tfsf: bool = False)
         and periodic_ok
     ):
         return _BoundaryPlan(
-            kwargs={"boundary": design_constructor_boundary(spec, scalar, pec_faces, keeps_shorthand=has_floquet or (open_tfsf and not faces_declared)), "cpml_layers": cpml_layers, **common},
+            kwargs={"boundary": design_constructor_boundary(spec, scalar, pec_faces, keeps_shorthand=not faces_declared),
+                    "cpml_layers": cpml_layers, **common},
             legacy_views=None,
         )
 
@@ -1433,7 +1434,7 @@ def simulation_from_design(document: Any) -> Any:
     floquet_payloads = _entry_list(excitations, "floquet_ports", what="excitations")
     plan = _plan_boundary(
         _section(document, "boundary", what="design document"),
-        has_floquet=bool(floquet_payloads), open_tfsf=excitations["tfsf"] is not None and not excitations["tfsf"].get("closed_box", False),
+        has_floquet=bool(floquet_payloads),
     )
 
     sim = Simulation(
@@ -1668,8 +1669,11 @@ def simulation_from_design(document: Any) -> Any:
             margin_cells=tuple(values["margin_cells"]),
             off_cells=values["off_cells"])
 
+    if not document["boundary"].get("faces_declared", False):
+        document["boundary"].pop("faces_declared", None)
+        restore_legacy_boundary(sim)
     _assert_round_trip(sim, document)
-    return restore_legacy_boundary(sim)
+    return sim
 
 
 

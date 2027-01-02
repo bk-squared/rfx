@@ -39,7 +39,7 @@ sim.add_vector_probe((0.025, 0.035, 0.025))     # columns 1-6
 sim.add_dft_plane_probe(axis="z", coordinate=0.025, component="ez",
                         freqs=np.array([2e9, 3e9]), name="ez_mid")
 
-result = sim.run(n_steps=400)
+result = sim.run(n_steps=600)
 
 ts = np.asarray(result.time_series)       # shape (n_steps, 7)
 t = (np.arange(ts.shape[0]) + 1) * result.dt  # E samples, seconds; H: t - dt/2
@@ -148,6 +148,7 @@ def panel_run(f0, angle, polarization, with_panel):
     if with_panel:
         s.add_material("panel", eps_r=2.2, sigma=1e-3)
         s.add(Box((0.03, 0, 0), (0.04, 4e-3, 4e-3)), material="panel")
+        s.add_probe((0.042, 2e-3, 2e-3), "ez" if polarization == "ez" else "ey")
     s.add_tfsf_source(f0=f0, bandwidth=0.05, polarization=polarization, angle_deg=angle)
     s.add_flux_monitor(axis="x", coordinate=0.02, freqs=[f0], name="refl")
     s.add_flux_monitor(axis="x", coordinate=0.05, freqs=[f0], name="trans")
@@ -165,6 +166,18 @@ print("TE", panel_r_t(8e9, 30.0, "ez"), "TM", panel_r_t(8e9, 30.0, "p"))
 Keep the bandwidth small. The pulse must hold little power near `f0 * sin(angle_deg)`,
 where the wave runs along the panel and dies out slowly. A finer mesh needs
 more steps for the same record: twice as many at half the cell size.
+
+Do not make the record much longer than the fields need to die out. A dielectric
+layer can hold a field in front of the absorber that grows after the pulse has passed.
+How soon it spoils R depends on the layer, the angle, the mesh, the absorber and the
+pulse, so no one length is safe for every model. One example at `f0` = 10 GHz: 3.2 mm of
+FR-4 over metal behind 8 mm of air, 0.4 mm cells, the default 16 layers, a TM wave at 30°
+and `bandwidth=0.05`. There R is right to 0.001 after 50 ns (500 periods of `f0`) and off
+by up to 0.06 either way after 115 ns, depending on the last step. A wider pulse shortens
+that time: with `bandwidth=0.15` R is off by up to about 0.1 after 80 ns, with the default
+of 0.5 by up to 0.3 after 15 ns. The probe beside the panel lets `run()` warn of such a
+field. After that warning, compare R with a shorter record that still holds the whole
+pulse, or use a deeper absorber: 128 layers stop the growth in this example, 64 do not.
 
 This panel was checked against the closed form at 30° and 60°, TE and TM, from 8 to
 13 GHz. With 1 mm cells the error of R and of T is at most 0.008 of the incident
@@ -209,8 +222,7 @@ print(f"analytic TM110: {f_tm110 / 1e9:.3f} GHz")
 
 `waveform=port_pulse` tells the fit when the drive ends: the fit starts at
 twice the pulse's peak time, 0.48 ns for this port's 5 GHz pulse. Without it,
-rfx assumes a pulse with `f0` at the centre of `freq_range` (8 GHz here,
-bandwidth 0.8) and would start the fit at 0.30 ns, while the port is still driving the cavity.
+the fit starts where the run's own source has ended, 0.62 ns here.
 
 The strongest mode need not sit at the empty-cavity TM110 value: the wire
 port is a metal post with a resistor inside the cavity, so this is no longer
@@ -221,17 +233,19 @@ resonances and, below, shows ring-down completion, not a converged S11.
 ## S-parameters: pick the calculator for your port
 
 S-parameters need a **port**: something that injects a signal and terminates
-the line in a known impedance. Each port family has its own calculator, and
-only that calculator gives S-parameters for it:
+the line in a known impedance. Each port family has its own calculator. No
+other call gives its S-parameters, except that `run()` and `forward()` also give S11 of a
+coaxial port:
 
 | Port | Calculator | Result |
 |---|---|---|
 | lumped `add_port(...)` (one cell) | `run(compute_s_params=True)` | `result.s_params`, `result.freqs` |
 | wire `add_port(..., extent=...)` | `run(compute_s_params=True)` | `result.s_params`, `result.freqs` |
-| lumped or wire, inside `jax.grad` | `forward(port_s11_freqs=...)` | the port S-matrix in `ForwardResult.s_params`; every column on a graded mesh; on a uniform mesh the driven port's column, the others NaN |
+| lumped or wire, inside `jax.grad` | `forward(port_s11_freqs=...)` | the port S-matrix in `ForwardResult.s_params`; every column, on either mesh on one device |
 | microstrip `add_msl_port(...)` | `compute_msl_s_matrix()` | `MSLSMatrixResult` (`.S`, `.freqs`, `.reliable`, …) |
 | rectangular waveguide `add_waveguide_port(...)` | `compute_waveguide_s_matrix()` | `WaveguideSMatrixResult` (`.s_params`, `.freqs`, …) |
 | coaxial `add_coaxial_port(...)` | `compute_coaxial_line_reflection()` (one-port) or `compute_coaxial_two_port()` | their own result objects |
+| coaxial `add_coaxial_port(...)`, S11 of one port on a device (experimental) | `run(compute_s_params=True)` or `forward(port_s11_freqs=...)` | `s_params` |
 
 Every full matrix has shape `(n_ports, n_ports, n_freqs)` and is indexed
 `S[receiver, driven, freq]`, so `S[1, 0]` is S21.
@@ -273,25 +287,35 @@ every column is filled. Use `s_param_freqs=` to choose the frequencies.
 On a graded mesh over several devices, set `n_steps` to the length you want and
 omit `s_param_n_steps`, or set both equal; another length is refused.
 
-What `forward(port_s11_freqs=...)` fills depends on the mesh. On a graded mesh
-with two or more ports it drives each port in turn, passive ports included, and
-fills every column, on one device or several. On a uniform mesh it reads only
-the one record it runs: it fills the column of the port driven in it, the other
-columns are NaN, and a record with two or more driven ports is refused (each
-entry would be a sum over the drives). There, drive one port per call, with the
-others passive (`excite=False`). S11 is `s_params[0, 0]`, S21 `s_params[1, 0]`.
+On one device, `forward(port_s11_freqs=...)` fills every column too, on a uniform and
+on a graded mesh. With two or more ports it drives each in turn, passive ports
+included, whichever of them you declared as driven, and a gradient can run through
+every entry. S11 is `s_params[0, 0]`, S21 `s_params[1, 0]`. On a uniform mesh N ports cost N solves when
+one port is driven and N + 1 otherwise; on a graded mesh they cost N + 1. A gradient of S keeps the records of N
+solves, even if the loss reads one entry. `estimate_ad_memory()` counts one solve;
+its warning names the size for all ports, unless that fits the memory you give.
 
-`forward(ringdown=...)` also reads one record, and takes wire ports only. On a
-graded mesh it fills the driven port's column; on a uniform mesh it accepts a
-single wire port.
+If you need S11 alone, pay for one solve: keep the driven port and replace each
+other port (one without `radius`) by its resistance. For a port on one cell that is
+`add_lumped_rlc(..., R=Z0)`; for a wire port on a uniform mesh, `R = Z0 / m` on each of
+its m live edges.
 
-Put lumped and wire ports in one model only on a graded mesh. On a uniform mesh
-`run()` refuses to form S, and `forward()` fills only the driven port's column.
+Two requests read one record and fill only the driven port's column, the others
+being NaN. Drive exactly one port there:
 
-When every port is passive, a request that reads one record
-(`forward(port_s11_freqs=...)` on a uniform mesh or with a single port, or `run()` with a single wire port) has no S
-to give: an explicit request is refused, and a default one warns and returns
-no S. The per-port V, I and V_ref spectra stay available in
+- `forward(ringdown=...)`, which takes wire ports only: on a graded mesh one or
+  more of them, on a uniform mesh a single one.
+- `forward(distributed=True)` on a uniform mesh, for one-cell lumped ports or a single
+  wire port, without a gradient of S. Several wire ports, or lumped and wire ports
+  together, are refused there. On a graded mesh it fills every column.
+
+For lumped and wire ports in one model, use a graded mesh, or `forward()` on one
+device: on a uniform mesh `run()` refuses to form S. The matrix lists wire ports first.
+
+A request that reads one record has no S to give when every port is passive. That
+holds for the two above, for `forward(port_s11_freqs=...)` with a single port and for
+`run()` with a single wire port: an explicit request is refused, and a default one
+warns and returns no S. The per-port V, I and V_ref spectra stay available in
 `lumped_port_sparams` / `wire_port_sparams` from `run(compute_s_params=False)`.
 
 For one-port S11, start from about **60 cells per wavelength** at the highest
@@ -324,8 +348,9 @@ What to know before you rely on it:
 
 - It supports wire ports only (`add_port(..., extent=...)`), at a fixed
   simulation time. On a uniform mesh it handles one wire port; on a graded mesh
-  it handles several. Other port families, plane waves, `until_decay`,
-  `devices=` and nonlinear materials are refused with the reason.
+  it handles several. Other port families, plane waves, `until_decay`
+  and nonlinear materials are refused with the reason. Over several devices see
+  [Multi-device runs](/rfx/run/multi-device/).
 - The fit window is `[window_start * T, T]` (default: the second half of the
   record). The source must be off in that window, or `run()` raises and tells
   you to lengthen the record.
@@ -525,6 +550,7 @@ These families have their own set-up rules and their own calculators:
   [Waveguide Ports](/rfx/guide/waveguide-ports/).
 - Coax: `compute_coaxial_line_reflection()` builds its own line and returns
   one-port S11; `compute_coaxial_two_port()` gives a through-line 2-port.
+  S11 of a coax-fed device comes from `run()` or `forward()` (experimental).
   Use at least 4 cells across the annulus.
   See [Sources and Ports](/rfx/model/ports/).
 

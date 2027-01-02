@@ -143,3 +143,29 @@ def test_exact_pole_beyond_the_band_warns_and_stays_bounded():
     with pytest.warns(AccuracyWarning, match="failed.*bounds"):
         result = fit_lorentz(freqs, measured, eps_inf=2.5)
     assert result.poles[0].omega_0 <= 2 * np.pi * max(freqs) * (1 + 1e-12)
+
+
+@pytest.mark.parametrize("free", [False, True])
+@pytest.mark.parametrize("background,span,oscillators", [
+    (1.4698, (1e9, 10e9), [(0.4893, 1.9085e9, 0.2277e9), (0.2740, 2.2330e9, 0.1041e9)]),
+    (1.5891, (1e9, 20e9), [(0.0634, 3.1090e9, 0.1963e9), (0.2299, 3.3454e9, 0.1463e9)]),
+    (3.7809, (1e9, 20e9), [(3.1096, 5.5241e9, 0.1495e9), (0.1376, 5.9203e9, 0.8410e9), (1.1004, 16.7762e9, 0.4113e9)]),
+])
+def test_an_exact_table_of_several_resonances_comes_back(background, span, oscillators, free):
+    freqs = np.linspace(*span, 91) if span[1] == 10e9 else np.geomspace(*span, 61)
+    table = np.full(len(freqs), background, dtype=complex)
+    for strength, f0, width in oscillators:
+        table += strength * f0**2 / (f0**2 - freqs**2 + 1j * freqs * width)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fit = fit_lorentz(freqs, table, len(oscillators), eps_inf=None if free else background)
+    assert fit.eps_inf == pytest.approx(background, rel=1e-6)
+    found = sorted((pole.omega_0 / 2 / np.pi, pole.kappa / pole.omega_0**2, pole.delta / np.pi) for pole in fit.poles)
+    np.testing.assert_allclose(found, [(f0, strength, width) for strength, f0, width in oscillators], rtol=1e-6)
+
+
+def test_a_poor_fit_is_named():
+    freqs = np.linspace(1e9, 10e9, 91)
+    table = 2 + sum(f0**2 / (f0**2 - freqs**2 + 0.2e9j * freqs) for f0 in (3e9, 7e9))
+    with pytest.warns(Warning, match="weighted RMS residual"):
+        fit_lorentz(freqs, table, 1)

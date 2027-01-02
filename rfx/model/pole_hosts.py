@@ -99,3 +99,39 @@ def actual_rows(blocks, widths, periodic, constant, poles, corners, readers, mem
                     pos = tuple(np.asarray(c)[i[at]] for c, i in zip(centres, xyz))
                     positions.append((pole_index, pos))
                 yield eps, sigma, mu, local, int(size), selected, tuple(positions)
+
+
+def loaded_cells(materials):
+    """The cells as a loaded edge reads them, or nothing without a stamp."""
+    from rfx.core.yee import cell_totals
+    if getattr(materials, "eps_r_lumped", None) is None and getattr(materials, "sigma_lumped", None) is None:
+        return ()
+    return (materials._replace(eps_r=cell_totals(materials, "eps_r"), sigma=cell_totals(materials, "sigma"),
+                               eps_r_lumped=None, sigma_lumped=None),)
+
+
+def _concrete(value):
+    """The concrete value under an eager trace (jvp, grad), else the value."""
+    from rfx.core.jax_utils import is_tracer
+    from rfx.materials.relative_strength import RelativeStrength
+
+    if isinstance(value, RelativeStrength):
+        return RelativeStrength(value.reference, _concrete(value.value)).si
+    if not is_tracer(value):
+        return value
+    concrete = value.to_concrete_value()
+    return value if concrete is None else concrete
+
+
+def _is_abstract(value):
+    from rfx.core.jax_utils import is_tracer
+    return is_tracer(_concrete(value))
+
+
+def passive_debye(record):
+    """Concrete Debye poles with delta_eps >= 0, tau > 0 and a concrete sigma_low >= 0."""
+    values = [_concrete(record.sigma_low)] + [_concrete(v) for p in record.debye for v in p]
+    if any(_is_abstract(v) for v in values):
+        return False
+    sigma, *flat = (float(v) for v in values)
+    return sigma >= 0 and all(de >= 0 and tau > 0 for de, tau in zip(flat[::2], flat[1::2]))
