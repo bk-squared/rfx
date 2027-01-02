@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 _PARTS = (("step counter", "step_counter"), ("source waveform", "source_waveform"),
           ("probe samples", "probe_samples"))
@@ -105,7 +105,7 @@ def _device_limit(device):
         limit = (device.memory_stats() or {}).get("bytes_limit")
     except (AttributeError, RuntimeError, NotImplementedError):
         return None
-    usable = isinstance(limit, Real) and not isinstance(limit, bool) and math.isfinite(limit) and limit > 0
+    usable = isinstance(limit, Real) and not isinstance(limit, bool) and math.isfinite(limit) and float(limit) > 0
     return limit if usable else None
 
 
@@ -307,7 +307,7 @@ def _deliver(finding):
         return
     if finding.severity == "error":
         from rfx.errors import RfxRefusal
-        error = RfxRefusal(str(finding))
+        error: Any = RfxRefusal(str(finding))
         error.diagnostics = (finding.diagnostic,)
         raise error
     import warnings

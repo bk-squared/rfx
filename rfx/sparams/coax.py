@@ -1218,7 +1218,7 @@ def compute_coax_msl_transition(
     refuse_bins_outside_band(freqs_arr, port.freq_min, self._freq_max)
     n_f = int(freqs_arr.shape[0])
     from_periods = n_steps is None
-    if from_periods:
+    if n_steps is None:
         n_steps = grid.num_timesteps(num_periods=num_periods)
     from rfx.api._record_memory import admit_steps
     admit_steps(self, n_steps, subject="compute_coax_msl_transition", from_periods=from_periods)

@@ -46,7 +46,7 @@ def measured(template: str, **fields: Quantity | str) -> str:
                      gap=Quantity(distance, "m", required)).
     String fields carry context such as the axis or material name.
     """
-    observations = {}
+    observations: dict[str, float | str] = {}
     measurements = []
     for name, item in fields.items():
         if isinstance(item, Quantity):

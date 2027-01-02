@@ -9,7 +9,7 @@ from rfx.preflight._not_judged import is_tracer_error, not_judged
 
 from dataclasses import dataclass, replace
 from collections.abc import Callable, Sequence
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import numpy as np
 
@@ -102,7 +102,7 @@ class _Selection:
             labels = None
             if attr == "_geometry":
                 from rfx.geometry.composite import entry_labels
-                labels = entry_labels(self.sim)
+                labels = entry_labels(cast(Any, self.sim))
             for index, entry in enumerate(getattr(self.sim, attr, ())):
                 key = labels[index] if labels is not None else f"{prefix}[{index}]"
                 name = getattr(entry, "name", None)
